@@ -26,6 +26,19 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::{encode_scalar, encode_utf8, is_char_boundary, is_continuation_byte};
 
+/// One edit of a text: `[start, end)` replaced by `insert` (`--fix`'s edits
+/// as byte ranges, #2619).
+#[verus_verify]
+pub struct SpliceEdit<T> {
+    /// The first element replaced.
+    pub start: int,
+    /// One past the last element replaced.
+    pub end: int,
+    /// What takes its place.
+    pub insert: Seq<T>,
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// The UTF-8 length of `c`, as [`char::len_utf8`] counts it.
@@ -991,17 +1004,6 @@ pub proof fn lemma_decimal_push(s: Seq<u8>, b: u8)
     assert(s.push(b).drop_last() =~= s);
 }
 
-/// One edit of a text: `[start, end)` replaced by `insert` (`--fix`'s edits
-/// as byte ranges, #2619).
-pub struct SpliceEdit<T> {
-    /// The first element replaced.
-    pub start: int,
-    /// One past the last element replaced.
-    pub end: int,
-    /// What takes its place.
-    pub insert: Seq<T>,
-}
-
 /// `t` with `e` applied.
 pub open spec fn apply_edit<T>(t: Seq<T>, e: SpliceEdit<T>) -> Seq<T> {
     splice(t, e.start, e.end, e.insert)
@@ -1379,6 +1381,5 @@ pub proof fn lemma_tiles_between_starts(spans: Seq<(int, int)>, b: Seq<u8>, from
         assert(spans[k - 1].1 == spans[k].0);
     }
 }
-
 
 } // verus!

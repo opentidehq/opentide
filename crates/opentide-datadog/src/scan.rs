@@ -28,6 +28,53 @@ use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::{encode_utf8_valid_utf8, is_char_boundary, is_char_boundary_start_end_of_seq};
 
+/// Whether `c` ends a word.
+#[verus_spec(r => ensures r == stops_word(c))]
+fn stops(c: u8) -> bool {
+    c == 0x20
+        || c == 0x09
+        || c == 0x0D
+        || c == 0x0A
+        || c == 0x28
+        || c == 0x29
+        || c == 0x5B
+        || c == 0x5D
+        || c == 0x7B
+        || c == 0x7D
+        || c == 0x22
+        || c == 0x3A
+        || c == 0x5C
+        || c == 0x21
+        || c == 0x7E
+        || c == 0x5E
+        || c == 0x3C
+        || c == 0x3E
+        || c == 0x2A
+        || c == 0x3F
+        || c == 0x2C
+}
+
+/// A phrase's rule for the toolkit's quote scanner: `"`, a backslash taking the
+/// byte after it, whatever it is, and no byte that stops it. A backslash's
+/// byte at a time reads what its character at a time did: a longer
+/// character's other bytes are never `"` or `\`.
+#[verus_spec(r =>
+    ensures
+        r.delim == 0x22u8,
+        r.escape is Backslash,
+        r.stops@ == ISet::<u8>::empty(),
+        r.unescaped@ == ISet::<u8>::empty(),
+)]
+fn phrase_rule() -> QuoteRule {
+    QuoteRule {
+        delim: b'"',
+        escape: Escape::Backslash,
+        stops: ByteSet::none(),
+        unescaped: ByteSet::none(),
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// The ASCII bytes that end a word: white space and the characters a term
@@ -66,16 +113,6 @@ pub open spec fn phrase_ref(b: Seq<u8>, i: int) -> (bool, int)
     } else {
         (false, b.len() as int)
     }
-}
-
-/// Whether `c` ends a word.
-fn stops(c: u8) -> (r: bool)
-    ensures
-        r == stops_word(c),
-{
-    c == 0x20 || c == 0x09 || c == 0x0D || c == 0x0A || c == 0x28 || c == 0x29 || c == 0x5B
-        || c == 0x5D || c == 0x7B || c == 0x7D || c == 0x22 || c == 0x3A || c == 0x5C || c == 0x21
-        || c == 0x7E || c == 0x5E || c == 0x3C || c == 0x3E || c == 0x2A || c == 0x3F || c == 0x2C
 }
 
 /// The end of the rest of a word from `m`, and the bytes read: one for each
@@ -150,20 +187,6 @@ pub fn escape_end(text: &str, m: usize) -> (r: (Option<usize>, Ghost<int>))
         4
     };
     (Some(m + width), Ghost(1))
-}
-
-/// A phrase's rule for the toolkit's quote scanner: `"`, a backslash taking the
-/// byte after it, whatever it is, and no byte that stops it. A backslash's
-/// byte at a time reads what its character at a time did: a longer
-/// character's other bytes are never `"` or `\`.
-fn phrase_rule() -> (r: QuoteRule)
-    ensures
-        r.delim == 0x22u8,
-        r.escape is Backslash,
-        r.stops@ == ISet::<u8>::empty(),
-        r.unescaped@ == ISet::<u8>::empty(),
-{
-    QuoteRule { delim: b'"', escape: Escape::Backslash, stops: ByteSet::none(), unescaped: ByteSet::none() }
 }
 
 /// The kernel's scan under a phrase's rule is `phrase_ref`: it closes after

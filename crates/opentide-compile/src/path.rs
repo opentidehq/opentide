@@ -20,6 +20,367 @@ use std::fmt;
 
 use vstd::prelude::*;
 
+/// The encoder: each byte of `s` as `chunk` writes it, `.` and `..` aside
+/// (`seg_spec`).
+#[expect(
+    clippy::vec_init_then_push,
+    clippy::manual_range_contains,
+    reason = "Verus has no vec! of bytes to put here, and reads comparisons, not Range::contains"
+)]
+#[verus_spec(out =>
+    ensures
+        out@ == seg_spec(s@),
+        forall|k: int| 0 <= k < out.len() ==> out@[k] < 0x80,
+)]
+fn encode_bytes(s: &[u8]) -> Vec<u8> {
+    if s.len() == 1 && s[0] == 46 {
+        let mut out = Vec::new();
+        out.push(37);
+        out.push(50);
+        out.push(69);
+        proof! {
+            assert(s@ =~= seq![46u8]);
+            assert(out@ =~= seq![37u8, 50u8, 69u8]);
+        }
+        return out;
+    }
+    if s.len() == 2 && s[0] == 46 && s[1] == 46 {
+        let mut out = Vec::new();
+        out.push(37);
+        out.push(50);
+        out.push(69);
+        out.push(37);
+        out.push(50);
+        out.push(69);
+        proof! {
+            assert(s@ =~= seq![46u8, 46u8]);
+            assert(out@ =~= seq![37u8, 50u8, 69u8, 37u8, 50u8, 69u8]);
+        }
+        return out;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= s.len(),
+            out@ == encoded(s@.take(i as int)),
+            forall|k: int| 0 <= k < out.len() ==> out@[k] < 0x80,
+        decreases s.len() - i,
+    ))]
+    while i < s.len() {
+        let b = s[i];
+        proof_decl! { let ghost before = out@; }
+        proof! {
+            assert(s@.take(i as int + 1).drop_last() =~= s@.take(i as int));
+            assert(s@.take(i as int + 1).last() == b);
+        }
+        if b < 0x20
+            || b >= 0x7f
+            || b == 0x20
+            || b == 0x22
+            || b == 0x23
+            || b == 0x3c
+            || b == 0x3e
+            || b == 0x3f
+            || b == 0x60
+            || b == 0x7b
+            || b == 0x7d
+            || b == 0x2f
+            || b == 0x5c
+            || b == 0x25
+        {
+            out.push(37);
+            out.push(hex_digit(b / 16));
+            out.push(hex_digit(b % 16));
+        } else {
+            out.push(b);
+        }
+        proof! {
+            assert(out@ =~= before + chunk(b));
+            assert(encoded(s@.take(i as int + 1)) == encoded(s@.take(i as int)) + chunk(b));
+        }
+        i += 1;
+    }
+    proof! {
+        assert(s@.take(s.len() as int) =~= s@);
+        // `.` and `..` were taken above; the others are `encoded`.
+        assert(s@ != seq![46u8]) by {
+            if s@ == seq![46u8] {
+                assert(s.len() == 1 && s@[0] == 46u8);
+            }
+        }
+        assert(s@ != seq![46u8, 46u8]) by {
+            if s@ == seq![46u8, 46u8] {
+                assert(s.len() == 2 && s@[0] == 46u8 && s@[1] == 46u8);
+            }
+        }
+    }
+    out
+}
+
+/// The uppercase hexadecimal digit of `n`, below 16 (`hex`).
+#[verus_spec(r => requires n < 16, ensures r == hex(n))]
+fn hex_digit(n: u8) -> u8 {
+    if n < 10 { 48 + n } else { 55 + n }
+}
+
+/// The segment for `s`, none when `s` is `unsendable`: what [`seg`] writes.
+#[verus_spec(r =>
+    ensures
+        r is Some <==> !unsendable(s@),
+        r is Some ==> r->Some_0@ == seg_spec(s@) && !is_dot_segment(r->Some_0@) && r->Some_0@.len()
+            > 0,
+        r is Some ==> forall|k: int| 0 <= k < r->Some_0@.len() ==> #[trigger] r->Some_0@[k] < 0x80,
+)]
+fn segment_bytes(s: &[u8]) -> Option<Vec<u8>> {
+    proof! {
+        lemma_dot_segment(s@);
+    }
+    if s.is_empty() || (s.len() == 1 && s[0] == 46) || (s.len() == 2 && s[0] == 46 && s[1] == 46) {
+        proof! {
+            if s.len() == 1 {
+                assert(s@ =~= seq![46u8]);
+            }
+            if s.len() == 2 {
+                assert(s@ =~= seq![46u8, 46u8]);
+            }
+        }
+        return None;
+    }
+    proof! {
+        assert(s@ != seq![46u8]) by {
+            if s@ == seq![46u8] {
+                assert(s.len() == 1 && s@[0] == 46u8);
+            }
+        }
+        assert(s@ != seq![46u8, 46u8]) by {
+            if s@ == seq![46u8, 46u8] {
+                assert(s.len() == 2 && s@[0] == 46u8 && s@[1] == 46u8);
+            }
+        }
+        lemma_encoded_len(s@);
+    }
+    Some(encode_bytes(s))
+}
+
+/// `dot_units` of `u[lo..hi]`.
+#[verus_spec(r =>
+    requires
+        lo <= hi <= u.len(),
+    ensures
+        r is Some ==> dot_units(u@.subrange(lo as int, hi as int)) == Some(r->Some_0 as nat),
+        r is None ==> dot_units(u@.subrange(lo as int, hi as int)) is None,
+)]
+fn dot_units_of(u: &[u8], lo: usize, hi: usize) -> Option<usize> {
+    let mut i = lo;
+    let mut n: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            lo <= i <= hi <= u.len(),
+            n <= i - lo,
+            dot_units(u@.subrange(lo as int, hi as int)) == plus(
+                n as nat,
+                dot_units(u@.subrange(i as int, hi as int)),
+            ),
+        decreases hi - i,
+    ))]
+    while i < hi {
+        proof_decl! { let ghost rest = u@.subrange(i as int, hi as int); }
+        if u[i] == 46 {
+            proof! {
+                assert(rest[0] == 46u8);
+                assert(rest.skip(1) =~= u@.subrange(i as int + 1, hi as int));
+            }
+            i += 1;
+            n += 1;
+        } else if hi - i >= 3 && u[i] == 37 && u[i + 1] == 50 && (u[i + 2] == 69 || u[i + 2] == 101)
+        {
+            proof! {
+                assert(rest[0] == 37u8 && rest[1] == 50u8 && (rest[2] == 69u8 || rest[2] == 101u8));
+                assert(rest.skip(3) =~= u@.subrange(i as int + 3, hi as int));
+            }
+            i += 3;
+            n += 1;
+        } else {
+            proof! {
+                assert(rest[0] == u@[i as int]);
+                if rest.len() >= 3 {
+                    assert(rest[1] == u@[i + 1] && rest[2] == u@[i + 2]);
+                }
+            }
+            return None;
+        }
+    }
+    proof! {
+        assert(u@.subrange(i as int, hi as int) =~= Seq::<u8>::empty());
+    }
+    Some(n)
+}
+
+/// Whether `u[lo..hi]` is a dot segment.
+#[verus_spec(r =>
+    requires
+        lo <= hi <= u.len(),
+    ensures
+        r == is_dot_segment(u@.subrange(lo as int, hi as int)),
+)]
+fn is_dot_at(u: &[u8], lo: usize, hi: usize) -> bool {
+    match dot_units_of(u, lo, hi) {
+        Some(n) => n == 1 || n == 2,
+        None => false,
+    }
+}
+
+/// Whether the URL text `url` has a `.` or `..` segment in its path, written
+/// `%2e` too, either case (`refused`): the transport refuses such a request.
+/// The query and the fragment are not the path.
+#[expect(
+    clippy::too_many_lines,
+    reason = "most of its lines are the proof's ghost steps"
+)]
+#[verus_spec(r => ensures r == refused(url@))]
+pub fn has_dot_segment(url: &[u8]) -> bool {
+    let n = url.len();
+    // The scheme ends at the first `://`.
+    let mut i: usize = 0;
+    let mut found = false;
+    proof! {
+        assert(url@.skip(0) =~= url@);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= n == url.len(),
+            after_scheme(url@) == after_scheme(url@.skip(i as int)),
+            found ==> i + 3 <= n && url@[i as int] == 58u8 && url@[i + 1] == 47u8 && url@[i + 2]
+                == 47u8,
+        decreases n - i + if found { 0int } else { 1int },
+    ))]
+    while !found && i < n && n - i >= 3 {
+        if url[i] == 58 && url[i + 1] == 47 && url[i + 2] == 47 {
+            found = true;
+        } else {
+            proof! {
+                let rest = url@.skip(i as int);
+                assert(rest[0] == url@[i as int] && rest[1] == url@[i + 1] && rest[2] == url@[i + 2]);
+                assert(rest.skip(1) =~= url@.skip(i as int + 1));
+            }
+            i += 1;
+        }
+    }
+    if !found {
+        return false;
+    }
+    proof! {
+        let rest = url@.skip(i as int);
+        assert(rest[0] == url@[i as int] && rest[1] == url@[i + 1] && rest[2] == url@[i + 2]);
+        assert(rest.skip(3) =~= url@.skip(i as int + 3));
+    }
+    // The authority ends at the first separator.
+    let mut j = i + 3;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i + 3 <= j <= n == url.len(),
+            after_scheme(url@) == Some(url@.skip(i as int + 3)),
+            after_authority(url@.skip(i as int + 3)) == after_authority(url@.skip(j as int)),
+        decreases n - j,
+    ))]
+    while j < n && !(url[j] == 63 || url[j] == 35) && !(url[j] == 47 || url[j] == 92) {
+        proof! {
+            assert(url@.skip(j as int).skip(1) =~= url@.skip(j as int + 1));
+        }
+        j += 1;
+    }
+    if j == n || url[j] == 63 || url[j] == 35 {
+        return false;
+    }
+    proof! {
+        assert(url@.skip(j as int)[0] == url@[j as int]);
+    }
+    proof_decl! { let ghost path = url@.skip(j as int + 1); }
+    proof! { assert(path_of(url@) == Some(path)); }
+    // Each segment of the path, up to its end.
+    let mut start = j + 1;
+    let mut k = j + 1;
+    proof_decl! { let ghost mut done: Seq<Seq<u8>> = Seq::empty(); }
+    proof! {
+        assert(url@.subrange(start as int, k as int) =~= Seq::<u8>::empty());
+        assert(url@.skip(k as int) =~= path);
+        assert(segments(path) =~= done + pieces(url@.skip(k as int), url@.subrange(start as int, k as int)));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            j + 1 <= start <= k <= n == url.len(),
+            path == url@.skip(j as int + 1),
+            path_of(url@) == Some(path),
+            segments(path) == done + pieces(url@.skip(k as int), url@.subrange(start as int, k as int)),
+            forall|d: int| 0 <= d < done.len() ==> !is_dot_segment(#[trigger] done[d]),
+        decreases n - k,
+    ))]
+    while k < n && !(url[k] == 63 || url[k] == 35) {
+        proof_decl! { let ghost rest = url@.skip(k as int); }
+        proof_decl! { let ghost cur = url@.subrange(start as int, k as int); }
+        proof! {
+            assert(rest[0] == url@[k as int]);
+            assert(rest.skip(1) =~= url@.skip(k as int + 1));
+            assert(cur.push(url@[k as int]) =~= url@.subrange(start as int, k as int + 1));
+        }
+        if url[k] == 47 || url[k] == 92 {
+            proof! {
+                assert(pieces(rest, cur) == seq![cur] + pieces(url@.skip(k as int + 1), Seq::empty()));
+                assert(url@.subrange(k as int + 1, k as int + 1) =~= Seq::<u8>::empty());
+            }
+            if is_dot_at(url, start, k) {
+                proof! {
+                    let segs = segments(path);
+                    assert(pieces(rest, cur)[0] == cur);
+                    assert(segs[done.len() as int] == cur);
+                    assert(is_dot_segment(segs[done.len() as int]));
+                    let w = done.len() as int;
+                    assert(0 <= w < segs.len() && is_dot_segment(segs[w]));
+                    lemma_witness(segs, w);
+                    assert(refused(url@));
+                }
+                return true;
+            }
+            proof! {
+                assert(segments(path) =~= done.push(cur) + pieces(
+                    url@.skip(k as int + 1),
+                    url@.subrange(k as int + 1, k as int + 1),
+                ));
+                done = done.push(cur);
+            }
+            start = k + 1;
+        }
+        k += 1;
+    }
+    proof_decl! { let ghost cur = url@.subrange(start as int, k as int); }
+    proof! {
+        let rest = url@.skip(k as int);
+        if k < n {
+            assert(rest[0] == url@[k as int]);
+        }
+        assert(pieces(rest, cur) == seq![cur]);
+        assert(segments(path) =~= done.push(cur));
+    }
+    let last = is_dot_at(url, start, k);
+    proof! {
+        let segs = segments(path);
+        if last {
+            assert(segs[done.len() as int] == cur);
+        } else {
+            assert forall|x: int| 0 <= x < segs.len() implies !is_dot_segment(#[trigger] segs[x]) by {
+                if x < done.len() {
+                    assert(segs[x] == done[x]);
+                } else {
+                    assert(segs[x] == cur);
+                }
+            }
+        }
+    }
+    last
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 // ---- The bytes ----
@@ -173,104 +534,6 @@ pub open spec fn plain(x: Seq<u8>) -> bool {
 /// No byte of `x` ends a path.
 pub open spec fn path_only(x: Seq<u8>) -> bool {
     forall|k: int| 0 <= k < x.len() ==> !is_stop(#[trigger] x[k])
-}
-
-/// The encoder: each byte of `s` as `chunk` writes it, `.` and `..` aside
-/// (`seg_spec`).
-#[expect(
-    clippy::vec_init_then_push,
-    clippy::manual_range_contains,
-    reason = "Verus has no vec! of bytes to put here, and reads comparisons, not Range::contains"
-)]
-fn encode_bytes(s: &[u8]) -> (out: Vec<u8>)
-    ensures
-        out@ == seg_spec(s@),
-        forall|k: int| 0 <= k < out.len() ==> out@[k] < 0x80,
-{
-    if s.len() == 1 && s[0] == 46 {
-        let mut out = Vec::new();
-        out.push(37);
-        out.push(50);
-        out.push(69);
-        proof {
-            assert(s@ =~= seq![46u8]);
-            assert(out@ =~= seq![37u8, 50u8, 69u8]);
-        }
-        return out;
-    }
-    if s.len() == 2 && s[0] == 46 && s[1] == 46 {
-        let mut out = Vec::new();
-        out.push(37);
-        out.push(50);
-        out.push(69);
-        out.push(37);
-        out.push(50);
-        out.push(69);
-        proof {
-            assert(s@ =~= seq![46u8, 46u8]);
-            assert(out@ =~= seq![37u8, 50u8, 69u8, 37u8, 50u8, 69u8]);
-        }
-        return out;
-    }
-    let mut out: Vec<u8> = Vec::new();
-    let mut i = 0;
-    while i < s.len()
-        invariant
-            0 <= i <= s.len(),
-            out@ == encoded(s@.take(i as int)),
-            forall|k: int| 0 <= k < out.len() ==> out@[k] < 0x80,
-        decreases s.len() - i,
-    {
-        let b = s[i];
-        let ghost before = out@;
-        proof {
-            assert(s@.take(i as int + 1).drop_last() =~= s@.take(i as int));
-            assert(s@.take(i as int + 1).last() == b);
-        }
-        if b < 0x20 || b >= 0x7f || b == 0x20 || b == 0x22 || b == 0x23 || b == 0x3c || b == 0x3e
-            || b == 0x3f || b == 0x60 || b == 0x7b || b == 0x7d || b == 0x2f || b == 0x5c || b
-            == 0x25 {
-            out.push(37);
-            out.push(hex_digit(b / 16));
-            out.push(hex_digit(b % 16));
-        } else {
-            out.push(b);
-        }
-        proof {
-            assert(out@ =~= before + chunk(b));
-            assert(encoded(s@.take(i as int + 1)) == encoded(s@.take(i as int)) + chunk(b));
-        }
-        i += 1;
-    }
-    proof {
-        assert(s@.take(s.len() as int) =~= s@);
-        // `.` and `..` were taken above; the others are `encoded`.
-        assert(s@ != seq![46u8]) by {
-            if s@ == seq![46u8] {
-                assert(s.len() == 1 && s@[0] == 46u8);
-            }
-        }
-        assert(s@ != seq![46u8, 46u8]) by {
-            if s@ == seq![46u8, 46u8] {
-                assert(s.len() == 2 && s@[0] == 46u8 && s@[1] == 46u8);
-            }
-        }
-    }
-    out
-}
-
-/// The uppercase hexadecimal digit of `n`, below 16 (`hex`).
-fn hex_digit(n: u8) -> (r: u8)
-    requires
-        n < 16,
-    ensures
-        r == hex(n),
-{
-    if n < 10 {
-        48 + n
-    } else {
-        55 + n
-    }
 }
 
 // ---- What the encoder writes ----
@@ -684,44 +947,6 @@ pub open spec fn unsendable(s: Seq<u8>) -> bool {
     s.len() == 0 || s == seq![46u8] || s == seq![46u8, 46u8]
 }
 
-/// The segment for `s`, none when `s` is `unsendable`: what [`seg`] writes.
-fn segment_bytes(s: &[u8]) -> (r: Option<Vec<u8>>)
-    ensures
-        r is Some <==> !unsendable(s@),
-        r is Some ==> r->Some_0@ == seg_spec(s@) && !is_dot_segment(r->Some_0@) && r->Some_0@.len()
-            > 0,
-        r is Some ==> forall|k: int| 0 <= k < r->Some_0@.len() ==> #[trigger] r->Some_0@[k] < 0x80,
-{
-    proof {
-        lemma_dot_segment(s@);
-    }
-    if s.is_empty() || (s.len() == 1 && s[0] == 46) || (s.len() == 2 && s[0] == 46 && s[1] == 46) {
-        proof {
-            if s.len() == 1 {
-                assert(s@ =~= seq![46u8]);
-            }
-            if s.len() == 2 {
-                assert(s@ =~= seq![46u8, 46u8]);
-            }
-        }
-        return None;
-    }
-    proof {
-        assert(s@ != seq![46u8]) by {
-            if s@ == seq![46u8] {
-                assert(s.len() == 1 && s@[0] == 46u8);
-            }
-        }
-        assert(s@ != seq![46u8, 46u8]) by {
-            if s@ == seq![46u8, 46u8] {
-                assert(s.len() == 2 && s@[0] == 46u8 && s@[1] == 46u8);
-            }
-        }
-        lemma_encoded_len(s@);
-    }
-    Some(encode_bytes(s))
-}
-
 /// An encoding is at least as long as the text.
 proof fn lemma_encoded_len(s: Seq<u8>)
     ensures
@@ -787,215 +1012,6 @@ pub open spec fn plus(n: nat, o: Option<nat>) -> Option<nat> {
         Some(m) => Some(n + m),
         None => None,
     }
-}
-
-/// `dot_units` of `u[lo..hi]`.
-fn dot_units_of(u: &[u8], lo: usize, hi: usize) -> (r: Option<usize>)
-    requires
-        lo <= hi <= u.len(),
-    ensures
-        r is Some ==> dot_units(u@.subrange(lo as int, hi as int)) == Some(r->Some_0 as nat),
-        r is None ==> dot_units(u@.subrange(lo as int, hi as int)) is None,
-{
-    let mut i = lo;
-    let mut n: usize = 0;
-    while i < hi
-        invariant
-            lo <= i <= hi <= u.len(),
-            n <= i - lo,
-            dot_units(u@.subrange(lo as int, hi as int)) == plus(
-                n as nat,
-                dot_units(u@.subrange(i as int, hi as int)),
-            ),
-        decreases hi - i,
-    {
-        let ghost rest = u@.subrange(i as int, hi as int);
-        if u[i] == 46 {
-            proof {
-                assert(rest[0] == 46u8);
-                assert(rest.skip(1) =~= u@.subrange(i as int + 1, hi as int));
-            }
-            i += 1;
-            n += 1;
-        } else if hi - i >= 3 && u[i] == 37 && u[i + 1] == 50 && (u[i + 2] == 69 || u[i + 2] == 101) {
-            proof {
-                assert(rest[0] == 37u8 && rest[1] == 50u8 && (rest[2] == 69u8 || rest[2] == 101u8));
-                assert(rest.skip(3) =~= u@.subrange(i as int + 3, hi as int));
-            }
-            i += 3;
-            n += 1;
-        } else {
-            proof {
-                assert(rest[0] == u@[i as int]);
-                if rest.len() >= 3 {
-                    assert(rest[1] == u@[i + 1] && rest[2] == u@[i + 2]);
-                }
-            }
-            return None;
-        }
-    }
-    proof {
-        assert(u@.subrange(i as int, hi as int) =~= Seq::<u8>::empty());
-    }
-    Some(n)
-}
-
-/// Whether `u[lo..hi]` is a dot segment.
-fn is_dot_at(u: &[u8], lo: usize, hi: usize) -> (r: bool)
-    requires
-        lo <= hi <= u.len(),
-    ensures
-        r == is_dot_segment(u@.subrange(lo as int, hi as int)),
-{
-    match dot_units_of(u, lo, hi) {
-        Some(n) => n == 1 || n == 2,
-        None => false,
-    }
-}
-
-/// Whether the URL text `url` has a `.` or `..` segment in its path, written
-/// `%2e` too, either case (`refused`): the transport refuses such a request.
-/// The query and the fragment are not the path.
-#[expect(clippy::too_many_lines, reason = "most of its lines are the proof's ghost steps")]
-pub fn has_dot_segment(url: &[u8]) -> (r: bool)
-    ensures
-        r == refused(url@),
-{
-    let n = url.len();
-    // The scheme ends at the first `://`.
-    let mut i: usize = 0;
-    let mut found = false;
-    proof {
-        assert(url@.skip(0) =~= url@);
-    }
-    while !found && i < n && n - i >= 3
-        invariant
-            i <= n == url.len(),
-            after_scheme(url@) == after_scheme(url@.skip(i as int)),
-            found ==> i + 3 <= n && url@[i as int] == 58u8 && url@[i + 1] == 47u8 && url@[i + 2]
-                == 47u8,
-        decreases n - i + if found { 0int } else { 1int },
-    {
-        if url[i] == 58 && url[i + 1] == 47 && url[i + 2] == 47 {
-            found = true;
-        } else {
-            proof {
-                let rest = url@.skip(i as int);
-                assert(rest[0] == url@[i as int] && rest[1] == url@[i + 1] && rest[2] == url@[i + 2]);
-                assert(rest.skip(1) =~= url@.skip(i as int + 1));
-            }
-            i += 1;
-        }
-    }
-    if !found {
-        return false;
-    }
-    proof {
-        let rest = url@.skip(i as int);
-        assert(rest[0] == url@[i as int] && rest[1] == url@[i + 1] && rest[2] == url@[i + 2]);
-        assert(rest.skip(3) =~= url@.skip(i as int + 3));
-    }
-    // The authority ends at the first separator.
-    let mut j = i + 3;
-    while j < n && !(url[j] == 63 || url[j] == 35) && !(url[j] == 47 || url[j] == 92)
-        invariant
-            i + 3 <= j <= n == url.len(),
-            after_scheme(url@) == Some(url@.skip(i as int + 3)),
-            after_authority(url@.skip(i as int + 3)) == after_authority(url@.skip(j as int)),
-        decreases n - j,
-    {
-        proof {
-            assert(url@.skip(j as int).skip(1) =~= url@.skip(j as int + 1));
-        }
-        j += 1;
-    }
-    if j == n || url[j] == 63 || url[j] == 35 {
-        return false;
-    }
-    proof {
-        assert(url@.skip(j as int)[0] == url@[j as int]);
-    }
-    let ghost path = url@.skip(j as int + 1);
-    assert(path_of(url@) == Some(path));
-    // Each segment of the path, up to its end.
-    let mut start = j + 1;
-    let mut k = j + 1;
-    let ghost mut done: Seq<Seq<u8>> = Seq::empty();
-    proof {
-        assert(url@.subrange(start as int, k as int) =~= Seq::<u8>::empty());
-        assert(url@.skip(k as int) =~= path);
-        assert(segments(path) =~= done + pieces(url@.skip(k as int), url@.subrange(start as int, k as int)));
-    }
-    while k < n && !(url[k] == 63 || url[k] == 35)
-        invariant
-            j + 1 <= start <= k <= n == url.len(),
-            path == url@.skip(j as int + 1),
-            path_of(url@) == Some(path),
-            segments(path) == done + pieces(url@.skip(k as int), url@.subrange(start as int, k as int)),
-            forall|d: int| 0 <= d < done.len() ==> !is_dot_segment(#[trigger] done[d]),
-        decreases n - k,
-    {
-        let ghost rest = url@.skip(k as int);
-        let ghost cur = url@.subrange(start as int, k as int);
-        proof {
-            assert(rest[0] == url@[k as int]);
-            assert(rest.skip(1) =~= url@.skip(k as int + 1));
-            assert(cur.push(url@[k as int]) =~= url@.subrange(start as int, k as int + 1));
-        }
-        if url[k] == 47 || url[k] == 92 {
-            proof {
-                assert(pieces(rest, cur) == seq![cur] + pieces(url@.skip(k as int + 1), Seq::empty()));
-                assert(url@.subrange(k as int + 1, k as int + 1) =~= Seq::<u8>::empty());
-            }
-            if is_dot_at(url, start, k) {
-                proof {
-                    let segs = segments(path);
-                    assert(pieces(rest, cur)[0] == cur);
-                    assert(segs[done.len() as int] == cur);
-                    assert(is_dot_segment(segs[done.len() as int]));
-                    let w = done.len() as int;
-                    assert(0 <= w < segs.len() && is_dot_segment(segs[w]));
-                    lemma_witness(segs, w);
-                    assert(refused(url@));
-                }
-                return true;
-            }
-            proof {
-                assert(segments(path) =~= done.push(cur) + pieces(
-                    url@.skip(k as int + 1),
-                    url@.subrange(k as int + 1, k as int + 1),
-                ));
-                done = done.push(cur);
-            }
-            start = k + 1;
-        }
-        k += 1;
-    }
-    let ghost cur = url@.subrange(start as int, k as int);
-    proof {
-        let rest = url@.skip(k as int);
-        if k < n {
-            assert(rest[0] == url@[k as int]);
-        }
-        assert(pieces(rest, cur) == seq![cur]);
-        assert(segments(path) =~= done.push(cur));
-    }
-    let last = is_dot_at(url, start, k);
-    proof {
-        let segs = segments(path);
-        if last {
-            assert(segs[done.len() as int] == cur);
-        } else {
-            assert forall|x: int| 0 <= x < segs.len() implies !is_dot_segment(#[trigger] segs[x]) by {
-                if x < done.len() {
-                    assert(segs[x] == done[x]);
-                } else {
-                    assert(segs[x] == cur);
-                }
-            }
-        }
-    }
-    last
 }
 
 /// A dot segment of `segs` at `w` is one of its dot segments.

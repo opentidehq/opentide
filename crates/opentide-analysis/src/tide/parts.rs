@@ -28,9 +28,8 @@ use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::{encode_utf8, encode_utf8_concat};
 
-verus! {
-
 /// A region of an assembled [`crate::tide::InjectedQuery`]'s text.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InjectionPart {
     /// Byte range in `inner`.
@@ -43,6 +42,393 @@ pub struct InjectionPart {
     /// it gets no token, no cursor, and no finding of its own.
     pub synthetic: bool,
 }
+
+/// Whether two field paths are the same. It only decides whether two parts
+/// next to each other merge into one, so no contract rests on its answer.
+/// Trusted: docs/internal/proofs.md.
+#[verus_verify(external_body)]
+fn same_path(a: &Vec<String>, b: &[String]) -> bool {
+    a.as_slice() == b
+}
+
+/// A field path, copied. Trusted: docs/internal/proofs.md.
+#[verus_verify(external_body)]
+fn copy_path(path: &[String]) -> Vec<String> {
+    path.to_vec()
+}
+
+/// The assembled text and its map, built part by part.
+///
+/// Proved: the map has one entry per byte of the text, and the parts are
+/// sorted, disjoint and cover the text (`parts_wf`), after any sequence of
+/// pushes.
+#[verus_verify]
+#[derive(Debug)]
+pub struct Builder {
+    text: String,
+    map: Vec<usize>,
+    parts: Vec<InjectionPart>,
+}
+
+#[verus_verify]
+impl Builder {
+    /// An empty text.
+    #[must_use]
+    #[verus_spec(r => ensures r.map_view().len() == 0, r.parts_view().len() == 0)]
+    pub fn new() -> Self {
+        Self {
+            text: String::new(),
+            map: Vec::new(),
+            parts: Vec::new(),
+        }
+    }
+
+    /// The text, its map (one entry per byte of the text) and its parts.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.1@ == self.map_view(),
+            r.1@.len() == encode_utf8(r.0@).len(),
+            r.2@ == self.parts_view(),
+            parts_wf(r.2@, r.1@.len() as int),
+    )]
+    pub fn into_parts(self) -> (String, Vec<usize>, Vec<InjectionPart>) {
+        proof! {
+            use_type_invariant(&self);
+        }
+        (self.text, self.map, self.parts)
+    }
+
+    /// The text `s`, whose bytes come from the source bytes `map`, as the
+    /// field `path`'s (`synthetic` for text deploy writes). Merges with the
+    /// part before it when that is the same field. An empty `s` adds no part.
+    ///
+    /// `map` has one entry per byte of `s`; a shorter one is filled up with its
+    /// last entry (the previous text's, if it is empty), a longer one is cut.
+    #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the proof that the parts stay in order and cover the text is most of it"
+    )]
+    #[verus_spec(r => ensures r.map_view().len() == self.map_view().len() + encode_utf8(s@).len())]
+    pub fn push(self, s: &str, map: &[usize], path: &[String], synthetic: bool) -> Self {
+        proof! {
+            use_type_invariant(&self);
+        }
+        proof_decl! { let ghost before = self.text@; }
+        proof_decl! { let ghost parts0 = self.parts@; }
+        let mut text = self.text;
+        let mut all = self.map;
+        let parts = self.parts;
+        let start = all.len();
+        #[expect(
+            clippy::needless_as_bytes,
+            reason = "`s.len()` has no exact spec in vstd, the slice's does"
+        )]
+        let n = s.as_bytes().len();
+        proof! {
+            assert(parts@ == parts0);
+            assert(parts_wf(parts0, start as int));
+        }
+        text.push_str(s);
+        proof! {
+            encode_utf8_concat(before, s@);
+            assert(s.spec_bytes() == encode_utf8(s@));
+            assert(text@ == before + s@);
+        }
+        let given = map.len();
+        if given != n {
+            // a map of another length than its text: filled up or cut
+            note_repair();
+        }
+        let fill = if given > 0 {
+            map[given - 1]
+        } else if start > 0 {
+            all[start - 1]
+        } else {
+            0
+        };
+        all.reserve(n);
+        let mut k: usize = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= n,
+                all@.len() == start + k,
+            decreases n - k,
+        ))]
+        while k < n {
+            let v = if k < map.len() { map[k] } else { fill };
+            all.push(v);
+            k += 1;
+        }
+        if n == 0 {
+            proof! {
+                assert(all@.len() == start);
+                assert forall|o: int| 0 <= o < all@.len() implies #[trigger] covered(parts@, o) by {
+                    assert(covered(parts0, o));
+                }
+            }
+            return Self {
+                text,
+                map: all,
+                parts,
+            };
+        }
+        let total = all.len();
+        let mut parts = parts;
+        proof_decl! { let ghost old_parts = parts@; }
+        let held = parts.len();
+        let merge = held > 0 && {
+            let last = &parts[held - 1];
+            last.synthetic == synthetic && last.end == start && same_path(&last.field_path, path)
+        };
+        if merge {
+            proof_decl! { let ghost at = (parts.len() - 1) as int; }
+            let mut last = parts.pop().unwrap_or(unreachable_part());
+            last.end = total;
+            parts.push(last);
+            proof! {
+                assert(parts@.len() == old_parts.len());
+                assert(old_parts[at].end <= start);
+                assert forall|i: int| 0 <= i < parts@.len() implies (#[trigger] parts@[i]).start
+                    < parts@[i].end && parts@[i].end <= total by {
+                    if i == at {
+                        assert(parts@[i].start == old_parts[i].start);
+                    } else {
+                        assert(parts@[i] == old_parts[i]);
+                    }
+                }
+                assert forall|i: int, j: int| 0 <= i < j < parts@.len() implies (
+                #[trigger] parts@[i]).end <= (#[trigger] parts@[j]).start by {
+                    if i == at || j == at {
+                        assert(parts@[j].start == old_parts[j].start);
+                        assert(parts@[i].end <= start || i == at);
+                    }
+                    assert(parts@[j].start == old_parts[j].start);
+                    if i != at {
+                        assert(parts@[i] == old_parts[i]);
+                    }
+                }
+                assert forall|o: int| 0 <= o < total implies #[trigger] covered(parts@, o) by {
+                    if o < start {
+                        assert(covered(old_parts, o));
+                        let i = choose|i: int|
+                            0 <= i < old_parts.len() && (#[trigger] old_parts[i]).start <= o && o
+                                < old_parts[i].end;
+                        if i == at {
+                            assert(parts@[i].end == total);
+                        } else {
+                            assert(parts@[i] == old_parts[i]);
+                        }
+                        assert(parts@[i].start <= o && o < parts@[i].end);
+                    } else {
+                        assert(old_parts[at].end <= start);
+                        assert(parts@[at].start == old_parts[at].start);
+                    }
+                }
+            };
+        } else {
+            parts.push(InjectionPart {
+                start,
+                end: total,
+                field_path: copy_path(path),
+                synthetic,
+            });
+            proof! {
+                let last = old_parts.len() as int;
+                assert(parts@[last].start == start);
+                assert forall|i: int| 0 <= i < parts@.len() implies (#[trigger] parts@[i]).start
+                    < parts@[i].end && parts@[i].end <= total by {
+                    if i < last {
+                        assert(parts@[i] == old_parts[i]);
+                    }
+                }
+                assert forall|i: int, j: int| 0 <= i < j < parts@.len() implies (
+                #[trigger] parts@[i]).end <= (#[trigger] parts@[j]).start by {
+                    if j == last {
+                        assert(parts@[i] == old_parts[i]);
+                    } else {
+                        assert(parts@[i] == old_parts[i]);
+                        assert(parts@[j] == old_parts[j]);
+                    }
+                }
+                assert forall|o: int| 0 <= o < total implies #[trigger] covered(parts@, o) by {
+                    if o < start {
+                        assert(covered(old_parts, o));
+                        let i = choose|i: int|
+                            0 <= i < old_parts.len() && (#[trigger] old_parts[i]).start <= o && o
+                                < old_parts[i].end;
+                        assert(parts@[i] == old_parts[i]);
+                    }
+                }
+            };
+        }
+        Self {
+            text,
+            map: all,
+            parts,
+        }
+    }
+}
+
+/// A part, where `Vec::pop` of a non-empty vector gave none: never reached.
+#[verus_verify]
+fn unreachable_part() -> InjectionPart {
+    InjectionPart {
+        start: 0,
+        end: 0,
+        field_path: Vec::new(),
+        synthetic: true,
+    }
+}
+
+/// The index of the part holding text byte `offset`: the first part that does,
+/// else, right after the text's end, the last written part that ends at
+/// `offset` (where the cursor is while its last line is typed).
+///
+/// Proved: on parts that cover a text, every offset inside it is in the one
+/// part it is in, and nowhere else; just past its end is the last part
+/// when it is written; further, none.
+#[verus_spec(r =>
+    ensures
+        r matches Some(i) ==> i < parts@.len(),
+        (exists|i: int| 0 <= i < parts@.len() && holds(#[trigger] parts@[i], offset as int))
+            ==> (r matches Some(i) && holds(parts@[i as int], offset as int) && forall|j: int|
+            0 <= j < i ==> !holds(#[trigger] parts@[j], offset as int)),
+        (forall|i: int| 0 <= i < parts@.len() ==> !holds(#[trigger] parts@[i], offset as int))
+            ==> match r {
+            Some(i) => parts@[i as int].end == offset && !parts@[i as int].synthetic,
+            None => forall|j: int|
+                0 <= j < parts@.len() ==> !((#[trigger] parts@[j]).end == offset
+                    && !parts@[j].synthetic),
+        },
+)]
+pub fn part_at(parts: &[InjectionPart], offset: usize) -> Option<usize> {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= parts@.len(),
+            forall|j: int| 0 <= j < i ==> !holds(#[trigger] parts@[j], offset as int),
+        decreases parts.len() - i,
+    ))]
+    while i < parts.len() {
+        if parts[i].start <= offset && offset < parts[i].end {
+            return Some(i);
+        }
+        i += 1;
+    }
+    let mut j = parts.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            j <= parts@.len(),
+            forall|i: int| 0 <= i < parts@.len() ==> !holds(#[trigger] parts@[i], offset as int),
+            forall|k: int|
+                j <= k < parts@.len() ==> !((#[trigger] parts@[k]).end == offset
+                    && !parts@[k].synthetic),
+        decreases j,
+    ))]
+    while j > 0 {
+        j -= 1;
+        if parts[j].end == offset && !parts[j].synthetic {
+            return Some(j);
+        }
+    }
+    None
+}
+
+/// The source spans an assembled injection's own text covers: its written
+/// parts, each from the source of its first byte to the end of what produced
+/// its last, or, for a text of one scalar (no parts), `host_span`.
+///
+/// Proved: no panic and no index out of bounds, for any parts and any map
+/// (a part past the map is skipped); on parts that cover the map's text each
+/// written part gives exactly one span.
+#[verus_spec(r =>
+    ensures
+        parts@.len() == 0 ==> r@.len() == 1 && r@[0] == host_span,
+        parts@.len() > 0 ==> r@.len() <= count_written(parts@),
+        parts@.len() > 0 && parts_wf(parts@, map@.len() as int) ==> r@.len() == count_written(
+            parts@,
+        ),
+        parts@.len() > 0 && parts_wf(parts@, map@.len() as int) ==> forall|k: int|
+            #![trigger r@[k]]
+            0 <= k < r@.len() ==> exists|i: int|
+                0 <= i < parts@.len() && written(#[trigger] parts@[i]) && r@[k].start
+                    == map@[parts@[i].start as int],
+)]
+pub fn host_spans(
+    parts: &[InjectionPart],
+    map: &[usize],
+    escapes: &[ByteSpan],
+    host_span: ByteSpan,
+) -> Vec<ByteSpan> {
+    let mut out: Vec<ByteSpan> = Vec::new();
+    let held = parts.len();
+    if held == 0 {
+        out.push(host_span);
+        return out;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= parts@.len(),
+            out@.len() <= count_to(parts@, i as int),
+            parts_wf(parts@, map@.len() as int) ==> out@.len() == count_to(parts@, i as int),
+            parts_wf(parts@, map@.len() as int) ==> forall|k: int|
+                #![trigger out@[k]]
+                0 <= k < out@.len() ==> exists|a: int|
+                    0 <= a < i && written(#[trigger] parts@[a]) && out@[k].start
+                        == map@[parts@[a].start as int],
+        decreases parts.len() - i,
+    ))]
+    while i < parts.len() {
+        let p = &parts[i];
+        proof_decl! { let ghost old_out = out@; }
+        if !p.synthetic && p.end > p.start && p.start < map.len() && p.end <= map.len() {
+            let start = map[p.start];
+            let end = match host_end(map, escapes, p.end - 1) {
+                Some(e) => e,
+                None => host_span.end,
+            };
+            out.push(ByteSpan { start, end });
+        }
+        i += 1;
+        proof! {
+            let last = (i - 1) as int;
+            assert(count_to(parts@, i as int) == count_to(parts@, last) + if written(parts@[last]) {
+                1nat
+            } else {
+                0nat
+            });
+            if parts_wf(parts@, map@.len() as int) {
+                assert(parts@[last].end <= map@.len());
+                if written(parts@[last]) {
+                    assert(out@.len() == old_out.len() + 1);
+                    assert(out@[old_out.len() as int].start == map@[parts@[last].start as int]);
+                }
+                assert forall|k: int| #![trigger out@[k]] 0 <= k < out@.len() implies exists|a: int|
+                    0 <= a < i && written(#[trigger] parts@[a]) && out@[k].start
+                        == map@[parts@[a].start as int] by {
+                    if k < old_out.len() {
+                        assert(out@[k] == old_out[k]);
+                        let a = choose|a: int|
+                            0 <= a < i - 1 && written(#[trigger] parts@[a]) && old_out[k].start
+                                == map@[parts@[a].start as int];
+                        assert(0 <= a < i && written(parts@[a]) && out@[k].start
+                            == map@[parts@[a].start as int]);
+                    } else {
+                        assert(written(parts@[last]));
+                        assert(out@[k].start == map@[parts@[last].start as int]);
+                    }
+                }
+            }
+        };
+    }
+    out
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// `parts` are the parts of a text of `len` bytes: sorted, disjoint and
 /// covering it.
@@ -94,32 +480,6 @@ pub open spec fn count_written(parts: Seq<InjectionPart>) -> nat {
     count_to(parts, parts.len() as int)
 }
 
-/// Whether two field paths are the same. It only decides whether two parts
-/// next to each other merge into one, so no contract rests on its answer.
-/// Trusted: docs/internal/proofs.md.
-#[verifier::external_body]
-fn same_path(a: &Vec<String>, b: &[String]) -> bool {
-    a.as_slice() == b
-}
-
-/// A field path, copied. Trusted: docs/internal/proofs.md.
-#[verifier::external_body]
-fn copy_path(path: &[String]) -> Vec<String> {
-    path.to_vec()
-}
-
-/// The assembled text and its map, built part by part.
-///
-/// Proved: the map has one entry per byte of the text, and the parts are
-/// sorted, disjoint and cover the text (`parts_wf`), after any sequence of
-/// pushes.
-#[derive(Debug)]
-pub struct Builder {
-    text: String,
-    map: Vec<usize>,
-    parts: Vec<InjectionPart>,
-}
-
 impl Builder {
     /// The map is the text's, and the parts are its parts.
     #[verifier::type_invariant]
@@ -143,31 +503,6 @@ impl Builder {
         self.parts@
     }
 
-    /// An empty text.
-    #[must_use]
-    pub fn new() -> (r: Self)
-        ensures
-            r.map_view().len() == 0,
-            r.parts_view().len() == 0,
-    {
-        Self { text: String::new(), map: Vec::new(), parts: Vec::new() }
-    }
-
-    /// The text, its map (one entry per byte of the text) and its parts.
-    #[must_use]
-    pub fn into_parts(self) -> (r: (String, Vec<usize>, Vec<InjectionPart>))
-        ensures
-            r.1@ == self.map_view(),
-            r.1@.len() == encode_utf8(r.0@).len(),
-            r.2@ == self.parts_view(),
-            parts_wf(r.2@, r.1@.len() as int),
-    {
-        proof {
-            use_type_invariant(&self);
-        }
-        (self.text, self.map, self.parts)
-    }
-
     /// Text deploy writes, all from source byte `host`: each of its bytes
     /// maps onto `host`.
     #[must_use]
@@ -183,221 +518,6 @@ impl Builder {
         let map = vec![host; n];
         self.push(s, &map, path, true)
     }
-
-    /// The text `s`, whose bytes come from the source bytes `map`, as the
-    /// field `path`'s (`synthetic` for text deploy writes). Merges with the
-    /// part before it when that is the same field. An empty `s` adds no part.
-    ///
-    /// `map` has one entry per byte of `s`; a shorter one is filled up with its
-    /// last entry (the previous text's, if it is empty), a longer one is cut.
-    #[must_use]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the proof that the parts stay in order and cover the text is most of it"
-    )]
-    pub fn push(self, s: &str, map: &[usize], path: &[String], synthetic: bool) -> (r: Self)
-        ensures
-            r.map_view().len() == self.map_view().len() + encode_utf8(s@).len(),
-    {
-        proof {
-            use_type_invariant(&self);
-        }
-        let ghost before = self.text@;
-        let ghost parts0 = self.parts@;
-        let mut text = self.text;
-        let mut all = self.map;
-        let parts = self.parts;
-        let start = all.len();
-        #[expect(
-            clippy::needless_as_bytes,
-            reason = "`s.len()` has no exact spec in vstd, the slice's does"
-        )]
-        let n = s.as_bytes().len();
-        proof {
-            assert(parts@ == parts0);
-            assert(parts_wf(parts0, start as int));
-        }
-        text.push_str(s);
-        proof {
-            encode_utf8_concat(before, s@);
-            assert(s.spec_bytes() == encode_utf8(s@));
-            assert(text@ == before + s@);
-        }
-        let given = map.len();
-        if given != n {
-            // a map of another length than its text: filled up or cut
-            note_repair();
-        }
-        let fill = if given > 0 {
-            map[given - 1]
-        } else if start > 0 {
-            all[start - 1]
-        } else {
-            0
-        };
-        all.reserve(n);
-        let mut k: usize = 0;
-        while k < n
-            invariant
-                k <= n,
-                all@.len() == start + k,
-            decreases n - k,
-        {
-            let v = if k < map.len() { map[k] } else { fill };
-            all.push(v);
-            k += 1;
-        }
-        if n == 0 {
-            proof {
-                assert(all@.len() == start);
-                assert forall|o: int| 0 <= o < all@.len() implies #[trigger] covered(parts@, o) by {
-                    assert(covered(parts0, o));
-                }
-            }
-            return Self { text, map: all, parts };
-        }
-        let total = all.len();
-        let mut parts = parts;
-        let ghost old_parts = parts@;
-        let held = parts.len();
-        let merge = held > 0 && {
-            let last = &parts[held - 1];
-            last.synthetic == synthetic && last.end == start && same_path(&last.field_path, path)
-        };
-        if merge {
-            let ghost at = (parts.len() - 1) as int;
-            let mut last = parts.pop().unwrap_or(unreachable_part());
-            last.end = total;
-            parts.push(last);
-            proof {
-                assert(parts@.len() == old_parts.len());
-                assert(old_parts[at].end <= start);
-                assert forall|i: int| 0 <= i < parts@.len() implies (#[trigger] parts@[i]).start
-                    < parts@[i].end && parts@[i].end <= total by {
-                    if i == at {
-                        assert(parts@[i].start == old_parts[i].start);
-                    } else {
-                        assert(parts@[i] == old_parts[i]);
-                    }
-                }
-                assert forall|i: int, j: int| 0 <= i < j < parts@.len() implies (
-                #[trigger] parts@[i]).end <= (#[trigger] parts@[j]).start by {
-                    if i == at || j == at {
-                        assert(parts@[j].start == old_parts[j].start);
-                        assert(parts@[i].end <= start || i == at);
-                    }
-                    assert(parts@[j].start == old_parts[j].start);
-                    if i != at {
-                        assert(parts@[i] == old_parts[i]);
-                    }
-                }
-                assert forall|o: int| 0 <= o < total implies #[trigger] covered(parts@, o) by {
-                    if o < start {
-                        assert(covered(old_parts, o));
-                        let i = choose|i: int|
-                            0 <= i < old_parts.len() && (#[trigger] old_parts[i]).start <= o && o
-                                < old_parts[i].end;
-                        if i == at {
-                            assert(parts@[i].end == total);
-                        } else {
-                            assert(parts@[i] == old_parts[i]);
-                        }
-                        assert(parts@[i].start <= o && o < parts@[i].end);
-                    } else {
-                        assert(old_parts[at].end <= start);
-                        assert(parts@[at].start == old_parts[at].start);
-                    }
-                }
-            };
-        } else {
-            parts.push(InjectionPart { start, end: total, field_path: copy_path(path), synthetic });
-            proof {
-                let last = old_parts.len() as int;
-                assert(parts@[last].start == start);
-                assert forall|i: int| 0 <= i < parts@.len() implies (#[trigger] parts@[i]).start
-                    < parts@[i].end && parts@[i].end <= total by {
-                    if i < last {
-                        assert(parts@[i] == old_parts[i]);
-                    }
-                }
-                assert forall|i: int, j: int| 0 <= i < j < parts@.len() implies (
-                #[trigger] parts@[i]).end <= (#[trigger] parts@[j]).start by {
-                    if j == last {
-                        assert(parts@[i] == old_parts[i]);
-                    } else {
-                        assert(parts@[i] == old_parts[i]);
-                        assert(parts@[j] == old_parts[j]);
-                    }
-                }
-                assert forall|o: int| 0 <= o < total implies #[trigger] covered(parts@, o) by {
-                    if o < start {
-                        assert(covered(old_parts, o));
-                        let i = choose|i: int|
-                            0 <= i < old_parts.len() && (#[trigger] old_parts[i]).start <= o && o
-                                < old_parts[i].end;
-                        assert(parts@[i] == old_parts[i]);
-                    }
-                }
-            };
-        }
-        Self { text, map: all, parts }
-    }
-}
-
-/// A part, where `Vec::pop` of a non-empty vector gave none: never reached.
-fn unreachable_part() -> InjectionPart {
-    InjectionPart { start: 0, end: 0, field_path: Vec::new(), synthetic: true }
-}
-
-/// The index of the part holding text byte `offset`: the first part that does,
-/// else, right after the text's end, the last written part that ends at
-/// `offset` (where the cursor is while its last line is typed).
-///
-/// Proved: on parts that cover a text, every offset inside it is in the one
-/// part it is in, and nowhere else; just past its end is the last part
-/// when it is written; further, none.
-pub fn part_at(parts: &[InjectionPart], offset: usize) -> (r: Option<usize>)
-    ensures
-        r matches Some(i) ==> i < parts@.len(),
-        (exists|i: int| 0 <= i < parts@.len() && holds(#[trigger] parts@[i], offset as int))
-            ==> (r matches Some(i) && holds(parts@[i as int], offset as int) && forall|j: int|
-            0 <= j < i ==> !holds(#[trigger] parts@[j], offset as int)),
-        (forall|i: int| 0 <= i < parts@.len() ==> !holds(#[trigger] parts@[i], offset as int))
-            ==> match r {
-            Some(i) => parts@[i as int].end == offset && !parts@[i as int].synthetic,
-            None => forall|j: int|
-                0 <= j < parts@.len() ==> !((#[trigger] parts@[j]).end == offset
-                    && !parts@[j].synthetic),
-        },
-{
-    let mut i = 0;
-    while i < parts.len()
-        invariant
-            i <= parts@.len(),
-            forall|j: int| 0 <= j < i ==> !holds(#[trigger] parts@[j], offset as int),
-        decreases parts.len() - i,
-    {
-        if parts[i].start <= offset && offset < parts[i].end {
-            return Some(i);
-        }
-        i += 1;
-    }
-    let mut j = parts.len();
-    while j > 0
-        invariant
-            j <= parts@.len(),
-            forall|i: int| 0 <= i < parts@.len() ==> !holds(#[trigger] parts@[i], offset as int),
-            forall|k: int|
-                j <= k < parts@.len() ==> !((#[trigger] parts@[k]).end == offset
-                    && !parts@[k].synthetic),
-        decreases j,
-    {
-        j -= 1;
-        if parts[j].end == offset && !parts[j].synthetic {
-            return Some(j);
-        }
-    }
-    None
 }
 
 /// On parts that cover a text, `part_at` finds the part of every offset
@@ -447,95 +567,6 @@ pub proof fn lemma_part_at_covers(parts: Seq<InjectionPart>, len: int, offset: i
             }
         }
     }
-}
-
-/// The source spans an assembled injection's own text covers: its written
-/// parts, each from the source of its first byte to the end of what produced
-/// its last, or, for a text of one scalar (no parts), `host_span`.
-///
-/// Proved: no panic and no index out of bounds, for any parts and any map
-/// (a part past the map is skipped); on parts that cover the map's text each
-/// written part gives exactly one span.
-pub fn host_spans(
-    parts: &[InjectionPart],
-    map: &[usize],
-    escapes: &[ByteSpan],
-    host_span: ByteSpan,
-) -> (r: Vec<ByteSpan>)
-    ensures
-        parts@.len() == 0 ==> r@.len() == 1 && r@[0] == host_span,
-        parts@.len() > 0 ==> r@.len() <= count_written(parts@),
-        parts@.len() > 0 && parts_wf(parts@, map@.len() as int) ==> r@.len() == count_written(
-            parts@,
-        ),
-        parts@.len() > 0 && parts_wf(parts@, map@.len() as int) ==> forall|k: int|
-            #![trigger r@[k]]
-            0 <= k < r@.len() ==> exists|i: int|
-                0 <= i < parts@.len() && written(#[trigger] parts@[i]) && r@[k].start
-                    == map@[parts@[i].start as int],
-{
-    let mut out: Vec<ByteSpan> = Vec::new();
-    let held = parts.len();
-    if held == 0 {
-        out.push(host_span);
-        return out;
-    }
-    let mut i = 0;
-    while i < parts.len()
-        invariant
-            i <= parts@.len(),
-            out@.len() <= count_to(parts@, i as int),
-            parts_wf(parts@, map@.len() as int) ==> out@.len() == count_to(parts@, i as int),
-            parts_wf(parts@, map@.len() as int) ==> forall|k: int|
-                #![trigger out@[k]]
-                0 <= k < out@.len() ==> exists|a: int|
-                    0 <= a < i && written(#[trigger] parts@[a]) && out@[k].start
-                        == map@[parts@[a].start as int],
-        decreases parts.len() - i,
-    {
-        let p = &parts[i];
-        let ghost old_out = out@;
-        if !p.synthetic && p.end > p.start && p.start < map.len() && p.end <= map.len() {
-            let start = map[p.start];
-            let end = match host_end(map, escapes, p.end - 1) {
-                Some(e) => e,
-                None => host_span.end,
-            };
-            out.push(ByteSpan { start, end });
-        }
-        i += 1;
-        proof {
-            let last = (i - 1) as int;
-            assert(count_to(parts@, i as int) == count_to(parts@, last) + if written(parts@[last]) {
-                1nat
-            } else {
-                0nat
-            });
-            if parts_wf(parts@, map@.len() as int) {
-                assert(parts@[last].end <= map@.len());
-                if written(parts@[last]) {
-                    assert(out@.len() == old_out.len() + 1);
-                    assert(out@[old_out.len() as int].start == map@[parts@[last].start as int]);
-                }
-                assert forall|k: int| #![trigger out@[k]] 0 <= k < out@.len() implies exists|a: int|
-                    0 <= a < i && written(#[trigger] parts@[a]) && out@[k].start
-                        == map@[parts@[a].start as int] by {
-                    if k < old_out.len() {
-                        assert(out@[k] == old_out[k]);
-                        let a = choose|a: int|
-                            0 <= a < i - 1 && written(#[trigger] parts@[a]) && old_out[k].start
-                                == map@[parts@[a].start as int];
-                        assert(0 <= a < i && written(parts@[a]) && out@[k].start
-                            == map@[parts@[a].start as int]);
-                    } else {
-                        assert(written(parts@[last]));
-                        assert(out@[k].start == map@[parts@[last].start as int]);
-                    }
-                }
-            }
-        };
-    }
-    out
 }
 
 } // verus!

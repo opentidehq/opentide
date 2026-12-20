@@ -287,22 +287,24 @@ impl DeclaredDatasets {
     }
 }
 
-verus! {
-
 /// The leftmost occurrence of `needle` in `haystack`: memchr's substring
 /// search, linear in both lengths (`memchr::memmem::find`'s documented
 /// bound). Trusted, not proved: docs/internal/proofs.md.
-#[verifier::external_body]
-pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> (r: Option<usize>)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
     ensures
         match r {
             Some(k) => occurs_at(haystack@, needle@, k as int) && forall|j: int|
                 0 <= j < k ==> !#[trigger] occurs_at(haystack@, needle@, j),
             None => forall|j: int| !#[trigger] occurs_at(haystack@, needle@, j),
         },
-{
+)]
+pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     memchr::memmem::find(haystack, needle)
 }
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The reference match of a glob: `p` is a pattern token by token, `None` a
 /// star that matches any run of bytes (none too) and `Some(b)` the byte `b`

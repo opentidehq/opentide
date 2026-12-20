@@ -13,50 +13,48 @@ use vstd::prelude::*;
 
 use crate::json::{Json, Object};
 
-verus! {
-
 /// Seconds in a UTC day.
+#[verus_verify]
 pub const DAY_SECONDS: i64 = 86_400;
 /// How long before now a day must have ended for its late data to have landed.
+#[verus_verify]
 pub const SETTLE_SECONDS: i64 = 3_600;
 
 /// The earliest instant `jiff` holds, in whole seconds since the epoch
 /// (`Timestamp::MIN`, 9999 BC, within a day of its first midnight): pinned to `jiff` by a test.
+#[verus_verify]
 pub(crate) const MIN_SECONDS: i64 = -377_705_023_201;
 /// The latest instant `jiff` holds, in whole seconds (`Timestamp::MAX` is the
 /// last nanosecond of it, 9999-12-30T22:00:00.999999999Z).
+#[verus_verify]
 pub(crate) const MAX_SECONDS: i64 = 253_402_207_200;
 /// `Timestamp::MIN` in nanoseconds since the epoch.
+#[verus_verify]
 pub(crate) const MIN_NANOS: i128 = -377_705_023_201_000_000_000;
 /// `Timestamp::MAX` in nanoseconds since the epoch.
+#[verus_verify]
 pub(crate) const MAX_NANOS: i128 = 253_402_207_200_999_999_999;
 
 /// A multiple of a day above the earliest instant, added so the division
 /// below runs on a non-negative number, where Rust's `/` is the floor.
+#[verus_verify]
 const MIDNIGHT_SHIFT: i64 = 432_000_000_000;
-
-/// Whether `t` is the last UTC midnight at least [`SETTLE_SECONDS`] before
-/// `now` (all in seconds): a midnight, and in the day's width ending there.
-pub(crate) open spec fn is_settled_midnight(now: int, t: int) -> bool {
-    &&& t % 86_400 == 0
-    &&& now - 3_600 - 86_400 < t
-    &&& t <= now - 3_600
-}
 
 /// The last UTC midnight at least one hour before `now`, in seconds
 /// (`Window::ending_before`'s `to`, before it is held to `jiff`'s range).
 /// Proved: a midnight, and the last one that is at least `SETTLE_SECONDS`
 /// before `now`, for every instant `jiff` holds, read as its whole seconds
 /// (`Timestamp::as_second`, truncated toward zero).
-pub(crate) fn settled_midnight(now: i64) -> (to: i64)
+#[verus_spec(to =>
     requires
         MIN_SECONDS <= now <= MAX_SECONDS,
     ensures
         is_settled_midnight(now as int, to as int),
-{
+)]
+pub(crate) fn settled_midnight(now: i64) -> i64 {
     let shifted = now - SETTLE_SECONDS + MIDNIGHT_SHIFT;
     let days = shifted / DAY_SECONDS;
-    proof {
+    proof! {
         lemma_fundamental_div_mod(shifted as int, 86_400);
         let whole = days as int - 5_000_000;
         lemma_mod_multiples_basic(whole, 86_400);
@@ -76,15 +74,16 @@ pub(crate) fn settled_midnight(now: i64) -> (to: i64)
     clippy::cast_lossless,
     reason = "Verus reasons about `as`, not `From`; each cast is proved to keep its value"
 )]
-pub(crate) fn ending_before_seconds(now: i64, days: u32) -> (r: (i64, i64))
+#[verus_spec(r =>
     requires
         MIN_SECONDS <= now <= MAX_SECONDS,
     ensures
         is_settled_midnight(now as int, r.1 as int),
         r.0 as int == r.1 as int - days as int * 86_400,
-{
+)]
+pub(crate) fn ending_before_seconds(now: i64, days: u32) -> (i64, i64) {
     let to = settled_midnight(now);
-    proof {
+    proof! {
         assert(days as int * 86_400 <= 4_294_967_295 * 86_400) by (nonlinear_arith)
             requires
                 days <= 4_294_967_295u32,
@@ -95,6 +94,7 @@ pub(crate) fn ending_before_seconds(now: i64, days: u32) -> (r: (i64, i64))
 }
 
 /// Where a number of seconds falls against `jiff`'s range.
+#[verus_verify]
 pub(crate) enum Reach {
     /// Before the earliest instant.
     Early,
@@ -105,12 +105,13 @@ pub(crate) enum Reach {
 }
 
 /// Where `seconds` falls: what [`at`] saturates on.
-pub(crate) fn reach(seconds: i64) -> (r: Reach)
+#[verus_spec(r =>
     ensures
         r is Early <==> seconds < MIN_SECONDS,
         r is Late <==> seconds > MAX_SECONDS,
         r is Within <==> MIN_SECONDS <= seconds <= MAX_SECONDS,
-{
+)]
+pub(crate) fn reach(seconds: i64) -> Reach {
     if seconds < MIN_SECONDS {
         Reach::Early
     } else if seconds > MAX_SECONDS {
@@ -128,13 +129,14 @@ pub(crate) fn reach(seconds: i64) -> (r: Reach)
     clippy::cast_possible_wrap,
     reason = "Verus reasons about `as`, not `From`; each cast is proved to keep its value"
 )]
-pub(crate) fn back_nanos(t: i128, by: u128) -> (r: i128)
+#[verus_spec(r =>
     requires
         MIN_NANOS <= t <= MAX_NANOS,
     ensures
         r == if t - (by as int) < MIN_NANOS as int { MIN_NANOS as int } else { t - (by as int) },
         MIN_NANOS <= r <= t,
-{
+)]
+pub(crate) fn back_nanos(t: i128, by: u128) -> i128 {
     if by > (t - MIN_NANOS) as u128 {
         MIN_NANOS
     } else {
@@ -143,6 +145,7 @@ pub(crate) fn back_nanos(t: i128, by: u128) -> (r: i128)
 }
 
 /// Which of three instants [`clamp_pick`] chose.
+#[verus_verify]
 pub(crate) enum Pick {
     /// The first run with data.
     First,
@@ -156,7 +159,7 @@ pub(crate) enum Pick {
 /// `to` (`first.max(from).min(to)`), each as nanoseconds since the epoch.
 /// Proved: it is that clamp, never after `to`, and, for a window that is not
 /// backwards, never before `from`.
-pub(crate) fn clamp_pick(first: i128, from: i128, to: i128) -> (r: Pick)
+#[verus_spec(r =>
     ensures
         ({
             let kept = match r {
@@ -174,7 +177,8 @@ pub(crate) fn clamp_pick(first: i128, from: i128, to: i128) -> (r: Pick)
             &&& from <= to ==> (first <= from ==> kept == from)
             &&& (from <= first <= to) ==> kept == first
         }),
-{
+)]
+pub(crate) fn clamp_pick(first: i128, from: i128, to: i128) -> Pick {
     if first > from {
         if first < to { Pick::First } else { Pick::To }
     } else if from < to {
@@ -185,18 +189,13 @@ pub(crate) fn clamp_pick(first: i128, from: i128, to: i128) -> (r: Pick)
 }
 
 /// Nanoseconds in a UTC day.
+#[verus_verify]
 pub(crate) const DAY_NANOS: i128 = 86_400_000_000_000;
 /// A whole number of days (5 000 000 of them) above the earliest instant, in
 /// nanoseconds, added so the division below runs on a non-negative number,
 /// where Rust's `/` is the floor.
+#[verus_verify]
 const DAY_NANOS_SHIFT: i128 = 432_000_000_000_000_000_000;
-
-/// The UTC calendar day, counted from the epoch, an instant falls on: the
-/// floor of its nanoseconds over a day's. (Spec `/` on `int` rounds down for
-/// a positive divisor.)
-pub(crate) open spec fn day_of(key: int) -> int {
-    key / 86_400_000_000_000
-}
 
 /// The day of an instant, as the exec code reads it: `day_of`, for every
 /// instant `jiff` holds and the one before the earliest.
@@ -204,16 +203,17 @@ pub(crate) open spec fn day_of(key: int) -> int {
     clippy::cast_possible_truncation,
     reason = "Verus reasons about `as`; the day is proved to be within 4.4 million of the epoch"
 )]
-pub(crate) fn day_nanos(key: i128) -> (day: i64)
+#[verus_spec(day =>
     requires
         MIN_NANOS - 1 <= key <= MAX_NANOS,
     ensures
         day as int == day_of(key as int),
         -4_400_000 <= day <= 3_000_000,
-{
+)]
+pub(crate) fn day_nanos(key: i128) -> i64 {
     let shifted = key + DAY_NANOS_SHIFT;
     let whole = shifted / DAY_NANOS;
-    proof {
+    proof! {
         lemma_fundamental_div_mod(shifted as int, 86_400_000_000_000);
         lemma_fundamental_div_mod(key as int, 86_400_000_000_000);
         lemma_fundamental_div_mod_converse(
@@ -233,17 +233,6 @@ pub(crate) fn day_nanos(key: i128) -> (day: i64)
     (whole - 5_000_000) as i64
 }
 
-/// The UTC calendar days a window `[from, to)` touches: from the day of
-/// `from` to the day of its last instant (`to - 1` ns); 0 when `to` is not
-/// after `from`.
-pub(crate) open spec fn spec_calendar_days(from: int, to: int) -> int {
-    if to <= from {
-        0
-    } else {
-        day_of(to - 1) - day_of(from) + 1
-    }
-}
-
 /// `spec_calendar_days` of `[from, to)`, each in nanoseconds since the epoch.
 /// Proved: exactly `day(to - 1) - day(from) + 1`, and at least 1 for a window
 /// that is not empty, so a clipped window, and one whose end is not a
@@ -253,20 +242,21 @@ pub(crate) open spec fn spec_calendar_days(from: int, to: int) -> int {
     clippy::cast_sign_loss,
     reason = "Verus reasons about `as`; the day count is proved non-negative and below 2^23"
 )]
-pub(crate) fn calendar_days_of(from: i128, to: i128) -> (days: u32)
+#[verus_spec(days =>
     requires
         MIN_NANOS <= from <= MAX_NANOS,
         MIN_NANOS <= to <= MAX_NANOS,
     ensures
         days as int == spec_calendar_days(from as int, to as int),
         to > from ==> days >= 1,
-{
+)]
+pub(crate) fn calendar_days_of(from: i128, to: i128) -> u32 {
     if to <= from {
         0
     } else {
         let first = day_nanos(from);
         let last = day_nanos(to - 1);
-        proof {
+        proof! {
             lemma_div_is_ordered(from as int, (to - 1) as int, 86_400_000_000_000);
             assert(last <= 3_000_000 && first >= -4_400_000) by (nonlinear_arith)
                 requires
@@ -288,7 +278,7 @@ pub(crate) fn calendar_days_of(from: i128, to: i128) -> (days: u32)
     clippy::cast_sign_loss,
     reason = "Verus reasons about `as`, not `From`; each cast is proved to keep its value"
 )]
-pub(crate) fn whole_days_between(from: i128, to: i128) -> (n: u32)
+#[verus_spec(n =>
     requires
         MIN_NANOS <= from <= MAX_NANOS,
         MIN_NANOS <= to <= MAX_NANOS,
@@ -296,13 +286,14 @@ pub(crate) fn whole_days_between(from: i128, to: i128) -> (n: u32)
         to <= from ==> n == 0,
         to > from ==> n as int * 86_400_000_000_000 <= to - from < (n as int + 1)
             * 86_400_000_000_000,
-{
+)]
+pub(crate) fn whole_days_between(from: i128, to: i128) -> u32 {
     let span = to - from;
     if span <= 0 {
         0
     } else {
         let n = span / DAY_NANOS;
-        proof {
+        proof! {
             lemma_fundamental_div_mod(span as int, 86_400_000_000_000);
             assert(n <= u32::MAX) by (nonlinear_arith)
                 requires
@@ -311,6 +302,35 @@ pub(crate) fn whole_days_between(from: i128, to: i128) -> (n: u32)
             ;
         }
         n as u32
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// Whether `t` is the last UTC midnight at least [`SETTLE_SECONDS`] before
+/// `now` (all in seconds): a midnight, and in the day's width ending there.
+pub(crate) open spec fn is_settled_midnight(now: int, t: int) -> bool {
+    &&& t % 86_400 == 0
+    &&& now - 3_600 - 86_400 < t
+    &&& t <= now - 3_600
+}
+
+/// The UTC calendar day, counted from the epoch, an instant falls on: the
+/// floor of its nanoseconds over a day's. (Spec `/` on `int` rounds down for
+/// a positive divisor.)
+pub(crate) open spec fn day_of(key: int) -> int {
+    key / 86_400_000_000_000
+}
+
+/// The UTC calendar days a window `[from, to)` touches: from the day of
+/// `from` to the day of its last instant (`to - 1` ns); 0 when `to` is not
+/// after `from`.
+pub(crate) open spec fn spec_calendar_days(from: int, to: int) -> int {
+    if to <= from {
+        0
+    } else {
+        day_of(to - 1) - day_of(from) + 1
     }
 }
 

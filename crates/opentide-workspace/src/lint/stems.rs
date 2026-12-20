@@ -20,11 +20,735 @@ const _: () = assert!(MAX_STEM_BYTES + ".debug.yaml".len() == 255);
 
 // The proofs of the file names an object gets (#2651): the kernels the functions
 // below call, over chars.
-verus! {
-
 /// The most UTF-8 bytes a stem holds: with the longest suffix an object file
 /// takes (`.debug.yaml`) it fits the 255 bytes a file name may hold (#2651).
+#[verus_verify]
 pub const MAX_STEM_BYTES: usize = 244;
+
+// ---- The kernel: exec functions over chars. ----
+
+/// `c` is a forbidden char.
+#[verus_spec(r => ensures r == forbidden(c))]
+fn is_forbidden(c: char) -> bool {
+    c == '>'
+        || c == '<'
+        || c == ':'
+        || c == '"'
+        || c == '\\'
+        || c == '/'
+        || c == '|'
+        || c == '?'
+        || c == '*'
+}
+
+/// `c` is a control char a stem drops.
+#[verus_spec(r => ensures r == control(c))]
+fn is_control(c: char) -> bool {
+    (c as u32) <= 0x1f || (c as u32) == 0x7f
+}
+
+/// `c` is Unicode white space.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reasons about the comparisons, not about `RangeInclusive::contains`"
+)]
+#[verus_spec(r => ensures r == white_space(c))]
+fn is_white_space(c: char) -> bool {
+    let v = c as u32;
+    (9 <= v && v <= 13)
+        || v == 0x20
+        || v == 0x85
+        || v == 0xa0
+        || v == 0x1680
+        || (0x2000 <= v && v <= 0x200a)
+        || v == 0x2028
+        || v == 0x2029
+        || v == 0x202f
+        || v == 0x205f
+        || v == 0x3000
+}
+
+/// `c` as a code in ASCII upper case.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reasons about the comparisons, not about `RangeInclusive::contains`"
+)]
+#[verus_spec(r => ensures r == upper(c))]
+fn to_upper(c: char) -> u32 {
+    let v = c as u32;
+    if 97 <= v && v <= 122 { v - 32 } else { v }
+}
+
+/// The trimmed bounds of `s`'s white space: `s[lo..hi]` is the trimmed text.
+#[verus_spec(r =>
+    ensures
+        r.0 <= r.1 <= s.len(),
+        s@.subrange(r.0 as int, r.1 as int) == trim_end(trim_start(s@)),
+)]
+fn trim_bounds(s: &[char]) -> (usize, usize) {
+    let mut lo: usize = 0;
+    proof! {
+        assert(s@.skip(0) =~= s@);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            lo <= s.len(),
+            trim_start(s@) == trim_start(s@.skip(lo as int)),
+        decreases s.len() - lo,
+    ))]
+    while lo < s.len() && is_white_space(s[lo]) {
+        proof! {
+            assert(s@.skip(lo as int).skip(1) =~= s@.skip(lo as int + 1));
+        }
+        lo += 1;
+    }
+    let mut hi: usize = s.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            lo <= hi <= s.len(),
+            trim_start(s@) == trim_start(s@.skip(lo as int)),
+            lo == s.len() || !white_space(s@[lo as int]),
+            trim_end(s@.subrange(lo as int, s.len() as int)) == trim_end(
+                s@.subrange(lo as int, hi as int),
+            ),
+        decreases hi - lo,
+    ))]
+    while hi > lo && is_white_space(s[hi - 1]) {
+        proof! {
+            let w = s@.subrange(lo as int, hi as int);
+            assert(w.drop_last() =~= s@.subrange(lo as int, hi as int - 1));
+        }
+        hi -= 1;
+    }
+    proof! {
+        assert(s@.skip(lo as int) =~= s@.subrange(lo as int, s.len() as int));
+        // `s[lo..]` starts at a char that is not white space (or is empty):
+        // `trim_start` leaves it.
+        if lo < s.len() {
+            assert(trim_start(s@.skip(lo as int)) == s@.skip(lo as int));
+        } else {
+            assert(trim_start(s@.skip(lo as int)) == s@.skip(lo as int));
+        }
+    }
+    (lo, hi)
+}
+
+/// `b` in upper case is the ASCII text `lit`.
+#[expect(
+    clippy::cast_lossless,
+    reason = "Verus has no `u32::from`; the cast is the widening it proves"
+)]
+#[verus_spec(r => ensures r == upper_is(b@, lit@))]
+fn eq_upper(b: &[char], lit: &[u8]) -> bool {
+    if b.len() != lit.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= b.len(),
+            b.len() == lit.len(),
+            forall|j: int| 0 <= j < i ==> upper(#[trigger] b@[j]) == lit@[j] as u32,
+        decreases b.len() - i,
+    ))]
+    while i < b.len() {
+        if to_upper(b[i]) != lit[i] as u32 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether Windows takes `b`, the base of a stem, for a device.
+#[verus_spec(r => ensures r == device_base(b@))]
+fn is_device_base(b: &[char]) -> bool {
+    let con: [u8; 3] = [67, 79, 78];
+    let prn: [u8; 3] = [80, 82, 78];
+    let aux: [u8; 3] = [65, 85, 88];
+    let nul: [u8; 3] = [78, 85, 76];
+    let conin: [u8; 6] = [67, 79, 78, 73, 78, 36];
+    let conout: [u8; 7] = [67, 79, 78, 79, 85, 84, 36];
+    let com: [u8; 3] = [67, 79, 77];
+    let lpt: [u8; 3] = [76, 80, 84];
+    proof! {
+        assert(con@ =~= seq![67u8, 79u8, 78u8]);
+        assert(prn@ =~= seq![80u8, 82u8, 78u8]);
+        assert(aux@ =~= seq![65u8, 85u8, 88u8]);
+        assert(nul@ =~= seq![78u8, 85u8, 76u8]);
+        assert(conin@ =~= seq![67u8, 79u8, 78u8, 73u8, 78u8, 36u8]);
+        assert(conout@ =~= seq![67u8, 79u8, 78u8, 79u8, 85u8, 84u8, 36u8]);
+        assert(com@ =~= seq![67u8, 79u8, 77u8]);
+        assert(lpt@ =~= seq![76u8, 80u8, 84u8]);
+    }
+    let named = eq_upper(b, &con)
+        || eq_upper(b, &prn)
+        || eq_upper(b, &aux)
+        || eq_upper(b, &nul)
+        || eq_upper(b, &conin)
+        || eq_upper(b, &conout);
+    if named {
+        return true;
+    }
+    if b.len() == 4 {
+        let prefix = &b[..3];
+        let c = b[3];
+        let digit = (48 <= (c as u32) && (c as u32) <= 57)
+            || (c as u32) == 0xb9
+            || (c as u32) == 0xb2
+            || (c as u32) == 0xb3;
+        let reserved = eq_upper(prefix, &com) || eq_upper(prefix, &lpt);
+        proof! {
+            assert(prefix@ =~= b@.take(3));
+        }
+        return digit && reserved;
+    }
+    false
+}
+
+/// Whether Windows takes `stem` for a device, not a file.
+#[verus_spec(r => ensures r == device(stem@))]
+pub(crate) fn is_device_chars(stem: &[char]) -> bool {
+    let mut dot: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            dot <= stem.len(),
+            forall|i: int| 0 <= i < dot ==> stem@[i] != '.',
+        decreases stem.len() - dot,
+    ))]
+    while dot < stem.len() && stem[dot] != '.' {
+        dot += 1;
+    }
+    proof! {
+        lemma_first_dot_is(stem@, dot as int);
+    }
+    let head = &stem[..dot];
+    let (lo, hi) = trim_bounds(head);
+    let b = &head[lo..hi];
+    proof! {
+        assert(head@ == stem@.take(dot as int));
+        assert(b@ == base(stem@));
+    }
+    is_device_base(b)
+}
+
+/// `stem`, or `_` and `stem` when it names a Windows device.
+#[verus_spec(r =>
+    ensures
+        r@ == if device(stem@) {
+            seq!['_'] + stem@
+        } else {
+            stem@
+        },
+)]
+pub(crate) fn device_safe_chars(stem: &[char]) -> Vec<char> {
+    let mut out: Vec<char> = Vec::new();
+    if is_device_chars(stem) {
+        out.push('_');
+    }
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= stem.len(),
+            out@ == (if device(stem@) {
+                seq!['_']
+            } else {
+                Seq::<char>::empty()
+            }) + stem@.take(i as int),
+        decreases stem.len() - i,
+    ))]
+    while i < stem.len() {
+        proof! {
+            assert(stem@.take(i as int + 1) =~= stem@.take(i as int).push(stem@[i as int]));
+        }
+        out.push(stem[i]);
+        i += 1;
+    }
+    proof! {
+        assert(stem@.take(stem.len() as int) =~= stem@);
+    }
+    out
+}
+
+/// The UTF-8 length of `c` ([`char::len_utf8`]).
+#[verus_spec(r => ensures r == char_utf8_len(c))]
+fn char_len(c: char) -> usize {
+    let v = c as u32;
+    if v < 0x80 {
+        1
+    } else if v < 0x800 {
+        2
+    } else if v < 0x1_0000 {
+        3
+    } else {
+        4
+    }
+}
+
+/// The end of the longest run of `s` from `lo` (to `hi` at most) whose UTF-8
+/// length is at most `max`: a cut on a char boundary.
+#[verus_spec(r =>
+    requires
+        lo <= hi <= s.len(),
+    ensures
+        lo <= r <= hi,
+        utf8_len(s@.subrange(lo as int, r as int)) <= max,
+        r < hi ==> utf8_len(s@.subrange(lo as int, r + 1)) > max,
+)]
+fn cap_end(s: &[char], lo: usize, hi: usize, max: usize) -> usize {
+    let mut i = lo;
+    let mut total: usize = 0;
+    proof! {
+        assert(s@.subrange(lo as int, lo as int) =~= Seq::<char>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            lo <= i <= hi <= s.len(),
+            total == utf8_len(s@.subrange(lo as int, i as int)),
+            total <= max,
+        decreases hi - i,
+    ))]
+    while i < hi {
+        let n = char_len(s[i]);
+        proof! {
+            let next = s@.subrange(lo as int, i + 1);
+            assert(next.drop_last() =~= s@.subrange(lo as int, i as int));
+            assert(next.last() == s@[i as int]);
+        }
+        if n > max - total {
+            return i;
+        }
+        total += n;
+        i += 1;
+    }
+    i
+}
+
+/// `slug`'s run of chars: each lower-case ASCII letter or digit of `name`, and one `-`
+/// for each run of the others, trimmed of `-` at both ends.
+#[expect(
+    clippy::manual_range_contains,
+    clippy::cast_possible_truncation,
+    reason = "Verus reasons about the comparisons and the cast of a letter's code, not `RangeInclusive::contains`"
+)]
+#[verus_spec(r => ensures r.len() == 0 || is_slug(r@), r.len() <= name.len())]
+pub(crate) fn slug_chars(name: &[char]) -> Vec<char> {
+    let mut slug: Vec<char> = Vec::new();
+    let mut dash = false;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= name.len(),
+            slug.len() <= i,
+            forall|j: int| 0 <= j < slug.len() ==> lower_alnum(#[trigger] slug@[j]) || slug@[j]
+                == '-',
+            forall|j: int|
+                0 <= j < slug.len() - 1 ==> !(#[trigger] slug@[j] == '-' && slug@[j + 1] == '-'),
+            dash ==> slug.len() > 0 && slug@[slug.len() - 1] == '-',
+            !dash ==> slug.len() == 0 || slug@[slug.len() - 1] != '-',
+        decreases name.len() - i,
+    ))]
+    while i < name.len() {
+        let c = name[i];
+        let v = c as u32;
+        if (48 <= v && v <= 57) || (97 <= v && v <= 122) {
+            slug.push(c);
+            dash = false;
+        } else if 65 <= v && v <= 90 {
+            slug.push((v + 32) as u8 as char);
+            dash = false;
+        } else if !dash {
+            slug.push('-');
+            dash = true;
+        }
+        i += 1;
+    }
+    let mut lo: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant lo <= slug.len(), decreases slug.len() - lo))]
+    while lo < slug.len() && slug[lo] == '-' {
+        lo += 1;
+    }
+    let mut hi: usize = slug.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant lo <= hi <= slug.len(), decreases hi - lo))]
+    while hi > lo && slug[hi - 1] == '-' {
+        hi -= 1;
+    }
+    let mut out: Vec<char> = Vec::new();
+    let mut k = lo;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            lo <= k <= hi <= slug.len(),
+            out@ == slug@.subrange(lo as int, k as int),
+        decreases hi - k,
+    ))]
+    while k < hi {
+        proof! {
+            assert(slug@.subrange(lo as int, k as int + 1) =~= slug@.subrange(
+                lo as int,
+                k as int,
+            ).push(slug@[k as int]));
+        }
+        out.push(slug[k]);
+        k += 1;
+    }
+    proof! {
+        if lo < hi {
+            assert(out@[0] == slug@[lo as int]);
+            assert(out@[out.len() - 1] == slug@[hi as int - 1]);
+            assert forall|j: int| 0 <= j < out.len() implies lower_alnum(#[trigger] out@[j])
+                || out@[j] == '-' by {
+                assert(out@[j] == slug@[lo as int + j]);
+            }
+            assert forall|j: int| 0 <= j < out.len() - 1 implies !(#[trigger] out@[j] == '-'
+                && out@[j + 1] == '-') by {
+                assert(out@[j] == slug@[lo as int + j] && out@[j + 1] == slug@[lo as int + j
+                    + 1]);
+            }
+        }
+    }
+    out
+}
+
+/// What a stem keeps of a name under `slug`, `object` when nothing is left,
+/// and `_` before a Windows device name.
+#[verus_spec(r =>
+    ensures
+        exists|s: Seq<char>|
+            (is_slug(s) || s == object_text()) && r@ == #[trigger] device_safe_spec(s),
+        valid_stem(r@),
+        !ends_with_spec(r@, debug_infix()),
+        r.len() <= (if name.len() < 6 {
+            7int
+        } else {
+            name.len() + 1
+        }),
+        utf8_len(r@) <= MAX_STEM_BYTES,
+)]
+pub(crate) fn slugify_chars(name: &[char]) -> Vec<char> {
+    let mut body = slug_chars(name);
+    if !body.is_empty() {
+        // At most a byte fewer than the cap: `_` may go in front.
+        let mut hi = cap_end(&body, 0, body.len(), MAX_STEM_BYTES - 1);
+        proof_decl! { let ghost cap = hi; }
+        proof! {
+            // A slug is ASCII: its first char is one byte, under the cap.
+            assert(hi > 0) by {
+                let first = body@.subrange(0, 1);
+                assert(first.drop_last() =~= Seq::<char>::empty());
+                assert(first.last() == body@[0]);
+                assert(lower_alnum(body@[0]));
+                assert(utf8_len(first) == utf8_len(first.drop_last()) + char_utf8_len(
+                    first.last(),
+                ));
+                assert(utf8_len(Seq::<char>::empty()) == 0);
+            }
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                1 <= hi <= cap <= body.len(),
+                body.len() > 0,
+                is_slug(body@),
+            decreases hi,
+        ))]
+        while hi > 0 && body[hi - 1] == '-' {
+            hi -= 1;
+        }
+        proof_decl! { let ghost whole = body@; }
+        proof! {
+            lemma_subrange_bytes(whole, 0, hi as int, cap as int);
+            assert(whole.subrange(0, hi as int) =~= whole.take(hi as int));
+            let t = whole.take(hi as int);
+            assert(t[t.len() - 1] == whole[hi - 1]);
+            assert forall|i: int| 0 <= i < t.len() implies lower_alnum(#[trigger] t[i]) || t[i]
+                == '-' by {
+                assert(t[i] == whole[i]);
+            }
+            assert forall|i: int| 0 <= i < t.len() - 1 implies !(#[trigger] t[i] == '-' && t[i
+                + 1] == '-') by {
+                assert(t[i] == whole[i] && t[i + 1] == whole[i + 1]);
+            }
+            assert(is_slug(t));
+        }
+        body.truncate(hi);
+    }
+    let mut stem: Vec<char> = Vec::new();
+    if body.is_empty() {
+        stem.push('o');
+        stem.push('b');
+        stem.push('j');
+        stem.push('e');
+        stem.push('c');
+        stem.push('t');
+    } else {
+        stem = body;
+    }
+    proof! {
+        assert(stem@.len() > 0);
+        // No `.` anywhere: a slug has none, and `object` has none.
+        assert forall|i: int| 0 <= i < stem.len() implies !forbidden(#[trigger] stem@[i])
+            && !control(stem@[i]) by {}
+        assert(!ends_with_spec(stem@, debug_infix())) by {
+            if stem@.len() >= 6 {
+                assert(stem@.skip(stem@.len() - 6)[0] != '.');
+            }
+        }
+        lemma_device_safe_valid(stem@);
+        assert(is_slug(stem@) || stem@ == object_text()) by {
+            if body.len() == 0 {
+                assert(stem@ =~= object_text());
+            }
+        }
+        assert(utf8_len(stem@) <= MAX_STEM_BYTES - 1) by {
+            if body.len() == 0 {
+                assert(stem@ =~= object_text());
+                lemma_lengths_bounded(stem@);
+                lemma_ascii_bytes(stem@);
+            }
+        }
+    }
+    let r = device_safe_chars(&stem);
+    proof! {
+        lemma_device_safe_bytes(stem@);
+        let s = stem@;
+        assert((is_slug(s) || s == object_text()) && r@ == device_safe_spec(s));
+    }
+    r
+}
+
+/// `.debug` ends `s[lo..hi]`.
+#[verus_spec(r =>
+    requires
+        lo <= hi <= s.len(),
+    ensures
+        r == ends_with_spec(s@.subrange(lo as int, hi as int), debug_infix()),
+        r ==> hi - lo >= 6,
+)]
+fn ends_debug(s: &[char], lo: usize, hi: usize) -> bool {
+    if hi - lo < 6 {
+        return false;
+    }
+    let r = s[hi - 6] == '.'
+        && s[hi - 5] == 'd'
+        && s[hi - 4] == 'e'
+        && s[hi - 3] == 'b'
+        && s[hi - 2] == 'u'
+        && s[hi - 1] == 'g';
+    proof! {
+        let t = s@.subrange(lo as int, hi as int);
+        assert(t.skip(t.len() - 6) =~= s@.subrange(hi as int - 6, hi as int));
+        assert(r == (t.skip(t.len() - 6) == debug_infix())) by {
+            if r {
+                assert(s@.subrange(hi as int - 6, hi as int) =~= debug_infix());
+            }
+        }
+    }
+    r
+}
+
+/// The stem the `name` style asks for: the name less what a file name cannot hold,
+/// the spaces and dots around it and a trailing `.debug`; `None` when nothing
+/// is left.
+#[verus_spec(r =>
+    ensures
+        r is Some ==> valid_stem(r->Some_0@),
+        r is Some ==> !ends_with_spec(r->Some_0@, debug_infix()),
+        r is Some ==> r->Some_0@.len() <= name.len() + 1,
+        r is Some ==> utf8_len(r->Some_0@) <= MAX_STEM_BYTES,
+)]
+pub(crate) fn name_stem_chars(name: &[char]) -> Option<Vec<char>> {
+    let mut cleaned: Vec<char> = Vec::new();
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= name.len(),
+            cleaned.len() <= i,
+            forall|j: int| 0 <= j < cleaned.len() ==> !forbidden(#[trigger] cleaned@[j])
+                && !control(cleaned@[j]),
+        decreases name.len() - i,
+    ))]
+    while i < name.len() {
+        let c = name[i];
+        if !is_forbidden(c) && !is_control(c) {
+            cleaned.push(c);
+        }
+        i += 1;
+    }
+    let mut lo: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            lo <= cleaned.len(),
+        decreases cleaned.len() - lo,
+    ))]
+    while lo < cleaned.len() && (cleaned[lo] == ' ' || cleaned[lo] == '.') {
+        lo += 1;
+    }
+    // At most a byte fewer than the cap: `_` may go in front. What the cut
+    // leaves is trimmed below like the whole name.
+    let mut hi: usize = cap_end(&cleaned, lo, cleaned.len(), MAX_STEM_BYTES - 1);
+    proof_decl! { let ghost cap = hi; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            lo <= hi <= cap <= cleaned.len(),
+        decreases hi - lo,
+    ))]
+    while hi > lo && (cleaned[hi - 1] == ' ' || cleaned[hi - 1] == '.') {
+        hi -= 1;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            lo <= hi <= cap <= cleaned.len(),
+            lo == cleaned.len() || (cleaned@[lo as int] != ' ' && cleaned@[lo as int] != '.'),
+            hi == lo || (cleaned@[hi as int - 1] != ' ' && cleaned@[hi as int - 1] != '.'),
+        decreases hi,
+    ))]
+    while ends_debug(&cleaned, lo, hi) {
+        hi -= 6;
+        proof_decl! { let ghost hi0 = hi; }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                lo <= hi <= hi0,
+                hi0 <= cap <= cleaned.len(),
+            decreases hi - lo,
+        ))]
+        while hi > lo && (cleaned[hi - 1] == ' ' || cleaned[hi - 1] == '.') {
+            hi -= 1;
+        }
+    }
+    if hi == lo {
+        return None;
+    }
+    let mut stem: Vec<char> = Vec::new();
+    let mut k = lo;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            lo <= k <= hi <= cleaned.len(),
+            stem@ == cleaned@.subrange(lo as int, k as int),
+        decreases hi - k,
+    ))]
+    while k < hi {
+        proof! {
+            assert(cleaned@.subrange(lo as int, k as int + 1) =~= cleaned@.subrange(
+                lo as int,
+                k as int,
+            ).push(cleaned@[k as int]));
+        }
+        stem.push(cleaned[k]);
+        k += 1;
+    }
+    proof! {
+        assert(stem.len() > 0);
+        assert(stem@[0] == cleaned@[lo as int]);
+        assert(stem@[stem.len() - 1] == cleaned@[hi as int - 1]);
+        assert forall|j: int| 0 <= j < stem.len() implies !forbidden(#[trigger] stem@[j])
+            && !control(stem@[j]) by {
+            assert(stem@[j] == cleaned@[lo as int + j]);
+        }
+        lemma_device_safe_valid(stem@);
+        lemma_subrange_bytes(cleaned@, lo as int, hi as int, cap as int);
+        lemma_device_safe_bytes(stem@);
+    }
+    Some(device_safe_chars(&stem))
+}
+
+/// The length of suffix `k` (`.debug.yaml`, `.debug.yml`, `.yaml`, `.yml`).
+#[verus_spec(r => requires k < 4, ensures r == suffix_spec(k as int).len())]
+fn suffix_len(k: usize) -> usize {
+    if k == 0 {
+        11
+    } else if k == 1 {
+        10
+    } else if k == 2 {
+        5
+    } else {
+        4
+    }
+}
+
+/// Char `j` of suffix `k`.
+#[verus_spec(c =>
+    requires
+        k < 4,
+        j < suffix_spec(k as int).len(),
+    ensures
+        c == suffix_spec(k as int)[j as int],
+)]
+fn suffix_char(k: usize, j: usize) -> char {
+    if k == 0 {
+        let s: [char; 11] = ['.', 'd', 'e', 'b', 'u', 'g', '.', 'y', 'a', 'm', 'l'];
+        s[j]
+    } else if k == 1 {
+        let s: [char; 10] = ['.', 'd', 'e', 'b', 'u', 'g', '.', 'y', 'm', 'l'];
+        s[j]
+    } else if k == 2 {
+        let s: [char; 5] = ['.', 'y', 'a', 'm', 'l'];
+        s[j]
+    } else {
+        let s: [char; 4] = ['.', 'y', 'm', 'l'];
+        s[j]
+    }
+}
+
+/// `name` ends with suffix `k`.
+#[verus_spec(r => requires k < 4, ensures r == ends_with_spec(name@, suffix_spec(k as int)))]
+fn ends_with_suffix(name: &[char], k: usize) -> bool {
+    let n = suffix_len(k);
+    if name.len() < n {
+        return false;
+    }
+    let off = name.len() - n;
+    let mut j: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k < 4,
+            j <= n,
+            n == suffix_spec(k as int).len(),
+            off + n == name.len(),
+            forall|i: int| 0 <= i < j ==> name@[off as int + i] == suffix_spec(k as int)[i],
+        decreases n - j,
+    ))]
+    while j < n {
+        if name[off + j] != suffix_char(k, j) {
+            proof! {
+                assert(name@.skip(off as int)[j as int] != suffix_spec(k as int)[j as int]);
+            }
+            return false;
+        }
+        j += 1;
+    }
+    proof! {
+        assert(name@.skip(off as int) =~= suffix_spec(k as int));
+    }
+    true
+}
+
+/// The first object suffix `name` ends with, in the order `split_object_name`
+/// tries them: the stem's length and the suffix's index.
+#[verus_spec(r =>
+    ensures
+        r is None <==> first_suffix(name@, 0) is None,
+        r is Some ==> first_suffix(name@, 0) == Some(r->Some_0.1 as int),
+        r is Some ==> r->Some_0.1 < 4,
+        r is Some ==> r->Some_0.0 + suffix_spec(r->Some_0.1 as int).len() == name.len(),
+)]
+pub(crate) fn split_suffix(name: &[char]) -> Option<(usize, usize)> {
+    let mut k: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= 4,
+            first_suffix(name@, 0) == first_suffix(name@, k as int),
+        decreases 4 - k,
+    ))]
+    while k < 4 {
+        if ends_with_suffix(name, k) {
+            return Some((name.len() - suffix_len(k), k));
+        }
+        k += 1;
+    }
+    None
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 // ---- The specs: what a stem may hold, in terms of chars. ----
 
@@ -321,108 +1045,6 @@ proof fn lemma_trim_end_all(s: Seq<char>)
     }
 }
 
-// ---- The kernel: exec functions over chars. ----
-
-/// `c` is a forbidden char.
-fn is_forbidden(c: char) -> (r: bool)
-    ensures
-        r == forbidden(c),
-{
-    c == '>' || c == '<' || c == ':' || c == '"' || c == '\\' || c == '/' || c == '|' || c == '?'
-        || c == '*'
-}
-
-/// `c` is a control char a stem drops.
-fn is_control(c: char) -> (r: bool)
-    ensures
-        r == control(c),
-{
-    (c as u32) <= 0x1f || (c as u32) == 0x7f
-}
-
-/// `c` is Unicode white space.
-#[expect(
-    clippy::manual_range_contains,
-    reason = "Verus reasons about the comparisons, not about `RangeInclusive::contains`"
-)]
-fn is_white_space(c: char) -> (r: bool)
-    ensures
-        r == white_space(c),
-{
-    let v = c as u32;
-    (9 <= v && v <= 13) || v == 0x20 || v == 0x85 || v == 0xa0 || v == 0x1680 || (0x2000 <= v
-        && v <= 0x200a) || v == 0x2028 || v == 0x2029 || v == 0x202f || v == 0x205f || v
-        == 0x3000
-}
-
-/// `c` as a code in ASCII upper case.
-#[expect(
-    clippy::manual_range_contains,
-    reason = "Verus reasons about the comparisons, not about `RangeInclusive::contains`"
-)]
-fn to_upper(c: char) -> (r: u32)
-    ensures
-        r == upper(c),
-{
-    let v = c as u32;
-    if 97 <= v && v <= 122 {
-        v - 32
-    } else {
-        v
-    }
-}
-
-/// The trimmed bounds of `s`'s white space: `s[lo..hi]` is the trimmed text.
-fn trim_bounds(s: &[char]) -> (r: (usize, usize))
-    ensures
-        r.0 <= r.1 <= s.len(),
-        s@.subrange(r.0 as int, r.1 as int) == trim_end(trim_start(s@)),
-{
-    let mut lo: usize = 0;
-    proof {
-        assert(s@.skip(0) =~= s@);
-    }
-    while lo < s.len() && is_white_space(s[lo])
-        invariant
-            lo <= s.len(),
-            trim_start(s@) == trim_start(s@.skip(lo as int)),
-        decreases s.len() - lo,
-    {
-        proof {
-            assert(s@.skip(lo as int).skip(1) =~= s@.skip(lo as int + 1));
-        }
-        lo += 1;
-    }
-    let mut hi: usize = s.len();
-    while hi > lo && is_white_space(s[hi - 1])
-        invariant
-            lo <= hi <= s.len(),
-            trim_start(s@) == trim_start(s@.skip(lo as int)),
-            lo == s.len() || !white_space(s@[lo as int]),
-            trim_end(s@.subrange(lo as int, s.len() as int)) == trim_end(
-                s@.subrange(lo as int, hi as int),
-            ),
-        decreases hi - lo,
-    {
-        proof {
-            let w = s@.subrange(lo as int, hi as int);
-            assert(w.drop_last() =~= s@.subrange(lo as int, hi as int - 1));
-        }
-        hi -= 1;
-    }
-    proof {
-        assert(s@.skip(lo as int) =~= s@.subrange(lo as int, s.len() as int));
-        // `s[lo..]` starts at a char that is not white space (or is empty):
-        // `trim_start` leaves it.
-        if lo < s.len() {
-            assert(trim_start(s@.skip(lo as int)) == s@.skip(lo as int));
-        } else {
-            assert(trim_start(s@.skip(lo as int)) == s@.skip(lo as int));
-        }
-    }
-    (lo, hi)
-}
-
 /// The index of the first `.` of `s`, or its length, found by scanning.
 proof fn lemma_first_dot_is(s: Seq<char>, d: int)
     requires
@@ -441,139 +1063,6 @@ proof fn lemma_first_dot_is(s: Seq<char>, d: int)
         }
         lemma_first_dot_is(t, d - 1);
     }
-}
-
-/// `b` in upper case is the ASCII text `lit`.
-#[expect(
-    clippy::cast_lossless,
-    reason = "Verus has no `u32::from`; the cast is the widening it proves"
-)]
-fn eq_upper(b: &[char], lit: &[u8]) -> (r: bool)
-    ensures
-        r == upper_is(b@, lit@),
-{
-    if b.len() != lit.len() {
-        return false;
-    }
-    let mut i: usize = 0;
-    while i < b.len()
-        invariant
-            i <= b.len(),
-            b.len() == lit.len(),
-            forall|j: int| 0 <= j < i ==> upper(#[trigger] b@[j]) == lit@[j] as u32,
-        decreases b.len() - i,
-    {
-        if to_upper(b[i]) != lit[i] as u32 {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-/// Whether Windows takes `b`, the base of a stem, for a device.
-fn is_device_base(b: &[char]) -> (r: bool)
-    ensures
-        r == device_base(b@),
-{
-    let con: [u8; 3] = [67, 79, 78];
-    let prn: [u8; 3] = [80, 82, 78];
-    let aux: [u8; 3] = [65, 85, 88];
-    let nul: [u8; 3] = [78, 85, 76];
-    let conin: [u8; 6] = [67, 79, 78, 73, 78, 36];
-    let conout: [u8; 7] = [67, 79, 78, 79, 85, 84, 36];
-    let com: [u8; 3] = [67, 79, 77];
-    let lpt: [u8; 3] = [76, 80, 84];
-    proof {
-        assert(con@ =~= seq![67u8, 79u8, 78u8]);
-        assert(prn@ =~= seq![80u8, 82u8, 78u8]);
-        assert(aux@ =~= seq![65u8, 85u8, 88u8]);
-        assert(nul@ =~= seq![78u8, 85u8, 76u8]);
-        assert(conin@ =~= seq![67u8, 79u8, 78u8, 73u8, 78u8, 36u8]);
-        assert(conout@ =~= seq![67u8, 79u8, 78u8, 79u8, 85u8, 84u8, 36u8]);
-        assert(com@ =~= seq![67u8, 79u8, 77u8]);
-        assert(lpt@ =~= seq![76u8, 80u8, 84u8]);
-    }
-    let named = eq_upper(b, &con) || eq_upper(b, &prn) || eq_upper(b, &aux) || eq_upper(b, &nul)
-        || eq_upper(b, &conin) || eq_upper(b, &conout);
-    if named {
-        return true;
-    }
-    if b.len() == 4 {
-        let prefix = &b[..3];
-        let c = b[3];
-        let digit = (48 <= (c as u32) && (c as u32) <= 57) || (c as u32) == 0xb9 || (c as u32)
-            == 0xb2 || (c as u32) == 0xb3;
-        let reserved = eq_upper(prefix, &com) || eq_upper(prefix, &lpt);
-        proof {
-            assert(prefix@ =~= b@.take(3));
-        }
-        return digit && reserved;
-    }
-    false
-}
-
-/// Whether Windows takes `stem` for a device, not a file.
-pub(crate) fn is_device_chars(stem: &[char]) -> (r: bool)
-    ensures
-        r == device(stem@),
-{
-    let mut dot: usize = 0;
-    while dot < stem.len() && stem[dot] != '.'
-        invariant
-            dot <= stem.len(),
-            forall|i: int| 0 <= i < dot ==> stem@[i] != '.',
-        decreases stem.len() - dot,
-    {
-        dot += 1;
-    }
-    proof {
-        lemma_first_dot_is(stem@, dot as int);
-    }
-    let head = &stem[..dot];
-    let (lo, hi) = trim_bounds(head);
-    let b = &head[lo..hi];
-    proof {
-        assert(head@ == stem@.take(dot as int));
-        assert(b@ == base(stem@));
-    }
-    is_device_base(b)
-}
-
-/// `stem`, or `_` and `stem` when it names a Windows device.
-pub(crate) fn device_safe_chars(stem: &[char]) -> (r: Vec<char>)
-    ensures
-        r@ == if device(stem@) {
-            seq!['_'] + stem@
-        } else {
-            stem@
-        },
-{
-    let mut out: Vec<char> = Vec::new();
-    if is_device_chars(stem) {
-        out.push('_');
-    }
-    let mut i: usize = 0;
-    while i < stem.len()
-        invariant
-            i <= stem.len(),
-            out@ == (if device(stem@) {
-                seq!['_']
-            } else {
-                Seq::<char>::empty()
-            }) + stem@.take(i as int),
-        decreases stem.len() - i,
-    {
-        proof {
-            assert(stem@.take(i as int + 1) =~= stem@.take(i as int).push(stem@[i as int]));
-        }
-        out.push(stem[i]);
-        i += 1;
-    }
-    proof {
-        assert(stem@.take(stem.len() as int) =~= stem@);
-    }
-    out
 }
 
 /// A stem every char of which a file name may hold, neither starting nor
@@ -625,60 +1114,6 @@ proof fn lemma_device_safe_valid(s: Seq<char>)
     }
 }
 
-/// The UTF-8 length of `c` ([`char::len_utf8`]).
-fn char_len(c: char) -> (r: usize)
-    ensures
-        r == char_utf8_len(c),
-{
-    let v = c as u32;
-    if v < 0x80 {
-        1
-    } else if v < 0x800 {
-        2
-    } else if v < 0x1_0000 {
-        3
-    } else {
-        4
-    }
-}
-
-/// The end of the longest run of `s` from `lo` (to `hi` at most) whose UTF-8
-/// length is at most `max`: a cut on a char boundary.
-fn cap_end(s: &[char], lo: usize, hi: usize, max: usize) -> (r: usize)
-    requires
-        lo <= hi <= s.len(),
-    ensures
-        lo <= r <= hi,
-        utf8_len(s@.subrange(lo as int, r as int)) <= max,
-        r < hi ==> utf8_len(s@.subrange(lo as int, r + 1)) > max,
-{
-    let mut i = lo;
-    let mut total: usize = 0;
-    proof {
-        assert(s@.subrange(lo as int, lo as int) =~= Seq::<char>::empty());
-    }
-    while i < hi
-        invariant
-            lo <= i <= hi <= s.len(),
-            total == utf8_len(s@.subrange(lo as int, i as int)),
-            total <= max,
-        decreases hi - i,
-    {
-        let n = char_len(s[i]);
-        proof {
-            let next = s@.subrange(lo as int, i + 1);
-            assert(next.drop_last() =~= s@.subrange(lo as int, i as int));
-            assert(next.last() == s@[i as int]);
-        }
-        if n > max - total {
-            return i;
-        }
-        total += n;
-        i += 1;
-    }
-    i
-}
-
 /// A run of `s` no longer than `t`'s, `t` starting where it does, is no
 /// longer in bytes either.
 proof fn lemma_subrange_bytes(s: Seq<char>, lo: int, a: int, b: int)
@@ -718,426 +1153,6 @@ proof fn lemma_ascii_bytes(s: Seq<char>)
         lemma_ascii_bytes(s.drop_last());
         assert(s.last() as u32 == s[s.len() - 1] as u32);
     }
-}
-
-/// `slug`'s run of chars: each lower-case ASCII letter or digit of `name`, and one `-`
-/// for each run of the others, trimmed of `-` at both ends.
-#[expect(
-    clippy::manual_range_contains,
-    clippy::cast_possible_truncation,
-    reason = "Verus reasons about the comparisons and the cast of a letter's code, not `RangeInclusive::contains`"
-)]
-pub(crate) fn slug_chars(name: &[char]) -> (r: Vec<char>)
-    ensures
-        r.len() == 0 || is_slug(r@),
-        r.len() <= name.len(),
-{
-    let mut slug: Vec<char> = Vec::new();
-    let mut dash = false;
-    let mut i: usize = 0;
-    while i < name.len()
-        invariant
-            i <= name.len(),
-            slug.len() <= i,
-            forall|j: int| 0 <= j < slug.len() ==> lower_alnum(#[trigger] slug@[j]) || slug@[j]
-                == '-',
-            forall|j: int|
-                0 <= j < slug.len() - 1 ==> !(#[trigger] slug@[j] == '-' && slug@[j + 1] == '-'),
-            dash ==> slug.len() > 0 && slug@[slug.len() - 1] == '-',
-            !dash ==> slug.len() == 0 || slug@[slug.len() - 1] != '-',
-        decreases name.len() - i,
-    {
-        let c = name[i];
-        let v = c as u32;
-        if (48 <= v && v <= 57) || (97 <= v && v <= 122) {
-            slug.push(c);
-            dash = false;
-        } else if 65 <= v && v <= 90 {
-            slug.push((v + 32) as u8 as char);
-            dash = false;
-        } else if !dash {
-            slug.push('-');
-            dash = true;
-        }
-        i += 1;
-    }
-    let mut lo: usize = 0;
-    while lo < slug.len() && slug[lo] == '-'
-        invariant
-            lo <= slug.len(),
-        decreases slug.len() - lo,
-    {
-        lo += 1;
-    }
-    let mut hi: usize = slug.len();
-    while hi > lo && slug[hi - 1] == '-'
-        invariant
-            lo <= hi <= slug.len(),
-        decreases hi - lo,
-    {
-        hi -= 1;
-    }
-    let mut out: Vec<char> = Vec::new();
-    let mut k = lo;
-    while k < hi
-        invariant
-            lo <= k <= hi <= slug.len(),
-            out@ == slug@.subrange(lo as int, k as int),
-        decreases hi - k,
-    {
-        proof {
-            assert(slug@.subrange(lo as int, k as int + 1) =~= slug@.subrange(
-                lo as int,
-                k as int,
-            ).push(slug@[k as int]));
-        }
-        out.push(slug[k]);
-        k += 1;
-    }
-    proof {
-        if lo < hi {
-            assert(out@[0] == slug@[lo as int]);
-            assert(out@[out.len() - 1] == slug@[hi as int - 1]);
-            assert forall|j: int| 0 <= j < out.len() implies lower_alnum(#[trigger] out@[j])
-                || out@[j] == '-' by {
-                assert(out@[j] == slug@[lo as int + j]);
-            }
-            assert forall|j: int| 0 <= j < out.len() - 1 implies !(#[trigger] out@[j] == '-'
-                && out@[j + 1] == '-') by {
-                assert(out@[j] == slug@[lo as int + j] && out@[j + 1] == slug@[lo as int + j
-                    + 1]);
-            }
-        }
-    }
-    out
-}
-
-/// What a stem keeps of a name under `slug`, `object` when nothing is left,
-/// and `_` before a Windows device name.
-pub(crate) fn slugify_chars(name: &[char]) -> (r: Vec<char>)
-    ensures
-        exists|s: Seq<char>|
-            (is_slug(s) || s == object_text()) && r@ == #[trigger] device_safe_spec(s),
-        valid_stem(r@),
-        !ends_with_spec(r@, debug_infix()),
-        r.len() <= (if name.len() < 6 {
-            7int
-        } else {
-            name.len() + 1
-        }),
-        utf8_len(r@) <= MAX_STEM_BYTES,
-{
-    let mut body = slug_chars(name);
-    if !body.is_empty() {
-        // At most a byte fewer than the cap: `_` may go in front.
-        let mut hi = cap_end(&body, 0, body.len(), MAX_STEM_BYTES - 1);
-        let ghost cap = hi;
-        proof {
-            // A slug is ASCII: its first char is one byte, under the cap.
-            assert(hi > 0) by {
-                let first = body@.subrange(0, 1);
-                assert(first.drop_last() =~= Seq::<char>::empty());
-                assert(first.last() == body@[0]);
-                assert(lower_alnum(body@[0]));
-                assert(utf8_len(first) == utf8_len(first.drop_last()) + char_utf8_len(
-                    first.last(),
-                ));
-                assert(utf8_len(Seq::<char>::empty()) == 0);
-            }
-        }
-        while hi > 0 && body[hi - 1] == '-'
-            invariant
-                1 <= hi <= cap <= body.len(),
-                body.len() > 0,
-                is_slug(body@),
-            decreases hi,
-        {
-            hi -= 1;
-        }
-        let ghost whole = body@;
-        proof {
-            lemma_subrange_bytes(whole, 0, hi as int, cap as int);
-            assert(whole.subrange(0, hi as int) =~= whole.take(hi as int));
-            let t = whole.take(hi as int);
-            assert(t[t.len() - 1] == whole[hi - 1]);
-            assert forall|i: int| 0 <= i < t.len() implies lower_alnum(#[trigger] t[i]) || t[i]
-                == '-' by {
-                assert(t[i] == whole[i]);
-            }
-            assert forall|i: int| 0 <= i < t.len() - 1 implies !(#[trigger] t[i] == '-' && t[i
-                + 1] == '-') by {
-                assert(t[i] == whole[i] && t[i + 1] == whole[i + 1]);
-            }
-            assert(is_slug(t));
-        }
-        body.truncate(hi);
-    }
-    let mut stem: Vec<char> = Vec::new();
-    if body.is_empty() {
-        stem.push('o');
-        stem.push('b');
-        stem.push('j');
-        stem.push('e');
-        stem.push('c');
-        stem.push('t');
-    } else {
-        stem = body;
-    }
-    proof {
-        assert(stem@.len() > 0);
-        // No `.` anywhere: a slug has none, and `object` has none.
-        assert forall|i: int| 0 <= i < stem.len() implies !forbidden(#[trigger] stem@[i])
-            && !control(stem@[i]) by {}
-        assert(!ends_with_spec(stem@, debug_infix())) by {
-            if stem@.len() >= 6 {
-                assert(stem@.skip(stem@.len() - 6)[0] != '.');
-            }
-        }
-        lemma_device_safe_valid(stem@);
-        assert(is_slug(stem@) || stem@ == object_text()) by {
-            if body.len() == 0 {
-                assert(stem@ =~= object_text());
-            }
-        }
-        assert(utf8_len(stem@) <= MAX_STEM_BYTES - 1) by {
-            if body.len() == 0 {
-                assert(stem@ =~= object_text());
-                lemma_lengths_bounded(stem@);
-                lemma_ascii_bytes(stem@);
-            }
-        }
-    }
-    let r = device_safe_chars(&stem);
-    proof {
-        lemma_device_safe_bytes(stem@);
-        let s = stem@;
-        assert((is_slug(s) || s == object_text()) && r@ == device_safe_spec(s));
-    }
-    r
-}
-
-/// `.debug` ends `s[lo..hi]`.
-fn ends_debug(s: &[char], lo: usize, hi: usize) -> (r: bool)
-    requires
-        lo <= hi <= s.len(),
-    ensures
-        r == ends_with_spec(s@.subrange(lo as int, hi as int), debug_infix()),
-        r ==> hi - lo >= 6,
-{
-    if hi - lo < 6 {
-        return false;
-    }
-    let r = s[hi - 6] == '.' && s[hi - 5] == 'd' && s[hi - 4] == 'e' && s[hi - 3] == 'b'
-        && s[hi - 2] == 'u' && s[hi - 1] == 'g';
-    proof {
-        let t = s@.subrange(lo as int, hi as int);
-        assert(t.skip(t.len() - 6) =~= s@.subrange(hi as int - 6, hi as int));
-        assert(r == (t.skip(t.len() - 6) == debug_infix())) by {
-            if r {
-                assert(s@.subrange(hi as int - 6, hi as int) =~= debug_infix());
-            }
-        }
-    }
-    r
-}
-
-/// The stem the `name` style asks for: the name less what a file name cannot hold,
-/// the spaces and dots around it and a trailing `.debug`; `None` when nothing
-/// is left.
-pub(crate) fn name_stem_chars(name: &[char]) -> (r: Option<Vec<char>>)
-    ensures
-        r is Some ==> valid_stem(r->Some_0@),
-        r is Some ==> !ends_with_spec(r->Some_0@, debug_infix()),
-        r is Some ==> r->Some_0@.len() <= name.len() + 1,
-        r is Some ==> utf8_len(r->Some_0@) <= MAX_STEM_BYTES,
-{
-    let mut cleaned: Vec<char> = Vec::new();
-    let mut i: usize = 0;
-    while i < name.len()
-        invariant
-            i <= name.len(),
-            cleaned.len() <= i,
-            forall|j: int| 0 <= j < cleaned.len() ==> !forbidden(#[trigger] cleaned@[j])
-                && !control(cleaned@[j]),
-        decreases name.len() - i,
-    {
-        let c = name[i];
-        if !is_forbidden(c) && !is_control(c) {
-            cleaned.push(c);
-        }
-        i += 1;
-    }
-    let mut lo: usize = 0;
-    while lo < cleaned.len() && (cleaned[lo] == ' ' || cleaned[lo] == '.')
-        invariant
-            lo <= cleaned.len(),
-        decreases cleaned.len() - lo,
-    {
-        lo += 1;
-    }
-    // At most a byte fewer than the cap: `_` may go in front. What the cut
-    // leaves is trimmed below like the whole name.
-    let mut hi: usize = cap_end(&cleaned, lo, cleaned.len(), MAX_STEM_BYTES - 1);
-    let ghost cap = hi;
-    while hi > lo && (cleaned[hi - 1] == ' ' || cleaned[hi - 1] == '.')
-        invariant
-            lo <= hi <= cap <= cleaned.len(),
-        decreases hi - lo,
-    {
-        hi -= 1;
-    }
-    while ends_debug(&cleaned, lo, hi)
-        invariant
-            lo <= hi <= cap <= cleaned.len(),
-            lo == cleaned.len() || (cleaned@[lo as int] != ' ' && cleaned@[lo as int] != '.'),
-            hi == lo || (cleaned@[hi as int - 1] != ' ' && cleaned@[hi as int - 1] != '.'),
-        decreases hi,
-    {
-        hi -= 6;
-        let ghost hi0 = hi;
-        while hi > lo && (cleaned[hi - 1] == ' ' || cleaned[hi - 1] == '.')
-            invariant
-                lo <= hi <= hi0,
-                hi0 <= cap <= cleaned.len(),
-            decreases hi - lo,
-        {
-            hi -= 1;
-        }
-    }
-    if hi == lo {
-        return None;
-    }
-    let mut stem: Vec<char> = Vec::new();
-    let mut k = lo;
-    while k < hi
-        invariant
-            lo <= k <= hi <= cleaned.len(),
-            stem@ == cleaned@.subrange(lo as int, k as int),
-        decreases hi - k,
-    {
-        proof {
-            assert(cleaned@.subrange(lo as int, k as int + 1) =~= cleaned@.subrange(
-                lo as int,
-                k as int,
-            ).push(cleaned@[k as int]));
-        }
-        stem.push(cleaned[k]);
-        k += 1;
-    }
-    proof {
-        assert(stem.len() > 0);
-        assert(stem@[0] == cleaned@[lo as int]);
-        assert(stem@[stem.len() - 1] == cleaned@[hi as int - 1]);
-        assert forall|j: int| 0 <= j < stem.len() implies !forbidden(#[trigger] stem@[j])
-            && !control(stem@[j]) by {
-            assert(stem@[j] == cleaned@[lo as int + j]);
-        }
-        lemma_device_safe_valid(stem@);
-        lemma_subrange_bytes(cleaned@, lo as int, hi as int, cap as int);
-        lemma_device_safe_bytes(stem@);
-    }
-    Some(device_safe_chars(&stem))
-}
-
-/// The length of suffix `k` (`.debug.yaml`, `.debug.yml`, `.yaml`, `.yml`).
-fn suffix_len(k: usize) -> (r: usize)
-    requires
-        k < 4,
-    ensures
-        r == suffix_spec(k as int).len(),
-{
-    if k == 0 {
-        11
-    } else if k == 1 {
-        10
-    } else if k == 2 {
-        5
-    } else {
-        4
-    }
-}
-
-/// Char `j` of suffix `k`.
-fn suffix_char(k: usize, j: usize) -> (c: char)
-    requires
-        k < 4,
-        j < suffix_spec(k as int).len(),
-    ensures
-        c == suffix_spec(k as int)[j as int],
-{
-    if k == 0 {
-        let s: [char; 11] = ['.', 'd', 'e', 'b', 'u', 'g', '.', 'y', 'a', 'm', 'l'];
-        s[j]
-    } else if k == 1 {
-        let s: [char; 10] = ['.', 'd', 'e', 'b', 'u', 'g', '.', 'y', 'm', 'l'];
-        s[j]
-    } else if k == 2 {
-        let s: [char; 5] = ['.', 'y', 'a', 'm', 'l'];
-        s[j]
-    } else {
-        let s: [char; 4] = ['.', 'y', 'm', 'l'];
-        s[j]
-    }
-}
-
-/// `name` ends with suffix `k`.
-fn ends_with_suffix(name: &[char], k: usize) -> (r: bool)
-    requires
-        k < 4,
-    ensures
-        r == ends_with_spec(name@, suffix_spec(k as int)),
-{
-    let n = suffix_len(k);
-    if name.len() < n {
-        return false;
-    }
-    let off = name.len() - n;
-    let mut j: usize = 0;
-    while j < n
-        invariant
-            k < 4,
-            j <= n,
-            n == suffix_spec(k as int).len(),
-            off + n == name.len(),
-            forall|i: int| 0 <= i < j ==> name@[off as int + i] == suffix_spec(k as int)[i],
-        decreases n - j,
-    {
-        if name[off + j] != suffix_char(k, j) {
-            proof {
-                assert(name@.skip(off as int)[j as int] != suffix_spec(k as int)[j as int]);
-            }
-            return false;
-        }
-        j += 1;
-    }
-    proof {
-        assert(name@.skip(off as int) =~= suffix_spec(k as int));
-    }
-    true
-}
-
-/// The first object suffix `name` ends with, in the order `split_object_name`
-/// tries them: the stem's length and the suffix's index.
-pub(crate) fn split_suffix(name: &[char]) -> (r: Option<(usize, usize)>)
-    ensures
-        r is None <==> first_suffix(name@, 0) is None,
-        r is Some ==> first_suffix(name@, 0) == Some(r->Some_0.1 as int),
-        r is Some ==> r->Some_0.1 < 4,
-        r is Some ==> r->Some_0.0 + suffix_spec(r->Some_0.1 as int).len() == name.len(),
-{
-    let mut k: usize = 0;
-    while k < 4
-        invariant
-            k <= 4,
-            first_suffix(name@, 0) == first_suffix(name@, k as int),
-        decreases 4 - k,
-    {
-        if ends_with_suffix(name, k) {
-            return Some((name.len() - suffix_len(k), k));
-        }
-        k += 1;
-    }
-    None
 }
 
 /// The third char from the end of suffix `k`: `a` for the `yaml` ones, `y`

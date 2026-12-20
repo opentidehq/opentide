@@ -80,8 +80,6 @@ impl Status {
     }
 }
 
-verus! {
-
 /// The process exit code of a result.
 ///
 /// Proved with Verus (#2633, `.agents/skills/verus/SKILL.md`): `from_code`
@@ -89,6 +87,7 @@ verus! {
 /// number; a run that exits non-zero carries a `failure`
 /// ([`has_failure`]), and one with no `error` of its own gets one
 /// (`envelope::needs_error`). A normal build erases the specs and proofs.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ExitCode {
     /// 0.
@@ -106,12 +105,11 @@ pub enum ExitCode {
     Interrupted,
 }
 
+#[verus_verify]
 impl ExitCode {
     /// The code the process exits with.
-    pub fn code(self) -> (r: i32)
-        ensures
-            r == self.number(),
-    {
+    #[verus_spec(r => ensures r == self.number())]
+    pub fn code(self) -> i32 {
         match self {
             ExitCode::Success => 0,
             ExitCode::Failure => 1,
@@ -122,33 +120,20 @@ impl ExitCode {
     }
 
     /// Whether the run exits 0.
-    pub fn is_success(self) -> (r: bool)
-        ensures
-            r == (self == ExitCode::Success),
-            r == (self.number() == 0),
-    {
+    #[verus_spec(r => ensures r == (self == ExitCode::Success), r == (self.number() == 0))]
+    pub fn is_success(self) -> bool {
         matches!(self, ExitCode::Success)
     }
 
-    /// The number each exit code is.
-    pub open spec fn number(self) -> i32 {
-        match self {
-            ExitCode::Success => 0,
-            ExitCode::Failure => 1,
-            ExitCode::Usage => 2,
-            ExitCode::Partial => 3,
-            ExitCode::Interrupted => 130,
-        }
-    }
-
     /// The exit code `code` is, if it is one a result exits with.
-    pub fn from_code(code: i64) -> (r: Option<ExitCode>)
+    #[verus_spec(r =>
         ensures
             forall|e: ExitCode| code == #[trigger] e.number() ==> r == Some(e),
             code == 0 ==> r == Some(ExitCode::Success),
             r is Some ==> r->Some_0.number() == code,
             r is None ==> forall|e: ExitCode| code != #[trigger] e.number(),
-    {
+    )]
+    pub fn from_code(code: i64) -> Option<ExitCode> {
         match code {
             0 => Some(ExitCode::Success),
             1 => Some(ExitCode::Failure),
@@ -164,13 +149,14 @@ impl ExitCode {
 /// names, else `Failure`, so a non-zero code stays non-zero. `named` says
 /// which.
 #[expect(clippy::cast_lossless, reason = "Verus reasons about `as`, not `From`")]
-pub fn of_service_code(code: i32) -> (r: (ExitCode, bool))
+#[verus_spec(r =>
     ensures
         r.1 == (exists|e: ExitCode| code == #[trigger] e.number()),
         code != 0 ==> r.0.number() != 0,
         code == 0 ==> r.0 == ExitCode::Success,
         r.1 ==> r.0.number() == code,
-{
+)]
+pub fn of_service_code(code: i32) -> (ExitCode, bool) {
     match ExitCode::from_code(code as i64) {
         Some(named) => (named, true),
         None => (ExitCode::Failure, false),
@@ -179,12 +165,13 @@ pub fn of_service_code(code: i32) -> (r: (ExitCode, bool))
 
 /// The exit code a run exits with: the one it asked for, except that a
 /// failed run never exits 0 (it exits [`ExitCode::Failure`]).
-pub fn effective_exit(failed: bool, exit: ExitCode) -> (r: ExitCode)
+#[verus_spec(r =>
     ensures
         failed ==> r.number() != 0,
         failed && exit != ExitCode::Success ==> r == exit,
         !failed ==> r == exit,
-{
+)]
+pub fn effective_exit(failed: bool, exit: ExitCode) -> ExitCode {
     if failed && exit.is_success() {
         ExitCode::Failure
     } else {
@@ -193,13 +180,30 @@ pub fn effective_exit(failed: bool, exit: ExitCode) -> (r: ExitCode)
 }
 
 /// Whether a result carries a `failure`: the run failed, or exits non-zero.
-pub fn has_failure(failed: bool, exit: ExitCode) -> (r: bool)
+#[verus_spec(r =>
     ensures
         r == (failed || exit != ExitCode::Success),
         exit.number() != 0 ==> r,
         failed ==> r,
-{
+)]
+pub fn has_failure(failed: bool, exit: ExitCode) -> bool {
     failed || !exit.is_success()
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+impl ExitCode {
+    /// The number each exit code is.
+    pub open spec fn number(self) -> i32 {
+        match self {
+            ExitCode::Success => 0,
+            ExitCode::Failure => 1,
+            ExitCode::Usage => 2,
+            ExitCode::Partial => 3,
+            ExitCode::Interrupted => 130,
+        }
+    }
 }
 
 } // verus!

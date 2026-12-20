@@ -2289,21 +2289,25 @@ fn walk(
 #[cfg(test)]
 mod tests;
 
-verus! {
-
 /// How deep an expansion may nest: a call nested deeper is
 /// `splunk_macro_depth`.
+#[verus_verify]
 pub const DEPTH_LIMIT: usize = 16;
 
 /// How many calls the expansion of one search may expand, counting those a
 /// stop undoes: past it, the outermost call being expanded stops with
 /// `splunk_macro_depth`. Keeps a fan-out (each macro calling the next many
 /// times) from growing exponentially within [`DEPTH_LIMIT`].
+#[verus_verify]
 pub const CALL_LIMIT: usize = 10_000;
 
 /// How many bytes the expansion of one search may add to it: past it, the
 /// outermost call being expanded stops with `splunk_macro_depth`.
+#[verus_verify]
 pub const SIZE_LIMIT: usize = 1 << 20;
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The first byte a scan covers.
 pub open spec fn scan_start(s: Scanned) -> int {
@@ -3224,6 +3228,5 @@ proof fn lemma_reached_trans(s1: Seq<u8>, s2: Seq<u8>, s3: Seq<u8>)
         reached_stays(s1, s3),
 {
 }
-
 
 } // verus!

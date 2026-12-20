@@ -249,14 +249,10 @@ fn write_arg(out: &mut String, arg: Option<&str>) {
 // the left-to-right reading `unescaped`; `escape_str` is `escape_spec`; and
 // whenever `escape_str` quotes, `unescape_str` gives the text back
 // (`lemma_round_trip`). A normal build erases the specs and proofs.
-verus! {
-
 /// The value of hex digit `b`: `None` for any byte but `0`-`9`, `a`-`f` and
 /// `A`-`F`.
-fn hex_value(b: u8) -> (r: Option<u8>)
-    ensures
-        r == opentide_spec::hex_digit(b),
-{
+#[verus_spec(r => ensures r == opentide_spec::hex_digit(b))]
+fn hex_value(b: u8) -> Option<u8> {
     match b {
         b'0'..=b'9' => Some(b - b'0'),
         b'a'..=b'f' => Some(b - b'a' + 10),
@@ -264,6 +260,251 @@ fn hex_value(b: u8) -> (r: Option<u8>)
         _ => None,
     }
 }
+
+/// The entries of `falco_escapes`.
+#[verus_verify]
+const FALCO_NAMED: [(char, char); 7] = [
+    ('\u{8}', 'b'),
+    ('\u{c}', 'f'),
+    ('\n', 'n'),
+    ('\r', 'r'),
+    ('\t', 't'),
+    ('\\', '\\'),
+    ('"', '"'),
+];
+
+/// Falco's escape table.
+///
+/// Proved: the table is `falco_named` after `\`, and well formed.
+#[verus_spec(t => ensures t.escape == '\\', t.named@ == falco_named(), well_formed(t))]
+pub fn falco_escapes() -> Escapes {
+    let t = Escapes {
+        escape: '\\',
+        named: &FALCO_NAMED,
+    };
+    proof! {
+        assert(t.named@ =~= falco_named());
+        lemma_falco_code('\\');
+    }
+    t
+}
+
+/// libsinsp's `escape_str` (`filter/escaping.cpp`).
+#[expect(
+    clippy::while_let_loop,
+    reason = "the loop carries its invariant, and the proof block sits in the else branch"
+)]
+#[verus_spec(r => ensures r@ == escape_spec(s@))]
+pub fn escape_str(s: &str) -> String {
+    let table = falco_escapes();
+    let mut res = String::new();
+    let mut escape = false;
+    let mut it = s.chars();
+    proof_decl! { let ghost all = s@; }
+    proof_decl! { let ghost mut k: int = 0; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            it.obeys_prophetic_iter_laws(),
+            0 <= k <= all.len(),
+            it.remaining() == all.subrange(k, all.len() as int),
+            res@ == escaped_text(all.take(k)),
+            escape == quoted(all.take(k)),
+            table.escape == '\\',
+            table.named@ == falco_named(),
+        ensures
+            res@ == escaped_text(all),
+            escape == quoted(all),
+        decreases it.remaining().len(),
+    ))]
+    loop {
+        let Some(c) = it.next() else {
+            proof! {
+                assert(all.take(k) =~= all);
+            }
+            break;
+        };
+        proof! {
+            assert(c == all[k]);
+            assert(all.take(k + 1) =~= all.take(k).push(c));
+            lemma_escaped_text_push(all.take(k), c);
+            if needs_quotes(c) {
+                assert(all.take(k + 1)[k] == c);
+            }
+            if quoted(all.take(k)) {
+                let i = choose|i: int| 0 <= i < k && #[trigger] needs_quotes(all.take(k)[i]);
+                assert(all.take(k + 1)[i] == all.take(k)[i]);
+            }
+            if quoted(all.take(k + 1)) && !needs_quotes(c) {
+                let i = choose|i: int| 0 <= i < k + 1 && #[trigger] needs_quotes(all.take(k + 1)[i]);
+                assert(i != k);
+                assert(all.take(k)[i] == all.take(k + 1)[i]);
+            }
+        }
+        proof! {
+            lemma_falco_code(c);
+        }
+        let Some(two) = escape::code(&table, c) else {
+            res.push(c);
+            if c == ' ' || c == '=' || c == '\'' || c == '\0' {
+                escape = true;
+            }
+            proof! {
+                k = k + 1;
+            }
+            continue;
+        };
+        res.push('\\');
+        res.push(two);
+        proof! {
+            k = k + 1;
+        }
+        escape = true;
+    }
+    if escape {
+        let mut out = String::new();
+        out.push('"');
+        out.push_str(&res);
+        out.push('"');
+        out
+    } else {
+        res
+    }
+}
+
+/// Why `unescape` refuses a quoted string.
+#[verus_verify]
+enum Refusal {
+    /// `\"` in a `'`-quoted string, or `\'` in a `"`-quoted one: the quote.
+    Quote(u8),
+    /// `\x` without two bytes after it before the closing quote.
+    Truncated,
+    /// `\x` and two bytes, at this offset, that are not both hex digits.
+    Hex(usize),
+    /// An escape libsinsp does not know: the character after the backslash.
+    Unsupported(u8),
+}
+
+/// libsinsp's `unescape_str` (`unescape_spec`), with the reason it refuses.
+/// Every index is in bounds: no read past the end.
+#[expect(
+    clippy::too_many_lines,
+    reason = "a proved function: its contract and loop invariants are most of its lines"
+)]
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(v) => unescape_spec(quoted@) == Some(v@),
+            Err(_) => unescape_spec(quoted@) is None,
+        },
+)]
+fn unescape(quoted: &[u8]) -> Result<Vec<u8>, Refusal> {
+    let mut res = Vec::new();
+    if quoted.len() < 2 {
+        return Ok(res);
+    }
+    let len = quoted.len() - 1;
+    let delim = quoted[0];
+    proof_decl! { let ghost body = quoted@.subrange(1, len as int); }
+    let mut i = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= i <= len,
+            len == quoted@.len() - 1,
+            delim == quoted@[0],
+            body == quoted@.subrange(1, len as int),
+            unescaped(body, delim) == then(
+                res@,
+                unescaped(quoted@.subrange(i as int, len as int), delim),
+            ),
+        ensures
+            unescaped(body, delim) == Some(res@),
+        decreases len - i,
+    ))]
+    loop {
+        proof_decl! { let ghost rest = quoted@.subrange(i as int, len as int); }
+        if i >= len {
+            proof! {
+                assert(rest.len() == 0);
+                assert(res@ + Seq::<u8>::empty() =~= res@);
+            }
+            break;
+        }
+        let c = quoted[i];
+        if c != b'\\' {
+            proof! {
+                assert(rest.drop_first() =~= quoted@.subrange(i + 1, len as int));
+                assert(res@.push(c) =~= res@ + seq![c]);
+                match unescaped(rest.drop_first(), delim) {
+                    Some(t) => assert(res@ + (seq![c] + t) =~= res@.push(c) + t),
+                    None => {},
+                }
+            }
+            res.push(c);
+            i += 1;
+            continue;
+        }
+        if len - i < 2 {
+            // A backslash last: libsinsp drops it.
+            proof! {
+                assert(rest.len() == 1);
+                assert(res@ + Seq::<u8>::empty() =~= res@);
+            }
+            break;
+        }
+        let kind = quoted[i + 1];
+        if kind == b'x' {
+            if len - i < 4 {
+                return Err(Refusal::Truncated);
+            }
+            match (hex_value(quoted[i + 2]), hex_value(quoted[i + 3])) {
+                (Some(high), Some(low)) => {
+                    let value = high * 16 + low;
+                    proof! {
+                        assert(rest.subrange(4, rest.len() as int) =~= quoted@.subrange(i + 4, len as int));
+                        match unescaped(rest.subrange(4, rest.len() as int), delim) {
+                            Some(t) => assert(res@ + (seq![value] + t) =~= res@.push(value) + t),
+                            None => {},
+                        }
+                    }
+                    res.push(value);
+                    i += 4;
+                    continue;
+                }
+                _ => return Err(Refusal::Hex(i + 2)),
+            }
+        }
+        let value = match kind {
+            b'b' => 8,
+            b'f' => 12,
+            b'n' => b'\n',
+            b'r' => b'\r',
+            b't' => b'\t',
+            b' ' | b'\\' => b'\\',
+            b'/' => b'/',
+            b'"' | b'\'' => {
+                if delim != kind {
+                    return Err(Refusal::Quote(kind));
+                }
+                kind
+            }
+            _ => return Err(Refusal::Unsupported(kind)),
+        };
+        proof! {
+            assert(rest.subrange(2, rest.len() as int) =~= quoted@.subrange(i + 2, len as int));
+            match unescaped(rest.subrange(2, rest.len() as int), delim) {
+                Some(t) => assert(res@ + (seq![value] + t) =~= res@.push(value) + t),
+                None => {},
+            }
+        }
+        res.push(value);
+        i += 2;
+    }
+    Ok(res)
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// libsinsp's escapes (`filter/escaping.cpp`): a backslash and one
 /// character for a backspace, a form feed, a line end, a tab, a backslash and
@@ -278,34 +519,6 @@ pub open spec fn falco_named() -> Seq<(char, char)> {
         ('\\', '\\'),
         ('"', '"'),
     ]
-}
-
-/// The entries of `falco_escapes`.
-const FALCO_NAMED: [(char, char); 7] = [
-    ('\u{8}', 'b'),
-    ('\u{c}', 'f'),
-    ('\n', 'n'),
-    ('\r', 'r'),
-    ('\t', 't'),
-    ('\\', '\\'),
-    ('"', '"'),
-];
-
-/// Falco's escape table.
-///
-/// Proved: the table is `falco_named` after `\`, and well formed.
-pub fn falco_escapes() -> (t: Escapes)
-    ensures
-        t.escape == '\\',
-        t.named@ == falco_named(),
-        well_formed(t),
-{
-    let t = Escapes { escape: '\\', named: &FALCO_NAMED };
-    proof {
-        assert(t.named@ =~= falco_named());
-        lemma_falco_code('\\');
-    }
-    t
 }
 
 /// The code of `c`'s escape, as libsinsp writes it.
@@ -467,85 +680,6 @@ proof fn lemma_escaped_text_push(a: Seq<char>, c: char)
     assert(escaped_char(c) + Seq::<char>::empty() =~= escaped_char(c));
 }
 
-/// libsinsp's `escape_str` (`filter/escaping.cpp`).
-pub fn escape_str(s: &str) -> (r: String)
-    ensures
-        r@ == escape_spec(s@),
-{
-    let table = falco_escapes();
-    let mut res = String::new();
-    let mut escape = false;
-    let mut it = s.chars();
-    let ghost all = s@;
-    let ghost mut k: int = 0;
-    loop
-        invariant
-            it.obeys_prophetic_iter_laws(),
-            0 <= k <= all.len(),
-            it.remaining() == all.subrange(k, all.len() as int),
-            res@ == escaped_text(all.take(k)),
-            escape == quoted(all.take(k)),
-            table.escape == '\\',
-            table.named@ == falco_named(),
-        ensures
-            res@ == escaped_text(all),
-            escape == quoted(all),
-        decreases it.remaining().len(),
-    {
-        let Some(c) = it.next() else {
-            proof {
-                assert(all.take(k) =~= all);
-            }
-            break;
-        };
-        proof {
-            assert(c == all[k]);
-            assert(all.take(k + 1) =~= all.take(k).push(c));
-            lemma_escaped_text_push(all.take(k), c);
-            if needs_quotes(c) {
-                assert(all.take(k + 1)[k] == c);
-            }
-            if quoted(all.take(k)) {
-                let i = choose|i: int| 0 <= i < k && #[trigger] needs_quotes(all.take(k)[i]);
-                assert(all.take(k + 1)[i] == all.take(k)[i]);
-            }
-            if quoted(all.take(k + 1)) && !needs_quotes(c) {
-                let i = choose|i: int| 0 <= i < k + 1 && #[trigger] needs_quotes(all.take(k + 1)[i]);
-                assert(i != k);
-                assert(all.take(k)[i] == all.take(k + 1)[i]);
-            }
-        }
-        proof {
-            lemma_falco_code(c);
-        }
-        let Some(two) = escape::code(&table, c) else {
-            res.push(c);
-            if c == ' ' || c == '=' || c == '\'' || c == '\0' {
-                escape = true;
-            }
-            proof {
-                k = k + 1;
-            }
-            continue;
-        };
-        res.push('\\');
-        res.push(two);
-        proof {
-            k = k + 1;
-        }
-        escape = true;
-    }
-    if escape {
-        let mut out = String::new();
-        out.push('"');
-        out.push_str(&res);
-        out.push('"');
-        out
-    } else {
-        res
-    }
-}
-
 /// `v`, then what `rest` reads: a refusal stays a refusal.
 pub open spec fn then(v: Seq<u8>, rest: Option<Seq<u8>>) -> Option<Seq<u8>> {
     match rest {
@@ -618,131 +752,6 @@ pub open spec fn unescape_spec(q: Seq<u8>) -> Option<Seq<u8>> {
     } else {
         unescaped(q.subrange(1, q.len() - 1), q[0])
     }
-}
-
-/// Why `unescape` refuses a quoted string.
-enum Refusal {
-    /// `\"` in a `'`-quoted string, or `\'` in a `"`-quoted one: the quote.
-    Quote(u8),
-    /// `\x` without two bytes after it before the closing quote.
-    Truncated,
-    /// `\x` and two bytes, at this offset, that are not both hex digits.
-    Hex(usize),
-    /// An escape libsinsp does not know: the character after the backslash.
-    Unsupported(u8),
-}
-
-/// libsinsp's `unescape_str` (`unescape_spec`), with the reason it refuses.
-/// Every index is in bounds: no read past the end.
-#[verifier::spinoff_prover]
-fn unescape(quoted: &[u8]) -> (r: Result<Vec<u8>, Refusal>)
-    ensures
-        match r {
-            Ok(v) => unescape_spec(quoted@) == Some(v@),
-            Err(_) => unescape_spec(quoted@) is None,
-        },
-{
-    let mut res = Vec::new();
-    if quoted.len() < 2 {
-        return Ok(res);
-    }
-    let len = quoted.len() - 1;
-    let delim = quoted[0];
-    let ghost body = quoted@.subrange(1, len as int);
-    let mut i = 1;
-    loop
-        invariant
-            1 <= i <= len,
-            len == quoted@.len() - 1,
-            delim == quoted@[0],
-            body == quoted@.subrange(1, len as int),
-            unescaped(body, delim) == then(
-                res@,
-                unescaped(quoted@.subrange(i as int, len as int), delim),
-            ),
-        ensures
-            unescaped(body, delim) == Some(res@),
-        decreases len - i,
-    {
-        let ghost rest = quoted@.subrange(i as int, len as int);
-        if i >= len {
-            proof {
-                assert(rest.len() == 0);
-                assert(res@ + Seq::<u8>::empty() =~= res@);
-            }
-            break;
-        }
-        let c = quoted[i];
-        if c != b'\\' {
-            proof {
-                assert(rest.drop_first() =~= quoted@.subrange(i + 1, len as int));
-                assert(res@.push(c) =~= res@ + seq![c]);
-                match unescaped(rest.drop_first(), delim) {
-                    Some(t) => assert(res@ + (seq![c] + t) =~= res@.push(c) + t),
-                    None => {},
-                }
-            }
-            res.push(c);
-            i += 1;
-            continue;
-        }
-        if len - i < 2 {
-            // A backslash last: libsinsp drops it.
-            proof {
-                assert(rest.len() == 1);
-                assert(res@ + Seq::<u8>::empty() =~= res@);
-            }
-            break;
-        }
-        let kind = quoted[i + 1];
-        if kind == b'x' {
-            if len - i < 4 {
-                return Err(Refusal::Truncated);
-            }
-            match (hex_value(quoted[i + 2]), hex_value(quoted[i + 3])) {
-                (Some(high), Some(low)) => {
-                    let value = high * 16 + low;
-                    proof {
-                        assert(rest.subrange(4, rest.len() as int) =~= quoted@.subrange(i + 4, len as int));
-                        match unescaped(rest.subrange(4, rest.len() as int), delim) {
-                            Some(t) => assert(res@ + (seq![value] + t) =~= res@.push(value) + t),
-                            None => {},
-                        }
-                    }
-                    res.push(value);
-                    i += 4;
-                    continue;
-                },
-                _ => return Err(Refusal::Hex(i + 2)),
-            }
-        }
-        let value = match kind {
-            b'b' => 8,
-            b'f' => 12,
-            b'n' => b'\n',
-            b'r' => b'\r',
-            b't' => b'\t',
-            b' ' | b'\\' => b'\\',
-            b'/' => b'/',
-            b'"' | b'\'' => {
-                if delim != kind {
-                    return Err(Refusal::Quote(kind));
-                }
-                kind
-            },
-            _ => return Err(Refusal::Unsupported(kind)),
-        };
-        proof {
-            assert(rest.subrange(2, rest.len() as int) =~= quoted@.subrange(i + 2, len as int));
-            match unescaped(rest.subrange(2, rest.len() as int), delim) {
-                Some(t) => assert(res@ + (seq![value] + t) =~= res@.push(value) + t),
-                None => {},
-            }
-        }
-        res.push(value);
-        i += 2;
-    }
-    Ok(res)
 }
 
 /// One character's UTF-8 is its scalar's encoding.

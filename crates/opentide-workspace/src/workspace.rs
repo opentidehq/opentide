@@ -200,64 +200,52 @@ fn scan_all(fs: &dyn FileSystem, config: &Configuration) -> Vec<FamilyScan> {
 // is what reading its file gives now (the host contract: changes name every
 // changed file), so `index::ingest_all` folds both into one index
 // (`lemma_refresh_is_full_load`). Trusted: docs/internal/proofs.md.
-verus! {
-
-/// A set of paths (`HashSet<PathBuf>`) holds `path`.
-pub uninterp spec fn set_has(set: HashSet<PathBuf>, path: PathBuf) -> bool;
-
-/// What reading `path` gives now: the parse a full load takes in.
-pub uninterp spec fn read_now(path: PathBuf) -> Arc<Parsed>;
-
 /// An empty set.
-#[verifier::external_body]
-fn set_new() -> (r: HashSet<PathBuf>)
-    ensures
-        forall|p: PathBuf| !#[trigger] set_has(r, p),
-{
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures forall|p: PathBuf| !#[trigger] set_has(r, p))]
+fn set_new() -> HashSet<PathBuf> {
     HashSet::new()
 }
 
 /// `HashSet::insert`: whether `path` was new.
-#[verifier::external_body]
-fn set_insert(set: &mut HashSet<PathBuf>, path: PathBuf) -> (r: bool)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
     ensures
         r == !set_has(*old(set), path),
         forall|q: PathBuf| #[trigger] set_has(*final(set), q) == (q == path || set_has(*old(set), q)),
-{
+)]
+fn set_insert(set: &mut HashSet<PathBuf>, path: PathBuf) -> bool {
     set.insert(path)
 }
 
 /// `HashSet::contains`.
-#[verifier::external_body]
-fn set_contains(set: &HashSet<PathBuf>, path: &PathBuf) -> (r: bool)
-    ensures
-        r == set_has(*set, *path),
-{
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == set_has(*set, *path))]
+fn set_contains(set: &HashSet<PathBuf>, path: &PathBuf) -> bool {
     set.contains(path)
 }
 
 /// A copy of `path`.
-#[verifier::external_body]
-#[expect(clippy::ptr_arg, reason = "the model is over `PathBuf`, what a scan lists")]
-fn clone_path(path: &PathBuf) -> (r: PathBuf)
-    ensures
-        r == *path,
-{
+#[verus_verify(external_body)]
+#[expect(
+    clippy::ptr_arg,
+    reason = "the model is over `PathBuf`, what a scan lists"
+)]
+#[verus_spec(r => ensures r == *path)]
+fn clone_path(path: &PathBuf) -> PathBuf {
     path.clone()
 }
 
 /// An empty cache.
-#[verifier::external_body]
-fn cache_new(capacity: usize) -> (r: HashMap<PathBuf, Arc<Parsed>>)
-    ensures
-        forall|p: PathBuf| #[trigger] index::parse_of(r, p) is None,
-{
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures forall|p: PathBuf| #[trigger] index::parse_of(r, p) is None)]
+fn cache_new(capacity: usize) -> HashMap<PathBuf, Arc<Parsed>> {
     HashMap::with_capacity(capacity)
 }
 
 /// `HashMap::remove_entry`: the entry for `path`, taken out.
-#[verifier::external_body]
-fn cache_take(cache: &mut HashMap<PathBuf, Arc<Parsed>>, path: &PathBuf) -> (r: Option<(PathBuf, Arc<Parsed>)>)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
     ensures
         r is Some == index::parse_of(*old(cache), *path) is Some,
         r is Some ==> r->Some_0.0 == *path && r->Some_0.1 == index::parse_of(*old(cache), *path)->Some_0,
@@ -266,57 +254,47 @@ fn cache_take(cache: &mut HashMap<PathBuf, Arc<Parsed>>, path: &PathBuf) -> (r: 
         } else {
             index::parse_of(*old(cache), q)
         },
-{
+)]
+fn cache_take(
+    cache: &mut HashMap<PathBuf, Arc<Parsed>>,
+    path: &PathBuf,
+) -> Option<(PathBuf, Arc<Parsed>)> {
     cache.remove_entry(path)
 }
 
 /// `HashMap::insert`.
-#[verifier::external_body]
-fn cache_insert(cache: &mut HashMap<PathBuf, Arc<Parsed>>, path: PathBuf, parse: Arc<Parsed>)
+#[verus_verify(external_body)]
+#[verus_spec(
     ensures
         forall|q: PathBuf| #[trigger] index::parse_of(*final(cache), q) == if q == path {
             Some(parse)
         } else {
             index::parse_of(*old(cache), q)
         },
-{
+)]
+fn cache_insert(cache: &mut HashMap<PathBuf, Arc<Parsed>>, path: PathBuf, parse: Arc<Parsed>) {
     cache.insert(path, parse);
-}
-
-/// Every file of `scans` is in `files`.
-pub open spec fn covers(scans: Seq<FamilyScan>, files: Seq<PathBuf>) -> bool {
-    forall|s: int, i: int|
-        0 <= s < scans.len() && 0 <= i < index::scan_files(scans[s]).len() ==> files.contains(
-            #[trigger] index::scan_files(scans[s])[i],
-        )
-}
-
-/// No file is in `files` twice.
-pub open spec fn once_each(files: Seq<PathBuf>) -> bool {
-    forall|a: int, b: int| 0 <= a < b < files.len() ==> #[trigger] files[a] != #[trigger] files[b]
 }
 
 /// The files the scans list, in discovery order, each once: every file of
 /// every scan (`covers`), none twice (`once_each`).
-fn listed(scans: &[FamilyScan]) -> (r: Vec<PathBuf>)
-    ensures
-        covers(scans@, r@),
-        once_each(r@),
-{
+#[verus_spec(r => ensures covers(scans@, r@), once_each(r@))]
+fn listed(scans: &[FamilyScan]) -> Vec<PathBuf> {
     let mut seen = set_new();
     let mut out: Vec<PathBuf> = Vec::new();
     let mut s: usize = 0;
-    while s < scans.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             s <= scans.len(),
             covers(scans@.take(s as int), out@),
             once_each(out@),
             forall|q: PathBuf| #[trigger] set_has(seen, q) == out@.contains(q),
         decreases scans.len() - s,
-    {
+    ))]
+    while s < scans.len() {
         let files = index::files_of(&scans[s]);
         let mut f: usize = 0;
-        while f < files.len()
+        #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 s < scans.len(),
                 f <= files.len(),
@@ -326,12 +304,13 @@ fn listed(scans: &[FamilyScan]) -> (r: Vec<PathBuf>)
                 once_each(out@),
                 forall|q: PathBuf| #[trigger] set_has(seen, q) == out@.contains(q),
             decreases files.len() - f,
-        {
+        ))]
+        while f < files.len() {
             let path = &files[f];
-            let ghost before = out@;
+            proof_decl! { let ghost before = out@; }
             if set_insert(&mut seen, clone_path(path)) {
                 out.push(clone_path(path));
-                proof {
+                proof! {
                     assert(out@ == before.push(*path));
                     assert(out@[before.len() as int] == *path);
                     assert forall|q: PathBuf| #[trigger] out@.contains(q) == (q == *path
@@ -349,11 +328,11 @@ fn listed(scans: &[FamilyScan]) -> (r: Vec<PathBuf>)
                     }
                 };
             } else {
-                proof {
+                proof! {
                     assert(set_has(seen, *path));
                 };
             }
-            proof {
+            proof! {
                 assert forall|t: int, i: int|
                     0 <= t < scans@.take(s as int).len() && 0 <= i < index::scan_files(
                         scans@.take(s as int)[t],
@@ -377,7 +356,7 @@ fn listed(scans: &[FamilyScan]) -> (r: Vec<PathBuf>)
             }
             f += 1;
         }
-        proof {
+        proof! {
             assert forall|t: int, i: int|
                 0 <= t < scans@.take(s + 1).len() && 0 <= i < index::scan_files(
                     scans@.take(s + 1)[t],
@@ -391,16 +370,10 @@ fn listed(scans: &[FamilyScan]) -> (r: Vec<PathBuf>)
         }
         s += 1;
     }
-    proof {
+    proof! {
         assert(scans@.take(scans.len() as int) =~= scans@);
     }
     out
-}
-
-/// A refresh keeps `path`'s cached parse: the cache holds it and no change
-/// names it.
-pub open spec fn kept(old: HashMap<PathBuf, Arc<Parsed>>, stale: HashSet<PathBuf>, path: PathBuf) -> bool {
-    index::parse_of(old, path) is Some && !set_has(stale, path)
 }
 
 /// The cache of a refresh over `files` (each once), and the files it must
@@ -409,11 +382,7 @@ pub open spec fn kept(old: HashMap<PathBuf, Arc<Parsed>>, stale: HashSet<PathBuf
 /// no longer listed is dropped (`retain` and the `contains_key` filter it
 /// was).
 #[expect(clippy::too_many_lines, reason = "the proof is most of the body")]
-fn keep_unnamed(
-    old: HashMap<PathBuf, Arc<Parsed>>,
-    files: &[PathBuf],
-    stale: &HashSet<PathBuf>,
-) -> (r: (HashMap<PathBuf, Arc<Parsed>>, Vec<PathBuf>))
+#[verus_spec(r =>
     requires
         once_each(files@),
     ensures
@@ -430,13 +399,18 @@ fn keep_unnamed(
         forall|j: int| 0 <= j < files.len() ==> (r.1@.contains(#[trigger] files@[j]) == !kept(old, *stale, files@[j])),
         forall|k: int| 0 <= k < r.1.len() ==> files@.contains(#[trigger] r.1@[k]),
         once_each(r.1@),
-{
-    let ghost start = old;
+)]
+fn keep_unnamed(
+    old: HashMap<PathBuf, Arc<Parsed>>,
+    files: &[PathBuf],
+    stale: &HashSet<PathBuf>,
+) -> (HashMap<PathBuf, Arc<Parsed>>, Vec<PathBuf>) {
+    proof_decl! { let ghost start = old; }
     let mut old = old;
     let mut cache = cache_new(files.len());
     let mut missing: Vec<PathBuf> = Vec::new();
     let mut i: usize = 0;
-    while i < files.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= files.len(),
             once_each(files@),
@@ -455,10 +429,11 @@ fn keep_unnamed(
             forall|k: int| 0 <= k < missing.len() ==> files@.take(i as int).contains(#[trigger] missing@[k]),
             once_each(missing@),
         decreases files.len() - i,
-    {
+    ))]
+    while i < files.len() {
         let path = &files[i];
-        let ghost before = missing@;
-        let ghost cache_before = cache;
+        proof_decl! { let ghost before = missing@; }
+        proof_decl! { let ghost cache_before = cache; }
         let mut keep = false;
         #[expect(clippy::collapsible_if, reason = "Verus reads no `let` chain")]
         if !set_contains(stale, path) {
@@ -470,7 +445,7 @@ fn keep_unnamed(
         if !keep {
             missing.push(clone_path(path));
         }
-        proof {
+        proof! {
             assert(files@.take(i + 1) =~= files@.take(i as int).push(*path));
             assert(files@[i as int] == *path);
             // Nothing before `i` is `path`: each file once.
@@ -559,7 +534,7 @@ fn keep_unnamed(
         }
         i += 1;
     }
-    proof {
+    proof! {
         assert(files@.take(files.len() as int) =~= files@);
     }
     (cache, missing)
@@ -567,17 +542,18 @@ fn keep_unnamed(
 
 /// The fresh parses taken into the cache: each `(path, parse)` of `fresh`
 /// (each path once) bound, every other path as it was.
-fn take_in_fresh(cache: &mut HashMap<PathBuf, Arc<Parsed>>, fresh: Vec<(PathBuf, Arc<Parsed>)>)
+#[verus_spec(
     requires
         forall|a: int, b: int| 0 <= a < b < fresh.len() ==> #[trigger] fresh@[a].0 != #[trigger] fresh@[b].0,
     ensures
         forall|k: int| 0 <= k < fresh.len() ==> #[trigger] index::parse_of(*final(cache), fresh@[k].0) == Some(fresh@[k].1),
         forall|p: PathBuf| (forall|k: int| 0 <= k < fresh.len() ==> #[trigger] fresh@[k].0 != p) ==> #[trigger] index::parse_of(*final(cache), p) == index::parse_of(*old(cache), p),
-{
-    let ghost all = fresh@;
-    let ghost start = *cache;
+)]
+fn take_in_fresh(cache: &mut HashMap<PathBuf, Arc<Parsed>>, fresh: Vec<(PathBuf, Arc<Parsed>)>) {
+    proof_decl! { let ghost all = fresh@; }
+    proof_decl! { let ghost start = *cache; }
     let mut fresh = fresh;
-    while !fresh.is_empty()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             fresh@ == all.take(fresh.len() as int),
             fresh.len() <= all.len(),
@@ -585,14 +561,15 @@ fn take_in_fresh(cache: &mut HashMap<PathBuf, Arc<Parsed>>, fresh: Vec<(PathBuf,
             forall|k: int| fresh.len() <= k < all.len() ==> #[trigger] index::parse_of(*cache, all[k].0) == Some(all[k].1),
             forall|p: PathBuf| (forall|k: int| fresh.len() <= k < all.len() ==> #[trigger] all[k].0 != p) ==> #[trigger] index::parse_of(*cache, p) == index::parse_of(start, p),
         decreases fresh.len(),
-    {
-        let ghost n = fresh.len() as int;
+    ))]
+    while !fresh.is_empty() {
+        proof_decl! { let ghost n = fresh.len() as int; }
         if let Some((path, parse)) = fresh.pop() {
-            proof {
+            proof! {
                 assert(all[n - 1] == (path, parse));
             }
             cache_insert(cache, path, parse);
-            proof {
+            proof! {
                 assert(fresh@ =~= all.take(n - 1));
                 assert forall|k: int| n - 1 <= k < all.len() implies #[trigger] index::parse_of(*cache, all[k].0) == Some(all[k].1) by {
                     if k > n - 1 {
@@ -602,6 +579,126 @@ fn take_in_fresh(cache: &mut HashMap<PathBuf, Arc<Parsed>>, fresh: Vec<(PathBuf,
             };
         }
     }
+}
+
+/// Reads and parses `paths` in parallel, each exactly once.
+fn read_and_parse(fs: &dyn FileSystem, paths: &[PathBuf]) -> Vec<(PathBuf, Arc<Parsed>)> {
+    paths
+        .par_iter()
+        .map(|path| {
+            let parsed = match fs.read(path) {
+                Ok(bytes) => load::parse(&bytes),
+                Err(error) => load::unreadable(&error),
+            };
+            (path.clone(), Arc::new(parsed))
+        })
+        .collect()
+}
+
+// Which cached files a change names (#2630). A path is its components
+// (`components_of`, abstract: `Path::components`), and a path is at or under
+// another when the other's components start its own (`Path::starts_with`).
+// The predicates `stale` and `stale_under` test each cached file with are
+// proved; the sets they gather (`named`) are proved equal, the fast path
+// included, given that no cached file is under another (`no_nesting`: the
+// listing holds files only, `discover`). Trusted: docs/internal/proofs.md.
+/// `Path::starts_with`, as `under`.
+#[verus_verify(external_body)]
+#[expect(
+    clippy::ptr_arg,
+    reason = "the model is over `PathBuf`, what the cache keys"
+)]
+#[verus_spec(r => ensures r == under(*path, *base))]
+fn starts_with(path: &PathBuf, base: &PathBuf) -> bool {
+    path.starts_with(base)
+}
+
+/// Whether `path` is under one of `paths`.
+#[verus_spec(r => ensures r == under_any(*path, paths@))]
+fn is_under_any(path: &PathBuf, paths: &[&PathBuf]) -> bool {
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= paths.len(),
+            forall|j: int| 0 <= j < i ==> !under(*path, *#[trigger] paths@[j]),
+        decreases paths.len() - i,
+    ))]
+    while i < paths.len() {
+        if starts_with(path, paths[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether the cached file `cached`, a symbolic link to `target` when it is
+/// one, is named by `paths`: `stale_under`'s test of each cached file, each
+/// path asked of the file, then of its target.
+#[expect(clippy::collapsible_if, reason = "Verus reads no `if let` chain")]
+#[verus_spec(r =>
+    ensures
+        r == named_by(
+            *cached,
+            match target {
+                Some(t) => Some(*t),
+                None => None,
+            },
+            paths@,
+        ),
+)]
+fn is_named_by(cached: &PathBuf, target: Option<&PathBuf>, paths: &[&PathBuf]) -> bool {
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= paths.len(),
+            forall|j: int|
+                0 <= j < i ==> !under(*cached, *#[trigger] paths@[j]) && (target is None || !under(
+                    *target->Some_0,
+                    *paths@[j],
+                )),
+        decreases paths.len() - i,
+    ))]
+    while i < paths.len() {
+        if starts_with(cached, paths[i]) {
+            return true;
+        }
+        if let Some(target) = target {
+            if starts_with(target, paths[i]) {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// A set of paths (`HashSet<PathBuf>`) holds `path`.
+pub uninterp spec fn set_has(set: HashSet<PathBuf>, path: PathBuf) -> bool;
+
+/// What reading `path` gives now: the parse a full load takes in.
+pub uninterp spec fn read_now(path: PathBuf) -> Arc<Parsed>;
+
+/// Every file of `scans` is in `files`.
+pub open spec fn covers(scans: Seq<FamilyScan>, files: Seq<PathBuf>) -> bool {
+    forall|s: int, i: int|
+        0 <= s < scans.len() && 0 <= i < index::scan_files(scans[s]).len() ==> files.contains(
+            #[trigger] index::scan_files(scans[s])[i],
+        )
+}
+
+/// No file is in `files` twice.
+pub open spec fn once_each(files: Seq<PathBuf>) -> bool {
+    forall|a: int, b: int| 0 <= a < b < files.len() ==> #[trigger] files[a] != #[trigger] files[b]
+}
+
+/// A refresh keeps `path`'s cached parse: the cache holds it and no change
+/// names it.
+pub open spec fn kept(old: HashMap<PathBuf, Arc<Parsed>>, stale: HashSet<PathBuf>, path: PathBuf) -> bool {
+    index::parse_of(old, path) is Some && !set_has(stale, path)
 }
 
 /// A refresh's cache agrees with a full load's on every listed file, so
@@ -682,31 +779,6 @@ pub proof fn lemma_refresh_is_full_load(
     index::lemma_discovery_order_agrees(scans, refreshed, full);
 }
 
-} // verus!
-
-/// Reads and parses `paths` in parallel, each exactly once.
-fn read_and_parse(fs: &dyn FileSystem, paths: &[PathBuf]) -> Vec<(PathBuf, Arc<Parsed>)> {
-    paths
-        .par_iter()
-        .map(|path| {
-            let parsed = match fs.read(path) {
-                Ok(bytes) => load::parse(&bytes),
-                Err(error) => load::unreadable(&error),
-            };
-            (path.clone(), Arc::new(parsed))
-        })
-        .collect()
-}
-
-// Which cached files a change names (#2630). A path is its components
-// (`components_of`, abstract: `Path::components`), and a path is at or under
-// another when the other's components start its own (`Path::starts_with`).
-// The predicates `stale` and `stale_under` test each cached file with are
-// proved; the sets they gather (`named`) are proved equal, the fast path
-// included, given that no cached file is under another (`no_nesting`: the
-// listing holds files only, `discover`). Trusted: docs/internal/proofs.md.
-verus! {
-
 /// A path's components, `Path::components`.
 pub uninterp spec fn components_of(path: PathBuf) -> Seq<Seq<u8>>;
 
@@ -714,16 +786,6 @@ pub uninterp spec fn components_of(path: PathBuf) -> Seq<Seq<u8>>;
 /// (`Path::starts_with`).
 pub open spec fn under(path: PathBuf, base: PathBuf) -> bool {
     components_of(base).is_prefix_of(components_of(path))
-}
-
-/// `Path::starts_with`, as `under`.
-#[verifier::external_body]
-#[expect(clippy::ptr_arg, reason = "the model is over `PathBuf`, what the cache keys")]
-fn starts_with(path: &PathBuf, base: &PathBuf) -> (r: bool)
-    ensures
-        r == under(*path, *base),
-{
-    path.starts_with(base)
 }
 
 /// `path` is under one of `paths`.
@@ -735,65 +797,6 @@ pub open spec fn under_any(path: PathBuf, paths: Seq<&PathBuf>) -> bool {
 /// named by `paths`: it, or what it points at, is at or under one of them.
 pub open spec fn named_by(cached: PathBuf, target: Option<PathBuf>, paths: Seq<&PathBuf>) -> bool {
     under_any(cached, paths) || (target is Some && under_any(target->Some_0, paths))
-}
-
-/// Whether `path` is under one of `paths`.
-fn is_under_any(path: &PathBuf, paths: &[&PathBuf]) -> (r: bool)
-    ensures
-        r == under_any(*path, paths@),
-{
-    let mut i: usize = 0;
-    while i < paths.len()
-        invariant
-            i <= paths.len(),
-            forall|j: int| 0 <= j < i ==> !under(*path, *#[trigger] paths@[j]),
-        decreases paths.len() - i,
-    {
-        if starts_with(path, paths[i]) {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-/// Whether the cached file `cached`, a symbolic link to `target` when it is
-/// one, is named by `paths`: `stale_under`'s test of each cached file, each
-/// path asked of the file, then of its target.
-#[expect(clippy::collapsible_if, reason = "Verus reads no `if let` chain")]
-fn is_named_by(cached: &PathBuf, target: Option<&PathBuf>, paths: &[&PathBuf]) -> (r: bool)
-    ensures
-        r == named_by(
-            *cached,
-            match target {
-                Some(t) => Some(*t),
-                None => None,
-            },
-            paths@,
-        ),
-{
-    let mut i: usize = 0;
-    while i < paths.len()
-        invariant
-            i <= paths.len(),
-            forall|j: int|
-                0 <= j < i ==> !under(*cached, *#[trigger] paths@[j]) && (target is None || !under(
-                    *target->Some_0,
-                    *paths@[j],
-                )),
-        decreases paths.len() - i,
-    {
-        if starts_with(cached, paths[i]) {
-            return true;
-        }
-        if let Some(target) = target {
-            if starts_with(target, paths[i]) {
-                return true;
-            }
-        }
-        i += 1;
-    }
-    false
 }
 
 // ---- The sets: the cached files a change names. ----

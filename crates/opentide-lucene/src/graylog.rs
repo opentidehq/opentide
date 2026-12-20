@@ -291,8 +291,6 @@ pub(crate) struct RegexScan {
     pub masked: String,
 }
 
-verus! {
-
 // The scan of a regex body is proved with Verus (#2647,
 // `.agents/skills/verus/SKILL.md`), over the body's characters: no body
 // panics it (every index stays inside the body, and the cursor only moves
@@ -304,6 +302,7 @@ verus! {
 // The messages are written outside the proof, from what it found.
 
 /// What the scan found: the finding's kind, for its message.
+#[verus_verify]
 pub(crate) enum Found {
     /// `\b` or `\B` outside a class: PCRE's word boundary, masked.
     WordBoundary,
@@ -321,6 +320,7 @@ pub(crate) enum Found {
 
 /// A finding: the characters `from..to` of the body, which are its bytes
 /// `at..at + len`.
+#[verus_verify]
 pub(crate) struct Event {
     /// What was found.
     pub found: Found,
@@ -337,6 +337,28 @@ pub(crate) struct Event {
     /// Its length in bytes.
     pub len: usize,
 }
+
+/// A character of a group's prefix after its `?`: ASCII.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads comparisons, not `RangeInclusive::contains`"
+)]
+#[verus_spec(r => ensures r ==> (c as u32) < 0x80)]
+fn prefix_char(c: char) -> bool {
+    ('a' <= c && c <= 'z')
+        || ('A' <= c && c <= 'Z')
+        || ('0' <= c && c <= '9')
+        || c == '_'
+        || c == '<'
+        || c == '>'
+        || c == '='
+        || c == '!'
+        || c == ':'
+        || c == '-'
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// What the scan of a body gives: the findings in order, the masked copy,
 /// and the characters the interval scans read (a work count).
@@ -549,16 +571,6 @@ fn numeric_interval(chars: &[char], lo: usize, hi: usize, work: &mut Ghost<int>)
     }
     *work = Ghost(work@ + 1);
     d < hi && int_at(chars, lo, d, work) && int_at(chars, d + 1, hi, work)
-}
-
-/// A character of a group's prefix after its `?`: ASCII.
-#[expect(clippy::manual_range_contains, reason = "Verus reads comparisons, not `RangeInclusive::contains`")]
-fn prefix_char(c: char) -> (r: bool)
-    ensures
-        r ==> (c as u32) < 0x80,
-{
-    ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') || c == '_' || c
-        == '<' || c == '>' || c == '=' || c == '!' || c == ':' || c == '-'
 }
 
 /// The scan's state: what it found so far.

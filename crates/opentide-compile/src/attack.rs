@@ -69,9 +69,8 @@ impl<'i> Resolver<'i> {
     }
 }
 
-verus! {
-
 /// What a walk reads of one object ([`Objects::read`]).
+#[verus_verify]
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Read {
     /// The techniques the object names itself.
@@ -81,6 +80,19 @@ pub struct Read {
     /// The key the walk requires that the object lacks.
     pub missing: Option<String>,
 }
+
+/// The index's objects by position: each family's, in order, then the
+/// signals. What it reads is out of Verus's reach (`Node`, `IndexMap`):
+/// trusted, docs/internal/proofs.md.
+#[verus_verify(external_body)]
+struct Indexed<'i> {
+    index: &'i Index,
+    /// How many objects there are, counted once.
+    count: usize,
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// Objects a walk reads, by position: `0` to below the count the walk is
 /// given.
@@ -593,16 +605,6 @@ pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Ve
 {
     let tracked mut log: Seq<usize> = Seq::tracked_empty();
     walk_logged(objects, count, root, Tracked(&mut log))
-}
-
-/// The index's objects by position: each family's, in order, then the
-/// signals. What it reads is out of Verus's reach (`Node`, `IndexMap`):
-/// trusted, docs/internal/proofs.md.
-#[verifier::external_body]
-struct Indexed<'i> {
-    index: &'i Index,
-    /// How many objects there are, counted once.
-    count: usize,
 }
 
 /// What the index's object at `at` holds, as [`Indexed::read`] reads it:

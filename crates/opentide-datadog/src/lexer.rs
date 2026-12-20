@@ -109,17 +109,9 @@ fn phrase(lex: &mut logos::Lexer<'_, Piece>) -> bool {
     closed
 }
 
-verus! {
-
-// The logos piece, opaque to the proofs: the driver only names it.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-#[verifier::external_body]
-struct ExPiece(Piece);
-
 /// The kind of a piece, or of logos's error. Claims nothing: the kind does
 /// not move a lexeme's span.
-#[verifier::external_body]
+#[verus_verify(external_body)]
 fn piece_kind(piece: Result<Piece, ()>) -> rowan::SyntaxKind {
     match piece {
         Ok(Piece::Whitespace) => K::WHITESPACE,
@@ -153,24 +145,32 @@ fn piece_kind(piece: Result<Piece, ()>) -> rowan::SyntaxKind {
 }
 
 /// The kind of a byte order mark at the start: whitespace.
-#[verifier::external_body]
+#[verus_verify(external_body)]
 fn blank() -> rowan::SyntaxKind {
     K::WHITESPACE.raw()
 }
 
 /// Lexes `source` into lexemes that tile it (`tiled`). A byte-order mark at the start is
 /// whitespace, as an editor shows the text; anywhere else it is a term's character.
-pub(crate) fn lex(source: &str) -> (r: Vec<Lexeme>)
-    ensures
-        opentide_parse::tiled(r@, source.spec_bytes()),
-{
+#[verus_spec(r => ensures opentide_parse::tiled(r@, source.spec_bytes()))]
+pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
     opentide_parse::lex_bom::<Piece>(source, blank(), |piece, _text| piece_kind(piece))
 }
 
 /// The parser's input: `source`'s lexemes, which tile it.
+#[verus_verify]
 pub(crate) fn input(source: &str, grammar: Grammar) -> Input<'_> {
     Input::new(source, lex(source), grammar)
 }
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+// The logos piece, opaque to the proofs: the driver only names it.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExPiece(Piece);
 
 } // verus!
 

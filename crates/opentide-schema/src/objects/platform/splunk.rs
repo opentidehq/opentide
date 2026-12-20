@@ -104,6 +104,104 @@ pub fn lookback_parts(value: &str) -> (&str, Option<char>) {
     (chars.as_str().trim(), unit)
 }
 
+/// Why a lookback has no minutes, in the order deploy reports it.
+#[verus_verify]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LookbackError {
+    /// The count is not a whole count within `i64`.
+    NotACount,
+    /// The unit is not `m`, `h` or `d`.
+    NotAUnit,
+    /// The minutes are past `i64::MAX`.
+    TooLong,
+}
+
+/// The count ASCII `digits` write (`0` and leading zeros allowed), as
+/// `str::parse::<i64>` reads digits: `None` for any other bytes, or a count
+/// past `i64::MAX`.
+#[expect(
+    clippy::cast_possible_wrap,
+    reason = "the value is checked at most i64::MAX before the cast"
+)]
+#[verus_spec(r => ensures r == whole_count_spec(digits@))]
+pub fn whole_count(digits: &[u8]) -> Option<i64> {
+    if digits.is_empty() {
+        return None;
+    }
+    let mut value: u64 = 0;
+    let mut fits = true;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 < digits.len(),
+            0 <= i <= digits.len(),
+            forall|j: int| 0 <= j < i ==> is_digit(#[trigger] digits@[j]),
+            value == saturated(decimal(digits@.take(i as int)) as int),
+            fits == (decimal(digits@.take(i as int)) <= u64::MAX),
+        decreases digits.len() - i,
+    ))]
+    while i < digits.len() {
+        let b = digits[i];
+        let d = match b {
+            b'0'..=b'9' => u64::from(b - b'0'),
+            _ => {
+                proof! { assert(!is_digit(digits@[i as int])); }
+                return None;
+            }
+        };
+        proof! {
+            assert(digits@.take(i + 1).drop_last() == digits@.take(i as int));
+            lemma_digit(decimal(digits@.take(i as int)), d, value, fits);
+        }
+        fits = fits && value <= (u64::MAX - d) / 10;
+        value = value.saturating_mul(10).saturating_add(d);
+        i += 1;
+    }
+    proof! { assert(digits@.take(digits.len() as int) == digits@); }
+    if fits && value <= 0x7fff_ffff_ffff_ffff {
+        Some(value as i64)
+    } else {
+        None
+    }
+}
+
+/// The minutes in a lookback's unit (`unit_minutes_spec`).
+#[verus_spec(r => ensures r == unit_minutes_spec(unit))]
+pub fn unit_minutes(unit: Option<char>) -> Option<i64> {
+    match unit {
+        Some('m') => Some(1),
+        Some('h') => Some(60),
+        Some('d') => Some(1440),
+        _ => None,
+    }
+}
+
+/// The minutes of a lookback of `count` (its digits, trimmed) and `unit`,
+/// or why it has none: exactly `lookback_spec`, never a panic or an
+/// overflow. Validation and deploy both read a lookback here.
+#[verus_spec(r => ensures r == lookback_spec(count@, unit))]
+pub fn lookback_minutes(count: &[u8], unit: Option<char>) -> Result<i64, LookbackError> {
+    let Some(count) = whole_count(count) else {
+        return Err(LookbackError::NotACount);
+    };
+    let Some(per) = unit_minutes(unit) else {
+        return Err(LookbackError::NotAUnit);
+    };
+    match count.checked_mul(per) {
+        Some(minutes) => Ok(minutes),
+        None => Err(LookbackError::TooLong),
+    }
+}
+
+/// Whether a lookback of `count` (its digits, trimmed) and `unit` has
+/// minutes: what validation accepts ([`check_lookback`]), proved to be
+/// `lookback_spec`'s `Ok` (#2654).
+#[verus_spec(r => ensures r == lookback_spec(count@, unit) is Ok)]
+pub fn lookback_accepted(count: &[u8], unit: Option<char>) -> bool {
+    lookback_minutes(count, unit).is_ok()
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// Whether `digits` write a whole count: one ASCII digit or more, `0` and
@@ -134,17 +232,6 @@ pub open spec fn unit_minutes_spec(unit: Option<char>) -> Option<i64> {
     }
 }
 
-/// Why a lookback has no minutes, in the order deploy reports it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LookbackError {
-    /// The count is not a whole count within `i64`.
-    NotACount,
-    /// The unit is not `m`, `h` or `d`.
-    NotAUnit,
-    /// The minutes are past `i64::MAX`.
-    TooLong,
-}
-
 /// The minutes of a lookback of `count` and `unit`: the count times its
 /// unit's minutes, when the count is one and the product fits an `i64`.
 pub open spec fn lookback_spec(count: Seq<u8>, unit: Option<char>) -> Result<i64, LookbackError> {
@@ -159,98 +246,6 @@ pub open spec fn lookback_spec(count: Seq<u8>, unit: Option<char>) -> Result<i64
             },
         },
     }
-}
-
-/// The count ASCII `digits` write (`0` and leading zeros allowed), as
-/// `str::parse::<i64>` reads digits: `None` for any other bytes, or a count
-/// past `i64::MAX`.
-#[expect(
-    clippy::cast_possible_wrap,
-    reason = "the value is checked at most i64::MAX before the cast"
-)]
-pub fn whole_count(digits: &[u8]) -> (r: Option<i64>)
-    ensures
-        r == whole_count_spec(digits@),
-{
-    if digits.is_empty() {
-        return None;
-    }
-    let mut value: u64 = 0;
-    let mut fits = true;
-    let mut i = 0;
-    while i < digits.len()
-        invariant
-            0 < digits.len(),
-            0 <= i <= digits.len(),
-            forall|j: int| 0 <= j < i ==> is_digit(#[trigger] digits@[j]),
-            value == saturated(decimal(digits@.take(i as int)) as int),
-            fits == (decimal(digits@.take(i as int)) <= u64::MAX),
-        decreases digits.len() - i,
-    {
-        let b = digits[i];
-        let d = match b {
-            b'0'..=b'9' => u64::from(b - b'0'),
-            _ => {
-                assert(!is_digit(digits@[i as int]));
-                return None;
-            },
-        };
-        proof {
-            assert(digits@.take(i + 1).drop_last() == digits@.take(i as int));
-            lemma_digit(decimal(digits@.take(i as int)), d, value, fits);
-        }
-        fits = fits && value <= (u64::MAX - d) / 10;
-        value = value.saturating_mul(10).saturating_add(d);
-        i += 1;
-    }
-    assert(digits@.take(digits.len() as int) == digits@);
-    if fits && value <= 0x7fff_ffff_ffff_ffff {
-        Some(value as i64)
-    } else {
-        None
-    }
-}
-
-/// The minutes in a lookback's unit (`unit_minutes_spec`).
-pub fn unit_minutes(unit: Option<char>) -> (r: Option<i64>)
-    ensures
-        r == unit_minutes_spec(unit),
-{
-    match unit {
-        Some('m') => Some(1),
-        Some('h') => Some(60),
-        Some('d') => Some(1440),
-        _ => None,
-    }
-}
-
-/// The minutes of a lookback of `count` (its digits, trimmed) and `unit`,
-/// or why it has none: exactly `lookback_spec`, never a panic or an
-/// overflow. Validation and deploy both read a lookback here.
-pub fn lookback_minutes(count: &[u8], unit: Option<char>) -> (r: Result<i64, LookbackError>)
-    ensures
-        r == lookback_spec(count@, unit),
-{
-    let Some(count) = whole_count(count) else {
-        return Err(LookbackError::NotACount);
-    };
-    let Some(per) = unit_minutes(unit) else {
-        return Err(LookbackError::NotAUnit);
-    };
-    match count.checked_mul(per) {
-        Some(minutes) => Ok(minutes),
-        None => Err(LookbackError::TooLong),
-    }
-}
-
-/// Whether a lookback of `count` (its digits, trimmed) and `unit` has
-/// minutes: what validation accepts ([`check_lookback`]), proved to be
-/// `lookback_spec`'s `Ok` (#2654).
-pub fn lookback_accepted(count: &[u8], unit: Option<char>) -> (r: bool)
-    ensures
-        r == lookback_spec(count@, unit) is Ok,
-{
-    lookback_minutes(count, unit).is_ok()
 }
 
 } // verus!

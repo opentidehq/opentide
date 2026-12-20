@@ -18,23 +18,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 
-verus! {
-
-/// The characters Lucene's query parser escapes with a backslash
-/// (`QueryParserBase.escape`): `\ + - ! ( ) : ^ [ ] " { } ~ * ? | & /`.
-pub(crate) open spec fn lucene_specials() -> Seq<char> {
-    seq![
-        '\\', '+', '-', '!', '(', ')', ':', '^', '[', ']', '"', '{', '}', '~', '*', '?', '|',
-        '&', '/',
-    ]
-}
-
-/// Lucene's named escapes: each special is its own code (`\*` is `*`).
-pub(crate) open spec fn lucene_named() -> Seq<(char, char)> {
-    lucene_specials().map_values(|c: char| (c, c))
-}
-
 /// The entries of [`lucene_escapes`].
+#[verus_verify]
 const LUCENE_NAMED: [(char, char); 19] = [
     ('\\', '\\'),
     ('+', '+'),
@@ -65,20 +50,169 @@ const LUCENE_NAMED: [(char, char); 19] = [
 /// and a test writes with it and reads back.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the table unescape is proved against (#2927); no Lucene writer yet")
+    expect(
+        dead_code,
+        reason = "the table unescape is proved against (#2927); no Lucene writer yet"
+    )
 )]
-pub(crate) fn lucene_escapes() -> (t: Escapes)
-    ensures
-        t.escape == '\\',
-        t.named@ == lucene_named(),
-        well_formed(t),
-{
-    let t = Escapes { escape: '\\', named: &LUCENE_NAMED };
-    proof {
+#[verus_spec(t => ensures t.escape == '\\', t.named@ == lucene_named(), well_formed(t))]
+pub(crate) fn lucene_escapes() -> Escapes {
+    let t = Escapes {
+        escape: '\\',
+        named: &LUCENE_NAMED,
+    };
+    proof! {
         assert(t.named@ =~= lucene_named());
         reveal_with_fuel(code_of, 2);
     }
     t
+}
+
+/// `raw`'s bytes (`bytes`) from `from` to `to`, for a `from` on a char
+/// boundary and a `to` that is the end or an ASCII byte: `str::split_at`, at
+/// char boundaries.
+#[verus_spec(r =>
+    requires
+        bytes@ == raw.spec_bytes(),
+        from <= to <= raw.spec_bytes().len(),
+        vstd::utf8::is_char_boundary(raw.spec_bytes(), from as int),
+        to < raw.spec_bytes().len() ==> raw.spec_bytes()[to as int] < 0x80u8,
+    ensures
+        r.spec_bytes() == raw.spec_bytes().subrange(from as int, to as int),
+)]
+fn plain_run<'a>(raw: &'a str, bytes: &[u8], from: usize, to: usize) -> &'a str {
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(raw@);
+        vstd::utf8::valid_utf8_split(raw.spec_bytes(), from as int);
+    }
+    let tail = raw.split_at(from).1;
+    if to == bytes.len() {
+        proof! {
+            assert(tail.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
+        }
+        return tail;
+    }
+    proof! {
+        let ghost b = raw.spec_bytes();
+        assert(tail.spec_bytes()[(to - from) as int] == b[to as int]);
+        vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(
+            tail.spec_bytes(),
+            (to - from) as int,
+        );
+    }
+    let r = tail.split_at(to - from).0;
+    proof! {
+        assert(r.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
+    }
+    r
+}
+
+/// A term with Lucene's backslash escapes removed: a backslash before any
+/// character is that character, and a backslash at the end is dropped.
+///
+/// Proved (#2927): no panic, and the value's bytes are `lucene_value_from`
+/// of the text's; on text with nothing bare under Lucene's table it is the
+/// table's own reading (`lemma_lucene_value_agrees`). Text between escapes
+/// is copied as the term's own bytes, one `push_str` per run.
+#[verus_spec(r => ensures vstd::utf8::encode_utf8(r@) == lucene_value_from(raw.spec_bytes(), 0))]
+fn unescape(raw: &str) -> String {
+    let t = raw.as_bytes();
+    let len = t.len();
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(raw@);
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
+        assert(vstd::utf8::is_char_boundary(t@, 0));
+    }
+    let mut out = String::with_capacity(len);
+    let mut i: usize = 0;
+    let mut run: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t@ == raw.spec_bytes(),
+            len == t@.len(),
+            vstd::utf8::valid_utf8(t@),
+            run <= i <= len,
+            vstd::utf8::is_char_boundary(t@, run as int),
+            lucene_value_from(t@, 0) == vstd::utf8::encode_utf8(out@) + t@.subrange(
+                run as int,
+                i as int,
+            ) + lucene_value_from(t@, i as int),
+        decreases len - i,
+    ))]
+    while i < len {
+        if t[i] == b'\\' {
+            proof_decl! { let ghost before = out@; }
+            let plain = plain_run(raw, t, run, i);
+            out.push_str(plain);
+            proof! {
+                vstd::utf8::encode_utf8_concat(before, plain@);
+                assert(out@ == before + plain@);
+                assert(plain.spec_bytes() == t@.subrange(run as int, i as int));
+                opentide_spec::lemma_ascii_char(t@, i as int);
+            }
+            // The byte after the backslash is itself: it starts the next
+            // run, and the scan goes on after it.
+            run = i + 1;
+            if i + 1 < len {
+                proof! {
+                    assert(t@.subrange(i + 1, i + 2) =~= seq![t@[i + 1]]);
+                    assert(lucene_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@)
+                        + t@.subrange(i + 1, i + 2) + lucene_value_from(t@, i + 2));
+                }
+                i += 2;
+            } else {
+                proof! {
+                    assert(t@.subrange(i + 1, i + 1) =~= Seq::<u8>::empty());
+                    assert(lucene_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@)
+                        + t@.subrange(i + 1, i + 1) + lucene_value_from(t@, i + 1));
+                }
+                i += 1;
+            }
+        } else {
+            proof! {
+                assert(vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i + 1)
+                    =~= vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i as int)
+                    + seq![t@[i as int]]);
+                assert(lucene_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
+                    run as int,
+                    i + 1,
+                ) + lucene_value_from(t@, i + 1));
+            }
+            i += 1;
+        }
+    }
+    proof_decl! { let ghost before = out@; }
+    let plain = plain_run(raw, t, run, len);
+    out.push_str(plain);
+    proof! {
+        vstd::utf8::encode_utf8_concat(before, plain@);
+        assert(out@ == before + plain@);
+        assert(plain.spec_bytes() == t@.subrange(run as int, len as int));
+        assert(lucene_value_from(t@, len as int) =~= Seq::<u8>::empty());
+        assert(vstd::utf8::encode_utf8(out@) =~= vstd::utf8::encode_utf8(before) + t@.subrange(
+            run as int,
+            len as int,
+        ) + Seq::<u8>::empty());
+    }
+    out
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// The characters Lucene's query parser escapes with a backslash
+/// (`QueryParserBase.escape`): `\ + - ! ( ) : ^ [ ] " { } ~ * ? | & /`.
+pub(crate) open spec fn lucene_specials() -> Seq<char> {
+    seq![
+        '\\', '+', '-', '!', '(', ')', ':', '^', '[', ']', '"', '{', '}', '~', '*', '?', '|',
+        '&', '/',
+    ]
+}
+
+/// Lucene's named escapes: each special is its own code (`\*` is `*`).
+pub(crate) open spec fn lucene_named() -> Seq<(char, char)> {
+    lucene_specials().map_values(|c: char| (c, c))
 }
 
 /// The UTF-8 bytes of a term's text `t` read from byte `i` as Lucene reads
@@ -100,136 +234,6 @@ pub(crate) open spec fn lucene_value_from(t: Seq<u8>, i: int) -> Seq<u8>
     } else {
         seq![t[i]] + lucene_value_from(t, i + 1)
     }
-}
-
-/// `raw`'s bytes (`bytes`) from `from` to `to`, for a `from` on a char
-/// boundary and a `to` that is the end or an ASCII byte: `str::split_at`, at
-/// char boundaries.
-fn plain_run<'a>(raw: &'a str, bytes: &[u8], from: usize, to: usize) -> (r: &'a str)
-    requires
-        bytes@ == raw.spec_bytes(),
-        from <= to <= raw.spec_bytes().len(),
-        vstd::utf8::is_char_boundary(raw.spec_bytes(), from as int),
-        to < raw.spec_bytes().len() ==> raw.spec_bytes()[to as int] < 0x80u8,
-    ensures
-        r.spec_bytes() == raw.spec_bytes().subrange(from as int, to as int),
-{
-    proof {
-        vstd::utf8::encode_utf8_valid_utf8(raw@);
-        vstd::utf8::valid_utf8_split(raw.spec_bytes(), from as int);
-    }
-    let tail = raw.split_at(from).1;
-    if to == bytes.len() {
-        proof {
-            assert(tail.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
-        }
-        return tail;
-    }
-    proof {
-        let ghost b = raw.spec_bytes();
-        assert(tail.spec_bytes()[(to - from) as int] == b[to as int]);
-        vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(
-            tail.spec_bytes(),
-            (to - from) as int,
-        );
-    }
-    let r = tail.split_at(to - from).0;
-    proof {
-        assert(r.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
-    }
-    r
-}
-
-/// A term with Lucene's backslash escapes removed: a backslash before any
-/// character is that character, and a backslash at the end is dropped.
-///
-/// Proved (#2927): no panic, and the value's bytes are `lucene_value_from`
-/// of the text's; on text with nothing bare under Lucene's table it is the
-/// table's own reading (`lemma_lucene_value_agrees`). Text between escapes
-/// is copied as the term's own bytes, one `push_str` per run.
-fn unescape(raw: &str) -> (r: String)
-    ensures
-        vstd::utf8::encode_utf8(r@) == lucene_value_from(raw.spec_bytes(), 0),
-{
-    let t = raw.as_bytes();
-    let len = t.len();
-    proof {
-        vstd::utf8::encode_utf8_valid_utf8(raw@);
-        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
-        assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
-        assert(vstd::utf8::is_char_boundary(t@, 0));
-    }
-    let mut out = String::with_capacity(len);
-    let mut i: usize = 0;
-    let mut run: usize = 0;
-    while i < len
-        invariant
-            t@ == raw.spec_bytes(),
-            len == t@.len(),
-            vstd::utf8::valid_utf8(t@),
-            run <= i <= len,
-            vstd::utf8::is_char_boundary(t@, run as int),
-            lucene_value_from(t@, 0) == vstd::utf8::encode_utf8(out@) + t@.subrange(
-                run as int,
-                i as int,
-            ) + lucene_value_from(t@, i as int),
-        decreases len - i,
-    {
-        if t[i] == b'\\' {
-            let ghost before = out@;
-            let plain = plain_run(raw, t, run, i);
-            out.push_str(plain);
-            proof {
-                vstd::utf8::encode_utf8_concat(before, plain@);
-                assert(out@ == before + plain@);
-                assert(plain.spec_bytes() == t@.subrange(run as int, i as int));
-                opentide_spec::lemma_ascii_char(t@, i as int);
-            }
-            // The byte after the backslash is itself: it starts the next
-            // run, and the scan goes on after it.
-            run = i + 1;
-            if i + 1 < len {
-                proof {
-                    assert(t@.subrange(i + 1, i + 2) =~= seq![t@[i + 1]]);
-                    assert(lucene_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@)
-                        + t@.subrange(i + 1, i + 2) + lucene_value_from(t@, i + 2));
-                }
-                i += 2;
-            } else {
-                proof {
-                    assert(t@.subrange(i + 1, i + 1) =~= Seq::<u8>::empty());
-                    assert(lucene_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@)
-                        + t@.subrange(i + 1, i + 1) + lucene_value_from(t@, i + 1));
-                }
-                i += 1;
-            }
-        } else {
-            proof {
-                assert(vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i + 1)
-                    =~= vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i as int)
-                    + seq![t@[i as int]]);
-                assert(lucene_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
-                    run as int,
-                    i + 1,
-                ) + lucene_value_from(t@, i + 1));
-            }
-            i += 1;
-        }
-    }
-    let ghost before = out@;
-    let plain = plain_run(raw, t, run, len);
-    out.push_str(plain);
-    proof {
-        vstd::utf8::encode_utf8_concat(before, plain@);
-        assert(out@ == before + plain@);
-        assert(plain.spec_bytes() == t@.subrange(run as int, len as int));
-        assert(lucene_value_from(t@, len as int) =~= Seq::<u8>::empty());
-        assert(vstd::utf8::encode_utf8(out@) =~= vstd::utf8::encode_utf8(before) + t@.subrange(
-            run as int,
-            len as int,
-        ) + Seq::<u8>::empty());
-    }
-    out
 }
 
 /// Bytes from `a` to `b` with no backslash among them are themselves in the

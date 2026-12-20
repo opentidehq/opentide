@@ -186,63 +186,32 @@ impl From<ObjectiveV1_0> for ObjectiveV1_1 {
     }
 }
 
-verus! {
-
 /// `rule::1.0` to `rule::1.1`, by its `From` step. Its contract is its
 /// type's: a `rule::1.0` model in, a `rule::1.1` model out, which is what
 /// [`TideObject::step`]'s contract reads.
-#[verifier::external_body]
+#[verus_verify(external_body)]
 fn rule_v1_1(rule: Box<RuleV1_0>) -> Box<RuleV1_1> {
     Box::new(RuleV1_1::from(*rule))
 }
 
 /// `objective::1.0` to `objective::1.1`, by its `From` step: as [`rule_v1_1`].
-#[verifier::external_body]
+#[verus_verify(external_body)]
 fn objective_v1_1(objective: Box<ObjectiveV1_0>) -> Box<ObjectiveV1_1> {
     Box::new(ObjectiveV1_1::from(*objective))
 }
 
 /// `threat::1.0` to `threat::1.1`, by its `From` step: as [`rule_v1_1`].
-#[verifier::external_body]
+#[verus_verify(external_body)]
 fn threat_v1_1(threat: Box<ThreatVectorV1_0>) -> Box<ThreatVectorV1_1> {
     Box::new(ThreatVectorV1_1::from(*threat))
 }
 
+#[verus_verify]
 impl TideObject {
-    /// The object's family: `rule`, `threat`, `objective`, one number each.
-    pub open spec fn family_of(&self) -> int {
-        match self {
-            Self::RuleV1_0(_) | Self::RuleV1_1(_) => 0,
-            Self::ThreatV1_0(_) | Self::ThreatV1_1(_) => 1,
-            Self::ObjectiveV1_0(_) | Self::ObjectiveV1_1(_) => 2,
-        }
-    }
-
-    /// The version of the object's revision.
-    pub open spec fn version_of(&self) -> Version {
-        match self {
-            Self::RuleV1_0(_) => Version { major: 1, minor: 0 },
-            Self::RuleV1_1(_) | Self::ThreatV1_1(_) | Self::ObjectiveV1_1(_) => {
-                Version { major: 1, minor: 1 }
-            },
-            Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_) => Version { major: 1, minor: 0 },
-        }
-    }
-
-    /// How many steps the object's revision is from its family's newest.
-    pub open spec fn steps_left(&self) -> nat {
-        match self {
-            Self::RuleV1_0(_) | Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_) => 1,
-            _ => 0,
-        }
-    }
-
     /// The version of the object's revision, as its identifier writes it
     /// (`rule::1.1` is 1.1).
-    pub fn version(&self) -> (r: Version)
-        ensures
-            r == self.version_of(),
-    {
+    #[verus_spec(r => ensures r == self.version_of())]
+    pub fn version(&self) -> Version {
         match self {
             Self::RuleV1_0(_) => Version::new(1, 0),
             Self::RuleV1_1(_) | Self::ThreatV1_1(_) | Self::ObjectiveV1_1(_) => Version::new(1, 1),
@@ -256,7 +225,7 @@ impl TideObject {
     ///
     /// Proved: a step moves forward. The next revision is of the same
     /// family, at a later version, one step nearer the newest.
-    pub fn step(self) -> (r: Result<Self, Self>)
+    #[verus_spec(r =>
         ensures
             match r {
                 Ok(next) => {
@@ -266,14 +235,15 @@ impl TideObject {
                 },
                 Err(same) => same == self && self.steps_left() == 0,
             },
-    {
+    )]
+    pub fn step(self) -> Result<Self, Self> {
         match self {
             Self::RuleV1_0(rule) => Ok(Self::RuleV1_1(rule_v1_1(rule))),
             Self::ThreatV1_0(threat) => Ok(Self::ThreatV1_1(threat_v1_1(threat))),
             Self::ObjectiveV1_0(objective) => Ok(Self::ObjectiveV1_1(objective_v1_1(objective))),
             newest @ (Self::RuleV1_1(_) | Self::ThreatV1_1(_) | Self::ObjectiveV1_1(_)) => {
                 Err(newest)
-            },
+            }
         }
     }
 
@@ -283,32 +253,34 @@ impl TideObject {
     ///
     /// Proved: it ends (each step is one nearer the newest), and `Ok(o)`
     /// is of the object's family at `goal`.
-    pub fn walk_to(self, goal: Version) -> (r: Result<Self, Self>)
+    #[verus_spec(r =>
         ensures
             r matches Ok(o) ==> o.family_of() == self.family_of() && o.version_of() == goal,
             r matches Err(o) ==> o.family_of() == self.family_of() && o.version_of() != goal,
-    {
-        let ghost family = self.family_of();
+    )]
+    pub fn walk_to(self, goal: Version) -> Result<Self, Self> {
+        proof_decl! { let ghost family = self.family_of(); }
         let mut current = self;
-        while current.version() < goal
+        #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 family == self.family_of(),
                 current.family_of() == family,
             decreases current.steps_left(),
-        {
-            let ghost before = current;
+        ))]
+        while current.version() < goal {
+            proof_decl! { let ghost before = current; }
             current = match current.step() {
                 Ok(next) => next,
                 Err(stopped) => {
-                    assert(stopped == before);
+                    proof! { assert(stopped == before); }
                     return Err(stopped);
-                },
+                }
             };
         }
         if goal < current.version() {
             Err(current)
         } else {
-            proof {
+            proof! {
                 crate::vocab::lemma_key_identifies(current.version_of(), goal);
             }
             Ok(current)
@@ -318,32 +290,28 @@ impl TideObject {
     /// The object as its family's newest revision: every step, in memory.
     ///
     /// Proved: it ends, at a revision with no step left.
-    pub fn into_newest(self) -> (r: Self)
-        ensures
-            r.family_of() == self.family_of(),
-            r.steps_left() == 0,
-    {
-        let ghost family = self.family_of();
+    #[verus_spec(r => ensures r.family_of() == self.family_of(), r.steps_left() == 0)]
+    pub fn into_newest(self) -> Self {
+        proof_decl! { let ghost family = self.family_of(); }
         let mut current = self;
-        loop
+        #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 family == self.family_of(),
                 current.family_of() == family,
             decreases current.steps_left(),
-        {
-            let ghost before = current;
+        ))]
+        loop {
+            proof_decl! { let ghost before = current; }
             match current.step() {
                 Ok(next) => current = next,
                 Err(newest) => {
-                    assert(newest == before);
+                    proof! { assert(newest == before); }
                     return newest;
-                },
+                }
             }
         }
     }
 }
-
-} // verus!
 
 impl TideObject {
     /// The object as the revision `target` names, one step at a time. The
@@ -396,7 +364,170 @@ pub fn path(source: &str, target: &str) -> Result<Vec<&'static Revision>, Migrat
         .collect())
 }
 
+/// Where in `versions` the oldest version within `from..=to` and above the
+/// floor is, if any.
+#[verus_spec(r =>
+    ensures
+        r matches Some(n) ==> {
+            &&& n < versions@.len()
+            &&& within(versions@[n as int], from, to)
+            &&& versions@[n as int].key() > floor(last, from)
+            &&& forall|j: int|
+                0 <= j < versions@.len() && within(#[trigger] versions@[j], from, to)
+                    && versions@[j].key() > floor(last, from) ==> versions@[n as int].key()
+                    <= versions@[j].key()
+        },
+        r is None ==> forall|j: int|
+            0 <= j < versions@.len() && within(#[trigger] versions@[j], from, to) ==> versions@[j].key()
+                <= floor(last, from),
+)]
+fn oldest_above(
+    versions: &[Version],
+    from: Version,
+    to: Version,
+    last: Option<Version>,
+) -> Option<usize> {
+    let mut next: Option<usize> = None;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= versions@.len(),
+            next matches Some(n) ==> n < i && within(versions@[n as int], from, to)
+                && versions@[n as int].key() > floor(last, from),
+            forall|j: int|
+                0 <= j < i && within(#[trigger] versions@[j], from, to) && versions@[j].key()
+                    > floor(last, from) ==> (next matches Some(n) && versions@[n as int].key()
+                    <= versions@[j].key()),
+        decreases versions.len() - i,
+    ))]
+    while i < versions.len() {
+        let version = versions[i];
+        let candidate = from <= version
+            && version <= to
+            && match last {
+                Some(last) => version > last,
+                None => true,
+            };
+        if candidate {
+            next = match next {
+                Some(n) if versions[n] <= version => Some(n),
+                _ => Some(i),
+            };
+        }
+        i += 1;
+    }
+    next
+}
+
+/// Where the versions of a family from `from` to `to` are in `versions`,
+/// oldest first: the chain a migration walks.
+///
+/// Proved: every index is one of `versions`; each version is within
+/// `from..=to`; the versions ascend strictly; and every version of
+/// `versions` within `from..=to` is on the chain (none is skipped).
+#[verus_spec(r =>
+    ensures
+        forall|k: int| 0 <= k < r@.len() ==> #[trigger] r@[k] < versions@.len(),
+        forall|k: int|
+            0 <= k < r@.len() ==> within(#[trigger] versions@[r@[k] as int], from, to),
+        forall|k: int|
+            0 <= k < r@.len() - 1 ==> #[trigger] versions@[r@[k] as int].key()
+                < versions@[r@[k + 1] as int].key(),
+        forall|i: int|
+            0 <= i < versions@.len() && within(#[trigger] versions@[i], from, to) ==> exists|k: int|
+                0 <= k < r@.len() && #[trigger] versions@[r@[k] as int] == versions@[i],
+)]
+pub fn chain(versions: &[Version], from: Version, to: Version) -> Vec<usize> {
+    let mut order: Vec<usize> = Vec::new();
+    // The newest version on the chain so far.
+    let mut last: Option<Version> = None;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            forall|k: int| 0 <= k < order@.len() ==> #[trigger] order@[k] < versions@.len(),
+            forall|k: int|
+                0 <= k < order@.len() ==> within(#[trigger] versions@[order@[k] as int], from, to),
+            forall|k: int|
+                0 <= k < order@.len() - 1 ==> #[trigger] versions@[order@[k] as int].key()
+                    < versions@[order@[k + 1] as int].key(),
+            last is None <==> order@.len() == 0,
+            last matches Some(v) ==> v == versions@[order@.last() as int],
+            forall|i: int|
+                0 <= i < versions@.len() && within(#[trigger] versions@[i], from, to)
+                    && versions@[i].key() <= floor(last, from) ==> listed(
+                    versions@,
+                    order@,
+                    versions@[i],
+                ),
+        decreases above(versions@, floor(last, from)),
+    ))]
+    loop {
+        let Some(n) = oldest_above(versions, from, to, last) else {
+            proof! {
+                assert forall|i: int|
+                    0 <= i < versions@.len() && within(#[trigger] versions@[i], from, to) implies exists|k: int|
+                    0 <= k < order@.len() && #[trigger] versions@[order@[k] as int] == versions@[i] by {
+                    assert(listed(versions@, order@, versions@[i]));
+                }
+            }
+            return order;
+        };
+        proof_decl! { let ghost before = order@; }
+        proof_decl! { let ghost old_floor = floor(last, from); }
+        proof! {
+            lemma_above(versions@, old_floor, versions@[n as int].key(), n as int);
+        }
+        order.push(n);
+        proof! {
+            assert(order@ == before.push(n));
+            assert forall|i: int|
+                0 <= i < versions@.len() && within(#[trigger] versions@[i], from, to)
+                    && versions@[i].key() <= versions@[n as int].key() implies listed(
+                versions@,
+                order@,
+                versions@[i],
+            ) by {
+                lemma_listed(versions@, before, n, versions@[i]);
+                if versions@[i].key() > old_floor {
+                    crate::vocab::lemma_key_identifies(versions@[i], versions@[n as int]);
+                }
+            }
+        }
+        last = Some(versions[n]);
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
+
+impl TideObject {
+    /// The object's family: `rule`, `threat`, `objective`, one number each.
+    pub open spec fn family_of(&self) -> int {
+        match self {
+            Self::RuleV1_0(_) | Self::RuleV1_1(_) => 0,
+            Self::ThreatV1_0(_) | Self::ThreatV1_1(_) => 1,
+            Self::ObjectiveV1_0(_) | Self::ObjectiveV1_1(_) => 2,
+        }
+    }
+
+    /// The version of the object's revision.
+    pub open spec fn version_of(&self) -> Version {
+        match self {
+            Self::RuleV1_0(_) => Version { major: 1, minor: 0 },
+            Self::RuleV1_1(_) | Self::ThreatV1_1(_) | Self::ObjectiveV1_1(_) => {
+                Version { major: 1, minor: 1 }
+            },
+            Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_) => Version { major: 1, minor: 0 },
+        }
+    }
+
+    /// How many steps the object's revision is from its family's newest.
+    pub open spec fn steps_left(&self) -> nat {
+        match self {
+            Self::RuleV1_0(_) | Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_) => 1,
+            _ => 0,
+        }
+    }
+}
 
 /// How many of `versions` have a key above `floor`.
 spec fn above(versions: Seq<Version>, floor: int) -> nat
@@ -465,126 +596,6 @@ proof fn lemma_listed(versions: Seq<Version>, order: Seq<usize>, n: usize, versi
     if listed(versions, order, version) {
         let k = choose|k: int| 0 <= k < order.len() && #[trigger] versions[order[k] as int] == version;
         assert(pushed[k] == order[k]);
-    }
-}
-
-/// Where in `versions` the oldest version within `from..=to` and above the
-/// floor is, if any.
-fn oldest_above(versions: &[Version], from: Version, to: Version, last: Option<Version>) -> (r:
-    Option<usize>)
-    ensures
-        r matches Some(n) ==> {
-            &&& n < versions@.len()
-            &&& within(versions@[n as int], from, to)
-            &&& versions@[n as int].key() > floor(last, from)
-            &&& forall|j: int|
-                0 <= j < versions@.len() && within(#[trigger] versions@[j], from, to)
-                    && versions@[j].key() > floor(last, from) ==> versions@[n as int].key()
-                    <= versions@[j].key()
-        },
-        r is None ==> forall|j: int|
-            0 <= j < versions@.len() && within(#[trigger] versions@[j], from, to) ==> versions@[j].key()
-                <= floor(last, from),
-{
-    let mut next: Option<usize> = None;
-    let mut i = 0;
-    while i < versions.len()
-        invariant
-            0 <= i <= versions@.len(),
-            next matches Some(n) ==> n < i && within(versions@[n as int], from, to)
-                && versions@[n as int].key() > floor(last, from),
-            forall|j: int|
-                0 <= j < i && within(#[trigger] versions@[j], from, to) && versions@[j].key()
-                    > floor(last, from) ==> (next matches Some(n) && versions@[n as int].key()
-                    <= versions@[j].key()),
-        decreases versions.len() - i,
-    {
-        let version = versions[i];
-        let candidate = from <= version && version <= to && match last {
-            Some(last) => version > last,
-            None => true,
-        };
-        if candidate {
-            next = match next {
-                Some(n) if versions[n] <= version => Some(n),
-                _ => Some(i),
-            };
-        }
-        i += 1;
-    }
-    next
-}
-
-/// Where the versions of a family from `from` to `to` are in `versions`,
-/// oldest first: the chain a migration walks.
-///
-/// Proved: every index is one of `versions`; each version is within
-/// `from..=to`; the versions ascend strictly; and every version of
-/// `versions` within `from..=to` is on the chain (none is skipped).
-pub fn chain(versions: &[Version], from: Version, to: Version) -> (r: Vec<usize>)
-    ensures
-        forall|k: int| 0 <= k < r@.len() ==> #[trigger] r@[k] < versions@.len(),
-        forall|k: int|
-            0 <= k < r@.len() ==> within(#[trigger] versions@[r@[k] as int], from, to),
-        forall|k: int|
-            0 <= k < r@.len() - 1 ==> #[trigger] versions@[r@[k] as int].key()
-                < versions@[r@[k + 1] as int].key(),
-        forall|i: int|
-            0 <= i < versions@.len() && within(#[trigger] versions@[i], from, to) ==> exists|k: int|
-                0 <= k < r@.len() && #[trigger] versions@[r@[k] as int] == versions@[i],
-{
-    let mut order: Vec<usize> = Vec::new();
-    // The newest version on the chain so far.
-    let mut last: Option<Version> = None;
-    loop
-        invariant
-            forall|k: int| 0 <= k < order@.len() ==> #[trigger] order@[k] < versions@.len(),
-            forall|k: int|
-                0 <= k < order@.len() ==> within(#[trigger] versions@[order@[k] as int], from, to),
-            forall|k: int|
-                0 <= k < order@.len() - 1 ==> #[trigger] versions@[order@[k] as int].key()
-                    < versions@[order@[k + 1] as int].key(),
-            last is None <==> order@.len() == 0,
-            last matches Some(v) ==> v == versions@[order@.last() as int],
-            forall|i: int|
-                0 <= i < versions@.len() && within(#[trigger] versions@[i], from, to)
-                    && versions@[i].key() <= floor(last, from) ==> listed(
-                    versions@,
-                    order@,
-                    versions@[i],
-                ),
-        decreases above(versions@, floor(last, from)),
-    {
-        let Some(n) = oldest_above(versions, from, to, last) else {
-            assert forall|i: int|
-                0 <= i < versions@.len() && within(#[trigger] versions@[i], from, to) implies exists|k: int|
-                0 <= k < order@.len() && #[trigger] versions@[order@[k] as int] == versions@[i] by {
-                assert(listed(versions@, order@, versions@[i]));
-            }
-            return order;
-        };
-        let ghost before = order@;
-        let ghost old_floor = floor(last, from);
-        proof {
-            lemma_above(versions@, old_floor, versions@[n as int].key(), n as int);
-        }
-        order.push(n);
-        proof {
-            assert(order@ == before.push(n));
-            assert forall|i: int|
-                0 <= i < versions@.len() && within(#[trigger] versions@[i], from, to)
-                    && versions@[i].key() <= versions@[n as int].key() implies listed(
-                versions@,
-                order@,
-                versions@[i],
-            ) by {
-                lemma_listed(versions@, before, n, versions@[i]);
-                if versions@[i].key() > old_floor {
-                    crate::vocab::lemma_key_identifies(versions@[i], versions@[n as int]);
-                }
-            }
-        }
-        last = Some(versions[n]);
     }
 }
 

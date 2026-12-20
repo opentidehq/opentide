@@ -19,6 +19,133 @@
 
 use vstd::prelude::*;
 
+/// The parent technique of `id` (`T1110.001` → `T1110`): the text before
+/// the first `.`, all of it when there is none.
+#[verus_spec(r => ensures r@ == parent_spec(id@))]
+pub fn parent(id: &str) -> String {
+    let mut out = String::new();
+    let mut seen = false;
+    proof_decl! { let ghost mut read: Seq<char> = Seq::empty(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            read == iter.history(),
+            seen == has_dot(read),
+            out@ == parent_spec(read),
+    ))]
+    for c in id.chars() {
+        proof! {
+            lemma_push(read, c);
+            if !has_dot(read) {
+                lemma_no_dot_parent(read);
+            }
+            read = read.push(c);
+        }
+        if c == '.' {
+            seen = true;
+        }
+        if !seen {
+            out.push(c);
+        }
+    }
+    proof! {
+        assert(read =~= id@);
+    }
+    out
+}
+
+/// Whether `id` names a sub-technique: it holds a `.`.
+#[verus_spec(r => ensures r == has_dot(id@))]
+pub fn is_sub_technique(id: &str) -> bool {
+    proof_decl! { let ghost mut read: Seq<char> = Seq::empty(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            read == iter.history(),
+            forall|j: int| 0 <= j < read.len() ==> read[j] != '.',
+    ))]
+    for c in id.chars() {
+        if c == '.' {
+            proof! {
+                assert(id@[read.len() as int] == '.');
+                lemma_has_dot_prefix(id@, read.len() as int);
+            }
+            return true;
+        }
+        proof! {
+            read = read.push(c);
+        }
+    }
+    proof! {
+        assert(read =~= id@);
+        lemma_no_dot(id@);
+    }
+    false
+}
+
+/// `covers_spec`, over text already read as an id is meant: a technique
+/// that is not empty covers itself and its sub-techniques.
+#[verus_spec(r => ensures r == covers_spec(technique@, candidate@))]
+pub fn covers_folded(technique: &str, candidate: &str) -> bool {
+    let mut found = candidate.chars();
+    proof_decl! { let ghost mut read: Seq<char> = Seq::empty(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            read == iter.history(),
+            read.len() <= candidate@.len(),
+            read =~= candidate@.take(read.len() as int),
+            vstd::std_specs::iter::IteratorSpec::remaining(&found) == candidate@.skip(
+                read.len() as int,
+            ),
+    ))]
+    for w in technique.chars() {
+        let next = found.next();
+        let same = match next {
+            Some(f) => f == w,
+            None => false,
+        };
+        if !same {
+            proof! {
+                if read.len() < candidate@.len() {
+                    assert(candidate@.skip(read.len() as int)[0] == candidate@[read.len() as int]);
+                }
+                assert(technique@[read.len() as int] == w);
+                if covers_spec(technique@, candidate@) {
+                    assert(candidate@.take(technique@.len() as int)[read.len() as int]
+                        == candidate@[read.len() as int]);
+                }
+            }
+            return false;
+        }
+        proof! {
+            assert(candidate@.skip(read.len() as int)[0] == candidate@[read.len() as int]);
+            assert(candidate@.skip(read.len() as int).drop_first() =~= candidate@.skip(
+                read.len() as int + 1,
+            ));
+            read = read.push(w);
+        }
+    }
+    proof! {
+        assert(read =~= technique@);
+    }
+    if technique.is_empty() {
+        return false;
+    }
+    match found.next() {
+        None => {
+            proof! {
+                assert(candidate@ =~= technique@);
+            }
+            true
+        }
+        Some(c) => {
+            proof! {
+                assert(candidate@.skip(technique@.len() as int)[0] == candidate@[technique@.len() as int]);
+            }
+            c == '.'
+        }
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// The id up to its first `.`: `T1110.001` is `T1110`, an id without one is
@@ -130,74 +257,6 @@ proof fn lemma_no_dot_parent(id: Seq<char>)
     }
 }
 
-/// The parent technique of `id` (`T1110.001` → `T1110`): the text before
-/// the first `.`, all of it when there is none.
-pub fn parent(id: &str) -> (r: String)
-    ensures
-        r@ == parent_spec(id@),
-{
-    let mut out = String::new();
-    let mut seen = false;
-    let ghost mut read: Seq<char> = Seq::empty();
-    for c in iter: id.chars()
-        invariant
-            read == iter.history(),
-            seen == has_dot(read),
-            out@ == parent_spec(read),
-    {
-        proof {
-            lemma_push(read, c);
-            if !has_dot(read) {
-                lemma_no_dot_parent(read);
-            }
-            read = read.push(c);
-        }
-        if c == '.' {
-            seen = true;
-        }
-        if !seen {
-            out.push(c);
-        }
-    }
-    proof {
-        assert(read =~= id@);
-    }
-    out
-}
-
-/// Whether `id` names a sub-technique: it holds a `.`.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus expands a proof block ending a loop body to a statement without its semicolon"
-)]
-pub fn is_sub_technique(id: &str) -> (r: bool)
-    ensures
-        r == has_dot(id@),
-{
-    let ghost mut read: Seq<char> = Seq::empty();
-    for c in iter: id.chars()
-        invariant
-            read == iter.history(),
-            forall|j: int| 0 <= j < read.len() ==> read[j] != '.',
-    {
-        if c == '.' {
-            proof {
-                assert(id@[read.len() as int] == '.');
-                lemma_has_dot_prefix(id@, read.len() as int);
-            }
-            return true;
-        }
-        proof {
-            read = read.push(c);
-        }
-    }
-    proof {
-        assert(read =~= id@);
-        lemma_no_dot(id@);
-    }
-    false
-}
-
 /// A `.` at `k` is held by the text.
 proof fn lemma_has_dot_prefix(id: Seq<char>, k: int)
     requires
@@ -237,75 +296,6 @@ pub open spec fn covers_spec(technique: Seq<char>, candidate: Seq<char>) -> bool
     &&& (candidate == technique || (candidate.len() > technique.len() && candidate.take(
         technique.len() as int,
     ) == technique && candidate[technique.len() as int] == '.'))
-}
-
-/// `covers_spec`, over text already read as an id is meant: a technique
-/// that is not empty covers itself and its sub-techniques.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus expands a proof block ending a loop body to a statement without its semicolon"
-)]
-pub fn covers_folded(technique: &str, candidate: &str) -> (r: bool)
-    ensures
-        r == covers_spec(technique@, candidate@),
-{
-    let mut found = candidate.chars();
-    let ghost mut read: Seq<char> = Seq::empty();
-    for w in iter: technique.chars()
-        invariant
-            read == iter.history(),
-            read.len() <= candidate@.len(),
-            read =~= candidate@.take(read.len() as int),
-            vstd::std_specs::iter::IteratorSpec::remaining(&found) == candidate@.skip(
-                read.len() as int,
-            ),
-    {
-        let next = found.next();
-        let same = match next {
-            Some(f) => f == w,
-            None => false,
-        };
-        if !same {
-            proof {
-                if read.len() < candidate@.len() {
-                    assert(candidate@.skip(read.len() as int)[0] == candidate@[read.len() as int]);
-                }
-                assert(technique@[read.len() as int] == w);
-                if covers_spec(technique@, candidate@) {
-                    assert(candidate@.take(technique@.len() as int)[read.len() as int]
-                        == candidate@[read.len() as int]);
-                }
-            }
-            return false;
-        }
-        proof {
-            assert(candidate@.skip(read.len() as int)[0] == candidate@[read.len() as int]);
-            assert(candidate@.skip(read.len() as int).drop_first() =~= candidate@.skip(
-                read.len() as int + 1,
-            ));
-            read = read.push(w);
-        }
-    }
-    proof {
-        assert(read =~= technique@);
-    }
-    if technique.is_empty() {
-        return false;
-    }
-    match found.next() {
-        None => {
-            proof {
-                assert(candidate@ =~= technique@);
-            }
-            true
-        },
-        Some(c) => {
-            proof {
-                assert(candidate@.skip(technique@.len() as int)[0] == candidate@[technique@.len() as int]);
-            }
-            c == '.'
-        },
-    }
 }
 
 } // verus!

@@ -125,16 +125,16 @@ pub mod messages {
     }
 }
 
-verus! {
-
 /// How much work one conversion may do: one unit per child read (a list's
 /// item, a mapping's entry, a model's field present) and per error. Far above
 /// any real file (the largest of the test corpora takes 239), far below what a
 /// tree of nested aliases can demand. A list of models costs each item and
 /// each field present: 20 000 items of three fields take 100 002 units.
+#[verus_verify]
 pub const BUDGET: usize = 100_000;
 
 /// What [`Budget::tick`] says of one unit of work.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tick {
     /// A unit was left: do the work.
@@ -158,74 +158,57 @@ pub enum Tick {
 /// units are spent every tick says stop, `StopNow` (the one `Limit` error)
 /// exactly once. [`Context::child`] reads a child only on a `Work`, so a
 /// conversion reads at most [`BUDGET`] children.
+#[verus_verify]
 #[derive(Debug, Clone, Copy)]
 pub struct Budget {
     remaining: usize,
     stopped: bool,
 }
 
+#[verus_verify]
 impl Budget {
-    /// The units of work done so far: never past [`BUDGET`].
-    pub closed spec fn spent(self) -> nat {
-        (BUDGET - self.remaining) as nat
-    }
-
-    /// Whether the budget ran out and its `Limit` error was reported.
-    pub closed spec fn stopped(self) -> bool {
-        self.stopped
-    }
-
-    /// At most [`BUDGET`] units are left, and none once stopped.
-    #[verifier::type_invariant]
-    spec fn within(self) -> bool {
-        self.remaining <= BUDGET && (self.stopped ==> self.remaining == 0)
-    }
-
     /// A conversion's whole budget: no work done.
-    pub const fn new() -> (r: Self)
-        ensures
-            r.spent() == 0,
-            !r.stopped(),
-    {
-        Self { remaining: BUDGET, stopped: false }
+    #[verus_spec(r => ensures r.spent() == 0, !r.stopped())]
+    pub const fn new() -> Self {
+        Self {
+            remaining: BUDGET,
+            stopped: false,
+        }
     }
 
     /// A budget with `remaining` units left, at most [`BUDGET`].
     #[cfg(test)]
-    const fn left(remaining: usize) -> (r: Self)
-        ensures
-            !r.stopped(),
-    {
+    #[verus_spec(r => ensures !r.stopped())]
+    const fn left(remaining: usize) -> Self {
         let remaining = if remaining < BUDGET {
             remaining
         } else {
             BUDGET
         };
-        Self { remaining, stopped: false }
+        Self {
+            remaining,
+            stopped: false,
+        }
     }
 
     /// The units left.
-    pub const fn remaining(self) -> (r: usize)
-        ensures
-            r == BUDGET - self.spent(),
-    {
-        proof {
+    #[verus_spec(r => ensures r == BUDGET - self.spent())]
+    pub const fn remaining(self) -> usize {
+        proof! {
             use_type_invariant(self);
         }
         self.remaining
     }
 
     /// Whether the budget ran out and its `Limit` error was reported.
-    pub const fn is_stopped(self) -> (r: bool)
-        ensures
-            r == self.stopped(),
-    {
+    #[verus_spec(r => ensures r == self.stopped())]
+    pub const fn is_stopped(self) -> bool {
         self.stopped
     }
 
     /// Counts one unit of work: `Work` while a unit is left; once they are
     /// spent, a stop, `StopNow` the first time.
-    pub fn tick(&mut self) -> (r: Tick)
+    #[verus_spec(r =>
         ensures
             (r == Tick::Work) == (old(self).spent() < BUDGET),
             r == Tick::Work ==> final(self).spent() == old(self).spent() + 1
@@ -233,8 +216,9 @@ impl Budget {
             r != Tick::Work ==> final(self).spent() == BUDGET && final(self).stopped(),
             (r == Tick::StopNow) == (old(self).spent() == BUDGET && !old(self).stopped()),
             old(self).spent() <= final(self).spent() <= BUDGET,
-    {
-        proof {
+    )]
+    pub fn tick(&mut self) -> Tick {
+        proof! {
             use_type_invariant(&*self);
         }
         if self.remaining == 0 {
@@ -251,7 +235,7 @@ impl Budget {
     /// Takes the work a trial conversion did from a copy of this budget:
     /// the larger of the two spent, stopped if either is; `true` when the
     /// trial stopped and this budget had not, so its `Limit` is reported now.
-    pub fn absorb(&mut self, trial: Self) -> (stops_now: bool)
+    #[verus_spec(stops_now =>
         ensures
             final(self).spent() == (if old(self).spent() < trial.spent() {
                 trial.spent()
@@ -261,8 +245,9 @@ impl Budget {
             final(self).stopped() == (old(self).stopped() || trial.stopped()),
             stops_now == (trial.stopped() && !old(self).stopped()),
             old(self).spent() <= final(self).spent() <= BUDGET,
-    {
-        proof {
+    )]
+    pub fn absorb(&mut self, trial: Self) -> bool {
+        proof! {
             use_type_invariant(&*self);
             use_type_invariant(trial);
         }
@@ -287,10 +272,77 @@ impl Budget {
 /// counting it, and no once the limit is reached, counting nothing. Each walk
 /// enters a node only on a yes, and stops its siblings and ancestors on a no,
 /// so it enters at most `limit` nodes and is refused at most once.
+#[verus_verify]
 #[derive(Debug, Clone, Copy)]
 pub struct Visits {
     left: u64,
     limit: u64,
+}
+
+#[verus_verify]
+impl Visits {
+    /// A walk that may enter `limit` nodes, none entered yet.
+    #[verus_spec(r => ensures r.entered() == 0, r.limit() == limit)]
+    pub const fn new(limit: u64) -> Self {
+        Self { left: limit, limit }
+    }
+
+    /// Enters one node: `true` while the limit is not reached, counting it;
+    /// `false` once it is, counting nothing, so the walk stops there.
+    #[verus_spec(r =>
+        ensures
+            r == (old(self).entered() < old(self).limit()),
+            r ==> final(self).entered() == old(self).entered() + 1,
+            !r ==> final(self).entered() == old(self).entered(),
+            final(self).limit() == old(self).limit(),
+            old(self).entered() <= final(self).entered() <= final(self).limit(),
+    )]
+    pub fn enter(&mut self) -> bool {
+        proof! {
+            use_type_invariant(&*self);
+        }
+        if self.left == 0 {
+            return false;
+        }
+        self.left -= 1;
+        true
+    }
+
+    /// The nodes entered so far: never past [`Visits::limit_count`].
+    #[verus_spec(r => ensures r == self.entered(), r <= self.limit())]
+    pub const fn entered_count(self) -> u64 {
+        proof! {
+            use_type_invariant(self);
+        }
+        self.limit - self.left
+    }
+
+    /// The most nodes the walk may enter.
+    #[verus_spec(r => ensures r == self.limit())]
+    pub const fn limit_count(self) -> u64 {
+        self.limit
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+impl Budget {
+    /// The units of work done so far: never past [`BUDGET`].
+    pub closed spec fn spent(self) -> nat {
+        (BUDGET - self.remaining) as nat
+    }
+
+    /// Whether the budget ran out and its `Limit` error was reported.
+    pub closed spec fn stopped(self) -> bool {
+        self.stopped
+    }
+
+    /// At most [`BUDGET`] units are left, and none once stopped.
+    #[verifier::type_invariant]
+    spec fn within(self) -> bool {
+        self.remaining <= BUDGET && (self.stopped ==> self.remaining == 0)
+    }
 }
 
 impl Visits {
@@ -308,55 +360,6 @@ impl Visits {
     #[verifier::type_invariant]
     spec fn within(self) -> bool {
         self.left <= self.limit
-    }
-
-    /// A walk that may enter `limit` nodes, none entered yet.
-    pub const fn new(limit: u64) -> (r: Self)
-        ensures
-            r.entered() == 0,
-            r.limit() == limit,
-    {
-        Self { left: limit, limit }
-    }
-
-    /// Enters one node: `true` while the limit is not reached, counting it;
-    /// `false` once it is, counting nothing, so the walk stops there.
-    pub fn enter(&mut self) -> (r: bool)
-        ensures
-            r == (old(self).entered() < old(self).limit()),
-            r ==> final(self).entered() == old(self).entered() + 1,
-            !r ==> final(self).entered() == old(self).entered(),
-            final(self).limit() == old(self).limit(),
-            old(self).entered() <= final(self).entered() <= final(self).limit(),
-    {
-        proof {
-            use_type_invariant(&*self);
-        }
-        if self.left == 0 {
-            return false;
-        }
-        self.left -= 1;
-        true
-    }
-
-    /// The nodes entered so far: never past [`Visits::limit_count`].
-    pub const fn entered_count(self) -> (r: u64)
-        ensures
-            r == self.entered(),
-            r <= self.limit(),
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        self.limit - self.left
-    }
-
-    /// The most nodes the walk may enter.
-    pub const fn limit_count(self) -> (r: u64)
-        ensures
-            r == self.limit(),
-    {
-        self.limit
     }
 }
 

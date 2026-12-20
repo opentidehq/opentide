@@ -122,84 +122,21 @@ fn string_len(source: &str, pos: usize, in_search: bool, memo: &mut QuoteMemo) -
     end.map(|end| end - pos)
 }
 
-verus! {
-
-// The memo of the string scan and the scan it saves are proved with Verus
-// (#2639, `.agents/skills/verus/SKILL.md`), over the source's bytes:
-// `string_at` is the reference scan `string_ref` for every memo the kernel's
-// `Skip::wf` holds of, and leaves one; every end it returns is after an ASCII
-// quote, inside the source and on a char boundary. The driver holds one memo
-// per quote kind, starts it at `Skip::new()` and writes it through `string_at`
-// alone, so it lexes as it would without the memo.
-
-/// An end the scans return, as an `int`.
-pub open spec fn opt(r: Option<usize>) -> Option<int> {
-    match r {
-        Some(e) => Some(e as int),
-        None => None,
-    }
-}
-
-/// Where the scan of a string from `i`, after its opening `quote`, ends: `Ok`
-/// after the closing `quote`, a backslash taking the byte after it unless
-/// that is a line feed or the end; `Err` with the offset the scan stopped at:
-/// the end, or a backslash before a line feed or the end.
-pub open spec fn quoted_ref(b: Seq<u8>, quote: u8, i: int) -> Result<int, int>
-    decreases b.len() - i,
-{
-    if i >= b.len() {
-        Err(b.len() as int)
-    } else if i < 0 {
-        Err(i)
-    } else if b[i] == 0x5Cu8 {
-        if i + 1 < b.len() && b[i + 1] != 0x0Au8 {
-            quoted_ref(b, quote, i + 2)
-        } else {
-            Err(i)
-        }
-    } else if b[i] == quote {
-        Ok(i + 1)
-    } else {
-        quoted_ref(b, quote, i + 1)
-    }
-}
-
-/// Whether a word continues after a `'` string that ends at `e`: the next
-/// character is not a space or one of `"()[]|=<>!,` and a backtick. That is
-/// `stops_word` not holding at `e`: white space is read from the character's
-/// UTF-8 bytes (`opentide_spec::white_space_at`, which a test holds to
-/// `char::is_whitespace` for every `char`), and the other characters are ASCII.
-pub open spec fn continues(b: Seq<u8>, e: int) -> bool {
-    !stops_word(b, e)
-}
-
-/// The reference string scan at the quote at `at`, without a memo: the end of
-/// the string, or none when it never closes or, in a search, a word continues
-/// a `'` string.
-pub open spec fn string_ref(b: Seq<u8>, quote: u8, in_search: bool, at: int) -> Option<int> {
-    match quoted_ref(b, quote, at + 1) {
-        Ok(e) => if quote == 0x27u8 && in_search && continues(b, e) {
-            None
-        } else {
-            Some(e)
-        },
-        Err(_) => None,
-    }
-}
-
 /// Whether a word continues after the string that ends at `end` of `s`: no
 /// stop byte and no white space starts there (`word_stops`).
-fn word_continues(s: &str, end: usize) -> (r: bool)
+#[verus_spec(r =>
     requires
         is_char_boundary(s.spec_bytes(), end as int),
     ensures
         r == continues(s.spec_bytes(), end as int),
-{
+)]
+fn word_continues(s: &str, end: usize) -> bool {
     !word_stops(s.as_bytes(), end)
 }
 
 /// SPL's `"` string for the toolkit's quote scanner (#2916): a backslash
 /// takes any byte but a line feed (bit 0x0A: `0x400`), and no byte stops it.
+#[verus_verify]
 pub(crate) const DOUBLE: QuoteRule = QuoteRule {
     delim: 0x22,
     escape: Escape::Backslash,
@@ -208,6 +145,7 @@ pub(crate) const DOUBLE: QuoteRule = QuoteRule {
 };
 
 /// SPL's `'` string: as [`DOUBLE`], under `'`.
+#[verus_verify]
 pub(crate) const SINGLE: QuoteRule = QuoteRule {
     delim: 0x27,
     escape: Escape::Backslash,
@@ -215,70 +153,19 @@ pub(crate) const SINGLE: QuoteRule = QuoteRule {
     unescaped: ByteSet(0x400),
 };
 
-/// The rule of the quote `q`.
-pub(crate) open spec fn rule_of(q: u8) -> QuoteRule {
-    if q == 0x22u8 {
-        DOUBLE
-    } else {
-        SINGLE
-    }
-}
-
-/// SPL's rules are ones the kernel scans by: no byte stops a string, and a
-/// backslash cannot take a line feed.
-pub(crate) proof fn lemma_rule(q: u8)
-    requires
-        q == 0x22u8 || q == 0x27u8,
-    ensures
-        rule_of(q).wf(),
-        rule_of(q).delim == q,
-        rule_of(q).escape is Backslash,
-        forall|c: u8| !#[trigger] rule_of(q).stops@.contains(c),
-        forall|c: u8| #[trigger] rule_of(q).unescaped@.contains(c) == (c == 0x0Au8),
-{
-    assert forall|c: u8| !#[trigger] rule_of(q).stops@.contains(c) by {
-        let i = c as u128;
-        assert((0u128 >> i) & 1u128 != 1u128) by (bit_vector);
-    }
-    assert forall|c: u8| #[trigger] rule_of(q).unescaped@.contains(c) == (c == 0x0Au8) by {
-        let i = c as u128;
-        assert(i < 128 ==> (((0x400u128 >> i) & 1u128 == 1u128) <==> i == 10)) by (bit_vector);
-    }
-}
-
-/// The kernel's scan under `q`'s rule is SPL's `quoted_ref`, step for step.
-proof fn lemma_spl_kernel(b: Seq<u8>, q: u8, i: int)
-    requires
-        q == 0x22u8 || q == 0x27u8,
-        0 <= i,
-    ensures
-        kernel_quoted_ref(b, rule_of(q), i) == quoted_ref(b, q, i),
-    decreases b.len() - i,
-{
-    lemma_rule(q);
-    if i < b.len() {
-        assert(!rule_of(q).stops@.contains(b[i]));
-        if b[i] == 0x5Cu8 {
-            if i + 1 < b.len() && b[i + 1] != 0x0Au8 {
-                lemma_spl_kernel(b, q, i + 2);
-            }
-        } else if b[i] != q {
-            lemma_spl_kernel(b, q, i + 1);
-        }
-    }
-}
-
 /// The memos of a source's two kinds of quote: the toolkit's [`Skip`] under
 /// [`DOUBLE`] and [`SINGLE`].
+#[verus_verify]
 #[derive(Clone, Copy)]
 struct QuoteMemo {
     double: Skip,
     single: Skip,
 }
 
+#[verus_verify]
 impl QuoteMemo {
     /// The memos that say nothing.
-    fn new() -> (r: Self)
+    #[verus_spec(r =>
         ensures
             forall|b: Seq<u8>| #[trigger] r.double.wf(b, DOUBLE),
             forall|b: Seq<u8>| #[trigger] r.single.wf(b, SINGLE),
@@ -286,80 +173,18 @@ impl QuoteMemo {
             r.single.last() == 0,
             r.double.work() == no_work(),
             r.single.work() == no_work(),
-    {
-        QuoteMemo { double: Skip::new(), single: Skip::new() }
-    }
-}
-
-/// The scan of the `quote` string at `start` of `s` (`quote` is `"` or
-/// `'`): the index after its closing quote, or none, and the bytes it spanned
-/// (the tests' count). It is the toolkit's quote scanner
-/// (`opentide_parse::quote_end`) under the quote's rule, and then SPL's own
-/// decision: in a search, a `'` string a word continues is that word's, so
-/// the scan declines it (`Skip::decline`): the token is the quote alone, and
-/// the scans from the escaped quotes inside the string, which the next tokens
-/// start at, answer its end without reading. So it is `string_ref` whatever
-/// the memo says of the source, and the memo stays true. Its reads are the
-/// kernel's: at most two bytes for the token's first byte, and what the
-/// memo's front moved (`paid`; a declined string reads nothing more). The
-/// driver calls it at starts at or past `last` (the token's end, or the next
-/// byte when the token is not the string), which it requires and `scans_ok`
-/// proves. The end is after a quote, which is ASCII, so a char boundary.
-fn quote_end(s: &str, start: usize, quote: u8, in_search: bool, memo: &mut Skip) -> (r: (
-    Option<usize>,
-    usize,
-))
-    requires
-        old(memo).wf(s.spec_bytes(), rule_of(quote)),
-        quote == 0x22u8 || quote == 0x27u8,
-        start < s.spec_bytes().len(),
-        s.spec_bytes()[start as int] == quote,
-        old(memo).last() <= start,
-    ensures
-        final(memo).wf(s.spec_bytes(), rule_of(quote)),
-        opt(r.0) == string_ref(s.spec_bytes(), quote, in_search, start as int),
-        r.0 matches Some(e) ==> start < e <= s.spec_bytes().len() && is_char_boundary(
-            s.spec_bytes(),
-            e as int,
-        ),
-        final(memo).last() == match r.0 {
-            Some(e) => e as int,
-            None => start as int + 1,
-        },
-        paid(2, old(memo).work(), final(memo).work(), start as int, start as int + 1),
-{
-    proof {
-        lemma_rule(quote);
-        lemma_spl_kernel(s.spec_bytes(), quote, start as int + 1);
-    }
-    let rule = if quote == b'"' {
-        DOUBLE
-    } else {
-        SINGLE
-    };
-    let before = memo.spans();
-    let r = opentide_parse::quote_end(s, start, rule, memo);
-    let read = memo.spans() - before;
-    match r {
-        Some(end) => {
-            if quote == b'\'' && in_search && word_continues(s, end) {
-                // A word goes on after it: the next token may start at an
-                // escaped quote inside, whose scan closes here too.
-                memo.decline(Ghost(s.spec_bytes()), Ghost(rule), start, end);
-                return (None, read);
-            }
-            (Some(end), read)
-        },
-        None => (None, read),
+    )]
+    fn new() -> Self {
+        QuoteMemo {
+            double: Skip::new(),
+            single: Skip::new(),
+        }
     }
 }
 
 /// The scan of the string at the quote at `start` of `s`: `quote_end` with
 /// the memo of the quote's kind.
-fn string_at(s: &str, start: usize, in_search: bool, memo: &mut QuoteMemo) -> (r: (
-    Option<usize>,
-    usize,
-))
+#[verus_spec(r =>
     requires
         old(memo).double.wf(s.spec_bytes(), DOUBLE),
         old(memo).single.wf(s.spec_bytes(), SINGLE),
@@ -399,7 +224,13 @@ fn string_at(s: &str, start: usize, in_search: bool, memo: &mut QuoteMemo) -> (r
             start as int,
             start as int + 1,
         ),
-{
+)]
+fn string_at(
+    s: &str,
+    start: usize,
+    in_search: bool,
+    memo: &mut QuoteMemo,
+) -> (Option<usize>, usize) {
     let b = s.as_bytes();
     if b[start] == b'\'' {
         quote_end(s, start, b'\'', in_search, &mut memo.single)
@@ -407,8 +238,6 @@ fn string_at(s: &str, start: usize, in_search: bool, memo: &mut QuoteMemo) -> (r
         quote_end(s, start, b'"', in_search, &mut memo.double)
     }
 }
-
-} // verus!
 
 #[cfg(test)]
 /// The string scan as it was before it was proved (#2639), kept as the tests' reference: the
@@ -819,8 +648,6 @@ fn term_text_len_up_to(s: &str, cap: usize) -> usize {
     i
 }
 
-verus! {
-
 // The compound scan and its memo are proved with Verus (#2639): `compound_scan`
 // is `compound_ref`, a reference scan over the source's bytes, and
 // `compound_at` returns what the scan from its position finds, whatever its
@@ -832,11 +659,12 @@ verus! {
 // `char`: nothing at this edge is trusted.
 
 /// `white_space_at`, read.
-#[expect(clippy::manual_range_contains, reason = "Verus specifies no `RangeInclusive::contains`")]
-fn is_white_space_at(b: &[u8], i: usize) -> (r: bool)
-    ensures
-        r == white_space_at(b@, i as int),
-{
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus specifies no `RangeInclusive::contains`"
+)]
+#[verus_spec(r => ensures r == white_space_at(b@, i as int))]
+fn is_white_space_at(b: &[u8], i: usize) -> bool {
     let len = b.len();
     if i >= len {
         return false;
@@ -854,152 +682,21 @@ fn is_white_space_at(b: &[u8], i: usize) -> (r: bool)
     let (second, third) = (b[i + 1], b[i + 2]);
     match c {
         0xE1 => second == 0x9A && third == 0x80,
-        0xE2 => (second == 0x80 && ((0x80 <= third && third <= 0x8A) || third == 0xA8 || third
-            == 0xA9 || third == 0xAF)) || (second == 0x81 && third == 0x9F),
+        0xE2 => {
+            (second == 0x80
+                && ((0x80 <= third && third <= 0x8A)
+                    || third == 0xA8
+                    || third == 0xA9
+                    || third == 0xAF))
+                || (second == 0x81 && third == 0x9F)
+        }
         0xE3 => second == 0x80 && third == 0x80,
         _ => false,
     }
 }
 
-/// Where the quoted part read from `j` (after its opening `"`) closes: the
-/// offset of its closing quote; a backslash takes the byte after it unless
-/// that is a line feed or the end, and none closes it then.
-pub open spec fn part_close(b: Seq<u8>, j: int) -> Option<int>
-    decreases b.len() - j,
-{
-    if j < 0 || j >= b.len() {
-        None
-    } else if b[j] == 0x22u8 {
-        Some(j)
-    } else if b[j] == 0x5Cu8 {
-        if j + 1 < b.len() && b[j + 1] != 0x0Au8 {
-            part_close(b, j + 2)
-        } else {
-            None
-        }
-    } else {
-        part_close(b, j + 1)
-    }
-}
-
-/// The unit of a compound value at `i`: its length, and whether it is a
-/// quoted part or an escape; none where the value ends (a quoted part that
-/// does not close, a backslash before a line feed or the end, `|`, `[`, `]`,
-/// a backtick, white space, or the end).
-pub open spec fn unit_at(b: Seq<u8>, i: int) -> Option<(int, bool)> {
-    if i < 0 || i >= b.len() {
-        None
-    } else if b[i] == 0x22u8 {
-        match part_close(b, i + 1) {
-            Some(j) => Some((j + 1 - i, true)),
-            None => None,
-        }
-    } else if b[i] == 0x5Cu8 {
-        if i + 1 < b.len() && b[i + 1] != 0x0Au8 {
-            Some((1 + lead_width(b[i + 1]), true))
-        } else {
-            None
-        }
-    } else if b[i] == 0x7Cu8 || b[i] == 0x5Bu8 || b[i] == 0x5Du8 || b[i] == 0x60u8 {
-        None
-    } else if white_space_at(b, i) {
-        None
-    } else {
-        Some((lead_width(b[i]), false))
-    }
-}
-
-/// The compound scan from `i`, after units whose last was quoted (`prev`):
-/// whether a unit followed a quoted one (`found`, a compound), where the
-/// value ends, and the offset of its first quoted unit.
-pub open spec fn compound_run(b: Seq<u8>, i: int, prev: bool, found: bool, first: Option<int>) -> (
-    bool,
-    int,
-    Option<int>,
-)
-    decreases b.len() - i,
-{
-    match unit_at(b, i) {
-        None => (found, i, first),
-        Some((l, q)) => if l <= 0 || i + l > b.len() {
-            (found, i, first)
-        } else {
-            compound_run(
-                b,
-                i + l,
-                q,
-                found || prev,
-                if first is None && q {
-                    Some(i)
-                } else {
-                    first
-                },
-            )
-        },
-    }
-}
-
-/// The reference compound scan from `p`: `compound_len` of the text from `p`.
-pub open spec fn compound_ref(b: Seq<u8>, p: int) -> (bool, int, Option<int>) {
-    compound_run(b, p, false, false, None)
-}
-
-/// Where a start no longer walks the scan's units: its first quoted unit, or
-/// where the value ends.
-pub open spec fn clear_of(r: (bool, int, Option<int>)) -> int {
-    match r.2 {
-        Some(q) => q,
-        None => r.1,
-    }
-}
-
-/// A first quoted unit, once found, stays the first.
-proof fn lemma_first_kept(b: Seq<u8>, i: int, prev: bool, found: bool, q: int)
-    ensures
-        compound_run(b, i, prev, found, Some(q)).2 == Some(q),
-    decreases b.len() - i,
-{
-    match unit_at(b, i) {
-        None => {},
-        Some((l, qq)) => if l > 0 && i + l <= b.len() {
-            lemma_first_kept(b, i + l, qq, found || prev, q);
-        },
-    }
-}
-
-/// From a char boundary `p` between `i` and the first quoted unit of the
-/// scan from `i`, the scan is the one from `i`: the units before that unit
-/// are characters, each walked whole.
-proof fn lemma_compound_same(b: Seq<u8>, i: int, p: int)
-    requires
-        valid_utf8(b),
-        0 <= i <= p <= b.len(),
-        is_char_boundary(b, i),
-        is_char_boundary(b, p),
-        p <= clear_of(compound_ref(b, i)),
-    ensures
-        compound_ref(b, p) == compound_ref(b, i),
-    decreases p - i,
-{
-    if i < p {
-        match unit_at(b, i) {
-            None => {},
-            Some((l, q)) => {
-                if q {
-                    lemma_first_kept(b, i + l, true, false, i);
-                } else {
-                    assert(l == lead_width(b[i]));
-                    lemma_char_end(b, i);
-                    lemma_char_within(b, i, p);
-                    lemma_compound_same(b, i + l, p);
-                }
-            },
-        }
-    }
-}
-
 /// How far a scan that stops at the byte `i` (which is not a `"`) has read: up to four bytes.
-fn read_four(len: usize, i: usize) -> (r: usize)
+#[verus_spec(r =>
     requires
         i <= len,
     ensures
@@ -1008,12 +705,9 @@ fn read_four(len: usize, i: usize) -> (r: usize)
         } else {
             len as int
         },
-{
-    if len - i > 4 {
-        i + 4
-    } else {
-        len
-    }
+)]
+fn read_four(len: usize, i: usize) -> usize {
+    if len - i > 4 { i + 4 } else { len }
 }
 
 /// The compound scan from `start`: `compound_ref`, as `(found, end, clear, reach)`,
@@ -1028,7 +722,7 @@ fn read_four(len: usize, i: usize) -> (r: usize)
     clippy::too_many_lines,
     reason = "one loop whose invariants and the reads of each exit are the proof"
 )]
-fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize, usize))
+#[verus_spec(r =>
     requires
         start <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), start as int),
@@ -1039,16 +733,17 @@ fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize, usize))
         start <= r.2 <= r.1 <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), r.1 as int),
         r.3 == unit_reach(s.spec_bytes(), r.1 as int),
-{
+)]
+fn compound_scan(s: &str, start: usize) -> (bool, usize, usize, usize) {
     let b = s.as_bytes();
     let len = b.len();
-    let ghost bs = b@;
-    proof {
+    proof_decl! { let ghost bs = b@; }
+    proof! {
         encode_utf8_valid_utf8(s@);
     }
     let (mut i, mut prev, mut found, mut first) = (start, false, false, None::<usize>);
     let reach: usize;
-    loop
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             len == bs.len(),
             b@ == bs,
@@ -1066,7 +761,8 @@ fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize, usize))
             first matches Some(q) ==> start <= q <= i,
             reach == unit_reach(bs, i as int),
         decreases len - i,
-    {
+    ))]
+    loop {
         if i >= len {
             reach = len;
             break;
@@ -1074,7 +770,7 @@ fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize, usize))
         let c = b[i];
         let (width, quoted) = if c == b'"' {
             let mut j = i + 1;
-            loop
+            #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     len == bs.len(),
                     b@ == bs,
@@ -1085,7 +781,8 @@ fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize, usize))
                     part_stop(bs, j as int) == part_stop(bs, i as int + 1),
                     part_stop(bs, j as int) == j as int,
                 decreases len - j,
-            {
+            ))]
+            loop {
                 if j >= len || b[j] == b'"' {
                     break;
                 }
@@ -1099,7 +796,7 @@ fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize, usize))
                     j += 1;
                 }
             }
-            proof {
+            proof! {
                 // The walk stopped at `j`: where it closes or fails.
                 lemma_part_stop(bs, i as int + 1);
             }
@@ -1114,13 +811,13 @@ fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize, usize))
                 };
                 break;
             }
-            proof {
+            proof! {
                 lemma_ascii_char(bs, j as int);
             }
             (j + 1 - i, true)
         } else if c == b'\\' {
             if i + 1 < len && b[i + 1] != b'\n' {
-                proof {
+                proof! {
                     lemma_ascii_char(bs, i as int);
                     lemma_char_end(bs, i + 1);
                 }
@@ -1133,7 +830,7 @@ fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize, usize))
             reach = read_four(len, i);
             break;
         } else {
-            proof {
+            proof! {
                 lemma_char_end(bs, i as int);
             }
             (lead_width_of(c), false)
@@ -1155,10 +852,8 @@ fn compound_scan(s: &str, start: usize) -> (r: (bool, usize, usize, usize))
 }
 
 /// How many bytes the UTF-8 character whose lead byte is `c` takes.
-fn lead_width_of(c: u8) -> (r: usize)
-    ensures
-        r == lead_width(c),
-{
+#[verus_spec(r => ensures r == lead_width(c))]
+fn lead_width_of(c: u8) -> usize {
     if c < 0x80 {
         1
     } else if c < 0xE0 {
@@ -1169,216 +864,6 @@ fn lead_width_of(c: u8) -> (r: usize)
         4
     }
 }
-
-/// Where no compound value starts: from no char boundary in `lo..hi`, and the scans' work: the
-/// bytes they have read (`reads`), where they have read to (`front`), where the last compound found
-/// ended (`hit`), and the last start at a `"` whose part does not close (`fail_at`, `-1`: none) and
-/// where that scan stopped reading (`fail_end`), and how many scans were made (`scans`).
-#[derive(Clone, Copy)]
-struct NoCompound {
-    lo: usize,
-    hi: usize,
-    reads: Ghost<int>,
-    front: Ghost<int>,
-    hit: Ghost<int>,
-    fail_at: Ghost<int>,
-    fail_end: Ghost<int>,
-    scans: Ghost<int>,
-}
-
-/// No compound scan from a char boundary in `lo..hi` finds one.
-#[verifier::opaque]
-spec fn none_from(b: Seq<u8>, lo: int, hi: int) -> bool {
-    forall|p: int|
-        lo <= p < hi && is_char_boundary(b, p) ==> !(#[trigger] compound_ref(b, p)).0
-}
-
-/// What the memo says of the source is true, and its counts are in step: the scans have read at
-/// most `front` and `hi` and `hit` and the end of the last failed part and ten for each scan, and
-/// every start they can still make is tame (`tame_from`).
-spec fn compound_ok(m: NoCompound, b: Seq<u8>) -> bool {
-    &&& m.lo <= m.hi <= b.len() && none_from(b, m.lo as int, m.hi as int)
-    &&& 0 <= m.front@ <= b.len()
-    &&& 0 <= m.hit@ <= b.len()
-    &&& 0 <= m.fail_end@ <= b.len()
-    &&& 0 <= m.scans@
-    &&& m.fail_at@ >= 0 ==> opener_fail(b, m.fail_at@) && m.fail_end@ == part_reach(b, m.fail_at@)
-    &&& m.fail_at@ >= 0 ==> m.fail_at@ < m.hi
-    &&& m.fail_at@ < 0 ==> m.fail_end@ == 0
-    &&& m.scans@ <= (if m.hi > m.hit@ {
-        m.hi as int
-    } else {
-        m.hit@
-    })
-    &&& 0 <= m.reads@ <= m.front@ + m.hi + m.hit@ + m.fail_end@ + 10 * m.scans@
-    &&& tame_from(b, m.front@, m.hi as int, m.hit@)
-}
-
-/// The next scan starts at or past the memo's start, the last compound's end and the last failed
-/// part's start, and the scans are no more than the bytes lexed.
-spec fn compound_pos(m: NoCompound, pos: int) -> bool {
-    &&& m.lo <= pos
-    &&& m.hit@ <= pos
-    &&& m.fail_at@ <= pos
-}
-
-impl NoCompound {
-    /// The memo that says nothing.
-    fn new() -> (r: Self)
-        ensures
-            forall|b: Seq<u8>| #[trigger] compound_ok(r, b),
-            compound_pos(r, 0),
-            r.reads@ == 0,
-            r.hi == 0,
-            r.hit@ == 0,
-            r.fail_end@ == 0,
-            r.scans@ == 0,
-    {
-        let r = NoCompound {
-            lo: 0,
-            hi: 0,
-            reads: Ghost(0),
-            front: Ghost(0),
-            hit: Ghost(0),
-            fail_at: Ghost(-1),
-            fail_end: Ghost(0),
-            scans: Ghost(0),
-        };
-        proof {
-            assert forall|b: Seq<u8>| #[trigger] compound_ok(r, b) by {
-                reveal(none_from);
-                reveal(tame_from);
-            }
-        }
-        r
-    }
-}
-
-/// The compound value at `pos` of `s`, the text of `compound_len`: its length
-/// when the scan from `pos` finds one (`compound_ref`), and the bytes read. A
-/// scan that finds none records the starts up to its first quoted unit, that unit's
-/// start included (a scan from there is the same scan, `lemma_compound_same`), and
-/// a later start among them is not scanned: the memo skips only starts that
-/// find none, so the answer is the scan's whatever the memo holds.
-///
-/// The bytes read are counted in `reads`, which are at most the growth of `front`,
-/// `hi`, `hit` and `fail_end` and ten for each scan (`compound_ok`, `lemma_compound_cost`): a
-/// scan reads the units up to its first quoted unit, which no later start reads again (the
-/// memo covers them), and past it only that unit (an escape of five bytes at most, or a part
-/// to its closing quote, which no start that no backslash precedes lies inside: the closing
-/// quote is the next step of any walk through it, `lemma_tail`), and what it stops at (four bytes, or
-/// a part that does not close, read to where it fails, once, `lemma_no_guarded_quote`). The start
-/// is one no backslash precedes: the caller's token before it is white space, a comment or
-/// the operator, none of which ends in one.
-fn compound_at(s: &str, pos: usize, memo: &mut NoCompound) -> (r: (Option<usize>, usize))
-    requires
-        compound_ok(*old(memo), s.spec_bytes()),
-        compound_pos(*old(memo), pos as int),
-        pos < s.spec_bytes().len(),
-        is_char_boundary(s.spec_bytes(), pos as int),
-        guarded(s.spec_bytes(), pos as int),
-    ensures
-        compound_ok(*final(memo), s.spec_bytes()),
-        r.0 matches Some(n) ==> pos + n <= s.spec_bytes().len() && compound_ref(
-            s.spec_bytes(),
-            pos as int,
-        ).0 && n == compound_ref(s.spec_bytes(), pos as int).1 - pos
-            && is_char_boundary(s.spec_bytes(), pos + n) && compound_pos(
-            *final(memo),
-            pos as int + n,
-        ),
-        r.0 is None ==> !compound_ref(s.spec_bytes(), pos as int).0 && compound_pos(
-            *final(memo),
-            pos as int,
-        ),
-        final(memo).reads@ == old(memo).reads@ + r.1 as int,
-{
-    let b = s.as_bytes();
-    if memo.lo <= pos && pos < memo.hi {
-        proof {
-            reveal(none_from);
-        }
-        return (None, 0);
-    }
-    let (found, end, clear, reach) = compound_scan(s, pos);
-    proof {
-        encode_utf8_valid_utf8(s@);
-        lemma_cr_basic(b@, pos as int);
-        lemma_compound_cost(
-            b@,
-            pos as int,
-            memo.front@,
-            memo.hi as int,
-            memo.hit@,
-            memo.fail_at@,
-            memo.fail_end@,
-            memo.scans@,
-            memo.reads@,
-        );
-        lemma_tame_step(
-            b@,
-            pos as int,
-            memo.front@,
-            memo.hi as int,
-            memo.hit@,
-            if memo.front@ > reach as int {
-                memo.front@
-            } else {
-                reach as int
-            },
-            if found {
-                memo.hi as int
-            } else if clear < b.len() {
-                clear as int + 1
-            } else {
-                b.len() as int
-            },
-            if found {
-                end as int
-            } else {
-                memo.hit@
-            },
-        );
-        if opener_fail(b@, pos as int) {
-            lemma_opener_scan(b@, pos as int);
-        }
-    }
-    memo.reads = Ghost(memo.reads@ + (reach - pos) as int);
-    memo.front = Ghost(if memo.front@ > reach as int {
-        memo.front@
-    } else {
-        reach as int
-    });
-    memo.scans = Ghost(memo.scans@ + 1);
-    if found {
-        memo.hit = Ghost(end as int);
-        return (Some(end - pos), reach - pos);
-    }
-    if clear < b.len() {
-        memo.hi = clear + 1;
-    } else {
-        memo.hi = b.len();
-    }
-    memo.lo = pos;
-    proof {
-        reveal(none_from);
-        assert forall|p: int|
-            pos <= p < memo.hi && is_char_boundary(b@, p) implies !(#[trigger] compound_ref(b@, p)).0 by {
-            lemma_compound_same(b@, pos as int, p);
-        }
-    }
-    if end == pos && b[pos] == b'"' {
-        // The scan stopped at once, at a part that does not close.
-        proof {
-            lemma_run_stop(b@, pos as int, false, false, None);
-        }
-        memo.fail_at = Ghost(pos as int);
-        memo.fail_end = Ghost(reach as int);
-    }
-    (None, reach - pos)
-}
-
-} // verus!
 
 /// The compound scan as it was before it was proved (#2639), kept as the tests' reference:
 /// the length of the option value at the start of `s` that is built from
@@ -2000,7 +1485,1120 @@ fn expr_kind(token: Expr) -> K {
     }
 }
 
+/// What the frame knows when a search token is lexed (`TokenContext`), as
+/// flags.
+#[verus_verify]
+#[derive(Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the frame's flags, each read alone by the search scanner"
+)]
+struct Ctx {
+    /// The stage is not a search (`Class::Search`).
+    not_search: bool,
+    after_operator: bool,
+    after_equals: bool,
+    at_start: bool,
+    signs: bool,
+    prefix_fields: bool,
+    call_words: bool,
+    narrow_words: bool,
+}
+
+/// The stage tracker at the start of `source`. Trusted, with the adapters
+/// below: the tracker is outside the proof, which claims nothing of it
+/// (docs/internal/proofs.md).
+#[verus_verify(external_body)]
+fn new_modes(source: &str) -> Modes<'_> {
+    Modes {
+        source,
+        frames: vec![Frame::new(true)],
+        raw: false,
+    }
+}
+
+/// Whether the next significant token is the raw text of a directive.
+#[verus_verify(external_body)]
+fn raw_due(modes: &Modes<'_>) -> bool {
+    modes.raw
+}
+
+/// The raw text is no longer due.
+#[verus_verify(external_body)]
+fn clear_raw(modes: &mut Modes<'_>) {
+    modes.raw = false;
+}
+
+/// Whether a `[ ... ]` is open.
+#[verus_verify(external_body)]
+fn nested(modes: &Modes<'_>) -> bool {
+    modes.frames.len() > 1
+}
+
+/// Whether only a command (or a macro) can start here: tree-sitter reads the
+/// command word as an identifier.
+#[verus_verify(external_body)]
+fn command_position(modes: &mut Modes<'_>) -> bool {
+    let f = modes.frame();
+    f.at_start && !f.bare && f.prev.is_some_and(|(k, _)| k == K::PIPE)
+}
+
+/// Whether the next token is an expression's, and the frame's flags for a
+/// search token.
+#[verus_verify(external_body)]
+fn context(modes: &mut Modes<'_>) -> (bool, Ctx) {
+    let f = modes.frame();
+    let after_operator = f
+        .prev
+        .is_some_and(|(k, _)| matches!(k, K::EQ | K::EQ2 | K::NE | K::LT | K::GT | K::LE | K::GE));
+    let after_equals = f
+        .prev
+        .is_some_and(|(k, _)| matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE));
+    let ctx = Ctx {
+        not_search: f.class != Class::Search,
+        after_operator,
+        after_equals,
+        at_start: f.at_start,
+        signs: f.spelling.signs,
+        prefix_fields: f.spelling.prefix_fields,
+        call_words: f.spelling.call_words,
+        narrow_words: f.spelling.narrow_words,
+    };
+    (f.mode() == Paren::Expr, ctx)
+}
+
+/// Lets the stage tracker see the token `pos..end` of `kind`, when it is not
+/// trivia.
+#[verus_verify(external_body)]
+fn follow(modes: &mut Modes<'_>, kind: K, pos: usize, end: usize) {
+    if !matches!(kind, K::WHITESPACE | K::COMMENT) {
+        modes.observe(kind, pos, end);
+    }
+}
+
+/// The kind of the search token `token`, whose text is `start..end`. Claims
+/// nothing.
+#[verus_verify(external_body)]
+fn search_kind_at(token: Search, s: &str, start: usize, end: usize) -> K {
+    search_kind(token, s.get(start..end).unwrap_or_default())
+}
+
+/// What the word `start..end` is (`classify`). Claims nothing.
+#[verus_verify(external_body)]
+fn classify_at(s: &str, start: usize, end: usize) -> K {
+    classify(s.get(start..end).unwrap_or_default())
+}
+
+/// Counts `n` bytes read by a compound scan, in a test build.
+#[verus_verify(external_body)]
+fn count_compound_reads(n: usize) {
+    #[cfg(test)]
+    COMPOUND_READS.with(|reads| reads.set(reads.get() + n));
+    #[cfg(not(test))]
+    let _ = n;
+}
+
+/// Counts, in a test build, a compound scan the guard refused (`search_token`): the tests hold
+/// that there is none, which is why the guard changes no lexing.
+#[verus_verify(external_body)]
+fn count_compound_refusal() {
+    #[cfg(test)]
+    COMPOUND_REFUSALS.with(|n| n.set(n.get() + 1));
+}
+
+/// Counts the bytes a dynamic name or token name scan read, in a test build: `n` of them and the one
+/// that ended the run, which the proof adds to `Names::dynr` and `Names::tnr`. This mirrors them, so
+/// that a test can hold the proved bound to a measure.
+#[verus_verify(external_body)]
+fn count_name_reads(n: usize) {
+    #[cfg(test)]
+    NAME_READS.with(|reads| reads.set(reads.get() + n + 1));
+    #[cfg(not(test))]
+    let _ = n;
+}
+
+/// Counts `n` bytes read by the scan of a raw-text quoted part that does not
+/// close, in a test build: a runtime guard that duplicates the proved count (the
+/// part memo's growth in `Scans::raw`), so that disabling the memo fails a test
+/// at once, not only the proof.
+#[verus_verify(external_body)]
+fn count_term_tail_reads(n: usize) {
+    #[cfg(test)]
+    TERM_TAIL_READS.with(|reads| reads.set(reads.get() + n));
+    #[cfg(not(test))]
+    let _ = n;
+}
+
+/// Counts `n` bytes read by a string scan, in a test build.
+#[verus_verify(external_body)]
+fn count_string_reads(n: usize) {
+    #[cfg(test)]
+    STRING_READS.with(|reads| reads.set(reads.get() + n));
+    #[cfg(not(test))]
+    let _ = n;
+}
+
+/// The raw rowan kind of `kind`. Claims nothing: the tiling holds whatever
+/// kind a lexeme has.
+#[verus_verify(external_body)]
+fn raw(kind: K) -> rowan::SyntaxKind {
+    kind.raw()
+}
+
+/// Pushes a lexeme of `kind` over `start..end` of the source
+/// (`opentide_parse::push_lexeme`, the trusted edge of every proved lexer).
+#[verus_spec(
+    ensures
+        final(out)@.len() == old(out)@.len() + 1,
+        final(out)@.drop_last() == old(out)@,
+        lexeme_span(final(out)@.last()) == (start as int, end as int),
+)]
+fn emit(out: &mut Vec<Lexeme>, kind: K, start: usize, end: usize) {
+    push_lexeme(out, raw(kind), start, end);
+}
+
+/// The length of `s` in bytes.
+#[expect(
+    clippy::needless_as_bytes,
+    reason = "Verus bounds a slice's length, not a str's"
+)]
+#[verus_spec(r => ensures r == s.spec_bytes().len())]
+fn text_len(s: &str) -> usize {
+    s.as_bytes().len()
+}
+
+/// An ASCII letter.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus specifies no `RangeInclusive::contains`"
+)]
+#[verus_spec(r => ensures r == alpha(c), r ==> c < 0x80u8)]
+fn is_alpha(c: u8) -> bool {
+    (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z')
+}
+
+/// An ASCII letter, digit or `_`.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus specifies no `RangeInclusive::contains`"
+)]
+#[verus_spec(r =>
+    ensures
+        r == (alpha(c) || (0x30u8 <= c <= 0x39u8) || c == 0x5Fu8),
+        r ==> c < 0x80u8,
+)]
+fn is_name(c: u8) -> bool {
+    is_alpha(c) || (b'0' <= c && c <= b'9') || c == b'_'
+}
+
+/// Where a run of bytes `class` is known to end: `lo..=hi` is a run's start and
+/// end (`lo > hi`: nothing known, `hi` is then `0`), so that a start anywhere in
+/// it, from which the scan reads the same run to the same end, is not scanned
+/// again.
+#[verus_verify]
+#[derive(Clone, Copy)]
+struct RunMemo {
+    lo: usize,
+    hi: usize,
+}
+
+#[verus_verify]
+impl RunMemo {
+    /// The memo that knows nothing.
+    #[verus_spec(r => ensures r.lo > r.hi, r.hi == 0)]
+    const fn new() -> Self {
+        RunMemo { lo: 1, hi: 0 }
+    }
+}
+
+/// What the tick scans know: where no run of three backticks starts at or after
+/// (`triple`, `usize::MAX`: nothing known), and a scan of a macro that failed
+/// and read `gap_lo..gap_hi`, none of whose bytes after the first is a
+/// backtick (`gap_lo > gap_hi`: nothing known, `gap_hi` is then `0`).
+#[verus_verify]
+#[derive(Clone, Copy)]
+struct TickMemo {
+    triple: usize,
+    gap_lo: usize,
+    gap_hi: usize,
+}
+
+#[verus_verify]
+impl TickMemo {
+    /// The memo that knows nothing.
+    #[verus_spec(r => ensures r.triple == usize::MAX, r.gap_lo > r.gap_hi, r.gap_hi == 0)]
+    const fn new() -> Self {
+        TickMemo {
+            triple: usize::MAX,
+            gap_lo: 1,
+            gap_hi: 0,
+        }
+    }
+}
+
+/// Where a quoted part of the raw text is known to fail: `lo..hi`, every `"` in it that
+/// opens a part has none that closes (`lo > hi`: nothing known, `hi` is then `0`).
+#[verus_verify]
+#[derive(Clone, Copy)]
+struct PartMemo {
+    lo: usize,
+    hi: usize,
+}
+
+#[verus_verify]
+impl PartMemo {
+    /// The memo that knows nothing.
+    #[verus_spec(r => ensures r.lo > r.hi, r.hi == 0)]
+    const fn new() -> Self {
+        PartMemo { lo: 1, hi: 0 }
+    }
+}
+
+/// The part at the `"` at `i` of `s` does not close, and the scan stopped at `f`: it fails from
+/// every `"` in `i..f`, each of which it took as an escaped byte or opened itself.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the source")
+)]
+#[verus_spec(
+    requires
+        i < f <= s.spec_bytes().len(),
+        s.spec_bytes()[i as int] == 0x22u8,
+        part_close(s.spec_bytes(), i as int + 1) is None,
+        forall|k: int|
+            i < k < f && s.spec_bytes()[k] == 0x22u8 ==> #[trigger] part_close(s.spec_bytes(), k + 1)
+                is None,
+        old(part).hi <= i,
+    ensures
+        part_memo_ok(s.spec_bytes(), *final(part)),
+        final(part).lo == i,
+        final(part).hi == f,
+)]
+fn record_part_failure(s: &str, i: usize, f: usize, part: &mut PartMemo) {
+    part.lo = i;
+    part.hi = f;
+    proof! {
+        assert forall|k: int|
+            i <= k < f && #[trigger] s.spec_bytes()[k] == 0x22u8 implies part_close(
+            s.spec_bytes(),
+            k + 1,
+        ) is None by {
+            if k == i {
+            }
+        }
+    };
+}
+
+/// Where no `foreach` template starts: `lo..=hi` is a run of name characters
+/// to `hi`, where no marker follows (`lo > hi`: nothing known, `hi` is then
+/// `0`).
+#[verus_verify]
+#[derive(Clone, Copy)]
+struct NoTemplate {
+    lo: usize,
+    hi: usize,
+}
+
+#[verus_verify]
+impl NoTemplate {
+    /// The memo that knows nothing.
+    #[verus_spec(r => ensures r.lo > r.hi, r.hi == 0)]
+    const fn new() -> Self {
+        NoTemplate { lo: 1, hi: 0 }
+    }
+}
+
+/// What the dynamic name scan knows: the starts `lo..=hi` read the same run of name characters,
+/// ending at `hi`, and the scan from each of them ends at `end` (none: it does not find one),
+/// so that a later start in it is answered without reading (`lo > hi`: nothing known, `hi` and
+/// `fend` are then `0`); and `fend`, the end of the last run of name characters and `.` that a scan read
+/// after a `{`, before which, after `hi`, there is no `{`: the next `{` that a scan reads a name
+/// after is at or past it, so its name is read for the first time.
+#[verus_verify]
+#[derive(Clone, Copy)]
+struct DynMemo {
+    lo: usize,
+    hi: usize,
+    end: Option<usize>,
+    fend: usize,
+}
+
+#[verus_verify]
+impl DynMemo {
+    /// The memo that knows nothing.
+    #[verus_spec(r => ensures r.lo > r.hi, r.hi == 0, r.fend == 0)]
+    const fn new() -> Self {
+        DynMemo {
+            lo: 1,
+            hi: 0,
+            end: None,
+            fend: 0,
+        }
+    }
+}
+
+/// What the token name scan knows: there is no `$` from `lo` up to `fend`, the end of the run
+/// of name characters, `.` and `:` that the last scan read after a `$`, so that the next `$`
+/// that a scan reads a name after is at or past it: its name is read for the first time.
+#[verus_verify]
+#[derive(Clone, Copy)]
+struct NameMemo {
+    lo: usize,
+    fend: usize,
+}
+
+#[verus_verify]
+impl NameMemo {
+    /// The memo that knows nothing.
+    #[verus_spec(r => ensures r.lo == 0, r.fend == 0)]
+    const fn new() -> Self {
+        NameMemo { lo: 0, fend: 0 }
+    }
+}
+
+/// Whether byte `i` of `b`, a `"`, is escaped: the run of backslashes before it
+/// is odd. Counted back from `i`, once: runs of backslashes do not overlap, so
+/// a text's quotes read no byte twice.
+#[verus_spec(r => requires i <= b@.len(), ensures r == escaped_quote(b@, i as int))]
+fn escaped_at(b: &[u8], i: usize) -> bool {
+    let mut k = i;
+    let mut odd = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= i <= b@.len(),
+            backslashes_before(b@, i as int) == backslashes_before(b@, k as int) + (i - k),
+            odd == ((i - k) % 2 == 1),
+        decreases k,
+    ))]
+    while k > 0 && b[k - 1] == b'\\' {
+        k -= 1;
+        odd = !odd;
+    }
+    odd
+}
+
+/// `stops_word`, read.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus specifies no `RangeInclusive::contains`"
+)]
+#[verus_spec(r => ensures r == stops_word(b@, i as int))]
+fn word_stops(b: &[u8], i: usize) -> bool {
+    if i >= b.len() {
+        return true;
+    }
+    let c = b[i];
+    if c == b'"' {
+        return !escaped_at(b, i);
+    }
+    if (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z') || (b'0' <= c && c <= b'9') {
+        // Most of a word: no stop, no white space.
+        return false;
+    }
+    if c >= 0x80 {
+        return is_white_space_at(b, i);
+    }
+    c == b'('
+        || c == b')'
+        || c == b'['
+        || c == b']'
+        || c == b'|'
+        || c == b'='
+        || c == b'<'
+        || c == b'>'
+        || c == b'!'
+        || c == b','
+        || c == b'`'
+        || c == b' '
+        || (0x09 <= c && c <= 0x0D)
+}
+
+/// `hits`, read.
+#[verus_spec(r => ensures r == hits(kind, c))]
+fn hits_byte(kind: u8, c: u8) -> bool {
+    if kind == 0 {
+        c == b'\''
+    } else if kind == 1 {
+        c == b'+'
+    } else if kind == 2 {
+        c == b'*'
+    } else {
+        !(is_alpha(c) || c == b'_')
+    }
+}
+
+/// The kind of the search word or call word `start..end`. Claims nothing.
+#[verus_verify(external_body)]
+fn word_kind_at(s: &str, start: usize, end: usize, call: bool) -> K {
+    let token = if call { Search::CallWord } else { Search::Word };
+    search_kind(token, s.get(start..end).unwrap_or_default())
+}
+
+/// The string at `pos` when one starts there (`string_at`): its end.
+#[verus_spec(r =>
+    requires
+        pos < s.spec_bytes().len(),
+        scans_ok(*old(scans), s.spec_bytes(), pos as int),
+    ensures
+        r matches Some(e) ==> pos < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ) && scans_ok(*final(scans), s.spec_bytes(), e as int),
+        r is None ==> forall|p: int| p > pos ==> #[trigger] scans_ok(*final(scans), s.spec_bytes(), p),
+        runs_same(*old(scans), *final(scans)),
+        runs_ok(*final(scans), s.spec_bytes(), pos as int),
+        words_ok(*final(scans), pos as int),
+        ticks_same(*old(scans), *final(scans)),
+        final(scans).logos@ == old(scans).logos@,
+)]
+fn string_end(s: &str, pos: usize, in_search: bool, scans: &mut Scans) -> Option<usize> {
+    let b = s.as_bytes();
+    if b[pos] != b'"' && b[pos] != b'\'' {
+        return None;
+    }
+    let (end, read) = string_at(s, pos, in_search, &mut scans.quote_miss);
+    count_string_reads(read);
+    end
+}
+
+/// The token at the backtick at `pos`, whose scan `tick` is: the comment or
+/// macro, or the backtick alone when none starts there (logos never reads a
+/// backtick).
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the source")
+)]
+#[verus_spec(r =>
+    requires
+        pos < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+        s.spec_bytes()[pos as int] == 0x60u8,
+        tick matches Some(t) ==> pos < t.1 <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            t.1 as int,
+        ),
+    ensures
+        0 < r.1 <= s.spec_bytes().len() - pos,
+        is_char_boundary(s.spec_bytes(), pos + r.1),
+        tick matches Some(t) ==> r.1 == t.1 - pos,
+)]
+fn tick_token(s: &str, pos: usize, tick: Option<(bool, usize)>) -> (K, usize) {
+    match tick {
+        Some((true, end)) => (K::COMMENT, end - pos),
+        Some((false, end)) => (K::MACRO_TOKEN, end - pos),
+        None => {
+            proof! {
+                lemma_after_ascii(s, pos as int);
+            }
+            (K::ERROR_TOKEN, 1)
+        }
+    }
+}
+
+/// The lexemes of `source`: they tile it, trivia included. The bytes its scans read are counted
+/// in `reads`, at most ninety-five for each byte of the source (`lemma_reads_total`), the
+/// compound scan's included (`compound_scan`, failed parts and all, `compound_ok`), and the
+/// string scans' (the quote kernel's count, `Skip::work`). The dynamic names' and token names'
+/// scans are in it (`Names`).
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    ensures
+        tiled(r@, source.spec_bytes()),
+        final(reads)@ <= old(reads)@ + 95 * source.spec_bytes().len(),
+)]
+fn lex_reading(source: &str) -> Vec<Lexeme> {
+    let n = text_len(source);
+    let mut modes = new_modes(source);
+    let mut scans = Scans::new();
+    let mut names = Names::new();
+    let mut out: Vec<Lexeme> = Vec::with_capacity(n / 4 + 1);
+    let mut pos = 0;
+    proof_decl! { let ghost mut spans: Seq<(int, int)> = Seq::empty(); }
+    proof! {
+        encode_utf8_valid_utf8(source@);
+        is_char_boundary_start_end_of_seq(source.spec_bytes());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == source.spec_bytes().len(),
+            pos <= n,
+            is_char_boundary(source.spec_bytes(), pos as int),
+            scans_ok(scans, source.spec_bytes(), pos as int),
+            names_ok(names, source.spec_bytes(), pos as int),
+            scans.runs@ <= 8 * pos + hisum(scans),
+            scans.ticks@ <= 14 * pos + tick_slack(scans, n as int),
+            scans.raw@ <= 14 * pos + scans.part.hi,
+            scans.logos@ <= 5 * pos,
+            part_floor(scans, pos as int),
+            out@.len() == spans.len(),
+            forall|k: int| 0 <= k < spans.len() ==> lexeme_span(#[trigger] out@[k]) == spans[k],
+            tiles(spans, source.spec_bytes(), pos as int),
+        decreases n - pos,
+    ))]
+    while pos < n {
+        let (kind, len) = next_token(source, pos, &mut modes, &mut scans, &mut names);
+        let end = pos + len;
+        follow(&mut modes, kind, pos, end);
+        proof_decl! { let ghost before = out@; }
+        emit(&mut out, kind, pos, end);
+        proof! {
+            lemma_tiles_push(spans, source.spec_bytes(), pos as int, end as int);
+            spans = spans.push((pos as int, end as int));
+            assert forall|k: int| 0 <= k < spans.len() implies lexeme_span(#[trigger] out@[k]) == spans[k] by {
+                if k < before.len() {
+                    assert(out@[k] == before[k]);
+                }
+            }
+        }
+        pos = end;
+    }
+    proof! {
+        assert(out@.map_values(|l: Lexeme| lexeme_span(l)) =~= spans);
+        lemma_reads_total(scans, names, source.spec_bytes(), n as int);
+        *reads = Ghost(
+            reads@ + scans.runs@ + scans.ticks@ + scans.wdone@ + run_reads(scans.words) + scans.raw@ + scans.logos@
+                + names.dynr@ + names.tnr@ + scans.no_compound.reads@
+                + scans.quote_miss.double.work().reads + scans.quote_miss.single.work().reads,
+        );
+    }
+    out
+}
+
+/// The lexemes of `source`: they tile it, trivia included.
+#[verus_spec(r => ensures tiled(r@, source.spec_bytes()))]
+pub fn lex(source: &str) -> Vec<Lexeme> {
+    proof_decl! { let tracked mut reads: Ghost<int> = Ghost(0); }
+    proof_with! { Tracked(&mut reads) }
+    lex_reading(source)
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
+
+// The memo of the string scan and the scan it saves are proved with Verus
+// (#2639, `.agents/skills/verus/SKILL.md`), over the source's bytes:
+// `string_at` is the reference scan `string_ref` for every memo the kernel's
+// `Skip::wf` holds of, and leaves one; every end it returns is after an ASCII
+// quote, inside the source and on a char boundary. The driver holds one memo
+// per quote kind, starts it at `Skip::new()` and writes it through `string_at`
+// alone, so it lexes as it would without the memo.
+
+/// An end the scans return, as an `int`.
+pub open spec fn opt(r: Option<usize>) -> Option<int> {
+    match r {
+        Some(e) => Some(e as int),
+        None => None,
+    }
+}
+
+/// Where the scan of a string from `i`, after its opening `quote`, ends: `Ok`
+/// after the closing `quote`, a backslash taking the byte after it unless
+/// that is a line feed or the end; `Err` with the offset the scan stopped at:
+/// the end, or a backslash before a line feed or the end.
+pub open spec fn quoted_ref(b: Seq<u8>, quote: u8, i: int) -> Result<int, int>
+    decreases b.len() - i,
+{
+    if i >= b.len() {
+        Err(b.len() as int)
+    } else if i < 0 {
+        Err(i)
+    } else if b[i] == 0x5Cu8 {
+        if i + 1 < b.len() && b[i + 1] != 0x0Au8 {
+            quoted_ref(b, quote, i + 2)
+        } else {
+            Err(i)
+        }
+    } else if b[i] == quote {
+        Ok(i + 1)
+    } else {
+        quoted_ref(b, quote, i + 1)
+    }
+}
+
+/// Whether a word continues after a `'` string that ends at `e`: the next
+/// character is not a space or one of `"()[]|=<>!,` and a backtick. That is
+/// `stops_word` not holding at `e`: white space is read from the character's
+/// UTF-8 bytes (`opentide_spec::white_space_at`, which a test holds to
+/// `char::is_whitespace` for every `char`), and the other characters are ASCII.
+pub open spec fn continues(b: Seq<u8>, e: int) -> bool {
+    !stops_word(b, e)
+}
+
+/// The reference string scan at the quote at `at`, without a memo: the end of
+/// the string, or none when it never closes or, in a search, a word continues
+/// a `'` string.
+pub open spec fn string_ref(b: Seq<u8>, quote: u8, in_search: bool, at: int) -> Option<int> {
+    match quoted_ref(b, quote, at + 1) {
+        Ok(e) => if quote == 0x27u8 && in_search && continues(b, e) {
+            None
+        } else {
+            Some(e)
+        },
+        Err(_) => None,
+    }
+}
+
+/// The rule of the quote `q`.
+pub(crate) open spec fn rule_of(q: u8) -> QuoteRule {
+    if q == 0x22u8 {
+        DOUBLE
+    } else {
+        SINGLE
+    }
+}
+
+/// SPL's rules are ones the kernel scans by: no byte stops a string, and a
+/// backslash cannot take a line feed.
+pub(crate) proof fn lemma_rule(q: u8)
+    requires
+        q == 0x22u8 || q == 0x27u8,
+    ensures
+        rule_of(q).wf(),
+        rule_of(q).delim == q,
+        rule_of(q).escape is Backslash,
+        forall|c: u8| !#[trigger] rule_of(q).stops@.contains(c),
+        forall|c: u8| #[trigger] rule_of(q).unescaped@.contains(c) == (c == 0x0Au8),
+{
+    assert forall|c: u8| !#[trigger] rule_of(q).stops@.contains(c) by {
+        let i = c as u128;
+        assert((0u128 >> i) & 1u128 != 1u128) by (bit_vector);
+    }
+    assert forall|c: u8| #[trigger] rule_of(q).unescaped@.contains(c) == (c == 0x0Au8) by {
+        let i = c as u128;
+        assert(i < 128 ==> (((0x400u128 >> i) & 1u128 == 1u128) <==> i == 10)) by (bit_vector);
+    }
+}
+
+/// The kernel's scan under `q`'s rule is SPL's `quoted_ref`, step for step.
+proof fn lemma_spl_kernel(b: Seq<u8>, q: u8, i: int)
+    requires
+        q == 0x22u8 || q == 0x27u8,
+        0 <= i,
+    ensures
+        kernel_quoted_ref(b, rule_of(q), i) == quoted_ref(b, q, i),
+    decreases b.len() - i,
+{
+    lemma_rule(q);
+    if i < b.len() {
+        assert(!rule_of(q).stops@.contains(b[i]));
+        if b[i] == 0x5Cu8 {
+            if i + 1 < b.len() && b[i + 1] != 0x0Au8 {
+                lemma_spl_kernel(b, q, i + 2);
+            }
+        } else if b[i] != q {
+            lemma_spl_kernel(b, q, i + 1);
+        }
+    }
+}
+
+/// The scan of the `quote` string at `start` of `s` (`quote` is `"` or
+/// `'`): the index after its closing quote, or none, and the bytes it spanned
+/// (the tests' count). It is the toolkit's quote scanner
+/// (`opentide_parse::quote_end`) under the quote's rule, and then SPL's own
+/// decision: in a search, a `'` string a word continues is that word's, so
+/// the scan declines it (`Skip::decline`): the token is the quote alone, and
+/// the scans from the escaped quotes inside the string, which the next tokens
+/// start at, answer its end without reading. So it is `string_ref` whatever
+/// the memo says of the source, and the memo stays true. Its reads are the
+/// kernel's: at most two bytes for the token's first byte, and what the
+/// memo's front moved (`paid`; a declined string reads nothing more). The
+/// driver calls it at starts at or past `last` (the token's end, or the next
+/// byte when the token is not the string), which it requires and `scans_ok`
+/// proves. The end is after a quote, which is ASCII, so a char boundary.
+fn quote_end(s: &str, start: usize, quote: u8, in_search: bool, memo: &mut Skip) -> (r: (
+    Option<usize>,
+    usize,
+))
+    requires
+        old(memo).wf(s.spec_bytes(), rule_of(quote)),
+        quote == 0x22u8 || quote == 0x27u8,
+        start < s.spec_bytes().len(),
+        s.spec_bytes()[start as int] == quote,
+        old(memo).last() <= start,
+    ensures
+        final(memo).wf(s.spec_bytes(), rule_of(quote)),
+        opt(r.0) == string_ref(s.spec_bytes(), quote, in_search, start as int),
+        r.0 matches Some(e) ==> start < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+        final(memo).last() == match r.0 {
+            Some(e) => e as int,
+            None => start as int + 1,
+        },
+        paid(2, old(memo).work(), final(memo).work(), start as int, start as int + 1),
+{
+    proof {
+        lemma_rule(quote);
+        lemma_spl_kernel(s.spec_bytes(), quote, start as int + 1);
+    }
+    let rule = if quote == b'"' {
+        DOUBLE
+    } else {
+        SINGLE
+    };
+    let before = memo.spans();
+    let r = opentide_parse::quote_end(s, start, rule, memo);
+    let read = memo.spans() - before;
+    match r {
+        Some(end) => {
+            if quote == b'\'' && in_search && word_continues(s, end) {
+                // A word goes on after it: the next token may start at an
+                // escaped quote inside, whose scan closes here too.
+                memo.decline(Ghost(s.spec_bytes()), Ghost(rule), start, end);
+                return (None, read);
+            }
+            (Some(end), read)
+        },
+        None => (None, read),
+    }
+}
+
+/// Where the quoted part read from `j` (after its opening `"`) closes: the
+/// offset of its closing quote; a backslash takes the byte after it unless
+/// that is a line feed or the end, and none closes it then.
+pub open spec fn part_close(b: Seq<u8>, j: int) -> Option<int>
+    decreases b.len() - j,
+{
+    if j < 0 || j >= b.len() {
+        None
+    } else if b[j] == 0x22u8 {
+        Some(j)
+    } else if b[j] == 0x5Cu8 {
+        if j + 1 < b.len() && b[j + 1] != 0x0Au8 {
+            part_close(b, j + 2)
+        } else {
+            None
+        }
+    } else {
+        part_close(b, j + 1)
+    }
+}
+
+/// The unit of a compound value at `i`: its length, and whether it is a
+/// quoted part or an escape; none where the value ends (a quoted part that
+/// does not close, a backslash before a line feed or the end, `|`, `[`, `]`,
+/// a backtick, white space, or the end).
+pub open spec fn unit_at(b: Seq<u8>, i: int) -> Option<(int, bool)> {
+    if i < 0 || i >= b.len() {
+        None
+    } else if b[i] == 0x22u8 {
+        match part_close(b, i + 1) {
+            Some(j) => Some((j + 1 - i, true)),
+            None => None,
+        }
+    } else if b[i] == 0x5Cu8 {
+        if i + 1 < b.len() && b[i + 1] != 0x0Au8 {
+            Some((1 + lead_width(b[i + 1]), true))
+        } else {
+            None
+        }
+    } else if b[i] == 0x7Cu8 || b[i] == 0x5Bu8 || b[i] == 0x5Du8 || b[i] == 0x60u8 {
+        None
+    } else if white_space_at(b, i) {
+        None
+    } else {
+        Some((lead_width(b[i]), false))
+    }
+}
+
+/// The compound scan from `i`, after units whose last was quoted (`prev`):
+/// whether a unit followed a quoted one (`found`, a compound), where the
+/// value ends, and the offset of its first quoted unit.
+pub open spec fn compound_run(b: Seq<u8>, i: int, prev: bool, found: bool, first: Option<int>) -> (
+    bool,
+    int,
+    Option<int>,
+)
+    decreases b.len() - i,
+{
+    match unit_at(b, i) {
+        None => (found, i, first),
+        Some((l, q)) => if l <= 0 || i + l > b.len() {
+            (found, i, first)
+        } else {
+            compound_run(
+                b,
+                i + l,
+                q,
+                found || prev,
+                if first is None && q {
+                    Some(i)
+                } else {
+                    first
+                },
+            )
+        },
+    }
+}
+
+/// The reference compound scan from `p`: `compound_len` of the text from `p`.
+pub open spec fn compound_ref(b: Seq<u8>, p: int) -> (bool, int, Option<int>) {
+    compound_run(b, p, false, false, None)
+}
+
+/// Where a start no longer walks the scan's units: its first quoted unit, or
+/// where the value ends.
+pub open spec fn clear_of(r: (bool, int, Option<int>)) -> int {
+    match r.2 {
+        Some(q) => q,
+        None => r.1,
+    }
+}
+
+/// A first quoted unit, once found, stays the first.
+proof fn lemma_first_kept(b: Seq<u8>, i: int, prev: bool, found: bool, q: int)
+    ensures
+        compound_run(b, i, prev, found, Some(q)).2 == Some(q),
+    decreases b.len() - i,
+{
+    match unit_at(b, i) {
+        None => {},
+        Some((l, qq)) => if l > 0 && i + l <= b.len() {
+            lemma_first_kept(b, i + l, qq, found || prev, q);
+        },
+    }
+}
+
+/// From a char boundary `p` between `i` and the first quoted unit of the
+/// scan from `i`, the scan is the one from `i`: the units before that unit
+/// are characters, each walked whole.
+proof fn lemma_compound_same(b: Seq<u8>, i: int, p: int)
+    requires
+        valid_utf8(b),
+        0 <= i <= p <= b.len(),
+        is_char_boundary(b, i),
+        is_char_boundary(b, p),
+        p <= clear_of(compound_ref(b, i)),
+    ensures
+        compound_ref(b, p) == compound_ref(b, i),
+    decreases p - i,
+{
+    if i < p {
+        match unit_at(b, i) {
+            None => {},
+            Some((l, q)) => {
+                if q {
+                    lemma_first_kept(b, i + l, true, false, i);
+                } else {
+                    assert(l == lead_width(b[i]));
+                    lemma_char_end(b, i);
+                    lemma_char_within(b, i, p);
+                    lemma_compound_same(b, i + l, p);
+                }
+            },
+        }
+    }
+}
+
+/// Where no compound value starts: from no char boundary in `lo..hi`, and the scans' work: the
+/// bytes they have read (`reads`), where they have read to (`front`), where the last compound found
+/// ended (`hit`), and the last start at a `"` whose part does not close (`fail_at`, `-1`: none) and
+/// where that scan stopped reading (`fail_end`), and how many scans were made (`scans`).
+#[derive(Clone, Copy)]
+struct NoCompound {
+    lo: usize,
+    hi: usize,
+    reads: Ghost<int>,
+    front: Ghost<int>,
+    hit: Ghost<int>,
+    fail_at: Ghost<int>,
+    fail_end: Ghost<int>,
+    scans: Ghost<int>,
+}
+
+/// No compound scan from a char boundary in `lo..hi` finds one.
+#[verifier::opaque]
+spec fn none_from(b: Seq<u8>, lo: int, hi: int) -> bool {
+    forall|p: int|
+        lo <= p < hi && is_char_boundary(b, p) ==> !(#[trigger] compound_ref(b, p)).0
+}
+
+/// What the memo says of the source is true, and its counts are in step: the scans have read at
+/// most `front` and `hi` and `hit` and the end of the last failed part and ten for each scan, and
+/// every start they can still make is tame (`tame_from`).
+spec fn compound_ok(m: NoCompound, b: Seq<u8>) -> bool {
+    &&& m.lo <= m.hi <= b.len() && none_from(b, m.lo as int, m.hi as int)
+    &&& 0 <= m.front@ <= b.len()
+    &&& 0 <= m.hit@ <= b.len()
+    &&& 0 <= m.fail_end@ <= b.len()
+    &&& 0 <= m.scans@
+    &&& m.fail_at@ >= 0 ==> opener_fail(b, m.fail_at@) && m.fail_end@ == part_reach(b, m.fail_at@)
+    &&& m.fail_at@ >= 0 ==> m.fail_at@ < m.hi
+    &&& m.fail_at@ < 0 ==> m.fail_end@ == 0
+    &&& m.scans@ <= (if m.hi > m.hit@ {
+        m.hi as int
+    } else {
+        m.hit@
+    })
+    &&& 0 <= m.reads@ <= m.front@ + m.hi + m.hit@ + m.fail_end@ + 10 * m.scans@
+    &&& tame_from(b, m.front@, m.hi as int, m.hit@)
+}
+
+/// The next scan starts at or past the memo's start, the last compound's end and the last failed
+/// part's start, and the scans are no more than the bytes lexed.
+spec fn compound_pos(m: NoCompound, pos: int) -> bool {
+    &&& m.lo <= pos
+    &&& m.hit@ <= pos
+    &&& m.fail_at@ <= pos
+}
+
+impl NoCompound {
+    /// The memo that says nothing.
+    fn new() -> (r: Self)
+        ensures
+            forall|b: Seq<u8>| #[trigger] compound_ok(r, b),
+            compound_pos(r, 0),
+            r.reads@ == 0,
+            r.hi == 0,
+            r.hit@ == 0,
+            r.fail_end@ == 0,
+            r.scans@ == 0,
+    {
+        let r = NoCompound {
+            lo: 0,
+            hi: 0,
+            reads: Ghost(0),
+            front: Ghost(0),
+            hit: Ghost(0),
+            fail_at: Ghost(-1),
+            fail_end: Ghost(0),
+            scans: Ghost(0),
+        };
+        proof {
+            assert forall|b: Seq<u8>| #[trigger] compound_ok(r, b) by {
+                reveal(none_from);
+                reveal(tame_from);
+            }
+        }
+        r
+    }
+}
+
+/// The compound value at `pos` of `s`, the text of `compound_len`: its length
+/// when the scan from `pos` finds one (`compound_ref`), and the bytes read. A
+/// scan that finds none records the starts up to its first quoted unit, that unit's
+/// start included (a scan from there is the same scan, `lemma_compound_same`), and
+/// a later start among them is not scanned: the memo skips only starts that
+/// find none, so the answer is the scan's whatever the memo holds.
+///
+/// The bytes read are counted in `reads`, which are at most the growth of `front`,
+/// `hi`, `hit` and `fail_end` and ten for each scan (`compound_ok`, `lemma_compound_cost`): a
+/// scan reads the units up to its first quoted unit, which no later start reads again (the
+/// memo covers them), and past it only that unit (an escape of five bytes at most, or a part
+/// to its closing quote, which no start that no backslash precedes lies inside: the closing
+/// quote is the next step of any walk through it, `lemma_tail`), and what it stops at (four bytes, or
+/// a part that does not close, read to where it fails, once, `lemma_no_guarded_quote`). The start
+/// is one no backslash precedes: the caller's token before it is white space, a comment or
+/// the operator, none of which ends in one.
+fn compound_at(s: &str, pos: usize, memo: &mut NoCompound) -> (r: (Option<usize>, usize))
+    requires
+        compound_ok(*old(memo), s.spec_bytes()),
+        compound_pos(*old(memo), pos as int),
+        pos < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+        guarded(s.spec_bytes(), pos as int),
+    ensures
+        compound_ok(*final(memo), s.spec_bytes()),
+        r.0 matches Some(n) ==> pos + n <= s.spec_bytes().len() && compound_ref(
+            s.spec_bytes(),
+            pos as int,
+        ).0 && n == compound_ref(s.spec_bytes(), pos as int).1 - pos
+            && is_char_boundary(s.spec_bytes(), pos + n) && compound_pos(
+            *final(memo),
+            pos as int + n,
+        ),
+        r.0 is None ==> !compound_ref(s.spec_bytes(), pos as int).0 && compound_pos(
+            *final(memo),
+            pos as int,
+        ),
+        final(memo).reads@ == old(memo).reads@ + r.1 as int,
+{
+    let b = s.as_bytes();
+    if memo.lo <= pos && pos < memo.hi {
+        proof {
+            reveal(none_from);
+        }
+        return (None, 0);
+    }
+    let (found, end, clear, reach) = compound_scan(s, pos);
+    proof {
+        encode_utf8_valid_utf8(s@);
+        lemma_cr_basic(b@, pos as int);
+        lemma_compound_cost(
+            b@,
+            pos as int,
+            memo.front@,
+            memo.hi as int,
+            memo.hit@,
+            memo.fail_at@,
+            memo.fail_end@,
+            memo.scans@,
+            memo.reads@,
+        );
+        lemma_tame_step(
+            b@,
+            pos as int,
+            memo.front@,
+            memo.hi as int,
+            memo.hit@,
+            if memo.front@ > reach as int {
+                memo.front@
+            } else {
+                reach as int
+            },
+            if found {
+                memo.hi as int
+            } else if clear < b.len() {
+                clear as int + 1
+            } else {
+                b.len() as int
+            },
+            if found {
+                end as int
+            } else {
+                memo.hit@
+            },
+        );
+        if opener_fail(b@, pos as int) {
+            lemma_opener_scan(b@, pos as int);
+        }
+    }
+    memo.reads = Ghost(memo.reads@ + (reach - pos) as int);
+    memo.front = Ghost(if memo.front@ > reach as int {
+        memo.front@
+    } else {
+        reach as int
+    });
+    memo.scans = Ghost(memo.scans@ + 1);
+    if found {
+        memo.hit = Ghost(end as int);
+        return (Some(end - pos), reach - pos);
+    }
+    if clear < b.len() {
+        memo.hi = clear + 1;
+    } else {
+        memo.hi = b.len();
+    }
+    memo.lo = pos;
+    proof {
+        reveal(none_from);
+        assert forall|p: int|
+            pos <= p < memo.hi && is_char_boundary(b@, p) implies !(#[trigger] compound_ref(b@, p)).0 by {
+            lemma_compound_same(b@, pos as int, p);
+        }
+    }
+    if end == pos && b[pos] == b'"' {
+        // The scan stopped at once, at a part that does not close.
+        proof {
+            lemma_run_stop(b@, pos as int, false, false, None);
+        }
+        memo.fail_at = Ghost(pos as int);
+        memo.fail_end = Ghost(reach as int);
+    }
+    (None, reach - pos)
+}
 
 // The driver is proved with Verus too (#2639). `next_token` is every scanner
 // of the lexer, over the source's bytes: whatever the stage tracker says
@@ -2030,92 +2628,6 @@ pub struct ExModes<'s>(Modes<'s>);
 #[verifier::external_type_specification]
 #[verifier::external_body]
 pub struct ExSearch(Search);
-
-/// What the frame knows when a search token is lexed (`TokenContext`), as
-/// flags.
-#[derive(Clone, Copy)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "the frame's flags, each read alone by the search scanner"
-)]
-struct Ctx {
-    /// The stage is not a search (`Class::Search`).
-    not_search: bool,
-    after_operator: bool,
-    after_equals: bool,
-    at_start: bool,
-    signs: bool,
-    prefix_fields: bool,
-    call_words: bool,
-    narrow_words: bool,
-}
-
-/// The stage tracker at the start of `source`. Trusted, with the adapters
-/// below: the tracker is outside the proof, which claims nothing of it
-/// (docs/internal/proofs.md).
-#[verifier::external_body]
-fn new_modes(source: &str) -> (m: Modes<'_>) {
-    Modes { source, frames: vec![Frame::new(true)], raw: false }
-}
-
-/// Whether the next significant token is the raw text of a directive.
-#[verifier::external_body]
-fn raw_due(modes: &Modes<'_>) -> bool {
-    modes.raw
-}
-
-/// The raw text is no longer due.
-#[verifier::external_body]
-fn clear_raw(modes: &mut Modes<'_>) {
-    modes.raw = false;
-}
-
-/// Whether a `[ ... ]` is open.
-#[verifier::external_body]
-fn nested(modes: &Modes<'_>) -> bool {
-    modes.frames.len() > 1
-}
-
-/// Whether only a command (or a macro) can start here: tree-sitter reads the
-/// command word as an identifier.
-#[verifier::external_body]
-fn command_position(modes: &mut Modes<'_>) -> bool {
-    let f = modes.frame();
-    f.at_start && !f.bare && f.prev.is_some_and(|(k, _)| k == K::PIPE)
-}
-
-/// Whether the next token is an expression's, and the frame's flags for a
-/// search token.
-#[verifier::external_body]
-fn context(modes: &mut Modes<'_>) -> (bool, Ctx) {
-    let f = modes.frame();
-    let after_operator = f
-        .prev
-        .is_some_and(|(k, _)| matches!(k, K::EQ | K::EQ2 | K::NE | K::LT | K::GT | K::LE | K::GE));
-    let after_equals = f
-        .prev
-        .is_some_and(|(k, _)| matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE));
-    let ctx = Ctx {
-        not_search: f.class != Class::Search,
-        after_operator,
-        after_equals,
-        at_start: f.at_start,
-        signs: f.spelling.signs,
-        prefix_fields: f.spelling.prefix_fields,
-        call_words: f.spelling.call_words,
-        narrow_words: f.spelling.narrow_words,
-    };
-    (f.mode() == Paren::Expr, ctx)
-}
-
-/// Lets the stage tracker see the token `pos..end` of `kind`, when it is not
-/// trivia.
-#[verifier::external_body]
-fn follow(modes: &mut Modes<'_>, kind: K, pos: usize, end: usize) {
-    if !matches!(kind, K::WHITESPACE | K::COMMENT) {
-        modes.observe(kind, pos, end);
-    }
-}
 
 /// The search token at `pos` of `s` where no word starts, logos's longest
 /// match (`Search`): the token and its length. Trusted: logos is outside the
@@ -2177,95 +2689,6 @@ fn expr_at(s: &str, pos: usize, reads: &mut Ghost<int>) -> (r: Option<(K, usize)
     }
 }
 
-/// The kind of the search token `token`, whose text is `start..end`. Claims
-/// nothing.
-#[verifier::external_body]
-fn search_kind_at(token: Search, s: &str, start: usize, end: usize) -> K {
-    search_kind(token, s.get(start..end).unwrap_or_default())
-}
-
-/// What the word `start..end` is (`classify`). Claims nothing.
-#[verifier::external_body]
-fn classify_at(s: &str, start: usize, end: usize) -> K {
-    classify(s.get(start..end).unwrap_or_default())
-}
-
-/// Counts `n` bytes read by a compound scan, in a test build.
-#[verifier::external_body]
-fn count_compound_reads(n: usize) {
-    #[cfg(test)]
-    COMPOUND_READS.with(|reads| reads.set(reads.get() + n));
-    #[cfg(not(test))]
-    let _ = n;
-}
-
-/// Counts, in a test build, a compound scan the guard refused (`search_token`): the tests hold
-/// that there is none, which is why the guard changes no lexing.
-#[verifier::external_body]
-fn count_compound_refusal() {
-    #[cfg(test)]
-    COMPOUND_REFUSALS.with(|n| n.set(n.get() + 1));
-}
-
-/// Counts the bytes a dynamic name or token name scan read, in a test build: `n` of them and the one
-/// that ended the run, which the proof adds to `Names::dynr` and `Names::tnr`. This mirrors them, so
-/// that a test can hold the proved bound to a measure.
-#[verifier::external_body]
-fn count_name_reads(n: usize) {
-    #[cfg(test)]
-    NAME_READS.with(|reads| reads.set(reads.get() + n + 1));
-    #[cfg(not(test))]
-    let _ = n;
-}
-
-/// Counts `n` bytes read by the scan of a raw-text quoted part that does not
-/// close, in a test build: a runtime guard that duplicates the proved count (the
-/// part memo's growth in `Scans::raw`), so that disabling the memo fails a test
-/// at once, not only the proof.
-#[verifier::external_body]
-fn count_term_tail_reads(n: usize) {
-    #[cfg(test)]
-    TERM_TAIL_READS.with(|reads| reads.set(reads.get() + n));
-    #[cfg(not(test))]
-    let _ = n;
-}
-
-/// Counts `n` bytes read by a string scan, in a test build.
-#[verifier::external_body]
-fn count_string_reads(n: usize) {
-    #[cfg(test)]
-    STRING_READS.with(|reads| reads.set(reads.get() + n));
-    #[cfg(not(test))]
-    let _ = n;
-}
-
-/// The raw rowan kind of `kind`. Claims nothing: the tiling holds whatever
-/// kind a lexeme has.
-#[verifier::external_body]
-fn raw(kind: K) -> rowan::SyntaxKind {
-    kind.raw()
-}
-
-/// Pushes a lexeme of `kind` over `start..end` of the source
-/// (`opentide_parse::push_lexeme`, the trusted edge of every proved lexer).
-fn emit(out: &mut Vec<Lexeme>, kind: K, start: usize, end: usize)
-    ensures
-        final(out)@.len() == old(out)@.len() + 1,
-        final(out)@.drop_last() == old(out)@,
-        lexeme_span(final(out)@.last()) == (start as int, end as int),
-{
-    push_lexeme(out, raw(kind), start, end);
-}
-
-/// The length of `s` in bytes.
-#[expect(clippy::needless_as_bytes, reason = "Verus bounds a slice's length, not a str's")]
-fn text_len(s: &str) -> (r: usize)
-    ensures
-        r == s.spec_bytes().len(),
-{
-    s.as_bytes().len()
-}
-
 /// The character that starts at char boundary `i` of `s` ends on a char
 /// boundary inside it.
 proof fn lemma_step(s: &str, i: int)
@@ -2291,26 +2714,6 @@ proof fn lemma_after_ascii(s: &str, i: int)
 {
     encode_utf8_valid_utf8(s@);
     lemma_ascii_char(s.spec_bytes(), i);
-}
-
-/// An ASCII letter.
-#[expect(clippy::manual_range_contains, reason = "Verus specifies no `RangeInclusive::contains`")]
-fn is_alpha(c: u8) -> (r: bool)
-    ensures
-        r == alpha(c),
-        r ==> c < 0x80u8,
-{
-    (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z')
-}
-
-/// An ASCII letter, digit or `_`.
-#[expect(clippy::manual_range_contains, reason = "Verus specifies no `RangeInclusive::contains`")]
-fn is_name(c: u8) -> (r: bool)
-    ensures
-        r == (alpha(c) || (0x30u8 <= c <= 0x39u8) || c == 0x5Fu8),
-        r ==> c < 0x80u8,
-{
-    is_alpha(c) || (b'0' <= c && c <= b'9') || c == b'_'
 }
 
 /// An ASCII letter.
@@ -2426,27 +2829,6 @@ fn run_of(s: &str, i: usize, class: u8, reads: &mut Ghost<int>) -> (end: usize)
     j
 }
 
-/// Where a run of bytes `class` is known to end: `lo..=hi` is a run's start and
-/// end (`lo > hi`: nothing known, `hi` is then `0`), so that a start anywhere in
-/// it, from which the scan reads the same run to the same end, is not scanned
-/// again.
-#[derive(Clone, Copy)]
-struct RunMemo {
-    lo: usize,
-    hi: usize,
-}
-
-impl RunMemo {
-    /// The memo that knows nothing.
-    const fn new() -> (r: Self)
-        ensures
-            r.lo > r.hi,
-            r.hi == 0,
-    {
-        RunMemo { lo: 1, hi: 0 }
-    }
-}
-
 /// What the run memo says of the source is true.
 #[verifier::opaque]
 spec fn run_memo_ok(b: Seq<u8>, class: u8, m: RunMemo) -> bool {
@@ -2501,29 +2883,6 @@ fn run_memo_at(s: &str, q: usize, class: u8, memo: &mut RunMemo, reads: &mut Gho
     memo.lo = q;
     memo.hi = end;
     end
-}
-
-/// What the tick scans know: where no run of three backticks starts at or after
-/// (`triple`, `usize::MAX`: nothing known), and a scan of a macro that failed
-/// and read `gap_lo..gap_hi`, none of whose bytes after the first is a
-/// backtick (`gap_lo > gap_hi`: nothing known, `gap_hi` is then `0`).
-#[derive(Clone, Copy)]
-struct TickMemo {
-    triple: usize,
-    gap_lo: usize,
-    gap_hi: usize,
-}
-
-impl TickMemo {
-    /// The memo that knows nothing.
-    const fn new() -> (r: Self)
-        ensures
-            r.triple == usize::MAX,
-            r.gap_lo > r.gap_hi,
-            r.gap_hi == 0,
-    {
-        TickMemo { triple: usize::MAX, gap_lo: 1, gap_hi: 0 }
-    }
 }
 
 /// What a scan that sets the memo's `triple` may read: the text, once (three bytes a position).
@@ -2742,25 +3101,6 @@ proof fn lemma_no_tick_in_run(b: Seq<u8>, i: int)
     }
 }
 
-/// Where a quoted part of the raw text is known to fail: `lo..hi`, every `"` in it that
-/// opens a part has none that closes (`lo > hi`: nothing known, `hi` is then `0`).
-#[derive(Clone, Copy)]
-struct PartMemo {
-    lo: usize,
-    hi: usize,
-}
-
-impl PartMemo {
-    /// The memo that knows nothing.
-    const fn new() -> (r: Self)
-        ensures
-            r.lo > r.hi,
-            r.hi == 0,
-    {
-        PartMemo { lo: 1, hi: 0 }
-    }
-}
-
 /// What the part memo says of the source is true: from each `"` in `lo..hi` the part does
 /// not close (`part_close`).
 spec fn part_memo_ok(b: Seq<u8>, m: PartMemo) -> bool {
@@ -2912,40 +3252,6 @@ fn term_text_end(
         }
     }
     i
-}
-
-/// The part at the `"` at `i` of `s` does not close, and the scan stopped at `f`: it fails from
-/// every `"` in `i..f`, each of which it took as an escaped byte or opened itself.
-#[cfg_attr(
-    not(verus_keep_ghost),
-    expect(unused_variables, reason = "ghost: only the proof reads the source")
-)]
-fn record_part_failure(s: &str, i: usize, f: usize, part: &mut PartMemo)
-    requires
-        i < f <= s.spec_bytes().len(),
-        s.spec_bytes()[i as int] == 0x22u8,
-        part_close(s.spec_bytes(), i as int + 1) is None,
-        forall|k: int|
-            i < k < f && s.spec_bytes()[k] == 0x22u8 ==> #[trigger] part_close(s.spec_bytes(), k + 1)
-                is None,
-        old(part).hi <= i,
-    ensures
-        part_memo_ok(s.spec_bytes(), *final(part)),
-        final(part).lo == i,
-        final(part).hi == f,
-{
-    part.lo = i;
-    part.hi = f;
-    proof {
-        assert forall|k: int|
-            i <= k < f && #[trigger] s.spec_bytes()[k] == 0x22u8 implies part_close(
-            s.spec_bytes(),
-            k + 1,
-        ) is None by {
-            if k == i {
-            }
-        }
-    };
 }
 
 /// The end of the call word at `pos` (`callword_len`): letters and `_`, then
@@ -3162,26 +3468,6 @@ fn template_end(s: &str, pos: usize, probe: &mut RunMemo, reads: &mut Ghost<int>
     }
 }
 
-/// Where no `foreach` template starts: `lo..=hi` is a run of name characters
-/// to `hi`, where no marker follows (`lo > hi`: nothing known, `hi` is then
-/// `0`).
-#[derive(Clone, Copy)]
-struct NoTemplate {
-    lo: usize,
-    hi: usize,
-}
-
-impl NoTemplate {
-    /// The memo that knows nothing.
-    const fn new() -> (r: Self)
-        ensures
-            r.lo > r.hi,
-            r.hi == 0,
-    {
-        NoTemplate { lo: 1, hi: 0 }
-    }
-}
-
 /// What the template memo says of the source is true.
 #[verifier::opaque]
 spec fn no_template(b: Seq<u8>, m: NoTemplate) -> bool {
@@ -3364,32 +3650,6 @@ pub open spec fn end_is(a: Option<int>, e: Option<usize>) -> bool {
     }
 }
 
-/// What the dynamic name scan knows: the starts `lo..=hi` read the same run of name characters,
-/// ending at `hi`, and the scan from each of them ends at `end` (none: it does not find one),
-/// so that a later start in it is answered without reading (`lo > hi`: nothing known, `hi` and
-/// `fend` are then `0`); and `fend`, the end of the last run of name characters and `.` that a scan read
-/// after a `{`, before which, after `hi`, there is no `{`: the next `{` that a scan reads a name
-/// after is at or past it, so its name is read for the first time.
-#[derive(Clone, Copy)]
-struct DynMemo {
-    lo: usize,
-    hi: usize,
-    end: Option<usize>,
-    fend: usize,
-}
-
-impl DynMemo {
-    /// The memo that knows nothing.
-    const fn new() -> (r: Self)
-        ensures
-            r.lo > r.hi,
-            r.hi == 0,
-            r.fend == 0,
-    {
-        DynMemo { lo: 1, hi: 0, end: None, fend: 0 }
-    }
-}
-
 /// What the dynamic name memo says of the source is true.
 #[verifier::opaque]
 spec fn dyn_memo_ok(b: Seq<u8>, m: DynMemo) -> bool {
@@ -3509,26 +3769,6 @@ fn dynamic_end(s: &str, pos: usize, memo: &mut DynMemo, reads: &mut Ghost<int>) 
     res
 }
 
-/// What the token name scan knows: there is no `$` from `lo` up to `fend`, the end of the run
-/// of name characters, `.` and `:` that the last scan read after a `$`, so that the next `$`
-/// that a scan reads a name after is at or past it: its name is read for the first time.
-#[derive(Clone, Copy)]
-struct NameMemo {
-    lo: usize,
-    fend: usize,
-}
-
-impl NameMemo {
-    /// The memo that knows nothing.
-    const fn new() -> (r: Self)
-        ensures
-            r.lo == 0,
-            r.fend == 0,
-    {
-        NameMemo { lo: 0, fend: 0 }
-    }
-}
-
 /// What the token name memo says of the source is true.
 #[verifier::opaque]
 spec fn name_memo_ok(b: Seq<u8>, m: NameMemo) -> bool {
@@ -3633,55 +3873,6 @@ pub open spec fn stops_word(b: Seq<u8>, i: int) -> bool {
         || white_space_at(b, i)
 }
 
-/// Whether byte `i` of `b`, a `"`, is escaped: the run of backslashes before it
-/// is odd. Counted back from `i`, once: runs of backslashes do not overlap, so
-/// a text's quotes read no byte twice.
-fn escaped_at(b: &[u8], i: usize) -> (r: bool)
-    requires
-        i <= b@.len(),
-    ensures
-        r == escaped_quote(b@, i as int),
-{
-    let mut k = i;
-    let mut odd = false;
-    while k > 0 && b[k - 1] == b'\\'
-        invariant
-            k <= i <= b@.len(),
-            backslashes_before(b@, i as int) == backslashes_before(b@, k as int) + (i - k),
-            odd == ((i - k) % 2 == 1),
-        decreases k,
-    {
-        k -= 1;
-        odd = !odd;
-    }
-    odd
-}
-
-/// `stops_word`, read.
-#[expect(clippy::manual_range_contains, reason = "Verus specifies no `RangeInclusive::contains`")]
-fn word_stops(b: &[u8], i: usize) -> (r: bool)
-    ensures
-        r == stops_word(b@, i as int),
-{
-    if i >= b.len() {
-        return true;
-    }
-    let c = b[i];
-    if c == b'"' {
-        return !escaped_at(b, i);
-    }
-    if (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z') || (b'0' <= c && c <= b'9') {
-        // Most of a word: no stop, no white space.
-        return false;
-    }
-    if c >= 0x80 {
-        return is_white_space_at(b, i);
-    }
-    c == b'(' || c == b')' || c == b'[' || c == b']' || c == b'|' || c == b'='
-        || c == b'<' || c == b'>' || c == b'!' || c == b',' || c == b'`' || c == b' ' || (0x09
-        <= c && c <= 0x0D)
-}
-
 /// Where the search word that starts at `i` ends: the first byte it stops at.
 pub open spec fn word_end(b: Seq<u8>, i: int) -> int
     decreases b.len() - i,
@@ -3750,22 +3941,6 @@ pub open spec fn hits(kind: u8, c: u8) -> bool {
         c == 0x2Au8
     } else {
         !(alpha(c) || c == 0x5Fu8)
-    }
-}
-
-/// `hits`, read.
-fn hits_byte(kind: u8, c: u8) -> (r: bool)
-    ensures
-        r == hits(kind, c),
-{
-    if kind == 0 {
-        c == b'\''
-    } else if kind == 1 {
-        c == b'+'
-    } else if kind == 2 {
-        c == b'*'
-    } else {
-        !(is_alpha(c) || c == b'_')
     }
 }
 
@@ -4006,17 +4181,6 @@ spec fn word_len_ref(b: Seq<u8>, p: int, ctx: Ctx) -> int {
     } else {
         end - p
     }
-}
-
-/// The kind of the search word or call word `start..end`. Claims nothing.
-#[verifier::external_body]
-fn word_kind_at(s: &str, start: usize, end: usize, call: bool) -> K {
-    let token = if call {
-        Search::CallWord
-    } else {
-        Search::Word
-    };
-    search_kind(token, s.get(start..end).unwrap_or_default())
 }
 
 /// The search word at `pos` (which no word stops at): its kind and length,
@@ -4412,65 +4576,6 @@ impl Names {
     }
 }
 
-/// The string at `pos` when one starts there (`string_at`): its end.
-fn string_end(s: &str, pos: usize, in_search: bool, scans: &mut Scans) -> (r: Option<usize>)
-    requires
-        pos < s.spec_bytes().len(),
-        scans_ok(*old(scans), s.spec_bytes(), pos as int),
-    ensures
-        r matches Some(e) ==> pos < e <= s.spec_bytes().len() && is_char_boundary(
-            s.spec_bytes(),
-            e as int,
-        ) && scans_ok(*final(scans), s.spec_bytes(), e as int),
-        r is None ==> forall|p: int| p > pos ==> #[trigger] scans_ok(*final(scans), s.spec_bytes(), p),
-        runs_same(*old(scans), *final(scans)),
-        runs_ok(*final(scans), s.spec_bytes(), pos as int),
-        words_ok(*final(scans), pos as int),
-        ticks_same(*old(scans), *final(scans)),
-        final(scans).logos@ == old(scans).logos@,
-{
-    let b = s.as_bytes();
-    if b[pos] != b'"' && b[pos] != b'\'' {
-        return None;
-    }
-    let (end, read) = string_at(s, pos, in_search, &mut scans.quote_miss);
-    count_string_reads(read);
-    end
-}
-
-/// The token at the backtick at `pos`, whose scan `tick` is: the comment or
-/// macro, or the backtick alone when none starts there (logos never reads a
-/// backtick).
-#[cfg_attr(
-    not(verus_keep_ghost),
-    expect(unused_variables, reason = "ghost: only the proof reads the source")
-)]
-fn tick_token(s: &str, pos: usize, tick: Option<(bool, usize)>) -> (r: (K, usize))
-    requires
-        pos < s.spec_bytes().len(),
-        is_char_boundary(s.spec_bytes(), pos as int),
-        s.spec_bytes()[pos as int] == 0x60u8,
-        tick matches Some(t) ==> pos < t.1 <= s.spec_bytes().len() && is_char_boundary(
-            s.spec_bytes(),
-            t.1 as int,
-        ),
-    ensures
-        0 < r.1 <= s.spec_bytes().len() - pos,
-        is_char_boundary(s.spec_bytes(), pos + r.1),
-        tick matches Some(t) ==> r.1 == t.1 - pos,
-{
-    match tick {
-        Some((true, end)) => (K::COMMENT, end - pos),
-        Some((false, end)) => (K::MACRO_TOKEN, end - pos),
-        None => {
-            proof {
-                lemma_after_ascii(s, pos as int);
-            }
-            (K::ERROR_TOKEN, 1)
-        },
-    }
-}
-
 /// The expression token at `pos` that is no string, the longest match of what logos's `Expr` was
 /// before #2748: a dynamic name when one starts here (it contains a `{` and a `}`, which no other
 /// token does, so nothing is longer or equal), else a token name (the only token that starts with a
@@ -4861,85 +4966,6 @@ proof fn lemma_reads_total(m: Scans, nm: Names, b: Seq<u8>, n: int)
     lemma_run_reads(m.words, b);
     m.quote_miss.double.lemma_wf(b, DOUBLE);
     m.quote_miss.single.lemma_wf(b, SINGLE);
-}
-
-/// The lexemes of `source`: they tile it, trivia included. The bytes its scans read are counted
-/// in `reads`, at most ninety-five for each byte of the source (`lemma_reads_total`), the
-/// compound scan's included (`compound_scan`, failed parts and all, `compound_ok`), and the
-/// string scans' (the quote kernel's count, `Skip::work`). The dynamic names' and token names'
-/// scans are in it (`Names`).
-#[cfg_attr(
-    not(verus_keep_ghost),
-    expect(unused_variables, reason = "ghost: only the proof reads the count")
-)]
-fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
-    ensures
-        tiled(r@, source.spec_bytes()),
-        final(reads)@ <= old(reads)@ + 95 * source.spec_bytes().len(),
-{
-    let n = text_len(source);
-    let mut modes = new_modes(source);
-    let mut scans = Scans::new();
-    let mut names = Names::new();
-    let mut out: Vec<Lexeme> = Vec::with_capacity(n / 4 + 1);
-    let mut pos = 0;
-    let ghost mut spans: Seq<(int, int)> = Seq::empty();
-    proof {
-        encode_utf8_valid_utf8(source@);
-        is_char_boundary_start_end_of_seq(source.spec_bytes());
-    }
-    while pos < n
-        invariant
-            n == source.spec_bytes().len(),
-            pos <= n,
-            is_char_boundary(source.spec_bytes(), pos as int),
-            scans_ok(scans, source.spec_bytes(), pos as int),
-            names_ok(names, source.spec_bytes(), pos as int),
-            scans.runs@ <= 8 * pos + hisum(scans),
-            scans.ticks@ <= 14 * pos + tick_slack(scans, n as int),
-            scans.raw@ <= 14 * pos + scans.part.hi,
-            scans.logos@ <= 5 * pos,
-            part_floor(scans, pos as int),
-            out@.len() == spans.len(),
-            forall|k: int| 0 <= k < spans.len() ==> lexeme_span(#[trigger] out@[k]) == spans[k],
-            tiles(spans, source.spec_bytes(), pos as int),
-        decreases n - pos,
-    {
-        let (kind, len) = next_token(source, pos, &mut modes, &mut scans, &mut names);
-        let end = pos + len;
-        follow(&mut modes, kind, pos, end);
-        let ghost before = out@;
-        emit(&mut out, kind, pos, end);
-        proof {
-            lemma_tiles_push(spans, source.spec_bytes(), pos as int, end as int);
-            spans = spans.push((pos as int, end as int));
-            assert forall|k: int| 0 <= k < spans.len() implies lexeme_span(#[trigger] out@[k]) == spans[k] by {
-                if k < before.len() {
-                    assert(out@[k] == before[k]);
-                }
-            }
-        }
-        pos = end;
-    }
-    proof {
-        assert(out@.map_values(|l: Lexeme| lexeme_span(l)) =~= spans);
-        lemma_reads_total(scans, names, source.spec_bytes(), n as int);
-        *reads = Ghost(
-            reads@ + scans.runs@ + scans.ticks@ + scans.wdone@ + run_reads(scans.words) + scans.raw@ + scans.logos@
-                + names.dynr@ + names.tnr@ + scans.no_compound.reads@
-                + scans.quote_miss.double.work().reads + scans.quote_miss.single.work().reads,
-        );
-    }
-    out
-}
-
-/// The lexemes of `source`: they tile it, trivia included.
-pub fn lex(source: &str) -> (r: Vec<Lexeme>)
-    ensures
-        tiled(r@, source.spec_bytes()),
-{
-    let mut reads: Ghost<int> = Ghost(0);
-    lex_reading(source, &mut reads)
 }
 
 /// Where the quoted part read from `j` (after its opening `"`) stops: its closing quote, or where it

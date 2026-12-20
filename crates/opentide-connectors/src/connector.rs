@@ -1003,21 +1003,17 @@ impl TimeWindow {
     }
 }
 
-verus! {
-
 /// The most seconds a timestamp is from the epoch either way (jiff's range,
 /// about 9999 years): far inside what the arithmetic below holds.
+#[verus_verify]
 #[cfg_attr(
     not(any(verus_keep_ghost, test)),
-    expect(dead_code, reason = "read by `window_seconds`' `requires`, which a normal build erases")
+    expect(
+        dead_code,
+        reason = "read by `window_seconds`' `requires`, which a normal build erases"
+    )
 )]
 pub(crate) const MAX_EPOCH_SECONDS: i64 = 400_000_000_000;
-
-/// A timestamp's whole seconds and its nanoseconds, as jiff gives them: the
-/// nanoseconds take the seconds' sign (`-1.5 s` is `-1` and `-500_000_000`).
-pub(crate) open spec fn instant(second: i64, nano: i32) -> int {
-    second * 1_000_000_000 + nano
-}
 
 /// The window from `start` to `end` (each a timestamp's whole seconds and
 /// nanoseconds) in whole seconds: its length truncated toward zero, at least
@@ -1030,7 +1026,7 @@ pub(crate) open spec fn instant(second: i64, nano: i32) -> int {
     clippy::cast_possible_truncation,
     reason = "Verus reasons about `as`, not `From`; the whole seconds are proved to fit an `i64`"
 )]
-pub(crate) fn window_seconds(start: i64, start_nano: i32, end: i64, end_nano: i32) -> (r: i64)
+#[verus_spec(r =>
     requires
         -MAX_EPOCH_SECONDS <= start <= MAX_EPOCH_SECONDS,
         -MAX_EPOCH_SECONDS <= end <= MAX_EPOCH_SECONDS,
@@ -1046,9 +1042,10 @@ pub(crate) fn window_seconds(start: i64, start_nano: i32, end: i64, end_nano: i3
             };
             r == if whole < 1 { 1 } else { whole }
         }),
-{
-    let length = (end as i128 * 1_000_000_000 + end_nano as i128) - (start as i128
-        * 1_000_000_000 + start_nano as i128);
+)]
+pub(crate) fn window_seconds(start: i64, start_nano: i32, end: i64, end_nano: i32) -> i64 {
+    let length = (end as i128 * 1_000_000_000 + end_nano as i128)
+        - (start as i128 * 1_000_000_000 + start_nano as i128);
     // Truncated toward zero, as Rust's `/` is; written on the magnitude so
     // the spec reads it without `/`'s rounding rule.
     let whole = if length >= 0 {
@@ -1056,7 +1053,7 @@ pub(crate) fn window_seconds(start: i64, start_nano: i32, end: i64, end_nano: i3
     } else {
         -((-length) / 1_000_000_000)
     };
-    proof {
+    proof! {
         let bound = 2 * MAX_EPOCH_SECONDS + 2;
         assert(-bound * 1_000_000_000 <= length <= bound * 1_000_000_000) by (nonlinear_arith)
             requires
@@ -1074,11 +1071,16 @@ pub(crate) fn window_seconds(start: i64, start_nano: i32, end: i64, end_nano: i3
             ;
         }
     }
-    if whole < 1 {
-        1
-    } else {
-        whole as i64
-    }
+    if whole < 1 { 1 } else { whole as i64 }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// A timestamp's whole seconds and its nanoseconds, as jiff gives them: the
+/// nanoseconds take the seconds' sign (`-1.5 s` is `-1` and `-500_000_000`).
+pub(crate) open spec fn instant(second: i64, nano: i32) -> int {
+    second * 1_000_000_000 + nano
 }
 
 } // verus!

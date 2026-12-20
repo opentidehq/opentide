@@ -21,10 +21,9 @@ use vstd::std_specs::cmp::{OrdSpecImpl, PartialOrdSpecImpl};
 
 use super::VocabError;
 
-verus! {
-
 /// A vocabulary version, `major.minor`. Minor versions are cumulative: an entry
 /// added in `1.1` is part of `1.2`, and of no `2.x` unless it is still there.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Version {
     /// The major version.
@@ -33,15 +32,313 @@ pub struct Version {
     pub minor: u32,
 }
 
+#[verus_verify]
 impl Version {
     /// `major.minor`.
-    pub const fn new(major: u32, minor: u32) -> (r: Self)
-        ensures
-            r == (Self { major, minor }),
-    {
+    #[verus_spec(r => ensures r == (Self { major, minor }))]
+    pub const fn new(major: u32, minor: u32) -> Self {
         Self { major, minor }
     }
+}
 
+#[verus_verify]
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[verus_verify]
+impl Ord for Version {
+    /// The major versions, then the minor ones, each as a number.
+    fn cmp(&self, other: &Self) -> Ordering {
+        match self.major.cmp(&other.major) {
+            Ordering::Equal => self.minor.cmp(&other.minor),
+            order => order,
+        }
+    }
+}
+
+/// The longest text `Display` writes: ten digits, `.`, ten digits.
+#[verus_verify]
+pub const WRITTEN_MAX: usize = 21;
+
+/// Writes the digits of `n` into `buffer`, ending before `end`: where they
+/// start. Nothing at or after `end` changes.
+#[verus_spec(start =>
+    requires
+        10 <= end <= WRITTEN_MAX,
+    ensures
+        end - 10 <= start < end,
+        final(buffer)@.subrange(start as int, end as int) == digits_of(n as nat),
+        final(buffer)@.subrange(end as int, WRITTEN_MAX as int) == old(buffer)@.subrange(
+            end as int,
+            WRITTEN_MAX as int,
+        ),
+)]
+fn put_digits(buffer: &mut [u8; WRITTEN_MAX], end: usize, n: u32) -> usize {
+    proof! {
+        reveal_with_fuel(pow10, 11);
+        assert(pow10(10) == 10_000_000_000);
+    }
+    proof_decl! { let ghost tail = buffer@.subrange(end as int, WRITTEN_MAX as int); }
+    let mut at = end;
+    let mut m = n;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            10 <= end <= WRITTEN_MAX,
+            end - 10 <= at <= end,
+            buffer@.len() == WRITTEN_MAX,
+            at == end ==> m == n,
+            at < end ==> m > 0,
+            (m as nat) < pow10((at - (end - 10)) as nat),
+            digits_of(n as nat) == digits_of(m as nat) + buffer@.subrange(at as int, end as int),
+            buffer@.subrange(end as int, WRITTEN_MAX as int) == tail,
+            tail == old(buffer)@.subrange(end as int, WRITTEN_MAX as int),
+        decreases at,
+    ))]
+    loop {
+        proof! {
+            if at == end - 10 {
+                assert(pow10(0) == 1);
+            }
+        }
+        proof_decl! { let ghost before = buffer@; }
+        let digit = (m % 10) as u8 + b'0';
+        at -= 1;
+        buffer[at] = digit;
+        proof! {
+            assert(buffer@.subrange(at as int, end as int) =~= seq![digit] + before.subrange(
+                at + 1,
+                end as int,
+            ));
+            assert(buffer@.subrange(end as int, WRITTEN_MAX as int) =~= before.subrange(
+                end as int,
+                WRITTEN_MAX as int,
+            ));
+            let k = (at + 1 - (end - 10)) as nat;
+            assert((m / 10) as nat * 10 < pow10(k)) by (nonlinear_arith)
+                requires
+                    (m as nat) < pow10(k),
+            ;
+            assert(pow10(k) == 10 * pow10((k - 1) as nat));
+            assert(((m / 10) as nat) < pow10((k - 1) as nat)) by (nonlinear_arith)
+                requires
+                    (m / 10) as nat * 10 < 10 * pow10((k - 1) as nat),
+            ;
+            if m >= 10 {
+                assert(digits_of(m as nat) == digits_of((m / 10) as nat).push(digit));
+                assert(digits_of(m as nat) + before.subrange(at + 1, end as int) =~= digits_of(
+                    (m / 10) as nat,
+                ) + buffer@.subrange(at as int, end as int));
+            } else {
+                assert(digits_of(m as nat) == seq![digit]);
+            }
+        }
+        m /= 10;
+        if m == 0 {
+            proof! {
+                assert(digits_of(0) == seq![0x30u8]);
+            }
+            return at;
+        }
+    }
+}
+
+/// Writes `version` into `buffer` as `Display` writes it, `written`: where
+/// the text starts. Proved, so `Display` writes what `parse_version` reads
+/// back (`lemma_round_trip`).
+#[verus_spec(start =>
+    ensures
+        start < WRITTEN_MAX,
+        final(buffer)@.subrange(start as int, WRITTEN_MAX as int) == written(version),
+)]
+pub fn write_version(version: Version, buffer: &mut [u8; WRITTEN_MAX]) -> usize {
+    let dot = put_digits(buffer, WRITTEN_MAX, version.minor);
+    proof_decl! { let ghost minor = buffer@.subrange(dot as int, WRITTEN_MAX as int); }
+    buffer[dot - 1] = b'.';
+    proof_decl! { let ghost after_dot = buffer@; }
+    proof! { assert(after_dot.subrange(dot as int, WRITTEN_MAX as int) =~= minor); }
+    let start = put_digits(buffer, dot - 1, version.major);
+    proof! {
+        let all = buffer@.subrange(start as int, WRITTEN_MAX as int);
+        let rest = buffer@.subrange((dot - 1) as int, WRITTEN_MAX as int);
+        assert(rest =~= after_dot.subrange((dot - 1) as int, WRITTEN_MAX as int));
+        assert(rest =~= seq![0x2Eu8] + minor);
+        assert(all =~= buffer@.subrange(start as int, (dot - 1) as int) + rest);
+    }
+    start
+}
+
+/// The text a `write_version` left in `buffer` from `start`.
+#[verus_spec(r =>
+    requires
+        start <= WRITTEN_MAX,
+    ensures
+        r@ == buffer@.subrange(start as int, WRITTEN_MAX as int),
+)]
+pub fn written_text(buffer: &[u8; WRITTEN_MAX], start: usize) -> &[u8] {
+    vstd::slice::slice_subrange(buffer.as_slice(), start, WRITTEN_MAX)
+}
+
+/// The number the ASCII digits of `text[start..end]` write, when they are
+/// one digit or more and it fits in a `u32`.
+#[expect(
+    clippy::question_mark,
+    reason = "the proof block sits in the else branch of the `let`"
+)]
+#[verus_spec(r =>
+    requires
+        start <= end <= text@.len(),
+    ensures
+        r == number_of(text@.subrange(start as int, end as int)),
+)]
+fn number(text: &[u8], start: usize, end: usize) -> Option<u32> {
+    proof_decl! { let ghost digits = text@.subrange(start as int, end as int); }
+    if start == end {
+        return None;
+    }
+    let mut value: u32 = 0;
+    let mut k = start;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start < end <= text@.len(),
+            start <= k <= end,
+            digits == text@.subrange(start as int, end as int),
+            forall|j: int| 0 <= j < k - start ==> is_digit(#[trigger] digits[j]),
+            value == decimal(digits.take(k - start)),
+        decreases end - k,
+    ))]
+    while k < end {
+        let b = text[k];
+        let d = match b {
+            b'0'..=b'9' => b - b'0',
+            _ => {
+                proof! { assert(!is_digit(digits[k - start])); }
+                return None;
+            }
+        };
+        proof! {
+            assert(digits.take(k - start + 1).drop_last() == digits.take(k - start));
+        }
+        let Some(next) = value.checked_mul(10) else {
+            proof! { lemma_too_large(digits, (k - start + 1) as int); }
+            return None;
+        };
+        let Some(next) = next.checked_add(u32::from(d)) else {
+            proof! { lemma_too_large(digits, (k - start + 1) as int); }
+            return None;
+        };
+        value = next;
+        k += 1;
+    }
+    proof! { assert(digits.take(digits.len() as int) == digits); }
+    Some(value)
+}
+
+/// The version `text` writes, as `parsed` reads it: a number, or a number,
+/// a `.` and a number, each ASCII digits within `u32`. No blank, sign or
+/// other byte.
+#[verus_spec(r => ensures r == parsed(text@))]
+pub fn parse_version(text: &[u8]) -> Option<Version> {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= text@.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] text@[j] != 0x2E,
+        decreases text.len() - i,
+    ))]
+    while i < text.len() {
+        if text[i] == b'.' {
+            proof! {
+                assert(first_dot(text@, i as int));
+                let k = choose|k: int| first_dot(text@, k);
+                assert(k == i) by {
+                    if k < i {
+                        assert(text@[k] != 0x2E);
+                    } else if k > i {
+                        assert(text@[i as int] != 0x2E);
+                    }
+                }
+                assert(text@.take(i as int) == text@.subrange(0, i as int));
+                assert(text@.skip(i + 1) == text@.subrange(i + 1, text@.len() as int));
+            }
+            let major = number(text, 0, i);
+            let minor = number(text, i + 1, text.len());
+            return match (major, minor) {
+                (Some(major), Some(minor)) => Some(Version { major, minor }),
+                _ => None,
+            };
+        }
+        i += 1;
+    }
+    proof! { assert(text@.subrange(0, text@.len() as int) == text@); }
+    let major = number(text, 0, text.len())?;
+    Some(Version { major, minor: 0 })
+}
+
+/// The number ASCII digits write: one digit or more, within `u32`, and no
+/// other byte (no sign, blank or `_`).
+#[verus_spec(r => ensures r == number_of(digits@))]
+pub fn parse_number(digits: &[u8]) -> Option<u32> {
+    proof! { assert(digits@.subrange(0, digits@.len() as int) == digits@); }
+    number(digits, 0, digits.len())
+}
+
+#[verus_verify]
+impl Version {
+    /// Whether a vocabulary pinned at this version holds an entry added at
+    /// `added`, and removed at `removed` if ever: `added ≤ pin < removed`.
+    #[verus_spec(r =>
+        ensures
+            r == (added.key() <= self.key() && match removed {
+                Some(removed) => self.key() < removed.key(),
+                None => true,
+            }),
+    )]
+    pub fn admits(self, added: Version, removed: Option<Version>) -> bool {
+        added <= self
+            && match removed {
+                Some(removed) => removed > self,
+                None => true,
+            }
+    }
+
+    /// The newest of `versions`, `None` for none.
+    #[verus_spec(r =>
+        ensures
+            versions@.len() == 0 <==> r is None,
+            r matches Some(v) ==> versions@.contains(v)
+                && forall|i: int| 0 <= i < versions@.len() ==> #[trigger] versions@[i].key() <= v.key(),
+    )]
+    pub fn newest(versions: &[Version]) -> Option<Version> {
+        if versions.is_empty() {
+            return None;
+        }
+        let mut best = versions[0];
+        let mut i = 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                0 < versions@.len(),
+                1 <= i <= versions@.len(),
+                versions@.contains(best),
+                forall|j: int| 0 <= j < i ==> #[trigger] versions@[j].key() <= best.key(),
+            decreases versions.len() - i,
+        ))]
+        while i < versions.len() {
+            if versions[i] > best {
+                best = versions[i];
+            }
+            i += 1;
+        }
+        Some(best)
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+impl Version {
     /// The version as one number: major, then minor, so the order of
     /// versions is the order of their keys.
     pub open spec fn key(self) -> int {
@@ -104,22 +401,6 @@ impl OrdSpecImpl for Version {
     }
 }
 
-impl PartialOrd for Version {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Version {
-    /// The major versions, then the minor ones, each as a number.
-    fn cmp(&self, other: &Self) -> (r: Ordering) {
-        match self.major.cmp(&other.major) {
-            Ordering::Equal => self.minor.cmp(&other.minor),
-            order => order,
-        }
-    }
-}
-
 /// Whether `b` is an ASCII digit.
 pub open spec fn is_digit(b: u8) -> bool {
     0x30 <= b <= 0x39
@@ -172,123 +453,6 @@ pub open spec fn pow10(k: nat) -> nat
     } else {
         10 * pow10((k - 1) as nat)
     }
-}
-
-/// The longest text `Display` writes: ten digits, `.`, ten digits.
-pub const WRITTEN_MAX: usize = 21;
-
-/// Writes the digits of `n` into `buffer`, ending before `end`: where they
-/// start. Nothing at or after `end` changes.
-fn put_digits(buffer: &mut [u8; WRITTEN_MAX], end: usize, n: u32) -> (start: usize)
-    requires
-        10 <= end <= WRITTEN_MAX,
-    ensures
-        end - 10 <= start < end,
-        final(buffer)@.subrange(start as int, end as int) == digits_of(n as nat),
-        final(buffer)@.subrange(end as int, WRITTEN_MAX as int) == old(buffer)@.subrange(
-            end as int,
-            WRITTEN_MAX as int,
-        ),
-{
-    proof {
-        reveal_with_fuel(pow10, 11);
-        assert(pow10(10) == 10_000_000_000);
-    }
-    let ghost tail = buffer@.subrange(end as int, WRITTEN_MAX as int);
-    let mut at = end;
-    let mut m = n;
-    loop
-        invariant
-            10 <= end <= WRITTEN_MAX,
-            end - 10 <= at <= end,
-            buffer@.len() == WRITTEN_MAX,
-            at == end ==> m == n,
-            at < end ==> m > 0,
-            (m as nat) < pow10((at - (end - 10)) as nat),
-            digits_of(n as nat) == digits_of(m as nat) + buffer@.subrange(at as int, end as int),
-            buffer@.subrange(end as int, WRITTEN_MAX as int) == tail,
-            tail == old(buffer)@.subrange(end as int, WRITTEN_MAX as int),
-        decreases at,
-    {
-        proof {
-            if at == end - 10 {
-                assert(pow10(0) == 1);
-            }
-        }
-        let ghost before = buffer@;
-        let digit = (m % 10) as u8 + b'0';
-        at -= 1;
-        buffer[at] = digit;
-        proof {
-            assert(buffer@.subrange(at as int, end as int) =~= seq![digit] + before.subrange(
-                at + 1,
-                end as int,
-            ));
-            assert(buffer@.subrange(end as int, WRITTEN_MAX as int) =~= before.subrange(
-                end as int,
-                WRITTEN_MAX as int,
-            ));
-            let k = (at + 1 - (end - 10)) as nat;
-            assert((m / 10) as nat * 10 < pow10(k)) by (nonlinear_arith)
-                requires
-                    (m as nat) < pow10(k),
-            ;
-            assert(pow10(k) == 10 * pow10((k - 1) as nat));
-            assert(((m / 10) as nat) < pow10((k - 1) as nat)) by (nonlinear_arith)
-                requires
-                    (m / 10) as nat * 10 < 10 * pow10((k - 1) as nat),
-            ;
-            if m >= 10 {
-                assert(digits_of(m as nat) == digits_of((m / 10) as nat).push(digit));
-                assert(digits_of(m as nat) + before.subrange(at + 1, end as int) =~= digits_of(
-                    (m / 10) as nat,
-                ) + buffer@.subrange(at as int, end as int));
-            } else {
-                assert(digits_of(m as nat) == seq![digit]);
-            }
-        }
-        m /= 10;
-        if m == 0 {
-            proof {
-                assert(digits_of(0) == seq![0x30u8]);
-            }
-            return at;
-        }
-    }
-}
-
-/// Writes `version` into `buffer` as `Display` writes it, `written`: where
-/// the text starts. Proved, so `Display` writes what `parse_version` reads
-/// back (`lemma_round_trip`).
-pub fn write_version(version: Version, buffer: &mut [u8; WRITTEN_MAX]) -> (start: usize)
-    ensures
-        start < WRITTEN_MAX,
-        final(buffer)@.subrange(start as int, WRITTEN_MAX as int) == written(version),
-{
-    let dot = put_digits(buffer, WRITTEN_MAX, version.minor);
-    let ghost minor = buffer@.subrange(dot as int, WRITTEN_MAX as int);
-    buffer[dot - 1] = b'.';
-    let ghost after_dot = buffer@;
-    assert(after_dot.subrange(dot as int, WRITTEN_MAX as int) =~= minor);
-    let start = put_digits(buffer, dot - 1, version.major);
-    proof {
-        let all = buffer@.subrange(start as int, WRITTEN_MAX as int);
-        let rest = buffer@.subrange((dot - 1) as int, WRITTEN_MAX as int);
-        assert(rest =~= after_dot.subrange((dot - 1) as int, WRITTEN_MAX as int));
-        assert(rest =~= seq![0x2Eu8] + minor);
-        assert(all =~= buffer@.subrange(start as int, (dot - 1) as int) + rest);
-    }
-    start
-}
-
-/// The text a `write_version` left in `buffer` from `start`.
-pub fn written_text(buffer: &[u8; WRITTEN_MAX], start: usize) -> (r: &[u8])
-    requires
-        start <= WRITTEN_MAX,
-    ensures
-        r@ == buffer@.subrange(start as int, WRITTEN_MAX as int),
-{
-    vstd::slice::slice_subrange(buffer.as_slice(), start, WRITTEN_MAX)
 }
 
 /// Whether `i` is where the first `.` of `text` is.
@@ -388,55 +552,6 @@ pub proof fn lemma_round_trip(version: Version)
     assert(text.skip(i + 1) == minor);
 }
 
-/// The number the ASCII digits of `text[start..end]` write, when they are
-/// one digit or more and it fits in a `u32`.
-fn number(text: &[u8], start: usize, end: usize) -> (r: Option<u32>)
-    requires
-        start <= end <= text@.len(),
-    ensures
-        r == number_of(text@.subrange(start as int, end as int)),
-{
-    let ghost digits = text@.subrange(start as int, end as int);
-    if start == end {
-        return None;
-    }
-    let mut value: u32 = 0;
-    let mut k = start;
-    while k < end
-        invariant
-            start < end <= text@.len(),
-            start <= k <= end,
-            digits == text@.subrange(start as int, end as int),
-            forall|j: int| 0 <= j < k - start ==> is_digit(#[trigger] digits[j]),
-            value == decimal(digits.take(k - start)),
-        decreases end - k,
-    {
-        let b = text[k];
-        let d = match b {
-            b'0'..=b'9' => b - b'0',
-            _ => {
-                assert(!is_digit(digits[k - start]));
-                return None;
-            },
-        };
-        proof {
-            assert(digits.take(k - start + 1).drop_last() == digits.take(k - start));
-        }
-        let Some(next) = value.checked_mul(10) else {
-            proof { lemma_too_large(digits, (k - start + 1) as int); }
-            return None;
-        };
-        let Some(next) = next.checked_add(u32::from(d)) else {
-            proof { lemma_too_large(digits, (k - start + 1) as int); }
-            return None;
-        };
-        value = next;
-        k += 1;
-    }
-    assert(digits.take(digits.len() as int) == digits);
-    Some(value)
-}
-
 /// A prefix past `u32::MAX` leaves no number.
 proof fn lemma_too_large(digits: Seq<u8>, k: int)
     requires
@@ -447,103 +562,6 @@ proof fn lemma_too_large(digits: Seq<u8>, k: int)
 {
     if forall|i: int| 0 <= i < digits.len() ==> is_digit(#[trigger] digits[i]) {
         lemma_prefix_at_most(digits, k);
-    }
-}
-
-/// The version `text` writes, as `parsed` reads it: a number, or a number,
-/// a `.` and a number, each ASCII digits within `u32`. No blank, sign or
-/// other byte.
-pub fn parse_version(text: &[u8]) -> (r: Option<Version>)
-    ensures
-        r == parsed(text@),
-{
-    let mut i = 0;
-    while i < text.len()
-        invariant
-            0 <= i <= text@.len(),
-            forall|j: int| 0 <= j < i ==> #[trigger] text@[j] != 0x2E,
-        decreases text.len() - i,
-    {
-        if text[i] == b'.' {
-            proof {
-                assert(first_dot(text@, i as int));
-                let k = choose|k: int| first_dot(text@, k);
-                assert(k == i) by {
-                    if k < i {
-                        assert(text@[k] != 0x2E);
-                    } else if k > i {
-                        assert(text@[i as int] != 0x2E);
-                    }
-                }
-                assert(text@.take(i as int) == text@.subrange(0, i as int));
-                assert(text@.skip(i + 1) == text@.subrange(i + 1, text@.len() as int));
-            }
-            let major = number(text, 0, i);
-            let minor = number(text, i + 1, text.len());
-            return match (major, minor) {
-                (Some(major), Some(minor)) => Some(Version { major, minor }),
-                _ => None,
-            };
-        }
-        i += 1;
-    }
-    assert(text@.subrange(0, text@.len() as int) == text@);
-    let major = number(text, 0, text.len())?;
-    Some(Version { major, minor: 0 })
-}
-
-/// The number ASCII digits write: one digit or more, within `u32`, and no
-/// other byte (no sign, blank or `_`).
-pub fn parse_number(digits: &[u8]) -> (r: Option<u32>)
-    ensures
-        r == number_of(digits@),
-{
-    assert(digits@.subrange(0, digits@.len() as int) == digits@);
-    number(digits, 0, digits.len())
-}
-
-impl Version {
-    /// Whether a vocabulary pinned at this version holds an entry added at
-    /// `added`, and removed at `removed` if ever: `added ≤ pin < removed`.
-    pub fn admits(self, added: Version, removed: Option<Version>) -> (r: bool)
-        ensures
-            r == (added.key() <= self.key() && match removed {
-                Some(removed) => self.key() < removed.key(),
-                None => true,
-            }),
-    {
-        added <= self && match removed {
-            Some(removed) => removed > self,
-            None => true,
-        }
-    }
-
-    /// The newest of `versions`, `None` for none.
-    pub fn newest(versions: &[Version]) -> (r: Option<Version>)
-        ensures
-            versions@.len() == 0 <==> r is None,
-            r matches Some(v) ==> versions@.contains(v)
-                && forall|i: int| 0 <= i < versions@.len() ==> #[trigger] versions@[i].key() <= v.key(),
-    {
-        if versions.is_empty() {
-            return None;
-        }
-        let mut best = versions[0];
-        let mut i = 1;
-        while i < versions.len()
-            invariant
-                0 < versions@.len(),
-                1 <= i <= versions@.len(),
-                versions@.contains(best),
-                forall|j: int| 0 <= j < i ==> #[trigger] versions@[j].key() <= best.key(),
-            decreases versions.len() - i,
-        {
-            if versions[i] > best {
-                best = versions[i];
-            }
-            i += 1;
-        }
-        Some(best)
     }
 }
 

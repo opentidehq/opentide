@@ -11,49 +11,39 @@ use crate::from_node::Visits;
 use crate::tree::{BuildError, Builder, Entry, Node, NodeRef, Value};
 
 mod fold;
-verus! {
-
 /// Whether `a` and `b` are the same bytes.
-fn bytes_eq(a: &[u8], b: &[u8]) -> (r: bool)
-    ensures
-        r == (a@ == b@),
-{
+#[verus_spec(r => ensures r == (a@ == b@))]
+fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
     let mut i = 0;
-    while i < a.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= a.len(),
             a@.len() == b@.len(),
             forall|j: int| 0 <= j < i ==> a@[j] == b@[j],
         decreases a.len() - i,
-    {
+    ))]
+    while i < a.len() {
         if a[i] != b[i] {
             return false;
         }
         i += 1;
     }
-    proof {
+    proof! {
         assert(a@ =~= b@);
     }
     true
 }
 
 /// The group of an entry that no group holds: it is left out.
+#[verus_verify]
 pub(crate) const SKIP: usize = usize::MAX;
-
-/// The name of entry `i`, as bytes: `None` for a key that is not a string.
-pub(crate) open spec fn name_at(names: Seq<Option<&[u8]>>, i: int) -> Option<Seq<u8>> {
-    match names[i] {
-        Some(name) => Some(name@),
-        None => None,
-    }
-}
 
 /// The first of the `count` groups whose name is `name`: `SKIP` when none is.
 /// `lead[g]` is the entry that opens group `g`.
-fn find_group(names: &[Option<&[u8]>], lead: &[usize], count: usize, name: &[u8]) -> (r: usize)
+#[verus_spec(r =>
     requires
         count <= lead@.len(),
         forall|h: int| 0 <= h < count ==> #[trigger] lead@[h] < names@.len(),
@@ -63,16 +53,18 @@ fn find_group(names: &[Option<&[u8]>], lead: &[usize], count: usize, name: &[u8]
         r != SKIP ==> r < count && name_at(names@, lead@[r as int] as int) == Some(name@),
         r != SKIP ==> forall|h: int|
             0 <= h < r ==> name_at(names@, #[trigger] lead@[h] as int) != Some(name@),
-{
+)]
+fn find_group(names: &[Option<&[u8]>], lead: &[usize], count: usize, name: &[u8]) -> usize {
     let mut g = 0;
-    while g < count
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             g <= count,
             count <= lead@.len(),
             forall|h: int| 0 <= h < count ==> #[trigger] lead@[h] < names@.len(),
             forall|h: int| 0 <= h < g ==> name_at(names@, #[trigger] lead@[h] as int) != Some(name@),
         decreases count - g,
-    {
+    ))]
+    while g < count {
         let same = match names[lead[g]] {
             Some(other) => bytes_eq(name, other),
             None => false,
@@ -83,36 +75,6 @@ fn find_group(names: &[Option<&[u8]>], lead: &[usize], count: usize, name: &[u8]
         g += 1;
     }
     SKIP
-}
-
-/// No group before `g` has the name of entry `j`.
-pub(crate) open spec fn none_before(names: Seq<Option<&[u8]>>, lead: Seq<usize>, g: int, j: int) -> bool {
-    forall|h: int| 0 <= h < g ==> name_at(names, #[trigger] lead[h] as int) != name_at(names, j)
-}
-
-/// Entry `j` (after the base, with a name) joined the first of the `count`
-/// groups whose name is its own.
-pub(crate) open spec fn joins_first(
-    names: Seq<Option<&[u8]>>,
-    group_of: Seq<usize>,
-    lead: Seq<usize>,
-    count: int,
-    j: int,
-) -> bool {
-    &&& group_of[j] != SKIP
-    &&& group_of[j] < count
-    &&& name_at(names, lead[group_of[j] as int] as int) == name_at(names, j)
-    &&& none_before(names, lead, group_of[j] as int, j)
-}
-
-/// Entry `j` of the base is a group of its own: group `j`, opened by it.
-pub(crate) open spec fn own_group(group_of: Seq<usize>, lead: Seq<usize>, j: int) -> bool {
-    group_of[j] == j && lead[j] == j
-}
-
-/// Entry `j` is in a group opened by it or an entry before it, or left out.
-pub(crate) open spec fn placed(group_of: Seq<usize>, lead: Seq<usize>, count: int, j: int) -> bool {
-    group_of[j] == SKIP || (group_of[j] < count && lead[group_of[j] as int] <= j)
 }
 
 /// Which key each entry belongs to: the first `base_len` entries are the base
@@ -135,12 +97,7 @@ pub(crate) open spec fn placed(group_of: Seq<usize>, lead: Seq<usize>, count: in
 /// - an entry after the base without a name is left out, and one with a name
 ///   joins the first group whose name it is, so its key keeps that group's
 ///   place; it opens a new group only when no group has its name.
-pub(crate) fn group_keys(
-    names: &[Option<&[u8]>],
-    base_len: usize,
-    group_of: &mut [usize],
-    lead: &mut [usize],
-) -> (count: usize)
+#[verus_spec(count =>
     requires
         old(group_of)@.len() == names@.len(),
         old(lead)@.len() == names@.len(),
@@ -171,11 +128,17 @@ pub(crate) fn group_keys(
                 count as int,
                 j,
             ),
-{
+)]
+pub(crate) fn group_keys(
+    names: &[Option<&[u8]>],
+    base_len: usize,
+    group_of: &mut [usize],
+    lead: &mut [usize],
+) -> usize {
     let n = names.len();
     let mut count: usize = 0;
     let mut i = 0;
-    while i < n
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= n,
             n == names@.len(),
@@ -200,10 +163,11 @@ pub(crate) fn group_keys(
                     j,
                 ),
         decreases n - i,
-    {
-        let ghost old_group_of = group_of@;
-        let ghost old_lead = lead@;
-        let ghost old_count = count as int;
+    ))]
+    while i < n {
+        proof_decl! { let ghost old_group_of = group_of@; }
+        proof_decl! { let ghost old_lead = lead@; }
+        proof_decl! { let ghost old_count = count as int; }
         if i < base_len {
             // a base entry: a key of its own
             lead[count] = i;
@@ -222,10 +186,10 @@ pub(crate) fn group_keys(
                     } else {
                         group_of[i] = found;
                     }
-                },
+                }
             }
         }
-        proof {
+        proof! {
             // The entries before `i` keep their group, and the groups before
             // `old_count` their lead: what was said of them still holds.
             assert forall|j: int| 0 <= j < i implies #[trigger] group_of@[j] == old_group_of[j] by {}
@@ -274,6 +238,182 @@ pub(crate) fn group_keys(
     count
 }
 
+/// Chains each group's entries, in one pass from the last entry: `next[j]`
+/// is the next entry of `j`'s group ([`SKIP`] after its last one, and for an
+/// entry left out). `last` is scratch, a place for each of the `count`
+/// groups.
+///
+/// Proved (`next_ok`): each step goes to the next entry of the same group,
+/// skipping none, so following `next` from the entry that opens a group
+/// (`group_keys`' `lead`, the group's first entry) visits every entry of
+/// that group in order, and nothing else: a key's values in one pass over
+/// the entries, not one pass per key.
+#[verus_spec(
+    requires
+        old(next)@.len() == group_of@.len(),
+        count <= old(last)@.len(),
+        forall|j: int| 0 <= j < group_of@.len() ==> group_of@[j] == SKIP || group_of@[j] < count,
+    ensures
+        final(next)@.len() == group_of@.len(),
+        forall|j: int| 0 <= j < group_of@.len() ==> #[trigger] next_ok(group_of@, final(next)@, j),
+)]
+pub(crate) fn chain_groups(
+    group_of: &[usize],
+    count: usize,
+    next: &mut [usize],
+    last: &mut [usize],
+) {
+    let n = group_of.len();
+    let mut g = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            g <= count,
+            count <= last@.len(),
+            next@.len() == n,
+            forall|h: int| 0 <= h < g ==> last@[h] == SKIP,
+        decreases count - g,
+    ))]
+    while g < count {
+        last[g] = SKIP;
+        g += 1;
+    }
+    let mut i = n;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= n,
+            n == group_of@.len(),
+            next@.len() == n,
+            count <= last@.len(),
+            forall|j: int| 0 <= j < n ==> group_of@[j] == SKIP || group_of@[j] < count,
+            forall|h: int| 0 <= h < count ==> #[trigger] first_from(group_of@, last@[h], h, i as int),
+            forall|j: int| i <= j < n ==> #[trigger] next_ok(group_of@, next@, j),
+        decreases i,
+    ))]
+    while i > 0 {
+        i -= 1;
+        let g = group_of[i];
+        proof_decl! { let ghost old_next = next@; }
+        proof_decl! { let ghost old_last = last@; }
+        if g == SKIP {
+            next[i] = SKIP;
+            proof! {
+                assert forall|h: int| 0 <= h < count implies #[trigger] first_from(
+                    group_of@,
+                    last@[h],
+                    h,
+                    i as int,
+                ) by {
+                    assert(first_from(group_of@, old_last[h], h, i + 1));
+                }
+            };
+        } else {
+            next[i] = last[g];
+            last[g] = i;
+            proof! {
+                assert(first_from(group_of@, old_last[g as int], g as int, i + 1));
+                assert(next_ok(group_of@, next@, i as int));
+                assert forall|h: int| 0 <= h < count implies #[trigger] first_from(
+                    group_of@,
+                    last@[h],
+                    h,
+                    i as int,
+                ) by {
+                    if h != g {
+                        assert(last@[h] == old_last[h]);
+                        assert(first_from(group_of@, old_last[h], h, i + 1));
+                    }
+                }
+            };
+        }
+        proof! {
+            assert forall|j: int| i <= j < n implies #[trigger] next_ok(group_of@, next@, j) by {
+                if j > i {
+                    assert(next@[j] == old_next[j]);
+                    assert(next_ok(group_of@, old_next, j));
+                }
+            }
+        };
+    }
+}
+
+/// Where the run of tables that ends `table` starts: the layers after the
+/// last one that is not a table, or `None` when the last one is not.
+/// `table[i]` says whether layer `i` is a table.
+///
+/// Proved: `None` exactly when the last layer is not a table; `Some(start)` is
+/// a run: every layer from `start` is a table, and the one before it is not
+/// (none, when it starts at the first layer). A layer that is not a table
+/// replaces what the layers before it gave, so this is where a merge starts
+/// again, and a table after it merges onto it.
+#[verus_spec(r =>
+    ensures
+        (table@.len() > 0 && !table@[table@.len() - 1]) == (r is None),
+        r matches Some(start) ==> {
+            &&& start <= table@.len()
+            &&& forall|i: int| start <= i < table@.len() ==> #[trigger] table@[i]
+            &&& start == 0 || !table@[start - 1]
+        },
+)]
+pub(crate) fn run_start(table: &[bool]) -> Option<usize> {
+    let n = table.len();
+    if n > 0 && !table[n - 1] {
+        return None;
+    }
+    let mut start = n;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start <= n,
+            n == table@.len(),
+            forall|i: int| start <= i < n ==> #[trigger] table@[i],
+        decreases start,
+    ))]
+    while start > 0 && table[start - 1] {
+        start -= 1;
+    }
+    Some(start)
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// The name of entry `i`, as bytes: `None` for a key that is not a string.
+pub(crate) open spec fn name_at(names: Seq<Option<&[u8]>>, i: int) -> Option<Seq<u8>> {
+    match names[i] {
+        Some(name) => Some(name@),
+        None => None,
+    }
+}
+
+/// No group before `g` has the name of entry `j`.
+pub(crate) open spec fn none_before(names: Seq<Option<&[u8]>>, lead: Seq<usize>, g: int, j: int) -> bool {
+    forall|h: int| 0 <= h < g ==> name_at(names, #[trigger] lead[h] as int) != name_at(names, j)
+}
+
+/// Entry `j` (after the base, with a name) joined the first of the `count`
+/// groups whose name is its own.
+pub(crate) open spec fn joins_first(
+    names: Seq<Option<&[u8]>>,
+    group_of: Seq<usize>,
+    lead: Seq<usize>,
+    count: int,
+    j: int,
+) -> bool {
+    &&& group_of[j] != SKIP
+    &&& group_of[j] < count
+    &&& name_at(names, lead[group_of[j] as int] as int) == name_at(names, j)
+    &&& none_before(names, lead, group_of[j] as int, j)
+}
+
+/// Entry `j` of the base is a group of its own: group `j`, opened by it.
+pub(crate) open spec fn own_group(group_of: Seq<usize>, lead: Seq<usize>, j: int) -> bool {
+    group_of[j] == j && lead[j] == j
+}
+
+/// Entry `j` is in a group opened by it or an entry before it, or left out.
+pub(crate) open spec fn placed(group_of: Seq<usize>, lead: Seq<usize>, count: int, j: int) -> bool {
+    group_of[j] == SKIP || (group_of[j] < count && lead[group_of[j] as int] <= j)
+}
+
 /// `next[j]` is the entry after `j` of `j`'s group: the first entry after
 /// `j` in it, or [`SKIP`] when none is. Nothing is said of an entry left out.
 pub(crate) open spec fn next_ok(group_of: Seq<usize>, next: Seq<usize>, j: int) -> bool {
@@ -295,131 +435,6 @@ pub(crate) open spec fn first_from(group_of: Seq<usize>, at: usize, h: int, i: i
         &&& group_of[at as int] == h
         &&& forall|k: int| i <= k < at ==> group_of[k] != h
     }
-}
-
-/// Chains each group's entries, in one pass from the last entry: `next[j]`
-/// is the next entry of `j`'s group ([`SKIP`] after its last one, and for an
-/// entry left out). `last` is scratch, a place for each of the `count`
-/// groups.
-///
-/// Proved (`next_ok`): each step goes to the next entry of the same group,
-/// skipping none, so following `next` from the entry that opens a group
-/// (`group_keys`' `lead`, the group's first entry) visits every entry of
-/// that group in order, and nothing else: a key's values in one pass over
-/// the entries, not one pass per key.
-pub(crate) fn chain_groups(group_of: &[usize], count: usize, next: &mut [usize], last: &mut [usize])
-    requires
-        old(next)@.len() == group_of@.len(),
-        count <= old(last)@.len(),
-        forall|j: int| 0 <= j < group_of@.len() ==> group_of@[j] == SKIP || group_of@[j] < count,
-    ensures
-        final(next)@.len() == group_of@.len(),
-        forall|j: int| 0 <= j < group_of@.len() ==> #[trigger] next_ok(group_of@, final(next)@, j),
-{
-    let n = group_of.len();
-    let mut g = 0;
-    while g < count
-        invariant
-            g <= count,
-            count <= last@.len(),
-            next@.len() == n,
-            forall|h: int| 0 <= h < g ==> last@[h] == SKIP,
-        decreases count - g,
-    {
-        last[g] = SKIP;
-        g += 1;
-    }
-    let mut i = n;
-    while i > 0
-        invariant
-            i <= n,
-            n == group_of@.len(),
-            next@.len() == n,
-            count <= last@.len(),
-            forall|j: int| 0 <= j < n ==> group_of@[j] == SKIP || group_of@[j] < count,
-            forall|h: int| 0 <= h < count ==> #[trigger] first_from(group_of@, last@[h], h, i as int),
-            forall|j: int| i <= j < n ==> #[trigger] next_ok(group_of@, next@, j),
-        decreases i,
-    {
-        i -= 1;
-        let g = group_of[i];
-        let ghost old_next = next@;
-        let ghost old_last = last@;
-        if g == SKIP {
-            next[i] = SKIP;
-            proof {
-                assert forall|h: int| 0 <= h < count implies #[trigger] first_from(
-                    group_of@,
-                    last@[h],
-                    h,
-                    i as int,
-                ) by {
-                    assert(first_from(group_of@, old_last[h], h, i + 1));
-                }
-            };
-        } else {
-            next[i] = last[g];
-            last[g] = i;
-            proof {
-                assert(first_from(group_of@, old_last[g as int], g as int, i + 1));
-                assert(next_ok(group_of@, next@, i as int));
-                assert forall|h: int| 0 <= h < count implies #[trigger] first_from(
-                    group_of@,
-                    last@[h],
-                    h,
-                    i as int,
-                ) by {
-                    if h != g {
-                        assert(last@[h] == old_last[h]);
-                        assert(first_from(group_of@, old_last[h], h, i + 1));
-                    }
-                }
-            };
-        }
-        proof {
-            assert forall|j: int| i <= j < n implies #[trigger] next_ok(group_of@, next@, j) by {
-                if j > i {
-                    assert(next@[j] == old_next[j]);
-                    assert(next_ok(group_of@, old_next, j));
-                }
-            }
-        };
-    }
-}
-
-/// Where the run of tables that ends `table` starts: the layers after the
-/// last one that is not a table, or `None` when the last one is not.
-/// `table[i]` says whether layer `i` is a table.
-///
-/// Proved: `None` exactly when the last layer is not a table; `Some(start)` is
-/// a run: every layer from `start` is a table, and the one before it is not
-/// (none, when it starts at the first layer). A layer that is not a table
-/// replaces what the layers before it gave, so this is where a merge starts
-/// again, and a table after it merges onto it.
-pub(crate) fn run_start(table: &[bool]) -> (r: Option<usize>)
-    ensures
-        (table@.len() > 0 && !table@[table@.len() - 1]) == (r is None),
-        r matches Some(start) ==> {
-            &&& start <= table@.len()
-            &&& forall|i: int| start <= i < table@.len() ==> #[trigger] table@[i]
-            &&& start == 0 || !table@[start - 1]
-        },
-{
-    let n = table.len();
-    if n > 0 && !table[n - 1] {
-        return None;
-    }
-    let mut start = n;
-    while start > 0 && table[start - 1]
-        invariant
-            start <= n,
-            n == table@.len(),
-            forall|i: int| start <= i < n ==> #[trigger] table@[i],
-        decreases start,
-    {
-        start -= 1;
-    }
-    Some(start)
 }
 
 } // verus!

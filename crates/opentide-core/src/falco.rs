@@ -246,13 +246,479 @@ pub fn occurs(text: &str, name: &str) -> bool {
     false
 }
 
-verus! {
-
 /// How many items a list or a value list may expand to, and (times 16) how
 /// many bytes a macro's condition may grow to with the lists resolved: a
 /// block whose lists name earlier lists over and over grows exponentially.
 /// Far above any rule; a bound so a crafted file cannot exhaust memory.
+#[verus_verify]
 pub const EXPANSION_LIMIT: usize = 100_000;
+
+/// Whether `a` and `b` are the same text.
+#[verus_spec(r => ensures r == (a@ == b@))]
+fn same(a: &str, b: &str) -> bool {
+    a == b
+}
+
+/// The first entry of `entries` named `name`.
+#[verus_spec(r =>
+    ensures
+        r is Some == (index_of(names(entries@), name@) >= 0),
+        r matches Some(at) ==> at == index_of(names(entries@), name@),
+)]
+fn entry_named<T>(entries: &[(String, T)], name: &str) -> Option<usize> {
+    proof! {
+        lemma_index_of(names(entries@), name@);
+    }
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= entries.len(),
+            forall|j: int| 0 <= j < at ==> #[trigger] names(entries@)[j] != name@,
+        decreases entries.len() - at,
+    ))]
+    while at < entries.len() {
+        if same(entries[at].0.as_str(), name) {
+            proof! {
+                let ns = names(entries@);
+                lemma_index_of(ns, name@);
+                assert(ns[at as int] == entries@[at as int].0@);
+                assert(ns[at as int] == name@);
+                assert(index_of(ns, name@) >= 0);
+                assert(ns[index_of(ns, name@)] == name@);
+                assert(index_of(ns, name@) == at);
+            }
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// A dictionary's `d[name] = value`: replaced in place, or appended.
+///
+/// Proved: the names stay in their order, `name` appended when it is new, so
+/// names that were unique stay unique.
+#[verus_spec(
+    ensures
+        ({
+            let at = index_of(names(old(entries)@), name@);
+            if at >= 0 {
+                final(entries)@ == old(entries)@.update(at, (old(entries)@[at].0, value))
+            } else {
+                &&& final(entries)@.len() == old(entries)@.len() + 1
+                &&& final(entries)@.drop_last() == old(entries)@
+                &&& final(entries)@.last().0@ == name@
+                &&& final(entries)@.last().1 == value
+            }
+        }),
+        names(final(entries)@) == (if index_of(names(old(entries)@), name@) >= 0 {
+            names(old(entries)@)
+        } else {
+            names(old(entries)@).push(name@)
+        }),
+        unique(names(old(entries)@)) ==> unique(names(final(entries)@)),
+)]
+pub fn upsert<T>(entries: &mut Vec<(String, T)>, name: &str, value: T) {
+    proof! {
+        lemma_index_of(names(entries@), name@);
+    }
+    proof_decl! { let ghost before = entries@; }
+    match entry_named(entries.as_slice(), name) {
+        Some(at) => {
+            let (known, _) = entries.remove(at);
+            entries.insert(at, (known, value));
+            proof! {
+                assert(entries@ =~= before.update(at as int, (before[at as int].0, value)));
+                assert(names(entries@) =~= names(before));
+            };
+        }
+        None => {
+            entries.push((name.to_owned(), value));
+            proof! {
+                assert(entries@.drop_last() =~= before);
+                assert(names(entries@) =~= names(before).push(name@));
+            };
+        }
+    }
+}
+
+/// The items `earlier` adds after `items`, the result capped at
+/// [`EXPANSION_LIMIT`]: as many as fit, so nothing past the cap is copied.
+#[verus_spec(
+    requires
+        old(items).len() <= EXPANSION_LIMIT,
+    ensures
+        texts(final(items)@) == capped(texts(old(items)@) + texts(earlier@)),
+        final(items).len() <= EXPANSION_LIMIT,
+)]
+fn extend_capped(items: &mut Vec<String>, earlier: &[String]) {
+    let room = EXPANSION_LIMIT - items.len();
+    let take = if earlier.len() < room {
+        earlier.len()
+    } else {
+        room
+    };
+    items.reserve(take);
+    proof_decl! { let ghost before = items@; }
+    let mut k = 0;
+    proof! { assert(texts(before) + texts(earlier@).take(0) =~= texts(before)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= take <= earlier.len(),
+            take <= EXPANSION_LIMIT - before.len(),
+            items@.len() == before.len() + k,
+            texts(items@) == texts(before) + texts(earlier@).take(k as int),
+        decreases take - k,
+    ))]
+    while k < take {
+        proof_decl! { let ghost prev = items@; }
+        items.push(earlier[k].clone());
+        proof! {
+            assert(items@ == prev.push(earlier@[k as int]));
+            assert(texts(items@) =~= texts(prev).push(earlier@[k as int]@));
+            assert(texts(earlier@).take(k + 1) =~= texts(earlier@).take(k as int).push(
+                earlier@[k as int]@,
+            ));
+            assert(texts(before) + texts(earlier@).take(k + 1) =~= (texts(before) + texts(
+                earlier@,
+            ).take(k as int)).push(earlier@[k as int]@));
+        }
+        k += 1;
+    }
+    proof! {
+        let whole = texts(before) + texts(earlier@);
+        if whole.len() > EXPANSION_LIMIT {
+            assert(texts(items@) =~= whole.take(EXPANSION_LIMIT as int));
+        } else {
+            assert(texts(items@) =~= whole);
+        }
+    };
+}
+
+/// `raw` expanded against the lists flattened before it.
+#[verus_spec(items =>
+    ensures
+        texts(items@) == expand_spec(lists_view(flat@), texts(raw@)),
+        items.len() <= EXPANSION_LIMIT,
+)]
+fn expand(flat: &[(String, Vec<String>)], raw: &[String]) -> Vec<String> {
+    proof_decl! { let ghost view = lists_view(flat@); }
+    proof! {
+        assert(view.map_values(|e: (Seq<char>, Seq<Seq<char>>)| e.0) =~= names(flat@));
+    }
+    let mut items: Vec<String> = Vec::new();
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= raw.len(),
+            view == lists_view(flat@),
+            view.map_values(|e: (Seq<char>, Seq<Seq<char>>)| e.0) == names(flat@),
+            texts(items@) == expand_spec(view, texts(raw@).take(k as int)),
+            items.len() <= EXPANSION_LIMIT,
+        decreases raw.len() - k,
+    ))]
+    while k < raw.len() {
+        let item = &raw[k];
+        proof_decl! { let ghost before = texts(items@); }
+        proof! {
+            assert(texts(raw@).take(k + 1).drop_last() =~= texts(raw@).take(k as int));
+            assert(texts(raw@).take(k + 1).last() == item@);
+        }
+        proof! {
+            lemma_index_of(names(flat@), item@);
+        }
+        match entry_named(flat, item.as_str()) {
+            Some(at) => {
+                extend_capped(&mut items, &flat[at].1);
+                proof! {
+                    assert(view[at as int].1 == texts(flat@[at as int].1@));
+                };
+            }
+            None => {
+                proof_decl! { let ghost prev = items@; }
+                items.push(item.clone());
+                proof! {
+                    assert(items@ == prev.push(*item));
+                    assert(texts(items@) =~= before + seq![item@]);
+                }
+                if items.len() > EXPANSION_LIMIT {
+                    items.truncate(EXPANSION_LIMIT);
+                    proof! {
+                        assert(texts(items@) =~= (before + seq![item@]).take(
+                            EXPANSION_LIMIT as int,
+                        ));
+                    };
+                }
+            }
+        }
+        k += 1;
+    }
+    proof! {
+        assert(texts(raw@).take(raw.len() as int) =~= texts(raw@));
+    }
+    items
+}
+
+/// Falco's `compile_list_infos` over a block's lists, in block order: an
+/// item naming an earlier block list is that list's items. A later list of
+/// the same name replaces the earlier one in place.
+///
+/// Proved: the result is `flatten_spec` of the lists (an item is expanded
+/// exactly when it names a list flattened before it, as Falco orders them),
+/// its names are unique, and every list holds at most [`EXPANSION_LIMIT`]
+/// items.
+#[verus_spec(flat =>
+    ensures
+        lists_view(flat@) == flatten_spec(lists_view(lists@)),
+        unique(names(flat@)),
+        forall|i: int| 0 <= i < flat.len() ==> (#[trigger] flat@[i]).1.len() <= EXPANSION_LIMIT,
+)]
+pub fn flatten_lists(lists: &[(String, Vec<String>)]) -> Vec<(String, Vec<String>)> {
+    let mut flat: Vec<(String, Vec<String>)> = Vec::new();
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= lists.len(),
+            lists_view(flat@) == flatten_spec(lists_view(lists@).take(k as int)),
+            unique(names(flat@)),
+            forall|i: int| 0 <= i < flat.len() ==> (#[trigger] flat@[i]).1.len() <= EXPANSION_LIMIT,
+        decreases lists.len() - k,
+    ))]
+    while k < lists.len() {
+        let (name, raw) = &lists[k];
+        let items = expand(flat.as_slice(), raw.as_slice());
+        proof_decl! { let ghost before = flat@; }
+        proof_decl! { let ghost items_view = texts(items@); }
+        upsert(&mut flat, name.as_str(), items);
+        proof! {
+            let prefix = lists_view(lists@).take(k + 1);
+            assert(prefix.drop_last() =~= lists_view(lists@).take(k as int));
+            assert(prefix.last() == (name@, texts(raw@)));
+            let view = lists_view(before);
+            assert(view.map_values(|e: (Seq<char>, Seq<Seq<char>>)| e.0) =~= names(before));
+            let at = index_of(names(before), name@);
+            lemma_index_of(names(before), name@);
+            if at >= 0 {
+                assert(names(before)[at] == before[at].0@);
+                assert(lists_view(flat@) =~= view.update(at, (name@, items_view)));
+            } else {
+                assert(flat@.len() == before.len() + 1);
+                assert forall|i: int| 0 <= i < before.len() implies #[trigger] flat@[i] == before[i] by {
+                    assert(flat@.drop_last()[i] == flat@[i]);
+                }
+                assert(lists_view(flat@) =~= view.push((name@, items_view)));
+            }
+            assert forall|i: int| 0 <= i < flat.len() implies (#[trigger] flat@[i]).1.len()
+                <= EXPANSION_LIMIT by {
+                if at >= 0 && i != at {
+                    assert(flat@[i] == before[i]);
+                } else if at < 0 && i < before.len() {
+                    assert(flat@[i] == before[i]);
+                }
+            }
+        }
+        k += 1;
+    }
+    proof! {
+        assert(lists_view(lists@).take(lists.len() as int) =~= lists_view(lists@));
+    }
+    flat
+}
+
+/// `items` pushed after `current` as members, until it holds
+/// [`EXPANSION_LIMIT`] of them.
+#[verus_spec(
+    with
+        Ghost(done): Ghost<Seq<Option<Seq<char>>>>
+    requires
+        values_view(old(current)@) == capped(done),
+        old(current).len() <= EXPANSION_LIMIT,
+    ensures
+        values_view(final(current)@) == capped(
+            done + texts(items@).map_values(|item: Seq<char>| Some(item)),
+        ),
+        final(current).len() <= EXPANSION_LIMIT,
+)]
+fn push_items(current: &mut Vec<Option<String>>, items: &[String]) {
+    proof_decl! { let ghost replaced = texts(items@).map_values(|item: Seq<char>| Some(item)); }
+    proof! {
+        assert(done + replaced.take(0) =~= done);
+    }
+    let room = EXPANSION_LIMIT - current.len();
+    current.reserve(if items.len() < room {
+        items.len()
+    } else {
+        room
+    });
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= items.len(),
+            current.len() <= EXPANSION_LIMIT,
+            replaced == texts(items@).map_values(|item: Seq<char>| Some(item)),
+            values_view(current@) == capped(done + replaced.take(k as int)),
+        decreases items.len() - k,
+    ))]
+    while k < items.len() && current.len() < EXPANSION_LIMIT {
+        proof_decl! { let ghost prev = current@; }
+        proof! {
+            lemma_capped_short(done + replaced.take(k as int));
+        }
+        current.push(Some(items[k].clone()));
+        proof! {
+            assert(replaced.take(k + 1) =~= replaced.take(k as int).push(Some(items@[k as int]@)));
+            assert(values_view(current@) =~= values_view(prev).push(Some(items@[k as int]@)));
+            assert(done + replaced.take(k + 1) =~= (done + replaced.take(k as int)).push(
+                Some(items@[k as int]@),
+            ));
+        }
+        k += 1;
+    }
+    proof! {
+        if k == items.len() {
+            assert(replaced.take(k as int) =~= replaced);
+        } else {
+            let head = done + replaced.take(k as int);
+            assert(head.len() >= EXPANSION_LIMIT);
+            assert(done + replaced =~= head + replaced.skip(k as int));
+            lemma_capped_full(head, replaced.skip(k as int));
+        }
+    };
+}
+
+/// One list's pass over `out`, the result capped at [`EXPANSION_LIMIT`] as it
+/// grows (the members past the cap are never copied).
+#[verus_spec(current =>
+    ensures
+        values_view(current@) == capped(pass_spec(values_view(out@), name@, texts(items@))),
+        current.len() <= EXPANSION_LIMIT,
+)]
+#[expect(
+    clippy::while_let_loop,
+    reason = "Verus has no `while let`: the loop carries its invariants"
+)]
+fn pass(out: Vec<Option<String>>, name: &str, items: &[String]) -> Vec<Option<String>> {
+    proof_decl! { let ghost values = values_view(out@); }
+    let mut current = Vec::with_capacity(out.len());
+    let mut members = out.into_iter();
+    proof_decl! { let ghost mut i: int = 0; }
+    proof! {
+        assert(values.take(0) =~= Seq::<Option<Seq<char>>>::empty());
+        assert(values.skip(0) =~= values);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= values.len(),
+            values_view(members.remaining()) == values.skip(i),
+            values_view(current@) == capped(pass_spec(values.take(i), name@, texts(items@))),
+            current.len() <= EXPANSION_LIMIT,
+        ensures
+            values_view(current@) == capped(pass_spec(values, name@, texts(items@))),
+            current.len() <= EXPANSION_LIMIT,
+        decreases values.len() - i,
+    ))]
+    loop {
+        proof_decl! { let ghost rest = members.remaining(); }
+        let Some(value) = members.next() else {
+            proof! {
+                assert(values.skip(i).len() == 0);
+                assert(values.take(i) =~= values);
+            }
+            break;
+        };
+        proof_decl! { let ghost done = pass_spec(values.take(i), name@, texts(items@)); }
+        proof! {
+            assert(rest.len() > 0);
+            assert(values_view(rest).len() == rest.len());
+            assert(values.skip(i).len() > 0);
+            assert(i < values.len());
+            assert(values_view(rest)[0] == values.skip(i)[0]);
+            assert(values[i] == values_view(rest)[0]);
+            assert(members.remaining() == rest.drop_first());
+            assert(values_view(rest.drop_first()) =~= values_view(rest).drop_first());
+            assert(values_view(members.remaining()) =~= values.skip(i + 1));
+            assert(values.take(i + 1) =~= values.take(i).push(values[i]));
+            lemma_pass_push(values.take(i), values[i], name@, texts(items@));
+        }
+        let is_name = match &value {
+            Some(text) => same(text.as_str(), name),
+            None => false,
+        };
+        if is_name {
+            proof! {
+                assert(values[i] == Some(name@));
+            }
+            proof_with! { Ghost(done) }
+            push_items(&mut current, items);
+        } else {
+            proof! {
+                assert(values_view(seq![value]) =~= seq![values[i]]);
+            }
+            if current.len() < EXPANSION_LIMIT {
+                proof_decl! { let ghost prev = current@; }
+                proof! {
+                    lemma_capped_short(done);
+                }
+                current.push(value);
+                proof! {
+                    assert(values_view(current@) =~= values_view(prev).push(values[i]));
+                    assert(done + seq![values[i]] =~= done.push(values[i]));
+                };
+            } else {
+                proof! {
+                    lemma_capped_full(done, seq![values[i]]);
+                };
+            }
+        }
+        proof! {
+            i = i + 1;
+        };
+    }
+    current
+}
+
+/// A value list after Falco's `resolve_list` passes, one per (flattened)
+/// block list in block order; a member equal to the list's name becomes its
+/// items. Each member is its text, or `None` for a
+/// list or a mapping, which no pass replaces.
+///
+/// Proved: the result is `passes_spec`: each pass replaces exactly the
+/// members equal to the list's name by its items, and keeps every other
+/// member in order; at most [`EXPANSION_LIMIT`] members are kept after each.
+#[verus_spec(out =>
+    ensures
+        values_view(out@) == passes_spec(lists_view(flat_lists@), values_view(values@)),
+)]
+pub fn value_passes(
+    flat_lists: &[(String, Vec<String>)],
+    values: Vec<Option<String>>,
+) -> Vec<Option<String>> {
+    proof_decl! { let ghost start = values_view(values@); }
+    let mut out = values;
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= flat_lists.len(),
+            values_view(out@) == passes_spec(lists_view(flat_lists@).take(k as int), start),
+        decreases flat_lists.len() - k,
+    ))]
+    while k < flat_lists.len() {
+        let (name, items) = &flat_lists[k];
+        out = pass(out, name.as_str(), items.as_slice());
+        proof! {
+            let prefix = lists_view(flat_lists@).take(k + 1);
+            assert(prefix.drop_last() =~= lists_view(flat_lists@).take(k as int));
+        }
+        k += 1;
+    }
+    proof! {
+        assert(lists_view(flat_lists@).take(flat_lists.len() as int) =~= lists_view(flat_lists@));
+    }
+    out
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The names of a dictionary's entries, in order.
 pub open spec fn names<T>(entries: Seq<(String, T)>) -> Seq<Seq<char>> {
@@ -367,271 +833,6 @@ pub open spec fn flatten_spec(lists: Seq<(Seq<char>, Seq<Seq<char>>)>) -> Seq<(S
     }
 }
 
-/// Whether `a` and `b` are the same text.
-fn same(a: &str, b: &str) -> (r: bool)
-    ensures
-        r == (a@ == b@),
-{
-    a == b
-}
-
-/// The first entry of `entries` named `name`.
-fn entry_named<T>(entries: &[(String, T)], name: &str) -> (r: Option<usize>)
-    ensures
-        r is Some == (index_of(names(entries@), name@) >= 0),
-        r matches Some(at) ==> at == index_of(names(entries@), name@),
-{
-    proof {
-        lemma_index_of(names(entries@), name@);
-    }
-    let mut at = 0;
-    while at < entries.len()
-        invariant
-            at <= entries.len(),
-            forall|j: int| 0 <= j < at ==> #[trigger] names(entries@)[j] != name@,
-        decreases entries.len() - at,
-    {
-        if same(entries[at].0.as_str(), name) {
-            proof {
-                let ns = names(entries@);
-                lemma_index_of(ns, name@);
-                assert(ns[at as int] == entries@[at as int].0@);
-                assert(ns[at as int] == name@);
-                assert(index_of(ns, name@) >= 0);
-                assert(ns[index_of(ns, name@)] == name@);
-                assert(index_of(ns, name@) == at);
-            }
-            return Some(at);
-        }
-        at += 1;
-    }
-    None
-}
-
-/// A dictionary's `d[name] = value`: replaced in place, or appended.
-///
-/// Proved: the names stay in their order, `name` appended when it is new, so
-/// names that were unique stay unique.
-pub fn upsert<T>(entries: &mut Vec<(String, T)>, name: &str, value: T)
-    ensures
-        ({
-            let at = index_of(names(old(entries)@), name@);
-            if at >= 0 {
-                final(entries)@ == old(entries)@.update(at, (old(entries)@[at].0, value))
-            } else {
-                &&& final(entries)@.len() == old(entries)@.len() + 1
-                &&& final(entries)@.drop_last() == old(entries)@
-                &&& final(entries)@.last().0@ == name@
-                &&& final(entries)@.last().1 == value
-            }
-        }),
-        names(final(entries)@) == (if index_of(names(old(entries)@), name@) >= 0 {
-            names(old(entries)@)
-        } else {
-            names(old(entries)@).push(name@)
-        }),
-        unique(names(old(entries)@)) ==> unique(names(final(entries)@)),
-{
-    proof {
-        lemma_index_of(names(entries@), name@);
-    }
-    let ghost before = entries@;
-    match entry_named(entries.as_slice(), name) {
-        Some(at) => {
-            let (known, _) = entries.remove(at);
-            entries.insert(at, (known, value));
-            proof {
-                assert(entries@ =~= before.update(at as int, (before[at as int].0, value)));
-                assert(names(entries@) =~= names(before));
-            };
-        },
-        None => {
-            entries.push((name.to_owned(), value));
-            proof {
-                assert(entries@.drop_last() =~= before);
-                assert(names(entries@) =~= names(before).push(name@));
-            };
-        },
-    }
-}
-
-/// The items `earlier` adds after `items`, the result capped at
-/// [`EXPANSION_LIMIT`]: as many as fit, so nothing past the cap is copied.
-fn extend_capped(items: &mut Vec<String>, earlier: &[String])
-    requires
-        old(items).len() <= EXPANSION_LIMIT,
-    ensures
-        texts(final(items)@) == capped(texts(old(items)@) + texts(earlier@)),
-        final(items).len() <= EXPANSION_LIMIT,
-{
-    let room = EXPANSION_LIMIT - items.len();
-    let take = if earlier.len() < room {
-        earlier.len()
-    } else {
-        room
-    };
-    items.reserve(take);
-    let ghost before = items@;
-    let mut k = 0;
-    assert(texts(before) + texts(earlier@).take(0) =~= texts(before));
-    while k < take
-        invariant
-            k <= take <= earlier.len(),
-            take <= EXPANSION_LIMIT - before.len(),
-            items@.len() == before.len() + k,
-            texts(items@) == texts(before) + texts(earlier@).take(k as int),
-        decreases take - k,
-    {
-        let ghost prev = items@;
-        items.push(earlier[k].clone());
-        proof {
-            assert(items@ == prev.push(earlier@[k as int]));
-            assert(texts(items@) =~= texts(prev).push(earlier@[k as int]@));
-            assert(texts(earlier@).take(k + 1) =~= texts(earlier@).take(k as int).push(
-                earlier@[k as int]@,
-            ));
-            assert(texts(before) + texts(earlier@).take(k + 1) =~= (texts(before) + texts(
-                earlier@,
-            ).take(k as int)).push(earlier@[k as int]@));
-        }
-        k += 1;
-    }
-    proof {
-        let whole = texts(before) + texts(earlier@);
-        if whole.len() > EXPANSION_LIMIT {
-            assert(texts(items@) =~= whole.take(EXPANSION_LIMIT as int));
-        } else {
-            assert(texts(items@) =~= whole);
-        }
-    };
-}
-
-/// `raw` expanded against the lists flattened before it.
-fn expand(flat: &[(String, Vec<String>)], raw: &[String]) -> (items: Vec<String>)
-    ensures
-        texts(items@) == expand_spec(lists_view(flat@), texts(raw@)),
-        items.len() <= EXPANSION_LIMIT,
-{
-    let ghost view = lists_view(flat@);
-    proof {
-        assert(view.map_values(|e: (Seq<char>, Seq<Seq<char>>)| e.0) =~= names(flat@));
-    }
-    let mut items: Vec<String> = Vec::new();
-    let mut k = 0;
-    while k < raw.len()
-        invariant
-            k <= raw.len(),
-            view == lists_view(flat@),
-            view.map_values(|e: (Seq<char>, Seq<Seq<char>>)| e.0) == names(flat@),
-            texts(items@) == expand_spec(view, texts(raw@).take(k as int)),
-            items.len() <= EXPANSION_LIMIT,
-        decreases raw.len() - k,
-    {
-        let item = &raw[k];
-        let ghost before = texts(items@);
-        proof {
-            assert(texts(raw@).take(k + 1).drop_last() =~= texts(raw@).take(k as int));
-            assert(texts(raw@).take(k + 1).last() == item@);
-        }
-        proof {
-            lemma_index_of(names(flat@), item@);
-        }
-        match entry_named(flat, item.as_str()) {
-            Some(at) => {
-                extend_capped(&mut items, &flat[at].1);
-                proof {
-                    assert(view[at as int].1 == texts(flat@[at as int].1@));
-                };
-            },
-            None => {
-                let ghost prev = items@;
-                items.push(item.clone());
-                proof {
-                    assert(items@ == prev.push(*item));
-                    assert(texts(items@) =~= before + seq![item@]);
-                }
-                if items.len() > EXPANSION_LIMIT {
-                    items.truncate(EXPANSION_LIMIT);
-                    proof {
-                        assert(texts(items@) =~= (before + seq![item@]).take(
-                            EXPANSION_LIMIT as int,
-                        ));
-                    };
-                }
-            },
-        }
-        k += 1;
-    }
-    proof {
-        assert(texts(raw@).take(raw.len() as int) =~= texts(raw@));
-    }
-    items
-}
-
-/// Falco's `compile_list_infos` over a block's lists, in block order: an
-/// item naming an earlier block list is that list's items. A later list of
-/// the same name replaces the earlier one in place.
-///
-/// Proved: the result is `flatten_spec` of the lists (an item is expanded
-/// exactly when it names a list flattened before it, as Falco orders them),
-/// its names are unique, and every list holds at most [`EXPANSION_LIMIT`]
-/// items.
-pub fn flatten_lists(lists: &[(String, Vec<String>)]) -> (flat: Vec<(String, Vec<String>)>)
-    ensures
-        lists_view(flat@) == flatten_spec(lists_view(lists@)),
-        unique(names(flat@)),
-        forall|i: int| 0 <= i < flat.len() ==> (#[trigger] flat@[i]).1.len() <= EXPANSION_LIMIT,
-{
-    let mut flat: Vec<(String, Vec<String>)> = Vec::new();
-    let mut k = 0;
-    while k < lists.len()
-        invariant
-            k <= lists.len(),
-            lists_view(flat@) == flatten_spec(lists_view(lists@).take(k as int)),
-            unique(names(flat@)),
-            forall|i: int| 0 <= i < flat.len() ==> (#[trigger] flat@[i]).1.len() <= EXPANSION_LIMIT,
-        decreases lists.len() - k,
-    {
-        let (name, raw) = &lists[k];
-        let items = expand(flat.as_slice(), raw.as_slice());
-        let ghost before = flat@;
-        let ghost items_view = texts(items@);
-        upsert(&mut flat, name.as_str(), items);
-        proof {
-            let prefix = lists_view(lists@).take(k + 1);
-            assert(prefix.drop_last() =~= lists_view(lists@).take(k as int));
-            assert(prefix.last() == (name@, texts(raw@)));
-            let view = lists_view(before);
-            assert(view.map_values(|e: (Seq<char>, Seq<Seq<char>>)| e.0) =~= names(before));
-            let at = index_of(names(before), name@);
-            lemma_index_of(names(before), name@);
-            if at >= 0 {
-                assert(names(before)[at] == before[at].0@);
-                assert(lists_view(flat@) =~= view.update(at, (name@, items_view)));
-            } else {
-                assert(flat@.len() == before.len() + 1);
-                assert forall|i: int| 0 <= i < before.len() implies #[trigger] flat@[i] == before[i] by {
-                    assert(flat@.drop_last()[i] == flat@[i]);
-                }
-                assert(lists_view(flat@) =~= view.push((name@, items_view)));
-            }
-            assert forall|i: int| 0 <= i < flat.len() implies (#[trigger] flat@[i]).1.len()
-                <= EXPANSION_LIMIT by {
-                if at >= 0 && i != at {
-                    assert(flat@[i] == before[i]);
-                } else if at < 0 && i < before.len() {
-                    assert(flat@[i] == before[i]);
-                }
-            }
-        }
-        k += 1;
-    }
-    proof {
-        assert(lists_view(lists@).take(lists.len() as int) =~= lists_view(lists@));
-    }
-    flat
-}
-
 /// Values, as text (`None` for a list or a mapping).
 pub open spec fn values_view(values: Seq<Option<String>>) -> Seq<Option<Seq<char>>> {
     values.map_values(|value: Option<String>| match value {
@@ -704,191 +905,6 @@ proof fn lemma_capped_full<A>(a: Seq<A>, b: Seq<A>)
         capped(a + b) == capped(a),
 {
     assert((a + b).take(EXPANSION_LIMIT as int) =~= a.take(EXPANSION_LIMIT as int));
-}
-
-/// `items` pushed after `current` as members, until it holds
-/// [`EXPANSION_LIMIT`] of them.
-fn push_items(
-    current: &mut Vec<Option<String>>,
-    items: &[String],
-    Ghost(done): Ghost<Seq<Option<Seq<char>>>>,
-)
-    requires
-        values_view(old(current)@) == capped(done),
-        old(current).len() <= EXPANSION_LIMIT,
-    ensures
-        values_view(final(current)@) == capped(
-            done + texts(items@).map_values(|item: Seq<char>| Some(item)),
-        ),
-        final(current).len() <= EXPANSION_LIMIT,
-{
-    let ghost replaced = texts(items@).map_values(|item: Seq<char>| Some(item));
-    proof {
-        assert(done + replaced.take(0) =~= done);
-    }
-    let room = EXPANSION_LIMIT - current.len();
-    current.reserve(if items.len() < room {
-        items.len()
-    } else {
-        room
-    });
-    let mut k = 0;
-    while k < items.len() && current.len() < EXPANSION_LIMIT
-        invariant
-            k <= items.len(),
-            current.len() <= EXPANSION_LIMIT,
-            replaced == texts(items@).map_values(|item: Seq<char>| Some(item)),
-            values_view(current@) == capped(done + replaced.take(k as int)),
-        decreases items.len() - k,
-    {
-        let ghost prev = current@;
-        proof {
-            lemma_capped_short(done + replaced.take(k as int));
-        }
-        current.push(Some(items[k].clone()));
-        proof {
-            assert(replaced.take(k + 1) =~= replaced.take(k as int).push(Some(items@[k as int]@)));
-            assert(values_view(current@) =~= values_view(prev).push(Some(items@[k as int]@)));
-            assert(done + replaced.take(k + 1) =~= (done + replaced.take(k as int)).push(
-                Some(items@[k as int]@),
-            ));
-        }
-        k += 1;
-    }
-    proof {
-        if k == items.len() {
-            assert(replaced.take(k as int) =~= replaced);
-        } else {
-            let head = done + replaced.take(k as int);
-            assert(head.len() >= EXPANSION_LIMIT);
-            assert(done + replaced =~= head + replaced.skip(k as int));
-            lemma_capped_full(head, replaced.skip(k as int));
-        }
-    };
-}
-
-/// One list's pass over `out`, the result capped at [`EXPANSION_LIMIT`] as it
-/// grows (the members past the cap are never copied).
-fn pass(out: Vec<Option<String>>, name: &str, items: &[String]) -> (current: Vec<
-    Option<String>,
->)
-    ensures
-        values_view(current@) == capped(pass_spec(values_view(out@), name@, texts(items@))),
-        current.len() <= EXPANSION_LIMIT,
-{
-    let ghost values = values_view(out@);
-    let mut current = Vec::with_capacity(out.len());
-    let mut members = out.into_iter();
-    let ghost mut i: int = 0;
-    proof {
-        assert(values.take(0) =~= Seq::<Option<Seq<char>>>::empty());
-        assert(values.skip(0) =~= values);
-    }
-    loop
-        invariant
-            0 <= i <= values.len(),
-            values_view(members.remaining()) == values.skip(i),
-            values_view(current@) == capped(pass_spec(values.take(i), name@, texts(items@))),
-            current.len() <= EXPANSION_LIMIT,
-        ensures
-            values_view(current@) == capped(pass_spec(values, name@, texts(items@))),
-            current.len() <= EXPANSION_LIMIT,
-        decreases values.len() - i,
-    {
-        let ghost rest = members.remaining();
-        let Some(value) = members.next() else {
-            proof {
-                assert(values.skip(i).len() == 0);
-                assert(values.take(i) =~= values);
-            }
-            break;
-        };
-        let ghost done = pass_spec(values.take(i), name@, texts(items@));
-        proof {
-            assert(rest.len() > 0);
-            assert(values_view(rest).len() == rest.len());
-            assert(values.skip(i).len() > 0);
-            assert(i < values.len());
-            assert(values_view(rest)[0] == values.skip(i)[0]);
-            assert(values[i] == values_view(rest)[0]);
-            assert(members.remaining() == rest.drop_first());
-            assert(values_view(rest.drop_first()) =~= values_view(rest).drop_first());
-            assert(values_view(members.remaining()) =~= values.skip(i + 1));
-            assert(values.take(i + 1) =~= values.take(i).push(values[i]));
-            lemma_pass_push(values.take(i), values[i], name@, texts(items@));
-        }
-        let is_name = match &value {
-            Some(text) => same(text.as_str(), name),
-            None => false,
-        };
-        if is_name {
-            proof {
-                assert(values[i] == Some(name@));
-            }
-            push_items(&mut current, items, Ghost(done));
-        } else {
-            proof {
-                assert(values_view(seq![value]) =~= seq![values[i]]);
-            }
-            if current.len() < EXPANSION_LIMIT {
-                let ghost prev = current@;
-                proof {
-                    lemma_capped_short(done);
-                }
-                current.push(value);
-                proof {
-                    assert(values_view(current@) =~= values_view(prev).push(values[i]));
-                    assert(done + seq![values[i]] =~= done.push(values[i]));
-                };
-            } else {
-                proof {
-                    lemma_capped_full(done, seq![values[i]]);
-                };
-            }
-        }
-        proof {
-            i = i + 1;
-        };
-    }
-    current
-}
-
-/// A value list after Falco's `resolve_list` passes, one per (flattened)
-/// block list in block order; a member equal to the list's name becomes its
-/// items. Each member is its text, or `None` for a
-/// list or a mapping, which no pass replaces.
-///
-/// Proved: the result is `passes_spec`: each pass replaces exactly the
-/// members equal to the list's name by its items, and keeps every other
-/// member in order; at most [`EXPANSION_LIMIT`] members are kept after each.
-pub fn value_passes(
-    flat_lists: &[(String, Vec<String>)],
-    values: Vec<Option<String>>,
-) -> (out: Vec<Option<String>>)
-    ensures
-        values_view(out@) == passes_spec(lists_view(flat_lists@), values_view(values@)),
-{
-    let ghost start = values_view(values@);
-    let mut out = values;
-    let mut k = 0;
-    while k < flat_lists.len()
-        invariant
-            k <= flat_lists.len(),
-            values_view(out@) == passes_spec(lists_view(flat_lists@).take(k as int), start),
-        decreases flat_lists.len() - k,
-    {
-        let (name, items) = &flat_lists[k];
-        out = pass(out, name.as_str(), items.as_slice());
-        proof {
-            let prefix = lists_view(flat_lists@).take(k + 1);
-            assert(prefix.drop_last() =~= lists_view(flat_lists@).take(k as int));
-        }
-        k += 1;
-    }
-    proof {
-        assert(lists_view(flat_lists@).take(flat_lists.len() as int) =~= lists_view(flat_lists@));
-    }
-    out
 }
 
 } // verus!

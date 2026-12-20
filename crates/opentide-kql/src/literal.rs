@@ -21,6 +21,232 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 
+/// The entries of [`kql_escapes`].
+#[verus_verify]
+const KQL_NAMED: [(char, char); 5] = [
+    ('\\', '\\'),
+    ('"', '"'),
+    ('\n', 'n'),
+    ('\r', 'r'),
+    ('\t', 't'),
+];
+
+/// KQL's escape table for a double-quoted string literal: a backslash, then
+/// `\`, `"`, `n`, `r` or `t`.
+///
+/// Proved: the table is `kql_named` after `\`, and well formed.
+#[verus_spec(t => ensures t.escape == '\\', t.named@ == kql_named(), well_formed(t))]
+pub fn kql_escapes() -> Escapes {
+    let t = Escapes {
+        escape: '\\',
+        named: &KQL_NAMED,
+    };
+    proof! {
+        assert(t.named@ =~= kql_named());
+        reveal_with_fuel(code_of, 2);
+    }
+    t
+}
+
+/// `value` as a double-quoted KQL string literal: `"`, `value` escaped by
+/// [`kql_escapes`] (`\\`, `\"`, `\n`, `\r` and `\t` for the characters that
+/// need them), `"`.
+///
+/// Proved: read as KQL reads a literal it gives `value` back and ends at its
+/// last character, and it holds no line break, so the lexer reads one string
+/// token (#2799, #2920).
+#[verus_spec(r =>
+    ensures
+        r@ == seq!['"'] + kql_body(value@) + seq!['"'],
+        kql_read(r@.skip(1)) == Some((value@, (r@.len() - 1) as nat)),
+        forall|i: int| 0 <= i < r@.len() ==> r@[i] != '\n' && r@[i] != '\r',
+)]
+pub fn kql_string(value: &str) -> String {
+    let t = kql_escapes();
+    let mut out = String::with_capacity(value.len().saturating_add(2));
+    out.push('"');
+    escape::write_into(&t, value, &mut out);
+    out.push('"');
+    proof! {
+        // The kernel's theorems (`write_into`), carried to KQL's reader by
+        // the agreement lemma: the round trip is the table's, not re-proved.
+        let body = written(t, value@);
+        lemma_kql_written(t, value@);
+        assert(out@ =~= seq!['"'] + body + seq!['"']);
+        lemma_kql_read_agrees(t, body, value@, Seq::empty());
+        assert((body + seq!['"'] + Seq::<char>::empty()) =~= out@.skip(1));
+        lemma_kql_no_bare_one_line(t, body);
+        assert forall|j: int| 0 <= j < out@.len() implies out@[j] != '\n' && out@[j] != '\r' by {
+            if j > 0 && j < out@.len() - 1 {
+                assert(out@[j] == body[j - 1]);
+            }
+        }
+    }
+    out
+}
+
+/// The character a backslash before `b` stands for, when it is not `b`
+/// itself: a line feed, a tab or a carriage return.
+#[verus_spec(r =>
+    ensures
+        r matches Some(c) ==> b < 0x80u8 && (c as u32) < 0x80 && c as u32 == kql_lenient(b) as u32,
+        r is None ==> kql_lenient(b) == b,
+)]
+fn control_char(b: u8) -> Option<char> {
+    match b {
+        b'n' => Some('\n'),
+        b't' => Some('\t'),
+        b'r' => Some('\r'),
+        _ => None,
+    }
+}
+
+/// `raw`'s bytes (`bytes`) from `from` to `to`, for a `from` on a char
+/// boundary and a `to` that is the end or an ASCII byte: `str::split_at`, at
+/// char boundaries.
+#[verus_spec(r =>
+    requires
+        bytes@ == raw.spec_bytes(),
+        from <= to <= raw.spec_bytes().len(),
+        vstd::utf8::is_char_boundary(raw.spec_bytes(), from as int),
+        to < raw.spec_bytes().len() ==> raw.spec_bytes()[to as int] < 0x80u8,
+    ensures
+        r.spec_bytes() == raw.spec_bytes().subrange(from as int, to as int),
+)]
+fn plain_run<'a>(raw: &'a str, bytes: &[u8], from: usize, to: usize) -> &'a str {
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(raw@);
+        vstd::utf8::valid_utf8_split(raw.spec_bytes(), from as int);
+    }
+    let tail = raw.split_at(from).1;
+    if to == bytes.len() {
+        proof! {
+            assert(tail.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
+        }
+        return tail;
+    }
+    proof! {
+        let ghost b = raw.spec_bytes();
+        assert(tail.spec_bytes()[(to - from) as int] == b[to as int]);
+        vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(
+            tail.spec_bytes(),
+            (to - from) as int,
+        );
+    }
+    let r = tail.split_at(to - from).0;
+    proof! {
+        assert(r.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
+    }
+    r
+}
+
+/// The value of a plain (not verbatim) KQL string literal's body `inner`
+/// (the text between its quotes), its backslash escapes read as the
+/// analysis reads them: `\n`, `\t`, `\r` are control characters, a
+/// backslash before any other character is that character, and a backslash
+/// at the end is itself.
+///
+/// Proved (#2927): no panic, and the value's bytes are `kql_value_from` of
+/// the body's; on a body with nothing bare under KQL's table it is the
+/// table's own reading (`lemma_kql_value_agrees`), so it reads
+/// `kql_string`'s literal back as its text (`lemma_kql_value_written`).
+/// Text between escapes is copied as the body's own bytes, one `push_str`
+/// per run.
+#[verus_spec(r => ensures vstd::utf8::encode_utf8(r@) == kql_value_from(inner.spec_bytes(), 0))]
+pub(crate) fn kql_body_value(inner: &str) -> String {
+    let t = inner.as_bytes();
+    let len = t.len();
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(inner@);
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
+        assert(vstd::utf8::is_char_boundary(t@, 0));
+    }
+    let mut out = String::with_capacity(len);
+    let mut i: usize = 0;
+    let mut run: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t@ == inner.spec_bytes(),
+            len == t@.len(),
+            vstd::utf8::valid_utf8(t@),
+            run <= i <= len,
+            vstd::utf8::is_char_boundary(t@, run as int),
+            kql_value_from(t@, 0) == vstd::utf8::encode_utf8(out@) + t@.subrange(
+                run as int,
+                i as int,
+            ) + kql_value_from(t@, i as int),
+        decreases len - i,
+    ))]
+    while i < len {
+        if t[i] == b'\\' && i + 1 < len {
+            proof_decl! { let ghost before = out@; }
+            let plain = plain_run(inner, t, run, i);
+            out.push_str(plain);
+            proof! {
+                vstd::utf8::encode_utf8_concat(before, plain@);
+                assert(out@ == before + plain@);
+                assert(plain.spec_bytes() == t@.subrange(run as int, i as int));
+                opentide_spec::lemma_ascii_char(t@, i as int);
+            }
+            proof_decl! { let ghost flushed = out@; }
+            let next = t[i + 1];
+            match control_char(next) {
+                Some(c) => {
+                    out.push(c);
+                    proof! {
+                        vstd::utf8::encode_utf8_push(flushed, c);
+                        opentide_spec::lemma_encode_scalar(c);
+                        assert(vstd::utf8::encode_scalar(c as u32) =~= seq![kql_lenient(next)]);
+                        opentide_spec::lemma_ascii_char(t@, i + 1);
+                        assert(t@.subrange(i + 2, i + 2) =~= Seq::<u8>::empty());
+                        assert(kql_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@)
+                            + t@.subrange(i + 2, i + 2) + kql_value_from(t@, i + 2));
+                    }
+                    run = i + 2;
+                }
+                None => {
+                    // The byte after the backslash is itself: it starts the
+                    // next run, and the scan goes on after it.
+                    proof! {
+                        assert(t@.subrange(i + 1, i + 2) =~= seq![next]);
+                        assert(kql_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@)
+                            + t@.subrange(i + 1, i + 2) + kql_value_from(t@, i + 2));
+                    }
+                    run = i + 1;
+                }
+            }
+            i += 2;
+        } else {
+            proof! {
+                assert(vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i + 1)
+                    =~= vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i as int)
+                    + seq![t@[i as int]]);
+                assert(kql_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
+                    run as int,
+                    i + 1,
+                ) + kql_value_from(t@, i + 1));
+            }
+            i += 1;
+        }
+    }
+    proof_decl! { let ghost before = out@; }
+    let plain = plain_run(inner, t, run, len);
+    out.push_str(plain);
+    proof! {
+        vstd::utf8::encode_utf8_concat(before, plain@);
+        assert(out@ == before + plain@);
+        assert(plain.spec_bytes() == t@.subrange(run as int, len as int));
+        assert(kql_value_from(t@, len as int) =~= Seq::<u8>::empty());
+        assert(vstd::utf8::encode_utf8(out@) =~= vstd::utf8::encode_utf8(before) + t@.subrange(
+            run as int,
+            len as int,
+        ) + Seq::<u8>::empty());
+    }
+    out
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// What KQL reads for the escape `\c`: the character the writer escapes
@@ -72,30 +298,6 @@ pub open spec fn kql_read(text: Seq<char>) -> Option<(Seq<char>, nat)>
 /// KQL's named escapes: `\\`, `\"`, `\n`, `\r`, `\t`.
 pub open spec fn kql_named() -> Seq<(char, char)> {
     seq![('\\', '\\'), ('"', '"'), ('\n', 'n'), ('\r', 'r'), ('\t', 't')]
-}
-
-/// The entries of [`kql_escapes`].
-const KQL_NAMED: [(char, char); 5] = [('\\', '\\'), ('"', '"'), ('\n', 'n'), ('\r', 'r'), (
-    '\t',
-    't',
-)];
-
-/// KQL's escape table for a double-quoted string literal: a backslash, then
-/// `\`, `"`, `n`, `r` or `t`.
-///
-/// Proved: the table is `kql_named` after `\`, and well formed.
-pub fn kql_escapes() -> (t: Escapes)
-    ensures
-        t.escape == '\\',
-        t.named@ == kql_named(),
-        well_formed(t),
-{
-    let t = Escapes { escape: '\\', named: &KQL_NAMED };
-    proof {
-        assert(t.named@ =~= kql_named());
-        reveal_with_fuel(code_of, 2);
-    }
-    t
 }
 
 /// The characters the writer puts for `c`: a backslash and its code in
@@ -235,42 +437,6 @@ proof fn lemma_kql_no_bare_one_line(t: Escapes, b: Seq<char>)
     }
 }
 
-/// `value` as a double-quoted KQL string literal: `"`, `value` escaped by
-/// [`kql_escapes`] (`\\`, `\"`, `\n`, `\r` and `\t` for the characters that
-/// need them), `"`.
-///
-/// Proved: read as KQL reads a literal it gives `value` back and ends at its
-/// last character, and it holds no line break, so the lexer reads one string
-/// token (#2799, #2920).
-pub fn kql_string(value: &str) -> (r: String)
-    ensures
-        r@ == seq!['"'] + kql_body(value@) + seq!['"'],
-        kql_read(r@.skip(1)) == Some((value@, (r@.len() - 1) as nat)),
-        forall|i: int| 0 <= i < r@.len() ==> r@[i] != '\n' && r@[i] != '\r',
-{
-    let t = kql_escapes();
-    let mut out = String::with_capacity(value.len().saturating_add(2));
-    out.push('"');
-    escape::write_into(&t, value, &mut out);
-    out.push('"');
-    proof {
-        // The kernel's theorems (`write_into`), carried to KQL's reader by
-        // the agreement lemma: the round trip is the table's, not re-proved.
-        let body = written(t, value@);
-        lemma_kql_written(t, value@);
-        assert(out@ =~= seq!['"'] + body + seq!['"']);
-        lemma_kql_read_agrees(t, body, value@, Seq::empty());
-        assert((body + seq!['"'] + Seq::<char>::empty()) =~= out@.skip(1));
-        lemma_kql_no_bare_one_line(t, body);
-        assert forall|j: int| 0 <= j < out@.len() implies out@[j] != '\n' && out@[j] != '\r' by {
-            if j > 0 && j < out@.len() - 1 {
-                assert(out@[j] == body[j - 1]);
-            }
-        }
-    }
-    out
-}
-
 /// The byte a backslash before `b` stands for in a plain KQL string's value,
 /// as the analysis reads it: `n`, `t` and `r` are a line feed, a tab and a
 /// carriage return, and any other byte is itself (`\\`, `\"`, `\'`, and the
@@ -303,166 +469,6 @@ pub open spec fn kql_value_from(t: Seq<u8>, i: int) -> Seq<u8>
     } else {
         seq![t[i]] + kql_value_from(t, i + 1)
     }
-}
-
-/// The character a backslash before `b` stands for, when it is not `b`
-/// itself: a line feed, a tab or a carriage return.
-fn control_char(b: u8) -> (r: Option<char>)
-    ensures
-        r matches Some(c) ==> b < 0x80u8 && (c as u32) < 0x80 && c as u32 == kql_lenient(b) as u32,
-        r is None ==> kql_lenient(b) == b,
-{
-    match b {
-        b'n' => Some('\n'),
-        b't' => Some('\t'),
-        b'r' => Some('\r'),
-        _ => None,
-    }
-}
-
-/// `raw`'s bytes (`bytes`) from `from` to `to`, for a `from` on a char
-/// boundary and a `to` that is the end or an ASCII byte: `str::split_at`, at
-/// char boundaries.
-fn plain_run<'a>(raw: &'a str, bytes: &[u8], from: usize, to: usize) -> (r: &'a str)
-    requires
-        bytes@ == raw.spec_bytes(),
-        from <= to <= raw.spec_bytes().len(),
-        vstd::utf8::is_char_boundary(raw.spec_bytes(), from as int),
-        to < raw.spec_bytes().len() ==> raw.spec_bytes()[to as int] < 0x80u8,
-    ensures
-        r.spec_bytes() == raw.spec_bytes().subrange(from as int, to as int),
-{
-    proof {
-        vstd::utf8::encode_utf8_valid_utf8(raw@);
-        vstd::utf8::valid_utf8_split(raw.spec_bytes(), from as int);
-    }
-    let tail = raw.split_at(from).1;
-    if to == bytes.len() {
-        proof {
-            assert(tail.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
-        }
-        return tail;
-    }
-    proof {
-        let ghost b = raw.spec_bytes();
-        assert(tail.spec_bytes()[(to - from) as int] == b[to as int]);
-        vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(
-            tail.spec_bytes(),
-            (to - from) as int,
-        );
-    }
-    let r = tail.split_at(to - from).0;
-    proof {
-        assert(r.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
-    }
-    r
-}
-
-/// The value of a plain (not verbatim) KQL string literal's body `inner`
-/// (the text between its quotes), its backslash escapes read as the
-/// analysis reads them: `\n`, `\t`, `\r` are control characters, a
-/// backslash before any other character is that character, and a backslash
-/// at the end is itself.
-///
-/// Proved (#2927): no panic, and the value's bytes are `kql_value_from` of
-/// the body's; on a body with nothing bare under KQL's table it is the
-/// table's own reading (`lemma_kql_value_agrees`), so it reads
-/// `kql_string`'s literal back as its text (`lemma_kql_value_written`).
-/// Text between escapes is copied as the body's own bytes, one `push_str`
-/// per run.
-pub(crate) fn kql_body_value(inner: &str) -> (r: String)
-    ensures
-        vstd::utf8::encode_utf8(r@) == kql_value_from(inner.spec_bytes(), 0),
-{
-    let t = inner.as_bytes();
-    let len = t.len();
-    proof {
-        vstd::utf8::encode_utf8_valid_utf8(inner@);
-        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
-        assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
-        assert(vstd::utf8::is_char_boundary(t@, 0));
-    }
-    let mut out = String::with_capacity(len);
-    let mut i: usize = 0;
-    let mut run: usize = 0;
-    while i < len
-        invariant
-            t@ == inner.spec_bytes(),
-            len == t@.len(),
-            vstd::utf8::valid_utf8(t@),
-            run <= i <= len,
-            vstd::utf8::is_char_boundary(t@, run as int),
-            kql_value_from(t@, 0) == vstd::utf8::encode_utf8(out@) + t@.subrange(
-                run as int,
-                i as int,
-            ) + kql_value_from(t@, i as int),
-        decreases len - i,
-    {
-        if t[i] == b'\\' && i + 1 < len {
-            let ghost before = out@;
-            let plain = plain_run(inner, t, run, i);
-            out.push_str(plain);
-            proof {
-                vstd::utf8::encode_utf8_concat(before, plain@);
-                assert(out@ == before + plain@);
-                assert(plain.spec_bytes() == t@.subrange(run as int, i as int));
-                opentide_spec::lemma_ascii_char(t@, i as int);
-            }
-            let ghost flushed = out@;
-            let next = t[i + 1];
-            match control_char(next) {
-                Some(c) => {
-                    out.push(c);
-                    proof {
-                        vstd::utf8::encode_utf8_push(flushed, c);
-                        opentide_spec::lemma_encode_scalar(c);
-                        assert(vstd::utf8::encode_scalar(c as u32) =~= seq![kql_lenient(next)]);
-                        opentide_spec::lemma_ascii_char(t@, i + 1);
-                        assert(t@.subrange(i + 2, i + 2) =~= Seq::<u8>::empty());
-                        assert(kql_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@)
-                            + t@.subrange(i + 2, i + 2) + kql_value_from(t@, i + 2));
-                    }
-                    run = i + 2;
-                },
-                None => {
-                    // The byte after the backslash is itself: it starts the
-                    // next run, and the scan goes on after it.
-                    proof {
-                        assert(t@.subrange(i + 1, i + 2) =~= seq![next]);
-                        assert(kql_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@)
-                            + t@.subrange(i + 1, i + 2) + kql_value_from(t@, i + 2));
-                    }
-                    run = i + 1;
-                },
-            }
-            i += 2;
-        } else {
-            proof {
-                assert(vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i + 1)
-                    =~= vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i as int)
-                    + seq![t@[i as int]]);
-                assert(kql_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
-                    run as int,
-                    i + 1,
-                ) + kql_value_from(t@, i + 1));
-            }
-            i += 1;
-        }
-    }
-    let ghost before = out@;
-    let plain = plain_run(inner, t, run, len);
-    out.push_str(plain);
-    proof {
-        vstd::utf8::encode_utf8_concat(before, plain@);
-        assert(out@ == before + plain@);
-        assert(plain.spec_bytes() == t@.subrange(run as int, len as int));
-        assert(kql_value_from(t@, len as int) =~= Seq::<u8>::empty());
-        assert(vstd::utf8::encode_utf8(out@) =~= vstd::utf8::encode_utf8(before) + t@.subrange(
-            run as int,
-            len as int,
-        ) + Seq::<u8>::empty());
-    }
-    out
 }
 
 /// Bytes from `a` to `b` with no backslash among them are themselves in the

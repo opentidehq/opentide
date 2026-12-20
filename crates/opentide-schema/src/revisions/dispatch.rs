@@ -19,14 +19,6 @@
 //! `metadata.schema`, so the object still fails
 //! (`tests/oracle/objects_cases.toml`, `unknown-revision`).
 
-#![cfg_attr(
-    verus_keep_ghost,
-    expect(
-        missing_docs,
-        reason = "Verus adds an undocumented accessor for each enum variant's field"
-    )
-)]
-
 use serde::Serialize;
 use vstd::prelude::*;
 
@@ -40,6 +32,124 @@ use crate::objects::{
 use crate::tree::{Node, Value};
 use crate::{PathSegment, SchemaError};
 
+/// One Tide object, as the revision its `metadata.schema` names.
+#[verus_verify]
+#[derive(Debug, Clone, PartialEq)]
+pub enum TideObject {
+    /// `rule::1.0`.
+    RuleV1_0(Box<RuleV1_0>),
+    /// `rule::1.1`.
+    RuleV1_1(Box<RuleV1_1>),
+    /// `threat::1.0`.
+    ThreatV1_0(Box<ThreatVectorV1_0>),
+    /// `threat::1.1`.
+    ThreatV1_1(Box<ThreatVectorV1_1>),
+    /// `objective::1.0`.
+    ObjectiveV1_0(Box<ObjectiveV1_0>),
+    /// `objective::1.1`.
+    ObjectiveV1_1(Box<ObjectiveV1_1>),
+}
+
+/// What `metadata` is, as far as dispatch asks.
+#[verus_verify]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MetadataShape {
+    /// Absent, or `null`.
+    Absent,
+    /// There, and not a mapping.
+    NotAMapping,
+    /// A mapping.
+    Mapping,
+}
+
+/// Everything dispatch reads of a document, as the table of this module's
+/// doc asks it: the facts, not the document.
+#[verus_verify]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one column of the table above, which the proof reads as such"
+)]
+pub(crate) struct Probe {
+    /// The family has an object model: its newest revision is an object's.
+    pub has_model: bool,
+    /// What `metadata` is.
+    pub metadata: MetadataShape,
+    /// `metadata.schema` is absent, `null` or an empty string.
+    pub schema_missing: bool,
+    /// The identifier written is in the object registry.
+    pub registered: bool,
+    /// The identifier is of the expected family: a registered revision's
+    /// family, or, for one not registered, the family it parses to (`false`
+    /// when it does not parse).
+    pub in_family: bool,
+}
+
+/// Where dispatch sends a document: the rows of this module's table.
+#[verus_verify]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// [`Rejection::NoModel`]: the family has no object model.
+    NoModel,
+    /// [`Rejection::SchemaMissing`].
+    SchemaMissing,
+    /// [`Rejection::MetadataNotAMapping`].
+    MetadataNotAMapping,
+    /// [`Selection::Registered`].
+    Registered,
+    /// [`Rejection::OtherFamily`].
+    OtherFamily,
+    /// [`Selection::Unknown`].
+    UnknownRevision,
+    /// [`Rejection::Unknown`].
+    UnknownIdentifier,
+}
+
+/// Where `p` goes. Proved: total, and the table's rows, each as its own
+/// implication: every row is reached by exactly its facts.
+#[verus_spec(r =>
+    ensures
+        r == table(p),
+        !p.has_model ==> r is NoModel,
+        p.has_model && p.metadata is Absent ==> r is SchemaMissing,
+        p.has_model && p.metadata is NotAMapping ==> r is MetadataNotAMapping,
+        p.has_model && p.metadata is Mapping && p.schema_missing ==> r is SchemaMissing,
+        p.has_model && p.metadata is Mapping && !p.schema_missing && p.registered && p.in_family
+            ==> r is Registered,
+        p.has_model && p.metadata is Mapping && !p.schema_missing && p.registered && !p.in_family
+            ==> r is OtherFamily,
+        p.has_model && p.metadata is Mapping && !p.schema_missing && !p.registered && p.in_family
+            ==> r is UnknownRevision,
+        p.has_model && p.metadata is Mapping && !p.schema_missing && !p.registered
+            && !p.in_family ==> r is UnknownIdentifier,
+)]
+pub(crate) fn route(p: Probe) -> Route {
+    if p.has_model {
+        match p.metadata {
+            MetadataShape::Absent => Route::SchemaMissing,
+            MetadataShape::NotAMapping => Route::MetadataNotAMapping,
+            MetadataShape::Mapping => {
+                if p.schema_missing {
+                    Route::SchemaMissing
+                } else if p.registered {
+                    if p.in_family {
+                        Route::Registered
+                    } else {
+                        Route::OtherFamily
+                    }
+                } else if p.in_family {
+                    Route::UnknownRevision
+                } else {
+                    Route::UnknownIdentifier
+                }
+            }
+        }
+    } else {
+        Route::NoModel
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 // The models are plain data to the proofs: what a step does to a revision
@@ -80,75 +190,6 @@ pub struct ExObjectiveV1_0(ObjectiveV1_0);
 #[verifier::external_body]
 pub struct ExObjectiveV1_1(ObjectiveV1_1);
 
-/// One Tide object, as the revision its `metadata.schema` names.
-#[derive(Debug, Clone, PartialEq)]
-pub enum TideObject {
-    /// `rule::1.0`.
-    RuleV1_0(Box<RuleV1_0>),
-    /// `rule::1.1`.
-    RuleV1_1(Box<RuleV1_1>),
-    /// `threat::1.0`.
-    ThreatV1_0(Box<ThreatVectorV1_0>),
-    /// `threat::1.1`.
-    ThreatV1_1(Box<ThreatVectorV1_1>),
-    /// `objective::1.0`.
-    ObjectiveV1_0(Box<ObjectiveV1_0>),
-    /// `objective::1.1`.
-    ObjectiveV1_1(Box<ObjectiveV1_1>),
-}
-
-/// What `metadata` is, as far as dispatch asks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MetadataShape {
-    /// Absent, or `null`.
-    Absent,
-    /// There, and not a mapping.
-    NotAMapping,
-    /// A mapping.
-    Mapping,
-}
-
-/// Everything dispatch reads of a document, as the table of this module's
-/// doc asks it: the facts, not the document.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is one column of the table above, which the proof reads as such"
-)]
-pub(crate) struct Probe {
-    /// The family has an object model: its newest revision is an object's.
-    pub has_model: bool,
-    /// What `metadata` is.
-    pub metadata: MetadataShape,
-    /// `metadata.schema` is absent, `null` or an empty string.
-    pub schema_missing: bool,
-    /// The identifier written is in the object registry.
-    pub registered: bool,
-    /// The identifier is of the expected family: a registered revision's
-    /// family, or, for one not registered, the family it parses to (`false`
-    /// when it does not parse).
-    pub in_family: bool,
-}
-
-/// Where dispatch sends a document: the rows of this module's table.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Route {
-    /// [`Rejection::NoModel`]: the family has no object model.
-    NoModel,
-    /// [`Rejection::SchemaMissing`].
-    SchemaMissing,
-    /// [`Rejection::MetadataNotAMapping`].
-    MetadataNotAMapping,
-    /// [`Selection::Registered`].
-    Registered,
-    /// [`Rejection::OtherFamily`].
-    OtherFamily,
-    /// [`Selection::Unknown`].
-    UnknownRevision,
-    /// [`Rejection::Unknown`].
-    UnknownIdentifier,
-}
-
 /// The table of this module's doc, row for row, in the order the rows are
 /// tried.
 pub(crate) open spec fn table(p: Probe) -> Route {
@@ -170,45 +211,6 @@ pub(crate) open spec fn table(p: Probe) -> Route {
         Route::UnknownRevision
     } else {
         Route::UnknownIdentifier
-    }
-}
-
-/// Where `p` goes. Proved: total, and the table's rows, each as its own
-/// implication: every row is reached by exactly its facts.
-pub(crate) fn route(p: Probe) -> (r: Route)
-    ensures
-        r == table(p),
-        !p.has_model ==> r is NoModel,
-        p.has_model && p.metadata is Absent ==> r is SchemaMissing,
-        p.has_model && p.metadata is NotAMapping ==> r is MetadataNotAMapping,
-        p.has_model && p.metadata is Mapping && p.schema_missing ==> r is SchemaMissing,
-        p.has_model && p.metadata is Mapping && !p.schema_missing && p.registered && p.in_family
-            ==> r is Registered,
-        p.has_model && p.metadata is Mapping && !p.schema_missing && p.registered && !p.in_family
-            ==> r is OtherFamily,
-        p.has_model && p.metadata is Mapping && !p.schema_missing && !p.registered && p.in_family
-            ==> r is UnknownRevision,
-        p.has_model && p.metadata is Mapping && !p.schema_missing && !p.registered
-            && !p.in_family ==> r is UnknownIdentifier,
-{
-    if p.has_model {
-        match p.metadata {
-            MetadataShape::Absent => Route::SchemaMissing,
-            MetadataShape::NotAMapping => Route::MetadataNotAMapping,
-            MetadataShape::Mapping => {
-                if p.schema_missing {
-                    Route::SchemaMissing
-                } else if p.registered {
-                    if p.in_family { Route::Registered } else { Route::OtherFamily }
-                } else if p.in_family {
-                    Route::UnknownRevision
-                } else {
-                    Route::UnknownIdentifier
-                }
-            },
-        }
-    } else {
-        Route::NoModel
     }
 }
 

@@ -16,6 +16,8 @@
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead (its
 //! `cli` feature).
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 pub mod app;
 pub mod catalog;
 pub mod commands;

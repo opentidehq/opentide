@@ -23,22 +23,22 @@ use vstd::prelude::*;
 // The text's span of a span of the text with a prefix before it, proved with
 // Verus (#2644): inside the text, and in order when the span is. A normal
 // build erases the specs and proofs.
-verus! {
-
 /// `start..end`, a span of the text with `prefix` bytes before it, as a span
 /// of the text of `len` bytes: the prefix taken off, clamped to the text.
-fn in_text(prefix: usize, len: usize, start: usize, end: usize) -> (r: (usize, usize))
+#[verus_spec(r =>
     ensures
         r.0 <= len,
         r.1 <= len,
         start <= end ==> r.0 <= r.1,
         prefix <= start <= prefix + len ==> r.0 == start - prefix,
         prefix <= end <= prefix + len ==> r.1 == end - prefix,
-{
-    (start.saturating_sub(prefix).min(len), end.saturating_sub(prefix).min(len))
+)]
+fn in_text(prefix: usize, len: usize, start: usize, end: usize) -> (usize, usize) {
+    (
+        start.saturating_sub(prefix).min(len),
+        end.saturating_sub(prefix).min(len),
+    )
 }
-
-} // verus!
 
 #[expect(
     clippy::expect_used,

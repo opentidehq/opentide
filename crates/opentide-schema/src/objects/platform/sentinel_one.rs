@@ -35,6 +35,66 @@ pub fn window_minutes(timespan: &str) -> Option<i64> {
     positive_minutes(count.trim().as_bytes(), hours)
 }
 
+/// [`window_minutes`] of a trimmed count: never a window of zero or fewer
+/// minutes, and never an overflow.
+#[verus_spec(r => ensures r == minutes_of(count@, hours), r is Some ==> r->Some_0 > 0)]
+pub fn positive_minutes(count: &[u8], hours: bool) -> Option<i64> {
+    let digits = if !count.is_empty() && count[0] == b'+' {
+        &count[1..]
+    } else {
+        count
+    };
+    proof! { assert(digits@ == positive_i64_digits(count@)); }
+    if digits.is_empty() {
+        return None;
+    }
+    let mut value: i64 = 0;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= digits.len(),
+            digits@ == positive_i64_digits(count@),
+            forall|j: int| 0 <= j < i ==> is_digit(#[trigger] digits@[j]),
+            value == decimal(digits@.take(i as int)),
+        decreases digits.len() - i,
+    ))]
+    while i < digits.len() {
+        let b = digits[i];
+        let d = match b {
+            b'0'..=b'9' => i64::from(b - b'0'),
+            _ => {
+                proof! { assert(!is_digit(digits@[i as int])); }
+                return None;
+            }
+        };
+        proof! { assert(digits@.take(i + 1).drop_last() == digits@.take(i as int)); }
+        // Past `i64::MAX` the count is no `i64`, and no more digits bring it back.
+        if value > (i64::MAX - d) / 10 {
+            proof! {
+                if forall|j: int| 0 <= j < digits@.len() ==> is_digit(#[trigger] digits@[j]) {
+                    lemma_decimal_prefix(digits@, i + 1);
+                }
+            }
+            return None;
+        }
+        value = value * 10 + d;
+        i += 1;
+    }
+    proof! { assert(digits@.take(digits.len() as int) == digits@); }
+    if value == 0 {
+        return None;
+    }
+    let factor: i64 = if hours { 60 } else { 1 };
+    let minutes = value.checked_mul(factor);
+    proof! {
+        if hours {
+            assert(decimal(digits@) * 60nat == value * 60);
+        }
+    }
+    minutes
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// `count` as `i64` reads it, when positive: an optional `+`, then one ASCII
@@ -63,71 +123,6 @@ pub open spec fn minutes_of(count: Seq<u8>, hours: bool) -> Option<i64> {
     } else {
         None
     }
-}
-
-/// [`window_minutes`] of a trimmed count: never a window of zero or fewer
-/// minutes, and never an overflow.
-pub fn positive_minutes(count: &[u8], hours: bool) -> (r: Option<i64>)
-    ensures
-        r == minutes_of(count@, hours),
-        r is Some ==> r->Some_0 > 0,
-{
-    let digits = if !count.is_empty() && count[0] == b'+' {
-        &count[1..]
-    } else {
-        count
-    };
-    assert(digits@ == positive_i64_digits(count@));
-    if digits.is_empty() {
-        return None;
-    }
-    let mut value: i64 = 0;
-    let mut i = 0;
-    while i < digits.len()
-        invariant
-            0 <= i <= digits.len(),
-            digits@ == positive_i64_digits(count@),
-            forall|j: int| 0 <= j < i ==> is_digit(#[trigger] digits@[j]),
-            value == decimal(digits@.take(i as int)),
-        decreases digits.len() - i,
-    {
-        let b = digits[i];
-        let d = match b {
-            b'0'..=b'9' => i64::from(b - b'0'),
-            _ => {
-                assert(!is_digit(digits@[i as int]));
-                return None;
-            },
-        };
-        assert(digits@.take(i + 1).drop_last() == digits@.take(i as int));
-        // Past `i64::MAX` the count is no `i64`, and no more digits bring it back.
-        if value > (i64::MAX - d) / 10 {
-            proof {
-                if forall|j: int| 0 <= j < digits@.len() ==> is_digit(#[trigger] digits@[j]) {
-                    lemma_decimal_prefix(digits@, i + 1);
-                }
-            }
-            return None;
-        }
-        value = value * 10 + d;
-        i += 1;
-    }
-    assert(digits@.take(digits.len() as int) == digits@);
-    if value == 0 {
-        return None;
-    }
-    let factor: i64 = if hours {
-        60
-    } else {
-        1
-    };
-    let minutes = value.checked_mul(factor);
-    proof {
-        if hours {
-            assert(decimal(digits@) * 60nat == value * 60);
-        }
-    }
-    minutes
 }
 
 /// A count of ASCII digits is at least the count of any prefix.

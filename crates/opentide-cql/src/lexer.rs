@@ -130,8 +130,6 @@ impl Punct {
     }
 }
 
-verus! {
-
 // The memo and the scans it saves are proved with Verus (#2639,
 // `.agents/skills/verus/SKILL.md`), over the source's bytes: each scan the
 // memo guards returns exactly what the scan without the memo returns (the
@@ -147,6 +145,7 @@ verus! {
 /// Where a scan for a closing delimiter already failed: every later start of the same kind
 /// fails too (the scan from there walks the same characters), so it is not repeated, which
 /// would make a source of unterminated openers quadratic.
+#[verus_verify]
 #[derive(Clone, Copy, Debug)]
 struct Memo {
     /// No `*/` follows a `/*` from here on.
@@ -157,9 +156,800 @@ struct Memo {
     class: (usize, usize),
 }
 
+#[verus_verify]
 impl Memo {
-    const NONE: Self = Self { block: usize::MAX, string: usize::MAX, class: (usize::MAX, 0) };
+    const NONE: Self = Self {
+        block: usize::MAX,
+        string: usize::MAX,
+        class: (usize::MAX, 0),
+    };
 }
+
+/// Counts a character the scanner read, in a test build (`SCANNED`): it
+/// runs where `scan_word` adds one to its ghost count, so the test count is
+/// the driver's `scanned`. Claims nothing.
+#[verus_verify(external_body)]
+#[inline]
+fn count_scanned() {
+    #[cfg(test)]
+    SCANNED.with(|n| n.set(n.get() + 1));
+}
+
+/// Counts `n` bytes read, in a test build (`READS`). Claims nothing.
+#[verus_verify(external_body)]
+#[inline]
+fn count_reads(n: usize) {
+    #[cfg(test)]
+    READS.with(|reads| reads.set(reads.get() + n));
+    #[cfg(not(test))]
+    let _ = n;
+}
+
+/// CQL's string for the toolkit's quote scanner (#2917): `"`, a backslash
+/// taking the byte after it whatever it is, and no byte that stops it.
+#[verus_verify]
+pub(crate) const RULE: QuoteRule = QuoteRule {
+    delim: 0x22,
+    escape: Escape::Backslash,
+    stops: ByteSet(0),
+    unescaped: ByteSet(0),
+};
+
+/// The raw rowan kind of `kind`. Claims nothing: the tiling holds whatever
+/// kind a lexeme has.
+#[verus_verify(external_body)]
+fn raw(kind: K) -> rowan::SyntaxKind {
+    kind.raw()
+}
+
+/// Pushes a lexeme of `kind` over `start..end` of the source
+/// (`opentide_parse::push_lexeme`, the trusted edge of every proved lexer).
+#[verus_spec(
+    ensures
+        final(out)@.len() == old(out)@.len() + 1,
+        final(out)@.drop_last() == old(out)@,
+        lexeme_span(final(out)@.last()) == (start as int, end as int),
+)]
+fn emit(out: &mut Vec<Lexeme>, kind: K, start: usize, end: usize) {
+    push_lexeme(out, raw(kind), start, end);
+}
+
+/// The fixed token at `start`: logos's longest match of the punctuation, its
+/// kind and end. Trusted: logos's lexer is outside the proof; every token it
+/// matches is non-empty ASCII text, so it ends on a char boundary inside the
+/// source (docs/internal/proofs.md).
+///
+/// Trusted too, for the work bound (#2711): `Punct` is fixed text, no regex,
+/// and its longest token is `<=>`, three bytes, so logos's DFA reads at most
+/// three bytes from `start`, matched or not, and never looks past them; the
+/// caller charges three to `reads` for each call. It is the CQL lexer's only
+/// logos scan, and it is not resumed: where it matches nothing, the driver
+/// reads the one character itself and moves past it (an `ERROR_TOKEN`), so a
+/// failed match costs its three bytes once, paid by that character.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(t) ==> start < t.1 <= s.spec_bytes().len() && forall|j: int|
+            start <= j < t.1 ==> #[trigger] s.spec_bytes()[j] < 0x80u8,
+)]
+fn punct_at(s: &str, start: usize) -> Option<(K, usize)> {
+    let mut punct = Punct::lexer(s.get(start..).unwrap_or(""));
+    match punct.next() {
+        Some(Ok(p)) => Some((p.kind(), start + punct.span().end)),
+        _ => None,
+    }
+}
+
+// ---- Characters ----------------------------------------------------------------------------
+
+/// The characters `skip_while` keeps: the scanners' classes.
+#[verus_verify]
+#[derive(Clone, Copy)]
+enum Keep {
+    /// Whitespace.
+    Space,
+    /// ASCII digits.
+    Digit,
+    /// ASCII letters.
+    Alpha,
+    /// Field characters (`is_field_char`).
+    Field,
+    /// A parameter's name: field characters and `-`.
+    FieldDash,
+    /// A saved query's name and an expression pattern's body: field
+    /// characters, `* + - /` and `:`.
+    FieldPattern,
+}
+
+/// The length of `s` in bytes.
+#[expect(
+    clippy::needless_as_bytes,
+    reason = "Verus bounds a slice's length, not a str's"
+)]
+#[verus_spec(r => ensures r == s.spec_bytes().len())]
+fn text_len(s: &str) -> usize {
+    s.as_bytes().len()
+}
+
+/// `c` is whitespace.
+#[verus_spec(r => ensures r ==> c < 0x80u8, r == space(c))]
+fn is_space(c: u8) -> bool {
+    c == b' ' || c == b'\t' || c == b'\n' || c == b'\r' || c == 0x0Cu8
+}
+
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads comparisons, not ranges"
+)]
+#[verus_spec(r => ensures r ==> c < 0x80u8, r == (0x30u8 <= c && c <= 0x39u8))]
+fn is_digit(c: u8) -> bool {
+    b'0' <= c && c <= b'9'
+}
+
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads comparisons, not ranges"
+)]
+#[verus_spec(r => ensures r ==> c < 0x80u8, r == alpha(c))]
+fn is_alpha(c: u8) -> bool {
+    (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z')
+}
+
+#[verus_spec(r => ensures r ==> c < 0x80u8, r == ident(c))]
+fn is_ident(c: u8) -> bool {
+    is_alpha(c) || is_digit(c) || c == b'_'
+}
+
+/// The characters a pattern adds to the field characters (`:` is handled apart).
+#[verus_spec(r => ensures r ==> c < 0x80u8, r == pattern_only(c))]
+fn is_pattern_only(c: u8) -> bool {
+    c == b'*' || c == b'+' || c == b'-' || c == b'/'
+}
+
+/// An ASCII field character (`is_scan_char` below U+0080).
+#[verus_spec(r => ensures r ==> c < 0x80u8, r == ascii_scan(c))]
+fn is_ascii_scan(c: u8) -> bool {
+    c == b'#'
+        || c == b'%'
+        || c == b'&'
+        || c == b'.'
+        || c == b'@'
+        || c == b'^'
+        || c == b'~'
+        || c == b'\\'
+        || is_ident(c)
+}
+
+// ---- The scanner ---------------------------------------------------------------------------
+
+/// What the grammar accepts next.
+#[verus_verify]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// A step or a filter starts, or one follows another: free text, a call and an assignment
+    /// are all valid.
+    Step,
+    /// After an assignment with no pipe: only a call or another assignment may follow (a filter
+    /// there would make `x := a - 1` read `x := a` and the free text `- 1`).
+    AfterAssign,
+    /// A `match` guard: a pattern, a regex, a parameter or a call.
+    Guard,
+    /// After `=`, `!=` or `like`, and in saved-query arguments: a value.
+    Value,
+    /// After `<`, `<=`, `>` or `>=`: a number, a string or a parameter.
+    Cmp,
+    /// After `<=>` of a link constraint: a field.
+    Link,
+    /// The name of a parameter in `?{name=default}`.
+    PName,
+    /// An operand of an expression; `elem` when an assignment may start too (an array element).
+    Operand { elem: bool },
+    /// An operator, a separator or a closing bracket.
+    After,
+    /// The name of a saved-query argument.
+    ArgName,
+}
+
+/// What an open bracket is.
+#[verus_verify]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Frame {
+    /// A group of filters.
+    ParenFilter,
+    /// A group in an expression.
+    ParenExpr,
+    /// The arguments of a function call.
+    Func,
+    /// The arguments of a saved query.
+    Saved,
+    /// `case { ... }`.
+    Case,
+    /// `field match { ... }`.
+    Match,
+    /// `{ pipeline }` in an expression.
+    Subquery,
+    /// `?{name=default}`.
+    Param,
+    /// `[ ... ]`.
+    Brack,
+    /// The value of an assignment, which ends where no operator follows.
+    Rhs,
+}
+
+/// A bracket and the mode that follows its close.
+#[verus_verify]
+#[derive(Clone, Copy, Debug)]
+struct Open {
+    frame: Frame,
+    ret: Mode,
+}
+
+/// The last token, for the few places that look back.
+#[verus_verify]
+#[derive(Clone, Copy, Debug)]
+struct Prev {
+    kind: K,
+    end: usize,
+    is_match: bool,
+    saved_name: bool,
+}
+
+/// What the scanner may return where it is called.
+#[verus_verify]
+#[derive(Clone, Copy, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the scanner's four valid symbols"
+)]
+struct Flags {
+    free: bool,
+    value: bool,
+    function: bool,
+    assign: bool,
+}
+
+/// The shape of the word `scan` reads: an identifier, `ident:ident`, or anything else.
+#[verus_verify]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    Ident1,
+    Colon,
+    Ident2,
+    Other,
+}
+
+/// `c` in ASCII lower case.
+#[verus_verify]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads comparisons, not ranges"
+)]
+fn lower(c: u8) -> u8 {
+    if b'A' <= c && c <= b'Z' { c + 32 } else { c }
+}
+
+// ---- The driver ----------------------------------------------------------------------------
+
+/// The bytes the scans read for each byte the driver moves past (#2711), but
+/// what the fronts pay for: each step of the driver reads a few bytes, and
+/// what each scan reads of its token, a few times over.
+#[verus_verify]
+pub const WORK_K: u64 = 68;
+
+/// The bytes the scans read for each byte of the source, at most (#2711):
+/// `WORK_K`; three bytes for each character the scanner reads, which are at
+/// most three a byte and one (`Driver::paid`); and what the fronts can move,
+/// weighed, at most 21 a byte and 21 (`Driver::fronts`). A source of one byte
+/// or more absorbs the constants: `68 + 9 + 21 + 24 = 122`.
+#[verus_verify]
+pub const WORK_C: u64 = WORK_K + 54;
+
+/// Lexes `source`: every byte is in exactly one lexeme (`tiled`).
+#[verus_spec(r => ensures tiled(r@, source.spec_bytes()))]
+pub fn lex(source: &str) -> Vec<Lexeme> {
+    proof_decl! { let tracked mut reads: Ghost<int> = Ghost(0); }
+    proof_with! { Tracked(&mut reads) }
+    lex_reading(source)
+}
+
+/// The lexemes of `source`, as `lex` returns them: they tile it, and the
+/// bytes every scan of the run read, added to `reads`, are at most `WORK_C`
+/// for each byte of the source (#2711). The whole run is here: the driver
+/// has no post-pass.
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    ensures
+        tiled(r@, source.spec_bytes()),
+        final(reads)@ <= old(reads)@ + WORK_C * source.spec_bytes().len(),
+)]
+fn lex_reading(source: &str) -> Vec<Lexeme> {
+    let driver = lex_driver(source);
+    proof! {
+        *reads = Ghost(reads@ + driver.work(source).reads);
+    }
+    driver.out
+}
+
+#[verus_verify]
+impl Driver {
+    #[verus_spec(
+        requires
+            old(self).wf(s),
+            old(self).paid(s),
+            old(self).shape(s),
+            old(self).reads@ <= 3 * old(self).scanned@ + WORK_K * old(self).pos + old(
+                self,
+            ).fronts(s),
+        ensures
+            final(self).wf(s),
+            final(self).pos == s.spec_bytes().len(),
+            final(self).paid(s),
+            final(self).reads@ <= 3 * final(self).scanned@ + WORK_K * final(self).pos + final(self).fronts(s),
+            s.spec_bytes().len() == 0 ==> final(self).reads@ == old(self).reads@,
+    )]
+    fn run(&mut self, s: &str) {
+        let len = text_len(s);
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                len == s.spec_bytes().len(),
+                self.wf(s),
+                self.paid(s),
+                self.shape(s),
+                self.reads@ <= 3 * self.scanned@ + WORK_K * self.pos + self.fronts(s),
+                len == 0 ==> self.reads@ == old(self).reads@,
+            decreases len - self.pos,
+        ))]
+        while self.pos < len {
+            proof_decl! { let ghost before = *self; }
+            if self.trivia(s) {
+                proof! {
+                    // Trivia starts on no field or pattern character: the
+                    // reads end at `pos` or one past it.
+                    let b = s.spec_bytes();
+                    let p = before.pos as int;
+                    assert(field_w(b, p) == 0);
+                    assert(run_end(b, p) == p);
+                    assert(!colon_run(b, p));
+                    assert(b[p] != 0x2Fu8 ==> prun(b, p) == p);
+                    lemma_spent_step(before, *self, s, 3, 4);
+                }
+                continue;
+            }
+            proof_decl! { let ghost mid = *self; }
+            if matches!(self.mode, Mode::After) {
+                self.settle(s);
+            }
+            proof_decl! { let ghost settled = *self; }
+            self.token(s);
+            proof! {
+                lemma_spent_chain(before, mid, settled, s, 3, 4, 0, 2, 3);
+                lemma_spent_chain(before, settled, *self, s, 3, 6, 20, 41, 20);
+                lemma_spent_step(before, *self, s, 20, 47);
+            };
+        }
+    }
+
+    fn top(&self) -> Option<Frame> {
+        let n = self.stack.len();
+        if n == 0 {
+            None
+        } else {
+            Some(self.stack[n - 1].frame)
+        }
+    }
+
+    #[verus_spec(r =>
+        ensures
+            r.free || r.value <==> pattern_mode(self.mode),
+            r.free || r.value || r.function || r.assign ==> !(self.mode is Cmp) && !(
+            self.mode is After),
+    )]
+    fn flags(&self) -> Flags {
+        let none = Flags {
+            free: false,
+            value: false,
+            function: false,
+            assign: false,
+        };
+        match self.mode {
+            Mode::Step => Flags {
+                free: true,
+                value: false,
+                function: true,
+                assign: true,
+            },
+            Mode::Guard => Flags {
+                free: true,
+                value: false,
+                function: true,
+                assign: false,
+            },
+            Mode::AfterAssign => Flags {
+                free: false,
+                value: false,
+                function: true,
+                assign: true,
+            },
+            Mode::Value | Mode::PName => Flags {
+                value: true,
+                ..none
+            },
+            Mode::Operand { elem } => Flags {
+                function: true,
+                assign: elem,
+                ..none
+            },
+            Mode::Cmp | Mode::Link | Mode::After | Mode::ArgName => none,
+        }
+    }
+
+    /// The mode after a value in the current mode.
+    #[verus_spec(
+        ensures
+            final(self).kept(old(self)),
+            (old(self).mode is Step || old(self).mode is Guard || old(self).mode is Value) ==> (
+            final(self).mode is Step || final(self).mode is After),
+    )]
+    fn after_atom(&mut self) {
+        self.mode = self.after_atom_mode();
+    }
+
+    #[verus_spec(r =>
+        ensures
+            (self.mode is Step || self.mode is Guard || self.mode is Value) ==> (r is Step
+                || r is After),
+    )]
+    fn after_atom_mode(&self) -> Mode {
+        match self.mode {
+            Mode::Step | Mode::Guard | Mode::Cmp | Mode::Link => Mode::Step,
+            Mode::AfterAssign => Mode::AfterAssign,
+            Mode::Value => match self.top() {
+                Some(Frame::Saved | Frame::Param) => Mode::After,
+                _ => Mode::Step,
+            },
+            Mode::PName | Mode::Operand { .. } | Mode::ArgName | Mode::After => Mode::After,
+        }
+    }
+
+    /// The token at `self.pos`, after the scanner's answer, `scanned`.
+    #[verus_spec(
+        requires
+            old(self).wf(s),
+            old(self).pos < s.spec_bytes().len(),
+            scanned matches Some(t) ==> old(self).pos < t.1 <= s.spec_bytes().len()
+                && is_char_boundary(s.spec_bytes(), t.1 as int),
+        ensures
+            final(self).wf(s),
+            final(self).pos > old(self).pos,
+            scanned matches Some(t) ==> final(self).pos == t.1,
+            scanned is None && field_w(s.spec_bytes(), old(self).pos as int) > 0 && !(old(
+                self,
+            ).mode is Cmp) && !(old(self).mode is After) ==> final(self).pos >= run_end(
+                s.spec_bytes(),
+                old(self).pos as int,
+            ),
+            s.spec_bytes()[old(self).pos as int] != 0x2Fu8 ==> final(self).same_reads(old(self)),
+            s.spec_bytes()[old(self).pos as int] == 0x2Fu8 && old(self).paid(s) && old(
+                self,
+            ).front@ <= old(self).pos + 1 ==> final(self).paid(s) && final(self).shape(s),
+            final(self).f_sp@ == old(self).f_sp@,
+            final(self).spent(old(self), s, 20, 32),
+    )]
+    fn lexeme(&mut self, s: &str, scanned: Option<(K, usize)>, was_field: bool) {
+        let start = self.pos;
+        proof_decl! { let ghost l0 = *self; }
+        if let Some((kind, end)) = scanned {
+            self.scanned_token(s, kind, end);
+            return;
+        }
+        if self.atom(s, was_field) {
+            return;
+        }
+        proof_decl! { let ghost l1 = *self; }
+        self.fixed(s, start, was_field);
+        proof! {
+            lemma_spent_chain(l0, l1, *self, s, 0, 14, 6, 10, 20);
+        };
+    }
+
+    /// The token the scanner returned, `kind` to `end`.
+    #[verus_spec(
+        requires
+            old(self).wf(s),
+            old(self).pos < end <= s.spec_bytes().len(),
+            is_char_boundary(s.spec_bytes(), end as int),
+        ensures
+            final(self).wf(s),
+            final(self).pos == end,
+            final(self).same_reads(old(self)),
+            final(self).f_sp@ == old(self).f_sp@,
+            final(self).spent(old(self), s, 1, 0),
+    )]
+    fn scanned_token(&mut self, s: &str, kind: K, end: usize) {
+        proof_decl! { let ghost l0 = *self; }
+        match kind {
+            K::FUNCTION_NAME_TOKEN => {
+                self.call_ret = if matches!(self.mode, Mode::Step | Mode::Guard | Mode::AfterAssign)
+                {
+                    Mode::Step
+                } else {
+                    Mode::After
+                };
+                self.push(s, kind, end);
+            }
+            // The field of an assignment: `:=` follows.
+            K::ASSIGN_FIELD_TOKEN => {
+                self.push(s, kind, end);
+                if matches!(self.mode, Mode::Operand { .. }) {
+                    self.mode = Mode::After;
+                }
+            }
+            K::PATTERN => {
+                self.push(s, kind, end);
+                self.after_atom();
+                self.calls_ok = false;
+            }
+            _ => self.push(s, kind, end),
+        }
+        proof! {
+            lemma_spent_of(l0, *self, s, 1, 0);
+        };
+    }
+
+    /// A fixed token, and what it does to the mode and the brackets.
+    #[verus_spec(
+        requires
+            old(self).wf(s),
+            old(self).pos < end <= s.spec_bytes().len(),
+            is_char_boundary(s.spec_bytes(), end as int),
+        ensures
+            final(self).wf(s),
+            final(self).pos >= end,
+            final(self).same_reads(old(self)),
+            final(self).f_sp@ == old(self).f_sp@,
+            final(self).spent(old(self), s, 6, 7),
+    )]
+    fn punct(&mut self, s: &str, kind: K, end: usize) {
+        proof! {
+            reveal(Driver::fronts);
+        }
+        let start = self.pos;
+        let prev = self.prev;
+        let mode = if matches!(self.mode, Mode::AfterAssign) {
+            Mode::Step
+        } else {
+            self.mode
+        };
+        let value_ret = self.after_atom_mode();
+        self.push(s, kind, end);
+        match kind {
+            K::L_PAREN | K::L_BRACK | K::L_BRACE | K::QUESTION_L_BRACE => {
+                self.punct_open(kind, prev, start == prev.end, mode, value_ret);
+            }
+            _ => self.punct_other(s, kind, mode),
+        }
+    }
+
+    /// An opening bracket: which frame it opens, and the mode inside and after it.
+    #[verus_spec(ensures final(self).kept(old(self)))]
+    fn punct_open(&mut self, kind: K, prev: Prev, adjacent: bool, mode: Mode, value_ret: Mode) {
+        match kind {
+            K::L_PAREN => {
+                if prev.saved_name && adjacent {
+                    self.open(Frame::Saved, Mode::Step, Mode::ArgName);
+                } else if matches!(prev.kind, K::FUNCTION_NAME_TOKEN) && adjacent {
+                    let ret = self.call_ret;
+                    self.open(Frame::Func, ret, Mode::Operand { elem: false });
+                } else if matches!(mode, Mode::Operand { .. }) {
+                    self.open(Frame::ParenExpr, Mode::After, Mode::Operand { elem: false });
+                } else {
+                    self.open(Frame::ParenFilter, Mode::Step, Mode::Step);
+                }
+            }
+            K::L_BRACK => {
+                let ret = match mode {
+                    Mode::Step | Mode::Guard => Mode::Step,
+                    Mode::Value => value_ret,
+                    _ => Mode::After,
+                };
+                self.open(Frame::Brack, ret, Mode::Operand { elem: true });
+            }
+            K::L_BRACE => match mode {
+                Mode::Operand { .. } | Mode::After => {
+                    self.open(Frame::Subquery, Mode::After, Mode::Step);
+                }
+                _ => {
+                    if prev.is_match {
+                        self.open(Frame::Match, Mode::Step, Mode::Guard);
+                    } else {
+                        self.open(Frame::Case, Mode::Step, Mode::Step);
+                    }
+                }
+            },
+            _ => self.open(Frame::Param, value_ret, Mode::PName),
+        }
+    }
+
+    /// Every other fixed token: separators, closers and operators.
+    #[verus_spec(
+        requires
+            old(self).wf(s),
+        ensures
+            final(self).wf(s),
+            final(self).pos >= old(self).pos,
+            final(self).same_reads(old(self)),
+            final(self).f_sp@ == old(self).f_sp@,
+            final(self).spent(old(self), s, 6, 7),
+    )]
+    fn punct_other(&mut self, s: &str, kind: K, mode: Mode) {
+        proof! {
+            reveal(Driver::fronts);
+        }
+        match kind {
+            K::QUESTION => self.parameter(s),
+            K::DOLLAR => {
+                if matches!(mode, Mode::Step) {
+                    self.saved_query(s);
+                }
+            }
+            K::R_PAREN | K::R_BRACK | K::R_BRACE => self.close(kind),
+            K::PIPE => {
+                self.pop_rhs();
+                self.mode = Mode::Step;
+                self.calls_ok = true;
+            }
+            K::BANG => self.calls_ok = false,
+            K::SEMI => {
+                self.pop_rhs();
+                self.calls_ok = true;
+                self.mode = if matches!(self.top(), Some(Frame::Match)) {
+                    Mode::Guard
+                } else {
+                    Mode::Step
+                };
+            }
+            K::COMMA => {
+                self.pop_rhs();
+                self.mode = match self.top() {
+                    Some(Frame::Func) => Mode::Operand { elem: false },
+                    Some(Frame::Brack) => Mode::Operand { elem: true },
+                    Some(Frame::Saved) => Mode::ArgName,
+                    _ => Mode::Step,
+                };
+            }
+            K::EQ | K::NOT_EQ => {
+                let saved = matches!(self.top(), Some(Frame::Saved | Frame::Param));
+                self.mode = match mode {
+                    Mode::Step => Mode::Value,
+                    Mode::After => {
+                        if saved && matches!(kind, K::EQ) {
+                            Mode::Value
+                        } else {
+                            Mode::Operand { elem: false }
+                        }
+                    }
+                    _ => mode,
+                };
+            }
+            K::COLON_EQ => match mode {
+                Mode::Step => {
+                    self.open(Frame::Rhs, Mode::AfterAssign, Mode::Operand { elem: false });
+                }
+                Mode::After => self.open(Frame::Rhs, Mode::After, Mode::Operand { elem: false }),
+                _ => {}
+            },
+            K::LT | K::LT_EQ | K::GT | K::GT_EQ => {
+                self.mode = match mode {
+                    Mode::Step => Mode::Cmp,
+                    Mode::After => Mode::Operand { elem: false },
+                    _ => mode,
+                };
+            }
+            K::EQ_EQ
+            | K::LT_EQ_GT
+            | K::PLUS
+            | K::MINUS
+            | K::STAR
+            | K::SLASH
+            | K::PERCENT
+            | K::COLON => {
+                if matches!(kind, K::LT_EQ_GT) && matches!(mode, Mode::Step) {
+                    self.mode = Mode::Link;
+                } else if matches!(mode, Mode::After) {
+                    self.mode = Mode::Operand { elem: false };
+                }
+            }
+            K::EQ_TILDE => self.mode = Mode::Step,
+            K::FAT_ARROW => {
+                self.mode = Mode::Step;
+                self.calls_ok = true;
+            }
+            _ => {}
+        }
+    }
+
+    #[verus_spec(ensures final(self).kept(old(self)))]
+    fn open(&mut self, frame: Frame, ret: Mode, mode: Mode) {
+        self.stack.push(Open { frame, ret });
+        self.mode = mode;
+        // A group of filters holds filters; a body holds steps.
+        self.calls_ok = !matches!(frame, Frame::ParenFilter);
+    }
+
+    #[verus_spec(ensures final(self).kept(old(self)))]
+    fn pop_rhs(&mut self) {
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.kept(old(self)),
+            decreases self.stack@.len(),
+        ))]
+        while matches!(self.top(), Some(Frame::Rhs)) {
+            if self.stack.pop().is_none() {
+                break;
+            }
+        }
+    }
+
+    #[verus_spec(ensures final(self).kept(old(self)))]
+    fn close(&mut self, kind: K) {
+        self.pop_rhs();
+        let closes = match self.top() {
+            Some(frame) => closes(kind, frame),
+            None => false,
+        };
+        if closes {
+            if let Some(open) = self.stack.pop() {
+                self.mode = open.ret;
+                // A call, a saved query, a stats shorthand or a body is a step; a group is a
+                // filter.
+                self.calls_ok = !matches!(open.frame, Frame::ParenFilter | Frame::Param);
+            }
+        } else if self.stack.is_empty() {
+            self.mode = Mode::Step;
+        }
+    }
+}
+
+/// `found`, or `kind` to `end` when it is longer.
+#[verus_spec(r =>
+    ensures
+        r is Some,
+        r->Some_0.1 == end || (found is Some && r->Some_0.1 == found->Some_0.1),
+        r->Some_0.1 >= end,
+        found matches Some(f) ==> r->Some_0.1 >= f.1,
+)]
+fn longer(found: Option<(K, usize)>, kind: K, end: usize) -> Option<(K, usize)> {
+    match found {
+        Some(best) => {
+            if best.1 >= end {
+                Some(best)
+            } else {
+                Some((kind, end))
+            }
+        }
+        None => Some((kind, end)),
+    }
+}
+
+/// Whether a closing `kind` closes `frame`.
+#[verus_verify]
+fn closes(kind: K, frame: Frame) -> bool {
+    match kind {
+        K::R_PAREN => matches!(
+            frame,
+            Frame::ParenFilter | Frame::ParenExpr | Frame::Func | Frame::Saved
+        ),
+        K::R_BRACK => matches!(frame, Frame::Brack),
+        _ => matches!(
+            frame,
+            Frame::Case | Frame::Match | Frame::Subquery | Frame::Param
+        ),
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The end of a string's body from `j`, after its opening quote: the index
 /// after the closing `"`, a `\` escaping the byte after it; `None` when the
@@ -525,35 +1315,6 @@ fn add_reads(reads: &mut Ghost<int>, n: usize)
     count_reads(n);
     *reads = Ghost(reads@ + n as int);
 }
-
-/// Counts a character the scanner read, in a test build (`SCANNED`): it
-/// runs where `scan_word` adds one to its ghost count, so the test count is
-/// the driver's `scanned`. Claims nothing.
-#[verifier::external_body]
-#[inline]
-fn count_scanned() {
-    #[cfg(test)]
-    SCANNED.with(|n| n.set(n.get() + 1));
-}
-
-/// Counts `n` bytes read, in a test build (`READS`). Claims nothing.
-#[verifier::external_body]
-#[inline]
-fn count_reads(n: usize) {
-    #[cfg(test)]
-    READS.with(|reads| reads.set(reads.get() + n));
-    #[cfg(not(test))]
-    let _ = n;
-}
-
-/// CQL's string for the toolkit's quote scanner (#2917): `"`, a backslash
-/// taking the byte after it whatever it is, and no byte that stops it.
-pub(crate) const RULE: QuoteRule = QuoteRule {
-    delim: 0x22,
-    escape: Escape::Backslash,
-    stops: ByteSet(0),
-    unescaped: ByteSet(0),
-};
 
 /// [`RULE`] is one the kernel scans by, and its sets are empty.
 proof fn lemma_rule()
@@ -1149,10 +1910,6 @@ fn regex_body_end(s: &str, i: usize, memo: &mut Memo, reads: &mut Ghost<int>) ->
     }
 }
 
-} // verus!
-
-verus! {
-
 // The driver is proved with Verus too (#2639): every position it moves to is
 // a char boundary of the source, every lexeme it emits starts where the last
 // one ended and ends after it starts, and the last ends at the source's end,
@@ -1165,70 +1922,6 @@ verus! {
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
 pub struct ExSyntaxKind(K);
-
-/// The raw rowan kind of `kind`. Claims nothing: the tiling holds whatever
-/// kind a lexeme has.
-#[verifier::external_body]
-fn raw(kind: K) -> rowan::SyntaxKind {
-    kind.raw()
-}
-
-/// Pushes a lexeme of `kind` over `start..end` of the source
-/// (`opentide_parse::push_lexeme`, the trusted edge of every proved lexer).
-fn emit(out: &mut Vec<Lexeme>, kind: K, start: usize, end: usize)
-    ensures
-        final(out)@.len() == old(out)@.len() + 1,
-        final(out)@.drop_last() == old(out)@,
-        lexeme_span(final(out)@.last()) == (start as int, end as int),
-{
-    push_lexeme(out, raw(kind), start, end);
-}
-
-/// The fixed token at `start`: logos's longest match of the punctuation, its
-/// kind and end. Trusted: logos's lexer is outside the proof; every token it
-/// matches is non-empty ASCII text, so it ends on a char boundary inside the
-/// source (docs/internal/proofs.md).
-///
-/// Trusted too, for the work bound (#2711): `Punct` is fixed text, no regex,
-/// and its longest token is `<=>`, three bytes, so logos's DFA reads at most
-/// three bytes from `start`, matched or not, and never looks past them; the
-/// caller charges three to `reads` for each call. It is the CQL lexer's only
-/// logos scan, and it is not resumed: where it matches nothing, the driver
-/// reads the one character itself and moves past it (an `ERROR_TOKEN`), so a
-/// failed match costs its three bytes once, paid by that character.
-#[verifier::external_body]
-fn punct_at(s: &str, start: usize) -> (r: Option<(K, usize)>)
-    ensures
-        r matches Some(t) ==> start < t.1 <= s.spec_bytes().len() && forall|j: int|
-            start <= j < t.1 ==> #[trigger] s.spec_bytes()[j] < 0x80u8,
-{
-    let mut punct = Punct::lexer(s.get(start..).unwrap_or(""));
-    match punct.next() {
-        Some(Ok(p)) => Some((p.kind(), start + punct.span().end)),
-        _ => None,
-    }
-}
-
-
-// ---- Characters ----------------------------------------------------------------------------
-
-/// The characters `skip_while` keeps: the scanners' classes.
-#[derive(Clone, Copy)]
-enum Keep {
-    /// Whitespace.
-    Space,
-    /// ASCII digits.
-    Digit,
-    /// ASCII letters.
-    Alpha,
-    /// Field characters (`is_field_char`).
-    Field,
-    /// A parameter's name: field characters and `-`.
-    FieldDash,
-    /// A saved query's name and an expression pattern's body: field
-    /// characters, `* + - /` and `:`.
-    FieldPattern,
-}
 
 // ---- The scanners' reads (#1231) ------------------------------------------------------------
 //
@@ -1629,69 +2322,6 @@ proof fn lemma_gsp_mono(b: Seq<u8>, p: int, q: int)
     } else {
         lemma_send_mono(b, r, q);
     }
-}
-
-/// The length of `s` in bytes.
-#[expect(clippy::needless_as_bytes, reason = "Verus bounds a slice's length, not a str's")]
-fn text_len(s: &str) -> (r: usize)
-    ensures
-        r == s.spec_bytes().len(),
-{
-    s.as_bytes().len()
-}
-
-/// `c` is whitespace.
-fn is_space(c: u8) -> (r: bool)
-    ensures
-        r ==> c < 0x80u8,
-        r == space(c),
-{
-    c == b' ' || c == b'\t' || c == b'\n' || c == b'\r' || c == 0x0Cu8
-}
-
-#[expect(clippy::manual_range_contains, reason = "Verus reads comparisons, not ranges")]
-fn is_digit(c: u8) -> (r: bool)
-    ensures
-        r ==> c < 0x80u8,
-        r == (0x30u8 <= c && c <= 0x39u8),
-{
-    b'0' <= c && c <= b'9'
-}
-
-#[expect(clippy::manual_range_contains, reason = "Verus reads comparisons, not ranges")]
-fn is_alpha(c: u8) -> (r: bool)
-    ensures
-        r ==> c < 0x80u8,
-        r == alpha(c),
-{
-    (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z')
-}
-
-fn is_ident(c: u8) -> (r: bool)
-    ensures
-        r ==> c < 0x80u8,
-        r == ident(c),
-{
-    is_alpha(c) || is_digit(c) || c == b'_'
-}
-
-/// The characters a pattern adds to the field characters (`:` is handled apart).
-fn is_pattern_only(c: u8) -> (r: bool)
-    ensures
-        r ==> c < 0x80u8,
-        r == pattern_only(c),
-{
-    c == b'*' || c == b'+' || c == b'-' || c == b'/'
-}
-
-/// An ASCII field character (`is_scan_char` below U+0080).
-fn is_ascii_scan(c: u8) -> (r: bool)
-    ensures
-        r ==> c < 0x80u8,
-        r == ascii_scan(c),
-{
-    c == b'#' || c == b'%' || c == b'&' || c == b'.' || c == b'@' || c == b'^' || c == b'~' || c
-        == b'\\' || is_ident(c)
 }
 
 /// The width of the character at `i` when it is a field character, else 0.
@@ -2163,97 +2793,6 @@ fn text_is(s: &str, start: usize, end: usize, word: &str, fold: bool, reads: &mu
     true
 }
 
-
-
-// ---- The scanner ---------------------------------------------------------------------------
-
-/// What the grammar accepts next.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mode {
-    /// A step or a filter starts, or one follows another: free text, a call and an assignment
-    /// are all valid.
-    Step,
-    /// After an assignment with no pipe: only a call or another assignment may follow (a filter
-    /// there would make `x := a - 1` read `x := a` and the free text `- 1`).
-    AfterAssign,
-    /// A `match` guard: a pattern, a regex, a parameter or a call.
-    Guard,
-    /// After `=`, `!=` or `like`, and in saved-query arguments: a value.
-    Value,
-    /// After `<`, `<=`, `>` or `>=`: a number, a string or a parameter.
-    Cmp,
-    /// After `<=>` of a link constraint: a field.
-    Link,
-    /// The name of a parameter in `?{name=default}`.
-    PName,
-    /// An operand of an expression; `elem` when an assignment may start too (an array element).
-    Operand { elem: bool },
-    /// An operator, a separator or a closing bracket.
-    After,
-    /// The name of a saved-query argument.
-    ArgName,
-}
-
-/// What an open bracket is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Frame {
-    /// A group of filters.
-    ParenFilter,
-    /// A group in an expression.
-    ParenExpr,
-    /// The arguments of a function call.
-    Func,
-    /// The arguments of a saved query.
-    Saved,
-    /// `case { ... }`.
-    Case,
-    /// `field match { ... }`.
-    Match,
-    /// `{ pipeline }` in an expression.
-    Subquery,
-    /// `?{name=default}`.
-    Param,
-    /// `[ ... ]`.
-    Brack,
-    /// The value of an assignment, which ends where no operator follows.
-    Rhs,
-}
-
-/// A bracket and the mode that follows its close.
-#[derive(Clone, Copy, Debug)]
-struct Open {
-    frame: Frame,
-    ret: Mode,
-}
-
-/// The last token, for the few places that look back.
-#[derive(Clone, Copy, Debug)]
-struct Prev {
-    kind: K,
-    end: usize,
-    is_match: bool,
-    saved_name: bool,
-}
-
-/// What the scanner may return where it is called.
-#[derive(Clone, Copy, Debug)]
-#[expect(clippy::struct_excessive_bools, reason = "the scanner's four valid symbols")]
-struct Flags {
-    free: bool,
-    value: bool,
-    function: bool,
-    assign: bool,
-}
-
-/// The shape of the word `scan` reads: an identifier, `ident:ident`, or anything else.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Shape {
-    Ident1,
-    Colon,
-    Ident2,
-    Other,
-}
-
 /// What `scan_word` read: the run of scan characters and what it looked like.
 struct ScanRun {
     shape: Shape,
@@ -2272,16 +2811,6 @@ struct ScanRun {
     end: usize,
     /// The characters read (ghost): each is three bytes read at most.
     read: Ghost<int>,
-}
-
-/// `c` in ASCII lower case.
-#[expect(clippy::manual_range_contains, reason = "Verus reads comparisons, not ranges")]
-fn lower(c: u8) -> u8 {
-    if b'A' <= c && c <= b'Z' {
-        c + 32
-    } else {
-        c
-    }
 }
 
 /// Reads the run of scan characters `scan` classifies, from `start`.
@@ -2732,51 +3261,6 @@ fn scan(s: &str, start: usize, flags: Flags, reads: &mut Ghost<int>) -> (r: (
     }
 }
 
-
-
-// ---- The driver ----------------------------------------------------------------------------
-
-/// The bytes the scans read for each byte the driver moves past (#2711), but
-/// what the fronts pay for: each step of the driver reads a few bytes, and
-/// what each scan reads of its token, a few times over.
-pub const WORK_K: u64 = 68;
-
-/// The bytes the scans read for each byte of the source, at most (#2711):
-/// `WORK_K`; three bytes for each character the scanner reads, which are at
-/// most three a byte and one (`Driver::paid`); and what the fronts can move,
-/// weighed, at most 21 a byte and 21 (`Driver::fronts`). A source of one byte
-/// or more absorbs the constants: `68 + 9 + 21 + 24 = 122`.
-pub const WORK_C: u64 = WORK_K + 54;
-
-/// Lexes `source`: every byte is in exactly one lexeme (`tiled`).
-pub fn lex(source: &str) -> (r: Vec<Lexeme>)
-    ensures
-        tiled(r@, source.spec_bytes()),
-{
-    let mut reads: Ghost<int> = Ghost(0);
-    lex_reading(source, &mut reads)
-}
-
-/// The lexemes of `source`, as `lex` returns them: they tile it, and the
-/// bytes every scan of the run read, added to `reads`, are at most `WORK_C`
-/// for each byte of the source (#2711). The whole run is here: the driver
-/// has no post-pass.
-#[cfg_attr(
-    not(verus_keep_ghost),
-    expect(unused_variables, reason = "ghost: only the proof reads the count")
-)]
-fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
-    ensures
-        tiled(r@, source.spec_bytes()),
-        final(reads)@ <= old(reads)@ + WORK_C * source.spec_bytes().len(),
-{
-    let driver = lex_driver(source);
-    proof {
-        *reads = Ghost(reads@ + driver.work(source).reads);
-    }
-    driver.out
-}
-
 /// The driver once it has lexed `source`: its lexemes tile the source, the
 /// characters the scanner read (`scanned`) are at most three per byte of the
 /// source, and one (#1231), and the bytes every scan read are at most
@@ -3110,61 +3594,6 @@ impl Driver {
         ||| pattern_mode(self.mode) && p < b.len() && b[p] != 0x2Fu8 && f <= prun(b, p) + 1
     }
 
-    fn run(&mut self, s: &str)
-        requires
-            old(self).wf(s),
-            old(self).paid(s),
-            old(self).shape(s),
-            old(self).reads@ <= 3 * old(self).scanned@ + WORK_K * old(self).pos + old(
-                self,
-            ).fronts(s),
-        ensures
-            final(self).wf(s),
-            final(self).pos == s.spec_bytes().len(),
-            final(self).paid(s),
-            final(self).reads@ <= 3 * final(self).scanned@ + WORK_K * final(self).pos + final(self).fronts(s),
-            s.spec_bytes().len() == 0 ==> final(self).reads@ == old(self).reads@,
-    {
-        let len = text_len(s);
-        while self.pos < len
-            invariant
-                len == s.spec_bytes().len(),
-                self.wf(s),
-                self.paid(s),
-                self.shape(s),
-                self.reads@ <= 3 * self.scanned@ + WORK_K * self.pos + self.fronts(s),
-                len == 0 ==> self.reads@ == old(self).reads@,
-            decreases len - self.pos,
-        {
-            let ghost before = *self;
-            if self.trivia(s) {
-                proof {
-                    // Trivia starts on no field or pattern character: the
-                    // reads end at `pos` or one past it.
-                    let b = s.spec_bytes();
-                    let p = before.pos as int;
-                    assert(field_w(b, p) == 0);
-                    assert(run_end(b, p) == p);
-                    assert(!colon_run(b, p));
-                    assert(b[p] != 0x2Fu8 ==> prun(b, p) == p);
-                    lemma_spent_step(before, *self, s, 3, 4);
-                }
-                continue;
-            }
-            let ghost mid = *self;
-            if matches!(self.mode, Mode::After) {
-                self.settle(s);
-            }
-            let ghost settled = *self;
-            self.token(s);
-            proof {
-                lemma_spent_chain(before, mid, settled, s, 3, 4, 0, 2, 3);
-                lemma_spent_chain(before, settled, *self, s, 3, 6, 20, 41, 20);
-                lemma_spent_step(before, *self, s, 20, 47);
-            };
-        }
-    }
-
     /// Whitespace and comments, valid everywhere.
     fn trivia(&mut self, s: &str) -> (r: bool)
         requires
@@ -3270,58 +3699,6 @@ impl Driver {
         self.prev = Prev { kind, end, is_match, saved_name: false };
         self.emit_to(s, kind, end);
         self.was_field = false;
-    }
-
-    fn top(&self) -> Option<Frame> {
-        let n = self.stack.len();
-        if n == 0 {
-            None
-        } else {
-            Some(self.stack[n - 1].frame)
-        }
-    }
-
-    fn flags(&self) -> (r: Flags)
-        ensures
-            r.free || r.value <==> pattern_mode(self.mode),
-            r.free || r.value || r.function || r.assign ==> !(self.mode is Cmp) && !(
-            self.mode is After),
-    {
-        let none = Flags { free: false, value: false, function: false, assign: false };
-        match self.mode {
-            Mode::Step => Flags { free: true, value: false, function: true, assign: true },
-            Mode::Guard => Flags { free: true, value: false, function: true, assign: false },
-            Mode::AfterAssign => Flags { free: false, value: false, function: true, assign: true },
-            Mode::Value | Mode::PName => Flags { value: true, ..none },
-            Mode::Operand { elem } => Flags { function: true, assign: elem, ..none },
-            Mode::Cmp | Mode::Link | Mode::After | Mode::ArgName => none,
-        }
-    }
-
-    /// The mode after a value in the current mode.
-    fn after_atom(&mut self)
-        ensures
-            final(self).kept(old(self)),
-            (old(self).mode is Step || old(self).mode is Guard || old(self).mode is Value) ==> (
-            final(self).mode is Step || final(self).mode is After),
-    {
-        self.mode = self.after_atom_mode();
-    }
-
-    fn after_atom_mode(&self) -> (r: Mode)
-        ensures
-            (self.mode is Step || self.mode is Guard || self.mode is Value) ==> (r is Step
-                || r is After),
-    {
-        match self.mode {
-            Mode::Step | Mode::Guard | Mode::Cmp | Mode::Link => Mode::Step,
-            Mode::AfterAssign => Mode::AfterAssign,
-            Mode::Value => match self.top() {
-                Some(Frame::Saved | Frame::Param) => Mode::After,
-                _ => Mode::Step,
-            },
-            Mode::PName | Mode::Operand { .. } | Mode::ArgName | Mode::After => Mode::After,
-        }
     }
 
     /// Whether the next token, at `pos`, continues an expression: a binary
@@ -3567,88 +3944,6 @@ impl Driver {
                 }
             }
         }
-    }
-
-    /// The token at `self.pos`, after the scanner's answer, `scanned`.
-    fn lexeme(&mut self, s: &str, scanned: Option<(K, usize)>, was_field: bool)
-        requires
-            old(self).wf(s),
-            old(self).pos < s.spec_bytes().len(),
-            scanned matches Some(t) ==> old(self).pos < t.1 <= s.spec_bytes().len()
-                && is_char_boundary(s.spec_bytes(), t.1 as int),
-        ensures
-            final(self).wf(s),
-            final(self).pos > old(self).pos,
-            scanned matches Some(t) ==> final(self).pos == t.1,
-            scanned is None && field_w(s.spec_bytes(), old(self).pos as int) > 0 && !(old(
-                self,
-            ).mode is Cmp) && !(old(self).mode is After) ==> final(self).pos >= run_end(
-                s.spec_bytes(),
-                old(self).pos as int,
-            ),
-            s.spec_bytes()[old(self).pos as int] != 0x2Fu8 ==> final(self).same_reads(old(self)),
-            s.spec_bytes()[old(self).pos as int] == 0x2Fu8 && old(self).paid(s) && old(
-                self,
-            ).front@ <= old(self).pos + 1 ==> final(self).paid(s) && final(self).shape(s),
-            final(self).f_sp@ == old(self).f_sp@,
-            final(self).spent(old(self), s, 20, 32),
-    {
-        let start = self.pos;
-        let ghost l0 = *self;
-        if let Some((kind, end)) = scanned {
-            self.scanned_token(s, kind, end);
-            return;
-        }
-        if self.atom(s, was_field) {
-            return;
-        }
-        let ghost l1 = *self;
-        self.fixed(s, start, was_field);
-        proof {
-            lemma_spent_chain(l0, l1, *self, s, 0, 14, 6, 10, 20);
-        };
-    }
-
-    /// The token the scanner returned, `kind` to `end`.
-    fn scanned_token(&mut self, s: &str, kind: K, end: usize)
-        requires
-            old(self).wf(s),
-            old(self).pos < end <= s.spec_bytes().len(),
-            is_char_boundary(s.spec_bytes(), end as int),
-        ensures
-            final(self).wf(s),
-            final(self).pos == end,
-            final(self).same_reads(old(self)),
-            final(self).f_sp@ == old(self).f_sp@,
-            final(self).spent(old(self), s, 1, 0),
-    {
-        let ghost l0 = *self;
-        match kind {
-            K::FUNCTION_NAME_TOKEN => {
-                self.call_ret = if matches!(self.mode, Mode::Step | Mode::Guard | Mode::AfterAssign) {
-                    Mode::Step
-                } else {
-                    Mode::After
-                };
-                self.push(s, kind, end);
-            },
-            // The field of an assignment: `:=` follows.
-            K::ASSIGN_FIELD_TOKEN => {
-                self.push(s, kind, end);
-                if matches!(self.mode, Mode::Operand { .. }) {
-                    self.mode = Mode::After;
-                }
-            },
-            K::PATTERN => {
-                self.push(s, kind, end);
-                self.after_atom();
-                self.calls_ok = false;
-            },
-            _ => self.push(s, kind, end),
-        }
-        proof {
-            lemma_spent_of(l0, *self, s, 1, 0);
-        };
     }
 
     /// The fixed token at `start`, the position, where no atom starts; or one
@@ -4090,218 +4385,6 @@ impl Driver {
         };
     }
 
-    /// A fixed token, and what it does to the mode and the brackets.
-    fn punct(&mut self, s: &str, kind: K, end: usize)
-        requires
-            old(self).wf(s),
-            old(self).pos < end <= s.spec_bytes().len(),
-            is_char_boundary(s.spec_bytes(), end as int),
-        ensures
-            final(self).wf(s),
-            final(self).pos >= end,
-            final(self).same_reads(old(self)),
-            final(self).f_sp@ == old(self).f_sp@,
-            final(self).spent(old(self), s, 6, 7),
-    {
-        proof {
-            reveal(Driver::fronts);
-        }
-        let start = self.pos;
-        let prev = self.prev;
-        let mode = if matches!(self.mode, Mode::AfterAssign) {
-            Mode::Step
-        } else {
-            self.mode
-        };
-        let value_ret = self.after_atom_mode();
-        self.push(s, kind, end);
-        match kind {
-            K::L_PAREN | K::L_BRACK | K::L_BRACE | K::QUESTION_L_BRACE => {
-                self.punct_open(kind, prev, start == prev.end, mode, value_ret);
-            },
-            _ => self.punct_other(s, kind, mode),
-        }
-    }
-
-    /// An opening bracket: which frame it opens, and the mode inside and after it.
-    fn punct_open(&mut self, kind: K, prev: Prev, adjacent: bool, mode: Mode, value_ret: Mode)
-        ensures
-            final(self).kept(old(self)),
-    {
-        match kind {
-            K::L_PAREN => {
-                if prev.saved_name && adjacent {
-                    self.open(Frame::Saved, Mode::Step, Mode::ArgName);
-                } else if matches!(prev.kind, K::FUNCTION_NAME_TOKEN) && adjacent {
-                    let ret = self.call_ret;
-                    self.open(Frame::Func, ret, Mode::Operand { elem: false });
-                } else if matches!(mode, Mode::Operand { .. }) {
-                    self.open(Frame::ParenExpr, Mode::After, Mode::Operand { elem: false });
-                } else {
-                    self.open(Frame::ParenFilter, Mode::Step, Mode::Step);
-                }
-            },
-            K::L_BRACK => {
-                let ret = match mode {
-                    Mode::Step | Mode::Guard => Mode::Step,
-                    Mode::Value => value_ret,
-                    _ => Mode::After,
-                };
-                self.open(Frame::Brack, ret, Mode::Operand { elem: true });
-            },
-            K::L_BRACE => match mode {
-                Mode::Operand { .. } | Mode::After => {
-                    self.open(Frame::Subquery, Mode::After, Mode::Step);
-                },
-                _ => {
-                    if prev.is_match {
-                        self.open(Frame::Match, Mode::Step, Mode::Guard);
-                    } else {
-                        self.open(Frame::Case, Mode::Step, Mode::Step);
-                    }
-                },
-            },
-            _ => self.open(Frame::Param, value_ret, Mode::PName),
-        }
-    }
-
-    /// Every other fixed token: separators, closers and operators.
-    fn punct_other(&mut self, s: &str, kind: K, mode: Mode)
-        requires
-            old(self).wf(s),
-        ensures
-            final(self).wf(s),
-            final(self).pos >= old(self).pos,
-            final(self).same_reads(old(self)),
-            final(self).f_sp@ == old(self).f_sp@,
-            final(self).spent(old(self), s, 6, 7),
-    {
-        proof {
-            reveal(Driver::fronts);
-        }
-        match kind {
-            K::QUESTION => self.parameter(s),
-            K::DOLLAR => {
-                if matches!(mode, Mode::Step) {
-                    self.saved_query(s);
-                }
-            },
-            K::R_PAREN | K::R_BRACK | K::R_BRACE => self.close(kind),
-            K::PIPE => {
-                self.pop_rhs();
-                self.mode = Mode::Step;
-                self.calls_ok = true;
-            },
-            K::BANG => self.calls_ok = false,
-            K::SEMI => {
-                self.pop_rhs();
-                self.calls_ok = true;
-                self.mode = if matches!(self.top(), Some(Frame::Match)) {
-                    Mode::Guard
-                } else {
-                    Mode::Step
-                };
-            },
-            K::COMMA => {
-                self.pop_rhs();
-                self.mode = match self.top() {
-                    Some(Frame::Func) => Mode::Operand { elem: false },
-                    Some(Frame::Brack) => Mode::Operand { elem: true },
-                    Some(Frame::Saved) => Mode::ArgName,
-                    _ => Mode::Step,
-                };
-            },
-            K::EQ | K::NOT_EQ => {
-                let saved = matches!(self.top(), Some(Frame::Saved | Frame::Param));
-                self.mode = match mode {
-                    Mode::Step => Mode::Value,
-                    Mode::After => {
-                        if saved && matches!(kind, K::EQ) {
-                            Mode::Value
-                        } else {
-                            Mode::Operand { elem: false }
-                        }
-                    },
-                    _ => mode,
-                };
-            },
-            K::COLON_EQ => match mode {
-                Mode::Step => {
-                    self.open(Frame::Rhs, Mode::AfterAssign, Mode::Operand { elem: false });
-                },
-                Mode::After => self.open(Frame::Rhs, Mode::After, Mode::Operand { elem: false }),
-                _ => {},
-            },
-            K::LT | K::LT_EQ | K::GT | K::GT_EQ => {
-                self.mode = match mode {
-                    Mode::Step => Mode::Cmp,
-                    Mode::After => Mode::Operand { elem: false },
-                    _ => mode,
-                };
-            },
-            K::EQ_EQ | K::LT_EQ_GT | K::PLUS | K::MINUS | K::STAR | K::SLASH | K::PERCENT
-            | K::COLON => {
-                if matches!(kind, K::LT_EQ_GT) && matches!(mode, Mode::Step) {
-                    self.mode = Mode::Link;
-                } else if matches!(mode, Mode::After) {
-                    self.mode = Mode::Operand { elem: false };
-                }
-            },
-            K::EQ_TILDE => self.mode = Mode::Step,
-            K::FAT_ARROW => {
-                self.mode = Mode::Step;
-                self.calls_ok = true;
-            },
-            _ => {},
-        }
-    }
-
-    fn open(&mut self, frame: Frame, ret: Mode, mode: Mode)
-        ensures
-            final(self).kept(old(self)),
-    {
-        self.stack.push(Open { frame, ret });
-        self.mode = mode;
-        // A group of filters holds filters; a body holds steps.
-        self.calls_ok = !matches!(frame, Frame::ParenFilter);
-    }
-
-    fn pop_rhs(&mut self)
-        ensures
-            final(self).kept(old(self)),
-    {
-        while matches!(self.top(), Some(Frame::Rhs))
-            invariant
-                self.kept(old(self)),
-            decreases self.stack@.len(),
-        {
-            if self.stack.pop().is_none() {
-                break;
-            }
-        }
-    }
-
-    fn close(&mut self, kind: K)
-        ensures
-            final(self).kept(old(self)),
-    {
-        self.pop_rhs();
-        let closes = match self.top() {
-            Some(frame) => closes(kind, frame),
-            None => false,
-        };
-        if closes {
-            if let Some(open) = self.stack.pop() {
-                self.mode = open.ret;
-                // A call, a saved query, a stats shorthand or a body is a step; a group is a
-                // filter.
-                self.calls_ok = !matches!(open.frame, Frame::ParenFilter | Frame::Param);
-            }
-        } else if self.stack.is_empty() {
-            self.mode = Mode::Step;
-        }
-    }
-
     /// `?name` or `?"quoted name"`, after the `?` (`[FIELD_CHAR\-]+`).
     fn parameter(&mut self, s: &str)
         requires
@@ -4437,35 +4520,6 @@ impl Driver {
             self.push(s, kind, end);
             self.prev.saved_name = true;
         }
-    }
-}
-
-/// `found`, or `kind` to `end` when it is longer.
-fn longer(found: Option<(K, usize)>, kind: K, end: usize) -> (r: Option<(K, usize)>)
-    ensures
-        r is Some,
-        r->Some_0.1 == end || (found is Some && r->Some_0.1 == found->Some_0.1),
-        r->Some_0.1 >= end,
-        found matches Some(f) ==> r->Some_0.1 >= f.1,
-{
-    match found {
-        Some(best) => {
-            if best.1 >= end {
-                Some(best)
-            } else {
-                Some((kind, end))
-            }
-        },
-        None => Some((kind, end)),
-    }
-}
-
-/// Whether a closing `kind` closes `frame`.
-fn closes(kind: K, frame: Frame) -> bool {
-    match kind {
-        K::R_PAREN => matches!(frame, Frame::ParenFilter | Frame::ParenExpr | Frame::Func | Frame::Saved),
-        K::R_BRACK => matches!(frame, Frame::Brack),
-        _ => matches!(frame, Frame::Case | Frame::Match | Frame::Subquery | Frame::Param),
     }
 }
 

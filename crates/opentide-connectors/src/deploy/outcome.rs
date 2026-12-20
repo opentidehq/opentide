@@ -24,13 +24,6 @@
 //!   change of its own (#2514).
 //! - A [`DeployError`] of `Rule` scope that carries a cancelled connector
 //!   error is a rule failure, as the scope wins (`settle` checks it first).
-#![cfg_attr(
-    verus_keep_ghost,
-    expect(
-        missing_docs,
-        reason = "Verus adds an undocumented accessor for `Decision::RecordInt`'s field"
-    )
-)]
 
 use opentide_schema::platforms::{ExternalId, PlatformId};
 
@@ -53,9 +46,8 @@ pub enum RemoteId {
     Int(i64),
 }
 
-verus! {
-
 /// The type of the id a platform's deployment state keeps for a rule.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdKind {
     /// Nothing: the platform addresses a rule by its UUID (Sentinel,
@@ -74,6 +66,7 @@ pub enum IdKind {
 
 /// What a platform's deployment state keeps for a rule, and what an answer
 /// without an id means there.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Keeps {
     /// The type of the id, or nothing.
@@ -85,33 +78,6 @@ pub struct Keeps {
     pub gone_without_id: bool,
 }
 
-/// Whether every byte of `s` is an ASCII digit.
-pub open spec fn all_digits(s: Seq<u8>) -> bool {
-    forall|i: int| 0 <= i < s.len() ==> is_digit(#[trigger] s[i])
-}
-
-/// Whether `s` is a decimal id an `i64` holds: one or more ASCII digits and
-/// nothing else (no sign, no blank), at most `i64::MAX`.
-pub open spec fn decimal_id(s: Seq<u8>) -> bool {
-    s.len() > 0 && all_digits(s) && decimal(s) <= i64::MAX
-}
-
-/// Digits only: a longer prefix reads at least as much.
-proof fn lemma_decimal_grows(s: Seq<u8>, i: int, j: int)
-    requires
-        all_digits(s),
-        0 <= i <= j <= s.len(),
-    ensures
-        0 <= decimal(s.take(i)) <= decimal(s.take(j)),
-    decreases j - i,
-{
-    if i < j {
-        assert(s.take(j).drop_last() =~= s.take(j - 1));
-        lemma_decimal_grows(s, i, j - 1);
-        assert(is_digit(s[j - 1]));
-    }
-}
-
 /// `text` read as a decimal id (`decimal_id`): `None` for a sign (`+42`,
 /// `-5`, which `str::parse::<i64>` takes), a blank, any other byte, an empty
 /// text or a value past `i64::MAX` (#2940, the trap of #2592).
@@ -121,33 +87,35 @@ proof fn lemma_decimal_grows(s: Seq<u8>, i: int, j: int)
     clippy::cast_lossless,
     reason = "Verus reasons about `len`, comparisons and `as`, not `is_empty`, `RangeInclusive::contains` or `From`"
 )]
-pub fn parse_decimal(text: &[u8]) -> (r: Option<i64>)
+#[verus_spec(r =>
     ensures
         r is Some <==> decimal_id(text@),
         r is Some ==> r->Some_0 == decimal(text@),
-{
+)]
+pub fn parse_decimal(text: &[u8]) -> Option<i64> {
     if text.len() == 0 {
         return None;
     }
     let mut acc: i64 = 0;
     let mut i = 0;
-    while i < text.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             0 <= i <= text@.len(),
             all_digits(text@.take(i as int)),
             acc as int == decimal(text@.take(i as int)),
             0 <= acc,
         decreases text@.len() - i,
-    {
+    ))]
+    while i < text.len() {
         let b = text[i];
         if b < 48 || b > 57 {
-            proof {
+            proof! {
                 assert(!is_digit(text@[i as int]));
             }
             return None;
         }
         let d = (b - 48) as i64;
-        proof {
+        proof! {
             assert(text@.take(i as int + 1).drop_last() =~= text@.take(i as int));
             assert(all_digits(text@.take(i as int + 1))) by {
                 assert forall|k: int| 0 <= k < i as int + 1 implies is_digit(
@@ -160,7 +128,7 @@ pub fn parse_decimal(text: &[u8]) -> (r: Option<i64>)
             }
         }
         if acc > (i64::MAX - d) / 10 {
-            proof {
+            proof! {
                 assert(acc * 10 + d > i64::MAX) by (nonlinear_arith)
                     requires
                         acc > (i64::MAX - d) / 10,
@@ -173,7 +141,7 @@ pub fn parse_decimal(text: &[u8]) -> (r: Option<i64>)
             }
             return None;
         }
-        proof {
+        proof! {
             assert(acc * 10 + d <= i64::MAX) by (nonlinear_arith)
                 requires
                     acc <= (i64::MAX - d) / 10,
@@ -183,7 +151,7 @@ pub fn parse_decimal(text: &[u8]) -> (r: Option<i64>)
         acc = acc * 10 + d;
         i += 1;
     }
-    proof {
+    proof! {
         assert(text@.take(text@.len() as int) =~= text@);
     }
     Some(acc)
@@ -191,6 +159,7 @@ pub fn parse_decimal(text: &[u8]) -> (r: Option<i64>)
 
 /// What a settled deploy does to the id deployment state holds, before the
 /// id's text is attached ([`StateChange`]).
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
     /// No write.
@@ -210,6 +179,7 @@ pub enum Decision {
 }
 
 /// What a deploy reported, as the decision reads it.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Did {
     /// A create.
@@ -220,26 +190,11 @@ pub enum Did {
     Other,
 }
 
-/// Whether `text` is blank: nothing but white space (`str::trim` leaves
-/// nothing).
-pub open spec fn blank(text: Seq<char>) -> bool {
-    trimmed(text).len() == 0
-}
-
-/// Whether a deploy answered an id: some text that is not blank.
-pub open spec fn answered(remote: Option<&str>) -> bool {
-    remote is Some && !blank(remote->Some_0@)
-}
-
-/// Whether the id answered is the one the state holds.
-pub open spec fn same_id(remote: Option<&str>, stored: Option<&str>) -> bool {
-    remote is Some && stored is Some && remote->Some_0@ == stored->Some_0@
-}
-
 /// What the connector said a deploy did to the stored id (#2939), as the
 /// decision reads it: [`IdChange`], or `Answer` for a deploy that says
 /// nothing but its answered id (a plugin's, another platform's, a
 /// partial's).
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Said {
     /// Only the id the deploy answered.
@@ -280,15 +235,7 @@ pub enum Said {
 ///   id where the platform reads that as gone always forgets, and a new id
 ///   answered or recorded on anything but a delete is always recorded (or
 ///   refused as `NotANumber`).
-pub fn decide(
-    keeps: Keeps,
-    did: Did,
-    said: Said,
-    remote: Option<&str>,
-    stored: Option<&str>,
-    partial: bool,
-    rule_missing: bool,
-) -> (r: Decision)
+#[verus_spec(r =>
     ensures
         keeps.id == IdKind::Nothing ==> r == Decision::Nothing,
         r matches Decision::RecordInt(n) ==> answered(remote) && !same_id(remote, stored) && (
@@ -330,7 +277,16 @@ pub fn decide(
             stored,
         ) ==> (r is RecordInt || r == Decision::RecordText || r
             == Decision::NotANumber),
-{
+)]
+pub fn decide(
+    keeps: Keeps,
+    did: Did,
+    said: Said,
+    remote: Option<&str>,
+    stored: Option<&str>,
+    partial: bool,
+    rule_missing: bool,
+) -> Decision {
     if let IdKind::Nothing = keeps.id {
         return Decision::Nothing;
     }
@@ -340,11 +296,7 @@ pub fn decide(
         Some(text) => text.trim().is_empty(),
         None => false,
     };
-    let id = if blank {
-        None
-    } else {
-        remote
-    };
+    let id = if blank { None } else { remote };
     let same = match (id, stored) {
         (Some(a), Some(b)) => a == b,
         _ => false,
@@ -370,21 +322,21 @@ pub fn decide(
         // operation (#2939): never a forget.
         (Said::Record | Said::Answer, Did::Create, None) | (Said::Record, _, None) => {
             Decision::NoId
-        },
+        }
         (Said::Answer, _, None) => {
             if keeps.gone_without_id {
                 Decision::Forget
             } else {
                 Decision::Keep
             }
-        },
+        }
         (_, _, Some(_)) if same => Decision::Keep,
         (_, _, Some(text)) => recorded(keeps.id, text.as_bytes()),
     }
 }
 
 /// An id other than the stored one, in the type `kind` keeps.
-fn recorded(kind: IdKind, id: &[u8]) -> (r: Decision)
+#[verus_spec(r =>
     requires
         kind != IdKind::Nothing,
     ensures
@@ -394,12 +346,59 @@ fn recorded(kind: IdKind, id: &[u8]) -> (r: Decision)
             && !decimal_id(id@)),
         r == Decision::NotANumber ==> kind == IdKind::Number && !decimal_id(id@),
         r == Decision::RecordText || r == Decision::NotANumber || r is RecordInt,
-{
+)]
+fn recorded(kind: IdKind, id: &[u8]) -> Decision {
     match (kind, parse_decimal(id)) {
         (IdKind::Number, None) => Decision::NotANumber,
         (IdKind::Number | IdKind::NumberOrText, Some(number)) => Decision::RecordInt(number),
         _ => Decision::RecordText,
     }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// Whether every byte of `s` is an ASCII digit.
+pub open spec fn all_digits(s: Seq<u8>) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> is_digit(#[trigger] s[i])
+}
+
+/// Whether `s` is a decimal id an `i64` holds: one or more ASCII digits and
+/// nothing else (no sign, no blank), at most `i64::MAX`.
+pub open spec fn decimal_id(s: Seq<u8>) -> bool {
+    s.len() > 0 && all_digits(s) && decimal(s) <= i64::MAX
+}
+
+/// Digits only: a longer prefix reads at least as much.
+proof fn lemma_decimal_grows(s: Seq<u8>, i: int, j: int)
+    requires
+        all_digits(s),
+        0 <= i <= j <= s.len(),
+    ensures
+        0 <= decimal(s.take(i)) <= decimal(s.take(j)),
+    decreases j - i,
+{
+    if i < j {
+        assert(s.take(j).drop_last() =~= s.take(j - 1));
+        lemma_decimal_grows(s, i, j - 1);
+        assert(is_digit(s[j - 1]));
+    }
+}
+
+/// Whether `text` is blank: nothing but white space (`str::trim` leaves
+/// nothing).
+pub open spec fn blank(text: Seq<char>) -> bool {
+    trimmed(text).len() == 0
+}
+
+/// Whether a deploy answered an id: some text that is not blank.
+pub open spec fn answered(remote: Option<&str>) -> bool {
+    remote is Some && !blank(remote->Some_0@)
+}
+
+/// Whether the id answered is the one the state holds.
+pub open spec fn same_id(remote: Option<&str>, stored: Option<&str>) -> bool {
+    remote is Some && stored is Some && remote->Some_0@ == stored->Some_0@
 }
 
 } // verus!

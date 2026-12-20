@@ -21,17 +21,18 @@ use crate::{ErrorKind, Event, TokenSet};
 use rowan::SyntaxKind;
 use vstd::prelude::*;
 
-verus! {
-
 /// The most nodes a grammar can have open at once, the root included: a
 /// start past it is refused. Room is left for the error node a repair wraps
 /// around the tree.
+#[verus_verify]
 pub(crate) const START_CAP: usize = 4_094;
 
 /// No position: a refused or a dead marker, or a frame around no node.
+#[verus_verify]
 pub(crate) const NONE: u32 = u32::MAX;
 
 /// An open node.
+#[verus_verify]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Frame {
     /// Where its start event is (a tombstone until it completes).
@@ -49,6 +50,7 @@ pub(crate) struct Frame {
 }
 
 /// What [`Recorder::precede`] did.
+#[verus_verify]
 pub(crate) enum Precede {
     /// A node opened around the completed one, at this position.
     Opened(u32),
@@ -58,6 +60,391 @@ pub(crate) enum Precede {
     /// grammar's bug: preceded twice, or not a node of the open one).
     Refused,
 }
+
+/// The events and the open nodes of a parse.
+#[verus_verify]
+pub(crate) struct Recorder {
+    events: Vec<Event>,
+    /// The open nodes, outermost first, above one that stands for none.
+    frames: Vec<Frame>,
+    /// Where each event's node opens, for the starts and the open frames.
+    #[cfg(verus_keep_ghost_body)]
+    eff: Ghost<Seq<int>>,
+}
+
+#[verus_verify]
+impl Recorder {
+    /// No events, no node open.
+    #[verus_spec(r => ensures r.inv())]
+    pub(crate) fn new() -> Self {
+        proof_with! { eff: Ghost(Seq::empty()) }
+        let r = Recorder {
+            events: Vec::new(),
+            frames: vec![Frame {
+                pos: 0,
+                child: NONE,
+                peak: 0,
+                last: NONE,
+                last_peak: 0,
+            }],
+        };
+        proof! {
+            lemma_maxpeak_zero(r.frames@, 1);
+            reveal(frames_ok);
+            reveal(chains_ok);
+            reveal(counts_ok);
+            reveal(peaks_ok);
+        }
+        r
+    }
+
+    /// How many nodes are open.
+    #[verus_spec(r => requires self.inv())]
+    pub(crate) fn open_nodes(&self) -> usize {
+        self.frames.len() - 1
+    }
+
+    /// Records a token or an error: no node opens or closes.
+    #[verus_spec(
+        requires
+            old(self).inv(),
+            e is Token || e is Error,
+        ensures
+            final(self).inv(),
+    )]
+    fn push_plain(&mut self, e: Event) {
+        proof! {
+            lemma_plain(self.events@, self.eff@, self.frames@, e);
+        }
+        proof_decl! { let ghost n = self.events@.len() as int; }
+        self.events.push(e);
+        proof! { self.eff = Ghost(self.eff@.push(n)); }
+    }
+
+    /// Opens a node: its start event, a tombstone until it completes, at the
+    /// position returned. [`NONE`] past `START_CAP` open nodes (or past
+    /// `u32` events): nothing opens.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "positions and peaks are checked below `NONE` and `START_CAP` first"
+    )]
+    #[verus_spec(r => requires old(self).inv(), ensures final(self).inv())]
+    pub(crate) fn start(&mut self) -> u32 {
+        if self.frames.len() > START_CAP || self.events.len() >= NONE as usize {
+            return NONE;
+        }
+        let n = self.events.len();
+        let m = self.frames.len();
+        proof! {
+            lemma_start_frames(self.events@, self.eff@, self.frames@);
+            lemma_start_chains(self.events@, self.eff@, self.frames@);
+            lemma_start_peaks(self.events@, self.eff@, self.frames@);
+        }
+        self.events.push(Event::Tombstone);
+        proof! { self.eff = Ghost(self.eff@.push(n as int)); }
+        self.frames.push(Frame {
+            pos: n as u32,
+            child: NONE,
+            peak: m as u32,
+            last: NONE,
+            last_peak: 0,
+        });
+        n as u32
+    }
+
+    /// Drops the top node: its tokens belong to the one below, and the node
+    /// a `precede` opened it around is no longer forwarded to it.
+    #[verus_spec(
+        requires
+            old(self).inv(),
+            old(self).frames@.len() >= 2,
+        ensures
+            final(self).inv(),
+            final(self).frames@.len() + 1 == old(self).frames@.len(),
+    )]
+    fn abandon_top(&mut self) {
+        proof_decl! { let ghost ev = self.events@; }
+        proof_decl! { let ghost eff = self.eff@; }
+        proof_decl! { let ghost fr = self.frames@; }
+        proof! {
+            lemma_abandon_keeps(ev, eff, fr);
+            lemma_abandon_frames(ev, eff, fr);
+            lemma_abandon_chains(ev, eff, fr);
+            lemma_abandon_peaks(ev, eff, fr);
+        }
+        let Some(f) = self.frames.pop() else {
+            return;
+        };
+        if f.child != NONE {
+            let c = f.child as usize;
+            let kind = match &self.events[c] {
+                Event::Start { kind, .. } => Some(*kind),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                self.events.set(
+                    c,
+                    Event::Start {
+                        kind,
+                        forward_parent: None,
+                    },
+                );
+            }
+        }
+        if !self.events.is_empty() && f.pos as usize == self.events.len() - 1 {
+            self.events.pop();
+            proof! { self.eff = Ghost(self.eff@.drop_last()); }
+        }
+        let t = self.frames.len() - 1;
+        let g = self.frames[t];
+        self.frames.set(
+            t,
+            Frame {
+                pos: g.pos,
+                child: g.child,
+                peak: if g.peak >= f.peak { g.peak } else { f.peak },
+                last: g.last,
+                last_peak: if g.last_peak >= f.peak {
+                    g.last_peak
+                } else {
+                    f.peak
+                },
+            },
+        );
+        proof! {
+            assert(self.events@ =~= abandon_ev(ev, fr));
+            assert(self.eff@ =~= abandon_eff(ev, eff, fr));
+            assert(self.frames@ =~= popped(fr, abandoned(fr[fr.len() - 2], fr[fr.len() - 1].peak)));
+        };
+    }
+
+    /// Completes the top node as `kind`, after its last event.
+    #[verus_spec(
+        requires
+            old(self).inv(),
+            old(self).frames@.len() >= 2,
+        ensures
+            final(self).inv(),
+    )]
+    fn complete_top(&mut self, kind: SyntaxKind) {
+        proof_decl! { let ghost ev = self.events@; }
+        proof_decl! { let ghost eff = self.eff@; }
+        proof_decl! { let ghost fr = self.frames@; }
+        proof! {
+            lemma_complete_frames(ev, eff, fr, kind);
+            lemma_complete_chains(ev, eff, fr, kind);
+            lemma_complete_peaks(ev, eff, fr, kind);
+            lemma_heads(ev, eff, fr);
+            let k = fr.len() - 1;
+            assert(1 <= k < fr.len());
+            assert(eff_of(fr, eff, k) <= fr[k].pos < ev.len());
+        }
+        let Some(f) = self.frames.pop() else {
+            return;
+        };
+        proof_decl! { let ghost n = self.events@.len() as int; }
+        self.events.set(
+            f.pos as usize,
+            Event::Start {
+                kind,
+                forward_parent: None,
+            },
+        );
+        self.events.push(Event::Finish);
+        proof! { self.eff = Ghost(self.eff@.push(n)); }
+        let t = self.frames.len() - 1;
+        let g = self.frames[t];
+        self.frames.set(
+            t,
+            Frame {
+                pos: g.pos,
+                child: g.child,
+                peak: if g.peak >= f.peak { g.peak } else { f.peak },
+                last: f.pos,
+                last_peak: f.peak,
+            },
+        );
+        proof! {
+            assert(self.frames@ =~= popped(fr, completed(fr[fr.len() - 2], f.pos, f.peak)));
+        };
+    }
+
+    /// Closes the nodes opened after the one at `pos`, a grammar's bug (a
+    /// marker dropped open, or closed out of order): whether there were any.
+    #[verus_spec(r => requires old(self).inv(), ensures final(self).inv())]
+    fn close_above(&mut self, pos: u32) -> bool {
+        let mut misused = false;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.inv(),
+            decreases self.frames@.len(),
+        ))]
+        while self.frames.len() > 1 && self.frames[self.frames.len() - 1].pos > pos {
+            self.abandon_top();
+            misused = true;
+        }
+        misused
+    }
+
+    /// Whether the top node is the one at `pos`.
+    #[verus_spec(r => requires self.inv(), ensures r ==> self.frames@.len() >= 2)]
+    fn at_top(&self, pos: u32) -> bool {
+        self.frames.len() > 1 && self.frames[self.frames.len() - 1].pos == pos
+    }
+
+    /// Completes the node opened at `pos` as `kind`: its position, or
+    /// [`NONE`] when it is not open (a refused start, or a grammar's bug);
+    /// and whether the grammar misused its markers (nodes opened after it
+    /// left open, or it was not open).
+    #[verus_spec(r => requires old(self).inv(), ensures final(self).inv())]
+    pub(crate) fn complete(&mut self, pos: u32, kind: SyntaxKind) -> (u32, bool) {
+        if pos == NONE {
+            return (NONE, false);
+        }
+        let misused = self.close_above(pos);
+        if self.at_top(pos) {
+            self.complete_top(kind);
+            (pos, misused)
+        } else {
+            (NONE, true)
+        }
+    }
+
+    /// Abandons the node opened at `pos`: whether the grammar misused its
+    /// markers, as [`Recorder::complete`] says.
+    #[verus_spec(r => requires old(self).inv(), ensures final(self).inv())]
+    pub(crate) fn abandon(&mut self, pos: u32) -> bool {
+        if pos == NONE {
+            return false;
+        }
+        let misused = self.close_above(pos);
+        if self.at_top(pos) {
+            self.abandon_top();
+            misused
+        } else {
+            true
+        }
+    }
+
+    /// Opens a node around the completed one at `c`, at the end: the
+    /// replay opens it where `c` opens. `Full` when the nodes open from `c`
+    /// on would then go past `budget` (or past `START_CAP`); `Refused` when
+    /// `c` is not a completed node of the top frame that nothing wraps yet.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "positions and peaks are checked below `NONE` and `START_CAP` first"
+    )]
+    #[verus_spec(r => requires old(self).inv(), ensures final(self).inv())]
+    pub(crate) fn precede(&mut self, c: u32, budget: usize) -> Precede {
+        if c == NONE || c as usize >= self.events.len() {
+            return Precede::Refused;
+        }
+        let m = self.frames.len();
+        let top = self.frames[m - 1];
+        if m > 1 && top.pos >= c {
+            return Precede::Refused;
+        }
+        let kind = match &self.events[c as usize] {
+            Event::Start {
+                kind,
+                forward_parent: None,
+            } => *kind,
+            _ => return Precede::Refused,
+        };
+        let b = if top.last == c {
+            top.last_peak
+        } else {
+            top.peak
+        };
+        if b as usize >= budget
+            || b as usize >= START_CAP
+            || m > START_CAP
+            || self.events.len() >= NONE as usize
+        {
+            return Precede::Full;
+        }
+        let n = self.events.len();
+        proof_decl! { let ghost a = self.eff@[c as int]; }
+        proof! {
+            lemma_precede_frames(self.events@, self.eff@, self.frames@, c as int, b as int);
+            lemma_precede_chains(self.events@, self.eff@, self.frames@, c as int, b as int);
+            lemma_precede_peaks(self.events@, self.eff@, self.frames@, c as int, b as int);
+        }
+        self.events.set(
+            c as usize,
+            Event::Start {
+                kind,
+                forward_parent: Some((n - c as usize) as u32),
+            },
+        );
+        self.events.push(Event::Tombstone);
+        proof! { self.eff = Ghost(self.eff@.push(a)); }
+        self.frames.push(Frame {
+            pos: n as u32,
+            child: c,
+            peak: b + 1,
+            last: NONE,
+            last_peak: 0,
+        });
+        Precede::Opened(n as u32)
+    }
+
+    /// The events, with what [`build`](crate::build)'s replay needs of them:
+    /// at most `START_CAP` nodes open at any event (frames still open are
+    /// left as tombstones).
+    #[verus_spec(r =>
+        requires
+            self.inv(),
+        ensures
+            exists|eff: Seq<int>| certified(r@, eff, START_CAP as int),
+    )]
+    pub(crate) fn finish(self) -> Vec<Event> {
+        proof_decl! { let ghost ev = self.events@; }
+        proof_decl! { let ghost eff = self.eff@; }
+        proof_decl! { let ghost fr = self.frames@; }
+        proof! {
+            reveal(chains_ok);
+            reveal(counts_ok);
+            reveal(peaks_ok);
+            assert(bounded(ev, eff, fr, eff_of(fr, eff, 0), maxpeak(fr, 0)));
+            assert forall|j: int| 0 <= j < fr.len() implies (#[trigger] fr[j]).peak <= START_CAP by {}
+            lemma_maxpeak_le(fr, 0, START_CAP as int);
+            assert forall|i: int| 0 <= i < ev.len() implies 0 <= #[trigger] starts_le(ev, eff, ev.len(), i) - finishes_le(ev, ev.len(), i) <= START_CAP by {
+                lemma_frames_bounds(fr, eff, fr.len(), i);
+                assert(cover(ev, eff, fr, i) <= maxpeak(fr, 0));
+            }
+            reveal(certified);
+            assert(certified(ev, eff, START_CAP as int));
+        }
+        self.events
+    }
+
+    /// Records the next token, as `kind`.
+    #[verus_spec(requires old(self).inv(), ensures final(self).inv())]
+    pub(crate) fn token(&mut self, kind: SyntaxKind) {
+        self.push_plain(Event::Token { kind });
+    }
+
+    /// Records an error.
+    #[verus_spec(requires old(self).inv(), ensures final(self).inv())]
+    pub(crate) fn error(
+        &mut self,
+        kind: ErrorKind,
+        message: String,
+        expected: TokenSet,
+        says_expected: bool,
+    ) {
+        self.push_plain(Event::Error {
+            kind,
+            message,
+            expected,
+            says_expected,
+        });
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The forwarded parent of a start event.
 pub(crate) open spec fn fp(e: Event) -> Option<u32> {
@@ -2368,379 +2755,10 @@ pub(crate) proof fn lemma_cert_diff(ev: Seq<Event>, eff: Seq<int>, cap: int, i: 
     assert(0 <= starts_le(ev, eff, ev.len(), i) - finishes_le(ev, ev.len(), i) <= cap);
 }
 
-/// The events and the open nodes of a parse.
-pub(crate) struct Recorder {
-    events: Vec<Event>,
-    /// The open nodes, outermost first, above one that stands for none.
-    frames: Vec<Frame>,
-    /// Where each event's node opens, for the starts and the open frames.
-    eff: Ghost<Seq<int>>,
-}
-
 impl Recorder {
     /// The invariant.
     pub(crate) closed spec fn inv(&self) -> bool {
         wf(self.events@, self.eff@, self.frames@)
-    }
-
-    /// No events, no node open.
-    pub(crate) fn new() -> (r: Self)
-        ensures
-            r.inv(),
-    {
-        let r = Recorder {
-            events: Vec::new(),
-            frames: vec![Frame { pos: 0, child: NONE, peak: 0, last: NONE, last_peak: 0 }],
-            eff: Ghost(Seq::empty()),
-        };
-        proof {
-            lemma_maxpeak_zero(r.frames@, 1);
-            reveal(frames_ok);
-            reveal(chains_ok);
-            reveal(counts_ok);
-            reveal(peaks_ok);
-        }
-        r
-    }
-
-    /// How many nodes are open.
-    pub(crate) fn open_nodes(&self) -> (r: usize)
-        requires
-            self.inv(),
-    {
-        self.frames.len() - 1
-    }
-
-    /// Records a token or an error: no node opens or closes.
-    fn push_plain(&mut self, e: Event)
-        requires
-            old(self).inv(),
-            e is Token || e is Error,
-        ensures
-            final(self).inv(),
-    {
-        proof {
-            lemma_plain(self.events@, self.eff@, self.frames@, e);
-        }
-        let ghost n = self.events@.len() as int;
-        self.events.push(e);
-        self.eff = Ghost(self.eff@.push(n));
-    }
-
-    /// Opens a node: its start event, a tombstone until it completes, at the
-    /// position returned. [`NONE`] past `START_CAP` open nodes (or past
-    /// `u32` events): nothing opens.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "positions and peaks are checked below `NONE` and `START_CAP` first"
-    )]
-    pub(crate) fn start(&mut self) -> (r: u32)
-        requires
-            old(self).inv(),
-        ensures
-            final(self).inv(),
-    {
-        if self.frames.len() > START_CAP || self.events.len() >= NONE as usize {
-            return NONE;
-        }
-        let n = self.events.len();
-        let m = self.frames.len();
-        proof {
-            lemma_start_frames(self.events@, self.eff@, self.frames@);
-            lemma_start_chains(self.events@, self.eff@, self.frames@);
-            lemma_start_peaks(self.events@, self.eff@, self.frames@);
-        }
-        self.events.push(Event::Tombstone);
-        self.eff = Ghost(self.eff@.push(n as int));
-        self.frames.push(Frame { pos: n as u32, child: NONE, peak: m as u32, last: NONE, last_peak: 0 });
-        n as u32
-    }
-
-    /// Drops the top node: its tokens belong to the one below, and the node
-    /// a `precede` opened it around is no longer forwarded to it.
-    fn abandon_top(&mut self)
-        requires
-            old(self).inv(),
-            old(self).frames@.len() >= 2,
-        ensures
-            final(self).inv(),
-            final(self).frames@.len() + 1 == old(self).frames@.len(),
-    {
-        let ghost ev = self.events@;
-        let ghost eff = self.eff@;
-        let ghost fr = self.frames@;
-        proof {
-            lemma_abandon_keeps(ev, eff, fr);
-            lemma_abandon_frames(ev, eff, fr);
-            lemma_abandon_chains(ev, eff, fr);
-            lemma_abandon_peaks(ev, eff, fr);
-        }
-        let Some(f) = self.frames.pop() else {
-            return;
-        };
-        if f.child != NONE {
-            let c = f.child as usize;
-            let kind = match &self.events[c] {
-                Event::Start { kind, .. } => Some(*kind),
-                _ => None,
-            };
-            if let Some(kind) = kind {
-                self.events.set(c, Event::Start { kind, forward_parent: None });
-            }
-        }
-        if !self.events.is_empty() && f.pos as usize == self.events.len() - 1 {
-            self.events.pop();
-            self.eff = Ghost(self.eff@.drop_last());
-        }
-        let t = self.frames.len() - 1;
-        let g = self.frames[t];
-        self.frames.set(
-            t,
-            Frame {
-                pos: g.pos,
-                child: g.child,
-                peak: if g.peak >= f.peak {
-                    g.peak
-                } else {
-                    f.peak
-                },
-                last: g.last,
-                last_peak: if g.last_peak >= f.peak {
-                    g.last_peak
-                } else {
-                    f.peak
-                },
-            },
-        );
-        proof {
-            assert(self.events@ =~= abandon_ev(ev, fr));
-            assert(self.eff@ =~= abandon_eff(ev, eff, fr));
-            assert(self.frames@ =~= popped(fr, abandoned(fr[fr.len() - 2], fr[fr.len() - 1].peak)));
-        };
-    }
-
-    /// Completes the top node as `kind`, after its last event.
-    fn complete_top(&mut self, kind: SyntaxKind)
-        requires
-            old(self).inv(),
-            old(self).frames@.len() >= 2,
-        ensures
-            final(self).inv(),
-    {
-        let ghost ev = self.events@;
-        let ghost eff = self.eff@;
-        let ghost fr = self.frames@;
-        proof {
-            lemma_complete_frames(ev, eff, fr, kind);
-            lemma_complete_chains(ev, eff, fr, kind);
-            lemma_complete_peaks(ev, eff, fr, kind);
-            lemma_heads(ev, eff, fr);
-            let k = fr.len() - 1;
-            assert(1 <= k < fr.len());
-            assert(eff_of(fr, eff, k) <= fr[k].pos < ev.len());
-        }
-        let Some(f) = self.frames.pop() else {
-            return;
-        };
-        let ghost n = self.events@.len() as int;
-        self.events.set(f.pos as usize, Event::Start { kind, forward_parent: None });
-        self.events.push(Event::Finish);
-        self.eff = Ghost(self.eff@.push(n));
-        let t = self.frames.len() - 1;
-        let g = self.frames[t];
-        self.frames.set(
-            t,
-            Frame {
-                pos: g.pos,
-                child: g.child,
-                peak: if g.peak >= f.peak {
-                    g.peak
-                } else {
-                    f.peak
-                },
-                last: f.pos,
-                last_peak: f.peak,
-            },
-        );
-        proof {
-            assert(self.frames@ =~= popped(fr, completed(fr[fr.len() - 2], f.pos, f.peak)));
-        };
-    }
-
-    /// Closes the nodes opened after the one at `pos`, a grammar's bug (a
-    /// marker dropped open, or closed out of order): whether there were any.
-    fn close_above(&mut self, pos: u32) -> (r: bool)
-        requires
-            old(self).inv(),
-        ensures
-            final(self).inv(),
-    {
-        let mut misused = false;
-        while self.frames.len() > 1 && self.frames[self.frames.len() - 1].pos > pos
-            invariant
-                self.inv(),
-            decreases self.frames@.len(),
-        {
-            self.abandon_top();
-            misused = true;
-        }
-        misused
-    }
-
-    /// Whether the top node is the one at `pos`.
-    fn at_top(&self, pos: u32) -> (r: bool)
-        requires
-            self.inv(),
-        ensures
-            r ==> self.frames@.len() >= 2,
-    {
-        self.frames.len() > 1 && self.frames[self.frames.len() - 1].pos == pos
-    }
-
-    /// Completes the node opened at `pos` as `kind`: its position, or
-    /// [`NONE`] when it is not open (a refused start, or a grammar's bug);
-    /// and whether the grammar misused its markers (nodes opened after it
-    /// left open, or it was not open).
-    pub(crate) fn complete(&mut self, pos: u32, kind: SyntaxKind) -> (r: (u32, bool))
-        requires
-            old(self).inv(),
-        ensures
-            final(self).inv(),
-    {
-        if pos == NONE {
-            return (NONE, false);
-        }
-        let misused = self.close_above(pos);
-        if self.at_top(pos) {
-            self.complete_top(kind);
-            (pos, misused)
-        } else {
-            (NONE, true)
-        }
-    }
-
-    /// Abandons the node opened at `pos`: whether the grammar misused its
-    /// markers, as [`Recorder::complete`] says.
-    pub(crate) fn abandon(&mut self, pos: u32) -> (r: bool)
-        requires
-            old(self).inv(),
-        ensures
-            final(self).inv(),
-    {
-        if pos == NONE {
-            return false;
-        }
-        let misused = self.close_above(pos);
-        if self.at_top(pos) {
-            self.abandon_top();
-            misused
-        } else {
-            true
-        }
-    }
-
-    /// Opens a node around the completed one at `c`, at the end: the
-    /// replay opens it where `c` opens. `Full` when the nodes open from `c`
-    /// on would then go past `budget` (or past `START_CAP`); `Refused` when
-    /// `c` is not a completed node of the top frame that nothing wraps yet.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "positions and peaks are checked below `NONE` and `START_CAP` first"
-    )]
-    pub(crate) fn precede(&mut self, c: u32, budget: usize) -> (r: Precede)
-        requires
-            old(self).inv(),
-        ensures
-            final(self).inv(),
-    {
-        if c == NONE || c as usize >= self.events.len() {
-            return Precede::Refused;
-        }
-        let m = self.frames.len();
-        let top = self.frames[m - 1];
-        if m > 1 && top.pos >= c {
-            return Precede::Refused;
-        }
-        let kind = match &self.events[c as usize] {
-            Event::Start { kind, forward_parent: None } => *kind,
-            _ => return Precede::Refused,
-        };
-        let b = if top.last == c {
-            top.last_peak
-        } else {
-            top.peak
-        };
-        if b as usize >= budget || b as usize >= START_CAP || m > START_CAP || self.events.len()
-            >= NONE as usize {
-            return Precede::Full;
-        }
-        let n = self.events.len();
-        let ghost a = self.eff@[c as int];
-        proof {
-            lemma_precede_frames(self.events@, self.eff@, self.frames@, c as int, b as int);
-            lemma_precede_chains(self.events@, self.eff@, self.frames@, c as int, b as int);
-            lemma_precede_peaks(self.events@, self.eff@, self.frames@, c as int, b as int);
-        }
-        self.events.set(c as usize, Event::Start { kind, forward_parent: Some((n - c as usize) as u32) });
-        self.events.push(Event::Tombstone);
-        self.eff = Ghost(self.eff@.push(a));
-        self.frames.push(Frame { pos: n as u32, child: c, peak: b + 1, last: NONE, last_peak: 0 });
-        Precede::Opened(n as u32)
-    }
-
-    /// The events, with what [`build`](crate::build)'s replay needs of them:
-    /// at most `START_CAP` nodes open at any event (frames still open are
-    /// left as tombstones).
-    pub(crate) fn finish(self) -> (r: Vec<Event>)
-        requires
-            self.inv(),
-        ensures
-            exists|eff: Seq<int>| certified(r@, eff, START_CAP as int),
-    {
-        let ghost ev = self.events@;
-        let ghost eff = self.eff@;
-        let ghost fr = self.frames@;
-        proof {
-            reveal(chains_ok);
-            reveal(counts_ok);
-            reveal(peaks_ok);
-            assert(bounded(ev, eff, fr, eff_of(fr, eff, 0), maxpeak(fr, 0)));
-            assert forall|j: int| 0 <= j < fr.len() implies (#[trigger] fr[j]).peak <= START_CAP by {}
-            lemma_maxpeak_le(fr, 0, START_CAP as int);
-            assert forall|i: int| 0 <= i < ev.len() implies 0 <= #[trigger] starts_le(ev, eff, ev.len(), i) - finishes_le(ev, ev.len(), i) <= START_CAP by {
-                lemma_frames_bounds(fr, eff, fr.len(), i);
-                assert(cover(ev, eff, fr, i) <= maxpeak(fr, 0));
-            }
-            reveal(certified);
-            assert(certified(ev, eff, START_CAP as int));
-        }
-        self.events
-    }
-
-    /// Records the next token, as `kind`.
-    pub(crate) fn token(&mut self, kind: SyntaxKind)
-        requires
-            old(self).inv(),
-        ensures
-            final(self).inv(),
-    {
-        self.push_plain(Event::Token { kind });
-    }
-
-    /// Records an error.
-    pub(crate) fn error(
-        &mut self,
-        kind: ErrorKind,
-        message: String,
-        expected: TokenSet,
-        says_expected: bool,
-    )
-        requires
-            old(self).inv(),
-        ensures
-            final(self).inv(),
-    {
-        self.push_plain(Event::Error { kind, message, expected, says_expected });
     }
 }
 

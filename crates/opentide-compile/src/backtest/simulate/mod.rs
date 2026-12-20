@@ -194,24 +194,6 @@ fn plan(
     walk
 }
 
-verus! {
-
-/// How many of `keys` (instants, in nanoseconds since the epoch) fall on the
-/// day `first + i` (the alerts of one UTC day of the series).
-pub(crate) open spec fn count_day(keys: Seq<i128>, first: int, i: int) -> nat
-    decreases keys.len(),
-{
-    if keys.len() == 0 {
-        0
-    } else {
-        count_day(keys.drop_last(), first, i) + if day_of(keys.last() as int) - first == i {
-            1nat
-        } else {
-            0nat
-        }
-    }
-}
-
 /// The alerts per UTC day of the window `[from, to)` from its first day: the
 /// alert at `key` is counted on day `day(key) - day(from)` when that is one
 /// of the window's calendar days, and nowhere else. Proved: the series has
@@ -223,7 +205,7 @@ pub(crate) open spec fn count_day(keys: Seq<i128>, first: int, i: int) -> nat
     clippy::cast_sign_loss,
     reason = "Verus reasons about `as`; a day tested below the series' length is a valid index"
 )]
-pub(crate) fn bucket_counts(keys: &[i128], from: i128, to: i128) -> (days: Vec<u32>)
+#[verus_spec(days =>
     requires
         MIN_NANOS <= from <= MAX_NANOS,
         MIN_NANOS <= to <= MAX_NANOS,
@@ -238,12 +220,13 @@ pub(crate) fn bucket_counts(keys: &[i128], from: i128, to: i128) -> (days: Vec<u
         forall|j: int|
             0 <= j < keys.len() && from <= #[trigger] keys[j] < to ==> 0 <= day_of(keys[j] as int)
                 - day_of(from as int) < days.len(),
-{
+)]
+pub(crate) fn bucket_counts(keys: &[i128], from: i128, to: i128) -> Vec<u32> {
     let n = calendar_days_of(from, to) as usize;
     let first = day_nanos(from);
-    let mut days = vec![0u32;n];
+    let mut days = vec![0u32; n];
     let mut idx = 0usize;
-    while idx < keys.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             idx <= keys.len(),
             days.len() == n,
@@ -256,19 +239,16 @@ pub(crate) fn bucket_counts(keys: &[i128], from: i128, to: i128) -> (days: Vec<u
                     u32::MAX as int,
                 ),
         decreases keys.len() - idx,
-    {
+    ))]
+    while idx < keys.len() {
         let day = day_nanos(keys[idx]) - first;
-        let ghost before = days@;
+        proof_decl! { let ghost before = days@; }
         if day >= 0 && (day as usize) < n {
             let slot = day as usize;
             let count = days[slot];
-            days.set(slot, if count < u32::MAX {
-                count + 1
-            } else {
-                count
-            });
+            days.set(slot, if count < u32::MAX { count + 1 } else { count });
         }
-        proof {
+        proof! {
             let prefix = keys@.take(idx as int + 1);
             assert(prefix.drop_last() =~= keys@.take(idx as int));
             assert(prefix.last() == keys[idx as int]);
@@ -302,7 +282,7 @@ pub(crate) fn bucket_counts(keys: &[i128], from: i128, to: i128) -> (days: Vec<u
         }
         idx += 1;
     }
-    proof {
+    proof! {
         assert(keys@.take(keys.len() as int) =~= keys@);
         assert forall|j: int| 0 <= j < keys.len() && from <= #[trigger] keys[j] < to implies 0
             <= day_of(keys[j] as int) - day_of(from as int) < days.len() by {
@@ -311,6 +291,25 @@ pub(crate) fn bucket_counts(keys: &[i128], from: i128, to: i128) -> (days: Vec<u
         }
     }
     days
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// How many of `keys` (instants, in nanoseconds since the epoch) fall on the
+/// day `first + i` (the alerts of one UTC day of the series).
+pub(crate) open spec fn count_day(keys: Seq<i128>, first: int, i: int) -> nat
+    decreases keys.len(),
+{
+    if keys.len() == 0 {
+        0
+    } else {
+        count_day(keys.drop_last(), first, i) + if day_of(keys.last() as int) - first == i {
+            1nat
+        } else {
+            0nat
+        }
+    }
 }
 
 } // verus!

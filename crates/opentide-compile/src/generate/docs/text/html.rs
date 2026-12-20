@@ -44,6 +44,249 @@ use super::markdown::{
 };
 use vstd::prelude::*;
 
+// ---- the writer ----
+
+/// An ASCII letter, `/`, `!` or `?`.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus has no specification of RangeInclusive::contains"
+)]
+#[verus_spec(r => ensures r == (is_alpha(b) || b == 47u8 || b == 33u8 || b == 63u8))]
+fn tag_byte(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == b'/' || b == b'!' || b == b'?'
+}
+
+/// Appends `bytes[a..b]`.
+#[verus_spec(
+    requires
+        a <= b <= bytes.len(),
+    ensures
+        final(out)@ == old(out)@ + bytes@.subrange(a as int, b as int),
+)]
+pub(super) fn copy_range(bytes: &[u8], a: usize, b: usize, out: &mut Vec<u8>) {
+    proof_decl! { let ghost start = out@; }
+    let mut m = a;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            a <= m <= b <= bytes.len(),
+            out@ == start + bytes@.subrange(a as int, m as int),
+        decreases b - m,
+    ))]
+    while m < b {
+        out.push(bytes[m]);
+        proof! {
+            assert(bytes@.subrange(a as int, (m + 1) as int) =~= bytes@.subrange(
+                a as int,
+                m as int,
+            ).push(bytes[m as int]));
+        }
+        m += 1;
+    }
+    proof! { assert(bytes@.subrange(a as int, b as int) == bytes@.subrange(a as int, m as int)); }
+}
+
+/// Where the first run of exactly `n` backticks at or after `from` ends: the
+/// scan of `close_end`.
+#[verus_spec(r =>
+    requires
+        from <= bytes.len(),
+        n > 0,
+    ensures
+        r matches Some(e) ==> close_end(bytes@, from as int, 0, n as int) == Some(e as int),
+        r is None ==> close_end(bytes@, from as int, 0, n as int) is None,
+)]
+fn scan_close(bytes: &[u8], from: usize, n: usize) -> Option<usize> {
+    let len = bytes.len();
+    let mut i = from;
+    let mut run: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= len == bytes@.len(),
+            n > 0,
+            run <= i,
+            close_end(bytes@, from as int, 0, n as int) == close_end(
+                bytes@,
+                i as int,
+                run as int,
+                n as int,
+            ),
+        decreases len - i,
+    ))]
+    while i < len {
+        let c = bytes[i];
+        proof! { assert(c == bytes@[i as int]); }
+        if c == b'`' {
+            run += 1;
+        } else {
+            if run == n {
+                proof! { assert(bytes@[i as int] != 96u8); }
+                proof! { assert(n > 0); }
+                proof! { assert(close_end(bytes@, i as int, run as int, n as int) == Some(i as int)); }
+                return Some(i);
+            }
+            run = 0;
+        }
+        i += 1;
+    }
+    proof! {
+        assert(close_end(bytes@, len as int, run as int, n as int) == if run == n {
+            Some(len as int)
+        } else {
+            None::<int>
+        });
+    }
+    if run == n { Some(len) } else { None }
+}
+
+/// `escape_tags`' work on the bytes of a line: what it writes, and the lengths
+/// of the backtick runs it leaves unpaired.
+///
+/// Proved (#2923): the bytes are `et`, the runs are `unpaired`, and the bytes
+/// read with no tag-opening `<` (`lt_free`).
+#[expect(
+    clippy::too_many_lines,
+    clippy::many_single_char_names,
+    reason = "one proof-carrying function: the loop invariants and the ghost `proof` blocks are its length"
+)]
+#[verus_spec(r =>
+    ensures
+        r.0@ == et(spans, bytes@),
+        r.1@.map_values(|v: usize| v as int) == unpaired(spans, bytes@),
+        lt_free(spans, r.0@),
+)]
+pub(crate) fn tags_bytes(bytes: &[u8], spans: bool) -> (Vec<u8>, Vec<usize>) {
+    let len = bytes.len();
+    proof! {
+        lemma_et_free(spans, bytes@);
+        assert(bytes@.skip(0) =~= bytes@);
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(len);
+    let mut runs: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == bytes@.len(),
+            i <= len,
+            out@ + et(spans, bytes@.skip(i as int)) == et(spans, bytes@),
+            runs@.map_values(|v: usize| v as int) + unpaired(spans, bytes@.skip(i as int))
+                == unpaired(spans, bytes@),
+        decreases len - i,
+    ))]
+    while i < len {
+        proof_decl! { let ghost xs = bytes@.skip(i as int); }
+        proof_decl! { let ghost old_out = out@; }
+        proof_decl! { let ghost old_runs = runs@.map_values(|v: usize| v as int); }
+        proof! {
+            lemma_tk(spans, xs);
+            assert(xs[0] == bytes@[i as int]);
+            assert(et(spans, xs) == piece(spans, xs) + et(spans, xs.skip(tk(spans, xs))));
+        }
+        let b = bytes[i];
+        let next;
+        if b == b'\\' {
+            out.push(b);
+            if i + 1 < len {
+                out.push(bytes[i + 1]);
+                next = i + 2;
+            } else {
+                next = i + 1;
+            }
+            proof! {
+                assert(!opens_tag(xs));
+                assert(tk(spans, xs) == if i + 1 < len { 2int } else { 1int });
+                assert(out@ =~= old_out + xs.take(tk(spans, xs)));
+            }
+        } else if b == b'`' && spans {
+            let mut j = i;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= j <= len == bytes@.len(),
+                    forall|k: int| i <= k < j ==> bytes@[k] == 96u8,
+                decreases len - j,
+            ))]
+            while j < len && bytes[j] == b'`' {
+                j += 1;
+            }
+            let n = j - i;
+            proof! {
+                assert forall|k: int| 0 <= k < n implies xs[k] == 96u8 by {
+                    assert(xs[k] == bytes@[i + k]);
+                }
+                if j < len {
+                    assert(xs[n as int] == bytes@[j as int]);
+                }
+                lemma_bt_run_is(xs, n as int);
+                lemma_close_shift(bytes@, i as int, n as int, 0, n as int);
+            }
+            let found = scan_close(bytes, j, n);
+            match found {
+                Some(e) => {
+                    copy_range(bytes, i, e, &mut out);
+                    next = e;
+                    proof! {
+                        assert(tk(spans, xs) == e - i);
+                        assert(!opens_tag(xs));
+                        assert(xs.take(e - i) =~= bytes@.subrange(i as int, e as int));
+                    }
+                }
+                None => {
+                    copy_range(bytes, i, j, &mut out);
+                    runs.push(n);
+                    next = j;
+                    proof! {
+                        assert(tk(spans, xs) == n);
+                        assert(!opens_tag(xs));
+                        assert(xs.take(n as int) =~= bytes@.subrange(i as int, j as int));
+                        assert(runs@.map_values(|v: usize| v as int) =~= old_runs.push(n as int));
+                        assert(seq![n as int] + unpaired(spans, xs.skip(n as int)) =~= unpaired(
+                            spans,
+                            xs,
+                        ));
+                        assert(old_runs.push(n as int) + unpaired(spans, bytes@.skip(j as int))
+                            =~= old_runs + (seq![n as int] + unpaired(spans, bytes@.skip(j as int))));
+                    }
+                }
+            }
+        } else if b == b'<' && i + 1 < len && tag_byte(bytes[i + 1]) {
+            out.push(b'&');
+            out.push(b'l');
+            out.push(b't');
+            out.push(b';');
+            next = i + 1;
+            proof! {
+                assert(opens_tag(xs));
+                assert(tk(spans, xs) == 1);
+                assert(out@ =~= old_out + amp_lt());
+            }
+        } else {
+            out.push(b);
+            next = i + 1;
+            proof! {
+                assert(!opens_tag(xs)) by {
+                    if opens_tag(xs) {
+                        assert(i + 1 < len);
+                        assert(xs[1] == bytes@[i as int + 1]);
+                    }
+                }
+                assert(tk(spans, xs) == 1);
+                assert(xs.take(1) =~= seq![b]);
+                assert(out@ =~= old_out + xs.take(1));
+            }
+        }
+        proof! {
+            let k = tk(spans, xs);
+            assert(next as int == i + k);
+            assert(xs.skip(k) =~= bytes@.skip(next as int));
+            assert(out@ == old_out + piece(spans, xs));
+        }
+        i = next;
+    }
+    proof! { assert(bytes@.skip(len as int) =~= Seq::<u8>::empty()); }
+    proof! { assert(out@ + Seq::<u8>::empty() =~= out@); }
+    (out, runs)
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// An ASCII letter.
@@ -705,246 +948,6 @@ pub(super) proof fn lemma_cont(x: Seq<u8>, z: Seq<u8>, op: Seq<int>)
             lemma_cont(xr, z, op);
         }
     }
-}
-
-// ---- the writer ----
-
-/// An ASCII letter, `/`, `!` or `?`.
-#[expect(
-    clippy::manual_range_contains,
-    reason = "Verus has no specification of RangeInclusive::contains"
-)]
-fn tag_byte(b: u8) -> (r: bool)
-    ensures
-        r == (is_alpha(b) || b == 47u8 || b == 33u8 || b == 63u8),
-{
-    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == b'/' || b == b'!' || b == b'?'
-}
-
-/// Appends `bytes[a..b]`.
-pub(super) fn copy_range(bytes: &[u8], a: usize, b: usize, out: &mut Vec<u8>)
-    requires
-        a <= b <= bytes.len(),
-    ensures
-        final(out)@ == old(out)@ + bytes@.subrange(a as int, b as int),
-{
-    let ghost start = out@;
-    let mut m = a;
-    while m < b
-        invariant
-            a <= m <= b <= bytes.len(),
-            out@ == start + bytes@.subrange(a as int, m as int),
-        decreases b - m,
-    {
-        out.push(bytes[m]);
-        proof {
-            assert(bytes@.subrange(a as int, (m + 1) as int) =~= bytes@.subrange(
-                a as int,
-                m as int,
-            ).push(bytes[m as int]));
-        }
-        m += 1;
-    }
-    assert(bytes@.subrange(a as int, b as int) == bytes@.subrange(a as int, m as int));
-}
-
-/// Where the first run of exactly `n` backticks at or after `from` ends: the
-/// scan of `close_end`.
-fn scan_close(bytes: &[u8], from: usize, n: usize) -> (r: Option<usize>)
-    requires
-        from <= bytes.len(),
-        n > 0,
-    ensures
-        r matches Some(e) ==> close_end(bytes@, from as int, 0, n as int) == Some(e as int),
-        r is None ==> close_end(bytes@, from as int, 0, n as int) is None,
-{
-    let len = bytes.len();
-    let mut i = from;
-    let mut run: usize = 0;
-    while i < len
-        invariant
-            from <= i <= len == bytes@.len(),
-            n > 0,
-            run <= i,
-            close_end(bytes@, from as int, 0, n as int) == close_end(
-                bytes@,
-                i as int,
-                run as int,
-                n as int,
-            ),
-        decreases len - i,
-    {
-        let c = bytes[i];
-        assert(c == bytes@[i as int]);
-        if c == b'`' {
-            run += 1;
-        } else {
-            if run == n {
-                assert(bytes@[i as int] != 96u8);
-                assert(n > 0);
-                assert(close_end(bytes@, i as int, run as int, n as int) == Some(i as int));
-                return Some(i);
-            }
-            run = 0;
-        }
-        i += 1;
-    }
-    assert(close_end(bytes@, len as int, run as int, n as int) == if run == n {
-        Some(len as int)
-    } else {
-        None::<int>
-    });
-    if run == n {
-        Some(len)
-    } else {
-        None
-    }
-}
-
-/// `escape_tags`' work on the bytes of a line: what it writes, and the lengths
-/// of the backtick runs it leaves unpaired.
-///
-/// Proved (#2923): the bytes are `et`, the runs are `unpaired`, and the bytes
-/// read with no tag-opening `<` (`lt_free`).
-#[expect(
-    clippy::too_many_lines,
-    clippy::many_single_char_names,
-    clippy::semicolon_if_nothing_returned,
-    reason = "one proof-carrying function: the loop invariants and the ghost `proof` blocks are its length"
-)]
-pub(crate) fn tags_bytes(bytes: &[u8], spans: bool) -> (r: (Vec<u8>, Vec<usize>))
-    ensures
-        r.0@ == et(spans, bytes@),
-        r.1@.map_values(|v: usize| v as int) == unpaired(spans, bytes@),
-        lt_free(spans, r.0@),
-{
-    let len = bytes.len();
-    proof {
-        lemma_et_free(spans, bytes@);
-        assert(bytes@.skip(0) =~= bytes@);
-    }
-    let mut out: Vec<u8> = Vec::with_capacity(len);
-    let mut runs: Vec<usize> = Vec::new();
-    let mut i: usize = 0;
-    while i < len
-        invariant
-            len == bytes@.len(),
-            i <= len,
-            out@ + et(spans, bytes@.skip(i as int)) == et(spans, bytes@),
-            runs@.map_values(|v: usize| v as int) + unpaired(spans, bytes@.skip(i as int))
-                == unpaired(spans, bytes@),
-        decreases len - i,
-    {
-        let ghost xs = bytes@.skip(i as int);
-        let ghost old_out = out@;
-        let ghost old_runs = runs@.map_values(|v: usize| v as int);
-        proof {
-            lemma_tk(spans, xs);
-            assert(xs[0] == bytes@[i as int]);
-            assert(et(spans, xs) == piece(spans, xs) + et(spans, xs.skip(tk(spans, xs))));
-        }
-        let b = bytes[i];
-        let next;
-        if b == b'\\' {
-            out.push(b);
-            if i + 1 < len {
-                out.push(bytes[i + 1]);
-                next = i + 2;
-            } else {
-                next = i + 1;
-            }
-            proof {
-                assert(!opens_tag(xs));
-                assert(tk(spans, xs) == if i + 1 < len { 2int } else { 1int });
-                assert(out@ =~= old_out + xs.take(tk(spans, xs)));
-            }
-        } else if b == b'`' && spans {
-            let mut j = i;
-            while j < len && bytes[j] == b'`'
-                invariant
-                    i <= j <= len == bytes@.len(),
-                    forall|k: int| i <= k < j ==> bytes@[k] == 96u8,
-                decreases len - j,
-            {
-                j += 1;
-            }
-            let n = j - i;
-            proof {
-                assert forall|k: int| 0 <= k < n implies xs[k] == 96u8 by {
-                    assert(xs[k] == bytes@[i + k]);
-                }
-                if j < len {
-                    assert(xs[n as int] == bytes@[j as int]);
-                }
-                lemma_bt_run_is(xs, n as int);
-                lemma_close_shift(bytes@, i as int, n as int, 0, n as int);
-            }
-            let found = scan_close(bytes, j, n);
-            match found {
-                Some(e) => {
-                    copy_range(bytes, i, e, &mut out);
-                    next = e;
-                    proof {
-                        assert(tk(spans, xs) == e - i);
-                        assert(!opens_tag(xs));
-                        assert(xs.take(e - i) =~= bytes@.subrange(i as int, e as int));
-                    }
-                },
-                None => {
-                    copy_range(bytes, i, j, &mut out);
-                    runs.push(n);
-                    next = j;
-                    proof {
-                        assert(tk(spans, xs) == n);
-                        assert(!opens_tag(xs));
-                        assert(xs.take(n as int) =~= bytes@.subrange(i as int, j as int));
-                        assert(runs@.map_values(|v: usize| v as int) =~= old_runs.push(n as int));
-                        assert(seq![n as int] + unpaired(spans, xs.skip(n as int)) =~= unpaired(
-                            spans,
-                            xs,
-                        ));
-                        assert(old_runs.push(n as int) + unpaired(spans, bytes@.skip(j as int))
-                            =~= old_runs + (seq![n as int] + unpaired(spans, bytes@.skip(j as int))));
-                    }
-                },
-            }
-        } else if b == b'<' && i + 1 < len && tag_byte(bytes[i + 1]) {
-            out.push(b'&');
-            out.push(b'l');
-            out.push(b't');
-            out.push(b';');
-            next = i + 1;
-            proof {
-                assert(opens_tag(xs));
-                assert(tk(spans, xs) == 1);
-                assert(out@ =~= old_out + amp_lt());
-            }
-        } else {
-            out.push(b);
-            next = i + 1;
-            proof {
-                assert(!opens_tag(xs)) by {
-                    if opens_tag(xs) {
-                        assert(i + 1 < len);
-                        assert(xs[1] == bytes@[i as int + 1]);
-                    }
-                }
-                assert(tk(spans, xs) == 1);
-                assert(xs.take(1) =~= seq![b]);
-                assert(out@ =~= old_out + xs.take(1));
-            }
-        }
-        proof {
-            let k = tk(spans, xs);
-            assert(next as int == i + k);
-            assert(xs.skip(k) =~= bytes@.skip(next as int));
-            assert(out@ == old_out + piece(spans, xs));
-        }
-        i = next;
-    }
-    assert(bytes@.skip(len as int) =~= Seq::<u8>::empty());
-    assert(out@ + Seq::<u8>::empty() =~= out@);
-    (out, runs)
 }
 
 } // verus!

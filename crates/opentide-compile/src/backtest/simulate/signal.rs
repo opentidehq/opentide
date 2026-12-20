@@ -85,8 +85,6 @@ pub fn open_signals(model: &AlertModel, candidates: &[Alert]) -> Result<Vec<Aler
     Ok(signals)
 }
 
-verus! {
-
 /// `t` plus `by` nanoseconds, the latest instant when the sum is past it:
 /// `min(t + by, MAX)` in exact arithmetic, for any `by`.
 #[expect(
@@ -94,13 +92,14 @@ verus! {
     clippy::cast_sign_loss,
     reason = "Verus reasons about `as`; each cast is proved to keep its value"
 )]
-pub(crate) fn add_saturating(t: i128, by: u128) -> (r: i128)
+#[verus_spec(r =>
     requires
         MIN_NANOS <= t <= MAX_NANOS,
     ensures
         r == if t + by as int > MAX_NANOS as int { MAX_NANOS as int } else { t + by as int },
         t <= r <= MAX_NANOS,
-{
+)]
+pub(crate) fn add_saturating(t: i128, by: u128) -> i128 {
     if by > (MAX_NANOS - t) as u128 {
         MAX_NANOS
     } else {
@@ -112,7 +111,7 @@ pub(crate) fn add_saturating(t: i128, by: u128) -> (r: i128)
 /// `min(last + keep_alive, start + max_duration)`, each sum past the clock's
 /// end being the end of time. Proved: exactly that, in exact arithmetic with
 /// the sums capped at `MAX_NANOS`, for any durations.
-pub(crate) fn end_nanos(start: i128, last: i128, keep_alive: u128, max_duration: u128) -> (r: i128)
+#[verus_spec(r =>
     requires
         MIN_NANOS <= start <= MAX_NANOS,
         MIN_NANOS <= last <= MAX_NANOS,
@@ -123,25 +122,16 @@ pub(crate) fn end_nanos(start: i128, last: i128, keep_alive: u128, max_duration:
             r == vstd::math::min(alive, longest)
         }),
         r <= MAX_NANOS,
-{
+)]
+pub(crate) fn end_nanos(start: i128, last: i128, keep_alive: u128, max_duration: u128) -> i128 {
     let alive = add_saturating(last, keep_alive);
     let longest = add_saturating(start, max_duration);
-    if alive < longest {
-        alive
-    } else {
-        longest
-    }
+    if alive < longest { alive } else { longest }
 }
 
 /// Whether a match at `at` is absorbed by the open signal: iff it is before
 /// the signal's end (`at < end`), so a match at the end opens a new one.
-pub(crate) fn absorbed(
-    at: i128,
-    start: i128,
-    last: i128,
-    keep_alive: u128,
-    max_duration: u128,
-) -> (b: bool)
+#[verus_spec(b =>
     requires
         MIN_NANOS <= start <= MAX_NANOS,
         MIN_NANOS <= last <= MAX_NANOS,
@@ -150,11 +140,16 @@ pub(crate) fn absorbed(
             vstd::math::min(last + keep_alive as int, MAX_NANOS as int),
             vstd::math::min(start + max_duration as int, MAX_NANOS as int),
         )),
-{
+)]
+pub(crate) fn absorbed(
+    at: i128,
+    start: i128,
+    last: i128,
+    keep_alive: u128,
+    max_duration: u128,
+) -> bool {
     at < end_nanos(start, last, keep_alive, max_duration)
 }
-
-} // verus!
 
 /// A signal that may still be open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -34,16 +34,39 @@ thread_local! {
     pub(crate) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-verus! {
-
 /// Counts `n` bytes read, for the tests. Trusted, and read by no proof.
-#[verifier::external_body]
+#[verus_verify(external_body)]
 pub(super) fn count_reads(n: usize) {
     #[cfg(test)]
     READS.with(|reads| reads.set(reads.get().saturating_add(n)));
     #[cfg(not(test))]
     let _ = n;
 }
+
+/// The fuel [`super::es_comment_end`] has for a whole source of `len` bytes.
+#[verus_spec(r => ensures r == fuel_spec(len as int))]
+pub(crate) fn comment_fuel(len: usize) -> usize {
+    if len <= (usize::MAX - 4096) / 6 {
+        6 * len + 4096
+    } else {
+        usize::MAX
+    }
+}
+
+/// A token a `/` starts: the division, a line comment, a block comment.
+#[verus_verify]
+pub(super) const SLASH_PLAIN: u8 = 0;
+
+/// See [`SLASH_PLAIN`].
+#[verus_verify]
+pub(super) const SLASH_LINE: u8 = 1;
+
+/// See [`SLASH_PLAIN`].
+#[verus_verify]
+pub(super) const SLASH_BLOCK: u8 = 2;
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The fuel a source of `n` bytes gives the simulation of nested comments, whatever the
 /// comments: 6 steps for each byte and 4096 more, saturating.
@@ -54,27 +77,6 @@ pub(crate) open spec fn fuel_spec(n: int) -> int {
         usize::MAX as int
     }
 }
-
-/// The fuel [`super::es_comment_end`] has for a whole source of `len` bytes.
-pub(crate) fn comment_fuel(len: usize) -> (r: usize)
-    ensures
-        r == fuel_spec(len as int),
-{
-    if len <= (usize::MAX - 4096) / 6 {
-        6 * len + 4096
-    } else {
-        usize::MAX
-    }
-}
-
-/// A token a `/` starts: the division, a line comment, a block comment.
-pub(super) const SLASH_PLAIN: u8 = 0;
-
-/// See [`SLASH_PLAIN`].
-pub(super) const SLASH_LINE: u8 = 1;
-
-/// See [`SLASH_PLAIN`].
-pub(super) const SLASH_BLOCK: u8 = 2;
 
 // ---- The bound -----------------------------------------------------------------------------
 

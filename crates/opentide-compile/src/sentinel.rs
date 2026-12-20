@@ -88,6 +88,420 @@ pub fn tactic(stage: &str) -> Option<&'static str> {
     TACTICS.iter().find(|tactic| **tactic == name).copied()
 }
 
+/// ATT&CK ids split into the ARM `techniques` (each id's parent) and
+/// `subTechniques` lists, both de-duplicated in order (`split_techniques`).
+/// The techniques are the parents of the ids, each once in the order first
+/// seen; the sub-techniques are the ids that hold a `.`, each once in the
+/// same way; so every sub-technique's parent is among the techniques.
+#[verus_spec(r =>
+    ensures
+        texts(r.0@) == first_seen(parents_source(texts(ids@))),
+        texts(r.1@) == first_seen(subs_source(texts(ids@))),
+        distinct(texts(r.0@)),
+        distinct(texts(r.1@)),
+        forall|k: int|
+            0 <= k < ids@.len() ==> texts(r.0@).contains(parent_spec((#[trigger] ids@[k])@)),
+        forall|i: int|
+            0 <= i < r.1@.len() ==> texts(r.0@).contains(parent_spec((#[trigger] r.1@[i])@)),
+        forall|i: int|
+            0 <= i < r.1@.len() ==> has_dot((#[trigger] r.1@[i])@) && texts(ids@).contains(
+                r.1@[i]@,
+            ),
+)]
+pub fn split_techniques(ids: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut techniques: Vec<String> = Vec::new();
+    let mut subs: Vec<String> = Vec::new();
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= k <= ids@.len(),
+            texts(techniques@) == first_seen(parents_source(texts(ids@.take(k as int)))),
+            texts(subs@) == first_seen(subs_source(texts(ids@.take(k as int)))),
+        decreases ids.len() - k,
+    ))]
+    while k < ids.len() {
+        let id = &ids[k];
+        proof_decl! { let ghost before = texts(ids@.take(k as int)); }
+        proof! {
+            assert(texts(ids@.take(k as int + 1)) =~= before.push(id@));
+            assert(before.push(id@).drop_last() =~= before);
+            assert(before.push(id@).last() == id@);
+            lemma_first_seen_push(parents_source(before), parent_spec(id@));
+            if has_dot(id@) {
+                lemma_first_seen_push(subs_source(before), id@);
+            }
+        }
+        let head = parent(id);
+        push_unique(&mut techniques, head);
+        if is_sub_technique(id) {
+            push_unique(&mut subs, id.clone());
+        }
+        k += 1;
+    }
+    proof! {
+        let all = texts(ids@);
+        assert(ids@.take(ids@.len() as int) =~= ids@);
+        lemma_first_seen_distinct(parents_source(all));
+        lemma_first_seen_distinct(subs_source(all));
+        assert forall|k: int| 0 <= k < ids@.len() implies texts(techniques@).contains(
+            parent_spec((#[trigger] ids@[k])@),
+        ) by {
+            lemma_parents_source_has(all, k);
+            lemma_first_seen_members(parents_source(all), parent_spec(ids@[k]@));
+        }
+        assert forall|i: int| 0 <= i < subs@.len() implies texts(techniques@).contains(
+            parent_spec((#[trigger] subs@[i])@),
+        ) by {
+            assert(texts(subs@)[i] == subs@[i]@);
+            lemma_first_seen_members(subs_source(all), subs@[i]@);
+            let j = choose|j: int| 0 <= j < subs_source(all).len() && subs_source(all)[j] == subs@[i]@;
+            lemma_subs_parent_listed(all, j);
+            lemma_first_seen_members(parents_source(all), parent_spec(subs@[i]@));
+        }
+        assert forall|i: int| 0 <= i < subs@.len() implies has_dot((#[trigger] subs@[i])@)
+            && texts(ids@).contains(subs@[i]@) by {
+            assert(texts(subs@)[i] == subs@[i]@);
+            lemma_first_seen_members(subs_source(all), subs@[i]@);
+            let j = choose|j: int| 0 <= j < subs_source(all).len() && subs_source(all)[j] == subs@[i]@;
+            lemma_subs_source_members(all, j);
+        }
+    }
+    (techniques, subs)
+}
+
+fn missing(field: &str, requirement: &str) -> CompileError {
+    let mut path = vec!["configurations", "sentinel"];
+    path.extend(field.split('.'));
+    CompileError::new(
+        CompileCode::MissingField,
+        format!("configurations.sentinel.{field} is missing"),
+        Some(requirement),
+    )
+    .at(&path)
+}
+
+/// A duration as the API takes it; a duration it cannot read refuses the rule
+/// ([`CompileError::invalid_rule`]), quoting the duration and what is accepted.
+fn iso(value: &str) -> Result<String, CompileError> {
+    duration::sentinel(value).map_err(|error| CompileError::invalid_rule(error.to_string()))
+}
+
+/// The code of the warning a technique newer than ATT&CK v18 earns.
+pub const TECHNIQUE_NEWER_CODE: &str = "technique_newer_than_sentinel_attack";
+
+/// A deploy's body and the `(code, message)` warnings it earned.
+pub type Compiled = (Json, Vec<(&'static str, String)>);
+
+/// The alert-rule body `rule` deploys to `tenant`.
+pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Result<Json, CompileError> {
+    compile_with_warnings(cx, rule, tenant).map(|(body, _)| body)
+}
+
+/// Whether Sentinel takes `id`: the vocabulary's membership test, the one
+/// trusted step of this proof (`docs/internal/proofs.md`).
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == is_v18_key(*attack, id@))]
+fn knows(attack: &SentinelAttack, id: &str) -> bool {
+    attack.techniques.contains_key(id)
+}
+
+/// What v18 holds in place of `id` and why ([`SentinelAttack::v18_replacement`]):
+/// every id it gives is a v18 id (its `known` filter and the parent it looks
+/// up in the list; checked against the bundled list by a test), the other
+/// trusted step.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        texts(r.0@) == v18_instead(*attack, id@),
+        forall|i: int| 0 <= i < r.0@.len() ==> is_v18_key(*attack, (#[trigger] r.0@[i])@),
+)]
+fn replacement(attack: &SentinelAttack, id: &str) -> (Vec<String>, String) {
+    let (instead, why) = attack.v18_replacement(id);
+    (instead.into_iter().cloned().collect(), why)
+}
+
+/// An id v18 does not have: where it was, what Sentinel is sent in its
+/// place, and why (`warnings` name them).
+#[verus_verify]
+pub struct Change {
+    /// The index of the id among the ones resolved.
+    pub index: usize,
+    /// The v18 ids sent in its place; none when it is left out.
+    pub instead: Vec<String>,
+    /// Why v18 lacks it.
+    pub why: String,
+}
+
+/// The ids Sentinel takes for the `resolved` ATT&CK ids, and each id v18 does
+/// not have with what is sent in its place (`v18_techniques`' kernel). Every
+/// id sent is one v18 has, each once, in the order first seen; an id v18 has is
+/// kept; every other id is replaced or left out, and has a change that says
+/// so, in order.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the proof blocks are most of it, and verus expands a proof block ending a branch to a statement without its semicolon"
+)]
+#[verus_spec(r =>
+    ensures
+        texts(r.0@) == first_seen(contributions(*attack, texts(resolved@))),
+        distinct(texts(r.0@)),
+        forall|i: int| 0 <= i < r.0@.len() ==> is_v18_key(*attack, (#[trigger] r.0@[i])@),
+        forall|k: int|
+            0 <= k < resolved@.len() && is_v18_key(*attack, (#[trigger] resolved@[k])@)
+                ==> texts(r.0@).contains(resolved@[k]@),
+        forall|k: int|
+            0 <= k < resolved@.len() && !is_v18_key(*attack, (#[trigger] resolved@[k])@)
+                ==> has_change(r.1@, k),
+        forall|w: int|
+            0 <= w < r.1@.len() ==> {
+                &&& (#[trigger] r.1@[w]).index < resolved@.len()
+                &&& !is_v18_key(*attack, resolved@[r.1@[w].index as int]@)
+                &&& texts(r.1@[w].instead@) == v18_instead(*attack, resolved@[r.1@[w].index as int]@)
+            },
+        forall|w: int, e: int|
+            0 <= w < r.1@.len() && 0 <= e < r.1@[w].instead@.len() ==> texts(r.0@).contains(
+                (#[trigger] r.1@[w].instead@[e])@,
+            ),
+        forall|w: int, x: int| 0 <= w < x < r.1@.len() ==> (#[trigger] r.1@[w]).index < (#[trigger] r.1@[x]).index,
+)]
+pub fn v18_ids(attack: &SentinelAttack, resolved: &[String]) -> (Vec<String>, Vec<Change>) {
+    let mut out: Vec<String> = Vec::new();
+    let mut changes: Vec<Change> = Vec::new();
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= k <= resolved@.len(),
+            texts(out@) == first_seen(contributions(*attack, texts(resolved@.take(k as int)))),
+            forall|i: int| 0 <= i < out@.len() ==> is_v18_key(*attack, (#[trigger] out@[i])@),
+            forall|m: int, f: int|
+                0 <= m < k && 0 <= f < contribution(*attack, resolved@[m]@).len()
+                    ==> texts(out@).contains(#[trigger] contribution(*attack, resolved@[m]@)[f]),
+            forall|m: int|
+                0 <= m < k && !is_v18_key(*attack, (#[trigger] resolved@[m])@) ==> has_change(
+                    changes@,
+                    m,
+                ),
+            forall|w: int|
+                0 <= w < changes@.len() ==> {
+                    &&& (#[trigger] changes@[w]).index < k
+                    &&& !is_v18_key(*attack, resolved@[changes@[w].index as int]@)
+                    &&& texts(changes@[w].instead@) == v18_instead(
+                        *attack,
+                        resolved@[changes@[w].index as int]@,
+                    )
+                },
+            forall|w: int, e: int|
+                0 <= w < changes@.len() && 0 <= e < changes@[w].instead@.len() ==> texts(
+                    out@,
+                ).contains((#[trigger] changes@[w].instead@[e])@),
+            forall|w: int, x: int|
+                0 <= w < x < changes@.len() ==> (#[trigger] changes@[w]).index
+                    < (#[trigger] changes@[x]).index,
+        decreases resolved.len() - k,
+    ))]
+    while k < resolved.len() {
+        let id = &resolved[k];
+        proof_decl! { let ghost before_out = out@; }
+        proof_decl! { let ghost src = contributions(*attack, texts(resolved@.take(k as int))); }
+        proof! {
+            lemma_contributions_step(*attack, texts(resolved@), k as int);
+            assert(texts(resolved@.take(k as int)) =~= texts(resolved@).take(k as int));
+            assert(texts(resolved@.take(k as int + 1)) =~= texts(resolved@).take(k as int + 1));
+        }
+        let key = knows(attack, id);
+        proof! {
+            assert(id@ == resolved@[k as int]@);
+        }
+        if key {
+            push_unique(&mut out, id.clone());
+            proof! {
+                lemma_first_seen_push(src, id@);
+                assert(contribution(*attack, id@) == seq![id@]);
+                assert(src + seq![id@] =~= src.push(id@));
+                assert(contributions(*attack, texts(resolved@.take(k as int + 1))) == src.push(id@));
+                assert forall|i: int| 0 <= i < out@.len() implies is_v18_key(
+                    *attack,
+                    (#[trigger] out@[i])@,
+                ) by {
+                    if i < before_out.len() {
+                        assert(out@[i] == before_out[i]);
+                    } else {
+                        assert(out@.last() == *id || out@.len() == before_out.len());
+                    }
+                }
+                assert forall|m: int, f: int|
+                    0 <= m < k + 1 && 0 <= f < contribution(*attack, resolved@[m]@).len()
+                        implies texts(out@).contains(#[trigger] contribution(*attack, resolved@[m]@)[f]) by {
+                    if m < k {
+                        lemma_contains_push(
+                            texts(before_out),
+                            id@,
+                            contribution(*attack, resolved@[m]@)[f],
+                        );
+                    } else {
+                        assert(contribution(*attack, resolved@[k as int]@) == seq![id@]);
+                        lemma_contains_push(texts(before_out), id@, id@);
+                    }
+                }
+                assert forall|w: int, e: int|
+                    0 <= w < changes@.len() && 0 <= e < changes@[w].instead@.len() implies texts(
+                    out@,
+                ).contains((#[trigger] changes@[w].instead@[e])@) by {
+                    lemma_contains_push(texts(before_out), id@, changes@[w].instead@[e]@);
+                }
+            }
+        } else {
+            let (instead, why) = replacement(attack, id);
+            let mut j = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    0 <= j <= instead@.len(),
+                    texts(instead@) == v18_instead(*attack, id@),
+                    forall|i: int|
+                        0 <= i < instead@.len() ==> is_v18_key(*attack, (#[trigger] instead@[i])@),
+                    texts(out@) == first_seen(src + texts(instead@.take(j as int))),
+                    forall|i: int|
+                        0 <= i < out@.len() ==> is_v18_key(*attack, (#[trigger] out@[i])@),
+                    forall|e: int|
+                        0 <= e < j ==> texts(out@).contains((#[trigger] instead@[e])@),
+                    forall|m: int, f: int|
+                        0 <= m < k && 0 <= f < contribution(*attack, resolved@[m]@).len()
+                            ==> texts(out@).contains(#[trigger] contribution(*attack, resolved@[m]@)[f]),
+                    forall|w: int, e: int|
+                        0 <= w < changes@.len() && 0 <= e < changes@[w].instead@.len() ==> texts(
+                            out@,
+                        ).contains((#[trigger] changes@[w].instead@[e])@),
+                decreases instead.len() - j,
+            ))]
+            while j < instead.len() {
+                proof_decl! { let ghost loop_before = out@; }
+                let item = instead[j].clone();
+                push_unique(&mut out, item);
+                proof! {
+                    let sofar = src + texts(instead@.take(j as int));
+                    assert(src + texts(instead@.take(j as int + 1)) =~= sofar.push(instead@[j as int]@));
+                    lemma_first_seen_push(sofar, instead@[j as int]@);
+                    let x = instead@[j as int]@;
+                    assert forall|i: int| 0 <= i < out@.len() implies is_v18_key(
+                        *attack,
+                        (#[trigger] out@[i])@,
+                    ) by {
+                        if i < loop_before.len() {
+                            assert(out@[i] == loop_before[i]);
+                        } else {
+                            assert(out@.last()@ == x);
+                        }
+                    }
+                    assert forall|e: int| 0 <= e < j + 1 implies texts(out@).contains(
+                        (#[trigger] instead@[e])@,
+                    ) by {
+                        lemma_contains_push(texts(loop_before), x, instead@[e]@);
+                    }
+                    assert forall|m: int, f: int|
+                        0 <= m < k && 0 <= f < contribution(*attack, resolved@[m]@).len()
+                            implies texts(out@).contains(#[trigger] contribution(*attack, resolved@[m]@)[f]) by {
+                        lemma_contains_push(
+                            texts(loop_before),
+                            x,
+                            contribution(*attack, resolved@[m]@)[f],
+                        );
+                    }
+                    assert forall|w: int, e: int|
+                        0 <= w < changes@.len() && 0 <= e < changes@[w].instead@.len() implies texts(
+                        out@,
+                    ).contains((#[trigger] changes@[w].instead@[e])@) by {
+                        lemma_contains_push(texts(loop_before), x, changes@[w].instead@[e]@);
+                    }
+                }
+                j += 1;
+            }
+            proof! {
+                assert(instead@.take(instead@.len() as int) =~= instead@);
+                assert(contribution(*attack, id@) == v18_instead(*attack, id@));
+                assert(contributions(*attack, texts(resolved@.take(k as int + 1))) == src + texts(
+                    instead@,
+                ));
+            }
+            proof_decl! { let ghost old_changes = changes@; }
+            changes.push(Change {
+                index: k,
+                instead,
+                why,
+            });
+            proof! {
+                let added = changes@.last();
+                assert(changes@ == old_changes.push(added));
+                assert forall|m: int|
+                    0 <= m < k + 1 && !is_v18_key(*attack, (#[trigger] resolved@[m])@) implies has_change(
+                    changes@,
+                    m,
+                ) by {
+                    if m < k {
+                        let w = choose|w: int| 0 <= w < old_changes.len() && (#[trigger] old_changes[w]).index == m;
+                        assert(changes@[w] == old_changes[w]);
+                    } else {
+                        assert(changes@[old_changes.len() as int].index == k);
+                    }
+                }
+                assert forall|w: int| 0 <= w < changes@.len() implies {
+                    &&& (#[trigger] changes@[w]).index < k + 1
+                    &&& !is_v18_key(*attack, resolved@[changes@[w].index as int]@)
+                    &&& texts(changes@[w].instead@) == v18_instead(
+                        *attack,
+                        resolved@[changes@[w].index as int]@,
+                    )
+                } by {
+                    if w < old_changes.len() {
+                        assert(changes@[w] == old_changes[w]);
+                    }
+                }
+                assert forall|w: int, e: int|
+                    0 <= w < changes@.len() && 0 <= e < changes@[w].instead@.len() implies texts(
+                    out@,
+                ).contains((#[trigger] changes@[w].instead@[e])@) by {
+                    if w < old_changes.len() {
+                        assert(changes@[w] == old_changes[w]);
+                    }
+                }
+                assert forall|w: int, x: int| 0 <= w < x < changes@.len() implies (
+                #[trigger] changes@[w]).index < (#[trigger] changes@[x]).index by {
+                    if x < old_changes.len() {
+                        assert(changes@[w] == old_changes[w] && changes@[x] == old_changes[x]);
+                    } else {
+                        assert(changes@[w] == old_changes[w]);
+                    }
+                }
+                assert forall|m: int, f: int|
+                    0 <= m < k + 1 && 0 <= f < contribution(*attack, resolved@[m]@).len()
+                        implies texts(out@).contains(#[trigger] contribution(*attack, resolved@[m]@)[f]) by {
+                    if m == k {
+                        assert(contribution(*attack, resolved@[k as int]@) == v18_instead(
+                            *attack,
+                            resolved@[k as int]@,
+                        ));
+                        assert(texts(added.instead@)[f] == added.instead@[f]@);
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+    proof! {
+        assert(k == resolved@.len());
+        assert(resolved@.take(resolved@.len() as int) =~= resolved@);
+        lemma_first_seen_distinct(contributions(*attack, texts(resolved@)));
+        assert forall|k: int|
+            0 <= k < resolved@.len() && is_v18_key(*attack, (#[trigger] resolved@[k])@)
+                implies texts(out@).contains(resolved@[k]@) by {
+            assert(contribution(*attack, resolved@[k]@) == seq![resolved@[k]@]);
+            assert(seq![resolved@[k]@][0] == resolved@[k]@);
+            assert(texts(out@).contains(contribution(*attack, resolved@[k]@)[0]));
+        }
+    }
+    (out, changes)
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// The parent of each id of `ids`, in order.
@@ -196,117 +610,6 @@ proof fn lemma_subs_parent_listed(ids: Seq<Seq<char>>, i: int)
     lemma_parents_source_has(ids, k);
 }
 
-/// ATT&CK ids split into the ARM `techniques` (each id's parent) and
-/// `subTechniques` lists, both de-duplicated in order (`split_techniques`).
-/// The techniques are the parents of the ids, each once in the order first
-/// seen; the sub-techniques are the ids that hold a `.`, each once in the
-/// same way; so every sub-technique's parent is among the techniques.
-pub fn split_techniques(ids: &[String]) -> (r: (Vec<String>, Vec<String>))
-    ensures
-        texts(r.0@) == first_seen(parents_source(texts(ids@))),
-        texts(r.1@) == first_seen(subs_source(texts(ids@))),
-        distinct(texts(r.0@)),
-        distinct(texts(r.1@)),
-        forall|k: int|
-            0 <= k < ids@.len() ==> texts(r.0@).contains(parent_spec((#[trigger] ids@[k])@)),
-        forall|i: int|
-            0 <= i < r.1@.len() ==> texts(r.0@).contains(parent_spec((#[trigger] r.1@[i])@)),
-        forall|i: int|
-            0 <= i < r.1@.len() ==> has_dot((#[trigger] r.1@[i])@) && texts(ids@).contains(
-                r.1@[i]@,
-            ),
-{
-    let mut techniques: Vec<String> = Vec::new();
-    let mut subs: Vec<String> = Vec::new();
-    let mut k = 0;
-    while k < ids.len()
-        invariant
-            0 <= k <= ids@.len(),
-            texts(techniques@) == first_seen(parents_source(texts(ids@.take(k as int)))),
-            texts(subs@) == first_seen(subs_source(texts(ids@.take(k as int)))),
-        decreases ids.len() - k,
-    {
-        let id = &ids[k];
-        let ghost before = texts(ids@.take(k as int));
-        proof {
-            assert(texts(ids@.take(k as int + 1)) =~= before.push(id@));
-            assert(before.push(id@).drop_last() =~= before);
-            assert(before.push(id@).last() == id@);
-            lemma_first_seen_push(parents_source(before), parent_spec(id@));
-            if has_dot(id@) {
-                lemma_first_seen_push(subs_source(before), id@);
-            }
-        }
-        let head = parent(id);
-        push_unique(&mut techniques, head);
-        if is_sub_technique(id) {
-            push_unique(&mut subs, id.clone());
-        }
-        k += 1;
-    }
-    proof {
-        let all = texts(ids@);
-        assert(ids@.take(ids@.len() as int) =~= ids@);
-        lemma_first_seen_distinct(parents_source(all));
-        lemma_first_seen_distinct(subs_source(all));
-        assert forall|k: int| 0 <= k < ids@.len() implies texts(techniques@).contains(
-            parent_spec((#[trigger] ids@[k])@),
-        ) by {
-            lemma_parents_source_has(all, k);
-            lemma_first_seen_members(parents_source(all), parent_spec(ids@[k]@));
-        }
-        assert forall|i: int| 0 <= i < subs@.len() implies texts(techniques@).contains(
-            parent_spec((#[trigger] subs@[i])@),
-        ) by {
-            assert(texts(subs@)[i] == subs@[i]@);
-            lemma_first_seen_members(subs_source(all), subs@[i]@);
-            let j = choose|j: int| 0 <= j < subs_source(all).len() && subs_source(all)[j] == subs@[i]@;
-            lemma_subs_parent_listed(all, j);
-            lemma_first_seen_members(parents_source(all), parent_spec(subs@[i]@));
-        }
-        assert forall|i: int| 0 <= i < subs@.len() implies has_dot((#[trigger] subs@[i])@)
-            && texts(ids@).contains(subs@[i]@) by {
-            assert(texts(subs@)[i] == subs@[i]@);
-            lemma_first_seen_members(subs_source(all), subs@[i]@);
-            let j = choose|j: int| 0 <= j < subs_source(all).len() && subs_source(all)[j] == subs@[i]@;
-            lemma_subs_source_members(all, j);
-        }
-    }
-    (techniques, subs)
-}
-
-} // verus!
-
-fn missing(field: &str, requirement: &str) -> CompileError {
-    let mut path = vec!["configurations", "sentinel"];
-    path.extend(field.split('.'));
-    CompileError::new(
-        CompileCode::MissingField,
-        format!("configurations.sentinel.{field} is missing"),
-        Some(requirement),
-    )
-    .at(&path)
-}
-
-/// A duration as the API takes it; a duration it cannot read refuses the rule
-/// ([`CompileError::invalid_rule`]), quoting the duration and what is accepted.
-fn iso(value: &str) -> Result<String, CompileError> {
-    duration::sentinel(value).map_err(|error| CompileError::invalid_rule(error.to_string()))
-}
-
-/// The code of the warning a technique newer than ATT&CK v18 earns.
-pub const TECHNIQUE_NEWER_CODE: &str = "technique_newer_than_sentinel_attack";
-
-/// A deploy's body and the `(code, message)` warnings it earned.
-pub type Compiled = (Json, Vec<(&'static str, String)>);
-
-/// The alert-rule body `rule` deploys to `tenant`.
-pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Result<Json, CompileError> {
-    compile_with_warnings(cx, rule, tenant).map(|(body, _)| body)
-}
-
-verus! {
-
 // The vocabulary is read through the two adapters below, never through its
 // fields. Trusted: docs/internal/proofs.md.
 #[cfg(verus_keep_ghost)]
@@ -322,30 +625,6 @@ pub uninterp spec fn is_v18_key(attack: SentinelAttack, id: Seq<char>) -> bool;
 /// The ids [`SentinelAttack::v18_replacement`] gives for `id`, an id v18 does
 /// not have: the v18 ids that replace it, none when it has no equivalent.
 pub uninterp spec fn v18_instead(attack: SentinelAttack, id: Seq<char>) -> Seq<Seq<char>>;
-
-/// Whether Sentinel takes `id`: the vocabulary's membership test, the one
-/// trusted step of this proof (`docs/internal/proofs.md`).
-#[verifier::external_body]
-fn knows(attack: &SentinelAttack, id: &str) -> (r: bool)
-    ensures
-        r == is_v18_key(*attack, id@),
-{
-    attack.techniques.contains_key(id)
-}
-
-/// What v18 holds in place of `id` and why ([`SentinelAttack::v18_replacement`]):
-/// every id it gives is a v18 id (its `known` filter and the parent it looks
-/// up in the list; checked against the bundled list by a test), the other
-/// trusted step.
-#[verifier::external_body]
-fn replacement(attack: &SentinelAttack, id: &str) -> (r: (Vec<String>, String))
-    ensures
-        texts(r.0@) == v18_instead(*attack, id@),
-        forall|i: int| 0 <= i < r.0@.len() ==> is_v18_key(*attack, (#[trigger] r.0@[i])@),
-{
-    let (instead, why) = attack.v18_replacement(id);
-    (instead.into_iter().cloned().collect(), why)
-}
 
 /// What `id` adds to the ids Sentinel takes: itself when v18 has it, else
 /// the ids that replace it (none for an id with no equivalent).
@@ -368,17 +647,6 @@ pub open spec fn contributions(attack: SentinelAttack, ids: Seq<Seq<char>>) -> S
     }
 }
 
-/// An id v18 does not have: where it was, what Sentinel is sent in its
-/// place, and why (`warnings` name them).
-pub struct Change {
-    /// The index of the id among the ones resolved.
-    pub index: usize,
-    /// The v18 ids sent in its place; none when it is left out.
-    pub instead: Vec<String>,
-    /// Why v18 lacks it.
-    pub why: String,
-}
-
 /// Whether `changes` holds the change of the id at index `q`.
 pub open spec fn has_change(changes: Seq<Change>, q: int) -> bool {
     exists|w: int| 0 <= w < changes.len() && (#[trigger] changes[w]).index == q
@@ -396,269 +664,6 @@ proof fn lemma_contributions_step(attack: SentinelAttack, ids: Seq<Seq<char>>, k
 {
     assert(ids.take(k + 1).drop_last() =~= ids.take(k));
     assert(ids.take(k + 1).last() == ids[k]);
-}
-
-/// The ids Sentinel takes for the `resolved` ATT&CK ids, and each id v18 does
-/// not have with what is sent in its place (`v18_techniques`' kernel). Every
-/// id sent is one v18 has, each once, in the order first seen; an id v18 has is
-/// kept; every other id is replaced or left out, and has a change that says
-/// so, in order.
-#[expect(
-    clippy::too_many_lines,
-    clippy::semicolon_if_nothing_returned,
-    reason = "the proof blocks are most of it, and verus expands a proof block ending a branch to a statement without its semicolon"
-)]
-pub fn v18_ids(attack: &SentinelAttack, resolved: &[String]) -> (r: (Vec<String>, Vec<Change>))
-    ensures
-        texts(r.0@) == first_seen(contributions(*attack, texts(resolved@))),
-        distinct(texts(r.0@)),
-        forall|i: int| 0 <= i < r.0@.len() ==> is_v18_key(*attack, (#[trigger] r.0@[i])@),
-        forall|k: int|
-            0 <= k < resolved@.len() && is_v18_key(*attack, (#[trigger] resolved@[k])@)
-                ==> texts(r.0@).contains(resolved@[k]@),
-        forall|k: int|
-            0 <= k < resolved@.len() && !is_v18_key(*attack, (#[trigger] resolved@[k])@)
-                ==> has_change(r.1@, k),
-        forall|w: int|
-            0 <= w < r.1@.len() ==> {
-                &&& (#[trigger] r.1@[w]).index < resolved@.len()
-                &&& !is_v18_key(*attack, resolved@[r.1@[w].index as int]@)
-                &&& texts(r.1@[w].instead@) == v18_instead(*attack, resolved@[r.1@[w].index as int]@)
-            },
-        forall|w: int, e: int|
-            0 <= w < r.1@.len() && 0 <= e < r.1@[w].instead@.len() ==> texts(r.0@).contains(
-                (#[trigger] r.1@[w].instead@[e])@,
-            ),
-        forall|w: int, x: int| 0 <= w < x < r.1@.len() ==> (#[trigger] r.1@[w]).index < (#[trigger] r.1@[x]).index,
-{
-    let mut out: Vec<String> = Vec::new();
-    let mut changes: Vec<Change> = Vec::new();
-    let mut k = 0;
-    while k < resolved.len()
-        invariant
-            0 <= k <= resolved@.len(),
-            texts(out@) == first_seen(contributions(*attack, texts(resolved@.take(k as int)))),
-            forall|i: int| 0 <= i < out@.len() ==> is_v18_key(*attack, (#[trigger] out@[i])@),
-            forall|m: int, f: int|
-                0 <= m < k && 0 <= f < contribution(*attack, resolved@[m]@).len()
-                    ==> texts(out@).contains(#[trigger] contribution(*attack, resolved@[m]@)[f]),
-            forall|m: int|
-                0 <= m < k && !is_v18_key(*attack, (#[trigger] resolved@[m])@) ==> has_change(
-                    changes@,
-                    m,
-                ),
-            forall|w: int|
-                0 <= w < changes@.len() ==> {
-                    &&& (#[trigger] changes@[w]).index < k
-                    &&& !is_v18_key(*attack, resolved@[changes@[w].index as int]@)
-                    &&& texts(changes@[w].instead@) == v18_instead(
-                        *attack,
-                        resolved@[changes@[w].index as int]@,
-                    )
-                },
-            forall|w: int, e: int|
-                0 <= w < changes@.len() && 0 <= e < changes@[w].instead@.len() ==> texts(
-                    out@,
-                ).contains((#[trigger] changes@[w].instead@[e])@),
-            forall|w: int, x: int|
-                0 <= w < x < changes@.len() ==> (#[trigger] changes@[w]).index
-                    < (#[trigger] changes@[x]).index,
-        decreases resolved.len() - k,
-    {
-        let id = &resolved[k];
-        let ghost before_out = out@;
-        let ghost src = contributions(*attack, texts(resolved@.take(k as int)));
-        proof {
-            lemma_contributions_step(*attack, texts(resolved@), k as int);
-            assert(texts(resolved@.take(k as int)) =~= texts(resolved@).take(k as int));
-            assert(texts(resolved@.take(k as int + 1)) =~= texts(resolved@).take(k as int + 1));
-        }
-        let key = knows(attack, id);
-        proof {
-            assert(id@ == resolved@[k as int]@);
-        }
-        if key {
-            push_unique(&mut out, id.clone());
-            proof {
-                lemma_first_seen_push(src, id@);
-                assert(contribution(*attack, id@) == seq![id@]);
-                assert(src + seq![id@] =~= src.push(id@));
-                assert(contributions(*attack, texts(resolved@.take(k as int + 1))) == src.push(id@));
-                assert forall|i: int| 0 <= i < out@.len() implies is_v18_key(
-                    *attack,
-                    (#[trigger] out@[i])@,
-                ) by {
-                    if i < before_out.len() {
-                        assert(out@[i] == before_out[i]);
-                    } else {
-                        assert(out@.last() == *id || out@.len() == before_out.len());
-                    }
-                }
-                assert forall|m: int, f: int|
-                    0 <= m < k + 1 && 0 <= f < contribution(*attack, resolved@[m]@).len()
-                        implies texts(out@).contains(#[trigger] contribution(*attack, resolved@[m]@)[f]) by {
-                    if m < k {
-                        lemma_contains_push(
-                            texts(before_out),
-                            id@,
-                            contribution(*attack, resolved@[m]@)[f],
-                        );
-                    } else {
-                        assert(contribution(*attack, resolved@[k as int]@) == seq![id@]);
-                        lemma_contains_push(texts(before_out), id@, id@);
-                    }
-                }
-                assert forall|w: int, e: int|
-                    0 <= w < changes@.len() && 0 <= e < changes@[w].instead@.len() implies texts(
-                    out@,
-                ).contains((#[trigger] changes@[w].instead@[e])@) by {
-                    lemma_contains_push(texts(before_out), id@, changes@[w].instead@[e]@);
-                }
-            }
-        } else {
-            let (instead, why) = replacement(attack, id);
-            let mut j = 0;
-            while j < instead.len()
-                invariant
-                    0 <= j <= instead@.len(),
-                    texts(instead@) == v18_instead(*attack, id@),
-                    forall|i: int|
-                        0 <= i < instead@.len() ==> is_v18_key(*attack, (#[trigger] instead@[i])@),
-                    texts(out@) == first_seen(src + texts(instead@.take(j as int))),
-                    forall|i: int|
-                        0 <= i < out@.len() ==> is_v18_key(*attack, (#[trigger] out@[i])@),
-                    forall|e: int|
-                        0 <= e < j ==> texts(out@).contains((#[trigger] instead@[e])@),
-                    forall|m: int, f: int|
-                        0 <= m < k && 0 <= f < contribution(*attack, resolved@[m]@).len()
-                            ==> texts(out@).contains(#[trigger] contribution(*attack, resolved@[m]@)[f]),
-                    forall|w: int, e: int|
-                        0 <= w < changes@.len() && 0 <= e < changes@[w].instead@.len() ==> texts(
-                            out@,
-                        ).contains((#[trigger] changes@[w].instead@[e])@),
-                decreases instead.len() - j,
-            {
-                let ghost loop_before = out@;
-                let item = instead[j].clone();
-                push_unique(&mut out, item);
-                proof {
-                    let sofar = src + texts(instead@.take(j as int));
-                    assert(src + texts(instead@.take(j as int + 1)) =~= sofar.push(instead@[j as int]@));
-                    lemma_first_seen_push(sofar, instead@[j as int]@);
-                    let x = instead@[j as int]@;
-                    assert forall|i: int| 0 <= i < out@.len() implies is_v18_key(
-                        *attack,
-                        (#[trigger] out@[i])@,
-                    ) by {
-                        if i < loop_before.len() {
-                            assert(out@[i] == loop_before[i]);
-                        } else {
-                            assert(out@.last()@ == x);
-                        }
-                    }
-                    assert forall|e: int| 0 <= e < j + 1 implies texts(out@).contains(
-                        (#[trigger] instead@[e])@,
-                    ) by {
-                        lemma_contains_push(texts(loop_before), x, instead@[e]@);
-                    }
-                    assert forall|m: int, f: int|
-                        0 <= m < k && 0 <= f < contribution(*attack, resolved@[m]@).len()
-                            implies texts(out@).contains(#[trigger] contribution(*attack, resolved@[m]@)[f]) by {
-                        lemma_contains_push(
-                            texts(loop_before),
-                            x,
-                            contribution(*attack, resolved@[m]@)[f],
-                        );
-                    }
-                    assert forall|w: int, e: int|
-                        0 <= w < changes@.len() && 0 <= e < changes@[w].instead@.len() implies texts(
-                        out@,
-                    ).contains((#[trigger] changes@[w].instead@[e])@) by {
-                        lemma_contains_push(texts(loop_before), x, changes@[w].instead@[e]@);
-                    }
-                }
-                j += 1;
-            }
-            proof {
-                assert(instead@.take(instead@.len() as int) =~= instead@);
-                assert(contribution(*attack, id@) == v18_instead(*attack, id@));
-                assert(contributions(*attack, texts(resolved@.take(k as int + 1))) == src + texts(
-                    instead@,
-                ));
-            }
-            let ghost old_changes = changes@;
-            changes.push(Change { index: k, instead, why });
-            proof {
-                let added = changes@.last();
-                assert(changes@ == old_changes.push(added));
-                assert forall|m: int|
-                    0 <= m < k + 1 && !is_v18_key(*attack, (#[trigger] resolved@[m])@) implies has_change(
-                    changes@,
-                    m,
-                ) by {
-                    if m < k {
-                        let w = choose|w: int| 0 <= w < old_changes.len() && (#[trigger] old_changes[w]).index == m;
-                        assert(changes@[w] == old_changes[w]);
-                    } else {
-                        assert(changes@[old_changes.len() as int].index == k);
-                    }
-                }
-                assert forall|w: int| 0 <= w < changes@.len() implies {
-                    &&& (#[trigger] changes@[w]).index < k + 1
-                    &&& !is_v18_key(*attack, resolved@[changes@[w].index as int]@)
-                    &&& texts(changes@[w].instead@) == v18_instead(
-                        *attack,
-                        resolved@[changes@[w].index as int]@,
-                    )
-                } by {
-                    if w < old_changes.len() {
-                        assert(changes@[w] == old_changes[w]);
-                    }
-                }
-                assert forall|w: int, e: int|
-                    0 <= w < changes@.len() && 0 <= e < changes@[w].instead@.len() implies texts(
-                    out@,
-                ).contains((#[trigger] changes@[w].instead@[e])@) by {
-                    if w < old_changes.len() {
-                        assert(changes@[w] == old_changes[w]);
-                    }
-                }
-                assert forall|w: int, x: int| 0 <= w < x < changes@.len() implies (
-                #[trigger] changes@[w]).index < (#[trigger] changes@[x]).index by {
-                    if x < old_changes.len() {
-                        assert(changes@[w] == old_changes[w] && changes@[x] == old_changes[x]);
-                    } else {
-                        assert(changes@[w] == old_changes[w]);
-                    }
-                }
-                assert forall|m: int, f: int|
-                    0 <= m < k + 1 && 0 <= f < contribution(*attack, resolved@[m]@).len()
-                        implies texts(out@).contains(#[trigger] contribution(*attack, resolved@[m]@)[f]) by {
-                    if m == k {
-                        assert(contribution(*attack, resolved@[k as int]@) == v18_instead(
-                            *attack,
-                            resolved@[k as int]@,
-                        ));
-                        assert(texts(added.instead@)[f] == added.instead@[f]@);
-                    }
-                }
-            }
-        }
-        k += 1;
-    }
-    proof {
-        assert(k == resolved@.len());
-        assert(resolved@.take(resolved@.len() as int) =~= resolved@);
-        lemma_first_seen_distinct(contributions(*attack, texts(resolved@)));
-        assert forall|k: int|
-            0 <= k < resolved@.len() && is_v18_key(*attack, (#[trigger] resolved@[k])@)
-                implies texts(out@).contains(resolved@[k]@) by {
-            assert(contribution(*attack, resolved@[k]@) == seq![resolved@[k]@]);
-            assert(seq![resolved@[k]@][0] == resolved@[k]@);
-            assert(texts(out@).contains(contribution(*attack, resolved@[k]@)[0]));
-        }
-    }
-    (out, changes)
 }
 
 } // verus!

@@ -24,22 +24,14 @@
 //! [`state_platforms`] is the rows whose [`ExternalId`] is not
 //! [`ExternalId::None`], in order. None of them can panic. A normal build
 //! erases the specs and proofs.
-#![cfg_attr(
-    verus_keep_ghost,
-    expect(
-        missing_docs,
-        reason = "Verus adds an undocumented accessor for each enum variant's field"
-    )
-)]
 
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 
-verus! {
-
 /// How a deployment state records the remote rule a platform's deployer
 /// created.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExternalId {
     /// The deployer does not address rules by a vendor id: no state.
@@ -57,6 +49,7 @@ pub enum ExternalId {
 
 /// The shape of a platform's text ids: a regular
 /// expression the whole id matches, and how messages name it.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdPattern {
     /// The regular expression, matched against the whole id.
@@ -67,6 +60,7 @@ pub struct IdPattern {
 }
 
 /// The shape a stored external id lacks ([`ExternalId::shape_problem`]).
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdShape {
     /// A canonical decimal integer: no sign, no leading zero.
@@ -75,46 +69,12 @@ pub enum IdShape {
     Pattern(IdPattern),
 }
 
-/// Whether `bytes` are a canonical decimal integer: `0`, or a digit `1` to
-/// `9` and then any ASCII digits. No sign, no leading zero, nothing else.
-pub open spec fn canonical_decimal(bytes: Seq<u8>) -> bool {
-    ||| bytes == seq![0x30u8]
-    ||| bytes.len() > 0 && 0x31 <= bytes[0] <= 0x39 && forall|i: int|
-        0 <= i < bytes.len() ==> 0x30 <= #[trigger] bytes[i] <= 0x39
-}
-
-/// Whether the whole of `text` matches the regular expression `pattern`, as
-/// the `regex` crate matches it: named, not modelled
-/// (`docs/internal/proofs.md`).
-pub uninterp spec fn whole_match(pattern: Seq<char>, text: Seq<char>) -> bool;
-
+#[verus_verify]
 impl ExternalId {
-    /// Whether `text` has the shape of these ids: a canonical decimal for
-    /// [`ExternalId::Int`], a whole match of the pattern for patterned text,
-    /// any text otherwise.
-    pub open spec fn in_shape(self, text: &str) -> bool {
-        match self {
-            Self::Int => canonical_decimal(text.spec_bytes()),
-            Self::Text { pattern: Some(pattern) } => whole_match(pattern.regex@, text@),
-            Self::Text { pattern: None } | Self::None => true,
-        }
-    }
-
-    /// The shape a text that is not `in_shape` lacks.
-    pub open spec fn wanted(self) -> Option<IdShape> {
-        match self {
-            Self::Int => Some(IdShape::CanonicalDecimal),
-            Self::Text { pattern: Some(pattern) } => Some(IdShape::Pattern(pattern)),
-            Self::Text { pattern: None } | Self::None => None,
-        }
-    }
-
     /// Whether the deployer addresses rules by a vendor id the deployment
     /// state keeps ([`state_platforms`]).
-    pub const fn is_stored(self) -> (r: bool)
-        ensures
-            r == !(self is None),
-    {
+    #[verus_spec(r => ensures r == !(self is None))]
+    pub const fn is_stored(self) -> bool {
         match self {
             Self::None => false,
             Self::Int | Self::Text { .. } => true,
@@ -124,25 +84,32 @@ impl ExternalId {
     /// What a stored id `text` lacks to be one of these, or `None` when it is
     /// one (or the platform stores none). An empty id is the caller's to
     /// refuse first: each says so in its own words.
-    pub fn shape_problem(self, text: &str) -> (r: Option<IdShape>)
+    #[verus_spec(r =>
         ensures
             r == (if self.in_shape(text) {
                 None
             } else {
                 self.wanted()
             }),
-    {
+    )]
+    pub fn shape_problem(self, text: &str) -> Option<IdShape> {
         match self {
-            Self::Int => if is_canonical_decimal(text) {
-                None
-            } else {
-                Some(IdShape::CanonicalDecimal)
-            },
-            Self::Text { pattern: Some(pattern) } => if matches_whole(pattern.regex, text) {
-                None
-            } else {
-                Some(IdShape::Pattern(pattern))
-            },
+            Self::Int => {
+                if is_canonical_decimal(text) {
+                    None
+                } else {
+                    Some(IdShape::CanonicalDecimal)
+                }
+            }
+            Self::Text {
+                pattern: Some(pattern),
+            } => {
+                if matches_whole(pattern.regex, text) {
+                    None
+                } else {
+                    Some(IdShape::Pattern(pattern))
+                }
+            }
             Self::Text { pattern: None } | Self::None => None,
         }
     }
@@ -159,31 +126,30 @@ impl ExternalId {
 }
 
 /// Whether `text` is a canonical decimal integer (no sign, no leading zero).
-pub fn is_canonical_decimal(text: &str) -> (r: bool)
-    ensures
-        r == canonical_decimal(text.spec_bytes()),
-{
+#[verus_spec(r => ensures r == canonical_decimal(text.spec_bytes()))]
+pub fn is_canonical_decimal(text: &str) -> bool {
     let bytes = text.as_bytes();
     if bytes.is_empty() {
-        assert(seq![0x30u8].len() == 1);
+        proof! { assert(seq![0x30u8].len() == 1); }
         return false;
     }
     if bytes[0] == b'0' {
-        assert(bytes.len() == 1 ==> bytes@ == seq![0x30u8]);
+        proof! { assert(bytes.len() == 1 ==> bytes@ == seq![0x30u8]); }
         return bytes.len() == 1;
     }
-    assert(seq![0x30u8][0] == 0x30);
+    proof! { assert(seq![0x30u8][0] == 0x30); }
     let mut i = 0;
-    while i < bytes.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             0 <= i <= bytes.len(),
             bytes@ == text.spec_bytes(),
             bytes@ != seq![0x30u8],
             forall|j: int| 0 <= j < i ==> 0x30 <= #[trigger] bytes@[j] <= 0x39,
         decreases bytes.len() - i,
-    {
+    ))]
+    while i < bytes.len() {
         if bytes[i] < b'0' || bytes[i] > b'9' {
-            assert(!(0x30 <= bytes@[i as int] <= 0x39));
+            proof! { assert(!(0x30 <= bytes@[i as int] <= 0x39)); }
             return false;
         }
         i += 1;
@@ -195,16 +161,15 @@ pub fn is_canonical_decimal(text: &str) -> (r: bool)
 /// compiled once; a pattern that does not compile matches nothing (the tests
 /// compile every row's). Trusted: the `regex` crate's match, which
 /// `whole_match` names (`docs/internal/proofs.md`).
-#[verifier::external_body]
-fn matches_whole(pattern: &'static str, text: &str) -> (r: bool)
-    ensures
-        r == whole_match(pattern@, text@),
-{
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == whole_match(pattern@, text@))]
+fn matches_whole(pattern: &'static str, text: &str) -> bool {
     compiled_match(pattern, text)
 }
 
 /// How a backtest obtained its count (`specs/backtest.md`, Fidelity), and the
 /// fidelity a platform targets.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fidelity {
     /// The platform's own engine replayed the rule over the window.
@@ -218,6 +183,7 @@ pub enum Fidelity {
 }
 
 /// A platform's `backtest` capability: the column of the capability matrix.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BacktestSupport {
     /// No backtest exists for the platform: its rules are `unsupported`
@@ -234,6 +200,7 @@ pub enum BacktestSupport {
 }
 
 /// One built-in platform.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -276,7 +243,182 @@ pub struct Platform {
 }
 
 /// How many platforms are built in.
+#[verus_verify]
 pub const COUNT: usize = 14;
+
+/// A built-in platform, by name: what code matches on in place of its
+/// identifier's text. Its variants are [`PLATFORMS`]'s rows, in their order.
+/// A platform plugin's identifier is none of them (`PlatformId::parse` gives
+/// `None`).
+#[verus_verify]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PlatformId {
+    /// `sentinel`: Microsoft Sentinel.
+    Sentinel,
+    /// `microsoft_defender`: Microsoft Defender.
+    MicrosoftDefender,
+    /// `splunk`: Splunk Enterprise Security.
+    Splunk,
+    /// `sentinel_one`: SentinelOne.
+    SentinelOne,
+    /// `crowdstrike`: CrowdStrike Falcon.
+    Crowdstrike,
+    /// `harfanglab`: HarfangLab.
+    Harfanglab,
+    /// `carbon_black_cloud`: Carbon Black Cloud.
+    CarbonBlackCloud,
+    /// `elastic`: Elastic Security.
+    Elastic,
+    /// `sysdig`: Sysdig Secure.
+    Sysdig,
+    /// `bitdefender`: Bitdefender GravityZone.
+    Bitdefender,
+    /// `graylog`: Graylog.
+    Graylog,
+    /// `exabeam`: Exabeam New-Scale SIEM.
+    Exabeam,
+    /// `google_secops`: Google Security Operations.
+    GoogleSecops,
+    /// `datadog`: Datadog Cloud SIEM.
+    Datadog,
+}
+
+#[verus_verify]
+impl PlatformId {
+    /// Every built-in platform, in [`PLATFORMS`]'s order.
+    pub const ALL: [Self; COUNT] = [
+        Self::Sentinel,
+        Self::MicrosoftDefender,
+        Self::Splunk,
+        Self::SentinelOne,
+        Self::Crowdstrike,
+        Self::Harfanglab,
+        Self::CarbonBlackCloud,
+        Self::Elastic,
+        Self::Sysdig,
+        Self::Bitdefender,
+        Self::Graylog,
+        Self::Exabeam,
+        Self::GoogleSecops,
+        Self::Datadog,
+    ];
+
+    /// Its row of [`PLATFORMS`].
+    #[verus_spec(r => ensures r.id@ == written(self))]
+    pub const fn spec(self) -> &'static Platform {
+        proof! {
+            lemma_all_in_order();
+        }
+        &PLATFORMS[self as usize]
+    }
+
+    /// The identifier: the key under a rule's `configurations`, the
+    /// configuration's `platforms` and the `--platform` value.
+    #[verus_spec(r => ensures r@ == written(self))]
+    pub const fn as_str(self) -> &'static str {
+        self.spec().id
+    }
+
+    /// The built-in platform `id` names; `None` for any other text, a
+    /// plugin's identifier included. With [`PlatformId::as_str`]'s contract,
+    /// `parse(p.as_str()) == Some(p)` for every platform.
+    #[verus_spec(r => ensures forall|p: Self| #[trigger] written(p) == id@ <==> r == Some(p))]
+    pub fn parse(id: &str) -> Option<Self> {
+        proof! {
+            lemma_written_unique();
+            lemma_all_in_order();
+        }
+        let all = Self::ALL;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                0 <= i <= COUNT,
+                all == Self::ALL,
+                forall|j: int| 0 <= j < i ==> written(#[trigger] all[j]) != id@,
+            decreases COUNT - i,
+        ))]
+        while i < COUNT {
+            if all[i].as_str() == id {
+                return Some(all[i]);
+            }
+            i += 1;
+        }
+        proof! {
+            assert forall|p: Self| #[trigger] written(p) != id@ by {
+                assert(all[index(p)] == p);
+            }
+        }
+        None
+    }
+}
+
+/// `storing(rows)`.
+#[verus_spec(r => ensures r@ == storing(rows@))]
+fn stored_ids(rows: &[Platform]) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= rows.len(),
+            out@ == storing(rows@.take(i as int)),
+        decreases rows.len() - i,
+    ))]
+    while i < rows.len() {
+        proof! { assert(rows@.take(i + 1).drop_last() == rows@.take(i as int)); }
+        if rows[i].external_id.is_stored() {
+            out.push(rows[i].id);
+        }
+        i += 1;
+    }
+    proof! { assert(rows@.take(rows.len() as int) == rows@); }
+    out
+}
+
+/// The platforms whose deployer addresses the remote rule by a vendor id kept
+/// in the deployment state, in the table's order: exactly the rows whose
+/// [`ExternalId`] is not [`ExternalId::None`] (`storing`, proved).
+#[verus_verify]
+pub fn state_platforms() -> Vec<&'static str> {
+    stored_ids(PLATFORMS)
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// Whether `bytes` are a canonical decimal integer: `0`, or a digit `1` to
+/// `9` and then any ASCII digits. No sign, no leading zero, nothing else.
+pub open spec fn canonical_decimal(bytes: Seq<u8>) -> bool {
+    ||| bytes == seq![0x30u8]
+    ||| bytes.len() > 0 && 0x31 <= bytes[0] <= 0x39 && forall|i: int|
+        0 <= i < bytes.len() ==> 0x30 <= #[trigger] bytes[i] <= 0x39
+}
+
+/// Whether the whole of `text` matches the regular expression `pattern`, as
+/// the `regex` crate matches it: named, not modelled
+/// (`docs/internal/proofs.md`).
+pub uninterp spec fn whole_match(pattern: Seq<char>, text: Seq<char>) -> bool;
+
+impl ExternalId {
+    /// Whether `text` has the shape of these ids: a canonical decimal for
+    /// [`ExternalId::Int`], a whole match of the pattern for patterned text,
+    /// any text otherwise.
+    pub open spec fn in_shape(self, text: &str) -> bool {
+        match self {
+            Self::Int => canonical_decimal(text.spec_bytes()),
+            Self::Text { pattern: Some(pattern) } => whole_match(pattern.regex@, text@),
+            Self::Text { pattern: None } | Self::None => true,
+        }
+    }
+
+    /// The shape a text that is not `in_shape` lacks.
+    pub open spec fn wanted(self) -> Option<IdShape> {
+        match self {
+            Self::Int => Some(IdShape::CanonicalDecimal),
+            Self::Text { pattern: Some(pattern) } => Some(IdShape::Pattern(pattern)),
+            Self::Text { pattern: None } | Self::None => None,
+        }
+    }
+}
 
 /// Every built-in platform, in the one order every list of them takes.
 ///
@@ -553,42 +695,6 @@ pub exec const PLATFORMS: &[Platform]
 ]
 }
 
-/// A built-in platform, by name: what code matches on in place of its
-/// identifier's text. Its variants are [`PLATFORMS`]'s rows, in their order.
-/// A platform plugin's identifier is none of them (`PlatformId::parse` gives
-/// `None`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum PlatformId {
-    /// `sentinel`: Microsoft Sentinel.
-    Sentinel,
-    /// `microsoft_defender`: Microsoft Defender.
-    MicrosoftDefender,
-    /// `splunk`: Splunk Enterprise Security.
-    Splunk,
-    /// `sentinel_one`: SentinelOne.
-    SentinelOne,
-    /// `crowdstrike`: CrowdStrike Falcon.
-    Crowdstrike,
-    /// `harfanglab`: HarfangLab.
-    Harfanglab,
-    /// `carbon_black_cloud`: Carbon Black Cloud.
-    CarbonBlackCloud,
-    /// `elastic`: Elastic Security.
-    Elastic,
-    /// `sysdig`: Sysdig Secure.
-    Sysdig,
-    /// `bitdefender`: Bitdefender GravityZone.
-    Bitdefender,
-    /// `graylog`: Graylog.
-    Graylog,
-    /// `exabeam`: Exabeam New-Scale SIEM.
-    Exabeam,
-    /// `google_secops`: Google Security Operations.
-    GoogleSecops,
-    /// `datadog`: Datadog Cloud SIEM.
-    Datadog,
-}
-
 /// The identifier variant `p` is written for: its row of [`PLATFORMS`]
 /// holds it.
 pub open spec fn written(p: PlatformId) -> Seq<char> {
@@ -647,79 +753,6 @@ proof fn lemma_all_in_order()
 {
 }
 
-impl PlatformId {
-    /// Every built-in platform, in [`PLATFORMS`]'s order.
-    pub const ALL: [Self; COUNT] = [
-        Self::Sentinel,
-        Self::MicrosoftDefender,
-        Self::Splunk,
-        Self::SentinelOne,
-        Self::Crowdstrike,
-        Self::Harfanglab,
-        Self::CarbonBlackCloud,
-        Self::Elastic,
-        Self::Sysdig,
-        Self::Bitdefender,
-        Self::Graylog,
-        Self::Exabeam,
-        Self::GoogleSecops,
-        Self::Datadog,
-    ];
-
-    /// Its row of [`PLATFORMS`].
-    pub const fn spec(self) -> (r: &'static Platform)
-        ensures
-            r.id@ == written(self),
-    {
-        proof {
-            lemma_all_in_order();
-        }
-        &PLATFORMS[self as usize]
-    }
-
-    /// The identifier: the key under a rule's `configurations`, the
-    /// configuration's `platforms` and the `--platform` value.
-    pub const fn as_str(self) -> (r: &'static str)
-        ensures
-            r@ == written(self),
-    {
-        self.spec().id
-    }
-
-    /// The built-in platform `id` names; `None` for any other text, a
-    /// plugin's identifier included. With [`PlatformId::as_str`]'s contract,
-    /// `parse(p.as_str()) == Some(p)` for every platform.
-    pub fn parse(id: &str) -> (r: Option<Self>)
-        ensures
-            forall|p: Self| #[trigger] written(p) == id@ <==> r == Some(p),
-    {
-        proof {
-            lemma_written_unique();
-            lemma_all_in_order();
-        }
-        let all = Self::ALL;
-        let mut i = 0;
-        while i < COUNT
-            invariant
-                0 <= i <= COUNT,
-                all == Self::ALL,
-                forall|j: int| 0 <= j < i ==> written(#[trigger] all[j]) != id@,
-            decreases COUNT - i,
-        {
-            if all[i].as_str() == id {
-                return Some(all[i]);
-            }
-            i += 1;
-        }
-        proof {
-            assert forall|p: Self| #[trigger] written(p) != id@ by {
-                assert(all[index(p)] == p);
-            }
-        }
-        None
-    }
-}
-
 /// The identifiers of `rows` whose deployer keeps a vendor id in the
 /// deployment state (an [`ExternalId`] other than [`ExternalId::None`]), in
 /// the rows' order.
@@ -733,36 +766,6 @@ pub open spec fn storing(rows: Seq<Platform>) -> Seq<&'static str>
     } else {
         storing(rows.drop_last()).push(rows.last().id)
     }
-}
-
-/// `storing(rows)`.
-fn stored_ids(rows: &[Platform]) -> (r: Vec<&'static str>)
-    ensures
-        r@ == storing(rows@),
-{
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < rows.len()
-        invariant
-            0 <= i <= rows.len(),
-            out@ == storing(rows@.take(i as int)),
-        decreases rows.len() - i,
-    {
-        assert(rows@.take(i + 1).drop_last() == rows@.take(i as int));
-        if rows[i].external_id.is_stored() {
-            out.push(rows[i].id);
-        }
-        i += 1;
-    }
-    assert(rows@.take(rows.len() as int) == rows@);
-    out
-}
-
-/// The platforms whose deployer addresses the remote rule by a vendor id kept
-/// in the deployment state, in the table's order: exactly the rows whose
-/// [`ExternalId`] is not [`ExternalId::None`] (`storing`, proved).
-pub fn state_platforms() -> Vec<&'static str> {
-    stored_ids(PLATFORMS)
 }
 
 } // verus!

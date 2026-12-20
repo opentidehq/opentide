@@ -88,13 +88,13 @@ pub const MAX_BACKOFF: Duration = Duration::from_secs(120);
 /// The standard policy's wait before its first retry.
 pub const STANDARD_FIRST_DELAY: Duration = Duration::from_millis(500);
 
-verus! {
-
 /// [`MAX_BACKOFF`] in nanoseconds.
+#[verus_verify]
 pub const MAX_BACKOFF_NANOS: u128 = 120_000_000_000;
 
 /// How an attempt ended, as the policy reads it: the kernel's view of an
 /// [`Outcome`], or of an [`Attempt::RateLimited`].
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ended {
     /// No connection was made: the request was not sent.
@@ -116,6 +116,330 @@ pub(crate) enum Ended {
     /// Any other failure, a read timeout or a refused certificate included.
     Failed,
 }
+
+/// Whether `status` says the request may succeed if sent again.
+#[verus_spec(r => ensures r == transient(status))]
+pub fn is_transient_status(status: u16) -> bool {
+    status == 408 || status == 429 || status == 502 || status == 503 || status == 504
+}
+
+/// The wait a `Retry-After` of `asked` nanoseconds is honoured with.
+#[verus_spec(r => ensures r == honoured(asked as int), r <= MAX_BACKOFF_NANOS)]
+pub fn honour(asked: u128) -> u128 {
+    if asked < MAX_BACKOFF_NANOS {
+        asked
+    } else {
+        MAX_BACKOFF_NANOS
+    }
+}
+
+/// The wait before retry `retry` (0 for the first): `base * 2^retry`
+/// nanoseconds, at most [`MAX_BACKOFF_NANOS`], for every base and retry.
+#[verus_spec(r => ensures r == backoff_of(base as int, retry as nat), r <= MAX_BACKOFF_NANOS)]
+pub fn backoff_nanos(base: u128, retry: u32) -> u128 {
+    proof! {
+        assert(pow2(0) == 1);
+        assert(base * pow2(0) == base);
+    }
+    let mut delay = if base < MAX_BACKOFF_NANOS {
+        base
+    } else {
+        MAX_BACKOFF_NANOS
+    };
+    let mut i: u32 = 0;
+    // Doubled until the cap: a few dozen rounds at most for a base of one
+    // nanosecond, none for a zero base.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= retry,
+            delay == backoff_of(base as int, i as nat),
+        decreases retry - i,
+    ))]
+    while i < retry && 0 < delay && delay < MAX_BACKOFF_NANOS {
+        proof! {
+            lemma_pow2_grows(0, i as nat);
+            assert(base * pow2((i + 1) as nat) == 2 * (base * pow2(i as nat))) by (nonlinear_arith);
+        }
+        let doubled = delay * 2;
+        delay = if doubled < MAX_BACKOFF_NANOS {
+            doubled
+        } else {
+            MAX_BACKOFF_NANOS
+        };
+        i += 1;
+    }
+    proof! {
+        if i < retry {
+            lemma_backoff_settles(base as int, i as nat, retry as nat);
+        }
+    }
+    delay
+}
+
+/// The wait before sending a request again after `ended`, when `retried`
+/// resends were already made, on a policy of `max_retries` resends from a
+/// base of `base` nanoseconds: `None` when it is not sent again.
+///
+/// A wait is given exactly when `may_resend` allows it and fewer than
+/// `max_retries` resends were made; it is the backoff, a `Retry-After`
+/// honoured (on 429 and 503, and on a rate limit), or a rate limit's
+/// `base` honoured; every one is at most [`MAX_BACKOFF_NANOS`].
+#[verus_spec(w =>
+    ensures
+        w is Some <==> (may_resend(idempotent, ended) && retried < max_retries),
+        w matches Some(d) ==> match ended {
+            Ended::RateLimited { retry_after: Some(asked) } => d == honoured(asked as int),
+            Ended::RateLimited { retry_after: None } => d == honoured(base as int),
+            Ended::Answer { status, retry_after: Some(asked) } if status == 429 || status == 503 =>
+                d == honoured(asked as int),
+            _ => d == backoff_of(base as int, retried as nat),
+        },
+        w matches Some(d) ==> d <= MAX_BACKOFF_NANOS,
+)]
+pub(crate) fn wait_nanos(
+    max_retries: u32,
+    base: u128,
+    idempotent: bool,
+    ended: Ended,
+    retried: u32,
+) -> Option<u128> {
+    if retried >= max_retries {
+        return None;
+    }
+    match ended {
+        Ended::NotSent => Some(backoff_nanos(base, retried)),
+        Ended::Answer {
+            status,
+            retry_after,
+        } => {
+            if !(idempotent && is_transient_status(status)) {
+                return None;
+            }
+            match retry_after {
+                Some(asked) if status == 429 || status == 503 => Some(honour(asked)),
+                _ => Some(backoff_nanos(base, retried)),
+            }
+        }
+        Ended::RateLimited { retry_after } => match retry_after {
+            Some(asked) => Some(honour(asked)),
+            None => Some(honour(base)),
+        },
+        Ended::Failed => None,
+    }
+}
+
+/// What a send loop does next (`Resends::next`).
+#[verus_verify]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step<T> {
+    /// Send the request; `last` when no other send can follow it, so the
+    /// loop may move the request into it.
+    Send {
+        /// No send follows this one.
+        last: bool,
+    },
+    /// Wait this many nanoseconds, then ask again.
+    Wait(u128),
+    /// The request is not sent again: here is what the last send brought.
+    Stop(T),
+}
+
+#[verus_verify]
+impl Resends {
+    /// The resends made so far.
+    #[verus_spec(r => ensures r == self.resent().len())]
+    pub(crate) fn retried(&self) -> u32 {
+        proof! {
+            use_type_invariant(self);
+        }
+        self.retried
+    }
+}
+
+/// The sends of one request, as a send loop drives them: it asks
+/// `Resends::next` what to do, sends on `Step::Send`, hands the next
+/// call how that send ended and what it brought, waits on `Step::Wait`,
+/// and returns what `Step::Stop` gives back.
+#[verus_verify]
+pub(crate) struct Resends {
+    max_retries: u32,
+    base: u128,
+    idempotent: bool,
+    retried: u32,
+    /// A send is out: its end is what the next call reads.
+    out: bool,
+    /// The loop was told to stop.
+    stopped: bool,
+    /// How each send that was followed by another ended, in order.
+    #[cfg(verus_keep_ghost_body)]
+    resent: Ghost<Seq<Ended>>,
+    /// The sends so far.
+    #[cfg(verus_keep_ghost_body)]
+    sends: Ghost<nat>,
+}
+
+#[verus_verify]
+impl Resends {
+    /// No send yet, on a policy of `max_retries` resends from a base of
+    /// `base` nanoseconds, for a request that is `idempotent` or not.
+    #[verus_spec(r =>
+        ensures
+            r.resent() == Seq::<Ended>::empty(),
+            r.sends() == 0,
+            r.max_retries() == max_retries,
+            r.idempotent() == idempotent,
+    )]
+    pub(crate) fn new(max_retries: u32, base: u128, idempotent: bool) -> Self {
+        proof_with! { resent: Ghost(Seq::empty()), sends: Ghost(0) }
+        Self {
+            max_retries,
+            base,
+            idempotent,
+            retried: 0,
+            out: false,
+            stopped: false,
+        }
+    }
+
+    /// What the loop does next, given how the send that is out ended and
+    /// what it brought (`None` before the first send and after a wait).
+    ///
+    /// A send is given first and after each wait, flagged `last` when no
+    /// other can follow it. The send out is followed by a wait exactly when
+    /// `wait_nanos` gives one (`may_resend` allows its end, and fewer than
+    /// `max_retries` resends were made), and else by a stop, which hands
+    /// back what it brought. So at most `max_retries + 1` sends, every one
+    /// but the first after a send `may_resend` allows: a `POST` or `PATCH`
+    /// the tenant answered, a 502 included, is never sent again. A call
+    /// that reports nothing while a send is out (no loop makes one) changes
+    /// nothing and waits nothing.
+    #[verus_spec(r =>
+        ensures
+            final(self).max_retries() == old(self).max_retries(),
+            final(self).idempotent() == old(self).idempotent(),
+            final(self).sends() <= final(self).max_retries() + 1,
+            final(self).sends() <= final(self).resent().len() + 1,
+            forall|i: int|
+                0 <= i < final(self).resent().len() ==> may_resend(
+                    final(self).idempotent(),
+                    #[trigger] final(self).resent()[i],
+                ),
+            old(self).resent().is_prefix_of(final(self).resent()),
+            r is Send ==> final(self).sends() == old(self).sends() + 1 && final(self).sends()
+                == final(self).resent().len() + 1,
+            r matches Step::Send { last } ==> last == (final(self).sends() == final(self).max_retries()
+                + 1),
+            !(r is Send) ==> final(self).sends() == old(self).sends(),
+            r matches Step::Wait(d) ==> d <= MAX_BACKOFF_NANOS,
+            r matches Step::Wait(d) ==> d == 0 || ({
+                let (ended, _) = last.unwrap();
+                &&& last is Some
+                &&& wait_nanos_spec(
+                    old(self).max_retries(),
+                    old(self).idempotent(),
+                    ended,
+                    old(self).resent().len(),
+                )
+                &&& final(self).resent() == old(self).resent().push(ended)
+            }),
+            r is Stop ==> last is Some && r == Step::Stop(last.unwrap().1),
+            // A `POST` or `PATCH` is sent again only after a send that never
+            // left or that a rate limit refused: never after an answer.
+            !final(self).idempotent() ==> forall|i: int|
+                0 <= i < final(self).resent().len() ==> (#[trigger] final(self).resent()[i] is NotSent
+                    || final(self).resent()[i] is RateLimited),
+    )]
+    pub(crate) fn next<T>(&mut self, last: Option<(Ended, T)>) -> Step<T> {
+        proof! {
+            use_type_invariant(&*self);
+        }
+        if self.stopped {
+            return match last {
+                Some((_, brought)) => Step::Stop(brought),
+                None => Step::Wait(0),
+            };
+        }
+        if !self.out {
+            proof_decl! { let ghost sends = self.sends@ + 1; }
+            // One assignment: the state and the count move together.
+            proof_with! { resent: Ghost(self.resent@), sends: Ghost(sends) }
+            let call_1 = Self {
+                max_retries: self.max_retries,
+                base: self.base,
+                idempotent: self.idempotent,
+                retried: self.retried,
+                out: true,
+                stopped: false,
+            };
+            *self = call_1;
+            proof! {
+                use_type_invariant(&*self);
+            }
+            return Step::Send {
+                last: self.retried >= self.max_retries,
+            };
+        }
+        let Some((ended, brought)) = last else {
+            return Step::Wait(0);
+        };
+        match wait_nanos(
+            self.max_retries,
+            self.base,
+            self.idempotent,
+            ended,
+            self.retried,
+        ) {
+            Some(wait) => {
+                proof_decl! { let ghost resent = self.resent@.push(ended); }
+                proof! {
+                    assert forall|i: int| 0 <= i < resent.len() implies may_resend(
+                        self.idempotent,
+                        #[trigger] resent[i],
+                    ) by {
+                        if i < self.resent@.len() {
+                            assert(resent[i] == self.resent@[i]);
+                        }
+                    }
+                    assert(self.resent@.is_prefix_of(resent));
+                }
+                proof_with! { resent: Ghost(resent), sends: Ghost(self.sends@) }
+                let call_2 = Self {
+                    max_retries: self.max_retries,
+                    base: self.base,
+                    idempotent: self.idempotent,
+                    retried: self.retried + 1,
+                    out: false,
+                    stopped: false,
+                };
+                *self = call_2;
+                proof! {
+                    use_type_invariant(&*self);
+                }
+                Step::Wait(wait)
+            }
+            None => {
+                proof_with! { resent: Ghost(self.resent@), sends: Ghost(self.sends@) }
+                let call_3 = Self {
+                    max_retries: self.max_retries,
+                    base: self.base,
+                    idempotent: self.idempotent,
+                    retried: self.retried,
+                    out: false,
+                    stopped: true,
+                };
+                *self = call_3;
+                proof! {
+                    use_type_invariant(&*self);
+                    assert(self.resent@.is_prefix_of(self.resent@));
+                }
+                Step::Stop(brought)
+            }
+        }
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The smaller of `a` and `b`.
 pub open spec fn min(a: int, b: int) -> int {
@@ -236,157 +560,6 @@ proof fn lemma_backoff_settles(base: int, i: nat, retry: nat)
     }
 }
 
-/// Whether `status` says the request may succeed if sent again.
-pub fn is_transient_status(status: u16) -> (r: bool)
-    ensures
-        r == transient(status),
-{
-    status == 408 || status == 429 || status == 502 || status == 503 || status == 504
-}
-
-/// The wait a `Retry-After` of `asked` nanoseconds is honoured with.
-pub fn honour(asked: u128) -> (r: u128)
-    ensures
-        r == honoured(asked as int),
-        r <= MAX_BACKOFF_NANOS,
-{
-    if asked < MAX_BACKOFF_NANOS {
-        asked
-    } else {
-        MAX_BACKOFF_NANOS
-    }
-}
-
-/// The wait before retry `retry` (0 for the first): `base * 2^retry`
-/// nanoseconds, at most [`MAX_BACKOFF_NANOS`], for every base and retry.
-pub fn backoff_nanos(base: u128, retry: u32) -> (r: u128)
-    ensures
-        r == backoff_of(base as int, retry as nat),
-        r <= MAX_BACKOFF_NANOS,
-{
-    proof {
-        assert(pow2(0) == 1);
-        assert(base * pow2(0) == base);
-    }
-    let mut delay = if base < MAX_BACKOFF_NANOS {
-        base
-    } else {
-        MAX_BACKOFF_NANOS
-    };
-    let mut i: u32 = 0;
-    // Doubled until the cap: a few dozen rounds at most for a base of one
-    // nanosecond, none for a zero base.
-    while i < retry && 0 < delay && delay < MAX_BACKOFF_NANOS
-        invariant
-            i <= retry,
-            delay == backoff_of(base as int, i as nat),
-        decreases retry - i,
-    {
-        proof {
-            lemma_pow2_grows(0, i as nat);
-            assert(base * pow2((i + 1) as nat) == 2 * (base * pow2(i as nat))) by (nonlinear_arith);
-        }
-        let doubled = delay * 2;
-        delay = if doubled < MAX_BACKOFF_NANOS {
-            doubled
-        } else {
-            MAX_BACKOFF_NANOS
-        };
-        i += 1;
-    }
-    proof {
-        if i < retry {
-            lemma_backoff_settles(base as int, i as nat, retry as nat);
-        }
-    }
-    delay
-}
-
-/// The wait before sending a request again after `ended`, when `retried`
-/// resends were already made, on a policy of `max_retries` resends from a
-/// base of `base` nanoseconds: `None` when it is not sent again.
-///
-/// A wait is given exactly when `may_resend` allows it and fewer than
-/// `max_retries` resends were made; it is the backoff, a `Retry-After`
-/// honoured (on 429 and 503, and on a rate limit), or a rate limit's
-/// `base` honoured; every one is at most [`MAX_BACKOFF_NANOS`].
-pub(crate) fn wait_nanos(max_retries: u32, base: u128, idempotent: bool, ended: Ended, retried: u32) -> (w:
-    Option<u128>)
-    ensures
-        w is Some <==> (may_resend(idempotent, ended) && retried < max_retries),
-        w matches Some(d) ==> match ended {
-            Ended::RateLimited { retry_after: Some(asked) } => d == honoured(asked as int),
-            Ended::RateLimited { retry_after: None } => d == honoured(base as int),
-            Ended::Answer { status, retry_after: Some(asked) } if status == 429 || status == 503 =>
-                d == honoured(asked as int),
-            _ => d == backoff_of(base as int, retried as nat),
-        },
-        w matches Some(d) ==> d <= MAX_BACKOFF_NANOS,
-{
-    if retried >= max_retries {
-        return None;
-    }
-    match ended {
-        Ended::NotSent => Some(backoff_nanos(base, retried)),
-        Ended::Answer { status, retry_after } => {
-            if !(idempotent && is_transient_status(status)) {
-                return None;
-            }
-            match retry_after {
-                Some(asked) if status == 429 || status == 503 => Some(honour(asked)),
-                _ => Some(backoff_nanos(base, retried)),
-            }
-        },
-        Ended::RateLimited { retry_after } => match retry_after {
-            Some(asked) => Some(honour(asked)),
-            None => Some(honour(base)),
-        },
-        Ended::Failed => None,
-    }
-}
-
-/// What a send loop does next (`Resends::next`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Step<T> {
-    /// Send the request; `last` when no other send can follow it, so the
-    /// loop may move the request into it.
-    Send {
-        /// No send follows this one.
-        last: bool,
-    },
-    /// Wait this many nanoseconds, then ask again.
-    Wait(u128),
-    /// The request is not sent again: here is what the last send brought.
-    Stop(T),
-}
-
-/// The sends of one request, as a send loop drives them: it asks
-/// `Resends::next` what to do, sends on `Step::Send`, hands the next
-/// call how that send ended and what it brought, waits on `Step::Wait`,
-/// and returns what `Step::Stop` gives back.
-pub(crate) struct Resends {
-    max_retries: u32,
-    base: u128,
-    idempotent: bool,
-    retried: u32,
-    /// A send is out: its end is what the next call reads.
-    out: bool,
-    /// The loop was told to stop.
-    stopped: bool,
-    /// How each send that was followed by another ended, in order.
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(dead_code, reason = "ghost: the proofs read it, a normal build erases them")
-    )]
-    resent: Ghost<Seq<Ended>>,
-    /// The sends so far.
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(dead_code, reason = "ghost: the proofs read it, a normal build erases them")
-    )]
-    sends: Ghost<nat>,
-}
-
 impl Resends {
     /// How each send that was followed by another ended: every send but
     /// the last.
@@ -423,165 +596,6 @@ impl Resends {
             0nat
         }
         &&& !(self.out && self.stopped)
-    }
-
-    /// No send yet, on a policy of `max_retries` resends from a base of
-    /// `base` nanoseconds, for a request that is `idempotent` or not.
-    pub(crate) fn new(max_retries: u32, base: u128, idempotent: bool) -> (r: Self)
-        ensures
-            r.resent() == Seq::<Ended>::empty(),
-            r.sends() == 0,
-            r.max_retries() == max_retries,
-            r.idempotent() == idempotent,
-    {
-        Self {
-            max_retries,
-            base,
-            idempotent,
-            retried: 0,
-            out: false,
-            stopped: false,
-            resent: Ghost(Seq::empty()),
-            sends: Ghost(0),
-        }
-    }
-
-    /// The resends made so far.
-    pub(crate) fn retried(&self) -> (r: u32)
-        ensures
-            r == self.resent().len(),
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        self.retried
-    }
-
-    /// What the loop does next, given how the send that is out ended and
-    /// what it brought (`None` before the first send and after a wait).
-    ///
-    /// A send is given first and after each wait, flagged `last` when no
-    /// other can follow it. The send out is followed by a wait exactly when
-    /// `wait_nanos` gives one (`may_resend` allows its end, and fewer than
-    /// `max_retries` resends were made), and else by a stop, which hands
-    /// back what it brought. So at most `max_retries + 1` sends, every one
-    /// but the first after a send `may_resend` allows: a `POST` or `PATCH`
-    /// the tenant answered, a 502 included, is never sent again. A call
-    /// that reports nothing while a send is out (no loop makes one) changes
-    /// nothing and waits nothing.
-    pub(crate) fn next<T>(&mut self, last: Option<(Ended, T)>) -> (r: Step<T>)
-        ensures
-            final(self).max_retries() == old(self).max_retries(),
-            final(self).idempotent() == old(self).idempotent(),
-            final(self).sends() <= final(self).max_retries() + 1,
-            final(self).sends() <= final(self).resent().len() + 1,
-            forall|i: int|
-                0 <= i < final(self).resent().len() ==> may_resend(
-                    final(self).idempotent(),
-                    #[trigger] final(self).resent()[i],
-                ),
-            old(self).resent().is_prefix_of(final(self).resent()),
-            r is Send ==> final(self).sends() == old(self).sends() + 1 && final(self).sends()
-                == final(self).resent().len() + 1,
-            r matches Step::Send { last } ==> last == (final(self).sends() == final(self).max_retries()
-                + 1),
-            !(r is Send) ==> final(self).sends() == old(self).sends(),
-            r matches Step::Wait(d) ==> d <= MAX_BACKOFF_NANOS,
-            r matches Step::Wait(d) ==> d == 0 || ({
-                let (ended, _) = last.unwrap();
-                &&& last is Some
-                &&& wait_nanos_spec(
-                    old(self).max_retries(),
-                    old(self).idempotent(),
-                    ended,
-                    old(self).resent().len(),
-                )
-                &&& final(self).resent() == old(self).resent().push(ended)
-            }),
-            r is Stop ==> last is Some && r == Step::Stop(last.unwrap().1),
-            // A `POST` or `PATCH` is sent again only after a send that never
-            // left or that a rate limit refused: never after an answer.
-            !final(self).idempotent() ==> forall|i: int|
-                0 <= i < final(self).resent().len() ==> (#[trigger] final(self).resent()[i] is NotSent
-                    || final(self).resent()[i] is RateLimited),
-    {
-        proof {
-            use_type_invariant(&*self);
-        }
-        if self.stopped {
-            return match last {
-                Some((_, brought)) => Step::Stop(brought),
-                None => Step::Wait(0),
-            };
-        }
-        if !self.out {
-            let ghost sends = self.sends@ + 1;
-            // One assignment: the state and the count move together.
-            *self = Self {
-                max_retries: self.max_retries,
-                base: self.base,
-                idempotent: self.idempotent,
-                retried: self.retried,
-                out: true,
-                stopped: false,
-                resent: Ghost(self.resent@),
-                sends: Ghost(sends),
-            };
-            proof {
-                use_type_invariant(&*self);
-            }
-            return Step::Send { last: self.retried >= self.max_retries };
-        }
-        let Some((ended, brought)) = last else {
-            return Step::Wait(0);
-        };
-        match wait_nanos(self.max_retries, self.base, self.idempotent, ended, self.retried) {
-            Some(wait) => {
-                let ghost resent = self.resent@.push(ended);
-                proof {
-                    assert forall|i: int| 0 <= i < resent.len() implies may_resend(
-                        self.idempotent,
-                        #[trigger] resent[i],
-                    ) by {
-                        if i < self.resent@.len() {
-                            assert(resent[i] == self.resent@[i]);
-                        }
-                    }
-                    assert(self.resent@.is_prefix_of(resent));
-                }
-                *self = Self {
-                    max_retries: self.max_retries,
-                    base: self.base,
-                    idempotent: self.idempotent,
-                    retried: self.retried + 1,
-                    out: false,
-                    stopped: false,
-                    resent: Ghost(resent),
-                    sends: Ghost(self.sends@),
-                };
-                proof {
-                    use_type_invariant(&*self);
-                }
-                Step::Wait(wait)
-            },
-            None => {
-                *self = Self {
-                    max_retries: self.max_retries,
-                    base: self.base,
-                    idempotent: self.idempotent,
-                    retried: self.retried,
-                    out: false,
-                    stopped: true,
-                    resent: Ghost(self.resent@),
-                    sends: Ghost(self.sends@),
-                };
-                proof {
-                    use_type_invariant(&*self);
-                    assert(self.resent@.is_prefix_of(self.resent@));
-                }
-                Step::Stop(brought)
-            },
-        }
     }
 }
 

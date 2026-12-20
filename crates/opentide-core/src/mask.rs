@@ -53,126 +53,43 @@ use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::{is_char_boundary, valid_utf8};
 
-verus! {
-
-/// The secrets as byte sequences.
-pub open spec fn sv(secrets: &[&[u8]]) -> Seq<Seq<u8>> {
-    Seq::new(secrets@.len(), |k: int| secrets@[k]@)
-}
-
-/// A secret occurs in `text` at `i`.
-pub open spec fn occurs_at(text: Seq<u8>, s: Seq<u8>, i: nat) -> bool {
-    s.len() > 0 && i + s.len() <= text.len() && text.subrange(i as int, (i + s.len()) as int) == s
-}
-
-/// Some occurrence of some secret covers the byte at `p`.
-pub open spec fn covers(text: Seq<u8>, secrets: Seq<Seq<u8>>, p: nat) -> bool {
-    exists|k: int, a: nat|
-        0 <= k < secrets.len() && #[trigger] occurs_at(text, secrets[k], a) && a <= p && p < a
-            + secrets[k].len()
-}
-
-/// Some secret occurs in `text`.
-pub open spec fn has_occurrence(text: Seq<u8>, secrets: Seq<Seq<u8>>) -> bool {
-    exists|k: int, a: nat| 0 <= k < secrets.len() && #[trigger] occurs_at(text, secrets[k], a)
-}
-
 /// Whether `pat` occurs in `s` at `i`.
-pub(crate) fn matches_here(s: &[u8], pat: &[u8], i: usize) -> (r: bool)
+#[verus_spec(r =>
     requires
         i <= s.len(),
     ensures
         r == (pat@.len() <= s@.len() - i && s@.subrange(i as int, (i + pat.len()) as int) == pat@),
-{
+)]
+pub(crate) fn matches_here(s: &[u8], pat: &[u8], i: usize) -> bool {
     if pat.len() > s.len() - i {
         return false;
     }
     let mut k: usize = 0;
-    while k < pat.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             k <= pat.len(),
             i + pat.len() <= s.len(),
             forall|j: int| 0 <= j < k ==> s@[i as int + j] == pat@[j],
         decreases pat.len() - k,
-    {
+    ))]
+    while k < pat.len() {
         if s[i + k] != pat[k] {
-            proof {
+            proof! {
                 assert(s@.subrange(i as int, (i + pat.len()) as int)[k as int] == s@[i as int + k]);
             }
             return false;
         }
         k += 1;
     }
-    proof {
+    proof! {
         assert(s@.subrange(i as int, (i + pat.len()) as int) =~= pat@);
     }
     true
 }
 
-/// At least one byte of `[a, a + n)` was not written by a mask: it holds
-/// something of the input.
-pub open spec fn live(mine: Seq<bool>, a: nat, n: nat) -> bool {
-    exists|p: nat| a <= p < a + n && !#[trigger] mine[p as int]
-}
-
-/// A secret occurs at `a` and holds something of the input.
-pub open spec fn live_at(text: Seq<u8>, mine: Seq<bool>, s: Seq<u8>, a: nat) -> bool {
-    occurs_at(text, s, a) && live(mine, a, s.len())
-}
-
-/// Some live occurrence of some secret covers the byte at `p`.
-pub open spec fn covers_live(text: Seq<u8>, mine: Seq<bool>, secrets: Seq<Seq<u8>>, p: nat) -> bool {
-    exists|k: int, a: nat|
-        0 <= k < secrets.len() && #[trigger] live_at(text, mine, secrets[k], a) && a <= p && p < a
-            + secrets[k].len()
-}
-
-/// Some secret occurs live in `text`.
-pub open spec fn has_live(text: Seq<u8>, mine: Seq<bool>, secrets: Seq<Seq<u8>>) -> bool {
-    exists|k: int, a: nat| 0 <= k < secrets.len() && #[trigger] live_at(text, mine, secrets[k], a)
-}
-
-/// A whole live occurrence of a secret lies in `[start, end)`.
-pub open spec fn holds_live(
-    text: Seq<u8>,
-    mine: Seq<bool>,
-    secrets: Seq<Seq<u8>>,
-    start: nat,
-    end: nat,
-) -> bool {
-    exists|k: int, a: nat|
-        0 <= k < secrets.len() && #[trigger] live_at(text, mine, secrets[k], a) && start <= a && a
-            + secrets[k].len() <= end
-}
-
-/// `r` is the end of the longest live occurrence at `i`, or `i` when none.
-pub open spec fn reach_ok(text: Seq<u8>, mine: Seq<bool>, secrets: Seq<Seq<u8>>, i: nat, r: nat) -> bool {
-    &&& i <= r <= text.len()
-    &&& forall|k: int|
-        0 <= k < secrets.len() && #[trigger] live_at(text, mine, secrets[k], i) ==> i
-            + secrets[k].len() <= r
-    &&& r > i ==> exists|k: int|
-        0 <= k < secrets.len() && #[trigger] live_at(text, mine, secrets[k], i) && i
-            + secrets[k].len() == r
-}
-
-/// No mask wrote any byte: every occurrence is live.
-pub open spec fn all_input(n: nat) -> Seq<bool> {
-    Seq::new(n, |_p: int| false)
-}
-
-/// What a mask writes: `n` bytes, each written by it.
-pub open spec fn written(n: nat) -> Seq<bool> {
-    Seq::new(n, |_p: int| true)
-}
-
 /// Whether `[a, a + n)` holds a byte no mask wrote.
-fn live_span(mine: &[bool], a: usize, n: usize) -> (r: bool)
-    requires
-        a + n <= mine@.len(),
-    ensures
-        r == live(mine@, a as nat, n as nat),
-{
+#[verus_spec(r => requires a + n <= mine@.len(), ensures r == live(mine@, a as nat, n as nat))]
+fn live_span(mine: &[bool], a: usize, n: usize) -> bool {
     // `a + n` fits: it is at most the slice's length.
     let end = if n <= mine.len() - a {
         a + n
@@ -180,16 +97,17 @@ fn live_span(mine: &[bool], a: usize, n: usize) -> (r: bool)
         mine.len()
     };
     let mut p = a;
-    while p < end
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             a <= p <= end,
             end == a + n,
             end <= mine@.len(),
             forall|q: nat| a <= q < p ==> #[trigger] mine@[q as int],
         decreases end - p,
-    {
+    ))]
+    while p < end {
         if !mine[p] {
-            proof {
+            proof! {
                 assert(!mine@[p as int] && a <= p as nat && (p as nat) < a + n);
             }
             return true;
@@ -202,36 +120,38 @@ fn live_span(mine: &[bool], a: usize, n: usize) -> (r: bool)
 /// For each byte, the end of the longest live occurrence of a secret that
 /// starts there: each secret's occurrences found with memchr's substring
 /// search, so the table costs what the searches do.
-#[verifier::rlimit(100)]
+#[verus_verify(rlimit(100))]
 #[expect(
     clippy::too_many_lines,
     clippy::many_single_char_names,
     clippy::len_zero,
     reason = "two loops and their proof; Verus reasons about `len`, not `is_empty`"
 )]
-fn reach_table(text: &[u8], mine: &[bool], secrets: &[&[u8]]) -> (r: Vec<usize>)
+#[verus_spec(r =>
     requires
         mine@.len() == text@.len(),
     ensures
         r@.len() == text@.len(),
         forall|i: int|
             0 <= i < text@.len() ==> reach_ok(text@, mine@, sv(secrets), i as nat, #[trigger] r@[i] as nat),
-{
+)]
+fn reach_table(text: &[u8], mine: &[bool], secrets: &[&[u8]]) -> Vec<usize> {
     let mut r: Vec<usize> = Vec::new();
     let mut i: usize = 0;
-    while i < text.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= text.len(),
             r@.len() == i,
             forall|j: int| 0 <= j < i ==> #[trigger] r@[j] == j,
         decreases text.len() - i,
-    {
+    ))]
+    while i < text.len() {
         r.push(i);
         i += 1;
     }
-    let ghost n_text = text@.len();
+    proof_decl! { let ghost n_text = text@.len(); }
     let mut k: usize = 0;
-    while k < secrets.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             k <= secrets.len(),
             mine@.len() == text@.len(),
@@ -249,14 +169,15 @@ fn reach_table(text: &[u8], mine: &[bool], secrets: &[&[u8]]) -> (r: Vec<usize>)
                     0 <= j < k && #[trigger] live_at(text@, mine@, sv(secrets)[j], i as nat) && i
                         + sv(secrets)[j].len() == r@[i],
         decreases secrets.len() - k,
-    {
+    ))]
+    while k < secrets.len() {
         let s = secrets[k];
-        proof {
+        proof! {
             assert(sv(secrets)[k as int] == s@);
         }
         let mut pos: usize = 0;
         if s.len() > 0 {
-            while pos < text.len()
+            #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     pos <= text.len(),
                     s.len() > 0,
@@ -280,11 +201,12 @@ fn reach_table(text: &[u8], mine: &[bool], secrets: &[&[u8]]) -> (r: Vec<usize>)
                             0 <= j <= k && #[trigger] live_at(text@, mine@, sv(secrets)[j], i as nat)
                                 && i + sv(secrets)[j].len() == r@[i],
                 decreases text.len() - pos,
-            {
+            ))]
+            while pos < text.len() {
                 let (_, rest) = text.split_at(pos);
                 match crate::datasets::find(rest, s) {
                     None => {
-                        proof {
+                        proof! {
                             assert forall|a: int|
                                 pos <= a < text@.len() implies !#[trigger] occurs_at(
                                 text@,
@@ -301,10 +223,10 @@ fn reach_table(text: &[u8], mine: &[bool], secrets: &[&[u8]]) -> (r: Vec<usize>)
                             }
                         }
                         pos = text.len();
-                    },
+                    }
                     Some(off) => {
                         let a = pos + off;
-                        proof {
+                        proof! {
                             assert(rest@.subrange(off as int, off + s@.len()) =~= text@.subrange(
                                 a as int,
                                 a + s@.len(),
@@ -325,10 +247,10 @@ fn reach_table(text: &[u8], mine: &[bool], secrets: &[&[u8]]) -> (r: Vec<usize>)
                             }
                         }
                         let end = a + s.len();
-                        let ghost before = r@;
+                        proof_decl! { let ghost before = r@; }
                         if live_span(mine, a, s.len()) && end > r[a] {
                             r.set(a, end);
-                            proof {
+                            proof! {
                                 assert(live_at(text@, mine@, sv(secrets)[k as int], a as nat));
                                 assert forall|i: int|
                                     0 <= i < text@.len() && #[trigger] r@[i] > i implies exists|j: int|
@@ -352,11 +274,11 @@ fn reach_table(text: &[u8], mine: &[bool], secrets: &[&[u8]]) -> (r: Vec<usize>)
                             };
                         }
                         pos = a + 1;
-                    },
+                    }
                 }
             }
         }
-        proof {
+        proof! {
             assert forall|i: int, j: int|
                 0 <= i < text@.len() && 0 <= j < k + 1 && #[trigger] live_at(
                     text@,
@@ -371,7 +293,7 @@ fn reach_table(text: &[u8], mine: &[bool], secrets: &[&[u8]]) -> (r: Vec<usize>)
         }
         k += 1;
     }
-    proof {
+    proof! {
         assert forall|i: int| 0 <= i < text@.len() implies reach_ok(
             text@,
             mine@,
@@ -385,49 +307,12 @@ fn reach_table(text: &[u8], mine: &[bool], secrets: &[&[u8]]) -> (r: Vec<usize>)
     r
 }
 
-
-// ---------------------------------------------------------------------------
-// One pass.
-
-/// Runs `[start, end)` of a text of `upto` bytes, each non-empty, in order,
-/// none overlapping the next.
-pub open spec fn runs_ok(runs: Seq<(nat, nat)>, upto: nat) -> bool {
-    &&& forall|i: int| 0 <= i < runs.len() ==> #[trigger] runs[i].0 < runs[i].1
-    &&& forall|i: int, j: int|
-        0 <= i < j < runs.len() ==> #[trigger] runs[i].1 <= #[trigger] runs[j].0
-    &&& forall|i: int| 0 <= i < runs.len() ==> #[trigger] runs[i].1 <= upto
-}
-
-/// The byte `p` lies in one of `runs`.
-pub open spec fn in_run(runs: Seq<(nat, nat)>, p: nat) -> bool {
-    exists|i: int| 0 <= i < runs.len() && #[trigger] runs[i].0 <= p && p < runs[i].1
-}
-
-/// The first `upto` bytes of `text` with each of `runs` replaced by `mask`.
-pub open spec fn render<T>(text: Seq<T>, runs: Seq<(nat, nat)>, mask: Seq<T>, upto: nat) -> Seq<T>
-    decreases runs.len(),
-{
-    if runs.len() == 0 {
-        text.take(upto as int)
-    } else {
-        let run = runs.last();
-        render(text, runs.drop_last(), mask, run.0) + mask + text.subrange(
-            run.1 as int,
-            upto as int,
-        )
-    }
-}
-
 /// `text` with every byte any occurrence of any secret covers masked: each
 /// maximal cluster of occurrences that overlap one another is replaced, as a
 /// whole, by `mask`, and the rest is copied as it is.
-#[verifier::rlimit(200)]
+#[verus_verify(rlimit(200))]
 #[expect(clippy::too_many_lines, reason = "one loop and its proof")]
-pub fn mask_pass(text: &[u8], mine: &[bool], secrets: &[&[u8]], mask: &[u8]) -> (r: (
-    Vec<u8>,
-    Vec<bool>,
-    bool,
-))
+#[verus_spec(r =>
     requires
         mine@.len() == text@.len(),
     ensures
@@ -435,14 +320,20 @@ pub fn mask_pass(text: &[u8], mine: &[bool], secrets: &[&[u8]], mask: &[u8]) -> 
             #[trigger] pass_runs(text@, mine@, sv(secrets), mask@, r.0@, r.1@, runs),
         r.2 == has_live(text@, mine@, sv(secrets)),
         r.0@.len() == r.1@.len(),
-{
+)]
+pub fn mask_pass(
+    text: &[u8],
+    mine: &[bool],
+    secrets: &[&[u8]],
+    mask: &[u8],
+) -> (Vec<u8>, Vec<bool>, bool) {
     let table = reach_table(text, mine, secrets);
     let mut out: Vec<u8> = Vec::new();
     let mut out_mine: Vec<bool> = Vec::new();
     let mut any = false;
-    let ghost mut runs: Seq<(nat, nat)> = Seq::empty();
+    proof_decl! { let ghost mut runs: Seq<(nat, nat)> = Seq::empty(); }
     let mut i: usize = 0;
-    while i < text.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= text.len(),
             runs_ok(runs, i as nat),
@@ -466,15 +357,16 @@ pub fn mask_pass(text: &[u8], mine: &[bool], secrets: &[&[u8]], mask: &[u8]) -> 
                     a,
                 ) ==> a + sv(secrets)[k].len() <= i,
         decreases text.len() - i,
-    {
+    ))]
+    while i < text.len() {
         let r = table[i];
-        proof {
+        proof! {
             assert(reach_ok(text@, mine@, sv(secrets), i as nat, table@[i as int] as nat));
         }
         if r == i {
             out.push(text[i]);
             out_mine.push(mine[i]);
-            proof {
+            proof! {
                 assert(render(mine@, runs, written(mask@.len()), i as nat + 1) =~= render(mine@, runs, written(mask@.len()), i as nat).push(mine@[i as int])) by {
                     if runs.len() > 0 {
                         assert(mine@.subrange(runs.last().1 as int, i as int + 1) =~= mine@.subrange(
@@ -513,7 +405,7 @@ pub fn mask_pass(text: &[u8], mine: &[bool], secrets: &[&[u8]], mask: &[u8]) -> 
         } else {
             let mut j = i + 1;
             let mut end = r;
-            while j < end
+            #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     i < j <= end <= text.len(),
                     table@.len() == text@.len(),
@@ -531,13 +423,14 @@ pub fn mask_pass(text: &[u8], mine: &[bool], secrets: &[&[u8]], mask: &[u8]) -> 
                             a,
                         ) ==> a + sv(secrets)[k].len() <= end,
                 decreases text.len() - j,
-            {
+            ))]
+            while j < end {
                 let reach = table[j];
-                proof {
+                proof! {
                     assert(reach_ok(text@, mine@, sv(secrets), j as nat, table@[j as int] as nat));
                 }
                 if reach > end {
-                    proof {
+                    proof! {
                         let k = choose|k: int|
                             0 <= k < sv(secrets).len() && #[trigger] live_at(text@, mine@, sv(secrets)[k],
                                 j as nat,
@@ -552,25 +445,26 @@ pub fn mask_pass(text: &[u8], mine: &[bool], secrets: &[&[u8]], mask: &[u8]) -> 
                 }
                 j += 1;
             }
-            let ghost old_runs = runs;
-            let ghost old_out = out@;
-            let ghost old_mine = out_mine@;
+            proof_decl! { let ghost old_runs = runs; }
+            proof_decl! { let ghost old_out = out@; }
+            proof_decl! { let ghost old_mine = out_mine@; }
             out.extend_from_slice(mask);
             let mut q: usize = 0;
-            while q < mask.len()
+            #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     q <= mask.len(),
                     out_mine@ == old_mine + written(q as nat),
                 decreases mask.len() - q,
-            {
+            ))]
+            while q < mask.len() {
                 out_mine.push(true);
                 q += 1;
-                proof {
+                proof! {
                     assert(out_mine@ =~= old_mine + written(q as nat));
                 };
             }
             any = true;
-            proof {
+            proof! {
                 assert(render(mine@, runs.push((i as nat, end as nat)), written(mask@.len()), end as nat) =~= render(
                     mine@,
                     runs,
@@ -658,7 +552,7 @@ pub fn mask_pass(text: &[u8], mine: &[bool], secrets: &[&[u8]], mask: &[u8]) -> 
             i = end;
         }
     }
-    proof {
+    proof! {
         assert(pass_runs(text@, mine@, sv(secrets), mask@, out@, out_mine@, runs));
         lemma_render_len(text@, mine@, runs, mask@, written(mask@.len()), text@.len());
         if has_live(text@, mine@, sv(secrets)) {
@@ -672,10 +566,578 @@ pub fn mask_pass(text: &[u8], mine: &[bool], secrets: &[&[u8]], mask: &[u8]) -> 
         }
     }
     let result = (out, out_mine, any);
-    proof {
+    proof! {
         assert(pass_runs(text@, mine@, sv(secrets), mask@, result.0@, result.1@, runs));
     }
     result
+}
+
+/// `text` with every secret masked, and then every occurrence that holds
+/// something of the input masked again, until none does: a mask can join its
+/// neighbours into a secret (a secret holding `*`, masked by `***`). The
+/// passes are a chain of [`mask_pass`] from `text` with no byte written by a
+/// mask; each one masks a run only where a live occurrence is, which takes at
+/// least one input byte away, so it ends for every secret and every mask.
+#[verus_verify(rlimit(100))]
+#[verus_spec(out =>
+    ensures
+        exists|texts: Seq<Seq<u8>>, mines: Seq<Seq<bool>>|
+            {
+                &&& #[trigger] chain(texts, mines, sv(secrets), mask@)
+                &&& texts[0] == text@
+                &&& mines[0] == all_input(text@.len())
+                &&& texts.last() == out@
+                &&& mines.last().len() == out@.len()
+                &&& !has_live(out@, mines.last(), sv(secrets))
+                &&& forall|p: int|
+                    0 <= p < out@.len() && #[trigger] mines.last()[p] ==> mask@.contains(out@[p])
+            },
+        !has_occurrence(text@, sv(secrets)) ==> out@ == text@,
+        !made_of_mask(sv(secrets), mask@) ==> !has_occurrence(out@, sv(secrets)),
+)]
+pub fn scrub(text: &[u8], secrets: &[&[u8]], mask: &[u8]) -> Vec<u8> {
+    let mut cur: Vec<u8> = Vec::new();
+    cur.extend_from_slice(text);
+    let mut mine: Vec<bool> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            mine.len() <= text.len(),
+            mine@ == all_input(mine@.len()),
+        decreases text.len() - mine.len(),
+    ))]
+    while mine.len() < text.len() {
+        mine.push(false);
+        proof! {
+            assert(mine@ =~= all_input(mine@.len()));
+        };
+    }
+    proof_decl! { let ghost mut texts: Seq<Seq<u8>> = seq![cur@]; }
+    proof_decl! { let ghost mut mines: Seq<Seq<bool>> = seq![mine@]; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            cur@.len() == mine@.len(),
+            chain(texts, mines, sv(secrets), mask@),
+            texts[0] == text@,
+            mines[0] == all_input(text@.len()),
+            texts.last() == cur@,
+            mines.last() == mine@,
+            forall|p: int| 0 <= p < cur@.len() && #[trigger] mine@[p] ==> mask@.contains(cur@[p]),
+            !has_occurrence(text@, sv(secrets)) ==> cur@ == text@ && mine@ == all_input(text@.len()),
+        decreases falses(mine@),
+    ))]
+    loop {
+        let (next, next_mine, any) = mask_pass(&cur, &mine, secrets, mask);
+        if !any {
+            proof! {
+                if !made_of_mask(sv(secrets), mask@) && has_occurrence(cur@, sv(secrets)) {
+                    let (k, a) = choose|k: int, a: nat|
+                        0 <= k < sv(secrets).len() && #[trigger] occurs_at(cur@, sv(secrets)[k], a);
+                    let s = sv(secrets)[k];
+                    if !live(mine@, a, s.len()) {
+                        assert(mask_bytes_only(s, mask@)) by {
+                        assert forall|j: int| 0 <= j < s.len() implies mask@.contains(#[trigger] s[j]) by {
+                            assert(cur@.subrange(a as int, (a + s.len()) as int)[j] == cur@[a + j]);
+                            let q: nat = (a + j) as nat;
+                            assert(mine@[q as int]);
+                        }
+                        }
+                    }
+                    assert(live_at(cur@, mine@, s, a));
+                }
+            }
+            return cur;
+        }
+        proof! {
+            let runs = choose|runs: Seq<(nat, nat)>|
+                #[trigger] pass_runs(cur@, mine@, sv(secrets), mask@, next@, next_mine@, runs);
+            assert(pass(cur@, mine@, sv(secrets), mask@, next@, next_mine@));
+            lemma_render_mine(cur@, mine@, runs, mask@, cur@.len());
+            assert forall|x: int|
+                0 <= x < runs.len() implies exists|p: int|
+                    (#[trigger] runs[x]).0 <= p < runs[x].1 && !mine@[p] by {
+                assert(holds_live(cur@, mine@, sv(secrets), runs[x].0, runs[x].1));
+                let (k, a) = choose|k: int, a: nat|
+                    0 <= k < sv(secrets).len() && #[trigger] live_at(cur@, mine@, sv(secrets)[k], a)
+                        && runs[x].0 <= a && a + sv(secrets)[k].len() <= runs[x].1;
+                let p = choose|p: nat| a <= p < a + sv(secrets)[k].len() && !#[trigger] mine@[p as int];
+                assert(runs[x].0 <= p as int && (p as int) < runs[x].1 && !mine@[p as int]);
+            }
+            let (k, a) = choose|k: int, a: nat|
+                0 <= k < sv(secrets).len() && #[trigger] live_at(cur@, mine@, sv(secrets)[k], a);
+            assert(covers_live(cur@, mine@, sv(secrets), a));
+            assert(in_run(runs, a));
+            lemma_render_falses(mine@, runs, mask@.len(), cur@.len());
+            assert(mine@.take(cur@.len() as int) =~= mine@);
+            if !has_occurrence(text@, sv(secrets)) {
+                assert(occurs_at(cur@, sv(secrets)[k], a));
+            }
+            let old_texts = texts;
+            let old_mines = mines;
+            texts = texts.push(next@);
+            mines = mines.push(next_mine@);
+            assert forall|i: int| 0 <= i < texts.len() - 1 implies #[trigger] pass(
+                texts[i],
+                mines[i],
+                sv(secrets),
+                mask@,
+                texts[i + 1],
+                mines[i + 1],
+            ) by {
+                if i < old_texts.len() - 1 {
+                    assert(pass(old_texts[i], old_mines[i], sv(secrets), mask@, old_texts[i + 1], old_mines[i + 1]));
+                }
+            }
+        }
+        cur = next;
+        mine = next_mine;
+    }
+}
+
+/// `text` with each identifier that is a whole word replaced by `mask`: left
+/// to right, at each position the first identifier of the list that starts
+/// there, has no word char before it and none after it. `prod` does not eat
+/// `production`.
+#[expect(
+    clippy::too_many_lines,
+    clippy::len_zero,
+    reason = "one loop and its proof; Verus reasons about `len`, not `is_empty`"
+)]
+#[verus_spec(out =>
+    requires
+        word_before.len() == text.len() + 1,
+        word_at.len() == text.len() + 1,
+    ensures
+        exists|runs: Seq<(nat, nat)>|
+            {
+                &&& #[trigger] runs_ok(runs, text@.len())
+                &&& out@ == render(text@, runs, mask@, text@.len())
+                &&& forall|x: int|
+                    0 <= x < runs.len() ==> ident_run(
+                        text@,
+                        sv(ids),
+                        word_before@,
+                        word_at@,
+                        (#[trigger] runs[x]).0,
+                        runs[x].1,
+                    )
+            },
+)]
+pub fn mask_words(
+    text: &[u8],
+    ids: &[&[u8]],
+    word_before: &[bool],
+    word_at: &[bool],
+    mask: &[u8],
+) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    proof_decl! { let ghost mut runs: Seq<(nat, nat)> = Seq::empty(); }
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= text.len(),
+            word_before.len() == text.len() + 1,
+            word_at.len() == text.len() + 1,
+            runs_ok(runs, i as nat),
+            out@ == render(text@, runs, mask@, i as nat),
+            forall|x: int|
+                0 <= x < runs.len() ==> ident_run(
+                    text@,
+                    sv(ids),
+                    word_before@,
+                    word_at@,
+                    (#[trigger] runs[x]).0,
+                    runs[x].1,
+                ),
+        decreases text.len() - i,
+    ))]
+    while i < text.len() {
+        let mut found: Option<usize> = None;
+        proof_decl! { let ghost mut which: int = 0; }
+        if !(i > 0 && word_before[i]) {
+            let mut k: usize = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    k <= ids.len(),
+                    i < text.len(),
+                    word_at.len() == text.len() + 1,
+                    found is Some ==> (0 <= which < sv(ids).len() && occurs_at(
+                        text@,
+                        sv(ids)[which],
+                        i as nat,
+                    ) && found->Some_0 == sv(ids)[which].len() && i + found->Some_0 <= text.len()
+                        && !(i + found->Some_0 < text.len() && word_at@[i + found->Some_0])),
+                decreases ids.len() - k,
+            ))]
+            while k < ids.len() && found.is_none() {
+                let id = ids[k];
+                proof! {
+                    assert(sv(ids)[k as int] == id@);
+                }
+                if id.len() > 0
+                    && matches_here(text, id, i)
+                    && !(id.len() < text.len() - i && word_at[i + id.len()])
+                {
+                    found = Some(id.len());
+                    proof! {
+                        which = k as int;
+                        assert(occurs_at(text@, sv(ids)[k as int], i as nat));
+                    };
+                }
+                k += 1;
+            }
+        }
+        match found {
+            Some(len) => {
+                proof_decl! { let ghost old_runs = runs; }
+                proof_decl! { let ghost old_out = out@; }
+                out.extend_from_slice(mask);
+                proof! {
+                    runs = runs.push((i as nat, (i + len) as nat));
+                    assert(runs.drop_last() =~= old_runs);
+                    assert(runs.last() == (i as nat, (i + len) as nat));
+                    assert(text@.subrange((i + len) as int, (i + len) as int) =~= Seq::<u8>::empty());
+                    assert(render(text@, runs, mask@, (i + len) as nat) =~= render(
+                        text@,
+                        old_runs,
+                        mask@,
+                        i as nat,
+                    ) + mask@ + text@.subrange((i + len) as int, (i + len) as int));
+                    assert(out@ =~= old_out + mask@);
+                    assert(!(i > 0 && word_before@[i as int]));
+                    assert(whole_word(word_before@, word_at@, i as nat, (i + len) as nat, text@.len()));
+                    assert(runs_ok(runs, (i + len) as nat)) by {
+                        assert(runs_ok(old_runs, i as nat));
+                        assert(forall|z: int|
+                            0 <= z < old_runs.len() ==> #[trigger] old_runs[z].1 <= i as nat);
+                        assert forall|x: int, y: int| 0 <= x < y < runs.len() implies #[trigger] runs[x].1
+                            <= #[trigger] runs[y].0 by {
+                            assert(runs[x] == old_runs[x]);
+                            if y < old_runs.len() {
+                                assert(runs[y] == old_runs[y]);
+                            }
+                        }
+                        assert forall|x: int| 0 <= x < runs.len() implies #[trigger] runs[x].0 < runs[x].1 by {
+                            if x < old_runs.len() {
+                                assert(runs[x] == old_runs[x]);
+                            }
+                        }
+                        assert forall|x: int| 0 <= x < runs.len() implies #[trigger] runs[x].1 <= i + len by {
+                            if x < old_runs.len() {
+                                assert(runs[x] == old_runs[x]);
+                            }
+                        }
+                    }
+                    assert forall|x: int| 0 <= x < runs.len() implies ident_run(
+                        text@,
+                        sv(ids),
+                        word_before@,
+                        word_at@,
+                        (#[trigger] runs[x]).0,
+                        runs[x].1,
+                    ) by {
+                        if x < old_runs.len() {
+                            assert(runs[x] == old_runs[x]);
+                        } else {
+                            assert(runs[x] == (i as nat, (i + len) as nat));
+                            assert(occurs_at(text@, sv(ids)[which], i as nat));
+                        }
+                    }
+                }
+                i += len;
+            }
+            None => {
+                out.push(text[i]);
+                proof! {
+                    assert(render(text@, runs, mask@, i as nat + 1) =~= render(
+                        text@,
+                        runs,
+                        mask@,
+                        i as nat,
+                    ).push(text@[i as int])) by {
+                        if runs.len() > 0 {
+                            assert(text@.subrange(runs.last().1 as int, i as int + 1) =~= text@.subrange(
+                                runs.last().1 as int,
+                                i as int,
+                            ).push(text@[i as int]));
+                        } else {
+                            assert(text@.take(i as int + 1) =~= text@.take(i as int).push(
+                                text@[i as int],
+                            ));
+                        }
+                    }
+                }
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Whether the non-ASCII character that starts at byte `at` of `text` makes a
+/// word: `char::is_alphanumeric`, whose answer no proof reads (it is only
+/// specified to return, `opentide_spec::std_specs`).
+#[verus_spec(requires is_char_boundary(text.spec_bytes(), at as int))]
+fn alphanumeric_at(text: &str, at: usize) -> bool {
+    let (_, rest) = text.split_at(at);
+    let mut chars = rest.chars();
+    match chars.next() {
+        Some(c) => c.is_alphanumeric(),
+        None => false,
+    }
+}
+
+/// The width of the UTF-8 character whose lead byte is `b`.
+#[verus_spec(r => ensures r == lead_width(b))]
+fn width(b: u8) -> usize {
+    if b < 0x80 {
+        1
+    } else if b < 0xe0 {
+        2
+    } else if b < 0xf0 {
+        3
+    } else {
+        4
+    }
+}
+
+/// The word tables of `text`, `(word_before, word_at)`: `word_at[i]` when the
+/// character that starts at byte `i` makes a word, `word_before[i]` when the
+/// one that ends there does. An ASCII byte makes a word exactly when it is a
+/// letter, a digit, `_` or `-` (`ascii_word`); another character when
+/// `char::is_alphanumeric` says so. Every flag sits on a char boundary.
+#[verus_spec(r =>
+    ensures
+        r.0@.len() == text.spec_bytes().len() + 1,
+        r.1@.len() == text.spec_bytes().len() + 1,
+        forall|i: int|
+            0 <= i < text.spec_bytes().len() && #[trigger] text.spec_bytes()[i] < 0x80u8 ==> r.1@[i]
+                == ascii_word(text.spec_bytes()[i]) && r.0@[i + 1] == ascii_word(text.spec_bytes()[i]),
+        forall|i: int|
+            0 <= i <= text.spec_bytes().len() && #[trigger] r.1@[i] ==> is_char_boundary(
+                text.spec_bytes(),
+                i,
+            ),
+        forall|i: int|
+            0 <= i <= text.spec_bytes().len() && #[trigger] r.0@[i] ==> is_char_boundary(
+                text.spec_bytes(),
+                i,
+            ),
+)]
+pub fn word_tables(text: &str) -> (Vec<bool>, Vec<bool>) {
+    let bytes = text.as_bytes();
+    proof_decl! { let ghost b = bytes@; }
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(text@);
+        vstd::utf8::is_char_boundary_start_end_of_seq(b);
+    }
+    let n = bytes.len();
+    let mut before: Vec<bool> = Vec::new();
+    let mut at_: Vec<bool> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            before@.len() <= n + 1,
+            at_@.len() == before@.len(),
+            forall|i: int| 0 <= i < before@.len() ==> !#[trigger] before@[i],
+            forall|i: int| 0 <= i < at_@.len() ==> !#[trigger] at_@[i],
+        decreases n + 1 - before.len(),
+    ))]
+    while before.len() <= n {
+        before.push(false);
+        at_.push(false);
+    }
+    let mut at: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == b.len(),
+            bytes@ == b,
+            b == text.spec_bytes(),
+            valid_utf8(b),
+            at <= n,
+            is_char_boundary(b, at as int),
+            before@.len() == n + 1,
+            at_@.len() == n + 1,
+            forall|i: int| at < i <= n ==> !#[trigger] before@[i],
+            forall|i: int| at <= i <= n ==> !#[trigger] at_@[i],
+            forall|i: int|
+                0 <= i < at && #[trigger] b[i] < 0x80u8 ==> at_@[i] == ascii_word(b[i]) && before@[i
+                    + 1] == ascii_word(b[i]),
+            forall|i: int| 0 <= i <= n && #[trigger] at_@[i] ==> is_char_boundary(b, i),
+            forall|i: int| 0 <= i <= n && #[trigger] before@[i] ==> is_char_boundary(b, i),
+        decreases n - at,
+    ))]
+    while at < n {
+        let lead = bytes[at];
+        let w = width(lead);
+        proof! {
+            lemma_char_end(b, at as int);
+            assert forall|i: int| at < i < at + w implies !(#[trigger] b[i] < 0x80u8) by {
+                if b[i] < 0x80u8 {
+                    lemma_ascii_char(b, i);
+                    lemma_char_within(b, at as int, i);
+                }
+            }
+        }
+        let word = if lead < 0x80 {
+            matches!(lead, 0x30..=0x39 | 0x41..=0x5a | 0x61..=0x7a | 0x5f | 0x2d)
+        } else {
+            alphanumeric_at(text, at)
+        };
+        proof_decl! { let ghost old_before = before@; }
+        proof_decl! { let ghost old_at = at_@; }
+        if word {
+            at_.set(at, true);
+            before.set(at + w, true);
+        }
+        proof! {
+            assert forall|i: int|
+                0 <= i < at + w && #[trigger] b[i] < 0x80u8 implies at_@[i] == ascii_word(b[i])
+                && before@[i + 1] == ascii_word(b[i]) by {
+                if i == at {
+                    assert(lead == b[i]);
+                    assert(w == 1);
+                    assert(word == ascii_word(b[i]));
+                } else if i > at {
+                    assert(!(b[i] < 0x80u8));
+                } else {
+                    assert(old_at[i] == ascii_word(b[i]) && old_before[i + 1] == ascii_word(b[i]));
+                    assert(i + 1 <= at);
+                    if word {
+                        assert(i != at + w - 1 || i + 1 != at + w);
+                    }
+                }
+            }
+            assert forall|i: int| 0 <= i <= n && #[trigger] at_@[i] implies is_char_boundary(b, i) by {
+                if i != at {
+                    assert(at_@[i] == old_at[i]);
+                }
+            }
+            assert forall|i: int| 0 <= i <= n && #[trigger] before@[i] implies is_char_boundary(
+                b,
+                i,
+            ) by {
+                if i != at + w {
+                    assert(before@[i] == old_before[i]);
+                }
+            }
+        }
+        at += w;
+    }
+    (before, at_)
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// The secrets as byte sequences.
+pub open spec fn sv(secrets: &[&[u8]]) -> Seq<Seq<u8>> {
+    Seq::new(secrets@.len(), |k: int| secrets@[k]@)
+}
+
+/// A secret occurs in `text` at `i`.
+pub open spec fn occurs_at(text: Seq<u8>, s: Seq<u8>, i: nat) -> bool {
+    s.len() > 0 && i + s.len() <= text.len() && text.subrange(i as int, (i + s.len()) as int) == s
+}
+
+/// Some occurrence of some secret covers the byte at `p`.
+pub open spec fn covers(text: Seq<u8>, secrets: Seq<Seq<u8>>, p: nat) -> bool {
+    exists|k: int, a: nat|
+        0 <= k < secrets.len() && #[trigger] occurs_at(text, secrets[k], a) && a <= p && p < a
+            + secrets[k].len()
+}
+
+/// Some secret occurs in `text`.
+pub open spec fn has_occurrence(text: Seq<u8>, secrets: Seq<Seq<u8>>) -> bool {
+    exists|k: int, a: nat| 0 <= k < secrets.len() && #[trigger] occurs_at(text, secrets[k], a)
+}
+
+/// At least one byte of `[a, a + n)` was not written by a mask: it holds
+/// something of the input.
+pub open spec fn live(mine: Seq<bool>, a: nat, n: nat) -> bool {
+    exists|p: nat| a <= p < a + n && !#[trigger] mine[p as int]
+}
+
+/// A secret occurs at `a` and holds something of the input.
+pub open spec fn live_at(text: Seq<u8>, mine: Seq<bool>, s: Seq<u8>, a: nat) -> bool {
+    occurs_at(text, s, a) && live(mine, a, s.len())
+}
+
+/// Some live occurrence of some secret covers the byte at `p`.
+pub open spec fn covers_live(text: Seq<u8>, mine: Seq<bool>, secrets: Seq<Seq<u8>>, p: nat) -> bool {
+    exists|k: int, a: nat|
+        0 <= k < secrets.len() && #[trigger] live_at(text, mine, secrets[k], a) && a <= p && p < a
+            + secrets[k].len()
+}
+
+/// Some secret occurs live in `text`.
+pub open spec fn has_live(text: Seq<u8>, mine: Seq<bool>, secrets: Seq<Seq<u8>>) -> bool {
+    exists|k: int, a: nat| 0 <= k < secrets.len() && #[trigger] live_at(text, mine, secrets[k], a)
+}
+
+/// A whole live occurrence of a secret lies in `[start, end)`.
+pub open spec fn holds_live(
+    text: Seq<u8>,
+    mine: Seq<bool>,
+    secrets: Seq<Seq<u8>>,
+    start: nat,
+    end: nat,
+) -> bool {
+    exists|k: int, a: nat|
+        0 <= k < secrets.len() && #[trigger] live_at(text, mine, secrets[k], a) && start <= a && a
+            + secrets[k].len() <= end
+}
+
+/// `r` is the end of the longest live occurrence at `i`, or `i` when none.
+pub open spec fn reach_ok(text: Seq<u8>, mine: Seq<bool>, secrets: Seq<Seq<u8>>, i: nat, r: nat) -> bool {
+    &&& i <= r <= text.len()
+    &&& forall|k: int|
+        0 <= k < secrets.len() && #[trigger] live_at(text, mine, secrets[k], i) ==> i
+            + secrets[k].len() <= r
+    &&& r > i ==> exists|k: int|
+        0 <= k < secrets.len() && #[trigger] live_at(text, mine, secrets[k], i) && i
+            + secrets[k].len() == r
+}
+
+/// No mask wrote any byte: every occurrence is live.
+pub open spec fn all_input(n: nat) -> Seq<bool> {
+    Seq::new(n, |_p: int| false)
+}
+
+/// What a mask writes: `n` bytes, each written by it.
+pub open spec fn written(n: nat) -> Seq<bool> {
+    Seq::new(n, |_p: int| true)
+}
+
+
+// ---------------------------------------------------------------------------
+// One pass.
+
+/// Runs `[start, end)` of a text of `upto` bytes, each non-empty, in order,
+/// none overlapping the next.
+pub open spec fn runs_ok(runs: Seq<(nat, nat)>, upto: nat) -> bool {
+    &&& forall|i: int| 0 <= i < runs.len() ==> #[trigger] runs[i].0 < runs[i].1
+    &&& forall|i: int, j: int|
+        0 <= i < j < runs.len() ==> #[trigger] runs[i].1 <= #[trigger] runs[j].0
+    &&& forall|i: int| 0 <= i < runs.len() ==> #[trigger] runs[i].1 <= upto
+}
+
+/// The byte `p` lies in one of `runs`.
+pub open spec fn in_run(runs: Seq<(nat, nat)>, p: nat) -> bool {
+    exists|i: int| 0 <= i < runs.len() && #[trigger] runs[i].0 <= p && p < runs[i].1
+}
+
+/// The first `upto` bytes of `text` with each of `runs` replaced by `mask`.
+pub open spec fn render<T>(text: Seq<T>, runs: Seq<(nat, nat)>, mask: Seq<T>, upto: nat) -> Seq<T>
+    decreases runs.len(),
+{
+    if runs.len() == 0 {
+        text.take(upto as int)
+    } else {
+        let run = runs.last();
+        render(text, runs.drop_last(), mask, run.0) + mask + text.subrange(
+            run.1 as int,
+            upto as int,
+        )
+    }
 }
 
 /// The bytes of `s` no mask wrote.
@@ -925,124 +1387,6 @@ pub open spec fn made_of_mask(secrets: Seq<Seq<u8>>, mask: Seq<u8>) -> bool {
     exists|k: int| 0 <= k < secrets.len() && #[trigger] mask_bytes_only(secrets[k], mask)
 }
 
-/// `text` with every secret masked, and then every occurrence that holds
-/// something of the input masked again, until none does: a mask can join its
-/// neighbours into a secret (a secret holding `*`, masked by `***`). The
-/// passes are a chain of [`mask_pass`] from `text` with no byte written by a
-/// mask; each one masks a run only where a live occurrence is, which takes at
-/// least one input byte away, so it ends for every secret and every mask.
-#[verifier::rlimit(100)]
-pub fn scrub(text: &[u8], secrets: &[&[u8]], mask: &[u8]) -> (out: Vec<u8>)
-    ensures
-        exists|texts: Seq<Seq<u8>>, mines: Seq<Seq<bool>>|
-            {
-                &&& #[trigger] chain(texts, mines, sv(secrets), mask@)
-                &&& texts[0] == text@
-                &&& mines[0] == all_input(text@.len())
-                &&& texts.last() == out@
-                &&& mines.last().len() == out@.len()
-                &&& !has_live(out@, mines.last(), sv(secrets))
-                &&& forall|p: int|
-                    0 <= p < out@.len() && #[trigger] mines.last()[p] ==> mask@.contains(out@[p])
-            },
-        !has_occurrence(text@, sv(secrets)) ==> out@ == text@,
-        !made_of_mask(sv(secrets), mask@) ==> !has_occurrence(out@, sv(secrets)),
-{
-    let mut cur: Vec<u8> = Vec::new();
-    cur.extend_from_slice(text);
-    let mut mine: Vec<bool> = Vec::new();
-    while mine.len() < text.len()
-        invariant
-            mine.len() <= text.len(),
-            mine@ == all_input(mine@.len()),
-        decreases text.len() - mine.len(),
-    {
-        mine.push(false);
-        proof {
-            assert(mine@ =~= all_input(mine@.len()));
-        };
-    }
-    let ghost mut texts: Seq<Seq<u8>> = seq![cur@];
-    let ghost mut mines: Seq<Seq<bool>> = seq![mine@];
-    loop
-        invariant
-            cur@.len() == mine@.len(),
-            chain(texts, mines, sv(secrets), mask@),
-            texts[0] == text@,
-            mines[0] == all_input(text@.len()),
-            texts.last() == cur@,
-            mines.last() == mine@,
-            forall|p: int| 0 <= p < cur@.len() && #[trigger] mine@[p] ==> mask@.contains(cur@[p]),
-            !has_occurrence(text@, sv(secrets)) ==> cur@ == text@ && mine@ == all_input(text@.len()),
-        decreases falses(mine@),
-    {
-        let (next, next_mine, any) = mask_pass(&cur, &mine, secrets, mask);
-        if !any {
-            proof {
-                if !made_of_mask(sv(secrets), mask@) && has_occurrence(cur@, sv(secrets)) {
-                    let (k, a) = choose|k: int, a: nat|
-                        0 <= k < sv(secrets).len() && #[trigger] occurs_at(cur@, sv(secrets)[k], a);
-                    let s = sv(secrets)[k];
-                    if !live(mine@, a, s.len()) {
-                        assert(mask_bytes_only(s, mask@)) by {
-                        assert forall|j: int| 0 <= j < s.len() implies mask@.contains(#[trigger] s[j]) by {
-                            assert(cur@.subrange(a as int, (a + s.len()) as int)[j] == cur@[a + j]);
-                            let q: nat = (a + j) as nat;
-                            assert(mine@[q as int]);
-                        }
-                        }
-                    }
-                    assert(live_at(cur@, mine@, s, a));
-                }
-            }
-            return cur;
-        }
-        proof {
-            let runs = choose|runs: Seq<(nat, nat)>|
-                #[trigger] pass_runs(cur@, mine@, sv(secrets), mask@, next@, next_mine@, runs);
-            assert(pass(cur@, mine@, sv(secrets), mask@, next@, next_mine@));
-            lemma_render_mine(cur@, mine@, runs, mask@, cur@.len());
-            assert forall|x: int|
-                0 <= x < runs.len() implies exists|p: int|
-                    (#[trigger] runs[x]).0 <= p < runs[x].1 && !mine@[p] by {
-                assert(holds_live(cur@, mine@, sv(secrets), runs[x].0, runs[x].1));
-                let (k, a) = choose|k: int, a: nat|
-                    0 <= k < sv(secrets).len() && #[trigger] live_at(cur@, mine@, sv(secrets)[k], a)
-                        && runs[x].0 <= a && a + sv(secrets)[k].len() <= runs[x].1;
-                let p = choose|p: nat| a <= p < a + sv(secrets)[k].len() && !#[trigger] mine@[p as int];
-                assert(runs[x].0 <= p as int && (p as int) < runs[x].1 && !mine@[p as int]);
-            }
-            let (k, a) = choose|k: int, a: nat|
-                0 <= k < sv(secrets).len() && #[trigger] live_at(cur@, mine@, sv(secrets)[k], a);
-            assert(covers_live(cur@, mine@, sv(secrets), a));
-            assert(in_run(runs, a));
-            lemma_render_falses(mine@, runs, mask@.len(), cur@.len());
-            assert(mine@.take(cur@.len() as int) =~= mine@);
-            if !has_occurrence(text@, sv(secrets)) {
-                assert(occurs_at(cur@, sv(secrets)[k], a));
-            }
-            let old_texts = texts;
-            let old_mines = mines;
-            texts = texts.push(next@);
-            mines = mines.push(next_mine@);
-            assert forall|i: int| 0 <= i < texts.len() - 1 implies #[trigger] pass(
-                texts[i],
-                mines[i],
-                sv(secrets),
-                mask@,
-                texts[i + 1],
-                mines[i + 1],
-            ) by {
-                if i < old_texts.len() - 1 {
-                    assert(pass(old_texts[i], old_mines[i], sv(secrets), mask@, old_texts[i + 1], old_mines[i + 1]));
-                }
-            }
-        }
-        cur = next;
-        mine = next_mine;
-    }
-}
-
 
 // ---------------------------------------------------------------------------
 // Whole words.
@@ -1076,339 +1420,10 @@ pub open spec fn ident_run(
     &&& whole_word(word_before, word_at, start, end, text.len())
 }
 
-/// `text` with each identifier that is a whole word replaced by `mask`: left
-/// to right, at each position the first identifier of the list that starts
-/// there, has no word char before it and none after it. `prod` does not eat
-/// `production`.
-#[expect(
-    clippy::too_many_lines,
-    clippy::len_zero,
-    reason = "one loop and its proof; Verus reasons about `len`, not `is_empty`"
-)]
-pub fn mask_words(
-    text: &[u8],
-    ids: &[&[u8]],
-    word_before: &[bool],
-    word_at: &[bool],
-    mask: &[u8],
-) -> (out: Vec<u8>)
-    requires
-        word_before.len() == text.len() + 1,
-        word_at.len() == text.len() + 1,
-    ensures
-        exists|runs: Seq<(nat, nat)>|
-            {
-                &&& #[trigger] runs_ok(runs, text@.len())
-                &&& out@ == render(text@, runs, mask@, text@.len())
-                &&& forall|x: int|
-                    0 <= x < runs.len() ==> ident_run(
-                        text@,
-                        sv(ids),
-                        word_before@,
-                        word_at@,
-                        (#[trigger] runs[x]).0,
-                        runs[x].1,
-                    )
-            },
-{
-    let mut out: Vec<u8> = Vec::new();
-    let ghost mut runs: Seq<(nat, nat)> = Seq::empty();
-    let mut i: usize = 0;
-    while i < text.len()
-        invariant
-            i <= text.len(),
-            word_before.len() == text.len() + 1,
-            word_at.len() == text.len() + 1,
-            runs_ok(runs, i as nat),
-            out@ == render(text@, runs, mask@, i as nat),
-            forall|x: int|
-                0 <= x < runs.len() ==> ident_run(
-                    text@,
-                    sv(ids),
-                    word_before@,
-                    word_at@,
-                    (#[trigger] runs[x]).0,
-                    runs[x].1,
-                ),
-        decreases text.len() - i,
-    {
-        let mut found: Option<usize> = None;
-        let ghost mut which: int = 0;
-        if !(i > 0 && word_before[i]) {
-            let mut k: usize = 0;
-            while k < ids.len() && found.is_none()
-                invariant
-                    k <= ids.len(),
-                    i < text.len(),
-                    word_at.len() == text.len() + 1,
-                    found is Some ==> (0 <= which < sv(ids).len() && occurs_at(
-                        text@,
-                        sv(ids)[which],
-                        i as nat,
-                    ) && found->Some_0 == sv(ids)[which].len() && i + found->Some_0 <= text.len()
-                        && !(i + found->Some_0 < text.len() && word_at@[i + found->Some_0])),
-                decreases ids.len() - k,
-            {
-                let id = ids[k];
-                proof {
-                    assert(sv(ids)[k as int] == id@);
-                }
-                if id.len() > 0 && matches_here(text, id, i) && !(id.len() < text.len() - i
-                    && word_at[i + id.len()])
-                {
-                    found = Some(id.len());
-                    proof {
-                        which = k as int;
-                        assert(occurs_at(text@, sv(ids)[k as int], i as nat));
-                    };
-                }
-                k += 1;
-            }
-        }
-        match found {
-            Some(len) => {
-                let ghost old_runs = runs;
-                let ghost old_out = out@;
-                out.extend_from_slice(mask);
-                proof {
-                    runs = runs.push((i as nat, (i + len) as nat));
-                    assert(runs.drop_last() =~= old_runs);
-                    assert(runs.last() == (i as nat, (i + len) as nat));
-                    assert(text@.subrange((i + len) as int, (i + len) as int) =~= Seq::<u8>::empty());
-                    assert(render(text@, runs, mask@, (i + len) as nat) =~= render(
-                        text@,
-                        old_runs,
-                        mask@,
-                        i as nat,
-                    ) + mask@ + text@.subrange((i + len) as int, (i + len) as int));
-                    assert(out@ =~= old_out + mask@);
-                    assert(!(i > 0 && word_before@[i as int]));
-                    assert(whole_word(word_before@, word_at@, i as nat, (i + len) as nat, text@.len()));
-                    assert(runs_ok(runs, (i + len) as nat)) by {
-                        assert(runs_ok(old_runs, i as nat));
-                        assert(forall|z: int|
-                            0 <= z < old_runs.len() ==> #[trigger] old_runs[z].1 <= i as nat);
-                        assert forall|x: int, y: int| 0 <= x < y < runs.len() implies #[trigger] runs[x].1
-                            <= #[trigger] runs[y].0 by {
-                            assert(runs[x] == old_runs[x]);
-                            if y < old_runs.len() {
-                                assert(runs[y] == old_runs[y]);
-                            }
-                        }
-                        assert forall|x: int| 0 <= x < runs.len() implies #[trigger] runs[x].0 < runs[x].1 by {
-                            if x < old_runs.len() {
-                                assert(runs[x] == old_runs[x]);
-                            }
-                        }
-                        assert forall|x: int| 0 <= x < runs.len() implies #[trigger] runs[x].1 <= i + len by {
-                            if x < old_runs.len() {
-                                assert(runs[x] == old_runs[x]);
-                            }
-                        }
-                    }
-                    assert forall|x: int| 0 <= x < runs.len() implies ident_run(
-                        text@,
-                        sv(ids),
-                        word_before@,
-                        word_at@,
-                        (#[trigger] runs[x]).0,
-                        runs[x].1,
-                    ) by {
-                        if x < old_runs.len() {
-                            assert(runs[x] == old_runs[x]);
-                        } else {
-                            assert(runs[x] == (i as nat, (i + len) as nat));
-                            assert(occurs_at(text@, sv(ids)[which], i as nat));
-                        }
-                    }
-                }
-                i += len;
-            },
-            None => {
-                out.push(text[i]);
-                proof {
-                    assert(render(text@, runs, mask@, i as nat + 1) =~= render(
-                        text@,
-                        runs,
-                        mask@,
-                        i as nat,
-                    ).push(text@[i as int])) by {
-                        if runs.len() > 0 {
-                            assert(text@.subrange(runs.last().1 as int, i as int + 1) =~= text@.subrange(
-                                runs.last().1 as int,
-                                i as int,
-                            ).push(text@[i as int]));
-                        } else {
-                            assert(text@.take(i as int + 1) =~= text@.take(i as int).push(
-                                text@[i as int],
-                            ));
-                        }
-                    }
-                }
-                i += 1;
-            },
-        }
-    }
-    out
-}
-
 /// An ASCII byte that makes a word: a letter, a digit, `_` or `-`.
 pub open spec fn ascii_word(b: u8) -> bool {
     (0x30u8 <= b <= 0x39u8) || (0x41u8 <= b <= 0x5au8) || (0x61u8 <= b <= 0x7au8) || b == 0x5fu8
         || b == 0x2du8
-}
-
-/// Whether the non-ASCII character that starts at byte `at` of `text` makes a
-/// word: `char::is_alphanumeric`, whose answer no proof reads (it is only
-/// specified to return, `opentide_spec::std_specs`).
-fn alphanumeric_at(text: &str, at: usize) -> bool
-    requires
-        is_char_boundary(text.spec_bytes(), at as int),
-{
-    let (_, rest) = text.split_at(at);
-    let mut chars = rest.chars();
-    match chars.next() {
-        Some(c) => c.is_alphanumeric(),
-        None => false,
-    }
-}
-
-/// The width of the UTF-8 character whose lead byte is `b`.
-fn width(b: u8) -> (r: usize)
-    ensures
-        r == lead_width(b),
-{
-    if b < 0x80 {
-        1
-    } else if b < 0xe0 {
-        2
-    } else if b < 0xf0 {
-        3
-    } else {
-        4
-    }
-}
-
-/// The word tables of `text`, `(word_before, word_at)`: `word_at[i]` when the
-/// character that starts at byte `i` makes a word, `word_before[i]` when the
-/// one that ends there does. An ASCII byte makes a word exactly when it is a
-/// letter, a digit, `_` or `-` (`ascii_word`); another character when
-/// `char::is_alphanumeric` says so. Every flag sits on a char boundary.
-pub fn word_tables(text: &str) -> (r: (Vec<bool>, Vec<bool>))
-    ensures
-        r.0@.len() == text.spec_bytes().len() + 1,
-        r.1@.len() == text.spec_bytes().len() + 1,
-        forall|i: int|
-            0 <= i < text.spec_bytes().len() && #[trigger] text.spec_bytes()[i] < 0x80u8 ==> r.1@[i]
-                == ascii_word(text.spec_bytes()[i]) && r.0@[i + 1] == ascii_word(text.spec_bytes()[i]),
-        forall|i: int|
-            0 <= i <= text.spec_bytes().len() && #[trigger] r.1@[i] ==> is_char_boundary(
-                text.spec_bytes(),
-                i,
-            ),
-        forall|i: int|
-            0 <= i <= text.spec_bytes().len() && #[trigger] r.0@[i] ==> is_char_boundary(
-                text.spec_bytes(),
-                i,
-            ),
-{
-    let bytes = text.as_bytes();
-    let ghost b = bytes@;
-    proof {
-        vstd::utf8::encode_utf8_valid_utf8(text@);
-        vstd::utf8::is_char_boundary_start_end_of_seq(b);
-    }
-    let n = bytes.len();
-    let mut before: Vec<bool> = Vec::new();
-    let mut at_: Vec<bool> = Vec::new();
-    while before.len() <= n
-        invariant
-            before@.len() <= n + 1,
-            at_@.len() == before@.len(),
-            forall|i: int| 0 <= i < before@.len() ==> !#[trigger] before@[i],
-            forall|i: int| 0 <= i < at_@.len() ==> !#[trigger] at_@[i],
-        decreases n + 1 - before.len(),
-    {
-        before.push(false);
-        at_.push(false);
-    }
-    let mut at: usize = 0;
-    while at < n
-        invariant
-            n == b.len(),
-            bytes@ == b,
-            b == text.spec_bytes(),
-            valid_utf8(b),
-            at <= n,
-            is_char_boundary(b, at as int),
-            before@.len() == n + 1,
-            at_@.len() == n + 1,
-            forall|i: int| at < i <= n ==> !#[trigger] before@[i],
-            forall|i: int| at <= i <= n ==> !#[trigger] at_@[i],
-            forall|i: int|
-                0 <= i < at && #[trigger] b[i] < 0x80u8 ==> at_@[i] == ascii_word(b[i]) && before@[i
-                    + 1] == ascii_word(b[i]),
-            forall|i: int| 0 <= i <= n && #[trigger] at_@[i] ==> is_char_boundary(b, i),
-            forall|i: int| 0 <= i <= n && #[trigger] before@[i] ==> is_char_boundary(b, i),
-        decreases n - at,
-    {
-        let lead = bytes[at];
-        let w = width(lead);
-        proof {
-            lemma_char_end(b, at as int);
-            assert forall|i: int| at < i < at + w implies !(#[trigger] b[i] < 0x80u8) by {
-                if b[i] < 0x80u8 {
-                    lemma_ascii_char(b, i);
-                    lemma_char_within(b, at as int, i);
-                }
-            }
-        }
-        let word = if lead < 0x80 {
-            matches!(lead, 0x30..=0x39 | 0x41..=0x5a | 0x61..=0x7a | 0x5f | 0x2d)
-        } else {
-            alphanumeric_at(text, at)
-        };
-        let ghost old_before = before@;
-        let ghost old_at = at_@;
-        if word {
-            at_.set(at, true);
-            before.set(at + w, true);
-        }
-        proof {
-            assert forall|i: int|
-                0 <= i < at + w && #[trigger] b[i] < 0x80u8 implies at_@[i] == ascii_word(b[i])
-                && before@[i + 1] == ascii_word(b[i]) by {
-                if i == at {
-                    assert(lead == b[i]);
-                    assert(w == 1);
-                    assert(word == ascii_word(b[i]));
-                } else if i > at {
-                    assert(!(b[i] < 0x80u8));
-                } else {
-                    assert(old_at[i] == ascii_word(b[i]) && old_before[i + 1] == ascii_word(b[i]));
-                    assert(i + 1 <= at);
-                    if word {
-                        assert(i != at + w - 1 || i + 1 != at + w);
-                    }
-                }
-            }
-            assert forall|i: int| 0 <= i <= n && #[trigger] at_@[i] implies is_char_boundary(b, i) by {
-                if i != at {
-                    assert(at_@[i] == old_at[i]);
-                }
-            }
-            assert forall|i: int| 0 <= i <= n && #[trigger] before@[i] implies is_char_boundary(
-                b,
-                i,
-            ) by {
-                if i != at + w {
-                    assert(before@[i] == old_before[i]);
-                }
-            }
-        }
-        at += w;
-    }
-    (before, at_)
 }
 
 } // verus!

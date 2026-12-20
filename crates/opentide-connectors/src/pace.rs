@@ -31,6 +31,225 @@ use crate::connector::BoxFuture;
 use crate::deadline::{duration, nanos};
 use crate::error::ConnectorError;
 
+/// A key's rate: at most `limit` calls, at least one, in any window of
+/// `window` nanoseconds.
+#[verus_verify]
+#[derive(Clone, Copy, Debug)]
+pub struct Rate {
+    limit: usize,
+    window: u128,
+}
+
+#[verus_verify]
+impl Rate {
+    /// `limit` calls (one when 0) per `window` nanoseconds.
+    #[verus_spec(r =>
+        ensures
+            r.limit() == if limit == 0 {
+                1
+            } else {
+                limit as nat
+            },
+            r.window() == window,
+    )]
+    pub fn new(limit: usize, window: u128) -> Self {
+        Self {
+            limit: if limit == 0 { 1 } else { limit },
+            window,
+        }
+    }
+
+    /// The decision on a call at `now` on a key whose counted calls are
+    /// `made`: `None`, and the call counted, when it may go now; else how
+    /// long to wait.
+    ///
+    /// It is the reference `step`. A wait is positive and at most the
+    /// window; when no call of `made` is after `now`, the same call after it
+    /// is granted when no other was in between.
+    #[expect(
+        clippy::len_zero,
+        reason = "vstd specifies `VecDeque::len`, not `VecDeque::is_empty`"
+    )]
+    #[verus_spec(r =>
+        ensures
+            final(made)@ == step(old(made)@, self.limit(), self.window(), now).0,
+            (r is None) == step(old(made)@, self.limit(), self.window(), now).1,
+            r matches Some(w) ==> 0 < w <= self.window(),
+            r matches Some(w) ==> (old(made)@.len() <= self.limit() && all_at_or_before(
+                old(made)@,
+                now,
+            ) && now + w <= u128::MAX) ==> step(
+                final(made)@,
+                self.limit(),
+                self.window(),
+                (now + w) as u128,
+            ).1,
+    )]
+    fn decide_at(&self, made: &mut VecDeque<u128>, now: u128) -> Option<u128> {
+        proof! {
+            use_type_invariant(self);
+            lemma_expire(old(made)@, now, self.window);
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                expire(made@, now, self.window) == expire(old(made)@, now, self.window),
+                made@.len() <= old(made)@.len(),
+                old(made)@.subrange(old(made)@.len() - made@.len(), old(made)@.len() as int)
+                    == made@,
+            decreases made@.len(),
+        ))]
+        while made.len() > 0 && now.saturating_sub(made[0]) >= self.window {
+            proof! {
+                let rest = made@.drop_first();
+                assert(old(made)@.subrange(old(made)@.len() - rest.len(), old(made)@.len() as int)
+                    =~= rest);
+            }
+            made.pop_front();
+        }
+        proof! {
+            assert(expire(made@, now, self.window) == made@);
+        }
+        if made.len() < self.limit {
+            made.push_back(now);
+            return None;
+        }
+        let first = made[0];
+        let age = now.saturating_sub(first);
+        let wait = self.window - age;
+        proof! {
+            let live = made@;
+            if old(made)@.len() <= self.limit && all_at_or_before(old(made)@, now) && now + wait
+                <= u128::MAX {
+                let later = (now + wait) as u128;
+                assert(live[0] <= now);
+                assert(since(later, live[0]) >= self.window);
+                lemma_expire(live, later, self.window);
+                lemma_expire(live.drop_first(), later, self.window);
+                assert(expire(live, later, self.window) == expire(live.drop_first(), later, self.window));
+            }
+        }
+        Some(wait)
+    }
+
+    /// The decision on a call on the key whose calls are `calls`, at `now`
+    /// as the clock read it with the pacer's lock held (or at the key's
+    /// latest time, when the clock reads earlier): `None`, and the call
+    /// counted and logged as granted, when it may go now; else how long to
+    /// wait.
+    ///
+    /// It is the reference `step` at that time, and it keeps `Calls::wf`:
+    /// the grants logged on the key, over every decision so far, are at most
+    /// `limit` in any window of `window`. A wait is positive and at most the
+    /// window, and the same call after it is granted when no other was in
+    /// between.
+    #[verus_spec(r =>
+        requires
+            old(calls).wf(*self),
+        ensures
+            final(calls).wf(*self),
+            paced(final(calls).grants(), self.limit(), self.window()),
+            ({
+                let at = if now < old(calls).last() {
+                    old(calls).last()
+                } else {
+                    now
+                };
+                let after = step(old(calls).made(), self.limit(), self.window(), at);
+                &&& final(calls).last() == at
+                &&& at >= now && at >= old(calls).last()
+                &&& final(calls).made() == after.0
+                &&& (r is None) == after.1
+                &&& r is None ==> final(calls).grants() == old(calls).grants().push(at)
+                &&& r is Some ==> final(calls).grants() == old(calls).grants()
+                &&& r matches Some(w) ==> 0 < w <= self.window()
+                &&& r matches Some(w) ==> forall|t: u128|
+                    at + w <= t ==> #[trigger] step(
+                        final(calls).made(),
+                        self.limit(),
+                        self.window(),
+                        t,
+                    ).1
+            }),
+    )]
+    pub fn decide(&self, calls: &mut Calls, now: u128) -> Option<u128> {
+        let at = if now < calls.last { calls.last } else { now };
+        proof_decl! { let ghost before = *calls; }
+        proof! {
+            // The counted calls are the latest grants, none after `at`.
+            let k = before.grants@.len() - before.made@.len();
+            assert forall|i: int| 0 <= i < before.made@.len() implies #[trigger] before.made@[i]
+                <= at by {
+                assert(before.made@[i] == before.grants@[k + i]);
+            }
+            lemma_step(before.made@, before.grants@, before.last, at, self.limit(), self.window);
+            use_type_invariant(self);
+            lemma_expire(before.made@, at, self.window);
+        }
+        let r = self.decide_at(&mut calls.made, at);
+        calls.last = at;
+        if r.is_none() {
+            proof! { calls.grants = Ghost(before.grants@.push(at)); }
+        }
+        proof! {
+            assert(calls.made@.len() <= self.limit);
+            if let Some(w) = r {
+                if at + w <= u128::MAX {
+                    assert forall|t: u128| at + w <= t implies #[trigger] step(
+                        calls.made@,
+                        self.limit(),
+                        self.window(),
+                        t,
+                    ).1 by {
+                        lemma_dropped_grows(calls.made@, (at + w) as u128, t, self.window);
+                        lemma_expire(calls.made@, (at + w) as u128, self.window);
+                        lemma_expire(calls.made@, t, self.window);
+                    }
+                }
+            }
+        }
+        r
+    }
+}
+
+/// One key's calls, as the pacer holds them under its lock: those still
+/// counted, the latest time a decision on the key was made at, and (ghost,
+/// erased from a build) every call granted on the key.
+#[verus_verify]
+pub struct Calls {
+    made: VecDeque<u128>,
+    last: u128,
+    /// Every call granted on the key, at the time it was granted.
+    #[cfg(verus_keep_ghost_body)]
+    grants: Ghost<Seq<u128>>,
+}
+
+#[verus_verify]
+impl Calls {
+    /// No call yet on a key, whatever its rate.
+    #[verus_spec(r =>
+        ensures
+            forall|rate: Rate| #[trigger] r.wf(rate),
+            r.grants() == Seq::<u128>::empty(),
+            r.made() == Seq::<u128>::empty(),
+    )]
+    pub fn new() -> Self {
+        proof_with! { grants: Ghost(Seq::empty()) }
+        let r = Self {
+            made: VecDeque::new(),
+            last: 0,
+        };
+        proof! {
+            assert(r.grants@.subrange(0, 0) =~= r.made@);
+            assert forall|rate: Rate| #[trigger] r.wf(rate) by {
+                assert forall|t: int| #[trigger]
+                    count_in(r.grants@, t, t + rate.window()) <= rate.limit() by {}
+            }
+        }
+        r
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// How long before `now` a call at `at` was made: none when `at` is later
@@ -316,14 +535,6 @@ pub proof fn theorem_paced(nows: Seq<u128>, limit: nat, window: u128)
     }
 }
 
-/// A key's rate: at most `limit` calls, at least one, in any window of
-/// `window` nanoseconds.
-#[derive(Clone, Copy, Debug)]
-pub struct Rate {
-    limit: usize,
-    window: u128,
-}
-
 impl Rate {
     /// The calls allowed per window.
     pub closed spec fn limit(self) -> nat {
@@ -340,181 +551,6 @@ impl Rate {
     spec fn allows_one(self) -> bool {
         self.limit >= 1
     }
-
-    /// `limit` calls (one when 0) per `window` nanoseconds.
-    pub fn new(limit: usize, window: u128) -> (r: Self)
-        ensures
-            r.limit() == if limit == 0 {
-                1
-            } else {
-                limit as nat
-            },
-            r.window() == window,
-    {
-        Self { limit: if limit == 0 { 1 } else { limit }, window }
-    }
-
-    /// The decision on a call at `now` on a key whose counted calls are
-    /// `made`: `None`, and the call counted, when it may go now; else how
-    /// long to wait.
-    ///
-    /// It is the reference `step`. A wait is positive and at most the
-    /// window; when no call of `made` is after `now`, the same call after it
-    /// is granted when no other was in between.
-    #[expect(
-        clippy::len_zero,
-        reason = "vstd specifies `VecDeque::len`, not `VecDeque::is_empty`"
-    )]
-    fn decide_at(&self, made: &mut VecDeque<u128>, now: u128) -> (r: Option<u128>)
-        ensures
-            final(made)@ == step(old(made)@, self.limit(), self.window(), now).0,
-            (r is None) == step(old(made)@, self.limit(), self.window(), now).1,
-            r matches Some(w) ==> 0 < w <= self.window(),
-            r matches Some(w) ==> (old(made)@.len() <= self.limit() && all_at_or_before(
-                old(made)@,
-                now,
-            ) && now + w <= u128::MAX) ==> step(
-                final(made)@,
-                self.limit(),
-                self.window(),
-                (now + w) as u128,
-            ).1,
-    {
-        proof {
-            use_type_invariant(self);
-            lemma_expire(old(made)@, now, self.window);
-        }
-        while made.len() > 0 && now.saturating_sub(made[0]) >= self.window
-            invariant
-                expire(made@, now, self.window) == expire(old(made)@, now, self.window),
-                made@.len() <= old(made)@.len(),
-                old(made)@.subrange(old(made)@.len() - made@.len(), old(made)@.len() as int)
-                    == made@,
-            decreases made@.len(),
-        {
-            proof {
-                let rest = made@.drop_first();
-                assert(old(made)@.subrange(old(made)@.len() - rest.len(), old(made)@.len() as int)
-                    =~= rest);
-            }
-            made.pop_front();
-        }
-        proof {
-            assert(expire(made@, now, self.window) == made@);
-        }
-        if made.len() < self.limit {
-            made.push_back(now);
-            return None;
-        }
-        let first = made[0];
-        let age = now.saturating_sub(first);
-        let wait = self.window - age;
-        proof {
-            let live = made@;
-            if old(made)@.len() <= self.limit && all_at_or_before(old(made)@, now) && now + wait
-                <= u128::MAX {
-                let later = (now + wait) as u128;
-                assert(live[0] <= now);
-                assert(since(later, live[0]) >= self.window);
-                lemma_expire(live, later, self.window);
-                lemma_expire(live.drop_first(), later, self.window);
-                assert(expire(live, later, self.window) == expire(live.drop_first(), later, self.window));
-            }
-        }
-        Some(wait)
-    }
-
-    /// The decision on a call on the key whose calls are `calls`, at `now`
-    /// as the clock read it with the pacer's lock held (or at the key's
-    /// latest time, when the clock reads earlier): `None`, and the call
-    /// counted and logged as granted, when it may go now; else how long to
-    /// wait.
-    ///
-    /// It is the reference `step` at that time, and it keeps `Calls::wf`:
-    /// the grants logged on the key, over every decision so far, are at most
-    /// `limit` in any window of `window`. A wait is positive and at most the
-    /// window, and the same call after it is granted when no other was in
-    /// between.
-    pub fn decide(&self, calls: &mut Calls, now: u128) -> (r: Option<u128>)
-        requires
-            old(calls).wf(*self),
-        ensures
-            final(calls).wf(*self),
-            paced(final(calls).grants(), self.limit(), self.window()),
-            ({
-                let at = if now < old(calls).last() {
-                    old(calls).last()
-                } else {
-                    now
-                };
-                let after = step(old(calls).made(), self.limit(), self.window(), at);
-                &&& final(calls).last() == at
-                &&& at >= now && at >= old(calls).last()
-                &&& final(calls).made() == after.0
-                &&& (r is None) == after.1
-                &&& r is None ==> final(calls).grants() == old(calls).grants().push(at)
-                &&& r is Some ==> final(calls).grants() == old(calls).grants()
-                &&& r matches Some(w) ==> 0 < w <= self.window()
-                &&& r matches Some(w) ==> forall|t: u128|
-                    at + w <= t ==> #[trigger] step(
-                        final(calls).made(),
-                        self.limit(),
-                        self.window(),
-                        t,
-                    ).1
-            }),
-    {
-        let at = if now < calls.last {
-            calls.last
-        } else {
-            now
-        };
-        let ghost before = *calls;
-        proof {
-            // The counted calls are the latest grants, none after `at`.
-            let k = before.grants@.len() - before.made@.len();
-            assert forall|i: int| 0 <= i < before.made@.len() implies #[trigger] before.made@[i]
-                <= at by {
-                assert(before.made@[i] == before.grants@[k + i]);
-            }
-            lemma_step(before.made@, before.grants@, before.last, at, self.limit(), self.window);
-            use_type_invariant(self);
-            lemma_expire(before.made@, at, self.window);
-        }
-        let r = self.decide_at(&mut calls.made, at);
-        calls.last = at;
-        if r.is_none() {
-            calls.grants = Ghost(before.grants@.push(at));
-        }
-        proof {
-            assert(calls.made@.len() <= self.limit);
-            if let Some(w) = r {
-                if at + w <= u128::MAX {
-                    assert forall|t: u128| at + w <= t implies #[trigger] step(
-                        calls.made@,
-                        self.limit(),
-                        self.window(),
-                        t,
-                    ).1 by {
-                        lemma_dropped_grows(calls.made@, (at + w) as u128, t, self.window);
-                        lemma_expire(calls.made@, (at + w) as u128, self.window);
-                        lemma_expire(calls.made@, t, self.window);
-                    }
-                }
-            }
-        }
-        r
-    }
-}
-
-/// One key's calls, as the pacer holds them under its lock: those still
-/// counted, the latest time a decision on the key was made at, and (ghost,
-/// erased from a build) every call granted on the key.
-pub struct Calls {
-    made: VecDeque<u128>,
-    last: u128,
-    /// Every call granted on the key, at the time it was granted.
-    grants: Ghost<Seq<u128>>,
 }
 
 impl Calls {
@@ -541,24 +577,6 @@ impl Calls {
         &&& held(self.made@, self.grants@, self.last, rate.window())
         &&& paced(self.grants@, rate.limit(), rate.window())
         &&& self.made@.len() <= rate.limit()
-    }
-
-    /// No call yet on a key, whatever its rate.
-    pub fn new() -> (r: Self)
-        ensures
-            forall|rate: Rate| #[trigger] r.wf(rate),
-            r.grants() == Seq::<u128>::empty(),
-            r.made() == Seq::<u128>::empty(),
-    {
-        let r = Self { made: VecDeque::new(), last: 0, grants: Ghost(Seq::empty()) };
-        proof {
-            assert(r.grants@.subrange(0, 0) =~= r.made@);
-            assert forall|rate: Rate| #[trigger] r.wf(rate) by {
-                assert forall|t: int| #[trigger]
-                    count_in(r.grants@, t, t + rate.window()) <= rate.limit() by {}
-            }
-        }
-        r
     }
 }
 

@@ -20,9 +20,8 @@ use std::fmt;
 
 use vstd::prelude::*;
 
-verus! {
-
 /// The first length no text may have: `u32::MAX` bytes (4 GiB less one).
+#[verus_verify]
 pub const TEXT_LIMIT: u64 = u32::MAX as u64;
 
 /// Whether a text of `len` bytes is within the bound.
@@ -30,14 +29,10 @@ pub const TEXT_LIMIT: u64 = u32::MAX as u64;
 /// Proved: exactly `opentide_spec::text_within_bound(len)`, for every
 /// length, so the answer is the proved callers' precondition.
 #[must_use]
-pub fn fits(len: u64) -> (r: bool)
-    ensures
-        r == opentide_spec::text_within_bound(len as nat),
-{
+#[verus_spec(r => ensures r == opentide_spec::text_within_bound(len as nat))]
+pub fn fits(len: u64) -> bool {
     len < TEXT_LIMIT
 }
-
-} // verus!
 
 /// A text at or past the bound ([`TEXT_LIMIT`]): refused, never truncated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

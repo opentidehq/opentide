@@ -1166,6 +1166,32 @@ fn order_in_scope(source: &str, tokens: &mut Vec<HighlightToken>) {
     }
 }
 
+/// The LSP encoding of semantic tokens, one token at a time, in the order
+/// a client reads them.
+#[verus_verify]
+pub(crate) struct Encoder {
+    data: Vec<u32>,
+    prev_line: u32,
+    prev_char: u32,
+    /// The start of each token pushed.
+    #[cfg(verus_keep_ghost_body)]
+    starts: Ghost<Seq<(int, int)>>,
+}
+
+#[verus_verify]
+impl Encoder {
+    /// No token yet, with room for `capacity` `u32`.
+    #[verus_spec(r => ensures r.inv(), r.starts() == Seq::<(int, int)>::empty())]
+    pub(crate) fn new(capacity: usize) -> Self {
+        proof_with! { starts: Ghost(Seq::empty()) }
+        Self {
+            data: Vec::with_capacity(capacity),
+            prev_line: 0,
+            prev_char: 0,
+        }
+    }
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -1213,17 +1239,6 @@ pub open spec fn sorted_starts(starts: Seq<(int, int)>) -> bool {
     forall|i: int| 0 < i < starts.len() ==> at_or_after(#[trigger] starts[i], starts[i - 1])
 }
 
-/// The LSP encoding of semantic tokens, one token at a time, in the order
-/// a client reads them.
-#[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: only the proofs read it"))]
-pub(crate) struct Encoder {
-    data: Vec<u32>,
-    prev_line: u32,
-    prev_char: u32,
-    /// The start of each token pushed.
-    starts: Ghost<Seq<(int, int)>>,
-}
-
 impl Encoder {
     /// The starts of the tokens pushed, in order.
     pub closed spec fn starts(&self) -> Seq<(int, int)> {
@@ -1247,20 +1262,6 @@ impl Encoder {
             starts.last()
         }
         &&& sorted_starts(starts) ==> decode_starts(self.data@) == starts
-    }
-
-    /// No token yet, with room for `capacity` `u32`.
-    pub(crate) fn new(capacity: usize) -> (r: Self)
-        ensures
-            r.inv(),
-            r.starts() == Seq::<(int, int)>::empty(),
-    {
-        Self {
-            data: Vec::with_capacity(capacity),
-            prev_line: 0,
-            prev_char: 0,
-            starts: Ghost(Seq::empty()),
-        }
     }
 }
 

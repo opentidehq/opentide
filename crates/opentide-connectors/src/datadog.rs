@@ -78,19 +78,21 @@ pub const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(120);
 /// The wait when a `429` names no reset.
 pub const DEFAULT_RATE_LIMIT_WAIT: Duration = Duration::from_secs(10);
 
-verus! {
-
 /// Resends of one request before it fails, whatever their reason (a
 /// rate limit, a gateway, a connection): the standard policy's.
+#[verus_verify]
 pub const MAX_RATE_LIMITED: u32 = 3;
 
 /// [`MAX_RATE_LIMIT_WAIT`] in nanoseconds.
+#[verus_verify]
 pub const MAX_RATE_LIMIT_WAIT_NANOS: u128 = 120_000_000_000;
 
 /// [`DEFAULT_RATE_LIMIT_WAIT`] in nanoseconds.
+#[verus_verify]
 pub const DEFAULT_RATE_LIMIT_WAIT_NANOS: u128 = 10_000_000_000;
 
 /// What a `429` leads to.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RateLimited {
     /// Wait this many nanoseconds, then send the request again (when a
@@ -102,7 +104,7 @@ pub(crate) enum RateLimited {
 
 /// What a `429` whose `X-RateLimit-Reset` asked `reset` nanoseconds (when
 /// it read) leads to: a wait is at most [`MAX_RATE_LIMIT_WAIT_NANOS`].
-pub(crate) fn rate_limited(reset: Option<u128>) -> (r: RateLimited)
+#[verus_spec(r =>
     ensures
         ({
             let wait = match reset {
@@ -113,7 +115,8 @@ pub(crate) fn rate_limited(reset: Option<u128>) -> (r: RateLimited)
             &&& wait > MAX_RATE_LIMIT_WAIT_NANOS ==> r == RateLimited::TooLong(wait)
         }),
         r matches RateLimited::Wait(w) ==> w <= MAX_RATE_LIMIT_WAIT_NANOS,
-{
+)]
+pub(crate) fn rate_limited(reset: Option<u128>) -> RateLimited {
     let wait = match reset {
         Some(asked) => asked,
         None => DEFAULT_RATE_LIMIT_WAIT_NANOS,
@@ -124,8 +127,6 @@ pub(crate) fn rate_limited(reset: Option<u128>) -> (r: RateLimited)
         RateLimited::Wait(wait)
     }
 }
-
-} // verus!
 
 // The kernel's nanoseconds are the constants it names, and one request's
 // resends are the standard policy's.

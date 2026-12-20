@@ -30,12 +30,11 @@ use std::path::{Path, PathBuf};
 use indexmap::IndexMap;
 use opentide_schema::node;
 use opentide_schema::tree::{Node, Value};
-use opentide_spec::SpliceEdit;
 // The specs and lemmas are ghost code, which a normal build erases.
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{
-    applied, apply_edit, covers, cut_from, descending_apart, lemma_applied_is_cut, lemma_cut_len,
-    lemma_no_overlap, lemma_outside_kept, shift, splice,
+    SpliceEdit, applied, apply_edit, covers, cut_from, descending_apart, lemma_applied_is_cut,
+    lemma_cut_len, lemma_no_overlap, lemma_outside_kept, shift, splice,
 };
 use serde::Serialize;
 use similar::{Algorithm, TextDiff};
@@ -244,7 +243,38 @@ fn apply(text: &str, edit: &TextEdit) -> Option<(String, String)> {
     Some((updated, crate::cut(text, start, end).to_owned()))
 }
 
-verus! {
+#[verus_verify]
+impl Splicer {
+    /// The text now: the original with the kept edits applied one by one,
+    /// which is the original cut at all of them at once, with every byte
+    /// outside them kept.
+    #[verus_spec(r => ensures r@ == self@, self@ == cut_from(self.original(), self.kept(), 0))]
+    pub fn text(&self) -> &[u8] {
+        proof! {
+            use_type_invariant(self);
+            let es = self.kept@;
+            let t = self.original@;
+            assert(t.take(0) =~= Seq::<u8>::empty());
+            lemma_applied_is_cut(t, es, 0);
+            assert(Seq::<u8>::empty() + cut_from(t, es, 0) =~= cut_from(t, es, 0));
+        }
+        self.text.as_slice()
+    }
+
+    /// The text now, given up: no copy (`plan_file`'s last step).
+    #[verus_spec(r => ensures r@ == self@, r@ == cut_from(self.original(), self.kept(), 0))]
+    pub fn into_text(self) -> Vec<u8> {
+        proof! {
+            use_type_invariant(&self);
+            let es = self.kept@;
+            let t = self.original@;
+            assert(t.take(0) =~= Seq::<u8>::empty());
+            lemma_applied_is_cut(t, es, 0);
+            assert(Seq::<u8>::empty() + cut_from(t, es, 0) =~= cut_from(t, es, 0));
+        }
+        self.text
+    }
+}
 
 /// The text of one file being fixed, and the edits kept so far: each edit
 /// ends at or before the start of the one kept before it, so the edits go in
@@ -256,6 +286,7 @@ verus! {
 /// spans that only touch are not overlapping); the text is the original cut
 /// at all the edits at once (`cut_from`); and every byte outside every edit
 /// is in it, in order, moved by the growth of the edits before it.
+#[verus_verify]
 pub(crate) struct Splicer {
     /// The text with the kept edits applied.
     text: Vec<u8>,
@@ -263,18 +294,109 @@ pub(crate) struct Splicer {
     /// next edit must end at or before it.
     limit: usize,
     /// The file as read.
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(dead_code, reason = "ghost: only the proofs read it")
-    )]
+    #[cfg(verus_keep_ghost_body)]
     original: Ghost<Seq<u8>>,
     /// The kept edits, in the order they were applied: right to left.
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(dead_code, reason = "ghost: only the proofs read it")
-    )]
+    #[cfg(verus_keep_ghost_body)]
     kept: Ghost<Seq<SpliceEdit<u8>>>,
 }
+
+#[verus_verify]
+impl Splicer {
+    /// A splicer of `original`, with no edit kept.
+    #[verus_spec(r =>
+        ensures
+            r.original() == original@,
+            r.kept() == Seq::<SpliceEdit<u8>>::empty(),
+            r@ == original@,
+            r.limit() == original@.len(),
+    )]
+    pub fn new(original: &[u8]) -> Self {
+        let mut text: Vec<u8> = Vec::with_capacity(original.len());
+        text.extend_from_slice(original);
+        proof! {
+            assert(text@ =~= original@);
+            assert(original@.take(original@.len() as int) =~= original@);
+            assert(applied(original@, Seq::<SpliceEdit<u8>>::empty()) == original@);
+        }
+        proof_with! { original: Ghost(original@), kept: Ghost(Seq::empty()) }
+        Self {
+            text,
+            limit: original.len(),
+        }
+    }
+
+    /// The text with `start..end` replaced by `insert`, kept as an edit;
+    /// `None`, and nothing kept, when the edit is empty or inside out, or
+    /// ends past where the last kept edit starts (it overlaps that edit, or
+    /// is a left of an edit to its right that would move it).
+    #[verus_spec(r =>
+        ensures
+            (r is Some) == (start < end && end <= self.limit()),
+            r is Some ==> r->Some_0.original() == self.original(),
+            r is Some ==> r->Some_0.kept() == self.kept().push(
+                SpliceEdit { start: start as int, end: end as int, insert: insert@ },
+            ),
+            r is Some ==> r->Some_0@ == splice(self@, start as int, end as int, insert@),
+            r is Some ==> r->Some_0.limit() == start,
+    )]
+    pub fn replace(&self, start: usize, end: usize, insert: &[u8]) -> Option<Self> {
+        proof! {
+            use_type_invariant(self);
+        }
+        if start >= end || end > self.limit {
+            return None;
+        }
+        let whole = self.text.as_slice();
+        let mut text: Vec<u8> = Vec::new();
+        text.extend_from_slice(&whole[..start]);
+        text.extend_from_slice(insert);
+        text.extend_from_slice(&whole[end..]);
+        proof_decl! { let ghost edit = SpliceEdit { start: start as int, end: end as int, insert: insert@ }; }
+        proof_decl! { let ghost kept = self.kept@.push(edit); }
+        proof! {
+            let old = self.kept@;
+            let t = self.original@;
+            assert(text@ =~= splice(self.text@, start as int, end as int, insert@));
+            // `kept` stays right to left and apart.
+            assert(kept.drop_last() =~= old);
+            assert(kept.last() == edit);
+            assert forall|i: int| 0 <= i < kept.len() implies 0 <= (#[trigger] kept[i]).start
+                <= kept[i].end by {
+                if i < old.len() {
+                    assert(kept[i] == old[i]);
+                }
+            }
+            assert forall|i: int| 0 <= i < kept.len() - 1 implies (#[trigger] kept[i + 1]).end
+                <= kept[i].start by {
+                if i + 1 < old.len() {
+                    assert(kept[i] == old[i] && kept[i + 1] == old[i + 1]);
+                } else {
+                    assert(kept[i + 1] == edit);
+                    assert(kept[i] == old[old.len() - 1]);
+                }
+            }
+            assert forall|i: int| 0 <= i < kept.len() implies (#[trigger] kept[i]).end
+                <= t.len() by {
+                if i < old.len() {
+                    assert(kept[i] == old[i]);
+                }
+            }
+            assert(applied(t, kept) == apply_edit(applied(t, old), edit));
+            assert(text@.take(start as int) =~= self.text@.take(start as int));
+            assert(self.text@.take(start as int) =~= self.text@.take(self.limit as int).take(
+                start as int,
+            ));
+            assert(t.take(start as int) =~= t.take(self.limit as int).take(start as int));
+        }
+        proof_with! { original: Ghost(self.original@), kept: Ghost(kept) }
+        let call_1 = Self { text, limit: start };
+        Some(call_1)
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 impl Splicer {
     /// The text is the original with the kept edits applied, and every kept
@@ -314,137 +436,6 @@ impl Splicer {
     /// Where the next edit must end by: where the last kept one starts.
     pub closed spec fn limit(self) -> int {
         self.limit as int
-    }
-
-    /// A splicer of `original`, with no edit kept.
-    pub fn new(original: &[u8]) -> (r: Self)
-        ensures
-            r.original() == original@,
-            r.kept() == Seq::<SpliceEdit<u8>>::empty(),
-            r@ == original@,
-            r.limit() == original@.len(),
-    {
-        let mut text: Vec<u8> = Vec::with_capacity(original.len());
-        text.extend_from_slice(original);
-        proof {
-            assert(text@ =~= original@);
-            assert(original@.take(original@.len() as int) =~= original@);
-            assert(applied(original@, Seq::<SpliceEdit<u8>>::empty()) == original@);
-        }
-        Self {
-            text,
-            limit: original.len(),
-            original: Ghost(original@),
-            kept: Ghost(Seq::empty()),
-        }
-    }
-
-    /// The text now: the original with the kept edits applied one by one,
-    /// which is the original cut at all of them at once, with every byte
-    /// outside them kept.
-    pub fn text(&self) -> (r: &[u8])
-        ensures
-            r@ == self@,
-            self@ == cut_from(self.original(), self.kept(), 0),
-    {
-        proof {
-            use_type_invariant(self);
-            let es = self.kept@;
-            let t = self.original@;
-            assert(t.take(0) =~= Seq::<u8>::empty());
-            lemma_applied_is_cut(t, es, 0);
-            assert(Seq::<u8>::empty() + cut_from(t, es, 0) =~= cut_from(t, es, 0));
-        }
-        self.text.as_slice()
-    }
-
-    /// The text now, given up: no copy (`plan_file`'s last step).
-    pub fn into_text(self) -> (r: Vec<u8>)
-        ensures
-            r@ == self@,
-            r@ == cut_from(self.original(), self.kept(), 0),
-    {
-        proof {
-            use_type_invariant(&self);
-            let es = self.kept@;
-            let t = self.original@;
-            assert(t.take(0) =~= Seq::<u8>::empty());
-            lemma_applied_is_cut(t, es, 0);
-            assert(Seq::<u8>::empty() + cut_from(t, es, 0) =~= cut_from(t, es, 0));
-        }
-        self.text
-    }
-
-    /// The text with `start..end` replaced by `insert`, kept as an edit;
-    /// `None`, and nothing kept, when the edit is empty or inside out, or
-    /// ends past where the last kept edit starts (it overlaps that edit, or
-    /// is a left of an edit to its right that would move it).
-    pub fn replace(&self, start: usize, end: usize, insert: &[u8]) -> (r: Option<Self>)
-        ensures
-            (r is Some) == (start < end && end <= self.limit()),
-            r is Some ==> r->Some_0.original() == self.original(),
-            r is Some ==> r->Some_0.kept() == self.kept().push(
-                SpliceEdit { start: start as int, end: end as int, insert: insert@ },
-            ),
-            r is Some ==> r->Some_0@ == splice(self@, start as int, end as int, insert@),
-            r is Some ==> r->Some_0.limit() == start,
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        if start >= end || end > self.limit {
-            return None;
-        }
-        let whole = self.text.as_slice();
-        let mut text: Vec<u8> = Vec::new();
-        text.extend_from_slice(&whole[..start]);
-        text.extend_from_slice(insert);
-        text.extend_from_slice(&whole[end..]);
-        let ghost edit = SpliceEdit { start: start as int, end: end as int, insert: insert@ };
-        let ghost kept = self.kept@.push(edit);
-        proof {
-            let old = self.kept@;
-            let t = self.original@;
-            assert(text@ =~= splice(self.text@, start as int, end as int, insert@));
-            // `kept` stays right to left and apart.
-            assert(kept.drop_last() =~= old);
-            assert(kept.last() == edit);
-            assert forall|i: int| 0 <= i < kept.len() implies 0 <= (#[trigger] kept[i]).start
-                <= kept[i].end by {
-                if i < old.len() {
-                    assert(kept[i] == old[i]);
-                }
-            }
-            assert forall|i: int| 0 <= i < kept.len() - 1 implies (#[trigger] kept[i + 1]).end
-                <= kept[i].start by {
-                if i + 1 < old.len() {
-                    assert(kept[i] == old[i] && kept[i + 1] == old[i + 1]);
-                } else {
-                    assert(kept[i + 1] == edit);
-                    assert(kept[i] == old[old.len() - 1]);
-                }
-            }
-            assert forall|i: int| 0 <= i < kept.len() implies (#[trigger] kept[i]).end
-                <= t.len() by {
-                if i < old.len() {
-                    assert(kept[i] == old[i]);
-                }
-            }
-            assert(applied(t, kept) == apply_edit(applied(t, old), edit));
-            assert(text@.take(start as int) =~= self.text@.take(start as int));
-            assert(self.text@.take(start as int) =~= self.text@.take(self.limit as int).take(
-                start as int,
-            ));
-            assert(t.take(start as int) =~= t.take(self.limit as int).take(start as int));
-        }
-        Some(
-            Self {
-                text,
-                limit: start,
-                original: Ghost(self.original@),
-                kept: Ghost(kept),
-            },
-        )
     }
 }
 

@@ -129,9 +129,8 @@ impl Tok {
     }
 }
 
-verus! {
-
 /// How the operands of a command are lexed.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
     /// Where a query starts (a source command): its first word is read whole.
@@ -153,8 +152,6 @@ enum Mode {
     /// After `LOOKUP`, `LEFT`, `RIGHT` or `FULL`: `JOIN` comes next.
     JoinKw,
 }
-
-} // verus!
 
 /// What a command needs of the lexer beyond its mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -267,6 +264,545 @@ fn source_text(rest: &str) -> usize {
     end
 }
 
+/// Half of a two-character delimiter a reading has seen.
+#[verus_verify]
+#[derive(Clone, Copy)]
+enum Half {
+    None,
+    Slash,
+    Star,
+}
+
+/// Whether two halves are the same.
+#[verus_spec(r => ensures r == (a == b))]
+fn same_half(a: Half, b: Half) -> bool {
+    matches!(
+        (a, b),
+        (Half::None, Half::None) | (Half::Slash, Half::Slash) | (Half::Star, Half::Star)
+    )
+}
+
+/// The scanner's cap: a reading past it is dropped.
+#[verus_verify]
+const MAX_READINGS: usize = 64;
+
+/// Adds a reading unless the cap is reached or a reading of higher
+/// preference already holds it; `false` when the cap dropped it.
+#[verus_spec(kept =>
+    ensures
+        final(out)@ == if old(out)@.len() < MAX_READINGS && !old(out)@.contains(reading) {
+            old(out)@.push(reading)
+        } else {
+            old(out)@
+        },
+        kept == (old(out)@.len() < MAX_READINGS || old(out)@.contains(reading)),
+)]
+fn push(out: &mut Vec<(u16, Half)>, reading: (u16, Half)) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= out@.len(),
+            out@ == old(out)@,
+            forall|m: int| 0 <= m < i ==> #[trigger] out@[m] != reading,
+        decreases out@.len() - i,
+    ))]
+    while i < out.len() {
+        if out[i].0 == reading.0 && same_half(out[i].1, reading.1) {
+            proof! {
+                assert(out@[i as int] == reading);
+            }
+            return true;
+        }
+        i += 1;
+    }
+    proof! {
+        assert(!out@.contains(reading));
+    }
+    if out.len() >= MAX_READINGS {
+        return false;
+    }
+    out.push(reading);
+    true
+}
+
+/// The body of a triple-quoted string from `from`: `triple_ref`, and where it
+/// stopped when it found none, the end of the line (`line_stop`).
+#[verus_spec(r =>
+    requires
+        from <= b@.len(),
+    ensures
+        match r {
+            Ok(e) => triple_ref(b@, from as int) == Some(e as int) && from + 3 <= e <= b@.len()
+                && b@[e - 1] == 0x22u8,
+            Err(l) => triple_ref(b@, from as int) is None && l == line_stop(b@, from as int),
+        },
+)]
+fn triple_body(b: &[u8], from: usize) -> Result<usize, usize> {
+    let len = b.len();
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == b@.len(),
+            from <= i <= len,
+            triple_ref(b@, i as int) == triple_ref(b@, from as int),
+            line_stop(b@, i as int) == line_stop(b@, from as int),
+        decreases len - i,
+    ))]
+    while i < len {
+        if b[i] == b'\r' || b[i] == b'\n' {
+            return Err(i);
+        }
+        if len - i >= 3 && b[i] == b'"' && b[i + 1] == b'"' && b[i + 2] == b'"' {
+            let mut quotes = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    len == b@.len(),
+                    i + 3 <= len,
+                    0 <= quotes <= 2,
+                    i + 3 + quotes <= len,
+                    triple_at(b@, i as int),
+                    quote_run(b@, (i + 3) as int, 2) == quotes + quote_run(
+                        b@,
+                        (i + 3 + quotes) as int,
+                        (2 - quotes) as nat,
+                    ),
+                    forall|k: int| i + 3 <= k < i + 3 + quotes ==> b@[k] == 0x22u8,
+                decreases 2 - quotes,
+            ))]
+            while quotes < 2 && i + 3 + quotes < len && b[i + 3 + quotes] == b'"' {
+                quotes += 1;
+            }
+            return Ok(i + 3 + quotes);
+        }
+        i += 1;
+    }
+    Err(len)
+}
+
+/// ES|QL's `"` string for the toolkit's quote scanner (#2918): a line break
+/// stops it where it stands, and a backslash takes any byte but a line feed
+/// (bits 0x0A and 0x0D: `0x2400`; 0x0A alone: `0x400`).
+#[verus_verify]
+pub(crate) const RULE: QuoteRule = QuoteRule {
+    delim: 0x22,
+    escape: Escape::Backslash,
+    stops: ByteSet(0x2400),
+    unescaped: ByteSet(0x400),
+};
+
+/// The string scan as it was before it was proved (#2639), kept as the tests' reference: a string
+/// literal at the start of `rest` (which begins with `"`): a
+/// triple-quoted one on one line, or a double-quoted one with escapes. With
+/// none, the offset the double-quoted reading failed at: a line break, a
+/// backslash before one or last in `rest` (it has nothing to escape), or the
+/// end of `rest`. Every later `"` before it is one the reading took as an
+/// escape (`\"`), and the reading from it is that one's from the next byte on,
+/// so it fails at the same offset (`Scans::string_miss`).
+#[cfg(test)]
+fn string(rest: &str) -> Result<usize, usize> {
+    let bytes = rest.as_bytes();
+    if rest.starts_with("\"\"\"") {
+        // The body holds no line break and no run of three quotes.
+        let mut i = 3;
+        while i < bytes.len() && bytes[i] != b'\r' && bytes[i] != b'\n' {
+            if bytes[i..].starts_with(b"\"\"\"") {
+                let quotes = bytes[i + 3..]
+                    .iter()
+                    .take(2)
+                    .take_while(|&&b| b == b'"')
+                    .count();
+                return Ok(i + 3 + quotes);
+            }
+            i += 1;
+        }
+    }
+    let mut i = 1;
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'"' => return Ok(i + 1),
+            b'\\' if bytes.get(i + 1).is_some_and(|&n| n != b'\n') => i += 2,
+            b'\\' | b'\r' | b'\n' => return Err(i),
+            _ => i += 1,
+        }
+    }
+    Err(bytes.len())
+}
+
+/// A quoted identifier at the start of `rest` (which begins with a backtick):
+/// one or more characters, a doubled backtick standing for one; the longest
+/// reading wins, so a backtick that could close it ends it. The scan as it was
+/// before it was proved (#2639), kept as the tests' reference for
+/// `quoted_identifier_at`.
+#[cfg(test)]
+fn quoted_identifier(rest: &str) -> Option<usize> {
+    let bytes = rest.as_bytes();
+    let (mut i, mut count, mut end) = (1, 0, None);
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            if count > 0 {
+                end = Some(i + 1);
+            }
+            if bytes.get(i + 1) != Some(&b'`') {
+                break;
+            }
+            i += 2;
+        } else {
+            // `i` steps whole characters, or a backtick pair.
+            i += crate::cut(rest, i, rest.len())
+                .chars()
+                .next()
+                .map_or(1, char::len_utf8);
+        }
+        count += 1;
+    }
+    end
+}
+
+/// Where the pipeline is: the mode of the operands and the frames of the
+/// parentheses around it. `follow` moves it on after every token; `token`
+/// reads only its mode.
+struct Modes<'s> {
+    source: &'s str,
+    /// The end of the last token.
+    pos: usize,
+    frame: Frame,
+    stack: Vec<Frame>,
+    /// Tokens since the mode began (a policy or a join target has at least one
+    /// before the `ON` that ends it).
+    seen: usize,
+    /// Whether the last token that is not trivia was the word `in`.
+    after_in: bool,
+}
+
+impl Modes<'_> {
+    /// Updates the mode for `kind` (the text is `text`) and returns the kind
+    /// the lexeme gets.
+    fn follow(&mut self, kind: K, text: &str) -> K {
+        if matches!(kind, K::WHITESPACE | K::COMMENT) {
+            return kind;
+        }
+        let word = |w: &str| text.eq_ignore_ascii_case(w);
+        let was_in = std::mem::take(&mut self.after_in);
+        self.seen += 1;
+        let (mode, cmd) = (self.frame.mode, self.frame.cmd);
+        let mut kind = kind;
+        match kind {
+            K::PIPE => self.set(START_COMMAND),
+            K::SEMI if self.stack.is_empty() => self.set(START_QUERY),
+            K::L_PAREN => self.open(was_in),
+            K::R_PAREN => {
+                if let Some(frame) = self.stack.pop() {
+                    self.set(frame);
+                }
+            }
+            K::COMMAND_WORD if matches!(mode, Mode::StartQuery | Mode::StartCommand) => {
+                match mode_of(
+                    &text.to_ascii_lowercase(),
+                    mode == Mode::StartQuery,
+                    self.stack.is_empty(),
+                ) {
+                    Some(frame) => {
+                        kind = K::WORD;
+                        self.set(frame);
+                    }
+                    None => self.set(Frame {
+                        mode: Mode::Unknown,
+                        cmd: Cmd::Other,
+                        parens: 0,
+                    }),
+                }
+            }
+            K::UNKNOWN_WORD if text == ")" && !self.stack.is_empty() => {
+                kind = K::R_PAREN;
+                if let Some(frame) = self.stack.pop() {
+                    self.set(frame);
+                }
+            }
+            K::POLICY_PART if self.seen > 1 && (word("on") || word("with")) => {
+                kind = K::WORD;
+                self.set(Frame {
+                    mode: Mode::Names,
+                    cmd,
+                    parens: 0,
+                });
+            }
+            K::SOURCE_TEXT if cmd == Cmd::Join && self.seen > 1 && word("on") => {
+                kind = K::WORD;
+                self.set(Frame {
+                    mode: Mode::Expr,
+                    cmd: Cmd::Other,
+                    parens: 0,
+                });
+            }
+            K::WORD => match mode {
+                Mode::JoinKw => {
+                    let join = word("join");
+                    self.set(Frame {
+                        mode: if join { Mode::Source } else { Mode::Expr },
+                        cmd: if join { Cmd::Join } else { Cmd::Other },
+                        parens: 0,
+                    });
+                }
+                Mode::Expr if matches!(cmd, Cmd::FillNull | Cmd::Highlight) && word("on") => {
+                    // At the command's own level: in a subquery too (#3604), not
+                    // inside its operands' parentheses.
+                    if self.frame.parens == 0 {
+                        self.set(Frame {
+                            mode: Mode::Names,
+                            cmd,
+                            parens: 0,
+                        });
+                    }
+                }
+                Mode::Names if cmd == Cmd::Highlight && word("with") => {
+                    self.set(Frame {
+                        mode: Mode::Expr,
+                        cmd: Cmd::Other,
+                        parens: 0,
+                    });
+                }
+                Mode::Expr => self.after_in = word("in"),
+                _ => {}
+            },
+            _ => {}
+        }
+        kind
+    }
+
+    fn set(&mut self, frame: Frame) {
+        self.frame = frame;
+        self.seen = 0;
+    }
+
+    /// `(`: a subquery (in a source list, after `IN`, or at a `FORK` or
+    /// `EXPLAIN`) starts a command; any other parenthesis keeps the mode.
+    fn open(&mut self, after_in: bool) {
+        let query = match (self.frame.mode, self.frame.cmd) {
+            (Mode::Source, _) | (_, Cmd::Explain) => true,
+            (_, Cmd::Fork) => {
+                self.stack.push(self.frame);
+                self.set(START_COMMAND);
+                return;
+            }
+            (Mode::Expr, _) if after_in => {
+                let rest = crate::cut(self.source, self.pos, self.source.len()).trim_start();
+                let word = rest
+                    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .next()
+                    .unwrap_or_default();
+                ["from", "ts", "row"]
+                    .iter()
+                    .any(|w| word.eq_ignore_ascii_case(w))
+            }
+            _ => false,
+        };
+        self.stack.push(self.frame);
+        if query {
+            self.set(START_QUERY);
+        } else {
+            self.frame.parens = self.frame.parens.saturating_add(1);
+        }
+    }
+}
+
+/// The modes at the start of `source`. Trusted, with `mode` and `follow`:
+/// the modes are outside the proof, which claims nothing of them
+/// (docs/internal/proofs.md).
+#[verus_verify(external_body)]
+fn new_modes(source: &str) -> Modes<'_> {
+    Modes {
+        source,
+        pos: 0,
+        frame: START_QUERY,
+        stack: Vec::new(),
+        seen: 0,
+        after_in: false,
+    }
+}
+
+/// The mode the next token is read in.
+#[verus_verify(external_body)]
+fn mode(modes: &Modes<'_>) -> Mode {
+    modes.frame.mode
+}
+
+/// Moves the modes past the token `pos..end` and returns the kind the lexeme
+/// gets.
+#[verus_verify(external_body)]
+fn follow(modes: &mut Modes<'_>, kind: K, pos: usize, end: usize) -> K {
+    let text = crate::cut(modes.source, pos, end);
+    modes.pos = end;
+    modes.follow(kind, text)
+}
+
+/// The raw rowan kind of `kind`. Claims nothing: the tiling holds whatever
+/// kind a lexeme has.
+#[verus_verify(external_body)]
+fn raw(kind: K) -> rowan::SyntaxKind {
+    kind.raw()
+}
+
+/// Pushes a lexeme of `kind` over `start..end` of the source
+/// (`opentide_parse::push_lexeme`, the trusted edge of every proved lexer).
+#[verus_spec(
+    ensures
+        final(out)@.len() == old(out)@.len() + 1,
+        final(out)@.drop_last() == old(out)@,
+        lexeme_span(final(out)@.last()) == (start as int, end as int),
+)]
+fn emit(out: &mut Vec<Lexeme>, kind: K, start: usize, end: usize) {
+    push_lexeme(out, raw(kind), start, end);
+}
+
+/// The length of `s` in bytes.
+#[expect(
+    clippy::needless_as_bytes,
+    reason = "Verus bounds a slice's length, not a str's"
+)]
+#[verus_spec(r => ensures r == s.spec_bytes().len())]
+fn text_len(s: &str) -> usize {
+    s.as_bytes().len()
+}
+
+/// How many bytes the UTF-8 character whose lead byte is `c` takes.
+#[verus_spec(r => ensures r == lead_width(c))]
+fn lead_width_of(c: u8) -> usize {
+    if c < 0x80 {
+        1
+    } else if c < 0xE0 {
+        2
+    } else if c < 0xF0 {
+        3
+    } else {
+        4
+    }
+}
+
+/// `white_space_at`, read.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus specifies no `RangeInclusive::contains`"
+)]
+#[verus_spec(r => ensures r == white_space_at(b@, i as int))]
+fn is_white_space_at(b: &[u8], i: usize) -> bool {
+    let len = b.len();
+    if i >= len {
+        return false;
+    }
+    let c = b[i];
+    if (0x09 <= c && c <= 0x0D) || c == 0x20 {
+        return true;
+    }
+    if c == 0xC2 {
+        return i + 1 < len && (b[i + 1] == 0x85 || b[i + 1] == 0xA0);
+    }
+    if len - i <= 2 {
+        return false;
+    }
+    let (second, third) = (b[i + 1], b[i + 2]);
+    match c {
+        0xE1 => second == 0x9A && third == 0x80,
+        0xE2 => {
+            (second == 0x80
+                && ((0x80 <= third && third <= 0x8A)
+                    || third == 0xA8
+                    || third == 0xA9
+                    || third == 0xAF))
+                || (second == 0x81 && third == 0x9F)
+        }
+        0xE3 => second == 0x80 && third == 0x80,
+        _ => false,
+    }
+}
+
+/// Whether `c` is one of the bytes of `set`.
+#[verus_verify]
+fn in_set(set: &[u8], c: u8) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(decreases set.len() - i))]
+    while i < set.len() {
+        if set[i] == c {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether the character at char boundary `i` of `b` belongs to an index
+/// pattern: not white space, and none of ``:"=|,[]/()``.
+#[verus_verify]
+fn plain_at(b: &[u8], i: usize) -> bool {
+    i < b.len() && !(b[i] < 0x80 && in_set(b":\"=|,[]/()", b[i])) && !is_white_space_at(b, i)
+}
+
+/// The lexemes of `source`: they tile it, trivia included. The bytes its
+/// scans read are counted in `reads`, at most 412 for each byte of the
+/// source (`lemma_reads_total`).
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    ensures
+        tiled(r@, source.spec_bytes()),
+        final(reads)@ <= old(reads)@ + 412 * source.spec_bytes().len(),
+)]
+fn lex_reading(source: &str) -> Vec<Lexeme> {
+    let n = text_len(source);
+    let mut modes = new_modes(source);
+    let mut scans = Scans::new(source);
+    let mut out: Vec<Lexeme> = Vec::new();
+    let mut pos = 0;
+    proof_decl! { let ghost mut spans: Seq<(int, int)> = Seq::empty(); }
+    proof! {
+        encode_utf8_valid_utf8(source@);
+        is_char_boundary_start_end_of_seq(source.spec_bytes());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == source.spec_bytes().len(),
+            pos <= n,
+            is_char_boundary(source.spec_bytes(), pos as int),
+            scans_ok(scans, source.spec_bytes(), pos as int),
+            work_ok(scans, n as int, pos as int),
+            out@.len() == spans.len(),
+            forall|k: int| 0 <= k < spans.len() ==> lexeme_span(#[trigger] out@[k]) == spans[k],
+            tiles(spans, source.spec_bytes(), pos as int),
+        decreases n - pos,
+    ))]
+    while pos < n {
+        let (kind, len) = token(source, pos, mode(&modes), &mut scans);
+        let end = pos + len;
+        let kind = follow(&mut modes, kind, pos, end);
+        proof_decl! { let ghost before = out@; }
+        emit(&mut out, kind, pos, end);
+        proof! {
+            lemma_tiles_push(spans, source.spec_bytes(), pos as int, end as int);
+            spans = spans.push((pos as int, end as int));
+            assert forall|k: int| 0 <= k < spans.len() implies lexeme_span(#[trigger] out@[k]) == spans[k] by {
+                if k < before.len() {
+                    assert(out@[k] == before[k]);
+                }
+            }
+        }
+        pos = end;
+    }
+    proof! {
+        assert(out@.map_values(|l: Lexeme| lexeme_span(l)) =~= spans);
+        lemma_reads_total(scans, source.spec_bytes(), n as int);
+        *reads = Ghost(reads@ + total_reads(scans));
+    }
+    out
+}
+
+/// The lexemes of `source`: they tile it, trivia included.
+#[verus_spec(r => ensures tiled(r@, source.spec_bytes()))]
+pub fn lex(source: &str) -> Vec<Lexeme> {
+    proof_decl! { let tracked mut reads: Ghost<int> = Ghost(0); }
+    proof_with! { Tracked(&mut reads) }
+    lex_reading(source)
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// Whether `bytes` holds a `*/` at `j`.
@@ -308,65 +844,6 @@ fn first_close(bytes: &[u8], from: usize, reads: &mut Ghost<int>) -> (r: Option<
         i += 1;
     }
     None
-}
-
-/// Half of a two-character delimiter a reading has seen.
-#[derive(Clone, Copy)]
-enum Half {
-    None,
-    Slash,
-    Star,
-}
-
-/// Whether two halves are the same.
-fn same_half(a: Half, b: Half) -> (r: bool)
-    ensures
-        r == (a == b),
-{
-    matches!(
-        (a, b),
-        (Half::None, Half::None) | (Half::Slash, Half::Slash) | (Half::Star, Half::Star)
-    )
-}
-
-/// The scanner's cap: a reading past it is dropped.
-const MAX_READINGS: usize = 64;
-
-/// Adds a reading unless the cap is reached or a reading of higher
-/// preference already holds it; `false` when the cap dropped it.
-fn push(out: &mut Vec<(u16, Half)>, reading: (u16, Half)) -> (kept: bool)
-    ensures
-        final(out)@ == if old(out)@.len() < MAX_READINGS && !old(out)@.contains(reading) {
-            old(out)@.push(reading)
-        } else {
-            old(out)@
-        },
-        kept == (old(out)@.len() < MAX_READINGS || old(out)@.contains(reading)),
-{
-    let mut i = 0;
-    while i < out.len()
-        invariant
-            0 <= i <= out@.len(),
-            out@ == old(out)@,
-            forall|m: int| 0 <= m < i ==> #[trigger] out@[m] != reading,
-        decreases out@.len() - i,
-    {
-        if out[i].0 == reading.0 && same_half(out[i].1, reading.1) {
-            proof {
-                assert(out@[i as int] == reading);
-            }
-            return true;
-        }
-        i += 1;
-    }
-    proof {
-        assert(!out@.contains(reading));
-    }
-    if out.len() >= MAX_READINGS {
-        return false;
-    }
-    out.push(reading);
-    true
 }
 
 /// A nested block comment at the start of `rest` (which begins `/*`), as
@@ -684,10 +1161,6 @@ proof fn lemma_push_reading(next: Seq<(u16, Half)>, r: (u16, Half))
     }
 }
 
-} // verus!
-
-verus! {
-
 // The memo of the string scan and the scan it saves are proved with Verus
 // (#2639, `.agents/skills/verus/SKILL.md`), over the source's bytes:
 // `string_at` is the reference scan `string_ref` whatever its memos hold, and
@@ -818,57 +1291,6 @@ proof fn lemma_triple_none_from(b: Seq<u8>, i: int, j: int)
     }
 }
 
-/// The body of a triple-quoted string from `from`: `triple_ref`, and where it
-/// stopped when it found none, the end of the line (`line_stop`).
-fn triple_body(b: &[u8], from: usize) -> (r: Result<usize, usize>)
-    requires
-        from <= b@.len(),
-    ensures
-        match r {
-            Ok(e) => triple_ref(b@, from as int) == Some(e as int) && from + 3 <= e <= b@.len()
-                && b@[e - 1] == 0x22u8,
-            Err(l) => triple_ref(b@, from as int) is None && l == line_stop(b@, from as int),
-        },
-{
-    let len = b.len();
-    let mut i = from;
-    while i < len
-        invariant
-            len == b@.len(),
-            from <= i <= len,
-            triple_ref(b@, i as int) == triple_ref(b@, from as int),
-            line_stop(b@, i as int) == line_stop(b@, from as int),
-        decreases len - i,
-    {
-        if b[i] == b'\r' || b[i] == b'\n' {
-            return Err(i);
-        }
-        if len - i >= 3 && b[i] == b'"' && b[i + 1] == b'"' && b[i + 2] == b'"' {
-            let mut quotes = 0;
-            while quotes < 2 && i + 3 + quotes < len && b[i + 3 + quotes] == b'"'
-                invariant
-                    len == b@.len(),
-                    i + 3 <= len,
-                    0 <= quotes <= 2,
-                    i + 3 + quotes <= len,
-                    triple_at(b@, i as int),
-                    quote_run(b@, (i + 3) as int, 2) == quotes + quote_run(
-                        b@,
-                        (i + 3 + quotes) as int,
-                        (2 - quotes) as nat,
-                    ),
-                    forall|k: int| i + 3 <= k < i + 3 + quotes ==> b@[k] == 0x22u8,
-                decreases 2 - quotes,
-            {
-                quotes += 1;
-            }
-            return Ok(i + 3 + quotes);
-        }
-        i += 1;
-    }
-    Err(len)
-}
-
 /// What the memo of the triple-quoted scans says of the source: from each
 /// `"""` in `lo..hi` the scan finds no close (`triple_fails`), `hi` being the
 /// end of the line a failed scan read. The ghosts count the bytes the scans
@@ -961,16 +1383,6 @@ pub open spec fn triple_read(b: Seq<u8>, start: int) -> int {
         },
     }
 }
-
-/// ES|QL's `"` string for the toolkit's quote scanner (#2918): a line break
-/// stops it where it stands, and a backslash takes any byte but a line feed
-/// (bits 0x0A and 0x0D: `0x2400`; 0x0A alone: `0x400`).
-pub(crate) const RULE: QuoteRule = QuoteRule {
-    delim: 0x22,
-    escape: Escape::Backslash,
-    stops: ByteSet(0x2400),
-    unescaped: ByteSet(0x400),
-};
 
 /// [`RULE`] is one the kernel scans by: a line break stops a string, and a
 /// backslash cannot take a line feed.
@@ -1197,225 +1609,6 @@ fn string_at(
     r
 }
 
-} // verus!
-
-/// The string scan as it was before it was proved (#2639), kept as the tests' reference: a string
-/// literal at the start of `rest` (which begins with `"`): a
-/// triple-quoted one on one line, or a double-quoted one with escapes. With
-/// none, the offset the double-quoted reading failed at: a line break, a
-/// backslash before one or last in `rest` (it has nothing to escape), or the
-/// end of `rest`. Every later `"` before it is one the reading took as an
-/// escape (`\"`), and the reading from it is that one's from the next byte on,
-/// so it fails at the same offset (`Scans::string_miss`).
-#[cfg(test)]
-fn string(rest: &str) -> Result<usize, usize> {
-    let bytes = rest.as_bytes();
-    if rest.starts_with("\"\"\"") {
-        // The body holds no line break and no run of three quotes.
-        let mut i = 3;
-        while i < bytes.len() && bytes[i] != b'\r' && bytes[i] != b'\n' {
-            if bytes[i..].starts_with(b"\"\"\"") {
-                let quotes = bytes[i + 3..]
-                    .iter()
-                    .take(2)
-                    .take_while(|&&b| b == b'"')
-                    .count();
-                return Ok(i + 3 + quotes);
-            }
-            i += 1;
-        }
-    }
-    let mut i = 1;
-    while let Some(&b) = bytes.get(i) {
-        match b {
-            b'"' => return Ok(i + 1),
-            b'\\' if bytes.get(i + 1).is_some_and(|&n| n != b'\n') => i += 2,
-            b'\\' | b'\r' | b'\n' => return Err(i),
-            _ => i += 1,
-        }
-    }
-    Err(bytes.len())
-}
-
-/// A quoted identifier at the start of `rest` (which begins with a backtick):
-/// one or more characters, a doubled backtick standing for one; the longest
-/// reading wins, so a backtick that could close it ends it. The scan as it was
-/// before it was proved (#2639), kept as the tests' reference for
-/// `quoted_identifier_at`.
-#[cfg(test)]
-fn quoted_identifier(rest: &str) -> Option<usize> {
-    let bytes = rest.as_bytes();
-    let (mut i, mut count, mut end) = (1, 0, None);
-    while i < bytes.len() {
-        if bytes[i] == b'`' {
-            if count > 0 {
-                end = Some(i + 1);
-            }
-            if bytes.get(i + 1) != Some(&b'`') {
-                break;
-            }
-            i += 2;
-        } else {
-            // `i` steps whole characters, or a backtick pair.
-            i += crate::cut(rest, i, rest.len())
-                .chars()
-                .next()
-                .map_or(1, char::len_utf8);
-        }
-        count += 1;
-    }
-    end
-}
-
-/// Where the pipeline is: the mode of the operands and the frames of the
-/// parentheses around it. `follow` moves it on after every token; `token`
-/// reads only its mode.
-struct Modes<'s> {
-    source: &'s str,
-    /// The end of the last token.
-    pos: usize,
-    frame: Frame,
-    stack: Vec<Frame>,
-    /// Tokens since the mode began (a policy or a join target has at least one
-    /// before the `ON` that ends it).
-    seen: usize,
-    /// Whether the last token that is not trivia was the word `in`.
-    after_in: bool,
-}
-
-impl Modes<'_> {
-    /// Updates the mode for `kind` (the text is `text`) and returns the kind
-    /// the lexeme gets.
-    fn follow(&mut self, kind: K, text: &str) -> K {
-        if matches!(kind, K::WHITESPACE | K::COMMENT) {
-            return kind;
-        }
-        let word = |w: &str| text.eq_ignore_ascii_case(w);
-        let was_in = std::mem::take(&mut self.after_in);
-        self.seen += 1;
-        let (mode, cmd) = (self.frame.mode, self.frame.cmd);
-        let mut kind = kind;
-        match kind {
-            K::PIPE => self.set(START_COMMAND),
-            K::SEMI if self.stack.is_empty() => self.set(START_QUERY),
-            K::L_PAREN => self.open(was_in),
-            K::R_PAREN => {
-                if let Some(frame) = self.stack.pop() {
-                    self.set(frame);
-                }
-            }
-            K::COMMAND_WORD if matches!(mode, Mode::StartQuery | Mode::StartCommand) => {
-                match mode_of(
-                    &text.to_ascii_lowercase(),
-                    mode == Mode::StartQuery,
-                    self.stack.is_empty(),
-                ) {
-                    Some(frame) => {
-                        kind = K::WORD;
-                        self.set(frame);
-                    }
-                    None => self.set(Frame {
-                        mode: Mode::Unknown,
-                        cmd: Cmd::Other,
-                        parens: 0,
-                    }),
-                }
-            }
-            K::UNKNOWN_WORD if text == ")" && !self.stack.is_empty() => {
-                kind = K::R_PAREN;
-                if let Some(frame) = self.stack.pop() {
-                    self.set(frame);
-                }
-            }
-            K::POLICY_PART if self.seen > 1 && (word("on") || word("with")) => {
-                kind = K::WORD;
-                self.set(Frame {
-                    mode: Mode::Names,
-                    cmd,
-                    parens: 0,
-                });
-            }
-            K::SOURCE_TEXT if cmd == Cmd::Join && self.seen > 1 && word("on") => {
-                kind = K::WORD;
-                self.set(Frame {
-                    mode: Mode::Expr,
-                    cmd: Cmd::Other,
-                    parens: 0,
-                });
-            }
-            K::WORD => match mode {
-                Mode::JoinKw => {
-                    let join = word("join");
-                    self.set(Frame {
-                        mode: if join { Mode::Source } else { Mode::Expr },
-                        cmd: if join { Cmd::Join } else { Cmd::Other },
-                        parens: 0,
-                    });
-                }
-                Mode::Expr if matches!(cmd, Cmd::FillNull | Cmd::Highlight) && word("on") => {
-                    // At the command's own level: in a subquery too (#3604), not
-                    // inside its operands' parentheses.
-                    if self.frame.parens == 0 {
-                        self.set(Frame {
-                            mode: Mode::Names,
-                            cmd,
-                            parens: 0,
-                        });
-                    }
-                }
-                Mode::Names if cmd == Cmd::Highlight && word("with") => {
-                    self.set(Frame {
-                        mode: Mode::Expr,
-                        cmd: Cmd::Other,
-                        parens: 0,
-                    });
-                }
-                Mode::Expr => self.after_in = word("in"),
-                _ => {}
-            },
-            _ => {}
-        }
-        kind
-    }
-
-    fn set(&mut self, frame: Frame) {
-        self.frame = frame;
-        self.seen = 0;
-    }
-
-    /// `(`: a subquery (in a source list, after `IN`, or at a `FORK` or
-    /// `EXPLAIN`) starts a command; any other parenthesis keeps the mode.
-    fn open(&mut self, after_in: bool) {
-        let query = match (self.frame.mode, self.frame.cmd) {
-            (Mode::Source, _) | (_, Cmd::Explain) => true,
-            (_, Cmd::Fork) => {
-                self.stack.push(self.frame);
-                self.set(START_COMMAND);
-                return;
-            }
-            (Mode::Expr, _) if after_in => {
-                let rest = crate::cut(self.source, self.pos, self.source.len()).trim_start();
-                let word = rest
-                    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                    .next()
-                    .unwrap_or_default();
-                ["from", "ts", "row"]
-                    .iter()
-                    .any(|w| word.eq_ignore_ascii_case(w))
-            }
-            _ => false,
-        };
-        self.stack.push(self.frame);
-        if query {
-            self.set(START_QUERY);
-        } else {
-            self.frame.parens = self.frame.parens.saturating_add(1);
-        }
-    }
-}
-
-verus! {
-
 // The driver is proved with Verus too (#2639). `token` is every scanner of
 // the lexer, over the source's bytes: whatever mode the pipeline is in, the
 // token it returns is at least one byte long and ends on a char boundary
@@ -1437,47 +1630,6 @@ pub struct ExSyntaxKind(K);
 #[verifier::external_type_specification]
 #[verifier::external_body]
 pub struct ExModes<'s>(Modes<'s>);
-
-/// The modes at the start of `source`. Trusted, with `mode` and `follow`:
-/// the modes are outside the proof, which claims nothing of them
-/// (docs/internal/proofs.md).
-#[verifier::external_body]
-fn new_modes(source: &str) -> (m: Modes<'_>) {
-    Modes { source, pos: 0, frame: START_QUERY, stack: Vec::new(), seen: 0, after_in: false }
-}
-
-/// The mode the next token is read in.
-#[verifier::external_body]
-fn mode(modes: &Modes<'_>) -> Mode {
-    modes.frame.mode
-}
-
-/// Moves the modes past the token `pos..end` and returns the kind the lexeme
-/// gets.
-#[verifier::external_body]
-fn follow(modes: &mut Modes<'_>, kind: K, pos: usize, end: usize) -> K {
-    let text = crate::cut(modes.source, pos, end);
-    modes.pos = end;
-    modes.follow(kind, text)
-}
-
-/// The raw rowan kind of `kind`. Claims nothing: the tiling holds whatever
-/// kind a lexeme has.
-#[verifier::external_body]
-fn raw(kind: K) -> rowan::SyntaxKind {
-    kind.raw()
-}
-
-/// Pushes a lexeme of `kind` over `start..end` of the source
-/// (`opentide_parse::push_lexeme`, the trusted edge of every proved lexer).
-fn emit(out: &mut Vec<Lexeme>, kind: K, start: usize, end: usize)
-    ensures
-        final(out)@.len() == old(out)@.len() + 1,
-        final(out)@.drop_last() == old(out)@,
-        lexeme_span(final(out)@.last()) == (start as int, end as int),
-{
-    push_lexeme(out, raw(kind), start, end);
-}
 
 /// The expression token at `pos` of `s`, logos's longest match (`Tok`): its
 /// kind, whether it is a word or a `*` (a name pattern goes on after one),
@@ -1515,75 +1667,6 @@ fn tok_at(s: &str, pos: usize, reads: &mut Ghost<int>) -> (r: Option<(K, bool, b
         )),
         _ => None,
     }
-}
-
-/// The length of `s` in bytes.
-#[expect(clippy::needless_as_bytes, reason = "Verus bounds a slice's length, not a str's")]
-fn text_len(s: &str) -> (r: usize)
-    ensures
-        r == s.spec_bytes().len(),
-{
-    s.as_bytes().len()
-}
-
-/// How many bytes the UTF-8 character whose lead byte is `c` takes.
-fn lead_width_of(c: u8) -> (r: usize)
-    ensures
-        r == lead_width(c),
-{
-    if c < 0x80 {
-        1
-    } else if c < 0xE0 {
-        2
-    } else if c < 0xF0 {
-        3
-    } else {
-        4
-    }
-}
-
-/// `white_space_at`, read.
-#[expect(clippy::manual_range_contains, reason = "Verus specifies no `RangeInclusive::contains`")]
-fn is_white_space_at(b: &[u8], i: usize) -> (r: bool)
-    ensures
-        r == white_space_at(b@, i as int),
-{
-    let len = b.len();
-    if i >= len {
-        return false;
-    }
-    let c = b[i];
-    if (0x09 <= c && c <= 0x0D) || c == 0x20 {
-        return true;
-    }
-    if c == 0xC2 {
-        return i + 1 < len && (b[i + 1] == 0x85 || b[i + 1] == 0xA0);
-    }
-    if len - i <= 2 {
-        return false;
-    }
-    let (second, third) = (b[i + 1], b[i + 2]);
-    match c {
-        0xE1 => second == 0x9A && third == 0x80,
-        0xE2 => (second == 0x80 && ((0x80 <= third && third <= 0x8A) || third == 0xA8 || third
-            == 0xA9 || third == 0xAF)) || (second == 0x81 && third == 0x9F),
-        0xE3 => second == 0x80 && third == 0x80,
-        _ => false,
-    }
-}
-
-/// Whether `c` is one of the bytes of `set`.
-fn in_set(set: &[u8], c: u8) -> bool {
-    let mut i = 0;
-    while i < set.len()
-        decreases set.len() - i,
-    {
-        if set[i] == c {
-            return true;
-        }
-        i += 1;
-    }
-    false
 }
 
 /// The character that starts at char boundary `i` of `s` ends on a char
@@ -1681,12 +1764,6 @@ fn take_spaces(s: &str, pos: usize, reads: &mut Ghost<int>) -> (end: usize)
     }
     *reads = Ghost(reads@ + 3);
     i
-}
-
-/// Whether the character at char boundary `i` of `b` belongs to an index
-/// pattern: not white space, and none of ``:"=|,[]/()``.
-fn plain_at(b: &[u8], i: usize) -> bool {
-    i < b.len() && !(b[i] < 0x80 && in_set(b":\"=|,[]/()", b[i])) && !is_white_space_at(b, i)
 }
 
 /// Where the index pattern from `pos` ends (`source_text`): plain characters,
@@ -2306,73 +2383,6 @@ fn expression_token(s: &str, pos: usize, names: bool, reads: &mut Ghost<int>) ->
             (K::ERROR_TOKEN, lead_width_of(b[pos]))
         },
     }
-}
-
-/// The lexemes of `source`: they tile it, trivia included. The bytes its
-/// scans read are counted in `reads`, at most 412 for each byte of the
-/// source (`lemma_reads_total`).
-#[cfg_attr(
-    not(verus_keep_ghost),
-    expect(unused_variables, reason = "ghost: only the proof reads the count")
-)]
-fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
-    ensures
-        tiled(r@, source.spec_bytes()),
-        final(reads)@ <= old(reads)@ + 412 * source.spec_bytes().len(),
-{
-    let n = text_len(source);
-    let mut modes = new_modes(source);
-    let mut scans = Scans::new(source);
-    let mut out: Vec<Lexeme> = Vec::new();
-    let mut pos = 0;
-    let ghost mut spans: Seq<(int, int)> = Seq::empty();
-    proof {
-        encode_utf8_valid_utf8(source@);
-        is_char_boundary_start_end_of_seq(source.spec_bytes());
-    }
-    while pos < n
-        invariant
-            n == source.spec_bytes().len(),
-            pos <= n,
-            is_char_boundary(source.spec_bytes(), pos as int),
-            scans_ok(scans, source.spec_bytes(), pos as int),
-            work_ok(scans, n as int, pos as int),
-            out@.len() == spans.len(),
-            forall|k: int| 0 <= k < spans.len() ==> lexeme_span(#[trigger] out@[k]) == spans[k],
-            tiles(spans, source.spec_bytes(), pos as int),
-        decreases n - pos,
-    {
-        let (kind, len) = token(source, pos, mode(&modes), &mut scans);
-        let end = pos + len;
-        let kind = follow(&mut modes, kind, pos, end);
-        let ghost before = out@;
-        emit(&mut out, kind, pos, end);
-        proof {
-            lemma_tiles_push(spans, source.spec_bytes(), pos as int, end as int);
-            spans = spans.push((pos as int, end as int));
-            assert forall|k: int| 0 <= k < spans.len() implies lexeme_span(#[trigger] out@[k]) == spans[k] by {
-                if k < before.len() {
-                    assert(out@[k] == before[k]);
-                }
-            }
-        }
-        pos = end;
-    }
-    proof {
-        assert(out@.map_values(|l: Lexeme| lexeme_span(l)) =~= spans);
-        lemma_reads_total(scans, source.spec_bytes(), n as int);
-        *reads = Ghost(reads@ + total_reads(scans));
-    }
-    out
-}
-
-/// The lexemes of `source`: they tile it, trivia included.
-pub fn lex(source: &str) -> (r: Vec<Lexeme>)
-    ensures
-        tiled(r@, source.spec_bytes()),
-{
-    let mut reads: Ghost<int> = Ghost(0);
-    lex_reading(source, &mut reads)
 }
 
 } // verus!

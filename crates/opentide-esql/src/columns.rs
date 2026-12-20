@@ -548,11 +548,10 @@ fn unquote(t: &str) -> String {
         .replace("``", "`")
 }
 
-verus! {
-
 /// A `KEEP`/`DROP`/`RENAME` name pattern: literal pieces and `*`, and the
 /// texts around the stars as bytes, built once in [`Pattern::new`] so a match
 /// allocates only the list of their slices.
+#[verus_verify]
 #[derive(Debug)]
 struct Pattern {
     pieces: Vec<Piece>,
@@ -561,11 +560,100 @@ struct Pattern {
     texts: Vec<Vec<u8>>,
 }
 
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq)]
 enum Piece {
     Text(String),
     Star,
 }
+
+#[verus_verify]
+impl Pattern {
+    /// KEEP precedence: a full name beats a partial wildcard beats `*`.
+    /// Elasticsearch reads only a lone `*` as the star
+    /// (`ExpressionBuilder.qualifiedNamePattern`: the pattern's whole text
+    /// equals `*`), so `**` and `a*` are partial wildcards.
+    #[verus_spec(r =>
+        ensures
+            r == 1 <==> self.pieces@ == seq![Piece::Star],
+            r == 3 <==> (self.pieces@.len() == 1 && self.pieces@[0] is Text),
+            r == 2 <==> (self.pieces@.len() != 1),
+    )]
+    fn rank(&self) -> u8 {
+        if self.pieces.len() == 1 {
+            match &self.pieces[0] {
+                Piece::Text(_) => 3,
+                Piece::Star => {
+                    proof! {
+                        assert(self.pieces@ =~= seq![Piece::Star]);
+                    }
+                    1
+                }
+            }
+        } else {
+            2
+        }
+    }
+
+    /// The pattern of `pieces`, with its texts between the stars.
+    #[verus_spec(r => ensures r.pieces@ == pieces@)]
+    fn new(pieces: Vec<Piece>) -> Self {
+        let mut texts: Vec<Vec<u8>> = Vec::new();
+        let mut current: Vec<u8> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                0 <= i <= pieces@.len(),
+                tokens(pieces@.take(i as int)) == (if texts@.len() == 0 {
+                    lit(current@)
+                } else {
+                    starred(texts@.map_values(|v: Vec<u8>| v@)) + seq![None::<u8>] + lit(current@)
+                }),
+            decreases pieces@.len() - i,
+        ))]
+        while i < pieces.len() {
+            proof_decl! { let ghost before = texts@.map_values(|v: Vec<u8>| v@); }
+            proof_decl! { let ghost cur = current@; }
+            proof! {
+                assert(pieces@.take(i + 1).drop_last() =~= pieces@.take(i as int));
+                assert(pieces@.take(i + 1).last() == pieces@[i as int]);
+            }
+            match &pieces[i] {
+                Piece::Text(t) => {
+                    let bytes = t.as_str().as_bytes();
+                    current.extend_from_slice(bytes);
+                    proof! {
+                        assert(current@ =~= cur + bytes@);
+                        assert(lit(current@) =~= lit(cur) + lit(bytes@));
+                        assert(texts@.map_values(|v: Vec<u8>| v@) =~= before);
+                    };
+                }
+                Piece::Star => {
+                    texts.push(current);
+                    current = Vec::new();
+                    proof! {
+                        assert(texts@.map_values(|v: Vec<u8>| v@) =~= before.push(cur));
+                        lemma_starred_push(before, cur);
+                        assert(lit(current@) =~= Seq::<Option<u8>>::empty());
+                    };
+                }
+            }
+            i += 1;
+        }
+        proof_decl! { let ghost before = texts@.map_values(|v: Vec<u8>| v@); }
+        proof_decl! { let ghost cur = current@; }
+        texts.push(current);
+        proof! {
+            assert(pieces@.take(pieces@.len() as int) =~= pieces@);
+            assert(texts@.map_values(|v: Vec<u8>| v@) =~= before.push(cur));
+            lemma_starred_push(before, cur);
+        }
+        Self { pieces, texts }
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The glob tokens of `pieces` ([`opentide_core::datasets::wild`]): a
 /// text's UTF-8 bytes, each itself (a `*` in a quoted name too), and a star.
@@ -583,93 +671,11 @@ spec fn tokens(pieces: Seq<Piece>) -> Seq<Option<u8>>
 }
 
 impl Pattern {
-    /// KEEP precedence: a full name beats a partial wildcard beats `*`.
-    /// Elasticsearch reads only a lone `*` as the star
-    /// (`ExpressionBuilder.qualifiedNamePattern`: the pattern's whole text
-    /// equals `*`), so `**` and `a*` are partial wildcards.
-    fn rank(&self) -> (r: u8)
-        ensures
-            r == 1 <==> self.pieces@ == seq![Piece::Star],
-            r == 3 <==> (self.pieces@.len() == 1 && self.pieces@[0] is Text),
-            r == 2 <==> (self.pieces@.len() != 1),
-    {
-        if self.pieces.len() == 1 {
-            match &self.pieces[0] {
-                Piece::Text(_) => 3,
-                Piece::Star => {
-                    proof {
-                        assert(self.pieces@ =~= seq![Piece::Star]);
-                    }
-                    1
-                },
-            }
-        } else {
-            2
-        }
-    }
-
     /// The texts are the pieces' tokens joined by stars.
     #[verifier::type_invariant]
     spec fn texts_hold(self) -> bool {
         &&& self.texts@.len() >= 1
         &&& tokens(self.pieces@) == starred(self.texts@.map_values(|v: Vec<u8>| v@))
-    }
-
-    /// The pattern of `pieces`, with its texts between the stars.
-    fn new(pieces: Vec<Piece>) -> (r: Self)
-        ensures
-            r.pieces@ == pieces@,
-    {
-        let mut texts: Vec<Vec<u8>> = Vec::new();
-        let mut current: Vec<u8> = Vec::new();
-        let mut i = 0;
-        while i < pieces.len()
-            invariant
-                0 <= i <= pieces@.len(),
-                tokens(pieces@.take(i as int)) == (if texts@.len() == 0 {
-                    lit(current@)
-                } else {
-                    starred(texts@.map_values(|v: Vec<u8>| v@)) + seq![None::<u8>] + lit(current@)
-                }),
-            decreases pieces@.len() - i,
-        {
-            let ghost before = texts@.map_values(|v: Vec<u8>| v@);
-            let ghost cur = current@;
-            proof {
-                assert(pieces@.take(i + 1).drop_last() =~= pieces@.take(i as int));
-                assert(pieces@.take(i + 1).last() == pieces@[i as int]);
-            }
-            match &pieces[i] {
-                Piece::Text(t) => {
-                    let bytes = t.as_str().as_bytes();
-                    current.extend_from_slice(bytes);
-                    proof {
-                        assert(current@ =~= cur + bytes@);
-                        assert(lit(current@) =~= lit(cur) + lit(bytes@));
-                        assert(texts@.map_values(|v: Vec<u8>| v@) =~= before);
-                    };
-                },
-                Piece::Star => {
-                    texts.push(current);
-                    current = Vec::new();
-                    proof {
-                        assert(texts@.map_values(|v: Vec<u8>| v@) =~= before.push(cur));
-                        lemma_starred_push(before, cur);
-                        assert(lit(current@) =~= Seq::<Option<u8>>::empty());
-                    };
-                },
-            }
-            i += 1;
-        }
-        let ghost before = texts@.map_values(|v: Vec<u8>| v@);
-        let ghost cur = current@;
-        texts.push(current);
-        proof {
-            assert(pieces@.take(pieces@.len() as int) =~= pieces@);
-            assert(texts@.map_values(|v: Vec<u8>| v@) =~= before.push(cur));
-            lemma_starred_push(before, cur);
-        }
-        Self { pieces, texts }
     }
 
     /// Whether `name` matches, in one pass ([`opentide_core::datasets::texts_match`],

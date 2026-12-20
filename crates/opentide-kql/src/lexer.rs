@@ -234,8 +234,6 @@ thread_local! {
     static TYPED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-verus! {
-
 // Every scan a logos callback makes past its match is proved with Verus
 // (#2639, #2711, `.agents/skills/verus/SKILL.md`), over the source's bytes:
 // `quoted_end` is the reference scan `quoted_ref`, `typed_scan` is `typed_ref`
@@ -259,7 +257,7 @@ verus! {
 
 /// Counts `n` bytes read by a callback's scan, in a test build: the same
 /// count as the ghost `Work`'s `reads`, bumped where it is.
-#[verifier::external_body]
+#[verus_verify(external_body)]
 fn count_scan_reads(n: usize) {
     #[cfg(test)]
     SCAN_READS.with(|reads| reads.set(reads.get() + n));
@@ -269,7 +267,7 @@ fn count_scan_reads(n: usize) {
 
 /// Counts `n` bytes read by the typed literal's scan, in a test build: a
 /// callback's scan (`count_scan_reads`), also counted on its own.
-#[verifier::external_body]
+#[verus_verify(external_body)]
 fn count_typed_reads(n: usize) {
     #[cfg(test)]
     TYPED_READS.with(|reads| reads.set(reads.get() + n));
@@ -278,13 +276,253 @@ fn count_typed_reads(n: usize) {
 
 /// Counts `n` bytes read by the post-pass (`fix_spans`), in a test build: the
 /// same count as its ghost one, bumped where it is.
-#[verifier::external_body]
+#[verus_verify(external_body)]
 fn count_fix_reads(n: usize) {
     #[cfg(test)]
     FIX_READS.with(|reads| reads.set(reads.get() + n));
     #[cfg(not(test))]
     let _ = n;
 }
+
+/// `kql_white_space_at`, read: at most the three bytes from `i`.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus specifies no `RangeInclusive::contains`"
+)]
+#[verus_spec(r => ensures r == kql_white_space_at(b@, i as int))]
+fn is_white_space_at(b: &[u8], i: usize) -> bool {
+    let len = b.len();
+    if i >= len {
+        return false;
+    }
+    let c = b[i];
+    if c == 0x09 || c == 0x0A || c == 0x0C || c == 0x0D || c == 0x20 {
+        return true;
+    }
+    if c == 0xC2 {
+        return i + 1 < len && b[i + 1] == 0xA0;
+    }
+    if len - i <= 2 {
+        return false;
+    }
+    let (second, third) = (b[i + 1], b[i + 2]);
+    match c {
+        0xE1 => (second == 0x9A && third == 0x80) || (second == 0xA0 && third == 0x8E),
+        0xE2 => {
+            (second == 0x80 && ((0x80 <= third && third <= 0x8B) || third == 0xAF))
+                || (second == 0x81 && third == 0x9F)
+        }
+        0xE3 => second == 0x80 && third == 0x80,
+        0xEF => second == 0xBB && third == 0xBF,
+        _ => false,
+    }
+}
+
+/// The kind of a logos token and its text.
+fn kind_of(token: Result<Token, ()>, text: &str) -> K {
+    let Ok(token) = token else {
+        return K::ERROR_TOKEN;
+    };
+    match token {
+        Token::Whitespace => K::WHITESPACE,
+        Token::Comment => K::COMMENT,
+        Token::Word(true) => K::TYPED_LITERAL,
+        Token::Word(false) | Token::HyphenWord => word_kind(text).unwrap_or(K::IDENT),
+        Token::BangWord => word_kind(text).unwrap_or(K::ERROR_TOKEN),
+        Token::HintName => K::HINT_NAME,
+        Token::Number => K::NUMBER,
+        Token::Timespan => K::TIMESPAN,
+        Token::String(true) => K::STRING,
+        Token::String(false) => K::ERROR_TOKEN,
+        Token::CmpOp => K::CMP_OP,
+        Token::InTilde => K::SET_OP,
+        Token::Eq => K::EQ,
+        Token::FatArrow => K::FAT_ARROW,
+        Token::Pipe => K::PIPE,
+        Token::LParen => K::L_PAREN,
+        Token::RParen => K::R_PAREN,
+        Token::LBracket => K::L_BRACKET,
+        Token::RBracket => K::R_BRACKET,
+        Token::LBrace => K::L_BRACE,
+        Token::RBrace => K::R_BRACE,
+        Token::Comma => K::COMMA,
+        Token::Semicolon => K::SEMICOLON,
+        Token::Colon => K::COLON,
+        Token::Dot => K::DOT,
+        Token::DotDot => K::DOT_DOT,
+        Token::Plus => K::PLUS,
+        Token::Minus => K::MINUS,
+        Token::Star => K::STAR,
+        Token::Slash => K::SLASH,
+        Token::Percent => K::PERCENT,
+    }
+}
+
+/// The kinds that end a primary expression: a `[` after one indexes it.
+const ENDS_A_VALUE: [K; 6] = [
+    K::IDENT,
+    K::R_PAREN,
+    K::R_BRACKET,
+    K::STRING,
+    K::QUOTED_IDENT,
+    K::DOT,
+];
+
+/// The kinds a hyphen keyword may follow: an operator starts after a pipe,
+/// after the `(` of a sub-pipeline, after the comma of `top-nested`, and
+/// after the `with` of `facet` (only there: `| with a-b` is an unknown
+/// operator `with` and a subtraction).
+const BEFORE_AN_OPERATOR: [K; 3] = [K::PIPE, K::L_PAREN, K::COMMA];
+
+/// The range of `['Display Name']` or `["c"]` when `lexemes` starts with its
+/// three touching tokens: `[`, a quoted string with no line break in it (not
+/// a verbatim or multi-line one), `]`.
+fn quoted_name(source: &str, lexemes: &[Lexeme]) -> Option<TextRange> {
+    let [open, string, close, ..] = lexemes else {
+        return None;
+    };
+    let text = slice(source, string.range);
+    let plain = K::from_raw(string.kind) == K::STRING
+        && text.starts_with(['"', '\''])
+        && !text.contains(['\r', '\n']);
+    let touching =
+        open.range.end() == string.range.start() && string.range.end() == close.range.start();
+    (plain && touching && K::from_raw(close.kind) == K::R_BRACKET)
+        .then(|| TextRange::new(open.range.start(), close.range.end()))
+}
+
+/// The span of `l`. Trusted: rowan's `TextRange` is outside the proof.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures (r.0 as int, r.1 as int) == lexeme_span(*l))]
+fn span(l: &Lexeme) -> (usize, usize) {
+    (usize::from(l.range.start()), usize::from(l.range.end()))
+}
+
+/// `l` itself. Trusted: a `Lexeme` is `Copy`.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == *l)]
+fn copied(l: &Lexeme) -> Lexeme {
+    *l
+}
+
+/// Whether `l` is blank or a comment. Trusted to return; the tiling holds
+/// whatever it answers.
+#[verus_verify(external_body)]
+fn is_trivia(l: &Lexeme) -> bool {
+    matches!(K::from_raw(l.kind), K::WHITESPACE | K::COMMENT)
+}
+
+/// Whether `l` is a number. Trusted to return; the tiling holds whatever it
+/// answers.
+#[verus_verify(external_body)]
+fn is_number(l: &Lexeme) -> bool {
+    K::from_raw(l.kind) == K::NUMBER
+}
+
+/// `l`'s kind. Trusted to return.
+#[verus_verify(external_body)]
+fn kind_of_lexeme(l: &Lexeme) -> rowan::SyntaxKind {
+    l.kind
+}
+
+/// Whether `lexemes[i..]` is `['name']` where a quoted name is read: a `[`
+/// that follows no value and that the parser did not read as an index, a
+/// plain string and a `]`, touching. Trusted to return; the tiling holds
+/// whatever it answers.
+#[verus_verify(external_body)]
+fn opens_name(
+    source: &str,
+    lexemes: &[Lexeme],
+    i: usize,
+    previous: Option<rowan::SyntaxKind>,
+    index_at: &[TextSize],
+) -> bool {
+    let Some(lexeme) = lexemes.get(i) else {
+        return false;
+    };
+    K::from_raw(lexeme.kind) == K::L_BRACKET
+        && !previous.is_some_and(|p| ENDS_A_VALUE.contains(&K::from_raw(p)))
+        && index_at.binary_search(&lexeme.range.start()).is_err()
+        && quoted_name(source, lexemes.get(i..).unwrap_or_default()).is_some()
+}
+
+/// Whether a `facet` came since the last pipe, after `l`. Trusted to return.
+#[verus_verify(external_body)]
+fn facet_after(l: &Lexeme, in_facet: bool) -> bool {
+    match K::from_raw(l.kind) {
+        K::PIPE => false,
+        K::FACET_KW => true,
+        _ => in_facet,
+    }
+}
+
+/// Whether the word `l` is split at its hyphens: a hyphen keyword that does
+/// not start an operator here, or that the parser read as an expression.
+/// Trusted to return; the tiling holds whatever it answers.
+#[verus_verify(external_body)]
+fn splits(
+    source: &str,
+    l: &Lexeme,
+    previous: Option<rowan::SyntaxKind>,
+    in_facet: bool,
+    index_at: &[TextSize],
+) -> bool {
+    let kind = K::from_raw(l.kind);
+    let text = slice(source, l.range);
+    if matches!(kind, K::GRANNY_ASC_KW | K::GRANNY_DESC_KW)
+        || !(text.contains('-') && kind.is_word())
+    {
+        return false;
+    }
+    let previous = previous.map(K::from_raw);
+    let facet_with = previous == Some(K::WITH_KW) && in_facet;
+    let in_expression = index_at.binary_search(&l.range.start()).is_ok();
+    in_expression || !(facet_with || previous.is_some_and(|p| BEFORE_AN_OPERATOR.contains(&p)))
+}
+
+/// The kind of the piece `source[from..to]` of a split word: the keyword it
+/// spells, or a name. Trusted to return.
+#[verus_verify(external_body)]
+fn piece_kind(source: &str, from: usize, to: usize) -> rowan::SyntaxKind {
+    word_kind(source.get(from..to).unwrap_or_default())
+        .unwrap_or(K::IDENT)
+        .raw()
+}
+
+/// A kind the pass gives: a quoted name, a `.` or a `-`, a name. Trusted to
+/// return.
+#[verus_verify(external_body)]
+fn made_kind(made: Made) -> rowan::SyntaxKind {
+    match made {
+        Made::QuotedIdent => K::QUOTED_IDENT,
+        Made::Dot => K::DOT,
+        Made::Minus => K::MINUS,
+        Made::Ident => K::IDENT,
+        Made::Number => K::NUMBER,
+        Made::DotDot => K::DOT_DOT,
+    }
+    .raw()
+}
+
+/// The kinds of [`made_kind`].
+#[verus_verify]
+pub enum Made {
+    /// `['Display Name']`.
+    QuotedIdent,
+    /// A `.` cut off a word.
+    Dot,
+    /// A `-` cut off a word.
+    Minus,
+    /// A name.
+    Ident,
+    /// A number cut off a range's `..`.
+    Number,
+    /// The `..` cut off a number.
+    DotDot,
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The bytes each scan reads for each byte of its token, at most: a white-space
 /// probe reads up to 3 bytes for a character of at least 1.
@@ -660,37 +898,6 @@ pub open spec fn kql_white_space_at(b: Seq<u8>, i: int) -> bool {
     }
 }
 
-/// `kql_white_space_at`, read: at most the three bytes from `i`.
-#[expect(clippy::manual_range_contains, reason = "Verus specifies no `RangeInclusive::contains`")]
-fn is_white_space_at(b: &[u8], i: usize) -> (r: bool)
-    ensures
-        r == kql_white_space_at(b@, i as int),
-{
-    let len = b.len();
-    if i >= len {
-        return false;
-    }
-    let c = b[i];
-    if c == 0x09 || c == 0x0A || c == 0x0C || c == 0x0D || c == 0x20 {
-        return true;
-    }
-    if c == 0xC2 {
-        return i + 1 < len && b[i + 1] == 0xA0;
-    }
-    if len - i <= 2 {
-        return false;
-    }
-    let (second, third) = (b[i + 1], b[i + 2]);
-    match c {
-        0xE1 => (second == 0x9A && third == 0x80) || (second == 0xA0 && third == 0x8E),
-        0xE2 => (second == 0x80 && ((0x80 <= third && third <= 0x8B) || third == 0xAF))
-            || (second == 0x81 && third == 0x9F),
-        0xE3 => second == 0x80 && third == 0x80,
-        0xEF => second == 0xBB && third == 0xBF,
-        _ => false,
-    }
-}
-
 /// Where `white_space_run` ends the run of white space of `s` whose first
 /// character ends at `at`: at the first character
 /// from `at` that is not white space (Kusto's, read from its UTF-8
@@ -1008,83 +1215,6 @@ fn typed_scan(s: &str, at: usize, memo: &mut Memo) -> (r: Option<usize>)
     None
 }
 
-} // verus!
-
-/// The kind of a logos token and its text.
-fn kind_of(token: Result<Token, ()>, text: &str) -> K {
-    let Ok(token) = token else {
-        return K::ERROR_TOKEN;
-    };
-    match token {
-        Token::Whitespace => K::WHITESPACE,
-        Token::Comment => K::COMMENT,
-        Token::Word(true) => K::TYPED_LITERAL,
-        Token::Word(false) | Token::HyphenWord => word_kind(text).unwrap_or(K::IDENT),
-        Token::BangWord => word_kind(text).unwrap_or(K::ERROR_TOKEN),
-        Token::HintName => K::HINT_NAME,
-        Token::Number => K::NUMBER,
-        Token::Timespan => K::TIMESPAN,
-        Token::String(true) => K::STRING,
-        Token::String(false) => K::ERROR_TOKEN,
-        Token::CmpOp => K::CMP_OP,
-        Token::InTilde => K::SET_OP,
-        Token::Eq => K::EQ,
-        Token::FatArrow => K::FAT_ARROW,
-        Token::Pipe => K::PIPE,
-        Token::LParen => K::L_PAREN,
-        Token::RParen => K::R_PAREN,
-        Token::LBracket => K::L_BRACKET,
-        Token::RBracket => K::R_BRACKET,
-        Token::LBrace => K::L_BRACE,
-        Token::RBrace => K::R_BRACE,
-        Token::Comma => K::COMMA,
-        Token::Semicolon => K::SEMICOLON,
-        Token::Colon => K::COLON,
-        Token::Dot => K::DOT,
-        Token::DotDot => K::DOT_DOT,
-        Token::Plus => K::PLUS,
-        Token::Minus => K::MINUS,
-        Token::Star => K::STAR,
-        Token::Slash => K::SLASH,
-        Token::Percent => K::PERCENT,
-    }
-}
-
-/// The kinds that end a primary expression: a `[` after one indexes it.
-const ENDS_A_VALUE: [K; 6] = [
-    K::IDENT,
-    K::R_PAREN,
-    K::R_BRACKET,
-    K::STRING,
-    K::QUOTED_IDENT,
-    K::DOT,
-];
-
-/// The kinds a hyphen keyword may follow: an operator starts after a pipe,
-/// after the `(` of a sub-pipeline, after the comma of `top-nested`, and
-/// after the `with` of `facet` (only there: `| with a-b` is an unknown
-/// operator `with` and a subtraction).
-const BEFORE_AN_OPERATOR: [K; 3] = [K::PIPE, K::L_PAREN, K::COMMA];
-
-/// The range of `['Display Name']` or `["c"]` when `lexemes` starts with its
-/// three touching tokens: `[`, a quoted string with no line break in it (not
-/// a verbatim or multi-line one), `]`.
-fn quoted_name(source: &str, lexemes: &[Lexeme]) -> Option<TextRange> {
-    let [open, string, close, ..] = lexemes else {
-        return None;
-    };
-    let text = slice(source, string.range);
-    let plain = K::from_raw(string.kind) == K::STRING
-        && text.starts_with(['"', '\''])
-        && !text.contains(['\r', '\n']);
-    let touching =
-        open.range.end() == string.range.start() && string.range.end() == close.range.start();
-    (plain && touching && K::from_raw(close.kind) == K::R_BRACKET)
-        .then(|| TextRange::new(open.range.start(), close.range.end()))
-}
-
-verus! {
-
 // `fix_up` is proved with Verus (#2639, `.agents/skills/verus/SKILL.md`) over
 // the lexemes' spans: when the lexemes it is given tile the source (as
 // `opentide_parse::lex`'s do, `lex_tokens`), so do the ones it gives back.
@@ -1113,135 +1243,6 @@ pub open spec fn split_k() -> int {
 /// `split_k` times by `split_word`.
 pub open spec fn fix_k() -> int {
     4
-}
-
-/// The span of `l`. Trusted: rowan's `TextRange` is outside the proof.
-#[verifier::external_body]
-fn span(l: &Lexeme) -> (r: (usize, usize))
-    ensures
-        (r.0 as int, r.1 as int) == lexeme_span(*l),
-{
-    (usize::from(l.range.start()), usize::from(l.range.end()))
-}
-
-/// `l` itself. Trusted: a `Lexeme` is `Copy`.
-#[verifier::external_body]
-fn copied(l: &Lexeme) -> (r: Lexeme)
-    ensures
-        r == *l,
-{
-    *l
-}
-
-/// Whether `l` is blank or a comment. Trusted to return; the tiling holds
-/// whatever it answers.
-#[verifier::external_body]
-fn is_trivia(l: &Lexeme) -> bool {
-    matches!(K::from_raw(l.kind), K::WHITESPACE | K::COMMENT)
-}
-
-/// Whether `l` is a number. Trusted to return; the tiling holds whatever it
-/// answers.
-#[verifier::external_body]
-fn is_number(l: &Lexeme) -> bool {
-    K::from_raw(l.kind) == K::NUMBER
-}
-
-/// `l`'s kind. Trusted to return.
-#[verifier::external_body]
-fn kind_of_lexeme(l: &Lexeme) -> rowan::SyntaxKind {
-    l.kind
-}
-
-/// Whether `lexemes[i..]` is `['name']` where a quoted name is read: a `[`
-/// that follows no value and that the parser did not read as an index, a
-/// plain string and a `]`, touching. Trusted to return; the tiling holds
-/// whatever it answers.
-#[verifier::external_body]
-fn opens_name(
-    source: &str,
-    lexemes: &[Lexeme],
-    i: usize,
-    previous: Option<rowan::SyntaxKind>,
-    index_at: &[TextSize],
-) -> bool {
-    let Some(lexeme) = lexemes.get(i) else {
-        return false;
-    };
-    K::from_raw(lexeme.kind) == K::L_BRACKET
-        && !previous.is_some_and(|p| ENDS_A_VALUE.contains(&K::from_raw(p)))
-        && index_at.binary_search(&lexeme.range.start()).is_err()
-        && quoted_name(source, lexemes.get(i..).unwrap_or_default()).is_some()
-}
-
-/// Whether a `facet` came since the last pipe, after `l`. Trusted to return.
-#[verifier::external_body]
-fn facet_after(l: &Lexeme, in_facet: bool) -> bool {
-    match K::from_raw(l.kind) {
-        K::PIPE => false,
-        K::FACET_KW => true,
-        _ => in_facet,
-    }
-}
-
-/// Whether the word `l` is split at its hyphens: a hyphen keyword that does
-/// not start an operator here, or that the parser read as an expression.
-/// Trusted to return; the tiling holds whatever it answers.
-#[verifier::external_body]
-fn splits(
-    source: &str,
-    l: &Lexeme,
-    previous: Option<rowan::SyntaxKind>,
-    in_facet: bool,
-    index_at: &[TextSize],
-) -> bool {
-    let kind = K::from_raw(l.kind);
-    let text = slice(source, l.range);
-    if matches!(kind, K::GRANNY_ASC_KW | K::GRANNY_DESC_KW) || !(text.contains('-') && kind.is_word()) {
-        return false;
-    }
-    let previous = previous.map(K::from_raw);
-    let facet_with = previous == Some(K::WITH_KW) && in_facet;
-    let in_expression = index_at.binary_search(&l.range.start()).is_ok();
-    in_expression || !(facet_with || previous.is_some_and(|p| BEFORE_AN_OPERATOR.contains(&p)))
-}
-
-/// The kind of the piece `source[from..to]` of a split word: the keyword it
-/// spells, or a name. Trusted to return.
-#[verifier::external_body]
-fn piece_kind(source: &str, from: usize, to: usize) -> rowan::SyntaxKind {
-    word_kind(source.get(from..to).unwrap_or_default()).unwrap_or(K::IDENT).raw()
-}
-
-/// A kind the pass gives: a quoted name, a `.` or a `-`, a name. Trusted to
-/// return.
-#[verifier::external_body]
-fn made_kind(made: Made) -> rowan::SyntaxKind {
-    match made {
-        Made::QuotedIdent => K::QUOTED_IDENT,
-        Made::Dot => K::DOT,
-        Made::Minus => K::MINUS,
-        Made::Ident => K::IDENT,
-        Made::Number => K::NUMBER,
-        Made::DotDot => K::DOT_DOT,
-    }
-    .raw()
-}
-
-/// The kinds of [`made_kind`].
-pub enum Made {
-    /// `['Display Name']`.
-    QuotedIdent,
-    /// A `.` cut off a word.
-    Dot,
-    /// A `-` cut off a word.
-    Minus,
-    /// A name.
-    Ident,
-    /// A number cut off a range's `..`.
-    Number,
-    /// The `..` cut off a number.
-    DotDot,
 }
 
 /// The spans of `ls`, in order.
@@ -1566,6 +1567,28 @@ mod driver {
     #[cfg(verus_keep_ghost)]
     use vstd::string::StringSliceAdditionalSpecFns;
 
+    /// The kind of a token, or of logos's error, and its text. Claims nothing:
+    /// the kind does not move a lexeme's span.
+    #[verus_verify(external_body)]
+    fn token_kind(token: Result<Token, ()>, text: &str) -> rowan::SyntaxKind {
+        kind_of(token, text).raw()
+    }
+
+    /// Lexes `source`: every byte is in one lexeme (whitespace and comments
+    /// are trivia, a character no token takes is an `ERROR_TOKEN`).
+    #[verus_spec(r => ensures tiled(r@, source.spec_bytes()))]
+    pub(crate) fn lex_kql(source: &str) -> Vec<Lexeme> {
+        lex_kql_indexing(source, &[])
+    }
+
+    /// The parser's input: `source`'s lexemes ([`lex_kql_indexing`]), which tile
+    /// it.
+    #[verus_verify]
+    pub(crate) fn input<'s>(source: &'s str, index_at: &[TextSize], grammar: Grammar) -> Input<'s> {
+        Input::new(source, lex_kql_indexing(source, index_at), grammar)
+    }
+
+    // The contract: what the code above is proved against. Ghost only, erased from a normal build.
     verus! {
 
     // The logos token, opaque to the proofs: the driver only names it.
@@ -1573,22 +1596,6 @@ mod driver {
     #[verifier::external_type_specification]
     #[verifier::external_body]
     pub(super) struct ExToken(Token);
-
-    /// The kind of a token, or of logos's error, and its text. Claims nothing:
-    /// the kind does not move a lexeme's span.
-    #[verifier::external_body]
-    fn token_kind(token: Result<Token, ()>, text: &str) -> rowan::SyntaxKind {
-        kind_of(token, text).raw()
-    }
-
-    /// Lexes `source`: every byte is in one lexeme (whitespace and comments
-    /// are trivia, a character no token takes is an `ERROR_TOKEN`).
-    pub(crate) fn lex_kql(source: &str) -> (r: Vec<Lexeme>)
-        ensures
-            tiled(r@, source.spec_bytes()),
-    {
-        lex_kql_indexing(source, &[])
-    }
 
     /// [`lex_kql`], reading the brackets that open at `index_at` (sorted) as an index
     /// (`[`, a string, `]`), never as a quoted name: where the parser found a
@@ -1617,12 +1624,6 @@ mod driver {
     {
         let lexemes = lex::<Token>(source, token_kind);
         fix_up(source, lexemes, index_at, reads)
-    }
-
-    /// The parser's input: `source`'s lexemes ([`lex_kql_indexing`]), which tile
-    /// it.
-    pub(crate) fn input<'s>(source: &'s str, index_at: &[TextSize], grammar: Grammar) -> Input<'s> {
-        Input::new(source, lex_kql_indexing(source, index_at), grammar)
     }
 
     /// What the lexer cannot decide on one token, decided on its neighbours (the

@@ -49,9 +49,8 @@ fn note_read() {
     READ.with(|read| read.set(read.get().saturating_add(1)));
 }
 
-verus! {
-
 /// What a token of a message is.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TemplateClass {
     /// `{{`, `}}`, `{{{{`, `}}}}`.
@@ -77,6 +76,7 @@ pub enum TemplateClass {
 }
 
 /// A token's byte range in the message, and what it is.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TemplateToken {
     /// The first byte.
@@ -92,7 +92,7 @@ pub struct TemplateToken {
 /// negates any conditional with `^`, though a page lists `#is_priority` alone.
 ///
 /// A catalogue lookup, uninterpreted in the proof of [`tokens`]: only its answer picks a class.
-#[verifier::external_body]
+#[verus_verify(external_body)]
 fn is_conditional(text: &str, from: usize, to: usize) -> bool {
     text.get(from..to).is_some_and(|word| {
         template_variables().iter().any(|row| {
@@ -105,7 +105,7 @@ fn is_conditional(text: &str, from: usize, to: usize) -> bool {
 
 /// Whether the catalogue lists the helper `text[from..to]`; uninterpreted, as
 /// `is_conditional`.
-#[verifier::external_body]
+#[verus_verify(external_body)]
 fn is_helper(text: &str, from: usize, to: usize) -> bool {
     text.get(from..to).is_some_and(|word| {
         template_variables()
@@ -113,6 +113,33 @@ fn is_helper(text: &str, from: usize, to: usize) -> bool {
             .any(|row| row.kind == "helper" && row.name == word)
     })
 }
+
+/// How many bytes the character whose lead byte is `lead` takes.
+#[verus_spec(w => ensures w == lead_width(lead))]
+fn width(lead: u8) -> usize {
+    if lead < 0x80 {
+        1
+    } else if lead < 0xe0 {
+        2
+    } else if lead < 0xf0 {
+        3
+    } else {
+        4
+    }
+}
+
+/// Whether `b` is an ASCII digit.
+#[verus_verify]
+#[expect(
+    clippy::manual_is_ascii_check,
+    reason = "Verus specifies no `u8::is_ascii_digit`"
+)]
+fn is_digit(b: u8) -> bool {
+    matches!(b, b'0'..=b'9')
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The run of backslashes that ends at byte `i` of `bytes`.
 pub open spec fn backslashes(bytes: Seq<u8>, i: int) -> nat
@@ -188,22 +215,6 @@ fn push(
                 }
             }
         };
-    }
-}
-
-/// How many bytes the character whose lead byte is `lead` takes.
-fn width(lead: u8) -> (w: usize)
-    ensures
-        w == lead_width(lead),
-{
-    if lead < 0x80 {
-        1
-    } else if lead < 0xe0 {
-        2
-    } else if lead < 0xf0 {
-        3
-    } else {
-        4
     }
 }
 
@@ -576,12 +587,6 @@ fn quoted_follows(text: &str, from: usize, to: usize, reads: &mut Ghost<int>) ->
     let next = skip_space(text, from, to, reads);
     *reads = Ghost(reads@ + 1);
     next < to && text.as_bytes()[next] == b'"'
-}
-
-/// Whether `b` is an ASCII digit.
-#[expect(clippy::manual_is_ascii_check, reason = "Verus specifies no `u8::is_ascii_digit`")]
-fn is_digit(b: u8) -> bool {
-    matches!(b, b'0'..=b'9')
 }
 
 /// Whether `bytes[from..to]` is digits and dots. Reads one byte for each.

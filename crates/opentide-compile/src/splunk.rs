@@ -6,13 +6,6 @@
 //! (it is not there yet), then updated with its settings, then with the
 //! settings Splunk takes only once the others are set (`alert.suppress`,
 //! `is_scheduled`, `actions`, `search`).
-#![cfg_attr(
-    verus_keep_ghost,
-    expect(
-        missing_docs,
-        reason = "Verus adds an undocumented accessor for each enum variant's field"
-    )
-)]
 
 use opentide_schema::objects::platform::splunk::{
     LookbackError, SavedSearchValue, SplunkActions, SplunkConfig, SplunkScheduling, SplunkTrigger,
@@ -78,50 +71,39 @@ pub fn rule_minute_and_hour(uuid: &str) -> (u32, u32) {
     }
 }
 
-verus! {
-
-/// FNV-1a's 64-bit hash of `bytes`: a left fold from the offset basis, each
-/// byte XORed in, then a wrapping multiply by the prime.
-pub open spec fn fnv1a(bytes: Seq<u8>) -> u64
-    decreases bytes.len(),
-{
-    if bytes.len() == 0 {
-        0xcbf2_9ce4_8422_2325
-    } else {
-        (fnv1a(bytes.drop_last()) ^ (bytes.last() as u64)).wrapping_mul(0x0100_0000_01b3)
-    }
-}
-
 /// The minute and hour of the day's minute FNV-1a gives `bytes`
 /// ([`rule_minute_and_hour`]): `fnv1a % 1440` as minute and hour, so a
 /// minute under 60 and an hour under 24 for every input, without a panic.
-pub fn minute_and_hour(bytes: &[u8]) -> (r: (u32, u32))
+#[verus_spec(r =>
     ensures
         r.0 < 60,
         r.1 < 24,
         r.0 == (fnv1a(bytes@) % 1440) % 60,
         r.1 == (fnv1a(bytes@) % 1440) / 60,
-{
+)]
+pub fn minute_and_hour(bytes: &[u8]) -> (u32, u32) {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut i = 0;
-    while i < bytes.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             0 <= i <= bytes.len(),
             hash == fnv1a(bytes@.take(i as int)),
         decreases bytes.len() - i,
-    {
-        proof {
+    ))]
+    while i < bytes.len() {
+        proof! {
             assert(bytes@.take(i + 1).drop_last() == bytes@.take(i as int));
         }
         hash = (hash ^ u64::from(bytes[i])).wrapping_mul(0x0100_0000_01b3);
         i += 1;
     }
-    assert(bytes@.take(bytes.len() as int) == bytes@);
+    proof! { assert(bytes@.take(bytes.len() as int) == bytes@); }
     let minute_of_day = (hash % 1440) as u32;
     (minute_of_day % 60, minute_of_day / 60)
 }
 
 /// Why a frequency's count is no cron step.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotAStep {
     /// Not a whole count within `i64`: a sign is refused, since `-5m` once
@@ -133,14 +115,15 @@ pub enum NotAStep {
 
 /// The cron step of a frequency's count (its digits, trimmed): a whole
 /// count, so the step is positive for every input.
-pub fn cron_step(count: &[u8]) -> (r: Result<i64, NotAStep>)
+#[verus_spec(r =>
     ensures
         match r {
             Ok(step) => step >= 1 && whole_count_spec(count@) == Some(step),
             Err(NotAStep::NotACount) => whole_count_spec(count@) is None,
             Err(NotAStep::Zero) => whole_count_spec(count@) == Some(0i64),
         },
-{
+)]
+pub fn cron_step(count: &[u8]) -> Result<i64, NotAStep> {
     match whole_count(count) {
         None => Err(NotAStep::NotACount),
         Some(0) => Err(NotAStep::Zero),
@@ -149,6 +132,7 @@ pub fn cron_step(count: &[u8]) -> (r: Result<i64, NotAStep>)
 }
 
 /// Why a lookback's stretched minutes are no earliest time.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotEarliest {
     /// The offset takes the minutes past `i64`.
@@ -161,7 +145,7 @@ pub enum NotEarliest {
 /// The minutes of an earliest time: `stretched` moved by `offset`, never
 /// below 0 and never an overflow, so [`splunk_timerange`] writes only
 /// `-<N>m@m` with `N >= 0`.
-pub fn earliest_minutes(stretched: i64, offset: i64) -> (r: Result<i64, NotEarliest>)
+#[verus_spec(r =>
     ensures
         match r {
             Ok(total) => total >= 0 && total == offset + stretched,
@@ -169,18 +153,22 @@ pub fn earliest_minutes(stretched: i64, offset: i64) -> (r: Result<i64, NotEarli
                 > i64::MAX,
             Err(NotEarliest::Negative) => offset + stretched < 0,
         },
-{
+)]
+pub fn earliest_minutes(stretched: i64, offset: i64) -> Result<i64, NotEarliest> {
     match offset.checked_add(stretched) {
         None => Err(NotEarliest::TooLong),
-        Some(total) => if total < 0 {
-            Err(NotEarliest::Negative)
-        } else {
-            Ok(total)
-        },
+        Some(total) => {
+            if total < 0 {
+                Err(NotEarliest::Negative)
+            } else {
+                Ok(total)
+            }
+        }
     }
 }
 
 /// Why a lookback has no earliest time ([`timerange_minutes`]).
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimerangeError {
     /// The count is not a whole count within `i64`.
@@ -198,7 +186,7 @@ pub enum TimerangeError {
 /// `None` past `i64`. A skew of `0` gives the minutes as they are.
 /// Trusted (floating point is out of the proofs' reach): only that it
 /// returns; docs/internal/proofs.md.
-#[verifier::external_body]
+#[verus_verify(external_body)]
 fn stretch_by(minutes: i64, skew: f64) -> Option<i64> {
     stretch(minutes, skew)
 }
@@ -211,25 +199,30 @@ fn stretch_by(minutes: i64, skew: f64) -> Option<i64> {
 /// Proved (#2654): the minutes are never below 0, and without a skew or an
 /// offset they are exactly the lookback's (`lookback_spec`): deploy writes a
 /// lookback exactly when validation accepts it, and as validation reads it.
-pub fn timerange_minutes(count: &[u8], unit: Option<char>, skew: Option<f64>, offset: i64) -> (r: Result<
-    i64,
-    TimerangeError,
->)
+#[verus_spec(r =>
     ensures
         r matches Ok(total) ==> total >= 0,
         skew is None && offset == 0 ==> match r {
             Ok(total) => lookback_spec(count@, unit) == Ok::<i64, LookbackError>(total),
             Err(_) => lookback_spec(count@, unit) is Err,
         },
-{
+)]
+pub fn timerange_minutes(
+    count: &[u8],
+    unit: Option<char>,
+    skew: Option<f64>,
+    offset: i64,
+) -> Result<i64, TimerangeError> {
     let minutes = match lookback_minutes(count, unit) {
         Ok(minutes) => minutes,
         Err(LookbackError::NotACount) => return Err(TimerangeError::NotACount),
         Err(LookbackError::NotAUnit) => return Err(TimerangeError::NotAUnit),
         Err(LookbackError::TooLong) => return Err(TimerangeError::TooLong),
     };
-    assert(minutes >= 0) by {
-        assert(whole_count_spec(count@) matches Some(c) && c >= 0);
+    proof! {
+        assert(minutes >= 0) by {
+            assert(whole_count_spec(count@) matches Some(c) && c >= 0);
+        }
     }
     let stretched = match skew {
         None => minutes,
@@ -242,6 +235,21 @@ pub fn timerange_minutes(count: &[u8], unit: Option<char>, skew: Option<f64>, of
         Ok(total) => Ok(total),
         Err(NotEarliest::TooLong) => Err(TimerangeError::TooLong),
         Err(NotEarliest::Negative) => Err(TimerangeError::Negative(stretched)),
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// FNV-1a's 64-bit hash of `bytes`: a left fold from the offset basis, each
+/// byte XORed in, then a wrapping multiply by the prime.
+pub open spec fn fnv1a(bytes: Seq<u8>) -> u64
+    decreases bytes.len(),
+{
+    if bytes.len() == 0 {
+        0xcbf2_9ce4_8422_2325
+    } else {
+        (fnv1a(bytes.drop_last()) ^ (bytes.last() as u64)).wrapping_mul(0x0100_0000_01b3)
     }
 }
 

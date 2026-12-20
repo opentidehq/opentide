@@ -57,6 +57,471 @@ pub fn finder() -> &'static Regex {
     FINDER.get_or_init(|| Regex::new(PATTERN).expect("the UUID pattern compiles"))
 }
 
+/// `text` as chars.
+#[verus_spec(v => ensures v@ == text@)]
+fn chars_of(text: &str) -> Vec<char> {
+    proof_decl! { let ghost t = text@; }
+    let mut v: Vec<char> = Vec::new();
+    let mut chars = text.chars();
+    proof_decl! { let ghost mut i: int = 0; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t == text@,
+            0 <= i <= t.len(),
+            chars.remaining() == t.skip(i),
+            v@ == t.take(i),
+        decreases t.len() - i,
+    ))]
+    loop {
+        let Some(c) = chars.next() else {
+            proof! { assert(t.take(i) =~= t); }
+            return v;
+        };
+        v.push(c);
+        proof! {
+            assert(t.take(i + 1) =~= t.take(i).push(c));
+            i = i + 1;
+        };
+    }
+}
+
+/// `is_white_space`, the table `char::is_whitespace` reads.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus has no specification of `RangeInclusive::contains`"
+)]
+#[verus_spec(r => ensures r == is_white_space(c))]
+fn white_space(c: char) -> bool {
+    let v = c as u32;
+    (9 <= v && v <= 13)
+        || v == 32
+        || v == 0x85
+        || v == 0xA0
+        || v == 0x1680
+        || (0x2000 <= v && v <= 0x200A)
+        || v == 0x2028
+        || v == 0x2029
+        || v == 0x202F
+        || v == 0x205F
+        || v == 0x3000
+}
+
+/// `trimmed`.
+#[verus_spec(r => ensures r == trimmed(c, braces))]
+fn is_trimmed(c: char, braces: bool) -> bool {
+    if braces {
+        c == '{' || c == '}'
+    } else {
+        white_space(c)
+    }
+}
+
+/// `trim` of `v`, as a range of it.
+#[verus_spec(r =>
+    ensures
+        r.0 <= r.1 <= v@.len(),
+        v@.subrange(r.0 as int, r.1 as int) == trim(v@, braces),
+)]
+fn trim_range(v: &[char], braces: bool) -> (usize, usize) {
+    let n = v.len();
+    let mut a = 0;
+    proof! { assert(v@.skip(0) =~= v@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == v@.len(),
+            a <= n,
+            trim_start(v@, braces) == trim_start(v@.skip(a as int), braces),
+        decreases n - a,
+    ))]
+    while a < n && is_trimmed(v[a], braces) {
+        proof_decl! { let ghost rest = v@.skip(a as int); }
+        proof! { assert(rest[0] == v@[a as int]); }
+        proof! { assert(rest.drop_first() =~= v@.skip(a + 1)); }
+        a += 1;
+    }
+    proof_decl! { let ghost s = v@.skip(a as int); }
+    proof! {
+        if a < n {
+            assert(s[0] == v@[a as int]);
+        } else {
+            assert(s.len() == 0);
+        }
+    }
+    proof! { assert(trim_start(s, braces) == s); }
+    let mut b = n;
+    proof! { assert(s.take(n - a) =~= s); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == v@.len(),
+            s == v@.skip(a as int),
+            a <= b <= n,
+            trim_end(s, braces) == trim_end(s.take(b - a), braces),
+        decreases b,
+    ))]
+    while b > a && is_trimmed(v[b - 1], braces) {
+        proof_decl! { let ghost head = s.take(b - a); }
+        proof! { assert(head.last() == v@[b - 1]); }
+        proof! { assert(head.drop_last() =~= s.take(b - 1 - a)); }
+        b -= 1;
+    }
+    proof_decl! { let ghost head = s.take(b - a); }
+    proof! {
+        if b > a {
+            assert(head.last() == v@[b - 1]);
+        } else {
+            assert(head.len() == 0);
+        }
+    }
+    proof! { assert(trim_end(head, braces) == head); }
+    proof! { assert(head =~= v@.subrange(a as int, b as int)); }
+    (a, b)
+}
+
+/// `v[from..to]` without each `pat` in it (`without`).
+#[verus_spec(out =>
+    requires
+        from <= to <= v@.len(),
+        pat@.len() > 0,
+    ensures
+        out@ == without(v@.subrange(from as int, to as int), pat@),
+)]
+fn drop_all(v: &[char], from: usize, to: usize, pat: &[char]) -> Vec<char> {
+    proof_decl! { let ghost whole = without(v@.subrange(from as int, to as int), pat@); }
+    let plen = pat.len();
+    let mut out: Vec<char> = Vec::new();
+    let mut i = from;
+    proof! { assert(v@.subrange(from as int, to as int) =~= v@.subrange(i as int, to as int)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= to <= v@.len(),
+            plen == pat@.len() > 0,
+            out@ + without(v@.subrange(i as int, to as int), pat@) == whole,
+        decreases to - i,
+    ))]
+    while i < to {
+        proof_decl! { let ghost s = v@.subrange(i as int, to as int); }
+        let mut matched = plen <= to - i;
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                from <= i < to <= v@.len(),
+                s == v@.subrange(i as int, to as int),
+                plen == pat@.len(),
+                k <= plen,
+                matched ==> plen <= to - i,
+                matched ==> forall|m: int| 0 <= m < k ==> v@[i + m] == pat@[m],
+                !matched ==> s.take(plen as int) != pat@ || plen > to - i,
+            decreases plen - k,
+        ))]
+        while matched && k < plen {
+            if v[i + k] != pat[k] {
+                proof! { assert(s.take(plen as int)[k as int] != pat@[k as int]); }
+                matched = false;
+            }
+            k += 1;
+        }
+        if matched {
+            proof! { assert(s.take(plen as int) =~= pat@); }
+            proof! { assert(s.skip(plen as int) =~= v@.subrange(i + plen, to as int)); }
+            i += plen;
+        } else {
+            let c = v[i];
+            proof! { assert(s.skip(1) =~= v@.subrange(i + 1, to as int)); }
+            proof! {
+                assert(out@.push(c) + without(s.skip(1), pat@) =~= out@ + (seq![c] + without(
+                    s.skip(1),
+                    pat@,
+                )));
+            }
+            out.push(c);
+            i += 1;
+        }
+    }
+    proof! { assert(v@.subrange(i as int, to as int) =~= Seq::<char>::empty()); }
+    proof! { assert(out@ + Seq::<char>::empty() =~= out@); }
+    out
+}
+
+/// The value of the hex digit `c`, in either case or, with `lower`, in lower
+/// case only.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus has no specification of `RangeInclusive::contains`"
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a hex digit's value is below 16"
+)]
+#[verus_spec(r =>
+    ensures
+        r is Some == (hex_value(c) is Some && (lower ==> !('A' <= c && c <= 'F'))),
+        r is Some ==> r == hex_value(c) && r->Some_0 < 16,
+)]
+fn nibble(c: char, lower: bool) -> Option<u8> {
+    if '0' <= c && c <= '9' {
+        Some(((c as u32) - 48) as u8)
+    } else if 'a' <= c && c <= 'f' {
+        Some(((c as u32) - 87) as u8)
+    } else if !lower && 'A' <= c && c <= 'F' {
+        Some(((c as u32) - 55) as u8)
+    } else {
+        None
+    }
+}
+
+/// The digits' values of `v[from..to]` without its `-` (`nibbles` of
+/// `no_hyphens`).
+#[verus_spec(r =>
+    requires
+        from <= to <= v@.len(),
+    ensures
+        r is Some == nibbles(no_hyphens(v@.subrange(from as int, to as int))) is Some,
+        r is Some ==> r->Some_0@ == nibbles(no_hyphens(v@.subrange(from as int, to as int)))->Some_0,
+)]
+#[expect(clippy::question_mark, reason = "the `else` arm carries a proof")]
+fn nibbles_of(v: &[char], from: usize, to: usize) -> Option<[u8; 32]> {
+    proof_decl! { let ghost s = v@.subrange(from as int, to as int); }
+    let mut out = [0u8; 32];
+    let mut count: usize = 0;
+    let mut i = from;
+    proof! { assert(s.take(0) =~= Seq::<char>::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= to <= v@.len(),
+            s == v@.subrange(from as int, to as int),
+            count <= 32,
+            no_hyphens(s.take(i - from)).len() == count,
+            forall|m: int|
+                0 <= m < count ==> hex_value(#[trigger] no_hyphens(s.take(i - from))[m]) is Some
+                    && out@[m] == hex_value(no_hyphens(s.take(i - from))[m])->Some_0,
+        decreases to - i,
+    ))]
+    while i < to {
+        let c = v[i];
+        proof_decl! { let ghost before = no_hyphens(s.take(i - from)); }
+        proof! {
+            assert(s.take(i + 1 - from).drop_last() =~= s.take(i - from));
+            assert(s.take(i + 1 - from).last() == c);
+            assert(s =~= s.take(i + 1 - from) + s.skip(i + 1 - from));
+            lemma_no_hyphens_concat(s.take(i + 1 - from), s.skip(i + 1 - from));
+        }
+        if c != '-' {
+            let Some(value) = nibble(c, false) else {
+                proof! { assert(no_hyphens(s)[count as int] == c); }
+                return None;
+            };
+            if count == 32 {
+                proof! { assert(no_hyphens(s).len() > 32); }
+                return None;
+            }
+            out[count] = value;
+            count += 1;
+        }
+        i += 1;
+    }
+    proof! { assert(s.take(i - from) =~= s); }
+    if count == 32 {
+        proof! { assert(out@ =~= nibbles(no_hyphens(s))->Some_0); }
+        Some(out)
+    } else {
+        None
+    }
+}
+
+/// The values of the 32 hex digits `text` spells (`digits`).
+#[verus_spec(r =>
+    ensures
+        r is Some == digits(text@) is Some,
+        r is Some ==> r->Some_0@ == digits(text@)->Some_0 && all_nibbles(r->Some_0@),
+)]
+fn digits_of(text: &str) -> Option<[u8; 32]> {
+    let chars = chars_of(text);
+    let (start, end) = trim_range(chars.as_slice(), false);
+    let urn = drop_all(chars.as_slice(), start, end, &['u', 'r', 'n', ':']);
+    let uuid = drop_all(urn.as_slice(), 0, urn.len(), &['u', 'u', 'i', 'd', ':']);
+    let (from, to) = trim_range(uuid.as_slice(), true);
+    proof! {
+        assert(urn@.subrange(0, urn@.len() as int) =~= urn@);
+        assert(['u', 'r', 'n', ':']@ =~= seq!['u', 'r', 'n', ':']);
+        assert(['u', 'u', 'i', 'd', ':']@ =~= seq!['u', 'u', 'i', 'd', ':']);
+    }
+    let digits = nibbles_of(uuid.as_slice(), from, to);
+    proof! {
+        if digits is Some {
+            lemma_digits_nibbles(text@);
+        }
+    }
+    digits
+}
+
+/// The bytes of 32 nibbles, two a byte (`bytes_of`): what [`Uuid::from_bytes`]
+/// holds.
+#[verus_spec(b => requires all_nibbles(n@), ensures b@ == bytes_of(n@))]
+fn pack(n: &[u8; 32]) -> [u8; 16] {
+    let mut b = [0u8; 16];
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= 16,
+            all_nibbles(n@),
+            forall|k: int| 0 <= k < i ==> #[trigger] b@[k] == bytes_of(n@)[k],
+        decreases 16 - i,
+    ))]
+    while i < 16 {
+        b[i] = n[2 * i] * 16 + n[2 * i + 1];
+        i += 1;
+    }
+    proof! { assert(b@ =~= bytes_of(n@)); }
+    b
+}
+
+/// The canonical form of 32 nibbles, as a `String`.
+#[verus_spec(out => requires all_nibbles(n@), ensures out@ == canonical_text(n@))]
+fn canonical_string(n: &[u8; 32]) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= 32,
+            all_nibbles(n@),
+            out@ == canonical_text(n@).take(if i <= 8 { i as int } else { char_at(i - 1) + 1 }),
+        decreases 32 - i,
+    ))]
+    while i < 32 {
+        proof_decl! { let ghost before = out@; }
+        if i == 8 || i == 12 || i == 16 || i == 20 {
+            out.push('-');
+        }
+        out.push(hex_digit_exec(n[i]));
+        proof! {
+            let end = if i + 1 <= 8 { i + 1 } else { char_at(i as int) + 1 };
+            assert(digit_at(char_at(i as int)) == i);
+            assert(out@ =~= canonical_text(n@).take(end));
+        }
+        i += 1;
+    }
+    proof! { assert(canonical_text(n@).take(36) =~= canonical_text(n@)); }
+    out
+}
+
+/// `text`'s canonical form ([`parse`]): lower case, hyphenated.
+///
+/// Proved: `canonical_of` — every spelling [`parse`] reads has exactly one
+/// canonical form, which spells the same UUID (`lemma_canonical_idempotent`);
+/// two spellings name the same UUID exactly when their canonical forms are
+/// equal (`lemma_same_uuid`).
+#[verus_spec(r =>
+    ensures
+        r is Some == canonical_of(text@) is Some,
+        r is Some ==> r->Some_0@ == canonical_of(text@)->Some_0,
+)]
+pub fn canonical(text: &str) -> Option<String> {
+    let digits = digits_of(text)?;
+    proof! {
+        lemma_digits_nibbles(text@);
+    }
+    Some(canonical_string(&digits))
+}
+
+/// The digits of `text` when it is written `8-4-4-4-12`, in either case or,
+/// with `lower`, in lower case.
+#[verus_spec(r =>
+    ensures
+        r is Some == shaped(text@, lower),
+        r is Some ==> r->Some_0@ == shape_digits(text@) && all_nibbles(r->Some_0@),
+)]
+fn shape(text: &str, lower: bool) -> Option<[u8; 32]> {
+    proof_decl! { let ghost t = text@; }
+    let mut out = [0u8; 32];
+    let mut chars = text.chars();
+    let mut j: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t == text@,
+            j <= 36,
+            j <= t.len(),
+            chars.remaining() == t.skip(j as int),
+            forall|m: int|
+                0 <= m < j ==> if hyphen_at(m) {
+                    #[trigger] t[m] == '-'
+                } else {
+                    hex_value(t[m]) is Some && (lower ==> !('A' <= t[m] && t[m] <= 'F'))
+                        && out@[digit_at(m)] == hex_value(t[m])->Some_0
+                },
+        ensures
+            j == 36,
+            t.len() == 36,
+        decreases t.len() - j,
+    ))]
+    loop {
+        let Some(c) = chars.next() else {
+            if j < 36 {
+                return None;
+            }
+            proof! { assert(t.skip(j as int).len() == 0); }
+            break;
+        };
+        proof! { assert(c == t[j as int]); }
+        if j == 36 {
+            return None;
+        }
+        if j == 8 || j == 13 || j == 18 || j == 23 {
+            if c != '-' {
+                return None;
+            }
+        } else {
+            let value = nibble(c, lower)?;
+            let at = if j < 8 {
+                j
+            } else if j < 13 {
+                j - 1
+            } else if j < 18 {
+                j - 2
+            } else if j < 23 {
+                j - 3
+            } else {
+                j - 4
+            };
+            out[at] = value;
+        }
+        j += 1;
+    }
+    proof! {
+        assert forall|i: int| 0 <= i < 32 implies #[trigger] out@[i] == shape_digits(t)[i] by {
+            assert(digit_at(char_at(i)) == i);
+            assert(!hyphen_at(char_at(i)));
+        }
+    }
+    proof! { assert(out@ =~= shape_digits(t)); }
+    proof! {
+        assert forall|i: int| 0 <= i < 32 implies #[trigger] out@[i] < 16 by {
+            assert(!hyphen_at(char_at(i)));
+            lemma_hex(t[char_at(i)], 0);
+        }
+    }
+    Some(out)
+}
+
+/// Whether `text` is a UUID written `8-4-4-4-12`, hex digits in either case,
+/// nothing around it.
+#[verus_spec(r => ensures r == shaped(text@, false))]
+pub fn is_hyphenated(text: &str) -> bool {
+    shape(text, false).is_some()
+}
+
+/// Whether `text` is a UUID in its canonical form: [`is_hyphenated`], in
+/// lower case.
+///
+/// Proved: exactly when [`canonical`] returns `text` itself.
+#[verus_spec(r => ensures r == shaped(text@, true), r == (canonical_of(text@) == Some(text@)))]
+pub fn is_canonical(text: &str) -> bool {
+    proof! {
+        lemma_canonical_iff(text@);
+    }
+    shape(text, true).is_some()
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// Rust's `char::is_whitespace`: Unicode's `White_Space` property, what
@@ -457,448 +922,6 @@ pub proof fn lemma_canonical_iff(t: Seq<char>)
         lemma_digits_nibbles(t);
         lemma_canonical_text(digits(t)->Some_0);
     }
-}
-
-/// `text` as chars.
-fn chars_of(text: &str) -> (v: Vec<char>)
-    ensures
-        v@ == text@,
-{
-    let ghost t = text@;
-    let mut v: Vec<char> = Vec::new();
-    let mut chars = text.chars();
-    let ghost mut i: int = 0;
-    loop
-        invariant
-            t == text@,
-            0 <= i <= t.len(),
-            chars.remaining() == t.skip(i),
-            v@ == t.take(i),
-        decreases t.len() - i,
-    {
-        let Some(c) = chars.next() else {
-            assert(t.take(i) =~= t);
-            return v;
-        };
-        v.push(c);
-        proof {
-            assert(t.take(i + 1) =~= t.take(i).push(c));
-            i = i + 1;
-        };
-    }
-}
-
-/// `is_white_space`, the table `char::is_whitespace` reads.
-#[expect(clippy::manual_range_contains, reason = "Verus has no specification of `RangeInclusive::contains`")]
-fn white_space(c: char) -> (r: bool)
-    ensures
-        r == is_white_space(c),
-{
-    let v = c as u32;
-    (9 <= v && v <= 13) || v == 32 || v == 0x85 || v == 0xA0 || v == 0x1680 || (0x2000 <= v && v
-        <= 0x200A) || v == 0x2028 || v == 0x2029 || v == 0x202F || v == 0x205F || v == 0x3000
-}
-
-/// `trimmed`.
-fn is_trimmed(c: char, braces: bool) -> (r: bool)
-    ensures
-        r == trimmed(c, braces),
-{
-    if braces {
-        c == '{' || c == '}'
-    } else {
-        white_space(c)
-    }
-}
-
-/// `trim` of `v`, as a range of it.
-fn trim_range(v: &[char], braces: bool) -> (r: (usize, usize))
-    ensures
-        r.0 <= r.1 <= v@.len(),
-        v@.subrange(r.0 as int, r.1 as int) == trim(v@, braces),
-{
-    let n = v.len();
-    let mut a = 0;
-    assert(v@.skip(0) =~= v@);
-    while a < n && is_trimmed(v[a], braces)
-        invariant
-            n == v@.len(),
-            a <= n,
-            trim_start(v@, braces) == trim_start(v@.skip(a as int), braces),
-        decreases n - a,
-    {
-        let ghost rest = v@.skip(a as int);
-        assert(rest[0] == v@[a as int]);
-        assert(rest.drop_first() =~= v@.skip(a + 1));
-        a += 1;
-    }
-    let ghost s = v@.skip(a as int);
-    proof {
-        if a < n {
-            assert(s[0] == v@[a as int]);
-        } else {
-            assert(s.len() == 0);
-        }
-    }
-    assert(trim_start(s, braces) == s);
-    let mut b = n;
-    assert(s.take(n - a) =~= s);
-    while b > a && is_trimmed(v[b - 1], braces)
-        invariant
-            n == v@.len(),
-            s == v@.skip(a as int),
-            a <= b <= n,
-            trim_end(s, braces) == trim_end(s.take(b - a), braces),
-        decreases b,
-    {
-        let ghost head = s.take(b - a);
-        assert(head.last() == v@[b - 1]);
-        assert(head.drop_last() =~= s.take(b - 1 - a));
-        b -= 1;
-    }
-    let ghost head = s.take(b - a);
-    proof {
-        if b > a {
-            assert(head.last() == v@[b - 1]);
-        } else {
-            assert(head.len() == 0);
-        }
-    }
-    assert(trim_end(head, braces) == head);
-    assert(head =~= v@.subrange(a as int, b as int));
-    (a, b)
-}
-
-/// `v[from..to]` without each `pat` in it (`without`).
-fn drop_all(v: &[char], from: usize, to: usize, pat: &[char]) -> (out: Vec<char>)
-    requires
-        from <= to <= v@.len(),
-        pat@.len() > 0,
-    ensures
-        out@ == without(v@.subrange(from as int, to as int), pat@),
-{
-    let ghost whole = without(v@.subrange(from as int, to as int), pat@);
-    let plen = pat.len();
-    let mut out: Vec<char> = Vec::new();
-    let mut i = from;
-    assert(v@.subrange(from as int, to as int) =~= v@.subrange(i as int, to as int));
-    while i < to
-        invariant
-            from <= i <= to <= v@.len(),
-            plen == pat@.len() > 0,
-            out@ + without(v@.subrange(i as int, to as int), pat@) == whole,
-        decreases to - i,
-    {
-        let ghost s = v@.subrange(i as int, to as int);
-        let mut matched = plen <= to - i;
-        let mut k = 0;
-        while matched && k < plen
-            invariant
-                from <= i < to <= v@.len(),
-                s == v@.subrange(i as int, to as int),
-                plen == pat@.len(),
-                k <= plen,
-                matched ==> plen <= to - i,
-                matched ==> forall|m: int| 0 <= m < k ==> v@[i + m] == pat@[m],
-                !matched ==> s.take(plen as int) != pat@ || plen > to - i,
-            decreases plen - k,
-        {
-            if v[i + k] != pat[k] {
-                assert(s.take(plen as int)[k as int] != pat@[k as int]);
-                matched = false;
-            }
-            k += 1;
-        }
-        if matched {
-            assert(s.take(plen as int) =~= pat@);
-            assert(s.skip(plen as int) =~= v@.subrange(i + plen, to as int));
-            i += plen;
-        } else {
-            let c = v[i];
-            assert(s.skip(1) =~= v@.subrange(i + 1, to as int));
-            assert(out@.push(c) + without(s.skip(1), pat@) =~= out@ + (seq![c] + without(
-                s.skip(1),
-                pat@,
-            )));
-            out.push(c);
-            i += 1;
-        }
-    }
-    assert(v@.subrange(i as int, to as int) =~= Seq::<char>::empty());
-    assert(out@ + Seq::<char>::empty() =~= out@);
-    out
-}
-
-/// The value of the hex digit `c`, in either case or, with `lower`, in lower
-/// case only.
-#[expect(clippy::manual_range_contains, reason = "Verus has no specification of `RangeInclusive::contains`")]
-#[expect(clippy::cast_possible_truncation, reason = "a hex digit's value is below 16")]
-fn nibble(c: char, lower: bool) -> (r: Option<u8>)
-    ensures
-        r is Some == (hex_value(c) is Some && (lower ==> !('A' <= c && c <= 'F'))),
-        r is Some ==> r == hex_value(c) && r->Some_0 < 16,
-{
-    if '0' <= c && c <= '9' {
-        Some(((c as u32) - 48) as u8)
-    } else if 'a' <= c && c <= 'f' {
-        Some(((c as u32) - 87) as u8)
-    } else if !lower && 'A' <= c && c <= 'F' {
-        Some(((c as u32) - 55) as u8)
-    } else {
-        None
-    }
-}
-
-/// The digits' values of `v[from..to]` without its `-` (`nibbles` of
-/// `no_hyphens`).
-fn nibbles_of(v: &[char], from: usize, to: usize) -> (r: Option<[u8; 32]>)
-    requires
-        from <= to <= v@.len(),
-    ensures
-        r is Some == nibbles(no_hyphens(v@.subrange(from as int, to as int))) is Some,
-        r is Some ==> r->Some_0@ == nibbles(no_hyphens(v@.subrange(from as int, to as int)))->Some_0,
-{
-    let ghost s = v@.subrange(from as int, to as int);
-    let mut out = [0u8; 32];
-    let mut count: usize = 0;
-    let mut i = from;
-    assert(s.take(0) =~= Seq::<char>::empty());
-    while i < to
-        invariant
-            from <= i <= to <= v@.len(),
-            s == v@.subrange(from as int, to as int),
-            count <= 32,
-            no_hyphens(s.take(i - from)).len() == count,
-            forall|m: int|
-                0 <= m < count ==> hex_value(#[trigger] no_hyphens(s.take(i - from))[m]) is Some
-                    && out@[m] == hex_value(no_hyphens(s.take(i - from))[m])->Some_0,
-        decreases to - i,
-    {
-        let c = v[i];
-        let ghost before = no_hyphens(s.take(i - from));
-        proof {
-            assert(s.take(i + 1 - from).drop_last() =~= s.take(i - from));
-            assert(s.take(i + 1 - from).last() == c);
-            assert(s =~= s.take(i + 1 - from) + s.skip(i + 1 - from));
-            lemma_no_hyphens_concat(s.take(i + 1 - from), s.skip(i + 1 - from));
-        }
-        if c != '-' {
-            let Some(value) = nibble(c, false) else {
-                assert(no_hyphens(s)[count as int] == c);
-                return None;
-            };
-            if count == 32 {
-                assert(no_hyphens(s).len() > 32);
-                return None;
-            }
-            out[count] = value;
-            count += 1;
-        }
-        i += 1;
-    }
-    assert(s.take(i - from) =~= s);
-    if count == 32 {
-        assert(out@ =~= nibbles(no_hyphens(s))->Some_0);
-        Some(out)
-    } else {
-        None
-    }
-}
-
-/// The values of the 32 hex digits `text` spells (`digits`).
-fn digits_of(text: &str) -> (r: Option<[u8; 32]>)
-    ensures
-        r is Some == digits(text@) is Some,
-        r is Some ==> r->Some_0@ == digits(text@)->Some_0 && all_nibbles(r->Some_0@),
-{
-    let chars = chars_of(text);
-    let (start, end) = trim_range(chars.as_slice(), false);
-    let urn = drop_all(chars.as_slice(), start, end, &['u', 'r', 'n', ':']);
-    let uuid = drop_all(urn.as_slice(), 0, urn.len(), &['u', 'u', 'i', 'd', ':']);
-    let (from, to) = trim_range(uuid.as_slice(), true);
-    proof {
-        assert(urn@.subrange(0, urn@.len() as int) =~= urn@);
-        assert(['u', 'r', 'n', ':']@ =~= seq!['u', 'r', 'n', ':']);
-        assert(['u', 'u', 'i', 'd', ':']@ =~= seq!['u', 'u', 'i', 'd', ':']);
-    }
-    let digits = nibbles_of(uuid.as_slice(), from, to);
-    proof {
-        if digits is Some {
-            lemma_digits_nibbles(text@);
-        }
-    }
-    digits
-}
-
-/// The bytes of 32 nibbles, two a byte (`bytes_of`): what [`Uuid::from_bytes`]
-/// holds.
-fn pack(n: &[u8; 32]) -> (b: [u8; 16])
-    requires
-        all_nibbles(n@),
-    ensures
-        b@ == bytes_of(n@),
-{
-    let mut b = [0u8; 16];
-    let mut i = 0;
-    while i < 16
-        invariant
-            i <= 16,
-            all_nibbles(n@),
-            forall|k: int| 0 <= k < i ==> #[trigger] b@[k] == bytes_of(n@)[k],
-        decreases 16 - i,
-    {
-        b[i] = n[2 * i] * 16 + n[2 * i + 1];
-        i += 1;
-    }
-    assert(b@ =~= bytes_of(n@));
-    b
-}
-
-/// The canonical form of 32 nibbles, as a `String`.
-fn canonical_string(n: &[u8; 32]) -> (out: String)
-    requires
-        all_nibbles(n@),
-    ensures
-        out@ == canonical_text(n@),
-{
-    let mut out = String::new();
-    let mut i = 0;
-    while i < 32
-        invariant
-            i <= 32,
-            all_nibbles(n@),
-            out@ == canonical_text(n@).take(if i <= 8 { i as int } else { char_at(i - 1) + 1 }),
-        decreases 32 - i,
-    {
-        let ghost before = out@;
-        if i == 8 || i == 12 || i == 16 || i == 20 {
-            out.push('-');
-        }
-        out.push(hex_digit_exec(n[i]));
-        proof {
-            let end = if i + 1 <= 8 { i + 1 } else { char_at(i as int) + 1 };
-            assert(digit_at(char_at(i as int)) == i);
-            assert(out@ =~= canonical_text(n@).take(end));
-        }
-        i += 1;
-    }
-    assert(canonical_text(n@).take(36) =~= canonical_text(n@));
-    out
-}
-
-/// `text`'s canonical form ([`parse`]): lower case, hyphenated.
-///
-/// Proved: `canonical_of` — every spelling [`parse`] reads has exactly one
-/// canonical form, which spells the same UUID (`lemma_canonical_idempotent`);
-/// two spellings name the same UUID exactly when their canonical forms are
-/// equal (`lemma_same_uuid`).
-pub fn canonical(text: &str) -> (r: Option<String>)
-    ensures
-        r is Some == canonical_of(text@) is Some,
-        r is Some ==> r->Some_0@ == canonical_of(text@)->Some_0,
-{
-    let digits = digits_of(text)?;
-    proof {
-        lemma_digits_nibbles(text@);
-    }
-    Some(canonical_string(&digits))
-}
-
-/// The digits of `text` when it is written `8-4-4-4-12`, in either case or,
-/// with `lower`, in lower case.
-fn shape(text: &str, lower: bool) -> (r: Option<[u8; 32]>)
-    ensures
-        r is Some == shaped(text@, lower),
-        r is Some ==> r->Some_0@ == shape_digits(text@) && all_nibbles(r->Some_0@),
-{
-    let ghost t = text@;
-    let mut out = [0u8; 32];
-    let mut chars = text.chars();
-    let mut j: usize = 0;
-    loop
-        invariant
-            t == text@,
-            j <= 36,
-            j <= t.len(),
-            chars.remaining() == t.skip(j as int),
-            forall|m: int|
-                0 <= m < j ==> if hyphen_at(m) {
-                    #[trigger] t[m] == '-'
-                } else {
-                    hex_value(t[m]) is Some && (lower ==> !('A' <= t[m] && t[m] <= 'F'))
-                        && out@[digit_at(m)] == hex_value(t[m])->Some_0
-                },
-        ensures
-            j == 36,
-            t.len() == 36,
-        decreases t.len() - j,
-    {
-        let Some(c) = chars.next() else {
-            if j < 36 {
-                return None;
-            }
-            assert(t.skip(j as int).len() == 0);
-            break;
-        };
-        assert(c == t[j as int]);
-        if j == 36 {
-            return None;
-        }
-        if j == 8 || j == 13 || j == 18 || j == 23 {
-            if c != '-' {
-                return None;
-            }
-        } else {
-            let value = nibble(c, lower)?;
-            let at = if j < 8 {
-                j
-            } else if j < 13 {
-                j - 1
-            } else if j < 18 {
-                j - 2
-            } else if j < 23 {
-                j - 3
-            } else {
-                j - 4
-            };
-            out[at] = value;
-        }
-        j += 1;
-    }
-    assert forall|i: int| 0 <= i < 32 implies #[trigger] out@[i] == shape_digits(t)[i] by {
-        assert(digit_at(char_at(i)) == i);
-        assert(!hyphen_at(char_at(i)));
-    }
-    assert(out@ =~= shape_digits(t));
-    assert forall|i: int| 0 <= i < 32 implies #[trigger] out@[i] < 16 by {
-        assert(!hyphen_at(char_at(i)));
-        lemma_hex(t[char_at(i)], 0);
-    }
-    Some(out)
-}
-
-/// Whether `text` is a UUID written `8-4-4-4-12`, hex digits in either case,
-/// nothing around it.
-pub fn is_hyphenated(text: &str) -> (r: bool)
-    ensures
-        r == shaped(text@, false),
-{
-    shape(text, false).is_some()
-}
-
-/// Whether `text` is a UUID in its canonical form: [`is_hyphenated`], in
-/// lower case.
-///
-/// Proved: exactly when [`canonical`] returns `text` itself.
-pub fn is_canonical(text: &str) -> (r: bool)
-    ensures
-        r == shaped(text@, true),
-        r == (canonical_of(text@) == Some(text@)),
-{
-    proof {
-        lemma_canonical_iff(text@);
-    }
-    shape(text, true).is_some()
 }
 
 } // verus!

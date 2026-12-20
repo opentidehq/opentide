@@ -13,27 +13,15 @@ use vstd::prelude::*;
 
 use super::sanitize_filename;
 
-verus! {
-
-/// `s` in lower case, as `str::to_lowercase` writes it: a function of the
-/// text, trusted (it holds Unicode's case mappings, which no proof here
-/// restates).
-pub uninterp spec fn fold(s: Seq<char>) -> Seq<char>;
-
 /// `s` in lower case.
-#[verifier::external_body]
-pub(crate) fn lowercase(s: &[char]) -> (r: Vec<char>)
-    ensures
-        r@ == fold(s@),
-{
-    s.iter().collect::<String>().to_lowercase().chars().collect()
-}
-
-/// A character with the Unicode `White_Space` property, as `char::is_whitespace` reads it.
-pub open spec fn is_ws(c: char) -> bool {
-    let v = c as u32;
-    (9 <= v <= 13) || v == 0x20 || v == 0x85 || v == 0xA0 || v == 0x1680 || (0x2000 <= v <= 0x200A)
-        || v == 0x2028 || v == 0x2029 || v == 0x202F || v == 0x205F || v == 0x3000
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == fold(s@))]
+pub(crate) fn lowercase(s: &[char]) -> Vec<char> {
+    s.iter()
+        .collect::<String>()
+        .to_lowercase()
+        .chars()
+        .collect()
 }
 
 /// Whether `c` is white space (`is_ws`).
@@ -41,64 +29,59 @@ pub open spec fn is_ws(c: char) -> bool {
     clippy::manual_range_contains,
     reason = "Verus reads comparisons, not RangeInclusive::contains"
 )]
-pub(crate) fn is_whitespace(c: char) -> (r: bool)
-    ensures
-        r == is_ws(c),
-{
+#[verus_spec(r => ensures r == is_ws(c))]
+pub(crate) fn is_whitespace(c: char) -> bool {
     let v = c as u32;
-    (9 <= v && v <= 13) || v == 0x20 || v == 0x85 || v == 0xA0 || v == 0x1680 || (0x2000 <= v
-        && v <= 0x200A) || v == 0x2028 || v == 0x2029 || v == 0x202F || v == 0x205F || v == 0x3000
-}
-
-/// A character a stem may start with: not white space (a blank stem) and not a dot (a hidden file).
-pub open spec fn visible(c: char) -> bool {
-    !is_ws(c) && c != '.'
-}
-
-/// Some name of `taken` is `x`.
-pub open spec fn taken_has(taken: Seq<Vec<char>>, x: Seq<char>) -> bool {
-    exists|i: int| 0 <= i < taken.len() && #[trigger] taken[i]@ == x
+    (9 <= v && v <= 13)
+        || v == 0x20
+        || v == 0x85
+        || v == 0xA0
+        || v == 0x1680
+        || (0x2000 <= v && v <= 0x200A)
+        || v == 0x2028
+        || v == 0x2029
+        || v == 0x202F
+        || v == 0x205F
+        || v == 0x3000
 }
 
 /// Whether `a` and `b` are the same characters.
-fn same_chars(a: &[char], b: &[char]) -> (r: bool)
-    ensures
-        r == (a@ == b@),
-{
+#[verus_spec(r => ensures r == (a@ == b@))]
+fn same_chars(a: &[char], b: &[char]) -> bool {
     if a.len() != b.len() {
         return false;
     }
     let mut i = 0;
-    while i < a.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             0 <= i <= a.len(),
             a.len() == b.len(),
             forall|j: int| 0 <= j < i ==> #[trigger] a@[j] == b@[j],
         decreases a.len() - i,
-    {
+    ))]
+    while i < a.len() {
         if a[i] != b[i] {
             return false;
         }
         i += 1;
     }
-    proof {
+    proof! {
         assert(a@ =~= b@);
     }
     true
 }
 
 /// Whether some name of `taken` is `x`.
-fn contains_name(taken: &[Vec<char>], x: &[char]) -> (r: bool)
-    ensures
-        r == taken_has(taken@, x@),
-{
+#[verus_spec(r => ensures r == taken_has(taken@, x@))]
+fn contains_name(taken: &[Vec<char>], x: &[char]) -> bool {
     let mut i = 0;
-    while i < taken.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             0 <= i <= taken.len(),
             forall|j: int| 0 <= j < i ==> #[trigger] taken@[j]@ != x@,
         decreases taken.len() - i,
-    {
+    ))]
+    while i < taken.len() {
         if same_chars(&taken[i], x) {
             return true;
         }
@@ -108,98 +91,88 @@ fn contains_name(taken: &[Vec<char>], x: &[char]) -> (r: bool)
 }
 
 /// The first position of `s` with a visible character, the end when none.
-fn first_visible(s: &[char]) -> (k: usize)
+#[verus_spec(k =>
     ensures
         k <= s.len(),
         forall|j: int| 0 <= j < k ==> !visible(#[trigger] s@[j]),
         k < s.len() ==> visible(s@[k as int]),
-{
+)]
+fn first_visible(s: &[char]) -> usize {
     let mut k = 0;
-    while k < s.len() && !is_visible(s[k])
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             0 <= k <= s.len(),
             forall|j: int| 0 <= j < k ==> !visible(#[trigger] s@[j]),
         decreases s.len() - k,
-    {
+    ))]
+    while k < s.len() && !is_visible(s[k]) {
         k += 1;
     }
     k
 }
 
 /// Whether `c` is visible: neither white space nor a dot.
-fn is_visible(c: char) -> (r: bool)
-    ensures
-        r == visible(c),
-{
+#[verus_spec(r => ensures r == visible(c))]
+fn is_visible(c: char) -> bool {
     c != '.' && !is_whitespace(c)
 }
 
 /// The characters of `s` from `from` on.
-fn copy_from(s: &[char], from: usize) -> (r: Vec<char>)
-    requires
-        from <= s.len(),
-    ensures
-        r@ == s@.skip(from as int),
-{
+#[verus_spec(r => requires from <= s.len(), ensures r@ == s@.skip(from as int))]
+fn copy_from(s: &[char], from: usize) -> Vec<char> {
     let mut r: Vec<char> = Vec::new();
     let mut i = from;
-    while i < s.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             from <= i <= s.len(),
             r@ == s@.subrange(from as int, i as int),
         decreases s.len() - i,
-    {
+    ))]
+    while i < s.len() {
         r.push(s[i]);
-        proof {
+        proof! {
             assert(s@.subrange(from as int, i as int + 1) =~= s@.subrange(from as int, i as int).push(s@[i as int]));
         }
         i += 1;
     }
-    proof {
+    proof! {
         assert(s@.subrange(from as int, s.len() as int) =~= s@.skip(from as int));
     }
     r
 }
 
 /// `base`, a space and `tail`.
-fn spaced(base: &[char], tail: &[char]) -> (r: Vec<char>)
-    ensures
-        r@ == base@ + seq![' '] + tail@,
-{
+#[verus_spec(r => ensures r@ == base@ + seq![' '] + tail@)]
+fn spaced(base: &[char], tail: &[char]) -> Vec<char> {
     let mut r: Vec<char> = Vec::new();
     r.extend_from_slice(base);
     r.push(' ');
     r.extend_from_slice(tail);
-    proof {
+    proof! {
         assert(r@ =~= base@ + seq![' '] + tail@);
     }
     r
 }
 
 /// The decimal digits of `n`.
+#[verus_verify]
 #[expect(clippy::cast_possible_truncation, reason = "a remainder of ten")]
-fn digits(n: usize) -> (r: Vec<char>) {
+fn digits(n: usize) -> Vec<char> {
     let mut reversed: Vec<char> = Vec::new();
     let mut rest = n;
     if rest == 0 {
         reversed.push('0');
     }
-    while rest > 0
-        invariant
-            true,
-        decreases rest,
-    {
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant true, decreases rest))]
+    while rest > 0 {
         let digit = (rest % 10) as u8;
         reversed.push((b'0' + digit) as char);
         rest /= 10;
     }
     let mut r: Vec<char> = Vec::new();
     let mut i = reversed.len();
-    while i > 0
-        invariant
-            0 <= i <= reversed.len(),
-        decreases i,
-    {
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant 0 <= i <= reversed.len(), decreases i))]
+    while i > 0 {
         i -= 1;
         r.push(reversed[i]);
     }
@@ -216,13 +189,18 @@ fn digits(n: usize) -> (r: Vec<char>) {
     clippy::vec_init_then_push,
     reason = "Verus has no vec! of characters to put here"
 )]
-pub(crate) fn unique_stem_chars(stem: &[char], short: &[char], taken: &[Vec<char>]) -> (r: Option<Vec<char>>)
+#[verus_spec(r =>
     ensures
         r is Some ==> r->Some_0@.len() > 0 && visible(r->Some_0@[0]) && !taken_has(
             taken@,
             fold(r->Some_0@),
         ),
-{
+)]
+pub(crate) fn unique_stem_chars(
+    stem: &[char],
+    short: &[char],
+    taken: &[Vec<char>],
+) -> Option<Vec<char>> {
     let k = first_visible(stem);
     let base: Vec<char> = if k < stem.len() {
         copy_from(stem, k)
@@ -234,7 +212,7 @@ pub(crate) fn unique_stem_chars(stem: &[char], short: &[char], taken: &[Vec<char
         rule.push('e');
         rule
     };
-    proof {
+    proof! {
         if k < stem.len() {
             assert(base@[0] == stem@[k as int]);
         }
@@ -253,13 +231,14 @@ pub(crate) fn unique_stem_chars(stem: &[char], short: &[char], taken: &[Vec<char
     // `taken` holds fewer names than this range: one is free (the counter
     // names differ), so the end of the range is never met.
     let mut n: usize = 2;
-    while n - 2 <= taken.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             2 <= n,
             base@.len() > 0,
             visible(base@[0]),
         decreases taken.len() + 3 - n,
-    {
+    ))]
+    while n - 2 <= taken.len() {
         let candidate = spaced(&base, &digits(n));
         let name = lowercase(&candidate);
         if !contains_name(taken, &name) {
@@ -273,45 +252,20 @@ pub(crate) fn unique_stem_chars(stem: &[char], short: &[char], taken: &[Vec<char
     None
 }
 
-/// No two names of `names` are the same.
-pub open spec fn distinct(names: Seq<Seq<char>>) -> bool {
-    forall|i: int, j: int|
-        0 <= i < names.len() && 0 <= j < names.len() && i != j ==> #[trigger] names[i] != #[trigger] names[j]
-}
-
-/// The characters of each name of `names`.
-pub open spec fn views(names: Seq<Vec<char>>) -> Seq<Seq<char>> {
-    names.map_values(|name: Vec<char>| name@)
-}
-
 /// The lowercase names of the files a run planned, each once: the import's
 /// plans (`extract::plan`) add the name of each stem they give a file.
+#[verus_verify]
 pub struct Names {
     names: Vec<Vec<char>>,
 }
 
-impl View for Names {
-    type V = Seq<Seq<char>>;
-
-    closed spec fn view(&self) -> Seq<Seq<char>> {
-        views(self.names@)
-    }
-}
-
+#[verus_verify]
 impl Names {
-    /// No two names are the same.
-    #[verifier::type_invariant]
-    spec fn wf(self) -> bool {
-        distinct(views(self.names@))
-    }
-
     /// No names.
-    pub fn new() -> (r: Self)
-        ensures
-            r@ == Seq::<Seq<char>>::empty(),
-    {
+    #[verus_spec(r => ensures r@ == Seq::<Seq<char>>::empty())]
+    pub fn new() -> Self {
         let names: Vec<Vec<char>> = Vec::new();
-        proof {
+        proof! {
             assert(views(names@) =~= Seq::<Seq<char>>::empty());
         }
         Names { names }
@@ -319,15 +273,16 @@ impl Names {
 
     /// The stem for a rule named `stem` (as `unique_stem_chars`), its
     /// lowercase name added: within a run, no two files share a stem.
-    pub(crate) fn claim_chars(self, stem: &[char], short: &[char]) -> (r: (Self, Option<Vec<char>>))
+    #[verus_spec(r =>
         ensures
             distinct(self@),
             distinct(r.0@),
             r.1 is Some ==> r.0@ == self@.push(fold(r.1->Some_0@)) && r.1->Some_0@.len() > 0
                 && visible(r.1->Some_0@[0]),
             r.1 is None ==> r.0@ == self@,
-    {
-        proof {
+    )]
+    pub(crate) fn claim_chars(self, stem: &[char], short: &[char]) -> (Self, Option<Vec<char>>) {
+        proof! {
             use_type_invariant(&self);
         }
         let mut names = self.names;
@@ -335,9 +290,9 @@ impl Names {
         match found {
             Some(found) => {
                 let name = lowercase(&found);
-                let ghost before = names@;
+                proof_decl! { let ghost before = names@; }
                 names.push(name);
-                proof {
+                proof! {
                     let x = fold(found@);
                     assert(views(names@) =~= views(before).push(x));
                     assert forall|i: int| 0 <= i < before.len() implies #[trigger] views(before)[i] != x by {
@@ -359,9 +314,61 @@ impl Names {
                     }
                 }
                 (Names { names }, Some(found))
-            },
+            }
             None => (Names { names }, None),
         }
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// `s` in lower case, as `str::to_lowercase` writes it: a function of the
+/// text, trusted (it holds Unicode's case mappings, which no proof here
+/// restates).
+pub uninterp spec fn fold(s: Seq<char>) -> Seq<char>;
+
+/// A character with the Unicode `White_Space` property, as `char::is_whitespace` reads it.
+pub open spec fn is_ws(c: char) -> bool {
+    let v = c as u32;
+    (9 <= v <= 13) || v == 0x20 || v == 0x85 || v == 0xA0 || v == 0x1680 || (0x2000 <= v <= 0x200A)
+        || v == 0x2028 || v == 0x2029 || v == 0x202F || v == 0x205F || v == 0x3000
+}
+
+/// A character a stem may start with: not white space (a blank stem) and not a dot (a hidden file).
+pub open spec fn visible(c: char) -> bool {
+    !is_ws(c) && c != '.'
+}
+
+/// Some name of `taken` is `x`.
+pub open spec fn taken_has(taken: Seq<Vec<char>>, x: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < taken.len() && #[trigger] taken[i]@ == x
+}
+
+/// No two names of `names` are the same.
+pub open spec fn distinct(names: Seq<Seq<char>>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < names.len() && 0 <= j < names.len() && i != j ==> #[trigger] names[i] != #[trigger] names[j]
+}
+
+/// The characters of each name of `names`.
+pub open spec fn views(names: Seq<Vec<char>>) -> Seq<Seq<char>> {
+    names.map_values(|name: Vec<char>| name@)
+}
+
+impl View for Names {
+    type V = Seq<Seq<char>>;
+
+    closed spec fn view(&self) -> Seq<Seq<char>> {
+        views(self.names@)
+    }
+}
+
+impl Names {
+    /// No two names are the same.
+    #[verifier::type_invariant]
+    spec fn wf(self) -> bool {
+        distinct(views(self.names@))
     }
 }
 

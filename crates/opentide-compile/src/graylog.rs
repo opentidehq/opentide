@@ -44,61 +44,22 @@ pub const PLATFORM: &str = "graylog";
 /// The platform's display name, in a failure's message.
 pub const DISPLAY: &str = "Graylog";
 
-verus! {
-
 /// `major.minor.patch` of a Graylog server.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Version(pub u64, pub u64, pub u64);
 
-/// `a` is an older release than `b`: the major versions, then the minor
-/// ones, then the patch levels, each as a number.
-pub open spec fn older(a: Version, b: Version) -> bool {
-    a.0 < b.0 || (a.0 == b.0 && (a.1 < b.1 || (a.1 == b.1 && a.2 < b.2)))
-}
-
-/// How `a` and `b` order: by release.
-pub open spec fn order(a: Version, b: Version) -> Ordering {
-    if older(a, b) {
-        Ordering::Less
-    } else if a == b {
-        Ordering::Equal
-    } else {
-        Ordering::Greater
-    }
-}
-
-// The order's specification: erased with the ghost code from a normal build.
-#[cfg(verus_keep_ghost)]
-impl PartialOrdSpecImpl for Version {
-    open spec fn obeys_partial_cmp_spec() -> bool {
-        true
-    }
-
-    open spec fn partial_cmp_spec(&self, other: &Self) -> Option<Ordering> {
-        Some(order(*self, *other))
-    }
-}
-
-#[cfg(verus_keep_ghost)]
-impl OrdSpecImpl for Version {
-    open spec fn obeys_cmp_spec() -> bool {
-        true
-    }
-
-    open spec fn cmp_spec(&self, other: &Self) -> Ordering {
-        order(*self, *other)
-    }
-}
-
+#[verus_verify]
 impl PartialOrd for Version {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
+#[verus_verify]
 impl Ord for Version {
     /// The major versions, then the minor ones, then the patch levels.
-    fn cmp(&self, other: &Self) -> (r: Ordering) {
+    fn cmp(&self, other: &Self) -> Ordering {
         match self.0.cmp(&other.0) {
             Ordering::Equal => match self.1.cmp(&other.1) {
                 Ordering::Equal => self.2.cmp(&other.2),
@@ -108,8 +69,6 @@ impl Ord for Version {
         }
     }
 }
-
-} // verus!
 
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -164,61 +123,40 @@ pub const DEFINITIONS_PATH: &str = "/api/events/definitions";
 /// The query check.
 pub const VALIDATE_PATH: &str = "/api/search/validate";
 
-verus! {
-
 /// The first version of each line not affected by GHSA-j769-9gv9-65gr.
+#[verus_verify]
 pub const FIXED_VERSIONS: [Version; 3] = [Version(6, 3, 12), Version(7, 0, 16), Version(7, 1, 12)];
 
+#[verus_verify]
 const V7_0: Version = Version(7, 0, 0);
+#[verus_verify]
 const V7_1: Version = Version(7, 1, 0);
+#[verus_verify]
 const V7_2: Version = Version(7, 2, 0);
 
 /// The definition fields a version takes only from a release on: below it,
 /// [`compile_definition`] leaves them out and Graylog would drop them.
 // The releases are written out rather than `V7_1` and `V7_2`: the specs
 // read this public table, and Verus refuses a private constant in it.
+#[verus_verify]
 pub const FIELDS_SINCE: [(&str, Version); 3] = [
     ("event_summary_template", Version(7, 1, 0)),
     ("tags", Version(7, 2, 0)),
     ("tactics_techniques", Version(7, 2, 0)),
 ];
 
-/// The release `field` comes with, looking from entry `from` of
-/// [`FIELDS_SINCE`] on: the first entry that names it.
-pub open spec fn since_from(field: Seq<char>, from: int) -> Option<Version>
-    decreases 3 - from,
-{
-    if from < 0 || from >= 3 {
-        None
-    } else if FIELDS_SINCE[from].0@ == field {
-        Some(FIELDS_SINCE[from].1)
-    } else {
-        since_from(field, from + 1)
-    }
-}
-
-/// Whether a server of `version` takes `field`: from its release on, and
-/// always for a field the table does not name.
-pub open spec fn takes_spec(version: Version, field: Seq<char>) -> bool {
-    match since_from(field, 0) {
-        Some(since) => !older(version, since),
-        None => true,
-    }
-}
-
 /// Whether a server of `version` takes the definition field `field`
 /// ([`FIELDS_SINCE`]); a field the table does not name, every version takes.
-pub fn takes(version: Version, field: &str) -> (r: bool)
-    ensures
-        r == takes_spec(version, field@),
-{
+#[verus_spec(r => ensures r == takes_spec(version, field@))]
+pub fn takes(version: Version, field: &str) -> bool {
     let mut i = 0;
-    while i < 3
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             0 <= i <= 3,
             since_from(field@, 0) == since_from(field@, i as int),
         decreases 3 - i,
-    {
+    ))]
+    while i < 3 {
         let (name, since) = FIELDS_SINCE[i];
         if name == field {
             return version >= since;
@@ -228,20 +166,10 @@ pub fn takes(version: Version, field: &str) -> (r: bool)
     true
 }
 
-/// A newer server takes whatever an older one does: `takes` is monotone in
-/// the version, for every field.
-pub proof fn lemma_takes_monotone(older_version: Version, newer: Version, field: Seq<char>)
-    requires
-        !older(newer, older_version),
-        takes_spec(older_version, field),
-    ensures
-        takes_spec(newer, field),
-{
-}
-
 /// The number the ASCII digits at `text[start..end]` write, when it fits a
 /// `u64`.
-fn number(text: &[u8], start: usize, end: usize) -> (r: Option<u64>)
+#[expect(clippy::question_mark, reason = "the `else` arm carries a proof")]
+#[verus_spec(r =>
     requires
         start <= end <= text@.len(),
         forall|j: int| start <= j < end ==> is_digit(#[trigger] text@[j]),
@@ -251,31 +179,33 @@ fn number(text: &[u8], start: usize, end: usize) -> (r: Option<u64>)
         } else {
             None
         },
-{
-    let ghost digits = text@.subrange(start as int, end as int);
+)]
+fn number(text: &[u8], start: usize, end: usize) -> Option<u64> {
+    proof_decl! { let ghost digits = text@.subrange(start as int, end as int); }
     let mut value: u64 = 0;
     let mut k = start;
-    while k < end
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             start <= k <= end <= text@.len(),
             digits == text@.subrange(start as int, end as int),
             forall|j: int| start <= j < end ==> is_digit(#[trigger] text@[j]),
             value == decimal(digits.take(k - start)),
         decreases end - k,
-    {
+    ))]
+    while k < end {
         let d = u64::from(text[k] - b'0');
-        proof {
+        proof! {
             assert(digits.take(k - start + 1).drop_last() == digits.take(k - start));
             assert(digits.take(k - start + 1).last() == text@[k as int]);
         }
         let Some(next) = value.checked_mul(10) else {
-            proof {
+            proof! {
                 lemma_prefix_at_most(digits, (k - start + 1) as int);
             }
             return None;
         };
         let Some(next) = next.checked_add(d) else {
-            proof {
+            proof! {
                 lemma_prefix_at_most(digits, (k - start + 1) as int);
             }
             return None;
@@ -283,104 +213,39 @@ fn number(text: &[u8], start: usize, end: usize) -> (r: Option<u64>)
         value = next;
         k += 1;
     }
-    assert(digits.take(digits.len() as int) == digits);
+    proof! { assert(digits.take(digits.len() as int) == digits); }
     Some(value)
 }
 
-/// Digits read as far as `k`, a prefix of all of them, are at most their
-/// number.
-proof fn lemma_prefix_at_most(digits: Seq<u8>, k: int)
-    requires
-        0 <= k <= digits.len(),
-    ensures
-        decimal(digits.take(k)) <= decimal(digits),
-    decreases digits.len(),
-{
-    if k < digits.len() {
-        assert(digits.drop_last().take(k) == digits.take(k));
-        lemma_prefix_at_most(digits.drop_last(), k);
-    } else {
-        assert(digits.take(k) == digits);
-    }
-}
-
 /// The end of the run of ASCII digits that starts at `text[from]`.
-fn run_end(text: &[u8], from: usize) -> (end: usize)
+#[verus_spec(end =>
     requires
         from <= text@.len(),
     ensures
         from <= end <= text@.len(),
         forall|j: int| from <= j < end ==> is_digit(#[trigger] text@[j]),
         end < text@.len() ==> !is_digit(text@[end as int]),
-{
+)]
+fn run_end(text: &[u8], from: usize) -> usize {
     let mut end = from;
-    while end < text.len() && text[end] >= b'0' && text[end] <= b'9'
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             from <= end <= text@.len(),
             forall|j: int| from <= j < end ==> is_digit(#[trigger] text@[j]),
         decreases text.len() - end,
-    {
+    ))]
+    while end < text.len() && text[end] >= b'0' && text[end] <= b'9' {
         end += 1;
     }
     end
 }
 
-/// The version `text` starts with: `major.minor`, or `major.minor.patch`
-/// when a `.` and digits follow; ASCII digits within `u64`, and anything
-/// may come after (`6.3.5+eaa4b5d`). `None` for any other start.
-pub open spec fn read_version(text: Seq<u8>) -> Option<Version> {
-    let a = digits_at(text, 0);
-    let b0 = a + 1;
-    let b = digits_at(text, b0);
-    let c0 = b0 + b + 1;
-    let c = digits_at(text, c0);
-    if a == 0 || !(a < text.len() && text[a] == 0x2E) || b == 0 {
-        None
-    } else {
-        match (number_at(text, 0, a), number_at(text, b0, b0 + b)) {
-            (Some(major), Some(minor)) => {
-                if b0 + b < text.len() && text[b0 + b] == 0x2E && c > 0 {
-                    match number_at(text, c0, c0 + c) {
-                        Some(patch) => Some(Version(major, minor, patch)),
-                        None => None,
-                    }
-                } else {
-                    Some(Version(major, minor, 0))
-                }
-            },
-            _ => None,
-        }
-    }
-}
-
-/// The number of ASCII digits in a row from `text[from]`.
-pub open spec fn digits_at(text: Seq<u8>, from: int) -> int
-    decreases text.len() - from,
-{
-    if 0 <= from < text.len() && is_digit(text[from]) {
-        1 + digits_at(text, from + 1)
-    } else {
-        0
-    }
-}
-
-/// The value of `text[start..end]` when it is within `u64`.
-pub open spec fn number_at(text: Seq<u8>, start: int, end: int) -> Option<u64> {
-    if decimal(text.subrange(start, end)) <= u64::MAX {
-        Some(decimal(text.subrange(start, end)) as u64)
-    } else {
-        None
-    }
-}
-
 /// `read_version` over bytes: no `str` method, no panic, whatever the
 /// server sent.
-pub fn parse_version_bytes(text: &[u8]) -> (r: Option<Version>)
-    ensures
-        r == read_version(text@),
-{
+#[verus_spec(r => ensures r == read_version(text@))]
+pub fn parse_version_bytes(text: &[u8]) -> Option<Version> {
     let a = run_end(text, 0);
-    proof {
+    proof! {
         lemma_run(text@, 0, a as int);
     }
     if a == 0 || a >= text.len() || text[a] != b'.' {
@@ -388,7 +253,7 @@ pub fn parse_version_bytes(text: &[u8]) -> (r: Option<Version>)
     }
     let b0 = a + 1;
     let b1 = run_end(text, b0);
-    proof {
+    proof! {
         lemma_run(text@, b0 as int, b1 as int);
     }
     if b1 == b0 {
@@ -399,7 +264,7 @@ pub fn parse_version_bytes(text: &[u8]) -> (r: Option<Version>)
     if b1 < text.len() && text[b1] == b'.' {
         let c0 = b1 + 1;
         let c1 = run_end(text, c0);
-        proof {
+        proof! {
             lemma_run(text@, c0 as int, c1 as int);
         }
         if c1 > c0 {
@@ -410,44 +275,20 @@ pub fn parse_version_bytes(text: &[u8]) -> (r: Option<Version>)
     Some(Version(major, minor, 0))
 }
 
-/// A run of digits ending at `end`, from `from`, is `digits_at` long.
-proof fn lemma_run(text: Seq<u8>, from: int, end: int)
-    requires
-        0 <= from <= end <= text.len(),
-        forall|j: int| from <= j < end ==> is_digit(#[trigger] text[j]),
-        end < text.len() ==> !is_digit(text[end]),
-    ensures
-        digits_at(text, from) == end - from,
-    decreases end - from,
-{
-    if from < end {
-        lemma_run(text, from + 1, end);
-    }
-}
-
-/// Whether `version` is below the fix of its line: a fixed release exists
-/// on its `major.minor` and is newer.
-pub open spec fn vulnerable(version: Version) -> bool {
-    exists|i: int|
-        0 <= i < 3 && (#[trigger] FIXED_VERSIONS[i]).0 == version.0 && FIXED_VERSIONS[i].1
-            == version.1 && older(version, FIXED_VERSIONS[i])
-}
-
 /// Whether `version` is affected by the access-token revocation flaw
 /// (GHSA-j769-9gv9-65gr): below the fix of its line.
-pub fn is_vulnerable(version: Version) -> (r: bool)
-    ensures
-        r == vulnerable(version),
-{
+#[verus_spec(r => ensures r == vulnerable(version))]
+pub fn is_vulnerable(version: Version) -> bool {
     let mut i = 0;
-    while i < 3
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             0 <= i <= 3,
             forall|j: int|
                 0 <= j < i ==> !((#[trigger] FIXED_VERSIONS[j]).0 == version.0
                     && FIXED_VERSIONS[j].1 == version.1 && older(version, FIXED_VERSIONS[j])),
         decreases 3 - i,
-    {
+    ))]
+    while i < 3 {
         let fixed = FIXED_VERSIONS[i];
         if fixed.0 == version.0 && fixed.1 == version.1 && version < fixed {
             return true;
@@ -456,8 +297,6 @@ pub fn is_vulnerable(version: Version) -> (r: bool)
     }
     false
 }
-
-} // verus!
 
 /// `(major, minor, patch)` of a `GET /api/` version (`6.3.5+eaa4b5d`):
 /// leading blanks, then `major.minor[.patch]`; `None` when it is not one
@@ -637,29 +476,484 @@ pub fn derive_priority(label: Option<&str>, version: Version) -> i64 {
     }
 }
 
-verus! {
-
 /// The most tags a definition takes.
+#[verus_verify]
 pub const MAX_TAGS: usize = 64;
 /// The longest tag.
+#[verus_verify]
 pub const MAX_TAG_LENGTH: usize = 128;
+
+/// The lower-case mapping of `c`, a character outside ASCII: the standard
+/// library's, which yields one character or more (the trusted step of the
+/// tag proofs, `docs/internal/proofs.md`).
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == lowercase_of(c), r@.len() >= 1)]
+fn lowercase(c: char) -> Vec<char> {
+    c.to_lowercase().collect()
+}
+
+/// `text` lower-cased, as one list of characters.
+#[verus_spec(out => ensures out@ == lowered(text@), out@.len() >= text@.len())]
+fn lower(text: &str) -> Vec<char> {
+    let mut out: Vec<char> = Vec::new();
+    proof_decl! { let ghost mut read: Seq<char> = Seq::empty(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            read == iter.history(),
+            out@ == lowered(read),
+            out@.len() >= read.len(),
+    ))]
+    for c in text.chars() {
+        proof_decl! { let ghost before = read; }
+        proof! {
+            assert(before.push(c).drop_last() =~= before);
+            assert(before.push(c).last() == c);
+            read = before.push(c);
+        }
+        if c.is_ascii() {
+            out.push(c.to_ascii_lowercase());
+        } else {
+            let more = lowercase(c);
+            let mut k = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    0 <= k <= more@.len(),
+                    more@ == lowercase_of(c),
+                    out@ == lowered(before) + more@.take(k as int),
+                decreases more.len() - k,
+            ))]
+            while k < more.len() {
+                out.push(more[k]);
+                proof! {
+                    assert(more@.take(k as int + 1) =~= more@.take(k as int).push(more@[k as int]));
+                    assert(lowered(before) + more@.take(k as int + 1) =~= (lowered(before)
+                        + more@.take(k as int)).push(more@[k as int]));
+                }
+                k += 1;
+            }
+            proof! {
+                assert(more@.take(more@.len() as int) =~= more@);
+            }
+        }
+    }
+    proof! {
+        assert(read =~= text@);
+    }
+    out
+}
+
+/// `chars` with each character outside the tag set as `-`, the first
+/// [`MAX_TAG_LENGTH`] of them.
+#[verus_spec(r =>
+    ensures
+        r@ == capped(chars@.map_values(|c: char| tag_char(c))),
+        r@.len() <= MAX_TAG_LENGTH,
+        chars@.len() > 0 ==> r@.len() > 0,
+        forall|i: int| 0 <= i < r@.len() ==> in_tag_set(#[trigger] r@[i]),
+)]
+fn tag_text(chars: &[char]) -> String {
+    let mut out = String::new();
+    let mut n: usize = 0;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= chars@.len(),
+            out@ == capped(chars@.take(i as int).map_values(|c: char| tag_char(c))),
+            n == out@.len(),
+            i > 0 ==> n > 0,
+            forall|j: int| 0 <= j < out@.len() ==> in_tag_set(#[trigger] out@[j]),
+        decreases chars.len() - i,
+    ))]
+    while i < chars.len() {
+        let c = chars[i];
+        let m = if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.' || c == '-'
+        {
+            c
+        } else {
+            '-'
+        };
+        proof! {
+            let mapped = chars@.take(i as int).map_values(|c: char| tag_char(c));
+            assert(chars@.take(i as int + 1).map_values(|c: char| tag_char(c)) =~= mapped.push(m));
+            lemma_capped_push(mapped, m);
+        }
+        if n < MAX_TAG_LENGTH {
+            out.push(m);
+            n += 1;
+        }
+        i += 1;
+    }
+    proof! {
+        assert(chars@.take(chars@.len() as int) =~= chars@);
+    }
+    out
+}
+
+/// Lower-cased, any character outside `[a-z0-9_.-]` as `-`, cut at 128
+/// characters (`normalise_tag`): `tag_norm` of the text, so every tag holds
+/// the characters of the set only, at most [`MAX_TAG_LENGTH`] of them, and
+/// some when the text holds any.
+#[verus_spec(r =>
+    ensures
+        r@ == tag_norm(tag@),
+        r@.len() <= MAX_TAG_LENGTH,
+        tag@.len() > 0 ==> r@.len() > 0,
+        forall|i: int| 0 <= i < r@.len() ==> in_tag_set(#[trigger] r@[i]),
+)]
+pub fn normalise_tag(tag: &str) -> String {
+    let chars = lower(tag);
+    tag_text(&chars)
+}
+
+/// Whether `tags` holds `tag`.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < tags@.len() && (#[trigger] tags@[i])@ == tag@,
+)]
+fn holds(tags: &[String], tag: &String) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= tags@.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] tags@[j])@ != tag@,
+        decreases tags.len() - i,
+    ))]
+    while i < tags.len() {
+        if tags[i] == *tag {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// `tag` added to `tags` when it is a tag, is not listed and there is room:
+/// what a tag of the tenant, or an identity tag, gets.
+#[expect(clippy::needless_else, reason = "the `else` arm carries a proof")]
+#[verus_spec(
+    requires
+        tags_ok(old(tags)@),
+        tag@.len() <= MAX_TAG_LENGTH,
+        forall|i: int| 0 <= i < tag@.len() ==> in_tag_set(#[trigger] tag@[i]),
+    ensures
+        tags_ok(final(tags)@),
+        final(tags)@.len() == old(tags)@.len() || final(tags)@.len() == old(tags)@.len() + 1,
+        forall|x: Seq<char>|
+            lists(final(tags)@, x) == (lists(old(tags)@, x) || (x == tag@ && tag@.len() > 0
+                && old(tags)@.len() < MAX_TAGS)),
+        tag@.len() > 0 && old(tags)@.len() < MAX_TAGS ==> lists(final(tags)@, tag@),
+        old(tags)@.len() <= MAX_TAGS ==> final(tags)@.len() <= MAX_TAGS,
+        final(tags)@.len() == old(tags)@.len() + 1 ==> !lists(old(tags)@, tag@),
+        final(tags)@ == old(tags)@ || final(tags)@ == old(tags)@.push(tag),
+)]
+fn add_tag(tags: &mut Vec<String>, tag: String) {
+    let room = tags.len() < MAX_TAGS;
+    let nonempty = !tag.is_empty();
+    let listed = holds(tags, &tag);
+    if room && nonempty && !listed {
+        proof! {
+            assert(tag_ok(tag@));
+            lemma_push_ok(tags@, tag);
+            assert forall|x: Seq<char>| #[trigger] lists(tags@.push(tag), x) == (lists(tags@, x) || (
+            x == tag@ && tag@.len() > 0 && tags@.len() < MAX_TAGS)) by {
+                lemma_lists_push(tags@, tag, x);
+            }
+            lemma_lists_push(tags@, tag, tag@);
+        }
+        tags.push(tag);
+    } else {
+        proof! {
+            assert forall|x: Seq<char>| lists(tags@, x) == (lists(tags@, x) || (x == tag@ && tag@.len()
+                > 0 && tags@.len() < MAX_TAGS)) by {
+                if x == tag@ && tag@.len() > 0 && tags@.len() < MAX_TAGS {
+                    assert(listed);
+                    assert(lists(tags@, tag@));
+                }
+            }
+        }
+    }
+}
+
+/// `opentide`, `opentide.<uuid>`, block tags, tenant tags; normalised,
+/// unique, at most 64 (`derive_tags`). The two identity tags, which the
+/// connector finds the definition by, come first, so they always have room
+/// (#2596) and a block's own `opentide` or `opentide.<other-uuid>` tag never
+/// stands where the connector reads this rule's (#2655). Whatever the block
+/// and the tenant list: the list is at most [`MAX_TAGS`] long, holds no tag
+/// twice, each tag is `[a-z0-9_.-]{1,128}`, it starts with `opentide` and,
+/// right after it, `opentide.<uuid>` (as `normalise_tag` writes them; the
+/// two always differ, `lemma_identity_differs`).
+#[verus_spec(tags =>
+    ensures
+        tags@.len() <= MAX_TAGS,
+        tags_ok(tags@),
+        tags@.len() >= 2,
+        tags@[0]@ == tag_norm("opentide"@),
+        tags@[1]@ == tag_norm("opentide."@ + uuid@),
+        lists(tags@, tag_norm("opentide"@)),
+        lists(tags@, tag_norm("opentide."@ + uuid@)),
+)]
+pub fn tags_kernel(uuid: &str, block_tags: &[String], tenant_tags: &[String]) -> Vec<String> {
+    let mut dotted = "opentide.".to_owned();
+    dotted.push_str(uuid);
+    let first = normalise_tag("opentide");
+    let second = normalise_tag(&dotted);
+    proof! {
+        reveal_strlit("opentide");
+        reveal_strlit("opentide.");
+        assert("opentide"@.len() > 0);
+        assert(dotted@ == "opentide."@ + uuid@);
+        assert(dotted@.len() > 0);
+        lemma_identity_differs(uuid@);
+        assert(tag_ok(first@));
+        assert(tag_ok(second@));
+    }
+    let mut tags: Vec<String> = Vec::new();
+    add_tag(&mut tags, first);
+    proof_decl! { let ghost after_first = tags@; }
+    add_tag(&mut tags, second);
+    proof! {
+        assert(lists(after_first, tag_norm("opentide"@)));
+        assert(after_first.len() == 1);
+        assert(tags@.len() == 2) by {
+            if tags@.len() == 1 {
+                assert(lists(after_first, tag_norm("opentide."@ + uuid@)));
+                let i = choose|i: int|
+                    0 <= i < after_first.len() && (#[trigger] after_first[i])@ == tag_norm(
+                        "opentide."@ + uuid@,
+                    );
+                assert(i == 0);
+            }
+        }
+    }
+    proof_decl! { let ghost head = tags@; }
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= k <= block_tags@.len(),
+            tags_ok(tags@),
+            tags@.len() <= MAX_TAGS,
+            tags@.len() >= 2,
+            tags@[0] == head[0],
+            tags@[1] == head[1],
+        decreases block_tags.len() - k,
+    ))]
+    while k < block_tags.len() {
+        let tag = normalise_tag(&block_tags[k]);
+        proof_decl! { let ghost before = tags@; }
+        add_tag(&mut tags, tag);
+        proof! {
+            if tags@.len() == before.len() + 1 {
+                assert(tags@ == before.push(tag));
+            } else {
+                assert(tags@ == before);
+            }
+        }
+        k += 1;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= tenant_tags@.len(),
+            tags_ok(tags@),
+            tags@.len() <= MAX_TAGS,
+            tags@.len() >= 2,
+            tags@[0] == head[0],
+            tags@[1] == head[1],
+        decreases tenant_tags.len() - i,
+    ))]
+    while i < tenant_tags.len() {
+        let tag = normalise_tag(&tenant_tags[i]);
+        proof_decl! { let ghost before = tags@; }
+        add_tag(&mut tags, tag);
+        proof! {
+            if tags@.len() == before.len() + 1 {
+                assert(tags@ == before.push(tag));
+            } else {
+                assert(tags@ == before);
+            }
+        }
+        i += 1;
+    }
+    proof! {
+        assert(tags@[0]@ == tag_norm("opentide"@));
+        assert(lists(tags@, tag_norm("opentide"@)));
+        assert(lists(tags@, tag_norm("opentide."@ + uuid@))) by {
+            assert(tags@[1]@ == tag_norm("opentide."@ + uuid@));
+        }
+    }
+    tags
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// `a` is an older release than `b`: the major versions, then the minor
+/// ones, then the patch levels, each as a number.
+pub open spec fn older(a: Version, b: Version) -> bool {
+    a.0 < b.0 || (a.0 == b.0 && (a.1 < b.1 || (a.1 == b.1 && a.2 < b.2)))
+}
+
+/// How `a` and `b` order: by release.
+pub open spec fn order(a: Version, b: Version) -> Ordering {
+    if older(a, b) {
+        Ordering::Less
+    } else if a == b {
+        Ordering::Equal
+    } else {
+        Ordering::Greater
+    }
+}
+
+// The order's specification: erased with the ghost code from a normal build.
+#[cfg(verus_keep_ghost)]
+impl PartialOrdSpecImpl for Version {
+    open spec fn obeys_partial_cmp_spec() -> bool {
+        true
+    }
+
+    open spec fn partial_cmp_spec(&self, other: &Self) -> Option<Ordering> {
+        Some(order(*self, *other))
+    }
+}
+
+#[cfg(verus_keep_ghost)]
+impl OrdSpecImpl for Version {
+    open spec fn obeys_cmp_spec() -> bool {
+        true
+    }
+
+    open spec fn cmp_spec(&self, other: &Self) -> Ordering {
+        order(*self, *other)
+    }
+}
+
+/// The release `field` comes with, looking from entry `from` of
+/// [`FIELDS_SINCE`] on: the first entry that names it.
+pub open spec fn since_from(field: Seq<char>, from: int) -> Option<Version>
+    decreases 3 - from,
+{
+    if from < 0 || from >= 3 {
+        None
+    } else if FIELDS_SINCE[from].0@ == field {
+        Some(FIELDS_SINCE[from].1)
+    } else {
+        since_from(field, from + 1)
+    }
+}
+
+/// Whether a server of `version` takes `field`: from its release on, and
+/// always for a field the table does not name.
+pub open spec fn takes_spec(version: Version, field: Seq<char>) -> bool {
+    match since_from(field, 0) {
+        Some(since) => !older(version, since),
+        None => true,
+    }
+}
+
+/// A newer server takes whatever an older one does: `takes` is monotone in
+/// the version, for every field.
+pub proof fn lemma_takes_monotone(older_version: Version, newer: Version, field: Seq<char>)
+    requires
+        !older(newer, older_version),
+        takes_spec(older_version, field),
+    ensures
+        takes_spec(newer, field),
+{
+}
+
+/// Digits read as far as `k`, a prefix of all of them, are at most their
+/// number.
+proof fn lemma_prefix_at_most(digits: Seq<u8>, k: int)
+    requires
+        0 <= k <= digits.len(),
+    ensures
+        decimal(digits.take(k)) <= decimal(digits),
+    decreases digits.len(),
+{
+    if k < digits.len() {
+        assert(digits.drop_last().take(k) == digits.take(k));
+        lemma_prefix_at_most(digits.drop_last(), k);
+    } else {
+        assert(digits.take(k) == digits);
+    }
+}
+
+/// The version `text` starts with: `major.minor`, or `major.minor.patch`
+/// when a `.` and digits follow; ASCII digits within `u64`, and anything
+/// may come after (`6.3.5+eaa4b5d`). `None` for any other start.
+pub open spec fn read_version(text: Seq<u8>) -> Option<Version> {
+    let a = digits_at(text, 0);
+    let b0 = a + 1;
+    let b = digits_at(text, b0);
+    let c0 = b0 + b + 1;
+    let c = digits_at(text, c0);
+    if a == 0 || !(a < text.len() && text[a] == 0x2E) || b == 0 {
+        None
+    } else {
+        match (number_at(text, 0, a), number_at(text, b0, b0 + b)) {
+            (Some(major), Some(minor)) => {
+                if b0 + b < text.len() && text[b0 + b] == 0x2E && c > 0 {
+                    match number_at(text, c0, c0 + c) {
+                        Some(patch) => Some(Version(major, minor, patch)),
+                        None => None,
+                    }
+                } else {
+                    Some(Version(major, minor, 0))
+                }
+            },
+            _ => None,
+        }
+    }
+}
+
+/// The number of ASCII digits in a row from `text[from]`.
+pub open spec fn digits_at(text: Seq<u8>, from: int) -> int
+    decreases text.len() - from,
+{
+    if 0 <= from < text.len() && is_digit(text[from]) {
+        1 + digits_at(text, from + 1)
+    } else {
+        0
+    }
+}
+
+/// The value of `text[start..end]` when it is within `u64`.
+pub open spec fn number_at(text: Seq<u8>, start: int, end: int) -> Option<u64> {
+    if decimal(text.subrange(start, end)) <= u64::MAX {
+        Some(decimal(text.subrange(start, end)) as u64)
+    } else {
+        None
+    }
+}
+
+/// A run of digits ending at `end`, from `from`, is `digits_at` long.
+proof fn lemma_run(text: Seq<u8>, from: int, end: int)
+    requires
+        0 <= from <= end <= text.len(),
+        forall|j: int| from <= j < end ==> is_digit(#[trigger] text[j]),
+        end < text.len() ==> !is_digit(text[end]),
+    ensures
+        digits_at(text, from) == end - from,
+    decreases end - from,
+{
+    if from < end {
+        lemma_run(text, from + 1, end);
+    }
+}
+
+/// Whether `version` is below the fix of its line: a fixed release exists
+/// on its `major.minor` and is newer.
+pub open spec fn vulnerable(version: Version) -> bool {
+    exists|i: int|
+        0 <= i < 3 && (#[trigger] FIXED_VERSIONS[i]).0 == version.0 && FIXED_VERSIONS[i].1
+            == version.1 && older(version, FIXED_VERSIONS[i])
+}
 
 /// What `char::to_lowercase` yields for a character outside ASCII: one
 /// character or more. Only the exec adapter `lowercase` says anything
 /// about it.
 pub uninterp spec fn lowercase_of(c: char) -> Seq<char>;
-
-/// The lower-case mapping of `c`, a character outside ASCII: the standard
-/// library's, which yields one character or more (the trusted step of the
-/// tag proofs, `docs/internal/proofs.md`).
-#[verifier::external_body]
-fn lowercase(c: char) -> (r: Vec<char>)
-    ensures
-        r@ == lowercase_of(c),
-        r@.len() >= 1,
-{
-    c.to_lowercase().collect()
-}
 
 /// A character a tag holds: `[a-z0-9_.-]`.
 pub open spec fn in_tag_set(c: char) -> bool {
@@ -716,61 +1010,6 @@ pub open spec fn tag_ok(tag: Seq<char>) -> bool {
     &&& forall|i: int| 0 <= i < tag.len() ==> in_tag_set(#[trigger] tag[i])
 }
 
-/// `text` lower-cased, as one list of characters.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus expands a proof block ending a branch to a statement without its semicolon"
-)]
-fn lower(text: &str) -> (out: Vec<char>)
-    ensures
-        out@ == lowered(text@),
-        out@.len() >= text@.len(),
-{
-    let mut out: Vec<char> = Vec::new();
-    let ghost mut read: Seq<char> = Seq::empty();
-    for c in iter: text.chars()
-        invariant
-            read == iter.history(),
-            out@ == lowered(read),
-            out@.len() >= read.len(),
-    {
-        let ghost before = read;
-        proof {
-            assert(before.push(c).drop_last() =~= before);
-            assert(before.push(c).last() == c);
-            read = before.push(c);
-        }
-        if c.is_ascii() {
-            out.push(c.to_ascii_lowercase());
-        } else {
-            let more = lowercase(c);
-            let mut k = 0;
-            while k < more.len()
-                invariant
-                    0 <= k <= more@.len(),
-                    more@ == lowercase_of(c),
-                    out@ == lowered(before) + more@.take(k as int),
-                decreases more.len() - k,
-            {
-                out.push(more[k]);
-                proof {
-                    assert(more@.take(k as int + 1) =~= more@.take(k as int).push(more@[k as int]));
-                    assert(lowered(before) + more@.take(k as int + 1) =~= (lowered(before)
-                        + more@.take(k as int)).push(more@[k as int]));
-                }
-                k += 1;
-            }
-            proof {
-                assert(more@.take(more@.len() as int) =~= more@);
-            }
-        }
-    }
-    proof {
-        assert(read =~= text@);
-    }
-    out
-}
-
 /// What `capped` does to a list one item longer: the item joins while there
 /// is room.
 proof fn lemma_capped_push(mapped: Seq<char>, m: char)
@@ -787,86 +1026,6 @@ proof fn lemma_capped_push(mapped: Seq<char>, m: char)
     } else {
         assert(capped(mapped.push(m)) =~= capped(mapped));
     }
-}
-
-/// `chars` with each character outside the tag set as `-`, the first
-/// [`MAX_TAG_LENGTH`] of them.
-fn tag_text(chars: &[char]) -> (r: String)
-    ensures
-        r@ == capped(chars@.map_values(|c: char| tag_char(c))),
-        r@.len() <= MAX_TAG_LENGTH,
-        chars@.len() > 0 ==> r@.len() > 0,
-        forall|i: int| 0 <= i < r@.len() ==> in_tag_set(#[trigger] r@[i]),
-{
-    let mut out = String::new();
-    let mut n: usize = 0;
-    let mut i = 0;
-    while i < chars.len()
-        invariant
-            0 <= i <= chars@.len(),
-            out@ == capped(chars@.take(i as int).map_values(|c: char| tag_char(c))),
-            n == out@.len(),
-            i > 0 ==> n > 0,
-            forall|j: int| 0 <= j < out@.len() ==> in_tag_set(#[trigger] out@[j]),
-        decreases chars.len() - i,
-    {
-        let c = chars[i];
-        let m = if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.' || c
-            == '-' {
-            c
-        } else {
-            '-'
-        };
-        proof {
-            let mapped = chars@.take(i as int).map_values(|c: char| tag_char(c));
-            assert(chars@.take(i as int + 1).map_values(|c: char| tag_char(c)) =~= mapped.push(m));
-            lemma_capped_push(mapped, m);
-        }
-        if n < MAX_TAG_LENGTH {
-            out.push(m);
-            n += 1;
-        }
-        i += 1;
-    }
-    proof {
-        assert(chars@.take(chars@.len() as int) =~= chars@);
-    }
-    out
-}
-
-/// Lower-cased, any character outside `[a-z0-9_.-]` as `-`, cut at 128
-/// characters (`normalise_tag`): `tag_norm` of the text, so every tag holds
-/// the characters of the set only, at most [`MAX_TAG_LENGTH`] of them, and
-/// some when the text holds any.
-pub fn normalise_tag(tag: &str) -> (r: String)
-    ensures
-        r@ == tag_norm(tag@),
-        r@.len() <= MAX_TAG_LENGTH,
-        tag@.len() > 0 ==> r@.len() > 0,
-        forall|i: int| 0 <= i < r@.len() ==> in_tag_set(#[trigger] r@[i]),
-{
-    let chars = lower(tag);
-    tag_text(&chars)
-}
-
-/// Whether `tags` holds `tag`.
-fn holds(tags: &[String], tag: &String) -> (r: bool)
-    ensures
-        r == exists|i: int| 0 <= i < tags@.len() && (#[trigger] tags@[i])@ == tag@,
-{
-    let mut i = 0;
-    while i < tags.len()
-        invariant
-            0 <= i <= tags@.len(),
-            forall|j: int| 0 <= j < i ==> (#[trigger] tags@[j])@ != tag@,
-        decreases tags.len() - i,
-    {
-        if tags[i] == *tag {
-            return true;
-        }
-        i += 1;
-    }
-    false
 }
 
 /// A list of tags with none twice, each a tag a definition takes.
@@ -929,55 +1088,6 @@ proof fn lemma_lists_push(tags: Seq<String>, tag: String, x: Seq<char>)
     }
 }
 
-/// `tag` added to `tags` when it is a tag, is not listed and there is room:
-/// what a tag of the tenant, or an identity tag, gets.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus expands a proof block ending a branch to a statement without its semicolon"
-)]
-fn add_tag(tags: &mut Vec<String>, tag: String)
-    requires
-        tags_ok(old(tags)@),
-        tag@.len() <= MAX_TAG_LENGTH,
-        forall|i: int| 0 <= i < tag@.len() ==> in_tag_set(#[trigger] tag@[i]),
-    ensures
-        tags_ok(final(tags)@),
-        final(tags)@.len() == old(tags)@.len() || final(tags)@.len() == old(tags)@.len() + 1,
-        forall|x: Seq<char>|
-            lists(final(tags)@, x) == (lists(old(tags)@, x) || (x == tag@ && tag@.len() > 0
-                && old(tags)@.len() < MAX_TAGS)),
-        tag@.len() > 0 && old(tags)@.len() < MAX_TAGS ==> lists(final(tags)@, tag@),
-        old(tags)@.len() <= MAX_TAGS ==> final(tags)@.len() <= MAX_TAGS,
-        final(tags)@.len() == old(tags)@.len() + 1 ==> !lists(old(tags)@, tag@),
-        final(tags)@ == old(tags)@ || final(tags)@ == old(tags)@.push(tag),
-{
-    let room = tags.len() < MAX_TAGS;
-    let nonempty = !tag.is_empty();
-    let listed = holds(tags, &tag);
-    if room && nonempty && !listed {
-        proof {
-            assert(tag_ok(tag@));
-            lemma_push_ok(tags@, tag);
-            assert forall|x: Seq<char>| #[trigger] lists(tags@.push(tag), x) == (lists(tags@, x) || (
-            x == tag@ && tag@.len() > 0 && tags@.len() < MAX_TAGS)) by {
-                lemma_lists_push(tags@, tag, x);
-            }
-            lemma_lists_push(tags@, tag, tag@);
-        }
-        tags.push(tag);
-    } else {
-        proof {
-            assert forall|x: Seq<char>| lists(tags@, x) == (lists(tags@, x) || (x == tag@ && tag@.len()
-                > 0 && tags@.len() < MAX_TAGS)) by {
-                if x == tag@ && tag@.len() > 0 && tags@.len() < MAX_TAGS {
-                    assert(listed);
-                    assert(lists(tags@, tag@));
-                }
-            }
-        }
-    }
-}
-
 /// ASCII text lower-cases to as many characters.
 proof fn lemma_lowered_ascii_len(text: Seq<char>)
     requires
@@ -1030,114 +1140,6 @@ proof fn lemma_identity_differs(uuid: Seq<char>)
     lemma_lowered_concat(dotted, uuid);
     assert(tag_norm(bare).len() == 8);
     assert(tag_norm(dotted + uuid).len() >= 9);
-}
-
-/// `opentide`, `opentide.<uuid>`, block tags, tenant tags; normalised,
-/// unique, at most 64 (`derive_tags`). The two identity tags, which the
-/// connector finds the definition by, come first, so they always have room
-/// (#2596) and a block's own `opentide` or `opentide.<other-uuid>` tag never
-/// stands where the connector reads this rule's (#2655). Whatever the block
-/// and the tenant list: the list is at most [`MAX_TAGS`] long, holds no tag
-/// twice, each tag is `[a-z0-9_.-]{1,128}`, it starts with `opentide` and,
-/// right after it, `opentide.<uuid>` (as `normalise_tag` writes them; the
-/// two always differ, `lemma_identity_differs`).
-pub fn tags_kernel(uuid: &str, block_tags: &[String], tenant_tags: &[String]) -> (tags: Vec<String>)
-    ensures
-        tags@.len() <= MAX_TAGS,
-        tags_ok(tags@),
-        tags@.len() >= 2,
-        tags@[0]@ == tag_norm("opentide"@),
-        tags@[1]@ == tag_norm("opentide."@ + uuid@),
-        lists(tags@, tag_norm("opentide"@)),
-        lists(tags@, tag_norm("opentide."@ + uuid@)),
-{
-    let mut dotted = "opentide.".to_owned();
-    dotted.push_str(uuid);
-    let first = normalise_tag("opentide");
-    let second = normalise_tag(&dotted);
-    proof {
-        reveal_strlit("opentide");
-        reveal_strlit("opentide.");
-        assert("opentide"@.len() > 0);
-        assert(dotted@ == "opentide."@ + uuid@);
-        assert(dotted@.len() > 0);
-        lemma_identity_differs(uuid@);
-        assert(tag_ok(first@));
-        assert(tag_ok(second@));
-    }
-    let mut tags: Vec<String> = Vec::new();
-    add_tag(&mut tags, first);
-    let ghost after_first = tags@;
-    add_tag(&mut tags, second);
-    proof {
-        assert(lists(after_first, tag_norm("opentide"@)));
-        assert(after_first.len() == 1);
-        assert(tags@.len() == 2) by {
-            if tags@.len() == 1 {
-                assert(lists(after_first, tag_norm("opentide."@ + uuid@)));
-                let i = choose|i: int|
-                    0 <= i < after_first.len() && (#[trigger] after_first[i])@ == tag_norm(
-                        "opentide."@ + uuid@,
-                    );
-                assert(i == 0);
-            }
-        }
-    }
-    let ghost head = tags@;
-    let mut k = 0;
-    while k < block_tags.len()
-        invariant
-            0 <= k <= block_tags@.len(),
-            tags_ok(tags@),
-            tags@.len() <= MAX_TAGS,
-            tags@.len() >= 2,
-            tags@[0] == head[0],
-            tags@[1] == head[1],
-        decreases block_tags.len() - k,
-    {
-        let tag = normalise_tag(&block_tags[k]);
-        let ghost before = tags@;
-        add_tag(&mut tags, tag);
-        proof {
-            if tags@.len() == before.len() + 1 {
-                assert(tags@ == before.push(tag));
-            } else {
-                assert(tags@ == before);
-            }
-        }
-        k += 1;
-    }
-    let mut i = 0;
-    while i < tenant_tags.len()
-        invariant
-            0 <= i <= tenant_tags@.len(),
-            tags_ok(tags@),
-            tags@.len() <= MAX_TAGS,
-            tags@.len() >= 2,
-            tags@[0] == head[0],
-            tags@[1] == head[1],
-        decreases tenant_tags.len() - i,
-    {
-        let tag = normalise_tag(&tenant_tags[i]);
-        let ghost before = tags@;
-        add_tag(&mut tags, tag);
-        proof {
-            if tags@.len() == before.len() + 1 {
-                assert(tags@ == before.push(tag));
-            } else {
-                assert(tags@ == before);
-            }
-        }
-        i += 1;
-    }
-    proof {
-        assert(tags@[0]@ == tag_norm("opentide"@));
-        assert(lists(tags@, tag_norm("opentide"@)));
-        assert(lists(tags@, tag_norm("opentide."@ + uuid@))) by {
-            assert(tags@[1]@ == tag_norm("opentide."@ + uuid@));
-        }
-    }
-    tags
 }
 
 } // verus!

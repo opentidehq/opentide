@@ -517,21 +517,20 @@ pub fn uuid_of_rule_id(id: &str) -> Option<String> {
     uuid_after_prefix(id.strip_prefix(RULE_ID_PREFIX)?)
 }
 
-verus! {
-
 /// The canonical form of the uuid `bare` spells, the tail of its rule id
 /// ([`rule_id_of`]); `None` when `bare` is no uuid. Proved, on
 /// [`opentide_core::ids::canonical`]'s contract (#2941): the tail is
 /// `canonical_of(bare)`, and it is its own canonical form, so
 /// [`uuid_after_prefix`] reads it back as it is ([`uuid_read_back`]).
-pub fn uuid_tail(bare: &str) -> (r: Option<String>)
+#[verus_spec(r =>
     ensures
         r is Some == canonical_of(bare@) is Some,
         r is Some ==> r->Some_0@ == canonical_of(bare@)->Some_0,
         r is Some ==> canonical_of(r->Some_0@) == Some(r->Some_0@),
-{
+)]
+pub fn uuid_tail(bare: &str) -> Option<String> {
     let tail = opentide_core::ids::canonical(bare);
-    proof {
+    proof! {
         if tail is Some {
             lemma_canonical_idempotent(bare@);
         }
@@ -543,11 +542,12 @@ pub fn uuid_tail(bare: &str) -> (r: Option<String>)
 /// is a uuid in its canonical form (lower case, `8-4-4-4-12`), the only tail
 /// [`rule_id_of`] writes; `None` for any other (#1886: an upper-case,
 /// braced or bare spelling names no rule deploy addressed).
-pub fn uuid_after_prefix(rest: &str) -> (r: Option<String>)
+#[verus_spec(r =>
     ensures
         r is Some == (canonical_of(rest@) == Some(rest@)),
         r is Some ==> r->Some_0@ == rest@,
-{
+)]
+pub fn uuid_after_prefix(rest: &str) -> Option<String> {
     if opentide_core::ids::is_canonical(rest) {
         Some(rest.to_owned())
     } else {
@@ -562,15 +562,98 @@ pub fn uuid_after_prefix(rest: &str) -> (r: Option<String>)
 /// issue's `Some(canonical(u))`); for one that spells a uuid only once
 /// lowercased (`URN:UUID:<u>`), that lower case's canonical form; `None`
 /// exactly when neither spells one.
-pub fn uuid_read_back(bare: &str) -> (r: Option<String>)
+#[verus_spec(r =>
     ensures
         r is Some == (canonical_of(bare@) is Some || canonical_of(lower(bare@)) is Some),
         canonical_of(bare@) is Some ==> r is Some && r->Some_0@ == canonical_of(bare@)->Some_0,
         r is Some ==> r->Some_0@ == canonical_of(lower(bare@))->Some_0 || r->Some_0@ == canonical_of(bare@)->Some_0,
-{
+)]
+pub fn uuid_read_back(bare: &str) -> Option<String> {
     let tail = rule_id_tail(bare);
     uuid_after_prefix(&tail)
 }
+
+/// `text` in ASCII lower case (`lower`): `str::to_ascii_lowercase`, one
+/// char at a time.
+#[expect(
+    clippy::while_let_loop,
+    reason = "the `else` arm of the `let` carries proof blocks"
+)]
+#[verus_spec(out => ensures out@ == lower(text@))]
+fn ascii_lowercase(text: &str) -> String {
+    proof_decl! { let ghost t = text@; }
+    let mut out = String::new();
+    let mut chars = text.chars();
+    proof_decl! { let ghost mut j: int = 0; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t == text@,
+            0 <= j <= t.len(),
+            chars.remaining() == t.skip(j),
+            out@ == lower(t.take(j)),
+        ensures
+            out@ == lower(t),
+        decreases t.len() - j,
+    ))]
+    loop {
+        let Some(c) = chars.next() else {
+            proof! { assert(t.skip(j).len() == 0); }
+            proof! { assert(t.take(j) =~= t); }
+            break;
+        };
+        proof! { assert(c == t[j]); }
+        out.push(c.to_ascii_lowercase());
+        proof! {
+            assert(lower(t.take(j + 1)) =~= lower(t.take(j)).push(to_ascii_lowercase(c)));
+            j = j + 1;
+        }
+    }
+    out
+}
+
+/// The tail of the Defender rule id of `bare` ([`rule_id_of`], after
+/// `bare_part`): `bare` read as a uuid ([`uuid_tail`]) in its canonical
+/// form; else its lower case read so; else that lower case.
+///
+/// Proved (#2941): it is `tail_of`; a uuid `canonical` reads is its
+/// canonical form, and so is one it reads once lowercased; and the tail of
+/// a tail is itself, so `rule_id_of` of a rule id is that id (with
+/// `bare_part`, which gives a rule id's tail back: tested, not proved). The
+/// lower-case read is what makes the second hold: `canonical` reads `urn:`
+/// and `uuid:` in lower case only, so `URN:UUID:<u>` is no uuid as written,
+/// and its lower case is. That branch's tail is its own lower case because
+/// a canonical form holds no upper-case letter (`lemma_canonical_is_lower`);
+/// the last branch's because lowercasing is idempotent.
+#[verus_spec(r =>
+    ensures
+        r@ == tail_of(bare@),
+        canonical_of(bare@) is Some || canonical_of(lower(bare@)) is Some ==> canonical_of(r@) == Some(r@),
+        tail_of(r@) == r@,
+)]
+pub fn rule_id_tail(bare: &str) -> String {
+    if let Some(tail) = uuid_tail(bare) {
+        return tail;
+    }
+    let lowered = ascii_lowercase(bare);
+    match uuid_tail(&lowered) {
+        Some(tail) => {
+            proof! {
+                lemma_canonical_is_lower(tail@);
+            }
+            tail
+        }
+        None => {
+            proof! {
+                lemma_lower_idempotent(bare@);
+                assert(lower(lowered@) == lowered@);
+            }
+            lowered
+        }
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// `t` in ASCII lower case, as `str::to_ascii_lowercase` writes it.
 pub open spec fn lower(t: Seq<char>) -> Seq<char> {
@@ -588,45 +671,6 @@ pub open spec fn tail_of(bare: Seq<char>) -> Seq<char> {
             None => lower(bare),
         },
     }
-}
-
-/// `text` in ASCII lower case (`lower`): `str::to_ascii_lowercase`, one
-/// char at a time.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus expands the proof block ending the loop to a statement without its semicolon"
-)]
-fn ascii_lowercase(text: &str) -> (out: String)
-    ensures
-        out@ == lower(text@),
-{
-    let ghost t = text@;
-    let mut out = String::new();
-    let mut chars = text.chars();
-    let ghost mut j: int = 0;
-    loop
-        invariant
-            t == text@,
-            0 <= j <= t.len(),
-            chars.remaining() == t.skip(j),
-            out@ == lower(t.take(j)),
-        ensures
-            out@ == lower(t),
-        decreases t.len() - j,
-    {
-        let Some(c) = chars.next() else {
-            assert(t.skip(j).len() == 0);
-            assert(t.take(j) =~= t);
-            break;
-        };
-        assert(c == t[j]);
-        out.push(c.to_ascii_lowercase());
-        proof {
-            assert(lower(t.take(j + 1)) =~= lower(t.take(j)).push(to_ascii_lowercase(c)));
-            j = j + 1;
-        }
-    }
-    out
 }
 
 /// ASCII lower case changes a lower-case text in nothing.
@@ -658,46 +702,6 @@ proof fn lemma_canonical_is_lower(t: Seq<char>)
         }
     }
     assert(lower(t) =~= t);
-}
-
-/// The tail of the Defender rule id of `bare` ([`rule_id_of`], after
-/// `bare_part`): `bare` read as a uuid ([`uuid_tail`]) in its canonical
-/// form; else its lower case read so; else that lower case.
-///
-/// Proved (#2941): it is `tail_of`; a uuid `canonical` reads is its
-/// canonical form, and so is one it reads once lowercased; and the tail of
-/// a tail is itself, so `rule_id_of` of a rule id is that id (with
-/// `bare_part`, which gives a rule id's tail back: tested, not proved). The
-/// lower-case read is what makes the second hold: `canonical` reads `urn:`
-/// and `uuid:` in lower case only, so `URN:UUID:<u>` is no uuid as written,
-/// and its lower case is. That branch's tail is its own lower case because
-/// a canonical form holds no upper-case letter (`lemma_canonical_is_lower`);
-/// the last branch's because lowercasing is idempotent.
-pub fn rule_id_tail(bare: &str) -> (r: String)
-    ensures
-        r@ == tail_of(bare@),
-        canonical_of(bare@) is Some || canonical_of(lower(bare@)) is Some ==> canonical_of(r@) == Some(r@),
-        tail_of(r@) == r@,
-{
-    if let Some(tail) = uuid_tail(bare) {
-        return tail;
-    }
-    let lowered = ascii_lowercase(bare);
-    match uuid_tail(&lowered) {
-        Some(tail) => {
-            proof {
-                lemma_canonical_is_lower(tail@);
-            }
-            tail
-        },
-        None => {
-            proof {
-                lemma_lower_idempotent(bare@);
-                assert(lower(lowered@) == lowered@);
-            }
-            lowered
-        },
-    }
 }
 
 } // verus!

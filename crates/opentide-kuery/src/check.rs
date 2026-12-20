@@ -731,30 +731,27 @@ pub(crate) fn text(r: TextRange, source: &str) -> &str {
     source.get(std::ops::Range::<usize>::from(r)).unwrap_or("")
 }
 
-verus! {
-
 /// Whether byte `at` of `b` is escaped: Kibana reads escapes as pairs from
 /// the start, so it is when an odd run of backslashes ends just before it
 /// (`opentide_spec::backslashes_before`).
 ///
 /// Proved: exactly `backslashes_before(b, at)` odd, for every `b` and `at`
 /// (an `at` past the end is never escaped), and no index is out of bounds.
-pub(crate) fn escaped_at(b: &[u8], at: usize) -> (r: bool)
-    ensures
-        r == (at <= b@.len() && backslashes_before(b@, at as int) % 2 == 1),
-{
+#[verus_spec(r => ensures r == (at <= b@.len() && backslashes_before(b@, at as int) % 2 == 1))]
+pub(crate) fn escaped_at(b: &[u8], at: usize) -> bool {
     if at > b.len() {
         return false;
     }
     let mut i = at;
     let mut odd = false;
-    while i > 0 && b[i - 1] == b'\\'
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= at <= b@.len(),
             backslashes_before(b@, at as int) == backslashes_before(b@, i as int) + (at - i),
             odd == ((at - i) % 2 == 1),
         decreases i,
-    {
+    ))]
+    while i > 0 && b[i - 1] == b'\\' {
         i -= 1;
         odd = !odd;
     }
@@ -766,12 +763,340 @@ pub(crate) fn escaped_at(b: &[u8], at: usize) -> (r: bool)
     clippy::manual_range_contains,
     reason = "Verus reads comparisons, not Range::contains"
 )]
-fn is_alnum(c: u8) -> (r: bool)
-    ensures
-        r == ascii_alnum(c),
-{
+#[verus_spec(r => ensures r == ascii_alnum(c))]
+fn is_alnum(c: u8) -> bool {
     (b'0' <= c && c <= b'9') || (b'A' <= c && c <= b'Z') || (b'a' <= c && c <= b'z')
 }
+
+/// The first control escape of a quoted string's body (the text after the
+/// opening `"`), with its letter: `Some((i, c))` for the first `i` that
+/// `control_escape_at` holds of, `c` the byte after its `\`; `None` when it
+/// holds of none.
+///
+/// Proved (#2926): the warning's span `i..i + 2` is the `\` and its letter,
+/// inside the body, both ends char boundaries, and the `\` starts an escape
+/// (the second half of `\\` starts none); no index is out of bounds.
+#[verus_spec(r =>
+    ensures
+        r matches Some((i, c)) ==> {
+            &&& control_escape_at(body.spec_bytes(), i as int)
+            &&& c == body.spec_bytes()[i + 1]
+            &&& vstd::utf8::is_char_boundary(body.spec_bytes(), i as int)
+            &&& vstd::utf8::is_char_boundary(body.spec_bytes(), i + 2)
+            &&& forall|j: int| 0 <= j < i ==> !control_escape_at(body.spec_bytes(), j)
+        },
+        r is None ==> forall|j: int| !control_escape_at(body.spec_bytes(), j),
+)]
+pub(crate) fn control_escape(body: &str) -> Option<(usize, u8)> {
+    let b = body.as_bytes();
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(body@);
+    }
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b@ == body.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            i <= b@.len(),
+            backslashes_before(b@, i as int) % 2 == 0,
+            forall|j: int| 0 <= j < i ==> !control_escape_at(b@, j),
+        decreases b@.len() - i,
+    ))]
+    while i < b.len() && b.len() - i >= 2 {
+        if b[i] == b'\\' {
+            let next = b[i + 1];
+            if (next == b't' || next == b'r' || next == b'n')
+                && b.len() - i > 2
+                && is_alnum(b[i + 2])
+            {
+                proof! {
+                    opentide_spec::lemma_ascii_char(b@, i as int);
+                    opentide_spec::lemma_ascii_char(b@, i + 2);
+                }
+                return Some((i, next));
+            }
+            proof! {
+                // The byte after the `\` is escaped; the one after the pair
+                // ends a run of two more backslashes, or none.
+                assert(backslashes_before(b@, i + 1) == backslashes_before(b@, i as int) + 1);
+                assert(!control_escape_at(b@, i + 1));
+                assert(backslashes_before(b@, i + 2) % 2 == 0);
+            }
+            i += 2;
+        } else {
+            proof! {
+                assert(backslashes_before(b@, i + 1) == 0);
+            }
+            i += 1;
+        }
+    }
+    None
+}
+
+/// Every `\n` warning of an unquoted value: the bytes `i` that
+/// `newline_ot_at` holds of, in order, each once.
+///
+/// Proved (#2926): each warning's span `i..i + 4` is the escape `\n` and
+/// the `ot` after it, inside the value, both ends char boundaries, and the
+/// `\` starts an escape (`\\nOT` raises none, #3135); every such `i` is
+/// there. One pass, reading each byte once; no index is out of bounds.
+#[expect(
+    clippy::needless_else,
+    reason = "the proof block in the empty branch is the proof of that branch"
+)]
+#[verus_spec(r =>
+    ensures
+        forall|k: int|
+            0 <= k < r@.len() ==> {
+                &&& newline_ot_at(value.spec_bytes(), #[trigger] r@[k] as int)
+                &&& vstd::utf8::is_char_boundary(value.spec_bytes(), r@[k] as int)
+                &&& vstd::utf8::is_char_boundary(value.spec_bytes(), r@[k] + 4)
+            },
+        forall|k: int, l: int| 0 <= k < l < r@.len() ==> r@[k] < r@[l],
+        forall|j: int| newline_ot_at(value.spec_bytes(), j) ==> r@.contains(j as usize),
+)]
+pub(crate) fn newline_escapes(value: &str) -> Vec<usize> {
+    let b = value.as_bytes();
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(value@);
+    }
+    let mut r: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    // Whether byte `i` is escaped: an odd run of backslashes before it.
+    let mut odd = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b@ == value.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            i <= b@.len(),
+            odd == (backslashes_before(b@, i as int) % 2 == 1),
+            forall|k: int|
+                0 <= k < r@.len() ==> {
+                    &&& newline_ot_at(b@, #[trigger] r@[k] as int)
+                    &&& r@[k] < i
+                    &&& vstd::utf8::is_char_boundary(b@, r@[k] as int)
+                    &&& vstd::utf8::is_char_boundary(b@, r@[k] + 4)
+                },
+            forall|k: int, l: int| 0 <= k < l < r@.len() ==> r@[k] < r@[l],
+            forall|j: int| 0 <= j < i && newline_ot_at(b@, j) ==> r@.contains(j as usize),
+        decreases b@.len() - i,
+    ))]
+    while i < b.len() {
+        let slash = b[i] == b'\\';
+        if slash
+            && !odd
+            && b.len() - i >= 4
+            && b[i + 1] == b'n'
+            && (b[i + 2] == b'o' || b[i + 2] == b'O')
+            && (b[i + 3] == b't' || b[i + 3] == b'T')
+        {
+            proof! {
+                opentide_spec::lemma_ascii_char(b@, i as int);
+                opentide_spec::lemma_ascii_char(b@, i + 3);
+            }
+            proof_decl! { let ghost prev = r@; }
+            r.push(i);
+            proof! {
+                assert forall|j: int| 0 <= j <= i && newline_ot_at(b@, j) implies r@.contains(
+                    j as usize,
+                ) by {
+                    if j < i {
+                        let k = choose|k: int| 0 <= k < prev.len() && prev[k] == j as usize;
+                        assert(r@[k] == prev[k]);
+                    } else {
+                        assert(r@[prev.len() as int] == i);
+                    }
+                }
+            }
+        } else {
+            proof! {
+                assert(!newline_ot_at(b@, i as int));
+            }
+        }
+        proof! {
+            assert(slash ==> backslashes_before(b@, i + 1) == backslashes_before(b@, i as int) + 1);
+            assert(!slash ==> backslashes_before(b@, i + 1) == 0);
+        }
+        odd = slash && !odd;
+        i += 1;
+    }
+    r
+}
+
+/// The characters no token takes, as spans in document order: sorted and
+/// disjoint (a type invariant), so their starts and their ends both rise
+/// and one binary search finds each.
+#[verus_verify]
+pub(crate) struct ErrorSpans {
+    spans: Vec<(u32, u32)>,
+}
+
+#[verus_verify]
+impl ErrorSpans {
+    /// The spans of `spans` up to the first that does not follow the one
+    /// before it (empty, or starting before its end): the characters no
+    /// token takes, in document order, always all follow.
+    #[verus_spec(r =>
+        ensures
+            r@.len() <= spans@.len(),
+            r@ == spans@.take(r@.len() as int),
+            r@.len() < spans@.len() ==> {
+                let k = r@.len() as int;
+                spans@[k].0 > spans@[k].1 || (k > 0 && spans@[k - 1].1 > spans@[k].0)
+            },
+    )]
+    pub(crate) fn new(spans: Vec<(u32, u32)>) -> Self {
+        let mut spans = spans;
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= spans@.len(),
+                forall|i: int| 0 <= i < k ==> #[trigger] spans@[i].0 <= spans@[i].1,
+                forall|i: int| 0 < i < k ==> spans@[i - 1].1 <= #[trigger] spans@[i].0,
+            decreases spans@.len() - k,
+        ))]
+        while k < spans.len()
+            && spans[k].0 <= spans[k].1
+            && (k == 0 || spans[k - 1].1 <= spans[k].0)
+        {
+            k += 1;
+        }
+        proof_decl! { let ghost whole = spans@; }
+        spans.truncate(k);
+        proof! {
+            assert(spans@ =~= whole.take(k as int));
+            opentide_spec::lemma_sorted_disjoint_from_neighbours(nat_spans(spans@));
+        }
+        Self { spans }
+    }
+
+    /// The first span whose start (`by_end` false) or end is not below `at`.
+    #[verus_spec(r =>
+        ensures
+            r <= self@.len(),
+            forall|k: int|
+                0 <= k < r ==> #[trigger] key(self@[k], by_end) < at,
+            forall|k: int|
+                r <= k < self@.len() ==> #[trigger] key(self@[k], by_end) >= at,
+    )]
+    fn lower_bound(&self, at: u32, by_end: bool) -> usize {
+        proof! {
+            use_type_invariant(self);
+            lemma_rising(self.spans@);
+        }
+        let mut lo = 0;
+        let mut hi = self.spans.len();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                lo <= hi <= self@.len(),
+                self@ == self.spans@,
+                forall|i: int, j: int|
+                    0 <= i < j < self@.len() ==> #[trigger] self@[i].0 <= #[trigger] self@[j].0
+                        && self@[i].1 <= self@[j].1,
+                forall|k: int|
+                    0 <= k < lo ==> #[trigger] key(self@[k], by_end) < at,
+                forall|k: int|
+                    hi <= k < self@.len() ==> #[trigger] key(self@[k], by_end) >= at,
+            decreases hi - lo,
+        ))]
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let probe = if by_end {
+                self.spans[mid].1
+            } else {
+                self.spans[mid].0
+            };
+            proof! {
+                assert(probe == key(self@[mid as int], by_end));
+                assert forall|k: int| 0 <= k <= mid implies (#[trigger] key(self@[k], by_end)
+                    <= probe) by {
+                    if k < mid {
+                        assert(self@[k].0 <= self@[mid as int].0);
+                    }
+                }
+                assert forall|k: int| mid <= k < self@.len() implies (#[trigger] key(
+                    self@[k],
+                    by_end,
+                ) >= probe) by {
+                    if k > mid {
+                        assert(self@[mid as int].0 <= self@[k].0);
+                    }
+                }
+            }
+            if probe < at {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    /// Whether a span starts at `at`.
+    ///
+    /// Proved (#2638): exactly when one does, by a binary search the
+    /// invariant makes sound.
+    #[verus_spec(r =>
+        ensures
+            r == exists|k: int| 0 <= k < self@.len() && #[trigger] self@[k].0 == at,
+    )]
+    pub(crate) fn starts_at(&self, at: u32) -> bool {
+        let i = self.lower_bound(at, false);
+        proof! {
+            use_type_invariant(self);
+            lemma_rising(self.spans@);
+            if i < self@.len() && self@[i as int].0 == at {
+                assert(self@[i as int].0 == at);
+            }
+            if exists|k: int| 0 <= k < self@.len() && #[trigger] self@[k].0 == at {
+                let k = choose|k: int| 0 <= k < self@.len() && #[trigger] self@[k].0 == at;
+                assert(key(self@[k], false) == at);
+                if k > i {
+                    assert(self@[i as int].0 <= self@[k].0);
+                }
+            }
+            if i < self@.len() {
+                assert(key(self@[i as int], false) == self@[i as int].0);
+                assert(self@[i as int] == self.spans@[i as int]);
+            }
+        }
+        i < self.spans.len() && self.spans[i].0 == at
+    }
+
+    /// Whether a span ends at `at`.
+    ///
+    /// Proved (#2638): exactly when one does.
+    #[verus_spec(r =>
+        ensures
+            r == exists|k: int| 0 <= k < self@.len() && #[trigger] self@[k].1 == at,
+    )]
+    pub(crate) fn ends_at(&self, at: u32) -> bool {
+        let i = self.lower_bound(at, true);
+        proof! {
+            use_type_invariant(self);
+            lemma_rising(self.spans@);
+            if i < self@.len() && self@[i as int].1 == at {
+                assert(self@[i as int].1 == at);
+            }
+            if exists|k: int| 0 <= k < self@.len() && #[trigger] self@[k].1 == at {
+                let k = choose|k: int| 0 <= k < self@.len() && #[trigger] self@[k].1 == at;
+                assert(key(self@[k], true) == at);
+                if k > i {
+                    assert(self@[i as int].0 <= self@[k].0);
+                    assert(self@[i as int].1 <= self@[k].1);
+                }
+            }
+            if i < self@.len() {
+                assert(key(self@[i as int], true) == self@[i as int].1);
+                assert(self@[i as int] == self.spans@[i as int]);
+            }
+        }
+        i < self.spans.len() && self.spans[i].1 == at
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// What `quoted_string` warns about at byte `i` of a quoted string's body:
 /// an escape `\t`, `\r` or `\n`, which Kibana turns into a control
@@ -792,151 +1117,6 @@ pub(crate) open spec fn newline_ot_at(b: Seq<u8>, i: int) -> bool {
     &&& b[i + 1] == 0x6eu8
     &&& (b[i + 2] == 0x6fu8 || b[i + 2] == 0x4fu8)
     &&& (b[i + 3] == 0x74u8 || b[i + 3] == 0x54u8)
-}
-
-/// The first control escape of a quoted string's body (the text after the
-/// opening `"`), with its letter: `Some((i, c))` for the first `i` that
-/// `control_escape_at` holds of, `c` the byte after its `\`; `None` when it
-/// holds of none.
-///
-/// Proved (#2926): the warning's span `i..i + 2` is the `\` and its letter,
-/// inside the body, both ends char boundaries, and the `\` starts an escape
-/// (the second half of `\\` starts none); no index is out of bounds.
-pub(crate) fn control_escape(body: &str) -> (r: Option<(usize, u8)>)
-    ensures
-        r matches Some((i, c)) ==> {
-            &&& control_escape_at(body.spec_bytes(), i as int)
-            &&& c == body.spec_bytes()[i + 1]
-            &&& vstd::utf8::is_char_boundary(body.spec_bytes(), i as int)
-            &&& vstd::utf8::is_char_boundary(body.spec_bytes(), i + 2)
-            &&& forall|j: int| 0 <= j < i ==> !control_escape_at(body.spec_bytes(), j)
-        },
-        r is None ==> forall|j: int| !control_escape_at(body.spec_bytes(), j),
-{
-    let b = body.as_bytes();
-    proof {
-        vstd::utf8::encode_utf8_valid_utf8(body@);
-    }
-    let mut i: usize = 0;
-    while i < b.len() && b.len() - i >= 2
-        invariant
-            b@ == body.spec_bytes(),
-            vstd::utf8::valid_utf8(b@),
-            i <= b@.len(),
-            backslashes_before(b@, i as int) % 2 == 0,
-            forall|j: int| 0 <= j < i ==> !control_escape_at(b@, j),
-        decreases b@.len() - i,
-    {
-        if b[i] == b'\\' {
-            let next = b[i + 1];
-            if (next == b't' || next == b'r' || next == b'n') && b.len() - i > 2 && is_alnum(
-                b[i + 2],
-            ) {
-                proof {
-                    opentide_spec::lemma_ascii_char(b@, i as int);
-                    opentide_spec::lemma_ascii_char(b@, i + 2);
-                }
-                return Some((i, next));
-            }
-            proof {
-                // The byte after the `\` is escaped; the one after the pair
-                // ends a run of two more backslashes, or none.
-                assert(backslashes_before(b@, i + 1) == backslashes_before(b@, i as int) + 1);
-                assert(!control_escape_at(b@, i + 1));
-                assert(backslashes_before(b@, i + 2) % 2 == 0);
-            }
-            i += 2;
-        } else {
-            proof {
-                assert(backslashes_before(b@, i + 1) == 0);
-            }
-            i += 1;
-        }
-    }
-    None
-}
-
-/// Every `\n` warning of an unquoted value: the bytes `i` that
-/// `newline_ot_at` holds of, in order, each once.
-///
-/// Proved (#2926): each warning's span `i..i + 4` is the escape `\n` and
-/// the `ot` after it, inside the value, both ends char boundaries, and the
-/// `\` starts an escape (`\\nOT` raises none, #3135); every such `i` is
-/// there. One pass, reading each byte once; no index is out of bounds.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus expands a proof block to a statement"
-)]
-pub(crate) fn newline_escapes(value: &str) -> (r: Vec<usize>)
-    ensures
-        forall|k: int|
-            0 <= k < r@.len() ==> {
-                &&& newline_ot_at(value.spec_bytes(), #[trigger] r@[k] as int)
-                &&& vstd::utf8::is_char_boundary(value.spec_bytes(), r@[k] as int)
-                &&& vstd::utf8::is_char_boundary(value.spec_bytes(), r@[k] + 4)
-            },
-        forall|k: int, l: int| 0 <= k < l < r@.len() ==> r@[k] < r@[l],
-        forall|j: int| newline_ot_at(value.spec_bytes(), j) ==> r@.contains(j as usize),
-{
-    let b = value.as_bytes();
-    proof {
-        vstd::utf8::encode_utf8_valid_utf8(value@);
-    }
-    let mut r: Vec<usize> = Vec::new();
-    let mut i: usize = 0;
-    // Whether byte `i` is escaped: an odd run of backslashes before it.
-    let mut odd = false;
-    while i < b.len()
-        invariant
-            b@ == value.spec_bytes(),
-            vstd::utf8::valid_utf8(b@),
-            i <= b@.len(),
-            odd == (backslashes_before(b@, i as int) % 2 == 1),
-            forall|k: int|
-                0 <= k < r@.len() ==> {
-                    &&& newline_ot_at(b@, #[trigger] r@[k] as int)
-                    &&& r@[k] < i
-                    &&& vstd::utf8::is_char_boundary(b@, r@[k] as int)
-                    &&& vstd::utf8::is_char_boundary(b@, r@[k] + 4)
-                },
-            forall|k: int, l: int| 0 <= k < l < r@.len() ==> r@[k] < r@[l],
-            forall|j: int| 0 <= j < i && newline_ot_at(b@, j) ==> r@.contains(j as usize),
-        decreases b@.len() - i,
-    {
-        let slash = b[i] == b'\\';
-        if slash && !odd && b.len() - i >= 4 && b[i + 1] == b'n' && (b[i + 2] == b'o' || b[i + 2]
-            == b'O') && (b[i + 3] == b't' || b[i + 3] == b'T') {
-            proof {
-                opentide_spec::lemma_ascii_char(b@, i as int);
-                opentide_spec::lemma_ascii_char(b@, i + 3);
-            }
-            let ghost prev = r@;
-            r.push(i);
-            proof {
-                assert forall|j: int| 0 <= j <= i && newline_ot_at(b@, j) implies r@.contains(
-                    j as usize,
-                ) by {
-                    if j < i {
-                        let k = choose|k: int| 0 <= k < prev.len() && prev[k] == j as usize;
-                        assert(r@[k] == prev[k]);
-                    } else {
-                        assert(r@[prev.len() as int] == i);
-                    }
-                }
-            }
-        } else {
-            proof {
-                assert(!newline_ot_at(b@, i as int));
-            }
-        }
-        proof {
-            assert(slash ==> backslashes_before(b@, i + 1) == backslashes_before(b@, i as int) + 1);
-            assert(!slash ==> backslashes_before(b@, i + 1) == 0);
-        }
-        odd = slash && !odd;
-        i += 1;
-    }
-    r
 }
 
 /// The two Unicode escapes the `not` fixes write read back as the letters
@@ -982,10 +1162,6 @@ pub(crate) proof fn lemma_letter_escapes()
     }
 }
 
-} // verus!
-
-verus! {
-
 /// Spans as `opentide_spec::sorted_disjoint` reads them.
 pub(crate) open spec fn nat_spans(spans: Seq<(u32, u32)>) -> Seq<(nat, nat)> {
     spans.map_values(|s: (u32, u32)| (s.0 as nat, s.1 as nat))
@@ -1018,13 +1194,6 @@ proof fn lemma_rising(spans: Seq<(u32, u32)>)
     }
 }
 
-/// The characters no token takes, as spans in document order: sorted and
-/// disjoint (a type invariant), so their starts and their ends both rise
-/// and one binary search finds each.
-pub(crate) struct ErrorSpans {
-    spans: Vec<(u32, u32)>,
-}
-
 impl ErrorSpans {
     /// The spans held, in order.
     pub(crate) closed spec fn view(self) -> Seq<(u32, u32)> {
@@ -1035,159 +1204,6 @@ impl ErrorSpans {
     #[verifier::type_invariant]
     spec fn sorted(self) -> bool {
         opentide_spec::sorted_disjoint(nat_spans(self.spans@))
-    }
-
-    /// The spans of `spans` up to the first that does not follow the one
-    /// before it (empty, or starting before its end): the characters no
-    /// token takes, in document order, always all follow.
-    pub(crate) fn new(spans: Vec<(u32, u32)>) -> (r: Self)
-        ensures
-            r@.len() <= spans@.len(),
-            r@ == spans@.take(r@.len() as int),
-            r@.len() < spans@.len() ==> {
-                let k = r@.len() as int;
-                spans@[k].0 > spans@[k].1 || (k > 0 && spans@[k - 1].1 > spans@[k].0)
-            },
-    {
-        let mut spans = spans;
-        let mut k = 0;
-        while k < spans.len() && spans[k].0 <= spans[k].1 && (k == 0 || spans[k - 1].1
-            <= spans[k].0)
-            invariant
-                k <= spans@.len(),
-                forall|i: int| 0 <= i < k ==> #[trigger] spans@[i].0 <= spans@[i].1,
-                forall|i: int| 0 < i < k ==> spans@[i - 1].1 <= #[trigger] spans@[i].0,
-            decreases spans@.len() - k,
-        {
-            k += 1;
-        }
-        let ghost whole = spans@;
-        spans.truncate(k);
-        proof {
-            assert(spans@ =~= whole.take(k as int));
-            opentide_spec::lemma_sorted_disjoint_from_neighbours(nat_spans(spans@));
-        }
-        Self { spans }
-    }
-
-    /// The first span whose start (`by_end` false) or end is not below `at`.
-    fn lower_bound(&self, at: u32, by_end: bool) -> (r: usize)
-        ensures
-            r <= self@.len(),
-            forall|k: int|
-                0 <= k < r ==> #[trigger] key(self@[k], by_end) < at,
-            forall|k: int|
-                r <= k < self@.len() ==> #[trigger] key(self@[k], by_end) >= at,
-    {
-        proof {
-            use_type_invariant(self);
-            lemma_rising(self.spans@);
-        }
-        let mut lo = 0;
-        let mut hi = self.spans.len();
-        while lo < hi
-            invariant
-                lo <= hi <= self@.len(),
-                self@ == self.spans@,
-                forall|i: int, j: int|
-                    0 <= i < j < self@.len() ==> #[trigger] self@[i].0 <= #[trigger] self@[j].0
-                        && self@[i].1 <= self@[j].1,
-                forall|k: int|
-                    0 <= k < lo ==> #[trigger] key(self@[k], by_end) < at,
-                forall|k: int|
-                    hi <= k < self@.len() ==> #[trigger] key(self@[k], by_end) >= at,
-            decreases hi - lo,
-        {
-            let mid = lo + (hi - lo) / 2;
-            let probe = if by_end {
-                self.spans[mid].1
-            } else {
-                self.spans[mid].0
-            };
-            proof {
-                assert(probe == key(self@[mid as int], by_end));
-                assert forall|k: int| 0 <= k <= mid implies (#[trigger] key(self@[k], by_end)
-                    <= probe) by {
-                    if k < mid {
-                        assert(self@[k].0 <= self@[mid as int].0);
-                    }
-                }
-                assert forall|k: int| mid <= k < self@.len() implies (#[trigger] key(
-                    self@[k],
-                    by_end,
-                ) >= probe) by {
-                    if k > mid {
-                        assert(self@[mid as int].0 <= self@[k].0);
-                    }
-                }
-            }
-            if probe < at {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        lo
-    }
-
-    /// Whether a span starts at `at`.
-    ///
-    /// Proved (#2638): exactly when one does, by a binary search the
-    /// invariant makes sound.
-    pub(crate) fn starts_at(&self, at: u32) -> (r: bool)
-        ensures
-            r == exists|k: int| 0 <= k < self@.len() && #[trigger] self@[k].0 == at,
-    {
-        let i = self.lower_bound(at, false);
-        proof {
-            use_type_invariant(self);
-            lemma_rising(self.spans@);
-            if i < self@.len() && self@[i as int].0 == at {
-                assert(self@[i as int].0 == at);
-            }
-            if exists|k: int| 0 <= k < self@.len() && #[trigger] self@[k].0 == at {
-                let k = choose|k: int| 0 <= k < self@.len() && #[trigger] self@[k].0 == at;
-                assert(key(self@[k], false) == at);
-                if k > i {
-                    assert(self@[i as int].0 <= self@[k].0);
-                }
-            }
-            if i < self@.len() {
-                assert(key(self@[i as int], false) == self@[i as int].0);
-                assert(self@[i as int] == self.spans@[i as int]);
-            }
-        }
-        i < self.spans.len() && self.spans[i].0 == at
-    }
-
-    /// Whether a span ends at `at`.
-    ///
-    /// Proved (#2638): exactly when one does.
-    pub(crate) fn ends_at(&self, at: u32) -> (r: bool)
-        ensures
-            r == exists|k: int| 0 <= k < self@.len() && #[trigger] self@[k].1 == at,
-    {
-        let i = self.lower_bound(at, true);
-        proof {
-            use_type_invariant(self);
-            lemma_rising(self.spans@);
-            if i < self@.len() && self@[i as int].1 == at {
-                assert(self@[i as int].1 == at);
-            }
-            if exists|k: int| 0 <= k < self@.len() && #[trigger] self@[k].1 == at {
-                let k = choose|k: int| 0 <= k < self@.len() && #[trigger] self@[k].1 == at;
-                assert(key(self@[k], true) == at);
-                if k > i {
-                    assert(self@[i as int].0 <= self@[k].0);
-                    assert(self@[i as int].1 <= self@[k].1);
-                }
-            }
-            if i < self@.len() {
-                assert(key(self@[i as int], true) == self@[i as int].1);
-                assert(self@[i as int] == self.spans@[i as int]);
-            }
-        }
-        i < self.spans.len() && self.spans[i].1 == at
     }
 }
 
