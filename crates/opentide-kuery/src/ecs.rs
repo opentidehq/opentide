@@ -42,6 +42,625 @@ fn read_literal(kind: K, raw: &str) -> (String, bool) {
     unescape(raw)
 }
 
+/// The value of the hex digit `b`.
+#[verus_spec(r =>
+    ensures
+        r matches Some(v) ==> v < 16 && hex_digit(b) == Some(v as u8) && b < 0x80u8,
+        r is None ==> hex_digit(b) is None,
+)]
+fn nibble(b: u8) -> Option<u32> {
+    match b {
+        b'0'..=b'9' => Some(u32::from(b - b'0')),
+        b'a'..=b'f' => Some(u32::from(b - b'a') + 10),
+        b'A'..=b'F' => Some(u32::from(b - b'A') + 10),
+        _ => None,
+    }
+}
+
+/// The code unit of `\uXXXX`'s four hex digits.
+///
+/// Proved (#2640): `Some` exactly when they are four hex digits
+/// (`quad_value`), with their value; a sign, a space is `None`.
+#[verus_spec(r =>
+    ensures
+        r matches Some(v) ==> quad_value(seq![a, b, c, d]) == Some(v as nat) && v <= 0xFFFF,
+        r is None ==> quad_value(seq![a, b, c, d]) is None,
+)]
+fn quad_of(a: u8, b: u8, c: u8, d: u8) -> Option<u32> {
+    let (Some(first), Some(second), Some(third), Some(fourth)) = (
+        nibble(a),
+        nibble(b),
+        nibble(c),
+        nibble(d),
+    ) else {
+        return None;
+    };
+    Some(4096 * first + 256 * second + 16 * third + fourth)
+}
+
+/// The code unit of the `\uXXXX` escape whose `\` is at `i`:
+/// `unit_at`.
+#[verus_spec(r =>
+    ensures
+        r matches Some(u) ==> unit_at(t@, i as int) == Some(u as nat) && u <= 0xFFFF && i + 6
+            <= t@.len() && t@[i as int + 5] < 0x80u8,
+        r is None ==> unit_at(t@, i as int) is None,
+)]
+fn unit_exec(t: &[u8], i: usize) -> Option<u32> {
+    if t.len() < 6 || i > t.len() - 6 || t[i] != b'\\' || t[i + 1] != b'u' {
+        return None;
+    }
+    proof! {
+        let s = t@.subrange(i as int + 2, i as int + 6);
+        assert(s =~= seq![t@[i as int + 2], t@[i as int + 3], t@[i as int + 4], t@[i as int + 5]]);
+    }
+    let r = quad_of(t[i + 2], t[i + 3], t[i + 4], t[i + 5]);
+    if r.is_some() {
+        proof! {
+            assert(hex_digit(t@[i as int + 5]) is Some);
+            assert(t@[i as int + 5] < 0x80u8);
+        }
+    }
+    r
+}
+
+/// The character `\uXXXX` at `i` stands for: `u_escape`.
+#[expect(
+    clippy::question_mark,
+    clippy::manual_range_contains,
+    clippy::collapsible_if,
+    reason = "Verus reads these forms, not `?`, `Range::contains` or let chains"
+)]
+#[verus_spec(r =>
+    ensures
+        r matches Some((v, n)) ==> u_escape(t@, i as int) == Some((v as nat, n == 12)) && (n == 6
+            || n == 12) && is_char_value(v as nat) && i + n <= t@.len() && t@[i + n - 1]
+            < 0x80u8,
+        r is None ==> u_escape(t@, i as int) is None,
+)]
+fn u_escape_at(t: &[u8], i: usize) -> Option<(u32, usize)> {
+    let Some(u) = unit_exec(t, i) else {
+        return None;
+    };
+    if u < 0xD800 || u >= 0xE000 {
+        return Some((u, 6));
+    }
+    if u <= 0xDBFF {
+        if t.len() - i >= 12 {
+            if let Some(l) = unit_exec(t, i + 6) {
+                if 0xDC00 <= l && l <= 0xDFFF {
+                    return Some((0x10000 + (u - 0xD800) * 1024 + (l - 0xDC00), 12));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The character of a Unicode scalar value (`u_escape_at` returns only those): `char::from_u32`
+/// has no other answer for one.
+#[verus_spec(c => requires is_char_value(v as nat), ensures c as u32 == v)]
+fn scalar_char(v: u32) -> char {
+    match char::from_u32(v) {
+        Some(c) => c,
+        None => {
+            proof! {
+                assert(false);
+            }
+            ' '
+        },
+    }
+}
+
+/// The control character `\k` stands for: `control_byte`.
+#[verus_spec(r =>
+    ensures
+        r matches Some(c) ==> (c as u32) < 0x80 && control_byte(k) == Some((c as u32) as u8),
+        r is None ==> control_byte(k) is None,
+)]
+fn control_char(k: u8) -> Option<char> {
+    match k {
+        b't' => Some('\t'),
+        b'r' => Some('\r'),
+        b'n' => Some('\n'),
+        _ => None,
+    }
+}
+
+/// What `\k` stands for inside quotes: `quoted_escape`.
+#[verus_spec(r =>
+    ensures
+        r matches Some(c) ==> (c as u32) < 0x80 && quoted_escape(k) == Some((c as u32) as u8),
+        r is None ==> quoted_escape(k) is None,
+)]
+fn quoted_char(k: u8) -> Option<char> {
+    match control_char(k) {
+        Some(c) => Some(c),
+        None => match k {
+            b'\\' => Some('\\'),
+            b'"' => Some('"'),
+            _ => None,
+        },
+    }
+}
+
+/// `raw`'s bytes (`bytes`) from `from` to `to`, for a `from` on a char
+/// boundary and a `to` that is the end or an ASCII byte: `str::split_at`, at
+/// char boundaries.
+#[verus_spec(r =>
+    requires
+        bytes@ == raw.spec_bytes(),
+        from <= to <= raw.spec_bytes().len(),
+        vstd::utf8::is_char_boundary(raw.spec_bytes(), from as int),
+        to < raw.spec_bytes().len() ==> raw.spec_bytes()[to as int] < 0x80u8,
+    ensures
+        r.spec_bytes() == raw.spec_bytes().subrange(from as int, to as int),
+)]
+fn plain_run<'a>(raw: &'a str, bytes: &[u8], from: usize, to: usize) -> &'a str {
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(raw@);
+        vstd::utf8::valid_utf8_split(raw.spec_bytes(), from as int);
+    }
+    let tail = raw.split_at(from).1;
+    if to == bytes.len() {
+        proof! {
+            assert(tail.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
+        }
+        return tail;
+    }
+    proof! {
+        let ghost b = raw.spec_bytes();
+        assert(tail.spec_bytes()[(to - from) as int] == b[to as int]);
+        vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(
+            tail.spec_bytes(),
+            (to - from) as int,
+        );
+    }
+    let r = tail.split_at(to - from).0;
+    proof! {
+        assert(r.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
+    }
+    r
+}
+
+/// Appends `raw`'s bytes `from..to` to `out`, as `plain_run` reads them.
+#[verus_spec(
+    requires
+        t@ == raw.spec_bytes(),
+        from <= to <= t@.len(),
+        vstd::utf8::is_char_boundary(t@, from as int),
+        to < t@.len() ==> t@[to as int] < 0x80u8,
+    ensures
+        vstd::utf8::encode_utf8(final(out)@) == vstd::utf8::encode_utf8(old(out)@) + t@.subrange(
+            from as int,
+            to as int,
+        ),
+)]
+fn copy_run(out: &mut String, raw: &str, t: &[u8], from: usize, to: usize) {
+    proof_decl! { let ghost before = out@; }
+    let plain = plain_run(raw, t, from, to);
+    out.push_str(plain);
+    proof! {
+        vstd::utf8::encode_utf8_concat(before, plain@);
+        assert(out@ == before + plain@);
+        assert(plain.spec_bytes() == t@.subrange(from as int, to as int));
+    }
+}
+
+/// Appends `c` to `out`.
+#[verus_spec(
+    ensures
+        vstd::utf8::encode_utf8(final(out)@) == vstd::utf8::encode_utf8(old(out)@) + vstd::utf8::encode_scalar(
+            c as u32,
+        ),
+)]
+fn push_char(out: &mut String, c: char) {
+    proof_decl! { let ghost before = out@; }
+    out.push(c);
+    proof! {
+        vstd::utf8::encode_utf8_push(before, c);
+    }
+}
+
+/// A quoted string token's body: the text between its first and last byte
+/// (`"…"`), empty for a token shorter than two bytes or one whose first or
+/// last byte starts or ends a character of several bytes.
+///
+/// Proved: no panic, and the body's bytes are `t[1..len - 1]` in that case.
+/// The one place a quoted token's quotes are taken off, for the decoder
+/// ([`unescape_quoted`]) and the checks.
+#[verus_spec(r =>
+    ensures
+        r.spec_bytes() == if raw.spec_bytes().len() >= 2 && raw.spec_bytes()[0] < 0x80u8
+            && raw.spec_bytes()[raw.spec_bytes().len() - 1] < 0x80u8 {
+            raw.spec_bytes().subrange(1, raw.spec_bytes().len() - 1)
+        } else {
+            Seq::<u8>::empty()
+        },
+)]
+pub(crate) fn quote_body(raw: &str) -> &str {
+    let t = raw.as_bytes();
+    let len = t.len();
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(raw@);
+        vstd::utf8::is_char_boundary_start_end_of_seq(t@);
+    }
+    if len < 2 || t[0] >= 0x80 || t[len - 1] >= 0x80 {
+        let r = plain_run(raw, t, len, len);
+        proof! {
+            assert(r.spec_bytes() =~= Seq::<u8>::empty());
+        }
+        return r;
+    }
+    proof! {
+        opentide_spec::lemma_ascii_char(t@, 0);
+    }
+    plain_run(raw, t, 1, len - 1)
+}
+
+/// Kibana's reading of a quoted string's body (`QuotedCharacter`): `\t`,
+/// `\r`, `\n`, `\uXXXX`, `\\` and `\"` are escapes; a backslash before any
+/// other character, or before a `u` without four hex digits, is a backslash,
+/// and the character after it is read as itself. Unquoted values read
+/// `\x` as `x` for every `x` (`unescape`); quoted ones keep it (#2927).
+///
+/// Kibana reads each `\uXXXX` as one UTF-16 code unit
+/// (`String.fromCharCode`), so a high surrogate then a low one is one
+/// character (`\uD83D\uDE00` is 😀). A lone surrogate, which a Rust string
+/// cannot hold, is kept as written, its backslash included.
+///
+/// Proved (#2927): no panic, and the value's bytes are `quoted_value_from`
+/// of the body's; on a body with nothing bare under Kibana's quoted table
+/// (`kuery_escapes`) it is the table's own reading
+/// (`lemma_quoted_value_agrees`). Text between escapes is copied as the
+/// body's own bytes, one `push_str` per run.
+#[verus_spec(r => ensures vstd::utf8::encode_utf8(r@) == quoted_value_from(inner.spec_bytes(), 0))]
+pub(crate) fn unescape_quoted(inner: &str) -> String {
+    let t = inner.as_bytes();
+    let len = t.len();
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(inner@);
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
+        assert(vstd::utf8::is_char_boundary(t@, 0));
+    }
+    let mut out = String::with_capacity(len);
+    let mut i: usize = 0;
+    let mut run: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t@ == inner.spec_bytes(),
+            len == t@.len(),
+            vstd::utf8::valid_utf8(t@),
+            run <= i <= len,
+            vstd::utf8::is_char_boundary(t@, run as int),
+            quoted_value_from(t@, 0) == vstd::utf8::encode_utf8(out@) + t@.subrange(
+                run as int,
+                i as int,
+            ) + quoted_value_from(t@, i as int),
+        decreases len - i,
+    ))]
+    while i < len {
+        if t[i] == b'\\' && i + 1 < len {
+            proof! {
+                opentide_spec::lemma_ascii_char(t@, i as int);
+            }
+            if let Some(c) = quoted_char(t[i + 1]) {
+                copy_run(&mut out, inner, t, run, i);
+                push_char(&mut out, c);
+                proof! {
+                    opentide_spec::lemma_ascii_char(t@, i + 1);
+                    opentide_spec::lemma_encode_scalar(c);
+                    assert(vstd::utf8::encode_scalar(c as u32) =~= seq![(c as u32) as u8]);
+                    assert(t@.subrange(i + 2, i + 2) =~= Seq::<u8>::empty());
+                    assert(quoted_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
+                        i + 2,
+                        i + 2,
+                    ) + quoted_value_from(t@, i + 2));
+                }
+                run = i + 2;
+                i += 2;
+            } else if let Some((v, n)) = u_escape_at(t, i) {
+                copy_run(&mut out, inner, t, run, i);
+                let c = scalar_char(v);
+                push_char(&mut out, c);
+                proof! {
+                    opentide_spec::lemma_ascii_char(t@, (i + n - 1) as int);
+                    assert(t@.subrange((i + n) as int, (i + n) as int) =~= Seq::<u8>::empty());
+                    assert(quoted_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
+                        (i + n) as int,
+                        (i + n) as int,
+                    ) + quoted_value_from(t@, (i + n) as int));
+                }
+                run = i + n;
+                i += n;
+            } else {
+                // A backslash that starts no escape is a backslash: it
+                // stays in the run, and the scan goes on after it.
+                proof! {
+                    assert(t@.subrange(run as int, i + 1) =~= t@.subrange(run as int, i as int)
+                        + seq![92u8]);
+                    assert(quoted_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
+                        run as int,
+                        i + 1,
+                    ) + quoted_value_from(t@, i + 1));
+                }
+                i += 1;
+            }
+        } else {
+            proof! {
+                assert(t@.subrange(run as int, i + 1) =~= t@.subrange(run as int, i as int) + seq![
+                    t@[i as int],
+                ]);
+                assert(quoted_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
+                    run as int,
+                    i + 1,
+                ) + quoted_value_from(t@, i + 1));
+            }
+            i += 1;
+        }
+    }
+    copy_run(&mut out, inner, t, run, len);
+    proof! {
+        assert(quoted_value_from(t@, len as int) =~= Seq::<u8>::empty());
+    }
+    out
+}
+
+/// The end of the four characters taken as they stand after a `\u` at `i`
+/// that decodes to no character (`unq_value` with four characters to take):
+/// the escape is dropped, and the characters are `t[i + 2..q]`.
+#[verus_spec(q =>
+    requires
+        i + 1 < t@.len(),
+        t@[i as int] == 92u8,
+        t@[i as int + 1] == 117u8,
+        unit_at(t@, i as int) is None,
+    ensures
+        i + 2 <= q <= t@.len(),
+        unq_value(t@, i as int, 0) == t@.subrange(i + 2, q as int) + unq_value(t@, q as int, 0),
+        unq_wild(t@, i as int, 0) == unq_wild(t@, q as int, 0),
+)]
+fn skip_four(t: &[u8], i: usize) -> usize {
+    let len = t.len();
+    let mut q = i + 2;
+    let mut left: usize = 4;
+    proof! {
+        assert(u_escape(t@, i as int) is None);
+        assert(t@.subrange(i + 2, i + 2) =~= Seq::<u8>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == t@.len(),
+            i + 2 <= q <= len,
+            left <= 4,
+            i + 1 < len,
+            t@[i as int] == 92u8,
+            t@[i as int + 1] == 117u8,
+            unit_at(t@, i as int) is None,
+            unq_value(t@, i as int, 0) == unq_value(t@, i + 2, 4),
+            unq_wild(t@, i as int, 0) == unq_wild(t@, i + 2, 4),
+            unq_value(t@, i + 2, 4) == t@.subrange(i + 2, q as int) + unq_value(
+                t@,
+                q as int,
+                left as nat,
+            ),
+            unq_wild(t@, i + 2, 4) == unq_wild(t@, q as int, left as nat),
+        decreases len - q,
+    ))]
+    while q < len && left > 0 {
+        if t[q] < 0x80 || t[q] >= 0xC0 {
+            left -= 1;
+        }
+        proof! {
+            assert(t@.subrange(i + 2, q + 1) =~= t@.subrange(i + 2, q as int) + seq![
+                t@[q as int],
+            ]);
+        }
+        q += 1;
+    }
+    proof! {
+        assert(unq_value(t@, q as int, left as nat) == unq_value(t@, q as int, 0));
+        assert(unq_wild(t@, q as int, left as nat) == unq_wild(t@, q as int, 0));
+    }
+    q
+}
+
+/// An unquoted value as Kibana reads it, and whether it holds an unescaped
+/// `*` (a wildcard): `\t`, `\r`, `\n` are control characters, and a
+/// backslash before any other character keeps that character (`\*`, `\:`,
+/// `\and`). A surrogate pair of `\uXXXX` is one character, as in quotes, and
+/// a lone surrogate, which a Rust string cannot hold, is kept as written
+/// (`\uD83D`), as in quotes. Any other `\u` that decodes to no character
+/// (`\u+041`, `\u41`) reads as the four characters after it.
+///
+/// Proved (#2927): no panic, and the value's bytes and its wildcard flag are
+/// `unq_value` and `unq_wild` of the text's. Text between escapes is copied
+/// as the value's own bytes, one `push_str` per run.
+#[expect(
+    clippy::too_many_lines,
+    clippy::redundant_pattern_matching,
+    reason = "one loop over the value, a branch for each escape, its proof in line; Verus learns the unit's value from the pattern, not from `is_some`"
+)]
+#[verus_verify(spinoff_prover, rlimit(60))]
+#[verus_spec(r =>
+    ensures
+        vstd::utf8::encode_utf8(r.0@) == unq_value(raw.spec_bytes(), 0, 0),
+        r.1 == unq_wild(raw.spec_bytes(), 0, 0),
+)]
+pub(crate) fn unescape(raw: &str) -> (String, bool) {
+    let t = raw.as_bytes();
+    let len = t.len();
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(raw@);
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
+        assert(vstd::utf8::is_char_boundary(t@, 0));
+    }
+    let mut out = String::with_capacity(len);
+    let mut wild = false;
+    let mut i: usize = 0;
+    let mut run: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t@ == raw.spec_bytes(),
+            len == t@.len(),
+            vstd::utf8::valid_utf8(t@),
+            run <= i <= len,
+            vstd::utf8::is_char_boundary(t@, run as int),
+            unq_value(t@, 0, 0) == vstd::utf8::encode_utf8(out@) + t@.subrange(
+                run as int,
+                i as int,
+            ) + unq_value(t@, i as int, 0),
+            unq_wild(t@, 0, 0) == (wild || unq_wild(t@, i as int, 0)),
+        decreases len - i,
+    ))]
+    while i < len {
+        if t[i] == b'\\' {
+            proof! {
+                opentide_spec::lemma_ascii_char(t@, i as int);
+            }
+            if i + 1 >= len {
+                // A backslash at the end is dropped.
+                copy_run(&mut out, raw, t, run, i);
+                proof! {
+                    assert(t@.subrange(len as int, len as int) =~= Seq::<u8>::empty());
+                    assert(unq_value(t@, len as int, 0) =~= Seq::<u8>::empty());
+                }
+                run = len;
+                i = len;
+            } else if let Some(c) = control_char(t[i + 1]) {
+                copy_run(&mut out, raw, t, run, i);
+                push_char(&mut out, c);
+                proof! {
+                    opentide_spec::lemma_ascii_char(t@, i + 1);
+                    opentide_spec::lemma_encode_scalar(c);
+                    assert(vstd::utf8::encode_scalar(c as u32) =~= seq![(c as u32) as u8]);
+                    assert(t@.subrange(i + 2, i + 2) =~= Seq::<u8>::empty());
+                    assert(unq_value(t@, 0, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
+                        i + 2,
+                        i + 2,
+                    ) + unq_value(t@, i + 2, 0));
+                }
+                run = i + 2;
+                i += 2;
+            } else if t[i + 1] == b'u' {
+                proof! {
+                    opentide_spec::lemma_ascii_char(t@, i + 1);
+                }
+                if let Some((v, n)) = u_escape_at(t, i) {
+                    copy_run(&mut out, raw, t, run, i);
+                    let c = scalar_char(v);
+                    push_char(&mut out, c);
+                    proof! {
+                        opentide_spec::lemma_ascii_char(t@, (i + n - 1) as int);
+                        assert(t@.subrange((i + n) as int, (i + n) as int) =~= Seq::<u8>::empty());
+                        assert(unq_value(t@, 0, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
+                            (i + n) as int,
+                            (i + n) as int,
+                        ) + unq_value(t@, (i + n) as int, 0));
+                    }
+                    run = i + n;
+                    i += n;
+                } else if let Some(_) = unit_exec(t, i) {
+                    // A lone surrogate is kept as written, `\uXXXX`: part
+                    // of the run.
+                    proof! {
+                        assert(t@.subrange(run as int, i + 6) =~= t@.subrange(run as int, i as int)
+                            + t@.subrange(i as int, i + 6));
+                        assert(unq_value(t@, 0, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
+                            run as int,
+                            i + 6,
+                        ) + unq_value(t@, i + 6, 0));
+                    }
+                    i += 6;
+                } else {
+                    // `\u` is dropped and the next four characters are
+                    // taken as they stand.
+                    copy_run(&mut out, raw, t, run, i);
+                    run = i + 2;
+                    let q = skip_four(t, i);
+                    proof! {
+                        assert(unq_value(t@, 0, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
+                            i + 2,
+                            q as int,
+                        ) + unq_value(t@, q as int, 0));
+                    }
+                    i = q;
+                }
+            } else {
+                // Any other character after a backslash is itself.
+                copy_run(&mut out, raw, t, run, i);
+                proof! {
+                    assert(t@.subrange(i + 1, i + 2) =~= seq![t@[i as int + 1]]);
+                    assert(unq_value(t@, 0, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
+                        i + 1,
+                        i + 2,
+                    ) + unq_value(t@, i + 2, 0));
+                }
+                run = i + 1;
+                i += 2;
+            }
+        } else if t[i] == b'*' {
+            wild = true;
+            proof! {
+                assert(t@.subrange(run as int, i + 1) =~= t@.subrange(run as int, i as int) + seq![
+                    t@[i as int],
+                ]);
+                assert(unq_value(t@, 0, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
+                    run as int,
+                    i + 1,
+                ) + unq_value(t@, i + 1, 0));
+            }
+            i += 1;
+        } else {
+            proof! {
+                assert(t@.subrange(run as int, i + 1) =~= t@.subrange(run as int, i as int) + seq![
+                    t@[i as int],
+                ]);
+                assert(unq_value(t@, 0, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
+                    run as int,
+                    i + 1,
+                ) + unq_value(t@, i + 1, 0));
+            }
+            i += 1;
+        }
+    }
+    copy_run(&mut out, raw, t, run, len);
+    proof! {
+        assert(unq_value(t@, len as int, 0) =~= Seq::<u8>::empty());
+    }
+    (out, wild)
+}
+
+/// The entries of [`kuery_escapes`].
+#[verus_verify]
+const KUERY_NAMED: [(char, char); 5] = [('\\', '\\'), ('"', '"'), ('\t', 't'), ('\r', 'r'), (
+    '\n',
+    'n',
+)];
+
+/// Kibana's escape table for a quoted string (`opentide_core::escape`): a
+/// backslash, then `\`, `"`, `t`, `r` or `n`.
+///
+/// Proved: the table is `kuery_named` after `\`, and well formed. No writer
+/// uses it yet; `lemma_quoted_value_agrees` holds `unescape_quoted` to it,
+/// and a test writes with it and reads back.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the table unescape_quoted is proved against (#2927); no writer yet")
+)]
+#[verus_spec(t => ensures t.escape == '\\', t.named@ == kuery_named(), well_formed(t))]
+pub(crate) fn kuery_escapes() -> Escapes {
+    let t = Escapes { escape: '\\', named: &KUERY_NAMED };
+    proof! {
+        assert(t.named@ =~= kuery_named());
+        reveal_with_fuel(code_of, 2);
+    }
+    t
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// What `\uXXXX` decodes: four bytes, each a hex digit, and their value;
@@ -245,638 +864,9 @@ pub(crate) open spec fn unq_wild(t: Seq<u8>, i: int, k: nat) -> bool
     }
 }
 
-/// The value of the hex digit `b`.
-fn nibble(b: u8) -> (r: Option<u32>)
-    ensures
-        r matches Some(v) ==> v < 16 && hex_digit(b) == Some(v as u8) && b < 0x80u8,
-        r is None ==> hex_digit(b) is None,
-{
-    match b {
-        b'0'..=b'9' => Some(u32::from(b - b'0')),
-        b'a'..=b'f' => Some(u32::from(b - b'a') + 10),
-        b'A'..=b'F' => Some(u32::from(b - b'A') + 10),
-        _ => None,
-    }
-}
-
-/// The code unit of `\uXXXX`'s four hex digits.
-///
-/// Proved (#2640): `Some` exactly when they are four hex digits
-/// (`quad_value`), with their value; a sign, a space is `None`.
-fn quad_of(a: u8, b: u8, c: u8, d: u8) -> (r: Option<u32>)
-    ensures
-        r matches Some(v) ==> quad_value(seq![a, b, c, d]) == Some(v as nat) && v <= 0xFFFF,
-        r is None ==> quad_value(seq![a, b, c, d]) is None,
-{
-    let (Some(first), Some(second), Some(third), Some(fourth)) = (
-        nibble(a),
-        nibble(b),
-        nibble(c),
-        nibble(d),
-    ) else {
-        return None;
-    };
-    Some(4096 * first + 256 * second + 16 * third + fourth)
-}
-
-/// The code unit of the `\uXXXX` escape whose `\` is at `i`:
-/// `unit_at`.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus expands a proof block to a statement"
-)]
-fn unit_exec(t: &[u8], i: usize) -> (r: Option<u32>)
-    ensures
-        r matches Some(u) ==> unit_at(t@, i as int) == Some(u as nat) && u <= 0xFFFF && i + 6
-            <= t@.len() && t@[i as int + 5] < 0x80u8,
-        r is None ==> unit_at(t@, i as int) is None,
-{
-    if t.len() < 6 || i > t.len() - 6 || t[i] != b'\\' || t[i + 1] != b'u' {
-        return None;
-    }
-    proof {
-        let s = t@.subrange(i as int + 2, i as int + 6);
-        assert(s =~= seq![t@[i as int + 2], t@[i as int + 3], t@[i as int + 4], t@[i as int + 5]]);
-    }
-    let r = quad_of(t[i + 2], t[i + 3], t[i + 4], t[i + 5]);
-    if r.is_some() {
-        proof {
-            assert(hex_digit(t@[i as int + 5]) is Some);
-            assert(t@[i as int + 5] < 0x80u8);
-        }
-    }
-    r
-}
-
-/// The character `\uXXXX` at `i` stands for: `u_escape`.
-#[expect(
-    clippy::question_mark,
-    clippy::manual_range_contains,
-    clippy::collapsible_if,
-    reason = "Verus reads these forms, not `?`, `Range::contains` or let chains"
-)]
-fn u_escape_at(t: &[u8], i: usize) -> (r: Option<(u32, usize)>)
-    ensures
-        r matches Some((v, n)) ==> u_escape(t@, i as int) == Some((v as nat, n == 12)) && (n == 6
-            || n == 12) && is_char_value(v as nat) && i + n <= t@.len() && t@[i + n - 1]
-            < 0x80u8,
-        r is None ==> u_escape(t@, i as int) is None,
-{
-    let Some(u) = unit_exec(t, i) else {
-        return None;
-    };
-    if u < 0xD800 || u >= 0xE000 {
-        return Some((u, 6));
-    }
-    if u <= 0xDBFF {
-        if t.len() - i >= 12 {
-            if let Some(l) = unit_exec(t, i + 6) {
-                if 0xDC00 <= l && l <= 0xDFFF {
-                    return Some((0x10000 + (u - 0xD800) * 1024 + (l - 0xDC00), 12));
-                }
-            }
-        }
-    }
-    None
-}
-
-/// The character of a Unicode scalar value (`u_escape_at` returns only those): `char::from_u32`
-/// has no other answer for one.
-fn scalar_char(v: u32) -> (c: char)
-    requires
-        is_char_value(v as nat),
-    ensures
-        c as u32 == v,
-{
-    match char::from_u32(v) {
-        Some(c) => c,
-        None => {
-            proof {
-                assert(false);
-            }
-            ' '
-        },
-    }
-}
-
-/// The control character `\k` stands for: `control_byte`.
-fn control_char(k: u8) -> (r: Option<char>)
-    ensures
-        r matches Some(c) ==> (c as u32) < 0x80 && control_byte(k) == Some((c as u32) as u8),
-        r is None ==> control_byte(k) is None,
-{
-    match k {
-        b't' => Some('\t'),
-        b'r' => Some('\r'),
-        b'n' => Some('\n'),
-        _ => None,
-    }
-}
-
-/// What `\k` stands for inside quotes: `quoted_escape`.
-fn quoted_char(k: u8) -> (r: Option<char>)
-    ensures
-        r matches Some(c) ==> (c as u32) < 0x80 && quoted_escape(k) == Some((c as u32) as u8),
-        r is None ==> quoted_escape(k) is None,
-{
-    match control_char(k) {
-        Some(c) => Some(c),
-        None => match k {
-            b'\\' => Some('\\'),
-            b'"' => Some('"'),
-            _ => None,
-        },
-    }
-}
-
-/// `raw`'s bytes (`bytes`) from `from` to `to`, for a `from` on a char
-/// boundary and a `to` that is the end or an ASCII byte: `str::split_at`, at
-/// char boundaries.
-fn plain_run<'a>(raw: &'a str, bytes: &[u8], from: usize, to: usize) -> (r: &'a str)
-    requires
-        bytes@ == raw.spec_bytes(),
-        from <= to <= raw.spec_bytes().len(),
-        vstd::utf8::is_char_boundary(raw.spec_bytes(), from as int),
-        to < raw.spec_bytes().len() ==> raw.spec_bytes()[to as int] < 0x80u8,
-    ensures
-        r.spec_bytes() == raw.spec_bytes().subrange(from as int, to as int),
-{
-    proof {
-        vstd::utf8::encode_utf8_valid_utf8(raw@);
-        vstd::utf8::valid_utf8_split(raw.spec_bytes(), from as int);
-    }
-    let tail = raw.split_at(from).1;
-    if to == bytes.len() {
-        proof {
-            assert(tail.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
-        }
-        return tail;
-    }
-    proof {
-        let ghost b = raw.spec_bytes();
-        assert(tail.spec_bytes()[(to - from) as int] == b[to as int]);
-        vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(
-            tail.spec_bytes(),
-            (to - from) as int,
-        );
-    }
-    let r = tail.split_at(to - from).0;
-    proof {
-        assert(r.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
-    }
-    r
-}
-
-/// Appends `raw`'s bytes `from..to` to `out`, as `plain_run` reads them.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus expands a proof block to a statement"
-)]
-fn copy_run(out: &mut String, raw: &str, t: &[u8], from: usize, to: usize)
-    requires
-        t@ == raw.spec_bytes(),
-        from <= to <= t@.len(),
-        vstd::utf8::is_char_boundary(t@, from as int),
-        to < t@.len() ==> t@[to as int] < 0x80u8,
-    ensures
-        vstd::utf8::encode_utf8(final(out)@) == vstd::utf8::encode_utf8(old(out)@) + t@.subrange(
-            from as int,
-            to as int,
-        ),
-{
-    let ghost before = out@;
-    let plain = plain_run(raw, t, from, to);
-    out.push_str(plain);
-    proof {
-        vstd::utf8::encode_utf8_concat(before, plain@);
-        assert(out@ == before + plain@);
-        assert(plain.spec_bytes() == t@.subrange(from as int, to as int));
-    }
-}
-
-/// Appends `c` to `out`.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus expands a proof block to a statement"
-)]
-fn push_char(out: &mut String, c: char)
-    ensures
-        vstd::utf8::encode_utf8(final(out)@) == vstd::utf8::encode_utf8(old(out)@) + vstd::utf8::encode_scalar(
-            c as u32,
-        ),
-{
-    let ghost before = out@;
-    out.push(c);
-    proof {
-        vstd::utf8::encode_utf8_push(before, c);
-    }
-}
-
-/// A quoted string token's body: the text between its first and last byte
-/// (`"…"`), empty for a token shorter than two bytes or one whose first or
-/// last byte starts or ends a character of several bytes.
-///
-/// Proved: no panic, and the body's bytes are `t[1..len - 1]` in that case.
-/// The one place a quoted token's quotes are taken off, for the decoder
-/// ([`unescape_quoted`]) and the checks.
-pub(crate) fn quote_body(raw: &str) -> (r: &str)
-    ensures
-        r.spec_bytes() == if raw.spec_bytes().len() >= 2 && raw.spec_bytes()[0] < 0x80u8
-            && raw.spec_bytes()[raw.spec_bytes().len() - 1] < 0x80u8 {
-            raw.spec_bytes().subrange(1, raw.spec_bytes().len() - 1)
-        } else {
-            Seq::<u8>::empty()
-        },
-{
-    let t = raw.as_bytes();
-    let len = t.len();
-    proof {
-        vstd::utf8::encode_utf8_valid_utf8(raw@);
-        vstd::utf8::is_char_boundary_start_end_of_seq(t@);
-    }
-    if len < 2 || t[0] >= 0x80 || t[len - 1] >= 0x80 {
-        let r = plain_run(raw, t, len, len);
-        proof {
-            assert(r.spec_bytes() =~= Seq::<u8>::empty());
-        }
-        return r;
-    }
-    proof {
-        opentide_spec::lemma_ascii_char(t@, 0);
-    }
-    plain_run(raw, t, 1, len - 1)
-}
-
-/// Kibana's reading of a quoted string's body (`QuotedCharacter`): `\t`,
-/// `\r`, `\n`, `\uXXXX`, `\\` and `\"` are escapes; a backslash before any
-/// other character, or before a `u` without four hex digits, is a backslash,
-/// and the character after it is read as itself. Unquoted values read
-/// `\x` as `x` for every `x` (`unescape`); quoted ones keep it (#2927).
-///
-/// Kibana reads each `\uXXXX` as one UTF-16 code unit
-/// (`String.fromCharCode`), so a high surrogate then a low one is one
-/// character (`\uD83D\uDE00` is 😀). A lone surrogate, which a Rust string
-/// cannot hold, is kept as written, its backslash included.
-///
-/// Proved (#2927): no panic, and the value's bytes are `quoted_value_from`
-/// of the body's; on a body with nothing bare under Kibana's quoted table
-/// (`kuery_escapes`) it is the table's own reading
-/// (`lemma_quoted_value_agrees`). Text between escapes is copied as the
-/// body's own bytes, one `push_str` per run.
-pub(crate) fn unescape_quoted(inner: &str) -> (r: String)
-    ensures
-        vstd::utf8::encode_utf8(r@) == quoted_value_from(inner.spec_bytes(), 0),
-{
-    let t = inner.as_bytes();
-    let len = t.len();
-    proof {
-        vstd::utf8::encode_utf8_valid_utf8(inner@);
-        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
-        assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
-        assert(vstd::utf8::is_char_boundary(t@, 0));
-    }
-    let mut out = String::with_capacity(len);
-    let mut i: usize = 0;
-    let mut run: usize = 0;
-    while i < len
-        invariant
-            t@ == inner.spec_bytes(),
-            len == t@.len(),
-            vstd::utf8::valid_utf8(t@),
-            run <= i <= len,
-            vstd::utf8::is_char_boundary(t@, run as int),
-            quoted_value_from(t@, 0) == vstd::utf8::encode_utf8(out@) + t@.subrange(
-                run as int,
-                i as int,
-            ) + quoted_value_from(t@, i as int),
-        decreases len - i,
-    {
-        if t[i] == b'\\' && i + 1 < len {
-            proof {
-                opentide_spec::lemma_ascii_char(t@, i as int);
-            }
-            if let Some(c) = quoted_char(t[i + 1]) {
-                copy_run(&mut out, inner, t, run, i);
-                push_char(&mut out, c);
-                proof {
-                    opentide_spec::lemma_ascii_char(t@, i + 1);
-                    opentide_spec::lemma_encode_scalar(c);
-                    assert(vstd::utf8::encode_scalar(c as u32) =~= seq![(c as u32) as u8]);
-                    assert(t@.subrange(i + 2, i + 2) =~= Seq::<u8>::empty());
-                    assert(quoted_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
-                        i + 2,
-                        i + 2,
-                    ) + quoted_value_from(t@, i + 2));
-                }
-                run = i + 2;
-                i += 2;
-            } else if let Some((v, n)) = u_escape_at(t, i) {
-                copy_run(&mut out, inner, t, run, i);
-                let c = scalar_char(v);
-                push_char(&mut out, c);
-                proof {
-                    opentide_spec::lemma_ascii_char(t@, (i + n - 1) as int);
-                    assert(t@.subrange((i + n) as int, (i + n) as int) =~= Seq::<u8>::empty());
-                    assert(quoted_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
-                        (i + n) as int,
-                        (i + n) as int,
-                    ) + quoted_value_from(t@, (i + n) as int));
-                }
-                run = i + n;
-                i += n;
-            } else {
-                // A backslash that starts no escape is a backslash: it
-                // stays in the run, and the scan goes on after it.
-                proof {
-                    assert(t@.subrange(run as int, i + 1) =~= t@.subrange(run as int, i as int)
-                        + seq![92u8]);
-                    assert(quoted_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
-                        run as int,
-                        i + 1,
-                    ) + quoted_value_from(t@, i + 1));
-                }
-                i += 1;
-            }
-        } else {
-            proof {
-                assert(t@.subrange(run as int, i + 1) =~= t@.subrange(run as int, i as int) + seq![
-                    t@[i as int],
-                ]);
-                assert(quoted_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
-                    run as int,
-                    i + 1,
-                ) + quoted_value_from(t@, i + 1));
-            }
-            i += 1;
-        }
-    }
-    copy_run(&mut out, inner, t, run, len);
-    proof {
-        assert(quoted_value_from(t@, len as int) =~= Seq::<u8>::empty());
-    }
-    out
-}
-
-/// The end of the four characters taken as they stand after a `\u` at `i`
-/// that decodes to no character (`unq_value` with four characters to take):
-/// the escape is dropped, and the characters are `t[i + 2..q]`.
-fn skip_four(t: &[u8], i: usize) -> (q: usize)
-    requires
-        i + 1 < t@.len(),
-        t@[i as int] == 92u8,
-        t@[i as int + 1] == 117u8,
-        unit_at(t@, i as int) is None,
-    ensures
-        i + 2 <= q <= t@.len(),
-        unq_value(t@, i as int, 0) == t@.subrange(i + 2, q as int) + unq_value(t@, q as int, 0),
-        unq_wild(t@, i as int, 0) == unq_wild(t@, q as int, 0),
-{
-    let len = t.len();
-    let mut q = i + 2;
-    let mut left: usize = 4;
-    proof {
-        assert(u_escape(t@, i as int) is None);
-        assert(t@.subrange(i + 2, i + 2) =~= Seq::<u8>::empty());
-    }
-    while q < len && left > 0
-        invariant
-            len == t@.len(),
-            i + 2 <= q <= len,
-            left <= 4,
-            i + 1 < len,
-            t@[i as int] == 92u8,
-            t@[i as int + 1] == 117u8,
-            unit_at(t@, i as int) is None,
-            unq_value(t@, i as int, 0) == unq_value(t@, i + 2, 4),
-            unq_wild(t@, i as int, 0) == unq_wild(t@, i + 2, 4),
-            unq_value(t@, i + 2, 4) == t@.subrange(i + 2, q as int) + unq_value(
-                t@,
-                q as int,
-                left as nat,
-            ),
-            unq_wild(t@, i + 2, 4) == unq_wild(t@, q as int, left as nat),
-        decreases len - q,
-    {
-        if t[q] < 0x80 || t[q] >= 0xC0 {
-            left -= 1;
-        }
-        proof {
-            assert(t@.subrange(i + 2, q + 1) =~= t@.subrange(i + 2, q as int) + seq![
-                t@[q as int],
-            ]);
-        }
-        q += 1;
-    }
-    proof {
-        assert(unq_value(t@, q as int, left as nat) == unq_value(t@, q as int, 0));
-        assert(unq_wild(t@, q as int, left as nat) == unq_wild(t@, q as int, 0));
-    }
-    q
-}
-
-/// An unquoted value as Kibana reads it, and whether it holds an unescaped
-/// `*` (a wildcard): `\t`, `\r`, `\n` are control characters, and a
-/// backslash before any other character keeps that character (`\*`, `\:`,
-/// `\and`). A surrogate pair of `\uXXXX` is one character, as in quotes, and
-/// a lone surrogate, which a Rust string cannot hold, is kept as written
-/// (`\uD83D`), as in quotes. Any other `\u` that decodes to no character
-/// (`\u+041`, `\u41`) reads as the four characters after it.
-///
-/// Proved (#2927): no panic, and the value's bytes and its wildcard flag are
-/// `unq_value` and `unq_wild` of the text's. Text between escapes is copied
-/// as the value's own bytes, one `push_str` per run.
-#[expect(
-    clippy::too_many_lines,
-    clippy::redundant_pattern_matching,
-    reason = "one loop over the value, a branch for each escape, its proof in line; Verus learns the unit's value from the pattern, not from `is_some`"
-)]
-#[verifier::spinoff_prover]
-#[verifier::rlimit(60)]
-pub(crate) fn unescape(raw: &str) -> (r: (String, bool))
-    ensures
-        vstd::utf8::encode_utf8(r.0@) == unq_value(raw.spec_bytes(), 0, 0),
-        r.1 == unq_wild(raw.spec_bytes(), 0, 0),
-{
-    let t = raw.as_bytes();
-    let len = t.len();
-    proof {
-        vstd::utf8::encode_utf8_valid_utf8(raw@);
-        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
-        assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
-        assert(vstd::utf8::is_char_boundary(t@, 0));
-    }
-    let mut out = String::with_capacity(len);
-    let mut wild = false;
-    let mut i: usize = 0;
-    let mut run: usize = 0;
-    while i < len
-        invariant
-            t@ == raw.spec_bytes(),
-            len == t@.len(),
-            vstd::utf8::valid_utf8(t@),
-            run <= i <= len,
-            vstd::utf8::is_char_boundary(t@, run as int),
-            unq_value(t@, 0, 0) == vstd::utf8::encode_utf8(out@) + t@.subrange(
-                run as int,
-                i as int,
-            ) + unq_value(t@, i as int, 0),
-            unq_wild(t@, 0, 0) == (wild || unq_wild(t@, i as int, 0)),
-        decreases len - i,
-    {
-        if t[i] == b'\\' {
-            proof {
-                opentide_spec::lemma_ascii_char(t@, i as int);
-            }
-            if i + 1 >= len {
-                // A backslash at the end is dropped.
-                copy_run(&mut out, raw, t, run, i);
-                proof {
-                    assert(t@.subrange(len as int, len as int) =~= Seq::<u8>::empty());
-                    assert(unq_value(t@, len as int, 0) =~= Seq::<u8>::empty());
-                }
-                run = len;
-                i = len;
-            } else if let Some(c) = control_char(t[i + 1]) {
-                copy_run(&mut out, raw, t, run, i);
-                push_char(&mut out, c);
-                proof {
-                    opentide_spec::lemma_ascii_char(t@, i + 1);
-                    opentide_spec::lemma_encode_scalar(c);
-                    assert(vstd::utf8::encode_scalar(c as u32) =~= seq![(c as u32) as u8]);
-                    assert(t@.subrange(i + 2, i + 2) =~= Seq::<u8>::empty());
-                    assert(unq_value(t@, 0, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
-                        i + 2,
-                        i + 2,
-                    ) + unq_value(t@, i + 2, 0));
-                }
-                run = i + 2;
-                i += 2;
-            } else if t[i + 1] == b'u' {
-                proof {
-                    opentide_spec::lemma_ascii_char(t@, i + 1);
-                }
-                if let Some((v, n)) = u_escape_at(t, i) {
-                    copy_run(&mut out, raw, t, run, i);
-                    let c = scalar_char(v);
-                    push_char(&mut out, c);
-                    proof {
-                        opentide_spec::lemma_ascii_char(t@, (i + n - 1) as int);
-                        assert(t@.subrange((i + n) as int, (i + n) as int) =~= Seq::<u8>::empty());
-                        assert(unq_value(t@, 0, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
-                            (i + n) as int,
-                            (i + n) as int,
-                        ) + unq_value(t@, (i + n) as int, 0));
-                    }
-                    run = i + n;
-                    i += n;
-                } else if let Some(_) = unit_exec(t, i) {
-                    // A lone surrogate is kept as written, `\uXXXX`: part
-                    // of the run.
-                    proof {
-                        assert(t@.subrange(run as int, i + 6) =~= t@.subrange(run as int, i as int)
-                            + t@.subrange(i as int, i + 6));
-                        assert(unq_value(t@, 0, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
-                            run as int,
-                            i + 6,
-                        ) + unq_value(t@, i + 6, 0));
-                    }
-                    i += 6;
-                } else {
-                    // `\u` is dropped and the next four characters are
-                    // taken as they stand.
-                    copy_run(&mut out, raw, t, run, i);
-                    run = i + 2;
-                    let q = skip_four(t, i);
-                    proof {
-                        assert(unq_value(t@, 0, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
-                            i + 2,
-                            q as int,
-                        ) + unq_value(t@, q as int, 0));
-                    }
-                    i = q;
-                }
-            } else {
-                // Any other character after a backslash is itself.
-                copy_run(&mut out, raw, t, run, i);
-                proof {
-                    assert(t@.subrange(i + 1, i + 2) =~= seq![t@[i as int + 1]]);
-                    assert(unq_value(t@, 0, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
-                        i + 1,
-                        i + 2,
-                    ) + unq_value(t@, i + 2, 0));
-                }
-                run = i + 1;
-                i += 2;
-            }
-        } else if t[i] == b'*' {
-            wild = true;
-            proof {
-                assert(t@.subrange(run as int, i + 1) =~= t@.subrange(run as int, i as int) + seq![
-                    t@[i as int],
-                ]);
-                assert(unq_value(t@, 0, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
-                    run as int,
-                    i + 1,
-                ) + unq_value(t@, i + 1, 0));
-            }
-            i += 1;
-        } else {
-            proof {
-                assert(t@.subrange(run as int, i + 1) =~= t@.subrange(run as int, i as int) + seq![
-                    t@[i as int],
-                ]);
-                assert(unq_value(t@, 0, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
-                    run as int,
-                    i + 1,
-                ) + unq_value(t@, i + 1, 0));
-            }
-            i += 1;
-        }
-    }
-    copy_run(&mut out, raw, t, run, len);
-    proof {
-        assert(unq_value(t@, len as int, 0) =~= Seq::<u8>::empty());
-    }
-    (out, wild)
-}
-
-} // verus!
-
-verus! {
-
 /// Kibana's named escapes inside quotes: `\\`, `\"`, `\t`, `\r`, `\n`.
 pub(crate) open spec fn kuery_named() -> Seq<(char, char)> {
     seq![('\\', '\\'), ('"', '"'), ('\t', 't'), ('\r', 'r'), ('\n', 'n')]
-}
-
-/// The entries of [`kuery_escapes`].
-const KUERY_NAMED: [(char, char); 5] = [('\\', '\\'), ('"', '"'), ('\t', 't'), ('\r', 'r'), (
-    '\n',
-    'n',
-)];
-
-/// Kibana's escape table for a quoted string (`opentide_core::escape`): a
-/// backslash, then `\`, `"`, `t`, `r` or `n`.
-///
-/// Proved: the table is `kuery_named` after `\`, and well formed. No writer
-/// uses it yet; `lemma_quoted_value_agrees` holds `unescape_quoted` to it,
-/// and a test writes with it and reads back.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the table unescape_quoted is proved against (#2927); no writer yet")
-)]
-pub(crate) fn kuery_escapes() -> (t: Escapes)
-    ensures
-        t.escape == '\\',
-        t.named@ == kuery_named(),
-        well_formed(t),
-{
-    let t = Escapes { escape: '\\', named: &KUERY_NAMED };
-    proof {
-        assert(t.named@ =~= kuery_named());
-        reveal_with_fuel(code_of, 2);
-    }
-    t
 }
 
 /// The code `k` names in Kibana's table is ASCII, and what the quoted

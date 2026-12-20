@@ -776,6 +776,19 @@ fn a_call_with_ghost_arguments_inside_an_expression_stays() {
 }
 
 #[test]
+fn a_struct_of_spec_types_stays_in_verus() {
+    // A spec-only record (`int` and `Seq` fields, read by spec functions): a
+    // normal build has no such types, so it cannot leave `verus!`.
+    let text = out(concat!(
+        "struct Step {\n    j: int,\n    stack: Seq<u8>,\n}\n\n",
+        "spec fn at(s: Step) -> int {\n    s.j\n}\n",
+    ));
+    let block = text.find("verus! {").unwrap();
+    assert!(text[block..].contains("struct Step {"), "{text}");
+    assert!(!text[..block].contains("struct Step"), "{text}");
+}
+
+#[test]
 fn a_ghost_field_borrowed_by_code_that_stays_keeps_its_struct() {
     // `bad` stays (a ghost argument after a `&&`), and borrows the
     // ghost field `reads` for a callee: a normal build compiles `bad`, so the

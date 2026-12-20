@@ -1124,11 +1124,27 @@ fn find_ghost(tokens: proc_macro2::TokenStream) -> Option<&'static str> {
     None
 }
 
+/// Whether a type names one of Verus's spec types (`int`, `nat`, `Seq`, `Set`,
+/// `Map`, `Multiset`), which a normal build does not have.
+fn has_spec_type(stream: proc_macro2::TokenStream) -> bool {
+    stream.into_iter().any(|tree| match tree {
+        proc_macro2::TokenTree::Ident(name) => {
+            matches!(
+                name.to_string().as_str(),
+                "int" | "nat" | "Seq" | "Set" | "Map" | "Multiset"
+            )
+        }
+        proc_macro2::TokenTree::Group(group) => has_spec_type(group.stream()),
+        _ => false,
+    })
+}
+
 fn fields_have_ghost(fields: &verus_syn::Fields) -> bool {
     use quote::ToTokens;
     fields.iter().any(|field| {
         !matches!(field.mode, verus_syn::DataMode::Default)
             || find_ghost(field.ty.to_token_stream()).is_some()
+            || has_spec_type(field.ty.to_token_stream())
     })
 }
 
