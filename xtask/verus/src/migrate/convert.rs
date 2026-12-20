@@ -278,7 +278,7 @@ impl<'a> Converter<'a> {
                     } else if is_fn
                         && text.matches("clippy::").count() == 1
                         && text.contains("clippy::semicolon_if_nothing_returned")
-                        && text.contains("Verus expands a proof block to a statement")
+                        && text.contains("proof")
                     {
                         // `proof!` is not the statement `proof { .. }` was.
                         edits.push(self.remove(&range));
