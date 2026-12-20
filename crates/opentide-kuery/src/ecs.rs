@@ -67,12 +67,9 @@ fn nibble(b: u8) -> Option<u32> {
         r is None ==> quad_value(seq![a, b, c, d]) is None,
 )]
 fn quad_of(a: u8, b: u8, c: u8, d: u8) -> Option<u32> {
-    let (Some(first), Some(second), Some(third), Some(fourth)) = (
-        nibble(a),
-        nibble(b),
-        nibble(c),
-        nibble(d),
-    ) else {
+    let (Some(first), Some(second), Some(third), Some(fourth)) =
+        (nibble(a), nibble(b), nibble(c), nibble(d))
+    else {
         return None;
     };
     Some(4096 * first + 256 * second + 16 * third + fourth)
@@ -148,7 +145,7 @@ fn scalar_char(v: u32) -> char {
                 assert(false);
             }
             ' '
-        },
+        }
     }
 }
 
@@ -635,10 +632,13 @@ pub(crate) fn unescape(raw: &str) -> (String, bool) {
 
 /// The entries of [`kuery_escapes`].
 #[verus_verify]
-const KUERY_NAMED: [(char, char); 5] = [('\\', '\\'), ('"', '"'), ('\t', 't'), ('\r', 'r'), (
-    '\n',
-    'n',
-)];
+const KUERY_NAMED: [(char, char); 5] = [
+    ('\\', '\\'),
+    ('"', '"'),
+    ('\t', 't'),
+    ('\r', 'r'),
+    ('\n', 'n'),
+];
 
 /// Kibana's escape table for a quoted string (`opentide_core::escape`): a
 /// backslash, then `\`, `"`, `t`, `r` or `n`.
@@ -648,11 +648,17 @@ const KUERY_NAMED: [(char, char); 5] = [('\\', '\\'), ('"', '"'), ('\t', 't'), (
 /// and a test writes with it and reads back.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the table unescape_quoted is proved against (#2927); no writer yet")
+    expect(
+        dead_code,
+        reason = "the table unescape_quoted is proved against (#2927); no writer yet"
+    )
 )]
 #[verus_spec(t => ensures t.escape == '\\', t.named@ == kuery_named(), well_formed(t))]
 pub(crate) fn kuery_escapes() -> Escapes {
-    let t = Escapes { escape: '\\', named: &KUERY_NAMED };
+    let t = Escapes {
+        escape: '\\',
+        named: &KUERY_NAMED,
+    };
     proof! {
         assert(t.named@ =~= kuery_named());
         reveal_with_fuel(code_of, 2);
