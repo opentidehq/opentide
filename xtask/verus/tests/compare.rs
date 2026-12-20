@@ -219,3 +219,14 @@ fn a_lone_semicolon_after_a_block_like_statement_is_dropped_before_the_statement
     let after = items_of("fn f(a: u8) { match a { 1 => { g(); } _ => {} } ; ; }\n").unwrap();
     assert!(item_differences(&before, &after).is_empty());
 }
+
+#[test]
+fn an_arm_comma_after_a_block_and_a_unit_valued_tail_if_are_not_differences() {
+    let braced = items_of("fn f(a: u8) { match a { 1 => { g(); } _ => {} } }\n").unwrap();
+    let comma = items_of("fn f(a: u8) { match a { 1 => { g(); }, _ => {}, } }\n").unwrap();
+    assert!(item_differences(&braced, &comma).is_empty());
+    // An `if` whose branches end in statements is `()`, with or without `;`.
+    let tail = items_of("fn f(a: u8) { if a > 1 { g(); } else { h(); } }\n").unwrap();
+    let semi = items_of("fn f(a: u8) { if a > 1 { g(); } else { h(); }; }\n").unwrap();
+    assert!(item_differences(&tail, &semi).is_empty());
+}

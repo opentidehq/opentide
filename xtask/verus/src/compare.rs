@@ -201,6 +201,8 @@ impl verus_syn::visit_mut::VisitMut for DropEmptyBlocks {
     fn visit_arm_mut(&mut self, arm: &mut verus_syn::Arm) {
         verus_syn::visit_mut::visit_arm_mut(self, arm);
         unbraced(&mut arm.body);
+        // `rustfmt` drops the comma after an arm whose body is a block.
+        arm.comma = None;
     }
 
     fn visit_block_mut(&mut self, block: &mut verus_syn::Block) {
@@ -229,7 +231,7 @@ impl verus_syn::visit_mut::VisitMut for DropEmptyBlocks {
             };
             let unit_anyway = match expr {
                 verus_syn::Expr::While(_) | verus_syn::Expr::ForLoop(_) => true,
-                verus_syn::Expr::If(branch) => branch.else_branch.is_none(),
+                verus_syn::Expr::If(_) => is_unit_valued(expr),
                 _ => false,
             };
             let block_like = matches!(
@@ -244,6 +246,26 @@ impl verus_syn::visit_mut::VisitMut for DropEmptyBlocks {
                 *semi = None;
             }
         }
+    }
+}
+
+/// Whether an `if` chain is `()` whichever branch runs: no final `else`, or
+/// every branch a block that ends in a statement.
+fn is_unit_valued(expr: &verus_syn::Expr) -> bool {
+    let unit_block = |block: &verus_syn::Block| match block.stmts.last() {
+        Some(verus_syn::Stmt::Expr(tail, None)) => is_unit_valued(tail),
+        _ => true,
+    };
+    match expr {
+        verus_syn::Expr::If(branch) => {
+            unit_block(&branch.then_branch)
+                && branch
+                    .else_branch
+                    .as_ref()
+                    .is_none_or(|(_, other)| is_unit_valued(other))
+        }
+        verus_syn::Expr::Block(block) => unit_block(&block.block),
+        _ => false,
     }
 }
 
