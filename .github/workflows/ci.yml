@@ -882,6 +882,14 @@ jobs:
         if: steps.bins.outputs.xtask == 'true'
         run: target/debug/xtask check-toml-values
 
+      # Every workspace crate is verified or says which Verus scope rule it
+      # fails or the issue that plans its proofs, and every module of a verified
+      # crate holds a proof or a `//! Verus:` line (xtask/verus.toml, #4115).
+      # It reads the manifests and the sources only.
+      - name: Verus scope
+        if: steps.bins.outputs.xtask == 'true'
+        run: target/debug/xtask verify-scope
+
       # Every query language has the artefacts of the add-language checklist,
       # but the gaps xtask/src/languages.rs grandfathers (#2237). It reads the
       # files only.
