@@ -1,0 +1,32 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "sentinel",
+      "profile": "file"
+    },
+    "text": "let queryfrequency = DistinctSuccessCount and DistinctFailureCount >= accountthreshold\n//| mv-expand SuccessAccounts\n| project Category, IPAddress, SuccessAccounts",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:3 keyword",
+      "0:4-0:18 variable",
+      "0:19-0:20 operator",
+      "0:21-0:41 variable",
+      "0:42-0:45 keyword",
+      "0:46-0:66 variable",
+      "0:67-0:69 operator",
+      "0:70-0:86 variable",
+      "1:0-1:29 comment",
+      "2:0-2:1 operator.pipe",
+      "2:2-2:9 keyword",
+      "2:10-2:18 property",
+      "2:18-2:19 punctuation.delimiter",
+      "2:20-2:29 property",
+      "2:29-2:30 punctuation.delimiter",
+      "2:31-2:46 variable"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

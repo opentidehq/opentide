@@ -972,6 +972,32 @@ fn round_two_forms_kusto_rejects_are_errors() {
     }
 }
 
+/// #4108: a `let` whose value is a scalar expression a `|` follows is one
+/// query to Kusto.Language (its binder rejects the scalar, its parser does
+/// not): `;` is no more needed after it than after `let x = T | take 1`.
+#[test]
+fn a_let_of_a_scalar_expression_piped_into_an_operator_parses() {
+    for source in [
+        "let q = a and b >= c\n// note\n| project x, y",
+        "let q = a + 1 | take 1",
+        "let q = 1 | take 1;\nq",
+        "let q = a == (b + 1)\n| project x;\nq",
+        "let f = () { a and b | take 1 };\nf()",
+    ] {
+        assert_eq!(errors(source), Vec::<String>::new(), "{source}");
+    }
+    // A scalar `let` that no `|` follows keeps its shape.
+    for source in ["let q = a and b;\nq", "let q = a + (b + 1);\nq"] {
+        let tree = SyntaxNode::new_root(parse(source).green);
+        assert!(
+            !tree.descendants().any(|n| n.kind() == K::SCALAR_SOURCE),
+            "{source}"
+        );
+    }
+    // The statement still needs its `;` before another one.
+    assert!(!errors("let q = a and b | take 1\nq").is_empty());
+}
+
 // #1650, round 2: what Kusto rejects that the parser took.
 snapshots! {
     reserved_word_as_column: "T | project a, long";

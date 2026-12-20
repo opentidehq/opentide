@@ -22,6 +22,20 @@ pub(super) fn expr(p: &mut P<'_>) -> bool {
     true
 }
 
+/// [`expr`] for a caller that goes on from the expression: what it parsed,
+/// or `None` after the error where one was expected (or at the nesting limit).
+pub(super) fn expr_value(p: &mut P<'_>) -> Option<CompletedMarker> {
+    if !p.enter() {
+        return None;
+    }
+    let value = or_expr(p);
+    if value.is_none() {
+        p.expected(AN_EXPRESSION);
+    }
+    p.exit();
+    value
+}
+
 /// Whether an expression can start at the current token.
 pub(super) fn at_expr_start(p: &P<'_>) -> bool {
     matches!(
