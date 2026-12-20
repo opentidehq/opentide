@@ -20,6 +20,8 @@ license-files = [
     "NOTICE",
     "data/catalogs/ecs/LICENSE.txt",
     "data/catalogs/ecs/NOTICE",
+    "data/catalogs/ocsf/LICENSE.txt",
+    "data/catalogs/ocsf/NOTICE",
     "data/catalogs/falco/LICENSE.txt",
     "data/catalogs/falco/LICENSE-MIT.txt",
     "data/catalogs/falco/NOTICE",

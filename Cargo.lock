@@ -3814,6 +3814,7 @@ dependencies = [
  "opentide-core",
  "opentide-dataset",
  "opentide-highlight",
+ "opentide-ocsf",
  "opentide-parse",
  "opentide-spec",
  "rowan",
@@ -4123,6 +4124,17 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "opentide-ocsf"
+version = "1.4.1"
+dependencies = [
+ "opentide-core",
+ "opentide-dataset",
+ "serde",
+ "serde_json",
+ "strsim",
 ]
 
 [[package]]

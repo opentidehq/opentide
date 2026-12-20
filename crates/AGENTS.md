@@ -33,7 +33,7 @@ One workspace (root `Cargo.toml`, one `Cargo.lock`). A crate depends only on cra
 | --- | --- |
 | specification | [`opentide-spec`](opentide-spec/AGENTS.md) (the ghost specifications and lemmas the Verus proofs share, #2588; a normal build erases them) |
 | foundation 0 | [`opentide-core`](opentide-core/AGENTS.md), [`opentide-schema-derive`](opentide-schema-derive/AGENTS.md) (the `#[derive(FromNode)]` proc-macro opentide-schema uses), [`opentide-dataset`](opentide-dataset/AGENTS.md) (the embedded datasets, compressed at build time and decoded on first use, #1743) |
-| foundation 1 | [`opentide-parse`](opentide-parse/AGENTS.md) (the pure-Rust parsers' toolkit, ADR 0012), [`opentide-highlight`](opentide-highlight/AGENTS.md), [`opentide-ecs`](opentide-ecs/AGENTS.md), [`opentide-cassette`](opentide-cassette/AGENTS.md) (the recorded-HTTP harness, UC-4.1, not published; on opentide-core for the masking kernel its redaction uses, #2632) |
+| foundation 1 | [`opentide-parse`](opentide-parse/AGENTS.md) (the pure-Rust parsers' toolkit, ADR 0012), [`opentide-highlight`](opentide-highlight/AGENTS.md), [`opentide-ecs`](opentide-ecs/AGENTS.md), [`opentide-ocsf`](opentide-ocsf/AGENTS.md) (the OCSF catalog Datadog's `@ocsf.*` checks read, #4132), [`opentide-cassette`](opentide-cassette/AGENTS.md) (the recorded-HTTP harness, UC-4.1, not published; on opentide-core for the masking kernel its redaction uses, #2632) |
 | foundation 2 | [`opentide-kql`](opentide-kql/AGENTS.md), [`opentide-spl`](opentide-spl/AGENTS.md), [`opentide-kuery`](opentide-kuery/AGENTS.md), [`opentide-falco`](opentide-falco/AGENTS.md), [`opentide-cql`](opentide-cql/AGENTS.md), [`opentide-yara`](opentide-yara/AGENTS.md), [`opentide-yaral`](opentide-yaral/AGENTS.md), [`opentide-exabeam`](opentide-exabeam/AGENTS.md), [`opentide-datadog`](opentide-datadog/AGENTS.md), [`opentide-s1ql`](opentide-s1ql/AGENTS.md), [`opentide-sigma`](opentide-sigma/AGENTS.md). A new query language goes here, with an `AGENTS.md` |
 | foundation 3 | [`opentide-lucene`](opentide-lucene/AGENTS.md) (above kuery: each tells the other's rules by the other's grammar) |
 | foundation 4 | [`opentide-esql`](opentide-esql/AGENTS.md), [`opentide-eql`](opentide-eql/AGENTS.md) |
@@ -48,7 +48,7 @@ One workspace (root `Cargo.toml`, one `Cargo.lock`). A crate depends only on cra
 
 ## Hard rules
 
-- No `std::fs` in an engine crate's `src/`: `scripts/engine/check-io-free.sh` lists them (`opentide-core`, `-highlight`, `-parse`, `-ecs`, `-tide`, `-analysis`, `-schema` and every language crate), and a new language crate is added there. Tests may read the repo.
+- No `std::fs` in an engine crate's `src/`: `scripts/engine/check-io-free.sh` lists them (`opentide-core`, `-highlight`, `-parse`, `-ecs`, `-ocsf`, `-tide`, `-analysis`, `-schema` and every language crate), and a new language crate is added there. Tests may read the repo.
 - Do not rename a HighlightSpec capture. Adding one is a minor (`highlights/spec.toml` `[meta].version`).
 - CrowdStrike is CQL, checked against CrowdStrike's published grammar and function reference (`docs/engine/CQL.md`). Never report an unknown field, saved search, lookup file or repository as a finding: they live in the tenant (a near miss of a known ECS or Falcon event field is the one exception: `cps.rs`).
 - Control commands (`.show`, `.create`) parse so the engine can emit `kql_control_command_unsupported`. They are not valid detections.
