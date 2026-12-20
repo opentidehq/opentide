@@ -78,6 +78,14 @@ impl Column {
         self.origin = Some(origin);
         self
     }
+
+    /// Only the generated schema lists the column, unchanged by the query: its case is the
+    /// reference page's, which the service may spell otherwise (#4136).
+    fn spelling_unverified(&self) -> bool {
+        self.made_by.is_none()
+            && self.renamed_from.is_none()
+            && matches!(self.origin, Some(Origin::Generated(_)))
+    }
 }
 
 /// Where a column of a source comes from: what hover describes it with.
@@ -87,6 +95,10 @@ pub enum Origin {
     /// Shared: every column of a table names it, and copying a pipeline's
     /// columns copied it once per column.
     Table(Arc<str>),
+    /// A column of a catalog table that only the generated advanced hunting schema lists (the
+    /// reference pages, #4136), whose case may differ from the service's: a name that differs
+    /// from it only in case is not reported as unknown. Otherwise as [`Origin::Table`].
+    Generated(Arc<str>),
     /// An ASIM schema, with the column's class (`Mandatory`, `Optional`, ...).
     Asim { schema: Arc<str>, class: Arc<str> },
 }
@@ -844,11 +856,18 @@ fn build_table_schema(catalog: &Catalog, name: &str) -> Option<Schema> {
         .into_iter()
         .filter(|c| &*c.table == name)
         .map(|c| {
+            let table = Arc::clone(&origin);
+            // A declared column is the workspace's, in its case.
+            let origin = if c.from_schema && !c.declared {
+                Origin::Generated(table)
+            } else {
+                Origin::Table(table)
+            };
             Column::new(
                 c.name.to_string(),
                 c.type_name.as_deref().map(str::to_owned),
             )
-            .with_origin(Origin::Table(Arc::clone(&origin)))
+            .with_origin(origin)
         })
         .collect();
     // The documented columns are reliable but not complete: tables gain
@@ -1545,6 +1564,17 @@ pub(crate) fn unknown_column(
         .as_deref()
         .filter(|s| s.eq_ignore_ascii_case(name))
         .or(bound);
+    // The reference pages the generated schema is read from spell about 0.85% of the names in
+    // another case than the service does: a name that is such a column in another case is the
+    // service's, not a typo (#4136). A curated or reference column is exact.
+    if suggestion
+        .as_deref()
+        .filter(|s| s.eq_ignore_ascii_case(name))
+        .and_then(|s| schema.column(s))
+        .is_some_and(Column::spelling_unverified)
+    {
+        return None;
+    }
     let report = match schema.known {
         Known::Closed => true,
         // A documented table is not complete: a binding in another case is

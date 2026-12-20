@@ -280,3 +280,58 @@ fn a_page_spelling_in_another_case_does_not_add_a_column() {
         .collect();
     assert_eq!(names.len(), 1, "{names:?}");
 }
+
+#[test]
+fn a_case_only_difference_from_a_generated_only_column_is_not_reported() {
+    // The pages spell about 0.85% of the names in another case than the service: a query in
+    // the service's case must not be an error on a column only the generated schema lists (#4136).
+    for column in ["accountupn", "AccountUPN", "ACCOUNTUPN"] {
+        let source = format!("EntraIdSignInEvents | where {column} == 'a@b.c'");
+        assert!(unknown_columns(&source).is_empty(), "{column}");
+    }
+    assert!(
+        unknown_columns("ExposureGraphNodes | where nodelabel == 'device' | project NODENAME")
+            .is_empty()
+    );
+    // After an operator that keeps the column unchanged too.
+    assert!(
+        unknown_columns(
+            "EntraIdSignInEvents | where AccountUpn == 'a' | summarize count() by accountupn"
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn a_case_only_difference_from_a_curated_or_reference_column_is_still_reported() {
+    // `FileName` is the curated file's, `LogonId` the reference's: both exact.
+    for (table, written, column) in [
+        ("DeviceProcessEvents", "Filename", "FileName"),
+        ("DeviceProcessEvents", "logonid", "LogonId"),
+    ] {
+        let found = unknown_columns(&format!("{table} | where {written} == 'x'"));
+        assert_eq!(found.len(), 1, "{written}: {found:?}");
+        assert_eq!(found[0].1.as_deref(), Some(column), "{written}");
+        assert!(found[0].0.contains("case-sensitive"), "{}", found[0].0);
+    }
+}
+
+#[test]
+fn a_real_typo_of_a_generated_only_column_is_still_reported() {
+    let found = unknown_columns("EntraIdSignInEvents | where AccountUpm == 'a@b.c'");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].1.as_deref(), Some("AccountUpn"));
+    // A typo in another case too: the case is not what makes it a near miss.
+    let found = unknown_columns("EntraIdSignInEvents | where accountupm == 'a@b.c'");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].1.as_deref(), Some("AccountUpn"));
+}
+
+#[test]
+fn a_renamed_generated_column_is_the_querys_own_and_its_case_is_checked() {
+    let found = unknown_columns(
+        "EntraIdSignInEvents | project-rename Upn = AccountUpn | where upn == 'a@b.c'",
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].1.as_deref(), Some("Upn"));
+}

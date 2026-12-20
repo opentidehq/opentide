@@ -620,6 +620,7 @@ impl Catalog {
                     docs: column.description.clone(),
                     citation: Some(Arc::clone(citation)),
                     from_reference: true,
+                    from_schema: false,
                     declared: false,
                 });
             }
@@ -636,6 +637,7 @@ impl Catalog {
                 docs: Some(Arc::from("Event time in advanced hunting.")),
                 citation: row.citation.as_deref().map(Arc::from),
                 from_reference: false,
+                from_schema: false,
                 declared: false,
             });
         }
@@ -933,6 +935,7 @@ impl Catalog {
                     docs: column.description.as_deref().map(Arc::from),
                     citation: None,
                     from_reference: false,
+                    from_schema: false,
                     declared: true,
                 });
             }
@@ -2103,6 +2106,7 @@ mod tests {
             }
             column.type_name = rows_model::trusted_page_type(column.type_name.take());
             column.profile = Some("defender".into());
+            column.from_schema = true;
             column.citation = pages
                 .get(&*column.table)
                 .map(|page| Arc::from(page.as_str()));
@@ -2165,6 +2169,7 @@ mod tests {
                     docs: column.description.clone(),
                     citation: Some(Arc::clone(&reference.citation)),
                     from_reference: true,
+                    from_schema: false,
                     declared: false,
                 });
             }
@@ -2191,6 +2196,7 @@ mod tests {
                     docs: Some(Arc::from("Event time in advanced hunting.")),
                     citation: row.citation.as_deref().map(Arc::from),
                     from_reference: false,
+                    from_schema: false,
                     declared: false,
                 });
             }
@@ -2269,6 +2275,7 @@ mod tests {
                             docs: column.description.as_deref().map(Arc::from),
                             citation: None,
                             from_reference: false,
+                            from_schema: false,
                             declared: true,
                         });
                     }

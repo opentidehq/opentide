@@ -545,10 +545,12 @@ fn column_hover(source: &str, offset: usize, catalog: &CatalogRef) -> Option<Str
                 // The origin table's own row: a column of `union A, B` or of
                 // the right side of a `join` is described from its table.
                 let row = match origin {
-                    Some(schema::Origin::Table(table)) => catalog
-                        .columns_for_table(table)
-                        .into_iter()
-                        .find(|c| *c.table == **table && *c.name == *column.name),
+                    Some(schema::Origin::Table(table) | schema::Origin::Generated(table)) => {
+                        catalog
+                            .columns_for_table(table)
+                            .into_iter()
+                            .find(|c| *c.table == **table && *c.name == *column.name)
+                    }
                     _ => None,
                 }
                 .or_else(|| catalog.resolve_column(source, &column.name));

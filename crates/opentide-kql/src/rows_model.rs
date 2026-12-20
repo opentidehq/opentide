@@ -152,6 +152,14 @@ pub struct ColumnRow {
     /// (`data/catalogs/kql/azure-monitor/tables.toml`), not the hand-written catalog.
     #[serde(skip)]
     pub from_reference: bool,
+    /// Added from the generated advanced hunting schema (`data/catalogs/kql/defender/schema.toml`):
+    /// no other source lists the column. The reference pages' names differ in case from the
+    /// service's for about 0.85% of them (`LogonID` for `LogonId`), so a name that differs from
+    /// one only in case is not reported as unknown (`kql_unknown_column`, #4136). Stored in the
+    /// pre-parsed rows, where the build script merges the schema (unlike `from_reference`, which
+    /// the crate sets when it reads the reference).
+    #[serde(default)]
+    pub from_schema: bool,
     /// Listed in `visibility.toml` (`[[logsources.columns]]`): a column the
     /// catalog lacks, or one whose type and description the workspace
     /// replaces ([`Catalog::for_workspace`](super::Catalog::for_workspace)).
@@ -302,6 +310,7 @@ fn merge_schema(
         }
         have.insert(key);
         column.profile = Some(Arc::clone(&profile));
+        column.from_schema = true;
         column.citation = pages.get(&*column.table).cloned();
         column.type_name = trusted_page_type(column.type_name.take());
         columns.push(column);
