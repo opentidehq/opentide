@@ -1227,3 +1227,67 @@ fn event_a_dotted_name_is_one_a_function_made() {
     no_field_finding("#event_simpleName=NetworkConnectIP4 | RemoteAddressIP4.org=x");
     no_field_finding("#event_simpleName=ProcessRollup2 | child.TargetProcessId=1");
 }
+
+#[test]
+fn a_function_is_found_whatever_its_case_and_a_long_name_is_none() {
+    let catalog = catalog::Catalog::cached();
+    let group_by = catalog.function("groupBy").expect("groupBy");
+    for spelling in ["groupby", "GROUPBY", "GroupBy"] {
+        assert_eq!(
+            catalog.function(spelling).map(|f| f.name.as_str()),
+            Some(group_by.name.as_str()),
+            "{spelling}"
+        );
+    }
+    assert!(catalog.function("").is_none());
+    assert!(catalog.function("nosuchfunction").is_none());
+    // The name is folded in a 64-byte buffer: at its edge, and past it, the answer is the same.
+    assert!(catalog.function(&"a".repeat(64)).is_none());
+    assert!(catalog.function(&"A".repeat(65)).is_none());
+    // Non-ASCII bytes are not folded and need no boundary.
+    assert!(catalog.function("groupBy\u{e9}").is_none());
+}
+
+#[test]
+fn a_call_that_brings_in_fields_is_flagged_by_its_category_its_prefix_or_its_name() {
+    let catalog = catalog::Catalog::cached();
+    let dynamic = |name: &str| catalog.function_and_dynamic(name);
+    // By category (`parsing`), by name, in any case.
+    assert!(dynamic("parseJson").1);
+    assert!(dynamic("PARSEJSON").1);
+    for name in [
+        "join",
+        "selfJoin",
+        "selfJoinFilter",
+        "match",
+        "correlate",
+        "defineTable",
+        "readFile",
+    ] {
+        assert!(dynamic(name).1, "{name}");
+    }
+    // By a `prefix` parameter.
+    let prefixed = catalog
+        .functions
+        .iter()
+        .find(|f| f.parameters.iter().any(|p| p.name == "prefix"))
+        .expect("a function with a prefix parameter");
+    assert!(dynamic(&prefixed.name).1, "{}", prefixed.name);
+    // A function that makes none, and a name that is no function.
+    let (found, flagged) = dynamic("groupBy");
+    assert!(found.is_some() && !flagged);
+    assert_eq!(dynamic("nosuchfunction").0.map(|f| f.name.as_str()), None);
+    assert!(!dynamic("nosuchfunction").1);
+}
+
+#[test]
+fn cps_a_mention_of_event_simple_name_in_unfinished_text_is_not_one() {
+    // The unfinished `#event_simpleName` is a guess, not a Falcon event: the CPS check stands.
+    cps_hit(
+        "#Vendor=okta process.nmae=x | #event_simpleName",
+        "process.name",
+    );
+    // Finished, it is: the data is sensor data and no field is a CPS near miss.
+    no_field_finding("#Vendor=okta process.nmae=x #event_simpleName=A");
+    no_field_finding("#Vendor=okta process.nmae=x | groupBy(#event_simpleName)");
+}

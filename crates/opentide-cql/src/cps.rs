@@ -62,10 +62,11 @@
 
 use crate::ast;
 use crate::catalog::Catalog;
-use crate::check::{call_arguments, name_text, unquote};
+use crate::check::{name_text, unquote};
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use crate::{bounds, text};
-use opentide_core::{Diagnostic, Severity, codes, span_to_range, suggest};
+use opentide_core::suggest::Candidates;
+use opentide_core::{Diagnostic, Severity, codes, span_to_range};
 use opentide_parse::ast::AstNode;
 use rowan::TextRange;
 use std::collections::HashSet;
@@ -74,18 +75,6 @@ use std::sync::OnceLock;
 /// The repository views that span several repositories: pinning one says
 /// nothing about the data.
 const VIEWS: &[&str] = &["search-all"];
-
-/// Functions that bring in fields whose names the query does not spell, besides
-/// the `parsing` category and the functions with a `prefix` parameter.
-const DYNAMIC_FUNCTIONS: &[&str] = &[
-    "join",
-    "selfjoin",
-    "selfjoinfilter",
-    "match",
-    "correlate",
-    "definetable",
-    "readfile",
-];
 
 /// The shortest field name the Falcon near-miss hint reads: a three-letter name
 /// is a near miss of too many others.
@@ -107,11 +96,26 @@ fn spells_scope_tag(source: &str) -> bool {
     })
 }
 
+/// How many names the query makes before [`Schema::report`] indexes them instead of searching a list.
+const MAX_LISTED: usize = 8;
+
 /// A name the query reads as a field, borrowed from the source.
 struct Reference<'s> {
     name: &'s str,
     /// Where it stands in the text.
     range: TextRange,
+}
+
+/// What the walk leaves for [`Schema::report`] to read, in the order it met it: whether a name
+/// is read as a field, and what a call makes of its arguments, only matters once the pins say
+/// the query is in a scope, so the walk keeps the node and no more.
+enum Read<'s> {
+    /// A name a filter reads, and where it stands.
+    Name { name: &'s str, range: TextRange },
+    /// A function call.
+    Call(SyntaxNode),
+    /// An assignment (`x := ...`).
+    Assignment(SyntaxNode),
 }
 
 /// What the walk gathers; [`Schema::report`] judges it once the query is read.
@@ -123,6 +127,9 @@ pub(crate) struct Schema<'s> {
     /// Whether the query can fall in a scope at all ([`spells_scope_tag`]): when it cannot,
     /// the walk gathers nothing and [`Schema::report`] has nothing to judge.
     enabled: bool,
+    /// What the walk met and has not read yet, which [`Schema::report`] reads only when the
+    /// pins put the query in a scope.
+    pending: Vec<Read<'s>>,
     references: Vec<Reference<'s>>,
     /// The names the query makes; few, so a list, indexed only when [`Schema::report`] judges.
     assigned: Vec<&'s str>,
@@ -144,6 +151,7 @@ impl<'s> Schema<'s> {
     pub(crate) fn new(source: &str) -> Self {
         Self {
             enabled: spells_scope_tag(source),
+            pending: Vec::new(),
             references: Vec::new(),
             assigned: Vec::new(),
             dynamic_from: None,
@@ -165,10 +173,26 @@ impl<'s> Schema<'s> {
                     | K::ASSIGNMENT
                     | K::REGEX
                     | K::STRING
-                    | K::TAG
-                    | K::FIELD_NAME
                     | K::SAVED_QUERY
             )
+    }
+
+    /// Reads a tag or a field name of the walk (the kinds [`Schema::reads`] leaves out, the
+    /// most numerous): all it can say is that the query names `#event_simpleName`, which the
+    /// text settles before `broken` (whether a parse error is inside the node) is asked.
+    pub(crate) fn see_name(
+        &mut self,
+        node: &SyntaxNode,
+        source: &str,
+        broken: impl FnOnce(&SyntaxNode) -> bool,
+    ) {
+        if self.enabled
+            && matches!(node.kind(), K::TAG | K::FIELD_NAME)
+            && is_event_name_field(text(node, source))
+            && !broken(node)
+        {
+            self.falcon_event = true;
+        }
     }
 
     /// Reads one node of the walk; `negated` when a `not` filter or a negated
@@ -189,25 +213,14 @@ impl<'s> Schema<'s> {
                     self.filter(&filter, negated, source, catalog);
                 }
             }
-            K::FUNCTION_CALL => {
-                if let Some(call) = ast::FunctionCall::cast(node.clone()) {
-                    self.call(&call, source, catalog);
-                }
-            }
-            K::ASSIGNMENT => {
-                if let Some(assignment) = ast::Assignment::cast(node.clone())
-                    && let Some(field) = assignment.field()
-                {
-                    self.assigned.push(unquote(text(field.syntax(), source)));
-                }
-            }
+            K::FUNCTION_CALL => self.pending.push(Read::Call(node.clone())),
+            K::ASSIGNMENT => self.pending.push(Read::Assignment(node.clone())),
             K::REGEX => self.named_groups(text(node, source)),
             K::STRING => {
                 let t = text(node, source);
                 self.named_groups(t);
                 self.mention(unquote(t));
             }
-            K::TAG | K::FIELD_NAME => self.mention(text(node, source)),
             K::SAVED_QUERY => self.dynamic(node),
             _ => {}
         }
@@ -227,7 +240,12 @@ impl<'s> Schema<'s> {
     /// `(?<name>` groups: the fields a regex extracts.
     fn named_groups(&mut self, t: &'s str) {
         let mut rest = t;
-        while let Some((_, after)) = rest.split_once("(?<") {
+        // Each `(` is looked for with a byte search; a text without one (most) is one scan.
+        while let Some(open) = rest.find('(') {
+            let Some(after) = rest.get(open..).and_then(|r| r.strip_prefix("(?<")) else {
+                rest = rest.get(open + 1..).unwrap_or_default();
+                continue;
+            };
             let end = after
                 .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
                 .unwrap_or(after.len());
@@ -253,10 +271,10 @@ impl<'s> Schema<'s> {
         };
         let node = field.syntax();
         let name = unquote(text(node, source));
-        let equals = filter.operator().is_some_and(|t| t.kind() == K::EQ);
         match field {
             ast::FilterOperand::Tag(_) | ast::FilterOperand::String(_) if name.starts_with('#') => {
-                if equals && !negated {
+                // Only a pin reads the operator: a filter on a plain field does not look for it.
+                if !negated && filter.operator().is_some_and(|t| t.kind() == K::EQ) {
                     self.pin(name, filter, source, catalog);
                 }
             }
@@ -265,7 +283,7 @@ impl<'s> Schema<'s> {
                     // `event_simpleName=X`: the FDR field, the same data.
                     self.falcon_event = true;
                 } else {
-                    self.refer(name, node);
+                    self.refer(name, node, false);
                 }
             }
             _ => {}
@@ -300,32 +318,52 @@ impl<'s> Schema<'s> {
         }
     }
 
-    fn refer(&mut self, name: &'s str, node: &SyntaxNode) {
+    /// A name read as a field: kept for [`Schema::report`] in the order of the walk, with the
+    /// calls' (`now`: the call's own, already being read).
+    fn refer(&mut self, name: &'s str, node: &SyntaxNode, now: bool) {
         // An array element (`CommandLine[0]`, `related.user[1]`) is read
         // through a name that is not the field's own.
         if name.is_empty() || name.starts_with(['#', '@', '$', '?']) || name.contains('[') {
             return;
         }
-        self.references.push(Reference {
-            name,
-            range: node.text_range(),
-        });
+        let range = node.text_range();
+        if now {
+            self.references.push(Reference { name, range });
+        } else {
+            self.pending.push(Read::Name { name, range });
+        }
+    }
+
+    /// Reads what the walk left, in its order: the names, the calls' arguments and the
+    /// assignments.
+    fn read_pending(&mut self, source: &'s str, catalog: &Catalog) {
+        for read in std::mem::take(&mut self.pending) {
+            match read {
+                Read::Name { name, range } => self.references.push(Reference { name, range }),
+                Read::Call(node) => {
+                    if let Some(call) = ast::FunctionCall::cast(node) {
+                        self.call(&call, source, catalog);
+                    }
+                }
+                Read::Assignment(node) => {
+                    if let Some(assignment) = ast::Assignment::cast(node)
+                        && let Some(field) = assignment.field()
+                    {
+                        self.assigned.push(unquote(text(field.syntax(), source)));
+                    }
+                }
+            }
+        }
     }
 
     fn call(&mut self, call: &ast::FunctionCall, source: &'s str, catalog: &Catalog) {
         let name = crate::check::call_name(call, source);
-        let function = catalog.function(name);
-        if let Some(f) = function
-            && (f.category.iter().any(|c| c == "parsing")
-                || f.parameters.iter().any(|p| p.name == "prefix")
-                || DYNAMIC_FUNCTIONS
-                    .iter()
-                    .any(|d| f.name.eq_ignore_ascii_case(d)))
-        {
+        let (function, dynamic) = catalog.function_and_dynamic(name);
+        if dynamic {
             self.dynamic(call.syntax());
         }
         let mut unnamed_taken = false;
-        for (arg_name, value) in call_arguments(call) {
+        for (arg_name, value) in arguments(call) {
             let parameter = match &arg_name {
                 Some(n) => {
                     let n = name_text(n, source);
@@ -367,16 +405,16 @@ impl<'s> Schema<'s> {
             |n: &SyntaxNode| matches!(n.kind(), K::FIELD_NAME | K::ARGUMENT_NAME | K::STRING);
         match value.kind() {
             K::FIELD_NAME | K::ARGUMENT_NAME | K::STRING => {
-                self.refer(unquote(text(value, source)), value);
+                self.refer(unquote(text(value, source)), value, true);
             }
             K::ARRAY => {
                 for element in value.children() {
                     if is_name(&element) {
-                        self.refer(unquote(text(&element, source)), &element);
+                        self.refer(unquote(text(&element, source)), &element, true);
                     } else if element.kind() == K::ARRAY {
                         let mut names = element.children().filter(is_name);
                         if let Some(read) = names.next() {
-                            self.refer(unquote(text(&read, source)), &read);
+                            self.refer(unquote(text(&read, source)), &read, true);
                         }
                         for made in names {
                             self.assigned.push(unquote(text(&made, source)));
@@ -394,7 +432,7 @@ impl<'s> Schema<'s> {
     }
 
     /// The findings, once the whole query is read.
-    pub(crate) fn report(self, source: &str, catalog: &Catalog, out: &mut Vec<Diagnostic>) {
+    pub(crate) fn report(mut self, source: &'s str, catalog: &Catalog, out: &mut Vec<Diagnostic>) {
         if !self.enabled {
             return;
         }
@@ -403,18 +441,32 @@ impl<'s> Schema<'s> {
         if !cps && events.is_empty() {
             return;
         }
-        let fields: Vec<&str> = events
-            .iter()
-            .flat_map(|e| e.fields.iter())
-            .chain(&catalog.common_fields)
-            .map(String::as_str)
-            .collect();
-        let assigned: HashSet<&str> = self.assigned.iter().copied().collect();
+        self.read_pending(source, catalog);
+        // The fields of the pinned events, which only the Falcon check reads.
+        let fields: Vec<&str> = if cps {
+            Vec::new()
+        } else {
+            events
+                .iter()
+                .flat_map(|e| e.fields.iter())
+                .chain(&catalog.common_fields)
+                .map(String::as_str)
+                .collect()
+        };
+        // Prepared for the first name that needs a near miss, and used for every one after it.
+        let mut prepared: Option<Candidates> = None;
+        // A few names are searched as a list; many are indexed.
+        let indexed: Option<HashSet<&str>> =
+            (self.assigned.len() > MAX_LISTED).then(|| self.assigned.iter().copied().collect());
+        let assigned = |name: &str| match &indexed {
+            Some(set) => set.contains(name),
+            None => self.assigned.contains(&name),
+        };
         for reference in &self.references {
             let name = reference.name;
             if u32::from(reference.range.start()) >= self.dynamic_from.unwrap_or(u32::MAX)
                 || name.starts_with("Vendor.")
-                || assigned.contains(name)
+                || assigned(name)
             {
                 continue;
             }
@@ -422,7 +474,9 @@ impl<'s> Schema<'s> {
                 if let Some(d) = cps_finding(reference, source, catalog) {
                     out.push(d);
                 }
-            } else if let Some(d) = event_finding(reference, &fields, source, catalog) {
+            } else if let Some(d) =
+                event_finding(reference, &fields, &mut prepared, source, catalog)
+            {
                 out.push(d);
             }
         }
@@ -438,6 +492,33 @@ impl<'s> Schema<'s> {
             .collect();
         events.unwrap_or_default()
     }
+}
+
+/// The arguments of a call: `(name node, value node)`, the name absent when the argument has
+/// none; [`crate::check::call_arguments`] read off the children directly, with no typed node
+/// made for each operand and no list kept.
+fn arguments(
+    call: &ast::FunctionCall,
+) -> impl Iterator<Item = (Option<SyntaxNode>, Option<SyntaxNode>)> {
+    call.arguments()
+        .into_iter()
+        .flat_map(|list| list.call_arguments())
+        .map(|argument| match argument {
+            ast::CallArgument::NamedArgument(named) => {
+                let mut operands = named
+                    .syntax()
+                    .children()
+                    .filter(|n| ast::NamedArgumentOperand::can_cast(n.kind()));
+                (operands.next(), operands.next())
+            }
+            ast::CallArgument::Argument(plain) => (
+                None,
+                plain
+                    .syntax()
+                    .children()
+                    .find(|n| ast::AttributedExpr::can_cast(n.kind())),
+            ),
+        })
 }
 
 fn is_event_name_field(name: &str) -> bool {
@@ -473,6 +554,7 @@ fn cps_finding(reference: &Reference, source: &str, catalog: &Catalog) -> Option
 fn event_finding(
     reference: &Reference,
     seen: &[&str],
+    prepared: &mut Option<Candidates>,
     source: &str,
     catalog: &Catalog,
 ) -> Option<Diagnostic> {
@@ -482,13 +564,16 @@ fn event_finding(
     // names, `ipLocation()`, a `prefix=`.
     if name.contains('.')
         || name.chars().count() < MIN_EVENT_FIELD_LEN
-        || seen.contains(&name)
         || catalog.field(name).is_some()
+        // Every name of `seen` is one of these: the fields of the catalogued events, and the
+        // common fields.
         || event_field_names().contains(name)
     {
         return None;
     }
-    let suggestion = suggest::closest(name, seen.iter().copied())?;
+    // [`suggest::closest`] over `seen`, with the candidates prepared once per query.
+    let candidates = prepared.get_or_insert_with(|| Candidates::new(seen.iter().copied()));
+    let suggestion = *seen.get(candidates.closest(name)?)?;
     Some(
         Diagnostic::warning(
             codes::CQL_EVENT_FIELD_NEAR_MISS,

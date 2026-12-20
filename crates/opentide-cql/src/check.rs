@@ -204,11 +204,14 @@ pub(crate) fn diagnostics_with(
         // finding, not what the guess looks like. An `ERROR` node's checked
         // descendants are inside a broken node, so `Broken` finds them too
         // (`a_checked_node_under_an_error_node_is_broken`).
-        if (CHECKED.contains(&node.kind()) || schema.reads(node.kind())) && broken.contains(node) {
+        let reads = schema.reads(node.kind());
+        if (CHECKED.contains(&node.kind()) || reads) && broken.contains(node) {
             return;
         }
-        if schema.reads(node.kind()) {
+        if reads {
             schema.see(node, above.negated, source, catalog);
+        } else {
+            schema.see_name(node, source, |n| broken.contains(n));
         }
         match node.kind() {
             K::FUNCTION_CALL => with_ast(node, |call| {
