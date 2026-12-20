@@ -19,7 +19,12 @@
 use crate::syntax::SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::rowan;
+#[cfg(verus_keep_ghost)]
+use opentide_parse::tiled;
 use opentide_parse::{ByteSet, Escape, Grammar, Input, Lexeme, QuoteRule, Skip, quote_end};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// The rule of `'…'`: a backslash takes the character after it; a line break does not end the
 /// string.
@@ -434,7 +439,9 @@ fn equals(lex: &mut Lexer<'_>) -> K {
     if double { K::EQ_EQ } else { K::EQ }
 }
 
-/// The kind of a piece, or of logos's error.
+/// The kind of a piece, or of logos's error. Trusted: it claims nothing, a kind never moves a
+/// lexeme's span (`docs/internal/proofs.md`, the trusted base).
+#[verus_verify(external_body)]
 fn piece_kind(piece: Result<Piece, ()>) -> rowan::SyntaxKind {
     match piece {
         Ok(Piece::Whitespace) => K::WHITESPACE,
@@ -472,15 +479,36 @@ fn piece_kind(piece: Result<Piece, ()>) -> rowan::SyntaxKind {
     .raw()
 }
 
-/// Lexes `source` into lexemes that tile it. A byte-order mark at the start is whitespace, as an
-/// editor shows the text; anywhere else it is no name character, so an error token.
-pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
-    opentide_parse::lex_bom::<Piece>(source, K::WHITESPACE.raw(), |piece, _text| {
-        piece_kind(piece)
-    })
+/// The kind of a byte order mark at the start: whitespace. Trusted like [`piece_kind`].
+#[verus_verify(external_body)]
+fn blank() -> rowan::SyntaxKind {
+    K::WHITESPACE.raw()
 }
 
-/// The parser's input: `source`'s lexemes, which tile it.
+/// Lexes `source` into lexemes that tile it (`tiled`). A byte-order mark at the start is
+/// whitespace, as an editor shows the text; anywhere else it is no name character, so an error
+/// token.
+#[verus_spec(r =>
+    ensures
+        tiled(r@, source.spec_bytes()),
+)]
+pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
+    opentide_parse::lex_bom::<Piece>(source, blank(), |piece, _text| piece_kind(piece))
+}
+
+/// The parser's input: `source`'s lexemes, which tile it, so `Input::new`'s precondition is
+/// proved here and not only checked in debug builds.
+#[verus_verify]
 pub(crate) fn input(source: &str, grammar: Grammar) -> Input<'_> {
     Input::new(source, lex(source), grammar)
 }
+
+#[cfg(verus_keep_ghost)]
+verus! {
+
+// The logos piece, opaque to the proofs: the driver only names it.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExPiece(Piece);
+
+} // verus!

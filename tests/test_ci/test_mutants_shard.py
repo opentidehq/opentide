@@ -164,3 +164,33 @@ def test_a_baseline_that_fails_twice_is_red(sandbox: dict[str, Path]) -> None:
 def test_no_second_baseline_when_the_box_is_spent(sandbox: dict[str, Path]) -> None:
     done, files = run_shard(sandbox, 4, MUTANTS_MINUTES="5", FAKE_STATUS_LATER="0")
     assert done.returncode == 1 and files["status"].read_text(encoding="utf-8").strip() == "4"
+
+
+def test_the_proved_functions_are_excluded_from_what_cargo_mutants_runs(
+    sandbox: dict[str, Path],
+) -> None:
+    """A `#[verus_spec]` function is held by its proof (#4116): the shard passes the exclusions
+    the sources give, and a function with no proof stays mutated."""
+    work = sandbox["work"]
+    (work / "xtask").mkdir()
+    (work / "xtask" / "verus.toml").write_text(
+        '[crates]\nverified = [\n  "opentide-core",\n]\n', encoding="utf-8"
+    )
+    source = work / "crates" / "opentide-core" / "src"
+    source.mkdir(parents=True)
+    (source / "lib.rs").write_text(
+        "#[verus_spec(r => ensures r == 1)]\npub fn one() -> u8 { 1 }\n\n"
+        "pub fn plain() -> u8 { 2 }\n",
+        encoding="utf-8",
+    )
+    done, files = run_shard(sandbox, 0)
+    assert done.returncode == 0, done.stdout + done.stderr
+    seen = files["seen"].read_text(encoding="utf-8")
+    assert "--exclude-re" in seen and "src/lib\\.rs:" in seen
+    assert "one" in seen.split("--exclude-re", 1)[1]
+    assert "plain" not in seen
+
+
+def test_a_workspace_without_proofs_passes_no_exclusion(sandbox: dict[str, Path]) -> None:
+    _, files = run_shard(sandbox, 0)
+    assert "--exclude-re" not in files["seen"].read_text(encoding="utf-8")

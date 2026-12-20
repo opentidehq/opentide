@@ -7,6 +7,8 @@
 //! tree again, so the walk is linear in the tree. The checks that need the whole query (a
 //! contradiction is only one if no `or` stands anywhere) collect while the walk goes and decide
 //! when it ends.
+//!
+//! Verus: out of scope (rule 5): the spec's rule profile mirrors what SentinelOne accepts
 
 use crate::Context;
 use crate::ast;

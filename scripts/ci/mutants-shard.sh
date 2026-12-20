@@ -35,6 +35,12 @@ python3 scripts/ci/nightly_mutants.py shard-args --plan mutants-plan \
   --shard "${SHARD}" > "${RUNNER_TEMP}/mutants-scope.txt" || { echo "::error::the shard's scope could not be read"; exit 1; }
 mapfile -t scope < "${RUNNER_TEMP}/mutants-scope.txt"
 
+# The functions Verus proves are not mutated: the proof is their check, not a test
+# (#4114, #4122), and the plan left them out of its count by the same arguments.
+python3 scripts/ci/nightly_mutants.py exclude-args > "${RUNNER_TEMP}/mutants-proved.txt" \
+  || { echo "::error::the proved functions could not be listed"; exit 1; }
+mapfile -t proved < "${RUNNER_TEMP}/mutants-proved.txt"
+
 # Without the step's output and summary files: a test (or a mutant of it) that
 # writes the step's outputs, as `xtask fuzz select` does, would append to this
 # step's, and a line that is not `name=value` fails the step after the box
@@ -43,7 +49,7 @@ mutants() {
   env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STATE \
     timeout --signal=INT --kill-after=10m "$1" \
     cargo mutants --in-place --in-diff mutants-plan/mutants.diff \
-      "${scope[@]}" --shuffle --timeout-multiplier 3 \
+      "${scope[@]}" ${proved[@]+"${proved[@]}"} --shuffle --timeout-multiplier 3 \
       --caught --unviable --cargo-test-arg=--profile=mutants \
       --output mutants-shard
 }

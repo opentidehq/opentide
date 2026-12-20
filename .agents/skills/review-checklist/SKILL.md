@@ -182,6 +182,10 @@ Some code earns a proof rather than more tests: [`verus`](../verus/SKILL.md) say
       spec. All five pass → the pull request proves it (once its module is verified), or links its
       proof issue under the Verus epic (#2587), or opens one. One fails → nothing to do; a reviewer
       who disagrees names the rule.
+- [ ] **The scope gate is green.** `cargo xtask verify-scope` passes: a new crate is verified or has
+      its `unverified` entry (the rule it fails, or the issue that plans its proofs), a new file in
+      a verified crate holds a proof or a `//! Verus:` line, and `[modules] baseline` did not grow
+      ([`verus`](../verus/SKILL.md) section 1).
 - [ ] **A verified module stays verified.** `cargo xtask verify` is green; a changed `requires` or
       `ensures` is reviewed as an API change and called out in the PR body; no new `admit`,
       `assume`, `external_body` or `assume_specification` outside the trusted list in

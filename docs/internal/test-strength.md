@@ -53,6 +53,14 @@ entry below the default (the gate never loosens), no entry for a crate that is n
 names the work item that creates it, and no exclude list (a member none of whose lines were
 measured fails).
 
+Proved functions are not mutated by the nightly: a function carrying `#[verus_spec]` or
+`#[verus_verify]` in a crate `xtask/verus.toml` lists is excluded by name, generated from the source
+by `scripts/ci/nightly_mutants.py exclude-args` (never a hand list), because its contract is held
+by the proof and a surviving mutant of its body is no bug the unit tests must kill
+([#4116](https://github.com/opentidehq/opentide/issues/4116)); making Verus their oracle is
+[#4122](https://github.com/opentidehq/opentide/issues/4122). An `external_body` function is trusted,
+not proved, and is mutated.
+
 One declaration is not an exclusion: a `[[ghost]]` entry (`crate`, `reason`) names a crate that
 holds only Verus ghost code, which a normal build erases, so no run measures a line of it
 (`opentide-spec`, [#2584](https://github.com/opentidehq/opentide/issues/2584)). It passes only

@@ -15,6 +15,8 @@
 //!
 //! Test tooling: never shipped.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 pub mod cassette;
 pub mod proxy;
 pub mod redact;

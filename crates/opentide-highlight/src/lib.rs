@@ -6,6 +6,7 @@
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 #![expect(
     missing_docs,
     reason = "imported from language-server with public items undocumented: crates/AGENTS.md, Lints"
@@ -751,6 +752,421 @@ pub fn encode_lsp_semantic_tokens(tokens: &[HighlightToken]) -> Vec<u32> {
 #[verifier::external_type_specification]
 pub struct ExHighlightToken(HighlightToken);
 
+#[verus_verify]
+impl Encoder {
+    /// Adds the token that starts at `line`, `character` and ends at
+    /// `end_character`, of `token_type`. A token at or after the last one
+    /// gets its exact deltas (no subtraction saturates), and every token a
+    /// length of at least 1.
+    #[verus_spec(
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self).starts() == old(self).starts().push((line as int, character as int)),
+            final(self).data().len() == old(self).data().len() + 5,
+            final(self).data().take(old(self).data().len() as int) == old(self).data(),
+            final(self).data()[old(self).data().len() as int + 2] >= 1,
+            final(self).data()[old(self).data().len() as int + 3] == token_type,
+            final(self).data()[old(self).data().len() as int + 4] == 0,
+            ({
+                let prev = (old(self).prev_line as int, old(self).prev_char as int);
+                let n = old(self).data().len() as int;
+                at_or_after((line as int, character as int), prev) ==> {
+                    &&& final(self).data()[n] == line - prev.0
+                    &&& final(self).data()[n + 1] == if line == prev.0 {
+                        character - prev.1
+                    } else {
+                        character as int
+                    }
+                }
+            }),
+    )]
+    pub(crate) fn push(&mut self, line: u32, character: u32, end_character: u32, token_type: u32) {
+        proof_decl! { let ghost old_data = self.data@; }
+        let delta_line = line.saturating_sub(self.prev_line);
+        let delta_char = if delta_line == 0 {
+            character.saturating_sub(self.prev_char)
+        } else {
+            character
+        };
+        let span = end_character.saturating_sub(character);
+        let length = if span == 0 { 1 } else { span };
+        self.data.push(delta_line);
+        self.data.push(delta_char);
+        self.data.push(length);
+        self.data.push(token_type);
+        self.data.push(0);
+        proof! {
+            let n = old_data.len() as int;
+            let old_starts = self.starts@;
+            let x = (line as int, character as int);
+            self.starts@ = old_starts.push(x);
+            assert(self.data@.take(n) =~= old_data);
+            assert forall|i: int| 0 <= i < self.starts@.len() implies #[trigger] self.data@[5 * i
+                + 2] >= 1 by {
+                if i < old_starts.len() {
+                    assert(self.data@[5 * i + 2] == old_data[5 * i + 2]);
+                }
+            }
+            if sorted_starts(self.starts@) {
+                assert(sorted_starts(old_starts)) by {
+                    assert forall|i: int| 0 < i < old_starts.len() implies at_or_after(
+                        #[trigger] old_starts[i],
+                        old_starts[i - 1],
+                    ) by {
+                        assert(self.starts@[i] == old_starts[i]);
+                        assert(self.starts@[i - 1] == old_starts[i - 1]);
+                    }
+                }
+                if old_starts.len() > 0 {
+                    assert(self.starts@[old_starts.len() as int] == x);
+                    assert(at_or_after(x, old_starts.last()));
+                }
+                assert(self.data@.len() - 5 == n);
+                assert(decode_starts(self.data@) =~= self.starts@);
+            }
+        }
+        self.prev_line = line;
+        self.prev_char = character;
+    }
+
+    /// The encoding.
+    #[verus_spec(r =>
+        requires
+            self.inv(),
+        ensures
+            r@ == self.data(),
+            r@.len() == 5 * self.starts().len(),
+            sorted_starts(self.starts()) ==> decode_starts(r@) == self.starts(),
+    )]
+    pub(crate) fn finish(self) -> Vec<u32> {
+        self.data
+    }
+}
+
+/// Encodes the kept tokens, five `u32` each ([`Encoder::push`], proved). The
+/// tokens must be sorted by position, as `tokens_at` leaves them
+/// (`order_tokens`): the result decodes to the starts of the kept tokens
+/// (`decode_starts`), a subsequence of the tokens' in their order.
+#[verus_spec(r =>
+    requires
+        sorted_starts(tok_starts(tokens@)),
+        forall|t: &HighlightToken| #[trigger] keep.requires((t,)),
+        forall|t: &HighlightToken| #[trigger] token_type.requires((t,)),
+    ensures
+        exists|kept: Seq<int>|
+            #[trigger] increasing_below(kept, tokens@.len() as int) && decode_starts(r@)
+                == kept.map_values(|j: int| tok_start(tokens@[j])),
+)]
+fn encode_semantic_tokens_with<K, T>(tokens: &[HighlightToken], keep: K, token_type: T) -> Vec<u32>
+where
+    K: Fn(&HighlightToken) -> bool,
+    T: Fn(&HighlightToken) -> u32,
+{
+    let capacity = if tokens.len() <= usize::MAX / 5 {
+        tokens.len() * 5
+    } else {
+        usize::MAX
+    };
+    let mut encoder = Encoder::new(capacity);
+    proof_decl! { let ghost mut kept: Seq<int> = Seq::empty(); }
+    let mut i = 0usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= tokens@.len(),
+            sorted_starts(tok_starts(tokens@)),
+            forall|t: &HighlightToken| #[trigger] keep.requires((t,)),
+            forall|t: &HighlightToken| #[trigger] token_type.requires((t,)),
+            encoder.inv(),
+            forall|a: int| 0 <= a < kept.len() ==> 0 <= #[trigger] kept[a] < i,
+            forall|a: int, b: int| 0 <= a < b < kept.len() ==> kept[a] < kept[b],
+            encoder.starts() == kept.map_values(|j: int| tok_start(tokens@[j])),
+        decreases tokens.len() - i,
+    ))]
+    while i < tokens.len() {
+        let token = &tokens[i];
+        if keep(token) {
+            let kind = token_type(token);
+            encoder.push(
+                token.range.start.line,
+                token.range.start.character,
+                token.range.end.character,
+                kind,
+            );
+            proof! {
+                kept = kept.push(i as int);
+                assert(encoder.starts() =~= kept.map_values(|j: int| tok_start(tokens@[j])));
+            }
+        }
+        i += 1;
+    }
+    proof! {
+        let starts = encoder.starts();
+        assert(increasing_below(kept, tokens@.len() as int));
+        assert(sorted_starts(starts)) by {
+            assert forall|a: int| 0 < a < starts.len() implies at_or_after(
+                #[trigger] starts[a],
+                starts[a - 1],
+            ) by {
+                lemma_sorted_pairwise(tok_starts(tokens@), kept[a - 1], kept[a]);
+                assert(tok_starts(tokens@)[kept[a]] == tok_start(tokens@[kept[a]]));
+                assert(tok_starts(tokens@)[kept[a - 1]] == tok_start(tokens@[kept[a - 1]]));
+            }
+        }
+    }
+    encoder.finish()
+}
+
+/// High-contrast HTML for `opentide-lsp highlight --html` and tests.
+pub fn tokens_to_html(source: &str, tokens: &[HighlightToken]) -> String {
+    let mut html = String::from(
+        r#"<!doctype html><meta charset=utf-8>
+<title>opentide highlight</title>
+<style>
+body{font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#1e1e1e;color:#d4d4d4;padding:24px;margin:0}
+pre{margin:0;white-space:pre-wrap}
+.keyword{color:#c586c0;font-weight:700}
+.function,.function-builtin{color:#dcdcaa;font-weight:600}
+.string{color:#ce9178}
+.number{color:#b5cea8}
+.comment{color:#6a9955;font-style:italic}
+.type{color:#4ec9b0;font-weight:700}
+.property{color:#9cdcfe}
+.operator{color:#d7ba7d;font-weight:600}
+.operator-pipe{color:#ff79c6;font-weight:800}
+.error{color:#f44747;text-decoration:underline}
+.boolean,.constant{color:#569cd6;font-weight:600}
+.punctuation,.punctuation-bracket,.punctuation-delimiter{color:#c8c8c8}
+.tide-keyword{color:#c586c0;font-weight:700}
+.tide-property{color:#9cdcfe}
+.tide-uuid{color:#b5cea8}
+.tide-schema{color:#4ec9b0}
+.variable{color:#9cdcfe}
+.markdown-heading{color:#4fc1ff;font-weight:800}
+.markdown-emphasis{color:#d4d4d4;font-style:italic}
+.markdown-strong{color:#dcdcaa;font-weight:800}
+.markdown-code{color:#e6c07b;background:#2d2d2d}
+.markdown-link{color:#4ec9b0;text-decoration:underline}
+.markdown-list{color:#c586c0;font-weight:800}
+.markdown-quote{color:#6a9955;font-style:italic}
+.macro{color:#56b6c2;font-weight:700;font-style:italic}
+</style><pre>"#,
+    );
+    let mut last = 0usize;
+    let mut ordered = tokens.to_vec();
+    ordered.sort_by_key(|t| (t.span.start, t.span.end));
+    for t in &ordered {
+        if t.span.start < last {
+            continue;
+        }
+        let start = t.span.start.min(source.len());
+        let end = t.span.end.min(source.len());
+        // The engines' tokens start and end on char boundaries.
+        html.push_str(&html_escape(cut(source, last, start)));
+        let class = t.capture.replace('.', "-");
+        html.push_str(&format!("<span class=\"{class}\">"));
+        html.push_str(&html_escape(cut(source, start, end)));
+        html.push_str("</span>");
+        last = end;
+    }
+    html.push_str(&html_escape(cut(source, last, source.len())));
+    html.push_str("</pre>");
+    html
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// The highlight tokens of `spans` in `source`, sorted. Their ranges come
+/// from the line table [`opentide_core::with_line_index`] installed for
+/// `source`, when one is; otherwise from a [`LineIndex`] built here. An
+/// engine that holds a [`LineIndex`] of `source` passes it to
+/// [`tokens_in`] instead (ADR 0014 §1: one table per analysis).
+///
+/// # Errors
+///
+/// A span names a capture the spec does not know.
+pub fn tokens_from_spans(
+    spec: &HighlightSpec,
+    source: &str,
+    spans: &[(ByteSpan, &str)],
+) -> Result<Vec<HighlightToken>, HighlightError> {
+    let mut tokens = draft_tokens(spec, spans)?;
+    if opentide_core::line_index_installed(source) {
+        order_in_scope(source, &mut tokens);
+    } else {
+        order_at(&LineIndex::new(source), &mut tokens);
+    }
+    Ok(tokens)
+}
+
+/// [`tokens_from_spans`], with the ranges from `lines`, the caller's line
+/// table of the text.
+///
+/// # Errors
+///
+/// A span names a capture the spec does not know.
+pub fn tokens_in(
+    spec: &HighlightSpec,
+    lines: &LineIndex<'_>,
+    spans: &[(ByteSpan, &str)],
+) -> Result<Vec<HighlightToken>, HighlightError> {
+    let mut tokens = draft_tokens(spec, spans)?;
+    order_at(lines, &mut tokens);
+    Ok(tokens)
+}
+
+/// The tokens of `spans`, in order, each with its capture and type and a
+/// range yet to be placed ([`order_at`], [`order_in_scope`]).
+fn draft_tokens(
+    spec: &HighlightSpec,
+    spans: &[(ByteSpan, &str)],
+) -> Result<Vec<HighlightToken>, HighlightError> {
+    let unplaced = Range::new(
+        opentide_core::Position::new(0, 0),
+        opentide_core::Position::new(0, 0),
+    );
+    let mut tokens = Vec::with_capacity(spans.len());
+    for (span, capture) in spans {
+        tokens.push(HighlightToken {
+            span: *span,
+            range: unplaced,
+            capture: (*capture).to_string(),
+            token_type: spec.token_index(capture)?,
+        });
+    }
+    Ok(tokens)
+}
+
+/// Puts each token's range at its span's start and end in the text of
+/// `lines` ([`LineIndex::range`]), leaving every span: for a text within the
+/// 4 GiB bound each start is then `placed`.
+#[verus_spec(
+    ensures
+        final(tokens)@.len() == old(tokens)@.len(),
+        forall|i: int|
+            0 <= i < old(tokens)@.len() ==> (#[trigger] final(tokens)@[i]).span == old(tokens)@[i].span,
+        opentide_spec::text_within_bound(opentide_spec::utf8_len(lines.text())) ==> all_placed(
+            lines.text(),
+            final(tokens)@,
+        ),
+)]
+fn place_at(lines: &LineIndex<'_>, tokens: &mut [HighlightToken]) {
+    let n = tokens.len();
+    let mut i = 0usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == tokens@.len(),
+            n == old(tokens)@.len(),
+            i <= n,
+            forall|k: int| 0 <= k < n ==> (#[trigger] tokens@[k]).span == old(tokens)@[k].span,
+            opentide_spec::text_within_bound(opentide_spec::utf8_len(lines.text())) ==> forall|k: int|
+                0 <= k < i ==> placed(lines.text(), #[trigger] tokens@[k]),
+        decreases n - i,
+    ))]
+    while i < n {
+        let span = tokens[i].span;
+        let range = lines.range(span);
+        proof_decl! { let ghost before = tokens@; }
+        tokens[i].range = range;
+        proof! {
+            assert(tokens@[i as int].span == before[i as int].span);
+            assert forall|k: int| 0 <= k < n implies (#[trigger] tokens@[k]).span == old(tokens)@[k].span by {
+                if k != i as int {
+                    assert(tokens@[k] == before[k]);
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
+/// [`place_at`] with the ranges [`opentide_core::span_to_range`] gives
+/// `source`.
+#[verus_spec(
+    ensures
+        final(tokens)@.len() == old(tokens)@.len(),
+        forall|i: int|
+            0 <= i < old(tokens)@.len() ==> (#[trigger] final(tokens)@[i]).span == old(tokens)@[i].span,
+        opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) ==> all_placed(
+            source@,
+            final(tokens)@,
+        ),
+)]
+fn place_in_scope(source: &str, tokens: &mut [HighlightToken]) {
+    let n = tokens.len();
+    let mut i = 0usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == tokens@.len(),
+            n == old(tokens)@.len(),
+            i <= n,
+            forall|k: int| 0 <= k < n ==> (#[trigger] tokens@[k]).span == old(tokens)@[k].span,
+            opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) ==> forall|k: int|
+                0 <= k < i ==> placed(source@, #[trigger] tokens@[k]),
+        decreases n - i,
+    ))]
+    while i < n {
+        let span = tokens[i].span;
+        let range = opentide_core::span_to_range(source, span);
+        proof_decl! { let ghost before = tokens@; }
+        tokens[i].range = range;
+        proof! {
+            assert(tokens@[i as int].span == before[i as int].span);
+            assert forall|k: int| 0 <= k < n implies (#[trigger] tokens@[k]).span == old(tokens)@[k].span by {
+                if k != i as int {
+                    assert(tokens@[k] == before[k]);
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
+/// Places the tokens' ranges from `lines` and orders them by [`order_tokens`]:
+/// for a text within the 4 GiB bound, sorted by position as
+/// `encode_semantic_tokens_with` requires. `placed` is derived here, from
+/// `LineIndex::range`'s contract, not held by a test.
+#[verus_spec(
+    ensures
+        opentide_spec::text_within_bound(opentide_spec::utf8_len(lines.text())) ==> sorted_starts(
+            tok_starts(final(tokens)@),
+        ),
+)]
+fn order_at(lines: &LineIndex<'_>, tokens: &mut Vec<HighlightToken>) {
+    place_at(lines, tokens.as_mut_slice());
+    proof_decl! { let ghost before = tokens@; }
+    order_tokens(tokens);
+    proof! {
+        if opentide_spec::text_within_bound(opentide_spec::utf8_len(lines.text())) {
+            assert(all_placed(lines.text(), before));
+        }
+    }
+}
+
+/// [`order_at`] with the ranges [`opentide_core::span_to_range`] gives `source`.
+#[verus_spec(
+    ensures
+        opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) ==> sorted_starts(
+            tok_starts(final(tokens)@),
+        ),
+)]
+fn order_in_scope(source: &str, tokens: &mut Vec<HighlightToken>) {
+    place_in_scope(source, tokens.as_mut_slice());
+    proof_decl! { let ghost before = tokens@; }
+    order_tokens(tokens);
+    proof! {
+        if opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) {
+            assert(all_placed(source@, before));
+        }
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// The starts a client reads back from LSP semantic-token `data`, five `u32`
@@ -845,98 +1261,6 @@ impl Encoder {
             prev_char: 0,
             starts: Ghost(Seq::empty()),
         }
-    }
-
-    /// Adds the token that starts at `line`, `character` and ends at
-    /// `end_character`, of `token_type`. A token at or after the last one
-    /// gets its exact deltas (no subtraction saturates), and every token a
-    /// length of at least 1.
-    pub(crate) fn push(&mut self, line: u32, character: u32, end_character: u32, token_type: u32)
-        requires
-            old(self).inv(),
-        ensures
-            final(self).inv(),
-            final(self).starts() == old(self).starts().push((line as int, character as int)),
-            final(self).data().len() == old(self).data().len() + 5,
-            final(self).data().take(old(self).data().len() as int) == old(self).data(),
-            final(self).data()[old(self).data().len() as int + 2] >= 1,
-            final(self).data()[old(self).data().len() as int + 3] == token_type,
-            final(self).data()[old(self).data().len() as int + 4] == 0,
-            ({
-                let prev = (old(self).prev_line as int, old(self).prev_char as int);
-                let n = old(self).data().len() as int;
-                at_or_after((line as int, character as int), prev) ==> {
-                    &&& final(self).data()[n] == line - prev.0
-                    &&& final(self).data()[n + 1] == if line == prev.0 {
-                        character - prev.1
-                    } else {
-                        character as int
-                    }
-                }
-            }),
-    {
-        let ghost old_data = self.data@;
-        let delta_line = line.saturating_sub(self.prev_line);
-        let delta_char = if delta_line == 0 {
-            character.saturating_sub(self.prev_char)
-        } else {
-            character
-        };
-        let span = end_character.saturating_sub(character);
-        let length = if span == 0 {
-            1
-        } else {
-            span
-        };
-        self.data.push(delta_line);
-        self.data.push(delta_char);
-        self.data.push(length);
-        self.data.push(token_type);
-        self.data.push(0);
-        proof {
-            let n = old_data.len() as int;
-            let old_starts = self.starts@;
-            let x = (line as int, character as int);
-            self.starts@ = old_starts.push(x);
-            assert(self.data@.take(n) =~= old_data);
-            assert forall|i: int| 0 <= i < self.starts@.len() implies #[trigger] self.data@[5 * i
-                + 2] >= 1 by {
-                if i < old_starts.len() {
-                    assert(self.data@[5 * i + 2] == old_data[5 * i + 2]);
-                }
-            }
-            if sorted_starts(self.starts@) {
-                assert(sorted_starts(old_starts)) by {
-                    assert forall|i: int| 0 < i < old_starts.len() implies at_or_after(
-                        #[trigger] old_starts[i],
-                        old_starts[i - 1],
-                    ) by {
-                        assert(self.starts@[i] == old_starts[i]);
-                        assert(self.starts@[i - 1] == old_starts[i - 1]);
-                    }
-                }
-                if old_starts.len() > 0 {
-                    assert(self.starts@[old_starts.len() as int] == x);
-                    assert(at_or_after(x, old_starts.last()));
-                }
-                assert(self.data@.len() - 5 == n);
-                assert(decode_starts(self.data@) =~= self.starts@);
-            }
-        }
-        self.prev_line = line;
-        self.prev_char = character;
-    }
-
-    /// The encoding.
-    pub(crate) fn finish(self) -> (r: Vec<u32>)
-        requires
-            self.inv(),
-        ensures
-            r@ == self.data(),
-            r@.len() == 5 * self.starts().len(),
-            sorted_starts(self.starts()) ==> decode_starts(r@) == self.starts(),
-    {
-        self.data
     }
 }
 
@@ -1089,338 +1413,6 @@ proof fn lemma_sorted_pairwise(starts: Seq<(int, int)>, i: int, j: int)
 {
     if i < j {
         lemma_sorted_pairwise(starts, i, j - 1);
-    }
-}
-
-/// Encodes the kept tokens, five `u32` each ([`Encoder::push`], proved). The
-/// tokens must be sorted by position, as `tokens_at` leaves them
-/// (`order_tokens`): the result decodes to the starts of the kept tokens
-/// (`decode_starts`), a subsequence of the tokens' in their order.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus: a proof block ends the loop's branch"
-)]
-fn encode_semantic_tokens_with<K, T>(
-    tokens: &[HighlightToken],
-    keep: K,
-    token_type: T,
-) -> (r: Vec<u32>)
-where
-    K: Fn(&HighlightToken) -> bool,
-    T: Fn(&HighlightToken) -> u32,
-    requires
-        sorted_starts(tok_starts(tokens@)),
-        forall|t: &HighlightToken| #[trigger] keep.requires((t,)),
-        forall|t: &HighlightToken| #[trigger] token_type.requires((t,)),
-    ensures
-        exists|kept: Seq<int>|
-            #[trigger] increasing_below(kept, tokens@.len() as int) && decode_starts(r@)
-                == kept.map_values(|j: int| tok_start(tokens@[j])),
-{
-    let capacity = if tokens.len() <= usize::MAX / 5 {
-        tokens.len() * 5
-    } else {
-        usize::MAX
-    };
-    let mut encoder = Encoder::new(capacity);
-    let ghost mut kept: Seq<int> = Seq::empty();
-    let mut i = 0usize;
-    while i < tokens.len()
-        invariant
-            0 <= i <= tokens@.len(),
-            sorted_starts(tok_starts(tokens@)),
-            forall|t: &HighlightToken| #[trigger] keep.requires((t,)),
-            forall|t: &HighlightToken| #[trigger] token_type.requires((t,)),
-            encoder.inv(),
-            forall|a: int| 0 <= a < kept.len() ==> 0 <= #[trigger] kept[a] < i,
-            forall|a: int, b: int| 0 <= a < b < kept.len() ==> kept[a] < kept[b],
-            encoder.starts() == kept.map_values(|j: int| tok_start(tokens@[j])),
-        decreases tokens.len() - i,
-    {
-        let token = &tokens[i];
-        if keep(token) {
-            let kind = token_type(token);
-            encoder.push(
-                token.range.start.line,
-                token.range.start.character,
-                token.range.end.character,
-                kind,
-            );
-            proof {
-                kept = kept.push(i as int);
-                assert(encoder.starts() =~= kept.map_values(|j: int| tok_start(tokens@[j])));
-            }
-        }
-        i += 1;
-    }
-    proof {
-        let starts = encoder.starts();
-        assert(increasing_below(kept, tokens@.len() as int));
-        assert(sorted_starts(starts)) by {
-            assert forall|a: int| 0 < a < starts.len() implies at_or_after(
-                #[trigger] starts[a],
-                starts[a - 1],
-            ) by {
-                lemma_sorted_pairwise(tok_starts(tokens@), kept[a - 1], kept[a]);
-                assert(tok_starts(tokens@)[kept[a]] == tok_start(tokens@[kept[a]]));
-                assert(tok_starts(tokens@)[kept[a - 1]] == tok_start(tokens@[kept[a - 1]]));
-            }
-        }
-    }
-    encoder.finish()
-}
-
-} // verus!
-
-/// High-contrast HTML for `opentide-lsp highlight --html` and tests.
-pub fn tokens_to_html(source: &str, tokens: &[HighlightToken]) -> String {
-    let mut html = String::from(
-        r#"<!doctype html><meta charset=utf-8>
-<title>opentide highlight</title>
-<style>
-body{font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#1e1e1e;color:#d4d4d4;padding:24px;margin:0}
-pre{margin:0;white-space:pre-wrap}
-.keyword{color:#c586c0;font-weight:700}
-.function,.function-builtin{color:#dcdcaa;font-weight:600}
-.string{color:#ce9178}
-.number{color:#b5cea8}
-.comment{color:#6a9955;font-style:italic}
-.type{color:#4ec9b0;font-weight:700}
-.property{color:#9cdcfe}
-.operator{color:#d7ba7d;font-weight:600}
-.operator-pipe{color:#ff79c6;font-weight:800}
-.error{color:#f44747;text-decoration:underline}
-.boolean,.constant{color:#569cd6;font-weight:600}
-.punctuation,.punctuation-bracket,.punctuation-delimiter{color:#c8c8c8}
-.tide-keyword{color:#c586c0;font-weight:700}
-.tide-property{color:#9cdcfe}
-.tide-uuid{color:#b5cea8}
-.tide-schema{color:#4ec9b0}
-.variable{color:#9cdcfe}
-.markdown-heading{color:#4fc1ff;font-weight:800}
-.markdown-emphasis{color:#d4d4d4;font-style:italic}
-.markdown-strong{color:#dcdcaa;font-weight:800}
-.markdown-code{color:#e6c07b;background:#2d2d2d}
-.markdown-link{color:#4ec9b0;text-decoration:underline}
-.markdown-list{color:#c586c0;font-weight:800}
-.markdown-quote{color:#6a9955;font-style:italic}
-.macro{color:#56b6c2;font-weight:700;font-style:italic}
-</style><pre>"#,
-    );
-    let mut last = 0usize;
-    let mut ordered = tokens.to_vec();
-    ordered.sort_by_key(|t| (t.span.start, t.span.end));
-    for t in &ordered {
-        if t.span.start < last {
-            continue;
-        }
-        let start = t.span.start.min(source.len());
-        let end = t.span.end.min(source.len());
-        // The engines' tokens start and end on char boundaries.
-        html.push_str(&html_escape(cut(source, last, start)));
-        let class = t.capture.replace('.', "-");
-        html.push_str(&format!("<span class=\"{class}\">"));
-        html.push_str(&html_escape(cut(source, start, end)));
-        html.push_str("</span>");
-        last = end;
-    }
-    html.push_str(&html_escape(cut(source, last, source.len())));
-    html.push_str("</pre>");
-    html
-}
-
-fn html_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-/// The highlight tokens of `spans` in `source`, sorted. Their ranges come
-/// from the line table [`opentide_core::with_line_index`] installed for
-/// `source`, when one is; otherwise from a [`LineIndex`] built here. An
-/// engine that holds a [`LineIndex`] of `source` passes it to
-/// [`tokens_in`] instead (ADR 0014 §1: one table per analysis).
-///
-/// # Errors
-///
-/// A span names a capture the spec does not know.
-pub fn tokens_from_spans(
-    spec: &HighlightSpec,
-    source: &str,
-    spans: &[(ByteSpan, &str)],
-) -> Result<Vec<HighlightToken>, HighlightError> {
-    let mut tokens = draft_tokens(spec, spans)?;
-    if opentide_core::line_index_installed(source) {
-        order_in_scope(source, &mut tokens);
-    } else {
-        order_at(&LineIndex::new(source), &mut tokens);
-    }
-    Ok(tokens)
-}
-
-/// [`tokens_from_spans`], with the ranges from `lines`, the caller's line
-/// table of the text.
-///
-/// # Errors
-///
-/// A span names a capture the spec does not know.
-pub fn tokens_in(
-    spec: &HighlightSpec,
-    lines: &LineIndex<'_>,
-    spans: &[(ByteSpan, &str)],
-) -> Result<Vec<HighlightToken>, HighlightError> {
-    let mut tokens = draft_tokens(spec, spans)?;
-    order_at(lines, &mut tokens);
-    Ok(tokens)
-}
-
-/// The tokens of `spans`, in order, each with its capture and type and a
-/// range yet to be placed ([`order_at`], [`order_in_scope`]).
-fn draft_tokens(
-    spec: &HighlightSpec,
-    spans: &[(ByteSpan, &str)],
-) -> Result<Vec<HighlightToken>, HighlightError> {
-    let unplaced = Range::new(
-        opentide_core::Position::new(0, 0),
-        opentide_core::Position::new(0, 0),
-    );
-    let mut tokens = Vec::with_capacity(spans.len());
-    for (span, capture) in spans {
-        tokens.push(HighlightToken {
-            span: *span,
-            range: unplaced,
-            capture: (*capture).to_string(),
-            token_type: spec.token_index(capture)?,
-        });
-    }
-    Ok(tokens)
-}
-
-verus! {
-
-/// Puts each token's range at its span's start and end in the text of
-/// `lines` ([`LineIndex::range`]), leaving every span: for a text within the
-/// 4 GiB bound each start is then `placed`.
-fn place_at(lines: &LineIndex<'_>, tokens: &mut [HighlightToken])
-    ensures
-        final(tokens)@.len() == old(tokens)@.len(),
-        forall|i: int|
-            0 <= i < old(tokens)@.len() ==> (#[trigger] final(tokens)@[i]).span == old(tokens)@[i].span,
-        opentide_spec::text_within_bound(opentide_spec::utf8_len(lines.text())) ==> all_placed(
-            lines.text(),
-            final(tokens)@,
-        ),
-{
-    let n = tokens.len();
-    let mut i = 0usize;
-    while i < n
-        invariant
-            n == tokens@.len(),
-            n == old(tokens)@.len(),
-            i <= n,
-            forall|k: int| 0 <= k < n ==> (#[trigger] tokens@[k]).span == old(tokens)@[k].span,
-            opentide_spec::text_within_bound(opentide_spec::utf8_len(lines.text())) ==> forall|k: int|
-                0 <= k < i ==> placed(lines.text(), #[trigger] tokens@[k]),
-        decreases n - i,
-    {
-        let span = tokens[i].span;
-        let range = lines.range(span);
-        let ghost before = tokens@;
-        tokens[i].range = range;
-        proof {
-            assert(tokens@[i as int].span == before[i as int].span);
-            assert forall|k: int| 0 <= k < n implies (#[trigger] tokens@[k]).span == old(tokens)@[k].span by {
-                if k != i as int {
-                    assert(tokens@[k] == before[k]);
-                }
-            }
-        }
-        i += 1;
-    }
-}
-
-/// [`place_at`] with the ranges [`opentide_core::span_to_range`] gives
-/// `source`.
-fn place_in_scope(source: &str, tokens: &mut [HighlightToken])
-    ensures
-        final(tokens)@.len() == old(tokens)@.len(),
-        forall|i: int|
-            0 <= i < old(tokens)@.len() ==> (#[trigger] final(tokens)@[i]).span == old(tokens)@[i].span,
-        opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) ==> all_placed(
-            source@,
-            final(tokens)@,
-        ),
-{
-    let n = tokens.len();
-    let mut i = 0usize;
-    while i < n
-        invariant
-            n == tokens@.len(),
-            n == old(tokens)@.len(),
-            i <= n,
-            forall|k: int| 0 <= k < n ==> (#[trigger] tokens@[k]).span == old(tokens)@[k].span,
-            opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) ==> forall|k: int|
-                0 <= k < i ==> placed(source@, #[trigger] tokens@[k]),
-        decreases n - i,
-    {
-        let span = tokens[i].span;
-        let range = opentide_core::span_to_range(source, span);
-        let ghost before = tokens@;
-        tokens[i].range = range;
-        proof {
-            assert(tokens@[i as int].span == before[i as int].span);
-            assert forall|k: int| 0 <= k < n implies (#[trigger] tokens@[k]).span == old(tokens)@[k].span by {
-                if k != i as int {
-                    assert(tokens@[k] == before[k]);
-                }
-            }
-        }
-        i += 1;
-    }
-}
-
-/// Places the tokens' ranges from `lines` and orders them by [`order_tokens`]:
-/// for a text within the 4 GiB bound, sorted by position as
-/// `encode_semantic_tokens_with` requires. `placed` is derived here, from
-/// `LineIndex::range`'s contract, not held by a test.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus: a proof block ends the body"
-)]
-fn order_at(lines: &LineIndex<'_>, tokens: &mut Vec<HighlightToken>)
-    ensures
-        opentide_spec::text_within_bound(opentide_spec::utf8_len(lines.text())) ==> sorted_starts(
-            tok_starts(final(tokens)@),
-        ),
-{
-    place_at(lines, tokens.as_mut_slice());
-    let ghost before = tokens@;
-    order_tokens(tokens);
-    proof {
-        if opentide_spec::text_within_bound(opentide_spec::utf8_len(lines.text())) {
-            assert(all_placed(lines.text(), before));
-        }
-    }
-}
-
-/// [`order_at`] with the ranges [`opentide_core::span_to_range`] gives `source`.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus: a proof block ends the body"
-)]
-fn order_in_scope(source: &str, tokens: &mut Vec<HighlightToken>)
-    ensures
-        opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) ==> sorted_starts(
-            tok_starts(final(tokens)@),
-        ),
-{
-    place_in_scope(source, tokens.as_mut_slice());
-    let ghost before = tokens@;
-    order_tokens(tokens);
-    proof {
-        if opentide_spec::text_within_bound(opentide_spec::utf8_len(source@)) {
-            assert(all_placed(source@, before));
-        }
     }
 }
 

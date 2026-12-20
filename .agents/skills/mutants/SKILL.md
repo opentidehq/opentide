@@ -453,9 +453,15 @@ So, while writing the code, for each function you add or change:
 - Committing after an interrupted `--in-place` run without checking `git status`, or while a run is
   in progress because a hook reported uncommitted changes.
 - Reading `Found 0 mutants` (a filter that matched nothing) as a clean run.
-- Expecting mutants inside `verus!`: cargo-mutants does not mutate proved code, so `--in-diff` of a
-  change that only touches a proved function lists 0. The proof is the check there
-  (`cargo xtask verify`); the unproved glue around it is what a run reports.
+- Expecting mutants in proved code: cargo-mutants does not mutate inside `verus!` (a macro), and
+  the functions that moved out of it as `#[verus_spec]` (`cargo xtask verus-migrate`, #4116) are
+  excluded by name: the nightly's plan and shards pass `scripts/ci/nightly_mutants.py
+  exclude-args`, one `--exclude-re` per file, generated from the `#[verus_spec]` and
+  `#[verus_verify]` functions of the crates `xtask/verus.toml` lists (an `external_body` one is
+  trusted, not proved, and stays mutated). So `--in-diff` of a change that only touches a proved
+  function lists 0. The proof is the check there (`cargo xtask verify`); the unproved glue around it
+  is what a run reports. A by-hand run does not exclude them: a survivor there in a proved function
+  is not a bug (its contract is held by Verus; #4122 makes Verus the oracle for them).
 - Holding a pull request for a mutants run: the nightly mutates its diff (section 6).
 - A generator choice written as `match d.below(n)` or `match *weighted(…)`, or logic inside a
   `choose!` arm where no mutant can reach it.

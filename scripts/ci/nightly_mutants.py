@@ -18,6 +18,10 @@ survivor nobody has reported yet. Nothing here runs on a pull request.
     shard-args
             One shard's arguments for cargo-mutants (`--package`, `--shard`),
             one a line, from the plan's `shards.json`.
+    exclude-args
+            The `--exclude-re` arguments that keep the proved functions out of
+            the night's mutants, one a line (below, "Proved code"); the plan
+            and every shard pass them, so the plan counts what the shards run.
     report  Reads the shards' `mutants.out` folders, drops the survivors whose
             code the Linux test build does not compile (behind a `cfg` for
             another platform or a feature off by default, or in a module
@@ -49,6 +53,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -662,6 +667,175 @@ def night_diff(base: str, head: str, carried: Mapping[str, str], git: Run) -> st
     return "".join(part for part in parts if part.strip())
 
 
+# --- Proved code -------------------------------------------------------------------
+
+#: The workspace root, where `xtask/verus.toml` and `crates/` are.
+ROOT = Path(__file__).resolve().parents[2]
+
+_FN = re.compile(
+    r"(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|default)\s+|extern\s+(?:\"[^\"]*\"\s+)?)*"
+    r"fn\s+(?P<name>[A-Za-z_]\w*)"
+)
+_IMPL = re.compile(r"(?:unsafe\s+)?impl\b")
+_MOD = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+\w+\s*\{")
+
+
+def _verifies(attrs: Sequence[str]) -> bool | None:
+    """Whether the attributes put an item under Verus: `True` when its code is proved,
+    `False` when it is trusted (`external`, `external_body`), `None` when they say nothing.
+
+    `#[verus_spec(..)]` and `#[verus_verify]` are written outside `verus!`; inside it
+    cargo-mutants mutates nothing, being inside a macro.
+    """
+    verdict: bool | None = None
+    for attr in attrs:
+        found = re.match(r"#\[\s*(verus_spec|verus_verify)\b(.*)\]\s*$", attr, re.DOTALL)
+        if found is None:
+            continue
+        if found.group(1) == "verus_verify" and re.search(
+            r"\bexternal(?:_body)?\b", found.group(2)
+        ):
+            return False
+        verdict = True
+    return verdict
+
+
+def _owner(header: str) -> str:
+    """The type an `impl` header is for: the last path segment before its generics."""
+    header = re.sub(r"\bwhere\b.*", "", header, flags=re.DOTALL).strip()
+    if header.startswith("<"):
+        depth = 0
+        for at, char in enumerate(header):
+            depth += (char == "<") - (char == ">")
+            if depth == 0:
+                header = header[at + 1 :].strip()
+                break
+    if " for " in header:
+        header = header.split(" for ", 1)[1]
+    header = header.lstrip("&").removeprefix("mut ").strip()
+    found = re.match(r"[\w:]+", header)
+    return found.group(0).rsplit("::", 1)[-1] if found else ""
+
+
+def _open_brace(text: str, start: int, end: int) -> int | None:
+    """The offset of the first `{` at depth 0 in `text[start:end]`, outside literals."""
+    depth, i = 0, start
+    while i < end:
+        after = _skip_literal(text, i)
+        if after != i:
+            i = after
+            continue
+        if text[i] in "([":
+            depth += 1
+        elif text[i] in ")]":
+            depth -= 1
+        elif text[i] == "{" and depth == 0:
+            return i
+        i += 1
+    return None
+
+
+def _proved_in(
+    text: str, start: int, end: int, owner: str | None, proved_impl: bool | None
+) -> list[tuple[str | None, str]]:
+    """The proved functions among the items of `text[start:end]`, each with the type of
+    its `impl` (`None` for a free function)."""
+    found: list[tuple[str | None, str]] = []
+    i = start
+    while i < end:
+        attrs: list[str] = []
+        while i < end:  # Attributes and comments before the item itself.
+            while i < end and text[i].isspace():
+                i += 1
+            if i >= end:
+                break
+            after = _skip_literal(text, i)
+            if after != i:
+                i = after
+            elif text.startswith("#[", i) or text.startswith("#![", i):
+                close = _closing(text, text.index("[", i))
+                attrs.append(text[i:close])
+                i = close
+            else:
+                break
+        if i >= end:
+            break
+        item_end = min(_item_end(text, i), end)
+        head = text[i:item_end]
+        if function := _FN.match(head):
+            says = _verifies(attrs)
+            if says or (says is None and proved_impl):
+                found.append((owner, function.group("name")))
+        elif _IMPL.match(head):
+            body = _open_brace(text, i, item_end)
+            if body is not None:
+                header = text[i:body].split("impl", 1)[1]
+                found += _proved_in(text, body + 1, item_end - 1, _owner(header), _verifies(attrs))
+        elif _MOD.match(head):
+            body = text.index("{", i)
+            found += _proved_in(text, body + 1, item_end - 1, None, None)
+        i = max(item_end, i + 1)
+    return found
+
+
+def proved_functions(source: str) -> list[tuple[str | None, str]]:
+    """The functions of `source` that Verus proves, as (type of their `impl`, name).
+
+    A function is proved when it carries `#[verus_spec(..)]` or `#[verus_verify]`, or
+    stands in an `impl` that carries `#[verus_verify]`, and neither says `external` or
+    `external_body` (a trusted adapter is not proved: its tests are its check).
+    """
+    return sorted(
+        set(_proved_in(source, 0, len(source), None, None)), key=lambda f: (f[0] or "", f[1])
+    )
+
+
+def verified_crates(root: Path) -> list[str]:
+    """The crates `xtask/verus.toml` lists, none when the workspace has no such file."""
+    pin = root / "xtask" / "verus.toml"
+    if not pin.is_file():
+        return []
+    table = tomllib.loads(pin.read_text(encoding="utf-8"))
+    return [str(name) for name in table["crates"]["verified"]]
+
+
+def proved_exclusions(root: Path = ROOT) -> list[str]:
+    """One `--exclude-re` pattern per file with proved functions, from the sources.
+
+    Moving a proved function out of `verus!` into `#[verus_spec]` style (#4114) made it
+    code cargo-mutants mutates, and a test cannot kill most of what it makes: the proof
+    is the check there (a mutant that breaks it fails `cargo xtask verify`, one that does
+    not is a hole in the contract: #4122, where Verus becomes the oracle). So the night
+    mutates none of them. The list is read from the sources, never kept by hand, so that
+    a function that gains a proof leaves the night and one that loses it comes back.
+    """
+    patterns: list[str] = []
+    for name in verified_crates(root):
+        crate = root / "crates" / name
+        if not crate.is_dir():
+            raise ValueError(f"xtask/verus.toml lists {name}, which has no directory under crates/")
+        for file in sorted((crate / "src").rglob("*.rs")):
+            names = proved_functions(file.read_text(encoding="utf-8"))
+            if not names:
+                continue
+            owned = sorted({fn for owner, fn in names if owner is None})
+            methods = sorted({(owner, fn) for owner, fn in names if owner is not None})
+            where = [re.escape(fn) for fn in owned]
+            where += [rf".*\b{re.escape(owner)}\b.*::{re.escape(fn)}" for owner, fn in methods]
+            group = "|".join(where)
+            relative = re.escape(file.relative_to(root).as_posix())
+            # `replace f -> T with V` for a function with a result, `replace f with ()` for one
+            # with none, and `.. in f` for what is mutated inside it.
+            name = rf"(?:replace (?:{group})(?: -> | with \(\)$)|.* in (?:{group})$)"
+            patterns.append(rf"^{relative}:\d+:\d+: {name}")
+    return patterns
+
+
+def exclusion_args(root: Path = ROOT) -> list[str]:
+    """cargo-mutants' arguments that keep the proved functions out."""
+    return [arg for pattern in proved_exclusions(root) for arg in ("--exclude-re", pattern)]
+
+
 # --- Shards by cost ----------------------------------------------------------------
 
 
@@ -802,7 +976,13 @@ def summarise(text: str) -> None:
             handle.write(text)
 
 
-def plan(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Run = run) -> int:
+def plan(
+    args: argparse.Namespace,
+    run_gh: Run = gh,
+    git: Run = run,
+    cargo: Run = run,
+    root: Path = ROOT,
+) -> int:
     out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)
     head = git("git", "rev-parse", "HEAD").strip()
@@ -827,7 +1007,13 @@ def plan(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Run 
         (out / "mutants.diff").write_text(diff, encoding="utf-8")
         if diff.strip():
             listed = cargo(
-                "cargo", "mutants", "--list", "--json", "--in-diff", str(out / "mutants.diff")
+                "cargo",
+                "mutants",
+                "--list",
+                "--json",
+                *exclusion_args(root),
+                "--in-diff",
+                str(out / "mutants.diff"),
             )
             for mutant in json.loads(listed or "[]"):
                 package = str(mutant.get("package") or "")
@@ -1290,6 +1476,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     planning = commands.add_parser("plan", help="the base, the diff and the shards")
     planning.add_argument("--out", type=Path, default=Path("mutants-plan"))
     planning.add_argument("--no-state", action="store_true", help="ignore the last night's state")
+    excluding = commands.add_parser(
+        "exclude-args", help="the arguments that keep proved functions out, one a line"
+    )
+    excluding.add_argument("--root", type=Path, default=ROOT)
     arguing = commands.add_parser("shard-args", help="one shard's arguments, one a line")
     arguing.add_argument("--plan", type=Path, default=Path("mutants-plan"))
     arguing.add_argument("--shard", type=int, required=True)
@@ -1311,6 +1501,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return plan(args)
     if args.command == "shard-args":
         return shard_args(args)
+    if args.command == "exclude-args":
+        print("".join(f"{arg}\n" for arg in exclusion_args(args.root)), end="")
+        return 0
     return report(args)
 
 

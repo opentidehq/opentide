@@ -18,8 +18,11 @@ use std::path::Path;
 pub struct Pin {
     /// The Verus release.
     pub verus: Verus,
-    /// The crates it proves.
+    /// The crates it proves, and the ones it does not.
     pub crates: Crates,
+    /// The modules that may hold no proof and no classification yet.
+    #[serde(default)]
+    pub modules: Modules,
 }
 
 /// The `[verus]` table: what CI builds and the workspace depends on.
@@ -51,6 +54,41 @@ pub struct Verus {
 pub struct Crates {
     /// The crates with verified modules, in the order they are verified.
     pub verified: Vec<String>,
+    /// The workspace crates with no proof, each with the rule of the
+    /// five-rule test it fails or the issue that plans its proofs
+    /// ([`crate::scope`]).
+    #[serde(default)]
+    pub unverified: Vec<Unverified>,
+}
+
+/// One entry of `[crates] unverified`: a crate with no verified module, and
+/// why (`cargo xtask verify-scope`, [`crate::scope`]).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Unverified {
+    /// The package's name.
+    #[serde(rename = "crate")]
+    pub krate: String,
+    /// The rule of `.agents/skills/verus/SKILL.md` section 1 (1 to 5) the
+    /// crate fails: it is out of scope.
+    #[serde(default)]
+    pub rule: Option<u8>,
+    /// The issue that plans the crate's proofs: it is in scope, not proved yet.
+    #[serde(default)]
+    pub pending: Option<u32>,
+    /// One line: what the crate is and why that verdict holds.
+    pub reason: String,
+}
+
+/// The `[modules]` table.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Modules {
+    /// The source files of verified crates that hold no proof and carry no
+    /// `//! Verus:` line, as of the day the gate landed: sorted paths from the
+    /// repository root. The list only shrinks ([`crate::scope`]).
+    #[serde(default)]
+    pub baseline: Vec<String>,
 }
 
 impl Pin {

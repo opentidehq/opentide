@@ -3,6 +3,8 @@
 //!
 //! Every function reads the lexer's tokens, not the tree: the text being typed is rarely a
 //! query that parses, and a scan of the tokens does not recurse.
+//!
+//! Verus: out of scope (rule 2): hover, completion and signature help are read by a person
 
 use crate::catalog::Catalog;
 use crate::lexer::lex;

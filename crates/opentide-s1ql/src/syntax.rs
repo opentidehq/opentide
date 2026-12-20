@@ -5,6 +5,8 @@
 //! exactly a keyword (in any case), as the keyword's kind; the pairs of an operator and its
 //! `:matchcase` or `:anycase` modifier are one token. The parser re-kinds `any` and `all` where
 //! `(` touches them.
+//!
+//! Verus: out of scope (rule 4): rowan kinds and language glue
 
 use opentide_parse::{TokenKind, TokenSet};
 

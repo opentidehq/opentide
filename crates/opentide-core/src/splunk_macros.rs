@@ -8,6 +8,8 @@
 //! I/O-free: `opentide-workspace` reads the file and the snapshots into a
 //! [`MacroWorkspace`], and `opentide-analysis` runs the SPL engine over what
 //! [`expand`] writes.
+//!
+//! Verus: pending #4119
 
 use std::collections::BTreeMap;
 use std::ops::Range;
