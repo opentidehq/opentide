@@ -13,6 +13,7 @@ use opentide_core::escape::Escapes;
 use opentide_core::escape::{code_of, named_by, no_bare, read, well_formed};
 use opentide_core::{Diagnostic, LineIndex};
 use opentide_ecs::ValueType;
+use std::cell::OnceCell;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -429,8 +430,92 @@ fn term_queries(node: &Node, out: &mut Vec<Node>) {
     }
 }
 
-/// `ecs_type_mismatch` and `ecs_unknown_field` for a query (Elastic dialect)
-/// whose indices hold ECS documents. A query that does not parse gets none.
+/// Whether `ancestors` hold a clause that negates what is below it
+/// (`NOT x`, `!x`, `-x`).
+fn negated(ancestors: &[Node]) -> bool {
+    ancestors.iter().any(|a| {
+        a.kind() == K::ModifiedClause
+            && a.first_child()
+                .is_some_and(|m| matches!(m.kind(), K::Not | K::Prohibited))
+    })
+}
+
+/// The values of a `field:` body that name the field's values outright: a
+/// term or phrase, or a group of them joined by `OR`. `None` for a wildcard,
+/// fuzzy term, regexp, range, `AND`, or negation, which select something
+/// else.
+fn exact_values(body: &Node, source: &str) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    let mut stack = vec![body.clone()];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            K::TermQuery => {
+                let term = node.term().filter(|t| t.kind() == K::Term)?;
+                if node.children().iter().any(|c| c.kind() == K::Fuzzy) {
+                    return None;
+                }
+                out.push(unescape(term.text(source)));
+            }
+            K::PhraseQuery => out.push(phrase_text(&node.phrase()?, source)),
+            K::Group | K::BooleanQuery => {
+                if node.children().iter().any(|c| {
+                    matches!(
+                        c.kind(),
+                        K::And | K::ModifiedClause | K::Error | K::FieldQuery
+                    )
+                }) {
+                    return None;
+                }
+                stack.extend(node.children().into_iter().filter(|c| c.kind() != K::Or));
+            }
+            _ => return None,
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The `event.category` values every match of the query has to be: those of
+/// an `event.category:value` clause joined to the rest by `AND` alone (at the
+/// top, or in a group that is). `None` when there are none, or when one does
+/// not name its values outright.
+fn category_pins(root: &Node, source: &str) -> Option<Vec<String>> {
+    let mut pins = Vec::new();
+    let mut stack = vec![root.clone()];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            K::SourceFile | K::Group => stack.extend(node.children()),
+            K::BooleanQuery => {
+                let children = node.children();
+                let clauses = children
+                    .iter()
+                    .filter(|c| !matches!(c.kind(), K::And | K::Or))
+                    .count();
+                // Only `AND` joins them: `a b` is `a OR b` by default.
+                let ands = children.iter().filter(|c| c.kind() == K::And).count();
+                if children.iter().any(|c| c.kind() == K::Or) || ands + 1 != clauses {
+                    continue;
+                }
+                stack.extend(children);
+            }
+            K::FieldQuery => {
+                let name = node
+                    .field()
+                    .and_then(|f| f.first_child())
+                    .filter(|t| t.kind() == K::Term)
+                    .map(|t| unescape(t.text(source)));
+                if name.as_deref() == Some("event.category") {
+                    pins.extend(exact_values(&node.query()?, source)?);
+                }
+            }
+            _ => {}
+        }
+    }
+    (!pins.is_empty()).then_some(pins)
+}
+
+/// `ecs_type_mismatch`, `ecs_unknown_field`, `ecs_unknown_value` and
+/// `ecs_unexpected_event_type` for a query (Elastic dialect) whose indices
+/// hold ECS documents. A query that does not parse gets none.
 pub fn ecs_diagnostics(source: &str) -> Vec<Diagnostic> {
     let tree = Tree::parse(source);
     if tree.has_error() {
@@ -442,12 +527,103 @@ pub fn ecs_diagnostics(source: &str) -> Vec<Diagnostic> {
         lines: &lines,
     };
     let mut out = Vec::new();
-    walk_with_ancestors(&tree.root(), |node, _| {
+    let root = tree.root();
+    // The `event.category` values the query pins, read when an `event.type`
+    // needs them.
+    let pins = OnceCell::new();
+    let mut values = opentide_ecs::ValueChecks::default();
+    walk_with_ancestors(&root, |node, ancestors| {
         if node.kind() == K::FieldQuery {
             check_field_query(node, cx, &mut out);
+            check_values(node, ancestors, cx, &pins, &root, &mut values, &mut out);
         }
     });
+    out.extend(values.finish());
     out
+}
+
+/// `ecs_unknown_value` for the terms of a field with ECS allowed values, and
+/// `ecs_unexpected_event_type` for an `event.type` the pinned categories do
+/// not expect. `query_string` matches a keyword exactly, so case counts.
+fn check_values(
+    node: &Node,
+    ancestors: &[Node],
+    cx: Cx<'_>,
+    pins: &OnceCell<Option<Vec<String>>>,
+    root: &Node,
+    values: &mut opentide_ecs::ValueChecks,
+    out: &mut Vec<Diagnostic>,
+) {
+    let source = cx.source;
+    let Some(name) = node
+        .field()
+        .and_then(|f| f.first_child())
+        .filter(|t| t.kind() == K::Term)
+        .map(|t| unescape(t.text(source)))
+    else {
+        return;
+    };
+    if opentide_ecs::field(&name).is_none_or(|f| f.allowed.is_empty()) {
+        return;
+    }
+    let Some(body) = node.query() else {
+        return;
+    };
+    let mut queries = Vec::new();
+    term_queries(&body, &mut queries);
+    for query in queries {
+        // A wildcard, a fuzzy term, a regexp or a range is no literal.
+        let (value, at) = match query.kind() {
+            K::TermQuery => {
+                let Some(term) = query.term().filter(|t| t.kind() == K::Term) else {
+                    continue;
+                };
+                if query.children().iter().any(|c| c.kind() == K::Fuzzy) {
+                    continue;
+                }
+                (unescape(term.text(source)), term)
+            }
+            K::PhraseQuery => {
+                let Some(phrase) = query.phrase() else {
+                    continue;
+                };
+                (phrase_text(&phrase, source), phrase)
+            }
+            _ => continue,
+        };
+        if values.check(&name, &value, false, || cx.range(at.span())) {
+            // A near miss of an allowed value is no value to hint.
+        } else if name == "event.type"
+            && !negated(ancestors)
+            && !query_negated(&query, node)
+            && let Some(pinned) = pins.get_or_init(|| category_pins(root, source))
+            && let Some(d) =
+                opentide_ecs::unexpected_event_type_diagnostic(pinned, &value, false, || {
+                    cx.range(at.span())
+                })
+        {
+            out.push(d);
+        }
+    }
+}
+
+/// Whether a clause of the `field:( ... )` group `field_query`, between it
+/// and `query`, negates `query`.
+fn query_negated(query: &Node, field_query: &Node) -> bool {
+    let mut node = query.parent();
+    while let Some(n) = node {
+        if n.range() == field_query.range() {
+            return false;
+        }
+        if n.kind() == K::ModifiedClause
+            && n.first_child()
+                .is_some_and(|m| matches!(m.kind(), K::Not | K::Prohibited))
+        {
+            return true;
+        }
+        node = n.parent();
+    }
+    false
 }
 
 fn check_field_query(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
@@ -708,5 +884,172 @@ mod tests {
         assert_eq!(d.len(), 1, "{d:?}");
         assert_eq!(d[0].code, codes::ECS_UNKNOWN_FIELD);
         assert_eq!(d[0].suggestion.as_deref(), Some("process.name"));
+    }
+
+    fn values_of(query: &str) -> Vec<Diagnostic> {
+        ecs_diagnostics(query)
+            .into_iter()
+            .filter(|d| {
+                d.code == opentide_core::codes::ECS_UNKNOWN_VALUE
+                    || d.code == opentide_core::codes::ECS_UNEXPECTED_EVENT_TYPE
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_near_miss_of_an_allowed_value_warns() {
+        let d = values_of("event.category:proces");
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].code, opentide_core::codes::ECS_UNKNOWN_VALUE);
+        assert_eq!(d[0].severity, opentide_core::Severity::Warning);
+        assert_eq!(d[0].suggestion.as_deref(), Some("process"));
+        assert_eq!(
+            (d[0].range.start.character, d[0].range.end.character),
+            (15, 21)
+        );
+        for query in [
+            "event.category:\"proces\"",
+            "event.category:Process",
+            "event.outcome:(success OR faliure)",
+            "NOT event.outcome:sucess",
+            "-event.outcome:sucess",
+            "host.name:a AND event.kind:alerts",
+            "event.category:process AND (event.type:strat OR event.type:end)",
+        ] {
+            let d = values_of(query);
+            assert_eq!(d.len(), 1, "{query}: {d:?}");
+            assert_eq!(
+                d[0].code,
+                opentide_core::codes::ECS_UNKNOWN_VALUE,
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn allowed_literals_and_other_forms_are_not_values() {
+        for query in [
+            "event.category:process AND event.outcome:(success OR failure)",
+            // Custom values, wildcards, fuzzy terms, regexps, ranges, `exists`.
+            "event.category:dns",
+            "event.category:proc*",
+            "event.category:proce?s",
+            "event.category:proces~",
+            "event.category:/proces/",
+            "event.category:[proces TO proces]",
+            "event.category:*",
+            "_exists_:event.category",
+            "process.name:proces",
+            "event.nope:proces",
+        ] {
+            assert!(
+                values_of(query).is_empty(),
+                "{query}: {:?}",
+                values_of(query)
+            );
+        }
+    }
+
+    #[test]
+    fn a_declared_field_is_not_checked_for_values() {
+        let _scope = opentide_core::datasets::scope_thread(Some(
+            opentide_core::datasets::DeclaredDatasets::from_visibility(
+                r#"
+[[logsources]]
+name = "logs-custom.*"
+description = "Custom."
+system = "elastic"
+
+[logsources.columns]
+"event.category" = { type = "keyword" }
+"event.type" = { type = "keyword" }
+"#,
+            )
+            .unwrap(),
+        ));
+        let query = "event.category:proces AND event.type:strat";
+        opentide_ecs::with_declared_fields(&["logs-custom.*"], || {
+            assert!(values_of(query).is_empty());
+            assert!(values_of("event.category:process AND event.type:connection").is_empty());
+        });
+        assert_eq!(values_of(query).len(), 2);
+    }
+
+    #[test]
+    fn an_event_type_the_pinned_category_does_not_expect_is_a_hint() {
+        let d = values_of("event.category:process AND event.type:connection");
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].code, opentide_core::codes::ECS_UNEXPECTED_EVENT_TYPE);
+        assert_eq!(d[0].severity, opentide_core::Severity::Hint);
+        assert_eq!(
+            (d[0].range.start.character, d[0].range.end.character),
+            (38, 48)
+        );
+        for query in [
+            "event.type:connection AND event.category:process",
+            "event.category:\"process\" AND event.type:\"connection\"",
+            "event.category:(process OR file) AND event.type:connection",
+            "event.category:process AND event.type:(start OR connection)",
+            "(event.category:process) AND (event.type:start OR event.type:connection)",
+            "(event.category:process AND host.name:a) AND event.type:connection",
+            "event.category:process AND host.name:a AND (event.type:connection AND NOT host.id:b)",
+            "event.category:process AND event.category:file AND event.type:connection",
+        ] {
+            let d = values_of(query);
+            assert_eq!(d.len(), 1, "{query}: {d:?}");
+            assert_eq!(
+                d[0].code,
+                opentide_core::codes::ECS_UNEXPECTED_EVENT_TYPE,
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_event_type_is_not_hinted_without_a_certain_pin() {
+        for query in [
+            "event.category:process AND event.type:start",
+            "event.category:(process OR network) AND event.type:connection",
+            "event.category:network AND event.type:connection",
+            // No pin: no category, an `OR`, space-joined clauses (`OR` by default),
+            // a `NOT`, a pattern, a custom category.
+            "event.type:connection",
+            "event.category:process OR event.type:connection",
+            "event.category:process event.type:connection",
+            "event.category:process AND host.name:a event.type:connection",
+            "NOT event.category:process AND event.type:connection",
+            "event.category:(NOT process) AND event.type:connection",
+            "event.category:(process AND NOT file) AND event.type:connection",
+            "event.category:(process AND file) AND event.type:connection",
+            "event.category:proc* AND event.type:connection",
+            "event.category:(process OR proc*) AND event.type:connection",
+            "event.category:dns AND event.type:connection",
+            "event.category:process AND NOT event.type:connection",
+            "event.category:process AND -event.type:connection",
+            "event.category:process AND event.type:(NOT connection)",
+            "event.category:process AND event.type:conn*",
+            "event.category:process AND event.type:[a TO z]",
+            // Not an ECS event type.
+            "event.category:process AND event.type:process_started",
+        ] {
+            let found = values_of(query);
+            assert!(
+                found
+                    .iter()
+                    .all(|d| d.code != opentide_core::codes::ECS_UNEXPECTED_EVENT_TYPE),
+                "{query}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn both_spellings_of_a_value_are_a_known_difference() {
+        for query in [
+            "event.outcome:(success OR Success)",
+            "event.outcome:Success AND event.outcome:success",
+        ] {
+            assert!(values_of(query).is_empty(), "{query}");
+        }
+        assert_eq!(values_of("event.outcome:Success").len(), 1);
     }
 }

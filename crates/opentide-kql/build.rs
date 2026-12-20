@@ -27,8 +27,8 @@ mod rows_model;
 
 use catalog_model::{AsimParser, AsimSchema, AzureMonitorTable};
 use rows_model::{
-    ColumnRow, FunctionRow, OperatorOption, OperatorRow, PluginRow, ScalarOperatorRow, TableRow,
-    TypeRow,
+    ColumnRow, FunctionRow, OperatorOption, OperatorRow, PluginRow, ScalarOperatorRow,
+    SchemaTableRow, TableRow, TypeRow,
 };
 use serde::Deserialize;
 
@@ -50,6 +50,8 @@ const CORE: &str = "data/catalogs/kql/core";
 const SENTINEL: &str = "data/catalogs/kql/sentinel";
 const DEFENDER: &str = "data/catalogs/kql/defender";
 /// Advanced hunting's own functions: the Defender dialect's (ADR 0015, §5.1).
+/// Every advanced hunting table's columns, generated (`scripts/engine/sync_defender_schema.py`).
+const DEFENDER_SCHEMA: &str = "data/catalogs/kql/defender/schema.toml";
 const DEFENDER_FUNCTIONS: &str = "data/catalogs/kql/defender/functions.toml";
 
 #[derive(Deserialize)]
@@ -84,6 +86,11 @@ struct Tables {
 struct Columns {
     columns: Vec<ColumnRow>,
 }
+#[derive(Deserialize)]
+struct Schema {
+    tables: Vec<SchemaTableRow>,
+    columns: Vec<ColumnRow>,
+}
 
 /// Advanced hunting's own functions, pre-parsed as `kql-defender-functions`.
 fn defender_functions(
@@ -97,6 +104,43 @@ fn defender_functions(
         &[DEFENDER_FUNCTIONS],
         &functions.functions,
     )?;
+    Ok(())
+}
+
+/// The generated advanced hunting schema's tables and columns.
+fn defender_schema(
+    text: &str,
+) -> Result<(Vec<SchemaTableRow>, Vec<ColumnRow>), Box<dyn std::error::Error>> {
+    let schema: Schema =
+        toml::from_str(text).map_err(|error| format!("{DEFENDER_SCHEMA}: {error}"))?;
+    Ok((schema.tables, schema.columns))
+}
+
+/// Each profile's hand-written, schema and reference-settled rows, pre-parsed as `kql-<profile>-rows`.
+fn profile_blobs(
+    datasets: &opentide_dataset::build::Datasets,
+    schema: &(Vec<SchemaTableRow>, Vec<ColumnRow>),
+    hand: impl Fn(&str) -> Result<(Vec<TableRow>, Vec<ColumnRow>), Box<dyn std::error::Error>>,
+    reference_type: impl Fn(&str, &str) -> Option<std::sync::Arc<str>> + Copy,
+    reference_has: impl Fn(&str, &str) -> bool + Copy,
+) -> Result<(), Box<dyn std::error::Error>> {
+    for (name, sentinel) in [("sentinel", true), ("defender", false)] {
+        let rows = rows_model::profile_rows(
+            sentinel,
+            hand(SENTINEL)?,
+            hand(DEFENDER)?,
+            schema.clone(),
+            reference_type,
+            reference_has,
+        );
+        let mut sources: Vec<String> = [SENTINEL, DEFENDER]
+            .iter()
+            .flat_map(|dir| [format!("{dir}/tables.toml"), format!("{dir}/columns.toml")])
+            .collect();
+        sources.push(DEFENDER_SCHEMA.to_string());
+        let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
+        datasets.value(&format!("kql-{name}-rows"), &sources, &rows)?;
+    }
     Ok(())
 }
 
@@ -193,15 +237,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .find(|c| &*c.name == column)
             .map(|c| std::sync::Arc::clone(&c.type_name))
     };
-    for (name, sentinel) in [("sentinel", true), ("defender", false)] {
-        let rows =
-            rows_model::profile_rows(sentinel, hand(SENTINEL)?, hand(DEFENDER)?, reference_type);
-        let sources: Vec<String> = [SENTINEL, DEFENDER]
-            .iter()
-            .flat_map(|dir| [format!("{dir}/tables.toml"), format!("{dir}/columns.toml")])
-            .collect();
-        let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
-        datasets.value(&format!("kql-{name}-rows"), &sources, &rows)?;
-    }
+    let reference_has = |table: &str, column: &str| {
+        reference
+            .get(table)
+            .is_some_and(|listed| listed.iter().any(|c| c.name.eq_ignore_ascii_case(column)))
+    };
+    profile_blobs(
+        &datasets,
+        &defender_schema(&read(DEFENDER_SCHEMA)?)?,
+        hand,
+        reference_type,
+        reference_has,
+    )?;
     Ok(())
 }

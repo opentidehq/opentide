@@ -2,7 +2,7 @@
 
 The Lucene classic query syntax as Elasticsearch's `query_string` reads it (Elastic rules with
 `language: lucene`) and as Carbon Black Cloud uses it (the Carbon Black dialect, its field
-catalog in `data/catalogs/carbon_black/`), with Lucene's own regular-expression grammar for
+catalog in `data/catalogs/carbon_black/`) and as Graylog uses it (the Graylog dialect, its Graylog Schema field catalogue in `data/catalogs/graylog/`), with Lucene's own regular-expression grammar for
 `/regexp/` bodies (`regexp`).
 
 ## Place
@@ -17,7 +17,7 @@ ADR 0017's files ([`docs/internal/adr/0017-language-crate-layout.md`](../../docs
 hover, completion and `fields` in each dialect, `tests.rs` the unit tests. No `.ungram` (ADR 0012's
 exception: a tree of a few kinds). Domain modules: `tree.rs` (the `Node` view of the tree and
 `walk_once`, the walk `check.rs` runs), `regexp.rs` (Lucene's `RegExp` grammar), `ecs.rs` (the ECS
-value checks), and the dialects `graylog.rs` and `carbon_black.rs` (ADR 0015).
+value checks), and the dialects `graylog.rs` (with `graylog_schema.rs`, the Graylog Schema's fields) and `carbon_black.rs` (ADR 0015).
 
 ## Invariants
 

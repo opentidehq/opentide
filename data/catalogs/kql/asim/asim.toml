@@ -81,6 +81,7 @@ class = "Recommended"
 name = "DvcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "DvcEntityKey"
 type = "string"
@@ -101,6 +102,7 @@ class = "Optional"
 name = "DvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "DvcInterface"
 type = "string"
@@ -237,6 +239,7 @@ class = "Optional"
 name = "EventResult"
 type = "string"
 class = "Mandatory"
+values = ["Success", "Partial", "Failure", "NA"]
 [[schemas.columns]]
 name = "EventResultDetails"
 type = "string"
@@ -245,6 +248,7 @@ class = "Recommended"
 name = "EventSchema"
 type = "string"
 class = "Mandatory"
+values = ["AgentEvent"]
 [[schemas.columns]]
 name = "EventSchemaVersion"
 type = "string"
@@ -261,6 +265,7 @@ class = "Optional"
 name = "EventSeverity"
 type = "string"
 class = "Recommended"
+values = ["Informational", "Low", "Medium", "High"]
 [[schemas.columns]]
 name = "EventStartTime"
 type = "datetime"
@@ -449,10 +454,12 @@ class = "Optional"
 name = "AlertStatus"
 type = "string"
 class = "Optional"
+values = ["Active", "Closed"]
 [[schemas.columns]]
 name = "AlertVerdict"
 type = "string"
 class = "Optional"
+values = ["True Positive", "False Positive", "Benign Positive", "Unknown"]
 [[schemas.columns]]
 name = "AttackRemediationSteps"
 type = "string"
@@ -469,6 +476,7 @@ class = "Recommended"
 name = "DetectionMethod"
 type = "string"
 class = "Optional"
+values = ["EDR", "Behavioral Analytics", "Reputation", "Threat Intelligence", "Intrusion Detection", "Automated Investigation", "Antivirus", "Data Loss Prevention", "User Defined Blocked List", "Cloud Security Posture Management", "Cloud Application Security", "Scheduled Alerts", "Other"]
 [[schemas.columns]]
 name = "Dvc"
 type = "string"
@@ -489,6 +497,7 @@ class = "Optional"
 name = "DvcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN"]
 [[schemas.columns]]
 name = "DvcEntityKey"
 type = "string"
@@ -509,6 +518,7 @@ class = "Recommended"
 name = "DvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "FQDN", "Other"]
 [[schemas.columns]]
 name = "DvcInterface"
 type = "string"
@@ -613,6 +623,7 @@ class = "Recommended"
 name = "EventSchema"
 type = "string"
 class = "Mandatory"
+values = ["AlertEvent"]
 [[schemas.columns]]
 name = "EventSchemaVersion"
 type = "string"
@@ -621,6 +632,7 @@ class = "Mandatory"
 name = "EventSeverity"
 type = "string"
 class = "Recommended"
+values = ["High", "Medium", "Low", "Informational"]
 [[schemas.columns]]
 name = "EventStartTime"
 type = "datetime"
@@ -629,10 +641,12 @@ class = "Mandatory"
 name = "EventSubType"
 type = "string"
 class = "Recommended"
+values = ["Threat", "Suspicious Activity", "Policy Violation", "Anomaly", "Compliance Violation", "Vulnerability"]
 [[schemas.columns]]
 name = "EventType"
 type = "string"
 class = "Mandatory"
+values = ["Alert"]
 [[schemas.columns]]
 name = "EventUid"
 type = "string"
@@ -677,10 +691,12 @@ class = "Alias"
 name = "IndicatorAssociation"
 type = "string"
 class = "Optional"
+values = ["Associated", "Targeted"]
 [[schemas.columns]]
 name = "IndicatorType"
 type = "string"
 class = "Recommended"
+values = ["Ip", "User", "Url", "Process", "Registry", "Host", "Cloud Resource", "Application", "File", "Email", "Mailbox", "Logon Session"]
 [[schemas.columns]]
 name = "IpAddr"
 type = "string"
@@ -745,6 +761,7 @@ class = "Optional"
 name = "ThreatCategory"
 type = "string"
 class = "Recommended"
+values = ["Malware", "Ransomware", "Trojan", "Virus", "Worm", "Adware", "Spyware", "Rootkit", "Cryptominer", "Phishing", "Spam", "MaliciousUrl", "Spoofing", "Security Policy Violation", "Unknown"]
 [[schemas.columns]]
 name = "ThreatConfidence"
 type = "int"
@@ -817,6 +834,7 @@ class = "Optional"
 name = "UserIdType"
 type = "string"
 class = "Conditional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "Other"]
 [[schemas.columns]]
 name = "Username"
 type = "string"
@@ -825,6 +843,7 @@ class = "Recommended"
 name = "UsernameType"
 type = "string"
 class = "Conditional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "UserScope"
 type = "string"
@@ -841,6 +860,7 @@ class = "Optional"
 name = "UserType"
 type = "string"
 class = "Optional"
+values = ["Regular", "Machine", "Admin", "System", "Application", "Service Principal", "Other"]
 
 [[schemas]]
 name = "AssetEntity"
@@ -929,6 +949,7 @@ class = "Optional"
 name = "AssetRiskLevel"
 type = "string"
 class = "Optional"
+values = ["Info", "Low", "Medium", "High", "Critical", "Other"]
 [[schemas.columns]]
 name = "AssetRiskName"
 type = "string"
@@ -937,10 +958,12 @@ class = "Optional"
 name = "AssetSensitivityLabel"
 type = "string"
 class = "Mandatory"
+values = ["Personal", "Public", "General", "Confidential", "Highly Confidential"]
 [[schemas.columns]]
 name = "AssetType"
 type = "string"
 class = "Mandatory"
+values = ["File", "Site"]
 [[schemas.columns]]
 name = "Dvc"
 type = "string"
@@ -961,6 +984,7 @@ class = "Recommended"
 name = "DvcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "DvcEntityKey"
 type = "string"
@@ -981,6 +1005,7 @@ class = "Optional"
 name = "DvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "DvcInterface"
 type = "string"
@@ -1025,6 +1050,7 @@ class = "Mandatory"
 name = "EntityFeedType"
 type = "string"
 class = "Optional"
+values = ["Snapshot", "Changefeed"]
 [[schemas.columns]]
 name = "EntityId"
 type = "string"
@@ -1089,6 +1115,7 @@ class = "Optional"
 name = "EntitySource"
 type = "string"
 class = "Mandatory"
+values = ["Azure", "Microsoft365", "GCP", "AWS", "Snowflake", "Databricks", "Salesforce", "Other"]
 [[schemas.columns]]
 name = "EntitySubProduct"
 type = "string"
@@ -1153,6 +1180,7 @@ class = "Optional"
 name = "EventResult"
 type = "string"
 class = "Mandatory"
+values = ["Success", "Partial", "Failure", "NA"]
 [[schemas.columns]]
 name = "EventResultDetails"
 type = "string"
@@ -1169,6 +1197,7 @@ class = "Mandatory"
 name = "EventSeverity"
 type = "string"
 class = "Recommended"
+values = ["Informational", "Low", "Medium", "High"]
 [[schemas.columns]]
 name = "EventStartTime"
 type = "datetime"
@@ -1281,6 +1310,7 @@ class = "Optional"
 name = "ActingAppType"
 type = "string"
 class = "Optional"
+values = ["Process", "Service", "Resource", "URL", "SaaS application", "CSP", "Other"]
 [[schemas.columns]]
 name = "ActingOriginalAppType"
 type = "string"
@@ -1333,6 +1363,7 @@ class = "Optional"
 name = "ActorUserIdType"
 type = "string"
 class = "Conditional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "Other"]
 [[schemas.columns]]
 name = "ActorUsername"
 type = "string"
@@ -1341,6 +1372,7 @@ class = "Recommended"
 name = "ActorUsernameType"
 type = "string"
 class = "Conditional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "ActorUserOktaId"
 type = "string"
@@ -1357,6 +1389,7 @@ class = "Optional"
 name = "ActorUserType"
 type = "string"
 class = "Optional"
+values = ["Regular", "Guest", "Machine", "Admin", "System", "Application", "Service", "Other"]
 [[schemas.columns]]
 name = "ActorUserUid"
 type = "string"
@@ -1405,6 +1438,7 @@ class = "Recommended"
 name = "DvcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN"]
 [[schemas.columns]]
 name = "DvcEntityKey"
 type = "string"
@@ -1425,6 +1459,7 @@ class = "Optional"
 name = "DvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "Other"]
 [[schemas.columns]]
 name = "DvcInterface"
 type = "string"
@@ -1513,6 +1548,7 @@ class = "Optional"
 name = "EventResult"
 type = "string"
 class = "Mandatory"
+values = ["Success", "Failure", "Partial", "NA"]
 [[schemas.columns]]
 name = "EventResultDetails"
 type = "string"
@@ -1521,6 +1557,7 @@ class = "Recommended"
 name = "EventSchema"
 type = "string"
 class = "Mandatory"
+values = ["AuditEvent"]
 [[schemas.columns]]
 name = "EventSchemaVersion"
 type = "string"
@@ -1529,6 +1566,7 @@ class = "Mandatory"
 name = "EventSeverity"
 type = "string"
 class = "Recommended"
+values = ["Informational", "Low", "Medium", "High"]
 [[schemas.columns]]
 name = "EventStartTime"
 type = "datetime"
@@ -1541,6 +1579,7 @@ class = "Optional"
 name = "EventType"
 type = "string"
 class = "Mandatory"
+values = ["Set", "Read", "Create", "Delete", "Execute", "Install", "Clear", "Enable", "Disable", "Initialize", "Start", "Stop", "Terminate", "Other"]
 [[schemas.columns]]
 name = "EventUid"
 type = "string"
@@ -1573,6 +1612,7 @@ class = "Optional"
 name = "ObjectType"
 type = "string"
 class = "Conditional"
+values = ["Cloud Resource", "Configuration Atom", "Policy Rule", "Event Log", "Scheduled Task", "Service", "Directory Service Object", "Other"]
 [[schemas.columns]]
 name = "OldValue"
 type = "string"
@@ -1609,6 +1649,7 @@ class = "Optional"
 name = "SrcDeviceType"
 type = "string"
 class = "Optional"
+values = ["Computer", "Mobile Device", "IOT Device", "Other"]
 [[schemas.columns]]
 name = "SrcDomain"
 type = "string"
@@ -1617,6 +1658,7 @@ class = "Optional"
 name = "SrcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN"]
 [[schemas.columns]]
 name = "SrcDvcId"
 type = "string"
@@ -1625,6 +1667,7 @@ class = "Optional"
 name = "SrcDvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "ForcepointId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "SrcDvcScope"
 type = "string"
@@ -1697,6 +1740,7 @@ class = "Optional"
 name = "TargetAppType"
 type = "string"
 class = "Conditional"
+values = ["Process", "Service", "Resource", "URL", "SaaS application", "CSP", "Other"]
 [[schemas.columns]]
 name = "TargetDescription"
 type = "string"
@@ -1705,6 +1749,7 @@ class = "Optional"
 name = "TargetDeviceType"
 type = "string"
 class = "Optional"
+values = ["Computer", "Mobile Device", "IOT Device", "Other"]
 [[schemas.columns]]
 name = "TargetDomain"
 type = "string"
@@ -1713,6 +1758,7 @@ class = "Optional"
 name = "TargetDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN"]
 [[schemas.columns]]
 name = "TargetDvcId"
 type = "string"
@@ -1721,6 +1767,7 @@ class = "Optional"
 name = "TargetDvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "Other"]
 [[schemas.columns]]
 name = "TargetDvcOs"
 type = "string"
@@ -1801,6 +1848,7 @@ class = "Optional"
 name = "ThreatField"
 type = "string"
 class = "Conditional"
+values = ["SrcIpAddr", "TargetIpAddr"]
 [[schemas.columns]]
 name = "ThreatFirstReportedTime"
 type = "datetime"
@@ -1877,6 +1925,7 @@ class = "Optional"
 name = "ActingAppType"
 type = "string"
 class = "Optional"
+values = ["Process", "Service", "Resource", "URL", "SaaS application", "CSP", "Browser", "Other"]
 [[schemas.columns]]
 name = "ActingOriginalAppType"
 type = "string"
@@ -1929,6 +1978,7 @@ class = "Optional"
 name = "ActorUserIdType"
 type = "string"
 class = "Conditional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "Other"]
 [[schemas.columns]]
 name = "ActorUsername"
 type = "string"
@@ -1937,6 +1987,7 @@ class = "Optional"
 name = "ActorUsernameType"
 type = "string"
 class = "Conditional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "ActorUserOktaId"
 type = "string"
@@ -1953,6 +2004,7 @@ class = "Optional"
 name = "ActorUserType"
 type = "string"
 class = "Optional"
+values = ["Regular", "Guest", "Machine", "Admin", "System", "Application", "Service", "Other"]
 [[schemas.columns]]
 name = "ActorUserUid"
 type = "string"
@@ -2001,6 +2053,7 @@ class = "Recommended"
 name = "DvcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "DvcEntityKey"
 type = "string"
@@ -2021,6 +2074,7 @@ class = "Optional"
 name = "DvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "DvcInterface"
 type = "string"
@@ -2109,14 +2163,17 @@ class = "Optional"
 name = "EventResult"
 type = "string"
 class = "Mandatory"
+values = ["Success", "Failure", "Partial", "NA"]
 [[schemas.columns]]
 name = "EventResultDetails"
 type = "string"
 class = "Recommended"
+values = ["No such user or password", "Incorrect password", "Account expired", "Password expired", "User locked", "User disabled", "Logon violates policy", "Session expired", "No such user", "Incorrect key", "MFA not satisfied", "Other"]
 [[schemas.columns]]
 name = "EventSchema"
 type = "string"
 class = "Mandatory"
+values = ["Authentication"]
 [[schemas.columns]]
 name = "EventSchemaVersion"
 type = "string"
@@ -2125,6 +2182,7 @@ class = "Mandatory"
 name = "EventSeverity"
 type = "string"
 class = "Recommended"
+values = ["Informational", "Low", "Medium", "High"]
 [[schemas.columns]]
 name = "EventStartTime"
 type = "datetime"
@@ -2133,10 +2191,12 @@ class = "Mandatory"
 name = "EventSubType"
 type = "string"
 class = "Optional"
+values = ["System", "Interactive", "RemoteInteractive", "Service", "RemoteService", "Remote", "AssumeRole", "NetworkCleartext"]
 [[schemas.columns]]
 name = "EventType"
 type = "string"
 class = "Mandatory"
+values = ["Logon", "Logoff", "Elevate"]
 [[schemas.columns]]
 name = "EventUid"
 type = "string"
@@ -2157,6 +2217,7 @@ class = "Alias"
 name = "LogonMethod"
 type = "string"
 class = "Optional"
+values = ["Managed Identity", "Service Principal", "Username & Password", "Multi factor authentication", "Passwordless", "PKI", "PAM", "Other"]
 [[schemas.columns]]
 name = "LogonProtocol"
 type = "string"
@@ -2189,6 +2250,7 @@ class = "Optional"
 name = "SrcDeviceType"
 type = "string"
 class = "Optional"
+values = ["Computer", "Mobile Device", "IOT Device", "Other"]
 [[schemas.columns]]
 name = "SrcDomain"
 type = "string"
@@ -2197,6 +2259,7 @@ class = "Optional"
 name = "SrcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "SrcDvcId"
 type = "string"
@@ -2205,6 +2268,7 @@ class = "Optional"
 name = "SrcDvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "ForcepointId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "SrcDvcOs"
 type = "string"
@@ -2285,6 +2349,7 @@ class = "Optional"
 name = "TargetAppType"
 type = "string"
 class = "Conditional"
+values = ["Process", "Service", "Resource", "URL", "SaaS application", "Other"]
 [[schemas.columns]]
 name = "TargetDescription"
 type = "string"
@@ -2293,6 +2358,7 @@ class = "Optional"
 name = "TargetDeviceType"
 type = "string"
 class = "Optional"
+values = ["Computer", "Mobile Device", "IOT Device", "Other"]
 [[schemas.columns]]
 name = "TargetDNUsername"
 type = "string"
@@ -2305,6 +2371,7 @@ class = "Recommended"
 name = "TargetDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "TargetDvcId"
 type = "string"
@@ -2313,6 +2380,7 @@ class = "Optional"
 name = "TargetDvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "TargetDvcOs"
 type = "string"
@@ -2417,6 +2485,7 @@ class = "Optional"
 name = "TargetUserIdType"
 type = "string"
 class = "Conditional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "GWorkspaceProfileID", "Other"]
 [[schemas.columns]]
 name = "TargetUsername"
 type = "string"
@@ -2425,6 +2494,7 @@ class = "Optional"
 name = "TargetUsernameType"
 type = "string"
 class = "Conditional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "TargetUserOktaId"
 type = "string"
@@ -2449,6 +2519,7 @@ class = "Optional"
 name = "TargetUserType"
 type = "string"
 class = "Optional"
+values = ["Regular", "Guest", "Machine", "Admin", "System", "Application", "Service", "Other"]
 [[schemas.columns]]
 name = "TargetUserUid"
 type = "string"
@@ -2473,6 +2544,7 @@ class = "Optional"
 name = "ThreatField"
 type = "string"
 class = "Conditional"
+values = ["SrcIpAddr", "TargetIpAddr"]
 [[schemas.columns]]
 name = "ThreatFirstReportedTime"
 type = "datetime"
@@ -2597,6 +2669,7 @@ class = "Recommended"
 name = "DvcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "DvcEntityKey"
 type = "string"
@@ -2617,6 +2690,7 @@ class = "Optional"
 name = "DvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "DvcInterface"
 type = "string"
@@ -2705,6 +2779,7 @@ class = "Optional"
 name = "EventResult"
 type = "string"
 class = "Mandatory"
+values = ["Success", "Partial", "Failure", "NA"]
 [[schemas.columns]]
 name = "EventResultDetails"
 type = "string"
@@ -2713,6 +2788,7 @@ class = "Recommended"
 name = "EventSchema"
 type = "string"
 class = "Mandatory"
+values = ["DhcpEvent"]
 [[schemas.columns]]
 name = "EventSchemaVersion"
 type = "string"
@@ -2721,6 +2797,7 @@ class = "Mandatory"
 name = "EventSeverity"
 type = "string"
 class = "Recommended"
+values = ["Informational", "Low", "Medium", "High"]
 [[schemas.columns]]
 name = "EventStartTime"
 type = "datetime"
@@ -2733,6 +2810,7 @@ class = "Optional"
 name = "EventType"
 type = "string"
 class = "Mandatory"
+values = ["Assign", "Renew", "Release", "DNS Update"]
 [[schemas.columns]]
 name = "EventUid"
 type = "string"
@@ -2781,6 +2859,7 @@ class = "Optional"
 name = "SrcDeviceType"
 type = "string"
 class = "Optional"
+values = ["Computer", "Mobile Device", "IOT Device", "Other"]
 [[schemas.columns]]
 name = "SrcDomain"
 type = "string"
@@ -2789,6 +2868,7 @@ class = "Recommended"
 name = "SrcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN"]
 [[schemas.columns]]
 name = "SrcDvcId"
 type = "string"
@@ -2797,6 +2877,7 @@ class = "Optional"
 name = "SrcDvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "ForcepointId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "SrcDvcScope"
 type = "string"
@@ -2877,6 +2958,7 @@ class = "Optional"
 name = "SrcUserIdType"
 type = "string"
 class = "Conditional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "Other"]
 [[schemas.columns]]
 name = "SrcUsername"
 type = "string"
@@ -2885,6 +2967,7 @@ class = "Optional"
 name = "SrcUsernameType"
 type = "string"
 class = "Conditional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "SrcUserScope"
 type = "string"
@@ -2901,6 +2984,7 @@ class = "Optional"
 name = "SrcUserType"
 type = "string"
 class = "Optional"
+values = ["Regular", "Machine", "Admin", "System", "Application", "Service Principal", "Other"]
 [[schemas.columns]]
 name = "ThreatCategory"
 type = "string"
@@ -3077,6 +3161,7 @@ class = "Optional"
 name = "DstDeviceType"
 type = "string"
 class = "Optional"
+values = ["Computer", "Mobile Device", "IOT Device", "Other"]
 [[schemas.columns]]
 name = "DstDomain"
 type = "string"
@@ -3085,6 +3170,7 @@ class = "Optional"
 name = "DstDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "DstDvcId"
 type = "string"
@@ -3093,6 +3179,7 @@ class = "Optional"
 name = "DstDvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "DstDvcScope"
 type = "string"
@@ -3173,6 +3260,7 @@ class = "Recommended"
 name = "DvcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "DvcEntityKey"
 type = "string"
@@ -3193,6 +3281,7 @@ class = "Optional"
 name = "DvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "DvcInterface"
 type = "string"
@@ -3281,6 +3370,7 @@ class = "Optional"
 name = "EventResult"
 type = "string"
 class = "Mandatory"
+values = ["Success", "Partial", "Failure", "NA"]
 [[schemas.columns]]
 name = "EventResultDetails"
 type = "string"
@@ -3289,6 +3379,7 @@ class = "Mandatory"
 name = "EventSchema"
 type = "string"
 class = "Mandatory"
+values = ["Dns"]
 [[schemas.columns]]
 name = "EventSchemaVersion"
 type = "string"
@@ -3297,6 +3388,7 @@ class = "Mandatory"
 name = "EventSeverity"
 type = "string"
 class = "Optional"
+values = ["Informational", "Low", "Medium", "High"]
 [[schemas.columns]]
 name = "EventStartTime"
 type = "datetime"
@@ -3305,10 +3397,12 @@ class = "Mandatory"
 name = "EventSubType"
 type = "string"
 class = "Optional"
+values = ["request", "response"]
 [[schemas.columns]]
 name = "EventType"
 type = "string"
 class = "Mandatory"
+values = ["Query", "Status", "Notify", "Update", "DNS Stateful Operations"]
 [[schemas.columns]]
 name = "EventUid"
 type = "string"
@@ -3329,10 +3423,12 @@ class = "Alias"
 name = "NetworkProtocol"
 type = "string"
 class = "Optional"
+values = ["TCP", "UDP"]
 [[schemas.columns]]
 name = "NetworkProtocolVersion"
 type = "string"
 class = "Optional"
+values = ["IPv4", "IPv6"]
 [[schemas.columns]]
 name = "Process"
 type = "string"
@@ -3365,6 +3461,7 @@ class = "Optional"
 name = "SrcDeviceType"
 type = "string"
 class = "Optional"
+values = ["Computer", "Mobile Device", "IOT Device", "Other"]
 [[schemas.columns]]
 name = "SrcDomain"
 type = "string"
@@ -3373,6 +3470,7 @@ class = "Recommended"
 name = "SrcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "SrcDvcId"
 type = "string"
@@ -3381,6 +3479,7 @@ class = "Optional"
 name = "SrcDvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "ForcepointId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "SrcDvcScope"
 type = "string"
@@ -3481,6 +3580,7 @@ class = "Optional"
 name = "SrcUserIdType"
 type = "string"
 class = "Conditional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "Other"]
 [[schemas.columns]]
 name = "SrcUsername"
 type = "string"
@@ -3489,6 +3589,7 @@ class = "Optional"
 name = "SrcUsernameType"
 type = "string"
 class = "Conditional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "SrcUserOktaId"
 type = "string"
@@ -3513,6 +3614,7 @@ class = "Optional"
 name = "SrcUserType"
 type = "string"
 class = "Optional"
+values = ["Regular", "Guest", "Machine", "Admin", "System", "Application", "Service", "Other"]
 [[schemas.columns]]
 name = "ThreatCategory"
 type = "string"
@@ -3525,6 +3627,7 @@ class = "Optional"
 name = "ThreatField"
 type = "string"
 class = "Optional"
+values = ["SrcIpAddr", "DstIpAddr", "Domain", "DnsResponseName"]
 [[schemas.columns]]
 name = "ThreatFirstReportedTime"
 type = "datetime"
@@ -3621,6 +3724,7 @@ class = "Mandatory"
 name = "DvcAction"
 type = "string"
 class = "Optional"
+values = ["Delivered", "Modified", "Redirected", "Blocked", "Quarantined", "Deleted", "Purged", "NA"]
 [[schemas.columns]]
 name = "DvcDescription"
 type = "string"
@@ -3633,6 +3737,7 @@ class = "Recommended"
 name = "DvcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "DvcEntityKey"
 type = "string"
@@ -3653,6 +3758,7 @@ class = "Optional"
 name = "DvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "DvcInterface"
 type = "string"
@@ -3701,10 +3807,12 @@ class = "Optional"
 name = "EmailDeliveryLocation"
 type = "string"
 class = "Optional"
+values = ["Inbox", "Junk", "Quarantine", "DeletedItems"]
 [[schemas.columns]]
 name = "EmailDirection"
 type = "string"
 class = "Recommended"
+values = ["Inbound", "Outbound", "Internal", "Local", "Unknown"]
 [[schemas.columns]]
 name = "EmailDkimDomain"
 type = "string"
@@ -3717,6 +3825,7 @@ class = "Optional"
 name = "EmailDkimResult"
 type = "string"
 class = "Optional"
+values = ["Pass", "Fail", "TemporaryError", "PermanentError", "None"]
 [[schemas.columns]]
 name = "EmailDkimSignature"
 type = "string"
@@ -3729,14 +3838,17 @@ class = "Optional"
 name = "EmailDmarcOverride"
 type = "string"
 class = "Optional"
+values = ["Forwarded", "LocalPolicy", "MailingList", "SampleOut", "TrustedForwarder", "Other"]
 [[schemas.columns]]
 name = "EmailDmarcPolicy"
 type = "string"
 class = "Optional"
+values = ["Quarantine", "Reject", "None"]
 [[schemas.columns]]
 name = "EmailDmarcResult"
 type = "string"
 class = "Optional"
+values = ["Pass", "Fail", "BestGuessPass", "None"]
 [[schemas.columns]]
 name = "EmailFileCount"
 type = "int"
@@ -3773,6 +3885,7 @@ class = "Optional"
 name = "EmailProtocolName"
 type = "string"
 class = "Recommended"
+values = ["SMTP", "IMAP", "POP3"]
 [[schemas.columns]]
 name = "EmailReplyToAddress"
 type = "string"
@@ -3793,6 +3906,7 @@ class = "Optional"
 name = "EmailSpfResult"
 type = "string"
 class = "Optional"
+values = ["Pass", "Fail", "SoftFail", "Neutral", "None", "TemporaryError", "PermanentError"]
 [[schemas.columns]]
 name = "EmailSubject"
 type = "string"
@@ -3861,14 +3975,17 @@ class = "Optional"
 name = "EventResult"
 type = "string"
 class = "Mandatory"
+values = ["Success", "Partial", "Failure", "NA"]
 [[schemas.columns]]
 name = "EventResultDetails"
 type = "string"
 class = "Recommended"
+values = ["InvalidAddress", "MailboxFull", "MessageTooLarge", "MessageRateLimitExceeded", "RecipientRateLimitExceeded", "BlockedByPolicy", "BlockedBySpamFilter", "PhishingDetected", "MalwareDetected", "Other"]
 [[schemas.columns]]
 name = "EventSchema"
 type = "string"
 class = "Mandatory"
+values = ["EmailEvent"]
 [[schemas.columns]]
 name = "EventSchemaVersion"
 type = "string"
@@ -3877,6 +3994,7 @@ class = "Mandatory"
 name = "EventSeverity"
 type = "string"
 class = "Recommended"
+values = ["Informational", "Low", "Medium", "High"]
 [[schemas.columns]]
 name = "EventStartTime"
 type = "datetime"
@@ -3885,10 +4003,12 @@ class = "Mandatory"
 name = "EventSubType"
 type = "string"
 class = "Optional"
+values = ["EmailSent", "EmailReceived"]
 [[schemas.columns]]
 name = "EventType"
 type = "string"
 class = "Mandatory"
+values = ["EmailDelivery", "EmailInspection"]
 [[schemas.columns]]
 name = "EventUid"
 type = "string"
@@ -3945,6 +4065,7 @@ class = "Recommended"
 name = "SrcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "SrcDvcId"
 type = "string"
@@ -3953,6 +4074,7 @@ class = "Optional"
 name = "SrcDvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "ForcepointId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "SrcDvcScope"
 type = "string"
@@ -4005,6 +4127,7 @@ class = "Optional"
 name = "SrcUserIdType"
 type = "string"
 class = "Optional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "Other"]
 [[schemas.columns]]
 name = "SrcUserName"
 type = "string"
@@ -4109,6 +4232,7 @@ class = "Optional"
 name = "ActingAppType"
 type = "string"
 class = "Optional"
+values = ["Process", "Service", "Resource", "URL", "SaaS application", "CSP", "Other"]
 [[schemas.columns]]
 name = "ActingProcessCommandLine"
 type = "string"
@@ -4181,6 +4305,7 @@ class = "Recommended"
 name = "ActorUserIdType"
 type = "string"
 class = "Conditional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "GWorkspaceProfileID", "Other"]
 [[schemas.columns]]
 name = "ActorUsername"
 type = "string"
@@ -4189,6 +4314,7 @@ class = "Mandatory"
 name = "ActorUsernameType"
 type = "string"
 class = "Conditional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "ActorUserOktaId"
 type = "string"
@@ -4205,6 +4331,7 @@ class = "Optional"
 name = "ActorUserType"
 type = "string"
 class = "Optional"
+values = ["Regular", "Guest", "Machine", "Admin", "System", "Application", "Service", "Other"]
 [[schemas.columns]]
 name = "ActorUserUid"
 type = "string"
@@ -4249,6 +4376,7 @@ class = "Recommended"
 name = "DvcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN"]
 [[schemas.columns]]
 name = "DvcEntityKey"
 type = "string"
@@ -4269,6 +4397,7 @@ class = "Optional"
 name = "DvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "DvcInterface"
 type = "string"
@@ -4357,6 +4486,7 @@ class = "Optional"
 name = "EventResult"
 type = "string"
 class = "Mandatory"
+values = ["Success", "Failure", "Partial", "NA"]
 [[schemas.columns]]
 name = "EventResultDetails"
 type = "string"
@@ -4365,6 +4495,7 @@ class = "Optional"
 name = "EventSchema"
 type = "string"
 class = "Mandatory"
+values = ["FileEvent"]
 [[schemas.columns]]
 name = "EventSchemaVersion"
 type = "string"
@@ -4373,6 +4504,7 @@ class = "Mandatory"
 name = "EventSeverity"
 type = "string"
 class = "Recommended"
+values = ["Informational", "Low", "Medium", "High"]
 [[schemas.columns]]
 name = "EventStartTime"
 type = "datetime"
@@ -4381,10 +4513,12 @@ class = "Mandatory"
 name = "EventSubType"
 type = "string"
 class = "Optional"
+values = ["Upload", "Checkin", "Download", "Preview", "Checkout", "Extended", "Recycle", "Versions", "Site"]
 [[schemas.columns]]
 name = "EventType"
 type = "string"
 class = "Mandatory"
+values = ["FileAccessed", "FileCreated", "FileModified", "FileDeleted", "FileRenamed", "FileCopied", "FileMoved", "FolderCreated", "FolderDeleted", "FolderMoved", "FolderCopied", "FolderModified", "FileCreatedOrModified", "FileAttributesUpdated", "FolderAttributesAccessed"]
 [[schemas.columns]]
 name = "EventUid"
 type = "string"
@@ -4409,6 +4543,7 @@ class = "Alias"
 name = "HashType"
 type = "string"
 class = "Conditional"
+values = ["MD5", "SHA", "SHA256", "SHA512", "IMPHASH"]
 [[schemas.columns]]
 name = "HttpUserAgent"
 type = "string"
@@ -4449,6 +4584,7 @@ class = "Optional"
 name = "SrcDeviceType"
 type = "string"
 class = "Optional"
+values = ["Computer", "Mobile Device", "IOT Device", "Other"]
 [[schemas.columns]]
 name = "SrcDomain"
 type = "string"
@@ -4457,6 +4593,7 @@ class = "Optional"
 name = "SrcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN"]
 [[schemas.columns]]
 name = "SrcDvcId"
 type = "string"
@@ -4465,6 +4602,7 @@ class = "Optional"
 name = "SrcDvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "ForcepointId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "SrcDvcScope"
 type = "string"
@@ -4509,6 +4647,7 @@ class = "Recommended"
 name = "SrcFilePathType"
 type = "string"
 class = "Recommended"
+values = ["Windows Local", "Windows Share", "Unix", "URL"]
 [[schemas.columns]]
 name = "SrcFileSHA1"
 type = "string"
@@ -4581,6 +4720,7 @@ class = "Optional"
 name = "TargetAppType"
 type = "string"
 class = "Conditional"
+values = ["Process", "Service", "Resource", "URL", "SaaS application", "Other"]
 [[schemas.columns]]
 name = "TargetFileCreationTime"
 type = "datetime"
@@ -4617,6 +4757,7 @@ class = "Mandatory"
 name = "TargetFilePathType"
 type = "string"
 class = "Mandatory"
+values = ["Windows Local", "Windows Share", "Unix", "URL", "FileNameOnly"]
 [[schemas.columns]]
 name = "TargetFileSHA1"
 type = "string"
@@ -4653,6 +4794,7 @@ class = "Optional"
 name = "ThreatField"
 type = "string"
 class = "Conditional"
+values = ["SrcIpAddr", "TargetIpAddr"]
 [[schemas.columns]]
 name = "ThreatFilePath"
 type = "string"
@@ -4721,10 +4863,12 @@ class = "Optional"
 name = "ASimMatchingHostname"
 type = "string"
 class = "Recommended"
+values = ["SrcHostname", "DstHostname", "Both", "-"]
 [[schemas.columns]]
 name = "ASimMatchingIpAddr"
 type = "string"
 class = "Recommended"
+values = ["SrcIpAddr", "DstIpAddr", "Both", "-"]
 [[schemas.columns]]
 name = "Dst"
 type = "string"
@@ -4745,6 +4889,7 @@ class = "Optional"
 name = "DstAppType"
 type = "string"
 class = "Optional"
+values = ["Process", "Service", "Resource", "URL", "SaaS application", "Other"]
 [[schemas.columns]]
 name = "DstBytes"
 type = "long"
@@ -4757,6 +4902,7 @@ class = "Optional"
 name = "DstDeviceType"
 type = "string"
 class = "Optional"
+values = ["Computer", "Mobile Device", "IOT Device", "Other"]
 [[schemas.columns]]
 name = "DstDNUsername"
 type = "string"
@@ -4769,6 +4915,7 @@ class = "Recommended"
 name = "DstDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "DstDvcId"
 type = "string"
@@ -4777,6 +4924,7 @@ class = "Optional"
 name = "DstDvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "DstDvcScope"
 type = "string"
@@ -4893,6 +5041,7 @@ class = "Optional"
 name = "DstUserIdType"
 type = "string"
 class = "Conditional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "Other"]
 [[schemas.columns]]
 name = "DstUsername"
 type = "string"
@@ -4901,6 +5050,7 @@ class = "Optional"
 name = "DstUsernameType"
 type = "string"
 class = "Conditional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "DstUserOktaId"
 type = "string"
@@ -4925,6 +5075,7 @@ class = "Optional"
 name = "DstUserType"
 type = "string"
 class = "Optional"
+values = ["Regular", "Guest", "Machine", "Admin", "System", "Application", "Service", "Other"]
 [[schemas.columns]]
 name = "DstUserUid"
 type = "string"
@@ -4957,6 +5108,7 @@ class = "Mandatory"
 name = "DvcAction"
 type = "string"
 class = "Recommended"
+values = ["Allow", "Deny", "Drop", "Drop ICMP", "Reset", "Reset Source", "Reset Destination", "Encrypt", "Decrypt", "VPNroute"]
 [[schemas.columns]]
 name = "DvcDescription"
 type = "string"
@@ -4969,6 +5121,7 @@ class = "Recommended"
 name = "DvcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "DvcEntityKey"
 type = "string"
@@ -4989,6 +5142,7 @@ class = "Optional"
 name = "DvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "DvcInboundInterface"
 type = "string"
@@ -5085,14 +5239,17 @@ class = "Optional"
 name = "EventResult"
 type = "string"
 class = "Mandatory"
+values = ["Success", "Partial", "Failure", "NA"]
 [[schemas.columns]]
 name = "EventResultDetails"
 type = "string"
 class = "Recommended"
+values = ["Failover", "Invalid TCP", "Invalid Tunnel", "Maximum Retry", "Reset", "Routing issue", "Simulation", "Terminated", "Timeout", "Transient error", "Unknown", "NA"]
 [[schemas.columns]]
 name = "EventSchema"
 type = "string"
 class = "Mandatory"
+values = ["NetworkSession"]
 [[schemas.columns]]
 name = "EventSchemaVersion"
 type = "string"
@@ -5101,6 +5258,7 @@ class = "Mandatory"
 name = "EventSeverity"
 type = "string"
 class = "Optional"
+values = ["Informational", "Low", "Medium", "High"]
 [[schemas.columns]]
 name = "EventStartTime"
 type = "datetime"
@@ -5109,10 +5267,12 @@ class = "Mandatory"
 name = "EventSubType"
 type = "string"
 class = "Optional"
+values = ["Start", "End"]
 [[schemas.columns]]
 name = "EventType"
 type = "string"
 class = "Mandatory"
+values = ["NetworkSession", "L2NetworkSession", "EndpointNetworkSession", "Flow", "IDS"]
 [[schemas.columns]]
 name = "EventUid"
 type = "string"
@@ -5149,6 +5309,7 @@ class = "Optional"
 name = "NetworkDirection"
 type = "string"
 class = "Optional"
+values = ["Inbound", "Outbound", "Listen", "Unknown", "Local", "External", "NA"]
 [[schemas.columns]]
 name = "NetworkDuration"
 type = "int"
@@ -5173,6 +5334,7 @@ class = "Optional"
 name = "NetworkProtocolVersion"
 type = "string"
 class = "Optional"
+values = ["IPv4", "IPv6"]
 [[schemas.columns]]
 name = "NetworkRuleName"
 type = "string"
@@ -5221,6 +5383,7 @@ class = "Optional"
 name = "SrcAppType"
 type = "string"
 class = "Optional"
+values = ["Process", "Service", "Resource", "URL", "SaaS application", "Other"]
 [[schemas.columns]]
 name = "SrcBytes"
 type = "long"
@@ -5233,6 +5396,7 @@ class = "Optional"
 name = "SrcDeviceType"
 type = "string"
 class = "Optional"
+values = ["Computer", "Mobile Device", "IOT Device", "Other"]
 [[schemas.columns]]
 name = "SrcDomain"
 type = "string"
@@ -5241,6 +5405,7 @@ class = "Recommended"
 name = "SrcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "SrcDvcId"
 type = "string"
@@ -5249,6 +5414,7 @@ class = "Optional"
 name = "SrcDvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "ForcepointId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "SrcDvcScope"
 type = "string"
@@ -5353,6 +5519,7 @@ class = "Optional"
 name = "SrcUserIdType"
 type = "string"
 class = "Conditional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "Other"]
 [[schemas.columns]]
 name = "SrcUsername"
 type = "string"
@@ -5361,6 +5528,7 @@ class = "Optional"
 name = "SrcUsernameType"
 type = "string"
 class = "Conditional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "SrcUserScope"
 type = "string"
@@ -5373,6 +5541,7 @@ class = "Optional"
 name = "SrcUserType"
 type = "string"
 class = "Optional"
+values = ["Regular", "Guest", "Machine", "Admin", "System", "Application", "Service", "Other"]
 [[schemas.columns]]
 name = "SrcVlanId"
 type = "string"
@@ -5429,6 +5598,7 @@ class = "Optional"
 name = "ThreatField"
 type = "string"
 class = "Conditional"
+values = ["SrcIpAddr", "TargetIpAddr"]
 [[schemas.columns]]
 name = "ThreatFirstReportedTime"
 type = "datetime"
@@ -5621,6 +5791,7 @@ class = "Recommended"
 name = "ActorUserIdType"
 type = "string"
 class = "Conditional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "Other"]
 [[schemas.columns]]
 name = "ActorUsername"
 type = "string"
@@ -5629,6 +5800,7 @@ class = "Mandatory"
 name = "ActorUsernameType"
 type = "string"
 class = "Conditional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "ActorUserOktaId"
 type = "string"
@@ -5645,6 +5817,7 @@ class = "Optional"
 name = "ActorUserType"
 type = "string"
 class = "Optional"
+values = ["Regular", "Guest", "Machine", "Admin", "System", "Application", "Service", "Other"]
 [[schemas.columns]]
 name = "ActorUserUid"
 type = "string"
@@ -5689,6 +5862,7 @@ class = "Recommended"
 name = "DvcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "DvcEntityKey"
 type = "string"
@@ -5709,6 +5883,7 @@ class = "Optional"
 name = "DvcIdType"
 type = "string"
 class = "Optional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "DvcInterface"
 type = "string"
@@ -5797,6 +5972,7 @@ class = "Optional"
 name = "EventResult"
 type = "string"
 class = "Mandatory"
+values = ["Success", "Failure", "Partial", "NA"]
 [[schemas.columns]]
 name = "EventResultDetails"
 type = "string"
@@ -5805,6 +5981,7 @@ class = "Optional"
 name = "EventSchema"
 type = "string"
 class = "Mandatory"
+values = ["ProcessEvent"]
 [[schemas.columns]]
 name = "EventSchemaVersion"
 type = "string"
@@ -5813,6 +5990,7 @@ class = "Mandatory"
 name = "EventSeverity"
 type = "string"
 class = "Optional"
+values = ["Informational", "Low", "Medium", "High"]
 [[schemas.columns]]
 name = "EventStartTime"
 type = "datetime"
@@ -5825,6 +6003,7 @@ class = "Optional"
 name = "EventType"
 type = "string"
 class = "Mandatory"
+values = ["ProcessCreated", "ProcessTerminated"]
 [[schemas.columns]]
 name = "EventUid"
 type = "string"
@@ -5841,6 +6020,7 @@ class = "Alias"
 name = "HashType"
 type = "string"
 class = "Conditional"
+values = ["MD5", "SHA", "SHA256", "SHA512", "IMPHASH"]
 [[schemas.columns]]
 name = "ParentProcessCreationTime"
 type = "datetime"
@@ -6065,6 +6245,7 @@ class = "Recommended"
 name = "TargetUserIdType"
 type = "string"
 class = "Conditional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "Other"]
 [[schemas.columns]]
 name = "TargetUsername"
 type = "string"
@@ -6073,6 +6254,7 @@ class = "Mandatory"
 name = "TargetUsernameType"
 type = "string"
 class = "Conditional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "TargetUserOktaId"
 type = "string"
@@ -6105,6 +6287,7 @@ class = "Optional"
 name = "TargetUserType"
 type = "string"
 class = "Optional"
+values = ["Regular", "Guest", "Machine", "Admin", "System", "Application", "Service", "Other"]
 [[schemas.columns]]
 name = "TargetUserUid"
 type = "string"
@@ -6237,6 +6420,7 @@ class = "Recommended"
 name = "ActorUserIdType"
 type = "string"
 class = "Conditional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "Other"]
 [[schemas.columns]]
 name = "ActorUsername"
 type = "string"
@@ -6245,6 +6429,7 @@ class = "Mandatory"
 name = "ActorUsernameType"
 type = "string"
 class = "Conditional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "ActorUserOktaId"
 type = "string"
@@ -6261,6 +6446,7 @@ class = "Optional"
 name = "ActorUserType"
 type = "string"
 class = "Optional"
+values = ["Regular", "Guest", "Machine", "Admin", "System", "Application", "Service", "Other"]
 [[schemas.columns]]
 name = "ActorUserUid"
 type = "string"
@@ -6301,6 +6487,7 @@ class = "Recommended"
 name = "DvcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "DvcEntityKey"
 type = "string"
@@ -6321,6 +6508,7 @@ class = "Optional"
 name = "DvcIdType"
 type = "string"
 class = "Optional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "DvcInterface"
 type = "string"
@@ -6409,6 +6597,7 @@ class = "Optional"
 name = "EventResult"
 type = "string"
 class = "Mandatory"
+values = ["Success", "Failure", "Partial", "NA"]
 [[schemas.columns]]
 name = "EventResultDetails"
 type = "string"
@@ -6417,6 +6606,7 @@ class = "Optional"
 name = "EventSchema"
 type = "string"
 class = "Mandatory"
+values = ["RegistryEvent"]
 [[schemas.columns]]
 name = "EventSchemaVersion"
 type = "string"
@@ -6425,6 +6615,7 @@ class = "Mandatory"
 name = "EventSeverity"
 type = "string"
 class = "Recommended"
+values = ["Informational", "Low", "Medium", "High"]
 [[schemas.columns]]
 name = "EventStartTime"
 type = "datetime"
@@ -6437,6 +6628,7 @@ class = "Optional"
 name = "EventType"
 type = "string"
 class = "Mandatory"
+values = ["RegistryKeyCreated", "RegistryKeyDeleted", "RegistryKeyRenamed", "RegistryValueDeleted", "RegistryValueSet"]
 [[schemas.columns]]
 name = "EventUid"
 type = "string"
@@ -6585,6 +6777,7 @@ class = "Optional"
 name = "ActingAppType"
 type = "string"
 class = "Optional"
+values = ["Process", "Service", "Resource", "URL", "SaaS application", "CSP", "Other"]
 [[schemas.columns]]
 name = "ActingOriginalAppType"
 type = "string"
@@ -6637,6 +6830,7 @@ class = "Optional"
 name = "ActorUserIdType"
 type = "string"
 class = "Conditional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "Other"]
 [[schemas.columns]]
 name = "ActorUsername"
 type = "string"
@@ -6645,6 +6839,7 @@ class = "Mandatory"
 name = "ActorUsernameType"
 type = "string"
 class = "Conditional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "ActorUserOktaId"
 type = "string"
@@ -6661,6 +6856,7 @@ class = "Optional"
 name = "ActorUserType"
 type = "string"
 class = "Optional"
+values = ["Regular", "Machine", "Admin", "System", "Application", "Service Principal", "Other", "Anonymous"]
 [[schemas.columns]]
 name = "ActorUserUid"
 type = "string"
@@ -6701,6 +6897,7 @@ class = "Recommended"
 name = "DvcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN"]
 [[schemas.columns]]
 name = "DvcEntityKey"
 type = "string"
@@ -6721,6 +6918,7 @@ class = "Recommended"
 name = "DvcIdType"
 type = "string"
 class = "Recommended"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "DvcInterface"
 type = "string"
@@ -6809,14 +7007,17 @@ class = "Optional"
 name = "EventResult"
 type = "string"
 class = "Mandatory"
+values = ["Success", "Partial", "Failure", "NA"]
 [[schemas.columns]]
 name = "EventResultDetails"
 type = "string"
 class = "Recommended"
+values = ["NotAuthorized", "Other"]
 [[schemas.columns]]
 name = "EventSchema"
 type = "string"
 class = "Mandatory"
+values = ["UserManagement"]
 [[schemas.columns]]
 name = "EventSchemaVersion"
 type = "string"
@@ -6825,6 +7026,7 @@ class = "Mandatory"
 name = "EventSeverity"
 type = "string"
 class = "Mandatory"
+values = ["Informational", "Low", "Medium", "High"]
 [[schemas.columns]]
 name = "EventStartTime"
 type = "datetime"
@@ -6833,10 +7035,12 @@ class = "Mandatory"
 name = "EventSubType"
 type = "string"
 class = "Optional"
+values = ["UserRead", "UserCreated", "GroupCreated", "UserModified", "GroupModified", "password", "shell", "GID", "expiration", "UID"]
 [[schemas.columns]]
 name = "EventType"
 type = "string"
 class = "Mandatory"
+values = ["UserCreated", "UserDeleted", "UserModified", "UserLocked", "UserUnlocked", "UserDisabled", "UserEnabled", "PasswordChanged", "PasswordReset", "GroupCreated", "GroupDeleted", "GroupModified", "UserAddedToGroup", "UserRemovedFromGroup", "GroupEnumerated", "UserRead", "GroupRead"]
 [[schemas.columns]]
 name = "EventUid"
 type = "string"
@@ -6853,6 +7057,7 @@ class = "Optional"
 name = "GroupIdType"
 type = "string"
 class = "Optional"
+values = ["SID", "UID", "Simple"]
 [[schemas.columns]]
 name = "GroupName"
 type = "string"
@@ -6861,6 +7066,7 @@ class = "Optional"
 name = "GroupNameType"
 type = "string"
 class = "Optional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "GroupOriginalType"
 type = "string"
@@ -6869,6 +7075,7 @@ class = "Optional"
 name = "GroupType"
 type = "string"
 class = "Optional"
+values = ["Local Distribution", "Local Security Enabled", "Global Distribution", "Global Security Enabled", "Universal Distribution", "Universal Security Enabled", "Other"]
 [[schemas.columns]]
 name = "Hostname"
 type = "string"
@@ -6913,6 +7120,7 @@ class = "Optional"
 name = "SrcDeviceType"
 type = "string"
 class = "Optional"
+values = ["Computer", "Mobile Device", "IOT Device", "Other"]
 [[schemas.columns]]
 name = "SrcDomain"
 type = "string"
@@ -6921,6 +7129,7 @@ class = "Recommended"
 name = "SrcDomainType"
 type = "string"
 class = "Recommended"
+values = ["Windows", "FQDN"]
 [[schemas.columns]]
 name = "SrcDvcId"
 type = "string"
@@ -6929,6 +7138,7 @@ class = "Optional"
 name = "SrcDvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "ForcepointId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "SrcDvcScope"
 type = "string"
@@ -7025,6 +7235,7 @@ class = "Optional"
 name = "TargetUserIdType"
 type = "string"
 class = "Conditional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "AWSIAMUserId", "AWSIAMRoleId", "Other"]
 [[schemas.columns]]
 name = "TargetUsername"
 type = "string"
@@ -7033,6 +7244,7 @@ class = "Optional"
 name = "TargetUsernameType"
 type = "string"
 class = "Conditional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "TargetUserOktaId"
 type = "string"
@@ -7061,6 +7273,7 @@ class = "Optional"
 name = "TargetUserType"
 type = "string"
 class = "Optional"
+values = ["Regular", "Machine", "Admin", "System", "Application", "Service Principal", "Other"]
 [[schemas.columns]]
 name = "TargetUserUid"
 type = "string"
@@ -7149,10 +7362,12 @@ class = "Optional"
 name = "ASimMatchingHostname"
 type = "string"
 class = "Recommended"
+values = ["SrcHostname", "DstHostname", "Both", "-"]
 [[schemas.columns]]
 name = "ASimMatchingIpAddr"
 type = "string"
 class = "Recommended"
+values = ["SrcIpAddr", "DstIpAddr", "Both", "-"]
 [[schemas.columns]]
 name = "Dst"
 type = "string"
@@ -7173,6 +7388,7 @@ class = "Optional"
 name = "DstAppType"
 type = "string"
 class = "Optional"
+values = ["Process", "Service", "Resource", "URL", "SaaS application", "Other"]
 [[schemas.columns]]
 name = "DstBytes"
 type = "long"
@@ -7185,6 +7401,7 @@ class = "Optional"
 name = "DstDeviceType"
 type = "string"
 class = "Optional"
+values = ["Computer", "Mobile Device", "IOT Device", "Other"]
 [[schemas.columns]]
 name = "DstDNUsername"
 type = "string"
@@ -7197,6 +7414,7 @@ class = "Optional"
 name = "DstDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "DstDvcId"
 type = "string"
@@ -7205,6 +7423,7 @@ class = "Optional"
 name = "DstDvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "DstDvcScope"
 type = "string"
@@ -7321,6 +7540,7 @@ class = "Optional"
 name = "DstUserIdType"
 type = "string"
 class = "Conditional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "Other"]
 [[schemas.columns]]
 name = "DstUsername"
 type = "string"
@@ -7329,6 +7549,7 @@ class = "Optional"
 name = "DstUsernameType"
 type = "string"
 class = "Conditional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "DstUserOktaId"
 type = "string"
@@ -7353,6 +7574,7 @@ class = "Optional"
 name = "DstUserType"
 type = "string"
 class = "Optional"
+values = ["Regular", "Guest", "Machine", "Admin", "System", "Application", "Service", "Other"]
 [[schemas.columns]]
 name = "DstUserUid"
 type = "string"
@@ -7385,6 +7607,7 @@ class = "Mandatory"
 name = "DvcAction"
 type = "string"
 class = "Optional"
+values = ["Allow", "Deny", "Drop", "Drop ICMP", "Reset", "Reset Source", "Reset Destination", "Encrypt", "Decrypt", "VPNroute"]
 [[schemas.columns]]
 name = "DvcDescription"
 type = "string"
@@ -7397,6 +7620,7 @@ class = "Recommended"
 name = "DvcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "DvcEntityKey"
 type = "string"
@@ -7417,6 +7641,7 @@ class = "Optional"
 name = "DvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "DvcInboundInterface"
 type = "string"
@@ -7513,6 +7738,7 @@ class = "Optional"
 name = "EventResult"
 type = "string"
 class = "Mandatory"
+values = ["Success", "Partial", "Failure", "NA"]
 [[schemas.columns]]
 name = "EventResultDetails"
 type = "string"
@@ -7521,6 +7747,7 @@ class = "Recommended"
 name = "EventSchema"
 type = "string"
 class = "Mandatory"
+values = ["WebSession"]
 [[schemas.columns]]
 name = "EventSchemaVersion"
 type = "string"
@@ -7529,6 +7756,7 @@ class = "Mandatory"
 name = "EventSeverity"
 type = "string"
 class = "Mandatory"
+values = ["Informational", "Low", "Medium", "High"]
 [[schemas.columns]]
 name = "EventStartTime"
 type = "datetime"
@@ -7541,6 +7769,7 @@ class = "Optional"
 name = "EventType"
 type = "string"
 class = "Mandatory"
+values = ["HTTPsession", "WebServerSession", "ApiRequest"]
 [[schemas.columns]]
 name = "EventUid"
 type = "string"
@@ -7585,6 +7814,7 @@ class = "Alias"
 name = "HashType"
 type = "string"
 class = "Conditional"
+values = ["MD5", "SHA1", "SHA256", "SHA512"]
 [[schemas.columns]]
 name = "Hostname"
 type = "string"
@@ -7693,6 +7923,7 @@ class = "Optional"
 name = "NetworkDirection"
 type = "string"
 class = "Optional"
+values = ["Inbound", "Outbound", "Listen", "Unknown", "Local", "External", "NA"]
 [[schemas.columns]]
 name = "NetworkDuration"
 type = "int"
@@ -7717,6 +7948,7 @@ class = "Optional"
 name = "NetworkProtocolVersion"
 type = "string"
 class = "Optional"
+values = ["IPv4", "IPv6"]
 [[schemas.columns]]
 name = "NetworkSessionId"
 type = "string"
@@ -7765,6 +7997,7 @@ class = "Optional"
 name = "SrcAppType"
 type = "string"
 class = "Optional"
+values = ["Process", "Service", "Resource", "URL", "SaaS application", "Other"]
 [[schemas.columns]]
 name = "SrcBytes"
 type = "long"
@@ -7777,6 +8010,7 @@ class = "Optional"
 name = "SrcDeviceType"
 type = "string"
 class = "Optional"
+values = ["Computer", "Mobile Device", "IOT Device", "Other"]
 [[schemas.columns]]
 name = "SrcDomain"
 type = "string"
@@ -7785,6 +8019,7 @@ class = "Recommended"
 name = "SrcDomainType"
 type = "string"
 class = "Conditional"
+values = ["Windows", "FQDN", "ResourceGroup"]
 [[schemas.columns]]
 name = "SrcDvcId"
 type = "string"
@@ -7793,6 +8028,7 @@ class = "Optional"
 name = "SrcDvcIdType"
 type = "string"
 class = "Conditional"
+values = ["AzureResourceId", "MDEid", "MD4IoTid", "VMConnectionId", "AwsVpcId", "VectraId", "ForcepointId", "AppGateId", "Other"]
 [[schemas.columns]]
 name = "SrcDvcScope"
 type = "string"
@@ -7897,6 +8133,7 @@ class = "Optional"
 name = "SrcUserIdType"
 type = "string"
 class = "Conditional"
+values = ["SID", "UID", "AADID", "OktaId", "AWSId", "PUID", "SalesforceId", "VectraUserId", "MD4IoTid", "Other"]
 [[schemas.columns]]
 name = "SrcUsername"
 type = "string"
@@ -7905,6 +8142,7 @@ class = "Optional"
 name = "SrcUsernameType"
 type = "string"
 class = "Conditional"
+values = ["UPN", "Windows", "DN", "Simple"]
 [[schemas.columns]]
 name = "SrcUserScope"
 type = "string"
@@ -7917,6 +8155,7 @@ class = "Optional"
 name = "SrcUserType"
 type = "string"
 class = "Optional"
+values = ["Regular", "Guest", "Machine", "Admin", "System", "Application", "Service", "Other"]
 [[schemas.columns]]
 name = "SrcVlanId"
 type = "string"
@@ -7973,6 +8212,7 @@ class = "Optional"
 name = "ThreatField"
 type = "string"
 class = "Optional"
+values = ["SrcIpAddr", "TargetIpAddr"]
 [[schemas.columns]]
 name = "ThreatFirstReportedTime"
 type = "datetime"

@@ -121,7 +121,8 @@ pub fn data_readers(path: &str) -> Readers {
                 Readers::Crates(vec![krate, "opentide-highlight"])
             }
             "ecs" => Readers::Crates(vec!["opentide-ecs"]),
-            "carbon_black" => Readers::Crates(vec!["opentide-lucene"]),
+            "ocsf" => Readers::Crates(vec!["opentide-ocsf"]),
+            "carbon_black" | "graylog" => Readers::Crates(vec!["opentide-lucene"]),
             "bitdefender" => Readers::Crates(vec!["opentide-analysis", "opentide-schema"]),
             "tide" => Readers::Crates(vec![
                 "opentide-analysis",
@@ -1510,7 +1511,9 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
     fn the_other_data_is_read_by_the_crates_that_compile_it_in() {
         let cases: &[(&str, &[&str])] = &[
             ("data/catalogs/ecs/fields.json", &["opentide-ecs"]),
+            ("data/catalogs/ocsf/catalog.json", &["opentide-ocsf"]),
             ("data/catalogs/carbon_black/x.toml", &["opentide-lucene"]),
+            ("data/catalogs/graylog/fields.toml", &["opentide-lucene"]),
             (
                 "data/catalogs/bitdefender/x.toml",
                 &["opentide-analysis", "opentide-schema"],

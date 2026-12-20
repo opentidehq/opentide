@@ -11,19 +11,19 @@ signature help. Catalogs: `data/catalogs/cql/` (`scripts/engine/sync_cql_catalog
 
 The files are the roles of ADR 0017's layout
 ([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)),
-and `cargo xtask check-languages` holds them there. The crate has no domain modules; beside the
+and `cargo xtask check-languages` holds them there. Its one domain module is `src/cps.rs` (field near misses in CrowdStrike Parsing Standard data and for Falcon events, run from `check.rs`'s walk; rules in the module docs and `docs/engine/CQL.md`); beside the
 canonical tests are `tests/productions.rs` (the productions the corpus gate requires, against
 the parser) and `tests/linear_ranges.rs` (findings to LSP ranges stay linear).
 
 ## Place
 
-foundation, tier 2: depends on opentide-core, -syntax, -highlight. Used by opentide-analysis.
+foundation, tier 2: depends on opentide-core, -dataset, -parse, -highlight, -ecs. Used by opentide-analysis.
 
 ## Invariants
 
 - I/O-free: no `std::fs` in `src/`; the catalogs are compiled in (`include_str!`) and parsed once (`OnceLock`).
 - CQL findings are `opentide_core::Diagnostic`s with `cql_*` codes from `opentide_core::codes`; no error enum of its own.
-- Errors are what LogScale refuses to compile; a field, saved search, lookup file or repository is never reported unknown: they live in the tenant.
+- Errors are what LogScale refuses to compile; a field, saved search, lookup file or repository is never reported unknown: they live in the tenant. The one field finding is a near miss of a known name (`cql_unknown_field` for ECS names in CPS data, a warning; `cql_event_field_near_miss` for Falcon event fields, a hint).
 - A correlation rule (`Profile::CORRELATION_RULE`) adds `cql_correlate_aggregate`; a hunt or a `.cql` file does not.
 - CrowdStrike's `offline_languages` is `["cql"]` in the platform registry (`PLATFORMS`, `crates/opentide-schema/src/platforms.rs`), so `opentide validate`, `opentide validate query --platform crowdstrike`, `opentide lint` and MCP `validate_query` report the `cql_*` codes offline, as the editor and `opentide tui` do. `--live` stays `supported: false` for CrowdStrike (`live_check: false`): there is no live validation.
 

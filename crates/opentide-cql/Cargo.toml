@@ -16,6 +16,7 @@ workspace = true
 [dependencies]
 opentide-dataset.workspace = true
 opentide-core.workspace = true
+opentide-ecs.workspace = true
 opentide-highlight.workspace = true
 opentide-parse.workspace = true
 # The Verus proofs' shared ghost specifications: erased from a normal build.

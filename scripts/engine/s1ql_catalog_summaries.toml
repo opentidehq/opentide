@@ -221,6 +221,96 @@ type = "string"
 source = "plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md"
 summary = "A hyphenated field name of some third-party sources; the hyphen is part of the name."
 
+[[extra_field]]
+name = "osSrc.process.name"
+type = "string"
+source = "plugins/s1-secops-skills/skills/threat-hunter/assets/roles.json"
+summary = "The image file name of the OS-source process (`osSrc`), a process role SentinelOne records beside `src` and `tgt`."
+
+[[extra_field]]
+name = "osSrc.process.cmdline"
+type = "string"
+source = "plugins/s1-secops-skills/skills/threat-hunter/assets/roles.json"
+summary = "The command line of the OS-source process."
+
+[[extra_field]]
+name = "osSrc.process.user"
+type = "string"
+source = "plugins/s1-secops-skills/skills/threat-hunter/assets/roles.json"
+summary = "The user the OS-source process runs as."
+
+[[extra_field]]
+name = "osSrc.process.image.path"
+type = "string"
+source = "plugins/s1-secops-skills/skills/threat-hunter/assets/roles.json"
+summary = "The image path of the OS-source process."
+
+[[extra_field]]
+name = "osSrc.process.image.sha1"
+type = "string"
+source = "plugins/s1-secops-skills/skills/threat-hunter/assets/roles.json"
+summary = "The SHA-1 hash of the OS-source process image."
+
+[[extra_field]]
+name = "osSrc.process.image.sha256"
+type = "string"
+source = "plugins/s1-secops-skills/skills/threat-hunter/assets/roles.json"
+summary = "The SHA-256 hash of the OS-source process image."
+
+[[extra_field]]
+name = "osSrc.process.image.md5"
+type = "string"
+source = "plugins/s1-secops-skills/skills/threat-hunter/assets/roles.json"
+summary = "The MD5 hash of the OS-source process image."
+
+[[extra_field]]
+name = "osSrc.process.storyline.id"
+type = "string"
+source = "plugins/s1-secops-skills/skills/mgmt-console-api/references/WORKFLOWS.md"
+summary = "The storyline of the OS-source process."
+
+[[extra_field]]
+name = "osSrc.process.parent.name"
+type = "string"
+source = "plugins/s1-secops-skills/skills/threat-hunter/assets/roles.json"
+summary = "The image file name of the OS-source process's parent."
+
+[[extra_field]]
+name = "osSrc.process.parent.cmdline"
+type = "string"
+source = "plugins/s1-secops-skills/skills/threat-hunter/assets/roles.json"
+summary = "The command line of the OS-source process's parent."
+
+[[extra_field]]
+name = "osSrc.process.parent.user"
+type = "string"
+source = "plugins/s1-secops-skills/skills/threat-hunter/assets/roles.json"
+summary = "The user the OS-source process's parent runs as."
+
+[[extra_field]]
+name = "osSrc.process.parent.image.sha1"
+type = "string"
+source = "plugins/s1-secops-skills/skills/threat-hunter/assets/roles.json"
+summary = "The SHA-1 hash of the image of the OS-source process's parent."
+
+[[extra_field]]
+name = "osSrc.process.parent.image.sha256"
+type = "string"
+source = "plugins/s1-secops-skills/skills/threat-hunter/assets/roles.json"
+summary = "The SHA-256 hash of the image of the OS-source process's parent."
+
+[[extra_field]]
+name = "osSrc.process.parent.image.md5"
+type = "string"
+source = "plugins/s1-secops-skills/skills/threat-hunter/assets/roles.json"
+summary = "The MD5 hash of the image of the OS-source process's parent."
+
+[[extra_field]]
+name = "src.process.netConnCount"
+type = "number"
+source = "pipelines/community/transform_ocsf/agent_metrics_logs/sample.json"
+summary = "How many network connections the acting process has made or received, in and out together."
+
 # --------------------------------------------------------------------------- values
 
 [values."event.type"]

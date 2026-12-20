@@ -21,6 +21,7 @@ opentide-parse.workspace = true
 logos.workspace = true
 rowan.workspace = true
 serde.workspace = true
+strsim.workspace = true
 # The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
 vstd.workspace = true
 

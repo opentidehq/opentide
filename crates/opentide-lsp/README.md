@@ -73,7 +73,7 @@ With none of these, it says so on stderr and exits `2`. `opentide lsp start`, in
 
 - I/O-free engine crates (`opentide-kql`, `opentide-spl`, `opentide-esql`, `opentide-eql`, `opentide-kuery`, `opentide-lucene`, `opentide-ecs`, `opentide-analysis`). No `std::fs`.
 - HighlightSpec capture rename is a **major**.
-- Never report a CQL field, saved search, lookup file or repository as unknown: they live in the tenant.
+- Never report a CQL field, saved search, lookup file or repository as unknown: they live in the tenant. The one field finding is a near miss of a known name (`cql_unknown_field`, `cql_event_field_near_miss`; `crates/opentide-cql/src/cps.rs`).
 - An Exabeam field the CIM catalogue lacks is a warning (`exabeam_unknown_field`), never an error, and so is an `activity_type`, `subject` or `outcome` value it lacks (`exabeam_unknown_value`); context tables are never checked: they live in the tenant.
 - Control commands (`.show` / `.create`) → `kql_control_command_unsupported`.
 - Highlight tokenizes **authored** SPL (implicit `| search` is semantic, not a rewrite).
@@ -101,7 +101,7 @@ With none of these, it says so on stderr and exits `2`. `opentide lsp start`, in
 | `opentide-yaral` | YARA-L 2.0 (Google Security Operations): rule and search profiles, UDM and function catalogs, `yaral_*` diagnostics |
 | `opentide-datadog` | Datadog log search syntax (Datadog Cloud SIEM): a Pratt grammar in which AND binds tighter than OR, the `rule` and `search` profiles, the reserved and standard attribute catalogue, `datadog_*` diagnostics |
 | `opentide-sigma` | Sigma (the SigmaHQ detection rule format, specification 2.1.0): a YAML reader with the condition grammar, detection, correlation and filter documents, the `standard` and `harfanglab` dialects with their log source and field catalogues, `sigma_*` diagnostics |
-| `opentide-ecs` | Elastic Common Schema field catalog (completion, hover) and the ECS checks for queries on ECS indices (`ecs_type_mismatch`, near-miss `ecs_unknown_field`; never a closed list) |
+| `opentide-ecs` | Elastic Common Schema field catalog (completion, hover) and the ECS checks for queries on ECS indices (`ecs_type_mismatch`, near-miss `ecs_unknown_field` and `ecs_unknown_value`, hint `ecs_unexpected_event_type`; never a closed list) |
 | `opentide-analysis` | `WorkspaceHost` orchestrator; schemas, vocabs, UUID graph and YAML injection remap (its `tide` module) |
 | `opentide-lsp` | stdio LSP + CLI |
 | `opentide-wasm` | `wasm32-unknown-unknown`: the language server for a browser worker, and `highlight()` (no WASI mix-in) |

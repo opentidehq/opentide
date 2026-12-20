@@ -290,6 +290,27 @@ pub(crate) fn ecs_indices(
     query_indices(configurations, field_path).filter(|i| opentide_ecs::indices_are_ecs(i))
 }
 
+/// The event category field of the EQL query at `field_path`: the block's
+/// `eql.event_category_override`, `event.category` when it sets none.
+pub(crate) fn eql_category_field<'a>(
+    configurations: Option<Node<'a>>,
+    field_path: &[String],
+) -> &'a str {
+    const DEFAULT: &str = "event.category";
+    let path: Vec<&str> = field_path.iter().map(String::as_str).collect();
+    if path.as_slice() != ["configurations", "elastic", "query"] {
+        return DEFAULT;
+    }
+    configurations
+        .and_then(|c| c.get("elastic"))
+        .and_then(|b| b.get("eql"))
+        .and_then(|e| e.get("event_category_override"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+        .unwrap_or(DEFAULT)
+}
+
 /// Range of `item`, a value listed under the key at `path`: the first place
 /// it is written between that key and the next one, else the key.
 fn item_range(source: &str, path: &[&str], item: &str) -> Range {

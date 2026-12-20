@@ -7,7 +7,9 @@
 //! names MUST NOT be checked against one. Where a query reads ECS indices
 //! ([`indices_are_ecs`]), the engines check a known field's type (an error
 //! only where Elasticsearch rejects the query) and warn about a near miss of
-//! an ECS field ([`unknown_field`]); any other unknown field is fine.
+//! an ECS field ([`unknown_field`]); any other unknown field is fine. The
+//! values ECS allows for a field (`event.category`, ...) are never closed
+//! either: only a near miss of one is reported ([`unknown_value_diagnostic`]).
 //!
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
@@ -24,6 +26,12 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 mod check;
+mod values;
+
+pub use values::{
+    ValueChecks, allowed_value_near_miss, expected_event_types, unexpected_event_type_diagnostic,
+    unknown_value_diagnostic,
+};
 
 pub use check::{
     ValueType, declared_fields, field_type, index_not_declared, indices_are_ecs, is_ecs_index,
@@ -54,6 +62,10 @@ pub struct EcsField {
 pub struct AllowedValue {
     pub name: String,
     pub short: String,
+    /// For an `event.category` value: the `event.type` values ECS expects
+    /// with it. Empty for every other value.
+    #[serde(default)]
+    pub expected_event_types: Vec<String>,
 }
 
 #[derive(Deserialize)]

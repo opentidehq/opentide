@@ -113,6 +113,14 @@ pub(crate) fn declared_fields(source: &str, catalog: &Catalog) -> Vec<(String, D
     out
 }
 
+/// Whether any Splunk log source of `visibility.toml` declares a column
+/// `name` (a declared field always wins over a near-miss check).
+pub(crate) fn declares_column(name: &str) -> bool {
+    current()
+        .sources_with_columns(PLATFORM)
+        .any(|s| s.columns.iter().any(|c| c.name.eq_ignore_ascii_case(name)))
+}
+
 fn walk(source: &str, start: usize, end: usize, catalog: &Catalog, out: &mut Vec<Read>) {
     walk_pipelines(
         source,

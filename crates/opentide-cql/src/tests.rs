@@ -2,6 +2,7 @@
 //! the same query written correctly.
 
 use super::*;
+use opentide_core::Severity;
 
 fn codes_of(source: &str) -> Vec<String> {
     analyze(source)
@@ -945,4 +946,348 @@ fn every_regex_parameter_is_in_the_regular_expression_category() {
         }
     }
     assert!(regex_parameters >= 4, "{regex_parameters}");
+}
+
+// --- Field near misses: CPS data and Falcon events (cps.rs) -------------------------------
+
+/// The `(code, severity, suggestion)` of every field finding of `source`.
+fn field_findings(source: &str) -> Vec<(String, Severity, Option<String>)> {
+    analyze(source)
+        .diagnostics
+        .into_iter()
+        .filter(|d| {
+            d.code == codes::CQL_UNKNOWN_FIELD || d.code == codes::CQL_EVENT_FIELD_NEAR_MISS
+        })
+        .map(|d| (d.code, d.severity, d.suggestion))
+        .collect()
+}
+
+#[track_caller]
+fn cps_hit(source: &str, suggestion: &str) {
+    assert_eq!(
+        field_findings(source),
+        vec![(
+            codes::CQL_UNKNOWN_FIELD.to_string(),
+            Severity::Warning,
+            Some(suggestion.to_string())
+        )],
+        "{source:?}"
+    );
+}
+
+#[track_caller]
+fn no_field_finding(source: &str) {
+    assert_eq!(field_findings(source), vec![], "{source:?}");
+}
+
+#[test]
+fn cps_a_near_miss_of_an_ecs_field_is_a_warning_with_the_field() {
+    cps_hit("#Vendor=okta process.nmae=x", "process.name");
+    cps_hit(
+        "#Vendor=okta | source.adress = \"10.0.0.1\"",
+        "source.address",
+    );
+    cps_hit("#event.module=azure | user.nmae = bob", "user.name");
+}
+
+#[test]
+fn cps_every_scope_tag_is_read_wherever_it_stands_and_however_quoted() {
+    // The reader skips a text that spells no scope tag; each tag of the scopes must open it.
+    cps_hit("process.nmae=x | #event.module=azure", "process.name");
+    cps_hit("\"#Vendor\"=okta process.nmae=x", "process.name");
+    cps_hit("#repo=\"my-parser\" process.nmae=x", "process.name");
+    assert_eq!(
+        field_findings("#event_simpleName=ProcessRollup2 | CommandLin=x").len(),
+        1
+    );
+    // A tag of another name is no scope, and a text with no tag at all reads nothing.
+    no_field_finding("process.nmae=x | #other=1");
+    no_field_finding("process.nmae=x");
+}
+
+#[test]
+fn cps_the_finding_is_at_the_field() {
+    let source = "#Vendor=okta process.nmae=x";
+    let d = analyze(source).diagnostics;
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].range.start.character, 13);
+    assert_eq!(d[0].range.end.character, 25);
+}
+
+#[test]
+fn cps_a_valid_ecs_field_and_a_far_name_are_silent() {
+    no_field_finding("#Vendor=okta process.name=x source.ip=1.2.3.4 event.action=login");
+    // Not a near miss of anything: ECS allows custom fields.
+    no_field_finding("#Vendor=okta process.zzzzzzzz=x");
+    no_field_finding("#Vendor=okta myfield=x");
+}
+
+#[test]
+fn cps_the_scope_is_a_pinned_cps_tag_or_a_foreign_repository() {
+    // No pin: not CPS data.
+    no_field_finding("process.nmae=x");
+    // A Falcon event is sensor data, whichever tag comes with it.
+    no_field_finding("#Vendor=okta #event_simpleName=ProcessRollup2 process.nmae=x");
+    no_field_finding("#Vendor=okta event_simpleName=ProcessRollup2 process.nmae=x");
+    no_field_finding("#Vendor=okta in(field=\"#event_simpleName\", values=[a]) process.nmae=x");
+    // A negated pin pins nothing, nor does a different operator.
+    no_field_finding("not #Vendor=okta process.nmae=x");
+    no_field_finding("#Vendor!=okta process.nmae=x");
+    // `#repo`: a repository CrowdStrike manages, a view, a wildcard are not CPS.
+    no_field_finding("#repo=base_sensor process.nmae=x");
+    no_field_finding("#repo=search-all process.nmae=x");
+    no_field_finding("#repo=\"my*\" process.nmae=x");
+    cps_hit("#repo=thirdparty process.nmae=x", "process.name");
+    cps_hit("#repo=\"third-party\" process.nmae=x", "process.name");
+    // Several pins in one query.
+    cps_hit("#Vendor=okta or #Vendor=aws process.nmae=x", "process.name");
+}
+
+#[test]
+fn cps_names_the_query_makes_are_never_reported() {
+    no_field_finding("#Vendor=okta | process.nmae := 1 | process.nmae=1");
+    no_field_finding("#Vendor=okta | process.nmae=1 | x := 1 | y := 2 | process.nmae := x");
+    no_field_finding("#Vendor=okta | format(\"%s\", field=a, as=process.nmae) | process.nmae=1");
+    no_field_finding("#Vendor=okta | eval(process.nmae = 1) | process.nmae=1");
+    no_field_finding("#Vendor=okta | m=/(?<user_nmae>x)/ | user_nmae=1");
+    // A look-behind is not a group.
+    cps_hit("#Vendor=okta | m=/(?<=a)b/ process.nmae=1", "process.name");
+}
+
+#[test]
+fn cps_names_after_a_step_that_makes_fields_are_not_read() {
+    cps_hit("#Vendor=okta process.nmae=1 | parseJson()", "process.name");
+    no_field_finding("#Vendor=okta | parseJson() | process.nmae=1");
+    no_field_finding("#Vendor=okta | kvParse() | groupBy([process.nmae])");
+    no_field_finding("#Vendor=okta | $mysearch() | process.nmae=1");
+    no_field_finding("#Vendor=okta | join({#repo=x}, field=a, include=[b]) | process.nmae=1");
+}
+
+#[test]
+fn cps_vendor_tag_metadata_and_custom_names_are_never_reported() {
+    no_field_finding("#Vendor=okta Vendor.process.nmae=x");
+    no_field_finding("#Vendor=okta @rawstring=x #event.kind=event");
+    // CPS names an extension with a capital where it leaves the schema.
+    no_field_finding("#Vendor=okta observer.Fictional_fld=x Parser.versoin=1");
+    // The catalog's own CPS names.
+    no_field_finding("#Vendor=okta process.name=x ecs.version=1");
+}
+
+#[test]
+fn cps_arguments_of_field_parameters_are_read() {
+    cps_hit("#Vendor=okta | groupBy([process.nmae])", "process.name");
+    cps_hit("#Vendor=okta | groupBy(field=process.nmae)", "process.name");
+    cps_hit(
+        "#Vendor=okta | groupBy(field=\"process.nmae\")",
+        "process.name",
+    );
+    cps_hit(
+        "#Vendor=okta | table([user.name, process.nmae])",
+        "process.name",
+    );
+    cps_hit("#Vendor=okta | top(process.nmae)", "process.name");
+    // A string parameter's value is not a field.
+    no_field_finding("#Vendor=okta | format(\"%s\", field=a, as=\"process.nmae\")");
+    no_field_finding("#Vendor=okta | x := \"process.nmae\"");
+    // Free text and field values are not fields.
+    no_field_finding("#Vendor=okta process.name=process.nmae");
+    no_field_finding("#Vendor=okta \"process.nmae\"");
+}
+
+#[test]
+fn cps_a_broken_query_reports_no_field() {
+    no_field_finding("#Vendor=okta process.nmae=");
+}
+
+#[test]
+fn cps_the_event_tags_and_wildcards_are_not_fields() {
+    no_field_finding("#Vendor=okta #event.kind=alert");
+    no_field_finding("#Vendor=okta process.name*=x");
+}
+
+#[test]
+fn event_a_near_miss_of_a_seen_with_field_is_a_hint() {
+    let source = "#event_simpleName=ProcessRollup2 | CommandLin=/x/";
+    assert_eq!(
+        field_findings(source),
+        vec![(
+            codes::CQL_EVENT_FIELD_NEAR_MISS.to_string(),
+            Severity::Hint,
+            Some("CommandLine".to_string())
+        )]
+    );
+    // Case alone is a near miss: field names are case-sensitive.
+    let d = field_findings("#event_simpleName=DnsRequest | commandline=x");
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].2.as_deref(), Some("CommandLine"));
+    // The common fields count.
+    let d = field_findings("#event_simpleName=DnsRequest | ComputerNam=x");
+    assert_eq!(d[0].2.as_deref(), Some("ComputerName"));
+    // An argument of a field parameter too.
+    let d = field_findings("#event_simpleName=ProcessRollup2 | groupBy([ImageFileNam])");
+    assert_eq!(d[0].2.as_deref(), Some("ImageFileName"));
+}
+
+#[test]
+fn event_the_range_is_the_field() {
+    let d = analyze("#event_simpleName=ProcessRollup2 | CommandLin=/x/").diagnostics;
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].range.start.character, 35);
+    assert_eq!(d[0].range.end.character, 45);
+}
+
+#[test]
+fn event_a_listed_or_unrelated_field_is_silent() {
+    no_field_finding("#event_simpleName=ProcessRollup2 | CommandLine=/x/ ImageFileName=a");
+    no_field_finding("#event_simpleName=ProcessRollup2 | ComputerName=x aid=y cid=z");
+    // Far from every field.
+    no_field_finding("#event_simpleName=ProcessRollup2 | Quokka=x");
+    // A field of another event is a field: it may be seen with this one too.
+    no_field_finding("#event_simpleName=DnsRequest | ParentProcessId=1");
+    // `@` fields and tags are the catalog's.
+    no_field_finding("#event_simpleName=ProcessRollup2 | @timestamp>1 #cid=x");
+    // A name the query made.
+    no_field_finding("#event_simpleName=ProcessRollup2 | CommandLin := 1 | CommandLin=1");
+    // A short name is a near miss of too many.
+    no_field_finding("#event_simpleName=ProcessRollup2 | Cmd=x");
+}
+
+#[test]
+fn event_only_pinned_catalogued_events_are_read() {
+    no_field_finding("CommandLin=x");
+    no_field_finding("#event_simpleName=NoSuchEvent | CommandLin=x");
+    no_field_finding("#event_simpleName=Process* | CommandLin=x");
+    no_field_finding("#event_simpleName!=ProcessRollup2 | CommandLin=x");
+    // One event the catalog lacks makes every field unknown.
+    no_field_finding(
+        "#event_simpleName=ProcessRollup2 or #event_simpleName=NoSuchEvent | CommandLin=x",
+    );
+    // Two events: the fields of either.
+    let d = field_findings(
+        "#event_simpleName=ProcessRollup2 or #event_simpleName=DnsRequest | DomainNam=x",
+    );
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].2.as_deref(), Some("DomainName"));
+    no_field_finding(
+        "#event_simpleName=ProcessRollup2 or #event_simpleName=DnsRequest | DomainName=x CommandLine=y",
+    );
+}
+
+#[test]
+fn event_a_regex_group_makes_a_name() {
+    no_field_finding(
+        "#event_simpleName=ProcessRollup2 | regex(\"(?<CommandLin>x)\", field=m) | CommandLin=1",
+    );
+    no_field_finding("#event_simpleName=ProcessRollup2 | m=/(?<CommandLin>x)/ | CommandLin=1");
+    // A look-behind is no group.
+    assert_eq!(
+        field_findings("#event_simpleName=ProcessRollup2 | m=/(?<=a)b/ CommandLin=1").len(),
+        1
+    );
+}
+
+#[test]
+fn event_names_after_a_parsing_step_are_not_read() {
+    no_field_finding("#event_simpleName=ProcessRollup2 | parseJson(CommandLine) | CommandLin=x");
+}
+
+#[test]
+fn a_renamed_pair_makes_its_second_name_and_an_array_element_is_not_a_field() {
+    // `rename(field=[[old, new]])`: the old name is read, the new one made.
+    no_field_finding("#Vendor=okta | rename(field=[[user.name, user.nmae]]) | user.nmae=x");
+    cps_hit(
+        "#Vendor=okta | rename(field=[[user.nmae, usr]]) | usr=x",
+        "user.name",
+    );
+    cps_hit(
+        "#Vendor=okta | rename(field=[[a, b], [user.nmae, c]])",
+        "user.name",
+    );
+    // An array element is read by an index, not by the field's name.
+    no_field_finding("#event_simpleName=ProcessRollup2 | CommandLine[0]=x");
+    no_field_finding("#event_simpleName=ProcessRollup2 | groupBy([CommandLine[0]])");
+    no_field_finding("#Vendor=okta | related.usr[0]=x");
+    cps_hit("#Vendor=okta | related.usr=x", "related.user");
+}
+
+#[test]
+fn a_pin_under_a_not_far_above_is_no_pin() {
+    no_field_finding("not (a=1 and (b=2 or (#Vendor=okta))) process.nmae=x");
+    cps_hit(
+        "(a=1 and (b=2 and (#Vendor=okta))) process.nmae=x",
+        "process.name",
+    );
+}
+
+#[test]
+fn event_a_dotted_name_is_one_a_function_made() {
+    // `correlate()` names its queries' fields `parent.FileName`; `ipLocation()`
+    // writes `RemoteAddressIP4.org`. Falcon sensor fields are flat.
+    no_field_finding("#event_simpleName=ProcessRollup2 | parent.FileName=x");
+    no_field_finding("#event_simpleName=NetworkConnectIP4 | RemoteAddressIP4.org=x");
+    no_field_finding("#event_simpleName=ProcessRollup2 | child.TargetProcessId=1");
+}
+
+#[test]
+fn a_function_is_found_whatever_its_case_and_a_long_name_is_none() {
+    let catalog = catalog::Catalog::cached();
+    let group_by = catalog.function("groupBy").expect("groupBy");
+    for spelling in ["groupby", "GROUPBY", "GroupBy"] {
+        assert_eq!(
+            catalog.function(spelling).map(|f| f.name.as_str()),
+            Some(group_by.name.as_str()),
+            "{spelling}"
+        );
+    }
+    assert!(catalog.function("").is_none());
+    assert!(catalog.function("nosuchfunction").is_none());
+    // The name is folded in a 64-byte buffer: at its edge, and past it, the answer is the same.
+    assert!(catalog.function(&"a".repeat(64)).is_none());
+    assert!(catalog.function(&"A".repeat(65)).is_none());
+    // Non-ASCII bytes are not folded and need no boundary.
+    assert!(catalog.function("groupBy\u{e9}").is_none());
+}
+
+#[test]
+fn a_call_that_brings_in_fields_is_flagged_by_its_category_its_prefix_or_its_name() {
+    let catalog = catalog::Catalog::cached();
+    let dynamic = |name: &str| catalog.function_and_dynamic(name);
+    // By category (`parsing`), by name, in any case.
+    assert!(dynamic("parseJson").1);
+    assert!(dynamic("PARSEJSON").1);
+    for name in [
+        "join",
+        "selfJoin",
+        "selfJoinFilter",
+        "match",
+        "correlate",
+        "defineTable",
+        "readFile",
+    ] {
+        assert!(dynamic(name).1, "{name}");
+    }
+    // By a `prefix` parameter.
+    let prefixed = catalog
+        .functions
+        .iter()
+        .find(|f| f.parameters.iter().any(|p| p.name == "prefix"))
+        .expect("a function with a prefix parameter");
+    assert!(dynamic(&prefixed.name).1, "{}", prefixed.name);
+    // A function that makes none, and a name that is no function.
+    let (found, flagged) = dynamic("groupBy");
+    assert!(found.is_some() && !flagged);
+    assert_eq!(dynamic("nosuchfunction").0.map(|f| f.name.as_str()), None);
+    assert!(!dynamic("nosuchfunction").1);
+}
+
+#[test]
+fn cps_a_mention_of_event_simple_name_in_unfinished_text_is_not_one() {
+    // The unfinished `#event_simpleName` is a guess, not a Falcon event: the CPS check stands.
+    cps_hit(
+        "#Vendor=okta process.nmae=x | #event_simpleName",
+        "process.name",
+    );
+    // Finished, it is: the data is sensor data and no field is a CPS near miss.
+    no_field_finding("#Vendor=okta process.nmae=x #event_simpleName=A");
+    no_field_finding("#Vendor=okta process.nmae=x | groupBy(#event_simpleName)");
 }

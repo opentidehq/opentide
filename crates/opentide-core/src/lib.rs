@@ -4047,6 +4047,10 @@ pub mod codes {
             => "The column is not in the documented schema of the table or ASIM parser it comes from, or in the columns visibility.toml declares for the table.";
         KQL_TYPE_MISMATCH = "kql_type_mismatch"
             => "The operator cannot apply to the column's documented or declared type.";
+        KQL_UNKNOWN_VALUE = "kql_unknown_value" suggests Replacement
+            => "A string compared with an ASIM column that has enumerated values is not one of them.";
+        KQL_ASIM_PARAMETER = "kql_asim_parameter" suggests Replacement
+            => "An ASIM parser is called with a misspelling of one of its parameters, or with a value of the wrong type.";
 
         // --- SPL (Splunk).
         SPL_UNKNOWN_COMMAND = "spl_unknown_command" suggests Replacement
@@ -4075,6 +4079,8 @@ pub mod codes {
             => "The CIM data model or dataset is not one Splunk CIM defines.";
         SPL_UNKNOWN_DATAMODEL_FIELD = "spl_unknown_datamodel_field" suggests Replacement
             => "The field is not in the CIM data model the search reads.";
+        SPL_DATAMODEL_VALUE = "spl_datamodel_value" suggests Replacement
+            => "The value is not one the CIM data model lists for the field (a hint: add-ons emit others).";
         SPL_DATASET_NOT_DECLARED = "spl_dataset_not_declared"
             => "The sourcetype is not one the workspace's Splunk log sources name in visibility.toml.";
 
@@ -4187,7 +4193,9 @@ pub mod codes {
         GRAYLOG_DOUBLE_BACKSLASH = "graylog_double_backslash"
             => "A Graylog query holds four backslashes in a row: `\\\\` is already one literal backslash, so `\\\\\\\\` matches two.";
         GRAYLOG_ANALYZED_FIELD = "graylog_analyzed_field"
-            => "A regex, wildcard, or range applies to Graylog's analysed `message` or `full_message` field, so it matches single lower-cased tokens, never the whole value.";
+            => "A regex, wildcard, or range applies to an analysed Graylog field (`message`, `full_message`, or a Graylog Schema `text/standard` field), so it matches single lower-cased tokens, never the whole value.";
+        GRAYLOG_SCHEMA_FIELD = "graylog_schema_field" suggests Replacement
+            => "A field in a Graylog query is a near miss of a Graylog Schema field (the model Graylog Illuminate normalises to), so it likely misspells it and matches nothing; a field the schema lacks is custom and passes.";
         // Graylog block codes (graylog-1.0, Constraints and Advisories), as
         // opentide names them.
         GRAYLOG_QUERY_BLANK = "graylog_query_blank"
@@ -4228,6 +4236,10 @@ pub mod codes {
             => "The operation cannot apply to the field's type, from ECS or from the columns visibility.toml declares for the index.";
         ECS_UNKNOWN_FIELD = "ecs_unknown_field" suggests Replacement
             => "The field is not in the Elastic Common Schema, on indices that use it, nor declared for the index in visibility.toml; ECS allows custom fields.";
+        ECS_UNKNOWN_VALUE = "ecs_unknown_value" suggests Replacement
+            => "The value is a near miss of one the Elastic Common Schema allows for the field, such as `event.category`, on indices that use it.";
+        ECS_UNEXPECTED_EVENT_TYPE = "ecs_unexpected_event_type"
+            => "The `event.type` value is not one the Elastic Common Schema expects for the `event.category` the same query selects.";
         ELASTIC_DATASET_NOT_DECLARED = "elastic_dataset_not_declared"
             => "The index pattern is not one the workspace's elastic log sources name, or cover, in visibility.toml.";
 
@@ -4405,6 +4417,10 @@ pub mod codes {
             => "The CQL link operator <=> appears outside the queries of correlate(), the only place it links fields.";
         CQL_UNKNOWN_EVENT = "cql_unknown_event" suggests Replacement
             => "The #event_simpleName value is not a Falcon sensor event the engine knows.";
+        CQL_UNKNOWN_FIELD = "cql_unknown_field" suggests Replacement
+            => "A CQL field is a near miss of an ECS field, in a query for third-party data parsed to the CrowdStrike Parsing Standard.";
+        CQL_EVENT_FIELD_NEAR_MISS = "cql_event_field_near_miss" suggests Replacement
+            => "A CQL field is a near miss of a field seen with the Falcon event the query pins with #event_simpleName.";
         CQL_EVENT_FUNCTION_AFTER_AGGREGATE = "cql_event_function_after_aggregate"
             => "A CQL eventSize(), eventInternals() or eventFieldCount() call comes after the first aggregate function, which LogScale refuses since 1.190.";
         CQL_CORRELATE_PLACEMENT = "cql_correlate_placement"
@@ -4789,6 +4805,10 @@ pub mod codes {
             => "A Datadog search value is written as a regular expression (`/ab+c/`): the search syntax has none, so it is searched as that literal text.";
         DATADOG_OR_FREE_TEXT = "datadog_or_free_text"
             => "A bare word follows `OR` right after a field clause (`@a:x OR y`): it is searched as free text, not as a value of the field; write `@a:(x OR y)`.";
+        DATADOG_OCSF_ATTRIBUTE = "datadog_ocsf_attribute" suggests Replacement
+            => "An `@ocsf.*` attribute is not an attribute of the Open Cybersecurity Schema Framework: OCSF fixes its attribute names, so a misspelling never matches an event.";
+        DATADOG_OCSF_VALUE = "datadog_ocsf_value" suggests Replacement
+            => "A literal compared with an OCSF enum attribute (`@ocsf.class_uid`, `@ocsf.severity_id`, any `*_id`) is not one of the values OCSF defines for it, so it never matches an event.";
         // Datadog block constraint codes and the advisory (rfc-datadog-cloud-siem, §5.9).
         DATADOG_METHOD_UNSUPPORTED = "datadog_method_unsupported"
             => "A Datadog detection method is not threshold, new_value, anomaly, impossible_travel, third_party or sequence (`hardcoded` is Datadog's own and cannot be created).";
@@ -4881,6 +4901,8 @@ pub mod codes {
             => "A SentinelOne correlation sub-query is longer than 8,192 characters, which the API refuses.";
         S1QL_SUBQUERY_LEADING_NOT = "s1ql_subquery_leading_not"
             => "A SentinelOne correlation sub-query starts with `!`: the API accepts it and the rule misbehaves. Start with a positive term.";
+        S1QL_FIELD_NEAR_MISS = "s1ql_field_near_miss" suggests Replacement
+            => "A field in an S1QL query that SentinelOne's documented schema does not list but is one edit (two for names of 16 characters or more) from one it does: a hint, since third-party sources carry fields of their own.";
         // --- Sigma (specification 2.1.0; design: sigma-language, opentide#1561).
 
         // Severity policy: an error is what pySigma refuses or YAML broken; a warning is

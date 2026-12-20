@@ -9,6 +9,7 @@
 use crate::ast;
 use crate::highlight::capture;
 use crate::lexer::is_number;
+use crate::ocsf;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_core::{ByteSpan, Severity, codes};
 use opentide_highlight::Capture;
@@ -41,6 +42,8 @@ pub struct Finding {
     pub message: String,
     /// Where it is, in bytes.
     pub span: ByteSpan,
+    /// The text that replaces the span to fix it, when the check knows it (an OCSF near miss).
+    pub suggestion: Option<String>,
 }
 
 /// The precedence every finding that depends on it states (RFC §6.5): settled on rules and
@@ -134,6 +137,7 @@ impl Walker<'_> {
             severity,
             message,
             span,
+            suggestion: None,
         });
     }
 
@@ -183,15 +187,19 @@ impl Walker<'_> {
             K::FIELD_CLAUSE => {
                 // The field is the clause's first child: read off the green tree, no cursor.
                 let start = usize::from(node.text_range().start());
+                let source = self.source;
                 let field = node.green().children().next().and_then(|child| {
                     let len = usize::from(child.text_len());
-                    child
-                        .as_node()
-                        .and_then(|_| self.source.get(start..start + len))
+                    child.as_node().and_then(|_| source.get(start..start + len))
                 });
                 self.tags_field = field == Some("tags");
+                // Only an `@ocsf.*` field is checked: the prefix first, before any typed node.
+                if field.is_some_and(|f| f.starts_with(ocsf::PREFIX)) {
+                    with_ast(node, |n: ast::FieldClause| self.ocsf_clause(&n, field));
+                }
             }
             K::TAG_KEY => with_ast(node, |n: ast::TagKey| self.tag_key(&n, parent)),
+            K::ATTRIBUTE => self.ocsf_attribute(node),
             K::QUOTED_FIELD => self.push(
                 codes::DATADOG_PIPELINES_ONLY,
                 Severity::Warning,
@@ -227,6 +235,41 @@ impl Walker<'_> {
             }
             _ => {}
         }
+    }
+
+    /// `datadog_ocsf_attribute` (warning): an `@ocsf.*` attribute that is not in the OCSF schema.
+    fn ocsf_attribute(&mut self, node: &SyntaxNode) {
+        let range = node.text_range();
+        let source = self.source;
+        let text = source
+            .get(usize::from(range.start())..usize::from(range.end()))
+            .unwrap_or("");
+        if let Some(issue) = ocsf::attribute_issue(text, range) {
+            self.push_issue(issue);
+        }
+    }
+
+    /// `datadog_ocsf_value` (warning): a literal that an OCSF enum attribute cannot take.
+    fn ocsf_clause(&mut self, clause: &ast::FieldClause, field: Option<&str>) {
+        let (Some(field), Some(value)) = (field, clause.value()) else {
+            return;
+        };
+        if !field.starts_with(ocsf::PREFIX) {
+            return;
+        }
+        for issue in ocsf::value_issues(field, &value, self.source) {
+            self.push_issue(issue);
+        }
+    }
+
+    fn push_issue(&mut self, issue: ocsf::Issue) {
+        self.findings.push(Finding {
+            code: issue.code,
+            severity: Severity::Warning,
+            message: issue.message,
+            span: span(issue.range),
+            suggestion: issue.suggestion,
+        });
     }
 
     /// A field's value that starts with an unescaped `-`.

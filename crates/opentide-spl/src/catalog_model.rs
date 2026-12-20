@@ -66,6 +66,19 @@ pub struct DatamodelRow {
     pub citation: Option<String>,
 }
 
+/// The tags of a root dataset (`datamodels.toml`'s `tags`): a raw search that names them
+/// (`tag=process tag=report`) reads that dataset, CIM's own search constraint. Child datasets
+/// and models with no field list have none, and no row here. Stored apart from the datasets
+/// (`spl-datamodel-tags`): only a search that writes `tag=` reads them, so no other search pays to
+/// decode them (ADR 0014, rule 2).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DatamodelTags {
+    /// The dataset's `name`.
+    pub name: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MacroRow {
     pub name: String,

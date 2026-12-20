@@ -78,6 +78,14 @@ impl Column {
         self.origin = Some(origin);
         self
     }
+
+    /// Only the generated schema lists the column, unchanged by the query: its case is the
+    /// reference page's, which the service may spell otherwise (#4136).
+    fn spelling_unverified(&self) -> bool {
+        self.made_by.is_none()
+            && self.renamed_from.is_none()
+            && matches!(self.origin, Some(Origin::Generated(_)))
+    }
 }
 
 /// Where a column of a source comes from: what hover describes it with.
@@ -87,6 +95,10 @@ pub enum Origin {
     /// Shared: every column of a table names it, and copying a pipeline's
     /// columns copied it once per column.
     Table(Arc<str>),
+    /// A column of a catalog table that only the generated advanced hunting schema lists (the
+    /// reference pages, #4136), whose case may differ from the service's: a name that differs
+    /// from it only in case is not reported as unknown. Otherwise as [`Origin::Table`].
+    Generated(Arc<str>),
     /// An ASIM schema, with the column's class (`Mandatory`, `Optional`, ...).
     Asim { schema: Arc<str>, class: Arc<str> },
 }
@@ -844,11 +856,18 @@ fn build_table_schema(catalog: &Catalog, name: &str) -> Option<Schema> {
         .into_iter()
         .filter(|c| &*c.table == name)
         .map(|c| {
+            let table = Arc::clone(&origin);
+            // A declared column is the workspace's, in its case.
+            let origin = if c.from_schema && !c.declared {
+                Origin::Generated(table)
+            } else {
+                Origin::Table(table)
+            };
             Column::new(
                 c.name.to_string(),
                 c.type_name.as_deref().map(str::to_owned),
             )
-            .with_origin(Origin::Table(Arc::clone(&origin)))
+            .with_origin(origin)
         })
         .collect();
     // The documented columns are reliable but not complete: tables gain
@@ -911,6 +930,40 @@ fn build_asim_schema(catalog: &Catalog, name: &str) -> Option<Schema> {
     })
 }
 
+/// A column that two legs of a `union` take from different ASIM schemas
+/// (`union _Im_Dns, _Im_NetworkSession`) is no longer one schema's: its
+/// values are those of neither, so it keeps no origin. Legs whose columns
+/// have no ASIM origin cost nothing.
+fn drop_conflicting_origins(legs: &[Schema], out: &mut Schema) {
+    let asim = |c: &Column| matches!(c.origin, Some(Origin::Asim { .. }));
+    if !legs.iter().any(|l| l.columns.iter().any(|c| asim(c))) {
+        return;
+    }
+    let mut first: HashMap<&str, Option<&Origin>> = HashMap::new();
+    let mut conflicting: HashSet<&str> = HashSet::default();
+    for leg in legs {
+        for column in leg.columns.iter() {
+            match first.get(column.name.as_str()) {
+                None => {
+                    first.insert(column.name.as_str(), column.origin.as_ref());
+                }
+                Some(origin) if *origin != column.origin.as_ref() => {
+                    conflicting.insert(column.name.as_str());
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    if conflicting.is_empty() {
+        return;
+    }
+    for name in conflicting {
+        if let Some(column) = Arc::make_mut(&mut out.columns).get_mut(name) {
+            column.origin = None;
+        }
+    }
+}
+
 /// The schema of a `union` of `legs`, with the `withsource` column.
 pub(crate) fn merge_union(legs: &[Schema], withsource: Option<String>) -> Schema {
     let mut out = Schema::closed(Vec::new(), Source::Union);
@@ -932,6 +985,7 @@ pub(crate) fn merge_union(legs: &[Schema], withsource: Option<String>) -> Schema
             }
         }
     }
+    drop_conflicting_origins(legs, &mut out);
     // A name with two types becomes one column per type (`A_string`,
     // `A_long`); with a type the pass does not know, it cannot name them.
     if conflicts.len() <= SCAN_ONLY {
@@ -1241,6 +1295,208 @@ pub(crate) fn mismatch_message(op: &str, column: &str, kind: &str) -> String {
     )
 }
 
+/// How a comparison operator compares a string with an enumerated value: `Some(true)`
+/// ignoring case (`=~`, `!~`, `in~`, `!in~`), `Some(false)` exactly (`==`, `!=`, `in`,
+/// `!in`), `None` for an operator that is not an equality test.
+pub(crate) fn equality_operator(op: &str) -> Option<bool> {
+    match op {
+        "==" | "!=" | "in" | "!in" => Some(false),
+        "=~" | "!~" | "in~" | "!in~" => Some(true),
+        _ => None,
+    }
+}
+
+/// The values ASIM allows `column`, when it comes unchanged from an ASIM
+/// parser (`Origin::Asim`: a column an `extend` or `project-rename` made has no
+/// origin) and its schema enumerates them, with the schema's name.
+pub(crate) fn enumerated_values(column: &Column) -> Option<(&Arc<str>, &'static [String])> {
+    if column.made_by.is_some() || column.renamed_from.is_some() {
+        return None;
+    }
+    let Some(Origin::Asim { schema, .. }) = &column.origin else {
+        return None;
+    };
+    let values = catalog::asim().values(schema, &column.name);
+    (!values.is_empty()).then_some((schema, values))
+}
+
+/// How many of a column's values the message of `kql_unknown_value` lists.
+const VALUES_SHOWN: usize = 8;
+
+/// `kql_unknown_value` for `literal`, compared by `op` with `column` at `range`;
+/// `None` where `literal` is one of the column's values (ignoring case for
+/// `=~`, `!~`, `in~` and `!in~`), where the column has none, or where the
+/// literal is empty (a test for a column the parser left unset). A near value
+/// is the suggestion: `suggestion` is the literal to write in place of the one
+/// at `range`.
+pub(crate) fn unknown_value(
+    op: &str,
+    column: &Column,
+    literal: &str,
+    range: opentide_core::Range,
+) -> Option<Diagnostic> {
+    let ignore_case = equality_operator(op)?;
+    let (schema, values) = enumerated_values(column)?;
+    if literal.is_empty()
+        || values.iter().any(|v| {
+            if ignore_case {
+                v.eq_ignore_ascii_case(literal)
+            } else {
+                v == literal
+            }
+        })
+    {
+        return None;
+    }
+    let mut shown: Vec<String> = values
+        .iter()
+        .take(VALUES_SHOWN)
+        .map(|v| format!("`{v}`"))
+        .collect();
+    if values.len() > VALUES_SHOWN {
+        shown.push("...".to_string());
+    }
+    let mut message = format!(
+        "\"{literal}\" is not a value of `{}` in the ASIM {schema} schema ({})",
+        column.name,
+        shown.join(", ")
+    );
+    if !ignore_case && values.iter().any(|v| v.eq_ignore_ascii_case(literal)) {
+        message.push_str("; `==` and `in` are case-sensitive");
+    }
+    let near = opentide_core::suggest::closest(literal, values.iter().map(String::as_str));
+    let mut d = Diagnostic::warning(codes::KQL_UNKNOWN_VALUE, message, range);
+    if let Some(near) = near {
+        d = d.with_suggestion(crate::literal::kql_string(near));
+    }
+    Some(d)
+}
+
+/// What a literal in an ASIM parser's argument is, for [`asim_argument_conflict`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArgLiteral {
+    String,
+    Number,
+    Boolean,
+}
+
+impl ArgLiteral {
+    fn describe(self) -> &'static str {
+        match self {
+            ArgLiteral::String => "a string",
+            ArgLiteral::Number => "a number",
+            ArgLiteral::Boolean => "a bool",
+        }
+    }
+}
+
+/// Whether Kusto cannot pass a literal of `kind` for an ASIM parameter of
+/// `param_type` (the types of the parsers' `ParserParams`: `datetime`, `int`,
+/// `bool`, `string`, `dynamic`). Only what no conversion gives: a string for a
+/// `datetime`, number or `bool`; a number for a `datetime` or `bool`; a `bool`
+/// for a `string`, `datetime` or number. A `dynamic` takes any scalar, a
+/// `string` a string, and a number for a `string` is left alone.
+fn literal_conflicts(param_type: &str, kind: ArgLiteral) -> bool {
+    let numeric = matches!(param_type, "int" | "long" | "real" | "decimal");
+    match kind {
+        ArgLiteral::String => {
+            numeric || matches!(param_type, "datetime" | "timespan" | "bool" | "guid")
+        }
+        ArgLiteral::Number => matches!(param_type, "datetime" | "timespan" | "bool" | "guid"),
+        ArgLiteral::Boolean => {
+            numeric || matches!(param_type, "string" | "datetime" | "timespan" | "guid")
+        }
+    }
+}
+
+/// `kql_asim_parameter` for a named argument `name` of a call of `parser`
+/// that is a near miss of one of its parameters; `None` where the parser's
+/// parameters are not known (the catalog lists none), it has one of that
+/// name, or none is near. The parameters are those of the catalog's pinned
+/// Azure-Sentinel commit: Microsoft adds parameters to its parsers (`pack`,
+/// `disabled` came later), so a name the catalog does not know is reported
+/// only as a misspelling of one it does, with the threshold of
+/// `kql_unknown_column` (within two edits, ignoring case, and less than half
+/// the name).
+pub(crate) fn unknown_asim_parameter(
+    parser: &catalog::AsimParser,
+    name: &str,
+    range: opentide_core::Range,
+) -> Option<Diagnostic> {
+    if parser.params.is_empty() || parser.params.iter().any(|p| p.name == name) {
+        return None;
+    }
+    let lower = name.to_ascii_lowercase();
+    let chars = lower.chars().count();
+    let near = opentide_core::suggest::best(
+        name,
+        parser.params.iter().map(|p| p.name.as_str()).filter(|p| {
+            p.chars().count().abs_diff(chars) <= 2 && {
+                let d = strsim::levenshtein(&p.to_ascii_lowercase(), &lower);
+                d <= 2 && d * 2 < name.len()
+            }
+        }),
+    )?;
+    let mut message = format!(
+        "`{name}` is not a parameter of the ASIM parser `{}`",
+        parser.name
+    );
+    if near.eq_ignore_ascii_case(name) {
+        message.push_str(&format!("; parameter names are case-sensitive: `{near}`"));
+    } else {
+        message.push_str(&format!("; did you mean `{near}`?"));
+    }
+    Some(Diagnostic::error(codes::KQL_ASIM_PARAMETER, message, range).with_suggestion(near))
+}
+
+/// `kql_asim_parameter` for an argument of `parser` that is a literal of
+/// `kind` where the parameter `param` has a type no conversion gives it
+/// (`None` when the argument has no parameter: [`extra_asim_argument`] or
+/// [`unknown_asim_parameter`] reports that).
+pub(crate) fn asim_argument_conflict(
+    parser: &catalog::AsimParser,
+    param: Option<&catalog::AsimParam>,
+    kind: ArgLiteral,
+    range: opentide_core::Range,
+) -> Option<Diagnostic> {
+    let param = param?;
+    if !literal_conflicts(&param.type_name, kind) {
+        return None;
+    }
+    Some(Diagnostic::error(
+        codes::KQL_ASIM_PARAMETER,
+        format!(
+            "`{}` of the ASIM parser `{}` is a {}; {} is not one",
+            param.name,
+            parser.name,
+            param.type_name,
+            kind.describe()
+        ),
+        range,
+    ))
+}
+
+/// `kql_asim_parameter` for the positional argument number `index` (from 1)
+/// when `parser` has fewer parameters.
+pub(crate) fn extra_asim_argument(
+    parser: &catalog::AsimParser,
+    index: usize,
+    range: opentide_core::Range,
+) -> Option<Diagnostic> {
+    if parser.params.is_empty() || index <= parser.params.len() {
+        return None;
+    }
+    Some(Diagnostic::error(
+        codes::KQL_ASIM_PARAMETER,
+        format!(
+            "argument {index} has no parameter: the ASIM parser `{}` takes {}",
+            parser.name,
+            parser.params.len()
+        ),
+        range,
+    ))
+}
+
 /// The column `name` is in `schemas` (one, or both sides of a join), when the
 /// pass knows it: a join key (`on Key`) must be on both sides.
 pub(crate) fn resolve_column(name: &str, schemas: &[&Schema]) -> Option<Column> {
@@ -1308,6 +1564,17 @@ pub(crate) fn unknown_column(
         .as_deref()
         .filter(|s| s.eq_ignore_ascii_case(name))
         .or(bound);
+    // The reference pages the generated schema is read from spell about 0.85% of the names in
+    // another case than the service does: a name that is such a column in another case is the
+    // service's, not a typo (#4136). A curated or reference column is exact.
+    if suggestion
+        .as_deref()
+        .filter(|s| s.eq_ignore_ascii_case(name))
+        .and_then(|s| schema.column(s))
+        .is_some_and(Column::spelling_unverified)
+    {
+        return None;
+    }
     let report = match schema.known {
         Known::Closed => true,
         // A documented table is not complete: a binding in another case is

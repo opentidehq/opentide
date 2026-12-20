@@ -5,7 +5,7 @@
 use crate::highlight::capture;
 use crate::syntax::{self, SyntaxKind as K};
 use crate::tree::{self, Node, Tree, walk_once};
-use crate::{AnalyzeResult, Dialect, carbon_black, cut, graylog, parser, regexp};
+use crate::{AnalyzeResult, Dialect, carbon_black, cut, graylog, graylog_schema, parser, regexp};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, Severity, codes};
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans, tokens_in};
 #[cfg(verus_keep_ghost)]
@@ -75,10 +75,7 @@ pub(crate) fn analyze_with(source: &str, dialect: Dialect) -> AnalyzeResult {
         }
         K::FieldName => {
             field_wildcard(node, cx, &mut diagnostics);
-            if dialect == Dialect::CarbonBlack {
-                elasticsearch_field_syntax(node, cx, &mut diagnostics);
-                carbon_black::check_field(node, cx, &mut diagnostics);
-            }
+            dialect_field(node, cx, dialect, &mut diagnostics);
         }
         K::FieldQuery => range_operator(node, cx, dialect, &mut diagnostics),
         K::RangeQuery => {
@@ -319,6 +316,19 @@ fn kuery_ranges(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
                 cx.range(pair[1].span()),
             ));
         }
+    }
+}
+
+/// The checks a dialect adds on a field name: Carbon Black's process search fields, the
+/// Graylog Schema's.
+fn dialect_field(node: &Node, cx: Cx<'_>, dialect: Dialect, out: &mut Vec<Diagnostic>) {
+    match dialect {
+        Dialect::CarbonBlack => {
+            elasticsearch_field_syntax(node, cx, out);
+            carbon_black::check_field(node, cx, out);
+        }
+        Dialect::Graylog => graylog_schema::check_field(node, cx, out),
+        Dialect::Elastic => {}
     }
 }
 

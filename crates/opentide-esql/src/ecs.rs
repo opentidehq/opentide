@@ -137,6 +137,14 @@ struct Walker<'s> {
     /// Names the query itself defines; they shadow the index's columns.
     defined: HashSet<String>,
     out: Vec<Diagnostic>,
+    /// The `event.category` values a `WHERE` pins with a positive equality
+    /// (`None`: one is not a literal, so what it selects is open).
+    pins: Option<Vec<String>>,
+    /// The `event.type` literals compared with a positive equality, to hint
+    /// once the whole query has said which categories it pins.
+    types: Vec<(String, ByteSpan)>,
+    /// The literals compared with columns that have allowed values.
+    values: opentide_ecs::ValueChecks,
 }
 
 impl<'s> Walker<'s> {
@@ -146,6 +154,9 @@ impl<'s> Walker<'s> {
             catalog: Catalog::cached(),
             defined: HashSet::new(),
             out: Vec::new(),
+            pins: Some(Vec::new()),
+            types: Vec::new(),
+            values: opentide_ecs::ValueChecks::default(),
         }
     }
 
@@ -155,6 +166,19 @@ impl<'s> Walker<'s> {
                 break;
             }
         }
+        // An `event.type` no pinned `event.category` expects.
+        if let Some(pins) = self.pins.as_ref().filter(|p| !p.is_empty()) {
+            for (value, span) in &self.types {
+                if let Some(d) =
+                    opentide_ecs::unexpected_event_type_diagnostic(pins, value, false, || {
+                        range(self.source, *span)
+                    })
+                {
+                    self.out.push(d);
+                }
+            }
+        }
+        self.out.extend(self.values.finish());
         self.out
     }
 
@@ -171,6 +195,9 @@ impl<'s> Walker<'s> {
         match command.kind() {
             K::WHERE_COMMAND | K::MV_EXPAND_COMMAND => {
                 for (_, n) in nodes(&own) {
+                    if command.kind() == K::WHERE_COMMAND {
+                        self.pin_categories(n);
+                    }
                     self.expression(n);
                 }
                 true
@@ -350,8 +377,9 @@ impl<'s> Walker<'s> {
     }
 
     fn expression(&mut self, node: &SyntaxNode) {
-        let mut stack = vec![node.clone()];
-        while let Some(n) = stack.pop() {
+        // Each node with whether a `NOT` is above it.
+        let mut stack = vec![(node.clone(), false)];
+        while let Some((n, negated)) = stack.pop() {
             match n.kind() {
                 // `IN (FROM …)` reads other indices.
                 K::SOURCE_SUBQUERY | K::MAP_EXPRESSION => continue,
@@ -367,9 +395,117 @@ impl<'s> Walker<'s> {
                 }
                 K::LIKE_EXPRESSION => self.like(&n),
                 K::FUNCTION_CALL => self.function(&n),
+                K::COMPARISON => self.values(&n, negated),
+                K::IN_EXPRESSION => {
+                    let not_in = first_token(&parts(&n), &[K::NOT_KW]).is_some();
+                    self.values(&n, negated || not_in);
+                }
                 _ => {}
             }
-            stack.extend(n.children());
+            let negated = negated || n.kind() == K::NOT_EXPRESSION;
+            stack.extend(n.children().map(|c| (c, negated)));
+        }
+    }
+
+    /// The column and string literals of `field == "x"` (either side) or
+    /// `field IN ("x", …)`: the values ECS allows for the column are checked
+    /// where the query compares the column with a literal. `None` when the
+    /// node is not such a comparison.
+    fn literal_comparison(&self, node: &SyntaxNode) -> Option<(String, Vec<(String, ByteSpan)>)> {
+        let own = parts(node);
+        let operands: Vec<&SyntaxNode> = nodes(&own).map(|(_, n)| n).collect();
+        match node.kind() {
+            K::COMPARISON => {
+                first_token(&own, &[K::EQ_EQ, K::NOT_EQ])?;
+                let [left, right] = operands[..] else {
+                    return None;
+                };
+                let (column, literal) = match (self.source_column(left), self.source_column(right))
+                {
+                    (Some(c), None) => (c, right),
+                    (None, Some(c)) => (c, left),
+                    _ => return None,
+                };
+                let value = self.string(literal)?;
+                Some((column, vec![value]))
+            }
+            K::IN_EXPRESSION => {
+                let (subject, list) = operands.split_first()?;
+                let column = self.source_column(subject)?;
+                let values: Option<Vec<_>> = list.iter().map(|n| self.string(n)).collect();
+                Some((column, values?))
+            }
+            _ => None,
+        }
+    }
+
+    /// A string literal's value and span.
+    fn string(&self, node: &SyntaxNode) -> Option<(String, ByteSpan)> {
+        (node.kind() == K::STRING)
+            .then(|| string_value(text(node, self.source)).map(|v| (v, span_of(node))))
+            .flatten()
+    }
+
+    /// `ecs_unknown_value` for a literal an ECS column with allowed values is
+    /// compared with (`==`, `!=`, `IN`, `NOT IN`; `==` and `IN` compare the
+    /// text as it is, so a wildcard is no pattern here); and the `event.type`
+    /// literals of a positive comparison, kept for the hint.
+    fn values(&mut self, node: &SyntaxNode, negated: bool) {
+        let Some((column, values)) = self.literal_comparison(node) else {
+            return;
+        };
+        let positive = !negated
+            && (node.kind() == K::IN_EXPRESSION
+                || first_token(&parts(node), &[K::EQ_EQ]).is_some());
+        for (value, span) in values {
+            if self
+                .values
+                .check(&column, &value, false, || range(self.source, span))
+            {
+                // A near miss of an allowed value is no value to hint.
+            } else if column == "event.type" && positive {
+                self.types.push((value, span));
+            }
+        }
+    }
+
+    /// The `event.category` values the top-level `AND` chain of a `WHERE`
+    /// condition pins with `==` or `IN`; a pin that is not a literal list
+    /// leaves the categories open.
+    fn pin_categories(&mut self, condition: &SyntaxNode) {
+        let mut stack = vec![condition.clone()];
+        while let Some(n) = stack.pop() {
+            match n.kind() {
+                K::AND_EXPRESSION | K::PARENTHESIZED_EXPRESSION => stack.extend(n.children()),
+                K::COMPARISON | K::IN_EXPRESSION => {
+                    let own = parts(&n);
+                    let is_in = n.kind() == K::IN_EXPRESSION;
+                    let positive = if is_in {
+                        first_token(&own, &[K::NOT_KW]).is_none()
+                    } else {
+                        first_token(&own, &[K::EQ_EQ]).is_some()
+                    };
+                    if !positive {
+                        continue;
+                    }
+                    let subject = nodes(&own).map(|(_, c)| c).next();
+                    if subject
+                        .and_then(|s| self.source_column(s))
+                        .is_none_or(|c| c != "event.category")
+                    {
+                        continue;
+                    }
+                    match self.literal_comparison(&n) {
+                        Some((_, values)) => {
+                            if let Some(pins) = &mut self.pins {
+                                pins.extend(values.into_iter().map(|(v, _)| v));
+                            }
+                        }
+                        None => self.pins = None,
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
@@ -613,6 +749,172 @@ mod tests {
         assert!(d[0].message.contains("`RLIKE`"), "{}", d[0].message);
     }
 
+    fn values_of(query: &str) -> Vec<Diagnostic> {
+        crate::analyze(query)
+            .diagnostics
+            .into_iter()
+            .filter(|d| {
+                d.code == codes::ECS_UNKNOWN_VALUE || d.code == codes::ECS_UNEXPECTED_EVENT_TYPE
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_near_miss_of_an_allowed_value_warns() {
+        let query = "FROM logs-* | WHERE event.category == \"proces\"";
+        let d = values_of(query);
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].code, codes::ECS_UNKNOWN_VALUE);
+        assert_eq!(d[0].severity, Severity::Warning);
+        assert_eq!(d[0].suggestion.as_deref(), Some("process"));
+        // The literal is the range: its quotes included.
+        assert_eq!(
+            (d[0].range.start.character, d[0].range.end.character),
+            (38, 46)
+        );
+        // `analyze` adds it itself on ECS indices.
+        assert!(
+            codes_of(query).contains(&(codes::ECS_UNKNOWN_VALUE.to_string(), Severity::Warning))
+        );
+        for query in [
+            "FROM logs-* | WHERE event.outcome != \"sucess\"",
+            "FROM logs-* | WHERE \"sucess\" == event.outcome",
+            "FROM logs-* | WHERE event.outcome IN (\"success\", \"faliure\")",
+            "FROM logs-* | WHERE event.outcome NOT IN (\"sucess\")",
+            // Case counts: ES|QL's `==` on a keyword is exact.
+            "FROM logs-* | WHERE event.category == \"Process\"",
+            "FROM logs-* | WHERE host.name == \"a\" AND (event.kind == \"alerts\")",
+        ] {
+            assert_eq!(values_of(query).len(), 1, "{query}: {:?}", values_of(query));
+        }
+    }
+
+    #[test]
+    fn allowed_literals_and_other_comparisons_are_not_values() {
+        for query in [
+            "FROM logs-* | WHERE event.category == \"process\" AND event.outcome IN (\"success\", \"failure\")",
+            // Custom values, patterns and non-literals.
+            "FROM logs-* | WHERE event.category == \"dns\"",
+            "FROM logs-* | WHERE event.category LIKE \"proc*\"",
+            "FROM logs-* | WHERE event.category == \"proc*\"",
+            "FROM logs-* | WHERE event.category == other",
+            "FROM logs-* | WHERE event.category == TO_LOWER(\"Proces\")",
+            "FROM logs-* | WHERE event.category IN (\"proces\", x)",
+            "FROM logs-* | WHERE event.category : \"proces\"",
+            "FROM logs-* | WHERE event.category > \"proces\"",
+            // A field without allowed values, and a near miss in a field's value.
+            "FROM logs-* | WHERE process.name == \"proces\"",
+            // Not ECS indices; the query's own column.
+            "FROM winlogbeat-* | WHERE event.category == \"proces\"",
+            "FROM logs-* | EVAL event.category = \"x\" | WHERE event.category == \"proces\"",
+            "FROM logs-* | STATS c = COUNT(*) BY event.category | WHERE event.category == \"proces\"",
+        ] {
+            assert!(
+                values_of(query).is_empty(),
+                "{query}: {:?}",
+                values_of(query)
+            );
+        }
+    }
+
+    #[test]
+    fn a_declared_field_is_not_checked_for_values() {
+        let _scope = opentide_core::datasets::scope_thread(Some(
+            opentide_core::datasets::DeclaredDatasets::from_visibility(
+                r#"
+[[logsources]]
+name = "logs-custom.*"
+description = "Custom."
+system = "elastic"
+
+[logsources.columns]
+"event.category" = { type = "keyword" }
+"event.type" = { type = "keyword" }
+"#,
+            )
+            .unwrap(),
+        ));
+        assert!(
+            values_of("FROM logs-custom.* | WHERE event.category == \"proces\" AND event.type == \"strat\"")
+                .is_empty()
+        );
+        assert!(
+            values_of("FROM logs-custom.* | WHERE event.category == \"process\" AND event.type == \"connection\"")
+                .is_empty()
+        );
+        assert_eq!(
+            values_of("FROM logs-other-* | WHERE event.category == \"proces\"").len(),
+            1
+        );
+    }
+
+    #[test]
+    fn an_event_type_the_pinned_category_does_not_expect_is_a_hint() {
+        let query =
+            "FROM logs-* | WHERE event.category == \"process\" AND event.type == \"connection\"";
+        let d = values_of(query);
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].code, codes::ECS_UNEXPECTED_EVENT_TYPE);
+        assert_eq!(d[0].severity, Severity::Hint);
+        assert_eq!(
+            (d[0].range.start.character, d[0].range.end.character),
+            (66, 78)
+        );
+        for query in [
+            // Pinned by an earlier command, and by `IN`; the type by `IN` too.
+            "FROM logs-* | WHERE event.category == \"process\" | WHERE event.type == \"connection\"",
+            "FROM logs-* | WHERE event.category IN (\"process\", \"file\") AND event.type == \"connection\"",
+            "FROM logs-* | WHERE event.category == \"process\" AND event.type IN (\"start\", \"connection\")",
+            "FROM logs-* | WHERE (event.category == \"process\") AND (event.type == \"a\" OR event.type == \"connection\")",
+            "FROM logs-* | WHERE event.type == \"connection\" AND event.category == \"process\"",
+        ] {
+            let d = values_of(query);
+            assert_eq!(d.len(), 1, "{query}: {d:?}");
+            assert_eq!(d[0].code, codes::ECS_UNEXPECTED_EVENT_TYPE, "{query}");
+        }
+    }
+
+    #[test]
+    fn an_event_type_is_not_hinted_without_a_certain_pin() {
+        for query in [
+            // Expected with the category, or with one of them.
+            "FROM logs-* | WHERE event.category == \"process\" AND event.type == \"start\"",
+            "FROM logs-* | WHERE event.category IN (\"process\", \"network\") AND event.type == \"connection\"",
+            // No pin: an `OR`, a negation, `!=`, `NOT IN`, a pattern, `LIKE`, a custom category.
+            "FROM logs-* | WHERE event.category == \"process\" OR event.type == \"connection\"",
+            "FROM logs-* | WHERE NOT event.category == \"process\" AND event.type == \"connection\"",
+            "FROM logs-* | WHERE event.category != \"process\" AND event.type == \"connection\"",
+            "FROM logs-* | WHERE event.category NOT IN (\"process\") AND event.type == \"connection\"",
+            "FROM logs-* | WHERE event.category LIKE \"proc*\" AND event.type == \"connection\"",
+            "FROM logs-* | WHERE event.category == \"dns\" AND event.type == \"connection\"",
+            "FROM logs-* | WHERE event.category IN (\"process\", x) AND event.type == \"connection\"",
+            "FROM logs-* | WHERE event.category == \"process\" AND event.type != \"connection\"",
+            "FROM logs-* | WHERE event.category == \"process\" AND NOT event.type == \"connection\"",
+            "FROM logs-* | WHERE event.category == \"process\" AND event.type NOT IN (\"connection\")",
+            // Not an ECS event type: custom, or a near miss for the value check.
+            "FROM logs-* | WHERE event.category == \"process\" AND event.type == \"process_started\"",
+            // A column the query defines is its own.
+            "FROM logs-* | EVAL event.category = \"process\" | WHERE event.type == \"connection\"",
+            "FROM logs-* | WHERE event.category == \"process\" | EVAL event.type = \"x\" | WHERE event.type == \"connection\"",
+            // After STATS the columns are unknown.
+            "FROM logs-* | WHERE event.category == \"process\" | STATS c = COUNT(*) BY event.type | WHERE event.type == \"connection\"",
+        ] {
+            assert!(
+                values_of(query)
+                    .iter()
+                    .all(|d| d.code != codes::ECS_UNEXPECTED_EVENT_TYPE),
+                "{query}: {:?}",
+                values_of(query)
+            );
+        }
+        // A near miss is the value check's.
+        let d = values_of(
+            "FROM logs-* | WHERE event.category == \"process\" AND event.type == \"strat\"",
+        );
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].code, codes::ECS_UNKNOWN_VALUE);
+    }
+
     #[test]
     fn source_indices_as_written() {
         assert_eq!(
@@ -624,5 +926,19 @@ mod tests {
             Some(vec!["logs-a".into(), "logs-b".into()])
         );
         assert_eq!(source_indices("ROW a = 1"), None);
+    }
+
+    #[test]
+    fn both_spellings_of_a_value_are_a_known_difference() {
+        for query in [
+            "FROM logs-* | WHERE event.outcome IN (\"success\", \"Success\")",
+            "FROM logs-* | WHERE event.outcome == \"Success\" OR event.outcome == \"success\"",
+        ] {
+            assert!(values_of(query).is_empty(), "{query}");
+        }
+        assert_eq!(
+            values_of("FROM logs-* | WHERE event.outcome == \"Success\"").len(),
+            1
+        );
     }
 }

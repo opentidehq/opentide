@@ -77,7 +77,7 @@ pub fn analyze(source: &str) -> AnalyzeResult {
         &mut diagnostics,
     );
     rejects(&index, &lines, &mut diagnostics);
-    crate::cim::collect(source, &lines, &mut diagnostics);
+    crate::cim::collect(source, catalog, &lines, &mut diagnostics);
     crate::declared::collect(source, catalog, &lines, &mut diagnostics);
     // No hint in a broken stage at or after its syntax error, nor over it:
     // recovery leaves fragments there. Splunk splits stages at `|` whatever
