@@ -193,3 +193,20 @@ fn a_semicolon_where_a_proof_statement_stood_and_an_empty_inherent_impl_are_not_
     let none = items_of("struct S;\n").unwrap();
     assert!(!item_differences(&none, &marker).is_empty());
 }
+
+#[test]
+fn a_semicolon_after_a_block_like_statement_is_not_a_difference() {
+    let before = items_of(
+        "fn f(a: u8) -> u8 { if a > 1 { g(); } else { h(); } let b = a; match b { 1 => { if a > 2 { g(); } } _ => {} } b }\n",
+    )
+    .unwrap();
+    let after = items_of(
+        "fn f(a: u8) -> u8 { if a > 1 { g(); } else { h(); } ; let b = a; match b { 1 => { if a > 2 { g(); } ; } _ => {} } b }\n",
+    )
+    .unwrap();
+    assert!(item_differences(&before, &after).is_empty());
+    // The value of a block ending in an `if`/`else` is not hidden by it.
+    let tail = items_of("fn f(a: u8) -> u8 { if a > 1 { 1 } else { 2 } }\n").unwrap();
+    let dropped = items_of("fn f(a: u8) -> u8 { if a > 1 { 1 } else { 2 }; }\n").unwrap();
+    assert!(!item_differences(&tail, &dropped).is_empty());
+}

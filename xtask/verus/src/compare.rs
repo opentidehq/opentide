@@ -205,13 +205,28 @@ impl verus_syn::visit_mut::VisitMut for DropEmptyBlocks {
 
     fn visit_block_mut(&mut self, block: &mut verus_syn::Block) {
         verus_syn::visit_mut::visit_block_mut(self, block);
-        // A `while` or `for` is `()` with its `;` or without it.
-        for stmt in &mut block.stmts {
-            if let verus_syn::Stmt::Expr(
-                verus_syn::Expr::While(_) | verus_syn::Expr::ForLoop(_),
-                semi,
-            ) = stmt
-            {
+        // A `while` or `for` is `()` with its `;` or without it, and so is an
+        // `if` without an `else`; a block-like statement that something
+        // follows has its `;` for nothing.
+        let last = block.stmts.len().saturating_sub(1);
+        for (at, stmt) in block.stmts.iter_mut().enumerate() {
+            let verus_syn::Stmt::Expr(expr, semi) = stmt else {
+                continue;
+            };
+            let unit_anyway = match expr {
+                verus_syn::Expr::While(_) | verus_syn::Expr::ForLoop(_) => true,
+                verus_syn::Expr::If(branch) => branch.else_branch.is_none(),
+                _ => false,
+            };
+            let block_like = matches!(
+                expr,
+                verus_syn::Expr::If(_)
+                    | verus_syn::Expr::Match(_)
+                    | verus_syn::Expr::Loop(_)
+                    | verus_syn::Expr::While(_)
+                    | verus_syn::Expr::ForLoop(_)
+            );
+            if unit_anyway || (block_like && at != last) {
                 *semi = None;
             }
         }
