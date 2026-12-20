@@ -256,8 +256,10 @@ pub fn migrate_scoped(
                 for name in gone {
                     ctx.stick(&name);
                 }
-                ctx.structs.retain(|name, _| {
-                    !refs.literals.contains(name) || own.is_some_and(|o| shadowed(o, name))
+                ctx.structs.retain(|name, fields| {
+                    (!refs.literals.contains(name)
+                        && !fields.iter().any(|field| refs.borrowed.contains(field)))
+                        || own.is_some_and(|o| shadowed(o, name))
                 });
             }
         }

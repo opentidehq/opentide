@@ -769,3 +769,19 @@ fn a_call_with_ghost_arguments_inside_an_expression_stays() {
     assert!(!text.contains("verus_spec(with"), "{text}");
     assert!(text.contains("if scan(x, Ghost(t)) == 1 {"), "{text}");
 }
+
+#[test]
+fn a_ghost_field_borrowed_by_code_that_stays_keeps_its_struct() {
+    // `bad` stays (a ghost argument in an `if` condition), and borrows the
+    // ghost field `reads` for a callee: a normal build compiles `bad`, so the
+    // field cannot be gated out of `S`.
+    let text = out(concat!(
+        "struct S {\n    n: u8,\n    reads: Ghost<int>,\n}\n\n",
+        "fn take(r: &mut Ghost<int>) -> u8 {\n    1\n}\n\n",
+        "fn probe(x: u8, Ghost(t): Ghost<int>) -> u8 {\n    x\n}\n\n",
+        "fn bad(s: &mut S) -> u8 {\n    if probe(1, Ghost(0)) == 1 {\n        return 1;\n    }\n    take(&mut s.reads)\n}\n",
+    ));
+    let block = text.find("verus! {").unwrap();
+    assert!(text[block..].contains("struct S {"), "{text}");
+    assert!(!text.contains("verus_keep_ghost_body"), "{text}");
+}

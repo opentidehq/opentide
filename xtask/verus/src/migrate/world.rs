@@ -358,6 +358,9 @@ pub struct Refs {
     pub calls: BTreeSet<String>,
     /// The structs built by a literal.
     pub literals: BTreeSet<String>,
+    /// The fields borrowed as `&x.f` or `&mut x.f`: a ghost field among them
+    /// is read in exec code that a normal build still compiles.
+    pub borrowed: BTreeSet<String>,
 }
 
 impl Refs {
@@ -365,6 +368,7 @@ impl Refs {
     pub fn merge(&mut self, other: Self) {
         self.calls.extend(other.calls);
         self.literals.extend(other.literals);
+        self.borrowed.extend(other.borrowed);
     }
 
     /// The names an item defines: its functions and methods in `calls`, its
@@ -485,6 +489,15 @@ impl<'ast> Visit<'ast> for Walker<'_> {
     fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
         self.refs.calls.insert(node.method.to_string());
         visit::visit_expr_method_call(self, node);
+    }
+
+    fn visit_expr_reference(&mut self, node: &'ast verus_syn::ExprReference) {
+        if let Expr::Field(field) = &*node.expr
+            && let verus_syn::Member::Named(name) = &field.member
+        {
+            self.refs.borrowed.insert(name.to_string());
+        }
+        visit::visit_expr_reference(self, node);
     }
 
     fn visit_expr_struct(&mut self, node: &'ast ExprStruct) {
