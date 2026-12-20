@@ -600,3 +600,47 @@ fn a_wrong_arity_of_a_file_macro_stays_an_error_when_the_catalogue_knows_the_nam
     assert_eq!(warning.code, "splunk_macro_arity");
     assert_eq!(warning.severity, Severity::Warning);
 }
+
+#[test]
+fn the_source_map_is_bounded_monotone_and_agrees_with_the_pieces() {
+    // Growing, shrinking and nested macros, a stop and a malformed call.
+    let ws = workspace(vec![
+        mac("grow", &["x"], "[$x$ $x$ `shrink(z)` $x$]"),
+        mac("shrink", &["y"], ""),
+        mac("two", &[], "`grow(ab)`:`grow(c)`"),
+        mac("loop", &[], "`loop`"),
+    ]);
+    let prod = tenant("prod", "search");
+    for search in [
+        "a `grow(qq)` b `two` c `shrink(1)` d",
+        "`two``two`",
+        "x `loop` y `grow(1)",
+        "`shrink(1)``grow(é)`é`two`",
+        "",
+    ] {
+        let out = expand(search, &ws, &prod, &none);
+        let mut last = 0;
+        for at in 0..=out.text.len() {
+            let source = out.source_offset(at);
+            assert!(source <= search.len(), "{search:?} at {at}: {source}");
+            assert!(source >= last, "{search:?} at {at}: {source} < {last}");
+            last = source;
+            if let Some(piece) = out.piece_at(at) {
+                assert!(piece.range.contains(&at));
+                assert_eq!(source, piece.call.start, "{search:?} at {at}");
+            }
+        }
+        // Outside every piece the offset is the byte's own place less the
+        // growth of the pieces before it.
+        let mut shift = 0_isize;
+        for piece in out.outermost() {
+            assert_eq!(
+                piece.range.start.cast_signed() - piece.call.start.cast_signed(),
+                shift,
+                "{search:?}"
+            );
+            shift += piece.range.len().cast_signed() - piece.call.len().cast_signed();
+        }
+        assert_eq!(out.text.len().cast_signed() - shift, search.len().cast_signed());
+    }
+}
