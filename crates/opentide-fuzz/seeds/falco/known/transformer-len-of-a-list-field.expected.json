@@ -1,0 +1,28 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "sysdig",
+      "profile": "rule"
+    },
+    "text": "len(dns.response.ips) > 1",
+    "diagnostics": [
+      {
+        "code": "falco_no_evttype",
+        "severity": "warning",
+        "range": "0:0-0:25",
+        "message": "the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 function.builtin",
+      "0:4-0:20 property",
+      "0:20-0:21 punctuation.bracket",
+      "0:22-0:23 operator",
+      "0:24-0:25 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

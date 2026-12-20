@@ -1,0 +1,43 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "sequence with maxspan=1m [process where a - 1 > 0] ![process where ?]",
+    "diagnostics": [
+      {
+        "code": "eql_parse_error",
+        "severity": "error",
+        "range": "0:68-0:69",
+        "message": "EQL syntax error near `]`; expected a name or a quoted name"
+      }
+    ],
+    "tokens": [
+      "0:0-0:8 keyword",
+      "0:9-0:13 keyword",
+      "0:14-0:21 keyword",
+      "0:21-0:22 operator",
+      "0:22-0:23 number",
+      "0:23-0:24 constant",
+      "0:25-0:26 punctuation.bracket",
+      "0:26-0:33 type",
+      "0:34-0:39 keyword",
+      "0:40-0:41 property",
+      "0:42-0:43 operator",
+      "0:44-0:45 number",
+      "0:46-0:47 operator",
+      "0:48-0:49 number",
+      "0:49-0:50 punctuation.bracket",
+      "0:51-0:53 operator",
+      "0:53-0:60 type",
+      "0:61-0:66 keyword",
+      "0:67-0:68 operator",
+      "0:68-0:69 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "sequence [process where true] [file where true] until [network where true] with runs=3",
+    "diagnostics": [
+      {
+        "code": "eql_until_term",
+        "severity": "warning",
+        "range": "0:75-0:86",
+        "message": "`runs` on the `until` term adds 2 copies of it as ordinary sequence steps before the real `until`; remove `with runs`"
+      },
+      {
+        "code": "eql_maxspan_missing",
+        "severity": "hint",
+        "range": "0:0-0:8",
+        "message": "sequence has no `with maxspan=`: its events can be any distance apart within the search window. A maxspan bounds matches and the partial sequences Elasticsearch keeps"
+      }
+    ],
+    "tokens": [
+      "0:0-0:8 keyword",
+      "0:9-0:10 punctuation.bracket",
+      "0:10-0:17 type",
+      "0:18-0:23 keyword",
+      "0:24-0:28 boolean",
+      "0:28-0:29 punctuation.bracket",
+      "0:30-0:31 punctuation.bracket",
+      "0:31-0:35 type",
+      "0:36-0:41 keyword",
+      "0:42-0:46 boolean",
+      "0:46-0:47 punctuation.bracket",
+      "0:48-0:53 keyword",
+      "0:54-0:55 punctuation.bracket",
+      "0:55-0:62 type",
+      "0:63-0:68 keyword",
+      "0:69-0:73 boolean",
+      "0:73-0:74 punctuation.bracket",
+      "0:75-0:79 keyword",
+      "0:80-0:84 keyword",
+      "0:84-0:85 operator",
+      "0:85-0:86 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

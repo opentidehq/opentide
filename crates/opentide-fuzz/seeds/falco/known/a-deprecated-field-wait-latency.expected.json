@@ -1,0 +1,30 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "evt.type = open and evt.wait_latency > 0",
+    "diagnostics": [
+      {
+        "code": "falco_deprecated_field",
+        "severity": "warning",
+        "range": "0:20-0:36",
+        "message": "`evt.wait_latency` is deprecated: field is not available due to the drop of enter events."
+      }
+    ],
+    "tokens": [
+      "0:0-0:8 property",
+      "0:9-0:10 operator",
+      "0:11-0:15 string",
+      "0:16-0:19 keyword",
+      "0:20-0:36 property",
+      "0:37-0:38 operator",
+      "0:39-0:40 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

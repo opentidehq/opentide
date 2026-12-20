@@ -1,0 +1,29 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "process where -\"a\" > 1",
+    "diagnostics": [
+      {
+        "code": "eql_argument_type",
+        "severity": "error",
+        "range": "0:15-0:18",
+        "message": "the operand of unary `-` must be a number, found string `\"a\"`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 type",
+      "0:8-0:13 keyword",
+      "0:14-0:15 operator",
+      "0:15-0:18 string",
+      "0:19-0:20 operator",
+      "0:21-0:22 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "process where a == \"\\u{D800}\"",
+    "diagnostics": [
+      {
+        "code": "eql_parse_error",
+        "severity": "error",
+        "range": "0:20-0:28",
+        "message": "invalid escape `\\u{D800}`: not a Unicode character (a surrogate, D800 to DFFF, or past 10FFFF)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 type",
+      "0:8-0:13 keyword",
+      "0:14-0:15 property",
+      "0:16-0:18 operator",
+      "0:19-0:29 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

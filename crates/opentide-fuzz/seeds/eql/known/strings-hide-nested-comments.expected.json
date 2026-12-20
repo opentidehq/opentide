@@ -1,0 +1,63 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "process where a == \"/* x /* y */ z */\" or b == '/* x /* y */ z */' or c == ?\"/* x /* y */ z */\"",
+    "diagnostics": [
+      {
+        "code": "eql_literal_wildcard",
+        "severity": "warning",
+        "range": "0:19-0:38",
+        "message": "`==` matches `*` literally; use `like` for a wildcard",
+        "suggestion": "like"
+      },
+      {
+        "code": "eql_literal_wildcard",
+        "severity": "warning",
+        "range": "0:47-0:66",
+        "message": "`==` matches `*` literally; use `like` for a wildcard",
+        "suggestion": "like"
+      },
+      {
+        "code": "eql_parse_error",
+        "severity": "error",
+        "range": "0:47-0:66",
+        "message": "use double quotes [\"] for string literals, not single quotes [']"
+      },
+      {
+        "code": "eql_literal_wildcard",
+        "severity": "warning",
+        "range": "0:75-0:95",
+        "message": "`==` matches `*` literally; use `like` for a wildcard",
+        "suggestion": "like"
+      },
+      {
+        "code": "eql_parse_error",
+        "severity": "error",
+        "range": "0:75-0:95",
+        "message": "`?\"` and `?'` are not raw strings in Elasticsearch EQL; use triple double quotes [\"\"\"]"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 type",
+      "0:8-0:13 keyword",
+      "0:14-0:15 property",
+      "0:16-0:18 operator",
+      "0:19-0:38 string",
+      "0:39-0:41 keyword",
+      "0:42-0:43 property",
+      "0:44-0:46 operator",
+      "0:47-0:66 string",
+      "0:67-0:69 keyword",
+      "0:70-0:71 property",
+      "0:72-0:74 operator",
+      "0:75-0:95 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

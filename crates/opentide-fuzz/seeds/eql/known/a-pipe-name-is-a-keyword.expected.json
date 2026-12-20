@@ -1,0 +1,22 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "process where true | head 1",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:7 type",
+      "0:8-0:13 keyword",
+      "0:14-0:18 boolean",
+      "0:19-0:20 operator.pipe",
+      "0:21-0:25 keyword",
+      "0:26-0:27 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
