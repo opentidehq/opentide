@@ -129,6 +129,21 @@ enum Cmd {
     /// disagrees or a crate is past its budget, 2 usage error or Verus
     /// could not run.
     Verify(xtask_verus::VerifyArgs),
+    /// Check that every workspace crate and every module of a verified crate
+    /// has answered the Verus scope question (#4115)
+    ///
+    /// A crate is in xtask/verus.toml's `[crates] verified`, or in `unverified`
+    /// with the rule it fails (1 to 5) or the issue that plans its proofs. A
+    /// `.rs` file of a verified crate holds a proof (`verus!`, `#[verus_spec]`,
+    /// `#[verus_verify]`) or says why not in its first doc comment: `//! Verus:
+    /// proved in #N`, `pending #N` or `out of scope (rule K): <reason>`;
+    /// generated files and tests are exempt, and `[modules] baseline` lists the
+    /// files that predate the gate. The baseline only shrinks:
+    /// `--update-baseline` removes what has no use left and refuses to grow it.
+    ///
+    /// Exit status: 0 every crate and module is answered, 1 one is not, 2 it
+    /// could not run.
+    VerifyScope(xtask_verus::ScopeArgs),
 }
 
 #[derive(Args)]
@@ -231,6 +246,7 @@ fn main() -> ExitCode {
         Cmd::Fuzz { command } => status("fuzz", xtask::fuzz::run(&command)),
         Cmd::FuzzFloors(args) => verdict("fuzz-floors", xtask::fuzz_floors::run(&args)),
         Cmd::Verify(args) => verdict("verify", xtask_verus::run(&args)),
+        Cmd::VerifyScope(args) => verdict("verify-scope", xtask_verus::scope::run(&args)),
     }
 }
 

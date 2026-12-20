@@ -21,9 +21,11 @@
 //! printed slowest first and, with `--budget`, held to its budget.
 
 pub mod pin;
+pub mod scope;
 pub mod timings;
 
 pub use pin::{Pin, check, opted_in, select};
+pub use scope::ScopeArgs;
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
@@ -57,12 +59,7 @@ pub struct VerifyArgs {
 /// within its budget). An error is a run that could not happen.
 pub fn run(args: &VerifyArgs) -> Result<bool> {
     let metadata = cargo_metadata()?;
-    let root: PathBuf = serde_json::from_str::<serde_json::Value>(&metadata)
-        .context("parse the cargo metadata")?
-        .get("workspace_root")
-        .and_then(serde_json::Value::as_str)
-        .map(PathBuf::from)
-        .context("cargo metadata names no workspace_root")?;
+    let root = workspace_root(&metadata)?;
     let pin = Pin::read(&root)?;
     let manifest = read(&root.join("Cargo.toml"))?;
     let lock = read(&root.join("Cargo.lock"))?;
@@ -163,12 +160,22 @@ fn cargo_verus(
         })
 }
 
+/// The `workspace_root` of `cargo metadata`'s document.
+fn workspace_root(metadata: &str) -> Result<PathBuf> {
+    serde_json::from_str::<serde_json::Value>(metadata)
+        .context("parse the cargo metadata")?
+        .get("workspace_root")
+        .and_then(serde_json::Value::as_str)
+        .map(PathBuf::from)
+        .context("cargo metadata names no workspace_root")
+}
+
 fn read(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))
 }
 
 /// `cargo metadata --format-version 1 --no-deps` of the workspace this runs in.
-fn cargo_metadata() -> Result<String> {
+pub(crate) fn cargo_metadata() -> Result<String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
     let mut command = Command::new(&cargo);
     command.args(["metadata", "--format-version", "1", "--no-deps"]);
