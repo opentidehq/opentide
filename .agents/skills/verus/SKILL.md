@@ -234,7 +234,10 @@ exec code moves in the migration of the epic (#4114), not by hand in an unrelate
   naming it again is an error.
 - **Proof code:** `proof! { ... }` for a proof block and for an `assert` in exec code,
   `proof_decl! { let ghost x = ...; }` for a ghost local, `#[verus_spec(with Ghost(x))]` for a ghost
-  argument (not on a trait).
+  argument (not on a trait). A call with ghost arguments is a statement or the right side of a
+  `let` (`proof_with! { Ghost(x) }` goes before it), so bind it first when it sits in a `match` or
+  `if` condition (`let n = f(x); match n { .. }`); one after a `&&` cannot be hoisted and keeps
+  its function in `verus!`.
 - **`dual_spec`** (`#[verus_verify(dual_spec(kind_byte), open)]`) makes one function its own spec
   twin, so a lookup table such as `Kind::byte` is written once. Use it for lookup tables and nowhere
   else; it is a macro-level hack for free functions, and it still needs `ensures r == twin(..)`, as

@@ -19,7 +19,7 @@ proved and what each proof takes on trust.
 | Install it (the release's prebuilt zip, as Verus's `INSTALL.md` describes) | `export PATH="$(scripts/verus-install.sh):$PATH"` ([`scripts/verus-install.sh`](../../scripts/verus-install.sh)) |
 | Prove every listed crate | `cargo xtask verify` (`-p <crate>` for one; `--check` checks the pin alone; `--budget tests/bench/verus.toml` holds each crate's proving time to its budget, `--record` records it) |
 | Every crate and module has answered the scope question | `cargo xtask verify-scope` (`--update-baseline` removes baseline entries with no use left, never adds one): a workspace crate is in `xtask/verus.toml`'s `[crates] verified` or `unverified` (the rule it fails, or the issue that plans its proofs); a `.rs` file of a verified crate holds a proof or carries `//! Verus: proved in #N`, `pending #N` or `out of scope (rule K): <reason>` in its first doc comment (generated files and tests exempt, the files that predate the gate in `[modules] baseline`, which only shrinks). Runs in CI's `build` job and `scripts/ci-local.sh --quick`, and needs no Verus (#4115) |
-| Move proved exec code out of `verus!` into `#[verus_spec]` attributes | `cargo xtask verus-migrate <file.rs>...` (`--dry-run` prints the plan; exit 1 when an item had to stay, with the reason). Ghost items stay in one `verus! { }` block after the code ([#4116](https://github.com/opentidehq/opentide/issues/4116)) |
+| Move proved exec code out of `verus!` into `#[verus_spec]` attributes | `cargo xtask verus-migrate <file.rs>...` (`--dry-run` prints the plan; exit 1 when an item had to stay, with the reason; `--world <file>` for code that calls what moves and is not migrated, `--dep <crate>=<deps>` for what each crate sees). Ghost items stay in one `verus! { }` block after the code ([#4116](https://github.com/opentidehq/opentide/issues/4116)) |
 | Prove a migration moved nothing | `cargo xtask verify -p <crate> --compare <git-rev>`: proves the crate at `<rev>` (a `git archive` under the target directory) and in the working tree, and fails unless the `verification results:: N verified, 0 errors` line is the same; `--erased` also compares the two normal builds' expansions (`-Zunpretty=expanded`, item by item, the order and the impl blocks' grouping aside; doc comments, `expect`/`allow`, the empty blocks erased proofs leave and `rustfmt`'s braces round a closure or arm body read as the same, anything else is named) |
 | CI | the `verify` job of `ci.yml`, under `PR gate`, when a verified crate, a workspace crate below one, the pin, the command or the budgets change, and on every push; a pull request proves only the verified crates its change reaches, the pin, the command or the budgets every one ([`.github/AGENTS.md`](../../.github/AGENTS.md)) |
 
@@ -38,10 +38,12 @@ report gives each crate's proving time, printed slowest first; CI holds each to 
 `verus-migrate` rewrites by the spans of the parsed block (`verus_syn`, pinned to the version `vstd`'s
 macros use), never by printing the tree, so comments and layout stay and the diff is what moved. What
 it writes is read again as plain Rust, and an item it cannot write safely stays in `verus!` and is
-reported (`with` parameters and `Ghost`/`Tracked` fields, `broadcast use` in a body, closures with a
-contract, trait items, statics, verifier attributes other than `external_body`, `rlimit` and
-`spinoff_prover`, view `@` or quantifiers in exec code): the contract is never weakened to make an
-item move. Run `cargo fmt` as a commit of its own afterwards. Proved functions
+reported (a ghost result that is not a tuple ending in `Ghost(..)`, a trait method with ghost
+parameters, a call with ghost arguments that may not run (after `&&`) or follows an effect in its
+statement, closures with a contract, statics, verifier attributes other than `external_body`,
+`rlimit` and `spinoff_prover`, view `@` or quantifiers in exec code): the contract is never weakened
+to make an item move. A call with ghost arguments that its statement evaluates first is taken out
+into a `let call_N = ..;` under `proof_with!` before it. Run `cargo fmt` as a commit of its own afterwards. Proved functions
 (`#[verus_spec]` in a listed crate) are left out of the nightly's mutation testing, read from the
 source (`scripts/ci/nightly_mutants.py exclude-args`), until Verus is their oracle
 ([#4122](https://github.com/opentidehq/opentide/issues/4122)).
