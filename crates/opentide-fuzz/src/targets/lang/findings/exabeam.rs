@@ -1,5 +1,7 @@
 //! Exabeam: what hover answers is tied to the text (#3604).
 //!
+//! - `highlight`: the engine's `highlight` gives the tokens its analysis gives
+//!   (`highlight_is_the_analysis_tokens`, `opentide-analysis`), on any text.
 //! - `hover`: at the ends of the text and of each token (up to 32), an answer
 //!   is one of hover's forms, and the forms that name a word name one the text
 //!   has (any case): a keyword (`` `WHERE`: ``), a function's signature (ending
@@ -19,6 +21,20 @@ pub fn exercise(text: &str, tokens: &[HighlightToken]) {
         return;
     };
     let setting = opentide_highlight::Setting::default();
+    let highlighted = engine.highlight(text);
+    let analysed = engine.analyze(text).tokens;
+    if highlighted != analysed {
+        known::fail(
+            "exabeam_highlight",
+            &format!(
+                "exabeam_highlight: highlight gives {} tokens and the analysis {} of `{}`",
+                highlighted.len(),
+                analysed.len(),
+                text.escape_debug()
+            ),
+        );
+        return;
+    }
     for offset in hover_offsets(text, tokens) {
         let answer = engine.hover(text, offset, &setting);
         if let Some(fault) = hover_fault(text, answer.as_deref()) {

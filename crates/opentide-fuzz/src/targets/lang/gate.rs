@@ -12,6 +12,9 @@
 //! - `errors`: the parse says it has an error exactly when it lists one.
 //! - `within`: each error was recorded in nodes, root first, each a node kind the
 //!   grammar declares or its error node.
+//! - `cover`: ES|QL's kinds name every node of the root and of its query (the
+//!   commands), and a comment, as the lossless tree has them: the walk does not
+//!   stop at the root.
 //! - `tree`: Kibana KQL's `debug_parse` prints the tree of the whole text, root
 //!   first.
 //!
@@ -34,12 +37,41 @@ pub struct Read {
     pub kinds: (bool, Vec<String>),
     /// For each error, the nodes it was recorded in, root first.
     pub within: Vec<Vec<String>>,
+    /// The fewest kinds a parse has: for ES|QL, the root, each node the root
+    /// holds and each node its `QUERY` holds, and the comments among them
+    /// (none for the other languages).
+    pub at_least: usize,
     /// Kibana KQL's tree as text (`debug_parse`), for the languages that print one.
     pub tree: Option<String>,
 }
 
 fn owned<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     names.into_iter().map(str::to_owned).collect()
+}
+
+/// The fewest kinds the ES|QL parse of `text` has: the root, each node (and
+/// comment) the root holds, and each node (and comment) a `QUERY` among them
+/// holds. Read off the lossless tree, so a walk that stops at the root, or at
+/// the first level, gives fewer.
+fn esql_cover(text: &str) -> usize {
+    use opentide_esql::SyntaxKind;
+    let held = |node: &opentide_esql::SyntaxNode| {
+        node.children_with_tokens()
+            .filter(|e| {
+                e.as_node()
+                    .is_some_and(|n| n.kind() != SyntaxKind::NAMED_PARAMETERS)
+                    || e.as_token()
+                        .is_some_and(|t| t.kind() == SyntaxKind::COMMENT)
+            })
+            .count()
+    };
+    let root = opentide_esql::syntax_tree(text);
+    let queries: usize = root
+        .children()
+        .filter(|n| n.kind() == SyntaxKind::QUERY)
+        .map(|query| held(&query))
+        .sum();
+    1 + held(&root) + queries
 }
 
 /// The gate's reading of `text` in `language`; `None` for a language not held here.
@@ -51,6 +83,7 @@ pub fn read(language: LanguageId, text: &str) -> Option<Read> {
             error: "Error",
             kinds: opentide_kuery::debug_kinds(text),
             within: opentide_kuery::debug_error_kinds(text),
+            at_least: 0,
             tree: Some(opentide_kuery::debug_parse(text)),
         },
         LanguageId::Eql => Read {
@@ -58,6 +91,7 @@ pub fn read(language: LanguageId, text: &str) -> Option<Read> {
             error: "ERROR",
             kinds: opentide_eql::debug_kinds(text),
             within: opentide_eql::debug_error_kinds(text),
+            at_least: 0,
             tree: None,
         },
         LanguageId::Spl => Read {
@@ -65,6 +99,7 @@ pub fn read(language: LanguageId, text: &str) -> Option<Read> {
             error: "ERROR",
             kinds: opentide_spl::debug_kinds(text),
             within: opentide_spl::debug_error_kinds(text),
+            at_least: 0,
             tree: None,
         },
         LanguageId::Esql => {
@@ -80,6 +115,7 @@ pub fn read(language: LanguageId, text: &str) -> Option<Read> {
                     .into_iter()
                     .map(owned)
                     .collect(),
+                at_least: esql_cover(text),
                 tree: None,
             }
         }
@@ -97,6 +133,13 @@ pub fn fault(text: &str, read: &Read) -> Option<String> {
     if !read.nodes.contains(root) {
         return Some(format!(
             "root: the root `{root}` is no node kind the grammar declares"
+        ));
+    }
+    if kinds.len() < read.at_least {
+        return Some(format!(
+            "cover: the parse has {} kinds, and its tree holds at least {}",
+            kinds.len(),
+            read.at_least
         ));
     }
     if *has_error == read.within.is_empty() {
@@ -175,6 +218,10 @@ mod tests {
             assert!(!read.within.is_empty(), "{language:?}");
         }
         assert_eq!(read(LanguageId::Kql, "T"), None);
+        // ES|QL's cover counts the commands of the query: a root and a query alone is two.
+        let esql = read(LanguageId::Esql, "FROM a | WHERE b > 1 // c").expect("held");
+        assert!(esql.at_least >= 4, "{esql:?}");
+        assert!(esql.kinds.1.len() >= esql.at_least, "{esql:?}");
     }
 
     /// Each check fails on a reading that breaks it, one case each.
@@ -192,6 +239,10 @@ mod tests {
                 "{language:?}"
             );
             assert!(says(&|r| r.nodes.clear(), broken).starts_with("root:"));
+            assert!(
+                says(&|r| r.at_least = r.kinds.1.len() + 1, broken).starts_with("cover:"),
+                "{language:?}"
+            );
             assert!(says(&|r| r.kinds.0 = false, broken).starts_with("errors:"));
             assert!(says(&|r| r.within.clear(), broken).starts_with("errors:"));
             assert!(

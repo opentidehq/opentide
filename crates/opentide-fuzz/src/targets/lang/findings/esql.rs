@@ -24,12 +24,19 @@
 //!   those names, as written (ES|QL's names are case-sensitive); of `ROW` names
 //!   `| ENRICH p ON a WITH` names, each name defined in turn: a name defined again
 //!   leaves its place and goes last, as Elasticsearch merges output attributes.
+//! - `known`: `output_columns` is known, not given up on, where nothing can make it
+//!   unknown: a `FROM` or `TS` that only commands which keep the columns open
+//!   (`WHERE`, `LIMIT`, `LOOKUP JOIN`, `FORK`, ...) follow, and then a `KEEP` of
+//!   plain names, gives those names; and any known columns, `RENAME`d on their
+//!   first (a plain name) to a new one, are the same columns with the new name
+//!   in its place.
 //! - `depth`: in a text that parses and names no unknown command, a run of more
 //!   than 300 `(` nests the expression that deep, and is said to (the parser's
 //!   limit, 1,100, is a syntax error).
 
 use opentide_analysis::HighlightToken;
 use opentide_core::{Diagnostic, LineIndex, codes};
+use opentide_esql::SyntaxKind;
 
 use crate::known;
 
@@ -59,6 +66,10 @@ pub fn exercise(text: &str, diagnostics: &[Diagnostic], tokens: &[HighlightToken
         (
             "esql_columns",
             columns_fault(text, opentide_esql::output_columns(text).as_deref()),
+        ),
+        (
+            "esql_known",
+            known_fault(text, opentide_esql::output_columns(text).as_deref()),
         ),
         ("esql_depth", depth_fault(text, diagnostics, parses)),
     ];
@@ -439,6 +450,93 @@ fn columns_fault(text: &str, output: Option<&[String]>) -> Option<String> {
     })
 }
 
+/// The kinds of the commands of `text`'s query, when it parses.
+fn commands(text: &str) -> Option<Vec<SyntaxKind>> {
+    if opentide_esql::debug_kinds(text).0 {
+        return None;
+    }
+    let root = opentide_esql::syntax_tree(text);
+    let query = root.children().find(|n| n.kind() == SyntaxKind::QUERY)?;
+    Some(query.children().map(|n| n.kind()).collect())
+}
+
+/// The commands that leave unknown columns unknown, whatever they say: they filter
+/// rows or add columns the query text does not name (`columns.rs`, `apply`).
+const OPEN: [SyntaxKind; 20] = [
+    SyntaxKind::WHERE_COMMAND,
+    SyntaxKind::SORT_COMMAND,
+    SyntaxKind::LIMIT_COMMAND,
+    SyntaxKind::SAMPLE_COMMAND,
+    SyntaxKind::MV_EXPAND_COMMAND,
+    SyntaxKind::DEDUP_COMMAND,
+    SyntaxKind::FILL_NULL_COMMAND,
+    SyntaxKind::JOIN_COMMAND,
+    SyntaxKind::FORK_COMMAND,
+    SyntaxKind::FUSE_COMMAND,
+    SyntaxKind::URI_PARTS_COMMAND,
+    SyntaxKind::REGISTERED_DOMAIN_COMMAND,
+    SyntaxKind::USER_AGENT_COMMAND,
+    SyntaxKind::IP_LOCATION_COMMAND,
+    SyntaxKind::METRICS_INFO_COMMAND,
+    SyntaxKind::TS_INFO_COMMAND,
+    SyntaxKind::TS_COLLAPSE_COMMAND,
+    SyntaxKind::MMR_COMMAND,
+    SyntaxKind::HIGHLIGHT_COMMAND,
+    SyntaxKind::DENSE_VECTOR_COMMAND,
+];
+
+/// `known`: columns the engine can know are known (the module's header).
+fn known_fault(text: &str, output: Option<&[String]>) -> Option<String> {
+    kept_fault(text, output).or_else(|| renamed_fault(text, output))
+}
+
+/// `known`, the `KEEP` after open commands.
+fn kept_fault(text: &str, output: Option<&[String]>) -> Option<String> {
+    if text.contains(['"', '`', '(', '/', '?']) {
+        return None;
+    }
+    let kinds = commands(text)?;
+    let (source, rest) = kinds.split_first()?;
+    let (last, middle) = rest.split_last()?;
+    if !matches!(source, SyntaxKind::FROM_COMMAND | SyntaxKind::TS_COMMAND)
+        || *last != SyntaxKind::KEEP_COMMAND
+        || !middle.iter().all(|kind| OPEN.contains(kind))
+    {
+        return None;
+    }
+    let at = text.to_ascii_lowercase().rfind("| keep ")?;
+    let names = plain_names(text.get(at + "| keep ".len()..)?)?;
+    let distinct = names
+        .iter()
+        .enumerate()
+        .all(|(i, n)| !names[..i].contains(n));
+    (distinct && output != Some(names.as_slice())).then(|| {
+        format!(
+            "the columns after `{kinds:?}`'s `KEEP {}` are {output:?}",
+            names.join(", ")
+        )
+    })
+}
+
+/// `known`, the `RENAME` of the first of known columns.
+fn renamed_fault(text: &str, output: Option<&[String]>) -> Option<String> {
+    const NEW: &str = "zz_renamed";
+    let columns = output?;
+    let old = columns.first()?;
+    if columns.iter().any(|c| c == NEW) || plain_names(old)? != [old.clone()] {
+        return None;
+    }
+    let derived = format!("{text}\n| RENAME {old} AS {NEW}");
+    if commands(&derived)?.last() != Some(&SyntaxKind::RENAME_COMMAND) {
+        return None;
+    }
+    let mut expected = columns.to_vec();
+    NEW.clone_into(&mut expected[0]);
+    let got = opentide_esql::output_columns(&derived);
+    (got.as_deref() != Some(expected.as_slice()))
+        .then(|| format!("`RENAME {old} AS {NEW}` of {columns:?} gives {got:?}, not {expected:?}"))
+}
+
 /// The longest run of `(` in `text`, white space between them allowed, when it has no
 /// string, comment or quoted name to read past.
 fn paren_run(text: &str) -> usize {
@@ -732,6 +830,38 @@ mod tests {
         );
         let list = "FROM logs-* | WHERE source.ip LIKE (\"1*\")";
         assert_eq!(ecs_fault(list, &[]), None, "a list");
+    }
+
+    /// The known-columns check passes the engine, fails an answer of none, and
+    /// leaves what could be unknown alone.
+    #[test]
+    fn columns_the_engine_can_know_are_known() {
+        let cols = |text: &str| opentide_esql::output_columns(text);
+        for text in [
+            "FROM a | LOOKUP JOIN b ON k | KEEP x, y",
+            "FROM a | WHERE x > 1 | LIMIT 3 | KEEP x",
+            "ROW a = 1, b = 2",
+            "ROW a = 1, b = 2 | RENAME a AS c",
+            "ROW a = 1 | RENAME a AS zz_renamed",
+        ] {
+            assert_eq!(known_fault(text, cols(text).as_deref()), None, "{text}");
+        }
+        let join = "FROM a | LOOKUP JOIN b ON k | KEEP x, y";
+        assert!(known_fault(join, None).is_some(), "joined, then kept");
+        let wrong = ["y".to_owned()];
+        assert!(known_fault(join, Some(&wrong)).is_some());
+        let row = "ROW a = 1, b = 2";
+        assert!(known_fault(row, None).is_none(), "no columns, no rename");
+        assert!(
+            known_fault(row, Some(&["a".to_owned(), "b".to_owned()])).is_none(),
+            "the row's columns, renamed by the engine"
+        );
+        // A rename of the columns is the columns, renamed: the engine passes it.
+        let renamed = known_fault(row, cols(row).as_deref());
+        assert_eq!(renamed, None);
+        // After a command that closes the columns, the check stands aside.
+        let stats = "FROM a | STATS c = COUNT(*) | KEEP z";
+        assert_eq!(known_fault(stats, None), None);
     }
 
     #[test]
