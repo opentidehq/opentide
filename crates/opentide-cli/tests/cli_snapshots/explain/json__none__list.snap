@@ -621,8 +621,16 @@ exit: 0
       "meaning": "The operation cannot apply to the field's type, from ECS or from the columns visibility.toml declares for the index."
     },
     {
+      "code": "ecs_unexpected_event_type",
+      "meaning": "The `event.type` value is not one the Elastic Common Schema expects for the `event.category` the same query selects."
+    },
+    {
       "code": "ecs_unknown_field",
       "meaning": "The field is not in the Elastic Common Schema, on indices that use it, nor declared for the index in visibility.toml; ECS allows custom fields."
+    },
+    {
+      "code": "ecs_unknown_value",
+      "meaning": "The value is a near miss of one the Elastic Common Schema allows for the field, such as `event.category`, on indices that use it."
     },
     {
       "code": "elastic_dataset_not_declared",

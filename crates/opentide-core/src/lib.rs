@@ -4225,6 +4225,10 @@ pub mod codes {
             => "The operation cannot apply to the field's type, from ECS or from the columns visibility.toml declares for the index.";
         ECS_UNKNOWN_FIELD = "ecs_unknown_field" suggests Replacement
             => "The field is not in the Elastic Common Schema, on indices that use it, nor declared for the index in visibility.toml; ECS allows custom fields.";
+        ECS_UNKNOWN_VALUE = "ecs_unknown_value" suggests Replacement
+            => "The value is a near miss of one the Elastic Common Schema allows for the field, such as `event.category`, on indices that use it.";
+        ECS_UNEXPECTED_EVENT_TYPE = "ecs_unexpected_event_type"
+            => "The `event.type` value is not one the Elastic Common Schema expects for the `event.category` the same query selects.";
         ELASTIC_DATASET_NOT_DECLARED = "elastic_dataset_not_declared"
             => "The index pattern is not one the workspace's elastic log sources name, or cover, in visibility.toml.";
 

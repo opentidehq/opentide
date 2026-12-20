@@ -187,7 +187,7 @@ pub fn with_declared_fields<S: AsRef<str>, R>(indices: &[S], f: impl FnOnce() ->
     clippy::option_option,
     reason = "three answers, as documented above: not declared, declared with an unknown type, declared with a known one"
 )]
-fn declared_type(name: &str) -> Option<Option<&'static str>> {
+pub(crate) fn declared_type(name: &str) -> Option<Option<&'static str>> {
     DECLARED.with(|d| {
         let fields = d.borrow();
         let type_name = fields.as_ref()?.get(name)?;

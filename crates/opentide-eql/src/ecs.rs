@@ -13,6 +13,7 @@ use crate::check::range;
 use crate::check::semantics::{Run, Want, function_name, parameters, strip_parens};
 use crate::nav::{span, text};
 use crate::parsed;
+use crate::regex::string_value;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_core::{Diagnostic, codes};
 use opentide_ecs::ValueType;
@@ -88,19 +89,27 @@ fn ecs_diagnostics_lines(source: &str) -> Vec<Diagnostic> {
         return Vec::new();
     }
     let mut out = Vec::new();
+    let mut values = opentide_ecs::ValueChecks::default();
     for event in parsed.syntax.preorder() {
         if let rowan::WalkEvent::Enter(node) = event {
-            check(&node, source, &mut out);
+            check(&node, source, &mut values, &mut out);
         }
     }
+    out.extend(values.finish());
     out
 }
 
-fn check(node: &SyntaxNode, source: &str, out: &mut Vec<Diagnostic>) {
+fn check(
+    node: &SyntaxNode,
+    source: &str,
+    values: &mut opentide_ecs::ValueChecks,
+    out: &mut Vec<Diagnostic>,
+) {
     match node.kind() {
         K::FIELD => check_field(node, source, out),
         K::PREDICATE_EXPRESSION => check_predicate(node, source, out),
         K::FUNCTION_CALL => check_call(node, source, out),
+        K::EVENT_QUERY | K::SUBQUERY => check_event_query(node, source, values, out),
         // Each level of a run of arithmetic, the outermost first, as Elasticsearch's builder
         // nests it.
         K::BINARY_EXPRESSION => {
@@ -128,6 +137,181 @@ fn check(node: &SyntaxNode, source: &str, out: &mut Vec<Diagnostic>) {
         }
         _ => {}
     }
+}
+
+/// A string literal's value, through parentheses.
+fn as_string(node: &SyntaxNode, source: &str) -> Option<String> {
+    let node = strip_parens(node.clone());
+    (node.kind() == K::STRING)
+        .then(|| string_value(text(&node, source)))
+        .flatten()
+}
+
+/// One comparison of a field with literals: the field, the literals with the
+/// nodes they are written in, whether `:` or `in~` compares them without
+/// case, and whether it selects them (`==`, `in`, `:`) or excludes them.
+struct Literals {
+    field: String,
+    values: Vec<(String, SyntaxNode)>,
+    case_insensitive: bool,
+    positive: bool,
+}
+
+/// The literals `node` compares a field with: `field == "x"` (either side),
+/// `field != "x"`, or `field [not] in|in~|: ("x", ...)`. `like` and `regex`
+/// take patterns, which are no values; a list with a non-literal is not read.
+fn literals_of(node: &SyntaxNode, source: &str) -> Option<Literals> {
+    match node.kind() {
+        K::COMPARISON => {
+            let comparison = ast::Comparison::cast(node.clone())?;
+            let positive = match comparison.operator()?.text() {
+                "==" => true,
+                "!=" => false,
+                _ => return None,
+            };
+            let (left, right) = (comparison.left()?, comparison.right()?);
+            let (field, literal) = match (
+                as_field(left.syntax(), source),
+                as_field(right.syntax(), source),
+            ) {
+                (Some(f), None) => (f, right),
+                (None, Some(f)) => (f, left),
+                _ => return None,
+            };
+            let value = as_string(literal.syntax(), source)?;
+            Some(Literals {
+                field,
+                values: vec![(value, strip_parens(literal.syntax().clone()))],
+                case_insensitive: false,
+                positive,
+            })
+        }
+        K::PREDICATE_EXPRESSION => {
+            let predicate = ast::PredicateExpression::cast(node.clone())?;
+            let operator = predicate.operator()?;
+            let case_insensitive = match operator.text() {
+                "in" => false,
+                "in~" | ":" => true,
+                _ => return None,
+            };
+            let mut exprs = predicate.exprs();
+            let field = as_field(exprs.next()?.syntax(), source)?;
+            let values = exprs
+                .map(|e| {
+                    Some((
+                        as_string(e.syntax(), source)?,
+                        strip_parens(e.syntax().clone()),
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(Literals {
+                field,
+                values,
+                // `:` is the only one with no list form `not` negates.
+                case_insensitive,
+                positive: predicate.not_token().is_none(),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The `event.category` values and `event.type` literals one event query
+/// (`process where ...`, `[process where ...]`) compares, and their checks:
+/// `ecs_unknown_value` for a literal that is a near miss of an allowed one,
+/// `ecs_unexpected_event_type` for an `event.type` the categories it pins do
+/// not expect. The pins are the category the query is written for
+/// (`process where`) and a positive `event.category` equality in the
+/// condition's top-level `and` chain, on the default event category field.
+fn check_event_query(
+    node: &SyntaxNode,
+    source: &str,
+    values: &mut opentide_ecs::ValueChecks,
+    out: &mut Vec<Diagnostic>,
+) {
+    let at = |n: &SyntaxNode| range(source, span(n));
+    let mut pins: Vec<String> = Vec::new();
+    let mut pins_case_insensitive = false;
+    // `None` once a pin does not name its values outright.
+    let mut pins_known = true;
+    if let Some(name) = node
+        .children()
+        .find(|c| c.kind() == K::EVENT_CATEGORY)
+        .and_then(|c| c.first_child())
+    {
+        let value = if name.kind() == K::STRING {
+            string_value(text(&name, source))
+        } else {
+            Some(text(&name, source).to_string())
+        };
+        match value {
+            Some(value) => {
+                values.check("event.category", &value, false, || at(&name));
+                pins.push(value);
+            }
+            None => pins_known = false,
+        }
+    }
+    let Some(condition) = node
+        .children()
+        .last()
+        .filter(|c| c.kind() != K::EVENT_CATEGORY)
+    else {
+        return;
+    };
+    // The top-level `and` chain.
+    let mut chain = vec![condition.clone()];
+    while let Some(n) = chain.pop() {
+        match n.kind() {
+            K::AND_EXPRESSION | K::PARENTHESIZED_EXPRESSION => chain.extend(n.children()),
+            K::COMPARISON | K::PREDICATE_EXPRESSION => {
+                if let Some(l) = literals_of(&n, source).filter(|l| l.field == "event.category") {
+                    if l.positive {
+                        pins_case_insensitive |= l.case_insensitive;
+                        pins.extend(l.values.into_iter().map(|(v, _)| v));
+                    }
+                } else if as_field_of_predicate(&n, source).is_some_and(|f| f == "event.category") {
+                    // `event.category like "proc*"` and the like: open.
+                    pins_known = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    // Every comparison of this event query, not those of a subquery inside it.
+    let mut stack = vec![(condition, false)];
+    while let Some((n, negated)) = stack.pop() {
+        if matches!(n.kind(), K::SUBQUERY | K::RELATIONSHIP) {
+            continue;
+        }
+        if let Some(l) = literals_of(&n, source) {
+            for (value, literal) in &l.values {
+                if values.check(&l.field, value, l.case_insensitive, || at(literal)) {
+                    // A near miss of an allowed value is no value to hint.
+                } else if l.field == "event.type"
+                    && l.positive
+                    && !negated
+                    && pins_known
+                    && let Some(d) = opentide_ecs::unexpected_event_type_diagnostic(
+                        &pins,
+                        value,
+                        l.case_insensitive || pins_case_insensitive,
+                        || at(literal),
+                    )
+                {
+                    out.push(d);
+                }
+            }
+        }
+        let negated = negated || n.kind() == K::NOT_EXPRESSION;
+        stack.extend(n.children().map(|c| (c, negated)));
+    }
+}
+
+/// The field a pattern predicate (`like`, `regex`, ...) is applied to.
+fn as_field_of_predicate(node: &SyntaxNode, source: &str) -> Option<String> {
+    let predicate = ast::PredicateExpression::cast(node.clone())?;
+    as_field(predicate.exprs().next()?.syntax(), source)
 }
 
 /// A field ECS does not know, or one it maps as an object.
@@ -327,5 +511,185 @@ mod tests {
         assert_eq!(d[0].suggestion.as_deref(), Some("process.name"));
         // An optional field may be missing on purpose.
         assert!(ecs_diagnostics("process where ?process.nmae == \"x\"").is_empty());
+    }
+
+    fn values_of(query: &str) -> Vec<Diagnostic> {
+        ecs_diagnostics(query)
+            .into_iter()
+            .filter(|d| {
+                d.code == codes::ECS_UNKNOWN_VALUE || d.code == codes::ECS_UNEXPECTED_EVENT_TYPE
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_near_miss_of_an_allowed_value_warns() {
+        let d = values_of("process where event.type == \"strat\"");
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].code, codes::ECS_UNKNOWN_VALUE);
+        assert_eq!(d[0].severity, Severity::Warning);
+        assert_eq!(d[0].suggestion.as_deref(), Some("start"));
+        assert_eq!(
+            (d[0].range.start.character, d[0].range.end.character),
+            (28, 35)
+        );
+        for query in [
+            // The event category the query is written for, bare or quoted;
+            // the category is matched exactly.
+            "proces where true",
+            "PROCESS where true",
+            "\"proces\" where true",
+            "sequence by host.id [proces where true] [file where true]",
+            "process where event.outcome != \"sucess\"",
+            "process where \"sucess\" == event.outcome",
+            "process where event.outcome in (\"success\", \"faliure\")",
+            "process where event.outcome not in (\"sucess\")",
+            // `==` and `in` are exact.
+            "process where event.type == \"Start\"",
+            "process where event.type in (\"START\")",
+            "any where event.category == \"proces\"",
+            // `:` and `in~` ignore case, and still catch a typo.
+            "process where event.type : \"strat\"",
+            "process where event.type in~ (\"strat\")",
+            "process where event.type : (\"start\", \"strat\")",
+        ] {
+            let d = values_of(query);
+            assert_eq!(d.len(), 1, "{query}: {d:?}");
+            assert_eq!(d[0].code, codes::ECS_UNKNOWN_VALUE, "{query}");
+        }
+    }
+
+    #[test]
+    fn allowed_literals_and_patterns_are_not_values() {
+        for query in [
+            "process where event.type == \"start\" and event.outcome in (\"success\", \"failure\")",
+            // `:` and `in~` ignore case: the same value.
+            "process where event.type : \"START\"",
+            "process where event.type in~ (\"Start\", \"END\")",
+            // Custom categories, wildcards, patterns, non-literals.
+            "dns where true",
+            "any where true",
+            "process where event.type : \"star*\"",
+            "process where event.type like \"strat\"",
+            "process where event.type like~ \"strat\"",
+            "process where event.type regex \"strat\"",
+            "process where event.type == other.field",
+            "process where event.type in (\"strat\", other.field)",
+            "process where event.type > \"strat\"",
+            "process where length(event.type) == 5",
+            "process where process.name == \"strat\"",
+            "process where event.type[0] == \"strat\"",
+        ] {
+            assert!(
+                values_of(query).is_empty(),
+                "{query}: {:?}",
+                values_of(query)
+            );
+        }
+    }
+
+    #[test]
+    fn a_declared_field_is_not_checked_for_values() {
+        let _scope = opentide_core::datasets::scope_thread(Some(
+            opentide_core::datasets::DeclaredDatasets::from_visibility(
+                r#"
+[[logsources]]
+name = "logs-custom.*"
+description = "Custom."
+system = "elastic"
+
+[logsources.columns]
+"event.category" = { type = "keyword" }
+"event.type" = { type = "keyword" }
+"#,
+            )
+            .unwrap(),
+        ));
+        let query = "proces where event.type == \"strat\"";
+        opentide_ecs::with_declared_fields(&["logs-custom.*"], || {
+            assert!(values_of(query).is_empty());
+            assert!(values_of("process where event.type == \"connection\"").is_empty());
+        });
+        assert_eq!(values_of(query).len(), 2);
+    }
+
+    #[test]
+    fn an_event_type_the_pinned_category_does_not_expect_is_a_hint() {
+        let d = values_of("process where event.type == \"connection\"");
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].code, codes::ECS_UNEXPECTED_EVENT_TYPE);
+        assert_eq!(d[0].severity, Severity::Hint);
+        assert_eq!(
+            (d[0].range.start.character, d[0].range.end.character),
+            (28, 40)
+        );
+        for query in [
+            "\"process\" where event.type == \"connection\"",
+            "process where event.type in (\"start\", \"connection\")",
+            "process where event.type : \"Connection\"",
+            "process where event.type in~ (\"CONNECTION\")",
+            "process where process.name == \"a\" and (event.type == \"x\" or event.type == \"connection\")",
+            "any where event.category == \"process\" and event.type == \"connection\"",
+            "any where event.type == \"connection\" and event.category in (\"process\", \"file\")",
+            "any where event.category : \"Process\" and event.type == \"connection\"",
+            "process where event.category == \"file\" and event.type == \"connection\"",
+            "sequence by host.id [process where event.type == \"connection\"] [network where event.type == \"connection\"]",
+            "process where event.type == \"connection\" | head 5",
+        ] {
+            let d = values_of(query);
+            assert_eq!(d.len(), 1, "{query}: {d:?}");
+            assert_eq!(d[0].code, codes::ECS_UNEXPECTED_EVENT_TYPE, "{query}");
+        }
+        // Each event of a sequence has its own category.
+        let d = values_of(
+            "sequence [process where event.type == \"connection\"] [process where event.type == \"connection\"]",
+        );
+        assert_eq!(d.len(), 2, "{d:?}");
+    }
+
+    #[test]
+    fn an_event_type_is_not_hinted_without_a_certain_pin() {
+        for query in [
+            // Expected with the category.
+            "process where event.type == \"start\"",
+            "network where event.type == \"connection\"",
+            "any where event.category in (\"process\", \"network\") and event.type == \"connection\"",
+            // No pin: `any`, a custom category, an `or`, a negation, a pattern.
+            "any where event.type == \"connection\"",
+            "dns where event.type == \"connection\"",
+            "any where event.category == \"process\" or event.type == \"connection\"",
+            "any where not event.category == \"process\" and event.type == \"connection\"",
+            "any where event.category != \"process\" and event.type == \"connection\"",
+            "any where event.category not in (\"process\") and event.type == \"connection\"",
+            "any where event.category like \"proc*\" and event.type == \"connection\"",
+            "any where event.category : \"proc*\" and event.type == \"connection\"",
+            "any where event.category == \"process\" and event.type == other",
+            // The type is excluded, or open.
+            "process where event.type != \"connection\"",
+            "process where not event.type == \"connection\"",
+            "process where event.type not in (\"connection\")",
+            "process where event.type like \"conn*\"",
+            "process where event.type : \"conn*\"",
+            // Not an ECS event type: a custom one is the value check's business.
+            "process where event.type == \"process_started\"",
+        ] {
+            let found = values_of(query);
+            assert!(found.is_empty(), "{query}: {found:?}");
+        }
+        // A lineage's subquery has its own category, and its own event types.
+        let nested =
+            values_of("process where descendant of [network where event.type == \"connection\"]");
+        assert!(nested.is_empty(), "{nested:?}");
+    }
+
+    #[test]
+    fn both_spellings_of_a_value_are_a_known_difference() {
+        for query in [
+            "any where event.outcome in (\"success\", \"Success\")",
+            "any where event.outcome == \"Success\" or event.outcome == \"success\"",
+        ] {
+            assert!(values_of(query).is_empty(), "{query}");
+        }
+        assert_eq!(values_of("any where event.outcome == \"Success\"").len(), 1);
     }
 }

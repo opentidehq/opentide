@@ -165,7 +165,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`duplicate_name`](#duplicate_name) | Two `sharing.toml` blocks share a name. |
 | [`duplicate_signal`](#duplicate_signal) | An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that an earlier binding of the same objective already names. |
 | [`ecs_type_mismatch`](#ecs_type_mismatch) | The operation cannot apply to the field's type, from ECS or from the columns visibility.toml declares for the index. |
+| [`ecs_unexpected_event_type`](#ecs_unexpected_event_type) | The `event.type` value is not one the Elastic Common Schema expects for the `event.category` the same query selects. |
 | [`ecs_unknown_field`](#ecs_unknown_field) | The field is not in the Elastic Common Schema, on indices that use it, nor declared for the index in visibility.toml; ECS allows custom fields. |
+| [`ecs_unknown_value`](#ecs_unknown_value) | The value is a near miss of one the Elastic Common Schema allows for the field, such as `event.category`, on indices that use it. |
 | [`elastic_dataset_not_declared`](#elastic_dataset_not_declared) | The index pattern is not one the workspace declares in visibility.toml. |
 | [`engine_unavailable`](#engine_unavailable) | The analysis engine (the Rust module compiled into opentide) does not load, so the command cannot check queries or serve the language server. |
 | [`eql_argument_type`](#eql_argument_type) | A literal has a type the EQL verifier rejects in this position. |
@@ -3596,9 +3598,41 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [ECS field reference](https://www.elastic.co/docs/reference/ecs/ecs-field-reference) describes the syntax and the commands the engine checks against.
 
+## ecs_unexpected_event_type
+
+The `event.type` value is not one the Elastic Common Schema expects for the `event.category` the same query selects.
+
+Reported by the analysis engine in an ECS field query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [ECS field reference](https://www.elastic.co/docs/reference/ecs/ecs-field-reference) describes the syntax and the commands the engine checks against.
+
 ## ecs_unknown_field
 
 The field is not in the Elastic Common Schema, on indices that use it, nor declared for the index in visibility.toml; ECS allows custom fields.
+
+Reported by the analysis engine in an ECS field query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [ECS field reference](https://www.elastic.co/docs/reference/ecs/ecs-field-reference) describes the syntax and the commands the engine checks against.
+
+## ecs_unknown_value
+
+The value is a near miss of one the Elastic Common Schema allows for the field, such as `event.category`, on indices that use it.
 
 Reported by the analysis engine in an ECS field query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
