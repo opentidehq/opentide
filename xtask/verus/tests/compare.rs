@@ -19,13 +19,15 @@ fn a_results_line_is_read_among_the_cargo_output() {
 }
 
 #[test]
-fn a_count_is_only_read_when_it_is_unambiguous() {
+fn the_lines_of_every_target_are_added_and_a_missing_one_is_an_error() {
     assert!(parse_results("nothing here\n").is_err());
-    assert!(
+    // A package with a library and a binary prints a line for each target.
+    assert_eq!(
         parse_results(
-            "verification results:: 1 verified, 0 errors\nverification results:: 2 verified, 0 errors\n"
+            "verification results:: 1 verified, 0 errors\nverification results:: 2 verified, 1 errors\n"
         )
-        .is_err()
+        .unwrap(),
+        counts(3, 1)
     );
     assert!(parse_results("verification results:: many verified, 0 errors\n").is_err());
     assert!(parse_results("verification results:: 1 checked, 0 errors\n").is_err());

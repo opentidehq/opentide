@@ -43,9 +43,9 @@ pub struct Counts {
     pub errors: u64,
 }
 
-/// The one `verification results:: N verified, M errors` line of a run's
-/// output. Several lines (a crate proved twice) or none is an error: a count
-/// is only compared when it is unambiguous.
+/// The `verification results:: N verified, M errors` lines of a run's output,
+/// added up: a package with a library and a binary prints one per target. No
+/// line is an error: a count is only compared when there is one.
 pub fn parse_results(output: &str) -> Result<Counts> {
     let mut found = Vec::new();
     for line in output.lines() {
@@ -64,14 +64,13 @@ pub fn parse_results(output: &str) -> Result<Counts> {
             errors: errors.parse()?,
         });
     }
-    match found[..] {
-        [one] => Ok(one),
-        [] => bail!("no `verification results::` line in the output"),
-        _ => bail!(
-            "{} `verification results::` lines in the output",
-            found.len()
-        ),
+    if found.is_empty() {
+        bail!("no `verification results::` line in the output");
     }
+    Ok(Counts {
+        verified: found.iter().map(|c| c.verified).sum(),
+        errors: found.iter().map(|c| c.errors).sum(),
+    })
 }
 
 /// What disagrees between the proof counts of two trees; empty when none.
