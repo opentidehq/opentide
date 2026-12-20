@@ -11,7 +11,6 @@ use crate::tree::{Node, Tree, walk_with_ancestors};
 use opentide_core::escape::Escapes;
 #[cfg(verus_keep_ghost)]
 use opentide_core::escape::{code_of, named_by, no_bare, read, well_formed};
-use opentide_core::std_specs::string_with_capacity;
 use opentide_core::{Diagnostic, LineIndex};
 use opentide_ecs::ValueType;
 use vstd::prelude::*;
@@ -159,7 +158,7 @@ fn unescape(raw: &str) -> (r: String)
         assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
         assert(vstd::utf8::is_char_boundary(t@, 0));
     }
-    let mut out = string_with_capacity(len);
+    let mut out = String::with_capacity(len);
     let mut i: usize = 0;
     let mut run: usize = 0;
     while i < len

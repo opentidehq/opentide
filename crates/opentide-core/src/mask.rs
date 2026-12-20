@@ -1259,13 +1259,18 @@ pub open spec fn ascii_word(b: u8) -> bool {
 }
 
 /// Whether the non-ASCII character that starts at byte `at` of `text` makes a
-/// word: `char::is_alphanumeric`. Trusted to return, and nothing more
-/// (docs/internal/proofs.md): vstd specifies no `is_alphanumeric`.
-#[verifier::external_body]
-fn alphanumeric_at(text: &str, at: usize) -> bool {
-    text.get(at..)
-        .and_then(|rest| rest.chars().next())
-        .is_some_and(char::is_alphanumeric)
+/// word: `char::is_alphanumeric`, whose answer no proof reads (it is only
+/// specified to return, `opentide_spec::std_specs`).
+fn alphanumeric_at(text: &str, at: usize) -> bool
+    requires
+        is_char_boundary(text.spec_bytes(), at as int),
+{
+    let (_, rest) = text.split_at(at);
+    let mut chars = rest.chars();
+    match chars.next() {
+        Some(c) => c.is_alphanumeric(),
+        None => false,
+    }
 }
 
 /// The width of the UTF-8 character whose lead byte is `b`.

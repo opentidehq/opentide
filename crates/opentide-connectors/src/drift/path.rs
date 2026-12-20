@@ -2079,6 +2079,7 @@ proof fn lemma_rest_cases(s: Seq<char>)
     clippy::semicolon_if_nothing_returned,
     reason = "Verus expands a proof block to a statement"
 )]
+#[verifier::spinoff_prover]
 fn item_at(cs: &[char], at: usize) -> (r: Option<(usize, PatSeg)>)
     requires
         at < cs.len(),

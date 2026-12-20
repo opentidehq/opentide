@@ -615,16 +615,6 @@ impl Input<'_> {
 /// The most one read of a body asks for: 64 KiB.
 pub const CHUNK: usize = 65_536;
 
-/// What `from_utf8` says of `bytes`. Trusted: std's validity is the
-/// Unicode standard's, which `vstd::utf8::valid_utf8` defines.
-#[verifier::external_body]
-fn utf8_valid(bytes: &[u8]) -> (r: bool)
-    ensures
-        r == valid_utf8(bytes@),
-{
-    std::str::from_utf8(bytes).is_ok()
-}
-
 /// The error a body the stream ends before gives: what `read_exact`
 /// reports, which `lsp-server` returned here.
 #[verifier::external_body]
@@ -637,7 +627,7 @@ pub fn header_line(line: &[u8]) -> (h: Header)
     ensures
         h == line_kind(line@, valid_utf8(line@)),
 {
-    let utf8 = utf8_valid(line);
+    let utf8 = std::str::from_utf8(line).is_ok();
     let n = line.len();
     if !utf8 || n < 2 || line[n - 2] != 13 || line[n - 1] != 10 {
         return Header::Broken;

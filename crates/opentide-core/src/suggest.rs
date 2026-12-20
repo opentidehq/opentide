@@ -48,8 +48,9 @@
 //! words is taken as given (`docs/internal/proofs.md`).
 
 use std::cmp::Ordering;
-use std::str::Chars;
 
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::{compare, lex, total_key};
 #[cfg(verus_keep_ghost)]
 use vstd::multiset::Multiset;
 use vstd::prelude::*;
@@ -523,15 +524,6 @@ fn osa_distance(a: &str, b: &str) -> (r: usize)
     strsim::osa_distance(a, b)
 }
 
-/// What `chars` has not read yet (`Chars::as_str`).
-#[verifier::external_body]
-pub(crate) fn rest<'s>(chars: &Chars<'s>) -> (r: &'s str)
-    ensures
-        r@ == chars.remaining(),
-{
-    chars.as_str()
-}
-
 /// How many characters `a` and `b` share at their start.
 pub open spec fn prefix_len(a: Seq<char>, b: Seq<char>) -> nat
     decreases a.len(),
@@ -648,7 +640,7 @@ fn skip_prefix<'s>(a: &'s str, b: &'s str) -> (r: (&'s str, &'s str))
             prefix_len(a@, b@) == p.len() + prefix_len(left.remaining(), right.remaining()),
         decreases left.remaining().len(),
     {
-        let (rx, ry) = (rest(&left), rest(&right));
+        let (rx, ry) = (left.as_str(), right.as_str());
         let ghost (before_x, before_y) = (left.remaining(), right.remaining());
         match (left.next(), right.next()) {
             (Some(one), Some(other)) => {
@@ -695,7 +687,7 @@ fn skip_suffix<'s>(a: &'s str, b: &'s str) -> (r: (&'s str, &'s str))
             suffix_len(a@, b@) == s.len() + suffix_len(left.remaining(), right.remaining()),
         decreases left.remaining().len(),
     {
-        let (rx, ry) = (rest(&left), rest(&right));
+        let (rx, ry) = (left.as_str(), right.as_str());
         let ghost (before_x, before_y) = (left.remaining(), right.remaining());
         match (left.next_back(), right.next_back()) {
             (Some(one), Some(other)) => {
@@ -1251,59 +1243,6 @@ impl Bag {
 // The tie order (#2609)
 // ---------------------------------------------------------------------------
 
-/// `m` against `n` as integers.
-pub open spec fn compare(m: int, n: int) -> Ordering {
-    if m < n {
-        Ordering::Less
-    } else if m == n {
-        Ordering::Equal
-    } else {
-        Ordering::Greater
-    }
-}
-
-/// The order `f64::total_cmp` ranks floats by (IEEE 754's totalOrder): an
-/// integer key of each float's bits.
-pub uninterp spec fn total_key(x: f64) -> int;
-
-/// `f64::total_cmp`: a total order of every float.
-#[verifier::external_body]
-fn total_cmp(a: f64, b: f64) -> (r: Ordering)
-    ensures
-        r == compare(total_key(a), total_key(b)),
-{
-    a.total_cmp(&b)
-}
-
-/// The lexicographic order of two texts by their characters' code points.
-pub open spec fn lex(a: Seq<char>, b: Seq<char>) -> Ordering
-    decreases a.len(),
-{
-    if a.len() == 0 {
-        if b.len() == 0 {
-            Ordering::Equal
-        } else {
-            Ordering::Less
-        }
-    } else if b.len() == 0 {
-        Ordering::Greater
-    } else if a[0] != b[0] {
-        compare(a[0] as int, b[0] as int)
-    } else {
-        lex(a.drop_first(), b.drop_first())
-    }
-}
-
-/// `str`'s `Ord`: its UTF-8 bytes compared lexicographically, which orders
-/// two texts as their characters' code points do.
-#[verifier::external_body]
-fn text_cmp(a: &str, b: &str) -> (r: Ordering)
-    ensures
-        r == lex(a@, b@),
-{
-    a.cmp(b)
-}
-
 /// `lex` is a total order: only a text equals itself, swapping the two
 /// reverses the result, and it is transitive.
 pub proof fn lemma_lex(a: Seq<char>, b: Seq<char>, c: Seq<char>)
@@ -1404,8 +1343,8 @@ impl Scored<'_> {
                 Ordering::Greater
             };
         }
-        match total_cmp(b.prefix, a.prefix) {
-            Ordering::Equal => text_cmp(a.candidate, b.candidate),
+        match b.prefix.total_cmp(&a.prefix) {
+            Ordering::Equal => a.candidate.cmp(b.candidate),
             other => other,
         }
     }

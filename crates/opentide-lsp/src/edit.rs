@@ -237,16 +237,6 @@ pub fn position_at(text: &str, position: Pos) -> (r: (usize, usize))
     (k, idx)
 }
 
-/// A string with room for `capacity` bytes and nothing in it. Trusted
-/// adapter: `String::with_capacity` holds no text (docs/internal/proofs.md).
-#[verifier::external_body]
-fn with_capacity(capacity: usize) -> (r: String)
-    ensures
-        r@ == Seq::<char>::empty(),
-{
-    String::with_capacity(capacity)
-}
-
 /// The byte offset of the end of `t`'s first `k` chars is a char boundary of
 /// its bytes, and the bytes before and after it are those of the chars before
 /// and after.
@@ -328,7 +318,7 @@ pub fn splice_string(
     } else {
         usize::MAX
     };
-    let mut out = with_capacity(capacity);
+    let mut out = String::with_capacity(capacity);
     out.push_str(head);
     out.push_str(insert);
     out.push_str(tail);

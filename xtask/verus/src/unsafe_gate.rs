@@ -143,6 +143,16 @@ fn is_char_literal(chars: &[char], i: usize) -> bool {
     }
 }
 
+/// `text` before byte `at` (empty off a char boundary: `at` comes from a match, so it is on one).
+fn head(text: &str, at: usize) -> &str {
+    text.get(..at).unwrap_or("")
+}
+
+/// `text` from byte `at`.
+fn tail(text: &str, at: usize) -> &str {
+    text.get(at..).unwrap_or("")
+}
+
 /// Whether `c` can be part of an identifier.
 fn ident(c: char) -> bool {
     c == '_' || c.is_alphanumeric()
@@ -153,27 +163,30 @@ fn words(code: &str, word: &str) -> Vec<usize> {
     code.match_indices(word)
         .map(|(at, _)| at)
         .filter(|&at| {
-            !code[..at].chars().next_back().is_some_and(ident)
-                && !code[at + word.len()..].chars().next().is_some_and(ident)
+            !head(code, at).chars().next_back().is_some_and(ident)
+                && !tail(code, at + word.len())
+                    .chars()
+                    .next()
+                    .is_some_and(ident)
         })
         .collect()
 }
 
 /// The line (from 1) of a byte offset.
 fn line_of(text: &str, at: usize) -> usize {
-    text[..at].matches('\n').count() + 1
+    head(text, at).matches('\n').count() + 1
 }
 
 /// The lint level that governs the `unsafe_code` named at `at`: the nearest `allow`, `expect`,
 /// `warn`, `deny` or `forbid` attribute before it.
 fn level_at(code: &str, at: usize) -> &'static str {
-    let before = &code[..at];
+    let before = head(code, at);
     ["allow", "expect", "warn", "deny", "forbid"]
         .into_iter()
         .filter_map(|level| {
             words(before, level)
                 .into_iter()
-                .filter(|&w| before[w + level.len()..].trim_start().starts_with('('))
+                .filter(|&w| tail(before, w + level.len()).trim_start().starts_with('('))
                 .max()
                 .map(|w| (w, level))
         })
@@ -183,9 +196,9 @@ fn level_at(code: &str, at: usize) -> &'static str {
 
 /// Whether the lint named at `at` sits inside `cfg_attr(verus_keep_ghost, ..)`.
 fn under_verus_keep_ghost(code: &str, at: usize) -> bool {
-    let before = &code[..at];
+    let before = head(code, at);
     before.rfind("cfg_attr").is_some_and(|c| {
-        before[c..]
+        tail(before, c)
             .replace(char::is_whitespace, "")
             .starts_with("cfg_attr(verus_keep_ghost,")
     })

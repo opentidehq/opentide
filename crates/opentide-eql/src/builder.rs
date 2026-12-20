@@ -8,11 +8,10 @@ use crate::check::range;
 use crate::nav::{first_child_span, span, text};
 use crate::syntax::SyntaxNode;
 use crate::{Catalog, KEYWORD_WORDS, MAX_RUNS, MAX_SAMPLE_QUERIES, MAX_SEQUENCE_QUERIES};
-use opentide_core::std_specs::char_of;
-#[cfg(verus_keep_ghost)]
-use opentide_core::std_specs::is_char_value;
 use opentide_core::{ByteSpan, Diagnostic, Severity, codes, suggest};
 use opentide_parse::ast::AstNode;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::is_char_value;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -274,7 +273,9 @@ pub(crate) fn unicode_escape(token: &[u8], at: usize) -> (r: Option<(usize, char
     match unicode_digits(token, at) {
         Some((close, value)) => {
             match value {
-                0..=0xD7FF | 0xE000..=0x0010_FFFF => Some((close, char_of(value))),
+                0..=0xD7FF | 0xE000..=0x0010_FFFF => {
+                    Some((close, char::from_u32(value).unwrap_or('\u{FFFD}')))
+                },
                 _ => None,
             }
         },
@@ -664,7 +665,7 @@ pub(crate) fn quoted_value(raw: &str) -> (r: Option<String>)
         assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
         assert(t@.subrange(1, 1) =~= Seq::<u8>::empty());
     }
-    let mut out = opentide_core::std_specs::string_with_capacity(len);
+    let mut out = String::with_capacity(len);
     let mut i: usize = 1;
     let mut run: usize = 1;
     while i < len - 1

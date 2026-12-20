@@ -17,7 +17,6 @@
 use opentide_core::escape::{self, Escapes};
 #[cfg(verus_keep_ghost)]
 use opentide_core::escape::{code_of, escaped, named_by, no_bare, read, well_formed, written};
-use opentide_core::std_specs::string_with_capacity;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -250,7 +249,7 @@ pub fn kql_string(value: &str) -> (r: String)
         forall|i: int| 0 <= i < r@.len() ==> r@[i] != '\n' && r@[i] != '\r',
 {
     let t = kql_escapes();
-    let mut out = string_with_capacity(value.len().saturating_add(2));
+    let mut out = String::with_capacity(value.len().saturating_add(2));
     out.push('"');
     escape::write_into(&t, value, &mut out);
     out.push('"');
@@ -383,7 +382,7 @@ pub(crate) fn kql_body_value(inner: &str) -> (r: String)
         assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
         assert(vstd::utf8::is_char_boundary(t@, 0));
     }
-    let mut out = string_with_capacity(len);
+    let mut out = String::with_capacity(len);
     let mut i: usize = 0;
     let mut run: usize = 0;
     while i < len

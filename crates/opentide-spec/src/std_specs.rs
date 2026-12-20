@@ -17,10 +17,16 @@
 #[cfg(verus_keep_ghost)]
 use core::alloc::Allocator;
 #[cfg(verus_keep_ghost)]
+use core::cmp::Ordering;
+#[cfg(verus_keep_ghost)]
+use core::str::Chars;
+#[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::char::is_white_space;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::iter::IteratorSpec;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
@@ -134,6 +140,61 @@ pub assume_specification[ String::shrink_to_fit ](s: &mut String)
 pub assume_specification<T, A: Allocator>[ Vec::<T, A>::shrink_to_fit ](v: &mut Vec<T, A>)
     ensures
         final(v)@ == old(v)@,
+;
+
+// ---- Order ----
+
+/// `m` against `n` as integers.
+pub open spec fn compare(m: int, n: int) -> Ordering {
+    if m < n {
+        Ordering::Less
+    } else if m == n {
+        Ordering::Equal
+    } else {
+        Ordering::Greater
+    }
+}
+
+/// The order `f64::total_cmp` ranks floats by (IEEE 754's totalOrder): an
+/// integer key of each float's bits.
+pub uninterp spec fn total_key(x: f64) -> int;
+
+/// `f64::total_cmp` is a total order of every float: `total_key`'s.
+pub assume_specification[ f64::total_cmp ](a: &f64, b: &f64) -> (r: Ordering)
+    ensures
+        r == compare(total_key(*a), total_key(*b)),
+;
+
+/// The lexicographic order of two texts by their characters' code points.
+pub open spec fn lex(a: Seq<char>, b: Seq<char>) -> Ordering
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        if b.len() == 0 {
+            Ordering::Equal
+        } else {
+            Ordering::Less
+        }
+    } else if b.len() == 0 {
+        Ordering::Greater
+    } else if a[0] != b[0] {
+        compare(a[0] as int, b[0] as int)
+    } else {
+        lex(a.drop_first(), b.drop_first())
+    }
+}
+
+/// `str`'s `Ord`: its UTF-8 bytes compared lexicographically, which orders
+/// two texts as their characters' code points do.
+pub assume_specification[ <str as Ord>::cmp ](a: &str, b: &str) -> (r: Ordering)
+    ensures
+        r == lex(a@, b@),
+;
+
+/// `Chars::as_str` is what the iterator has not read yet.
+pub assume_specification<'a>[ Chars::<'a>::as_str ](chars: &Chars<'a>) -> (r: &'a str)
+    ensures
+        r@ == IteratorSpec::remaining(chars),
 ;
 
 // ---- Numbers and values ----

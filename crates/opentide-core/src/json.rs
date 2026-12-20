@@ -196,18 +196,6 @@ pub(crate) enum Number {
     Null,
 }
 
-/// Whether `value` is neither NaN nor an infinity. Trusted
-/// (docs/internal/proofs.md): `vstd` specifies `f64::is_finite` only as a spec
-/// function, and `forbid(unsafe_code)` keeps it from an
-/// `assume_specification`.
-#[verifier::external_body]
-fn finite(value: f64) -> (r: bool)
-    ensures
-        r == value.is_finite_spec(),
-{
-    value.is_finite()
-}
-
 impl Json {
     /// A whole number that fits `i64`, whichever variant holds it.
     ///
@@ -312,7 +300,7 @@ impl Json {
                 Err(_) => Number::Signed(*value),
             },
             Json::UInt(value) => Number::Unsigned(*value),
-            Json::Float(value) => if finite(*value) {
+            Json::Float(value) => if value.is_finite() {
                 Number::Float(*value)
             } else {
                 Number::Null

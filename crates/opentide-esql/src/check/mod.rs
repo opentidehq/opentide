@@ -782,17 +782,6 @@ proof fn lemma_doubled_valid(s: Seq<u8>)
     }
 }
 
-/// `String::from_utf8`, as the standard library documents it: the string
-/// `bytes` encode when they are UTF-8, else `None`.
-#[verifier::external_body]
-fn utf8(bytes: Vec<u8>) -> (r: Option<String>)
-    ensures
-        r is Some <==> valid_utf8(bytes@),
-        r matches Some(s) ==> s@ == decode_utf8(bytes@),
-{
-    String::from_utf8(bytes).ok()
-}
-
 /// Whether `\` may escape `b`.
 fn is_escapable(b: u8) -> (r: bool)
     ensures
@@ -918,7 +907,7 @@ pub(crate) fn body_value(body: &str) -> (r: Option<String>)
         lemma_strict_valid(bytes@);
         decode_utf8_encode_utf8(out@);
     }
-    utf8(out)
+    String::from_utf8(out).ok()
 }
 
 /// The quick fix of a `"…"` token: each `\` that starts no valid escape
@@ -999,7 +988,7 @@ pub(crate) fn doubled_escapes(t: &str) -> (r: String)
         lemma_doubled_valid(bytes@);
         decode_utf8_encode_utf8(out@);
     }
-    match utf8(out) {
+    match String::from_utf8(out).ok() {
         Some(fixed) => fixed,
         None => String::new(),
     }

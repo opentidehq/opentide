@@ -170,11 +170,20 @@ impl TokenSet {
   counted in the loop and `paid` with two per token byte (`Skip::decline`, `Skip::pass`,
   `quoted_body` over a slice for a bounded scan). Prove the language's own shape around it (triple quotes, a continuation);
   never write another copy of the scan or its memo lemma.
-- **Outside crates at the edge:** an `assume_specification` states what the code relies on from
-  `rowan`, `regex`, `url` or the standard library (`str::find`, `from_str_radix`), and nothing more.
-  Write it to the true behaviour: `u8::from_str_radix` accepts a leading `+`, which is exactly what
-  made `/\x+F/` pass (#2592). Prefer a small exec function of your own with a full proof over a
-  trusted wrapper.
+- **Outside crates at the edge:** a proof that calls a standard-library function (`str::trim`,
+  `char::from_u32`, `String::with_capacity`, `mem::replace`) calls **that function** and relies on
+  one `assume_specification` for it, in `crates/opentide-spec/src/std_specs.rs`: the one module of
+  the workspace that may hold one (ADR 0021: a normal build erases it, a proof run expands it to an
+  `unsafe fn`, so the module allows `unsafe_code` under `cfg(verus_keep_ghost)` and
+  `cargo xtask verify-scope` fails on that `allow` anywhere else). Never write a wrapper with
+  `#[verifier::external_body]` around a std function in a crate: look in `std_specs.rs`, then in
+  `vstd` (a function it specifies cannot be specified again), and add the specification there, with
+  its row in `docs/internal/proofs.md`. State what the library documents and nothing more, and no
+  `ensures` at all for an answer no proof reads (`char::is_alphanumeric`). Write it to the true
+  behaviour: `u8::from_str_radix` accepts a leading `+`, which is exactly what made `/\x+F/` pass
+  (#2592). A crate whose *behaviour* the proof models (`logos`, `rowan`, `regex`, `saphyr`, `url`,
+  `indexmap`) stays a small adapter with `external_body` in the module that models it. Prefer a
+  small exec function of your own with a full proof over either.
 - **No `admit()`, no `assume(...)`, no `#[verifier::external_body]`** in a merged proof, except
   where `docs/internal/proofs.md` lists it with its reason (the trusted base).
 - **State the converse when the issue is about losing data.** A one-way `ensures` ("only when ...")
@@ -267,7 +276,7 @@ inside `verus!` is not; see [`mutants`](../mutants/SKILL.md).
 |---------|------|
 | `export PATH="$(scripts/verus-install.sh):$PATH"` | install the pinned release, as Verus's `INSTALL.md` says: its prebuilt zip (checked against the pinned SHA-256) and the Rust release it runs on, cached under `~/.cache/opentide-verus/` |
 | `cargo xtask verify` | every crate `xtask/verus.toml` lists, in one `cargo verus focus` run, with each crate's proving time; `-p <crate>` for one or more (their verified dependencies are compiled, not proved again: name a changed dependency too), `--budget tests/bench/verus.toml` to hold the times to their budgets, `--check` for the pin alone |
-| `cargo xtask verify-scope` | the scope gate: every crate verified or classified, every module proved or classified (section 1); no Verus needed, reads manifests and sources; `--update-baseline` only removes baseline entries with no use left |
+| `cargo xtask verify-scope` | the scope gate: every crate verified or classified, every module proved or classified (section 1); and an `allow`/`expect` of `unsafe_code` anywhere but `std_specs.rs` (ADR 0021); no Verus needed, reads manifests and sources; `--update-baseline` only removes baseline entries with no use left |
 | `cargo verus verify -p <crate> -- --expand-errors` | while writing a proof: which conjunct failed (run with `RUSTUP_TOOLCHAIN` set to the pin's `rust`) |
 | `cargo verus focus --locked -p <crate> --target-dir <dir> -- --verify-only-module <m> --verify-function <f>` | a proof loop of about a minute instead of the crate's three (run with `RUSTUP_TOOLCHAIN` set) |
 | `cargo build`, `cargo nextest run` | unchanged: ghost code is erased, the workspace's `rust-toolchain.toml` builds |
@@ -333,9 +342,10 @@ changes, under `PR gate`, and on every push and the nightly.
       establish moves the bug, it does not remove it.
 - [ ] The spec says what the issue says, in terms a reviewer can check without the code. A spec that
       restates the implementation proves nothing.
-- [ ] No new `admit`, `assume`, `external_body` or `assume_specification` outside the trusted list.
+- [ ] No new `admit`, `assume`, `external_body` or `assume_specification` outside the trusted list;
+      an `assume_specification` is in `opentide-spec`'s `std_specs.rs` and nowhere else.
 - [ ] A loosened `ensures` or a strengthened `requires` is called out in the PR body: it is an API change.
-- [ ] Lints still hold on what `verus!` expands to (`forbid(unsafe_code)`, `clippy::pedantic`,
+- [ ] Lints still hold on what `verus!` expands to (`deny(unsafe_code)`, `clippy::pedantic`,
       `missing_docs`).
 
 ## 5. A proof issue

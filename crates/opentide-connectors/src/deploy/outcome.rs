@@ -35,9 +35,9 @@
 use opentide_schema::platforms::{ExternalId, PlatformId};
 
 #[cfg(verus_keep_ghost)]
-use opentide_spec::{decimal, digit_value, is_digit};
+use opentide_spec::std_specs::trimmed;
 #[cfg(verus_keep_ghost)]
-use opentide_workspace::state::shard::trimmed;
+use opentide_spec::{decimal, digit_value, is_digit};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -236,26 +236,6 @@ pub open spec fn same_id(remote: Option<&str>, stored: Option<&str>) -> bool {
     remote is Some && stored is Some && remote->Some_0@ == stored->Some_0@
 }
 
-/// Whether `text` is blank (`str::trim` leaves nothing). Trusted: `str::trim`
-/// and `str::is_empty`, as the trusted base's row for `trim_text` says.
-#[verifier::external_body]
-fn is_blank(text: &str) -> (r: bool)
-    ensures
-        r == blank(text@),
-{
-    text.trim().is_empty()
-}
-
-/// Whether `a` and `b` are the same text (`str`'s `==`). Trusted, as the
-/// trusted base's row for `same_text` says.
-#[verifier::external_body]
-fn same_text(a: &str, b: &str) -> (r: bool)
-    ensures
-        r == (a@ == b@),
-{
-    a == b
-}
-
 /// What the connector said a deploy did to the stored id (#2939), as the
 /// decision reads it: [`IdChange`], or `Answer` for a deploy that says
 /// nothing but its answered id (a plugin's, another platform's, a
@@ -357,7 +337,7 @@ pub fn decide(
     // The id answered, when it is one: not blank. (Not `Option::filter`:
     // the proof would need the closure's spec.)
     let blank = match remote {
-        Some(text) => is_blank(text),
+        Some(text) => text.trim().is_empty(),
         None => false,
     };
     let id = if blank {
@@ -366,7 +346,7 @@ pub fn decide(
         remote
     };
     let same = match (id, stored) {
-        (Some(a), Some(b)) => same_text(a, b),
+        (Some(a), Some(b)) => a == b,
         _ => false,
     };
     if partial {

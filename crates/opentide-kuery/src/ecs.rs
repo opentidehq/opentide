@@ -14,12 +14,11 @@ use opentide_core::LineIndex;
 use opentide_core::escape::Escapes;
 #[cfg(verus_keep_ghost)]
 use opentide_core::escape::{code_of, named_by, no_bare, read, well_formed};
-#[cfg(verus_keep_ghost)]
-use opentide_core::std_specs::is_char_value;
-use opentide_core::std_specs::{char_of, string_with_capacity};
 use opentide_ecs::ValueType;
 #[cfg(verus_keep_ghost)]
 use opentide_spec::hex_digit;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::is_char_value;
 use rowan::TextRange;
 use std::borrow::Cow;
 use vstd::prelude::*;
@@ -313,26 +312,32 @@ fn unit_exec(t: &[u8], i: usize) -> (r: Option<u32>)
     clippy::question_mark,
     clippy::manual_range_contains,
     clippy::collapsible_if,
-    reason = "Verus reads these forms, not `?`, `Range::contains` or let chains"
+    clippy::manual_map,
+    reason = "Verus reads these forms, not `?`, `Range::contains`, let chains or `Option::map`'s closure"
 )]
-fn u_escape_at(t: &[u8], i: usize) -> (r: Option<(u32, usize)>)
+fn u_escape_at(t: &[u8], i: usize) -> (r: Option<(char, usize)>)
     ensures
-        r matches Some((v, n)) ==> u_escape(t@, i as int) == Some((v as nat, n == 12)) && (n == 6
-            || n == 12) && is_char_value(v as nat) && i + n <= t@.len() && t@[i + n - 1]
-            < 0x80u8,
+        r matches Some((c, n)) ==> u_escape(t@, i as int) == Some((c as u32 as nat, n == 12))
+            && (n == 6 || n == 12) && i + n <= t@.len() && t@[i + n - 1] < 0x80u8,
         r is None ==> u_escape(t@, i as int) is None,
 {
     let Some(u) = unit_exec(t, i) else {
         return None;
     };
     if u < 0xD800 || u >= 0xE000 {
-        return Some((u, 6));
+        return match char::from_u32(u) {
+            Some(c) => Some((c, 6)),
+            None => None,
+        };
     }
     if u <= 0xDBFF {
         if t.len() - i >= 12 {
             if let Some(l) = unit_exec(t, i + 6) {
                 if 0xDC00 <= l && l <= 0xDFFF {
-                    return Some((0x10000 + (u - 0xD800) * 1024 + (l - 0xDC00), 12));
+                    return match char::from_u32(0x10000 + (u - 0xD800) * 1024 + (l - 0xDC00)) {
+                        Some(c) => Some((c, 12)),
+                        None => None,
+                    };
                 }
             }
         }
@@ -516,7 +521,7 @@ pub(crate) fn unescape_quoted(inner: &str) -> (r: String)
         assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
         assert(vstd::utf8::is_char_boundary(t@, 0));
     }
-    let mut out = string_with_capacity(len);
+    let mut out = String::with_capacity(len);
     let mut i: usize = 0;
     let mut run: usize = 0;
     while i < len
@@ -551,9 +556,8 @@ pub(crate) fn unescape_quoted(inner: &str) -> (r: String)
                 }
                 run = i + 2;
                 i += 2;
-            } else if let Some((v, n)) = u_escape_at(t, i) {
+            } else if let Some((c, n)) = u_escape_at(t, i) {
                 copy_run(&mut out, inner, t, run, i);
-                let c = char_of(v);
                 push_char(&mut out, c);
                 proof {
                     opentide_spec::lemma_ascii_char(t@, (i + n - 1) as int);
@@ -672,7 +676,7 @@ fn skip_four(t: &[u8], i: usize) -> (q: usize)
     reason = "one loop over the value, a branch for each escape, its proof in line; Verus learns the unit's value from the pattern, not from `is_some`"
 )]
 #[verifier::spinoff_prover]
-#[verifier::rlimit(60)]
+#[verifier::rlimit(200)]
 pub(crate) fn unescape(raw: &str) -> (r: (String, bool))
     ensures
         vstd::utf8::encode_utf8(r.0@) == unq_value(raw.spec_bytes(), 0, 0),
@@ -686,7 +690,7 @@ pub(crate) fn unescape(raw: &str) -> (r: (String, bool))
         assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
         assert(vstd::utf8::is_char_boundary(t@, 0));
     }
-    let mut out = string_with_capacity(len);
+    let mut out = String::with_capacity(len);
     let mut wild = false;
     let mut i: usize = 0;
     let mut run: usize = 0;
@@ -736,9 +740,8 @@ pub(crate) fn unescape(raw: &str) -> (r: (String, bool))
                 proof {
                     opentide_spec::lemma_ascii_char(t@, i + 1);
                 }
-                if let Some((v, n)) = u_escape_at(t, i) {
+                if let Some((c, n)) = u_escape_at(t, i) {
                     copy_run(&mut out, raw, t, run, i);
-                    let c = char_of(v);
                     push_char(&mut out, c);
                     proof {
                         opentide_spec::lemma_ascii_char(t@, (i + n - 1) as int);

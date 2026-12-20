@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 use opentide_schema::platforms::{ExternalId as IdKind, IdShape};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::{trim_end, trim_start, trimmed};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::char::is_white_space;
@@ -163,33 +165,6 @@ pub open spec fn none_empty(m: Model) -> bool {
 }
 
 // ---- Text: trimming, as `str::trim` does, and the ids' shape. ----
-
-/// `s` without its leading white space (Unicode's `White_Space`).
-pub open spec fn trim_start(s: Seq<char>) -> Seq<char>
-    decreases s.len(),
-{
-    if s.len() > 0 && is_white_space(s[0]) {
-        trim_start(s.skip(1))
-    } else {
-        s
-    }
-}
-
-/// `s` without its trailing white space.
-pub open spec fn trim_end(s: Seq<char>) -> Seq<char>
-    decreases s.len(),
-{
-    if s.len() > 0 && is_white_space(s.last()) {
-        trim_end(s.drop_last())
-    } else {
-        s
-    }
-}
-
-/// `s` without its surrounding white space (`str::trim`, `tenant_key`).
-pub open spec fn trimmed(s: Seq<char>) -> Seq<char> {
-    trim_end(trim_start(s))
-}
 
 /// A tenant as a shard keys it: not empty, and without surrounding white
 /// space (what `read_tenants` accepts).
@@ -752,24 +727,6 @@ fn remove_platform_at(m: &mut Platforms, i: usize)
     m.shift_remove_index(i);
 }
 
-/// `text` without its surrounding white space (`str::trim`).
-#[verifier::external_body]
-fn trim_text(text: &str) -> (r: &str)
-    ensures
-        r@ == trimmed(text@),
-{
-    text.trim()
-}
-
-/// Whether `a` and `b` are the same text (`str`'s `==`).
-#[verifier::external_body]
-fn same_text(a: &str, b: &str) -> (r: bool)
-    ensures
-        r == (a@ == b@),
-{
-    a == b
-}
-
 /// Whether a shard may bind `platform`'s rules to ids (`stores_ids`).
 #[verifier::external_body]
 fn stores(platform: &str) -> (r: bool)
@@ -962,7 +919,7 @@ pub fn tenant_key(name: &str) -> (r: &str)
     ensures
         r@ == trimmed(name@),
 {
-    trim_text(name)
+    name.trim()
 }
 
 /// *value* as the shard stores it, or `external_id_shape`
@@ -995,7 +952,7 @@ pub fn normalise_external_id(platform: &str, value: &ExternalId) -> (r: Result<S
             Ok(text)
         },
         ExternalId::Text(text) => {
-            if trim_text(text.as_str()).is_empty() {
+            if text.as_str().trim().is_empty() {
                 return Err(id_empty(platform));
             }
             match shape_problem(kind, text.as_str()) {
@@ -1023,11 +980,11 @@ pub(crate) fn tenant_problem(platform: &str, tenant: &str, id: &str) -> (r: Opti
     ensures
         (r is None) == (tenant_ok(tenant@) && id_ok(platform@, id@)),
 {
-    let bare = trim_text(tenant);
+    let bare = tenant.trim();
     if bare.is_empty() {
         return Some(TenantProblem::Empty);
     }
-    if !same_text(tenant, bare) {
+    if tenant != bare {
         return Some(TenantProblem::Spaced);
     }
     match normalise_external_id(platform, &ExternalId::Text(id.to_owned())) {
