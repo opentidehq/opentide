@@ -741,7 +741,6 @@ class = "Optional"
 name = "RegistryValueType"
 type = "string"
 class = "Optional"
-values = ["Reg_Expand_Sz"]
 [[schemas.columns]]
 name = "Rule"
 type = "string"
@@ -1906,7 +1905,6 @@ class = "Alias"
 name = "ValueType"
 type = "string"
 class = "Optional"
-values = ["Other"]
 
 [[schemas]]
 name = "Authentication"

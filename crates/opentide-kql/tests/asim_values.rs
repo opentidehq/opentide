@@ -100,6 +100,40 @@ fn no_enumerated_value_is_empty_a_placeholder_or_repeated() {
     }
 }
 
+#[test]
+fn a_one_value_list_is_kept_only_for_the_event_schema_and_type() {
+    // `ASimTester.csv` lists one example value for columns the schema leaves open:
+    // `AlertEvent.RegistryValueType` (`Reg_Expand_Sz`), `AuditEvent.ValueType` (`Other`).
+    // They are not enumerations; the catalogue drops them (#4131).
+    let asim = catalog::asim();
+    assert!(asim.values("AlertEvent", "RegistryValueType").is_empty());
+    assert!(asim.values("AuditEvent", "ValueType").is_empty());
+    // A schema with a single event type is legitimate, as is the schema's own name.
+    assert_eq!(asim.values("AlertEvent", "EventType"), ["Alert"]);
+    assert_eq!(asim.values("AlertEvent", "EventSchema"), ["AlertEvent"]);
+    // No other column of the catalogue is a list of one.
+    for schema in asim.schemas.values() {
+        for column in &schema.columns {
+            assert!(
+                column.values.len() != 1 || ["EventSchema", "EventType"].contains(&&*column.name),
+                "{}.{}: {:?}",
+                schema.name,
+                column.name,
+                column.values
+            );
+        }
+    }
+}
+
+#[test]
+fn a_registry_value_type_other_than_reg_expand_sz_is_not_reported() {
+    for value in ["Reg_Sz", "Reg_Expand_Sz", "Reg_Dword"] {
+        let src = format!("_Im_AlertEvent | where RegistryValueType == \"{value}\"");
+        assert!(values(&src).is_empty(), "{value}");
+    }
+    assert!(values("_Im_AuditEvent | where ValueType == \"Reg_Sz\"").is_empty());
+}
+
 // --- kql_unknown_value
 
 #[test]

@@ -11,6 +11,12 @@ Azure-Sentinel (MIT) describe it in machine-readable form:
   (`ListOfValues`, `|`-separated). Rows of the `Common` schema are the common
   fields every schema has; a schema's own row of a field replaces the common
   one whole, values included, as ASimSchemaTester does.
+  A list of one value is kept only for `EventSchema` and `EventType` (a schema
+  with one event type is legitimate); elsewhere it is a CSV artefact, the one
+  example value of a column the schema leaves open, and is dropped. Today that
+  drops `AlertEvent.RegistryValueType` (`Reg_Expand_Sz`) and
+  `AuditEvent.ValueType` (`Other`): a query that tests either against another
+  value is not wrong. Any new such column is dropped the same way.
 - Parsers/ASim*/Parsers/*.yaml: every ASIM parser: its workspace name
   (`ASimNetworkSession`, `imNetworkSession`, `vimNetworkSessionAzureFirewall`),
   its built-in name (`_ASim_NetworkSession`, `_Im_NetworkSession`,
@@ -68,6 +74,8 @@ TYPES = {
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # The `Common` rows of a field every schema describes by the same placeholder.
 PLACEHOLDER = "Placeholder"
+# The only columns whose list of one value is a real enumeration.
+SINGLE_VALUE_ENUMS = frozenset({"EventSchema", "EventType"})
 
 
 def enumerated_values(row: dict[str, str]) -> list[str]:
@@ -79,6 +87,8 @@ def enumerated_values(row: dict[str, str]) -> list[str]:
         token = token.strip()
         if token and token != PLACEHOLDER and token not in values:
             values.append(token)
+    if len(values) == 1 and row["ColumnName"].strip() not in SINGLE_VALUE_ENUMS:
+        return []
     return values
 
 
