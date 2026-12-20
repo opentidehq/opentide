@@ -80,10 +80,23 @@ fn mismatch(want: Want, name: &str) -> Option<&'static str> {
 /// ECS documents. A query that does not parse gets none. The findings'
 /// ranges come from one line table ([`opentide_core::with_line_index`]).
 pub fn ecs_diagnostics(source: &str) -> Vec<Diagnostic> {
-    opentide_core::with_line_index(source, || ecs_diagnostics_lines(source))
+    ecs_diagnostics_for(source, DEFAULT_CATEGORY_FIELD)
 }
 
-fn ecs_diagnostics_lines(source: &str) -> Vec<Diagnostic> {
+/// The event category field of an EQL search when the rule sets no
+/// `event_category_override`.
+const DEFAULT_CATEGORY_FIELD: &str = "event.category";
+
+/// [`ecs_diagnostics`] for a query whose rule names its event category field
+/// (`event_category_override`, `event.category` when not set): the category an
+/// event query is written for (`info where …`) is a value of that field, so it
+/// is checked against that field's allowed values, and it pins an
+/// `event.category` only when the field is `event.category`.
+pub fn ecs_diagnostics_for(source: &str, category_field: &str) -> Vec<Diagnostic> {
+    opentide_core::with_line_index(source, || ecs_diagnostics_lines(source, category_field))
+}
+
+fn ecs_diagnostics_lines(source: &str, category_field: &str) -> Vec<Diagnostic> {
     let parsed = parsed::parse(source);
     if parsed.broken(span(&parsed.syntax)) {
         return Vec::new();
@@ -92,7 +105,7 @@ fn ecs_diagnostics_lines(source: &str) -> Vec<Diagnostic> {
     let mut values = opentide_ecs::ValueChecks::default();
     for event in parsed.syntax.preorder() {
         if let rowan::WalkEvent::Enter(node) = event {
-            check(&node, source, &mut values, &mut out);
+            check(&node, source, category_field, &mut values, &mut out);
         }
     }
     out.extend(values.finish());
@@ -102,6 +115,7 @@ fn ecs_diagnostics_lines(source: &str) -> Vec<Diagnostic> {
 fn check(
     node: &SyntaxNode,
     source: &str,
+    category_field: &str,
     values: &mut opentide_ecs::ValueChecks,
     out: &mut Vec<Diagnostic>,
 ) {
@@ -109,7 +123,9 @@ fn check(
         K::FIELD => check_field(node, source, out),
         K::PREDICATE_EXPRESSION => check_predicate(node, source, out),
         K::FUNCTION_CALL => check_call(node, source, out),
-        K::EVENT_QUERY | K::SUBQUERY => check_event_query(node, source, values, out),
+        K::EVENT_QUERY | K::SUBQUERY => {
+            check_event_query(node, source, category_field, values, out);
+        }
         // Each level of a run of arithmetic, the outermost first, as Elasticsearch's builder
         // nests it.
         K::BINARY_EXPRESSION => {
@@ -222,10 +238,13 @@ fn literals_of(node: &SyntaxNode, source: &str) -> Option<Literals> {
 /// `ecs_unexpected_event_type` for an `event.type` the categories it pins do
 /// not expect. The pins are the category the query is written for
 /// (`process where`) and a positive `event.category` equality in the
-/// condition's top-level `and` chain, on the default event category field.
+/// condition's top-level `and` chain. With another event category field
+/// (`category_field`, the rule's `event_category_override`), the header is a
+/// value of that field and pins no `event.category`.
 fn check_event_query(
     node: &SyntaxNode,
     source: &str,
+    category_field: &str,
     values: &mut opentide_ecs::ValueChecks,
     out: &mut Vec<Diagnostic>,
 ) {
@@ -246,8 +265,10 @@ fn check_event_query(
         };
         match value {
             Some(value) => {
-                values.check("event.category", &value, false, || at(&name));
-                pins.push(value);
+                values.check(category_field, &value, false, || at(&name));
+                if category_field == DEFAULT_CATEGORY_FIELD {
+                    pins.push(value);
+                }
             }
             None => pins_known = false,
         }
@@ -680,6 +701,42 @@ system = "elastic"
         let nested =
             values_of("process where descendant of [network where event.type == \"connection\"]");
         assert!(nested.is_empty(), "{nested:?}");
+    }
+
+    #[test]
+    fn an_event_category_override_moves_the_header_to_its_field() {
+        let with = |query: &str, field: &str| -> Vec<Diagnostic> {
+            ecs_diagnostics_for(query, field)
+                .into_iter()
+                .filter(|d| {
+                    d.code == codes::ECS_UNKNOWN_VALUE || d.code == codes::ECS_UNEXPECTED_EVENT_TYPE
+                })
+                .collect()
+        };
+        // `event_category_override: event.type` (Elastic's AWS rules): the
+        // header is an `event.type`, so `info` is allowed and pins no category.
+        assert!(with("info where event.type == \"connection\"", "event.type").is_empty());
+        assert!(with("process where event.type == \"connection\"", "event.type").is_empty());
+        let d = with("inf0 where true", "event.type");
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].suggestion.as_deref(), Some("info"));
+        // A field without allowed values checks no header.
+        assert!(with("proces where true", "event.action").is_empty());
+        // An explicit `event.category` equality still pins.
+        assert_eq!(
+            with(
+                "any where event.category == \"process\" and event.type == \"connection\"",
+                "event.action"
+            )
+            .len(),
+            1
+        );
+        // The default field is `event.category`.
+        assert_eq!(
+            with("proces where true", "event.category"),
+            values_of("proces where true")
+        );
+        assert_eq!(values_of("proces where true").len(), 1);
     }
 
     #[test]
