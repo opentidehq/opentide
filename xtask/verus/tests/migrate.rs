@@ -761,25 +761,30 @@ fn the_semicolon_expect_for_a_proof_block_goes_with_the_move() {
 #[test]
 fn a_call_with_ghost_arguments_inside_an_expression_stays() {
     // An attribute on an expression is `stmt_expr_attributes`, which a normal
-    // build does not have: the caller stays, and with it the callee.
+    // build does not have, and a call that may not run (after a `&&`) cannot
+    // go into a `let` before the statement: the caller stays, and with it the
+    // callee.
     let text = out(concat!(
         "fn scan(x: u8, Ghost(t): Ghost<Seq<u8>>) -> u8 {\n    x\n}\n\n",
-        "fn call(x: u8) -> u8 {\n    let ghost t = Seq::<u8>::empty();\n    if scan(x, Ghost(t)) == 1 {\n        return 1;\n    }\n    x\n}\n",
+        "fn call(x: u8) -> u8 {\n    let ghost t = Seq::<u8>::empty();\n    if x > 0 && scan(x, Ghost(t)) == 1 {\n        return 1;\n    }\n    x\n}\n",
     ));
     assert!(!text.contains("verus_spec(with"), "{text}");
-    assert!(text.contains("if scan(x, Ghost(t)) == 1 {"), "{text}");
+    assert!(
+        text.contains("if x > 0 && scan(x, Ghost(t)) == 1 {"),
+        "{text}"
+    );
 }
 
 #[test]
 fn a_ghost_field_borrowed_by_code_that_stays_keeps_its_struct() {
-    // `bad` stays (a ghost argument in an `if` condition), and borrows the
+    // `bad` stays (a ghost argument after a `&&`), and borrows the
     // ghost field `reads` for a callee: a normal build compiles `bad`, so the
     // field cannot be gated out of `S`.
     let text = out(concat!(
         "struct S {\n    n: u8,\n    reads: Ghost<int>,\n}\n\n",
         "fn take(r: &mut Ghost<int>) -> u8 {\n    1\n}\n\n",
         "fn probe(x: u8, Ghost(t): Ghost<int>) -> u8 {\n    x\n}\n\n",
-        "fn bad(s: &mut S) -> u8 {\n    if probe(1, Ghost(0)) == 1 {\n        return 1;\n    }\n    take(&mut s.reads)\n}\n",
+        "fn bad(s: &mut S) -> u8 {\n    if s.n > 0 && probe(1, Ghost(0)) == 1 {\n        return 1;\n    }\n    take(&mut s.reads)\n}\n",
     ));
     let block = text.find("verus! {").unwrap();
     assert!(text[block..].contains("struct S {"), "{text}");
@@ -791,7 +796,7 @@ fn a_ghost_field_assigned_outside_a_proof_by_code_that_stays_keeps_its_struct() 
     let text = out(concat!(
         "struct S {\n    n: u8,\n    reads: Ghost<int>,\n}\n\n",
         "fn probe(x: u8, Ghost(t): Ghost<int>) -> u8 {\n    x\n}\n\n",
-        "fn bad(s: &mut S) -> u8 {\n    if probe(1, Ghost(0)) == 1 {\n        return 1;\n    }\n    s.reads = Ghost(1);\n    s.n\n}\n",
+        "fn bad(s: &mut S) -> u8 {\n    if s.n > 0 && probe(1, Ghost(0)) == 1 {\n        return 1;\n    }\n    s.reads = Ghost(1);\n    s.n\n}\n",
     ));
     let block = text.find("verus! {").unwrap();
     assert!(text[block..].contains("struct S {"), "{text}");
@@ -802,7 +807,7 @@ fn a_ghost_field_named_only_in_a_proof_or_a_contract_does_not_keep_its_struct() 
     let text = out(concat!(
         "struct S {\n    n: u8,\n    reads: Ghost<int>,\n}\n\n",
         "fn probe(x: u8, Ghost(t): Ghost<int>) -> u8 {\n    x\n}\n\n",
-        "fn bad(s: &mut S) -> (r: u8)\n    ensures s.reads@ == 1,\n{\n    if probe(1, Ghost(0)) == 1 {\n        return 1;\n    }\n    proof {\n        assert(s.reads@ >= 0);\n    }\n    s.n\n}\n",
+        "fn bad(s: &mut S) -> (r: u8)\n    ensures s.reads@ == 1,\n{\n    if s.n > 0 && probe(1, Ghost(0)) == 1 {\n        return 1;\n    }\n    proof {\n        assert(s.reads@ >= 0);\n    }\n    s.n\n}\n",
     ));
     let block = text.find("verus! {").unwrap();
     assert!(!text[block..].contains("struct S {"), "{text}");
@@ -880,4 +885,41 @@ fn a_semicolon_expect_among_other_lints_loses_only_that_lint() {
     ));
     assert!(text.contains("clippy::too_many_lines"), "{text}");
     assert!(!text.contains("semicolon_if_nothing_returned"), "{text}");
+}
+
+const COUNT: &str = "fn count(x: u8, reads: &mut Ghost<int>) -> u8 {\n    x\n}\n\n";
+
+#[test]
+fn a_call_with_ghost_arguments_that_a_statement_evaluates_first_is_taken_out_into_a_let() {
+    let text = out(&format!(
+        "{COUNT}fn caller(x: u8) -> u8 {{\n    let mut reads: Ghost<int> = Ghost(0);\n    let y = match count(x, &mut reads) {{\n        0 => 1,\n        _ => 2,\n    }};\n    let mut z = 0;\n    z = count(y, &mut reads);\n    if z == count(x, &mut reads) {{\n        z = 1;\n    }}\n    let w = x + count(z, &mut reads);\n    z + w\n}}\n"
+    ));
+    for want in [
+        "proof_with! { Tracked(&mut reads) }\n    let call_1 = count(x);\n    let y = match call_1 {",
+        "let call_2 = count(y);\n    z = call_2;",
+        "let call_3 = count(x);\n    if z == call_3 {",
+        "let call_4 = count(z);\n    let w = x + call_4;",
+    ] {
+        assert!(text.contains(want), "{want}\n{text}");
+    }
+    assert_plain_outside(&text);
+}
+
+#[test]
+fn a_call_with_ghost_arguments_that_may_not_run_or_follows_an_effect_stays_put() {
+    // Only the second operand of `&&` runs when the first holds; a call
+    // before it in the same statement has an effect it must follow.
+    for body in [
+        "if x > 0 && count(x, &mut reads) > 0 {\n        1\n    } else {\n        0\n    }",
+        "let n = other(x) + count(x, &mut reads);\n    n",
+    ] {
+        let text = out(&format!(
+            "{COUNT}fn other(x: u8) -> u8 {{\n    x\n}}\n\nfn caller(x: u8) -> u8 {{\n    let mut reads: Ghost<int> = Ghost(0);\n    {body}\n}}\n"
+        ));
+        assert!(
+            text.contains("fn caller(x: u8) -> u8 {\n    let mut reads: Ghost<int> = Ghost(0);"),
+            "{text}"
+        );
+        assert!(!text.contains("call_1"), "{text}");
+    }
 }

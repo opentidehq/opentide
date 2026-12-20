@@ -63,6 +63,11 @@ pub struct Body<'a> {
     /// The result tuples at the function's exits (where each starts), and
     /// whether each is the last expression of a block.
     result_tuples: BTreeMap<usize, bool>,
+    /// The calls with ghost arguments that were taken out of their statement
+    /// into a `let` of their own, by where they were.
+    hoisted: BTreeSet<(usize, usize)>,
+    /// How many temporaries the function has.
+    temps: usize,
 }
 
 impl<'a> Body<'a> {
@@ -79,6 +84,8 @@ impl<'a> Body<'a> {
             ghost_names: BTreeSet::new(),
             ghost_result: None,
             result_tuples: BTreeMap::new(),
+            hoisted: BTreeSet::new(),
+            temps: 0,
         }
     }
 
@@ -206,6 +213,245 @@ impl<'a> Body<'a> {
             expr,
             "a call with ghost arguments inside a larger expression (an attribute on an expression needs a nightly feature)",
         );
+    }
+
+    /// The calls with ghost arguments that a statement evaluates first, taken
+    /// out of it into `let`s of their own: an attribute on an expression
+    /// needs a nightly feature, and a `let` is where `proof_with!` goes. Only
+    /// a call that nothing with an effect, or that it could change, is
+    /// evaluated before in the statement moves: the scrutinee of a `match`
+    /// or an `if`, the right side of an assignment, an argument after
+    /// arguments that read variables only.
+    fn hoist(&mut self, start: usize, expr: &Expr) {
+        if !self.src.starts_line(start) {
+            return;
+        }
+        let mut walk = Hoist::default();
+        self.first_sites(expr, &mut walk);
+        let indent = self.src.indent_of(start);
+        for found in walk.found {
+            let Some(site) = self.site_of(found) else {
+                return;
+            };
+            let Some(range) = self.src.range(found) else {
+                return;
+            };
+            let before = (self.edits.len(), self.blockers.len());
+            self.walk_site(found, &site.keep);
+            if (self.edits.len(), self.blockers.len()) != before {
+                self.edits.truncate(before.0);
+                self.blockers.truncate(before.1);
+                return;
+            }
+            let Some(call) = super::source::apply(self.src.text, &range, &site.edits) else {
+                return;
+            };
+            self.temps += 1;
+            let name = format!("call_{}", self.temps);
+            self.hoisted.insert((range.start, range.end));
+            self.edits.push(Edit::replace(range, name.clone()));
+            self.edits.push(Edit::insert(
+                start,
+                format!(
+                    "proof_with! {{ {} }}\n{indent}let {name} = {call};\n{indent}",
+                    site.inputs.join(", ")
+                ),
+            ));
+            self.loops = true;
+        }
+    }
+
+    /// Whether `expr` is a call that moves out of its statement, and
+    /// whether what follows it is evaluated straight after it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match over the kinds of expression, in the order Rust evaluates them"
+    )]
+    fn first_sites<'e>(&mut self, expr: &'e Expr, walk: &mut Hoist<'e>) -> bool {
+        match expr {
+            Expr::Call(_) | Expr::MethodCall(_) | Expr::Struct(_) => {
+                if let Some(site) = self.site_of(expr)
+                    && !site.inputs.is_empty()
+                    && site.outputs.is_none()
+                    && !site.result
+                {
+                    if !walk.pure || self.has_site_inside(expr) {
+                        return false;
+                    }
+                    let kept = self.kept_tokens(expr, &site.keep);
+                    if kept
+                        .roots_mutated
+                        .iter()
+                        .any(|root| walk.earlier.contains(root))
+                    {
+                        return false;
+                    }
+                    walk.found.push(expr);
+                    return true;
+                }
+                match expr {
+                    Expr::Call(call) => {
+                        if !self.first_sites(&call.func, walk) {
+                            return false;
+                        }
+                        for arg in &call.args {
+                            if !self.child(arg, walk) {
+                                return false;
+                            }
+                        }
+                    }
+                    Expr::MethodCall(call) => {
+                        if !self.child(&call.receiver, walk) {
+                            return false;
+                        }
+                        for arg in &call.args {
+                            if !self.child(arg, walk) {
+                                return false;
+                            }
+                        }
+                    }
+                    Expr::Struct(node) => {
+                        for field in &node.fields {
+                            if !self.child(&field.expr, walk) {
+                                return false;
+                            }
+                        }
+                        if node.rest.is_some() {
+                            return false;
+                        }
+                        return true;
+                    }
+                    _ => {}
+                }
+                walk.pure = false;
+                true
+            }
+            Expr::Match(node) => {
+                self.child(&node.expr, walk);
+                false
+            }
+            Expr::If(node) => {
+                match &*node.cond {
+                    Expr::Let(cond) => self.child(&cond.expr, walk),
+                    other => self.child(other, walk),
+                };
+                false
+            }
+            Expr::Binary(node) => {
+                if !self.child(&node.left, walk) {
+                    return false;
+                }
+                if matches!(node.op, verus_syn::BinOp::And(_) | verus_syn::BinOp::Or(_)) {
+                    return false;
+                }
+                self.child(&node.right, walk)
+            }
+            Expr::Unary(node) if !matches!(node.op, UnOp::Proof(_)) => {
+                self.first_sites(&node.expr, walk)
+            }
+            Expr::Reference(node) => self.first_sites(&node.expr, walk),
+            Expr::Paren(node) => self.first_sites(&node.expr, walk),
+            Expr::Cast(node) => self.first_sites(&node.expr, walk),
+            Expr::Field(node) => self.first_sites(&node.base, walk),
+            Expr::Try(node) => {
+                self.first_sites(&node.expr, walk);
+                false
+            }
+            Expr::Assign(node) => {
+                self.child(&node.right, walk);
+                false
+            }
+            Expr::Return(node) => {
+                if let Some(inner) = &node.expr {
+                    self.child(inner, walk);
+                }
+                false
+            }
+            Expr::Tuple(node) => {
+                for elem in &node.elems {
+                    if !self.child(elem, walk) {
+                        return false;
+                    }
+                }
+                true
+            }
+            Expr::Index(node) => self.child(&node.expr, walk) && self.child(&node.index, walk),
+            Expr::Lit(_) | Expr::Path(_) => true,
+            _ => false,
+        }
+    }
+
+    /// A part of an expression evaluated in order: its calls that can move,
+    /// then whether what follows is still evaluated straight after it.
+    fn child<'e>(&mut self, expr: &'e Expr, walk: &mut Hoist<'e>) -> bool {
+        if !self.first_sites(expr, walk) {
+            return false;
+        }
+        walk.pure = walk.pure && effect_free(expr, &walk.found);
+        walk.earlier.extend(idents(expr));
+        true
+    }
+
+    /// Whether the arguments of a site that stay hold a call with ghost
+    /// arguments of their own.
+    fn has_site_inside(&mut self, expr: &Expr) -> bool {
+        let parts: Vec<&Expr> = match expr {
+            Expr::Call(node) => node.args.iter().collect(),
+            Expr::MethodCall(node) => std::iter::once(&*node.receiver)
+                .chain(node.args.iter())
+                .collect(),
+            Expr::Struct(node) => node.fields.iter().map(|f| &f.expr).collect(),
+            _ => Vec::new(),
+        };
+        parts.into_iter().any(|part| {
+            let mut found = false;
+            let mut finder = Finder {
+                body: self,
+                found: &mut found,
+            };
+            finder.visit_expr(part);
+            found
+        })
+    }
+
+    /// The variables the arguments of a site that stay may change: those
+    /// behind a `&mut`, and a method's receiver.
+    fn kept_tokens(&self, expr: &Expr, keep: &[usize]) -> Kept {
+        let mut roots = BTreeSet::new();
+        let mut parts: Vec<&Expr> = Vec::new();
+        match expr {
+            Expr::Call(node) => parts.extend(
+                node.args
+                    .iter()
+                    .enumerate()
+                    .filter(|(at, _)| keep.contains(at))
+                    .map(|(_, arg)| arg),
+            ),
+            Expr::MethodCall(node) => {
+                roots.extend(idents(&node.receiver));
+                parts.extend(
+                    node.args
+                        .iter()
+                        .enumerate()
+                        .filter(|(at, _)| keep.contains(at))
+                        .map(|(_, arg)| arg),
+                );
+            }
+            Expr::Struct(node) => parts.extend(
+                node.fields
+                    .iter()
+                    .enumerate()
+                    .filter(|(at, _)| keep.contains(at))
+                    .map(|(_, field)| &field.expr),
+            ),
+            _ => {}
+        }
+        for part in parts {
+            mutated_roots(part, &mut roots);
+        }
+        Kept {
+            roots_mutated: roots,
+        }
     }
 
     /// A result tuple `(a, b, Ghost(g))` at an exit: `proof_with! { |=
@@ -458,6 +704,9 @@ impl<'a> Body<'a> {
                 }
                 other => {
                     if !self.stmt_site(other) {
+                        if let Some(range) = self.src.range(other) {
+                            self.hoist(range.start, other);
+                        }
                         self.visit_expr(other);
                     }
                 }
@@ -484,9 +733,127 @@ impl<'a> Body<'a> {
                 None => self.block("a `broadcast use` with no position"),
             },
             Stmt::Item(_) => self.block("an item inside the body"),
-            other @ Stmt::Local(_) => visit::visit_stmt(self, other),
+            other @ Stmt::Local(local) => {
+                if let (Some(init), Some(range)) = (&local.init, self.src.range(local)) {
+                    self.hoist(range.start, &init.expr);
+                }
+                visit::visit_stmt(self, other);
+            }
         }
     }
+}
+
+/// What the walk over a statement's evaluation order has found.
+struct Hoist<'e> {
+    /// The calls that move out, in order.
+    found: Vec<&'e Expr>,
+    /// Whether nothing evaluated so far has an effect.
+    pure: bool,
+    /// The names read by what was evaluated so far.
+    earlier: BTreeSet<String>,
+}
+
+impl Default for Hoist<'_> {
+    fn default() -> Self {
+        Self {
+            found: Vec::new(),
+            pure: true,
+            earlier: BTreeSet::new(),
+        }
+    }
+}
+
+/// What a site's arguments that stay may change.
+struct Kept {
+    roots_mutated: BTreeSet<String>,
+}
+
+/// Finds a call with ghost arguments in an expression.
+struct Finder<'b, 'a> {
+    body: &'b mut Body<'a>,
+    found: &'b mut bool,
+}
+
+impl<'ast> Visit<'ast> for Finder<'_, '_> {
+    fn visit_expr(&mut self, node: &'ast Expr) {
+        if matches!(node, Expr::Call(_) | Expr::MethodCall(_) | Expr::Struct(_))
+            && let Some(site) = self.body.site_of(node)
+            && (!site.inputs.is_empty() || site.outputs.is_some())
+        {
+            *self.found = true;
+            return;
+        }
+        visit::visit_expr(self, node);
+    }
+}
+
+/// Whether evaluating `expr` has no effect and reads nothing a call could
+/// change but its own variables: a literal, a name, a field, an operator on
+/// those, or a call that has moved out.
+fn effect_free(expr: &Expr, moved: &[&Expr]) -> bool {
+    if moved.iter().any(|m| std::ptr::eq(*m, expr)) {
+        return true;
+    }
+    match expr {
+        Expr::Lit(_) | Expr::Path(_) => true,
+        Expr::Field(node) => effect_free(&node.base, moved),
+        Expr::Reference(node) => node.mutability.is_none() && effect_free(&node.expr, moved),
+        Expr::Unary(node) => {
+            matches!(node.op, UnOp::Not(_) | UnOp::Neg(_) | UnOp::Deref(_))
+                && effect_free(&node.expr, moved)
+        }
+        Expr::Binary(node) => {
+            !matches!(
+                node.op,
+                verus_syn::BinOp::AddAssign(_)
+                    | verus_syn::BinOp::SubAssign(_)
+                    | verus_syn::BinOp::MulAssign(_)
+                    | verus_syn::BinOp::DivAssign(_)
+                    | verus_syn::BinOp::RemAssign(_)
+                    | verus_syn::BinOp::BitXorAssign(_)
+                    | verus_syn::BinOp::BitAndAssign(_)
+                    | verus_syn::BinOp::BitOrAssign(_)
+                    | verus_syn::BinOp::ShlAssign(_)
+                    | verus_syn::BinOp::ShrAssign(_)
+            ) && effect_free(&node.left, moved)
+                && effect_free(&node.right, moved)
+        }
+        Expr::Paren(node) => effect_free(&node.expr, moved),
+        Expr::Cast(node) => effect_free(&node.expr, moved),
+        _ => false,
+    }
+}
+
+/// The names in an expression's tokens.
+fn idents(expr: &Expr) -> BTreeSet<String> {
+    fn walk(tokens: proc_macro2::TokenStream, out: &mut BTreeSet<String>) {
+        for tree in tokens {
+            match tree {
+                proc_macro2::TokenTree::Ident(name) => {
+                    out.insert(name.to_string());
+                }
+                proc_macro2::TokenTree::Group(group) => walk(group.stream(), out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = BTreeSet::new();
+    walk(quote::ToTokens::to_token_stream(expr), &mut out);
+    out
+}
+
+/// The names behind a `&mut` in an expression.
+fn mutated_roots(expr: &Expr, out: &mut BTreeSet<String>) {
+    struct Roots<'o>(&'o mut BTreeSet<String>);
+    impl<'ast> Visit<'ast> for Roots<'_> {
+        fn visit_expr_reference(&mut self, node: &'ast verus_syn::ExprReference) {
+            if node.mutability.is_some() {
+                self.0.extend(idents(&node.expr));
+            }
+            visit::visit_expr_reference(self, node);
+        }
+    }
+    Roots(out).visit_expr(expr);
 }
 
 /// A call or literal whose ghost parts move into a `with` clause.
@@ -1072,6 +1439,11 @@ impl<'ast> Visit<'ast> for Body<'_> {
                 let in_block = self.result_tuples.get(&at).copied().unwrap_or(false);
                 self.emit_result(tuple, in_block);
             }
+            Expr::Call(_) | Expr::MethodCall(_) | Expr::Struct(_)
+                if self
+                    .src
+                    .range(node)
+                    .is_some_and(|r| self.hoisted.contains(&(r.start, r.end))) => {}
             Expr::Call(_) | Expr::MethodCall(_) | Expr::Struct(_) => {
                 if !self.nested_site(node) {
                     if let Expr::MethodCall(call) = node {
