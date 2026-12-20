@@ -548,10 +548,18 @@ fn hex_escape(chars: &[char], i: usize) -> Result<(usize, char), Fault> {
         r ==> from < to && all_names(chars@.subrange(from as int, to as int)),
 )]
 fn shaped(chars: &[char], from: usize, to: usize) -> bool {
-    if to - from == 11 && chars[from] == 'S' && chars[from + 1] == 'i' && chars[from + 2] == 'g'
-        && chars[from + 3] == 'n' && chars[from + 4] == 'W' && chars[from + 5] == 'r'
-        && chars[from + 6] == 'i' && chars[from + 7] == 't' && chars[from + 8] == 'i'
-        && chars[from + 9] == 'n' && chars[from + 10] == 'g'
+    if to - from == 11
+        && chars[from] == 'S'
+        && chars[from + 1] == 'i'
+        && chars[from + 2] == 'g'
+        && chars[from + 3] == 'n'
+        && chars[from + 4] == 'W'
+        && chars[from + 5] == 'r'
+        && chars[from + 6] == 'i'
+        && chars[from + 7] == 't'
+        && chars[from + 8] == 'i'
+        && chars[from + 9] == 'n'
+        && chars[from + 10] == 'g'
     {
         proof! {
             assert forall|k: int| 0 <= k < 11 implies name_char(
