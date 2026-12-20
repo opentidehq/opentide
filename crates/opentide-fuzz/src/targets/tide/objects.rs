@@ -119,7 +119,7 @@ const SPLUNK_EDGE_ONE_IN: u8 = 4;
 pub fn semantic_generated(u: &mut Unstructured<'_>) {
     let mut draw = Draw::new(u);
     let (rule, config, template) = semantic_input(&mut draw);
-    // The template's own settings (no skew, no offset) are what the value oracle's `exact` holds.
+    // The template's own settings (no skew, no offset) are what the exact value check holds.
     let config = (!template).then_some(&config);
     if let Some((validation, dry_run)) = super::semantic_run_in(rule.text.as_bytes(), config) {
         super::semantic_check(
