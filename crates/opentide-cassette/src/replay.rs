@@ -287,6 +287,800 @@ impl Replay {
     }
 }
 
+/// Whether request `i` is interaction `k`. Trusted: it is `same_spec`.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    requires
+        i < actual.len(),
+        k < interactions.len(),
+    ensures
+        r == same_spec(interactions@, actual@, i as int, k as int),
+)]
+fn same_at(interactions: &[Interaction], actual: &[cassette::Request], i: usize, k: usize) -> bool {
+    differences(&interactions[k].request, &actual[i]).is_none()
+}
+
+/// Whether a client may leave out interaction `k`. Trusted: it is `optional_spec`.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    requires
+        k < interactions.len(),
+    ensures
+        r == optional_spec(interactions@, k as int),
+)]
+fn optional_at(interactions: &[Interaction], k: usize) -> bool {
+    optional(interactions, k)
+}
+
+/// What differs between interaction `k` and request `i`, for a report: it claims nothing.
+#[verus_verify(external_body)]
+fn differs(interactions: &[Interaction], actual: &[cassette::Request], k: usize, i: usize) -> String {
+    match (interactions.get(k), actual.get(i)) {
+        (Some(want), Some(got)) => differences(&want.request, got).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+/// The report of request `i`, which no interaction can be: it claims nothing.
+#[verus_verify(external_body)]
+fn unexpected(actual: &[cassette::Request], i: usize) -> String {
+    actual.get(i).map_or_else(
+        String::new,
+        |got| format!("{} {} was sent and is not in the cassette", got.method, got.url),
+    )
+}
+
+/// The report of interaction `k`, recorded and never sent: it claims nothing.
+#[verus_verify(external_body)]
+fn never_sent(interactions: &[Interaction], k: usize) -> String {
+    interactions.get(k).map_or_else(
+        String::new,
+        |want| format!("{} {} was recorded and never sent", want.request.method, want.request.url),
+    )
+}
+
+/// What a request was compared with, when it differed.
+#[verus_verify]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mismatch {
+    /// The request's place in the run (0-based).
+    pub index: usize,
+    /// What differs.
+    pub detail: String,
+}
+
+/// `len` flags, all clear.
+#[verus_spec(r => ensures r.len() == len, forall|c: int| 0 <= c < len ==> !#[trigger] r@[c])]
+fn falses(len: usize) -> Vec<bool> {
+    let mut r: Vec<bool> = Vec::with_capacity(len);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            r.len() <= len,
+            forall|c: int| 0 <= c < r.len() ==> !#[trigger] r@[c],
+        decreases len - r.len(),
+    ))]
+    while r.len() < len {
+        r.push(false);
+    }
+    r
+}
+
+/// Which interactions a client may leave out.
+#[verus_spec(r =>
+    ensures
+        reads_optional(interactions.len() as int, optional_of(interactions@), r@),
+)]
+fn optionals(interactions: &[Interaction]) -> Vec<bool> {
+    let len = interactions.len();
+    let mut r: Vec<bool> = Vec::with_capacity(len);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == interactions.len(),
+            r.len() <= len,
+            forall|k: int| 0 <= k < r.len() ==> #[trigger] r@[k] == optional_spec(interactions@, k),
+        decreases len - r.len(),
+    ))]
+    while r.len() < len {
+        let k = r.len();
+        r.push(optional_at(interactions, k));
+    }
+    r
+}
+
+/// Which interactions request `i` is.
+#[verus_spec(r =>
+    requires
+        i < actual.len(),
+    ensures
+        reads_same(interactions.len() as int, same_of(interactions@, actual@), i as int, r@),
+)]
+fn same_row(interactions: &[Interaction], actual: &[cassette::Request], i: usize) -> Vec<bool> {
+    let len = interactions.len();
+    let mut r: Vec<bool> = Vec::with_capacity(len);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == interactions.len(),
+            i < actual.len(),
+            r.len() <= len,
+            forall|k: int|
+                0 <= k < r.len() ==> #[trigger] r@[k] == same_spec(interactions@, actual@, i as int, k),
+        decreases len - r.len(),
+    ))]
+    while r.len() < len {
+        let k = r.len();
+        r.push(same_at(interactions, actual, i, k));
+    }
+    r
+}
+
+/// The interaction after `c` in the cycle.
+#[verus_spec(r =>
+    requires
+        c < len,
+    ensures
+        r < len,
+        pred(len as int, r as int) == c,
+)]
+fn next_class(c: usize, len: usize) -> usize {
+    if c + 1 == len {
+        0
+    } else {
+        c + 1
+    }
+}
+
+/// Position `k + t` of the cycle, for `k` and `t` below `len`, as an interaction.
+#[verus_spec(c =>
+    requires
+        k < len,
+        t < len,
+    ensures
+        c < len,
+        c as int == (k + t) % (len as int),
+)]
+fn wrap(k: usize, t: usize, len: usize) -> usize {
+    if t < len - k {
+        proof! {
+            lemma_small_mod((k + t) as nat, len as nat);
+        }
+        k + t
+    } else {
+        proof! {
+            lemma_mod_multiples_vanish(1, k + t - len, len as int);
+            lemma_small_mod((k + t - len) as nat, len as nat);
+        }
+        t - (len - k)
+    }
+}
+
+/// Marks in `hits` each interaction the request flagged by `row` can land on looking from
+/// interaction `k`: on, while the interactions passed over are optional, for one cycle at most.
+#[verus_spec(
+    requires
+        0 < opt.len(),
+        row.len() == opt.len(),
+        old(hits).len() == opt.len(),
+        k < opt.len(),
+    ensures
+        final(hits).len() == opt.len(),
+        forall|c: int|
+            0 <= c < opt.len() ==> #[trigger] final(hits)@[c] == (old(hits)@[c] || lands_from(
+                opt@,
+                row@,
+                k as int,
+                c,
+            )),
+)]
+fn walk(opt: &[bool], row: &[bool], k: usize, hits: &mut Vec<bool>) {
+    let len = opt.len();
+    proof_decl! { let ghost l = len as int; }
+    proof_decl! { let ghost start = old(hits)@; }
+    let mut t: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 < len == opt.len() == row.len() == hits.len(),
+            l == len,
+            k < len,
+            t <= len,
+            start.len() == len,
+            start == old(hits)@,
+            run(opt@, k as int, t as int),
+            forall|c: int|
+                0 <= c < len ==> #[trigger] hits@[c] == (start[c] || exists|t2: int|
+                    0 <= t2 < t && #[trigger] lands_by(opt@, row@, k as int, t2, c)),
+        decreases len - t,
+    ))]
+    while t < len {
+        let c = wrap(k, t, len);
+        proof_decl! { let ghost before = hits@; }
+        if row[c] {
+            hits.set(c, true);
+        }
+        proof! {
+            assert forall|c2: int| 0 <= c2 < len implies #[trigger] hits@[c2] == (start[c2] || exists|
+                t2: int,
+            | 0 <= t2 < t + 1 && #[trigger] lands_by(opt@, row@, k as int, t2, c2)) by {
+                assert(lands_by(opt@, row@, k as int, t as int, c2) == (row@[c as int] && c2
+                    == c));
+                if exists|t2: int|
+                    0 <= t2 < t + 1 && #[trigger] lands_by(opt@, row@, k as int, t2, c2) {
+                    let t2 = choose|t2: int|
+                        0 <= t2 < t + 1 && #[trigger] lands_by(opt@, row@, k as int, t2, c2);
+                    if t2 < t {
+                        assert(before[c2]);
+                    }
+                }
+            }
+        }
+        if !opt[c] {
+            proof! {
+                assert(!skips(opt@, k + t));
+                assert forall|c2: int| 0 <= c2 < len implies #[trigger] hits@[c2] == (start[c2]
+                    || lands_from(opt@, row@, k as int, c2)) by {
+                    if lands_from(opt@, row@, k as int, c2) {
+                        let t2 = choose|t2: int| #[trigger] lands_by(opt@, row@, k as int, t2, c2);
+                        if t2 > t {
+                            assert(skips(opt@, k + t));
+                        }
+                        assert(0 <= t2 < t + 1);
+                    }
+                }
+                assert forall|c2: int| 0 <= c2 < len implies #[trigger] hits@[c2] == (old(
+                    hits,
+                )@[c2] || lands_from(opt@, row@, k as int, c2)) by {
+                    assert(start[c2] == old(hits)@[c2]);
+                }
+            }
+            return;
+        }
+        proof! {
+            assert(skips(opt@, k + t));
+            assert forall|p: int| k <= p < k + t + 1 implies #[trigger] skips(opt@, p) by {
+                if p < k + t {
+                    assert(skips(opt@, p));
+                }
+            }
+        }
+        t += 1;
+    }
+    proof! {
+        assert forall|c2: int| 0 <= c2 < len implies #[trigger] hits@[c2] == (start[c2]
+            || lands_from(opt@, row@, k as int, c2)) by {
+            if lands_from(opt@, row@, k as int, c2) {
+                let t2 = choose|t2: int| #[trigger] lands_by(opt@, row@, k as int, t2, c2);
+                assert(0 <= t2 < t);
+            }
+        }
+    };
+}
+
+/// The interactions the request flagged by `row` can land on, from what the requests before it
+/// can have landed on (`last`, or nothing when `fresh`).
+#[verus_spec(hits =>
+    requires
+        0 < opt.len(),
+        row.len() == opt.len(),
+        last.len() == opt.len(),
+    ensures
+        hits.len() == opt.len(),
+        forall|c: int| 0 <= c < opt.len() ==> #[trigger] hits@[c] == hit(opt@, row@, last@, fresh, c),
+)]
+fn advance(opt: &[bool], row: &[bool], last: &[bool], fresh: bool) -> Vec<bool> {
+    let len = opt.len();
+    let mut hits = falses(len);
+    let mut k: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 < len == opt.len() == row.len() == last.len() == hits.len(),
+            k <= len,
+            forall|c: int|
+                0 <= c < len ==> #[trigger] hits@[c] == exists|k2: int|
+                    0 <= k2 < k && #[trigger] source(last@, fresh, k2) && lands_from(opt@, row@, k2, c),
+        decreases len - k,
+    ))]
+    while k < len {
+        let from = if fresh {
+            k == 0
+        } else {
+            last[if k == 0 {
+                len - 1
+            } else {
+                k - 1
+            }]
+        };
+        proof! { assert(from == source(last@, fresh, k as int)); }
+        proof_decl! { let ghost before = hits@; }
+        if from {
+            walk(opt, row, k, &mut hits);
+        }
+        proof! {
+            assert forall|c: int| 0 <= c < len implies #[trigger] hits@[c] == exists|k2: int|
+                0 <= k2 < k + 1 && #[trigger] source(last@, fresh, k2) && lands_from(
+                    opt@,
+                    row@,
+                    k2,
+                    c,
+                ) by {
+                if exists|k2: int|
+                    0 <= k2 < k + 1 && #[trigger] source(last@, fresh, k2) && lands_from(
+                        opt@,
+                        row@,
+                        k2,
+                        c,
+                    ) {
+                    let k2 = choose|k2: int|
+                        0 <= k2 < k + 1 && #[trigger] source(last@, fresh, k2) && lands_from(
+                            opt@,
+                            row@,
+                            k2,
+                            c,
+                        );
+                    if k2 < k {
+                        assert(before[c]);
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+    proof! {
+        assert forall|c: int|
+            0 <= c < len implies #[trigger] hits@[c] == hit(opt@, row@, last@, fresh, c) by {
+            if hit(opt@, row@, last@, fresh, c) {
+                let k2 = choose|k2: int|
+                    0 <= k2 < opt.len() && #[trigger] source(last@, fresh, k2) && lands_from(
+                        opt@,
+                        row@,
+                        k2,
+                        c,
+                    );
+                assert(0 <= k2 < k);
+            }
+        }
+    }
+    hits
+}
+
+/// The flagged interaction nearest after `from`, going round the cycle: `None` when none is.
+#[verus_spec(r =>
+    requires
+        from < hits.len(),
+    ensures
+        r is Some ==> r->Some_0 < hits.len() && hits@[r->Some_0 as int] && forall|c: int|
+            0 <= c < hits.len() && #[trigger] hits@[c] ==> dist(
+                hits.len() as int,
+                from as int,
+                r->Some_0 as int,
+            ) <= dist(hits.len() as int, from as int, c),
+        r is None ==> forall|c: int| 0 <= c < hits.len() ==> !#[trigger] hits@[c],
+)]
+fn earliest(hits: &[bool], from: usize) -> Option<usize> {
+    let len = hits.len();
+    let mut t: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == hits.len(),
+            from < len,
+            t <= len,
+            forall|c: int|
+                0 <= c < len && dist(len as int, from as int, c) < t ==> !#[trigger] hits@[c],
+        decreases len - t,
+    ))]
+    while t < len {
+        let c = if t < len - from {
+            from + t
+        } else {
+            t - (len - from)
+        };
+        proof! { assert(dist(len as int, from as int, c as int) == t); }
+        if hits[c] {
+            return Some(c);
+        }
+        t += 1;
+    }
+    None
+}
+
+/// The first interaction from `from` on, round the cycle, that a client may not leave out.
+#[verus_spec(r => requires from < opt.len(), ensures r is Some ==> r->Some_0 < opt.len())]
+fn first_due(opt: &[bool], from: usize) -> Option<usize> {
+    let len = opt.len();
+    let mut t: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == opt.len(),
+            from < len,
+            t <= len,
+        decreases len - t,
+    ))]
+    while t < len {
+        let c = wrap(from, t, len);
+        if !opt[c] {
+            return Some(c);
+        }
+        t += 1;
+    }
+    None
+}
+
+/// Where the optional interactions at the end of the cycle begin: every one from `r` on is
+/// optional, and the one before `r` is not.
+#[verus_spec(r =>
+    ensures
+        r <= opt.len(),
+        forall|j: int| r <= j < opt.len() ==> #[trigger] opt@[j],
+        r > 0 ==> !opt@[r - 1],
+)]
+fn settled(opt: &[bool]) -> usize {
+    let mut r = opt.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            r <= opt.len(),
+            forall|j: int| r <= j < opt.len() ==> #[trigger] opt@[j],
+        decreases r,
+    ))]
+    while r > 0 && opt[r - 1] {
+        r -= 1;
+    }
+    r
+}
+
+/// Whether the requests so far are whole passes (`accepts`).
+#[verus_spec(r =>
+    requires
+        0 < opt.len(),
+        last.len() == opt.len(),
+    ensures
+        r == accepts(opt@, last@, fresh),
+)]
+fn accepted(opt: &[bool], last: &[bool], fresh: bool) -> bool {
+    let len = opt.len();
+    let lo = settled(opt);
+    proof_decl! { let ghost l = len as int; }
+    proof! {
+        assert forall|k: int| 0 <= k < l implies #[trigger] done(opt@, fresh, k) == (due(
+            l,
+            fresh,
+            k,
+        ) >= lo) by {
+            if due(l, fresh, k) < lo {
+                assert(!opt@[lo - 1]);
+            }
+        }
+    }
+    if fresh {
+        proof! {
+            if accepts(opt@, last@, fresh) {
+                let k = choose|k: int|
+                    0 <= k < opt.len() && #[trigger] source(last@, fresh, k) && done(opt@, fresh, k);
+                assert(k == 0);
+            }
+            if lo == 0 {
+                assert(source(last@, fresh, 0));
+                assert(done(opt@, fresh, 0));
+            }
+        }
+        return lo == 0;
+    }
+    let mut c: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 < len == opt.len() == last.len(),
+            l == len,
+            !fresh,
+            lo <= len,
+            c <= len,
+            forall|k: int| 0 <= k < l ==> #[trigger] done(opt@, fresh, k) == (due(l, fresh, k) >= lo),
+            forall|k: int|
+                0 <= k < len && pred(l, k) < c ==> !(#[trigger] source(last@, fresh, k) && done(
+                    opt@,
+                    fresh,
+                    k,
+                )),
+        decreases len - c,
+    ))]
+    while c < len {
+        let k = next_class(c, len);
+        if last[c] && (k == 0 || k >= lo) {
+            proof! {
+                assert(source(last@, fresh, k as int));
+                assert(done(opt@, fresh, k as int));
+            }
+            return true;
+        }
+        proof! {
+            assert forall|k2: int|
+                0 <= k2 < len && pred(l, k2) < c + 1 implies !(#[trigger] source(last@, fresh, k2) && done(
+                opt@,
+                fresh,
+                k2,
+            )) by {
+                if pred(l, k2) == c {
+                    assert(k2 == k);
+                }
+            }
+        }
+        c += 1;
+    }
+    proof! {
+        if accepts(opt@, last@, fresh) {
+            let k = choose|k: int|
+                0 <= k < opt.len() && #[trigger] source(last@, fresh, k) && done(opt@, fresh, k);
+            assert(pred(l, k) < c);
+        }
+    }
+    false
+}
+
+/// Where a replay is in its cassette's cycle: what the requests served so far can have landed
+/// on (`last`; nothing when `fresh`), and the interaction after the last one served (`from`).
+#[verus_verify]
+pub(crate) struct Turn {
+    /// The interactions the last request served can have landed on.
+    pub(crate) last: Vec<bool>,
+    /// No request served yet.
+    pub(crate) fresh: bool,
+    /// The interaction after the last one served.
+    pub(crate) from: usize,
+}
+
+#[verus_verify]
+impl Turn {
+    /// No request served yet, on a cassette of `len` interactions.
+    #[verus_spec(r => ensures r.last.len() == len, r.fresh, r.from == 0)]
+    pub(crate) fn new(len: usize) -> Turn {
+        Turn { last: falses(len), fresh: true, from: 0 }
+    }
+
+    /// The interaction that answers a request, which is the interactions `row` flags (`opt`:
+    /// the optional ones): of those it can land on, from anything the requests served so far
+    /// can have landed on, the nearest after the last one served. The turn moves on to all of
+    /// them. `None`, the turn as it was, when it can land on none, or the flags are not one
+    /// per interaction.
+    #[verus_spec(r =>
+        ensures
+            r is None ==> final(self).last@ == old(self).last@ && final(self).fresh == old(self).fresh
+                && final(self).from == old(self).from,
+            0 < opt.len() && row.len() == opt.len() && old(self).last.len() == opt.len() && old(
+                self,
+            ).from < opt.len() ==> ((r is None) == forall|c: int|
+                0 <= c < opt.len() ==> !#[trigger] hit(
+                    opt@,
+                    row@,
+                    old(self).last@,
+                    old(self).fresh,
+                    c,
+                )),
+            r is Some ==> {
+                let c = r->Some_0 as int;
+                &&& c < opt.len()
+                &&& hit(opt@, row@, old(self).last@, old(self).fresh, c)
+                &&& forall|c2: int|
+                    0 <= c2 < opt.len() && #[trigger] hit(
+                        opt@,
+                        row@,
+                        old(self).last@,
+                        old(self).fresh,
+                        c2,
+                    ) ==> dist(opt.len() as int, old(self).from as int, c) <= dist(
+                        opt.len() as int,
+                        old(self).from as int,
+                        c2,
+                    )
+                &&& forall|c2: int|
+                    0 <= c2 < opt.len() ==> #[trigger] final(self).last@[c2] == hit(
+                        opt@,
+                        row@,
+                        old(self).last@,
+                        old(self).fresh,
+                        c2,
+                    )
+                &&& !final(self).fresh
+                &&& pred(opt.len() as int, final(self).from as int) == c
+            },
+    )]
+    pub(crate) fn serve(&mut self, opt: &[bool], row: &[bool]) -> Option<usize> {
+        let len = opt.len();
+        if len == 0 || row.len() != len || self.last.len() != len || self.from >= len {
+            return None;
+        }
+        let hits = advance(opt, row, &self.last, self.fresh);
+        proof! {
+            assert forall|c: int| 0 <= c < len implies #[trigger] hit(
+                opt@,
+                row@,
+                old(self).last@,
+                old(self).fresh,
+                c,
+            ) == hits@[c] by {}
+        }
+        match earliest(&hits, self.from) {
+            Some(c) => {
+                self.last = hits;
+                self.fresh = false;
+                self.from = next_class(c, len);
+                Some(c)
+            },
+            None => None,
+        }
+    }
+}
+
+/// Every difference between *actual* and *interactions* played as many whole times as *actual*
+/// needs (at least once), the optional interactions ([`optional`]) left out wherever an
+/// alignment needs: none exactly when the requests are whole passes of the recording, in order,
+/// with only optional interactions left out (`passes`, proved). Each request is followed against
+/// every interaction the requests before it can have landed on; one that can land on none is a
+/// difference, reported against the first interaction due, and the replay goes on from there. An
+/// interaction due at the end that was never sent is a difference too.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the loop's invariant and its proof: the code itself is a few dozen lines"
+)]
+#[verus_spec(r =>
+    ensures
+        (r.len() == 0) == passes(
+            interactions.len() as int,
+            actual.len() as int,
+            same_of(interactions@, actual@),
+            optional_of(interactions@),
+        ),
+)]
+pub fn verify(interactions: &[Interaction], actual: &[cassette::Request]) -> Vec<Mismatch> {
+    let len = interactions.len();
+    let n = actual.len();
+    proof_decl! { let ghost l = len as int; }
+    proof_decl! { let ghost m = same_of(interactions@, actual@); }
+    proof_decl! { let ghost o = optional_of(interactions@); }
+    let mut mismatches: Vec<Mismatch> = Vec::new();
+    if len == 0 {
+        let mut i: usize = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= n,
+                mismatches.len() == i,
+            decreases n - i,
+        ))]
+        while i < n {
+            mismatches.push(Mismatch { index: i, detail: unexpected(actual, i) });
+            i += 1;
+        }
+        proof! {
+            if n == 0 {
+                assert(aligned(l, 0, m, o, Seq::empty()));
+            }
+        }
+        return mismatches;
+    }
+    let opt = optionals(interactions);
+    let mut last = falses(len);
+    let mut fresh = true;
+    let mut from: usize = 0;
+    proof_decl! { let ghost mut failed = false; }
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 < len == interactions.len() == opt.len() == last.len(),
+            l == len,
+            n == actual.len(),
+            m == same_of(interactions@, actual@),
+            o == optional_of(interactions@),
+            i <= n,
+            from < len,
+            reads_optional(l, o, opt@),
+            failed ==> mismatches.len() > 0,
+            !failed ==> mismatches.len() == 0 && state(l, m, o, i as int, last@, fresh) && source(
+                last@,
+                fresh,
+                from as int,
+            ),
+            passes(l, n as int, m, o) ==> !failed,
+        decreases n - i,
+    ))]
+    while i < n {
+        let row = same_row(interactions, actual, i);
+        let hits = advance(&opt, &row, &last, fresh);
+        proof! {
+            if !failed {
+                assert forall|c: int| 0 <= c < l implies #[trigger] hits@[c] == class_landed(
+                    l,
+                    m,
+                    o,
+                    i + 1,
+                    c,
+                ) by {
+                    lemma_step(l, m, o, i as int, opt@, row@, last@, fresh, c);
+                }
+            }
+        }
+        match earliest(&hits, from) {
+            Some(c) => {
+                last = hits;
+                fresh = false;
+                from = next_class(c, len);
+            },
+            None => {
+                proof! {
+                    if passes(l, n as int, m, o) {
+                        let pos = choose|pos: Seq<int>| #[trigger] aligned(l, n as int, m, o, pos);
+                        lemma_take(l, m, o, n as int, pos, i + 1);
+                        lemma_start_nonneg(l, m, o, n as int, pos, i as int);
+                        let q = pos[i as int];
+                        assert(pos.take(i + 1)[i as int] == q);
+                        assert(landed_at(l, m, o, i + 1, q));
+                        lemma_mod_bound(q, l);
+                        assert(class_landed(l, m, o, i + 1, q % l));
+                        assert(hits@[q % l]);
+                    }
+                }
+                proof! {
+                    failed = true;
+                }
+                match first_due(&opt, from) {
+                    Some(c) => {
+                        mismatches.push(
+                            Mismatch { index: i, detail: differs(interactions, actual, c, i) },
+                        );
+                        last = falses(len);
+                        last.set(c, true);
+                        fresh = false;
+                        from = next_class(c, len);
+                    },
+                    None => {
+                        mismatches.push(Mismatch { index: i, detail: unexpected(actual, i) });
+                    },
+                }
+            },
+        }
+        i += 1;
+    }
+    proof! {
+        if !failed {
+            lemma_accepts(l, m, o, n as int, opt@, last@, fresh);
+        }
+    }
+    if !accepted(&opt, &last, fresh) {
+        let start = if fresh {
+            0
+        } else if from == 0 {
+            len
+        } else {
+            from
+        };
+        proof! { assert(start == due(l, fresh, from as int)); }
+        proof_decl! { let ghost before = mismatches.len(); }
+        let mut j = start;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                len == opt.len(),
+                start <= j <= len,
+                before <= mismatches.len(),
+                (exists|j2: int| start <= j2 < j && !#[trigger] opt@[j2]) ==> mismatches.len() > 0,
+            decreases len - j,
+        ))]
+        while j < len {
+            if !opt[j] {
+                mismatches.push(
+                    Mismatch {
+                        index: n.saturating_add(j - start),
+                        detail: never_sent(interactions, j),
+                    },
+                );
+            }
+            j += 1;
+        }
+        proof! {
+            if !failed {
+                assert(!done(opt@, fresh, from as int));
+                let j2 = choose|j2: int| due(l, fresh, from as int) <= j2 < l && !#[trigger] opt@[j2];
+                assert(start <= j2 < j && !opt@[j2]);
+            }
+        };
+    }
+    mismatches
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 // The alignment, proved (#2636). A request is compared with the cassette's interactions through
@@ -332,66 +1126,6 @@ pub open spec fn same_of(
 /// `optional_spec` of a recording, as the predicate the alignment reads.
 pub open spec fn optional_of(interactions: Seq<Interaction>) -> spec_fn(int) -> bool {
     |k: int| optional_spec(interactions, k)
-}
-
-/// Whether request `i` is interaction `k`. Trusted: it is `same_spec`.
-#[verifier::external_body]
-fn same_at(interactions: &[Interaction], actual: &[cassette::Request], i: usize, k: usize) -> (r:
-    bool)
-    requires
-        i < actual.len(),
-        k < interactions.len(),
-    ensures
-        r == same_spec(interactions@, actual@, i as int, k as int),
-{
-    differences(&interactions[k].request, &actual[i]).is_none()
-}
-
-/// Whether a client may leave out interaction `k`. Trusted: it is `optional_spec`.
-#[verifier::external_body]
-fn optional_at(interactions: &[Interaction], k: usize) -> (r: bool)
-    requires
-        k < interactions.len(),
-    ensures
-        r == optional_spec(interactions@, k as int),
-{
-    optional(interactions, k)
-}
-
-/// What differs between interaction `k` and request `i`, for a report: it claims nothing.
-#[verifier::external_body]
-fn differs(interactions: &[Interaction], actual: &[cassette::Request], k: usize, i: usize) -> String {
-    match (interactions.get(k), actual.get(i)) {
-        (Some(want), Some(got)) => differences(&want.request, got).unwrap_or_default(),
-        _ => String::new(),
-    }
-}
-
-/// The report of request `i`, which no interaction can be: it claims nothing.
-#[verifier::external_body]
-fn unexpected(actual: &[cassette::Request], i: usize) -> String {
-    actual.get(i).map_or_else(
-        String::new,
-        |got| format!("{} {} was sent and is not in the cassette", got.method, got.url),
-    )
-}
-
-/// The report of interaction `k`, recorded and never sent: it claims nothing.
-#[verifier::external_body]
-fn never_sent(interactions: &[Interaction], k: usize) -> String {
-    interactions.get(k).map_or_else(
-        String::new,
-        |want| format!("{} {} was recorded and never sent", want.request.method, want.request.url),
-    )
-}
-
-/// What a request was compared with, when it differed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mismatch {
-    /// The request's place in the run (0-based).
-    pub index: usize,
-    /// What differs.
-    pub detail: String,
 }
 
 /// Position `p` may be passed over: interaction `p % len` is optional.
@@ -1026,723 +1760,6 @@ proof fn lemma_accepts(
         }
         assert(aligned(len, n, same, optional, pos));
     }
-}
-
-/// `len` flags, all clear.
-fn falses(len: usize) -> (r: Vec<bool>)
-    ensures
-        r.len() == len,
-        forall|c: int| 0 <= c < len ==> !#[trigger] r@[c],
-{
-    let mut r: Vec<bool> = Vec::with_capacity(len);
-    while r.len() < len
-        invariant
-            r.len() <= len,
-            forall|c: int| 0 <= c < r.len() ==> !#[trigger] r@[c],
-        decreases len - r.len(),
-    {
-        r.push(false);
-    }
-    r
-}
-
-/// Which interactions a client may leave out.
-fn optionals(interactions: &[Interaction]) -> (r: Vec<bool>)
-    ensures
-        reads_optional(interactions.len() as int, optional_of(interactions@), r@),
-{
-    let len = interactions.len();
-    let mut r: Vec<bool> = Vec::with_capacity(len);
-    while r.len() < len
-        invariant
-            len == interactions.len(),
-            r.len() <= len,
-            forall|k: int| 0 <= k < r.len() ==> #[trigger] r@[k] == optional_spec(interactions@, k),
-        decreases len - r.len(),
-    {
-        let k = r.len();
-        r.push(optional_at(interactions, k));
-    }
-    r
-}
-
-/// Which interactions request `i` is.
-fn same_row(interactions: &[Interaction], actual: &[cassette::Request], i: usize) -> (r: Vec<bool>)
-    requires
-        i < actual.len(),
-    ensures
-        reads_same(interactions.len() as int, same_of(interactions@, actual@), i as int, r@),
-{
-    let len = interactions.len();
-    let mut r: Vec<bool> = Vec::with_capacity(len);
-    while r.len() < len
-        invariant
-            len == interactions.len(),
-            i < actual.len(),
-            r.len() <= len,
-            forall|k: int|
-                0 <= k < r.len() ==> #[trigger] r@[k] == same_spec(interactions@, actual@, i as int, k),
-        decreases len - r.len(),
-    {
-        let k = r.len();
-        r.push(same_at(interactions, actual, i, k));
-    }
-    r
-}
-
-/// The interaction after `c` in the cycle.
-fn next_class(c: usize, len: usize) -> (r: usize)
-    requires
-        c < len,
-    ensures
-        r < len,
-        pred(len as int, r as int) == c,
-{
-    if c + 1 == len {
-        0
-    } else {
-        c + 1
-    }
-}
-
-/// Position `k + t` of the cycle, for `k` and `t` below `len`, as an interaction.
-fn wrap(k: usize, t: usize, len: usize) -> (c: usize)
-    requires
-        k < len,
-        t < len,
-    ensures
-        c < len,
-        c as int == (k + t) % (len as int),
-{
-    if t < len - k {
-        proof {
-            lemma_small_mod((k + t) as nat, len as nat);
-        }
-        k + t
-    } else {
-        proof {
-            lemma_mod_multiples_vanish(1, k + t - len, len as int);
-            lemma_small_mod((k + t - len) as nat, len as nat);
-        }
-        t - (len - k)
-    }
-}
-
-/// Marks in `hits` each interaction the request flagged by `row` can land on looking from
-/// interaction `k`: on, while the interactions passed over are optional, for one cycle at most.
-fn walk(opt: &[bool], row: &[bool], k: usize, hits: &mut Vec<bool>)
-    requires
-        0 < opt.len(),
-        row.len() == opt.len(),
-        old(hits).len() == opt.len(),
-        k < opt.len(),
-    ensures
-        final(hits).len() == opt.len(),
-        forall|c: int|
-            0 <= c < opt.len() ==> #[trigger] final(hits)@[c] == (old(hits)@[c] || lands_from(
-                opt@,
-                row@,
-                k as int,
-                c,
-            )),
-{
-    let len = opt.len();
-    let ghost l = len as int;
-    let ghost start = old(hits)@;
-    let mut t: usize = 0;
-    while t < len
-        invariant
-            0 < len == opt.len() == row.len() == hits.len(),
-            l == len,
-            k < len,
-            t <= len,
-            start.len() == len,
-            start == old(hits)@,
-            run(opt@, k as int, t as int),
-            forall|c: int|
-                0 <= c < len ==> #[trigger] hits@[c] == (start[c] || exists|t2: int|
-                    0 <= t2 < t && #[trigger] lands_by(opt@, row@, k as int, t2, c)),
-        decreases len - t,
-    {
-        let c = wrap(k, t, len);
-        let ghost before = hits@;
-        if row[c] {
-            hits.set(c, true);
-        }
-        proof {
-            assert forall|c2: int| 0 <= c2 < len implies #[trigger] hits@[c2] == (start[c2] || exists|
-                t2: int,
-            | 0 <= t2 < t + 1 && #[trigger] lands_by(opt@, row@, k as int, t2, c2)) by {
-                assert(lands_by(opt@, row@, k as int, t as int, c2) == (row@[c as int] && c2
-                    == c));
-                if exists|t2: int|
-                    0 <= t2 < t + 1 && #[trigger] lands_by(opt@, row@, k as int, t2, c2) {
-                    let t2 = choose|t2: int|
-                        0 <= t2 < t + 1 && #[trigger] lands_by(opt@, row@, k as int, t2, c2);
-                    if t2 < t {
-                        assert(before[c2]);
-                    }
-                }
-            }
-        }
-        if !opt[c] {
-            proof {
-                assert(!skips(opt@, k + t));
-                assert forall|c2: int| 0 <= c2 < len implies #[trigger] hits@[c2] == (start[c2]
-                    || lands_from(opt@, row@, k as int, c2)) by {
-                    if lands_from(opt@, row@, k as int, c2) {
-                        let t2 = choose|t2: int| #[trigger] lands_by(opt@, row@, k as int, t2, c2);
-                        if t2 > t {
-                            assert(skips(opt@, k + t));
-                        }
-                        assert(0 <= t2 < t + 1);
-                    }
-                }
-                assert forall|c2: int| 0 <= c2 < len implies #[trigger] hits@[c2] == (old(
-                    hits,
-                )@[c2] || lands_from(opt@, row@, k as int, c2)) by {
-                    assert(start[c2] == old(hits)@[c2]);
-                }
-            }
-            return;
-        }
-        proof {
-            assert(skips(opt@, k + t));
-            assert forall|p: int| k <= p < k + t + 1 implies #[trigger] skips(opt@, p) by {
-                if p < k + t {
-                    assert(skips(opt@, p));
-                }
-            }
-        }
-        t += 1;
-    }
-    proof {
-        assert forall|c2: int| 0 <= c2 < len implies #[trigger] hits@[c2] == (start[c2]
-            || lands_from(opt@, row@, k as int, c2)) by {
-            if lands_from(opt@, row@, k as int, c2) {
-                let t2 = choose|t2: int| #[trigger] lands_by(opt@, row@, k as int, t2, c2);
-                assert(0 <= t2 < t);
-            }
-        }
-    };
-}
-
-/// The interactions the request flagged by `row` can land on, from what the requests before it
-/// can have landed on (`last`, or nothing when `fresh`).
-fn advance(opt: &[bool], row: &[bool], last: &[bool], fresh: bool) -> (hits: Vec<bool>)
-    requires
-        0 < opt.len(),
-        row.len() == opt.len(),
-        last.len() == opt.len(),
-    ensures
-        hits.len() == opt.len(),
-        forall|c: int| 0 <= c < opt.len() ==> #[trigger] hits@[c] == hit(opt@, row@, last@, fresh, c),
-{
-    let len = opt.len();
-    let mut hits = falses(len);
-    let mut k: usize = 0;
-    while k < len
-        invariant
-            0 < len == opt.len() == row.len() == last.len() == hits.len(),
-            k <= len,
-            forall|c: int|
-                0 <= c < len ==> #[trigger] hits@[c] == exists|k2: int|
-                    0 <= k2 < k && #[trigger] source(last@, fresh, k2) && lands_from(opt@, row@, k2, c),
-        decreases len - k,
-    {
-        let from = if fresh {
-            k == 0
-        } else {
-            last[if k == 0 {
-                len - 1
-            } else {
-                k - 1
-            }]
-        };
-        assert(from == source(last@, fresh, k as int));
-        let ghost before = hits@;
-        if from {
-            walk(opt, row, k, &mut hits);
-        }
-        proof {
-            assert forall|c: int| 0 <= c < len implies #[trigger] hits@[c] == exists|k2: int|
-                0 <= k2 < k + 1 && #[trigger] source(last@, fresh, k2) && lands_from(
-                    opt@,
-                    row@,
-                    k2,
-                    c,
-                ) by {
-                if exists|k2: int|
-                    0 <= k2 < k + 1 && #[trigger] source(last@, fresh, k2) && lands_from(
-                        opt@,
-                        row@,
-                        k2,
-                        c,
-                    ) {
-                    let k2 = choose|k2: int|
-                        0 <= k2 < k + 1 && #[trigger] source(last@, fresh, k2) && lands_from(
-                            opt@,
-                            row@,
-                            k2,
-                            c,
-                        );
-                    if k2 < k {
-                        assert(before[c]);
-                    }
-                }
-            }
-        }
-        k += 1;
-    }
-    proof {
-        assert forall|c: int|
-            0 <= c < len implies #[trigger] hits@[c] == hit(opt@, row@, last@, fresh, c) by {
-            if hit(opt@, row@, last@, fresh, c) {
-                let k2 = choose|k2: int|
-                    0 <= k2 < opt.len() && #[trigger] source(last@, fresh, k2) && lands_from(
-                        opt@,
-                        row@,
-                        k2,
-                        c,
-                    );
-                assert(0 <= k2 < k);
-            }
-        }
-    }
-    hits
-}
-
-/// The flagged interaction nearest after `from`, going round the cycle: `None` when none is.
-fn earliest(hits: &[bool], from: usize) -> (r: Option<usize>)
-    requires
-        from < hits.len(),
-    ensures
-        r is Some ==> r->Some_0 < hits.len() && hits@[r->Some_0 as int] && forall|c: int|
-            0 <= c < hits.len() && #[trigger] hits@[c] ==> dist(
-                hits.len() as int,
-                from as int,
-                r->Some_0 as int,
-            ) <= dist(hits.len() as int, from as int, c),
-        r is None ==> forall|c: int| 0 <= c < hits.len() ==> !#[trigger] hits@[c],
-{
-    let len = hits.len();
-    let mut t: usize = 0;
-    while t < len
-        invariant
-            len == hits.len(),
-            from < len,
-            t <= len,
-            forall|c: int|
-                0 <= c < len && dist(len as int, from as int, c) < t ==> !#[trigger] hits@[c],
-        decreases len - t,
-    {
-        let c = if t < len - from {
-            from + t
-        } else {
-            t - (len - from)
-        };
-        assert(dist(len as int, from as int, c as int) == t);
-        if hits[c] {
-            return Some(c);
-        }
-        t += 1;
-    }
-    None
-}
-
-/// The first interaction from `from` on, round the cycle, that a client may not leave out.
-fn first_due(opt: &[bool], from: usize) -> (r: Option<usize>)
-    requires
-        from < opt.len(),
-    ensures
-        r is Some ==> r->Some_0 < opt.len(),
-{
-    let len = opt.len();
-    let mut t: usize = 0;
-    while t < len
-        invariant
-            len == opt.len(),
-            from < len,
-            t <= len,
-        decreases len - t,
-    {
-        let c = wrap(from, t, len);
-        if !opt[c] {
-            return Some(c);
-        }
-        t += 1;
-    }
-    None
-}
-
-/// Where the optional interactions at the end of the cycle begin: every one from `r` on is
-/// optional, and the one before `r` is not.
-fn settled(opt: &[bool]) -> (r: usize)
-    ensures
-        r <= opt.len(),
-        forall|j: int| r <= j < opt.len() ==> #[trigger] opt@[j],
-        r > 0 ==> !opt@[r - 1],
-{
-    let mut r = opt.len();
-    while r > 0 && opt[r - 1]
-        invariant
-            r <= opt.len(),
-            forall|j: int| r <= j < opt.len() ==> #[trigger] opt@[j],
-        decreases r,
-    {
-        r -= 1;
-    }
-    r
-}
-
-/// Whether the requests so far are whole passes (`accepts`).
-fn accepted(opt: &[bool], last: &[bool], fresh: bool) -> (r: bool)
-    requires
-        0 < opt.len(),
-        last.len() == opt.len(),
-    ensures
-        r == accepts(opt@, last@, fresh),
-{
-    let len = opt.len();
-    let lo = settled(opt);
-    let ghost l = len as int;
-    proof {
-        assert forall|k: int| 0 <= k < l implies #[trigger] done(opt@, fresh, k) == (due(
-            l,
-            fresh,
-            k,
-        ) >= lo) by {
-            if due(l, fresh, k) < lo {
-                assert(!opt@[lo - 1]);
-            }
-        }
-    }
-    if fresh {
-        proof {
-            if accepts(opt@, last@, fresh) {
-                let k = choose|k: int|
-                    0 <= k < opt.len() && #[trigger] source(last@, fresh, k) && done(opt@, fresh, k);
-                assert(k == 0);
-            }
-            if lo == 0 {
-                assert(source(last@, fresh, 0));
-                assert(done(opt@, fresh, 0));
-            }
-        }
-        return lo == 0;
-    }
-    let mut c: usize = 0;
-    while c < len
-        invariant
-            0 < len == opt.len() == last.len(),
-            l == len,
-            !fresh,
-            lo <= len,
-            c <= len,
-            forall|k: int| 0 <= k < l ==> #[trigger] done(opt@, fresh, k) == (due(l, fresh, k) >= lo),
-            forall|k: int|
-                0 <= k < len && pred(l, k) < c ==> !(#[trigger] source(last@, fresh, k) && done(
-                    opt@,
-                    fresh,
-                    k,
-                )),
-        decreases len - c,
-    {
-        let k = next_class(c, len);
-        if last[c] && (k == 0 || k >= lo) {
-            proof {
-                assert(source(last@, fresh, k as int));
-                assert(done(opt@, fresh, k as int));
-            }
-            return true;
-        }
-        proof {
-            assert forall|k2: int|
-                0 <= k2 < len && pred(l, k2) < c + 1 implies !(#[trigger] source(last@, fresh, k2) && done(
-                opt@,
-                fresh,
-                k2,
-            )) by {
-                if pred(l, k2) == c {
-                    assert(k2 == k);
-                }
-            }
-        }
-        c += 1;
-    }
-    proof {
-        if accepts(opt@, last@, fresh) {
-            let k = choose|k: int|
-                0 <= k < opt.len() && #[trigger] source(last@, fresh, k) && done(opt@, fresh, k);
-            assert(pred(l, k) < c);
-        }
-    }
-    false
-}
-
-/// Where a replay is in its cassette's cycle: what the requests served so far can have landed
-/// on (`last`; nothing when `fresh`), and the interaction after the last one served (`from`).
-pub(crate) struct Turn {
-    /// The interactions the last request served can have landed on.
-    pub(crate) last: Vec<bool>,
-    /// No request served yet.
-    pub(crate) fresh: bool,
-    /// The interaction after the last one served.
-    pub(crate) from: usize,
-}
-
-impl Turn {
-    /// No request served yet, on a cassette of `len` interactions.
-    pub(crate) fn new(len: usize) -> (r: Turn)
-        ensures
-            r.last.len() == len,
-            r.fresh,
-            r.from == 0,
-    {
-        Turn { last: falses(len), fresh: true, from: 0 }
-    }
-
-    /// The interaction that answers a request, which is the interactions `row` flags (`opt`:
-    /// the optional ones): of those it can land on, from anything the requests served so far
-    /// can have landed on, the nearest after the last one served. The turn moves on to all of
-    /// them. `None`, the turn as it was, when it can land on none, or the flags are not one
-    /// per interaction.
-    pub(crate) fn serve(&mut self, opt: &[bool], row: &[bool]) -> (r: Option<usize>)
-        ensures
-            r is None ==> final(self).last@ == old(self).last@ && final(self).fresh == old(self).fresh
-                && final(self).from == old(self).from,
-            0 < opt.len() && row.len() == opt.len() && old(self).last.len() == opt.len() && old(
-                self,
-            ).from < opt.len() ==> ((r is None) == forall|c: int|
-                0 <= c < opt.len() ==> !#[trigger] hit(
-                    opt@,
-                    row@,
-                    old(self).last@,
-                    old(self).fresh,
-                    c,
-                )),
-            r is Some ==> {
-                let c = r->Some_0 as int;
-                &&& c < opt.len()
-                &&& hit(opt@, row@, old(self).last@, old(self).fresh, c)
-                &&& forall|c2: int|
-                    0 <= c2 < opt.len() && #[trigger] hit(
-                        opt@,
-                        row@,
-                        old(self).last@,
-                        old(self).fresh,
-                        c2,
-                    ) ==> dist(opt.len() as int, old(self).from as int, c) <= dist(
-                        opt.len() as int,
-                        old(self).from as int,
-                        c2,
-                    )
-                &&& forall|c2: int|
-                    0 <= c2 < opt.len() ==> #[trigger] final(self).last@[c2] == hit(
-                        opt@,
-                        row@,
-                        old(self).last@,
-                        old(self).fresh,
-                        c2,
-                    )
-                &&& !final(self).fresh
-                &&& pred(opt.len() as int, final(self).from as int) == c
-            },
-    {
-        let len = opt.len();
-        if len == 0 || row.len() != len || self.last.len() != len || self.from >= len {
-            return None;
-        }
-        let hits = advance(opt, row, &self.last, self.fresh);
-        proof {
-            assert forall|c: int| 0 <= c < len implies #[trigger] hit(
-                opt@,
-                row@,
-                old(self).last@,
-                old(self).fresh,
-                c,
-            ) == hits@[c] by {}
-        }
-        match earliest(&hits, self.from) {
-            Some(c) => {
-                self.last = hits;
-                self.fresh = false;
-                self.from = next_class(c, len);
-                Some(c)
-            },
-            None => None,
-        }
-    }
-}
-
-/// Every difference between *actual* and *interactions* played as many whole times as *actual*
-/// needs (at least once), the optional interactions ([`optional`]) left out wherever an
-/// alignment needs: none exactly when the requests are whole passes of the recording, in order,
-/// with only optional interactions left out (`passes`, proved). Each request is followed against
-/// every interaction the requests before it can have landed on; one that can land on none is a
-/// difference, reported against the first interaction due, and the replay goes on from there. An
-/// interaction due at the end that was never sent is a difference too.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the loop's invariant and its proof: the code itself is a few dozen lines"
-)]
-pub fn verify(interactions: &[Interaction], actual: &[cassette::Request]) -> (r: Vec<Mismatch>)
-    ensures
-        (r.len() == 0) == passes(
-            interactions.len() as int,
-            actual.len() as int,
-            same_of(interactions@, actual@),
-            optional_of(interactions@),
-        ),
-{
-    let len = interactions.len();
-    let n = actual.len();
-    let ghost l = len as int;
-    let ghost m = same_of(interactions@, actual@);
-    let ghost o = optional_of(interactions@);
-    let mut mismatches: Vec<Mismatch> = Vec::new();
-    if len == 0 {
-        let mut i: usize = 0;
-        while i < n
-            invariant
-                i <= n,
-                mismatches.len() == i,
-            decreases n - i,
-        {
-            mismatches.push(Mismatch { index: i, detail: unexpected(actual, i) });
-            i += 1;
-        }
-        proof {
-            if n == 0 {
-                assert(aligned(l, 0, m, o, Seq::empty()));
-            }
-        }
-        return mismatches;
-    }
-    let opt = optionals(interactions);
-    let mut last = falses(len);
-    let mut fresh = true;
-    let mut from: usize = 0;
-    let ghost mut failed = false;
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            0 < len == interactions.len() == opt.len() == last.len(),
-            l == len,
-            n == actual.len(),
-            m == same_of(interactions@, actual@),
-            o == optional_of(interactions@),
-            i <= n,
-            from < len,
-            reads_optional(l, o, opt@),
-            failed ==> mismatches.len() > 0,
-            !failed ==> mismatches.len() == 0 && state(l, m, o, i as int, last@, fresh) && source(
-                last@,
-                fresh,
-                from as int,
-            ),
-            passes(l, n as int, m, o) ==> !failed,
-        decreases n - i,
-    {
-        let row = same_row(interactions, actual, i);
-        let hits = advance(&opt, &row, &last, fresh);
-        proof {
-            if !failed {
-                assert forall|c: int| 0 <= c < l implies #[trigger] hits@[c] == class_landed(
-                    l,
-                    m,
-                    o,
-                    i + 1,
-                    c,
-                ) by {
-                    lemma_step(l, m, o, i as int, opt@, row@, last@, fresh, c);
-                }
-            }
-        }
-        match earliest(&hits, from) {
-            Some(c) => {
-                last = hits;
-                fresh = false;
-                from = next_class(c, len);
-            },
-            None => {
-                proof {
-                    if passes(l, n as int, m, o) {
-                        let pos = choose|pos: Seq<int>| #[trigger] aligned(l, n as int, m, o, pos);
-                        lemma_take(l, m, o, n as int, pos, i + 1);
-                        lemma_start_nonneg(l, m, o, n as int, pos, i as int);
-                        let q = pos[i as int];
-                        assert(pos.take(i + 1)[i as int] == q);
-                        assert(landed_at(l, m, o, i + 1, q));
-                        lemma_mod_bound(q, l);
-                        assert(class_landed(l, m, o, i + 1, q % l));
-                        assert(hits@[q % l]);
-                    }
-                }
-                proof {
-                    failed = true;
-                }
-                match first_due(&opt, from) {
-                    Some(c) => {
-                        mismatches.push(
-                            Mismatch { index: i, detail: differs(interactions, actual, c, i) },
-                        );
-                        last = falses(len);
-                        last.set(c, true);
-                        fresh = false;
-                        from = next_class(c, len);
-                    },
-                    None => {
-                        mismatches.push(Mismatch { index: i, detail: unexpected(actual, i) });
-                    },
-                }
-            },
-        }
-        i += 1;
-    }
-    proof {
-        if !failed {
-            lemma_accepts(l, m, o, n as int, opt@, last@, fresh);
-        }
-    }
-    if !accepted(&opt, &last, fresh) {
-        let start = if fresh {
-            0
-        } else if from == 0 {
-            len
-        } else {
-            from
-        };
-        assert(start == due(l, fresh, from as int));
-        let ghost before = mismatches.len();
-        let mut j = start;
-        while j < len
-            invariant
-                len == opt.len(),
-                start <= j <= len,
-                before <= mismatches.len(),
-                (exists|j2: int| start <= j2 < j && !#[trigger] opt@[j2]) ==> mismatches.len() > 0,
-            decreases len - j,
-        {
-            if !opt[j] {
-                mismatches.push(
-                    Mismatch {
-                        index: n.saturating_add(j - start),
-                        detail: never_sent(interactions, j),
-                    },
-                );
-            }
-            j += 1;
-        }
-        proof {
-            if !failed {
-                assert(!done(opt@, fresh, from as int));
-                let j2 = choose|j2: int| due(l, fresh, from as int) <= j2 < l && !#[trigger] opt@[j2];
-                assert(start <= j2 < j && !opt@[j2]);
-            }
-        };
-    }
-    mismatches
 }
 
 } // verus!
