@@ -1,0 +1,95 @@
+//! The attributes the migration writes, and the ones it moves.
+
+use super::source::Source;
+use verus_syn::{Attribute, Meta};
+
+/// The widest line a one-line attribute may take.
+const WIDTH: usize = 100;
+
+/// What an attribute of a `verus!` item becomes.
+pub enum Kind {
+    /// A doc comment: stays where it is, and the new attributes follow it.
+    Doc,
+    /// Another attribute: stays.
+    Keep,
+    /// `#[verifier::name(args)]`, which `#[verus_verify(name(args))]` says.
+    Verify(String),
+    /// A `#[verifier::..]` or `#[verus::..]` attribute the tool cannot write
+    /// outside `verus!`.
+    Blocked(String),
+}
+
+/// Classifies one attribute.
+pub fn classify(source: &Source<'_>, attr: &Attribute) -> Kind {
+    let path = attr.path();
+    let names: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+    match names.first().map(String::as_str) {
+        Some("doc") if names.len() == 1 => Kind::Doc,
+        Some("verifier") if names.len() == 2 => match names[1].as_str() {
+            "external_body" | "spinoff_prover" => Kind::Verify(names[1].clone()),
+            "rlimit" => match &attr.meta {
+                Meta::List(list) => {
+                    let args = list.tokens.to_string().replace(' ', "");
+                    Kind::Verify(format!("rlimit({args})"))
+                }
+                _ => Kind::Blocked("#[verifier::rlimit] without an argument".into()),
+            },
+            other => Kind::Blocked(format!("#[verifier::{other}]")),
+        },
+        Some("verifier" | "verus") => {
+            Kind::Blocked(source.slice(&source.range(attr).unwrap_or(0..0)).into())
+        }
+        _ => Kind::Keep,
+    }
+}
+
+/// `#[verus_verify(a, b)]`, or `#[verus_verify]` for none.
+pub fn verus_verify(args: &[String]) -> String {
+    if args.is_empty() {
+        "#[verus_verify]".to_string()
+    } else {
+        format!("#[verus_verify({})]", args.join(", "))
+    }
+}
+
+/// An attribute holding a contract: `open` up to its arguments, `close`
+/// after them, the clauses `region` (the original lines, as written) and an
+/// optional leading pattern (`r =>`).
+///
+/// A short contract is one line; a longer one keeps its lines, each as it was
+/// indented, between the two ends.
+pub fn contract_attr(
+    open: &str,
+    close: &str,
+    pattern: Option<&str>,
+    region: &str,
+    indent: &str,
+) -> String {
+    let prefix = pattern.map_or(String::new(), |p| format!("{p} => "));
+    if let Some(compact) = compact(region) {
+        let line = format!("{open}{prefix}{compact}{close}");
+        if indent.len() + line.len() <= WIDTH {
+            return line;
+        }
+    }
+    let head = pattern.map_or(open.to_string(), |p| format!("{open}{p} =>"));
+    format!("{head}\n{region}\n{indent}{close}")
+}
+
+/// The clauses on one line: their lines joined by a space, no trailing comma;
+/// `None` when a comment would swallow the rest, or they are long.
+fn compact(region: &str) -> Option<String> {
+    if region.contains("//") || region.contains("/*") {
+        return None;
+    }
+    let lines: Vec<&str> = region
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.len() > 4 {
+        return None;
+    }
+    let joined = lines.join(" ");
+    Some(joined.strip_suffix(',').unwrap_or(&joined).to_string())
+}

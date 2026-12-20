@@ -144,6 +144,21 @@ enum Cmd {
     /// Exit status: 0 every crate and module is answered, 1 one is not, 2 it
     /// could not run.
     VerifyScope(xtask_verus::ScopeArgs),
+    /// Moves the exec code of a `verus!` block out, into plain Rust with
+    /// `#[verus_spec]` attributes (#4116).
+    ///
+    /// Each top-level `verus!` block of the files is parsed with
+    /// `verus_syn` and rewritten by the spans of what it parses, so comments
+    /// and layout stay: exec functions, structs, enums, constants and impls
+    /// move out as attributes, loop contracts as `cfg_attr` attributes, proof
+    /// blocks as `proof! { }`; ghost items stay in one `verus! { }` block
+    /// after the code, and anything the tool cannot write safely stays there
+    /// too and is reported. Check the result with `cargo xtask verify -p
+    /// <crate> --compare <rev>`. The driver is the package xtask-verus.
+    ///
+    /// Exit status: 0 everything moved or is ghost, 1 an item stayed that
+    /// could not be moved (the report says which and why), 2 usage error.
+    VerusMigrate(xtask_verus::migrate::MigrateArgs),
 }
 
 #[derive(Args)]
@@ -247,6 +262,7 @@ fn main() -> ExitCode {
         Cmd::FuzzFloors(args) => verdict("fuzz-floors", xtask::fuzz_floors::run(&args)),
         Cmd::Verify(args) => verdict("verify", xtask_verus::run(&args)),
         Cmd::VerifyScope(args) => verdict("verify-scope", xtask_verus::scope::run(&args)),
+        Cmd::VerusMigrate(args) => verdict("verus-migrate", xtask_verus::migrate::run(&args)),
     }
 }
 
