@@ -277,20 +277,24 @@ jsonschema = { version = "0.65.0", default-features = false }
 wait4 = "0.2"
 
 # Lints for every member: each one sets `[lints] workspace = true`. No crate
-# holds `unsafe` (docs/internal/unsafe.md). `forbid` cannot be relaxed inside a
-# crate, so one that needs it copies this table with `unsafe_code = "deny"`;
-# xtask/tests/lint_policy.rs fails when a copy differs from this table or
-# another crate leaves it. bindings/node (the
-# napi-rs binding) copies it, with `deny`, and writes no `unsafe`: each
-# `#[napi]` item expands to a static constructor carrying
-# `#[allow(unsafe_code)]`, which `forbid` refuses (docs/internal/unsafe.md).
+# holds `unsafe` (docs/internal/unsafe.md), and `unsafe_code` is `deny`, not
+# `forbid`, for one reason (ADR 0021): Verus's `assume_specification` expands
+# to an `unsafe fn` in a proof run (never in a normal build, which erases it),
+# and `forbid` cannot be allowed even for that run. The one module that holds
+# such specifications, `crates/opentide-spec/src/std_specs.rs`, allows the
+# lint under `verus_keep_ghost`; `cargo xtask verify-scope` fails on an
+# `allow` or `expect` of `unsafe_code` anywhere else and on any `unsafe`
+# keyword outside the crates listed in `xtask/tests/lint_policy.rs`.
+# A crate that needs `unsafe` copies this table (the napi-rs binding, which
+# writes none, and the fuzzing engine, which writes six sites); lint_policy.rs
+# fails when a copy differs from this table or another crate leaves it.
 #
 # CI runs clippy with `-D warnings`, so a `warn` here fails CI as `deny` does;
 # `warn` lets a local build carry on while you work. An `allow` in a crate's
 # source names its reason (`#[expect(lint, reason = "...")]` where the lint
 # fires, so a stale one fails too).
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 # Every public item is documented. The crates imported from language-server
 # opt out at their crate root with `#![expect(missing_docs, reason = ...)]`
 # until they are documented (crates/AGENTS.md, "Lints").

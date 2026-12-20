@@ -18,6 +18,7 @@
 //! `chars_within` the chars a byte offset covers; the lemmas tie a text's
 //! UTF-8 bytes (`vstd::utf8::encode_utf8`) to its chars.
 
+pub mod std_specs;
 mod work;
 pub use work::*;
 

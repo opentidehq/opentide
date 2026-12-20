@@ -1,0 +1,154 @@
+//! What the proofs take from the standard library beyond `vstd`'s own
+//! specifications: one `assume_specification` for each function, in this one
+//! module (ADR 0021, `docs/internal/proofs.md`'s trusted base).
+//!
+//! A normal build erases an `assume_specification` whole, so none of it is
+//! code. A proof run expands each to an `unsafe fn` the verifier reads and
+//! never runs, which the workspace's `unsafe_code = "deny"` refuses: the
+//! attribute below allows it for that run alone, and `cargo xtask
+//! verify-scope` fails on an `allow` of the lint anywhere else.
+//!
+//! Each specification states what the standard library documents of the
+//! function and no more; a function whose answer a proof does not read has
+//! none beyond "it returns". Callers call the function itself, never a
+//! wrapper.
+#![cfg_attr(verus_keep_ghost, allow(unsafe_code))]
+
+#[cfg(verus_keep_ghost)]
+use core::alloc::Allocator;
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::char::is_white_space;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::{decode_utf8, valid_utf8};
+
+verus! {
+
+// ---- Characters ----
+
+/// A Unicode scalar value: not a surrogate, at most `10FFFF`.
+pub open spec fn is_char_value(v: nat) -> bool {
+    v < 0xD800 || (0xE000 <= v <= 0x10FFFF)
+}
+
+/// `char::from_u32` is the character whose value is `v` for a Unicode scalar
+/// value, and `None` for any other.
+pub assume_specification[ char::from_u32 ](v: u32) -> (r: Option<char>)
+    ensures
+        r is Some <==> is_char_value(v as nat),
+        r matches Some(c) ==> c as u32 == v,
+;
+
+/// `char::is_alphanumeric` (Unicode's Alphabetic and Numeric) returns, and
+/// nothing is claimed of the answer: the proofs that call it hold for either.
+pub assume_specification[ char::is_alphanumeric ](c: char) -> bool;
+
+// ---- Text ----
+
+/// `s` without its leading white space (Unicode's `White_Space`).
+pub open spec fn trim_start(s: Seq<char>) -> Seq<char>
+    decreases s.len(),
+{
+    if s.len() > 0 && is_white_space(s[0]) {
+        trim_start(s.skip(1))
+    } else {
+        s
+    }
+}
+
+/// `s` without its trailing white space.
+pub open spec fn trim_end(s: Seq<char>) -> Seq<char>
+    decreases s.len(),
+{
+    if s.len() > 0 && is_white_space(s.last()) {
+        trim_end(s.drop_last())
+    } else {
+        s
+    }
+}
+
+/// `s` without its surrounding white space.
+pub open spec fn trimmed(s: Seq<char>) -> Seq<char> {
+    trim_end(trim_start(s))
+}
+
+/// `str::trim` is the text without its surrounding white space.
+pub assume_specification[ str::trim ](s: &str) -> (r: &str)
+    ensures
+        r@ == trimmed(s@),
+;
+
+/// The error `str::from_utf8` gives: no proof reads it.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[expect(dead_code, reason = "the proxy only names the type to the verifier")]
+pub struct ExUtf8Error(std::str::Utf8Error);
+
+/// The error `String::from_utf8` gives: no proof reads it.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[expect(dead_code, reason = "the proxy only names the type to the verifier")]
+pub struct ExFromUtf8Error(std::string::FromUtf8Error);
+
+/// `str::from_utf8` accepts exactly the bytes that are UTF-8
+/// (`vstd::utf8::valid_utf8`, which transcribes the Unicode standard), and
+/// the text it gives is those bytes.
+pub assume_specification[ core::str::from_utf8 ](v: &[u8]) -> (r: Result<&str, std::str::Utf8Error>)
+    ensures
+        r is Ok <==> valid_utf8(v@),
+        r matches Ok(s) ==> s.spec_bytes() == v@,
+;
+
+/// `String::from_utf8` accepts exactly the bytes that are UTF-8, and the
+/// string it gives is the characters they encode.
+pub assume_specification[ String::from_utf8 ](v: Vec<u8>) -> (r: Result<String, std::string::FromUtf8Error>)
+    ensures
+        r is Ok <==> valid_utf8(v@),
+        r matches Ok(s) ==> s@ == decode_utf8(v@),
+;
+
+/// `String::with_capacity` gives an empty string: the capacity is room
+/// reserved, not text.
+pub assume_specification[ String::with_capacity ](capacity: usize) -> (r: String)
+    ensures
+        r@ == Seq::<char>::empty(),
+;
+
+/// `String::reserve` keeps the text; the capacity is not modelled.
+pub assume_specification[ String::reserve ](s: &mut String, additional: usize)
+    ensures
+        final(s)@ == old(s)@,
+;
+
+/// `String::shrink_to_fit` keeps the text; the capacity is not modelled.
+pub assume_specification[ String::shrink_to_fit ](s: &mut String)
+    ensures
+        final(s)@ == old(s)@,
+;
+
+/// `Vec::shrink_to_fit` keeps the items; the capacity is not modelled.
+pub assume_specification<T, A: Allocator>[ Vec::<T, A>::shrink_to_fit ](v: &mut Vec<T, A>)
+    ensures
+        final(v)@ == old(v)@,
+;
+
+// ---- Numbers and values ----
+
+/// `f64::is_finite` is `is_finite_spec`, which `vstd` defines from the bits.
+pub assume_specification[ f64::is_finite ](x: f64) -> (r: bool)
+    ensures
+        r == x.is_finite_spec(),
+;
+
+/// `mem::replace` gives back what was there and leaves `src`.
+pub assume_specification<T>[ core::mem::replace::<T> ](dest: &mut T, src: T) -> (r: T)
+    ensures
+        r == *old(dest),
+        *final(dest) == src,
+;
+
+} // verus!

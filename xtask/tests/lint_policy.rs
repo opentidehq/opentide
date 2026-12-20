@@ -1,11 +1,13 @@
 //! The workspace's lint policy (root `Cargo.toml`, `[workspace.lints]`) holds
 //! for every member.
 //!
-//! `unsafe_code = "forbid"` cannot be relaxed inside a crate, so a crate that
-//! needs `unsafe` cannot inherit the table: it copies it with
-//! `unsafe_code = "deny"` and allows `unsafe` at each site with a reason.
-//! These tests keep that list of crates explicit, and each copy equal to the
-//! table in everything else, so that leaving `forbid` never also drops a lint.
+//! `unsafe_code = "deny"` is the workspace's level (ADR 0021): Verus's
+//! `assume_specification` is `unsafe` in a proof run, which `forbid` could not
+//! allow even there, and `cargo xtask verify-scope` keeps every `allow` of the
+//! lint out of the sources but the one module of specifications. A crate that
+//! writes `unsafe` of its own (or whose macros do) copies the table instead of
+//! inheriting it, and allows `unsafe` at each site with a reason. These tests
+//! keep that list of crates explicit, and each copy equal to the table.
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -17,7 +19,7 @@ const UNSAFE_CRATES: &[(&str, &str)] = &[
     (
         "bindings/node",
         "napi-derive's registration: each #[napi] item expands to a `ctor` static \
-         constructor carrying #[allow(unsafe_code)], which forbid refuses; no unsafe of its own",
+         constructor carrying #[allow(unsafe_code)]; no unsafe of its own",
     ),
     (
         "crates/opentide-fuzz-engine",
@@ -69,16 +71,13 @@ fn workspace_lints_with_unsafe(workspace: &Table, level: &str) -> Result<Table, 
 }
 
 #[test]
-fn the_workspace_forbids_unsafe_code() -> TestResult {
+fn the_workspace_denies_unsafe_code() -> TestResult {
     let workspace = workspace()?;
     let rust = workspace
         .get("lints")
         .and_then(|lints| lints.get("rust"))
         .ok_or("no [workspace.lints.rust]")?;
-    assert_eq!(
-        rust.get("unsafe_code"),
-        Some(&Value::String("forbid".into()))
-    );
+    assert_eq!(rust.get("unsafe_code"), Some(&Value::String("deny".into())));
     Ok(())
 }
 
@@ -115,7 +114,7 @@ fn every_member_inherits_the_workspace_lints_unless_it_needs_unsafe() -> TestRes
         if UNSAFE_CRATES.iter().any(|(name, _)| name == member) {
             assert!(
                 lints.and_then(|lints| lints.get("workspace")).is_none(),
-                "{member} needs unsafe: it copies the lints instead of inheriting forbid"
+                "{member} needs unsafe: it copies the lints instead of inheriting them"
             );
         } else {
             let mut inherit = Table::new();

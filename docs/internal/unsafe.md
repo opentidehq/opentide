@@ -5,19 +5,20 @@ description: Every unsafe block, extern block and unsafe attribute in the Rust w
 
 # Unsafe code
 
-The workspace forbids `unsafe` (`unsafe_code = "forbid"` in the root `Cargo.toml`,
-`[workspace.lints]`), and one crate holds any: the fuzzing engine's SanitizerCoverage hooks
+The workspace denies `unsafe` (`unsafe_code = "deny"` in the root `Cargo.toml`,
+`[workspace.lints]`; `deny` and not `forbid`, so that one module of Verus specifications can allow it
+for a proof run: [ADR 0021](adr/0021-unsafe-code-deny-for-verus-specifications.md)), and one crate holds any: the fuzzing engine's SanitizerCoverage hooks
 (`opentide-fuzz-engine`, [ADR 0020](adr/0020-fuzzing-engine.md)). The two before it, the
 tree-sitter FFI (`opentide-syntax`) and the browser build's libc shims (`opentide-wasm`), left
-with tree-sitter (#1231). A crate that comes to need `unsafe` copies the workspace's lint table
-with `unsafe_code = "deny"`, allows it on each item with a reason, and is listed in
+with tree-sitter (#1231). A crate that comes to need `unsafe` copies the workspace's lint table,
+allows `unsafe_code` on each item with a reason, and is listed in
 `xtask/tests/lint_policy.rs`, which fails when a copy drifts or another crate leaves the
 workspace table. Every member, the PyO3 binding (`bindings/python/`) included, inherits
-`forbid`, but two:
+the table, but two:
 
-| Crate | Why it copies the table with `deny` |
+| Crate | Why it copies the table |
 |-------|-------------------------------------|
-| `bindings/node` | napi-rs: each `#[napi]` item expands to a static constructor (the `ctor` crate) that registers it with Node and carries `#[allow(unsafe_code)]`, which `forbid` refuses whatever the item. The crate writes no `unsafe` of its own and has no row below; an `unsafe` there would need its own `allow`, `SAFETY:` comment and row |
+| `bindings/node` | napi-rs: each `#[napi]` item expands to a static constructor (the `ctor` crate) that registers it with Node and carries `#[allow(unsafe_code)]`. The crate writes no `unsafe` of its own and has no row below; an `unsafe` there would need its own `allow`, `SAFETY:` comment and row |
 | `crates/opentide-fuzz-engine` | The SanitizerCoverage runtime written in Rust: LLVM's instrumentation calls `__sanitizer_cov_*` symbols the crate must export (`#[unsafe(no_mangle)]`) and hands them raw tables. The crate is Linux-only, never published, and not instrumented itself. Each site below has its own `allow`, `SAFETY:` comment and row; ADR 0020 bounds the set |
 
 The `unsafe` napi-rs and PyO3 generate sits in their macros' expansions, which these lints do
@@ -33,6 +34,15 @@ Neither lint reads an `unsafe extern` block, an `unsafe fn` or an unsafe attribu
 carry a `SAFETY` comment by this policy (and an `unsafe fn` a `# Safety` section), and the
 table below lists them with the blocks. `xtask/tests/unsafe_listing.rs` fails when an
 `unsafe` keyword has no `SAFETY:` comment in the lines just above it.
+
+## The one allowed module
+
+`crates/opentide-spec/src/std_specs.rs` carries `#![cfg_attr(verus_keep_ghost, allow(unsafe_code))]`
+and holds the workspace's `assume_specification`s. Verus's macro erases each from a normal build; a
+proof run expands it to an `unsafe fn` that the verifier reads and never runs, which `deny` would
+refuse. The file has no `unsafe` keyword, so it has no row below, and `cargo xtask verify-scope`
+fails on an `allow` or `expect` of `unsafe_code` in any other source file
+([ADR 0021](adr/0021-unsafe-code-deny-for-verus-specifications.md)).
 
 ## Every site
 

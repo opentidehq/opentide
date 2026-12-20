@@ -16,6 +16,10 @@
 //!   Generated files (`generated/`) and tests (`tests/`, `tests.rs`,
 //!   `*_tests.rs`) are exempt.
 //!
+//! - **`unsafe_code`.** The workspace denies it (ADR 0021) and one module of Verus
+//!   specifications allows it for a proof run; [`crate::unsafe_gate`] fails on any other
+//!   `allow` of the lint and on any `unsafe` in a normal build.
+//!
 //! The files that predate the gate are `[modules] baseline`, a sorted list
 //! written once from the tree of the day. It **only shrinks**: an entry whose
 //! file has since gained a proof or a classification, or no longer exists,
@@ -445,17 +449,21 @@ pub fn run(args: &ScopeArgs) -> Result<bool> {
     let crate_problems = check_crates(&pin, &packages);
     let sources = read_sources(&root, &packages, &pin)?;
     let report = check_modules(&pin.modules.baseline, &sources);
+    let unsafe_problems =
+        crate::unsafe_gate::check(&crate::unsafe_gate::read_all(&root, &packages)?);
     for problem in crate_problems
         .iter()
         .map(String::as_str)
         .chain(report.problems())
+        .chain(unsafe_problems.iter().map(String::as_str))
     {
         println!("verify-scope: {problem}");
     }
     if args.update_baseline {
         return update_baseline(&pin_path, &pin_text, &pin, &crate_problems, &report);
     }
-    let passed = crate_problems.is_empty() && report.problems().is_empty();
+    let passed =
+        crate_problems.is_empty() && report.problems().is_empty() && unsafe_problems.is_empty();
     if passed {
         println!(
             "verify-scope: {} crates ({} verified, {} unverified); {} source files of the verified \
@@ -468,7 +476,10 @@ pub fn run(args: &ScopeArgs) -> Result<bool> {
             report.classified,
             report.grandfathered
         );
-    } else if !report.fixable.is_empty() && crate_problems.is_empty() && report.blocking.is_empty()
+    } else if !report.fixable.is_empty()
+        && crate_problems.is_empty()
+        && report.blocking.is_empty()
+        && unsafe_problems.is_empty()
     {
         println!(
             "verify-scope: `cargo xtask verify-scope --update-baseline` removes the entries above"

@@ -12,7 +12,7 @@ description = "The coverage-guided fuzzing engine: LibAFL's core with SanitizerC
 # The workspace's lints (root Cargo.toml, [workspace.lints], which gives each
 # allowed lint its reason), copied because the SanitizerCoverage hooks must be
 # `#[unsafe(no_mangle)]` symbols and read the raw counter and comparison tables
-# LLVM hands them, which `forbid` refuses. `unsafe_code` is `deny` here and each
+# LLVM hands them. `unsafe_code` is `deny` here and each
 # site allows it with its reason (`#[expect(unsafe_code, reason = "...")]`);
 # docs/internal/unsafe.md lists every site and ADR 0020 bounds them.
 # xtask/tests/lint_policy.rs fails when this copy differs from the workspace's
