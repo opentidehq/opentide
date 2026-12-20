@@ -123,8 +123,13 @@ fn is_name_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// Whether `chars[from..to]` is one of RE2's general categories (`L`, `Lu`, `Nd`, …).
+/// Whether `chars[from..to]` is one of RE2's general categories (`L`, `Lu`, `Nd`, …): a name of
+/// one or more ASCII letters, as the table has them.
 #[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r ==> from < to <= chars@.len() && all_names(chars@.subrange(from as int, to as int)),
+)]
 fn is_category(chars: &[char], from: usize, to: usize) -> bool {
     const CATEGORIES: &[&str] = &[
         "C", "Cc", "Cf", "Co", "Cs", "L", "Ll", "Lm", "Lo", "Lt", "Lu", "M", "Mc", "Me", "Mn", "N",
@@ -141,7 +146,7 @@ fn is_category(chars: &[char], from: usize, to: usize) -> bool {
 /// Writes `v`'s decimal digits.
 #[verus_spec(
     ensures
-        extends(old(out)@, final(out)@),
+        final(out)@ == old(out)@ + dec_digits(v as nat),
     decreases v,
 )]
 fn push_dec(out: &mut String, v: u32) {
@@ -151,13 +156,13 @@ fn push_dec(out: &mut String, v: u32) {
     proof_decl! { let ghost mid = out@; }
     out.push((48 + (v % 10) as u8) as char);
     proof! {
-        assert(out@.take(old(out)@.len() as int) =~= old(out)@) by {
-            assert(out@.take(mid.len() as int) =~= mid);
-            assert(mid.take(old(out)@.len() as int) =~= old(out)@);
-            assert(out@.take(old(out)@.len() as int) =~= out@.take(mid.len() as int).take(
-                old(out)@.len() as int,
+        assert(out@ =~= mid + seq![digit_char((v % 10) as nat)]);
+        if v >= 10 {
+            assert(dec_digits(v as nat) == dec_digits((v / 10) as nat).push(
+                digit_char((v % 10) as nat),
             ));
         }
+        assert(out@ =~= old(out)@ + dec_digits(v as nat));
     }
 }
 
@@ -234,10 +239,11 @@ fn atom(cur: &mut Frame) {
     cur.last = 1;
 }
 
-/// The raw character at `i`, written as it is.
+/// The raw character at `i` (one of syntax: `raw_char`), written as it is.
 #[verus_spec(
     requires
         i < chars@.len(),
+        raw_char(chars@[i as int]),
         done(None, chars@, i as int, old(out)@),
     ensures
         done(None, chars@, i as int + 1, final(out)@),
@@ -246,8 +252,11 @@ fn push_raw(chars: &[char], i: usize, out: &mut String) {
     proof_decl! { let ghost before = out@; }
     out.push(chars[i]);
     proof! {
-        assert(out@ =~= before + chars@.subrange(i as int, i + 1));
-        lemma_piece(None, chars@, i as int, i + 1, before, chars@.subrange(i as int, i + 1));
+        let piece = chars@.subrange(i as int, i + 1);
+        assert(out@ =~= before + piece);
+        assert(piece.len() == 1 && piece[0] == chars@[i as int]);
+        assert(renders_strict(piece, piece));
+        lemma_piece(None, chars@, i as int, i + 1, before, piece);
     }
 }
 
@@ -308,7 +317,8 @@ fn push_lit_at(chars: &[char], i: usize, c: char, out: &mut String) {
     requires
         from <= chars@.len(),
     ensures
-        r matches Some(found) ==> from < found.1 <= chars@.len() && found.0 < 1_000_000_000,
+        r matches Some(found) ==> from < found.1 <= chars@.len() && found.0 < 1_000_000_000
+            && all_digits(chars@.subrange(from as int, found.1 as int)),
 )]
 fn integer(chars: &[char], from: usize) -> Option<(u32, usize)> {
     let len = chars.len();
@@ -318,11 +328,23 @@ fn integer(chars: &[char], from: usize) -> Option<(u32, usize)> {
         invariant
             from <= at <= len == chars@.len(),
             v < 1_000_000_000,
+            all_digits(chars@.subrange(from as int, at as int)),
         decreases len - at,
     ))]
     while at < len && chars[at].is_ascii_digit() {
         if v < 100_000_000 {
             v = v * 10 + (chars[at] as u32 - '0' as u32);
+        }
+        proof! {
+            let was = chars@.subrange(from as int, at as int);
+            let now = chars@.subrange(from as int, at as int + 1);
+            assert forall|k: int| 0 <= k < now.len() implies is_digit(#[trigger] now[k]) by {
+                if k < was.len() {
+                    assert(now[k] == was[k]);
+                } else {
+                    assert(now[k] == chars@[at as int]);
+                }
+            }
         }
         at += 1;
     }
@@ -333,37 +355,51 @@ fn integer(chars: &[char], from: usize) -> Option<(u32, usize)> {
     Some((v, at))
 }
 
-/// The bounds of a repetition whose digits start at `from`, and where it ends, when it is one:
-/// RE2's `MaybeParseRepeat`.
+/// The bounds of a repetition whose digits start at `from` (after the `{`), and where it ends,
+/// when it is one: RE2's `MaybeParseRepeat`.
 #[verus_spec(r =>
     requires
-        from <= chars@.len(),
+        1 <= from <= chars@.len(),
+        chars@[from as int - 1] == '{',
     ensures
         r matches Some(found) ==> from + 2 <= found.2 <= chars@.len() && found.0 < 1_000_000_000
-            && (found.1 matches Some(h) ==> h < 1_000_000_000) && chars@[found.2 - 1] == '}',
+            && (found.1 matches Some(h) ==> h < 1_000_000_000) && chars@[found.2 - 1] == '}'
+            && count_core(chars@.subrange(from as int - 1, found.2 as int)),
 )]
 fn bounds(chars: &[char], from: usize) -> Option<(u32, Option<u32>, usize)> {
     let len = chars.len();
-    let (low, mut at) = integer(chars, from)?;
-    let high = if at < len && chars[at] == '}' {
-        Some(low)
-    } else if at < len && chars[at] == ',' {
-        at += 1;
-        if at < len && chars[at] == '}' {
-            None
-        } else {
-            let (high, next) = integer(chars, at)?;
-            at = next;
-            Some(high)
-        }
-    } else {
-        return None;
-    };
+    let (low, at) = integer(chars, from)?;
+    proof_decl! { let ghost lo = chars@.subrange(from as int, at as int); }
     if at < len && chars[at] == '}' {
-        Some((low, high, at + 1))
-    } else {
-        None
+        proof! {
+            let s = chars@.subrange(from as int - 1, at as int + 1);
+            assert(s =~= count_shape(lo, Seq::empty(), false));
+            assert(count_core(s));
+        }
+        return Some((low, Some(low), at + 1));
     }
+    if at < len && chars[at] == ',' {
+        let after = at + 1;
+        if after < len && chars[after] == '}' {
+            proof! {
+                let s = chars@.subrange(from as int - 1, after as int + 1);
+                assert(s =~= count_shape(lo, Seq::empty(), true));
+                assert(count_core(s));
+            }
+            return Some((low, None, after + 1));
+        }
+        let (high, next) = integer(chars, after)?;
+        if next < len && chars[next] == '}' {
+            proof! {
+                let hi = chars@.subrange(after as int, next as int);
+                let s = chars@.subrange(from as int - 1, next as int + 1);
+                assert(s =~= count_shape(lo, hi, true));
+                assert(count_core(s));
+            }
+            return Some((low, Some(high), next + 1));
+        }
+    }
+    None
 }
 
 /// The repeated thing's nested product with a count of `times`, when it stays within RE2's
@@ -395,6 +431,7 @@ fn product(last: u32, times: u32) -> Option<u32> {
 #[verus_spec(r =>
     ensures
         r.0 == ctrl_escape_char(c),
+        r.0 ==> r.1 as u32 as nat == control_code(c),
 )]
 fn control(c: char) -> (bool, char) {
     match c {
@@ -504,30 +541,26 @@ fn hex_escape(chars: &[char], i: usize) -> Result<(usize, char), Fault> {
 
 /// Whether `chars[from..to]` is a script's name by shape: words of one capital and lower-case
 /// letters, joined by `_` (and `SignWriting`), as RE2 spells them.
-#[verus_spec(
+#[verus_spec(r =>
     requires
         from <= to <= chars@.len(),
+    ensures
+        r ==> from < to && all_names(chars@.subrange(from as int, to as int)),
 )]
 fn shaped(chars: &[char], from: usize, to: usize) -> bool {
-    let sign_writing = ['S', 'i', 'g', 'n', 'W', 'r', 'i', 't', 'i', 'n', 'g'];
-    if to - from == 11 {
-        let mut k = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                k <= 11,
-                from + 11 == to,
-                to <= chars@.len(),
-            decreases 11 - k,
-        ))]
-        while k < 11 {
-            if chars[from + k] != sign_writing[k] {
-                break;
+    if to - from == 11 && chars[from] == 'S' && chars[from + 1] == 'i' && chars[from + 2] == 'g'
+        && chars[from + 3] == 'n' && chars[from + 4] == 'W' && chars[from + 5] == 'r'
+        && chars[from + 6] == 'i' && chars[from + 7] == 't' && chars[from + 8] == 'i'
+        && chars[from + 9] == 'n' && chars[from + 10] == 'g'
+    {
+        proof! {
+            assert forall|k: int| 0 <= k < 11 implies name_char(
+                #[trigger] chars@.subrange(from as int, to as int)[k],
+            ) by {
+                assert(chars@.subrange(from as int, to as int)[k] == chars@[from as int + k]);
             }
-            k += 1;
         }
-        if k == 11 {
-            return true;
-        }
+        return true;
     }
     // At the start of a word: the next letter is a capital.
     let mut start = true;
@@ -535,6 +568,8 @@ fn shaped(chars: &[char], from: usize, to: usize) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             from <= at <= to <= chars@.len(),
+            !start ==> from < at,
+            forall|k: int| from <= k < at ==> name_char(#[trigger] chars@[k]),
         decreases to - at,
     ))]
     while at < to {
@@ -554,16 +589,34 @@ fn shaped(chars: &[char], from: usize, to: usize) -> bool {
         }
         at += 1;
     }
+    proof! {
+        if !start {
+            assert forall|k: int| 0 <= k < chars@.subrange(from as int, to as int).len() implies name_char(
+                #[trigger] chars@.subrange(from as int, to as int)[k],
+            ) by {
+                assert(chars@.subrange(from as int, to as int)[k] == chars@[from as int + k]);
+            }
+        }
+    }
     !start
 }
 
 /// Whether `chars[from..to]` is one of RE2's: `Any`, a general category or a script.
-#[verus_spec(
+#[verus_spec(r =>
     requires
         from <= to <= chars@.len(),
+    ensures
+        r ==> from < to && all_names(chars@.subrange(from as int, to as int)),
 )]
 fn known_property<S: Scripts>(chars: &[char], from: usize, to: usize, scripts: &mut S) -> bool {
     if to - from == 3 && chars[from] == 'A' && chars[from + 1] == 'n' && chars[from + 2] == 'y' {
+        proof! {
+            assert forall|k: int| 0 <= k < 3 implies name_char(
+                #[trigger] chars@.subrange(from as int, to as int)[k],
+            ) by {
+                assert(chars@.subrange(from as int, to as int)[k] == chars@[from as int + k]);
+            }
+        }
         return true;
     }
     if is_category(chars, from, to) {
@@ -600,7 +653,8 @@ fn property<S: Scripts>(
     }
     let mut from = at;
     let to;
-    if chars[at] == '{' {
+    let braced = chars[at] == '{';
+    if braced {
         let Some(close) = find_char(chars, at + 1, '}') else {
             return Err(Fault::BadProperty(i, len));
         };
@@ -612,6 +666,7 @@ fn property<S: Scripts>(
         at += 1;
     }
     let mut negated = negated;
+    proof_decl! { let ghost base = from; }
     if from < to && chars[from] == '^' {
         negated = !negated;
         from += 1;
@@ -626,11 +681,31 @@ fn property<S: Scripts>(
     push_chars(out, chars, from, to);
     out.push('}');
     proof! {
-        assert(chars@.subrange(i as int, at as int)[0] == '\\');
-        assert(chars@.subrange(i as int, at as int)[1] == chars@[i + 1]);
-        assert(syntax_piece(chars@.subrange(i as int, at as int)));
-        let o = seq!['\\', pc, '{'] + chars@.subrange(from as int, to as int) + seq!['}'];
+        let piece = chars@.subrange(i as int, at as int);
+        let name = chars@.subrange(from as int, to as int);
+        assert(piece[0] == chars@[i as int] && piece[1] == chars@[i as int + 1]);
+        assert(from == base || (from == base + 1 && chars@[base as int] == '^'));
+        if braced {
+            assert(piece[2] == chars@[i as int + 2]);
+            assert(piece.last() == chars@[at as int - 1]);
+            assert(piece.len() >= 4);
+            if from == base {
+                assert(name =~= piece.subrange(3, piece.len() - 1));
+            } else {
+                assert(piece[3] == chars@[i as int + 3]);
+                assert(piece.len() >= 5);
+                assert(name =~= piece.subrange(4, piece.len() - 1));
+            }
+        } else {
+            assert(piece.len() == 3);
+            assert(from == base);
+            assert(name =~= seq![piece[2]]);
+        }
+        assert(prop_name(piece, name));
+        assert(prop_out(pc, name) == seq!['\\', pc, '{'] + name + seq!['}']);
+        let o = prop_out(pc, name);
         assert(out@ =~= before + o);
+        assert(prop_piece(piece, o));
         lemma_piece(None, chars@, i as int, at as int, before, o);
     }
     Ok(at)
@@ -710,6 +785,7 @@ fn escape<S: Scripts>(
             let piece = chars@.subrange(i as int, i as int + 2);
             assert(piece[0] == '\\' && piece[1] == c);
             assert(out@ =~= before + seq!['\\', c]);
+            assert(class_escape(piece) && piece =~= seq!['\\', c]);
             lemma_piece(None, chars@, i as int, i as int + 2, before, seq!['\\', c]);
         }
         return Ok((i + 2, Esc::Written));
@@ -725,6 +801,7 @@ fn escape<S: Scripts>(
             let piece = chars@.subrange(i as int, i as int + 2);
             assert(piece[0] == '\\' && piece[1] == c);
             assert(out@ =~= before + seq!['\\', c]);
+            assert(class_escape(piece) && piece =~= seq!['\\', c]);
             lemma_piece(None, chars@, i as int, i as int + 2, before, seq!['\\', c]);
         }
         return Ok((i + 2, Esc::Written));
@@ -741,6 +818,7 @@ fn escape<S: Scripts>(
             let piece = chars@.subrange(i as int, i as int + 2);
             assert(piece[0] == '\\' && piece[1] == c);
             let o = seq!['(', '?', 's', ':', '.', ')'];
+            assert(piece =~= seq!['\\', 'C']);
             assert(out@ =~= before + o);
             lemma_piece(None, chars@, i as int, i as int + 2, before, o);
         }
@@ -765,6 +843,7 @@ fn escape<S: Scripts>(
         flag_text(old(v)@),
     ensures
         flag_text(final(v)@),
+        final(v)@ == old(v)@.push(c),
 )]
 fn push_flag(v: &mut Vec<char>, c: char) {
     proof_decl! { let ghost was = v@; }
@@ -895,12 +974,16 @@ fn repeat(chars: &[char], i: usize, cur: &mut Frame, out: &mut String) -> Result
         if lazy {
             let piece = chars@.subrange(i as int, i as int + 2);
             assert(piece =~= seq![op, '?']);
-            assert(syntax_piece(piece));
             assert(out@ =~= before + seq![op, '?']);
+            assert(piece[0] == chars@[i as int] && piece[1] == chars@[i as int + 1]);
+            assert(renders_strict(piece, seq![op, '?']));
             lemma_piece(None, chars@, i as int, i as int + 2, before, seq![op, '?']);
         } else {
-            assert(out@ =~= before + chars@.subrange(i as int, i as int + 1));
-            lemma_piece(None, chars@, i as int, i as int + 1, before, chars@.subrange(i as int, i as int + 1));
+            let piece = chars@.subrange(i as int, i as int + 1);
+            assert(out@ =~= before + piece);
+            assert(piece[0] == chars@[i as int]);
+            assert(renders_strict(piece, piece));
+            lemma_piece(None, chars@, i as int, i as int + 1, before, piece);
         }
     }
     Ok(at)
@@ -909,37 +992,25 @@ fn repeat(chars: &[char], i: usize, cur: &mut Frame, out: &mut String) -> Result
 /// Writes `{low}`, `{low,}` or `{low,high}`, and a lazy `?`.
 #[verus_spec(
     ensures
-        extends(old(out)@, final(out)@),
+        final(out)@ == old(out)@ + count_out(low as nat, opt_nat(high), lazy),
 )]
 fn put_count(out: &mut String, low: u32, high: Option<u32>, lazy: bool) {
-    proof_decl! { let ghost b0 = out@; }
     out.push('{');
-    proof! { lemma_ext_refl(b0); lemma_ext_push(b0, b0, '{'); }
-    proof_decl! { let ghost b1 = out@; }
     push_dec(out, low);
-    proof! { lemma_ext_trans(b0, b1, out@); }
-    proof_decl! { let ghost b2 = out@; }
-    proof! { lemma_ext_refl(b2); }
     if let Some(h) = high {
         if h != low {
             out.push(',');
-            proof! { lemma_ext_refl(b2); lemma_ext_push(b2, b2, ','); }
-            proof_decl! { let ghost b3 = out@; }
             push_dec(out, h);
-            proof! { lemma_ext_trans(b2, b3, out@); }
         }
     } else {
         out.push(',');
-        proof! { lemma_ext_refl(b2); lemma_ext_push(b2, b2, ','); }
     }
-    proof! { lemma_ext_trans(b0, b2, out@); }
-    proof_decl! { let ghost b4 = out@; }
     out.push('}');
-    proof! { lemma_ext_refl(b4); lemma_ext_push(b4, b4, '}'); lemma_ext_trans(b0, b4, out@); }
     if lazy {
-        proof_decl! { let ghost b5 = out@; }
         out.push('?');
-        proof! { lemma_ext_refl(b5); lemma_ext_push(b5, b5, '?'); lemma_ext_trans(b0, b5, out@); }
+    }
+    proof! {
+        assert(out@ =~= old(out)@ + count_out(low as nat, opt_nat(high), lazy));
     }
 }
 
@@ -1008,13 +1079,20 @@ fn counted(
     put_count(out, low, high, lazy);
     proof! {
         let piece = chars@.subrange(i as int, at as int);
-        assert(piece[0] == '{');
-        assert(piece.len() >= 3) by {
-            assert(at >= i + 3);
+        let core = chars@.subrange(i as int, end as int);
+        let o = count_out(low as nat, opt_nat(high), lazy);
+        assert(count_core(core));
+        if lazy {
+            assert(piece.drop_last() =~= core);
+            assert(piece.last() == chars@[end as int]);
+        } else {
+            assert(piece =~= core);
         }
-        assert(piece.last() == chars@[at as int - 1]);
-        assert(syntax_piece(piece));
-        lemma_piece_syntax(chars@, i as int, at as int, before, out@);
+        assert(count_text(piece));
+        lemma_count_out(low as nat, opt_nat(high), lazy);
+        assert(renders_strict(piece, o));
+        assert(out@ =~= before + o);
+        lemma_piece(None, chars@, i as int, at as int, before, o);
     }
     Ok(at)
 }
@@ -1068,21 +1146,49 @@ fn flag_group(
             flag_text(pending@),
             pending@.len() == 0 || i > 0,
             done(None, chars@, i as int, out@),
+            chars@.subrange(i as int + 2, at as int) == on@ + (if negated {
+                seq!['-'] + off@
+            } else {
+                Seq::empty()
+            }),
+            !negated ==> off@.len() == 0,
+            negated ==> (saw <==> off@.len() > 0),
+            forall|k: int|
+                i + 2 <= k < at ==> flag_letter(#[trigger] chars@[k]) || chars@[k] == '-',
         decreases len - at,
     ))]
     while at < len {
         let c = chars[at];
         at += 1;
+        proof_decl! {
+            let ghost before_on = on@;
+            let ghost before_off = off@;
+            let ghost sub = chars@.subrange(i as int + 2, at as int - 1);
+        }
+        proof! {
+            assert(chars@.subrange(i as int + 2, at as int) =~= sub.push(c));
+        }
         if c == 'i' || c == 'm' || c == 's' || c == 'U' {
             saw = true;
             if negated {
                 push_flag(&mut off, c);
+                proof! {
+                    assert(seq!['-'] + off@ =~= (seq!['-'] + before_off).push(c));
+                    assert(on@ + (seq!['-'] + off@) =~= (on@ + (seq!['-'] + before_off)).push(c));
+                }
             } else {
                 push_flag(&mut on, c);
+                proof! {
+                    assert(on@ =~= before_on.push(c));
+                }
             }
         } else if c == '-' && !negated {
             negated = true;
             saw = false;
+            proof! {
+                assert(sub =~= on@);
+                assert(on@ + (seq!['-'] + off@) =~= on@.push('-'));
+            }
         } else if c == ':' || c == ')' {
             if negated && !saw {
                 return Err(Fault::PerlOperator(i, at));
@@ -1102,11 +1208,12 @@ fn flag_group(
                 push_frame(cur, stack);
                 proof! {
                     let piece = chars@.subrange(i as int, at as int);
-                    assert(piece[0] == chars@[i as int] && piece[1] == chars@[i as int + 1]);
-                    assert(piece.len() >= 3);
-                    assert(syntax_piece(piece));
                     let dash = if off@.len() > 0 { seq!['-'] + off@ } else { Seq::empty() };
                     let o = seq!['(', '?'] + on@ + dash + seq![':'];
+                    lemma_flag_piece(chars@, i as int, at as int - 1, on@, off@, negated);
+                    assert(flag_open(piece));
+                    assert(piece =~= o);
+                    assert(renders_strict(piece, o));
                     assert(out@ =~= before + o);
                     lemma_piece(None, chars@, i as int, at as int, before, o);
                 }
@@ -1151,9 +1258,9 @@ fn flag_group(
             cur.repeated = false;
             proof! {
                 let piece = chars@.subrange(i as int, at as int);
-                assert(piece[0] == chars@[i as int] && piece[1] == chars@[i as int + 1]);
-                assert(piece.len() >= 3);
-                assert(syntax_piece(piece));
+                lemma_flag_piece(chars@, i as int, at as int - 1, on@, off@, negated);
+                assert(flag_set(piece));
+                assert(renders_strict(piece, Seq::empty()));
                 assert(out@ =~= out@ + Seq::<char>::empty());
                 lemma_piece(None, chars@, i as int, at as int, out@, Seq::empty());
             }
@@ -1249,8 +1356,18 @@ fn open(
     proof! {
         let piece = chars@.subrange(i as int, close as int + 1);
         assert(piece[0] == chars@[i as int] && piece[1] == chars@[i as int + 1]);
-        assert(piece.len() >= 3);
-        assert(syntax_piece(piece));
+        assert(piece.last() == chars@[close as int]);
+        assert(piece[2] == chars@[i as int + 2]);
+        if piece[2] != '<' {
+            assert(piece[3] == chars@[i as int + 3]);
+        }
+        assert(named_open(piece)) by {
+            assert forall|k: int| name_from(piece) <= k < piece.len() - 1 implies #[trigger] piece[k]
+                != '>' by {
+                assert(piece[k] == chars@[i as int + k]);
+            }
+        }
+        assert(renders_strict(piece, seq!['(']));
         assert(out@ =~= before + seq!['(']);
         lemma_piece(None, chars@, i as int, close as int + 1, before, seq!['(']);
     }
@@ -1331,9 +1448,16 @@ fn class<S: Scripts>(
                 push_chars(out, chars, q, end + 2);
                 proof! {
                     let piece = chars@.subrange(q as int, end as int + 2);
-                    assert(piece[0] == '[' && piece[1] == ':');
+                    assert(piece[0] == chars@[q as int] && piece[1] == chars@[q as int + 1]);
                     assert(piece.last() == chars@[end as int + 1]);
-                    assert(syntax_piece(piece));
+                    assert(piece[piece.len() - 2] == chars@[end as int]);
+                    assert(posix_piece(piece)) by {
+                        assert forall|k: int| 2 <= k < piece.len() - 2 implies ('a' <= #[trigger] piece[k]
+                            <= 'z') || (k == 2 && piece[k] == '^') by {
+                            assert(piece[k] == chars@[q as int + k]);
+                        }
+                    }
+                    assert(renders_strict(piece, piece));
                     lemma_piece(None, chars@, q as int, end as int + 2, before, piece);
                 }
                 at = end + 2;
@@ -1557,38 +1681,58 @@ pub trait Scripts {
 #[cfg(verus_keep_ghost)]
 use super::{hex, is_octal, is_octal_escape, octal};
 
-/// `b` is `a` and more.
-pub open spec fn extends(a: Seq<char>, b: Seq<char>) -> bool {
-    a.len() <= b.len() && b.take(a.len() as int) == a
-}
-
-/// `a` is `a` and nothing more.
-proof fn lemma_ext_refl(a: Seq<char>)
-    ensures
-        extends(a, a),
-{
-    assert(a.take(a.len() as int) =~= a);
-}
-
-/// `b` and one more character is still `a` and more.
-proof fn lemma_ext_push(a: Seq<char>, b: Seq<char>, c: char)
+/// The flag group read up to its closing character `chars[end]`: its text is `(?`, the flags on,
+/// `-` and the flags off when there are any, and the closing character, so it is a `flag_open`
+/// when that is `:` and a `flag_set` when it is `)`.
+proof fn lemma_flag_piece(
+    chars: Seq<char>,
+    i: int,
+    end: int,
+    on: Seq<char>,
+    off: Seq<char>,
+    negated: bool,
+)
     requires
-        extends(a, b),
+        0 <= i,
+        i + 2 <= end < chars.len(),
+        chars[i] == '(',
+        chars[i + 1] == '?',
+        chars.subrange(i + 2, end) == on + (if negated {
+            seq!['-'] + off
+        } else {
+            Seq::empty()
+        }),
+        !negated ==> off.len() == 0,
+        negated ==> off.len() > 0,
+        forall|k: int| i + 2 <= k < end ==> flag_letter(#[trigger] chars[k]) || chars[k] == '-',
     ensures
-        extends(a, b.push(c)),
+        ({
+            let piece = chars.subrange(i, end + 1);
+            let dash = if off.len() > 0 {
+                seq!['-'] + off
+            } else {
+                Seq::empty()
+            };
+            &&& piece =~= seq!['(', '?'] + on + dash + seq![chars[end]]
+            &&& chars[end] == ':' ==> flag_open(piece)
+            &&& chars[end] == ')' ==> flag_set(piece)
+        }),
 {
-    assert(b.push(c).take(a.len() as int) =~= b.take(a.len() as int));
-}
-
-/// `a` and more, and more.
-proof fn lemma_ext_trans(a: Seq<char>, b: Seq<char>, c: Seq<char>)
-    requires
-        extends(a, b),
-        extends(b, c),
-    ensures
-        extends(a, c),
-{
-    assert(c.take(b.len() as int).take(a.len() as int) =~= c.take(a.len() as int));
+    let piece = chars.subrange(i, end + 1);
+    let dash = if off.len() > 0 {
+        seq!['-'] + off
+    } else {
+        Seq::empty()
+    };
+    let sub = chars.subrange(i + 2, end);
+    assert(sub =~= on + dash);
+    assert(chars.subrange(i, i + 2) =~= seq!['(', '?']);
+    assert(piece =~= chars.subrange(i, i + 2) + sub + seq![chars[end]]);
+    assert(piece.last() == chars[end]);
+    assert forall|k: int| 2 <= k < piece.len() - 1 implies flag_letter(#[trigger] piece[k])
+        || piece[k] == '-' by {
+        assert(piece[k] == chars[i + k]);
+    }
 }
 
 /// A frame whose products are within RE2's bound.
@@ -1602,36 +1746,33 @@ closed spec fn stack_ok(s: Seq<Frame>) -> bool {
 }
 
 
-/// What the rewrite writes for a piece of the pattern: the piece as written; a literal after
-/// a backslash (`{` as `\{`, a `\Q` run's metacharacter) or as its code point (`]` as
-/// `\x{5D}`); an escaped character as its code point (`\.` as `\x{2E}`), or as the character
-/// (`\/` as `/`); an octal escape as the code point it names (`\012` as `\x{A}`); nothing for
-/// the `\Q` and `\E` that quote the characters between them; the any-byte `\C` as `.`; and
-/// `(?P<n_` for the opening `(?<` or `(?P<` of a named group, whose name the `regex` crate
-/// wants to start with a letter.
+/// What the strict reader writes for a piece of the pattern, and nothing else (a piece it
+/// sets a flag group aside after, `(?i)`, is written late: `renders` in the parent module):
+/// - a literal character as `lit_code` of it (`a` as itself, `[` as `\x{5B}`), and an escape
+///   that names one (`\.`, `\n`, `\012`, `\x41`) as `lit_code` of what it names: never raw;
+/// - one character of syntax as itself (`raw_char`): `(` `)` `|` `.` `^` `$` `*` `+` `?`,
+///   and a class's `[`, `]` and range `-`;
+/// - a lazy operator (`*?`), a class escape (`\d`, `\b`) and a POSIX class (`[:alpha:]`) as
+///   written; `\C` as `(?s:.)`;
+/// - `\pL`, `\p{Greek}`, `\p{^Lu}` as `\p{L}`, `\p{Greek}`, `\P{Lu}` (the name's letters);
+/// - a counted repetition `{n}`, `{n,}`, `{n,m}` and a lazy `?` as `{n}`... of the same shape;
+/// - a group's opening `(?i-s:` as written, a named group's `(?P<name>` as `(`, and flags
+///   `(?i)` as nothing, for now;
+/// - the `\Q` and `\E` that quote the characters between them as nothing.
 pub open spec fn renders_strict(piece: Seq<char>, out: Seq<char>) -> bool {
-    ||| syntax_piece(piece)
     ||| piece.len() == 1 && out == lit_code(piece[0] as u32 as nat)
     ||| exists|code: nat| #[trigger] lit_escape(piece, code) && out == lit_code(code)
-    ||| out == piece
-    ||| piece.len() == 1 && out == seq!['\\', piece[0]]
-    ||| piece.len() == 1 && out == hex(true, piece[0] as u32 as nat)
-    ||| piece.len() == 1 && out == hex(false, piece[0] as u32 as nat)
-    ||| piece.len() == 2 && piece[0] == '\\' && out == hex(true, piece[1] as u32 as nat)
-    ||| piece.len() == 2 && piece[0] == '\\' && out == hex(false, piece[1] as u32 as nat)
-    ||| piece == seq!['\\', '/'] && out == seq!['/']
-    ||| piece == seq!['\\', 'C'] && out == seq!['.']
-    ||| is_octal_escape(piece) && out == hex(true, octal(piece.drop_first()))
-    ||| is_octal_escape(piece) && out == hex(false, octal(piece.drop_first()))
+    ||| piece.len() == 1 && raw_char(piece[0]) && out == piece
+    ||| piece.len() == 2 && rep_op_char(piece[0]) && piece[1] == '?' && out == piece
+    ||| class_escape(piece) && out == piece
+    ||| piece == seq!['\\', 'C'] && out == seq!['(', '?', 's', ':', '.', ')']
+    ||| prop_piece(piece, out)
+    ||| count_text(piece) && count_text(out)
+    ||| flag_open(piece) && out == piece
+    ||| flag_set(piece) && out.len() == 0
+    ||| named_open(piece) && out == seq!['(']
+    ||| posix_piece(piece) && out == piece
     ||| (piece == seq!['\\', 'Q'] || piece == seq!['\\', 'E']) && out.len() == 0
-    ||| (piece == seq!['(', '?', '<'] || piece == seq!['(', '?', 'P', '<']) && out == seq![
-        '(',
-        '?',
-        'P',
-        '<',
-        'n',
-        '_',
-    ]
 }
 
 /// The characters of the groups `(?i)`, `(?-s)`: text the strict reader writes late.
@@ -1650,14 +1791,29 @@ pub open spec fn lit_code(v: nat) -> Seq<char> {
 }
 
 /// `piece` is an escape that names the code point `code`: a backslash and an ASCII character
-/// that is no letter or digit, a control escape (`\n`), an octal escape, or `\x41`, `\x{263A}`
-/// (whose value is held by the differential tests, not by the proof).
+/// that is no letter or digit (itself), a control escape (`\n` is 10), an octal escape (its
+/// value), or `\x41`, `\x{263A}` (whose value is held by the differential tests, not by the
+/// proof).
 pub open spec fn lit_escape(piece: Seq<char>, code: nat) -> bool {
     ||| piece.len() == 2 && piece[0] == '\\' && code == piece[1] as u32 as nat
         && (piece[1] as u32) < 128 && !is_alnum(piece[1])
-    ||| piece.len() == 2 && piece[0] == '\\' && ctrl_escape_char(piece[1])
+    ||| piece.len() == 2 && piece[0] == '\\' && ctrl_escape_char(piece[1]) && code
+        == control_code(piece[1])
     ||| is_octal_escape(piece) && code == octal(piece.drop_first())
     ||| piece.len() >= 4 && piece[0] == '\\' && piece[1] == 'x'
+}
+
+/// The code point of a control escape's letter.
+pub open spec fn control_code(c: char) -> nat {
+    match c {
+        'a' => 7,
+        'f' => 12,
+        'n' => 10,
+        'r' => 13,
+        't' => 9,
+        'v' => 11,
+        _ => 0,
+    }
 }
 
 /// A character of a flag group.
@@ -1665,14 +1821,24 @@ pub open spec fn flag_char(c: char) -> bool {
     matches!(c, '(' | '?' | ')' | 'i' | 'm' | 's' | 'U' | '-')
 }
 
+/// A flag RE2 has.
+pub open spec fn flag_letter(c: char) -> bool {
+    matches!(c, 'i' | 'm' | 's' | 'U')
+}
+
 /// The letter of a control escape.
 pub open spec fn ctrl_escape_char(c: char) -> bool {
     matches!(c, 'a' | 'f' | 'n' | 'r' | 't' | 'v')
 }
 
-/// The letter after a backslash that makes a class or an assertion.
+/// The letter after a backslash that makes a class or an assertion, written as it is.
 pub open spec fn class_escape_char(c: char) -> bool {
-    matches!(c, 'd' | 'D' | 's' | 'S' | 'w' | 'W' | 'p' | 'P' | 'A' | 'z' | 'b' | 'B' | 'C')
+    matches!(c, 'd' | 'D' | 's' | 'S' | 'w' | 'W' | 'A' | 'z' | 'b' | 'B')
+}
+
+/// A class escape or an assertion: `\d`, `\W`, `\b`.
+pub open spec fn class_escape(p: Seq<char>) -> bool {
+    p.len() == 2 && p[0] == '\\' && class_escape_char(p[1])
 }
 
 /// A repetition operator.
@@ -1680,36 +1846,208 @@ pub open spec fn rep_op_char(c: char) -> bool {
     matches!(c, '*' | '+' | '?')
 }
 
+/// A character of syntax the reader writes as it is.
+pub open spec fn raw_char(c: char) -> bool {
+    matches!(c, '(' | ')' | '|' | '.' | '^' | '$' | '[' | ']' | '-' | '*' | '+' | '?')
+}
+
 /// An ASCII letter or digit.
 pub open spec fn is_alnum(c: char) -> bool {
     ('0' <= c && c <= '9') || ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z')
 }
 
-/// A piece of syntax, whose normalised form is no literal: an escape class (`\d`, `\pL`,
-/// `\p{Greek}`, `\b`, `\C`), a group's opening (`(?:`, `(?P<name>`) or flags (`(?i)`), a
-/// counted repetition (`{2,3}`), a POSIX class (`[:alpha:]`), a lazy operator (`*?`).
-pub open spec fn syntax_piece(p: Seq<char>) -> bool {
-    ||| p.len() >= 2 && p[0] == '\\' && class_escape_char(p[1])
-    ||| p.len() >= 3 && p[0] == '(' && p[1] == '?'
-    ||| p.len() >= 3 && p[0] == '{' && (p.last() == '}' || p.last() == '?')
-    ||| p.len() >= 4 && p[0] == '[' && p[1] == ':' && p.last() == ']'
-    ||| p.len() == 2 && rep_op_char(p[0]) && p[1] == '?'
+/// An ASCII digit.
+pub open spec fn is_digit(c: char) -> bool {
+    '0' <= c && c <= '9'
 }
 
+/// A character of a property's name: an ASCII letter or `_`.
+pub open spec fn name_char(c: char) -> bool {
+    ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') || c == '_'
+}
 
-/// The output grew, and the piece is syntax: whatever it grew by renders it.
-proof fn lemma_piece_syntax(chars: Seq<char>, i: int, j: int, before: Seq<char>, after: Seq<char>)
-    requires
-        0 <= i <= j <= chars.len(),
-        rewrites(None, chars.take(i), before),
-        syntax_piece(chars.subrange(i, j)),
-        before.len() <= after.len(),
-        after.take(before.len() as int) == before,
-    ensures
-        rewrites(None, chars.take(j), after),
+/// Every character of `s` is a digit.
+pub open spec fn all_digits(s: Seq<char>) -> bool {
+    forall|k: int| 0 <= k < s.len() ==> is_digit(#[trigger] s[k])
+}
+
+/// Every character of `s` is a character of a property's name.
+pub open spec fn all_names(s: Seq<char>) -> bool {
+    forall|k: int| 0 <= k < s.len() ==> name_char(#[trigger] s[k])
+}
+
+/// `{lo}`, `{lo,}`, `{lo,hi}`: the text of a counted repetition without its lazy `?`.
+pub open spec fn count_shape(lo: Seq<char>, hi: Seq<char>, comma: bool) -> Seq<char> {
+    seq!['{'] + lo + (if comma {
+        seq![','] + hi
+    } else {
+        Seq::empty()
+    }) + seq!['}']
+}
+
+/// `s` is `{n}`, `{n,}` or `{n,m}`: digits, an optional comma and digits.
+pub open spec fn count_core(s: Seq<char>) -> bool {
+    exists|lo: Seq<char>, hi: Seq<char>, comma: bool|
+        #[trigger] count_shape(lo, hi, comma) == s && lo.len() >= 1 && all_digits(lo)
+            && all_digits(hi) && (comma || hi.len() == 0)
+}
+
+/// The text of a counted repetition: `{n}`, `{n,}` or `{n,m}`, and an optional lazy `?`.
+pub open spec fn count_text(s: Seq<char>) -> bool {
+    count_core(s) || (s.len() >= 1 && s.last() == '?' && count_core(s.drop_last()))
+}
+
+/// The digit `d` (below ten) as a character.
+pub open spec fn digit_char(d: nat) -> char {
+    ((48 + d) as u8) as char
+}
+
+/// `v` in decimal.
+pub open spec fn dec_digits(v: nat) -> Seq<char>
+    decreases v,
 {
-    assert(after =~= before + after.skip(before.len() as int));
-    lemma_piece(None, chars, i, j, before, after.skip(before.len() as int));
+    if v < 10 {
+        seq![digit_char(v)]
+    } else {
+        dec_digits(v / 10).push(digit_char(v % 10))
+    }
+}
+
+/// The upper bound of a repetition as a number, when it has one.
+pub open spec fn opt_nat(h: Option<u32>) -> Option<nat> {
+    match h {
+        Some(v) => Some(v as nat),
+        None => None,
+    }
+}
+
+/// What the strict reader writes for a repetition of these bounds: `{n}` when both are `n`.
+pub open spec fn count_out(low: nat, high: Option<nat>, lazy: bool) -> Seq<char> {
+    seq!['{'] + dec_digits(low) + (match high {
+        Some(h) => if h != low {
+            seq![','] + dec_digits(h)
+        } else {
+            Seq::empty()
+        },
+        None => seq![','],
+    }) + seq!['}'] + (if lazy {
+        seq!['?']
+    } else {
+        Seq::empty()
+    })
+}
+
+/// `dec_digits` is a non-empty run of digits.
+proof fn lemma_dec_digits(v: nat)
+    ensures
+        dec_digits(v).len() >= 1,
+        all_digits(dec_digits(v)),
+    decreases v,
+{
+    if v >= 10 {
+        lemma_dec_digits(v / 10);
+        let d = dec_digits(v / 10);
+        let all = dec_digits(v);
+        assert forall|k: int| 0 <= k < all.len() implies is_digit(#[trigger] all[k]) by {
+            if k < d.len() {
+                assert(all[k] == d[k]);
+            } else {
+                assert(all[k] == digit_char(v % 10));
+            }
+        }
+    } else {
+        assert(is_digit(dec_digits(v)[0]));
+    }
+}
+
+/// What `count_out` writes is the text of a counted repetition.
+proof fn lemma_count_out(low: nat, high: Option<nat>, lazy: bool)
+    ensures
+        count_text(count_out(low, high, lazy)),
+{
+    lemma_dec_digits(low);
+    let lo = dec_digits(low);
+    let (hi, comma) = match high {
+        Some(h) => if h != low {
+            lemma_dec_digits(h);
+            (dec_digits(h), true)
+        } else {
+            (Seq::<char>::empty(), false)
+        },
+        None => (Seq::<char>::empty(), true),
+    };
+    let core = count_shape(lo, hi, comma);
+    assert(count_core(core));
+    let all = count_out(low, high, lazy);
+    if lazy {
+        assert(all =~= core.push('?'));
+        assert(all.drop_last() =~= core);
+    } else {
+        assert(all =~= core);
+    }
+}
+
+/// `(?i-s:`: a group that sets flags.
+pub open spec fn flag_open(p: Seq<char>) -> bool {
+    &&& p.len() >= 3
+    &&& p[0] == '(' && p[1] == '?' && p.last() == ':'
+    &&& forall|k: int| 2 <= k < p.len() - 1 ==> flag_letter(#[trigger] p[k]) || p[k] == '-'
+}
+
+/// `(?i)`: flags that stay set from here on, a group's body or the rest of the pattern.
+pub open spec fn flag_set(p: Seq<char>) -> bool {
+    &&& p.len() >= 3
+    &&& p[0] == '(' && p[1] == '?' && p.last() == ')'
+    &&& forall|k: int| 2 <= k < p.len() - 1 ==> flag_letter(#[trigger] p[k]) || p[k] == '-'
+}
+
+/// Where a named group's name starts: after `(?<` or `(?P<`.
+pub open spec fn name_from(p: Seq<char>) -> int {
+    if p[2] == '<' {
+        3
+    } else {
+        4
+    }
+}
+
+/// `(?<name>` or `(?P<name>`: a named group's opening, its name not empty and ended by the
+/// first `>`.
+pub open spec fn named_open(p: Seq<char>) -> bool {
+    &&& p.len() >= 5
+    &&& p[0] == '(' && p[1] == '?' && p.last() == '>'
+    &&& p[2] == '<' || (p[2] == 'P' && p[3] == '<')
+    &&& name_from(p) < p.len() - 1
+    &&& forall|k: int| name_from(p) <= k < p.len() - 1 ==> #[trigger] p[k] != '>'
+}
+
+/// `[:alpha:]`, `[:^alpha:]`: a POSIX class inside a class.
+pub open spec fn posix_piece(p: Seq<char>) -> bool {
+    &&& p.len() >= 5
+    &&& p[0] == '[' && p[1] == ':' && p[p.len() - 2] == ':' && p[p.len() - 1] == ']'
+    &&& forall|k: int|
+        2 <= k < p.len() - 2 ==> ('a' <= #[trigger] p[k] <= 'z') || (k == 2 && p[k] == '^')
+}
+
+/// `name` is the name of the property `piece` is: `\pL`, `\p{Greek}` or `\p{^Lu}`.
+pub open spec fn prop_name(piece: Seq<char>, name: Seq<char>) -> bool {
+    &&& piece.len() >= 3
+    &&& piece[0] == '\\' && (piece[1] == 'p' || piece[1] == 'P')
+    &&& (piece.len() == 3 && name == seq![piece[2]]) || (piece.len() >= 4 && piece[2] == '{'
+        && piece.last() == '}' && (name == piece.subrange(3, piece.len() - 1) || (piece.len() >= 5
+        && piece[3] == '^' && name == piece.subrange(4, piece.len() - 1))))
+}
+
+/// `\p{name}` or `\P{name}`.
+pub open spec fn prop_out(pc: char, name: Seq<char>) -> Seq<char> {
+    seq!['\\', pc, '{'] + name + seq!['}']
+}
+
+/// A property `piece` (`\pL`, `\p{Greek}`, `\p{^Lu}`) written as `\p{name}` or `\P{name}`, `name`
+/// a name of letters and `_`.
+pub open spec fn prop_piece(piece: Seq<char>, out: Seq<char>) -> bool {
+    exists|pc: char, name: Seq<char>|
+        #[trigger] prop_out(pc, name) == out && (pc == 'p' || pc == 'P') && name.len() >= 1
+            && all_names(name) && prop_name(piece, name)
 }
 
 /// Flag groups the strict reader set aside, written after the last piece it wrote.

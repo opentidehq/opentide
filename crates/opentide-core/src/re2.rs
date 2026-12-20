@@ -163,8 +163,14 @@ pub fn posix_class(chars: &[char], from: usize, to: usize) -> bool {
 }
 
 /// Whether `chars[from..to]` names one of RE2's ASCII classes: a lookup in a table,
-/// uninterpreted in the proof of `rewrite` (its answer only picks a refusal).
+/// uninterpreted in the proof of `rewrite` (its answer only picks a refusal), but for the
+/// shape of the names it takes: one or more lower-case ASCII letters, as `POSIX_CLASSES` has them.
 #[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r ==> from < to <= chars@.len() && forall|k: int|
+            from <= k < to ==> 'a' <= #[trigger] chars@[k] <= 'z',
+)]
 fn is_posix_class(chars: &[char], from: usize, to: usize) -> bool {
     posix_class(chars, from, to)
 }
@@ -280,13 +286,16 @@ fn push_chars(out: &mut String, chars: &[char], from: usize, to: usize) {
 /// The first `c` at or after `from`.
 #[verus_spec(r =>
     ensures
-        r matches Some(at) ==> from <= at < chars@.len() && chars@[at as int] == c,
+        r matches Some(at) ==> from <= at < chars@.len() && chars@[at as int] == c
+            && (forall|k: int| from <= k < at ==> chars@[k] != c),
+        r is None ==> forall|k: int| from <= k < chars@.len() ==> chars@[k] != c,
 )]
 fn find_char(chars: &[char], from: usize, c: char) -> Option<usize> {
     let mut at = from;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             from <= at,
+            forall|k: int| from <= k < at ==> chars@[k] != c,
         decreases chars@.len() - at,
     ))]
     while at < chars.len() {
