@@ -480,7 +480,13 @@ fn expand(tree: &Path, target: &Path, krate: &str) -> Result<String> {
         .replace("super let ", "let ")
         // clap's autoref specialisation, `(&&&&&&auto)`: `verus_syn` reads
         // `&&&` as Verus's leading conjunction.
-        .replace("(&&&&&&auto)", "(&auto)"))
+        .replace("(&&&&&&auto)", "(&auto)")
+        // A variable named `tracked` or `ghost` (`let tracked = ..`), which
+        // `verus_syn` reads as Verus's `let tracked x`.
+        .replace("let tracked =", "let tracked_ =")
+        .replace("let tracked:", "let tracked_:")
+        .replace("let ghost =", "let ghost_ =")
+        .replace("let ghost:", "let ghost_:"))
 }
 
 /// Extracts `rev` of the repository at `root` into a new directory under
