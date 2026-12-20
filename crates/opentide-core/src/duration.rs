@@ -1442,6 +1442,10 @@ proof fn lemma_sentinel_time(st: IsoRun, days: nat, hours: nat, minutes: nat, se
 
 /// Every duration up to the longest Sentinel takes is written as a text that
 /// reads back as the same number of seconds.
+// Measured: alone (`--verify-function lemma_sentinel_round_trip`, 1.3 s) this proves without a
+// spun-off prover; in the module's shared prover it fails. Not `Chars::as_str`'s specification (the
+// `suggest::rest` wrapper it replaced, put back, fails the same) and not the `re2` module (left
+// out of the crate, it fails the same).
 #[verifier::spinoff_prover]
 pub proof fn lemma_sentinel_round_trip(seconds: u64)
     requires
