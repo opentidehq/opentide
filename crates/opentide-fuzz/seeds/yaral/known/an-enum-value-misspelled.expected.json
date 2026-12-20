@@ -1,0 +1,44 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  meta:\n    author = \"a\"\n  events:\n    $e.metadata.event_type = \"USER_LOGINN\"\n  condition:\n    $e\n}\n",
+    "diagnostics": [
+      {
+        "code": "yaral_enum_value",
+        "severity": "error",
+        "range": "4:29-4:42",
+        "message": "`USER_LOGINN` is not a value of Metadata.EventType; did you mean `USER_LOGIN`?"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:6 keyword",
+      "1:6-1:7 punctuation.delimiter",
+      "2:4-2:10 property",
+      "2:11-2:12 operator",
+      "2:13-2:16 string",
+      "3:2-3:8 keyword",
+      "3:8-3:9 punctuation.delimiter",
+      "4:4-4:6 variable",
+      "4:6-4:7 punctuation.delimiter",
+      "4:7-4:15 property",
+      "4:15-4:16 punctuation.delimiter",
+      "4:16-4:26 property",
+      "4:27-4:28 operator",
+      "4:29-4:42 string",
+      "5:2-5:11 keyword",
+      "5:11-5:12 punctuation.delimiter",
+      "6:4-6:6 variable",
+      "7:0-7:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

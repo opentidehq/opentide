@@ -1,0 +1,60 @@
+{
+  "at": [
+    144
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  meta:\n    author = \"a\"\n  events:\n    $e.metadata.event_type = \"USER_LOGIN\"\n    $e.principal.hostname = strings.concat(\"a\"\n      / 2, \"b\")\n  condition:\n    $e\n}\n",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:6 keyword",
+      "1:6-1:7 punctuation.delimiter",
+      "2:4-2:10 property",
+      "2:11-2:12 operator",
+      "2:13-2:16 string",
+      "3:2-3:8 keyword",
+      "3:8-3:9 punctuation.delimiter",
+      "4:4-4:6 variable",
+      "4:6-4:7 punctuation.delimiter",
+      "4:7-4:15 property",
+      "4:15-4:16 punctuation.delimiter",
+      "4:16-4:26 property",
+      "4:27-4:28 operator",
+      "4:29-4:41 string",
+      "5:4-5:6 variable",
+      "5:6-5:7 punctuation.delimiter",
+      "5:7-5:16 property",
+      "5:16-5:17 punctuation.delimiter",
+      "5:17-5:25 property",
+      "5:26-5:27 operator",
+      "5:28-5:35 type",
+      "5:35-5:36 punctuation.delimiter",
+      "5:36-5:42 function.builtin",
+      "5:42-5:43 punctuation.bracket",
+      "5:43-5:46 string",
+      "6:6-6:7 operator",
+      "6:8-6:9 number",
+      "6:9-6:10 punctuation.delimiter",
+      "6:11-6:14 string",
+      "6:14-6:15 punctuation.bracket",
+      "7:2-7:11 keyword",
+      "7:11-7:12 punctuation.delimiter",
+      "8:4-8:6 variable",
+      "9:0-9:1 punctuation.bracket"
+    ],
+    "at": [
+      {
+        "offset": 144,
+        "signature": "strings.concat(a, b, c, ...) [1]"
+      }
+    ],
+    "complete": []
+  }
+}

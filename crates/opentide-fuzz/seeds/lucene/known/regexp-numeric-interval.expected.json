@@ -1,0 +1,19 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "elastic",
+      "profile": "file"
+    },
+    "text": "a:/<1-5>/",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:1-0:2 operator",
+      "0:2-0:9 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

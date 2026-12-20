@@ -1,0 +1,60 @@
+{
+  "at": [
+    94,
+    123
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  meta:\n    author = \"a\"\n  events:\n    $e.metadata.event_type = \"USER_LOGIN\"\n    re.regex($e.principal.hostname, \"a.*\")\n  condition:\n    $e\n}\n",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:6 keyword",
+      "1:6-1:7 punctuation.delimiter",
+      "2:4-2:10 property",
+      "2:11-2:12 operator",
+      "2:13-2:16 string",
+      "3:2-3:8 keyword",
+      "3:8-3:9 punctuation.delimiter",
+      "4:4-4:6 variable",
+      "4:6-4:7 punctuation.delimiter",
+      "4:7-4:15 property",
+      "4:15-4:16 punctuation.delimiter",
+      "4:16-4:26 property",
+      "4:27-4:28 operator",
+      "4:29-4:41 string",
+      "5:4-5:6 type",
+      "5:6-5:7 punctuation.delimiter",
+      "5:7-5:12 function.builtin",
+      "5:12-5:13 punctuation.bracket",
+      "5:13-5:15 variable",
+      "5:15-5:16 punctuation.delimiter",
+      "5:16-5:25 property",
+      "5:25-5:26 punctuation.delimiter",
+      "5:26-5:34 property",
+      "5:34-5:35 punctuation.delimiter",
+      "5:36-5:41 string",
+      "5:41-5:42 punctuation.bracket",
+      "6:2-6:11 keyword",
+      "6:11-6:12 punctuation.delimiter",
+      "7:4-7:6 variable",
+      "8:0-8:1 punctuation.bracket"
+    ],
+    "at": [
+      {
+        "offset": 94,
+        "hover": "```yaral\nre.regex($e.field, `regex`)\n```\n\nThis function returns true if the string contains a substring that matches the regular expression provided.\n\nReturns `BOOL`. Available in: rules, search.\n\n[Google SecOps documentation](https://cloud.google.com/chronicle/docs/yara-l/functions#reregex)"
+      },
+      {
+        "offset": 123
+      }
+    ],
+    "complete": []
+  }
+}

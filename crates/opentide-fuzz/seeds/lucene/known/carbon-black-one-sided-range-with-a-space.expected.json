@@ -1,0 +1,33 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "carbon_black_cloud",
+      "profile": "file"
+    },
+    "text": "process_pid:>= 10",
+    "diagnostics": [
+      {
+        "code": "lucene_bare_term",
+        "severity": "warning",
+        "range": "0:15-0:17",
+        "message": "`10` has no field, so Carbon Black searches its default fields and requires it; to search `process_pid` for both, write `process_pid:(>= 10)`"
+      },
+      {
+        "code": "lucene_elasticsearch_only",
+        "severity": "warning",
+        "range": "0:12-0:14",
+        "message": "`process_pid:>=` is Elasticsearch's one-sided range; Carbon Black searches `>=` as text. Use `[a TO *]`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:11 property",
+      "0:11-0:12 operator",
+      "0:12-0:14 string",
+      "0:15-0:17 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
