@@ -125,6 +125,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_method_unsupported`](#datadog_method_unsupported) | `detection.method` is not a detection method of `platform::datadog::1.0`. |
 | [`datadog_mixed_boolean`](#datadog_mixed_boolean) | A Datadog search puts OR beside an AND, written or implied, without parentheses: AND binds tighter, so the AND group is one operand of the OR. |
 | [`datadog_notification_alias`](#datadog_notification_alias) | A case's `notify` names an alias the tenant does not define. |
+| [`datadog_ocsf_attribute`](#datadog_ocsf_attribute) | An `@ocsf.*` attribute is not an attribute of the Open Cybersecurity Schema Framework: OCSF fixes its attribute names, so a misspelling never matches an event. |
+| [`datadog_ocsf_value`](#datadog_ocsf_value) | A literal compared with an OCSF enum attribute (`@ocsf.class_uid`, `@ocsf.severity_id`, any `*_id`) is not one of the values OCSF defines for it, so it never matches an event. |
 | [`datadog_or_free_text`](#datadog_or_free_text) | A bare word follows `OR` right after a field clause (`@a:x OR y`): it is searched as free text, not as a value of the field; write `@a:(x OR y)`. |
 | [`datadog_parse_error`](#datadog_parse_error) | The Datadog search does not parse: an unbalanced bracket, a dangling operator, an empty group, a field with no value, two modifiers in a row, or an unclosed phrase. |
 | [`datadog_pipelines_only`](#datadog_pipelines_only) | A Datadog search uses Observability Pipelines syntax (`_exists_:`, `_missing_:`, a quoted field name), which log search does not read the same way. |
@@ -2860,6 +2862,42 @@ soc = "@slack-soc-alerts"
 ### How to fix
 
 Add the alias to the tenant's `notifications`, or write the `@handle` itself.
+
+## datadog_ocsf_attribute
+
+An `@ocsf.*` attribute is not an attribute of the Open Cybersecurity Schema Framework: OCSF fixes its attribute names, so a misspelling never matches an event.
+
+Severity: warning. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
+
+Datadog Cloud SIEM puts an OCSF event under the dedicated `ocsf` attribute (`@ocsf.src_endpoint.ip`). Every name below it is OCSF's: an attribute of an event class at the root, then the attributes of the object each one holds (`src_endpoint` is a `network_endpoint`, which has `ip`, `port`, `hostname`). The engine checks each segment against the schema (OCSF 1.10: every class, object and attribute) and, when the segment is one or two edits from a real one, names it. An array is addressed without an index (`@ocsf.evidences.actor.user.name`), and anything under `@ocsf.unmapped` is the producer's own, so it is not checked. A path that Datadog's own integrations write is not reported even where OCSF lacks it (the `tmp_*` scratch attributes, `@ocsf.metadata.environment.*`): a query on it matches. A warning, not an error, because an integration may add a field the schema does not have.
+
+### Example
+
+```text illustrative
+@ocsf.src_endpoint.ipp:10.0.0.1
+```
+
+### How to fix
+
+Write the attribute the schema names (`@ocsf.src_endpoint.ip`), or put a field of your own under `@ocsf.unmapped`.
+
+## datadog_ocsf_value
+
+A literal compared with an OCSF enum attribute (`@ocsf.class_uid`, `@ocsf.severity_id`, any `*_id`) is not one of the values OCSF defines for it, so it never matches an event.
+
+Severity: warning. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
+
+An OCSF `*_id` attribute holds one number of a fixed list (`severity_id`: 0 to 6 and 99; `class_uid`: the uid of an event class, `3002` for Authentication; `type_uid`: `class_uid * 100 + activity_id`). A rule does not name the class it reads, so at the event root a value is reported only when no class has it. The name attributes whose list is closed (`@ocsf.class_name`, `@ocsf.category_name`) take the captions OCSF gives, compared without regard to case; the others (`@ocsf.severity`, `@ocsf.status`) carry a producer's own label when the id is 99 (Other), so they are not checked. A wildcard (`@ocsf.class_uid:30*`), a comparison (`>=4`) and a range (`[4 TO 6]`) are not checked.
+
+### Example
+
+```text illustrative
+@ocsf.severity_id:7
+```
+
+### How to fix
+
+Use a value OCSF lists: `@ocsf.severity_id:(4 OR 5)`. A caption written where the number goes (`@ocsf.severity_id:High`) belongs in the name attribute (`@ocsf.severity:High`) or is its number (`4`).
 
 ## datadog_or_free_text
 

@@ -461,6 +461,14 @@ exit: 0
       "meaning": "A case's `notify` names an alias the tenant does not define."
     },
     {
+      "code": "datadog_ocsf_attribute",
+      "meaning": "An `@ocsf.*` attribute is not an attribute of the Open Cybersecurity Schema Framework: OCSF fixes its attribute names, so a misspelling never matches an event."
+    },
+    {
+      "code": "datadog_ocsf_value",
+      "meaning": "A literal compared with an OCSF enum attribute (`@ocsf.class_uid`, `@ocsf.severity_id`, any `*_id`) is not one of the values OCSF defines for it, so it never matches an event."
+    },
+    {
       "code": "datadog_or_free_text",
       "meaning": "A bare word follows `OR` right after a field clause (`@a:x OR y`): it is searched as free text, not as a value of the field; write `@a:(x OR y)`."
     },

@@ -4798,6 +4798,10 @@ pub mod codes {
             => "A Datadog search value is written as a regular expression (`/ab+c/`): the search syntax has none, so it is searched as that literal text.";
         DATADOG_OR_FREE_TEXT = "datadog_or_free_text"
             => "A bare word follows `OR` right after a field clause (`@a:x OR y`): it is searched as free text, not as a value of the field; write `@a:(x OR y)`.";
+        DATADOG_OCSF_ATTRIBUTE = "datadog_ocsf_attribute"
+            => "An `@ocsf.*` attribute is not an attribute of the Open Cybersecurity Schema Framework: OCSF fixes its attribute names, so a misspelling never matches an event.";
+        DATADOG_OCSF_VALUE = "datadog_ocsf_value"
+            => "A literal compared with an OCSF enum attribute (`@ocsf.class_uid`, `@ocsf.severity_id`, any `*_id`) is not one of the values OCSF defines for it, so it never matches an event.";
         // Datadog block constraint codes and the advisory (rfc-datadog-cloud-siem, §5.9).
         DATADOG_METHOD_UNSUPPORTED = "datadog_method_unsupported"
             => "A Datadog detection method is not threshold, new_value, anomaly, impossible_travel, third_party or sequence (`hardcoded` is Datadog's own and cannot be created).";

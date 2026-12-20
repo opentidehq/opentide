@@ -3948,6 +3948,8 @@ mod tests {
         ("datadog_cidr_as_value", "engine"),
         ("datadog_slash_regex", "engine"),
         ("datadog_or_free_text", "engine"),
+        ("datadog_ocsf_attribute", "engine"),
+        ("datadog_ocsf_value", "engine"),
         // Named checks that report their codes inside one
         // `schema_validation` finding (`<Model> validation failed with
         // code(s): ...`), which the `schema` check fails on.
