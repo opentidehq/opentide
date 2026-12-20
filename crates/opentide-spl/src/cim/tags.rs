@@ -22,8 +22,8 @@
 //!   `fields`, `sort` and `dedup` keep it but are not read.
 //! - A name is a miss only when it is lower case (CIM's fields are; a raw
 //!   sourcetype's `User`, `CommandLine` are its own), not a Splunk default
-//!   field, not a column `visibility.toml` declares, and a near miss of a field
-//!   of the dataset's tree (`super::near_miss`).
+//!   field, not a column `visibility.toml` declares, and one edit from a field
+//!   of the dataset's tree that it is not another word for (`one_edit_away`).
 
 use super::{Cim, Diagnostic, LineIndex, Model, cut, range};
 use crate::scan::{end_of_brackets, skip_ws_and_comments};
@@ -224,7 +224,11 @@ const MIN_NAME: usize = 6;
 /// prefixed names get (two edits from six characters): a raw sourcetype's own
 /// field is never a prefixed one, so `username` or `querytype` is not
 /// `user_name` or `query_type` misspelt, nor `time` `_time`, and the fields
-/// every event has are never the suggestion.
+/// every event has are never the suggestion. Nor is a raw name that is
+/// another word: an inflection of the field ([`inflected`], `comment` for
+/// `comments`, `enable` for `enabled`), the HTTP header's own spelling
+/// (`http_referer` for `http_referrer`), or one letter replaced in a short
+/// word ([`short_word_swapped`], `role_id` for `rule_id`).
 fn one_edit_away(name: &str, known: &BTreeSet<&'static str>) -> Option<&'static str> {
     if name.chars().count() < MIN_NAME {
         return None;
@@ -239,11 +243,46 @@ fn one_edit_away(name: &str, known: &BTreeSet<&'static str>) -> Option<&'static 
                 && !DEFAULT_FIELDS.contains(c)
                 && strsim::osa_distance(name, c) == 1
                 && squeezed(name) != squeezed(c)
-                // A plural is another thing (`actions` lists what `action` is).
-                && name.strip_suffix('s') != Some(*c)
+                && !inflected(name, c)
+                && !inflected(c, name)
+                && name.replace("referer", "referrer") != *c
+                && !short_word_swapped(name, c)
         })
         .collect();
     opentide_core::suggest::best(name, near)
+}
+
+/// Whether `long` is `short` inflected: a plural (`actions` lists what
+/// `action` is, `comments` holds `comment`s) or a past participle
+/// (`enabled`, the state, of `enable`, the setting). Another field, not a
+/// typo, in either direction.
+fn inflected(long: &str, short: &str) -> bool {
+    long.strip_suffix('s') == Some(short)
+        || (short.ends_with('e') && long.strip_suffix('d') == Some(short))
+}
+
+/// Whether `name` is `field` with one letter replaced inside a word of four
+/// letters or fewer (`role_id` for `rule_id`, `node` for `mode`): such a
+/// change makes another word too often to be a typo of a raw field.
+fn short_word_swapped(name: &str, field: &str) -> bool {
+    let (a, b) = (name.as_bytes(), field.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut differ = (0..a.len()).filter(|&i| a[i] != b[i]);
+    let (Some(at), None) = (differ.next(), differ.next()) else {
+        // Equal, or two positions apart: a swapped pair, not a replacement.
+        return false;
+    };
+    let word_start = a[..at]
+        .iter()
+        .rposition(|&c| c == b'_')
+        .map_or(0, |p| p + 1);
+    let word_end = a[at..]
+        .iter()
+        .position(|&c| c == b'_')
+        .map_or(a.len(), |p| at + p);
+    word_end - word_start <= 4
 }
 
 /// A lower-case field name: letters, digits and `_`, not starting with a digit.

@@ -277,23 +277,17 @@ fn stage<'c>(
     if prefixes.is_empty() {
         return;
     }
-    for (tok_start, tok_end) in field_tokens(source, seg_start, seg_end, &word) {
-        if refs.iter().any(|r| tok_start < r.end && r.start < tok_end) {
-            continue;
-        }
-        if let Some(diag) = check_field(source, (tok_start, tok_end), prefixes, lines) {
+    // The tokens that are not a data model reference, read by both checks.
+    let tokens: Vec<(usize, usize)> = field_tokens(source, seg_start, seg_end, &word)
+        .into_iter()
+        .filter(|&(s, e)| !refs.iter().any(|r| s < r.end && r.start < e))
+        .collect();
+    for &token in &tokens {
+        if let Some(diag) = check_field(source, token, prefixes, lines) {
             out.push(diag);
         }
     }
-    values::collect(
-        source,
-        (seg_start, seg_end),
-        &word,
-        &refs,
-        prefixes,
-        lines,
-        out,
-    );
+    values::collect(source, seg_end, &tokens, prefixes, lines, out);
     if word == "rename" {
         let text = cut(source, seg_start, seg_end);
         prefixes.retain(|p| !text.contains(&format!("{}.*", p.alias)));
@@ -1464,6 +1458,64 @@ mod tests {
             "tag=authentication reasen.x=x",
         ] {
             assert!(tagged(src).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn a_raw_field_that_is_another_word_is_not_a_miss() {
+        // Real raw fields one edit from a CIM field, each its own name: the
+        // singular of a plural field, a setting beside its state, the HTTP
+        // header's own spelling, a word one letter from another.
+        for src in [
+            "tag=ticketing comment=x",
+            "tag=inventory enable=true",
+            "tag=web http_referer=x",
+            "tag=web | stats count by http_referer_domain",
+            "tag=network tag=communicate role_id=x",
+        ] {
+            assert!(tagged(src).is_empty(), "{src}");
+        }
+        // The same rules leave the typos around them.
+        assert_eq!(
+            tagged("tag=web http_referer=x http_refferrer=y"),
+            some("http_refferrer", "http_referrer")
+        );
+        assert_eq!(
+            tagged("tag=ticketing comments=x commments=y"),
+            some("commments", "comments")
+        );
+        // A dropped `d` that is no participle (`reason_id` does not end in `e`).
+        assert_eq!(
+            tagged("tag=authentication reason_i=x"),
+            some("reason_i", "reason_id")
+        );
+        // A swapped pair inside a short word is a typo, a replaced letter is not.
+        assert_eq!(
+            tagged("tag=authentication src_user_tpye=x"),
+            some("src_user_tpye", "src_user_type")
+        );
+        assert!(tagged("tag=authentication src_user_tape=x").is_empty());
+        // A replaced letter in a word of five letters is a typo.
+        assert_eq!(
+            tagged("tag=network tag=resolution tag=dns quary_count=x"),
+            some("quary_count", "query_count")
+        );
+    }
+
+    #[test]
+    fn every_narrow_enumeration_has_values_in_the_catalog() {
+        let cim = Cim::cached();
+        for &(dataset, field) in values::NARROW {
+            let row = cim
+                .models
+                .iter()
+                .flat_map(|m| m.datasets.iter())
+                .find(|d| d.name == dataset)
+                .unwrap_or_else(|| panic!("{dataset}"));
+            assert!(
+                row.values.get(field).is_some_and(|v| !v.is_empty()),
+                "{dataset} {field}"
+            );
         }
     }
 

@@ -15,53 +15,39 @@
 //! token (`$x$`), a macro and a list (`IN (...)`) are never checked, nor a
 //! field with no values in the catalogue.
 
-use super::{
-    DatamodelRef, Diagnostic, LineIndex, Model, Prefix, cut, field_tokens, near_miss, range,
-    split_field,
-};
+use super::{Diagnostic, LineIndex, Model, Prefix, cut, near_miss, range, split_field};
 use crate::scan::skip_ws_and_comments;
 use opentide_core::{Severity, codes};
 
 /// `(dataset, field)` pairs whose catalogue values are CIM's whole
 /// enumeration: any other literal is worth a hint, not only a near miss.
-const NARROW: &[(&str, &str)] = &[
+/// Every pair has values in the catalogue (a test holds it): CIM's manual
+/// names `action` values for Change and Endpoint.Processes too, but the
+/// pinned `pytest-splunk-addon` files list none, so they are not here.
+pub(super) const NARROW: &[(&str, &str)] = &[
     ("Authentication.Authentication", "action"),
-    ("Change.All_Changes", "action"),
     ("Network_Traffic.All_Traffic", "action"),
-    ("Endpoint.Processes", "action"),
     ("Endpoint.Filesystem", "action"),
     ("Endpoint.Registry", "action"),
     ("Alerts.Alerts", "severity"),
     ("Intrusion_Detection.IDS_Attacks", "severity"),
 ];
 
-/// The hints for the `Prefix.field=literal` comparisons of one stage.
+/// The hints for the `Prefix.field=literal` comparisons of one stage: its
+/// field tokens that are not a data model reference, and the stage's end.
 pub(super) fn collect(
     source: &str,
-    (start, end): (usize, usize),
-    word: &str,
-    refs: &[DatamodelRef],
+    end: usize,
+    tokens: &[(usize, usize)],
     prefixes: &[Prefix],
     lines: &LineIndex<'_>,
     out: &mut Vec<Diagnostic>,
 ) {
-    if prefixes.is_empty() {
-        return;
-    }
-    for (tok_start, tok_end) in field_tokens(source, start, end, word) {
-        if refs.iter().any(|r| tok_start < r.end && r.start < tok_end) {
-            continue;
-        }
-        let Some((value_start, value_end)) = literal_after(source, tok_end, end) else {
+    for &(tok_start, tok_end) in tokens {
+        let Some(value) = literal_after(source, tok_end, end) else {
             continue;
         };
-        if let Some(diag) = check(
-            source,
-            (tok_start, tok_end),
-            (value_start, value_end),
-            prefixes,
-            lines,
-        ) {
+        if let Some(diag) = check(source, (tok_start, tok_end), value, prefixes, lines) {
             out.push(diag);
         }
     }
