@@ -644,3 +644,56 @@ fn the_source_map_is_bounded_monotone_and_agrees_with_the_pieces() {
         assert_eq!(out.text.len().cast_signed() - shift, search.len().cast_signed());
     }
 }
+
+/// Whether some node of the graph reaches itself in one step or more: the
+/// plain definition, by the transitive closure.
+fn has_cycle(edges: &[Vec<usize>]) -> bool {
+    let n = edges.len();
+    let mut reach = vec![vec![false; n]; n];
+    for (from, targets) in edges.iter().enumerate() {
+        for &to in targets {
+            if to < n {
+                reach[from][to] = true;
+            }
+        }
+    }
+    for via in 0..n {
+        for from in 0..n {
+            for to in 0..n {
+                if reach[from][via] && reach[via][to] {
+                    reach[from][to] = true;
+                }
+            }
+        }
+    }
+    (0..n).any(|node| reach[node][node])
+}
+
+#[test]
+fn the_cycle_search_is_the_plain_definition_on_every_small_graph() {
+    for n in 0..=4_usize {
+        for bits in 0..(1_u32 << (n * n)) {
+            let edges: Vec<Vec<usize>> = (0..n)
+                .map(|from| {
+                    (0..n)
+                        .filter(|to| bits >> (from * n + to) & 1 == 1)
+                        .collect()
+                })
+                .collect();
+            let found = find_cycle(&edges);
+            assert_eq!(found.is_some(), has_cycle(&edges), "{edges:?}");
+            if let Some(cycle) = found {
+                assert!(!cycle.is_empty(), "{edges:?}");
+                for pair in cycle.windows(2) {
+                    assert!(edges[pair[0]].contains(&pair[1]), "{edges:?}: {cycle:?}");
+                }
+                assert!(
+                    edges[cycle[cycle.len() - 1]].contains(&cycle[0]),
+                    "{edges:?}: {cycle:?}"
+                );
+            }
+        }
+    }
+    // A target past the last node is no node.
+    assert_eq!(find_cycle(&vec![vec![5], vec![0]]), None);
+}
