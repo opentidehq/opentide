@@ -153,6 +153,16 @@ impl Asim {
     pub fn citation(&self, schema: &str) -> Option<&str> {
         self.schemas.get(schema)?.citation.as_deref()
     }
+
+    /// The values ASIM allows the column `column` of `schema` (`EventResult`:
+    /// `Success`, `Partial`, `Failure`, `NA`); empty where the schema does not
+    /// enumerate them or has no such column.
+    pub fn values(&self, schema: &str, column: &str) -> &[String] {
+        self.schemas
+            .get(schema)
+            .and_then(|s| s.columns.iter().find(|c| c.name == column))
+            .map_or(&[], |c| c.values.as_slice())
+    }
 }
 
 #[cfg(test)]

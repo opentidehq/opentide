@@ -40,7 +40,7 @@ KQL validation schemas in data/catalogs/kql/azure-monitor/tables.toml)
 Copyright (c) Microsoft Corporation
 Licensed under the MIT License
 (https://github.com/Azure/Azure-Sentinel/blob/master/LICENSE). Only names,
-types, classes and parser parameters are kept.
+types, classes, the enumerated values of a column and parser parameters are kept.
 
 Splunk Common Information Model data model definitions
 (data/catalogs/spl/datamodels.toml, generated from splunk/pytest-splunk-addon
