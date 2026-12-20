@@ -742,6 +742,48 @@ pub fn resolve<'a>(
         ),
 )]
 pub fn substitute(definition: &str, names: &[String], values: &[String]) -> String {
+    match substitute_to(definition, names, values, usize::MAX) {
+        Some(text) => text,
+        None => {
+            // `substitute_to` gives up only on a text longer than the cap,
+            // which no text of `usize` bytes is.
+            proof! { assert(false); }
+            String::new()
+        }
+    }
+}
+
+/// [`substitute`], given up on (`None`) as soon as the text written passes
+/// `cap` bytes: `sub` is then longer than `cap`. The text is built a piece at
+/// a time, so it is at most one piece (a value, or a stretch of the
+/// definition) past `cap` when the search stops; nothing larger is built.
+#[verus_spec(out =>
+    ensures
+        match out {
+            Some(text) => {
+                &&& encode_utf8(text@) == sub(
+                    encode_utf8(definition@),
+                    strings_bytes(names@),
+                    strings_bytes(values@),
+                )
+                &&& encode_utf8(text@).len() <= cap
+            },
+            None => {
+                &&& cap < usize::MAX
+                &&& sub(
+                    encode_utf8(definition@),
+                    strings_bytes(names@),
+                    strings_bytes(values@),
+                ).len() > cap
+            },
+        },
+)]
+fn substitute_to(
+    definition: &str,
+    names: &[String],
+    values: &[String],
+    cap: usize,
+) -> Option<String> {
     let bytes = definition.as_bytes();
     proof_decl! {
         let ghost nb = strings_bytes(names@);
@@ -753,7 +795,11 @@ pub fn substitute(definition: &str, names: &[String], values: &[String]) -> Stri
         assert(bytes@ == encode_utf8(definition@));
         assert(bytes@.skip(0) =~= bytes@);
     }
-    let mut out = crate::std_specs::string_with_capacity(definition.len());
+    let mut out = crate::std_specs::string_with_capacity(if definition.len() < cap {
+        definition.len()
+    } else {
+        cap
+    });
     let mut pos = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -764,6 +810,7 @@ pub fn substitute(definition: &str, names: &[String], values: &[String]) -> Stri
             is_char_boundary(bytes@, bytes@.len() as int),
             nb == strings_bytes(names@),
             vb == strings_bytes(values@),
+            encode_utf8(out@).len() <= cap,
             encode_utf8(out@) + sub(bytes@.skip(pos as int), nb, vb) == sub(bytes@, nb, vb),
         decreases bytes@.len() - pos,
     ))]
@@ -788,6 +835,13 @@ pub fn substitute(definition: &str, names: &[String], values: &[String]) -> Stri
                 }
                 push_cut(&mut out, definition, pos, open);
                 proof_decl! { let ghost out1 = out@; }
+                if byte_len(&out) > cap {
+                    proof! {
+                        assert(encode_utf8(out1) == encode_utf8(out0) + bytes@.subrange(pos as int, open as int));
+                        assert(sub(bytes@, nb, vb).len() >= encode_utf8(out1).len() + 0);
+                    }
+                    return None;
+                }
                 match reference_at(bytes, open, names, values.len()) {
                     Some((k, next)) => {
                         proof! {
@@ -816,9 +870,19 @@ pub fn substitute(definition: &str, names: &[String], values: &[String]) -> Stri
                 }
             }
         }
+        if byte_len(&out) > cap {
+            return None;
+        }
     }
     proof! { assert(bytes@.skip(pos as int) =~= Seq::<u8>::empty()); }
-    out
+    Some(out)
+}
+
+/// The bytes of `text`, counted from its slice: `str::len` of a text is a
+/// cast Verus cannot bound, the slice's length is exact.
+#[verus_spec(r => ensures r == encode_utf8(text@).len())]
+fn byte_len(text: &String) -> usize {
+    text.as_str().as_bytes().len()
 }
 
 /// Appends `definition[start..end]` to `out`.
@@ -1664,3 +1728,4 @@ proof fn lemma_step_keep(bytes: Seq<u8>, open: int, names: Seq<Seq<u8>>, values:
 }
 
 } // verus!
+
