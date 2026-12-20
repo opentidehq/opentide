@@ -1,0 +1,20 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "stats a==b",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:5 keyword",
+      "0:6-0:7 property",
+      "0:7-0:9 operator",
+      "0:9-0:10 variable"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

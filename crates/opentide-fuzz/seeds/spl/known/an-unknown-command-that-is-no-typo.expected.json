@@ -1,0 +1,26 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "| frobnicate x",
+    "diagnostics": [
+      {
+        "code": "spl_unknown_command",
+        "severity": "warning",
+        "range": "0:2-0:14",
+        "message": "'frobnicate' is not a command opentide knows; if an app on the search head provides it, set `spl_unknown_command = \"info\"` under `[queries.codes]` in lint.toml"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 operator.pipe",
+      "0:2-0:12 error",
+      "0:13-0:14 variable"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

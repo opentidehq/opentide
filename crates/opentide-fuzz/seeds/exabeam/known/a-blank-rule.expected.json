@@ -1,0 +1,22 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "rule"
+    },
+    "text": "   ",
+    "diagnostics": [
+      {
+        "code": "exabeam_parse_error",
+        "severity": "error",
+        "range": "0:0-0:1",
+        "message": "a sequence query cannot be empty"
+      }
+    ],
+    "tokens": [],
+    "at": [],
+    "complete": []
+  }
+}

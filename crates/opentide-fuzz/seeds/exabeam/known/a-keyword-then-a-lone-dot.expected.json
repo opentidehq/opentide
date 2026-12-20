@@ -1,0 +1,34 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "vendor:\"a\" AND.\"b\"",
+    "diagnostics": [
+      {
+        "code": "exabeam_free_text_special",
+        "severity": "error",
+        "range": "0:11-0:15",
+        "message": "free text `AND.` has special characters: put it in double quotes"
+      },
+      {
+        "code": "exabeam_implicit_and",
+        "severity": "warning",
+        "range": "0:11-0:15",
+        "message": "two terms with no operator are read as AND: write AND"
+      }
+    ],
+    "tokens": [
+      "0:0-0:6 property",
+      "0:6-0:7 operator",
+      "0:7-0:10 string",
+      "0:11-0:15 string",
+      "0:15-0:18 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

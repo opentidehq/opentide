@@ -1,0 +1,31 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "vendor:\"a\" | SELECT vendor LIMIT 100",
+    "diagnostics": [
+      {
+        "code": "exabeam_pipe_misuse",
+        "severity": "warning",
+        "range": "0:11-0:12",
+        "message": "the query before a pipe has no SELECT: write one query with AND or WHERE"
+      }
+    ],
+    "tokens": [
+      "0:0-0:6 property",
+      "0:6-0:7 operator",
+      "0:7-0:10 string",
+      "0:11-0:12 operator.pipe",
+      "0:13-0:19 keyword",
+      "0:20-0:26 property",
+      "0:27-0:32 keyword",
+      "0:33-0:36 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
