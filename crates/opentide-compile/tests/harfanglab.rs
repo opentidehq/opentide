@@ -44,6 +44,11 @@ const TENANT: &str = r#"{"name":"t","setup":{"url":"https://hl.example/","source
 /// The writes of the rule `text` for `TENANT`, one line each: the method,
 /// the URL and the compact body.
 fn compiled(text: &str) -> Result<Vec<String>, CompileError> {
+    compiled_for(text, TENANT)
+}
+
+/// [`compiled`] for the tenant `tenant` (its JSON table).
+fn compiled_for(text: &str, tenant: &str) -> Result<Vec<String>, CompileError> {
     let workspace = workspace(text);
     let owned = Owned::new(
         &Vocabularies::bundled(),
@@ -59,7 +64,7 @@ fn compiled(text: &str) -> Result<Vec<String>, CompileError> {
     let object = index.get("rule", uuid).unwrap();
     let rule = Rule::new(object.root().unwrap(), None);
     let tenant =
-        opentide_compile::config::Tenant::from_json(&serde_json::from_str(TENANT).unwrap())
+        opentide_compile::config::Tenant::from_json(&serde_json::from_str(tenant).unwrap())
             .unwrap();
     harfanglab::compile(&cx, &rule, &tenant).map(|writes| {
         writes
@@ -441,4 +446,55 @@ fn three_rules_of_one_yara_name_each_name_the_others() {
             "{reason}"
         );
     }
+}
+
+/// The `source_id` member of the one write of `block` for the tenant whose setup is `setup`:
+/// `None` when the body leaves it out (a Sigma body) or sends `null` (a YARA body).
+fn source_sent(block: &str, setup: &str) -> Option<String> {
+    let tenant = format!(r#"{{"name":"t","setup":{{"url":"https://hl.example/"{setup}}}}}"#);
+    let writes = compiled_for(&rule("STAGING", "", block), &tenant).unwrap();
+    assert_eq!(writes.len(), 1, "{writes:?}");
+    let body = writes[0].splitn(3, ' ').nth(2).unwrap();
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    body.get("source_id")
+        .filter(|id| !id.is_null())
+        .map(|id| id.as_str().unwrap().to_owned())
+}
+
+/// A tenant with a source of each kind (#4207): the Sigma rule carries the Sigma source's id and
+/// the YARA file the YARA source's, whichever the deprecated `source_id` holds.
+#[test]
+fn each_kind_is_sent_to_the_source_of_its_own_kind() {
+    for extra in ["", r#","source_id":"old""#] {
+        let setup = format!(r#","sigma_source_id":"sig-1","yara_source_id":"yar-1"{extra}"#);
+        assert_eq!(
+            source_sent(SIGMA, &setup).as_deref(),
+            Some("sig-1"),
+            "{extra}"
+        );
+        assert_eq!(
+            source_sent(YARA, &setup).as_deref(),
+            Some("yar-1"),
+            "{extra}"
+        );
+    }
+}
+
+/// A kind never reads the other's key: a tenant with one source leaves the other kind's body
+/// without one, and the deprecated `source_id` still serves a kind with no key of its own.
+#[test]
+fn a_kind_never_takes_the_other_kinds_source() {
+    let only_yara = r#","yara_source_id":"yar-1""#;
+    assert_eq!(source_sent(SIGMA, only_yara), None);
+    assert_eq!(source_sent(YARA, only_yara).as_deref(), Some("yar-1"));
+    let only_sigma = r#","sigma_source_id":"sig-1""#;
+    assert_eq!(source_sent(SIGMA, only_sigma).as_deref(), Some("sig-1"));
+    assert_eq!(source_sent(YARA, only_sigma), None);
+    // The fallback, and a kind's own key over it.
+    let mixed = r#","source_id":"old","yara_source_id":"yar-1""#;
+    assert_eq!(source_sent(SIGMA, mixed).as_deref(), Some("old"));
+    assert_eq!(source_sent(YARA, mixed).as_deref(), Some("yar-1"));
+    // No source at all: the body names none.
+    assert_eq!(source_sent(SIGMA, ""), None);
+    assert_eq!(source_sent(YARA, ""), None);
 }

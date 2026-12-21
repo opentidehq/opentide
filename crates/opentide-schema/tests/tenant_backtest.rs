@@ -42,7 +42,7 @@ const TENANTS: [(&str, &str, &str); 14] = [
     ),
     (
         "harfanglab",
-        "url = \"https://hl.example\"\napi_token = \"$TOKEN\"\nsource_id = \"src\"\n",
+        "url = \"https://hl.example\"\napi_token = \"$TOKEN\"\nsigma_source_id = \"src\"\n",
         "api_token",
     ),
     (

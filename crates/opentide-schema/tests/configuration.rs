@@ -24,7 +24,7 @@ use opentide_schema::configuration::checks::{self, Layers};
 use opentide_schema::configuration::lint::{FilenameConfig, METADATA_KEYS, parse_lint_config};
 use opentide_schema::configuration::merge::merge_layers;
 use opentide_schema::configuration::resolve::{Folder, Instance, ResolveError, resolve};
-use opentide_schema::configuration::{Finding, bundled, toml as config_toml};
+use opentide_schema::configuration::{Finding, Severity, bundled, toml as config_toml};
 use opentide_schema::tree::NodeRef;
 use serde_json::{Map, Value as Json, json};
 
@@ -954,7 +954,7 @@ fn a_harfanglab_tenant_type_is_refused_as_removed() {
     let harfanglab = |line: &str| {
         format!(
             "[[tenants]]\nname = \"a\"\n[tenants.setup]\n{line}url = \"u\"\n\
-             api_token = \"$HL_TOKEN\"\nsource_id = \"s\"\n"
+             api_token = \"$HL_TOKEN\"\nsigma_source_id = \"s\"\n"
         )
     };
     let clean = checks::buffer_issues(path, &harfanglab(""), &checks::BufferContext::default());
@@ -986,6 +986,61 @@ fn a_harfanglab_tenant_type_is_refused_as_removed() {
     );
     assert_eq!(issues.len(), 1, "{issues:?}");
     assert_eq!(issues[0].field_path, ["tenants", "0", "setup", "kind"]);
+}
+
+/// The findings of a HarfangLab tenant whose setup is `setup`.
+fn harfanglab_setup_issues(setup: &str) -> Vec<Finding> {
+    checks::buffer_issues(
+        "/w/.opentide/configurations/platforms/harfanglab.toml",
+        &format!(
+            "[[tenants]]\nname = \"a\"\n[tenants.setup]\nurl = \"u\"\napi_token = \"t\"\n{setup}"
+        ),
+        &checks::BufferContext::default(),
+    )
+}
+
+#[test]
+fn a_harfanglab_tenant_takes_a_source_of_each_kind() {
+    // #4207: none, either or both of the two keys, and no key is required.
+    for setup in [
+        "",
+        "sigma_source_id = \"s\"\n",
+        "yara_source_id = \"y\"\n",
+        "sigma_source_id = \"s\"\nyara_source_id = \"y\"\n",
+    ] {
+        assert_eq!(harfanglab_setup_issues(setup), [], "{setup}");
+    }
+}
+
+#[test]
+fn a_harfanglab_source_id_is_deprecated_but_read() {
+    // #4207: a warning at the key, never an error, whatever else the setup sets.
+    for setup in [
+        "source_id = \"old\"\n",
+        "source_id = \"old\"\nsigma_source_id = \"s\"\nyara_source_id = \"y\"\n",
+    ] {
+        let issues = harfanglab_setup_issues(setup);
+        assert_eq!(issues.len(), 1, "{setup}: {issues:?}");
+        let issue = &issues[0];
+        assert_eq!(issue.code, "harfanglab_source_id_deprecated");
+        assert_eq!(issue.severity, Severity::Warning);
+        assert_eq!(issue.field_path, ["tenants", "0", "setup", "source_id"]);
+        assert_eq!(
+            issue.message,
+            "tenant \"a\" sets `source_id`, which is deprecated: it is sent for both Sigma \
+             rules and YARA files, and HarfangLab answers 404 for a source of the other kind. \
+             Set `sigma_source_id` and/or `yara_source_id` instead."
+        );
+    }
+    // One warning per tenant that sets it, at its own index.
+    let issues = checks::buffer_issues(
+        "/w/.opentide/configurations/platforms/harfanglab.toml",
+        "[[tenants]]\nname = \"a\"\n[tenants.setup]\nurl = \"u\"\napi_token = \"t\"\n\
+         [[tenants]]\nname = \"b\"\n[tenants.setup]\nurl = \"u\"\napi_token = \"t\"\nsource_id = \"s\"\n",
+        &checks::BufferContext::default(),
+    );
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert_eq!(issues[0].field_path, ["tenants", "1", "setup", "source_id"]);
 }
 
 /// The issues of one `visibility.toml` buffer.
@@ -1128,7 +1183,7 @@ fn credentials_never_print_in_a_debug_output() {
             "api = \"a\"\nclient_id = \"c\"\nclient_secret = \"{SECRET}\"\ncustomer_id = \"x\"\n"
         )),
         debug_of::<HarfangLabSetup>(&format!(
-            "url = \"u\"\napi_token = \"{SECRET}\"\nsource_id = \"s\"\n"
+            "url = \"u\"\napi_token = \"{SECRET}\"\nsigma_source_id = \"s\"\n"
         )),
         debug_of::<MispIntegration>(&format!(
             "name = \"a\"\nurl = \"https://a\"\napi_key = \"{SECRET}\"\nmax_tlp = \"red\"\n"
@@ -1180,7 +1235,7 @@ fn each_platform_file_is_read_by_its_own_model() {
             "crowdstrike",
             &["api", "client_id", "client_secret", "customer_id"],
         ),
-        ("harfanglab", &["url", "api_token", "source_id"]),
+        ("harfanglab", &["url", "api_token"]),
         ("carbon_black_cloud", &["url", "org_key", "token"]),
         ("elastic", &["url", "elasticsearch_url", "api_key"]),
         ("sysdig", &["url", "api_token"]),

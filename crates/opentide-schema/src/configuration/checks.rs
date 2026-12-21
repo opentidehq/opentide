@@ -476,7 +476,10 @@ fn validate(key: &str, merged: Node<'_>) -> Vec<Finding> {
             (convert::<MicrosoftDefenderConfiguration>(merged).0, None)
         }
         "platforms/crowdstrike.toml" => (convert::<CrowdstrikeConfiguration>(merged).0, None),
-        "platforms/harfanglab.toml" => (convert::<HarfangLabConfiguration>(merged).0, None),
+        "platforms/harfanglab.toml" => {
+            let (errors, model) = convert::<HarfangLabConfiguration>(merged);
+            (errors, model.map(|model| harfanglab_cross_issues(&model)))
+        }
         "platforms/elastic.toml" => (convert::<ElasticConfiguration>(merged).0, None),
         "platforms/sysdig.toml" => (convert::<SysdigConfiguration>(merged).0, None),
         "platforms/bitdefender.toml" => (convert::<BitdefenderConfiguration>(merged).0, None),
@@ -626,6 +629,39 @@ pub fn visibility_cross_issues(config: &VisibilityConfig) -> Vec<Finding> {
             .with("entry", entry)
             .with("name", name)
             .with("asset", asset)
+        })
+        .collect()
+}
+
+/// A HarfangLab tenant whose setup still sets `source_id` gets a warning: the key
+/// still serves both kinds as the fallback, but a source takes one kind and
+/// HarfangLab answers 404 for the other.
+pub fn harfanglab_cross_issues(config: &HarfangLabConfiguration) -> Vec<Finding> {
+    config
+        .tenants
+        .iter()
+        .enumerate()
+        .filter(|(_, tenant)| tenant.setup.source_id.is_some())
+        .map(|(index, tenant)| {
+            let name = tenant.name.0.clone();
+            Finding::new(
+                codes::HARFANGLAB_SOURCE_ID_DEPRECATED,
+                Severity::Warning,
+                vec![
+                    "tenants".to_owned(),
+                    index.to_string(),
+                    "setup".to_owned(),
+                    "source_id".to_owned(),
+                ],
+                format!(
+                    "tenant {} sets `source_id`, which is deprecated: it is sent for both Sigma \
+                     rules and YARA files, and HarfangLab answers 404 for a source of the other \
+                     kind. Set `sigma_source_id` and/or `yara_source_id` instead.",
+                    repr::quote(&name)
+                ),
+                None,
+            )
+            .with("tenant", name)
         })
         .collect()
 }

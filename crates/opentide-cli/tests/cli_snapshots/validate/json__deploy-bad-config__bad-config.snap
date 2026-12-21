@@ -91,7 +91,36 @@ exit: 1
       "wall_ms": 0.0,
       "workers": "<CORES>"
     },
-    "warnings": []
+    "warnings": [
+      {
+        "code": "harfanglab_source_id_deprecated",
+        "column": 14,
+        "context": {
+          "file": "platforms/harfanglab.toml",
+          "tenant": "lab"
+        },
+        "end_column": 27,
+        "end_line": 12,
+        "explain": "opentide explain harfanglab_source_id_deprecated",
+        "field_path": [
+          "tenants",
+          "0",
+          "setup",
+          "source_id"
+        ],
+        "file_path": "<WS>/.opentide/configurations/platforms/harfanglab.toml",
+        "fix": null,
+        "help": null,
+        "line": 12,
+        "message": "platforms/harfanglab.toml.tenants.0.setup.source_id: tenant \"lab\" sets `source_id`, which is deprecated: it is sent for both Sigma rules and YARA files, and HarfangLab answers 404 for a source of the other kind. Set `sigma_source_id` and/or `yara_source_id` instead.",
+        "object_type": "configuration",
+        "object_uuid": "",
+        "path": ".opentide/configurations/platforms/harfanglab.toml",
+        "severity": "warning",
+        "suggestion": null,
+        "yaml_line": null
+      }
+    ]
   },
   "schema_version": 1,
   "status": "failed",
@@ -101,9 +130,12 @@ exit: 1
     "fixable": 0,
     "objects": 30,
     "queries": 30,
-    "warning_files": 0,
-    "warnings": 0
+    "warning_files": 1,
+    "warnings": 1
   },
+  "warnings": [
+    "Validation reported warnings"
+  ],
   "workspace": "<WS>"
 }
 

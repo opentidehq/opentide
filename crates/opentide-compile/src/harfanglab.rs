@@ -6,6 +6,7 @@
 //! lists indented under their key, a multi-line string as a `|` block, no
 //! folding), and reads back to the same document.
 
+use opentide_schema::configuration::models::{SigmaSourceId, YaraSourceId};
 use opentide_schema::objects::platform::harfanglab::{
     HarfangLabConfig, HarfangLabSigma, HarfangLabYara, SelectionValue,
 };
@@ -128,13 +129,39 @@ fn selection_value(value: &SelectionValue) -> Json {
     }
 }
 
+/// The tenant's setup value at `key` as a source id: a string, or any other
+/// scalar as its text; `None` when absent or `null`.
+fn source_text(tenant: &Tenant, key: &str) -> Option<String> {
+    deploy::setup(tenant, key).map(|value| match value {
+        Json::Str(text) => text.clone(),
+        other => other.to_text(),
+    })
+}
+
+/// The source Sigma rules go to: the tenant's `sigma_source_id`, else the
+/// deprecated `source_id`. Never `yara_source_id`: HarfangLab answers 404 for a
+/// source of the other kind.
+fn sigma_source(tenant: &Tenant) -> Option<SigmaSourceId> {
+    source_text(tenant, "sigma_source_id")
+        .or_else(|| source_text(tenant, "source_id"))
+        .map(SigmaSourceId::new)
+}
+
+/// The source YARA files go to: the tenant's `yara_source_id`, else the
+/// deprecated `source_id`. Never `sigma_source_id`.
+fn yara_source(tenant: &Tenant) -> Option<YaraSourceId> {
+    source_text(tenant, "yara_source_id")
+        .or_else(|| source_text(tenant, "source_id"))
+        .map(YaraSourceId::new)
+}
+
 /// The Sigma rule body (`SigmaRule`, `overwrite` true).
 fn sigma(
     cx: &Context<'_>,
     rule: &Rule,
     block: &HarfangLabConfig,
     sigma: &HarfangLabSigma,
-    tenant: &Tenant,
+    source_id: Option<SigmaSourceId>,
 ) -> Result<Json, CompileError> {
     let mut settings = common(block, rule);
     let mut enabled = true;
@@ -182,9 +209,7 @@ fn sigma(
     body.insert("content".into(), content.into());
     body.insert(
         "source_id".into(),
-        deploy::setup(tenant, "source_id")
-            .cloned()
-            .unwrap_or(Json::Null),
+        source_id.map_or(Json::Null, |id| id.as_str().into()),
     );
     body.insert("enabled".into(), Json::Bool(enabled));
     body.insert("global_state".into(), settings.global_state.into());
@@ -341,7 +366,12 @@ fn indented(lines: &mut Vec<String>, text: &str) {
 }
 
 /// The YARA file body (`YaraRule`, its `id` the rule's uuid, `overwrite` true).
-fn yara(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara, tenant: &Tenant) -> Json {
+fn yara(
+    rule: &Rule,
+    block: &HarfangLabConfig,
+    yara: &HarfangLabYara,
+    source_id: Option<YaraSourceId>,
+) -> Json {
     let settings = common(block, rule);
     // The signature form: the author's YARA text, verbatim (harfanglab-1.0
     // 1.2, Deploy), with `\n` line endings and one trailing newline.
@@ -359,9 +389,7 @@ fn yara(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara, tenant: &T
     body.insert("content".into(), content.into());
     body.insert(
         "source_id".into(),
-        deploy::setup(tenant, "source_id")
-            .cloned()
-            .unwrap_or(Json::Null),
+        source_id.map_or(Json::Null, |id| id.as_str().into()),
     );
     body.insert("global_state".into(), settings.global_state.into());
     body.insert("hl_status".into(), settings.status.into());
@@ -553,12 +581,12 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Wri
         (Some(sigma_block), _) => Write::new(
             "PUT",
             format!("{endpoint}{}/", rule.uuid),
-            sigma(cx, rule, &block, sigma_block, tenant)?,
+            sigma(cx, rule, &block, sigma_block, sigma_source(tenant))?,
         ),
         (None, Some(yara_block)) => Write::new(
             "PUT",
             format!("{endpoint}{}/", rule.uuid),
-            yara(rule, &block, yara_block, tenant),
+            yara(rule, &block, yara_block, yara_source(tenant)),
         ),
         (None, None) => return Ok(Vec::new()),
     }])
@@ -596,14 +624,75 @@ mod tests {
 
     /// The YARA file body of `rule`, its block read by the model.
     fn yara_body(rule: &Rule) -> Json {
+        yara_body_for(rule, None)
+    }
+
+    /// [`yara_body`] for a tenant whose YARA source is `source`.
+    fn yara_body_for(rule: &Rule, source: Option<YaraSourceId>) -> Json {
         let block: HarfangLabConfig =
             typed::read_block(rule.block(PLATFORM).unwrap(), PLATFORM, DISPLAY).unwrap();
-        yara(
-            rule,
-            &block,
-            block.yara.as_ref().unwrap(),
-            &Tenant::default(),
-        )
+        yara(rule, &block, block.yara.as_ref().unwrap(), source)
+    }
+
+    /// A tenant whose setup is `setup` (a JSON object).
+    fn tenant(setup: &str) -> Tenant {
+        Tenant {
+            setup: serde_json::from_str::<Json>(setup).unwrap(),
+            ..Tenant::default()
+        }
+    }
+
+    #[test]
+    fn a_kinds_own_source_wins_over_the_deprecated_one() {
+        let all = tenant(r#"{"sigma_source_id":"s","yara_source_id":"y","source_id":"old"}"#);
+        assert_eq!(sigma_source(&all), Some(SigmaSourceId::new("s")));
+        assert_eq!(yara_source(&all), Some(YaraSourceId::new("y")));
+    }
+
+    #[test]
+    fn the_deprecated_source_serves_a_kind_with_no_key_of_its_own() {
+        let old = tenant(r#"{"source_id":"old"}"#);
+        assert_eq!(sigma_source(&old).unwrap().as_str(), "old");
+        assert_eq!(yara_source(&old).unwrap().as_str(), "old");
+        let sigma_only = tenant(r#"{"sigma_source_id":"s","source_id":"old"}"#);
+        assert_eq!(sigma_source(&sigma_only).unwrap().as_str(), "s");
+        assert_eq!(yara_source(&sigma_only).unwrap().as_str(), "old");
+    }
+
+    #[test]
+    fn no_source_is_none_and_a_null_counts_as_none() {
+        assert_eq!(sigma_source(&Tenant::default()), None);
+        assert_eq!(yara_source(&Tenant::default()), None);
+        let null = tenant(r#"{"sigma_source_id":null,"yara_source_id":null,"source_id":null}"#);
+        assert_eq!(sigma_source(&null), None);
+        assert_eq!(yara_source(&null), None);
+    }
+
+    #[test]
+    fn a_kind_never_reads_the_other_kinds_key() {
+        let only_yara = tenant(r#"{"yara_source_id":"y"}"#);
+        assert_eq!(sigma_source(&only_yara), None);
+        assert_eq!(yara_source(&only_yara), Some(YaraSourceId::new("y")));
+        let only_sigma = tenant(r#"{"sigma_source_id":"s"}"#);
+        assert_eq!(sigma_source(&only_sigma), Some(SigmaSourceId::new("s")));
+        assert_eq!(yara_source(&only_sigma), None);
+    }
+
+    #[test]
+    fn a_yara_body_carries_its_source_or_null() {
+        let text = "name: Loader\nmetadata:\n  uuid: 00000000-0000-4000-8005-000000000698\n\
+                    description: d\nconfigurations:\n  harfanglab:\n    status: STAGING\n    \
+                    yara:\n      signature: \"rule a { condition: true }\"\n";
+        let document = opentide_schema::node::load(text).unwrap();
+        let rule = Rule::new(document.root_node().unwrap(), None);
+        assert_eq!(
+            yara_body_for(&rule, Some(YaraSourceId::new("y-1"))).get("source_id"),
+            Some(&Json::from("y-1"))
+        );
+        assert_eq!(
+            yara_body_for(&rule, None).get("source_id"),
+            Some(&Json::Null)
+        );
     }
 
     #[test]
