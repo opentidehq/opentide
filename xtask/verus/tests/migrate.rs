@@ -982,6 +982,35 @@ fn an_impl_with_attributes_and_an_exec_fn_stays_and_is_reported() {
     assert_eq!(finding.why, "an impl with attributes");
 }
 
+/// A free fn written `exec` moves as a plain one does, without the keyword.
+#[test]
+fn a_free_fn_written_exec_moves() {
+    let migrated = run("pub exec fn len(x: u8) -> u8 {\n    x\n}\n");
+    assert_eq!(migrated.moved, 1, "{:?}", migrated.findings);
+    assert!(
+        migrated.text.contains("pub fn len(x: u8) -> u8 {"),
+        "{}",
+        migrated.text
+    );
+    assert!(!migrated.text.contains("exec fn"), "{}", migrated.text);
+}
+
+/// A method written `exec` in a plain impl moves as a plain one does.
+#[test]
+fn a_method_written_exec_in_a_plain_impl_moves() {
+    let migrated = run(concat!(
+        "pub struct S {\n    n: u8,\n}\n\n",
+        "impl S {\n    pub exec fn n(&self) -> u8 {\n        self.n\n    }\n}\n",
+    ));
+    assert!(migrated.findings.is_empty(), "{:?}", migrated.findings);
+    assert!(
+        migrated.text.contains("pub fn n(&self) -> u8 {"),
+        "{}",
+        migrated.text
+    );
+    assert!(!migrated.text.contains("exec fn"), "{}", migrated.text);
+}
+
 /// A fn written `exec` runs as a plain one does: an impl of them is not ghost.
 #[test]
 fn an_impl_with_attributes_of_explicit_exec_fns_is_reported() {
