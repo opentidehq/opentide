@@ -333,6 +333,22 @@ pub(crate) fn parse(source: &str) -> (SyntaxNode, Parse) {
     (SyntaxNode::new_root(parse.green.clone()), parse)
 }
 
+/// How many of `parse`'s lexings (the first, and `splice`'s when the parse cuts scalars) the
+/// gate had to replace: none, while the scans tile. What `tests/lexer_corpus.rs` holds at 0.
+pub(crate) fn gate_repairs(source: &str) -> usize {
+    let lexemes = lexer::lex(source);
+    let first = lexer::input(source, lexemes.clone(), GRAMMAR);
+    let mut repairs = usize::from(first.lexemes() != lexemes.as_slice());
+    let lay = layout(&first);
+    let (_, splits) = run(&first, &lay);
+    if !splits.is_empty() {
+        let spliced = lexer::splice(source, first.lexemes(), &splits);
+        let second = lexer::input(source, spliced.clone(), GRAMMAR);
+        repairs += usize::from(second.lexemes() != spliced.as_slice());
+    }
+    repairs
+}
+
 fn run<'a>(input: &'a Input<'a>, lay: &'a Layout) -> (Vec<Event>, Vec<Split>) {
     let mut p = P {
         p: Parser::new(input),

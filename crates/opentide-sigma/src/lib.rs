@@ -267,6 +267,14 @@ pub fn debug_node_kinds() -> Vec<String> {
     syntax::node_kinds()
 }
 
+/// How many lexings of `source` the parser's tiling gate had to replace: 0 while the lexer's
+/// scans tile, so the gate is a proof obligation and never a repair. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_gate_repairs(source: &str) -> usize {
+    parser::gate_repairs(source)
+}
+
 /// The tree of `source` and how many syntax errors it has: what the `.ungram` conformance test
 /// reads. Not part of the API.
 #[doc(hidden)]

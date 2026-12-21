@@ -131,3 +131,79 @@ fn quotes_follow_yaml() {
     one("a: 'open\n", K::UNCLOSED_QUOTED);
     one("a: \"open\\\"\n", K::UNCLOSED_QUOTED);
 }
+
+/// A one-rule document, the first of `lexer_texts`.
+const RULE: &str = "title: t\nlogsource:\n  category: process_creation\ndetection:\n  selection:\n    Image|endswith: '\\cmd.exe'\n  condition: selection\n";
+
+/// The corpus fixtures, and `source`'s own prefixes at every char boundary (an unclosed quote, a
+/// block scalar cut short, a key without its value).
+fn lexer_texts() -> Vec<String> {
+    let mut out = vec![RULE.to_owned()];
+    out.extend(fixtures().into_iter().map(|(_, text)| text));
+    let whole = out.clone();
+    for text in &whole {
+        let ends = text.char_indices().map(|(i, _)| i).chain([text.len()]);
+        out.extend(ends.filter_map(|end| text.get(..end).map(str::to_owned)));
+    }
+    // Documents of pieces that stress the scans: quotes, escapes, flow collections, block
+    // scalars, comments, tabs, multi-byte characters, document markers.
+    let pieces = [
+        "a",
+        ": ",
+        "\n",
+        "  ",
+        "\t",
+        "'",
+        "''",
+        "\"",
+        "\\",
+        "- ",
+        "[",
+        "]",
+        "{",
+        "}",
+        ",",
+        "|",
+        ">",
+        "#",
+        "&x ",
+        "*x",
+        "!!str ",
+        "---\n",
+        "...\n",
+        "é",
+        "\u{feff}",
+        "\r\n",
+        "|contains",
+        "'C:\\'",
+        "\"\\x41\"",
+    ];
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = move || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(state >> 33).expect("a usize")
+    };
+    for _ in 0..4000 {
+        let len = 1 + next() % 24;
+        out.push((0..len).map(|_| pieces[next() % pieces.len()]).collect());
+    }
+    out
+}
+
+/// The parser's input is a gate: the lexemes `tile` returns are the scans' own, for the first
+/// lexing and for `splice`'s, so a flaw in a scan is this test failing and not a tree that misses
+/// bytes.
+#[test]
+fn the_scans_tile_without_the_gate() {
+    for text in lexer_texts() {
+        let parsed = opentide_sigma::parse(&text);
+        assert_eq!(parsed.root.to_string(), text, "{text:?}");
+        assert_eq!(
+            opentide_sigma::debug_gate_repairs(&text),
+            0,
+            "the gate changed the lexemes of {text:?}"
+        );
+    }
+}
