@@ -316,8 +316,11 @@ fn report_refused(
             },
             by_design: ghost,
         });
-        // By design or not, what its items name keeps its shape: the
-        // fields and functions a staying spec reads are not rewritten.
+        // Ghost items alone read nothing that moves (`Refs` reads exec
+        // code), and their names are not exec items a caller waits on.
+        if ghost {
+            continue;
+        }
         if let Ok(parsed) = verus_syn::parse2::<verus_syn::File>(item.mac.tokens.clone()) {
             for inner in &parsed.items {
                 converter.stay_refs.merge(Refs::of_item(inner));

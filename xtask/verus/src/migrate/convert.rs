@@ -575,6 +575,13 @@ impl<'a> Converter<'a> {
         let src = self.src;
         let range = &parts.item;
         let mut edits = Vec::new();
+        // `exec` is Verus's word for the mode plain Rust has without one.
+        if let FnMode::Exec(mode) = &sig.mode
+            && let Some(word) = src.span(mode.exec_token.span)
+        {
+            let after = src.text[word.end..].len() - src.text[word.end..].trim_start().len();
+            edits.push(Edit::replace(word.start..word.end + after, ""));
+        }
         let read = self.attributes(
             parts.attrs,
             &mut edits,
@@ -817,7 +824,6 @@ impl<'a> Converter<'a> {
                 // Spec functions and type invariants (a `*SpecImpl` under
                 // `cfg(verus_keep_ghost)`, a lifetime named for Verus): ghost
                 // by nature, with whatever attributes they carry.
-                self.stay_refs.merge(Refs::of_impl(block));
                 return self.stay(range, what, ("an impl of ghost items alone".into(), true));
             }
             self.stay_refs.merge(Refs::of_impl(block));
@@ -1032,7 +1038,7 @@ fn ghost_fn(sig: &Signature) -> bool {
 
 /// An exec fn: not `spec`, `proof`, `broadcast` or published.
 fn require_exec(sig: &Signature) -> Result<(), Stay> {
-    if !matches!(sig.mode, FnMode::Default) {
+    if !matches!(sig.mode, FnMode::Default | FnMode::Exec(_)) {
         return ghost("a spec, proof or axiom fn");
     }
     if !matches!(sig.publish, Publish::Default) || sig.broadcast.is_some() {
