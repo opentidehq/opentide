@@ -9,6 +9,11 @@
 //! is a near miss of a schema field (`graylog_schema_field`). The catalogue
 //! holds names, types and analyser markers; the summaries are written here.
 //!
+//! A site's own fields are declared as `columns` of a `graylog` log source in
+//! `visibility.toml` (#4143, [`opentide_core::datasets`]): a declared name is
+//! never a near miss, its type decides whether it is analysed, and hover and
+//! completion document it (`declared`).
+//!
 //! Verus: out of scope (rule 1): a near-miss heuristic over the Graylog Schema: no exact spec ("a good suggestion"), held by unit tests and a list of real field names.
 
 use crate::check::Cx;
@@ -25,7 +30,7 @@ fn fields_toml() -> &'static str {
 /// One field of the Graylog Schema.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Field {
-    pub name: String,
+    pub(crate) name: String,
     /// The schema's field type (`keyword`, `ip`, `long`, ...), `unspecified` where it gives none.
     #[serde(rename = "type")]
     pub kind: String,
@@ -65,9 +70,77 @@ pub fn fields() -> &'static [Field] {
     FIELDS.get_or_init(read_fields)
 }
 
-/// The schema field called `name`.
+/// The schema field called `name`. The catalogue alone: the workspace's own
+/// fields are `declared`.
 pub fn field(name: &str) -> Option<&'static Field> {
     fields().iter().find(|f| f.name == name)
+}
+
+/// A field the workspace declares for Graylog, as a column of a `graylog` log
+/// source in `visibility.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DeclaredField {
+    /// The field name, as written (Graylog field names are case-sensitive).
+    pub(crate) name: String,
+    /// The column's `type`; `None` when the entry has none.
+    pub(crate) kind: Option<String>,
+    /// The `description`, when there is one.
+    pub(crate) description: Option<String>,
+    /// The `name` of the log source that lists it.
+    pub(crate) log_source: String,
+}
+
+impl DeclaredField {
+    /// Whether the standard analyser tokenises the field: its declared type
+    /// is `text`.
+    pub(crate) fn analyzed(&self) -> bool {
+        self.kind.as_deref() == Some("text")
+    }
+}
+
+fn declared_field(log_source: &str, c: &opentide_core::datasets::DeclaredColumn) -> DeclaredField {
+    DeclaredField {
+        name: c.name.clone(),
+        kind: c.type_name.clone(),
+        description: c.description.clone(),
+        log_source: log_source.to_string(),
+    }
+}
+
+/// The field the workspace declares as `name` (exact, case-sensitive): the
+/// first log source that lists it, in file order.
+pub(crate) fn declared(name: &str) -> Option<DeclaredField> {
+    opentide_core::datasets::current()
+        .declared_fields("graylog")
+        .find(|(_, c)| c.name == name)
+        .map(|(log_source, c)| declared_field(log_source, c))
+}
+
+/// Every field the workspace declares, each name once (the first log source
+/// that lists it), in file order.
+pub(crate) fn declared_fields() -> Vec<DeclaredField> {
+    let current = opentide_core::datasets::current();
+    let mut out: Vec<DeclaredField> = Vec::new();
+    for (log_source, c) in current.declared_fields("graylog") {
+        if !out.iter().any(|f| f.name == c.name) {
+            out.push(declared_field(log_source, c));
+        }
+    }
+    out
+}
+
+/// A declared field's documentation, as hover shows it.
+pub(crate) fn declared_markdown(f: &DeclaredField) -> String {
+    let kind = f.kind.as_ref().map_or(String::new(), |k| format!(" `{k}`"));
+    let mut out = format!(
+        "**`{}`**{kind} (declared in visibility.toml, log source `{}`)",
+        f.name, f.log_source
+    );
+    if let Some(description) = &f.description {
+        out.push_str("\n\n");
+        out.push_str(description);
+    }
+    out
 }
 
 /// What each entity holds, in the words of this repository.
@@ -211,11 +284,16 @@ fn short_or_digit_edit(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// `graylog_schema_field` on a `field_name` node that misspells a schema field.
+/// A name the workspace declares for Graylog is a field of its own, never a
+/// near miss ([`near_miss`] is the catalogue's alone).
 pub(crate) fn check_field(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
     let name = node.text(cx.source);
     let Some(f) = near_miss(name) else {
         return;
     };
+    if opentide_core::datasets::current().declares_field("graylog", name) {
+        return;
+    }
     out.push(
         Diagnostic::warning(
             codes::GRAYLOG_SCHEMA_FIELD,
@@ -264,16 +342,35 @@ fn capitalise(text: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The schema's fields, for completion.
+/// The workspace's declared fields and the schema's, for completion. A schema
+/// field the workspace declares under the same name is offered once, as the
+/// declared one; a built-in message field keeps its own entry
+/// ([`MESSAGE_FIELDS`]).
 pub fn completions() -> Vec<CompletionItem> {
-    fields()
+    let mut declared = declared_fields();
+    declared.retain(|f| !MESSAGE_FIELDS.iter().any(|(n, _)| *n == f.name));
+    let mut items: Vec<CompletionItem> = declared
         .iter()
         .map(|f| {
             CompletionItem::new(f.name.clone(), "property")
-                .with_detail(format!("{} (Graylog Schema)", f.kind))
-                .with_docs(markdown(f))
+                .with_detail(f.kind.as_ref().map_or_else(
+                    || "visibility.toml".to_string(),
+                    |kind| format!("{kind} (visibility.toml)"),
+                ))
+                .with_docs(declared_markdown(f))
         })
-        .collect()
+        .collect();
+    items.extend(
+        fields()
+            .iter()
+            .filter(|f| !declared.iter().any(|d| d.name == f.name))
+            .map(|f| {
+                CompletionItem::new(f.name.clone(), "property")
+                    .with_detail(format!("{} (Graylog Schema)", f.kind))
+                    .with_docs(markdown(f))
+            }),
+    );
+    items
 }
 
 #[cfg(test)]

@@ -229,11 +229,17 @@ pub(crate) fn analyzed_field(
     else {
         return;
     };
-    // `message` and `full_message`, and the schema fields the standard analyser tokenises.
-    if !ANALYZED.contains(&field)
-        && !crate::graylog_schema::field(field).is_some_and(|f| f.analyzed)
-    {
-        return;
+    // `message` and `full_message`, and the fields the standard analyser
+    // tokenises: a field the workspace declares by its declared type (`text`),
+    // else the schema's.
+    if !ANALYZED.contains(&field) {
+        let analyzed = match crate::graylog_schema::declared(field) {
+            Some(declared) if declared.kind.is_some() => declared.analyzed(),
+            _ => crate::graylog_schema::field(field).is_some_and(|f| f.analyzed),
+        };
+        if !analyzed {
+            return;
+        }
     }
     out.push(Diagnostic::warning(
         codes::GRAYLOG_ANALYZED_FIELD,
@@ -1025,7 +1031,9 @@ fn operator(c: char, at: usize, len: usize) -> BodyFinding {
     }
 }
 
-/// Documentation of a built-in message field, a Graylog Schema field, or of `_exists_`.
+/// Documentation of a built-in message field, a field the workspace declares
+/// in `visibility.toml`, a Graylog Schema field (a declared field wins over a
+/// schema field of the same name), or of `_exists_`.
 pub fn field_docs(name: &str) -> Option<String> {
     if name == "_exists_" {
         return Some(format!(
@@ -1036,10 +1044,15 @@ pub fn field_docs(name: &str) -> Option<String> {
         .iter()
         .find(|(n, _)| *n == name)
         .map(|(n, d)| format!("**`{n}`** (Graylog message field)\n\n{d}\n\n[Graylog docs]({DOCS})"))
+        .or_else(|| {
+            crate::graylog_schema::declared(name)
+                .map(|f| crate::graylog_schema::declared_markdown(&f))
+        })
         .or_else(|| crate::graylog_schema::field(name).map(crate::graylog_schema::markdown))
 }
 
-/// The built-in message fields, the Graylog Schema's fields and `_exists_`, for completion.
+/// The built-in message fields, the workspace's declared fields, the Graylog
+/// Schema's fields and `_exists_`, for completion.
 pub fn completions() -> Vec<CompletionItem> {
     MESSAGE_FIELDS
         .iter()

@@ -630,6 +630,272 @@ fn graylog_schema_field_leaves_valid_and_custom_fields_alone() {
     }
 }
 
+/// A `visibility.toml` that declares `columns` (`name`, `type`, optional
+/// description) of one log source of `system`.
+fn visibility(system: &str, columns: &[(&str, &str, Option<&str>)]) -> String {
+    let mut text = format!(
+        "[[logsources]]\nname = \"Firewall\"\ndescription = \"d\"\nsystem = \"{system}\"\n\n[logsources.columns]\n"
+    );
+    for (name, kind, description) in columns {
+        match description {
+            Some(d) => text.push_str(&format!(
+                "{name} = {{ type = \"{kind}\", description = \"{d}\" }}\n"
+            )),
+            None => text.push_str(&format!("{name} = {{ type = \"{kind}\" }}\n")),
+        }
+    }
+    text
+}
+
+fn declare(
+    system: &str,
+    columns: &[(&str, &str, Option<&str>)],
+) -> opentide_core::datasets::ThreadScope {
+    opentide_core::datasets::scope_thread(Some(
+        opentide_core::datasets::DeclaredDatasets::from_visibility(&visibility(system, columns))
+            .unwrap(),
+    ))
+}
+
+const SCHEMA_MESSAGE: &str = "`soruce_ip` is not a field of the Graylog Schema; did you mean `source_ip`? A field the schema lacks matches nothing unless the messages hold it";
+
+#[test]
+fn graylog_schema_field_still_warns_with_nothing_declared() {
+    let _scope = opentide_core::datasets::scope_thread(None);
+    let d = only("soruce_ip:10.0.0.1", codes::GRAYLOG_SCHEMA_FIELD);
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].message, SCHEMA_MESSAGE);
+    assert_eq!(
+        (d[0].range.start.character, d[0].range.end.character),
+        (0, 9)
+    );
+    assert_eq!(d[0].suggestion.as_deref(), Some("source_ip"));
+}
+
+#[test]
+fn a_declared_graylog_field_is_not_a_near_miss() {
+    let _scope = declare("graylog", &[("soruce_ip", "keyword", None)]);
+    assert!(only("soruce_ip:10.0.0.1", codes::GRAYLOG_SCHEMA_FIELD).is_empty());
+    // Only the declared name: another near miss still warns, so does the same
+    // name in another case.
+    let d = only(
+        "soruce_ip:1 AND user_nmae:a AND Soruce_IP:1",
+        codes::GRAYLOG_SCHEMA_FIELD,
+    );
+    assert_eq!(
+        d.iter()
+            .map(|d| d.suggestion.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("user_name"), Some("source_ip")]
+    );
+    assert_eq!(
+        d.iter()
+            .map(|d| d.range.start.character)
+            .collect::<Vec<_>>(),
+        [16, 32]
+    );
+}
+
+#[test]
+fn a_declaration_matches_the_name_case_sensitively() {
+    let scope = declare("graylog", &[("Source_IP", "ip", None)]);
+    // `source_ip` is a schema field and `Source_IP` is declared: both quiet.
+    assert!(only("Source_IP:1 AND source_ip:1", codes::GRAYLOG_SCHEMA_FIELD).is_empty());
+    // Another case of it is a near miss of the schema field, declared or not.
+    let d = only("SOURCE_IP:1", codes::GRAYLOG_SCHEMA_FIELD);
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].suggestion.as_deref(), Some("source_ip"));
+    drop(scope);
+    let _scope = declare("graylog", &[("soruce_ip", "ip", None)]);
+    assert_eq!(only("Soruce_IP:1", codes::GRAYLOG_SCHEMA_FIELD).len(), 1);
+}
+
+#[test]
+fn a_declaration_of_another_platform_does_not_silence_the_warning() {
+    let _scope = declare("sentinel", &[("soruce_ip", "string", None)]);
+    let d = only("soruce_ip:10.0.0.1", codes::GRAYLOG_SCHEMA_FIELD);
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].message, SCHEMA_MESSAGE);
+}
+
+#[test]
+fn a_declared_type_decides_whether_a_graylog_field_is_analysed() {
+    let analysed = |src: &str| only(src, codes::GRAYLOG_ANALYZED_FIELD);
+    // Undeclared: the schema's marker, as before.
+    {
+        let _scope = opentide_core::datasets::scope_thread(None);
+        assert_eq!(analysed("http_url_analyzed:/foo.*/").len(), 1);
+        assert!(analysed("fw_note:/foo.*/").is_empty());
+        assert!(analysed("user_name:adm*").is_empty());
+    }
+    let _scope = declare(
+        "graylog",
+        &[
+            ("fw_note", "text", None),
+            ("http_url_analyzed", "keyword", None),
+            ("user_name", "text", None),
+            ("message", "keyword", None),
+            ("source_ip", "ip", None),
+        ],
+    );
+    // A declared `text` field is analysed, schema or not.
+    let d = analysed("fw_note:/foo.*/");
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].severity, Severity::Warning);
+    assert_eq!(
+        d[0].message,
+        "`fw_note` is analysed (tokenised and lower-cased), so a regex on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes"
+    );
+    assert_eq!(
+        (d[0].range.start.character, d[0].range.end.character),
+        (8, 15)
+    );
+    assert_eq!(analysed("fw_note:foo*").len(), 1);
+    assert_eq!(analysed("user_name:adm*").len(), 1);
+    // Any other declared type is not, even over a schema `text/standard` field.
+    assert!(analysed("http_url_analyzed:/foo.*/").is_empty());
+    assert!(analysed("source_ip:1*").is_empty());
+    // The built-in message fields stay analysed whatever is declared.
+    assert_eq!(analysed("message:/foo.*/").len(), 1);
+    assert_eq!(analysed("full_message:foo*").len(), 1);
+}
+
+#[test]
+fn a_declared_column_without_a_type_leaves_the_schemas_analyser() {
+    let text = "[[logsources]]\nname = \"n\"\ndescription = \"d\"\nsystem = \"graylog\"\n\n[logsources.columns]\nhttp_url_analyzed = { description = \"x\" }\n";
+    let _scope = opentide_core::datasets::scope_thread(Some(
+        opentide_core::datasets::DeclaredDatasets::from_visibility(text).unwrap(),
+    ));
+    assert_eq!(
+        only("http_url_analyzed:/foo.*/", codes::GRAYLOG_ANALYZED_FIELD).len(),
+        1
+    );
+}
+
+#[test]
+fn hover_documents_a_declared_graylog_field() {
+    let scope = declare(
+        "graylog",
+        &[
+            ("fw_zone", "keyword", Some("Zone of the rule")),
+            ("fw_bare", "long", None),
+            ("source_ip", "keyword", Some("Overridden")),
+            ("message", "keyword", Some("Not the message")),
+        ],
+    );
+    let hover = |src: &str| hover_dialect(src, 2, Dialect::Graylog).expect("hover");
+    assert_eq!(
+        hover("fw_zone:a"),
+        "**`fw_zone`** `keyword` (declared in visibility.toml, log source `Firewall`)\n\nZone of the rule"
+    );
+    assert_eq!(
+        hover("fw_bare:1"),
+        "**`fw_bare`** `long` (declared in visibility.toml, log source `Firewall`)"
+    );
+    // A declared field wins over the schema's; the built-in message fields do not lose.
+    assert_eq!(
+        hover("source_ip:a"),
+        "**`source_ip`** `keyword` (declared in visibility.toml, log source `Firewall`)\n\nOverridden"
+    );
+    assert!(hover("message:a").contains("(Graylog message field)"));
+    assert!(hover("_exists_:a").contains("`_exists_`"));
+    // Another platform's declaration documents nothing.
+    drop(scope);
+    let _scope = declare("sentinel", &[("fw_zone", "string", None)]);
+    assert_eq!(hover_dialect("fw_zone:a", 2, Dialect::Graylog), None);
+}
+
+#[test]
+fn completion_offers_declared_graylog_fields_once() {
+    let scope = declare(
+        "graylog",
+        &[
+            ("fw_zone", "keyword", Some("Zone of the rule")),
+            ("source_ip", "keyword", None),
+            ("message", "text", None),
+        ],
+    );
+    let items = completions_dialect("", 0, Dialect::Graylog);
+    let named = |label: &str| {
+        items
+            .iter()
+            .filter(|i| i.label == label)
+            .collect::<Vec<_>>()
+    };
+    let zone = named("fw_zone");
+    assert_eq!(zone.len(), 1);
+    assert_eq!(zone[0].kind, "property");
+    assert_eq!(zone[0].detail.as_deref(), Some("keyword (visibility.toml)"));
+    assert_eq!(
+        zone[0].documentation.as_deref(),
+        Some(
+            "**`fw_zone`** `keyword` (declared in visibility.toml, log source `Firewall`)\n\nZone of the rule"
+        )
+    );
+    // The declared field replaces the schema's, once.
+    let ip = named("source_ip");
+    assert_eq!(ip.len(), 1);
+    assert_eq!(ip[0].detail.as_deref(), Some("keyword (visibility.toml)"));
+    // A built-in message field keeps its own entry.
+    let message = named("message");
+    assert_eq!(message.len(), 1);
+    assert_eq!(message[0].detail.as_deref(), Some("Graylog message field"));
+    drop(scope);
+    let none = completions_dialect("", 0, Dialect::Graylog);
+    assert_eq!(items.len(), none.len() + 1);
+    assert!(none.iter().all(|i| i.label != "fw_zone"));
+    let ip = none.iter().find(|i| i.label == "source_ip").unwrap();
+    assert_eq!(ip.detail.as_deref(), Some("ip (Graylog Schema)"));
+}
+
+/// Two `graylog` log sources, `A` then `B`, each declaring `fw_zone`.
+fn two_sources(a: &str, b: &str) -> opentide_core::datasets::ThreadScope {
+    let text = format!(
+        "[[logsources]]\nname = \"A\"\ndescription = \"d\"\nsystem = \"graylog\"\n\n[logsources.columns]\nfw_zone = {{ {a} }}\n\n\
+         [[logsources]]\nname = \"B\"\ndescription = \"d\"\nsystem = \"graylog\"\n\n[logsources.columns]\nfw_zone = {{ {b} }}\n"
+    );
+    opentide_core::datasets::scope_thread(Some(
+        opentide_core::datasets::DeclaredDatasets::from_visibility(&text).unwrap(),
+    ))
+}
+
+#[test]
+fn the_first_log_source_that_declares_a_graylog_field_wins() {
+    let _scope = two_sources(
+        "type = \"keyword\", description = \"A\"",
+        "type = \"text\", description = \"B\"",
+    );
+    let items = completions_dialect("", 0, Dialect::Graylog);
+    let zone: Vec<_> = items.iter().filter(|i| i.label == "fw_zone").collect();
+    assert_eq!(zone.len(), 1);
+    assert_eq!(zone[0].detail.as_deref(), Some("keyword (visibility.toml)"));
+    assert_eq!(
+        zone[0].documentation.as_deref(),
+        Some("**`fw_zone`** `keyword` (declared in visibility.toml, log source `A`)\n\nA")
+    );
+    assert_eq!(
+        hover_dialect("fw_zone:a", 2, Dialect::Graylog).unwrap(),
+        "**`fw_zone`** `keyword` (declared in visibility.toml, log source `A`)\n\nA"
+    );
+    // A's `keyword` decides: B's `text` does not make it analysed.
+    assert!(only("fw_zone:/a.*/", codes::GRAYLOG_ANALYZED_FIELD).is_empty());
+}
+
+#[test]
+fn a_first_declaration_without_a_type_still_wins_over_a_later_typed_one() {
+    let _scope = two_sources("description = \"A\"", "type = \"text\"");
+    assert_eq!(
+        hover_dialect("fw_zone:a", 2, Dialect::Graylog).unwrap(),
+        "**`fw_zone`** (declared in visibility.toml, log source `A`)\n\nA"
+    );
+    // No type from A: the schema decides, and it has no such field.
+    assert!(only("fw_zone:/a.*/", codes::GRAYLOG_ANALYZED_FIELD).is_empty());
+    let items = completions_dialect("", 0, Dialect::Graylog);
+    let zone: Vec<_> = items.iter().filter(|i| i.label == "fw_zone").collect();
+    assert_eq!(zone.len(), 1);
+    assert_eq!(zone[0].detail.as_deref(), Some("visibility.toml"));
+}
+
 #[test]
 fn graylog_schema_field_is_graylogs_alone() {
     for dialect in [Dialect::Elastic, Dialect::CarbonBlack] {
