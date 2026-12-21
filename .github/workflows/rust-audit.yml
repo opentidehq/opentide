@@ -4,7 +4,8 @@ name: Rust audit
 # each pull request (ci.yml, `deny`); this run catches an advisory published
 # after a change merged, with nobody opening a pull request, and opens (or
 # comments on) one issue for the maintainers. Both read deny.toml's
-# `[advisories] ignore`, each exception with its reason there.
+# `[advisories] ignore`, each exception with its reason there: a lock file's
+# own deny.toml beside it (xtask/verusdoc/) when it has one, else the root's.
 #
 # The audit job installs and runs third-party code with a read-only token. The
 # issue job runs no checked-out code beyond reading the report artifact, and is
@@ -46,13 +47,6 @@ jobs:
         id: audit
         run: |
           set -uo pipefail
-          # deny.toml's exceptions; a failure here must not run the audit
-          # without them.
-          ignores_out="$(python3 scripts/engine/audit.py ignores)" || exit 1
-          ignores=()
-          if [ -n "${ignores_out}" ]; then
-            mapfile -t ignores <<<"${ignores_out}"
-          fi
           found=false
           mkdir -p audit
           # Every Cargo.lock in the repository (the workspace and the
@@ -60,6 +54,14 @@ jobs:
           locks_out="$(git ls-files -- ':(glob)**/Cargo.lock')" || exit 1
           mapfile -t locks <<<"${locks_out}"
           for lock in "${locks[@]}"; do
+            # The exceptions of the lock's own deny.toml, or the root's when it
+            # has none (#4160); a failure here must not run the audit without
+            # them.
+            ignores_out="$(python3 scripts/engine/audit.py ignores "${lock}")" || exit 1
+            ignores=()
+            if [ -n "${ignores_out}" ]; then
+              mapfile -t ignores <<<"${ignores_out}"
+            fi
             out="audit/$(echo "${lock}" | tr '/' '-').json"
             if ! cargo audit --file "${lock}" --json --deny warnings "${ignores[@]}" > "${out}"; then
               found=true
