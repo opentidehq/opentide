@@ -228,14 +228,16 @@ mod tests {
         for bad in ["4", "4.", ".3", "4.3.1", "4.x", "+4.3", "4.-3", "", " 4.3"] {
             assert_eq!(engine_version(bad), None, "{bad:?}");
         }
-        let profile = |engines: &[&str]| ProfileData {
-            yara_x_syntax: crate::YaraXSyntax::Refused,
-            ascii_only: false,
-            max_characters: None,
-            confirmed_modules: Vec::new(),
-            recommended_meta: Vec::new(),
-            context_values: Vec::new(),
-            engines: engines.iter().map(|e| (*e).to_string()).collect(),
+        // Parsed as `language.toml` is, so a field another change adds needs
+        // no edit here.
+        let profile = |engines: &[&str]| {
+            let list: Vec<String> = engines.iter().map(|e| format!("\"{e}\"")).collect();
+            toml::from_str::<ProfileData>(&format!(
+                "yara_x_syntax = \"refused\"\nascii_only = false\n\
+                 confirmed_modules = []\nrecommended_meta = []\nengines = [{}]\n",
+                list.join(", ")
+            ))
+            .expect("profile")
         };
         assert_eq!(
             profile(&["4.5", "4.3", "4.2"]).oldest_engine(),
