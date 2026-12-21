@@ -9,7 +9,7 @@
 //! equals the reference glob, in work linear in the two lengths. The rest of the walk mirrors the
 //! condition grammar of sigma-1.0.
 //!
-//! Verus: pending #4120
+//! Verus: pending #4147
 
 use crate::Dialect;
 use crate::ast;
