@@ -217,7 +217,9 @@ DOC_MODELS: list[DocModel] = [
         # excluded) and its tag table the one child, Modular Action Invocations, by
         # display name; the object name is the display name's spaces as underscores,
         # as for the other CIM models. The ES dashboards reference writes
-        # `Modular_Actions.<field>` and `View_Activity.<field>`: roots.
+        # `Modular_Actions.<field>` and `View_Activity.<field>`: roots. The page
+        # shows no other nesting, so its six field tables are taken as the whole
+        # model; a dataset it leaves out costs a near-miss check, never an error.
         "model": "Splunk_Audit",
         "source": "typed from the CIM 8.9 manual, Splunk Audit Logs (field and tag tables)",
         "complete": True,
@@ -325,7 +327,8 @@ DOC_MODELS: list[DocModel] = [
     },
     {
         # The dashboards reference lists only the fields its panels read, not a
-        # field table: known datasets, fields never checked.
+        # field table: known datasets, fields never checked. It names the model
+        # "Assets And Identities"; the object name is its spaces as underscores.
         "model": "Assets_And_Identities",
         "source": "typed from the ES 8.9 manual, data model reference for dashboards",
         "complete": False,

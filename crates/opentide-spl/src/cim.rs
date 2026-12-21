@@ -1736,8 +1736,8 @@ mod tests {
         );
     }
 
-    /// The Splunk_Audit roots that have no documented tag (constrained by
-    /// index in the CIM manual, not by tag).
+    /// The Splunk_Audit roots that have no documented tag: the CIM manual's
+    /// tag table lists one for Modular_Actions only.
     const UNTAGGED_SPLUNK_AUDIT_ROOTS: [&str; 5] = [
         "Splunk_Audit.Datamodel_Acceleration",
         "Splunk_Audit.Scheduler_Activity",
@@ -1755,8 +1755,7 @@ mod tests {
                 // Every root of a model with a field list has tags, but the
                 // CIM 4.x `Signatures` root the catalogue keeps for old searches,
                 // and the Splunk_Audit roots the CIM manual's tag table does not
-                // list: only Modular_Actions has a tag (`modaction`); the others
-                // are constrained by index, not by tag.
+                // list: only Modular_Actions has a tag (`modaction`).
                 assert!(
                     !root.tags().is_empty()
                         || !root.complete
@@ -1861,6 +1860,14 @@ mod tests {
         let child = "| tstats count from datamodel=Splunk_Audit.Modular_Actions.Modular_Action_Invocations by Modular_Actions.action_status";
         assert!(diags(child, codes::SPL_UNKNOWN_DATAMODEL).is_empty());
         assert!(field_errors(child).is_empty());
+        // The child is a dataset of its own: a near miss of it is suggested.
+        let typo = "| tstats count from datamodel=Splunk_Audit.Modular_Actions.Modular_Action_Invocation by Modular_Actions.sid";
+        let found = diags(typo, codes::SPL_UNKNOWN_DATAMODEL);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            found[0].suggestion.as_deref(),
+            Some("Splunk_Audit.Modular_Actions.Modular_Action_Invocations")
+        );
     }
 
     #[test]
