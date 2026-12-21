@@ -426,6 +426,9 @@ impl ExternalId {
 /// holds the identifier [`PlatformId::ALL`]'s `i`-th variant is written for,
 /// and no two rows share an identifier. A row moved, added or removed
 /// without [`PlatformId`] following fails verification.
+// Not in the proof docs (`cargo xtask verusdoc`): rustdoc evaluates each const it shows,
+// and in ghost mode this one reaches proof code, which no const may call (#4123).
+#[cfg_attr(verusdoc, doc(hidden))]
 pub exec const PLATFORMS: &[Platform]
     ensures
         PLATFORMS@.len() == COUNT,
@@ -873,6 +876,9 @@ impl BacktestSupport {
 }
 
 /// Every identifier, in the table's order.
+// Not in the proof docs (`cargo xtask verusdoc`): rustdoc evaluates each const it shows,
+// and in ghost mode this one reaches proof code, which no const may call (#4123).
+#[cfg_attr(verusdoc, doc(hidden))]
 pub const IDS: [&str; COUNT] = {
     let mut out = [""; COUNT];
     let mut index = 0;

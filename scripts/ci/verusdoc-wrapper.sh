@@ -72,5 +72,7 @@ for attr in 'feature(stmt_expr_attributes)' 'feature(negative_impls)' 'feature(r
   attrs+=("-Zcrate-attr=${attr}")
 done
 
+# `--cfg verusdoc` hides the few consts whose ghost-mode body calls proof code (an `ensures`, a
+# lemma): rustdoc evaluates every const it documents, and such a body is not const (E0015).
 VERUSDOC=1 RUSTC_BOOTSTRAP=1 exec rustdoc "${args[@]}" \
-  --cfg verus_keep_ghost --cfg verus_keep_ghost_body "${attrs[@]}"
+  --cfg verus_keep_ghost --cfg verus_keep_ghost_body --cfg verusdoc "${attrs[@]}"
