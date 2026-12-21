@@ -1115,6 +1115,9 @@ fn counted(
             assert(out@ =~= before + seq!['\\', chars@[i as int]]);
             lemma_piece(Some(d), chars@, i as int, i + 1, before, seq!['\\', chars@[i as int]]);
         }
+        // A literal `{` is an item that is not a repetition: the counts before it are not
+        // nested in what follows (`a{500}{{3}`).
+        *last = 1;
         return Ok((i + 1, false));
     };
     if d.stacked && repeated {

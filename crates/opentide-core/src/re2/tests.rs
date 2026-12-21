@@ -108,10 +108,32 @@ fn siblings_do_not_multiply() {
     accepted("a{500}|b{3}");
     accepted("a{500}.{3}");
     accepted("a{500}[x]{3}");
+    // A literal `{` is an item of its own: what follows is not nested in the count before it.
+    assert_eq!(exabeam("a{500}{{3}").as_deref(), Ok(r"a{500}\{{3}"));
     accepted("(a{500}){2}(b{500}){2}");
     assert!(exabeam(r"a{500}\.{3}").is_ok());
     assert!(exabeam(r"a{500}\d{3}").is_ok());
     assert!(exabeam(r"a{500}\x{41}{3}").is_ok());
+}
+
+#[test]
+fn a_literal_brace_is_an_item_that_is_no_repetition() {
+    for (pattern, written) in [
+        ("a{500}{{3}", r"a{500}\{{3}"),
+        (r"\*{500}{{3}", r"\x{2A}{500}\{{3}"),
+        (r"\p{Greek}{500}{{500}", r"\p{Greek}{500}\{{500}"),
+        // The count after the literal is the largest itself, not multiplied by the one before.
+        ("a{1000}{{1000}", r"a{1000}\{{1000}"),
+        (r"a{500}\{{3}", r"a{500}\x{7B}{3}"),
+        ("(a{500}{x){2}", r"(a{500}\{x){2}"),
+        ("(a{500}{{2}){2}", r"(a{500}\{{2}){2}"),
+    ] {
+        assert_eq!(exabeam(pattern).as_deref(), Ok(written), "{pattern}");
+    }
+    // It resets the product, it does not hide a count that is too large itself, or a group's.
+    refused("a{500}{{1001}");
+    refused("(a{500}{x){3}");
+    refused("(a{500}{{3}){3}");
 }
 
 #[test]
@@ -231,6 +253,10 @@ fn sequence(rng: &mut Rng, depth: usize, out: &mut String) {
             out.push_str(["(", "(?:", "(?i:", "(?P<n>"][rng.next(4)]);
             sequence(rng, depth - 1, out);
             out.push(')');
+        } else if rng.next(4) == 0 {
+            // An item that is no repetition: a literal `{` (alone, escaped, before a letter) or
+            // a class. A count after it counts it alone.
+            out.push_str(["{", r"\{", "{x", "[x]"][rng.next(4)]);
         } else {
             out.push('a');
         }
@@ -247,6 +273,8 @@ fn sequence(rng: &mut Rng, depth: usize, out: &mut String) {
 fn the_exabeam_reader_refuses_a_product_exactly_when_sigmas_does() {
     let mut rng = Rng(4148);
     let (mut small, mut large) = (0, 0);
+    // The same, for the patterns that hold a literal `{` or a class.
+    let (mut small_item, mut large_item) = (0, 0);
     for _ in 0..20_000 {
         let mut pattern = String::new();
         sequence(&mut rng, 3, &mut pattern);
@@ -256,8 +284,14 @@ fn the_exabeam_reader_refuses_a_product_exactly_when_sigmas_does() {
         }
         let (sigma, kernel) = (strict(&pattern), exabeam(&pattern));
         match (sigma, &kernel) {
-            (Ok(()), Ok(_)) => small += 1,
-            (Err(true), Err(Refusal::RepetitionTooLarge)) => large += 1,
+            (Ok(()), Ok(_)) => {
+                small += 1;
+                small_item += usize::from(pattern.contains(['{', '[']) && !pattern.contains("{0"));
+            }
+            (Err(true), Err(Refusal::RepetitionTooLarge)) => {
+                large += 1;
+                large_item += usize::from(pattern.contains(['[', 'x']));
+            }
             // Another fault (a repetition of a repetition, a count with no argument): the two
             // readers meet it in their own order, which is not what is held here.
             (Err(false), _) => {}
@@ -266,6 +300,8 @@ fn the_exabeam_reader_refuses_a_product_exactly_when_sigmas_does() {
     }
     assert!(small > 1_000, "{small}");
     assert!(large > 1_000, "{large}");
+    assert!(small_item > 1_000, "{small_item}");
+    assert!(large_item > 100, "{large_item}");
 }
 
 fn with(pattern: &str, d: Dialect) -> Result<String, Refusal> {
