@@ -387,6 +387,70 @@ fn a_glob_matches_as_the_recursive_definition_does() {
     }
 }
 
+/// The glob's answer on each arm and boundary, by name (#4147): the empty pattern and name, no
+/// star, stars leading, trailing and in a run, a first text that overlaps the last, middle texts
+/// found leftmost, and the inputs a glob that backtracks takes quadratic time on.
+#[test]
+fn a_glob_answers_each_arm_and_boundary() {
+    use crate::condition::glob;
+    let long = "a".repeat(4096);
+    let cases: &[(&str, &str, bool)] = &[
+        // Empty pattern, empty name.
+        ("", "", true),
+        ("", "a", false),
+        ("a", "", false),
+        ("*", "", true),
+        ("**", "", true),
+        ("*a", "", false),
+        // No star: the pattern is the name.
+        ("sel", "sel", true),
+        ("sel", "sel1", false),
+        ("sel1", "sel", false),
+        ("Sel", "sel", false),
+        // Leading, trailing and consecutive stars.
+        ("*", "selection", true),
+        ("sel*", "selection", true),
+        ("sel*", "sel", true),
+        ("sel*", "se", false),
+        ("*tion", "selection", true),
+        ("*tion", "selectio", false),
+        ("sel**tion", "selection", true),
+        ("s***n", "sn", true),
+        ("*sel*", "a_sel_b", true),
+        ("*sel*", "a_se_l", false),
+        // The first and the last text overlap in the name: both must fit.
+        ("ab*ba", "aba", false),
+        ("ab*ba", "abba", true),
+        ("a*a", "a", false),
+        ("a*a", "aa", true),
+        // Middle texts, each found leftmost after the one before, in order.
+        ("*a*b*", "xaxbx", true),
+        ("*b*a*", "xaxbx", false),
+        ("a*b*b*c", "abbc", true),
+        ("a*b*b*c", "abc", false),
+        ("x*ab*abc*y", "xabababcy", true),
+        ("x*abc*ab*y", "xabababcy", false),
+        // Characters past ASCII are matched by their bytes, which is by character.
+        ("é*", "été", true),
+        ("*é", "été", true),
+        ("*t*", "été", true),
+        ("é*é", "é", false),
+    ];
+    for &(pattern, name, expected) in cases {
+        assert_eq!(
+            glob(pattern, name),
+            expected,
+            "`{pattern}` against `{name}`"
+        );
+    }
+    // Backtracking cases: a glob that retries each star is quadratic on these.
+    assert!(!glob(&format!("a*{long}b"), &long));
+    assert!(glob(&format!("a*{long}b"), &format!("a{long}b")));
+    assert!(!glob("*a*a*a*a*a*b", &long));
+    assert!(glob("*a*a*a*a*a*b", &format!("{long}b")));
+    assert!(glob(&format!("*{}b*", "a".repeat(64)), &format!("{long}b")));
+}
+
 /// A name the conditions write often is suggested once, and the suggestions of a document are
 /// bounded by a budget of candidate visits (ADR 0014 §3): thousands of unknown names over
 /// thousands of identifiers are not quadratic, and each is still reported.

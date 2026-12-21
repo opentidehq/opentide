@@ -5,11 +5,11 @@
 //! The walk kept the references of the conditions (a name or a selector each), outside any
 //! aggregation: this reads those and the identifiers of the section, never the conditions' trees.
 //!
-//! `glob`, the pattern match, is the module's candidate for a proof: the leftmost-segment match
-//! equals the reference glob, in work linear in the two lengths. The rest of the walk mirrors the
-//! condition grammar of sigma-1.0.
+//! Proved: [`glob`], the pattern match, is the workspace's one glob (`opentide_core::datasets`):
+//! the leftmost-segment match equals the reference glob `wild`, in work linear in the two lengths.
+//! The rest of the walk mirrors the condition grammar of sigma-1.0, held by the unit tests.
 //!
-//! Verus: pending #4147
+//! Verus: proved in #4147
 
 use crate::Dialect;
 use crate::ast;
@@ -20,9 +20,15 @@ use crate::model::{self, Doc, Shape};
 use crate::search::{Id, identifiers, section_of};
 use crate::syntax::SyntaxKind as K;
 use foldhash::HashMap;
+use opentide_core::datasets::glob_matches;
+#[cfg(verus_keep_ghost)]
+use opentide_core::datasets::{glob_tokens, wild};
 use opentide_core::suggest::Candidates;
 use opentide_core::{ByteSpan, Severity, codes};
 use opentide_parse::ast::AstNode as _;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// The steps a document's pattern matching may take before it gives up: past it a pattern is
 /// taken to match something, so that no finding rests on work the check did not do. Bounds a
@@ -373,29 +379,21 @@ fn select(
 
 /// Whether `name` matches `pattern`, `*` standing for any run of characters.
 ///
-/// Linear in the two lengths together: the pattern is its literal segments between the stars, the
-/// first must start the name, the last must end it, and each segment between is found at its
-/// first occurrence after the one before (`str::find` is two-way, linear in what it reads). The
-/// leftmost occurrence leaves the most room for the segments after it, so greedy is complete. A
-/// glob that backtracks to the last star on a mismatch is quadratic (`a*aaa…ab` against `aaa…`).
+/// The workspace's one glob, `opentide_core::datasets::glob_matches` (#2635): the pattern is its
+/// literal texts between the stars, the first must start the name, the last must end it, and each
+/// text between is found at its leftmost occurrence after the one before. The leftmost occurrence
+/// leaves the most room for the texts after it, so greedy is complete, and no star is ever
+/// backtracked to (a glob that does is quadratic: `a*aaa…ab` against `aaa…`).
+///
+/// Proved (#4147): the answer is the reference glob `wild` of the pattern's bytes, a star matching
+/// any run of bytes and every other byte itself, which over UTF-8 is the match by characters (a
+/// literal's bytes are found only where its characters are). The work, counted in the kernel's
+/// `glob_scan`, is linear in the two lengths together, so `scan`'s budget, which charges each call
+/// `pattern + name`, bounds the work it lets through.
+#[verus_spec(r =>
+    ensures
+        r == wild(glob_tokens(pattern.spec_bytes()), name.spec_bytes()),
+)]
 pub(crate) fn glob(pattern: &str, name: &str) -> bool {
-    let mut segments = pattern.split('*');
-    let first = segments.next().unwrap_or_default();
-    let Some(rest) = name.strip_prefix(first) else {
-        return false;
-    };
-    // No star: the pattern is the name.
-    let Some(last) = segments.next_back() else {
-        return rest.is_empty();
-    };
-    let Some(mut rest) = rest.strip_suffix(last) else {
-        return false;
-    };
-    for segment in segments.filter(|s| !s.is_empty()) {
-        match rest.find(segment) {
-            Some(at) => rest = rest.get(at + segment.len()..).unwrap_or_default(),
-            None => return false,
-        }
-    }
-    true
+    glob_matches(pattern, name)
 }
