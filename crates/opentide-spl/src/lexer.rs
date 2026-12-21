@@ -4255,28 +4255,25 @@ fn word_token(s: &str, pos: usize, ctx: Ctx, run: &mut WordRun, done: &mut Ghost
         encode_utf8_valid_utf8(s@);
         opentide_spec::lemma_char_within(bs, pos as int, run.end as int);
     }
-    let (lo, end) = (Ghost(run.lo as int), run.end);
-    if n - end >= 2 && b[end] == b'(' && b[end + 1] == b')' && seek(
-        s,
-        &mut run.other,
-        3,
-        pos,
-        lo,
-        end,
-    ) == end {
-        proof {
-            lemma_after_ascii(s, end + 1);
+    let end = run.end;
+    let ghost lo: int = run.lo as int;
+    if n - end >= 2 && b[end] == b'(' && b[end + 1] == b')' {
+        let hit = seek(s, &mut run.other, 3, pos, Ghost(lo), end);
+        if hit == end {
+            proof {
+                lemma_after_ascii(s, end + 1);
+            }
+            if ctx.not_search && !ctx.after_operator && !ctx.call_words {
+                // `count()` is a name, `(`, `)`: not a search word.
+                return (K::IDENT, end - pos);
+            }
+            return (K::CALL_WORD, end + 2 - pos);
         }
-        if ctx.not_search && !ctx.after_operator && !ctx.call_words {
-            // `count()` is a name, `(`, `)`: not a search word.
-            return (K::IDENT, end - pos);
-        }
-        return (K::CALL_WORD, end + 2 - pos);
     }
     if ctx.narrow_words {
-        let star = seek(s, &mut run.star, 2, pos, lo, end);
+        let star = seek(s, &mut run.star, 2, pos, Ghost(lo), end);
         if star == end {
-            let quote = seek(s, &mut run.quote, 0, pos, lo, end);
+            let quote = seek(s, &mut run.quote, 0, pos, Ghost(lo), end);
             proof {
                 lemma_first_hit(bs, 0, pos as int, end as int);
             }
@@ -4298,7 +4295,7 @@ fn word_token(s: &str, pos: usize, ctx: Ctx, run: &mut WordRun, done: &mut Ghost
     if ctx.signs && !sign {
         // After the first character, which can be any character.
         let first = pos + lead_width_of(b[pos]);
-        let plus = seek(s, &mut run.plus, 1, first, lo, end);
+        let plus = seek(s, &mut run.plus, 1, first, Ghost(lo), end);
         proof {
             lemma_first_hit(bs, 1, first as int, end as int);
         }
