@@ -561,13 +561,13 @@ mod index {
                 .sources
                 .iter()
                 .map(|source| {
+                    // The file's name, whatever the platform's separator (#4123).
                     source
                         .path
-                        .to_string_lossy()
-                        .rsplit('/')
-                        .next()
+                        .file_name()
                         .unwrap()
-                        .to_owned()
+                        .to_string_lossy()
+                        .into_owned()
                 })
                 .collect()
         };
