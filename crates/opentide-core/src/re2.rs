@@ -13,10 +13,10 @@
 //!
 //! | | Exabeam | YARA-L |
 //! |---|---|---|
-//! | refusals before `regex-syntax` reads it (trailing backslash, back-references, a class name RE2 lacks, `a**`, `a*+`, a count over 1000, look-arounds, atomic groups, group names, depth over 1000, flags outside `imsU`) | yes ([`Refusal`]) | none: `a**` and `\1` are left to `regex-syntax` |
+//! | refusals before `regex-syntax` reads it (trailing backslash, back-references, a class name RE2 lacks, `a**`, `a*+`, a count over 1000, look-arounds, atomic groups, group names, depth over 1000, flags outside `imsU`) | yes ([`Refusal`]) | only `a**`, `a*+`, `a{2}{3}` ([`Refusal::BadRepetition`], [`Refusal::PossessiveQuantifier`]); the rest (`\1`, …) is left to `regex-syntax` |
 //! | hex digits of `\x{..}` | upper case | lower case |
 //! | `\Q..\E` | each character as `\x{..}` | each character, after a backslash when `regex-syntax` escapes it |
-//! | `\p{..}`, `\P{..}`, `\x{..}` | the braces belong to the escape | `\p` and then a `{` that starts no repetition, which `regex-syntax` refuses (`\p{L}` is refused; a bug kept, [`Dialect::YARAL`]) |
+//! | `\p{..}`, `\P{..}`, `\x{..}` | the braces belong to the escape | the braces belong to the escape; without its `}`, `\p` and then a `{` that starts no repetition, which `regex-syntax` refuses |
 //! | `\C` (any byte) | left for `regex-syntax`, which refuses it | `.` |
 //! | `\/` | `\x{2F}` | `/` |
 //! | `\` and an ASCII punctuation character | `\x{..}` of it | kept as written (`\.`) |
@@ -72,6 +72,9 @@ pub struct Dialect {
     pub class_machine: bool,
     /// `]` and `}` outside a class are written as `\x{..}`.
     pub close_hex: bool,
+    /// Refuse a repetition of a repetition (`a**`, `a*+`, `a{2}{3}`), as RE2 does; a lazy `?`
+    /// after a repetition belongs to it.
+    pub stacked: bool,
 }
 
 #[verus_verify]
@@ -87,19 +90,23 @@ impl Dialect {
         punct_hex: true,
         class_machine: true,
         close_hex: true,
+        stacked: true,
     };
 
-    /// YARA-L's regular expressions: every refusal is left to `regex-syntax`.
+    /// YARA-L's regular expressions: the braces of `\p{..}` and `\x{..}` belong to the escape and
+    /// a repetition of a repetition is refused, as in Exabeam; every other refusal is left to
+    /// `regex-syntax`.
     pub const YARAL: Dialect = Dialect {
         refuse: false,
         upper_hex: false,
         quote_meta: true,
-        braced: false,
+        braced: true,
         any_byte: true,
         slash: true,
         punct_hex: false,
         class_machine: false,
         close_hex: false,
+        stacked: true,
     };
 }
 
@@ -731,14 +738,18 @@ fn escape(
     if d.braced && (next == 'p' || next == 'P' || next == 'x') && i + 2 < len && chars[i + 2] == '{'
     {
         // `\p{Greek}`, `\x{263a}`: the braces belong to the escape.
-        let Some(close) = find_char(chars, i + 3, '}') else {
-            return Err(Refusal::MissingBrace);
-        };
-        push_chars(out, chars, i, close + 1);
-        proof! {
-            lemma_piece(Some(d), chars@, i as int, close + 1, before, chars@.subrange(i as int, close + 1));
+        // Without its `}`: refused by a dialect that refuses; otherwise written as `\p`, `{` and
+        // the rest, which `regex-syntax` refuses.
+        if let Some(close) = find_char(chars, i + 3, '}') {
+            push_chars(out, chars, i, close + 1);
+            proof! {
+                lemma_piece(Some(d), chars@, i as int, close + 1, before, chars@.subrange(i as int, close + 1));
+            }
+            return Ok(close + 1);
         }
-        return Ok(close + 1);
+        if d.refuse {
+            return Err(Refusal::MissingBrace);
+        }
     }
     if d.any_byte && next == 'C' {
         // RE2: `\C` is any byte; `regex-syntax` has no escape for it.
@@ -1068,7 +1079,7 @@ fn operator(
 }
 
 /// The `{` at `i` outside a class: a repetition `{n}`, `{n,}` or `{n,m}` (and a lazy `?`, for
-/// a dialect that refuses) written as it is, or a literal `{` written `\{`. The index after what
+/// a dialect that refuses a repetition of a repetition) written as it is, or a literal `{` written `\{`. The index after what
 /// it read, and whether it was a repetition.
 #[verus_spec(r =>
     requires
@@ -1096,10 +1107,10 @@ fn counted(
         }
         return Ok((i + 1, false));
     };
+    if d.stacked && repeated {
+        return Err(Refusal::BadRepetition('{'));
+    }
     if d.refuse {
-        if repeated {
-            return Err(Refusal::BadRepetition('{'));
-        }
         let too_high = match high {
             Some(h) => h > MAX_REPEAT,
             None => false,
@@ -1113,7 +1124,7 @@ fn counted(
         lemma_piece(Some(d), chars@, i as int, end as int, before, chars@.subrange(i as int, end as int));
     }
     let mut i = end;
-    if d.refuse && i < len && chars[i] == '?' {
+    if d.stacked && i < len && chars[i] == '?' {
         proof_decl! { let ghost was = out@; }
         out.push('?');
         proof! {
@@ -1210,7 +1221,8 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
             // A dialect that reads no classes: any `]` ends the class it thinks it is in.
             in_class = false;
             i = plain(chars, i, d, out);
-        } else if d.refuse && (c == '*' || c == '+' || c == '?') {
+            repeated = false;
+        } else if d.stacked && !in_class && (c == '*' || c == '+' || c == '?') {
             i = operator(chars, i, d, repeated, out)?;
             repeated = true;
         } else if d.refuse && c == '(' && i + 1 < len && chars[i + 1] == '?' {
@@ -1219,7 +1231,7 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
         } else if c == '{' && !in_class {
             let (next, found) = counted(chars, i, repeated, d, out)?;
             i = next;
-            repeated = found && d.refuse;
+            repeated = found && d.stacked;
         } else {
             if d.refuse {
                 if c == '(' {
@@ -1540,3 +1552,147 @@ pub proof fn lemma_piece(
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::{Dialect, Refusal, rewrite};
+
+    fn read(pattern: &str, d: Dialect) -> Result<String, Refusal> {
+        let chars: Vec<char> = pattern.chars().collect();
+        let mut out = String::new();
+        rewrite(&chars, d, &mut out)?;
+        Ok(out)
+    }
+
+    fn yaral(pattern: &str) -> Result<String, Refusal> {
+        read(pattern, Dialect::YARAL)
+    }
+
+    fn exabeam(pattern: &str) -> Result<String, Refusal> {
+        read(pattern, Dialect::EXABEAM)
+    }
+
+    #[test]
+    fn yaral_reads_the_braces_of_an_escape() {
+        for (pattern, written) in [
+            (r"\p{L}", r"\p{L}"),
+            (r"\P{Greek}", r"\P{Greek}"),
+            (r"\x{263a}", r"\x{263a}"),
+            (r"[\p{L}]", r"[\p{L}]"),
+            (r"a\p{L}{2}", r"a\p{L}{2}"),
+            // Without its `}`: not refused here, written as before for `regex-syntax` to refuse.
+            (r"\p{L", r"\p\{L"),
+            (r"\x{", r"\x\{"),
+            (r"\P{", r"\P\{"),
+            // Not an escape with braces.
+            (r"\p", r"\p"),
+            (r"\pL{2}", r"\pL{2}"),
+        ] {
+            assert_eq!(yaral(pattern).as_deref(), Ok(written), "{pattern}");
+        }
+    }
+
+    #[test]
+    fn exabeam_still_refuses_an_escape_without_its_brace() {
+        assert_eq!(exabeam(r"\p{L"), Err(Refusal::MissingBrace));
+        assert_eq!(exabeam(r"\x{"), Err(Refusal::MissingBrace));
+        assert_eq!(exabeam(r"\P{"), Err(Refusal::MissingBrace));
+        assert_eq!(exabeam(r"\p{L}").as_deref(), Ok(r"\p{L}"));
+    }
+
+    #[test]
+    fn yaral_refuses_a_repetition_of_a_repetition() {
+        for (pattern, refusal) in [
+            ("a**", Refusal::BadRepetition('*')),
+            ("a*+", Refusal::PossessiveQuantifier),
+            ("a++", Refusal::PossessiveQuantifier),
+            ("a+*", Refusal::BadRepetition('*')),
+            ("a{2}{3}", Refusal::BadRepetition('{')),
+            ("a{2}*", Refusal::BadRepetition('*')),
+            ("a{2}+", Refusal::PossessiveQuantifier),
+            ("a*{2}", Refusal::BadRepetition('{')),
+            ("a???", Refusal::BadRepetition('?')),
+            ("a*??", Refusal::BadRepetition('?')),
+            ("a{2}??", Refusal::BadRepetition('?')),
+            ("a{2}?{3}", Refusal::BadRepetition('{')),
+            ("(a)**", Refusal::BadRepetition('*')),
+            ("ab**", Refusal::BadRepetition('*')),
+        ] {
+            assert_eq!(yaral(pattern), Err(refusal), "{pattern}");
+            assert_eq!(exabeam(pattern), Err(refusal), "{pattern}");
+        }
+    }
+
+    #[test]
+    fn yaral_accepts_what_is_not_a_repetition_of_a_repetition() {
+        for pattern in [
+            "a*?",
+            "a+?",
+            "a{2}?",
+            "a{2,3}?",
+            "a??",
+            "[a**]",
+            "[*+?]",
+            "a*]*",
+            "a*b*",
+            "(a*)*",
+            "a*|b*",
+            "a{1001}",
+            "a{1,2000}",
+            "a{2}b{3}",
+            r"a*\**",
+            "a*[*]",
+        ] {
+            assert_eq!(yaral(pattern).as_deref(), Ok(pattern), "{pattern}");
+        }
+    }
+
+    #[test]
+    fn yaral_writes_a_brace_that_starts_no_repetition_as_a_literal() {
+        assert_eq!(yaral("a{").as_deref(), Ok(r"a\{"));
+        assert_eq!(yaral("a*{").as_deref(), Ok(r"a*\{"));
+    }
+
+    #[test]
+    fn yaral_has_no_count_limit_and_exabeam_does() {
+        assert_eq!(yaral("a{1001}").as_deref(), Ok("a{1001}"));
+        assert_eq!(exabeam("a{1001}"), Err(Refusal::RepetitionTooLarge));
+        assert_eq!(exabeam("a{1000}").as_deref(), Ok("a{1000}"));
+    }
+
+    #[test]
+    fn the_stacked_switch_alone_decides_a_repetition_of_a_repetition() {
+        let lax = Dialect {
+            stacked: false,
+            ..Dialect::YARAL
+        };
+        assert_eq!(read("a**", lax).as_deref(), Ok("a**"));
+        assert_eq!(read("a{2}{3}", lax).as_deref(), Ok("a{2}{3}"));
+        assert_eq!(read("a*+", lax).as_deref(), Ok("a*+"));
+        // A lazy `?` after a count is not consumed either: it is a plain character.
+        assert_eq!(read("a{2}?", lax).as_deref(), Ok("a{2}?"));
+        let unbraced = Dialect {
+            braced: false,
+            ..Dialect::YARAL
+        };
+        assert_eq!(read(r"\p{L}", unbraced).as_deref(), Ok(r"\p\{L}"));
+        assert_eq!(read(r"\x{263a}", unbraced).as_deref(), Ok(r"\x\{263a}"));
+    }
+
+    #[test]
+    fn exabeam_output_is_unchanged() {
+        for (pattern, written) in [
+            (r"\p{L}", r"\p{L}"),
+            (r"[\p{L}]", r"[\p{L}]"),
+            ("a*?", "a*?"),
+            ("a{2}?", "a{2}?"),
+            ("a*]*", r"a*\x{5D}*"),
+            ("[a**]", "[a**]"),
+            (r"\x{263a}", r"\x{263a}"),
+            ("a{", r"a\{"),
+            (r"\.", r"\x{2E}"),
+        ] {
+            assert_eq!(exabeam(pattern).as_deref(), Ok(written), "{pattern}");
+        }
+    }
+}
