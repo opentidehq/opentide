@@ -135,4 +135,5 @@ redact = { class = "decoders", crates = ["opentide-cli", "opentide-cassette"] }
 mcp_framing = { class = "decoders", crates = ["opentide-cli", "opentide-connectors"] }
 mcp_protocol = { class = "decoders", floor_inputs = 58_000, crates = ["opentide-cli", "opentide-connectors"] }
 core = { class = "decoders", crates = ["opentide-core"] }
+dataset = { class = "decoders", crates = ["opentide-dataset"] }
 catalogs = { class = "decoders", crates = ["opentide-analysis", "opentide-highlight"] }
