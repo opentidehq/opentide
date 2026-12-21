@@ -2,7 +2,7 @@
 
 The Open Cybersecurity Schema Framework (OCSF) as a catalog, for the query engines of the
 platforms that store OCSF events: Datadog Cloud SIEM's `@ocsf.*` attributes (`opentide-datadog`),
-SentinelOne's OCSF datasets next. Categories, event classes, objects, the dictionary's attributes,
+SentinelOne's OCSF datasets (`opentide-s1ql`). Categories, event classes, objects, the dictionary's attributes,
 and the enums of the `*_id` attributes, with the lookups the checks and the editor need.
 
 | Item | What |
@@ -16,7 +16,7 @@ and the enums of the `*_id` attributes, with the lookups the checks and the edit
 ## Place
 
 foundation, tier 1: depends on opentide-core (the near-miss ordering) and opentide-dataset (the
-compiled-in catalog). Used by opentide-datadog; the S1QL engine is next.
+compiled-in catalog). Used by opentide-datadog and opentide-s1ql.
 
 ## Invariants
 

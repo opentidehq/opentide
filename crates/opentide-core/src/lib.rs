@@ -4994,6 +4994,8 @@ pub mod codes {
             => "A SentinelOne correlation sub-query starts with `!`: the API accepts it and the rule misbehaves. Start with a positive term.";
         S1QL_FIELD_NEAR_MISS = "s1ql_field_near_miss" suggests Replacement
             => "A field in an S1QL query that SentinelOne's documented schema does not list but is one edit (two for names of 16 characters or more) from one it does: a hint, since third-party sources carry fields of their own.";
+        S1QL_OCSF_FIELD = "s1ql_ocsf_field" suggests Replacement
+            => "A field path in an S1QL query that is not an OCSF attribute path but is one edit (two for names of 16 characters or more) from one, in the one segment that fails to resolve (`src_endpiont.ip` for `src_endpoint.ip`): a hint. SentinelOne AI SIEM stores OCSF-normalised events with the OCSF attributes at the event root, and OCSF fixes its names, so a misspelling never matches such an event.";
         // --- Sigma (specification 2.1.0; design: sigma-language, opentide#1561).
 
         // Severity policy: an error is what pySigma refuses or YAML broken; a warning is

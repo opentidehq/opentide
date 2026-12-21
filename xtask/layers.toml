@@ -98,7 +98,7 @@
 # - opentide-ocsf (#4132, epic #4128) is foundation tier 1, beside opentide-ecs: the
 #   Open Cybersecurity Schema Framework's catalog (categories, classes, objects,
 #   attributes, enums) that the query engines of the platforms storing OCSF events
-#   (Datadog's `@ocsf.*` now, SentinelOne's datasets next) read, as the language
+#   (Datadog's `@ocsf.*` and SentinelOne's datasets, `opentide-s1ql`) read, as the language
 #   crates read opentide-ecs for ECS. It depends on opentide-core (the near-miss
 #   rule) and opentide-dataset (the compiled-in catalog) only, so every language
 #   crate above (tier 2) may use it and none of them depends on another for it.
