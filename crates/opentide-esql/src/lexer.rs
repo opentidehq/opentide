@@ -966,10 +966,11 @@ fn comment_scan(
         // longer comment: `/*` repeated would read quadratically. Past the
         // budget (a multiple of the source) the first close is the end.
         if *budget < readings.len() {
-            return match end {
-                Some(e) => (Some(e), false),
-                None => (first_close(rest, 2, reads), false),
-            };
+            if let Some(e) = end {
+                return (Some(e), false);
+            }
+            let close = first_close(rest, 2, reads);
+            return (close, false);
         }
         *reads = Ghost(reads@ + 1);
         *budget -= readings.len();
@@ -2318,17 +2319,26 @@ fn text_token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (r: (K, usi
     let ghost w0 = scans.local@;
     let mut taken: Ghost<int> = Ghost(w0.reads);
     let (text_kind, end) = match mode {
-        Mode::StartQuery | Mode::StartCommand => (
-            K::COMMAND_WORD,
-            take_text(s, pos, b"[]()/|\"", true, &mut taken),
-        ),
-        Mode::Source => (K::SOURCE_TEXT, source_text_at(s, pos, &mut taken)),
-        Mode::Policy => (
-            K::POLICY_PART,
-            take_text(s, pos, b" \t\r\n\\/?\"<>|,#:()", false, &mut taken),
-        ),
-        Mode::Unknown => (K::UNKNOWN_WORD, take_text(s, pos, b"|\"", true, &mut taken)),
-        Mode::Promql => (K::PROMQL_WORD, take_text(s, pos, b"|()\"", true, &mut taken)),
+        Mode::StartQuery | Mode::StartCommand => {
+            let end = take_text(s, pos, b"[]()/|\"", true, &mut taken);
+            (K::COMMAND_WORD, end)
+        },
+        Mode::Source => {
+            let end = source_text_at(s, pos, &mut taken);
+            (K::SOURCE_TEXT, end)
+        },
+        Mode::Policy => {
+            let end = take_text(s, pos, b" \t\r\n\\/?\"<>|,#:()", false, &mut taken);
+            (K::POLICY_PART, end)
+        },
+        Mode::Unknown => {
+            let end = take_text(s, pos, b"|\"", true, &mut taken);
+            (K::UNKNOWN_WORD, end)
+        },
+        Mode::Promql => {
+            let end = take_text(s, pos, b"|()\"", true, &mut taken);
+            (K::PROMQL_WORD, end)
+        },
         Mode::Expr | Mode::Names | Mode::JoinKw => (K::ERROR_TOKEN, pos),
     };
     if end > pos {
