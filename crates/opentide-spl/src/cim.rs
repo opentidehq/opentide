@@ -1413,6 +1413,10 @@ mod tests {
         // A field a child dataset defines is read in that dataset.
         let src = "| tstats count from datamodel=Email.Filtering where All_Email.Filtering.filter_action=x";
         assert!(hints(src).is_empty());
+        // A child dataset that shares its root's prefix reads its own values, not the root's
+        // (`Timesync` lists `action`; `All_Performance` does not).
+        let src = "| tstats count from datamodel=Performance.Timesync where All_Performance.OS.Timesync.action=sucess";
+        assert_eq!(hints(src), some("sucess", "success"));
     }
 
     #[test]

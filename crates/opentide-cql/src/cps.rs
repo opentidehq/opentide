@@ -603,3 +603,27 @@ fn event_field_names() -> &'static HashSet<&'static str> {
             .collect()
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Schema, spells_scope_tag};
+
+    /// The gate reads the scope tags as written, a quoted one included, and nothing else: a
+    /// query without one gathers nothing.
+    #[test]
+    fn only_a_spelled_scope_tag_enables_the_schema() {
+        for source in [
+            "#Vendor = x",
+            "\"#event.module\" = y",
+            "a = 1 | #repo = base_sensor",
+            "#event_simpleName = ProcessRollup2",
+        ] {
+            assert!(spells_scope_tag(source), "{source}");
+            assert!(Schema::new(source).enabled, "{source}");
+        }
+        for source in ["a = 1", "#vendor = x", "# Vendor = x", "#type = y", ""] {
+            assert!(!spells_scope_tag(source), "{source}");
+            assert!(!Schema::new(source).enabled, "{source}");
+        }
+    }
+}
