@@ -106,3 +106,65 @@ fn garde_and_the_rule_name_check_hold_a_block_built_in_memory() {
     assert_eq!(super::rule_name("Condition", Some(&both)), None);
     assert_eq!(super::rule_name("Condition", None), None);
 }
+
+/// A block with `sigma`, built in memory.
+fn sigma_config() -> super::HarfangLabConfig {
+    serde_json::from_value(serde_json::json!({
+        "enabled": true,
+        "schema": "platform::harfanglab::1.0",
+        "status": "STAGING",
+        "sigma": {
+            "logsource": {"category": "process_creation", "product": "windows"},
+            "selections": [{"name": "selection", "field": "Image", "value": "cmd.exe"}],
+            "condition": "selection",
+        },
+    }))
+    .unwrap()
+}
+
+/// #4219: a Sigma rule's name is sent as the `SigmaRule` name, and the tenant answers one of
+/// more than 100 characters with an HTTP 500 page. 100 characters pass, 101 are refused with the
+/// code, the rule and the count; characters, not bytes, are counted; a YARA block or no block
+/// has no such limit here.
+#[test]
+fn a_sigma_rule_name_is_at_most_100_characters() {
+    let sigma = sigma_config();
+    assert_eq!(super::MAX_SIGMA_NAME, 100);
+    assert_eq!(super::sigma_name(&"a".repeat(100), Some(&sigma)), None);
+    assert_eq!(super::sigma_name(&"é".repeat(100), Some(&sigma)), None);
+    assert_eq!(super::sigma_name("", Some(&sigma)), None);
+    let long = "a".repeat(101);
+    assert_eq!(
+        super::sigma_name(&long, Some(&sigma)).unwrap(),
+        format!(
+            "DetectionRule validation failed with code(s): harfanglab_sigma_name (rule \"{long}\": \
+             HarfangLab takes a Sigma rule name of at most 100 characters, and this one has 101; \
+             shorten the rule's name)"
+        )
+    );
+    let accented = "é".repeat(101);
+    assert!(
+        super::sigma_name(&accented, Some(&sigma))
+            .unwrap()
+            .contains("this one has 101;")
+    );
+    let decomposed = yara_config(&serde_json::json!({
+        "strings": "$a = \"x\"",
+        "condition": "$a",
+    }));
+    assert_eq!(super::sigma_name(&long, Some(&decomposed)), None);
+    assert_eq!(super::sigma_name(&long, None), None);
+    // `rule_problem`: the YARA rule-name finding for a YARA block, the Sigma one for a Sigma
+    // block, and nothing for a name that fits either.
+    assert_eq!(
+        super::rule_problem(&long, Some(&sigma)),
+        super::sigma_name(&long, Some(&sigma))
+    );
+    assert_eq!(
+        super::rule_problem("Condition", Some(&decomposed)),
+        super::rule_name("Condition", Some(&decomposed))
+    );
+    assert!(super::rule_problem("Condition", Some(&decomposed)).is_some());
+    assert_eq!(super::rule_problem(&long, Some(&decomposed)), None);
+    assert_eq!(super::rule_problem("Loader", Some(&sigma)), None);
+}

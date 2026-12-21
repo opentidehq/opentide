@@ -668,6 +668,59 @@ fn a_rules_name_and_harfanglab_block_feed_the_yara_rule_name_check() {
     check::<RuleV1_1>("rule::1.1");
 }
 
+/// `RULE` (`rule::1.1`), or its `rule::1.0` form, named `name`, with a HarfangLab Sigma block.
+fn harfanglab_sigma_rule(schema: &str, name: &str) -> String {
+    format!(
+        "{}configurations:\n  harfanglab:\n    enabled: true\n    status: STAGING\n    \
+         sigma:\n      logsource: {{category: process_creation, product: windows}}\n      \
+         selections:\n        - {{name: selection, field: Image, value: cmd.exe}}\n      \
+         condition: selection\n",
+        RULE.replace("name: Reviewed rule", &format!("name: {name}"))
+            .replace("rule::1.1", schema)
+    )
+}
+
+#[test]
+fn a_harfanglab_sigma_rules_name_is_checked_in_the_conversion_and_in_garde() {
+    // #4219: a name over 100 characters is the rule's `harfanglab_sigma_name`, in each
+    // revision, read from a file and built in memory; 100 characters pass.
+    fn check<
+        R: crate::FromNode + Validate<Context = Pins> + serde::de::DeserializeOwned + std::fmt::Debug,
+    >(
+        schema: &str,
+    ) {
+        let good = harfanglab_sigma_rule(schema, &"n".repeat(100));
+        let bad = harfanglab_sigma_rule(schema, &"n".repeat(101));
+        if let Err(errors) = read::<R>(&good) {
+            panic!("{schema}: {errors:#?}");
+        }
+        let errors = read::<R>(&bad).unwrap_err();
+        assert_eq!(errors.len(), 1, "{schema}: {errors:#?}");
+        assert!(
+            errors[0]
+                .message
+                .contains("code(s): harfanglab_sigma_name (rule"),
+            "{schema}: {errors:#?}"
+        );
+        let built = |text: &str| -> R {
+            let document = node::load(text).unwrap();
+            let value = crate::configuration::merge::to_json(document.root_node().unwrap());
+            serde_json::from_value(value).unwrap()
+        };
+        assert!(
+            built(&good).validate_with(&Pins::default()).is_ok(),
+            "{schema}"
+        );
+        let report = built(&bad).validate_with(&Pins::default()).unwrap_err();
+        assert!(
+            report.to_string().contains("harfanglab_sigma_name"),
+            "{schema}: {report}"
+        );
+    }
+    check::<RuleV1_0>("rule::1.0");
+    check::<RuleV1_1>("rule::1.1");
+}
+
 #[test]
 fn a_rule_1_1_s_metadata_names_its_schema() {
     // #1614

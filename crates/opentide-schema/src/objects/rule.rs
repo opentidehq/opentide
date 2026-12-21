@@ -195,10 +195,10 @@ revisions! {
 
     /// Code-first detection rule with registry-backed delegation helpers.
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
-    #[from_node(model = "DetectionRule", after = "harfanglab_yara_rule_name")]
+    #[from_node(model = "DetectionRule", after = "harfanglab_rule_problem")]
     #[serde(deny_unknown_fields)]
     #[garde(context(Pins))]
-    #[garde(custom(garde_harfanglab_yara_rule_name))]
+    #[garde(custom(garde_harfanglab_rule_problem))]
     #[schemars(rename = "DetectionRule")]
     pub struct RuleV1_0 {
         @0,
@@ -211,10 +211,10 @@ revisions! {
 
     /// Detection rule schema ``rule::1.1`` with optional ``metadata.reviewed``.
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
-    #[from_node(model = "DetectionRule_v1_1", after = "harfanglab_yara_rule_name")]
+    #[from_node(model = "DetectionRule_v1_1", after = "harfanglab_rule_problem")]
     #[serde(deny_unknown_fields)]
     #[garde(context(Pins))]
-    #[garde(custom(garde_harfanglab_yara_rule_name))]
+    #[garde(custom(garde_harfanglab_rule_problem))]
     #[schemars(rename = "DetectionRule_v1_1")]
     pub struct RuleV1_1 {
         @0,
@@ -251,14 +251,14 @@ impl NamedRule for RuleV1_1 {
     }
 }
 
-/// The decomposed HarfangLab YARA form's rule name must be one libyara takes
-/// ([`crate::objects::platform::harfanglab::rule_name`]).
-fn harfanglab_yara_rule_name<R: NamedRule>(
+/// The decomposed HarfangLab YARA form's rule name must be one libyara takes, and a Sigma rule's
+/// name one the tenant stores ([`crate::objects::platform::harfanglab::rule_problem`]).
+fn harfanglab_rule_problem<R: NamedRule>(
     rule: &R,
     node: crate::tree::Node<'_>,
     cx: &mut crate::from_node::Context,
 ) -> bool {
-    match crate::objects::platform::harfanglab::rule_name(rule.name(), rule.harfanglab()) {
+    match crate::objects::platform::harfanglab::rule_problem(rule.name(), rule.harfanglab()) {
         Some(message) => {
             crate::objects::checks::Violation::value_error(message).report(node, cx);
             false
@@ -267,9 +267,9 @@ fn harfanglab_yara_rule_name<R: NamedRule>(
     }
 }
 
-/// garde: the HarfangLab YARA rule-name check on a rule built in memory.
-fn garde_harfanglab_yara_rule_name<R: NamedRule>(rule: &R, _pins: &Pins) -> garde::Result {
-    match crate::objects::platform::harfanglab::rule_name(rule.name(), rule.harfanglab()) {
+/// garde: the HarfangLab rule-name checks on a rule built in memory.
+fn garde_harfanglab_rule_problem<R: NamedRule>(rule: &R, _pins: &Pins) -> garde::Result {
+    match crate::objects::platform::harfanglab::rule_problem(rule.name(), rule.harfanglab()) {
         Some(message) => Err(crate::objects::checks::Violation::value_error(message).into_garde()),
         None => Ok(()),
     }

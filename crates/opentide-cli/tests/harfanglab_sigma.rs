@@ -303,3 +303,47 @@ fn lint_reports_the_engines_advisories_on_the_rules_own_text() {
         );
     }
 }
+
+/// #4219: `validate` fails a Sigma rule whose name is over the 100 characters a HarfangLab tenant
+/// stores (deploy got an HTTP 500 page), with one `schema_validation` finding that names
+/// `harfanglab_sigma_name`, and passes a name of exactly 100.
+#[test]
+fn validate_fails_a_sigma_rule_name_over_100_characters() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".opentide/configurations")).unwrap();
+    let folder = dir.path().join("objects/rules");
+    std::fs::create_dir_all(&folder).unwrap();
+    let named = |n: u8, length: usize| {
+        let text = variant(n, ENDSWITH, "", "selection");
+        assert!(text.starts_with("name: HarfangLab Sigma platform block\n"));
+        text.replacen(
+            "name: HarfangLab Sigma platform block",
+            &format!("name: {}", "N".repeat(length)),
+            1,
+        )
+    };
+    std::fs::write(folder.join("n-100.yaml"), named(41, 100)).unwrap();
+    std::fs::write(folder.join("n-101.yaml"), named(42, 101)).unwrap();
+    let report = &run(dir.path(), "validate")["report"];
+    let issues: Vec<(String, String, String)> = report["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|issue| {
+            (
+                issue["code"].as_str().unwrap().to_owned(),
+                file(&issue["file_path"]),
+                issue["message"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    let (code, file, message) = &issues[0];
+    assert_eq!(code, "schema_validation");
+    assert_eq!(file, "n-101.yaml");
+    assert!(
+        message.contains("harfanglab_sigma_name")
+            && message.contains("at most 100 characters, and this one has 101"),
+        "{message}"
+    );
+}
