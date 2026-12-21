@@ -4838,7 +4838,7 @@ ops = [
     { op = "delete", path = "configurations.harfanglab.yara.strings" },
     { op = "delete", path = "configurations.harfanglab.yara.condition" },
     { op = "set", path = "configurations.harfanglab.yara.signature", value = '''
-import "dotnet"
+import "lnk"
 
 rule Fault_{n} {
   meta:

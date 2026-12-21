@@ -935,13 +935,6 @@ fn profiles() {
         ),
         [("harfanglab_yara_context".to_string(), W)]
     );
-    assert_eq!(
-        codes(
-            "import \"dotnet\" rule a { meta: context = \"file\" condition: true }",
-            &hl
-        ),
-        [("yara_module_unconfirmed".to_string(), W)]
-    );
     // Bitdefender's confirmed modules are yara-1.0's (`pe`, `elf`, `math`,
     // `hash`, `time`): another known module is the warning (#1252).
     for module in ["pe", "elf", "math", "hash", "time"] {
@@ -982,6 +975,64 @@ fn profiles() {
     );
     assert_eq!(codes(&big, &bd), [("bitdefender_yara_size".to_string(), E)]);
     assert_eq!(codes(&big, &raw()), []);
+}
+
+/// HarfangLab 6.3.25's YARA vocabulary: its documented default contexts and
+/// the stock rules' `file.pdf` (#4211), and the modules its documentation
+/// lists (#4221).
+#[test]
+fn harfanglab_documented_contexts_and_modules() {
+    let hl = Context::for_profile(Dialect::Harfanglab);
+    for context in [
+        "process",
+        "thread",
+        "file.pdf",
+        "process,thread",
+        "file.pdf,memory",
+    ] {
+        assert_eq!(
+            codes(
+                &format!("rule a {{ meta: context = \"{context}\" condition: true }}"),
+                &hl
+            ),
+            [],
+            "{context}"
+        );
+    }
+    assert_eq!(
+        codes(
+            "rule a { meta: context = \"process,threads\" condition: true }",
+            &hl
+        ),
+        [("harfanglab_yara_context".to_string(), W)]
+    );
+    // yara-1.0's five and the three the documentation lists; every other
+    // known module is the warning.
+    let confirmed = [
+        "pe", "elf", "math", "hash", "time", "dotnet", "string", "macho",
+    ];
+    let catalog = opentide_yara::catalog::Catalog::cached();
+    assert_eq!(catalog.profiles["harfanglab"].confirmed_modules, confirmed);
+    let mut unconfirmed = 0;
+    for module in &catalog.known_modules {
+        let expected: &[(String, Severity)] = if confirmed.contains(&module.as_str()) {
+            &[]
+        } else {
+            unconfirmed += 1;
+            &[("yara_module_unconfirmed".to_string(), W)]
+        };
+        assert_eq!(
+            codes(
+                &format!(
+                    "import \"{module}\" rule a {{ meta: context = \"file\" condition: true }}"
+                ),
+                &hl
+            ),
+            expected,
+            "{module}"
+        );
+    }
+    assert_eq!(unconfirmed, catalog.known_modules.len() - confirmed.len());
 }
 
 /// YARA-X is the language (#1225): its syntax is taken where the context

@@ -211,17 +211,17 @@ fn decomposed_imports_and_headers_and_rule_names() {
     let source = decomposed(
         "        $a = \"cmd.exe\" ascii\n",
         "        $a\n",
-        "      imports:\n        - pe\n        - foo\n        - dotnet\n",
+        "      imports:\n        - pe\n        - foo\n        - lnk\n",
     );
     // `foo` is the model's `harfanglab_yara_import`; the engine's
-    // `yara_unknown_module` gives way to it, and its advisory on `dotnet`
+    // `yara_unknown_module` gives way to it, and its advisory on `lnk`
     // stays.
     assert_eq!(
         yara(&source),
         [row(
             "yara_module_unconfirmed",
             "configurations.harfanglab.yara.imports.2",
-            "dotnet"
+            "lnk"
         )]
     );
     assert!(codes(&source).contains("harfanglab_yara_import"));

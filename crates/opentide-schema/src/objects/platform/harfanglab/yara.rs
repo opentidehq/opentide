@@ -84,8 +84,19 @@ pub const YARA_KEYWORDS: &[&str] = &[
 ];
 
 /// The scan contexts a HarfangLab meta `context` joins with commas, without
-/// blanks (harfanglab-1.0 1.3, YARA profile).
-pub const HARFANGLAB_CONTEXTS: &[&str] = &["file", "file.elf", "file.macho", "file.pe", "memory"];
+/// blanks (harfanglab-1.0 1.3, YARA profile; `process`, `thread` and `file.pdf`
+/// from HarfangLab 6.3.25, #4211). `opentide-analysis`'s tests compare it with the
+/// YARA catalog's `context_values`.
+pub const HARFANGLAB_CONTEXTS: &[&str] = &[
+    "file",
+    "file.elf",
+    "file.macho",
+    "file.pdf",
+    "file.pe",
+    "memory",
+    "process",
+    "thread",
+];
 
 /// The `context` deploy writes for `file` in the decomposed form, by
 /// `meta.os` (the deployer's `OS_TO_FILE_CONTEXT`).
