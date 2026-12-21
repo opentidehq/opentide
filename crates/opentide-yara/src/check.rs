@@ -1897,6 +1897,27 @@ impl<'a> Checker<'a> {
             );
             return Ty::Unknown;
         };
+        if let Some(profile) = self.ctx.profile
+            && self.catalog.profiles[profile.key()]
+                .absent_members
+                .iter()
+                .any(|absent| {
+                    absent
+                        .strip_prefix(module.as_str())
+                        .and_then(|p| p.strip_prefix('.'))
+                        == Some(child.as_str())
+                })
+        {
+            self.error(
+                codes::YARA_UNKNOWN_MODULE_MEMBER,
+                format!(
+                    "{}'s `{module}` module has no member `{shown}`: its agents lack it",
+                    profile.display()
+                ),
+                at,
+            );
+            return Ty::Unknown;
+        }
         // YARA-X's module booleans compare with `==` like an integer but are
         // refused in arithmetic, an ordering and `!=` (checked against the
         // 1.23.0 wheel): an integer the checker tags as YARA-X's boolean.

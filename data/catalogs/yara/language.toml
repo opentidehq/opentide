@@ -34,6 +34,23 @@ recommended_meta = ["context"]
 # harfanglab-1.0 "YARA profile": the values a meta `context` joins with
 # commas (`file.pe,memory`); deploy writes the block's contexts that way.
 context_values = ["file", "memory", "file.pe", "file.elf", "file.macho"]
+# The PE members HarfangLab 6.3.25's documentation says its agents' `pe`
+# module lacks (#4213): `pe.is_signed` and 9 of `pe.signatures[i]`'s. They are
+# what YARA 4.3 added to the module (its docs/modules/pe.rst, 4.2.0 against
+# 4.3.0), which agents on YARA 4.2 do not have. A member under one of them
+# (`pe.signatures[0].certificates[0].issuer`) is reported at the first.
+absent_members = [
+  "pe.is_signed",
+  "pe.signatures[].verified",
+  "pe.signatures[].digest_alg",
+  "pe.signatures[].digest",
+  "pe.signatures[].file_digest",
+  "pe.signatures[].number_of_certificates",
+  "pe.signatures[].certificates",
+  "pe.signatures[].signer_info",
+  "pe.signatures[].number_of_countersignatures",
+  "pe.signatures[].countersignatures",
+]
 
 [profile.bitdefender]
 # Whether the platform is known to accept YARA-X-only syntax (`with`, digit

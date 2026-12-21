@@ -71,4 +71,8 @@ pub struct ProfileData {
     pub recommended_meta: Vec<String>,
     #[serde(default)]
     pub context_values: Vec<String>,
+    /// Members of confirmed modules the platform's agents lack, as `module.path`
+    /// (`pe.signatures[].verified`): using one is `yara_unknown_module_member`.
+    #[serde(default)]
+    pub absent_members: Vec<String>,
 }
