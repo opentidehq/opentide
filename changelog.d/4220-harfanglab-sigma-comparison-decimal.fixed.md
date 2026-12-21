@@ -1,0 +1,1 @@
+- **HarfangLab Sigma: a decimal compared with `gt`, `gte`, `lt` or `lte` is an error** ([#4220](https://github.com/opentidehq/opentide/issues/4220)). HarfangLab's tenant refuses it, so `opentide validate` and the editor now report it before deployment, as `sigma_comparison_decimal`. Integers, and standard Sigma, are unchanged.

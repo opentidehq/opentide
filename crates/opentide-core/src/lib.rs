@@ -5022,6 +5022,8 @@ pub mod codes {
             => "A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning).";
         SIGMA_INVALID_CIDR = "sigma_invalid_cidr"
             => "A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block.";
+        SIGMA_COMPARISON_DECIMAL = "sigma_comparison_decimal"
+            => "A Sigma `gt`, `gte`, `lt` or `lte` value is a decimal, which HarfangLab's tenant refuses (HarfangLab dialect only).";
         SIGMA_AGGREGATION = "sigma_aggregation"
             => "A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect, a warning under HarfangLab's, whose support is not documented.";
         SIGMA_MODIFIER_UNSUPPORTED = "sigma_modifier_unsupported"
