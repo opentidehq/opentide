@@ -747,6 +747,27 @@ mod tests {
         }
     }
 
+    /// In a quoted whole value the UUID starts after the quote: the span is the UUID's, not the
+    /// node's, in whatever case it is spelled.
+    #[test]
+    fn the_first_reference_named_is_the_uuid_inside_its_quotes() {
+        let upper = MODEL.to_ascii_uppercase();
+        for (value, quote) in [
+            (format!("'{MODEL}'"), 1),
+            (format!("\"{upper}\""), 1),
+            (MODEL.to_owned(), 0),
+        ] {
+            let source = format!("name: x\ndetection_model: {value}\n");
+            let node = source.find(&value).unwrap();
+            let fields = ReferenceFields::of(&source);
+            assert_eq!(
+                fields.first_named(&source, MODEL),
+                Some(ByteSpan::new(node + quote, node + quote + MODEL.len())),
+                "{value}"
+            );
+        }
+    }
+
     #[test]
     fn a_text_that_does_not_parse_has_no_reference_fields() {
         let fields = ReferenceFields::of("name: [\ndetection_model: ' x '\n");
