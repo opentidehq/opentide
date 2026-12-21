@@ -9,7 +9,8 @@
 //! literal that an enum attribute (`class_uid`, `severity_id`, any `*_id`) cannot take is
 //! `datadog_ocsf_value`. The checks are called from the one walk of `check.rs` and read the nodes
 //! it hands them; they never walk the tree themselves. Wildcards, comparisons and ranges are
-//! never checked as values, nor are the uids of OCSF's extensions ([`is_extension_uid`]).
+//! never checked as values, nor are the uids of an OCSF extension the catalogue lacks, a vendor's ([`is_extension_uid`]);
+//! the Windows, Linux and macOS extensions are in the catalogue and checked.
 //!
 //! Verus: out of scope (rule 1): a near-miss and enum check over OCSF's catalogue: no exact spec ("a good suggestion"), held by unit tests and the pipeline paths.
 
@@ -33,31 +34,43 @@ pub(crate) const PREFIX: &str = "@ocsf.";
 /// an entry: add one only for a path Datadog's published queries use.
 const DATADOG_EXTENSIONS: [&str; 1] = ["metadata.environment"];
 
-/// Whether `number` of the event's uid attribute `name` is one OCSF's extensions define, which the
-/// catalogue lacks ([`opentide_ocsf`] reads the core schema only; the Windows, Linux and macOS
-/// extensions and every vendor's are not in it, #4132).
+/// Whether `number` of the event's uid attribute `name` belongs to an OCSF extension the
+/// catalogue does not hold, so it cannot be checked ([`opentide_ocsf`] holds the core schema and
+/// the Windows, Linux and macOS extensions; a vendor's own is not in it).
 ///
 /// An extension's class is numbered `extension_uid * 100000 + category_uid * 1000 + uid` (the
 /// Windows extension, uid 2, has `registry_key_activity` as class 201001) and its type
 /// `class_uid * 100 + activity_id`; the platform extensions are uids 1 to 3 and a vendor's are
 /// registered from 4 to 999 (`extensions.md` of ocsf-schema). The core schema's classes are four
 /// digits and its types six or seven, so a class from 100000 and a type from 10000000 are an
-/// extension's. An extension's category is defined with an id of 30 or more (the README of
-/// ocsf-schema's `extensions/`: "Category IDs must be >= 30 to avoid collisions with core"; the
-/// core ones are 1 to 8), so a category from 30 is too. Such a value is never reported: whether it
-/// exists is the extension's to say.
+/// extension's, and the extension is the number divided by 100000 (a class) or 10000000 (a
+/// type). One the catalogue holds is checked like a core value (`201001` is a class,
+/// `201099` is not, and neither is `101001`, for Linux defines no class); one it does not hold
+/// is never reported: whether it exists is that extension's to say. An extension's category is
+/// defined with an id of 30 or more (the README of ocsf-schema's `extensions/`: "Category IDs
+/// must be >= 30 to avoid collisions with core"; the core ones are 1 to 8, and no platform
+/// extension defines one), so a category from 30 is a vendor's and is spared too.
 fn is_extension_uid(name: &str, number: i64) -> bool {
+    let unheld = |first: i64| {
+        number >= first
+            && u32::try_from(number / first)
+                .ok()
+                .and_then(opentide_ocsf::extension_by_uid)
+                .is_none()
+    };
     match name {
-        "class_uid" => number >= EXTENSION_CLASS_UID,
-        "type_uid" => number >= EXTENSION_TYPE_UID,
+        "class_uid" => unheld(EXTENSION_CLASS_UID),
+        "type_uid" => unheld(EXTENSION_TYPE_UID),
         "category_uid" => number >= EXTENSION_CATEGORY_UID,
         _ => false,
     }
 }
 
-/// The first `class_uid` of an OCSF extension (extension uid 1, category 0, class 0).
+/// The first `class_uid` of an OCSF extension (extension uid 1, category 0, class 0), and the
+/// divisor that gives the extension's uid.
 const EXTENSION_CLASS_UID: i64 = 100_000;
-/// The first `type_uid` of an OCSF extension: [`EXTENSION_CLASS_UID`] times 100.
+/// The first `type_uid` of an OCSF extension: [`EXTENSION_CLASS_UID`] times 100, and the divisor
+/// that gives the extension's uid.
 const EXTENSION_TYPE_UID: i64 = 10_000_000;
 /// The first `category_uid` an extension defines.
 const EXTENSION_CATEGORY_UID: i64 = 30;
@@ -653,35 +666,115 @@ mod tests {
     }
 
     #[test]
-    fn an_extension_uid_is_never_reported() {
-        // `win/registry_key_activity` (extension 2, category 1, class 1) and its Create type.
+    fn a_vendor_extension_uid_is_never_reported() {
+        // An extension the catalogue lacks (4 and up: a vendor's) says what it defines.
         for source in [
-            "@ocsf.class_uid:201001",
-            "@ocsf.type_uid:20100101",
-            "@ocsf.class_uid:(201001 OR 100000)",
+            "@ocsf.class_uid:401001",
+            "@ocsf.type_uid:40100101",
+            "@ocsf.class_uid:(401001 OR 201001)",
             "@ocsf.category_uid:30",
             "@ocsf.category_uid:200",
-            "@ocsf.type_uid:10000000",
-            "-@ocsf.class_uid:100000",
+            "@ocsf.type_uid:40000000",
+            "-@ocsf.class_uid:400000",
+            "@ocsf.class_uid:99999999",
+            "@ocsf.type_uid:999999999999",
         ] {
             clean(source);
         }
     }
 
     #[test]
+    fn a_platform_extension_uid_is_checked() {
+        // `win/registry_key_activity` (extension 2, category 1, class 1), its Create type, and
+        // `win/prefetch_query` (category 5, class 19) are in the catalogue.
+        for source in [
+            "@ocsf.class_uid:201001",
+            "@ocsf.type_uid:20100101",
+            "@ocsf.class_uid:205019",
+            "@ocsf.type_uid:20501901",
+            "@ocsf.class_uid:(201001 OR 205004)",
+        ] {
+            clean(source);
+        }
+        // Windows has no class 99, no activity 10 of the registry key and no class 101.
+        assert_eq!(ocsf("@ocsf.class_uid:201099").len(), 1);
+        assert_eq!(ocsf("@ocsf.type_uid:20100110").len(), 1);
+        assert_eq!(ocsf("@ocsf.type_uid:20109999").len(), 1);
+        assert_eq!(ocsf("@ocsf.class_uid:(201001 OR 201099)").len(), 1);
+        assert_eq!(ocsf("@ocsf.class_uid:(201099 OR 201098)").len(), 2);
+        // Linux and macOS define no class.
+        assert_eq!(ocsf("@ocsf.class_uid:101001").len(), 1);
+        assert_eq!(ocsf("@ocsf.class_uid:301001").len(), 1);
+        assert_eq!(ocsf("@ocsf.type_uid:10100101").len(), 1);
+        let f = ocsf("@ocsf.class_uid:201099");
+        assert_eq!(f[0].code, codes::DATADOG_OCSF_VALUE);
+        assert!(
+            f[0].message
+                .contains("`201099` is not a value of `class_uid`"),
+            "{}",
+            f[0].message
+        );
+    }
+
+    #[test]
     fn an_extension_uid_is_told_from_a_core_one_at_its_boundary() {
         // Core classes are four digits, core types six or seven, core categories 1 to 8.
         assert_eq!(ocsf("@ocsf.class_uid:99999").len(), 1);
-        assert_eq!(ocsf("@ocsf.class_uid:100000").len(), 0);
         assert_eq!(ocsf("@ocsf.type_uid:9999999").len(), 1);
-        assert_eq!(ocsf("@ocsf.type_uid:10000000").len(), 0);
         assert_eq!(ocsf("@ocsf.category_uid:29").len(), 1);
         assert_eq!(ocsf("@ocsf.category_uid:30").len(), 0);
+        // From 100000 the extension is the number over 100000 (a type: over 10000000): Linux (1)
+        // to macOS (3) are held, so a class that is not theirs is reported; 4 is a vendor's.
+        assert_eq!(ocsf("@ocsf.class_uid:100000").len(), 1);
+        assert_eq!(ocsf("@ocsf.class_uid:199999").len(), 1);
+        assert_eq!(ocsf("@ocsf.class_uid:399999").len(), 1);
+        assert_eq!(ocsf("@ocsf.class_uid:400000").len(), 0);
+        assert_eq!(ocsf("@ocsf.type_uid:10000000").len(), 1);
+        assert_eq!(ocsf("@ocsf.type_uid:39999999").len(), 1);
+        assert_eq!(ocsf("@ocsf.type_uid:40000000").len(), 0);
         // A core value that does not exist is still reported, beside an extension's.
+        assert_eq!(ocsf("@ocsf.class_uid:(401001 OR 9999)").len(), 1);
         assert_eq!(ocsf("@ocsf.class_uid:(201001 OR 9999)").len(), 1);
         // Another enum of the event is not an extension's by its size.
         assert_eq!(ocsf("@ocsf.severity_id:100000").len(), 1);
+        assert_eq!(ocsf("@ocsf.severity_id:400000").len(), 1);
         assert_eq!(ocsf("@ocsf.activity_id:100000").len(), 1);
+    }
+
+    #[test]
+    fn an_extension_attribute_is_in_the_schema() {
+        for source in [
+            "@ocsf.reg_key.path:*Run*",
+            "@ocsf.reg_value.name:x",
+            "@ocsf.prev_reg_key.path:x",
+            "@ocsf.win_service.service_start_type_id:3",
+            "@ocsf.process.token_elevation_type_id:1",
+            "@ocsf.actor.process.token_elevation_type_id:3",
+            "@ocsf.process.euid:0",
+            "@ocsf.actor.process.auid:1000",
+            "@ocsf.evidences.reg_key.path:x",
+        ] {
+            clean(source);
+        }
+        // An enum value of an extension attribute is checked too.
+        let f = ocsf("@ocsf.process.token_elevation_type_id:7");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].code, codes::DATADOG_OCSF_VALUE);
+        assert!(f[0].message.contains("0, 1, 2, 3, 99"), "{}", f[0].message);
+        assert_eq!(ocsf("@ocsf.win_service.service_type_id:5").len(), 1);
+        // A near miss of one is suggested.
+        let f = ocsf("@ocsf.reg_key.pathh:x");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].code, codes::DATADOG_OCSF_ATTRIBUTE);
+        assert_eq!(f[0].suggestion.as_deref(), Some("@ocsf.reg_key.path"));
+        let f = ocsf("@ocsf.process.token_elevation_typ:1");
+        assert_eq!(f.len(), 1);
+        assert_eq!(
+            f[0].suggestion.as_deref(),
+            Some("@ocsf.process.token_elevation_type")
+        );
+        // Where it does not belong.
+        assert_eq!(ocsf("@ocsf.user.token_elevation_type_id:1").len(), 1);
     }
 
     #[test]
@@ -901,6 +994,35 @@ mod tests {
         let text = assist::hover("@ocsf.class_uid:3002", 10).expect("hover");
         assert!(text.contains("values."), "a long enum is counted: {text}");
         assert_eq!(assist::hover("@ocsf.nope.nope:1", 10), None);
+    }
+
+    #[test]
+    fn hover_names_an_extension_attribute_and_class() {
+        let text = assist::hover("@ocsf.reg_key.path:x", 10).expect("hover");
+        assert!(
+            text.starts_with("**@ocsf.reg_key.path** (string)"),
+            "{text}"
+        );
+        let text = assist::hover("@ocsf.process.token_elevation_type_id:1", 10).expect("hover");
+        assert!(
+            text.contains("`2` Full") && text.contains("Its caption is `token_elevation_type`."),
+            "{text}"
+        );
+        let source = "@ocsf.class_uid:201001";
+        assert!(
+            assist::hover(source, source.len() - 1)
+                .is_some_and(|t| t.contains("(Registry Key Activity)"))
+        );
+        let items = labels("@ocsf.reg_key.", "@ocsf.reg_key.".len());
+        assert_eq!(
+            items,
+            [
+                "@ocsf.reg_key.is_system",
+                "@ocsf.reg_key.modified_time",
+                "@ocsf.reg_key.path",
+                "@ocsf.reg_key.security_descriptor"
+            ]
+        );
     }
 
     #[test]
