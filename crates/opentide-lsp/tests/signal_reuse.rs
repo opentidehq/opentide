@@ -1008,3 +1008,30 @@ fn a_reference_with_blanks_around_it_is_no_occurrence_of_its_object() {
         assert!(named.iter().all(|l| l["uri"] != PADDED), "{blanks}");
     }
 }
+
+/// A spelling of the UUID after a reference field that holds another object's UUID, outside every
+/// field, is an occurrence: the field before it is not the one it sits in, however far it
+/// reaches past that field's end.
+#[test]
+fn a_spelling_after_a_reference_to_another_object_is_an_occurrence() {
+    let mut lsp = open_all();
+    let other = "00000000-0000-4000-8002-00000000000b";
+    let text = format!(
+        "name: P\nmetadata:\n  uuid: 00000000-0000-4000-8003-00000000000f\n  schema: rule::1.0\ndetection_model: {other}\ndescription: see {OBJECTIVE}\n"
+    );
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": PADDED, "languageId": "opentide-yaml", "version": 1, "text": text } }),
+    );
+    let found = answers(&mut lsp, &text, 0);
+    assert_eq!(
+        lines_of(&found.highlight["result"]),
+        [5],
+        "{}",
+        found.highlight
+    );
+    assert_eq!(
+        found.highlight["result"][0]["range"],
+        range(span(&text, OBJECTIVE, 0))
+    );
+}
