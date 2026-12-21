@@ -384,6 +384,66 @@ fn declared_datasets_come_from_the_workspace_s_visibility_toml() {
     );
 }
 
+/// #4143: a Graylog field the workspace lists as a `columns` entry of a
+/// `graylog` log source is not a near miss of a Graylog Schema field: lint's
+/// queries check, on both of its entry points, reads the workspace's
+/// `visibility.toml`.
+#[test]
+fn lint_does_not_report_the_graylog_fields_the_workspace_declares() {
+    use opentide_workspace::lint::LintQueryCheck;
+    let text = rule(&graylog_block("soruce_ip:1.1.1.1 AND user_nmae:a"));
+    let near_misses = |visibility: Option<&str>| -> Vec<String> {
+        let fs = MemoryFs::new();
+        fs.create_dir("/ws/.opentide/configurations");
+        if let Some(visibility) = visibility {
+            fs.write("/ws/.opentide/configurations/visibility.toml", visibility);
+        }
+        let check = EngineLintQueries::install(&fs, std::path::Path::new("/ws"));
+        let file = std::path::Path::new(FILE);
+        let document = opentide_schema::node::load(&text).unwrap();
+        let messages = |found: Vec<opentide_workspace::lint::LintFinding>| -> Vec<String> {
+            found
+                .into_iter()
+                .filter(|finding| finding.diagnostic.code == "graylog_schema_field")
+                .map(|finding| finding.diagnostic.message.clone())
+                .collect()
+        };
+        let found = messages(
+            check
+                .check(file, "objects/rules/a.yaml", Some(UUID), &text)
+                .unwrap(),
+        );
+        let parsed = messages(
+            check
+                .check_parsed(file, "objects/rules/a.yaml", Some(UUID), &text, &document)
+                .unwrap(),
+        );
+        assert_eq!(parsed, found);
+        found
+    };
+    let message = |name: &str, suggestion: &str| {
+        format!(
+            "`{name}` is not a field of the Graylog Schema; did you mean `{suggestion}`? A field the schema lacks matches nothing unless the messages hold it"
+        )
+    };
+    let both = [
+        message("soruce_ip", "source_ip"),
+        message("user_nmae", "user_name"),
+    ];
+    assert_eq!(near_misses(None), both);
+    let visibility = "[[logsources]]\nname = \"Firewall\"\ndescription = \"d\"\nsystem = \"graylog\"\n\n\
+                      [logsources.columns]\nsoruce_ip = { type = \"ip\" }\n";
+    assert_eq!(
+        near_misses(Some(visibility)),
+        [message("user_nmae", "user_name")]
+    );
+    // The same column on a log source of another platform declares nothing here.
+    let sentinel = visibility
+        .replace("graylog", "sentinel")
+        .replace("\"ip\"", "\"string\"");
+    assert_eq!(near_misses(Some(&sentinel)), both);
+}
+
 /// #1142: validate's queries check run as the jobs of a thread pool, the
 /// way a host spawns one per request, two workspaces at once, one
 /// declaring the table. The check took a process-wide lock and then spread

@@ -16,7 +16,9 @@ use opentide_analysis::{
     AnalyzeRequest, Catalog, DatasetDeclaration, LanguageId, MemoryWorkspace, analyze,
     catalog_is_workspace, check_visibility, declare_dataset, enter_catalog, install_catalog,
 };
-use opentide_core::datasets::{DatasetKind, Declaration, DeclaredDatasets, glob_matches};
+use opentide_core::datasets::{
+    DatasetKind, Declaration, DeclaredDatasets, FIELDS_ONLY_SYSTEMS, glob_matches,
+};
 use opentide_core::json::{Json, TomlTable};
 use opentide_core::{Range, position_to_offset};
 
@@ -273,7 +275,11 @@ type Column = (String, Option<String>, Option<String>);
 fn expected(sources: &[Source], system: &str) -> Vec<Expected> {
     sources
         .iter()
-        .filter(|s| s.system == system && DatasetKind::of_system(&s.system).is_some())
+        .filter(|s| {
+            s.system == system
+                && (DatasetKind::of_system(&s.system).is_some()
+                    || FIELDS_ONLY_SYSTEMS.contains(&s.system.as_str()))
+        })
         .filter_map(|s| {
             let name = trimmed(s.name.as_deref()?)?;
             let mut columns: Vec<_> = s
@@ -388,7 +394,35 @@ fn visibility(u: &mut Unstructured<'_>) -> Result<()> {
                 (s.name.clone(), s.description.clone(), columns)
             })
             .collect();
-        assert_eq!(got, expected(&sources, system), "{system}\n{file}");
+        // A fields-only system has no dataset: `sources` holds none of its log
+        // sources, `declared_fields` their columns.
+        let model = if DatasetKind::of_system(system).is_some() {
+            expected(&sources, system)
+        } else {
+            Vec::new()
+        };
+        assert_eq!(got, model, "{system}\n{file}");
+        let fields: Vec<(String, Column)> = declared
+            .declared_fields(system)
+            .map(|(name, c)| {
+                (
+                    name.to_owned(),
+                    (c.name.clone(), c.type_name.clone(), c.description.clone()),
+                )
+            })
+            .collect();
+        let mut modelled: Vec<(String, Column)> = Vec::new();
+        if FIELDS_ONLY_SYSTEMS.contains(system) {
+            for (name, _, columns) in expected(&sources, system) {
+                modelled.extend(columns.into_iter().map(|c| (name.clone(), c)));
+            }
+        }
+        // Log sources in file order, each one's columns by key: both sides
+        // are already in that order.
+        assert_eq!(fields, modelled, "{system}\n{file}");
+        for (_, (name, ..)) in &fields {
+            assert!(declared.declares_field(system, name), "{system}: {name:?}");
+        }
     }
     declared_holds(&declared, SYSTEMS);
     Ok(())

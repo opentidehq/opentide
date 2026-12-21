@@ -407,13 +407,14 @@ A file that cannot be read (its permissions, bytes that are not UTF-8), TOML tha
 
 ### The datasets a log source fills
 
-A log source is **one dataset**, and its `name` is that dataset: the KQL table (or workspace function) for `sentinel` and `microsoft_defender`, the sourcetype for `splunk`, the index pattern or data stream for `elastic`. The query checks (`opentide validate`, `opentide validate query`, `opentide lint`, `opentide lsp start` and `opentide tui`) then know that name, so a custom table is not reported as unknown, and a log source can list the dataset's columns so the checks know them too.
+A log source is **one dataset**, and its `name` is that dataset: the KQL table (or workspace function) for `sentinel` and `microsoft_defender`, the sourcetype for `splunk`, the index pattern or data stream for `elastic`. (A `graylog` log source is the exception: its `name` is a label and only its columns count.) The query checks (`opentide validate`, `opentide validate query`, `opentide lint`, `opentide lsp start` and `opentide tui`) then know that name, so a custom table is not reported as unknown, and a log source can list the dataset's columns so the checks know them too.
 
 | `system` | `name` declares | What it matches in a query |
 |----------|-----------------|----------------------------|
 | `sentinel`, `microsoft_defender` | a KQL table or workspace function | The names a KQL query reads: a pipeline's first source, a `union` leg, a `join` or `lookup` right side |
 | `splunk` | a sourcetype | `sourcetype=` |
 | `elastic` | an index pattern or data stream | A rule's `index`, a threat match's `index`, ES\|QL `FROM` |
+| `graylog` | any label, such as the stream it fills | Nothing: a Graylog query names no dataset, so only the log source's `columns` are used |
 | any other | nothing | — |
 
 ```toml
@@ -445,6 +446,15 @@ system = "elastic"
 
 [logsources.columns]
 "process.name" = { type = "keyword" }
+
+[[logsources]]
+name = "Windows events"                # graylog: the stream it fills, matched by no query
+description = "Windows events written by the enrichment pipeline."
+system = "graylog"
+
+[logsources.columns]
+vendor_threat_score = { type = "long", description = "Score the enrichment pipeline adds" }
+vendor_raw_message = { type = "text", description = "Unparsed vendor message" }
 ```
 
 - **Keys.** A log source takes `name`, `description` and `system` (required), and `tenants`, `assets`, `references` and `columns`. Any other key fails validation. `name` cannot be empty and is unique per `system`; the same name may appear under two systems (`DeviceEvents` under `sentinel` and `microsoft_defender`).
@@ -473,11 +483,13 @@ A typo that passed `validate` as a warning before (`SecurityEvnt`) therefore fai
 |----------|-------|
 | `sentinel`, `microsoft_defender` | KQL scalar types: `bool`, `datetime`, `decimal`, `dynamic`, `guid`, `int`, `long`, `real`, `string`, `timespan` |
 | `splunk` | `string`, `number`, `boolean` |
+| `graylog` | OpenSearch field types: `boolean`, `byte`, `date`, `double`, `float`, `geo_point`, `integer`, `ip`, `keyword`, `long`, `short`, `text` |
 | `elastic` | Elasticsearch field types: `binary`, `boolean`, `byte`, `constant_keyword`, `date`, `date_nanos`, `double`, `flattened`, `float`, `geo_point`, `half_float`, `integer`, `ip`, `keyword`, `long`, `match_only_text`, `nested`, `object`, `scaled_float`, `short`, `text`, `unsigned_long`, `version`, `wildcard` |
 
 - KQL: a declared table with `columns` is checked like a documented table: a near miss of a declared column is `kql_unknown_column`, an operator the declared type does not support is `kql_type_mismatch`, and hover and completion show the declared columns. On a table the engine's catalog also knows, the declared columns extend the catalog's, and a declared column with a catalog column's name replaces its type and description. A table declared without `columns` is known by name only.
 - Elastic: declared columns are fields the index pattern maps, so `ecs_unknown_field` is not reported for them and `ecs_type_mismatch` uses their declared type; a declared `event.category` or `event.type` gets no `ecs_unknown_value` or `ecs_unexpected_event_type`.
 - Splunk: declared columns are offered in hover and completion where the engine has them, and are not checked.
+- Graylog: the declared fields of every `graylog` log source are fields of the site, whatever the log source's `name`. [`graylog_schema_field`](../cli/diagnostics.md#graylog_schema_field) is not reported for a declared name; the match is exact and case-sensitive, so declaring `Source_IP` does not silence a near miss on `source_ip`. A declared field's type decides [`graylog_analyzed_field`](../cli/diagnostics.md#graylog_analyzed_field): `text` is analysed, any other type is not, even where the Graylog Schema types that name as `text`; `message` and `full_message` stay analysed. Hover shows a declared field as declared (type, log source, description) in place of a schema field of the same name, and completion offers it once. When several log sources declare one name, the first (in file order) wins: its type and description are used.
 
 #### One source, several tables
 
