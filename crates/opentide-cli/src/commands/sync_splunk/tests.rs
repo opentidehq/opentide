@@ -122,3 +122,26 @@ fn a_rows_status_follows_what_the_sync_came_to() {
     assert_eq!(row.get("counts").unwrap().to_compact(), r#"{"macros":3}"#);
     assert_eq!(row.get("seconds"), Some(&Json::Float(1.235)));
 }
+
+#[test]
+fn a_tenants_line_names_its_macros_what_came_and_its_time() {
+    let mut synced = TenantSync::new("prod");
+    synced.seconds = 1.26;
+    assert_eq!(line(&synced, false).as_plain(), "  prod  unchanged · 1.3s");
+    synced.macros = Some(42);
+    synced.came = Came::Changed;
+    synced.changed = vec!["macros.json".to_owned(), "meta.json".to_owned()];
+    assert_eq!(
+        line(&synced, false).as_plain(),
+        "  prod  42 macros · changed: macros.json, meta.json · 1.3s"
+    );
+    assert_eq!(
+        line(&synced, true).as_plain(),
+        "  prod  42 macros · differs: macros.json, meta.json · 1.3s"
+    );
+    synced.came = Came::Failed("refused".to_owned());
+    assert_eq!(
+        line(&synced, true).as_plain(),
+        "  prod  42 macros · failed: refused · 1.3s"
+    );
+}

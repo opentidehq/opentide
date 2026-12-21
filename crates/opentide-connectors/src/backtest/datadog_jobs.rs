@@ -1507,6 +1507,35 @@ mod tests {
         jobs.finish(task, true);
     }
 
+    /// A request that got its answer leaves its task alone; one dropped before cancels the
+    /// task and marks it an orphan.
+    #[test]
+    fn only_a_guard_still_armed_orphans_its_task() {
+        let jobs = Arc::new(jobs());
+        let task = jobs.start(9, "t1", "job-guarded");
+        let orphaned = |jobs: &Jobs| locked(&jobs.live).get(&task).map(|live| live.orphaned);
+        let own = CancellationToken::new();
+        let mut answered = Orphaning {
+            jobs: Arc::clone(&jobs),
+            task,
+            own: own.clone(),
+            armed: true,
+        };
+        answered.disarm();
+        drop(answered);
+        assert!(!own.is_cancelled());
+        assert_eq!(orphaned(&jobs), Some(false));
+        drop(Orphaning {
+            jobs: Arc::clone(&jobs),
+            task,
+            own: own.clone(),
+            armed: true,
+        });
+        assert!(own.is_cancelled());
+        assert_eq!(orphaned(&jobs), Some(true));
+        jobs.finish(task, true);
+    }
+
     #[test]
     fn a_job_that_may_remain_is_left_once_however_often_it_is_reported() {
         let jobs = jobs();

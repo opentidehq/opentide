@@ -1589,3 +1589,38 @@ fn a_threats_chaining_is_a_table_of_its_links_and_a_network_of_its_neighbours() 
         assert!(!bravo.contains(unrelated), "{unrelated}: {bravo}");
     }
 }
+
+/// With two threat vectors, one chained to the other, the overview draws the
+/// threat landscape, a Mermaid diagram of both (0.28.1's fixture has one,
+/// which draws none).
+#[test]
+fn two_threats_draw_the_threat_landscape_on_the_overview() {
+    let (_dir, workspace) = open_edited("tide-corpus", |ws| {
+        let threats = ws.join("objects/threats");
+        let text =
+            std::fs::read_to_string(threats.join("threat-0001-simulated-actor.yaml")).unwrap();
+        std::fs::write(
+            threats.join("threat-0002-second-actor.yaml"),
+            text.replace("Simulated Actor", "Second Actor")
+                .replace(
+                    "00000000-0000-4000-8001-000000000001",
+                    "00000000-0000-4000-8001-000000000002",
+                )
+                .replace(
+                    "  actors:\n",
+                    "  chaining:\n    - vector: 00000000-0000-4000-8001-000000000001\n      relation: sequence::precedes\n  actors:\n",
+                ),
+        )
+        .unwrap();
+    });
+    let written = render(&workspace, None).unwrap();
+    let overview = &written["docs/README.md"];
+    let start = overview
+        .find("## Threat landscape")
+        .unwrap_or_else(|| panic!("{overview}"));
+    let end = overview.find("## Deployment status").unwrap();
+    let section = &overview[start..end];
+    assert!(section.contains("```mermaid"), "{section}");
+    assert!(section.contains("Simulated Actor"), "{section}");
+    assert!(section.contains("Second Actor"), "{section}");
+}
