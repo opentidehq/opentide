@@ -443,6 +443,31 @@ pub fn rewrite_baseline(text: &str, entries: &[String]) -> Result<String> {
     Ok(out)
 }
 
+/// How many problems of each kind a `verify-scope` run found.
+#[derive(Debug, Clone, Copy)]
+struct Found {
+    /// A crate the pin does not place, or places twice.
+    crates: usize,
+    /// A module the baseline cannot answer for.
+    blocking: usize,
+    /// A baseline entry with no use left, which `--update-baseline` removes.
+    fixable: usize,
+    /// An `unsafe` the gate refuses.
+    unsafe_code: usize,
+}
+
+impl Found {
+    /// Whether nothing is wrong.
+    fn passed(self) -> bool {
+        self.crates == 0 && self.blocking == 0 && self.fixable == 0 && self.unsafe_code == 0
+    }
+
+    /// Whether `--update-baseline` would make the run pass: only entries it removes are wrong.
+    fn baseline_fixes_it(self) -> bool {
+        self.fixable > 0 && self.crates == 0 && self.blocking == 0 && self.unsafe_code == 0
+    }
+}
+
 /// Runs `cargo xtask verify-scope`: whether the scope question is answered
 /// everywhere. An error is a run that could not happen.
 pub fn run(args: &ScopeArgs) -> Result<bool> {
@@ -468,8 +493,13 @@ pub fn run(args: &ScopeArgs) -> Result<bool> {
     if args.update_baseline {
         return update_baseline(&pin_path, &pin_text, &pin, &crate_problems, &report);
     }
-    let passed =
-        crate_problems.is_empty() && report.problems().is_empty() && unsafe_problems.is_empty();
+    let found = Found {
+        crates: crate_problems.len(),
+        blocking: report.blocking.len(),
+        fixable: report.fixable.len(),
+        unsafe_code: unsafe_problems.len(),
+    };
+    let passed = found.passed();
     if passed {
         println!(
             "verify-scope: {} crates ({} verified, {} unverified); {} source files of the verified \
@@ -482,11 +512,7 @@ pub fn run(args: &ScopeArgs) -> Result<bool> {
             report.classified,
             report.grandfathered
         );
-    } else if !report.fixable.is_empty()
-        && crate_problems.is_empty()
-        && report.blocking.is_empty()
-        && unsafe_problems.is_empty()
-    {
+    } else if found.baseline_fixes_it() {
         println!(
             "verify-scope: `cargo xtask verify-scope --update-baseline` removes the entries above"
         );
@@ -547,6 +573,43 @@ fn update_baseline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A run passes with no problem of any kind, and suggests `--update-baseline` only when
+    /// every problem is an entry it removes: each kind, alone, decides.
+    #[test]
+    fn a_run_passes_clean_and_suggests_the_baseline_update_only_for_stale_entries() {
+        let none = Found {
+            crates: 0,
+            blocking: 0,
+            fixable: 0,
+            unsafe_code: 0,
+        };
+        assert!(none.passed());
+        assert!(!none.baseline_fixes_it());
+        let stale = Found { fixable: 2, ..none };
+        assert!(!stale.passed());
+        assert!(stale.baseline_fixes_it());
+        for other in [
+            Found { crates: 1, ..none },
+            Found {
+                blocking: 1,
+                ..none
+            },
+            Found {
+                unsafe_code: 1,
+                ..none
+            },
+        ] {
+            assert!(!other.passed(), "{other:?}");
+            assert!(!other.baseline_fixes_it(), "{other:?}");
+            let with_stale = Found {
+                fixable: 1,
+                ..other
+            };
+            assert!(!with_stale.passed(), "{with_stale:?}");
+            assert!(!with_stale.baseline_fixes_it(), "{with_stale:?}");
+        }
+    }
 
     const PIN: &str = r#"
 [verus]
