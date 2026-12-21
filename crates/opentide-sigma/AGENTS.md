@@ -22,7 +22,7 @@ log sources and fields). Sigma is a language with dialects (`Standard`, `Harfang
 | `src/attributes.rs` | The attributes of a rule, a correlation rule and a filter: the required keys, the unknown ones, each attribute's type and enumeration, the correlation's own keys |
 | `src/logsource.rs` | The `logsource` against the dialect's catalogue (hints under `Standard`, warnings under `HarfangLab`) and the field list the log source selects |
 | `src/search.rs` | The search identifiers: shapes, each field's modifiers against each other and against its values, `re` and `cidr` validity, `unknown_field` |
-| `src/re2.rs` | The `re` modifier's patterns read as RE2 reads them (pySigma compiles with google-re2): a one-pass reader that refuses what RE2 refuses and hands `regex` a normalised pattern |
+| `src/re2.rs` | The `re` modifier's patterns read as RE2 reads them (pySigma compiles with google-re2): a one-pass reader that refuses what RE2 refuses and hands `regex` a normalised pattern. The standard dialect's only: HarfangLab's patterns are `regex-syntax`'s (`search::rust_regex_error`) and never reach it |
 | `src/condition.rs` | The condition: its references (`unknown_identifier`, `all of them`, patterns that match nothing, unused identifiers) and the Sigma 1 aggregation |
 | `src/assist.rs` | Hover (from the tree: the token and its ancestors) and completion (from the line: the keys above the cursor give its path; the document gives its kind, log source and identifiers) over the catalogues; no signature help: Sigma has no calls |
 | `src/lib.rs` | The API (`parse`, `Dialect`, `analyze`, `Engine`, `syntax_diagnostics`), the `debug_*` hooks; no logic |
@@ -126,6 +126,11 @@ fault twins, is held by `opentide-analysis`'s `tests/external_sigma.rs`.
   program-size refusal (`\pL{1000}`) is not reproduced. Differential testing against
   `google-re2` (the `re2` module of pySigma's venv) is how the reader was held: 0 differences over
   450,000 random patterns; `cidr` values are read with `std::net`.
+- Under `HarfangLab`, a `re` value is parsed by `regex-syntax` with its defaults (what
+  `regex::Regex::new` parses with: nesting 250, octal off), never by `re2.rs` (#4202: the tenant
+  is Rust's `regex`; a test counts RE2's reads). An inline flag group draws no advice there, and a
+  flag modifier (`re|i`, which the tenant refuses) is `sigma_modifier_unsupported` naming the
+  group to write (#4203).
 - Pattern selectors (`1 of a*`) over the sorted identifier names are a range, not a scan; a
   pattern with a wildcard inside spends a budget (`MATCH_BUDGET`) and, past it, gives up without a
   report, so a hostile condition cannot make the check quadratic.
