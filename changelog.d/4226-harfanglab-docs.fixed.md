@@ -1,0 +1,1 @@
+- **HarfangLab docs match the product** ([#4226](https://github.com/opentidehq/opentide/issues/4226)). HarfangLab documents its Sigma rules, and the Sigma catalogue transcribes that documentation. `opentide validate query --platform harfanglab` checks YARA and Sigma offline; only `--live` reports `supported: false`, as HarfangLab has no tenant check.
