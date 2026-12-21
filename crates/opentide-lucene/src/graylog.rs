@@ -572,7 +572,15 @@ fn numeric_interval(chars: &[char], lo: usize, hi: usize, work: &mut Ghost<int>)
         d += 1;
     }
     *work = Ghost(work@ + 1);
-    d < hi && int_at(chars, lo, d, work) && int_at(chars, d + 1, hi, work)
+    let mut both = false;
+    if d < hi {
+        let first = int_at(chars, lo, d, work);
+        if first {
+            let second = int_at(chars, d + 1, hi, work);
+            both = second;
+        }
+    }
+    both
 }
 
 /// The scan's state: what it found so far.
@@ -797,7 +805,12 @@ fn angle(
         j += 1;
     }
     *work = Ghost(work@ + 1);
-    if j < n && chars[j] == '>' && numeric_interval(chars, i + 1, j, work) {
+    let mut interval = false;
+    if j < n && chars[j] == '>' {
+        let fits = numeric_interval(chars, i + 1, j, work);
+        interval = fits;
+    }
+    if interval {
         (j + 1, j)
     } else {
         emit(events, Found::Operator, i, i + 1, Ghost(chars@), offs, work);
