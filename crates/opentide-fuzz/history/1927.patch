@@ -1,10 +1,10 @@
 diff --git a/crates/opentide-core/src/node/accounts.rs b/crates/opentide-core/src/node/accounts.rs
-index 1a2eb513d..c53cd555b 100644
+index 40bfec693..fad15e59d 100644
 --- a/crates/opentide-core/src/node/accounts.rs
 +++ b/crates/opentide-core/src/node/accounts.rs
-@@ -718,7 +718,7 @@ impl<F> Accounts<F> {
-                 == self.heaviest(),
-     {
+@@ -539,7 +539,7 @@ impl<F> Accounts<F> {
+     )]
+     pub(crate) fn expanded_past(&self) -> Option<(u64, Option<(u64, Mark)>)> {
          let limit = self.limit();
 -        if self.root_size <= limit {
 +        if self.root_size <= u64::MAX {
