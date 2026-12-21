@@ -223,6 +223,32 @@ fn a_key_offers_the_modifiers_it_lacks() {
         items.len()
     );
     assert!(has(&harfang, "startswith"), "{harfang:?}");
+    // HarfangLab's own `version` is offered there alone, and not again once written (#4201).
+    assert_eq!(
+        harfang.iter().filter(|l| *l == "version").count(),
+        1,
+        "{harfang:?}"
+    );
+    assert!(!has(&items, "version"), "{items:?}");
+    let written = labels(
+        &head.replace("CommandLine|contains|", "AgentVersion|version|"),
+        Dialect::HarfangLab,
+    );
+    assert!(!has(&written, "version"), "{written:?}");
+    assert!(has(&written, "gte"), "{written:?}");
+}
+
+/// HarfangLab's `version` is described as HarfangLab's own; the standard dialect knows nothing
+/// of it (#4201).
+#[test]
+fn harfanglabs_own_modifier_is_described() {
+    let source = RULE.replace("Image|endswith", "AgentVersion|gte|version");
+    let text = hover_on(&source, "version", Dialect::HarfangLab).expect("hover");
+    assert_eq!(
+        text,
+        "**`version`** · HarfangLab modifier\n\nCompare the values as version numbers (with lt, lte, gt or gte)\n\nNot a modifier of the Sigma specification: other engines refuse it."
+    );
+    assert_eq!(hover_on(&source, "version", Dialect::Standard), None);
 }
 
 #[test]

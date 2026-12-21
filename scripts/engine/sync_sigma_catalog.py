@@ -1457,6 +1457,7 @@ OVERLAY_KEYS = {
     "fields": ({"product", "category", "name", "summary"}, set()),
     "field_sets": ({"name", "summary", "categories"}, {"prefixes"}),
     "set_fields": ({"set", "name", "summary"}, set()),
+    "modifiers": ({"name", "summary"}, set()),
 }
 
 
@@ -1523,6 +1524,13 @@ def merge_harfanglab(data: dict, overlay: dict[str, list[dict]]) -> dict:
                 own.append(field_set["name"])
     for row in overlay["set_fields"]:
         expect(row["set"] in names, f"overlay: {row['set']} is no field set")
+    modifiers = list(data["modifiers"])
+    for row in overlay["modifiers"]:
+        expect(
+            all(row["name"] != name for name, _ in modifiers),
+            f"overlay: modifier {row['name']} is already listed",
+        )
+        modifiers.append((row["name"], row["summary"]))
     members = [(row["set"], row["name"]) for row in overlay["set_fields"]]
     expect(len(set(members)) == len(members), "overlay: a field set lists a member twice")
     return {
@@ -1532,7 +1540,7 @@ def merge_harfanglab(data: dict, overlay: dict[str, list[dict]]) -> dict:
         "field_sets": sets,
         "set_fields": overlay["set_fields"],
         "attached": attached,
-        "modifiers": data["modifiers"],
+        "modifiers": modifiers,
     }
 
 

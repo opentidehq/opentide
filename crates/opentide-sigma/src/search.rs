@@ -260,6 +260,10 @@ fn field(ctx: &Ctx, ls: &Logsource, entry: &ast::MappingEntry, sink: &mut Sink) 
     let mut unknown = false;
     for ((written, _), (name, span)) in key.modifiers.iter().zip(&mods) {
         if ctx.spec.modifier(name).is_none() {
+            // A dialect's own modifier (HarfangLab's `version`) is not the specification's.
+            if ctx.dialect == Dialect::HarfangLab && ctx.catalog.accepts_modifier(name) {
+                continue;
+            }
             unknown = true;
             sink.suggest(
                 codes::SIGMA_UNKNOWN_MODIFIER,
@@ -434,9 +438,10 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
         );
     }
     // The values.
+    // HarfangLab's `version` compares version strings (`3.2.1`), not numbers (#4201).
     let numeric = any_of(&[
         "lt", "lte", "gt", "gte", "minute", "hour", "day", "week", "month", "year",
-    ]);
+    ]) && !has("version");
     for s in scalars() {
         if has("exists") && s.ty != Type::Bool {
             sink.error(

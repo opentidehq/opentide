@@ -822,6 +822,15 @@ impl Catalog {
             .filter(|m| self.accepts_modifier(&m.name))
     }
 
+    /// The modifiers the dialect has of its own, outside the specification (HarfangLab's
+    /// `version`, #4201); none in the standard dialect.
+    pub fn dialect_only_modifiers(&self) -> impl Iterator<Item = &DialectModifier> {
+        self.dialect_modifiers
+            .iter()
+            .flatten()
+            .filter(|m| self.spec.modifier(&m.name).is_none())
+    }
+
     /// The dialect's own description of a modifier: HarfangLab's; `None` in the standard
     /// dialect.
     pub fn modifier_note(&self, name: &str) -> Option<&str> {
@@ -1313,9 +1322,20 @@ mod tests {
             assert!(c.modifier_note(name).is_none(), "{name}");
         }
         assert!(!c.accepts_modifier("nosuchmodifier"));
+        // HarfangLab's own `version` (#4201): accepted, described, not the specification's.
+        assert!(c.accepts_modifier("version") && c.modifier("version").is_none());
+        let own: Vec<&str> = c
+            .dialect_only_modifiers()
+            .map(|m| m.name.as_str())
+            .collect();
+        assert_eq!(own, ["version"]);
+        assert!(c.modifier_note("version").is_some());
+        assert!(!c.accepted_modifiers().any(|m| m.name == "version"));
         let standard = Catalog::cached(CatalogKind::Taxonomy);
         assert!(standard.accepts_modifier("neq") && !standard.accepts_modifier("nosuchmodifier"));
         assert!(standard.modifier_note("contains").is_none());
+        assert!(!standard.accepts_modifier("version"));
+        assert_eq!(standard.dialect_only_modifiers().count(), 0);
         // Every modifier HarfangLab lists is the specification's.
         for modifier in c.accepted_modifiers() {
             assert!(Spec::cached().modifier(&modifier.name).is_some());

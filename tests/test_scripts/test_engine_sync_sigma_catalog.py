@@ -49,6 +49,7 @@ def overlay(**tables: list[dict]) -> dict[str, list[dict]]:
         "fields": [],
         "field_sets": [],
         "set_fields": [],
+        "modifiers": [],
     }
     base.update(tables)
     return base
@@ -93,6 +94,15 @@ def test_categories_and_fields_are_appended_per_product(sync: ModuleType) -> Non
     # coretide's own lists are not changed in place.
     assert coretide()["fields"][("linux", "process_creation")] == [("Image", "image")]
     assert merged["modifiers"] == [("contains", "c")]
+
+
+def test_a_modifier_is_appended_after_coretides(sync: ModuleType) -> None:
+    merged = sync.merge_harfanglab(
+        coretide(), overlay(modifiers=[{"name": "version", "summary": "v"}])
+    )
+    assert merged["modifiers"] == [("contains", "c"), ("version", "v")]
+    with pytest.raises(sync.SourceChanged, match="modifier contains is already listed"):
+        sync.merge_harfanglab(coretide(), overlay(modifiers=[{"name": "contains", "summary": "x"}]))
 
 
 def test_a_star_attaches_a_family_to_every_category_with_a_field_list(sync: ModuleType) -> None:
@@ -215,6 +225,10 @@ def test_the_committed_catalogue_carries_the_committed_overlay(sync: ModuleType)
         assert fields[(row["product"], row["category"], row["name"])] == row["summary"]
     assert [(s["name"], s["summary"], s["prefixes"]) for s in catalog["field_sets"]] == [
         (s["name"], s["summary"], s.get("prefixes", [])) for s in extra["field_sets"]
+    ]
+    written = [(m["name"], m["summary"]) for m in catalog["modifiers"]]
+    assert written[-len(extra["modifiers"]) :] == [
+        (m["name"], m["summary"]) for m in extra["modifiers"]
     ]
     listing = {(f["product"], f["category"]) for f in catalog["fields"]}
     every = [s["name"] for s in extra["field_sets"] if "*" in s["categories"]]

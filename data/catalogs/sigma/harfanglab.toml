@@ -4977,3 +4977,7 @@ summary = "Wide string encoding, alias for utf16le"
 [[modifiers]]
 name = "windash"
 summary = "Windows dash variants (-, /, –, —, ―)"
+
+[[modifiers]]
+name = "version"
+summary = "Compare the values as version numbers (with lt, lte, gt or gte)"

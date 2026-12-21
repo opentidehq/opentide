@@ -194,7 +194,17 @@ fn hover_field(ctx: &Ctx, token: &SyntaxToken) -> Option<String> {
 }
 
 fn hover_modifier(ctx: &Ctx, name: &str) -> Option<String> {
-    let modifier = ctx.catalog.modifier(name)?;
+    let Some(modifier) = ctx.catalog.modifier(name) else {
+        // A modifier of the dialect's own (HarfangLab's `version`).
+        let own = ctx
+            .catalog
+            .dialect_only_modifiers()
+            .find(|m| m.name == name)?;
+        return Some(format!(
+            "**`{name}`** · HarfangLab modifier\n\n{}\n\nNot a modifier of the Sigma specification: other engines refuse it.",
+            own.summary
+        ));
+    };
     let mut out = format!(
         "**`{name}`** · {} modifier\n\n{}",
         class_name(modifier.class),
@@ -699,6 +709,17 @@ impl Site<'_> {
                 }
                 completion
             })
+            .chain(
+                self.ctx
+                    .catalog
+                    .dialect_only_modifiers()
+                    .filter(|m| !used.contains(&m.name.as_str()))
+                    .map(|m| {
+                        let mut completion = item(m.name.clone(), "function", Some(&m.summary));
+                        completion.detail = Some("HarfangLab modifier".to_owned());
+                        completion
+                    }),
+            )
             .collect()
     }
 

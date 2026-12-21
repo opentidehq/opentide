@@ -308,6 +308,59 @@ fn harfanglab_judges_fields_by_its_6_3_catalogue() {
     );
 }
 
+/// HarfangLab's `version` compares version strings: accepted in its dialect with a comparison
+/// on a version value, an unknown modifier elsewhere (#4201).
+#[test]
+fn harfanglab_accepts_its_version_modifier() {
+    let rule = |key: &str, value: &str| {
+        format!(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    {key}: {value}\n  condition: selection\n"
+        )
+    };
+    let codes_of = |source: &str, dialect: Dialect| -> Vec<&'static str> {
+        crate::findings(source, dialect)
+            .iter()
+            .map(|f| f.code)
+            .collect()
+    };
+    for (key, value) in [
+        ("AgentVersion|gte|version", "'3.2.1'"),
+        ("AgentVersion|version|lt", "3.2.1"),
+        ("AgentVersion|version", "'24.12'"),
+        ("AgentVersion|lte|version", "3"),
+    ] {
+        let source = rule(key, value);
+        assert_eq!(
+            codes_of(&source, Dialect::HarfangLab),
+            Vec::<&str>::new(),
+            "{key}: {value}"
+        );
+        assert_eq!(
+            severity_of(&source, Dialect::Standard, codes::SIGMA_UNKNOWN_MODIFIER),
+            Some(Severity::Error),
+            "{key}"
+        );
+    }
+    // Without `version`, a comparison still takes a number.
+    assert_eq!(
+        severity_of(
+            &rule("AgentVersion|gte", "'3.2.1'"),
+            Dialect::HarfangLab,
+            codes::SIGMA_MODIFIER_COMBINATION
+        ),
+        Some(Severity::Error)
+    );
+    // A misspelt `version` is no modifier.
+    assert_eq!(
+        severity_of(
+            &rule("AgentVersion|gte|versoin", "'3.2.1'"),
+            Dialect::HarfangLab,
+            codes::SIGMA_UNKNOWN_MODIFIER
+        ),
+        Some(Severity::Error)
+    );
+}
+
 /// A tag with no namespace is an error pySigma refuses, and a warning under HarfangLab, whose
 /// model takes free-form tags (`ransomware`).
 #[test]
