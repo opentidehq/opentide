@@ -624,3 +624,114 @@ pub(crate) fn is_network(text: &str) -> bool {
         && length.bytes().all(|c| c.is_ascii_digit())
         && length.parse::<u8>().is_ok_and(|n| n <= max)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_REGEX, has_inline_flags, has_lazy_quantifier, regex};
+    use crate::check::Sink;
+    use crate::model::{Scalar, Type};
+    use crate::{Dialect, findings};
+    use opentide_core::{ByteSpan, codes};
+
+    /// The findings of `code` in a rule whose one search identifier is `search`.
+    fn coded(search: &str, code: &str) -> Vec<(String, String)> {
+        let source = format!(
+            "title: t\nlogsource:\n  product: linux\ndetection:\n  s:{search}\n  condition: s\n"
+        );
+        findings(&source, Dialect::Standard)
+            .into_iter()
+            .filter(|f| f.code == code)
+            .map(|f| {
+                let at = source.get(f.span.start..f.span.end).unwrap_or("<no text>");
+                (f.message, at.to_owned())
+            })
+            .collect()
+    }
+
+    fn one(message: &str, at: &str) -> Vec<(String, String)> {
+        vec![(message.to_owned(), at.to_owned())]
+    }
+
+    #[test]
+    fn a_search_list_holds_mappings_or_values_not_lists_or_both() {
+        let code = codes::SIGMA_ATTRIBUTE_TYPE;
+        assert_eq!(
+            coded(" [[a]]", code),
+            one("the search identifier `s` holds a list in a list", "[a]")
+        );
+        assert_eq!(coded(" [a, b]", code), []);
+        assert_eq!(coded(" [{a: b}]", code), []);
+        assert_eq!(coded(" [{a: b}, {c: d}]", code), []);
+        assert_eq!(
+            coded(" [{a: b}, c]", code),
+            one(
+                "the search identifier `s` mixes mappings and plain values in one list",
+                "s"
+            )
+        );
+    }
+
+    #[test]
+    fn an_encoding_needs_a_base64_after_it() {
+        let code = codes::SIGMA_MODIFIER_COMBINATION;
+        let alone = "`wide` is followed by `base64` or `base64offset`: alone it encodes nothing a log holds";
+        assert_eq!(coded("\n    a|wide: x", code), one(alone, "wide"));
+        // Another modifier after it is no base64.
+        assert_eq!(coded("\n    a|wide|contains: x", code), one(alone, "wide"));
+        assert_eq!(coded("\n    a|base64|wide: x", code), one(alone, "wide"));
+        assert_eq!(coded("\n    a|wide|base64: x", code), []);
+        assert_eq!(coded("\n    a|wide|base64offset|contains: x", code), []);
+    }
+
+    #[test]
+    fn a_lazy_quantifier_is_a_question_mark_after_a_quantifier() {
+        for (pattern, lazy) in [
+            ("a*?", true),
+            ("a+?", true),
+            ("a??", true),
+            ("a{2}?", true),
+            ("[a]*?", true),
+            ("a?", false),
+            (r"a\*?", false),
+            (r"\\*?", true),
+            ("[*?]", false),
+            ("(?:a)", false),
+            ("(??)", false),
+            ("(*?", true),
+        ] {
+            assert_eq!(has_lazy_quantifier(pattern), lazy, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn an_inline_flag_group_has_a_flag() {
+        for (pattern, flags) in [
+            ("(?i)a", true),
+            ("(?i:a)", true),
+            ("(?:a)", false),
+            ("(?)a", false),
+        ] {
+            assert_eq!(has_inline_flags(pattern), flags, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn a_regular_expression_longer_than_the_limit_is_not_compiled() {
+        let check = |pattern: String| {
+            let mut sink = Sink::default();
+            let value = Scalar {
+                ty: Type::Str,
+                text: pattern,
+                span: ByteSpan::new(0, 1),
+            };
+            regex(&value, &mut sink);
+            sink.findings
+                .into_iter()
+                .map(|f| f.code)
+                .collect::<Vec<_>>()
+        };
+        let unclosed = |len: usize| format!("({}", "a".repeat(len - 1));
+        assert_eq!(check(unclosed(MAX_REGEX)), [codes::SIGMA_INVALID_REGEX]);
+        assert_eq!(check(unclosed(MAX_REGEX + 1)), Vec::<&str>::new());
+    }
+}

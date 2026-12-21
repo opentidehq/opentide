@@ -102,6 +102,16 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore(deps-dev)"
+    ignore:
+      # xtask/verusdoc/Cargo.toml mirrors Verus's own workspace manifest at the
+      # commit xtask/verus.toml pins: its crates move when that pin does, not on
+      # their own. html5ever must stay on kuchikiki 0.8.2's line (0.26), or the
+      # graph holds two markup5ever and verusdoc does not compile (#4155); Verus
+      # is on walkdir 2 (#4150). Neither crate is in the other two locks here.
+      - dependency-name: "html5ever"
+        versions: [">= 0.27"]
+      - dependency-name: "walkdir"
+        update-types: ["version-update:semver-major"]
     groups:
       cargo-tools:
         patterns: ["*"]

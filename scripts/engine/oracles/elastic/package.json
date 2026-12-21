@@ -4,8 +4,8 @@
   "description": "CI-only Elastic reference parsers (scripts/engine/oracles/README.md). Never shipped.",
   "license": "UNLICENSED",
   "dependencies": {
-    "@elastic/esql": "4.47.0",
-    "antlr-ng": "1.0.10",
+    "@elastic/esql": "4.49.0",
+    "antlr-ng": "1.0.11",
     "antlr4": "4.13.2",
     "peggy": "5.1.1"
   }

@@ -591,5 +591,50 @@ mod tests {
         assert_eq!(escape_of('\u{1}').as_deref(), Some("\\x01"));
         assert_eq!(escape_of('\u{FFFF}').as_deref(), Some("\\uFFFF"));
         assert_eq!(escape_of('\u{2028}').as_deref(), Some("\\L"));
+        // Each control character with a short escape has it.
+        assert_eq!(escape_of('\u{8}').as_deref(), Some("\\b"));
+        assert_eq!(escape_of('\u{b}').as_deref(), Some("\\v"));
+        assert_eq!(escape_of('\u{c}').as_deref(), Some("\\f"));
+    }
+
+    #[test]
+    fn a_key_a_reader_would_retype_or_merge_is_not_plain() {
+        for text in ["<<", "123", "true", "--- a"] {
+            assert!(!is_plain_safe(text), "{text:?}");
+        }
+        assert!(is_plain_safe("<a"));
+        for text in [" a", "a ", "\ta"] {
+            assert!(!is_plain_safe(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_yaml_1_1_reader_takes_a_sign_after_a_lowercase_binary_or_octal_prefix() {
+        assert!(is_numeric("0b+1", false));
+        assert!(is_numeric("0o-7", false));
+        assert!(!is_numeric("0b+1", true));
+        assert!(!is_numeric("0x+1", false));
+    }
+
+    #[test]
+    fn a_strict_digit_run_has_an_underscore_only_between_two_digits() {
+        assert!(is_digit_run("1_0", 10, true));
+        assert!(!is_digit_run("_1", 10, true));
+        assert!(!is_digit_run("1_", 10, true));
+        assert!(!is_digit_run("1__0", 10, true));
+        assert!(is_digit_run("_1", 10, false));
+    }
+
+    #[test]
+    fn a_base_60_number_is_digits_and_underscores_without_a_leading_zero() {
+        assert!(is_sexagesimal("1:30"));
+        assert!(!is_sexagesimal("0:30"));
+        assert!(is_sexagesimal("0:30.5"));
+        assert!(is_sexagesimal("190:20:30.15"));
+        // Its first part and its fraction are digits and `_`s.
+        assert!(is_sexagesimal("1_0:30"));
+        assert!(!is_sexagesimal("1a:30"));
+        assert!(is_sexagesimal("1:30.5_0"));
+        assert!(!is_sexagesimal("1:30.5x"));
     }
 }

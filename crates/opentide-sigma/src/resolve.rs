@@ -44,9 +44,9 @@ fn digit_or_underscore(c: u8) -> bool {
     c.is_ascii_digit() || c == b'_'
 }
 
-/// `(:[0-5]?[0-9])+` from `i` to the end of `b` or a `.`: its end, `None` when it is not one.
+/// `(:[0-5]?[0-9])*` from `i`: its end, `None` when a colon starts no group. Both callers need
+/// a group: a digit run that ends the scalar or a `.` is taken before they ask.
 fn sexagesimal(b: &[u8], mut i: usize) -> Option<usize> {
-    let mut groups = 0;
     while b.get(i) == Some(&b':') {
         let d = b.get(i + 1).copied()?;
         let (next, ok) = match (d, b.get(i + 2).copied()) {
@@ -58,9 +58,8 @@ fn sexagesimal(b: &[u8], mut i: usize) -> Option<usize> {
             return None;
         }
         i = next;
-        groups += 1;
     }
-    (groups > 0).then_some(i)
+    Some(i)
 }
 
 fn is_int(b: &[u8]) -> bool {
@@ -231,6 +230,38 @@ mod tests {
             ("-", K::PLAIN),
             ("0", K::INT),
             ("10.0.0.1", K::PLAIN),
+            // A group's first digit is read after its colon, and only 0 to 5 take two digits.
+            ("6:30", K::INT),
+            ("1:7", K::INT),
+            ("1:75", K::PLAIN),
+            ("1:30.5", K::FLOAT),
+            ("1:30:", K::PLAIN),
+            // A leading dot takes no sign.
+            ("-.5", K::PLAIN),
+            ("+.5", K::PLAIN),
+            // An exponent needs a digit after its sign.
+            ("1.0e+", K::PLAIN),
+            ("1.0e+5", K::FLOAT),
+            ("1.0e5", K::PLAIN),
+            // A date's every digit and dash.
+            ("2023-x1-31", K::PLAIN),
+            ("2023-0x-31", K::PLAIN),
+            ("2023-01x31", K::PLAIN),
+            ("2023-01-x1", K::PLAIN),
+            ("2023-01-3x", K::PLAIN),
+            // A datetime's date has one or two digits a part, its time three fields.
+            ("2023-001-01 10:00:00", K::PLAIN),
+            ("2023-01-001 10:00:00", K::PLAIN),
+            ("2023-01-0x 10:00:00", K::PLAIN),
+            ("2023-01-01 10:00", K::PLAIN),
+            ("2023-01-01 10:00:00:00", K::PLAIN),
+            ("2023-01-01 100:00:00", K::PLAIN),
+            ("2023-01-01 10:0:00", K::PLAIN),
+            ("2023-01-01 10:00:0", K::PLAIN),
+            ("2023-01-01 10:00:00", K::TIMESTAMP),
+            ("2023-01-01T1:00:00Z", K::TIMESTAMP),
+            ("2023-01-01 10:00:00 +5", K::TIMESTAMP),
+            ("2023-01-01 10:00:00 +05:3", K::PLAIN),
         ] {
             assert_eq!(resolve(text), kind, "{text}");
         }

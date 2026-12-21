@@ -802,3 +802,19 @@ fn an_openid_discovery_get_may_be_left_out() {
         "{mismatches:?}"
     );
 }
+
+/// A request no interaction answers is reported by its method and URL, and its position from 1.
+#[test]
+fn a_request_the_cassette_does_not_hold_is_named() {
+    const URL: &str = "https://api.t.invalid/extra";
+    let extra = interaction("DELETE", URL, "{}", 204, "").request;
+    assert_eq!(
+        verify(&[], std::slice::from_ref(&extra))
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        [format!(
+            "request 1: DELETE {URL} was sent and is not in the cassette"
+        )]
+    );
+}
