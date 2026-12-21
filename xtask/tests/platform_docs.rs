@@ -19,7 +19,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use opentide_schema::platforms::{BacktestSupport, PLATFORMS, Platform};
+use opentide_schema::platforms::{BacktestSupport, ExternalId, PLATFORMS, Platform};
 
 fn read(relative: &str) -> String {
     let path = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).join(relative);
@@ -618,4 +618,58 @@ fn the_facade_s_readme_and_crate_docs_name_the_platforms_opentide_deploys_to() {
         }
     }
     check(&wrong);
+}
+
+/// The platforms of `rows` that refuse a pull-request create: those that keep
+/// a vendor id (an [`ExternalId`] other than [`ExternalId::None`]) and do not
+/// adopt a rule by its opentide marker, so a staging run cannot find again a
+/// rule it created and refuses the create (`deployment_state_unpersisted`).
+fn refusing_pull_request_creates(rows: &[Platform]) -> Vec<&'static str> {
+    rows.iter()
+        .filter(|p| p.external_id != ExternalId::None && !p.adopts_by_marker)
+        .map(|p| p.id)
+        .collect()
+}
+
+#[test]
+fn every_platform_deploys_to_staging_from_a_pull_request() {
+    // #4229: every platform creates, updates, disables and deletes on a
+    // staging tenant from a pull or merge request, as from the production job.
+    let wrong: Vec<String> = refusing_pull_request_creates(PLATFORMS)
+        .into_iter()
+        .map(|id| {
+            format!(
+                "`{id}` keeps vendor ids but does not adopt by marker (`adopts_by_marker: false`), so a pull request's staging deploy refuses its creates: every platform stages from pull requests (AGENTS.md, Definition of done item 7; #4229; specifications' deployment-state, Pull-request staging)"
+            )
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "a platform of the registry (crates/opentide-schema/src/platforms.rs) cannot stage from a pull request:\n  {}",
+        wrong.join("\n  ")
+    );
+}
+
+#[test]
+fn a_platform_refuses_pull_request_creates_only_when_it_keeps_ids_and_does_not_adopt() {
+    let base = PLATFORMS[0];
+    let row = |id, external_id, adopts_by_marker| Platform {
+        id,
+        external_id,
+        adopts_by_marker,
+        ..base
+    };
+    let rows = [
+        row("derived", ExternalId::None, false),
+        row("derived_adopting", ExternalId::None, true),
+        row("int_refusing", ExternalId::Int, false),
+        row("int_adopting", ExternalId::Int, true),
+        row("text_refusing", ExternalId::Text { pattern: None }, false),
+        row("text_adopting", ExternalId::Text { pattern: None }, true),
+    ];
+    assert_eq!(
+        refusing_pull_request_creates(&rows),
+        vec!["int_refusing", "text_refusing"]
+    );
+    assert!(refusing_pull_request_creates(&[]).is_empty());
 }
