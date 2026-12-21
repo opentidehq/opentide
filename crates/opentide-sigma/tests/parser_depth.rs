@@ -19,9 +19,10 @@ fn on_small_stack(f: impl FnOnce() + Send + 'static) {
     on_stack(1 << 20, f);
 }
 
-/// The stack the deepest nesting must fit in on this platform: three quarters of the browser
-/// module's 1 MB. A debug build's frames are larger on Windows than here, so a parse that needs
+/// The stack the deepest nesting must fit in on Linux: three quarters of the browser module's
+/// 1 MB. A debug build's frames are larger on Windows than here, so a parse that needs
 /// most of 1 MB here overflows it there (#4123): the room left is what Windows' frames take.
+#[cfg(target_os = "linux")]
 const HEADROOM_STACK: usize = 768 << 10;
 
 /// Runs `f` on a thread with a stack of `bytes`.
@@ -264,6 +265,9 @@ fn a_huge_valid_document_parses() {
 /// The deepest conditions, at the nesting floor and past the limit, fit in three quarters of the
 /// browser module's stack here, so that a debug build on Windows, whose frames are larger, keeps
 /// them within 1 MB (#4123: `(` nested past the limit took 977 KiB here and overflowed there).
+/// Linux only: the other platforms' larger frames are what the room is for, and the 1 MB tests
+/// above hold them.
+#[cfg(target_os = "linux")]
 #[test]
 fn the_deepest_conditions_leave_room_for_larger_frames() {
     on_stack(HEADROOM_STACK, || {
