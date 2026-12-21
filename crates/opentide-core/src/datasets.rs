@@ -307,9 +307,9 @@ pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 thread_local! {
-    /// What this thread's searches were given, as the proofs charge it: the
-    /// haystack, the needle and one per call (a run-time twin of the ghost
-    /// `steps`, for the work test).
+    /// What this thread's searches were given, as the proofs charge each call
+    /// to `find`: the haystack, the needle and one. The searches' share of the
+    /// ghost `steps` (it leaves out `has_at`'s comparisons), for the work test.
     static SEARCHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -904,14 +904,13 @@ pub fn glob_matches(pattern: &str, text: &str) -> (r: bool)
     glob_scan(pattern, text, &mut steps)
 }
 
-/// `glob_matches` with its work counted in `steps`, for a caller that proves
-/// the bound in its own ghost counter: one per pattern byte read while
+/// `glob_matches` with its work counted in `steps`: one per pattern byte read while
 /// splitting it at the stars, a check of the first text, and `texts_match`'s
 /// `6 × text + 3 × total + 4 × texts`, which with the texts' lengths and the
 /// stars between them adding up to the pattern's gives at most
 /// `6 × (pattern + text + 1)` in all: linear in the pattern and the text
 /// together, not their product (#2635).
-pub fn glob_scan(pattern: &str, text: &str, steps: &mut Ghost<nat>) -> (r: bool)
+fn glob_scan(pattern: &str, text: &str, steps: &mut Ghost<nat>) -> (r: bool)
     ensures
         r == wild(glob_tokens(pattern.spec_bytes()), text.spec_bytes()),
         final(steps)@ <= old(steps)@ + 6 * (pattern.spec_bytes().len() + text.spec_bytes().len()

@@ -388,8 +388,9 @@ fn select(
 /// Proved (#4147): the answer is the reference glob `wild` of the pattern's bytes, a star matching
 /// any run of bytes and every other byte itself, which over UTF-8 is the match by characters (a
 /// literal's bytes are found only where its characters are). The work, counted in the kernel's
-/// `glob_scan`, is linear in the two lengths together, so `scan`'s budget, which charges each call
-/// `pattern + name`, bounds the work it lets through.
+/// `glob_scan`, is at most `6 × (pattern + name + 1)`, linear in the two lengths together, so
+/// `scan`'s budget, which charges each call `pattern + name`, bounds the work it lets through up
+/// to that constant.
 #[verus_spec(r =>
     ensures
         r == wild(glob_tokens(pattern.spec_bytes()), name.spec_bytes()),
