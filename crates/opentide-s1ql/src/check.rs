@@ -970,12 +970,45 @@ fn ocsf_near_miss(name: &str) -> Option<String> {
     if !name.contains('.') || name.contains([':', '\\']) || under_catalogued_root(name) {
         return None;
     }
-    opentide_ocsf::first_miss(name)?;
+    let missed = opentide_ocsf::first_miss(name)?;
+    if missed == 0 && !root_in_reach(first_segment(name)) {
+        return None;
+    }
     // The path with the missed segment replaced by its near miss (`None` under a scalar parent:
     // `severity_id.foo` is no typo of anything), which must resolve whole.
     let fixed = opentide_ocsf::resolve(name).err()?.suggestion?;
     opentide_ocsf::resolve(&fixed).ok()?;
     Some(fixed)
+}
+
+/// A pure rejection gate for a miss at the first segment: false only when no attribute of the
+/// event root is within `opentide_ocsf::near_miss`'s threshold of `segment`, so `near_miss` (and
+/// the `resolve` that calls it) would find nothing. No allocation.
+///
+/// `near_miss` measures the optimal string alignment distance of the lower-cased texts, one edit
+/// allowed, two from 16 bytes. The root attributes are ASCII and lower case, so for a segment
+/// that is ASCII with no upper-case letter the gate is exactly that (the same bound, the bytes'
+/// length as the screen, [`within`] over the same characters). A segment with an upper-case or
+/// non-ASCII character would need a lower-cased copy: it is never rejected, a superset.
+pub(crate) fn root_in_reach(segment: &str) -> bool {
+    static ROOTS: OnceLock<Vec<&'static str>> = OnceLock::new();
+    if !segment.is_ascii() || segment.bytes().any(|b| b.is_ascii_uppercase()) {
+        return true;
+    }
+    // The root attributes, shortest first.
+    let roots = ROOTS.get_or_init(|| {
+        let mut roots: Vec<&'static str> = opentide_ocsf::catalog()
+            .root_attributes()
+            .iter()
+            .map(String::as_str)
+            .collect();
+        roots.sort_by_key(|r| (r.len(), *r));
+        roots
+    });
+    let limit = near_miss_edits(segment.len());
+    let from = roots.partition_point(|r| r.len() < segment.len().saturating_sub(limit));
+    let to = roots.partition_point(|r| r.len() <= segment.len() + limit);
+    roots[from..to].iter().any(|r| within(r, segment, limit))
 }
 
 /// Whether the first segment of `path` is the first segment of a catalogued field (`src`, `osSrc`,

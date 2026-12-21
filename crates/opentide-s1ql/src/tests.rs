@@ -1808,3 +1808,59 @@ fn the_ocsf_hint_sits_beside_the_other_findings() {
         [codes::S1QL_NULL_COMPARISON, codes::S1QL_OCSF_FIELD]
     );
 }
+
+#[test]
+fn the_root_gate_rejects_only_what_the_ocsf_near_miss_would_not_find() {
+    let roots: Vec<&str> = opentide_ocsf::catalog()
+        .root_attributes()
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let (mut reached, mut missed) = (0, 0);
+    for root in &roots {
+        let chars: Vec<char> = root.chars().collect();
+        let mut variants: Vec<String> = Vec::new();
+        for i in 0..chars.len() {
+            // A deletion, a substitution, an insertion, then the same again a character along:
+            // one edit, and (from the second pass) two.
+            for pass in 0..2 {
+                let mut c = chars.clone();
+                c.remove(i);
+                let mut d = chars.clone();
+                d[i] = 'z';
+                let mut e = chars.clone();
+                e.insert(i, 'z');
+                for mut v in [c, d, e] {
+                    if pass == 1 {
+                        let at = (i + 3).min(v.len().saturating_sub(1));
+                        if let Some(slot) = v.get_mut(at) {
+                            *slot = 'q';
+                        }
+                    }
+                    variants.push(v.into_iter().collect());
+                }
+            }
+            if i + 1 < chars.len() {
+                let mut t = chars.clone();
+                t.swap(i, i + 1);
+                variants.push(t.into_iter().collect());
+            }
+        }
+        for v in variants {
+            let found = opentide_ocsf::near_miss(&v, roots.iter().copied()).is_some();
+            // Exact for a segment of lower-case ASCII: the gate is the near miss's verdict.
+            assert_eq!(check::root_in_reach(&v), found, "{v:?} of {root}");
+            if found {
+                reached += 1;
+            } else {
+                missed += 1;
+            }
+        }
+    }
+    // Both sides of the bound were exercised, at 15, 16 and longer lengths.
+    assert!(reached > 1_000 && missed > 1_000, "{reached} {missed}");
+    // Upper case and non-ASCII are never rejected (the near miss folds the case).
+    assert!(check::root_in_reach("ZZZZZZ"));
+    assert!(check::root_in_reach("é"));
+    assert!(!check::root_in_reach("zzzzzz"));
+}
