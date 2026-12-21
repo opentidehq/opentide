@@ -13,7 +13,7 @@
 //!
 //! | | Exabeam | YARA-L |
 //! |---|---|---|
-//! | refusals before `regex-syntax` reads it (trailing backslash, back-references, a class name RE2 lacks, `a**`, `a*+`, a count over 1000, look-arounds, atomic groups, group names, depth over 1000, flags outside `imsU`) | yes ([`Refusal`]) | none: `a**` and `\1` are left to `regex-syntax` |
+//! | refusals before `regex-syntax` reads it (trailing backslash, back-references, a class name RE2 lacks, `a**`, `a*+`, a count over 1000 or a product of nested counts over 1000 (`(a{500}){3}`), look-arounds, atomic groups, group names, depth over 1000, flags outside `imsU`) | yes ([`Refusal`]) | none: `a**` and `\1` are left to `regex-syntax` |
 //! | hex digits of `\x{..}` | upper case | lower case |
 //! | `\Q..\E` | each character as `\x{..}` | each character, after a backslash when `regex-syntax` escapes it |
 //! | `\p{..}`, `\P{..}`, `\x{..}` | the braces belong to the escape | `\p` and then a `{` that starts no repetition, which `regex-syntax` refuses (`\p{L}` is refused; a bug kept, [`Dialect::YARAL`]) |
@@ -40,6 +40,7 @@
 use vstd::prelude::*;
 
 mod strict;
+use strict::product;
 pub use strict::{Fault, Scripts, read};
 #[cfg(verus_keep_ghost)]
 use strict::{flag_text, renders_strict};
@@ -136,7 +137,8 @@ pub enum Refusal {
     PossessiveQuantifier,
     /// A repetition of a repetition: the operator that repeats it.
     BadRepetition(char),
-    /// A count above [`MAX_REPEAT`].
+    /// A count above [`MAX_REPEAT`], or counts nested so that their product is above it:
+    /// `a{1001}`, `(a{500}){3}` (RE2's "bad repetition operator").
     RepetitionTooLarge,
     /// `(?=`, `(?!`, `(?<=`, `(?<!`.
     LookAround,
@@ -1069,20 +1071,28 @@ fn operator(
 
 /// The `{` at `i` outside a class: a repetition `{n}`, `{n,}` or `{n,m}` (and a lazy `?`, for
 /// a dialect that refuses) written as it is, or a literal `{` written `\{`. The index after what
-/// it read, and whether it was a repetition.
+/// it read, and whether it was a repetition. A dialect that refuses also keeps the product of
+/// the counts nested around the last item (`last`) and the largest in the group (`widest`), and
+/// refuses a product over [`MAX_REPEAT`].
 #[verus_spec(r =>
     requires
         i < chars@.len(),
         chars@[i as int] == '{',
         done(Some(d), chars@, i as int, old(out)@),
+        *old(last) <= MAX_REPEAT,
+        *old(widest) <= MAX_REPEAT,
     ensures
         r matches Ok(next) ==> i < next.0 && done(Some(d), chars@, next.0 as int, final(out)@),
+        *final(last) <= MAX_REPEAT,
+        *final(widest) <= MAX_REPEAT,
 )]
 fn counted(
     chars: &[char],
     i: usize,
     repeated: bool,
     d: Dialect,
+    last: &mut u32,
+    widest: &mut u32,
     out: &mut String,
 ) -> Result<(usize, bool), Refusal> {
     let len = chars.len();
@@ -1107,6 +1117,20 @@ fn counted(
         if low > MAX_REPEAT || too_high {
             return Err(Refusal::RepetitionTooLarge);
         }
+        // RE2 also bounds the product of the counts a repetition is nested in (its
+        // `RepetitionWalker`): this count is the largest the repetition can repeat, or the
+        // smallest when there is no largest.
+        let times = match high {
+            Some(h) => h,
+            None => low,
+        };
+        let Some(p) = product(*last, times) else {
+            return Err(Refusal::RepetitionTooLarge);
+        };
+        *last = p;
+        if p > *widest {
+            *widest = p;
+        }
     }
     push_chars(out, chars, i, end);
     proof! {
@@ -1123,6 +1147,64 @@ fn counted(
         i += 1;
     }
     Ok((i, true))
+}
+
+/// A group opens: its enclosing group's products are set aside, the group's start at 1.
+#[verus_spec(
+    requires
+        pairs_ok(old(stack)@),
+        *old(last) <= MAX_REPEAT,
+        *old(widest) <= MAX_REPEAT,
+    ensures
+        pairs_ok(final(stack)@),
+        *final(last) == 1,
+        *final(widest) == 1,
+)]
+fn open_group(last: &mut u32, widest: &mut u32, stack: &mut Vec<(u32, u32)>) {
+    proof_decl! { let ghost was = stack@; }
+    stack.push((*last, *widest));
+    proof! {
+        assert forall|k: int| 0 <= k < stack@.len() implies
+            (#[trigger] stack@[k]).0 <= MAX_REPEAT && stack@[k].1 <= MAX_REPEAT by {
+            if k < was.len() {
+                assert(stack@[k] == was[k]);
+            }
+        }
+    }
+    *last = 1;
+    *widest = 1;
+}
+
+/// A group closes: it is the item the enclosing group may repeat, with the largest product
+/// inside it. A `)` that closes no group is an item with no repetitions in it.
+#[verus_spec(
+    requires
+        pairs_ok(old(stack)@),
+        *old(last) <= MAX_REPEAT,
+        *old(widest) <= MAX_REPEAT,
+    ensures
+        pairs_ok(final(stack)@),
+        *final(last) <= MAX_REPEAT,
+        *final(widest) <= MAX_REPEAT,
+)]
+fn close_group(last: &mut u32, widest: &mut u32, stack: &mut Vec<(u32, u32)>) {
+    let closed = *widest;
+    proof_decl! { let ghost was = stack@; }
+    match stack.pop() {
+        Some((_, parent)) => {
+            proof! {
+                assert forall|k: int| 0 <= k < stack@.len() implies
+                    (#[trigger] stack@[k]).0 <= MAX_REPEAT && stack@[k].1 <= MAX_REPEAT by {
+                    assert(stack@[k] == was[k]);
+                }
+            }
+            *last = closed;
+            *widest = if closed > parent { closed } else { parent };
+        }
+        None => {
+            *last = 1;
+        }
+    }
 }
 
 /// The character at `i`, written as it is, or as the code point `]` and `}` are outside a
@@ -1176,6 +1258,12 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
     let mut repeated = false;
     let mut depth = 0u32;
     let mut names: Vec<(usize, usize)> = Vec::new();
+    // For a dialect that refuses: the product of the counts nested around the last item, the
+    // largest in the group, and the enclosing groups' pair of the two (RE2 bounds the product
+    // of nested counts by `MAX_REPEAT`).
+    let mut last = 1u32;
+    let mut widest = 1u32;
+    let mut stack: Vec<(u32, u32)> = Vec::new();
     // No `:]` is left in the pattern past the cursor.
     let mut gone = false;
     proof! {
@@ -1190,6 +1278,9 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
             done(Some(d), chars@, i as int, out@),
             depth <= MAX_DEPTH,
             names_within(names@, len as int),
+            last <= MAX_REPEAT,
+            widest <= MAX_REPEAT,
+            pairs_ok(stack@),
             gone ==> no_posix_end_from(chars@, i as int + 2),
         decreases len - i,
     ))]
@@ -1198,6 +1289,7 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
         if c == '\\' {
             i = escape(chars, i, in_class, d, out)?;
             repeated = false;
+            last = 1;
         } else if d.class_machine && in_class {
             let (next, closes) = class_item(chars, i, d, &mut gone, out)?;
             i = next;
@@ -1206,6 +1298,7 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
             in_class = true;
             i = open_class(chars, i, d, out);
             repeated = false;
+            last = 1;
         } else if !d.class_machine && c == ']' {
             // A dialect that reads no classes: any `]` ends the class it thinks it is in.
             in_class = false;
@@ -1214,10 +1307,15 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
             i = operator(chars, i, d, repeated, out)?;
             repeated = true;
         } else if d.refuse && c == '(' && i + 1 < len && chars[i + 1] == '?' {
+            let was = depth;
             i = group(chars, i, d, &mut names, &mut depth, out)?;
             repeated = false;
+            if depth > was {
+                // A group opened; `(?i)` sets flags and opens none.
+                open_group(&mut last, &mut widest, &mut stack);
+            }
         } else if c == '{' && !in_class {
-            let (next, found) = counted(chars, i, repeated, d, out)?;
+            let (next, found) = counted(chars, i, repeated, d, &mut last, &mut widest, out)?;
             i = next;
             repeated = found && d.refuse;
         } else {
@@ -1227,8 +1325,12 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
                         return Err(Refusal::TooDeep);
                     }
                     depth += 1;
+                    open_group(&mut last, &mut widest, &mut stack);
                 } else if c == ')' {
                     depth = if depth > 0 { depth - 1 } else { 0 };
+                    close_group(&mut last, &mut widest, &mut stack);
+                } else {
+                    last = 1;
                 }
             }
             i = plain(chars, i, d, out);
@@ -1242,6 +1344,11 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
 }
 
 verus! {
+
+/// Every pair on the stack of enclosing groups is within RE2's bound.
+pub open spec fn pairs_ok(s: Seq<(u32, u32)>) -> bool {
+    forall|k: int| 0 <= k < s.len() ==> (#[trigger] s[k]).0 <= MAX_REPEAT && s[k].1 <= MAX_REPEAT
+}
 
 /// The upper-case or lower-case hex digit of `d`.
 pub open spec fn hex_digit(upper: bool, d: nat) -> char {
@@ -1540,3 +1647,6 @@ pub proof fn lemma_piece(
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests;

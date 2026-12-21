@@ -496,3 +496,44 @@ fn one_parse_and_one_walk_per_analysis() {
         let _ = result;
     }
 }
+
+#[test]
+fn nested_counts_over_a_thousand_are_an_invalid_re2_pattern() {
+    let regex = |query: &str| -> Vec<(String, usize, usize)> {
+        check(query, Profile::Search)
+            .findings
+            .into_iter()
+            .filter(|f| f.code == codes::EXABEAM_REGEX)
+            .map(|f| (f.message, f.start, f.end))
+            .collect()
+    };
+    let query = r#"user:RGX("(a{500}){3}")"#;
+    let start = query.find("\"(a").unwrap();
+    assert_eq!(
+        regex(query),
+        [(
+            "invalid RE2 pattern: bad repetition operator: counts are at most 1000".to_owned(),
+            start,
+            start + r#""(a{500}){3}""#.len()
+        )]
+    );
+    assert_eq!(regex(r#"user:RGX("(a{500}){2}")"#), []);
+    assert_eq!(regex(r#"user:RGX("(a{500})(b{3})")"#), []);
+    // A lone count over the bound was always refused.
+    assert_eq!(regex(r#"user:RGX("a{1001}")"#).len(), 1);
+    // RGX_EXTRACT reads its pattern the same way.
+    let extract = r#"user:"x" | SELECT RGX_EXTRACT(user, "(a{500}){3}")"#;
+    assert_eq!(
+        regex(extract).len(),
+        1,
+        "{:?}",
+        check(extract, Profile::Search).findings
+    );
+    let fine = r#"user:"x" | SELECT RGX_EXTRACT(user, "(a{500}){2}")"#;
+    assert_eq!(
+        regex(fine),
+        [],
+        "{:?}",
+        check(fine, Profile::Search).findings
+    );
+}

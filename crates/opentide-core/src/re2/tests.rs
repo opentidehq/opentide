@@ -1,0 +1,269 @@
+//! The reader's tests: what Verus does not prove, the refusals (the reader's own choice).
+
+use super::{Dialect, Fault, Refusal, Scripts, read, rewrite};
+
+fn exabeam(pattern: &str) -> Result<String, Refusal> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut out = String::new();
+    rewrite(&chars, Dialect::EXABEAM, &mut out).map(|()| out)
+}
+
+fn yaral(pattern: &str) -> Result<String, Refusal> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut out = String::new();
+    rewrite(&chars, Dialect::YARAL, &mut out).map(|()| out)
+}
+
+const TOO_LARGE: Result<String, Refusal> = Err(Refusal::RepetitionTooLarge);
+
+#[track_caller]
+fn accepted(pattern: &str) {
+    assert_eq!(exabeam(pattern), Ok(pattern.to_owned()), "{pattern}");
+}
+
+#[track_caller]
+fn refused(pattern: &str) {
+    assert_eq!(exabeam(pattern), TOO_LARGE, "{pattern}");
+}
+
+#[test]
+fn a_lone_count_is_at_most_a_thousand() {
+    accepted("a{1000}");
+    accepted("(a{1000})");
+    refused("a{1001}");
+    refused("a{1,1001}");
+    refused("(a{1001})");
+    refused("(a{1001}){0}");
+}
+
+#[test]
+fn nested_counts_multiply_to_at_most_a_thousand() {
+    accepted("(a{500}){2}");
+    refused("(a{500}){3}");
+    refused("(a{1000}){2}");
+    accepted("((a{10}){10}){10}");
+    refused("((a{10}){10}){11}");
+    accepted("(a{1}){1000}");
+    accepted("(a{2}){500}");
+    refused("(a{2}){501}");
+    // Lazy counts multiply the same.
+    refused("(a{500}){3}?");
+    refused("(a{500}?){3}");
+    accepted("(a{500}?){2}?");
+}
+
+#[test]
+fn a_range_multiplies_by_its_largest_count_and_an_open_one_by_its_smallest() {
+    refused("(a{2}){2,501}");
+    accepted("(a{2}){2,500}");
+    refused("(a{2}){501,}");
+    accepted("(a{2}){500,}");
+    refused("(a{2}){1,501}");
+    accepted("(a{501,1000}){1}");
+    refused("(a{501,1000}){2}");
+}
+
+#[test]
+fn a_zero_count_keeps_the_product_it_is_nested_in() {
+    accepted("(a{500}){0}");
+    // The group still holds 500, and 3 times that passes the bound.
+    refused("((a{500}){0}){3}");
+    accepted("((a{500}){0}){2}");
+    accepted("(a{0}){1000}");
+    accepted("a{0}");
+    accepted("a{0,0}");
+}
+
+#[test]
+fn a_group_repeats_its_widest_item() {
+    accepted("(a{500}b){2}");
+    refused("(a{500}b){3}");
+    refused("(a{500}|b){3}");
+    accepted("(a{500}|b){2}");
+    // The widest stays when a smaller item follows or precedes it.
+    accepted("(a{500}|b{2}){2}");
+    refused("(a{500}|b{2}){3}");
+    refused("(a{2}|b{500}){3}");
+    accepted("(a{2}|b{500}){2}");
+    refused("(a{500}b{2}){3}");
+    refused("(b{2}a{500}){3}");
+    // An inner group's widest reaches the group around it, and the outer's own stays.
+    accepted("(a{3}(b{500})){2}");
+    refused("(a{3}(b{500})){3}");
+    refused("(a{500}(b{2})){3}");
+    refused("((a{2})(b{500})){3}");
+    refused("(x(a{500})y){3}");
+    accepted("(x(a{500})y){2}");
+    // After an inner group, an outer count multiplies the whole group, not its last item.
+    accepted("((a{500})b){2}");
+    refused("((a{500})b){3}");
+}
+
+#[test]
+fn siblings_do_not_multiply() {
+    accepted("a{500}b{3}");
+    accepted("(a{500})(b{3})");
+    accepted("(a{500})b{3}");
+    accepted("a{500}(b{3})");
+    accepted("a{500}|b{3}");
+    accepted("a{500}.{3}");
+    accepted("a{500}[x]{3}");
+    accepted("(a{500}){2}(b{500}){2}");
+    assert!(exabeam(r"a{500}\.{3}").is_ok());
+    assert!(exabeam(r"a{500}\d{3}").is_ok());
+    assert!(exabeam(r"a{500}\x{41}{3}").is_ok());
+}
+
+#[test]
+fn every_kind_of_group_multiplies() {
+    refused("(?:a{500}){3}");
+    accepted("(?:a{500}){2}");
+    refused("(?P<n>a{500}){3}");
+    refused("(?<n>a{500}){3}");
+    assert!(exabeam("(?P<n>a{500}){2}").is_ok());
+    refused("(?i:a{500}){3}");
+    accepted("(?i:a{500}){2}");
+    refused("(?i-s:a{500}){3}");
+    refused("(?:(?:a{500})){3}");
+}
+
+#[test]
+fn a_flag_group_without_a_body_is_no_group() {
+    accepted("(?i)a{500}");
+    accepted("(?i)a{500}b{3}");
+    // The flags group opens nothing, so the `)` of an enclosing group still closes that one.
+    accepted("((?i)a{500}){2}");
+    refused("((?i)a{500}){3}");
+    // It is no item either: the count after it still repeats what came before (RE2 refuses
+    // it as a repetition of a repetition; the reader leaves that to the product).
+    refused("a{500}(?i){3}");
+    accepted("a{3}(?i){3}");
+}
+
+#[test]
+fn escapes_and_classes_hide_parentheses() {
+    assert!(exabeam(r"\(a{500}\){3}").is_ok());
+    assert!(exabeam(r"\(a{500}\){1000}").is_ok());
+    assert_eq!(exabeam(r"\(a{500}\){1001}"), TOO_LARGE);
+    assert!(exabeam(r"[(]a{500}[)]{3}").is_ok());
+    assert!(exabeam(r"([(]a{500}){2}").is_ok());
+    assert_eq!(exabeam(r"([)]a{500}){3}"), TOO_LARGE);
+    assert_eq!(exabeam(r"(\)a{500}){3}"), TOO_LARGE);
+}
+
+#[test]
+fn a_stray_close_is_an_item_of_one() {
+    // `[(]` opens nothing, so the `)` closes no group: the reader goes on, with a product of
+    // 1 for what follows (RE2 refuses the pattern for the stray `)`, which `regex-syntax`
+    // will).
+    assert!(exabeam("[(]a{500}){3}").is_ok());
+    assert!(exabeam("a{500}){3}").is_ok());
+    assert!(exabeam("a{500}){1000}").is_ok());
+    assert_eq!(exabeam("a{500}){1001}"), TOO_LARGE);
+    assert!(exabeam(")))))").is_ok());
+    assert!(exabeam("(((a{500}))){2}").is_ok());
+    assert_eq!(exabeam("(((a{500}))){3}"), TOO_LARGE);
+    // An unclosed group is read to the end.
+    assert!(exabeam("(a{500}").is_ok());
+    assert!(exabeam("((a{500}").is_ok());
+}
+
+#[test]
+fn a_dialect_that_does_not_refuse_leaves_the_product_alone() {
+    assert!(yaral("(a{500}){3}").is_ok());
+    assert!(yaral("(a{1001}){3}").is_ok());
+    assert!(yaral("(a{500}){3}){3}").is_ok());
+}
+
+#[test]
+fn the_nesting_depth_is_still_refused() {
+    assert_eq!(exabeam(&"(".repeat(1001)), Err(Refusal::TooDeep));
+    assert!(exabeam(&"(".repeat(1000)).is_ok());
+    // Groups that close free their depth, and their pair, for the next.
+    assert!(exabeam(&"(a{2})".repeat(2000)).is_ok());
+    assert!(exabeam(&format!("{}a{{2}}{}", "(".repeat(900), ")".repeat(900))).is_ok());
+}
+
+/// Sigma's reader, which proves the same bound, as the oracle: the host knows no script.
+struct NoScripts;
+
+impl Scripts for NoScripts {
+    fn known(&mut self, _chars: &[char], _from: usize, _to: usize) -> bool {
+        false
+    }
+}
+
+/// `Ok(())` for a pattern Sigma's reader takes, `Err(true)` for one it refuses for the size of
+/// a repetition, `Err(false)` for any other fault.
+fn strict(pattern: &str) -> Result<(), bool> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut out = String::new();
+    match read(&chars, &mut NoScripts, &mut out) {
+        Ok(()) => Ok(()),
+        Err(Fault::RepetitionSize(..)) => Err(true),
+        Err(_) => Err(false),
+    }
+}
+
+/// A small deterministic generator (an LCG), so a failure names its pattern.
+struct Rng(u32);
+
+impl Rng {
+    fn next(&mut self, below: usize) -> usize {
+        self.0 = self.0.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (self.0 >> 16) as usize % below
+    }
+}
+
+const COUNTS: [&str; 14] = [
+    "{0}", "{1}", "{2}", "{3}", "{10}", "{11}", "{500}", "{501}", "{1000}", "{2,501}", "{501,}",
+    "{500,}", "{0,3}", "{1,1000}",
+];
+
+/// A sequence of items: a letter, or a group of such a sequence (any kind), each item
+/// maybe counted, maybe followed by an alternation bar.
+fn sequence(rng: &mut Rng, depth: usize, out: &mut String) {
+    for k in 0..=rng.next(3) {
+        if k > 0 && rng.next(4) == 0 {
+            out.push('|');
+        }
+        if depth > 0 && rng.next(3) == 0 {
+            out.push_str(["(", "(?:", "(?i:", "(?P<n>"][rng.next(4)]);
+            sequence(rng, depth - 1, out);
+            out.push(')');
+        } else {
+            out.push('a');
+        }
+        if rng.next(3) != 0 {
+            out.push_str(COUNTS[rng.next(COUNTS.len())]);
+            if rng.next(4) == 0 {
+                out.push('?');
+            }
+        }
+    }
+}
+
+#[test]
+fn the_exabeam_reader_refuses_a_product_exactly_when_sigmas_does() {
+    let mut rng = Rng(4148);
+    let (mut small, mut large) = (0, 0);
+    for _ in 0..20_000 {
+        let mut pattern = String::new();
+        sequence(&mut rng, 3, &mut pattern);
+        // `(?P<n>` twice is a duplicate name: only the first of each pattern is kept.
+        if pattern.matches("(?P<n>").count() > 1 {
+            continue;
+        }
+        let (oracle, kernel) = (strict(&pattern), exabeam(&pattern));
+        match (oracle, &kernel) {
+            (Ok(()), Ok(_)) => small += 1,
+            (Err(true), Err(Refusal::RepetitionTooLarge)) => large += 1,
+            // Another fault (a repetition of a repetition, a count with no argument): the two
+            // readers meet it in their own order, which is not what is held here.
+            (Err(false), _) => {}
+            (oracle, kernel) => panic!("{pattern:?}: Sigma {oracle:?}, Exabeam {kernel:?}"),
+        }
+    }
+    assert!(small > 1_000, "{small}");
+    assert!(large > 1_000, "{large}");
+}

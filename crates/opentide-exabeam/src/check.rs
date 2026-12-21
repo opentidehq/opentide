@@ -1170,7 +1170,8 @@ enum Re2Refusal {
     PossessiveQuantifier,
     /// A repetition of a repetition: the operator that repeats it.
     BadRepetition(char),
-    /// A count above [`RE2_MAX_REPEAT`].
+    /// A count above [`RE2_MAX_REPEAT`], or counts nested so that their product is above it
+    /// (`(a{500}){3}`).
     RepetitionTooLarge,
     /// `(?=`, `(?!`, `(?<=`, `(?<!`.
     LookAround,
@@ -1220,7 +1221,8 @@ impl std::fmt::Display for Re2Refusal {
 ///   `_` escapes it in RE2 (`\ `, `\'`);
 /// - `\Q…\E` quotes its text in RE2;
 /// - RE2 refuses a repetition of a repetition (`a**`, `a{2}{3}`), a count
-///   above 1000, and a flag other than `i`, `m`, `s`, `U`.
+///   above 1000 (alone, or as the product of the counts nested in each other:
+///   `(a{500}){3}`), and a flag other than `i`, `m`, `s`, `U`.
 ///
 /// The rewrite is `opentide_core::re2::rewrite` under `Dialect::EXABEAM`, over
 /// the pattern's characters, which Verus proves (#2647, #4121); this reads the
@@ -3434,8 +3436,26 @@ mod unit {
     }
 
     #[test]
+    fn the_re2_kernel_refuses_a_product_of_nested_counts_the_reader_before_it_took() {
+        // The one change since: a product of nested counts over 1000 (#4148), which the
+        // reader this pins did not multiply and RE2 refuses.
+        for pattern in ["(a{500}){3}", "((a{10}){10}){11}", "(a{2}){501,}"] {
+            assert_eq!(
+                re2_rewrite_as_before(pattern).as_deref(),
+                Ok(pattern),
+                "{pattern}"
+            );
+            assert_eq!(
+                re2_rewrite(pattern),
+                Err(Re2Refusal::RepetitionTooLarge),
+                "{pattern}"
+            );
+        }
+    }
+
+    #[test]
     fn a_re2_refusal_names_its_variant_and_keeps_its_words() {
-        let cases: [(&str, Re2Refusal, &str); 14] = [
+        let cases: [(&str, Re2Refusal, &str); 15] = [
             (
                 "a\\",
                 Re2Refusal::TrailingBackslash,
@@ -3478,6 +3498,11 @@ mod unit {
             ),
             (
                 "a{1001}",
+                Re2Refusal::RepetitionTooLarge,
+                "bad repetition operator: counts are at most 1000",
+            ),
+            (
+                "(a{500}){3}",
                 Re2Refusal::RepetitionTooLarge,
                 "bad repetition operator: counts are at most 1000",
             ),

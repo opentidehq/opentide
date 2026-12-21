@@ -432,7 +432,7 @@ fn bounds(chars: &[char], from: usize) -> Option<(u32, Option<u32>, usize)> {
         r is Some <==> (times == 0 || last * times <= MAX_REPEAT),
         r matches Some(p) ==> p as int == (if times > 0 { last * times } else { last as int }),
 )]
-fn product(last: u32, times: u32) -> Option<u32> {
+pub(super) fn product(last: u32, times: u32) -> Option<u32> {
     if times == 0 {
         return Some(last);
     }
