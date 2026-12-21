@@ -260,3 +260,62 @@ fn harfanglab(
         Some(_) => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{Dialect, findings};
+    use opentide_core::codes;
+
+    /// The unknown log source hints of a rule whose `logsource` is `logsource`: each its message,
+    /// its text and its suggestion.
+    fn unknown(logsource: &str) -> Vec<(String, String, Option<String>)> {
+        let source = format!(
+            "title: t\nlogsource: {logsource}\ndetection:\n  s:\n    a: 1\n  condition: s\n"
+        );
+        findings(&source, Dialect::Standard)
+            .into_iter()
+            .filter(|f| f.code == codes::SIGMA_UNKNOWN_LOGSOURCE)
+            .map(|f| {
+                let at = source.get(f.span.start..f.span.end).unwrap_or("<no text>");
+                (f.message, at.to_owned(), f.suggestion)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_unknown_category_or_service_is_a_hint_unless_the_other_is_known() {
+        assert_eq!(
+            unknown("{product: windows, category: proces_creation}"),
+            [(
+                "`proces_creation` is not a category of windows in the SigmaHQ taxonomy".to_owned(),
+                "proces_creation".to_owned(),
+                Some("process_creation".to_owned())
+            )]
+        );
+        assert_eq!(
+            unknown("{product: windows, service: securty}"),
+            [(
+                "`securty` is not a service of windows in the SigmaHQ taxonomy".to_owned(),
+                "securty".to_owned(),
+                Some("security".to_owned())
+            )]
+        );
+        // One known is enough: the other is the log source's own.
+        assert_eq!(
+            unknown("{product: windows, category: proces_creation, service: security}"),
+            []
+        );
+        assert_eq!(
+            unknown("{product: windows, category: process_creation, service: securty}"),
+            []
+        );
+        assert_eq!(
+            unknown("{product: windos}"),
+            [(
+                "`windos` is not a product of the SigmaHQ taxonomy".to_owned(),
+                "windos".to_owned(),
+                Some("windows".to_owned())
+            )]
+        );
+    }
+}
