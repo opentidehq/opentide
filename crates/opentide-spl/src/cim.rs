@@ -1139,13 +1139,19 @@ mod tests {
     }
 
     /// A name the catalogue lists by name only (`models`) has no dataset row,
-    /// and every dataset row cites the page it was typed from. A model that
-    /// gains rows must leave `models`, or `Cim::build` would hold both.
+    /// and every dataset row cites the page it was typed from over https. A
+    /// model that gains rows must leave `models`, or `Cim::build` would hold
+    /// both. The engine matches model names case-insensitively and finds a
+    /// dataset by its name, so neither may collide ignoring case.
     #[test]
     fn name_only_models_have_no_rows_and_every_row_cites() {
         let catalog = Catalog::cached();
-        assert!(!catalog.extra_models.is_empty());
+        let mut extra = std::collections::HashSet::new();
         for name in &catalog.extra_models {
+            assert!(
+                extra.insert(name.to_lowercase()),
+                "{name} is listed twice in `models`"
+            );
             let rows: Vec<&str> = catalog
                 .datamodels
                 .iter()
@@ -1158,9 +1164,25 @@ mod tests {
             assert!(model.datasets.is_empty(), "{name}");
         }
         assert!(!catalog.datamodels.is_empty());
+        let mut names = std::collections::HashSet::new();
+        let mut spelling: std::collections::HashMap<String, &str> =
+            std::collections::HashMap::new();
         for d in &catalog.datamodels {
+            assert!(
+                names.insert(d.name.to_lowercase()),
+                "{} is listed twice",
+                d.name
+            );
+            let model = d.model_name();
+            let first = spelling.entry(model.to_lowercase()).or_insert(model);
+            assert_eq!(*first, model, "{} spells its model differently", d.name);
             let citation = d.citation.as_deref().unwrap_or("");
             assert!(!citation.trim().is_empty(), "{} has no citation", d.name);
+            assert!(
+                citation.starts_with("https://"),
+                "{} cites {citation:?}",
+                d.name
+            );
         }
     }
 

@@ -278,23 +278,49 @@ def enrich(fields: list[str], root: bool) -> list[str]:
     return out
 
 
+NAME_RE = re.compile(r"[A-Za-z0-9_]+")
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
 def validate_doc_models(doc_models: list[DocModel], taken: set[str]) -> None:
-    """Stop with a clear message on a DOC_MODELS table the catalogue cannot take."""
+    """Stop with a clear message on a DOC_MODELS table the catalogue cannot take.
+
+    The engine matches model names case-insensitively, groups rows by the exact
+    model name, ANDs `complete` over a model's rows and finds a dataset by its
+    object name (the last lineage segment); each rule below protects one of those.
+    """
+    taken_folded = {name.casefold() for name in taken}
+    open_folded = {name.casefold() for name in OPEN_MODEL_NAMES}
     seen: set[str] = set()
     for doc in doc_models:
         model = doc["model"]
-        if model in taken:
+        if not NAME_RE.fullmatch(model):
+            raise SystemExit(f"DOC_MODELS: model name {model!r} must match ^[A-Za-z0-9_]+$")
+        if model.casefold() in taken_folded:
             raise SystemExit(
                 f"DOC_MODELS: {model} is also a pytest-splunk-addon or OPEN_MODELS model"
             )
-        if model in seen:
-            raise SystemExit(f"DOC_MODELS: {model} is listed twice")
-        seen.add(model)
+        if model.casefold() in seen:
+            raise SystemExit(
+                f"DOC_MODELS: {model} is listed twice (model names compare case-insensitively)"
+            )
+        seen.add(model.casefold())
+        if model.casefold() not in open_folded:
+            raise SystemExit(f"DOC_MODELS: {model} is not in OPEN_MODEL_NAMES")
         if not doc["source"].strip():
             raise SystemExit(f"DOC_MODELS: {model} has an empty source")
+        if CONTROL_RE.search(doc["source"]):
+            raise SystemExit(f"DOC_MODELS: {model} source has a control character")
+        if not doc["datasets"]:
+            raise SystemExit(f"DOC_MODELS: {model} has no datasets")
         lineages: set[str] = set()
         for dataset in doc["datasets"]:
             lineage = dataset["lineage"]
+            if any(not NAME_RE.fullmatch(part) for part in lineage.split(".")):
+                raise SystemExit(
+                    f"DOC_MODELS: {model} lineage {lineage!r} has a segment "
+                    "that does not match [A-Za-z0-9_]+"
+                )
             if lineage in lineages:
                 raise SystemExit(f"DOC_MODELS: {model} lists {lineage} twice")
             lineages.add(lineage)
@@ -304,6 +330,47 @@ def validate_doc_models(doc_models: list[DocModel], taken: set[str]) -> None:
                 )
             if not dataset["citation"].strip():
                 raise SystemExit(f"DOC_MODELS: {model}.{lineage} has no citation")
+            if CONTROL_RE.search(dataset.get("docs", "")):
+                raise SystemExit(f"DOC_MODELS: {model}.{lineage} docs has a control character")
+            fields = dataset["fields"]
+            for field in fields:
+                if fields.count(field) > 1:
+                    raise SystemExit(f"DOC_MODELS: {model}.{lineage} lists field {field} twice")
+            for key in dataset.get("values", {}):
+                if key not in fields:
+                    raise SystemExit(
+                        f"DOC_MODELS: {model}.{lineage} has values for {key}, "
+                        "which is not in its fields"
+                    )
+        by_object: dict[str, str] = {}
+        for lineage in implied_lineages(doc["datasets"]):
+            name = lineage.split(".")[-1].casefold()
+            if name in by_object:
+                raise SystemExit(
+                    f"DOC_MODELS: {model} has two datasets named {lineage.split('.')[-1]} "
+                    f"({by_object[name]} and {lineage}); the engine finds a dataset by that name"
+                )
+            by_object[name] = lineage
+        if doc["complete"]:
+            for dataset in doc["datasets"]:
+                parts = dataset["lineage"].split(".")
+                for i in range(1, len(parts)):
+                    ancestor = ".".join(parts[:i])
+                    if ancestor not in lineages:
+                        raise SystemExit(
+                            f"DOC_MODELS: {model} is complete but {dataset['lineage']} "
+                            f"implies {ancestor}, which is not listed"
+                        )
+
+
+def implied_lineages(datasets: list[DocDataset]) -> list[str]:
+    """The listed lineages and every ancestor they imply, each once, listed first."""
+    out: dict[str, None] = {d["lineage"]: None for d in datasets}
+    for dataset in datasets:
+        parts = dataset["lineage"].split(".")
+        for i in range(1, len(parts)):
+            out.setdefault(".".join(parts[:i]))
+    return list(out)
 
 
 def doc_rows(doc_models: list[DocModel], taken: set[str]) -> list[dict]:
@@ -349,8 +416,8 @@ def doc_rows(doc_models: list[DocModel], taken: set[str]) -> list[dict]:
 
 def open_model_names(doc_models: list[DocModel]) -> list[str]:
     """OPEN_MODEL_NAMES without the models DOC_MODELS gives rows to, in order."""
-    typed = {doc["model"] for doc in doc_models if doc["datasets"]}
-    return [name for name in OPEN_MODEL_NAMES if name not in typed]
+    typed = {doc["model"].casefold() for doc in doc_models if doc["datasets"]}
+    return [name for name in OPEN_MODEL_NAMES if name.casefold() not in typed]
 
 
 def load(source: Path) -> list[dict]:
@@ -463,6 +530,12 @@ def render(rows: list[dict], source: str, open_models: list[str] | None = None) 
     return "\n".join(lines)
 
 
+def strip_commit_line(document: str) -> str:
+    """The document without the `# splunk/...@<commit>` line, which changes with every
+    checkout; `--check` compares what is left (the rows and the model comments)."""
+    return "\n".join(line for line in document.splitlines() if not line.startswith("# splunk/"))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
@@ -476,14 +549,7 @@ def main() -> None:
     text = render(rows, f"splunk/pytest-splunk-addon@{commit}")
     if args.check:
         current = OUT.read_text()
-
-        # The commit line changes with every checkout; compare the rows.
-        def strip(document: str) -> str:
-            return "\n".join(
-                line for line in document.splitlines() if not line.startswith("# splunk/")
-            )
-
-        if strip(current) != strip(text):
+        if strip_commit_line(current) != strip_commit_line(text):
             sys.exit(
                 f"{OUT.relative_to(ROOT)} is stale: rerun scripts/engine/sync_cim_datamodels.py"
             )
