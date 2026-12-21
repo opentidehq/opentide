@@ -12,23 +12,40 @@
 //! Whitespace, line breaks and comments are trivia tokens, never skipped: the lexemes tile the
 //! source. A multi-line plain scalar, a quoted scalar and a block scalar's body are one token
 //! each. An unclosed quote is one `UNCLOSED_QUOTED` token to the end of the text, so it is
-//! scanned once whatever follows. Double-quoted strings are scanned by the toolkit's kernel
-//! (`opentide_parse::quote_end`); a single-quoted one has no escape but `''`, which the kernel's
-//! two rules (`\` takes a byte, `\` blocks the next quote) cannot say (`'C:\'` is a whole
-//! string), so its scan is the plain loop below, linear for the same reason: it never rescans.
+//! scanned once whatever follows. Both kinds of quoted scalar are scanned by the toolkit's
+//! kernel (`opentide_parse::quote_end`), through a memo each: a double-quoted one under
+//! [`DQ`] (a backslash takes the byte after it), a single-quoted one under [`SQ`], which has no
+//! escape but `''` (`Escape::Doubled`: `'C:\'` is a whole string). An unclosed one takes the
+//! rest of the text, which is where the kernel's `Doubled` scan stopped.
+//!
+//! The lexemes tile the source (`tiled`) because [`input`] passes them through
+//! `opentide_parse::tile` before the parser's `Input` is built at a verified `Input::new`
+//! (#4120): the scans below are held by the corpus and the tests, and `tile` leaves what they
+//! got right as it is, so a flaw in them is a test failing, never a tree that misses bytes.
 //!
 //! The pieces of a field key (`Image|endswith`) and of a condition are cut later, by
 //! [`splice`], from the scalars the first parse found in those positions: only the parser knows
 //! the key path.
+//!
+//! Verus: proved in #4120
 
 use crate::syntax::SyntaxKind as K;
-use opentide_parse::{ByteSet, Escape, Lexeme, QuoteRule, Skip, quote_end};
+use opentide_parse::{ByteSet, Escape, Grammar, Input, Lexeme, QuoteRule, Skip, quote_end, tile};
 use rowan::{TextRange, TextSize};
+use vstd::prelude::*;
 
 /// `"…"`: a backslash takes the byte after it, a line break does not end the string.
 const DQ: QuoteRule = QuoteRule {
     delim: b'"',
     escape: Escape::Backslash,
+    stops: ByteSet(0),
+    unescaped: ByteSet(0),
+};
+
+/// `'…'`: a `''` pair is a quote, a backslash is a byte of the string.
+const SQ: QuoteRule = QuoteRule {
+    delim: b'\'',
+    escape: Escape::Doubled,
     stops: ByteSet(0),
     unescaped: ByteSet(0),
 };
@@ -79,6 +96,7 @@ struct Lexer<'s> {
     /// A block scalar's body (`start..end`) the main loop emits when it gets there.
     body: Option<(usize, usize)>,
     dq: Skip,
+    sq: Skip,
 }
 
 fn is_blank(c: u8) -> bool {
@@ -107,6 +125,7 @@ impl<'s> Lexer<'s> {
             ind: -1,
             body: None,
             dq: Skip::new(),
+            sq: Skip::new(),
         }
     }
 
@@ -390,7 +409,7 @@ impl<'s> Lexer<'s> {
         let end = if quote == b'"' {
             quote_end(self.text, start, DQ, &mut self.dq)
         } else {
-            self.single_quote_end(start)
+            quote_end(self.text, start, SQ, &mut self.sq)
         };
         match end {
             Some(end) => {
@@ -409,23 +428,6 @@ impl<'s> Lexer<'s> {
                 self.advance(end);
             }
         }
-    }
-
-    /// The end of the single-quoted string opening at `start`: its first `'` that is not the
-    /// first of a `''` pair.
-    fn single_quote_end(&self, start: usize) -> Option<usize> {
-        let mut j = start + 1;
-        while let Some(c) = self.at(j) {
-            if c == b'\'' {
-                if self.at(j + 1) == Some(b'\'') {
-                    j += 2;
-                    continue;
-                }
-                return Some(j + 1);
-            }
-            j += 1;
-        }
-        None
     }
 
     /// One line of a plain scalar from `from`: where its text ends (before trailing blanks)
@@ -626,11 +628,59 @@ impl<'s> Lexer<'s> {
     }
 }
 
-/// Lexes `source` into lexemes that tile it.
+/// Lexes `source` into lexemes, which tile it: the lexer's own scans, before [`input`] gates them.
 pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
     let mut lexer = Lexer::new(source);
     lexer.run();
     lexer.out
+}
+
+/// The kind of the one lexeme `tile` makes of a source whose lexemes do not tile it: an error
+/// token. Trusted: it claims nothing, a kind never moves a lexeme's span
+/// (`docs/internal/proofs.md`, the trusted base).
+#[verus_verify(external_body)]
+fn error_token() -> rowan::SyntaxKind {
+    K::ERROR_TOKEN.raw()
+}
+
+/// The parser's input: `lexemes` (the first lexing's, or `splice`'s) of `source`, which `tile`
+/// makes tile it, so `Input::new`'s precondition is proved here and not only checked in debug
+/// builds. Lexemes that tile come back unchanged (`tile`'s contract); a lexer that does not
+/// tile gets the source as one error token, and the tests hold `lex` and `splice` to the first.
+#[verus_verify]
+pub(crate) fn input(source: &str, lexemes: Vec<Lexeme>, grammar: Grammar) -> Input<'_> {
+    Input::new(source, tile(source, lexemes, error_token()), grammar)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times `gated` found lexemes the gate had to replace, on this thread.
+    static REPAIRS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many lexemes the gate has changed on this thread since [`reset_repairs`]: none, while
+/// the scans tile.
+#[cfg(test)]
+pub(crate) fn repairs() -> usize {
+    REPAIRS.get()
+}
+
+/// Starts [`repairs`] from zero.
+#[cfg(test)]
+pub(crate) fn reset_repairs() {
+    REPAIRS.set(0);
+}
+
+/// [`input`], which in a test also counts the lexemes the gate changed (`repairs`).
+pub(crate) fn gated(source: &str, lexemes: Vec<Lexeme>, grammar: Grammar) -> Input<'_> {
+    #[cfg(test)]
+    let before = lexemes.clone();
+    let built = input(source, lexemes, grammar);
+    #[cfg(test)]
+    if before.as_slice() != built.lexemes() {
+        REPAIRS.set(REPAIRS.get() + 1);
+    }
+    built
 }
 
 /// What a scalar token the first parse found is cut into.
@@ -650,7 +700,7 @@ pub(crate) struct Split {
 }
 
 /// `lexemes` with each of `splits` (in source order, each the range of one lexeme) replaced by
-/// its pieces. The result tiles the source as `lexemes` do.
+/// its pieces. The result tiles the source as `lexemes` do (and [`input`] holds it to that).
 pub(crate) fn splice(source: &str, lexemes: &[Lexeme], splits: &[Split]) -> Vec<Lexeme> {
     let b = source.as_bytes();
     let mut out = Vec::with_capacity(lexemes.len() + splits.len() * 4);

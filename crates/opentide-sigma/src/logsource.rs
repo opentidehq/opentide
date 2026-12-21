@@ -5,6 +5,8 @@
 //! Under the standard dialect the taxonomy advises (a hint) and a log source it does not list
 //! is the team's own. Under `harfanglab` the catalogue is closed (a warning), and it needs a
 //! `product` and a `category`.
+//!
+//! Verus: out of scope (rule 5): the log sources mirror the dialect's catalogue
 
 use crate::Dialect;
 use crate::attributes::{Ctx, Top, find};

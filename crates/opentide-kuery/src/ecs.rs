@@ -14,12 +14,11 @@ use opentide_core::LineIndex;
 use opentide_core::escape::Escapes;
 #[cfg(verus_keep_ghost)]
 use opentide_core::escape::{code_of, named_by, no_bare, read, well_formed};
-#[cfg(verus_keep_ghost)]
-use opentide_core::std_specs::is_char_value;
-use opentide_core::std_specs::{char_of, string_with_capacity};
 use opentide_ecs::ValueType;
 #[cfg(verus_keep_ghost)]
 use opentide_spec::hex_digit;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::is_char_value;
 use rowan::TextRange;
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -341,6 +340,25 @@ fn u_escape_at(t: &[u8], i: usize) -> (r: Option<(u32, usize)>)
     None
 }
 
+/// The character of a Unicode scalar value (`u_escape_at` returns only those): `char::from_u32`
+/// has no other answer for one.
+fn scalar_char(v: u32) -> (c: char)
+    requires
+        is_char_value(v as nat),
+    ensures
+        c as u32 == v,
+{
+    match char::from_u32(v) {
+        Some(c) => c,
+        None => {
+            proof {
+                assert(false);
+            }
+            ' '
+        },
+    }
+}
+
 /// The control character `\k` stands for: `control_byte`.
 fn control_char(k: u8) -> (r: Option<char>)
     ensures
@@ -517,7 +535,7 @@ pub(crate) fn unescape_quoted(inner: &str) -> (r: String)
         assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
         assert(vstd::utf8::is_char_boundary(t@, 0));
     }
-    let mut out = string_with_capacity(len);
+    let mut out = String::with_capacity(len);
     let mut i: usize = 0;
     let mut run: usize = 0;
     while i < len
@@ -554,7 +572,7 @@ pub(crate) fn unescape_quoted(inner: &str) -> (r: String)
                 i += 2;
             } else if let Some((v, n)) = u_escape_at(t, i) {
                 copy_run(&mut out, inner, t, run, i);
-                let c = char_of(v);
+                let c = scalar_char(v);
                 push_char(&mut out, c);
                 proof {
                     opentide_spec::lemma_ascii_char(t@, (i + n - 1) as int);
@@ -687,7 +705,7 @@ pub(crate) fn unescape(raw: &str) -> (r: (String, bool))
         assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
         assert(vstd::utf8::is_char_boundary(t@, 0));
     }
-    let mut out = string_with_capacity(len);
+    let mut out = String::with_capacity(len);
     let mut wild = false;
     let mut i: usize = 0;
     let mut run: usize = 0;
@@ -739,7 +757,7 @@ pub(crate) fn unescape(raw: &str) -> (r: (String, bool))
                 }
                 if let Some((v, n)) = u_escape_at(t, i) {
                     copy_run(&mut out, raw, t, run, i);
-                    let c = char_of(v);
+                    let c = scalar_char(v);
                     push_char(&mut out, c);
                     proof {
                         opentide_spec::lemma_ascii_char(t@, (i + n - 1) as int);

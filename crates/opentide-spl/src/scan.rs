@@ -392,6 +392,7 @@ pub(crate) proof fn lemma_quote_close_kernel(b: Seq<u8>, j: int, stop: int, quot
 proof fn lemma_fails_at(b: Seq<u8>, rule: QuoteRule, i: int, f: int)
     requires
         rule.wf(),
+        !(rule.escape is Doubled),
         0 <= i,
         kernel_quoted_ref(b, rule, i) == Result::<int, int>::Err(f),
     ensures

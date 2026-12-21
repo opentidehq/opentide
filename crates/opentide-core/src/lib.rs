@@ -6,6 +6,7 @@
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 #![expect(
     missing_docs,
     reason = "imported from language-server with public items undocumented: crates/AGENTS.md, Lints"
@@ -3619,6 +3620,8 @@ pub fn utf16_len(text: &str) -> u32 {
     text.chars().map(|c| c.len_utf16() as u32).sum()
 }
 
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
@@ -3816,8 +3819,8 @@ pub mod json;
 pub mod markdown;
 pub mod mask;
 pub mod node;
+pub mod re2;
 pub mod splunk_macros;
-pub mod std_specs;
 pub mod suggest;
 pub mod sysdig;
 pub mod text;

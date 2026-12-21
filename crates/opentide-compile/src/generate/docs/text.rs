@@ -13,7 +13,6 @@ mod containers;
 mod html;
 mod markdown;
 
-use opentide_schema::std_specs::string_with_capacity;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -355,7 +354,7 @@ pub(crate) fn escape_pipes(text: &str) -> (r: String)
         r@ == pipes_escaped(text@),
         pipes_safe(r@),
 {
-    let mut out = string_with_capacity(text.len());
+    let mut out = String::with_capacity(text.len());
     let mut backslashes = 0usize;
     let ghost mut read: Seq<char> = Seq::empty();
     for c in iter: text.chars()

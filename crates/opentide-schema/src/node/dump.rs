@@ -2,7 +2,6 @@
 //! that would read back as another type (`true`, `null`, `12`, `.inf`) is
 //! quoted, so [`super::load`] reads back the same value.
 
-use crate::std_specs::string_with_capacity;
 use opentide_core::escape::{self, Escapes};
 #[cfg(verus_keep_ghost)]
 use opentide_core::escape::{
@@ -728,7 +727,7 @@ pub fn double_quoted(text: &str) -> (r: String)
         forall|i: int| 0 <= i < r@.len() ==> printable(#[trigger] r@[i]),
 {
     let table = yaml_escapes();
-    let mut out = string_with_capacity(text.len().saturating_add(2));
+    let mut out = String::with_capacity(text.len().saturating_add(2));
     out.push('"');
     let ghost mut read: Seq<char> = Seq::empty();
     for ch in iter: text.chars()

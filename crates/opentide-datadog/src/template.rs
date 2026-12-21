@@ -51,13 +51,6 @@ fn note_read() {
 
 verus! {
 
-/// `c.is_alphanumeric()` (Unicode's Alphabetic and Numeric): uninterpreted, the proofs hold for
-/// whatever it answers. Trusted: docs/internal/proofs.md.
-#[verifier::external_body]
-fn is_alphanumeric(c: char) -> bool {
-    c.is_alphanumeric()
-}
-
 /// What a token of a message is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TemplateClass {
@@ -457,7 +450,7 @@ fn is_word(text: &str, at: usize, reads: &mut Ghost<int>) -> (r: bool)
         is_char_boundary_start_end_of_seq(text.spec_bytes());
     }
     match text[at..].chars().next() {
-        Some(c) => is_alphanumeric(c) || c == '_' || c == '.' || c == '-' || c == '@' || c == '#'
+        Some(c) => c.is_alphanumeric() || c == '_' || c == '.' || c == '-' || c == '@' || c == '#'
             || c == '^' || c == '/',
         None => false,
     }

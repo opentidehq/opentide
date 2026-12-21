@@ -185,6 +185,15 @@ pub enum Escape {
     /// libsinsp's (Falco): a `\` takes nothing; a delimiter right after a
     /// `\` does not close, every other one does, so `"\\"` stays open.
     Prev,
+    /// YAML's single quote: a `\` is a byte of the body, and a delimiter right
+    /// followed by another is one escaped delimiter (`'it''s'` is `it's`); the
+    /// first delimiter that is not the first of such a pair closes, so `'C:\'`
+    /// is a whole string. An unclosed scan fails where it stopped, and says
+    /// nothing of the delimiters inside it (`'a''b` fails from its first
+    /// delimiter and closes from its third), so the memo records no failure
+    /// and the lexer goes on where the scan stopped, never after the opening
+    /// delimiter (`resume_at`).
+    Doubled,
 }
 
 /// How a language reads a quoted string's body: the delimiter that closes
@@ -231,6 +240,9 @@ pub open spec fn quoted_ref(b: Seq<u8>, rule: QuoteRule, i: int) -> Result<int, 
         }
     } else if rule.stops@.contains(b[i]) {
         Err(i)
+    } else if rule.escape is Doubled && b[i] == rule.delim && i + 1 < b.len() && b[i + 1]
+        == rule.delim {
+        quoted_ref(b, rule, i + 2)
     } else if b[i] == rule.delim && !(rule.escape is Prev && i > 0 && b[i - 1] == 0x5Cu8) {
         Ok(i + 1)
     } else {
@@ -289,6 +301,9 @@ pub proof fn lemma_quoted(b: Seq<u8>, rule: QuoteRule, i: int)
             if i + 1 < b.len() && !rule.unescaped@.contains(b[i + 1]) {
                 lemma_quoted(b, rule, i + 2);
             }
+        } else if !rule.stops@.contains(b[i]) && rule.escape is Doubled && b[i] == rule.delim && i
+            + 1 < b.len() && b[i + 1] == rule.delim {
+            lemma_quoted(b, rule, i + 2);
         } else if !rule.stops@.contains(b[i]) && !(b[i] == rule.delim && !(rule.escape is Prev
             && i > 0 && b[i - 1] == 0x5Cu8)) {
             lemma_quoted(b, rule, i + 1);
@@ -303,6 +318,7 @@ pub proof fn lemma_quoted(b: Seq<u8>, rule: QuoteRule, i: int)
 pub proof fn lemma_fails_from(b: Seq<u8>, rule: QuoteRule, i: int, f: int)
     requires
         rule.wf(),
+        !(rule.escape is Doubled),
         0 <= i,
         quoted_ref(b, rule, i) == Result::<int, int>::Err(f),
     ensures
@@ -355,9 +371,10 @@ pub open spec fn reach(len: int, r: Result<int, int>) -> int {
 
 /// The plain scan of a body from `from`, a byte at a time: `quoted_ref`.
 /// `reads` counts every byte the loop reads, as it reads it: each byte up to
-/// how far it read (`reach`) once, and under [`Escape::Prev`] the byte before
-/// `from`, read once and then carried; so at most two more than where it
-/// answers.
+/// how far it read (`reach`) once, under [`Escape::Prev`] the byte before
+/// `from`, read once and then carried, and under [`Escape::Doubled`] the byte
+/// after a delimiter, read to tell a pair from a close; so at most two more
+/// than where it answers.
 #[inline]
 pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule, reads: &mut Ghost<int>) -> (r: Result<
     usize,
@@ -376,9 +393,10 @@ pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule, reads: &mut Ghost<int
             1int
         },
 {
-    let backslash = match rule.escape {
-        Escape::Backslash => true,
-        Escape::Prev => false,
+    let (backslash, prev, doubled) = match rule.escape {
+        Escape::Backslash => (true, false, false),
+        Escape::Prev => (false, true, false),
+        Escape::Doubled => (false, false, true),
     };
     let len = b.len();
     // The bytes that are more than a byte of the body: a stop, the delimiter
@@ -386,7 +404,7 @@ pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule, reads: &mut Ghost<int
     let special = rule.stops.with(rule.delim).with(0x5C);
     // Under `Prev`, whether the byte before `i` is a `\`.
     let mut after_backslash = false;
-    if !backslash && from > 0 {
+    if prev && from > 0 {
         *reads = Ghost(reads@ + 1);
         after_backslash = b[from - 1] == 0x5C;
     }
@@ -396,14 +414,16 @@ pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule, reads: &mut Ghost<int
             len == b@.len(),
             from <= i <= len,
             backslash == (rule.escape is Backslash),
+            prev == (rule.escape is Prev),
+            doubled == (rule.escape is Doubled),
             rule.delim < 128,
             special@ == rule.stops@.insert(rule.delim).insert(0x5Cu8),
             quoted_ref(b@, rule, i as int) == quoted_ref(b@, rule, from as int),
-            !backslash ==> after_backslash == (i > 0 && b@[i - 1] == 0x5Cu8),
-            old(reads)@ <= reads@ <= old(reads)@ + (i - from) + if backslash {
-                0int
-            } else {
+            prev ==> after_backslash == (i > 0 && b@[i - 1] == 0x5Cu8),
+            old(reads)@ <= reads@ <= old(reads)@ + (i - from) + if prev {
                 1int
+            } else {
+                0int
             },
         decreases len - i,
     {
@@ -428,6 +448,17 @@ pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule, reads: &mut Ghost<int
             i += 2;
         } else if rule.stops.contains(c) {
             return Err(i);
+        } else if doubled && c == rule.delim {
+            // A delimiter followed by another is one byte of the body; one
+            // alone closes.
+            if i + 1 >= len {
+                return Ok(i + 1);
+            }
+            *reads = Ghost(reads@ + 1);
+            if b[i + 1] != rule.delim {
+                return Ok(i + 1);
+            }
+            i += 2;
         } else if c == rule.delim && (backslash || !after_backslash) {
             return Ok(i + 1);
         } else {
@@ -465,6 +496,7 @@ pub open spec fn closes_at(b: Seq<u8>, rule: QuoteRule, lo: int, hi: int, end: i
 proof fn lemma_fails_record(b: Seq<u8>, rule: QuoteRule, start: int, f: int)
     requires
         rule.wf(),
+        !(rule.escape is Doubled),
         0 <= start,
         quoted_ref(b, rule, start + 1) == Result::<int, int>::Err(f),
     ensures
@@ -491,6 +523,7 @@ proof fn lemma_fails_record(b: Seq<u8>, rule: QuoteRule, start: int, f: int)
 pub proof fn lemma_closes_from(b: Seq<u8>, rule: QuoteRule, i: int, e: int)
     requires
         rule.wf(),
+        !(rule.escape is Doubled),
         0 <= i,
         quoted_ref(b, rule, i) == Ok::<int, int>(e),
     ensures
@@ -527,6 +560,7 @@ pub proof fn lemma_closes_from(b: Seq<u8>, rule: QuoteRule, i: int, e: int)
 proof fn lemma_closes_record(b: Seq<u8>, rule: QuoteRule, start: int, e: int)
     requires
         rule.wf(),
+        !(rule.escape is Doubled),
         0 <= start,
         quoted_ref(b, rule, start + 1) == Ok::<int, int>(e),
     ensures
@@ -696,6 +730,7 @@ impl Skip {
     )
         requires
             rule.wf(),
+            !(rule.escape is Doubled),
             old(self).wf(b, rule),
             start < b.len(),
             b[start as int] == rule.delim,
@@ -733,6 +768,22 @@ proof fn lemma_not_skipped(m: Skip, b: Seq<u8>, rule: QuoteRule, start: int)
 {
 }
 
+/// Where the lexer goes on after the scan of the string whose delimiter is
+/// at `start`: after the string; or, when it is unclosed, after the delimiter
+/// alone (an error), but under [`Escape::Doubled`] where the scan stopped,
+/// since the scans from the delimiters inside it are not answered by the one
+/// that failed (`resume_at` is `scan_end` for every other rule).
+pub open spec fn resume_at(b: Seq<u8>, rule: QuoteRule, start: int, r: Option<usize>) -> int {
+    match r {
+        Some(e) => e as int,
+        None => if rule.escape is Doubled {
+            end_or(quoted_ref(b, rule, start + 1))
+        } else {
+            start + 1
+        },
+    }
+}
+
 /// The scan of the quoted string whose opening delimiter is at `start` of
 /// `text`, under `rule`, through `memo`: the index after its closing
 /// delimiter, or none when it is unclosed. It is `quoted_ref` from after
@@ -747,6 +798,16 @@ proof fn lemma_not_skipped(m: Skip, b: Seq<u8>, rule: QuoteRule, start: int)
 /// start, in order, which the callback cannot state (trusted,
 /// docs/internal/proofs.md). The end is after a delimiter, which is ASCII, so
 /// a char boundary.
+///
+/// Under [`Escape::Doubled`] a failed scan records nothing (the delimiters
+/// inside the failed string are not answered by it: `'a''b` fails from its
+/// first delimiter, and closes from its third), so the lexer goes on where
+/// the scan stopped (`resume_at`), and the scan's reads are paid by the
+/// front it moves there.
+#[expect(
+    clippy::match_like_matches_macro,
+    reason = "Verus reads the `match`, not the `matches!` macro, in exec code"
+)]
 pub fn quote_end(text: &str, start: usize, rule: QuoteRule, memo: &mut Skip) -> (r: Option<usize>)
     requires
         rule.wf(),
@@ -760,8 +821,22 @@ pub fn quote_end(text: &str, start: usize, rule: QuoteRule, memo: &mut Skip) -> 
         r matches Some(e) ==> start + 1 < e <= text.spec_bytes().len() && text.spec_bytes()[e
             - 1] == rule.delim && is_char_boundary(text.spec_bytes(), e as int),
         r matches Some(e) ==> final(memo).declinable(start as int, e as int),
-        final(memo).last() == scan_end(start as int, r),
-        paid(2, old(memo).work(), final(memo).work(), start as int, scan_end(start as int, r)),
+        final(memo).last() == resume_at(text.spec_bytes(), rule, start as int, r),
+        !(rule.escape is Doubled) ==> final(memo).last() == scan_end(start as int, r),
+        paid(
+            2,
+            old(memo).work(),
+            final(memo).work(),
+            start as int,
+            resume_at(text.spec_bytes(), rule, start as int, r),
+        ),
+        !(rule.escape is Doubled) ==> paid(
+            2,
+            old(memo).work(),
+            final(memo).work(),
+            start as int,
+            scan_end(start as int, r),
+        ),
         // Paid against any token of one byte at least from `start`, whatever
         // the lexer cuts there (a declined string included).
         paid(2, old(memo).work(), final(memo).work(), start as int, start as int + 1),
@@ -769,6 +844,10 @@ pub fn quote_end(text: &str, start: usize, rule: QuoteRule, memo: &mut Skip) -> 
 {
     let b = text.as_bytes();
     let len = b.len();
+    let doubled = match rule.escape {
+        Escape::Doubled => true,
+        _ => false,
+    };
     proof {
         lemma_quoted(b@, rule, start as int + 1);
     }
@@ -776,7 +855,9 @@ pub fn quote_end(text: &str, start: usize, rule: QuoteRule, memo: &mut Skip) -> 
         proof {
             reveal(fails);
         }
-        memo.last = Ghost(start as int + 1);
+        // Under `Doubled` the scan failed too (the memo is true), and the lexer
+        // goes on where it stopped.
+        memo.last = Ghost(resume_at(b@, rule, start as int, None::<usize>));
         return None;
     }
     if memo.clo <= start && start < memo.chi {
@@ -805,6 +886,15 @@ pub fn quote_end(text: &str, start: usize, rule: QuoteRule, memo: &mut Skip) -> 
             Some(end)
         },
         Err(failed) => {
+            if doubled {
+                // Nothing recorded of where it failed: the lexer goes on at
+                // `failed`, and its next scan starts there or later.
+                memo.reads = Ghost(memo.reads@ + scanned@);
+                memo.spans += failed - (start + 1);
+                memo.front = Ghost(failed as int);
+                memo.last = Ghost(failed as int);
+                return None;
+            }
             proof {
                 lemma_fails_record(b@, rule, start as int, failed as int);
             }
@@ -889,8 +979,48 @@ mod tests {
         }
     }
 
-    fn rules() -> [QuoteRule; 4] {
-        [kuery(), eql_single(), exabeam(), falco()]
+    /// YAML's single quote (Sigma's): `''` is a quote, a `\` is a byte.
+    fn yaml_single() -> QuoteRule {
+        QuoteRule {
+            delim: b'\'',
+            escape: Escape::Doubled,
+            stops: ByteSet::none(),
+            unescaped: ByteSet::none(),
+        }
+    }
+
+    /// A doubled delimiter with a stop byte: a line feed leaves the string unclosed.
+    fn doubled_stopped() -> QuoteRule {
+        QuoteRule {
+            delim: b'"',
+            escape: Escape::Doubled,
+            stops: ByteSet::none().with(b'\n'),
+            unescaped: ByteSet::none(),
+        }
+    }
+
+    fn rules() -> [QuoteRule; 6] {
+        [
+            kuery(),
+            eql_single(),
+            exabeam(),
+            falco(),
+            yaml_single(),
+            doubled_stopped(),
+        ]
+    }
+
+    /// Where a lexer goes on after the scan from `start` answered `got`: after the string, or
+    /// after its delimiter alone; under [`Escape::Doubled`] where the scan stopped
+    /// (`resume_at`).
+    fn resume(text: &str, start: usize, rule: QuoteRule, got: Option<usize>) -> usize {
+        match got {
+            Some(end) => end,
+            None if rule.escape == Escape::Doubled => {
+                quoted_body(text.as_bytes(), start + 1, rule, &mut Ghost::assume_new()).unwrap_err()
+            }
+            None => start + 1,
+        }
     }
 
     /// The scan of a body from `from`, by characters: what the rule says.
@@ -911,6 +1041,17 @@ mod tests {
             }
             if byte.is_some_and(|c| rule.stops.contains(c)) {
                 return None;
+            }
+            if rule.escape == Escape::Doubled && byte == Some(rule.delim) {
+                // A delimiter right followed by another is one character of the body.
+                match chars.clone().next() {
+                    Some((_, next)) if byte == u8::try_from(next).ok() => {
+                        chars.next();
+                        prev = Some(next);
+                        continue;
+                    }
+                    _ => return Some(from + i + 1),
+                }
             }
             if byte == Some(rule.delim) && (rule.escape == Escape::Backslash || prev != Some('\\'))
             {
@@ -999,7 +1140,7 @@ mod tests {
                             .ok(),
                         "{rule:?} {text:?} from {start}"
                     );
-                    last = got.unwrap_or(start + 1);
+                    last = resume(&text, start, rule, got);
                 }
                 assert!(memo.spans() <= text.len(), "{rule:?} {text:?}");
             }
@@ -1037,6 +1178,34 @@ mod tests {
         }
     }
 
+    /// A pair of delimiters is one byte of the body, and a failed scan says nothing of the
+    /// delimiters inside it: `'a''b` is unclosed from its first delimiter and closed from its
+    /// third.
+    #[test]
+    fn a_failed_doubled_scan_answers_nothing_of_the_quotes_inside_it() {
+        let rule = yaml_single();
+        let text = "'a''b";
+        let mut memo = Skip::new();
+        assert_eq!(quote_end(text, 0, rule, &mut memo), None);
+        assert_eq!(quote_end(text, 2, rule, &mut memo), Some(4));
+        // Nothing but the first scan's own text was read once.
+        assert_eq!(memo.spans(), 4 + 1);
+        assert_eq!(quote_end("'it''s'", 0, rule, &mut Skip::new()), Some(7));
+        // A backslash is a byte of the body: `'C:\'` is a whole string.
+        assert_eq!(quote_end("'C:\\'", 0, rule, &mut Skip::new()), Some(5));
+        // A run of delimiters: pairs, then the one that closes.
+        for (run, end) in [
+            (1, Some(2)),
+            (2, None),
+            (3, Some(4)),
+            (4, None),
+            (5, Some(6)),
+        ] {
+            let text = format!("'{}", "'".repeat(run));
+            assert_eq!(quote_end(&text, 0, rule, &mut Skip::new()), end, "{text}");
+        }
+    }
+
     #[test]
     fn an_unclosed_run_of_escaped_quotes_is_read_once() {
         let n = 100_000;
@@ -1044,12 +1213,15 @@ mod tests {
             (kuery(), format!("\"{}", "\\\"".repeat(n))),
             (falco(), format!("\"{}", "\\\"".repeat(n))),
             (exabeam(), format!("\"{}\0", "\\\"".repeat(n))),
+            (yaml_single(), format!("'{}", "''".repeat(n))),
+            (doubled_stopped(), format!("\"{}\n", "\"\"".repeat(n))),
         ] {
             let mut memo = Skip::new();
             let mut start = 0;
             while start < text.len() {
                 if text.as_bytes()[start] == rule.delim {
-                    start = quote_end(&text, start, rule, &mut memo).unwrap_or(start + 1);
+                    let got = quote_end(&text, start, rule, &mut memo);
+                    start = resume(&text, start, rule, got);
                 } else {
                     start += 1;
                 }

@@ -2079,6 +2079,10 @@ proof fn lemma_rest_cases(s: Seq<char>)
     clippy::semicolon_if_nothing_returned,
     reason = "Verus expands a proof block to a statement"
 )]
+// Measured: alone (`--verify-function item_at`) this proves without a spun-off prover; in the
+// module's shared prover it exceeds its rlimit, with vstd's `lemma_seq_subrange_index` taking 56%
+// of the quantifier instantiations (`--profile`). Not a cost of this function's own proof.
+#[verifier::spinoff_prover]
 fn item_at(cs: &[char], at: usize) -> (r: Option<(usize, PatSeg)>)
     requires
         at < cs.len(),

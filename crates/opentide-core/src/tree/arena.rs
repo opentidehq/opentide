@@ -290,34 +290,6 @@ proof fn lemma_append(a: Seq<char>, b: Seq<char>)
     is_char_boundary_start_end_of_seq(encode_utf8(a + b));
 }
 
-/// `items` with no spare capacity: the same items. Trusted (docs/internal/proofs.md): vstd
-/// has no specification of `Vec::shrink_to_fit`, which changes the capacity alone.
-#[verifier::external_body]
-fn shrink<T>(items: &mut Vec<T>)
-    ensures
-        final(items)@ == old(items)@,
-{
-    items.shrink_to_fit();
-}
-
-/// `text` with no spare capacity: the same text. Trusted, as [`shrink`].
-#[verifier::external_body]
-fn shrink_text(text: &mut String)
-    ensures
-        final(text)@ == old(text)@,
-{
-    text.shrink_to_fit();
-}
-
-/// `text` with room for `additional` more bytes: the same text. Trusted, as [`shrink`].
-#[verifier::external_body]
-fn reserve_text(text: &mut String, additional: usize)
-    ensures
-        final(text)@ == old(text)@,
-{
-    text.reserve(additional);
-}
-
 /// The `len` bytes of `text` from `off`, a range of it on char boundaries: the slice is
 /// always there, so no fallback is needed.
 fn slice(text: &str, off: usize, len: usize) -> (r: &str)
@@ -794,7 +766,7 @@ impl Writer {
         let mut writer = Self::new();
         writer.recs.reserve(source_len / 12);
         writer.kids.reserve(source_len / 12);
-        reserve_text(&mut writer.text, source_len / 2);
+        writer.text.reserve(source_len / 2);
         writer
     }
 
@@ -1245,9 +1217,9 @@ impl Writer {
         let mut recs = self.recs;
         let mut kids = self.kids;
         let mut text = self.text;
-        shrink(&mut recs);
-        shrink(&mut kids);
-        shrink_text(&mut text);
+        recs.shrink_to_fit();
+        kids.shrink_to_fit();
+        text.shrink_to_fit();
         Nodes { recs, kids, text }
     }
 }

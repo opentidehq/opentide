@@ -44,6 +44,9 @@ opentide-lucene = 12.8
 opentide-parse = 32.2
 opentide-s1ql = 4.0
 opentide-schema = 43.2
+# Measured locally (3.1 s on a shared 4-core machine), not on CI's runner: re-record it from
+# a push run of `development`, as the header says.
+opentide-sigma = 4.0
 opentide-spec = 3.8
 opentide-spl = 48.4
 opentide-workspace = 14.8

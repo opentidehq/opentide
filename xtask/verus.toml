@@ -54,8 +54,15 @@ verified = [
   # `lexer`: `lex` ensures `tiled`, so `lexer::input` builds the parser's
   # `Input` at a verified `Input::new`, as the other lexers' do (#4118).
   "opentide-s1ql",
-  # `check`: the RE2 rewrite of a pattern panics on none, and keeps every
-  # character it takes (#2647); datetimes and epochs: Hinnant's day count
+  # `lexer`: `input` passes the hand-written lexer's lexemes through the
+  # kernel's `tile`, so the parser's `Input` is built at a verified
+  # `Input::new` both times, whatever the scans return (#4120); the single
+  # quote's scan is the kernel's `Escape::Doubled`; `wildcard`: `\*` and `\?`
+  # are no wildcard, a `*` or `?` after an even run of backslashes is one, and
+  # the highlight's pieces and the check read the same positions (#4120).
+  "opentide-sigma",
+  # `check`: the RE2 rewrite of a pattern is `opentide_core::re2`'s (#4121,
+  # proved there; was proved here, #2647); datetimes and epochs: Hinnant's day count
   # is the plain one, the instant is increasing, the zone taken off once,
   # no overflow (#2646); `lexer`: the quote scan's memo answers as the scan
   # without it does, within one read per byte per delimiter (#2639).
@@ -72,8 +79,8 @@ verified = [
   "opentide-kuery",
   # `check::support`: windows and counts saturate at u64::MAX, never a
   # fallback; `format_minutes` reads back through `duration` (#2642); the
-  # RE2 rewrite of a pattern panics on none, and keeps every character it
-  # takes (#2647); `lexer`: the string, regular expression and block comment
+  # RE2 rewrite of a pattern is `opentide_core::re2`'s (#4121, proved there;
+  # was proved here, #2647); `lexer`: the string, regular expression and block comment
   # scans' memo answers as the scans without it do, within one read per
   # byte per scanner (#2639).
   "opentide-yaral",
@@ -109,7 +116,18 @@ verified = [
   # `mask`: known secrets and whole-word identifiers masked out of text (every
   # covered byte, overlaps included; no secret left; whole words only);
   # `text_bound`: a text is within the 4 GiB bound exactly when its length is
-  # under `u32::MAX`, the precondition the lexers' and position proofs state (#2713).
+  # under `u32::MAX`, the precondition the lexers' and position proofs state (#2713);
+  # `splunk_macros`: the backtick calls tile the search, `substitute` is the
+  # plain `$name$` replacement, an expansion ends within its call, depth and
+  # size budgets whatever the macros, the expanded text maps back into the
+  # search (`source_offset`, `piece_at`), and `file_cycle`'s walk returns only
+  # cycles and ends (#4119).
+  # `re2`: the one reader of RE2 syntax (Exabeam, YARA-L, Sigma): a rewrite
+  # that panics on none and keeps every literal character, and a strict
+  # reader whose `Ok` implies `products_ok` (every counted repetition,
+  # multiplied into those it nests in, at most 1000) and `balanced` (every
+  # group and class closed, no stray `)`), by a spec twin of the reader
+  # that `read` is tied to step by step (#4121).
   "opentide-core",
   # The dataset container: the header `header` reads is the one the build
   # writes, from any input, and a decode is the header's length (#2610).
@@ -193,7 +211,6 @@ unverified = [
   { crate = "opentide-fuzz-engine", rule = 4, reason = "LibAFL's core and SanitizerCoverage hooks: the logic is an outside fuzzing library and process control" },
   { crate = "opentide-ocsf", rule = 5, reason = "the OCSF catalogue and its path lookups: a mirror of the vendor-neutral schema's releases, held by the generator and its tests" },
   { crate = "opentide-schema-derive", rule = 4, reason = "a proc macro on syn and quote: its logic is token trees of an outside library, run at build time" },
-  { crate = "opentide-sigma", pending = 4120, reason = "the Sigma engine and its dialects: scans, spans and the detection walk, proofs planned" },
   { crate = "opentide-wasm", rule = 4, reason = "wasm-bindgen glue over the highlighter and the language server: the logic is the binding" },
   { crate = "opentide-native", rule = 4, reason = "the PyO3 binding (bindings/python): conversions at the Python boundary through an outside library" },
   { crate = "opentide-node", rule = 4, reason = "the napi-rs binding (bindings/node): conversions at the Node boundary through an outside library" },

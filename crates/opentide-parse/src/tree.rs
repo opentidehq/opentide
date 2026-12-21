@@ -675,7 +675,7 @@ fn replay(
                 lemma_replay_step(orig, eff, START_CAP as int, i as int);
             }
         }
-        match take(events.as_mut_slice(), i) {
+        match std::mem::replace(&mut events[i], Event::Tombstone) {
             // A start with no forwarded parent opens one node:
             // `collect_parents` would find it alone.
             Event::Start { kind, forward_parent: None } => {
@@ -847,7 +847,7 @@ pub(crate) fn collect_parents(
             at = to;
             if at < events.len() {
                 let ghost before = events@;
-                let event = take(events, at);
+                let event = std::mem::replace(&mut events[at], Event::Tombstone);
                 proof {
                     lemma_starts_update(before, at as int, Event::Tombstone);
                 }
@@ -942,20 +942,6 @@ fn flush_rest<'s>(builder: &mut Builder<'s>, input: &Input<'s>, next: &mut usize
         }
         builder.finish_node();
     }
-}
-
-/// Event `i`, a tombstone left in its place: `std::mem::replace`, which
-/// vstd does not specify (`mem::swap` with a local copies the event three
-/// times). Trusted: docs/internal/proofs.md.
-#[verifier::external_body]
-pub(crate) fn take(events: &mut [Event], i: usize) -> (r: Event)
-    requires
-        i < old(events)@.len(),
-    ensures
-        r == old(events)@[i as int],
-        final(events)@ == old(events)@.update(i as int, Event::Tombstone),
-{
-    std::mem::replace(&mut events[i], Event::Tombstone)
 }
 
 /// Offset 0: where the first token starts.

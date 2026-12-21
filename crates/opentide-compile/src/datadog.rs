@@ -28,7 +28,6 @@ use opentide_schema::objects::platform::datadog::{
     DatadogMethod, DatadogQuery, DatadogStep, anomaly_learning_hours, bucket_seconds, days,
     default_query_name, tag_problem, window_seconds,
 };
-use opentide_schema::std_specs::string_with_capacity;
 use opentide_schema::vocab::technique;
 use opentide_workspace::FileSystem;
 use opentide_workspace::state::shard::Shard;
@@ -889,7 +888,7 @@ pub fn escape_template(text: &str) -> (r: String)
         spaces_inserted(text@, r@),
         no_doubled_brace(r@),
 {
-    let mut escaped = string_with_capacity(text.len());
+    let mut escaped = String::with_capacity(text.len());
     let mut previous: Option<char> = None;
     let ghost mut read: Seq<char> = Seq::empty();
     for c in iter: text.chars()

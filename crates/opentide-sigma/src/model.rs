@@ -5,6 +5,8 @@
 //! The walk of [`crate::check`] fills a document's tables as it enters the nodes (it keeps
 //! the nodes it needs, never the tokens, ADR 0014 §5a); the checks then read those nodes' direct
 //! children through the typed AST.
+//!
+//! Verus: out of scope (rule 5): PyYAML's reading of a scalar, which the loader pySigma uses defines
 
 use crate::ast;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};

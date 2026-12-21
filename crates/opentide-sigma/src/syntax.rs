@@ -9,6 +9,8 @@
 //! (`Image|endswith`) and of a condition are cut by a second lexing of the scalars the first
 //! parse found in those positions (`lexer::splice`), so the tokens `FIELD_NAME`, `PIPE`,
 //! `MODIFIER`, `NAME`, `AND_KW`… exist only in the final tree.
+//!
+//! Verus: out of scope (rule 4): rowan kinds and language glue
 
 use opentide_parse::{TokenKind, TokenSet};
 

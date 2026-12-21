@@ -108,6 +108,67 @@ fn malformed_calls_say_why() {
     );
 }
 
+/// `substitute` as it was written before it was proved, on `str::find`.
+fn substitute_reference(definition: &str, names: &[String], values: &[String]) -> String {
+    let mut out = String::with_capacity(definition.len());
+    let mut rest = definition;
+    while let Some(open) = rest.find('$') {
+        out.push_str(rest.get(..open).unwrap_or_default());
+        let after = rest.get(open + 1..).unwrap_or_default();
+        let replaced = after.find('$').and_then(|close| {
+            let word = after.get(..close)?;
+            let at = names.iter().position(|name| name == word)?;
+            Some((values.get(at)?, close))
+        });
+        if let Some((value, close)) = replaced {
+            out.push_str(value);
+            rest = after.get(close + 1..).unwrap_or_default();
+        } else {
+            out.push('$');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn substitution_is_the_plain_reference_on_every_small_text() {
+    let pieces = ["$", "a", "b", "é"];
+    let configs: [(&[&str], &[&str]); 7] = [
+        (&[], &[]),
+        (&["a"], &["1"]),
+        (&["a", "b"], &["$b$", "é"]),
+        (&["ab", "a"], &["x", "$"]),
+        (&["", "a"], &["", "y"]),
+        (&["a", "a"], &["1", "2"]),
+        (&["a", "b"], &["1"]),
+    ];
+    let mut texts = vec![String::new()];
+    let mut frontier = vec![String::new()];
+    for _ in 0..7 {
+        let mut next = Vec::new();
+        for text in &frontier {
+            for piece in pieces {
+                next.push(format!("{text}{piece}"));
+            }
+        }
+        texts.extend(next.iter().cloned());
+        frontier = next;
+    }
+    for text in &texts {
+        for (names, values) in configs {
+            let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+            let values: Vec<String> = values.iter().map(|v| (*v).to_owned()).collect();
+            assert_eq!(
+                substitute(text, &names, &values),
+                substitute_reference(text, &names, &values),
+                "{text:?} with {names:?} and {values:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn substitution_replaces_named_arguments_only() {
     let names = vec!["a".to_owned(), "bb".to_owned()];
@@ -394,6 +455,106 @@ fn a_large_expansion_stops_at_the_size_limit() {
     );
 }
 
+/// `a` calls `b` and `c`; `b` calls `d`. The pieces `Expanded::pieces` lists are in pre-order:
+/// an outer piece before the pieces inside it, and a piece before the ones after it.
+#[test]
+fn pieces_are_listed_in_pre_order() {
+    let prod = tenant("prod", "search");
+    let ws = workspace(vec![
+        mac("a", &[], "[`b`|`c`]"),
+        mac("b", &[], "B`d`"),
+        mac("c", &[], "C"),
+        mac("d", &[], "D"),
+    ]);
+    let out = expand("x `a` y `c` z", &ws, &prod, &none);
+    assert_eq!(out.text, "x [BD|C] y C z");
+    let seen: Vec<(String, std::ops::Range<usize>)> = out
+        .pieces
+        .iter()
+        .map(|p| (p.chain.join(">"), p.range.clone()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("a".to_owned(), 2..8),
+            ("a>b".to_owned(), 3..5),
+            ("a>b>d".to_owned(), 4..5),
+            ("a>c".to_owned(), 6..7),
+            ("c".to_owned(), 11..12),
+        ]
+    );
+    // Pre-order: each piece starts at or after the one before it, and one that starts
+    // inside an earlier piece ends inside it.
+    for (i, later) in out.pieces.iter().enumerate() {
+        for earlier in &out.pieces[..i] {
+            assert!(earlier.range.start <= later.range.start);
+            if later.range.start < earlier.range.end {
+                assert!(later.range.end <= earlier.range.end);
+            }
+        }
+    }
+}
+
+/// The 1 MiB budget counts each macro's text as it is built, the call text an inner expansion
+/// replaces afterwards included: `a` (3 bytes, a call of `b`) and `b` count together.
+#[test]
+fn the_size_budget_counts_a_macros_text_as_built_even_when_a_call_in_it_is_replaced() {
+    let prod = tenant("prod", "search");
+    let run = |b_len: usize| {
+        let ws = workspace(vec![
+            mac("a", &[], "`b`"),
+            mac("b", &[], &"y".repeat(b_len)),
+        ]);
+        expand("`a`", &ws, &prod, &none)
+    };
+    // 3 + (SIZE_LIMIT - 3) bytes counted: exactly the budget, so it fits.
+    let fits = run(SIZE_LIMIT - 3);
+    assert!(fits.findings.is_empty(), "{:?}", fits.findings);
+    assert_eq!(fits.text.len(), SIZE_LIMIT - 3);
+    // One byte more passes it, though the text written (`b`'s alone) is under the limit.
+    let over = run(SIZE_LIMIT - 2);
+    assert_eq!(over.text, "`a`");
+    assert_eq!(
+        over.findings.iter().map(|f| f.code).collect::<Vec<_>>(),
+        ["splunk_macro_depth"]
+    );
+    assert!(over.findings[0].message.contains("grows past"));
+}
+
+#[test]
+fn an_argument_doubled_at_each_level_stops_at_the_size_limit() {
+    let prod = tenant("prod", "search");
+    // Each level calls the next with its argument twice: the text at the
+    // innermost level is 2^15 times the argument, with no call before it
+    // that the budget could stop at.
+    let levels = DEPTH_LIMIT;
+    let macros: Vec<Macro> = (0..levels)
+        .map(|i| {
+            if i + 1 < levels {
+                mac(&format!("m{i}"), &["a"], &format!("`m{}($a$ $a$)`", i + 1))
+            } else {
+                mac(&format!("m{i}"), &["a"], "$a$")
+            }
+        })
+        .collect();
+    let ws = workspace(macros);
+    let search = format!("`m0({})`", "x".repeat(100));
+    let out = expand(&search, &ws, &prod, &none);
+    assert!(
+        out.text.len() <= search.len() + SIZE_LIMIT,
+        "{} bytes from a search of {}",
+        out.text.len(),
+        search.len()
+    );
+    assert_eq!(out.text, search);
+    assert!(out.pieces.is_empty());
+    assert_eq!(
+        out.findings.iter().map(|f| f.code).collect::<Vec<_>>(),
+        ["splunk_macro_depth"]
+    );
+    assert!(out.findings[0].message.contains("grows past"));
+}
+
 #[test]
 fn a_nested_unknown_call_is_reported_at_the_outermost_call_and_stays() {
     let prod = tenant("prod", "search");
@@ -500,4 +661,104 @@ fn a_wrong_arity_of_a_file_macro_stays_an_error_when_the_catalogue_knows_the_nam
     let warning = resolve(&bare, &prod, "m", 3, &catalogue).unwrap_err();
     assert_eq!(warning.code, "splunk_macro_arity");
     assert_eq!(warning.severity, Severity::Warning);
+}
+
+#[test]
+fn the_source_map_is_bounded_monotone_and_agrees_with_the_pieces() {
+    // Growing, shrinking and nested macros, a stop and a malformed call.
+    let ws = workspace(vec![
+        mac("grow", &["x"], "[$x$ $x$ `shrink(z)` $x$]"),
+        mac("shrink", &["y"], ""),
+        mac("two", &[], "`grow(ab)`:`grow(c)`"),
+        mac("loop", &[], "`loop`"),
+    ]);
+    let prod = tenant("prod", "search");
+    for search in [
+        "a `grow(qq)` b `two` c `shrink(1)` d",
+        "`two``two`",
+        "x `loop` y `grow(1)",
+        "`shrink(1)``grow(é)`é`two`",
+        "",
+    ] {
+        let out = expand(search, &ws, &prod, &none);
+        let mut last = 0;
+        for at in 0..=out.text.len() {
+            let source = out.source_offset(at);
+            assert!(source <= search.len(), "{search:?} at {at}: {source}");
+            assert!(source >= last, "{search:?} at {at}: {source} < {last}");
+            last = source;
+            if let Some(piece) = out.piece_at(at) {
+                assert!(piece.range.contains(&at));
+                assert_eq!(source, piece.call.start, "{search:?} at {at}");
+            }
+        }
+        // Outside every piece the offset is the byte's own place less the
+        // growth of the pieces before it.
+        let mut shift = 0_isize;
+        for piece in out.outermost() {
+            assert_eq!(
+                piece.range.start.cast_signed() - piece.call.start.cast_signed(),
+                shift,
+                "{search:?}"
+            );
+            shift += piece.range.len().cast_signed() - piece.call.len().cast_signed();
+        }
+        assert_eq!(
+            out.text.len().cast_signed() - shift,
+            search.len().cast_signed()
+        );
+    }
+}
+
+/// Whether some node of the graph reaches itself in one step or more: the
+/// plain definition, by the transitive closure.
+fn has_cycle(edges: &[Vec<usize>]) -> bool {
+    let n = edges.len();
+    let mut reach = vec![vec![false; n]; n];
+    for (from, targets) in edges.iter().enumerate() {
+        for &to in targets {
+            if to < n {
+                reach[from][to] = true;
+            }
+        }
+    }
+    for via in 0..n {
+        for from in 0..n {
+            for to in 0..n {
+                if reach[from][via] && reach[via][to] {
+                    reach[from][to] = true;
+                }
+            }
+        }
+    }
+    (0..n).any(|node| reach[node][node])
+}
+
+#[test]
+fn the_cycle_search_is_the_plain_definition_on_every_small_graph() {
+    for n in 0..=4_usize {
+        for bits in 0..(1_u32 << (n * n)) {
+            let edges: Vec<Vec<usize>> = (0..n)
+                .map(|from| {
+                    (0..n)
+                        .filter(|to| bits >> (from * n + to) & 1 == 1)
+                        .collect()
+                })
+                .collect();
+            let found = find_cycle(&edges);
+            assert_eq!(found.is_some(), has_cycle(&edges), "{edges:?}");
+            if let Some(cycle) = found {
+                assert!(!cycle.is_empty(), "{edges:?}");
+                for pair in cycle.windows(2) {
+                    assert!(edges[pair[0]].contains(&pair[1]), "{edges:?}: {cycle:?}");
+                }
+                assert!(
+                    edges[cycle[cycle.len() - 1]].contains(&cycle[0]),
+                    "{edges:?}: {cycle:?}"
+                );
+            }
+        }
+    }
+    // A target past the last node is no node.
+    assert_eq!(find_cycle(&vec![vec![5], vec![0]]), None);
 }

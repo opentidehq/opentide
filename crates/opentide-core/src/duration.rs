@@ -1442,6 +1442,11 @@ proof fn lemma_sentinel_time(st: IsoRun, days: nat, hours: nat, minutes: nat, se
 
 /// Every duration up to the longest Sentinel takes is written as a text that
 /// reads back as the same number of seconds.
+// Measured: alone (`--verify-function lemma_sentinel_round_trip`, 1.3 s) this proves without a
+// spun-off prover; in the module's shared prover it fails. Not `Chars::as_str`'s specification (the
+// `suggest::rest` wrapper it replaced, put back, fails the same) and not the `re2` module (left
+// out of the crate, it fails the same).
+#[verifier::spinoff_prover]
 pub proof fn lemma_sentinel_round_trip(seconds: u64)
     requires
         seconds <= SENTINEL_MAX_SECONDS,
@@ -1750,7 +1755,7 @@ pub fn decimal_u64(text: &str) -> (r: Option<u64>)
 {
     let mut probe = text.chars();
     let digits = match probe.next() {
-        Some('+') => crate::suggest::rest(&probe),
+        Some('+') => probe.as_str(),
         _ => text,
     };
     assert(digits@ =~= if text@.len() > 0 && text@[0] == '+' { text@.drop_first() } else { text@ });
@@ -2351,7 +2356,7 @@ pub fn import_schedule(iso: &str) -> (r: Option<Schedule>)
     if head != 'P' {
         return None;
     }
-    let after = crate::suggest::rest(&chars);
+    let after = chars.as_str();
     assert(after@ =~= t.skip(1));
     let mut time = after.chars();
     let second = time.next();
@@ -2361,7 +2366,7 @@ pub fn import_schedule(iso: &str) -> (r: Option<Schedule>)
             assert(t.skip(2).len() == 0);
             return None;
         };
-        let number = crate::suggest::rest(&time);
+        let number = time.as_str();
         assert(t.skip(2).last() == unit);
         assert(number@ =~= t.skip(2).drop_last());
         if zero(number) && (unit == 'S' || unit == 'M' || unit == 'H') {
@@ -2391,7 +2396,7 @@ pub fn import_schedule(iso: &str) -> (r: Option<Schedule>)
     if last != 'D' {
         return None;
     }
-    let digits = crate::suggest::rest(&days);
+    let digits = days.as_str();
     assert(digits@ =~= t.subrange(1, t.len() - 1));
     if zero(digits) {
         return Some(Schedule::NearRealTime);
@@ -2462,7 +2467,7 @@ pub fn read_schedule(text: &str) -> (r: Option<Schedule>)
     let ghost t = text@;
     let mut chars = text.chars();
     let unit = chars.next_back()?;
-    let number = crate::suggest::rest(&chars);
+    let number = chars.as_str();
     assert(number@ =~= t.drop_last());
     if unit == 'T' {
         let mut nr = number.chars();

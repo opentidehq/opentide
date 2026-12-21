@@ -14,6 +14,8 @@
 //! tokens of a second lexing: the first parse records which scalars are in those positions
 //! ([`Split`]), `lexer::splice` cuts them, and the grammar runs again over the result; a scalar
 //! that stays whole (a quoted condition with an escape) is one token of its node.
+//!
+//! Verus: out of scope (rule 5): grammar productions of Sigma's YAML subset; the parser's `Input` is built at the lexer's verified `input`
 
 use crate::lexer::{self, Split, SplitKind};
 use crate::model;
@@ -313,14 +315,14 @@ impl<'a> P<'a> {
 
 /// Parses `source`: the tree and its errors.
 pub(crate) fn parse(source: &str) -> (SyntaxNode, Parse) {
-    let first = Input::new(source, lexer::lex(source), GRAMMAR);
+    let first = lexer::gated(source, lexer::lex(source), GRAMMAR);
     let lay = layout(&first);
     let (events, splits) = run(&first, &lay);
     if splits.is_empty() {
         let parse = build(&first, events);
         return (SyntaxNode::new_root(parse.green.clone()), parse);
     }
-    let second = Input::new(
+    let second = lexer::gated(
         source,
         lexer::splice(source, first.lexemes(), &splits),
         GRAMMAR,
@@ -329,6 +331,22 @@ pub(crate) fn parse(source: &str) -> (SyntaxNode, Parse) {
     let (events, _) = run(&second, &lay);
     let parse = build(&second, events);
     (SyntaxNode::new_root(parse.green.clone()), parse)
+}
+
+/// How many of `parse`'s lexings (the first, and `splice`'s when the parse cuts scalars) the
+/// gate had to replace: none, while the scans tile. What `tests/lexer_corpus.rs` holds at 0.
+pub(crate) fn gate_repairs(source: &str) -> usize {
+    let lexemes = lexer::lex(source);
+    let first = lexer::input(source, lexemes.clone(), GRAMMAR);
+    let mut repairs = usize::from(first.lexemes() != lexemes.as_slice());
+    let lay = layout(&first);
+    let (_, splits) = run(&first, &lay);
+    if !splits.is_empty() {
+        let spliced = lexer::splice(source, first.lexemes(), &splits);
+        let second = lexer::input(source, spliced.clone(), GRAMMAR);
+        repairs += usize::from(second.lexemes() != spliced.as_slice());
+    }
+    repairs
 }
 
 fn run<'a>(input: &'a Input<'a>, lay: &'a Layout) -> (Vec<Event>, Vec<Split>) {

@@ -53,7 +53,9 @@ user gains it; never write a copy beside it.
 | Kernel | Where | What it gives a caller |
 |--------|-------|------------------------|
 | Quoted-string scan | `opentide_parse::{quote_end, quoted_body, QuoteRule, Skip}` (re-exported; the `quote` module itself is private) | the scan equals the plain reference scan whatever the memo holds, the end is after the closing delimiter, and the reads are paid (two per token byte) |
+| Lexeme tiling gate | `opentide_parse::tile` | the lexemes of a lexer cut by hand (no logos, so no `lex_tokens`) come back as they are when they tile their source (`tiled`) and as the source in one error lexeme when they do not, so `Input::new`'s precondition is proved at the verified `input` that calls it (`opentide-sigma`'s `lexer::input`); a flaw in the scans is then a failing test, never a tree that misses bytes |
 | Escape table | `opentide_core::escape` (`Escapes`, `write`, `read`) | `read(write(s)) == s` and no escaped character left bare, for a writer that puts user text inside quotes; and its converse, `lemma_written_read` (`write(read(r)) == r`: a reader that accepts a text accepts only the writer's output, so the writer is injective); a language proves its table well formed and its reader equal to `read` on text with nothing bare (drift's `drift::path` also gives its table to the kernel from a ghost `Escapes` over the same const, `key_table`) |
+| RE2 reader | `opentide_core::re2` (`rewrite` with `Dialect::{EXABEAM, YARAL}`, `strict::read` with `Scripts`, `Fault`, `Refusal`) | one proved reader of RE2 syntax for Exabeam, YARA-L and Sigma: no panic on any pattern, every literal character kept (`rewrites`), one pass over the characters. `strict::read` (Sigma) also ensures `Ok ==> products_ok(chars) && balanced(chars)`: every counted repetition, its count multiplied into those of the repetitions it nests in, is at most `MAX_REPEAT` (1000; RE2's `RepetitionWalker`; `product` never overflows), every group and class is closed and no `)` is stray, so a pattern that is not is refused. The specs are what `scan` finds, a second reader of the pattern as a spec that `read` is tied to step by step; the theorem is an implication (where `read` refuses for another reason the twin's answer is unused), not an equivalence with RE2. `rewrite` (Exabeam, YARA-L) proves neither: Exabeam's dialect refuses a count over 1000 on its own and does not multiply nested counts, YARA-L's refuses nothing. A reader that differs from RE2 in a detail adds a field to `Dialect` and proves it once; it does not copy the reader. |
 | Secret masker | `opentide_core::mask` (`mask_secrets`, `mask_identifiers`, `scrub`) | every byte of every occurrence of a secret is masked, in one pass; a caller never writes its own redaction |
 | Char-boundary cut | `opentide_core::text::cut` | exactly `text[start..end]` when both ends are boundaries; a caller states the precondition and a verified caller discharges it |
 | Small text helpers | `opentide_core::text` (`hex`, `universal_newlines`, `with_newlines_of`, `fill`) | one proved copy each |
@@ -165,16 +167,29 @@ impl TokenSet {
   with `encode_utf8_valid_utf8` and `is_char_boundary_iff_not_is_continuation_byte`. `reveal_strlit`
   comes from the prelude, not `vstd::string`, and use `StringExecFns::append` for `push_str`.
 - **Quoted strings:** a lexer's string scan is `opentide_parse::quote_end` under a `QuoteRule`
-  (delimiter, backslash or libsinsp escape, stop bytes, bytes a backslash cannot take) through a
+  (delimiter, backslash, libsinsp or YAML-doubled (`Escape::Doubled`, `''`) escape, stop bytes,
+  bytes a backslash cannot take) through a
   `Skip` memo (#2910): equal to `quoted_ref`, the memo sound whatever it holds, its reads
   counted in the loop and `paid` with two per token byte (`Skip::decline`, `Skip::pass`,
   `quoted_body` over a slice for a bounded scan). Prove the language's own shape around it (triple quotes, a continuation);
-  never write another copy of the scan or its memo lemma.
-- **Outside crates at the edge:** an `assume_specification` states what the code relies on from
-  `rowan`, `regex`, `url` or the standard library (`str::find`, `from_str_radix`), and nothing more.
-  Write it to the true behaviour: `u8::from_str_radix` accepts a leading `+`, which is exactly what
-  made `/\x+F/` pass (#2592). Prefer a small exec function of your own with a full proof over a
-  trusted wrapper.
+  never write another copy of the scan or its memo lemma. A lexer under `Escape::Doubled` goes on
+  where an unclosed scan stopped (`resume_at`), not after the delimiter: the failure of a
+  pair-escaped scan says nothing of the delimiters inside it, so the memo records none.
+- **Outside crates at the edge:** a proof that calls a standard-library function (`str::trim`,
+  `char::from_u32`, `String::with_capacity`, `mem::replace`) calls **that function** and relies on
+  one `assume_specification` for it, in `crates/opentide-spec/src/std_specs.rs`: the one module of
+  the workspace that may hold one (ADR 0021: a normal build erases it, a proof run expands it to an
+  `unsafe fn`, so `opentide-spec` alone copies the lint table with `unsafe_code = "deny"` and the
+  module allows it under `cfg(verus_keep_ghost)`; `cargo xtask verify-scope` fails on an `allow`
+  of the lint anywhere else). Never write a wrapper with
+  `#[verifier::external_body]` around a std function in a crate: look in `std_specs.rs`, then in
+  `vstd` (a function it specifies cannot be specified again), and add the specification there, with
+  its row in `docs/internal/proofs.md`. State what the library documents and nothing more, and no
+  `ensures` at all for an answer no proof reads (`char::is_alphanumeric`). Write it to the true
+  behaviour: `u8::from_str_radix` accepts a leading `+`, which is exactly what made `/\x+F/` pass
+  (#2592). A crate whose *behaviour* the proof models (`logos`, `rowan`, `regex`, `saphyr`, `url`,
+  `indexmap`) stays a small adapter with `external_body` in the module that models it. Prefer a
+  small exec function of your own with a full proof over either.
 - **No `admit()`, no `assume(...)`, no `#[verifier::external_body]`** in a merged proof, except
   where `docs/internal/proofs.md` lists it with its reason (the trusted base).
 - **State the converse when the issue is about losing data.** A one-way `ensures` ("only when ...")
@@ -267,7 +282,7 @@ inside `verus!` is not; see [`mutants`](../mutants/SKILL.md).
 |---------|------|
 | `export PATH="$(scripts/verus-install.sh):$PATH"` | install the pinned release, as Verus's `INSTALL.md` says: its prebuilt zip (checked against the pinned SHA-256) and the Rust release it runs on, cached under `~/.cache/opentide-verus/` |
 | `cargo xtask verify` | every crate `xtask/verus.toml` lists, in one `cargo verus focus` run, with each crate's proving time; `-p <crate>` for one or more (their verified dependencies are compiled, not proved again: name a changed dependency too), `--budget tests/bench/verus.toml` to hold the times to their budgets, `--check` for the pin alone |
-| `cargo xtask verify-scope` | the scope gate: every crate verified or classified, every module proved or classified (section 1); no Verus needed, reads manifests and sources; `--update-baseline` only removes baseline entries with no use left |
+| `cargo xtask verify-scope` | the scope gate: every crate verified or classified, every module proved or classified (section 1); and an `allow`/`expect` of `unsafe_code` anywhere but `std_specs.rs`, in `src/`, `tests/`, `benches/`, `examples/` or `build.rs` (ADR 0021); no Verus needed, reads manifests and sources; `--update-baseline` only removes baseline entries with no use left |
 | `cargo verus verify -p <crate> -- --expand-errors` | while writing a proof: which conjunct failed (run with `RUSTUP_TOOLCHAIN` set to the pin's `rust`) |
 | `cargo verus focus --locked -p <crate> --target-dir <dir> -- --verify-only-module <m> --verify-function <f>` | a proof loop of about a minute instead of the crate's three (run with `RUSTUP_TOOLCHAIN` set) |
 | `cargo build`, `cargo nextest run` | unchanged: ghost code is erased, the workspace's `rust-toolchain.toml` builds |
@@ -333,9 +348,10 @@ changes, under `PR gate`, and on every push and the nightly.
       establish moves the bug, it does not remove it.
 - [ ] The spec says what the issue says, in terms a reviewer can check without the code. A spec that
       restates the implementation proves nothing.
-- [ ] No new `admit`, `assume`, `external_body` or `assume_specification` outside the trusted list.
+- [ ] No new `admit`, `assume`, `external_body` or `assume_specification` outside the trusted list;
+      an `assume_specification` is in `opentide-spec`'s `std_specs.rs` and nowhere else.
 - [ ] A loosened `ensures` or a strengthened `requires` is called out in the PR body: it is an API change.
-- [ ] Lints still hold on what `verus!` expands to (`forbid(unsafe_code)`, `clippy::pedantic`,
+- [ ] Lints still hold on what `verus!` expands to (`deny(unsafe_code)`, `clippy::pedantic`,
       `missing_docs`).
 
 ## 5. A proof issue
