@@ -1,0 +1,3 @@
+- **YARA-L and Exabeam regular expressions are checked as RE2 reads them** ([#4148](https://github.com/opentidehq/opentide/issues/4148)). Each kept a bug of the reader it had before the shared RE2 reader.
+  - `yaral_regex`: `\p{L}`, `\P{Greek}` and `\x{263a}` are no longer errors; a repetition of a repetition (`a**`, `a*+`, `a{2}{3}`) now is, as in RE2
+  - `exabeam_regex`: a count nested in counted groups whose product is above 1,000 (`(a{500}){3}`) is now an error, as a single count above 1,000 already was

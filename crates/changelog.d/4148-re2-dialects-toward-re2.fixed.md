@@ -1,0 +1,2 @@
+#### `opentide-core`
+- **`re2::rewrite` reads YARA-L and Exabeam patterns closer to RE2** ([#4148](https://github.com/opentidehq/opentide/issues/4148)). `Dialect::YARAL` keeps the braces of `\p{..}`, `\P{..}` and `\x{..}` and refuses a repetition of a repetition, under the new `Dialect::stacked` switch; `Dialect::EXABEAM` refuses a product of nested counts above `MAX_REPEAT` with `Refusal::RepetitionTooLarge`, as `strict::read` does.
