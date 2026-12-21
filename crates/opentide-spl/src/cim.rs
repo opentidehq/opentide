@@ -1138,6 +1138,32 @@ mod tests {
         assert_eq!(near_miss("Endpont", ["Endpoint"], true), Some("Endpoint"));
     }
 
+    /// A name the catalogue lists by name only (`models`) has no dataset row,
+    /// and every dataset row cites the page it was typed from. A model that
+    /// gains rows must leave `models`, or `Cim::build` would hold both.
+    #[test]
+    fn name_only_models_have_no_rows_and_every_row_cites() {
+        let catalog = Catalog::cached();
+        assert!(!catalog.extra_models.is_empty());
+        for name in &catalog.extra_models {
+            let rows: Vec<&str> = catalog
+                .datamodels
+                .iter()
+                .filter(|d| d.model_name().eq_ignore_ascii_case(name))
+                .map(|d| d.name.as_str())
+                .collect();
+            assert!(rows.is_empty(), "{name} is name-only but has rows {rows:?}");
+            let model = Cim::cached().model(name).unwrap();
+            assert!(!model.complete, "{name}");
+            assert!(model.datasets.is_empty(), "{name}");
+        }
+        assert!(!catalog.datamodels.is_empty());
+        for d in &catalog.datamodels {
+            let citation = d.citation.as_deref().unwrap_or("");
+            assert!(!citation.trim().is_empty(), "{} has no citation", d.name);
+        }
+    }
+
     #[test]
     fn catalog_covers_every_cim_model() {
         let cim = Cim::cached();
