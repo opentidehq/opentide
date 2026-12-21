@@ -13,8 +13,11 @@
 # fields   the fields the dataset defines (children inherit their parents')
 # values   values CIM expects for a field (completion and hover only)
 # complete false: the fields are not a complete list and are never checked
+#
+# A `# <Model>: <source>` comment marks a model typed by hand from Splunk's
+# public documentation (DOC_MODELS in the script); its datasets cite the page.
 
-models = ["Assets_And_Identities", "Domain_Analysis", "Identity_Management", "Incident_Management", "Splunk_Audit", "Splunk_CIM_Validation", "Threat_Intelligence", "UEBA"]
+models = ["Domain_Analysis", "Identity_Management", "Splunk_CIM_Validation", "Threat_Intelligence", "UEBA"]
 
 [[datamodels]]
 name = "Alerts.Alerts"
@@ -1217,3 +1220,107 @@ docs = "Deprecated CIM model (replaced by Change)."
 complete = false
 fields = []
 citation = "https://docs.splunk.com/Documentation/CIM/latest/User/ChangeAnalysis"
+
+# Splunk_Audit: typed from the CIM 8.9 manual, Splunk Audit Logs (field and tag tables)
+[[datamodels]]
+name = "Splunk_Audit.Datamodel_Acceleration"
+model = "Splunk_Audit"
+prefix = "Datamodel_Acceleration"
+lineage = "Datamodel_Acceleration"
+docs = "Data model acceleration summaries (Splunk audit)."
+complete = true
+fields = ["access_count", "access_time", "app", "buckets", "buckets_size", "complete", "cron", "datamodel", "digest", "earliest", "is_inprogress", "last_error", "last_sid", "latest", "mod_time", "retention", "size", "summary_id"]
+citation = "https://help.splunk.com/en/splunk-enterprise/common-information-model/8.9/data-models/splunk-audit-logs"
+
+[[datamodels]]
+name = "Splunk_Audit.Modular_Actions"
+model = "Splunk_Audit"
+prefix = "Modular_Actions"
+lineage = "Modular_Actions"
+docs = "Adaptive response and custom alert action runs."
+complete = true
+tags = ["modaction"]
+fields = ["action_mode", "action_status", "app", "duration", "component", "orig_rid", "orig_sid", "rid", "search_name", "action_name", "signature", "sid", "user"]
+citation = "https://help.splunk.com/en/splunk-enterprise/common-information-model/8.9/data-models/splunk-audit-logs"
+
+[[datamodels]]
+name = "Splunk_Audit.Modular_Action_Invocations"
+model = "Splunk_Audit"
+prefix = "Modular_Actions"
+lineage = "Modular_Actions.Modular_Action_Invocations"
+docs = "Invocations of a modular action (tag=invocation)."
+complete = true
+fields = []
+citation = "https://help.splunk.com/en/splunk-enterprise/common-information-model/8.9/data-models/splunk-audit-logs"
+
+[[datamodels]]
+name = "Splunk_Audit.Scheduler_Activity"
+model = "Splunk_Audit"
+prefix = "Scheduler_Activity"
+lineage = "Scheduler_Activity"
+docs = "Scheduled search runs (Splunk audit)."
+complete = true
+fields = ["app", "host", "savedsearch_name", "sid", "source", "sourcetype", "splunk_server", "status", "user"]
+citation = "https://help.splunk.com/en/splunk-enterprise/common-information-model/8.9/data-models/splunk-audit-logs"
+
+[[datamodels]]
+name = "Splunk_Audit.Search_Activity"
+model = "Splunk_Audit"
+prefix = "Search_Activity"
+lineage = "Search_Activity"
+docs = "Searches users and the scheduler ran (Splunk audit)."
+complete = true
+fields = ["host", "info", "search", "search_et", "search_lt", "search_type", "source", "sourcetype", "user", "user_bunit", "user_category", "user_priority"]
+citation = "https://help.splunk.com/en/splunk-enterprise/common-information-model/8.9/data-models/splunk-audit-logs"
+
+[[datamodels]]
+name = "Splunk_Audit.View_Activity"
+model = "Splunk_Audit"
+prefix = "View_Activity"
+lineage = "View_Activity"
+docs = "Dashboard and view loads (Splunk audit)."
+complete = true
+fields = ["app", "spent", "uri", "user", "view"]
+citation = "https://help.splunk.com/en/splunk-enterprise/common-information-model/8.9/data-models/splunk-audit-logs"
+
+[[datamodels]]
+name = "Splunk_Audit.Web_Service_Errors"
+model = "Splunk_Audit"
+prefix = "Web_Service_Errors"
+lineage = "Web_Service_Errors"
+docs = "splunkd web service errors (Splunk audit)."
+complete = true
+fields = ["host", "source", "sourcetype", "event_id"]
+citation = "https://help.splunk.com/en/splunk-enterprise/common-information-model/8.9/data-models/splunk-audit-logs"
+
+# Assets_And_Identities: typed from the ES 8.9 manual, data model reference for dashboards
+[[datamodels]]
+name = "Assets_And_Identities.All_Assets"
+model = "Assets_And_Identities"
+prefix = "All_Assets"
+lineage = "All_Assets"
+docs = "Enterprise Security asset inventory."
+complete = false
+fields = ["priority", "bunit", "category", "owner"]
+citation = "https://help.splunk.com/en/splunk-enterprise-security-8/administer/8.9/dashboards/data-model-reference-for-dashboards-in-splunk-enterprise-security"
+
+[[datamodels]]
+name = "Assets_And_Identities.All_Identities"
+model = "Assets_And_Identities"
+prefix = "All_Identities"
+lineage = "All_Identities"
+docs = "Enterprise Security identity inventory."
+complete = false
+fields = ["priority", "bunit", "category"]
+citation = "https://help.splunk.com/en/splunk-enterprise-security-8/administer/8.9/dashboards/data-model-reference-for-dashboards-in-splunk-enterprise-security"
+
+# Incident_Management: typed from the ES 8.9 manual, data model reference for dashboards
+[[datamodels]]
+name = "Incident_Management.Notable_Events"
+model = "Incident_Management"
+prefix = "Notable_Events"
+lineage = "Notable_Events"
+docs = "Enterprise Security notable events (findings)."
+complete = false
+fields = ["user", "src", "dest", "rule_name", "severity", "urgency", "security_domain", "status_label", "owner", "savedsearch_description"]
+citation = "https://help.splunk.com/en/splunk-enterprise-security-8/administer/8.9/dashboards/data-model-reference-for-dashboards-in-splunk-enterprise-security"

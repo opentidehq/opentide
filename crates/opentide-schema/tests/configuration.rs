@@ -1536,6 +1536,79 @@ fn a_log_source_without_legacy_keys_reads() {
 }
 
 #[test]
+fn a_graylog_log_source_lists_columns_of_the_graylog_types() {
+    // #4143: Graylog's OpenSearch field types.
+    use opentide_schema::configuration::models::{COLUMN_TYPES, VisibilityLogSource};
+    const TYPES: [&str; 12] = [
+        "boolean",
+        "byte",
+        "date",
+        "double",
+        "float",
+        "geo_point",
+        "integer",
+        "ip",
+        "keyword",
+        "long",
+        "short",
+        "text",
+    ];
+    let graylog = COLUMN_TYPES
+        .iter()
+        .find(|(system, _)| *system == "graylog")
+        .expect("graylog takes columns");
+    assert_eq!(graylog.1, TYPES);
+    let text = "name = \"Firewall\"\ndescription = \"d\"\nsystem = \"graylog\"\n\
+                [columns.fw_zone]\ntype = \"keyword\"\n\
+                [columns.fw_note]\ntype = \"text\"\n";
+    let source: VisibilityLogSource = read_model(text);
+    let columns: Vec<(&str, &str)> = source
+        .columns
+        .iter()
+        .flatten()
+        .map(|(name, column)| (name.as_str(), column.r#type.as_str()))
+        .collect();
+    assert_eq!(columns, [("fw_zone", "keyword"), ("fw_note", "text")]);
+    for kind in TYPES {
+        let text = format!(
+            "name = \"n\"\ndescription = \"d\"\nsystem = \"graylog\"\n[columns.f]\ntype = \"{kind}\"\n"
+        );
+        let (value, errors) = model_of::<VisibilityLogSource>(&text);
+        assert!(value.is_some() && errors.is_empty(), "{kind}: {errors:?}");
+    }
+    // A KQL or Elastic-only type is refused, naming the Graylog types.
+    for kind in ["string", "real", "wildcard", "number"] {
+        let text = format!(
+            "name = \"n\"\ndescription = \"d\"\nsystem = \"graylog\"\n[columns.f]\ntype = \"{kind}\"\n"
+        );
+        let (value, errors) = model_of::<VisibilityLogSource>(&text);
+        assert!(value.is_none(), "{kind}");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(
+            errors[0].message,
+            format!(
+                "column type \"{kind}\" is not a graylog type; use one of {}",
+                TYPES.join(", ")
+            )
+        );
+    }
+}
+
+#[test]
+fn columns_on_another_system_name_every_system_that_takes_them() {
+    use opentide_schema::configuration::models::VisibilityLogSource;
+    let (value, errors) = model_of::<VisibilityLogSource>(
+        "name = \"n\"\ndescription = \"d\"\nsystem = \"carbon\"\n[columns.f]\ntype = \"string\"\n",
+    );
+    assert!(value.is_none());
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0].message,
+        "`columns` does not apply to system \"carbon\"; it applies to a log source of sentinel, splunk, elastic, microsoft_defender, graylog"
+    );
+}
+
+#[test]
 fn sharing_s_top_level_holds_connector_arrays_only() {
     // #1614: `[[misp]]` and any other array of tables pass this check; any
     // other value is refused, `misp` by its own field's check.

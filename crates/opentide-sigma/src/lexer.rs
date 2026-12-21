@@ -618,11 +618,8 @@ impl<'s> Lexer<'s> {
                 }
                 last = Some(eol);
             }
-            pos = match self.at(eol) {
-                Some(b'\r') if self.at(eol + 1) == Some(b'\n') => eol + 2,
-                Some(_) => eol + 1,
-                None => self.n(),
-            };
+            // Past the line break: the `\n` of a `\r\n` is a blank line of its own.
+            pos = (eol + 1).min(self.n());
         }
         last
     }
@@ -955,4 +952,259 @@ pub(crate) fn read_quotes(body: &str, mut at: Option<&mut Vec<usize>>) -> String
         at.push(body.len());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{K, lex, split_condition};
+
+    /// The lexemes of `source`, each its kind and text.
+    fn lexed(source: &str) -> Vec<(K, &str)> {
+        lex(source)
+            .into_iter()
+            .map(|l| {
+                let range: std::ops::Range<usize> = l.range.into();
+                (
+                    K::from_raw(l.kind),
+                    source.get(range).unwrap_or("<not a char boundary>"),
+                )
+            })
+            .collect()
+    }
+
+    /// `split_condition`'s pieces of `text[..end]`, each its kind and text.
+    fn condition(text: &str, end: usize) -> Vec<(K, &str)> {
+        let mut out = Vec::new();
+        split_condition(&mut out, text.as_bytes(), 0, end);
+        out.into_iter()
+            .map(|l| {
+                let range: std::ops::Range<usize> = l.range.into();
+                (
+                    K::from_raw(l.kind),
+                    text.get(range).unwrap_or("<past the text>"),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_colon_without_a_blank_after_it_starts_a_plain_scalar() {
+        assert_eq!(
+            lexed("a: :x\n"),
+            [
+                (K::PLAIN, "a"),
+                (K::COLON, ":"),
+                (K::WHITESPACE, " "),
+                (K::PLAIN, ":x"),
+                (K::NEWLINE, "\n"),
+            ]
+        );
+        // In a flow collection, a quoted key's colon needs no blank.
+        assert_eq!(
+            lexed("{\"a\":b}\n"),
+            [
+                (K::L_BRACE, "{"),
+                (K::DQUOTED, "\"a\""),
+                (K::COLON, ":"),
+                (K::PLAIN, "b"),
+                (K::R_BRACE, "}"),
+                (K::NEWLINE, "\n"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_dash_is_an_entry_only_in_a_block_and_before_a_blank() {
+        assert_eq!(lexed("-x\n"), [(K::PLAIN, "-x"), (K::NEWLINE, "\n")]);
+        assert_eq!(
+            lexed("[- a]\n"),
+            [
+                (K::L_BRACK, "["),
+                (K::PLAIN, "- a"),
+                (K::R_BRACK, "]"),
+                (K::NEWLINE, "\n"),
+            ]
+        );
+        assert_eq!(
+            lexed("- a\n"),
+            [
+                (K::DASH, "-"),
+                (K::WHITESPACE, " "),
+                (K::PLAIN, "a"),
+                (K::NEWLINE, "\n"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_verbatim_tag_runs_to_its_closing_angle_bracket() {
+        assert_eq!(
+            lexed("a: !<tag:x> b\n"),
+            [
+                (K::PLAIN, "a"),
+                (K::COLON, ":"),
+                (K::WHITESPACE, " "),
+                (K::TAG, "!<tag:x>"),
+                (K::WHITESPACE, " "),
+                (K::PLAIN, "b"),
+                (K::NEWLINE, "\n"),
+            ]
+        );
+    }
+
+    /// The text of the one plain scalar after `a: `.
+    fn value(source: &str) -> Vec<(K, &str)> {
+        lexed(source).into_iter().skip(3).collect()
+    }
+
+    #[test]
+    fn a_plain_scalar_goes_on_over_indented_lines() {
+        assert_eq!(
+            value("a: b\n  c\n"),
+            [(K::PLAIN, "b\n  c"), (K::NEWLINE, "\n")]
+        );
+        // Blanks, a tab among them, at the end of the line.
+        assert_eq!(
+            value("a: b \t \n  c\n"),
+            [(K::PLAIN, "b \t \n  c"), (K::NEWLINE, "\n")]
+        );
+        // A blank line inside it.
+        assert_eq!(
+            value("a: b\n\n  c\n"),
+            [(K::PLAIN, "b\n\n  c"), (K::NEWLINE, "\n")]
+        );
+        // A tab after the indentation's spaces.
+        assert_eq!(
+            value("a: b\n \tc\n"),
+            [(K::PLAIN, "b\n \tc"), (K::NEWLINE, "\n")]
+        );
+        // A line indented by a tab alone is not indented: the scalar ends.
+        assert_eq!(
+            value("a: b\n\tc\n"),
+            [
+                (K::PLAIN, "b"),
+                (K::NEWLINE, "\n"),
+                (K::ERROR_TOKEN, "\t"),
+                (K::PLAIN, "c"),
+                (K::NEWLINE, "\n"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_document_marker_ends_a_block_scalar_at_the_margin() {
+        for (source, marker, kind) in [
+            ("--- |\nfoo\n---\nbar\n", "---", K::DOC_START),
+            ("--- |\nfoo\n...\nbar\n", "...", K::DOC_END),
+        ] {
+            assert_eq!(
+                lexed(source),
+                [
+                    (K::DOC_START, "---"),
+                    (K::WHITESPACE, " "),
+                    (K::BLOCK_HEADER, "|"),
+                    (K::NEWLINE, "\n"),
+                    (K::BLOCK_BODY, "foo"),
+                    (K::NEWLINE, "\n"),
+                    (kind, marker),
+                    (K::NEWLINE, "\n"),
+                    (K::PLAIN, "bar"),
+                    (K::NEWLINE, "\n"),
+                ],
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_block_body_is_indented_deeper_than_its_key() {
+        assert_eq!(
+            lexed("a: |\nb: 1\n"),
+            [
+                (K::PLAIN, "a"),
+                (K::COLON, ":"),
+                (K::WHITESPACE, " "),
+                (K::BLOCK_HEADER, "|"),
+                (K::NEWLINE, "\n"),
+                (K::PLAIN, "b"),
+                (K::COLON, ":"),
+                (K::WHITESPACE, " "),
+                (K::PLAIN, "1"),
+                (K::NEWLINE, "\n"),
+            ]
+        );
+        assert_eq!(
+            lexed("a: |\n b\n").get(4..),
+            Some(
+                [
+                    (K::NEWLINE, "\n"),
+                    (K::BLOCK_BODY, " b"),
+                    (K::NEWLINE, "\n")
+                ]
+                .as_slice()
+            )
+        );
+    }
+
+    #[test]
+    fn an_indentation_indicator_sets_the_bodys_indentation() {
+        assert_eq!(
+            lexed("--- |2\n  a\n b\n").get(4..6),
+            Some([(K::BLOCK_BODY, "  a"), (K::NEWLINE, "\n")].as_slice())
+        );
+        assert_eq!(
+            lexed("--- |1\n  a\n b\n").get(4..6),
+            Some([(K::BLOCK_BODY, "  a\n b"), (K::NEWLINE, "\n")].as_slice())
+        );
+    }
+
+    #[test]
+    fn three_dashes_or_dots_before_text_are_no_marker() {
+        for (source, body) in [
+            ("--- |\nfoo\n...x\n", "foo\n...x"),
+            ("--- |\nfoo\n---x\n", "foo\n---x"),
+        ] {
+            assert_eq!(
+                lexed(source).get(4..),
+                Some([(K::BLOCK_BODY, body), (K::NEWLINE, "\n")].as_slice()),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_block_body_reads_every_kind_of_line_break() {
+        for (source, body, last) in [
+            ("--- |\n a\n\r b\n", " a\n\r b", "\n"),
+            ("--- |\n a\r b\n", " a\r b", "\n"),
+            ("--- |\r\n a\r\n b\r\n", " a\r\n b", "\r\n"),
+        ] {
+            let lexemes = lexed(source);
+            assert_eq!(
+                lexemes.get(4..),
+                Some([(K::BLOCK_BODY, body), (K::NEWLINE, last)].as_slice()),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_condition_piece_stays_inside_its_scalar() {
+        // `}` would be junk, but it is past the end of the condition.
+        assert_eq!(condition("a!}", 2), [(K::NAME, "a"), (K::COND_JUNK, "!")]);
+        assert_eq!(condition("a<=", 2), [(K::NAME, "a"), (K::LT, "<")]);
+        assert_eq!(condition("a<=", 3), [(K::NAME, "a"), (K::LT_EQ, "<=")]);
+        // The `=` before a `<` is its own piece.
+        assert_eq!(
+            condition("a =<1", 5),
+            [
+                (K::NAME, "a"),
+                (K::WHITESPACE, " "),
+                (K::EQ, "="),
+                (K::LT, "<"),
+                (K::NAME, "1"),
+            ]
+        );
+        assert_eq!(condition(">=2", 3), [(K::GT_EQ, ">="), (K::NAME, "2")]);
+    }
 }

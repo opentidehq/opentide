@@ -8,6 +8,11 @@
 //! contradiction is only one if no `or` stands anywhere) collect while the walk goes and decide
 //! when it ends.
 //!
+//! A field path gets at most one hint: `s1ql_field_near_miss` (a near miss of a field of
+//! SentinelOne's catalogue) or `s1ql_ocsf_field` (a near miss of an OCSF attribute path, read on
+//! `opentide-ocsf`, for a path that is not under one of the catalogue's roots), both from
+//! `Walker::field`.
+//!
 //! Verus: out of scope (rule 5): the spec's rule profile mirrors what SentinelOne accepts
 
 use crate::Context;
@@ -603,6 +608,21 @@ impl Walker<'_> {
                 span: span(name.text_range()),
                 suggestion: Some(near.to_owned()),
             });
+        } else if !(accessed || joined)
+            && let Some(fixed) = ocsf_near_miss(name.text())
+        {
+            self.findings.push(Finding {
+                code: codes::S1QL_OCSF_FIELD,
+                severity: Severity::Hint,
+                message: format!(
+                    "`{}` is not an OCSF attribute path; did you mean `{fixed}`? (OCSF fixes its \
+                     attribute names, so a misspelling never matches an OCSF-normalised event; \
+                     other sources carry fields of their own, so this is a hint)",
+                    name.text()
+                ),
+                span: span(name.text_range()),
+                suggestion: Some(fixed),
+            });
         }
     }
 
@@ -922,7 +942,95 @@ fn near_miss_field(field: &ast::Field, name: &str, excluded: bool) -> Option<&'s
     if !name.contains(['.', ':']) && !is_field_position(field) {
         return None;
     }
+    // A guard: a path OCSF resolves is an OCSF-normalised event's field, never a typo of an EDR
+    // one. No pair of the current catalogues triggers it (the sweep of
+    // `a_field_has_one_finding_and_a_real_ocsf_path_is_no_sentinelone_near_miss` finds none), so
+    // it holds only if the catalogues change and that sweep fails. Read after the cheap
+    // rejections above: a lookup with no allocation.
+    opentide_ocsf::first_miss(name)?;
     nearest(name)
+}
+
+/// `s1ql_ocsf_field`: the OCSF attribute path `name` is a near miss of, when it is one.
+///
+/// SentinelOne AI SIEM keeps the OCSF attributes of a normalised event at the event root with no
+/// prefix, beside its own EDR fields and the producer's `unmapped.*`, so the root is not a closed
+/// namespace and only a near miss is a finding: `name` is a whole path (the caller has excluded an
+/// accessor and a hyphen join; no escape, no `:`), has a `.` (a one-segment name is a bare word
+/// or a comparison's left side, never reported here), does not start with the first segment of a
+/// catalogued field (those are [`near_miss_field`]'s), and the one segment OCSF's catalogue lacks
+/// ([`opentide_ocsf::first_miss`]) has a near miss under its parent whose replacement makes the
+/// whole path resolve. A scalar parent (`severity_id.foo`) and a miss that stays a miss further
+/// on have no finding.
+///
+/// The common names stop at the first three tests or at `first_miss`, none of which allocates;
+/// the near miss is computed after a miss only.
+///
+/// Verus: out of scope (rule 1): a near-miss check over OCSF's catalogue: no exact spec ("a good
+/// suggestion"), held by unit tests.
+fn ocsf_near_miss(name: &str) -> Option<String> {
+    if !name.contains('.') || name.contains([':', '\\']) || under_catalogued_root(name) {
+        return None;
+    }
+    let missed = opentide_ocsf::first_miss(name)?;
+    if missed == 0 && !root_in_reach(first_segment(name)) {
+        return None;
+    }
+    // The path with the missed segment replaced by its near miss (`None` under a scalar parent:
+    // `severity_id.foo` is no typo of anything), which must resolve whole.
+    let error = opentide_ocsf::resolve(name).err()?;
+    let fixed = error.suggestion?;
+    // `opentide_ocsf::near_miss` folds the case; the specification (1.2) counts the edits as
+    // written, like `s1ql_field_near_miss`: a segment in other case than the attribute's is as
+    // many edits as it has letters that differ.
+    let suggested = fixed.split('.').nth(error.segment_index)?;
+    let chars = if error.segment.is_ascii() {
+        error.segment.len()
+    } else {
+        error.segment.chars().count()
+    };
+    if !within(&error.segment, suggested, near_miss_edits(chars)) {
+        return None;
+    }
+    opentide_ocsf::resolve(&fixed).ok()?;
+    Some(fixed)
+}
+
+/// A pure rejection gate for a miss at the first segment: false only when no attribute of the
+/// event root is within `opentide_ocsf::near_miss`'s threshold of `segment`, so `near_miss` (and
+/// the `resolve` that calls it) would find nothing. No allocation.
+///
+/// `near_miss` measures the optimal string alignment distance of the lower-cased texts, one edit
+/// allowed, two from 16 bytes. The root attributes are ASCII and lower case, so for a segment
+/// that is ASCII with no upper-case letter the gate is exactly that (the same bound, the bytes'
+/// length as the screen, [`within`] over the same characters). A segment with an upper-case or
+/// non-ASCII character would need a lower-cased copy: it is never rejected, a superset (the
+/// caller then holds the edits as written, case-sensitively, so such a segment rarely survives).
+pub(crate) fn root_in_reach(segment: &str) -> bool {
+    static ROOTS: OnceLock<Vec<&'static str>> = OnceLock::new();
+    if !segment.is_ascii() || segment.bytes().any(|b| b.is_ascii_uppercase()) {
+        return true;
+    }
+    // The root attributes, shortest first.
+    let roots = ROOTS.get_or_init(|| {
+        let mut roots: Vec<&'static str> = opentide_ocsf::catalog()
+            .root_attributes()
+            .iter()
+            .map(String::as_str)
+            .collect();
+        roots.sort_by_key(|r| (r.len(), *r));
+        roots
+    });
+    let limit = near_miss_edits(segment.len());
+    let from = roots.partition_point(|r| r.len() < segment.len().saturating_sub(limit));
+    let to = roots.partition_point(|r| r.len() <= segment.len() + limit);
+    roots[from..to].iter().any(|r| within(r, segment, limit))
+}
+
+/// Whether the first segment of `path` is the first segment of a catalogued field (`src`, `osSrc`,
+/// `event`): a path SentinelOne's own schema owns, which OCSF's catalogue does not read.
+pub(crate) fn under_catalogued_root(path: &str) -> bool {
+    FieldIndex::cached().roots.contains_key(first_segment(path))
 }
 
 /// The catalogued field closest to `name` within [`near_miss_edits`] edits, by the rules of

@@ -1,6 +1,11 @@
 //! Hover, completion and signature help for S1QL: the fields, the functions, the operators and
 //! the `event.type` and `event.category` values of the catalogues, and the keywords.
 //!
+//! An uncatalogued field that is an OCSF attribute path (SentinelOne AI SIEM keeps a normalised
+//! event's OCSF attributes at the event root) gets the OCSF type on hover, and `<object>.` offers
+//! the object's attributes, from `opentide-ocsf`; a path under one of SentinelOne's own roots
+//! keeps the catalogue's.
+//!
 //! Every function reads the lexer's tokens, not the tree: the text being typed is rarely a
 //! query that parses, and a scan of the tokens does not recurse.
 //!
@@ -82,7 +87,9 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
                     function.summary
                 ));
             }
-            let field = catalog.field(text)?;
+            let Some(field) = catalog.field(text) else {
+                return ocsf_hover(text);
+            };
             Some(format!(
                 "**{}** ({})\n\n{}",
                 field.name, field.ty, field.summary
@@ -125,6 +132,54 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// The hover of an uncatalogued field that is an OCSF attribute path (`actor.user.name`,
+/// `severity_id`): SentinelOne AI SIEM keeps a normalised event's OCSF attributes at the event
+/// root. None for a path under one of SentinelOne's own roots (`src`, `event`, ...), which OCSF's
+/// catalogue does not read.
+fn ocsf_hover(path: &str) -> Option<String> {
+    if crate::check::under_catalogued_root(path) {
+        return None;
+    }
+    let resolved = opentide_ocsf::resolve(path).ok()?;
+    let mut text = format!(
+        "**{path}** ({}): OCSF {} attribute, {}.",
+        resolved.type_label(),
+        opentide_ocsf::catalog().version(),
+        resolved.attribute.caption
+    );
+    if resolved.free_form {
+        text.push_str(" Free-form: any child is allowed.");
+    }
+    Some(text)
+}
+
+/// The completions after `<object>.` of an OCSF attribute path being typed (`actor.`,
+/// `actor.us`): the attributes under the object, as whole paths. Empty when the word has no dot,
+/// starts with a dot or one of SentinelOne's own roots, or its parent is no OCSF object.
+fn ocsf_completions(word: &str) -> Vec<CompletionItem> {
+    let Some((parent, _)) = word.rsplit_once('.') else {
+        return Vec::new();
+    };
+    // An empty parent is a word that starts with the dot (`.`, `resources[*].`): no object, and
+    // `children("")` is the event root.
+    if parent.is_empty() || crate::check::under_catalogued_root(parent) {
+        return Vec::new();
+    }
+    opentide_ocsf::children(parent)
+        .into_iter()
+        .map(|attribute| {
+            let path = format!("{parent}.{}", attribute.name);
+            let resolved = opentide_ocsf::resolve(&path).ok();
+            let kind = match resolved.as_ref().map(|r| r.kind) {
+                Some(opentide_ocsf::ValueKind::Object(_)) => "module",
+                _ => "property",
+            };
+            let label = resolved.map(|r| r.type_label()).unwrap_or_default();
+            CompletionItem::new(path, kind).with_detail(format!("{} ({label})", attribute.caption))
+        })
+        .collect()
 }
 
 /// The hover of a string that is a value of `event.type` or `event.category`.
@@ -223,6 +278,18 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
         .is_some_and(|k| toks[k].0 == K::COMMENT && toks[k].2 < offset)
     {
         return Vec::new();
+    }
+    // After `<ocsf object>.`: the object's attributes, of a path that is no SentinelOne root.
+    let before = &source.as_bytes()[..offset];
+    // The byte after the last one that is no path character is a character boundary: the bytes of
+    // a multi-byte character are all above ASCII.
+    let word_start = before
+        .iter()
+        .rposition(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.')))
+        .map_or(0, |at| at + 1);
+    let ocsf = ocsf_completions(source.get(word_start..offset).unwrap_or_default());
+    if !ocsf.is_empty() {
+        return ocsf;
     }
     let mut items: Vec<CompletionItem> = catalog
         .fields
@@ -502,5 +569,96 @@ mod tests {
         assert_eq!(parameters(2, 2), ["arg1", "arg2"]);
         assert_eq!(parameters(0, 0), Vec::<String>::new());
         assert_eq!(arguments(1, 1), "arg1");
+    }
+
+    #[test]
+    fn hover_names_an_ocsf_attribute_path_that_is_no_sentinelone_field() {
+        assert_eq!(
+            hover("actor.user.name = 1", 3).as_deref(),
+            Some("**actor.user.name** (string): OCSF 1.10.0 attribute, Name.")
+        );
+        assert_eq!(
+            hover("severity_id = 5", 3).as_deref(),
+            Some("**severity_id** (integer): OCSF 1.10.0 attribute, Severity ID.")
+        );
+        assert_eq!(
+            hover("src_endpoint.ip = 1", 3).as_deref(),
+            Some("**src_endpoint.ip** (string (ip_t)): OCSF 1.10.0 attribute, IP Address.")
+        );
+        assert_eq!(
+            hover("unmapped.x.y = 1", 3).as_deref(),
+            Some(
+                "**unmapped.x.y** (json): OCSF 1.10.0 attribute, Unmapped Data. Free-form: any \
+                 child is allowed."
+            )
+        );
+        // A path OCSF lacks, and a name under SentinelOne's own roots, keep the catalogue's.
+        assert!(hover("actor.usr.name = 1", 3).is_none());
+        assert!(hover("src.process.nmae = 1", 3).is_none());
+        assert!(hover("url.path = 1", 1).is_none());
+        let text = hover("src.process.name = 1", 3).expect("hover");
+        assert!(text.starts_with("**src.process.name** (string)"), "{text}");
+        // `message` is both: the catalogue's reading wins.
+        let text = hover("message = 'x'", 1).expect("hover");
+        assert!(!text.contains("OCSF"), "{text}");
+    }
+
+    #[test]
+    fn completion_after_an_ocsf_object_offers_its_attributes_as_whole_paths() {
+        let children = opentide_ocsf::children("actor");
+        let items = completions("actor.", 6);
+        assert_eq!(items.len(), children.len());
+        for (item, attribute) in items.iter().zip(&children) {
+            assert_eq!(item.label, format!("actor.{}", attribute.name));
+        }
+        let user = items
+            .iter()
+            .find(|i| i.label == "actor.user")
+            .expect("user");
+        assert_eq!(user.kind, "module");
+        assert_eq!(user.detail.as_deref(), Some("User (object (user))"));
+        let name = completions("actor.user.", 11);
+        let name = name
+            .iter()
+            .find(|i| i.label == "actor.user.name")
+            .expect("name");
+        assert_eq!(name.kind, "property");
+        assert_eq!(name.detail.as_deref(), Some("Name (string)"));
+        // Partly typed, and inside a query.
+        let typed = completions("a = 1 and actor.us", 18);
+        assert_eq!(typed.len(), children.len());
+        assert!(typed.iter().all(|i| i.label.starts_with("actor.")));
+        // After a non-ASCII character the word still starts after it.
+        assert_eq!(completions("é actor.", 9).len(), children.len());
+    }
+
+    #[test]
+    fn completion_after_a_sentinelone_root_or_a_non_object_is_the_usual_list() {
+        let usual = completions("", 0);
+        assert!(usual.iter().any(|i| i.label == "src.process.name"));
+        // A SentinelOne root, a scalar, a free-form attribute, a word with no dot, a path OCSF
+        // lacks: no OCSF attributes, the same list as anywhere else.
+        for source in [
+            "src.",
+            "url.",
+            "severity_id.",
+            "unmapped.",
+            "act",
+            "nothing.",
+            "1.",
+        ] {
+            assert_eq!(completions(source, source.len()), usual, "{source:?}");
+        }
+        // A word that starts with the dot has no parent object: not the event root's attributes.
+        for source in [".", "a = .", "resources[*].", "observables[*].na"] {
+            assert_eq!(completions(source, source.len()), usual, "{source:?}");
+        }
+        // An underscore is part of an attribute's name.
+        let endpoint = completions("src_endpoint.", 13);
+        assert_eq!(
+            endpoint.len(),
+            opentide_ocsf::children("src_endpoint").len()
+        );
+        assert!(endpoint.iter().any(|i| i.label == "src_endpoint.ip"));
     }
 }

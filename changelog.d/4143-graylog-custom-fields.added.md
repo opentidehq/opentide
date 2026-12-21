@@ -1,0 +1,6 @@
+- **Declare the custom fields of your Graylog messages in `visibility.toml`** ([#4143](https://github.com/opentidehq/opentide/issues/4143)). A `graylog` log source takes `columns`, as the Sentinel, Splunk and Elastic ones do, so the Graylog Schema check no longer flags fields your pipelines write.
+  - `columns` on a `graylog` log source no longer fails validation. A field takes a `type` (`boolean`, `byte`, `date`, `double`, `float`, `geo_point`, `integer`, `ip`, `keyword`, `long`, `short` or `text`) and an optional `description`. The log source's `name` is free, such as the stream it fills: a Graylog query names no dataset, so it is not checked against queries.
+  - `graylog_schema_field` is not reported for a declared field. The match is exact and case-sensitive: declaring `Source_IP` does not silence a near miss on `source_ip`.
+  - `graylog_analyzed_field` follows the declared type: `text` is analysed, any other type is not, even where the Graylog Schema types that name as `text`. `message` and `full_message` stay analysed.
+  - Hover shows a declared field with its type, log source and description, in place of a schema field of the same name; completion offers it once.
+  - Applies in `opentide validate`, `opentide validate query`, `opentide lint`, the editor (`opentide lsp start` reads `visibility.toml` again when it changes) and `opentide tui`.

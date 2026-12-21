@@ -511,6 +511,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`s1ql_literal_backslash`](#s1ql_literal_backslash) | A single backslash in an S1QL string literal that is not a `matches` pattern: the engine reads a backslash as an escape and drops it, so the value is not the path written. Double it, or use a raw string `r'…'`. |
 | [`s1ql_not_star`](#s1ql_not_star) | `field != *` in an S1QL query, which SentinelOne refuses (HTTP 400): absence is `!(field = *)`. |
 | [`s1ql_null_comparison`](#s1ql_null_comparison) | `field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`. |
+| [`s1ql_ocsf_field`](#s1ql_ocsf_field) | A field path in an S1QL query is not an OCSF attribute path but is one edit from one: OCSF fixes its attribute names, so a misspelling never matches an OCSF-normalised event. |
 | [`s1ql_parse_error`](#s1ql_parse_error) | The S1QL query does not parse: an unbalanced bracket or parenthesis, a dangling operator, an empty group, a comparison with no right side, a list that holds a non-literal, an operator modifier the operator does not take, an unterminated string, a digit-led word that is not a number, or `->`. |
 | [`s1ql_pipe_in_rule`](#s1ql_pipe_in_rule) | A SentinelOne rule body holds a single `|`: a rule body is one filter expression, and the console refuses a pipeline (`Don't understand [|]`). |
 | [`s1ql_regex_backslash`](#s1ql_regex_backslash) | A single backslash in the pattern of an S1QL `matches`: the string drops it before the regex sees it (`\d` reaches the regex as `d`). Error before a letter, a digit, a regex operator or at the end; warning before a dot or other punctuation. Double the backslash. |
@@ -2872,7 +2873,7 @@ An `@ocsf.*` attribute is not an attribute of the Open Cybersecurity Schema Fram
 
 Severity: warning. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
 
-Datadog Cloud SIEM puts an OCSF event under the dedicated `ocsf` attribute (`@ocsf.src_endpoint.ip`). Every name below it is OCSF's: an attribute of an event class at the root, then the attributes of the object each one holds (`src_endpoint` is a `network_endpoint`, which has `ip`, `port`, `hostname`). The engine checks each segment against the schema (OCSF 1.10: every class, object and attribute) and, when the segment is one or two edits from a real one, names it. An array is addressed without an index (`@ocsf.evidences.actor.user.name`), and anything under `@ocsf.unmapped` is the producer's own, so it is not checked. A path that Datadog's own integrations write is not reported even where OCSF lacks it (the `tmp_*` scratch attributes, `@ocsf.metadata.environment.*`): a query on it matches. A warning, not an error, because an integration may add a field the schema does not have.
+Datadog Cloud SIEM puts an OCSF event under the dedicated `ocsf` attribute (`@ocsf.src_endpoint.ip`). Every name below it is OCSF's: an attribute of an event class at the root, then the attributes of the object each one holds (`src_endpoint` is a `network_endpoint`, which has `ip`, `port`, `hostname`). The engine checks each segment against the schema (OCSF 1.10: every class, object and attribute, with the Windows, Linux and macOS extensions' registry classes, objects and attributes such as `@ocsf.reg_key.path` and `@ocsf.process.euid`; a vendor's own extension is not in it) and, when the segment is one or two edits from a real one, names it. An array is addressed without an index (`@ocsf.evidences.actor.user.name`), and anything under `@ocsf.unmapped` is the producer's own, so it is not checked. A path that Datadog's own integrations write is not reported even where OCSF lacks it (the `tmp_*` scratch attributes, `@ocsf.metadata.environment.*`): a query on it matches. A warning, not an error, because an integration may add a field the schema does not have.
 
 ### Example
 
@@ -2890,7 +2891,7 @@ A literal compared with an OCSF enum attribute (`@ocsf.class_uid`, `@ocsf.severi
 
 Severity: warning. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
 
-An OCSF `*_id` attribute holds one number of a fixed list (`severity_id`: 0 to 6 and 99; `class_uid`: the uid of an event class, `3002` for Authentication; `type_uid`: `class_uid * 100 + activity_id`). A rule does not name the class it reads, so at the event root a value is reported only when no class has it. The name attributes whose list is closed (`@ocsf.class_name`, `@ocsf.category_name`) take the captions OCSF gives, compared without regard to case; the others (`@ocsf.severity`, `@ocsf.status`) carry a producer's own label when the id is 99 (Other), so they are not checked. A wildcard (`@ocsf.class_uid:30*`), a comparison (`>=4`) and a range (`[4 TO 6]`) are not checked.
+An OCSF `*_id` attribute holds one number of a fixed list (`severity_id`: 0 to 6 and 99; `class_uid`: the uid of an event class, `3002` for Authentication; `type_uid`: `class_uid * 100 + activity_id`). A rule does not name the class it reads, so at the event root a value is reported only when no class has it. The name attributes whose list is closed (`@ocsf.class_name`, `@ocsf.category_name`) take the captions OCSF gives, compared without regard to case; the others (`@ocsf.severity`, `@ocsf.status`) carry a producer's own label when the id is 99 (Other), so they are not checked. A Windows, Linux or macOS extension's class is numbered from 100000 (`@ocsf.class_uid:201001` is Windows' Registry Key Activity) and is checked like a core one, so `@ocsf.class_uid:201099` is reported. The uids of a vendor's own extension (a `class_uid` from 400000, a `type_uid` from 40000000, a `category_uid` from 30) are not checked: OCSF's catalog does not hold them. A wildcard (`@ocsf.class_uid:30*`), a comparison (`>=4`) and a range (`[4 TO 6]`) are not checked.
 
 ### Example
 
@@ -6382,7 +6383,7 @@ Set `streams` on the block, or default `streams` on the tenant's `[tenants.setup
 
 A regex, wildcard or range applies to Graylog's analysed message field.
 
-Severity: warning. Reported by the analysis engine on a Graylog query (graylog-1.0, Query diagnostics): the `query` of a `graylog` block and `.lucene` files under `--platform graylog`, in `opentide validate`, `opentide validate query`, `opentide lint`, the editor and `opentide tui`. `message`, `full_message` and the Graylog Schema's `text/standard` fields (`http_url_analyzed`, `http_user_agent_analyzed`) are tokenised and lower-cased, so a regex or wildcard matches single tokens, never the whole value.
+Severity: warning. Reported by the analysis engine on a Graylog query (graylog-1.0, Query diagnostics): the `query` of a `graylog` block and `.lucene` files under `--platform graylog`, in `opentide validate`, `opentide validate query`, `opentide lint`, the editor and `opentide tui`. `message`, `full_message` and the Graylog Schema's `text/standard` fields (`http_url_analyzed`, `http_user_agent_analyzed`) are tokenised and lower-cased, so a regex or wildcard matches single tokens, never the whole value. A field declared in the `columns` of a `graylog` log source in `visibility.toml` takes its declared type instead: `text` is analysed, any other type is not, even when the schema types that name as `text` (see [Columns](../usage/configuration.md#columns)); `message` and `full_message` stay analysed.
 
 ### Example
 
@@ -6886,7 +6887,7 @@ Fix the key the finding names: with `cron`, also set `window` (`schedule: {cron:
 
 A field in a Graylog query is one letter away from a field of the Graylog Schema, or the field in another case, and is not that field.
 
-Severity: warning. Reported by the analysis engine on a Graylog query (graylog-1.0, Query diagnostics): the `query` of a `graylog` block and `.lucene` files under `--platform graylog`, in `opentide validate`, `opentide validate query`, `opentide lint`, the editor and `opentide tui`, at the field name, with the schema field it is close to as the suggestion. Graylog Illuminate normalises log sources to the Graylog Schema, so a misspelt schema field matches nothing. The schema is open: a name far from every schema field is a custom field and is not reported, and neither are Graylog's built-in message fields, `_exists_` or a name with a wildcard. A name is a near miss when it is the schema field in another case, or one edit from it (a swapped pair is one edit), and is not likely a field of its own: a plural or singular of the field (`source_ips`), the field without or with an underscore (`username`), the HTTP header's spelling `http_referer`, a digit added or changed, and a letter added, removed or replaced in a word of four letters or fewer (`event_id` beside `event_uid`) are not reported. This is the offline counterpart of `graylog_unknown_field`, which the tenant reports when no index maps the field.
+Severity: warning. Reported by the analysis engine on a Graylog query (graylog-1.0, Query diagnostics): the `query` of a `graylog` block and `.lucene` files under `--platform graylog`, in `opentide validate`, `opentide validate query`, `opentide lint`, the editor and `opentide tui`, at the field name, with the schema field it is close to as the suggestion. Graylog Illuminate normalises log sources to the Graylog Schema, so a misspelt schema field matches nothing. The schema is open: a name far from every schema field is a custom field and is not reported, and neither are Graylog's built-in message fields, `_exists_` or a name with a wildcard. A name is a near miss when it is the schema field in another case, or one edit from it (a swapped pair is one edit), and is not likely a field of its own: a plural or singular of the field (`source_ips`), the field without or with an underscore (`username`), the HTTP header's spelling `http_referer`, a digit added or changed, and a letter added, removed or replaced in a word of four letters or fewer (`event_id` beside `event_uid`) are not reported. A field declared in the `columns` of a `graylog` log source in `visibility.toml` is not reported, whatever its spelling relative to the schema (the match is exact and case-sensitive); see [Columns](../usage/configuration.md#columns). This is the offline counterpart of `graylog_unknown_field`, which the tenant reports when no index maps the field.
 
 ### Example
 
@@ -6902,7 +6903,7 @@ configurations:
 
 ### How to fix
 
-Use the suggested field (`source_ip:10.0.0.1`). If the name is right and your messages hold it, it is a custom field that happens to sit one edit from a schema field; the check cannot tell it from a typo, so rename it or accept the warning. The values of the GIM fields (`gim_event_category`, `gim_event_type`) are not checked.
+Use the suggested field (`source_ip:10.0.0.1`). If the name is right and your messages hold it, it is a custom field that happens to sit one edit from a schema field: declare it in the `columns` of a `graylog` log source in `.opentide/configurations/visibility.toml` (`soruce_ip = { type = "ip" }`), and the check leaves it alone. The values of the GIM fields (`gim_event_category`, `gim_event_type`) are not checked.
 
 ## graylog_tenant_unauthorized
 
@@ -9690,6 +9691,24 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
+
+## s1ql_ocsf_field
+
+A field path in an S1QL query is not an OCSF attribute path but is one edit from one: OCSF fixes its attribute names, so a misspelling never matches an OCSF-normalised event.
+
+Severity: hint. Reported by the analysis engine on an S1QL 2.0 query (profile `rule`): on a `sentinel_one` block's `single_event.query` and `sub_queries[].query` in `opentide validate` and the editor, and on a `.s1ql` file. A hint never fails a run.
+
+SentinelOne AI SIEM normalises third-party data to the Open Cybersecurity Schema Framework and stores the OCSF attributes at the event root, with no prefix (`actor.user.name`, `severity_id`, `src_endpoint.ip`), next to SentinelOne's own fields and the producer's `unmapped.*`. That root is shared, so its namespace is open and a path OCSF does not know is not reported for that alone. The hint is for the near miss only: a path of two or more segments, not under a root SentinelOne's own fields use (`src`, `tgt`, `event`, `url`, ...), in which one segment is one edit (two from 16 characters, counted as written, case significant) from an attribute of OCSF 1.10 at that place (the event root for the first segment, otherwise the attributes of the object above it), and which resolves whole once corrected. A one-segment name, a path below a plain value (`severity_id.foo`), a path with an accessor, an escape, a hyphen join or a `:`, and a path far from every attribute get no hint. A path under SentinelOne's own roots that is near a catalogued field is `s1ql_field_near_miss` instead; a field has one finding.
+
+### Example
+
+```text illustrative
+actor.usr.name = 'alice'
+```
+
+### How to fix
+
+Write the attribute the hint names (`actor.user.name`). If the field is the producer's own, it is not an OCSF attribute: leave it, or write it under `unmapped.` where the data source puts its own fields.
 
 ## s1ql_parse_error
 

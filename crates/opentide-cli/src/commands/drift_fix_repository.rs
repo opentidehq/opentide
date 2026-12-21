@@ -1424,6 +1424,18 @@ mod tests {
             sent.0.get(&0),
             Some(&Some(std::collections::BTreeSet::new()))
         );
+        // A Splunk rule's deploy asks too; a rule of a platform that sends
+        // nothing with it does not.
+        let findings = [
+            finding(drift::RULE, SPLUNK, "prod", RULE_A, "drifted"),
+            finding(drift::RULE, "sentinel", "prod", RULE_A, "drifted"),
+        ];
+        let fixes = [
+            fix(0, Action::Deploy, Resolved::Planned),
+            fix(1, Action::Deploy, Resolved::Planned),
+        ];
+        let sent = sent_with(&cx, &findings, &fixes, &staged).unwrap();
+        assert_eq!(sent.0.keys().copied().collect::<Vec<_>>(), [0]);
         // Only a Sysdig rule or membership, or a Splunk rule, sends other
         // objects: a planned deploy of another platform's rule, or of a
         // Sysdig object that is neither, asks nothing.

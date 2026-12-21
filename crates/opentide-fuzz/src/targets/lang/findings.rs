@@ -9,7 +9,8 @@
 //! broken answer. Kibana KQL's own are `super::kuery`'s. YARA's also tie its
 //! editing requests to each other and to `yara-x-parser`'s tree (#3602), and
 //! CQL's its event warnings to the catalog and its function names to the lexer
-//! (#3603).
+//! (#3603), and Falco's fields to its tokens and its list expansion to the
+//! parse of the expanded text (#4167).
 
 use opentide_analysis::{AnalyzeResponse, HighlightToken, LanguageId};
 
@@ -20,6 +21,7 @@ mod datadog;
 mod eql;
 mod esql;
 mod exabeam;
+mod falco;
 mod kql;
 mod lucene;
 mod spl;
@@ -38,6 +40,7 @@ pub fn exercise(language: LanguageId, text: &str, response: &AnalyzeResponse, se
         LanguageId::Spl => spl::exercise(text, &response.diagnostics, &response.tokens),
         LanguageId::Lucene => lucene::exercise(text, &response.tokens),
         LanguageId::Exabeam => exabeam::exercise(text, &response.tokens),
+        LanguageId::Falco => falco::exercise(text, &response.tokens),
         LanguageId::Yaral => yaral::exercise(text, &response.diagnostics),
         // Each name of a larger text costs a parse a request: such a text is a
         // corpus file the sampled lines hold.

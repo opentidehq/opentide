@@ -1134,6 +1134,14 @@ fn the_validate_check_reports_each_fault_and_the_position_of_a_syntax_error() {
         assert_eq!(fault.span, issue.span);
         assert!(fault.span.is_some());
     }
+    // The text alone: the same faults, and none for a valid text.
+    let faults = Check.check_text("default = \"x\"\nmode = 1\n", &[]);
+    assert_eq!(faults.len(), 2);
+    for (fault, issue) in faults.iter().zip(&expected.issues) {
+        assert_eq!(fault.message, issue.message);
+        assert_eq!(fault.span, issue.span);
+    }
+    assert!(Check.check_text("default = \"report\"\n", &[]).is_empty());
     // A syntax error carries the position TOML names.
     fs.write(format!("/ws/{FILE}"), "a = \n");
     let faults = Check.check(&fs, &[root.join(".opentide/configurations")], &[]);

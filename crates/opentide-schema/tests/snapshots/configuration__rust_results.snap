@@ -2888,7 +2888,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "columns"
       ],
       "file_path": "/w/.opentide/configurations/visibility.toml",
-      "message": "`columns` does not apply to system \"carbon\"; it applies to a log source of sentinel, splunk, elastic, microsoft_defender",
+      "message": "`columns` does not apply to system \"carbon\"; it applies to a log source of sentinel, splunk, elastic, microsoft_defender, graylog",
       "severity": "error"
     }
   ],

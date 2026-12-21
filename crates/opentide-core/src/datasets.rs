@@ -12,6 +12,15 @@
 //!
 //! Declarations are per `system`, so a Splunk sourcetype never makes a
 //! Sentinel table known.
+//!
+//! A few systems declare *fields only* ([`FIELDS_ONLY_SYSTEMS`]): `graylog`
+//! log sources list `columns` (the fields a site's messages hold), but a
+//! Graylog Lucene query names no dataset, so nothing is checked against the
+//! log source's `name`. Those log sources have no [`DatasetKind`] and are not
+//! in [`DeclaredDatasets::names`], [`DeclaredDatasets::sources`] or
+//! [`DeclaredDatasets::status`]; their columns are read through
+//! [`DeclaredDatasets::declared_fields`] and
+//! [`DeclaredDatasets::declares_field`].
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -76,6 +85,11 @@ impl DatasetKind {
     }
 }
 
+/// The systems whose log sources declare fields only (`columns`): no dataset
+/// name is checked, so they have no [`DatasetKind`]
+/// ([`DeclaredDatasets::declared_fields`]).
+pub const FIELDS_ONLY_SYSTEMS: &[&str] = &["graylog"];
+
 /// What the workspace says about one name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Declaration {
@@ -139,6 +153,9 @@ pub enum VisibilityError {
 pub struct DeclaredDatasets {
     platforms: BTreeMap<String, Vec<String>>,
     sources: Vec<DeclaredSource>,
+    /// The log sources of [`FIELDS_ONLY_SYSTEMS`], in file order: kept apart so
+    /// that no dataset name of theirs is ever checked.
+    field_sources: Vec<DeclaredSource>,
 }
 
 /// A trimmed, non-empty string value of `key`.
@@ -176,7 +193,8 @@ impl DeclaredDatasets {
             let Some(system) = source.get("system").and_then(|v| v.as_str()) else {
                 continue;
             };
-            if DatasetKind::of_system(system).is_none() {
+            let fields_only = FIELDS_ONLY_SYSTEMS.contains(&system);
+            if DatasetKind::of_system(system).is_none() && !fields_only {
                 continue;
             }
             let Some(name) = string(source, "name") else {
@@ -197,12 +215,17 @@ impl DeclaredDatasets {
                     })
                 })
                 .collect();
-            out.push(DeclaredSource {
+            let source = DeclaredSource {
                 system: system.to_string(),
                 name,
                 description: string(source, "description"),
                 columns,
-            });
+            };
+            if fields_only {
+                out.field_sources.push(source);
+            } else {
+                out.push(source);
+            }
         }
         Ok(out)
     }
@@ -235,9 +258,29 @@ impl DeclaredDatasets {
         out
     }
 
-    /// Nothing declared for any platform.
+    /// Nothing declared for any platform: no dataset, and no field of a
+    /// fields-only system ([`FIELDS_ONLY_SYSTEMS`]).
     pub fn is_empty(&self) -> bool {
-        self.platforms.is_empty()
+        self.platforms.is_empty() && self.field_sources.is_empty()
+    }
+
+    /// The columns the log sources of `system`, a fields-only system
+    /// ([`FIELDS_ONLY_SYSTEMS`], `graylog`), list: `(log source name, column)`,
+    /// the log sources in file order and each one's columns in key order.
+    /// Nothing for any other system, whose columns are read
+    /// through [`DeclaredDatasets::sources`].
+    pub fn declared_fields(&self, system: &str) -> impl Iterator<Item = (&str, &DeclaredColumn)> {
+        self.field_sources
+            .iter()
+            .filter(move |s| s.system == system)
+            .flat_map(|s| s.columns.iter().map(move |c| (s.name.as_str(), c)))
+    }
+
+    /// Whether a log source of the fields-only `system` lists a column called
+    /// `name`. The match is exact and case-sensitive: Graylog (OpenSearch)
+    /// field names are, so `Source_IP` does not declare `source_ip`.
+    pub fn declares_field(&self, system: &str, name: &str) -> bool {
+        self.declared_fields(system).any(|(_, c)| c.name == name)
     }
 
     /// The names (and patterns) the log sources of `platform` declare.
@@ -1159,6 +1202,132 @@ system = "elastic"
         );
         let elastic: Vec<&DeclaredSource> = d.sources_with_columns("elastic").collect();
         assert_eq!(elastic[0].columns[0].name, "process.name");
+    }
+
+    const GRAYLOG: &str = r#"
+[[logsources]]
+name = "Firewall"
+description = "Perimeter firewall."
+system = "graylog"
+
+[logsources.columns]
+fw_zone = { type = "keyword", description = "Zone of the rule" }
+Source_IP = { type = "ip" }
+NotATable = "keyword"
+
+[[logsources]]
+name = "No columns"
+description = "x"
+system = "graylog"
+
+[[logsources]]
+description = "No name"
+system = "graylog"
+
+[logsources.columns]
+orphan = { type = "keyword" }
+
+[[logsources]]
+name = "Proxy"
+description = "x"
+system = "graylog"
+
+[logsources.columns]
+proxy_action = { type = "text" }
+
+[[logsources]]
+name = "Audit_CL"
+description = "x"
+system = "sentinel"
+
+[logsources.columns]
+Actor_s = { type = "string" }
+"#;
+
+    #[test]
+    fn graylog_columns_are_kept_in_log_source_then_key_order_and_nothing_else_changes() {
+        let d = DeclaredDatasets::from_visibility(GRAYLOG).unwrap();
+        let column = |name: &str, type_name: &str, description: Option<&str>| DeclaredColumn {
+            name: name.into(),
+            type_name: Some(type_name.into()),
+            description: description.map(Into::into),
+        };
+        let fields: Vec<(&str, &DeclaredColumn)> = d.declared_fields("graylog").collect();
+        assert_eq!(
+            fields,
+            [
+                ("Firewall", &column("Source_IP", "ip", None)),
+                (
+                    "Firewall",
+                    &column("fw_zone", "keyword", Some("Zone of the rule"))
+                ),
+                ("Proxy", &column("proxy_action", "text", None)),
+            ]
+        );
+        // No dataset of graylog: nothing the dataset checks read changes.
+        assert!(d.names("graylog").is_empty());
+        assert!(!d.declares("graylog"));
+        assert_eq!(d.status("graylog", "Firewall"), Declaration::Unchecked);
+        assert_eq!(d.sources("graylog").count(), 0);
+        assert_eq!(d.sources_with_columns("graylog").count(), 0);
+        // Another system's columns never appear under graylog, nor the reverse.
+        assert_eq!(d.declared_fields("sentinel").count(), 0);
+        assert!(!d.declares_field("graylog", "Actor_s"));
+        assert!(!d.declares_field("sentinel", "fw_zone"));
+        assert_eq!(d.names("sentinel"), ["Audit_CL"]);
+        assert_eq!(
+            d.sources_with_columns("sentinel").next().unwrap().columns[0].name,
+            "Actor_s"
+        );
+    }
+
+    #[test]
+    fn a_declared_field_matches_exactly_and_case_sensitively() {
+        let d = DeclaredDatasets::from_visibility(GRAYLOG).unwrap();
+        assert!(d.declares_field("graylog", "fw_zone"));
+        assert!(d.declares_field("graylog", "Source_IP"));
+        assert!(d.declares_field("graylog", "proxy_action"));
+        assert!(!d.declares_field("graylog", "source_ip"));
+        assert!(!d.declares_field("graylog", "FW_ZONE"));
+        assert!(!d.declares_field("graylog", "fw_zon"));
+        assert!(!d.declares_field("graylog", "fw_zone "));
+        assert!(!d.declares_field("graylog", ""));
+        // A column of a log source without a name, or a malformed one, is out.
+        assert!(!d.declares_field("graylog", "orphan"));
+        assert!(!d.declares_field("graylog", "NotATable"));
+        assert!(!d.declares_field("splunk", "fw_zone"));
+    }
+
+    #[test]
+    fn graylog_fields_alone_make_the_set_non_empty() {
+        assert!(
+            !DeclaredDatasets::from_visibility(GRAYLOG)
+                .unwrap()
+                .is_empty()
+        );
+        let only = DeclaredDatasets::from_visibility(
+            "[[logsources]]\nname = \"n\"\ndescription = \"x\"\nsystem = \"graylog\"\n\
+             [logsources.columns]\nf = { type = \"keyword\" }\n",
+        )
+        .unwrap();
+        assert!(!only.is_empty());
+        assert!(only.declares_field("graylog", "f"));
+        assert_ne!(only, DeclaredDatasets::default());
+        assert_eq!(only.clone(), only);
+        // A graylog log source with a name but no columns contributes nothing.
+        let bare = DeclaredDatasets::from_visibility(
+            "[[logsources]]\nname = \"n\"\ndescription = \"x\"\nsystem = \"graylog\"\n",
+        )
+        .unwrap();
+        assert_eq!(bare.declared_fields("graylog").count(), 0);
+        // A nameless one is skipped entirely.
+        let nameless = DeclaredDatasets::from_visibility(
+            "[[logsources]]\ndescription = \"x\"\nsystem = \"graylog\"\n\
+             [logsources.columns]\nf = { type = \"keyword\" }\n",
+        )
+        .unwrap();
+        assert!(nameless.is_empty());
+        assert!(DeclaredDatasets::from_names([("graylog", &["x"][..])]).is_empty());
     }
 
     #[test]

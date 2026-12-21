@@ -566,6 +566,18 @@ pub(super) fn tstats_command(p: &mut Parser<'_>) {
 #[cfg(test)]
 mod tests {
     use super::super::tests::render;
+    use super::dotted_name;
+
+    #[test]
+    fn a_dotted_name_starts_with_a_letter_and_holds_only_name_characters() {
+        assert!(dotted_name(".process_hash"));
+        assert!(dotted_name("._a.b1"));
+        // A letter first, then a character no name holds.
+        assert!(!dotted_name(".a-b"));
+        // Name characters only, but a digit first.
+        assert!(!dotted_name(".1a"));
+        assert!(!dotted_name("a.b"));
+    }
 
     #[test]
     fn stats_with_options_aliases_and_by() {

@@ -1286,6 +1286,13 @@ mod tests {
         }
     }
 
+    /// Each tenant has a pace of its own: two tenants never share a key.
+    #[test]
+    fn a_tenants_pace_key_is_its_own() {
+        assert_eq!(key_of("prod"), key_of("prod"));
+        assert_ne!(key_of("prod"), key_of("staging"));
+    }
+
     #[test]
     fn the_request_is_read_only_not_idempotent_and_waits_longer_than_the_server() {
         use crate::credentials::Mode;
