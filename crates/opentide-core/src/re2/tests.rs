@@ -626,3 +626,33 @@ fn a_property_is_any_a_category_or_a_script_the_host_knows() {
         assert!(!known(name), "{name:?}");
     }
 }
+
+/// RE2 takes no count with a leading zero: `{01}` is literal text there, so it is neither a
+/// repetition of a repetition nor counted; the output still writes it as `regex-syntax` reads it.
+#[test]
+fn a_count_with_a_leading_zero_is_no_repetition() {
+    for pattern in [
+        "a{01}+",
+        "a*{01}",
+        "a{1,01}+",
+        "a{00}*",
+        "a{0001}{3}",
+        "(a{500}){03}",
+    ] {
+        assert_eq!(yaral(pattern).as_deref(), Ok(pattern), "{pattern}");
+        assert_eq!(exabeam(pattern).as_deref(), Ok(pattern), "{pattern}");
+    }
+    // A zero alone, or after another digit, is a count.
+    for (pattern, refusal) in [
+        ("a{0}+", Refusal::PossessiveQuantifier),
+        // `{01}` is literal text, and `?+` after it is stacked.
+        ("a{01}?+", Refusal::PossessiveQuantifier),
+        ("a{10}*", Refusal::BadRepetition('*')),
+        ("a{1,0}{2}", Refusal::BadRepetition('{')),
+        ("a{1,1001}", Refusal::RepetitionTooLarge),
+        ("a{1001,}", Refusal::RepetitionTooLarge),
+    ] {
+        assert_eq!(yaral(pattern), Err(refusal), "{pattern}");
+        assert_eq!(exabeam(pattern), Err(refusal), "{pattern}");
+    }
+}

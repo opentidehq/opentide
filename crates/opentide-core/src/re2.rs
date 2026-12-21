@@ -1215,6 +1215,17 @@ fn counted(
         *last = 1;
         return Ok((i + 1, false));
     };
+    // RE2 takes no count with a leading zero (`{01}`, `{1,02}`): the braces are literals there,
+    // so they repeat nothing and are not repeated (the output is unchanged: `regex-syntax`
+    // reads the count).
+    if !hidden && leading_zero(chars, i, end) {
+        push_chars(out, chars, i, end);
+        proof! {
+            lemma_piece(Some(d), chars@, i as int, end as int, before, chars@.subrange(i as int, end as int));
+        }
+        *last = 1;
+        return Ok((end, false));
+    }
     if d.stacked && repeated && !hidden {
         return Err(Refusal::BadRepetition('{'));
     }
@@ -1256,6 +1267,31 @@ fn counted(
         i += 1;
     }
     Ok((i, true))
+}
+
+/// Whether a count in `chars[from..to]` (`{n}`, `{n,}`, `{n,m}`) starts with a `0` that another
+/// digit follows, which RE2 does not take for a count.
+#[verus_spec(
+    requires
+        to <= chars@.len(),
+)]
+fn leading_zero(chars: &[char], from: usize, to: usize) -> bool {
+    let mut k = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            to <= chars@.len(),
+        decreases to - k,
+    ))]
+    while k < to && to - k > 2 {
+        if (chars[k] == '{' || chars[k] == ',')
+            && chars[k + 1] == '0'
+            && chars[k + 2].is_ascii_digit()
+        {
+            return true;
+        }
+        k += 1;
+    }
+    false
 }
 
 /// A group opens: its enclosing group's products are set aside, the group's start at 1.
