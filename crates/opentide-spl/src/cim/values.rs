@@ -200,9 +200,14 @@ mod tests {
     use super::literal_after;
 
     /// The literal of `= value`, without its quotes; an opening quote alone is none.
+    ///
+    /// An opening quote alone is refused before its span is cut: read past it, the span would
+    /// run backwards (`cut`'s precondition, a debug assertion), and only `cut`'s empty answer for
+    /// a reversed span would turn it into `None` in a release build (#4165).
     #[test]
     fn a_lone_opening_quote_is_no_literal() {
-        assert_eq!(literal_after("= \"ab\"", 0, 7), Some((3, 5)));
+        let quoted = "= \"ab\"";
+        assert_eq!(literal_after(quoted, 0, quoted.len()), Some((3, 5)));
         assert_eq!(literal_after("=ab", 0, 3), Some((1, 3)));
         assert_eq!(literal_after("= \"", 0, 3), None);
         assert_eq!(literal_after("=\"", 0, 2), None);
