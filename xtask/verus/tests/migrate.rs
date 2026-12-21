@@ -947,3 +947,56 @@ fn a_hide_statement_keeps_its_function_in_verus() {
     assert!(!text.contains("proof! { hide"), "{text}");
     assert!(text.contains("fn g(x: u8) -> u8 {\n    hide(f);"), "{text}");
 }
+
+#[test]
+fn an_impl_of_ghost_items_with_attributes_stays_by_design() {
+    let migrated = run(concat!(
+        "pub struct Index<'a> {\n    text: &'a str,\n}\n\n",
+        "#[expect(clippy::elidable_lifetime_names, reason = \"Verus names it\")]\n",
+        "impl<'a> Index<'a> {\n    #[verifier::type_invariant]\n    spec fn wf(self) -> bool {\n        true\n    }\n\n",
+        "    pub closed spec fn text(&self) -> Seq<char> {\n        self.text@\n    }\n}\n",
+    ));
+    let finding = migrated
+        .findings
+        .iter()
+        .find(|f| f.what.starts_with("impl"))
+        .unwrap();
+    assert!(finding.by_design, "{finding:?}");
+    assert_eq!(finding.why, "an impl of ghost items alone");
+}
+
+#[test]
+fn an_impl_with_attributes_and_an_exec_fn_stays_and_is_reported() {
+    let migrated = run(concat!(
+        "pub struct Index<'a> {\n    text: &'a str,\n}\n\n",
+        "#[expect(clippy::elidable_lifetime_names, reason = \"Verus names it\")]\n",
+        "impl<'a> Index<'a> {\n    spec fn wf(self) -> bool {\n        true\n    }\n\n",
+        "    pub fn len(&self) -> usize {\n        self.text.len()\n    }\n}\n",
+    ));
+    let finding = migrated
+        .findings
+        .iter()
+        .find(|f| f.what.starts_with("impl"))
+        .unwrap();
+    assert!(!finding.by_design, "{finding:?}");
+    assert_eq!(finding.why, "an impl with attributes");
+}
+
+#[test]
+fn a_block_with_attributes_of_ghost_items_alone_stays_by_design() {
+    let text = format!(
+        "{PRELUDE}pub struct S;\n\n#[cfg(verus_keep_ghost)]\nverus! {{\n\n#[verifier::external_type_specification]\n#[verifier::external_body]\npub struct ExS(S);\n\npub open spec fn f() -> bool {{\n    true\n}}\n\n}} // verus!\n"
+    );
+    let migrated = migrate_source(&text).unwrap();
+    assert_eq!(migrated.findings.len(), 1, "{:?}", migrated.findings);
+    assert!(migrated.findings[0].by_design, "{:?}", migrated.findings);
+    let text = format!(
+        "{PRELUDE}#[cfg(verus_keep_ghost)]\nverus! {{\n\nfn g() -> u8 {{\n    1\n}}\n\n}} // verus!\n"
+    );
+    let migrated = migrate_source(&text).unwrap();
+    assert!(
+        migrated.findings.iter().any(|f| !f.by_design),
+        "{:?}",
+        migrated.findings
+    );
+}

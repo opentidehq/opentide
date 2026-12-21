@@ -302,12 +302,23 @@ fn report_refused(
 ) {
     for (item, why) in refused {
         let line = source.range(item).map_or(1, |r| source.line_of(r.start));
+        // A block of ghost items alone (`#[cfg(verus_keep_ghost)]` round an
+        // `external_type_specification`) moves nothing whatever its form.
+        let ghost = verus_syn::parse2::<verus_syn::File>(item.mac.tokens.clone())
+            .is_ok_and(|parsed| parsed.items.iter().all(convert::ghost_item));
         converter.findings.push(Finding {
             line,
             what: "a `verus!` block".into(),
-            why,
-            by_design: false,
+            why: if ghost {
+                format!("{why}, of ghost items alone")
+            } else {
+                why
+            },
+            by_design: ghost,
         });
+        if ghost {
+            continue;
+        }
         if let Ok(parsed) = verus_syn::parse2::<verus_syn::File>(item.mac.tokens.clone()) {
             for inner in &parsed.items {
                 converter.stay_refs.merge(Refs::of_item(inner));

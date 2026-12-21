@@ -813,6 +813,12 @@ impl<'a> Converter<'a> {
             .iter()
             .any(|a| !matches!(attr::classify(src, a), Kind::Doc))
         {
+            if ghost_impl(block) {
+                // Spec functions and type invariants (a `*SpecImpl` under
+                // `cfg(verus_keep_ghost)`, a lifetime named for Verus): ghost
+                // by nature, with whatever attributes they carry.
+                return self.stay(range, what, ("an impl of ghost items alone".into(), true));
+            }
             self.stay_refs.merge(Refs::of_impl(block));
             return self.stay(range, what, ("an impl with attributes".into(), false));
         }
@@ -985,6 +991,37 @@ pub fn first_trivia(trivia: &str) -> String {
 }
 
 /// An exec fn: not `spec`, `proof`, `broadcast` or published.
+/// Whether every item of `block` is a spec, proof or broadcast function:
+/// nothing in it runs, so it stays in `verus!` by design.
+pub fn ghost_impl(block: &ItemImpl) -> bool {
+    !block.items.is_empty()
+        && block.items.iter().all(|item| match item {
+            ImplItem::Fn(function) => require_exec(&function.sig).is_err(),
+            _ => false,
+        })
+}
+
+/// Whether `item` holds nothing that runs: a spec, proof or broadcast
+/// function, a specification of a type declared elsewhere, a broadcast
+/// group or `use`, or an impl of such functions.
+pub fn ghost_item(item: &Item) -> bool {
+    match item {
+        Item::Fn(function) => require_exec(&function.sig).is_err(),
+        Item::Struct(data) => {
+            !matches!(data.mode, verus_syn::DataMode::Default)
+                || data.attrs.iter().any(|a| {
+                    a.path()
+                        .segments
+                        .last()
+                        .is_some_and(|s| s.ident == "external_type_specification")
+                })
+        }
+        Item::Impl(block) => ghost_impl(block),
+        Item::BroadcastGroup(_) | Item::BroadcastUse(_) | Item::Use(_) => true,
+        _ => false,
+    }
+}
+
 fn require_exec(sig: &Signature) -> Result<(), Stay> {
     if !matches!(sig.mode, FnMode::Default) {
         return ghost("a spec, proof or axiom fn");
