@@ -109,7 +109,10 @@ mod tests {
     #[test]
     fn a_last_line_that_is_not_exactly_the_marker_is_none() {
         assert_eq!(description_uuid(&format!("opentide: {U}0")), None);
-        assert_eq!(description_uuid(&format!("opentide: {}", &U[..35])), None);
+        assert_eq!(
+            description_uuid("opentide: abcdef01-0000-4000-8003-00000000005"),
+            None
+        );
         assert_eq!(description_uuid(&format!("see opentide: {U}")), None);
         assert_eq!(description_uuid(&format!("opentide: {U} (copy)")), None);
         assert_eq!(description_uuid(&format!("opentide:{U}")), None);
