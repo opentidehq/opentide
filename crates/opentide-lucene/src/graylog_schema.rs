@@ -12,7 +12,7 @@
 //! A site's own fields are declared as `columns` of a `graylog` log source in
 //! `visibility.toml` (#4143, [`opentide_core::datasets`]): a declared name is
 //! never a near miss, its type decides whether it is analysed, and hover and
-//! completion document it ([`declared`]).
+//! completion document it (`declared`).
 //!
 //! Verus: out of scope (rule 1): a near-miss heuristic over the Graylog Schema: no exact spec ("a good suggestion"), held by unit tests and a list of real field names.
 
@@ -71,7 +71,7 @@ pub fn fields() -> &'static [Field] {
 }
 
 /// The schema field called `name`. The catalogue alone: the workspace's own
-/// fields are [`declared`].
+/// fields are `declared`.
 pub fn field(name: &str) -> Option<&'static Field> {
     fields().iter().find(|f| f.name == name)
 }
