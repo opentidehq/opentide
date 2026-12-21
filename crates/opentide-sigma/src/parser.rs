@@ -519,7 +519,8 @@ fn block_scalar(p: &mut P<'_>, m: Marker) {
 /// The text of a key scalar without its quotes.
 fn unquoted(text: &str) -> &str {
     match text.as_bytes().first() {
-        Some(b'\'' | b'"') if text.len() >= 2 => text.get(1..text.len() - 1).unwrap_or(text),
+        // A quoted key has both its quotes: a lone one is an unclosed string, never a key.
+        Some(b'\'' | b'"') => text.get(1..text.len() - 1).unwrap_or(text),
         _ => text,
     }
 }
@@ -1037,4 +1038,39 @@ fn aggregation(p: &mut P<'_>) {
         p.error("expected an aggregation function (`count`, `min`, `max`, `avg`, `sum`) or `near`");
     }
     p.complete(m, K::AGGREGATION);
+}
+
+#[cfg(test)]
+mod tests {
+    /// The messages of `source`'s syntax errors.
+    fn errors(source: &str) -> Vec<String> {
+        crate::debug_errors(source)
+            .into_iter()
+            .map(|e| e.message)
+            .collect()
+    }
+
+    #[test]
+    fn a_key_may_carry_properties_and_be_an_alias() {
+        assert_eq!(errors("&a b: c\n"), Vec::<String>::new());
+        assert_eq!(errors("&a !t b: c\n"), Vec::<String>::new());
+        assert_eq!(errors("&k a: 1\n*k : 2\n"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_block_keys_colon_is_on_its_line() {
+        assert_eq!(
+            errors("a\n: b\n"),
+            ["unexpected content after the document's value"]
+        );
+    }
+
+    #[test]
+    fn a_quoted_key_is_read_without_its_quotes() {
+        assert_eq!(super::unquoted("'a'"), "a");
+        assert_eq!(super::unquoted("\"a b\""), "a b");
+        assert_eq!(super::unquoted("''"), "");
+        assert_eq!(super::unquoted("'"), "'");
+        assert_eq!(super::unquoted("a"), "a");
+    }
 }

@@ -947,3 +947,212 @@ fn a_hide_statement_keeps_its_function_in_verus() {
     assert!(!text.contains("proof! { hide"), "{text}");
     assert!(text.contains("fn g(x: u8) -> u8 {\n    hide(f);"), "{text}");
 }
+
+/// An `unsafe`, an `extern` and an `async` fn each stay, each on its own; a tracked parameter
+/// and a tracked result each stay, each on its own.
+#[test]
+fn each_fn_qualifier_and_each_tracked_place_keeps_a_fn_in_verus() {
+    for (block, why) in [
+        (
+            "pub unsafe fn f() {}\n",
+            "an `unsafe`, `async` or `extern` fn",
+        ),
+        (
+            "pub extern \"C\" fn f() {}\n",
+            "an `unsafe`, `async` or `extern` fn",
+        ),
+        (
+            "pub async fn f() {}\n",
+            "an `unsafe`, `async` or `extern` fn",
+        ),
+        (
+            "pub fn f(tracked x: u8) {}\n",
+            "a tracked parameter or result",
+        ),
+        (
+            "pub fn f() -> (tracked r: u8) {\n    0\n}\n",
+            "a tracked parameter or result",
+        ),
+    ] {
+        let migrated = run(block);
+        assert_eq!(migrated.moved, 0, "{block}");
+        assert!(
+            migrated.findings.iter().any(|f| f.why == why),
+            "{block}: {:?}",
+            migrated.findings
+        );
+    }
+}
+
+/// A scratch crate under the system's temporary directory, removed when dropped.
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("verus-migrate-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"scratch\"\n").unwrap();
+        Self(dir)
+    }
+
+    fn write(&self, file: &str, text: &str) -> std::path::PathBuf {
+        let path = self.0.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn read(&self, file: &str) -> String {
+        std::fs::read_to_string(self.0.join(file)).unwrap()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `run` on files: a dry run writes nothing, the crate root not either; a run writes the
+/// migrated files and the hygiene attribute once in the crate root of the files whose loops
+/// moved; and it answers whether every item moved.
+#[test]
+fn run_writes_the_files_and_the_crate_root_unless_it_is_a_dry_run() {
+    let scratch = Scratch::new("run");
+    let looping = format!(
+        "{PRELUDE}verus! {{\n\npub fn count(n: usize) -> usize {{\n    let mut i = 0;\n    while i < n\n        invariant\n            i <= n,\n        decreases n - i,\n    {{\n        i += 1;\n    }}\n    i\n}}\n\n}} // verus!\n"
+    );
+    let staying = format!("{PRELUDE}verus! {{\n\npub unsafe fn g() {{}}\n\n}} // verus!\n");
+    let root = "pub mod a;\npub mod b;\npub mod c;\n";
+    scratch.write("src/lib.rs", root);
+    let files = vec![
+        scratch.write("src/a.rs", &looping),
+        scratch.write("src/b.rs", &looping),
+        scratch.write("src/c.rs", &staying),
+    ];
+    let args = |dry_run: bool| xtask_verus::migrate::MigrateArgs {
+        files: files.clone(),
+        world: Vec::new(),
+        dep: Vec::new(),
+        dry_run,
+        verbose: false,
+    };
+
+    // `g` stays: not every item moved.
+    assert!(!xtask_verus::migrate::run(&args(true)).unwrap());
+    assert_eq!(scratch.read("src/lib.rs"), root);
+    assert_eq!(scratch.read("src/a.rs"), looping);
+    assert_eq!(scratch.read("src/c.rs"), staying);
+
+    assert!(!xtask_verus::migrate::run(&args(false)).unwrap());
+    let lib = scratch.read("src/lib.rs");
+    assert_eq!(
+        lib,
+        format!("#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]\n\n{root}")
+    );
+    for file in ["src/a.rs", "src/b.rs"] {
+        let text = scratch.read(file);
+        assert!(
+            text.contains("verus_spec(invariant i <= n"),
+            "{file}: {text}"
+        );
+    }
+    assert_eq!(scratch.read("src/c.rs"), staying);
+
+    // Every item of the loop's file moves: `run` says so.
+    let scratch = Scratch::new("all");
+    scratch.write("src/lib.rs", "pub mod a;\n");
+    let only = scratch.write("src/a.rs", &looping);
+    let all = xtask_verus::migrate::MigrateArgs {
+        files: vec![only],
+        world: Vec::new(),
+        dep: Vec::new(),
+        dry_run: true,
+        verbose: false,
+    };
+    assert!(xtask_verus::migrate::run(&all).unwrap());
+}
+
+/// The attribute that goes with the move leaves nothing behind: on its own lines the lines go,
+/// newline included; before the item on its line, it goes with the blank after it.
+#[test]
+fn a_removed_attribute_leaves_no_blank_and_no_space() {
+    let body = "fn f(x: u8) {\n    proof {\n        assert(true);\n    }\n}\n";
+    let moved = "#[verus_verify]\nfn f(x: u8) {\n    proof! {\n        assert(true);\n    }\n}\n";
+    let attribute = "#[expect(clippy::semicolon_if_nothing_returned, reason = \"a proof block\")]";
+    assert_eq!(
+        out(&format!("{attribute}\n{body}fn g() {{}}\n")),
+        format!("{moved}#[verus_verify]\nfn g() {{}}\n")
+    );
+    assert_eq!(out(&format!("{attribute} {body}")), moved);
+    // Spaces after the attribute: its line still goes, spaces and all.
+    assert_eq!(
+        out(&format!("{attribute}   \n{body}fn g() {{}}\n")),
+        format!("{moved}#[verus_verify]\nfn g() {{}}\n")
+    );
+}
+
+/// A trait impl's method with a ghost parameter and a plain result stays: `with` does not
+/// support traits, whichever of the two is ghost.
+#[test]
+fn a_trait_method_with_only_a_ghost_parameter_stays() {
+    let why =
+        "a trait method with ghost parameters or a ghost result (`with` does not support traits)";
+    let migrated = run(
+        "struct V;\n\nimpl T for V {\n    fn f(&self, x: u8, Ghost(k): Ghost<int>) -> u8 {\n        x\n    }\n}\n",
+    );
+    let found: Vec<(&str, &str)> = migrated
+        .findings
+        .iter()
+        .map(|f| (f.what.as_str(), f.why.as_str()))
+        .collect();
+    assert_eq!(found, [("fn V::f", why)]);
+}
+
+/// An outer doc comment inside a contract keeps the fn in `verus!`, as an inner one does.
+#[test]
+fn an_outer_doc_comment_inside_a_contract_keeps_the_fn() {
+    let migrated = run(
+        "pub fn f(x: u8) -> (r: u8)\n    requires\n        /// the bound\n        x < 10,\n    ensures\n        r == x,\n{\n    x\n}\n",
+    );
+    assert_eq!(migrated.moved, 0, "{:?}", migrated.findings);
+    assert!(
+        migrated
+            .findings
+            .iter()
+            .any(|f| f.why == "a doc comment inside the contract"),
+        "{:?}",
+        migrated.findings
+    );
+}
+
+/// `--dep` decides which crates read a name: a crate that sees the callee's crate keeps its
+/// ghost-counter fn in `verus!`, one that sees no crate (an empty list) does not.
+#[test]
+fn run_reads_a_name_in_the_crates_its_dep_list_names() {
+    let scratch = Scratch::new("dep");
+    scratch.write("a/Cargo.toml", "[package]\nname = \"a\"\n");
+    scratch.write("b/Cargo.toml", "[package]\nname = \"b\"\n");
+    let callee = scratch.write(
+        "a/src/lib.rs",
+        &format!(
+            "{PRELUDE}verus! {{\n\nfn scan(x: u8, reads: &mut Ghost<int>) -> u8 {{\n    x\n}}\n\n}}\n"
+        ),
+    );
+    let world_file = scratch.write(
+        "b/src/lib.rs",
+        &format!(
+            "{PRELUDE}verus! {{\n\nfn other(x: u8, reads: &mut Ghost<int>) -> u8 {{\n    scan(x, reads)\n}}\n\n}}\n"
+        ),
+    );
+    let args = |b_sees: &str| xtask_verus::migrate::MigrateArgs {
+        files: vec![callee.clone()],
+        world: vec![world_file.clone()],
+        dep: vec!["a=".to_string(), format!("b={b_sees}")],
+        dry_run: true,
+        verbose: false,
+    };
+    assert!(!xtask_verus::migrate::run(&args("a")).unwrap());
+    assert!(xtask_verus::migrate::run(&args("")).unwrap());
+}

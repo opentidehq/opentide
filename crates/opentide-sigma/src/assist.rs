@@ -29,20 +29,15 @@ const LISTED: usize = 8;
 // The tree around an offset
 // ---------------------------------------------------------------------------------------------
 
-/// The token at byte `offset`: the one that starts at it, or, with `before`, the one that ends
-/// at it (where the cursor is just after a word). One descent, a scan of the children per level;
-/// no recursion, so a deep tree costs nothing a flat one does not.
-fn token_at(root: &SyntaxNode, offset: usize, before: bool) -> Option<SyntaxToken> {
+/// The token at byte `offset`: the one that holds the byte. One descent, a scan of the children
+/// per level; no recursion, so a deep tree costs nothing a flat one does not.
+fn token_at(root: &SyntaxNode, offset: usize) -> Option<SyntaxToken> {
     let at = TextSize::try_from(offset).ok()?;
     let mut node = root.clone();
     loop {
         let hit = node.children_with_tokens().find(|child| {
             let range = child.text_range();
-            if before {
-                range.start() < at && at <= range.end()
-            } else {
-                range.start() <= at && at < range.end()
-            }
+            range.start() <= at && at < range.end()
         })?;
         match hit {
             NodeOrToken::Token(token) => return Some(token),
@@ -136,7 +131,7 @@ fn path_of(entry: &SyntaxNode) -> String {
 #[must_use]
 pub fn hover(source: &str, offset: usize, dialect: Dialect) -> Option<String> {
     let (root, _) = parser::parse(source);
-    let token = token_at(&root, offset.min(source.len()), false)?;
+    let token = token_at(&root, offset.min(source.len()))?;
     let ctx = Ctx::new(dialect);
     let parent = token.parent()?;
     match (token.kind(), parent.kind()) {
@@ -601,9 +596,6 @@ impl Site<'_> {
         match path {
             [] if !dash => self.attribute_keys("", &[]),
             [] => Vec::new(),
-            [only] if only == section && self.kind != Document::Correlation => {
-                self.attribute_keys(&format!("{section}."), &[])
-            }
             [only, ..] if only == "condition" => self.condition(body),
             [first, second] if first == section && second == "condition" => self.condition(body),
             [first, identifier, ..]
@@ -915,4 +907,120 @@ fn patterns(names: &[String]) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Dialect, completions, hover};
+
+    const RULE: &str = "title: t\nstatus: test\nlogsource:\n  product: windows\n  service: security\ndetection:\n  sel1:\n    a: 1\n  sel2:\n    - a\n    - b\n  one:\n    - a\n  condition: sel1 or 1 of sel* or one\n";
+
+    fn hover_on(source: &str, needle: &str) -> Option<String> {
+        let at = source.find(needle)?;
+        hover(source, at + 1, Dialect::Standard)
+    }
+
+    fn labels(source: &str) -> Vec<String> {
+        completions(source, source.len(), Dialect::Standard)
+            .into_iter()
+            .map(|c| c.label)
+            .collect()
+    }
+
+    fn hovered(needle: &str) -> Option<String> {
+        hover_on(RULE, needle)
+    }
+
+    #[test]
+    fn an_attribute_lists_its_values_only_when_it_has_some() {
+        assert_eq!(
+            hovered("title").as_deref(),
+            Some(
+                "**`title`** · required · string\n\nA brief title that says what the rule detects (at most 256 characters)."
+            )
+        );
+        assert_eq!(
+            hovered("status").as_deref(),
+            Some(
+                "**`status`** · optional · string\n\nHow far the rule has been tested and trusted.\n\nValues: `stable`, `test`, `experimental`, `deprecated`, `unsupported`."
+            )
+        );
+        assert_eq!(
+            hovered("condition").as_deref(),
+            Some(
+                "**`detection.condition`** · required · string or list\n\nHow the search identifiers combine; a list is a set of conditions joined with OR."
+            )
+        );
+    }
+
+    #[test]
+    fn a_service_value_says_what_it_is() {
+        assert_eq!(
+            hovered("security").as_deref(),
+            Some(
+                "**`security`** · service\n\nThe security log of windows, from the event log channel Security."
+            )
+        );
+    }
+
+    #[test]
+    fn counts_are_singular_for_one() {
+        assert_eq!(
+            hovered("sel2:").as_deref(),
+            Some("**`sel2`** · search identifier\n\nAny of 2 items matches.")
+        );
+        assert_eq!(
+            hovered("one:").as_deref(),
+            Some("**`one`** · search identifier\n\nAny of 1 item matches.")
+        );
+        assert_eq!(
+            hovered("sel*").as_deref(),
+            Some("**`sel*`** · pattern\n\nIt selects 2 search identifiers: `sel1`, `sel2`.")
+        );
+    }
+
+    #[test]
+    fn or_and_of_are_explained() {
+        assert_eq!(
+            hovered(" or ").as_deref(),
+            Some("**`or`** · condition keyword\n\nEither side matches.")
+        );
+        assert_eq!(
+            hovered(" of ").as_deref(),
+            Some(
+                "**`N of`** · condition keyword\n\nSelects search identifiers: `1 of selection_*` needs one of those the pattern matches, `all of` needs every one."
+            )
+        );
+    }
+
+    const PROCESS: &str =
+        "title: t\nlogsource:\n  category: process_creation\n  product: windows\n";
+
+    #[test]
+    fn only_a_search_identifier_offers_fields() {
+        let fields = labels(&format!("{PROCESS}detection:\n  s:\n    "));
+        assert!(fields.iter().any(|f| f == "CommandLine"), "{fields:?}");
+        assert_eq!(
+            labels(&format!("{PROCESS}custom:\n  sub:\n    ")),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn only_exists_offers_a_boolean() {
+        let search = format!("{PROCESS}detection:\n  s:\n");
+        assert_eq!(labels(&format!("{search}    a: ")), Vec::<String>::new());
+        assert_eq!(
+            labels(&format!("{search}    a|exists: ")),
+            ["true", "false"]
+        );
+    }
+
+    #[test]
+    fn a_line_is_cut_into_its_indentation_dashes_and_body() {
+        assert_eq!(super::cut("-"), (1, true, ""));
+        assert_eq!(super::cut("  -"), (3, true, ""));
+        assert_eq!(super::cut("  - - a"), (6, true, "a"));
+        assert_eq!(super::cut("    key: v"), (4, false, "key: v"));
+    }
 }

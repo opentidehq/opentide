@@ -156,3 +156,58 @@ pub(crate) fn per_document<'e>(
         errors: first,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::describe;
+
+    /// The message of `source`'s first syntax error and the text it is at.
+    fn first(source: &str) -> (String, &str) {
+        let (root, parse) = crate::parser::parse(source);
+        let error = parse.errors.first().expect("a syntax error");
+        let (message, span) = describe(&root, error, source);
+        (
+            message,
+            source.get(span.start..span.end).unwrap_or("<no text>"),
+        )
+    }
+
+    #[test]
+    fn an_error_is_at_the_token_the_parser_stopped_at() {
+        assert_eq!(
+            first("a: b\n]\n"),
+            (
+                "Sigma syntax error near `]`: expected a mapping key".to_owned(),
+                "]"
+            )
+        );
+        assert_eq!(
+            first("a: 'x' y\n"),
+            (
+                "Sigma syntax error near `y`: unexpected content after a value on the same line"
+                    .to_owned(),
+                "y"
+            )
+        );
+    }
+
+    #[test]
+    fn only_a_condition_keeps_its_error_on_its_own_line() {
+        // Outside a condition the error is at the token after the line break.
+        assert_eq!(
+            first("a: [b\n\nc: d\n"),
+            (
+                "Sigma syntax error near `c`: expected `,` or `]`".to_owned(),
+                "c"
+            )
+        );
+        // In one it is at the condition's last token.
+        assert_eq!(
+            first("title: t\ndetection:\n  s:\n    a: b\n  condition: s and\nx: 1\n"),
+            (
+                "Sigma syntax error near `and`: expected a condition after `and`".to_owned(),
+                "and"
+            )
+        );
+    }
+}

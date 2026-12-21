@@ -249,6 +249,13 @@ impl KindAuditor for Splunk {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_wanted_field_reads_iseval_from_the_macro() {
+        let eval = wanted().with_iseval(true);
+        assert_eq!(wanted_field(&eval, "iseval"), Json::Bool(true));
+        assert_eq!(wanted_field(&wanted(), "iseval"), Json::Bool(false));
+    }
+
     fn wanted() -> Macro {
         Macro::new("search", "corp_by_user", "index=main user=\"$user$\"")
             .with_args(["user"])

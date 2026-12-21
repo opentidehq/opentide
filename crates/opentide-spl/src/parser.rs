@@ -221,6 +221,16 @@ pub(super) mod tests {
         assert!(out.ends_with("--\n"), "no errors: {out}");
     }
 
+    /// `startswith` is an option only as `startswith=`, and a filter only in `transaction`.
+    #[test]
+    fn a_bare_startswith_is_an_argument_not_an_option() {
+        for source in ["| dedup startswith host", "| transaction startswith host"] {
+            let out = render(source);
+            assert!(out.ends_with("--\n"), "{source}: {out}");
+            assert!(!out.contains("COMMAND_OPTION"), "{source}: {out}");
+        }
+    }
+
     #[test]
     fn deep_nesting_is_one_error_not_a_stack_overflow() {
         let n = 5_000;

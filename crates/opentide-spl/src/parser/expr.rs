@@ -49,28 +49,6 @@ fn infix(p: &Parser<'_>) -> Option<(u8, K)> {
     .map(|(k, power)| (power, k))
 }
 
-/// Whether the current token can start an expression.
-pub(super) fn starts_expr(p: &Parser<'_>) -> bool {
-    let kind = p.current();
-    dotted_number(p)
-        || [
-            K::IDENT,
-            K::NUMBER_TOKEN,
-            K::STRING_TOKEN,
-            K::MACRO_TOKEN,
-            K::DYNAMIC_NAME,
-            K::TOKEN_NAME,
-            K::TEMPLATE_NAME,
-            K::L_PAREN,
-            K::L_BRACKET,
-            K::BANG,
-            K::MINUS,
-            K::PLUS,
-        ]
-        .iter()
-        .any(|k| k.raw() == kind)
-}
-
 /// `.25`: a number with no digit before its point, the dot glued to the digits
 /// (ESCU's `where ... AND .25 > (success/failure)`, #4030). Splunk reads it as
 /// the number 0.25 wherever an operand is wanted, and `a.25` as `a` joined
@@ -264,13 +242,12 @@ pub(super) fn name_or_call(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     Some(done)
 }
 
-/// `where [expression]`: no predicate keeps every row.
+/// `where [expression]`: no predicate keeps every row. A token no operand
+/// starts with reads no expression, and no error.
 pub(super) fn where_command(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::WHERE_KW.raw());
-    if starts_expr(p) {
-        expression(p);
-    }
+    expression(p);
     m.complete(p, K::WHERE_COMMAND.raw());
 }
 
@@ -335,6 +312,14 @@ fn assignment(p: &mut Parser<'_>) {
 #[cfg(test)]
 mod tests {
     use super::super::tests::render;
+
+    #[test]
+    fn a_where_with_no_predicate_reads_no_expression() {
+        assert!(render("| where").ends_with("--\n"), "{}", render("| where"));
+        let out = render("| where | head 1");
+        assert!(out.ends_with("--\n"), "{out}");
+        assert_eq!(out.matches("BIN_EXPR@").count(), 0, "{out}");
+    }
 
     #[test]
     fn precedence_and_flat_chains() {

@@ -857,4 +857,9 @@ fn innermost_call_stops_at_a_stage_and_reads_strings_and_subsearches() {
         Some(("len".to_owned(), 0))
     );
     assert_eq!(innermost_call("eval x=if(a), "), None);
+    // An escaped quote does not close the string: the comma after it is text.
+    assert_eq!(
+        innermost_call(r#"eval x=f("a\", b"#),
+        Some(("f".to_owned(), 0))
+    );
 }

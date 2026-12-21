@@ -399,3 +399,78 @@ pub(crate) fn glob(pattern: &str, name: &str) -> bool {
     }
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{Dialect, findings};
+    use opentide_core::codes;
+
+    /// The condition findings of a detection of `searches` (each `name: {a: 1}`) under `condition`.
+    fn found(searches: &[&str], condition: &str) -> Vec<(&'static str, String)> {
+        let mut source = String::from("title: t\nlogsource:\n  product: linux\ndetection:\n");
+        for s in searches {
+            source.push_str(&format!("  {s}:\n    a: 1\n"));
+        }
+        source.push_str(&format!("  condition: {condition}\n"));
+        findings(&source, Dialect::Standard)
+            .into_iter()
+            .filter(|f| {
+                [
+                    codes::SIGMA_UNUSED_IDENTIFIER,
+                    codes::SIGMA_PATTERN_MATCHES_NONE,
+                    codes::SIGMA_UNKNOWN_IDENTIFIER,
+                ]
+                .contains(&f.code)
+            })
+            .map(|f| (f.code, f.message))
+            .collect()
+    }
+
+    fn none(pattern: &str) -> (&'static str, String) {
+        (
+            codes::SIGMA_PATTERN_MATCHES_NONE,
+            format!("`{pattern}` matches no search identifier of the detection"),
+        )
+    }
+
+    fn unused(name: &str) -> (&'static str, String) {
+        (
+            codes::SIGMA_UNUSED_IDENTIFIER,
+            format!("no condition uses the search identifier `{name}`"),
+        )
+    }
+
+    #[test]
+    fn them_and_a_bare_star_leave_the_underscore_identifiers() {
+        assert_eq!(found(&["_s"], "1 of them"), [none("them")]);
+        assert_eq!(found(&["s"], "1 of them"), []);
+        assert_eq!(found(&["_s"], "1 of *"), [none("*")]);
+        assert_eq!(found(&["sel"], "1 of *"), []);
+        // A pattern that starts with `_` takes them.
+        assert_eq!(found(&["_s"], "1 of _s*"), []);
+    }
+
+    #[test]
+    fn a_prefix_pattern_uses_only_the_names_it_starts() {
+        assert_eq!(
+            found(&["sel1", "sel2", "zzz"], "1 of sel*"),
+            [unused("zzz")]
+        );
+        assert_eq!(
+            found(&["aa", "sel1", "zzz"], "1 of sel*"),
+            [unused("aa"), unused("zzz")]
+        );
+    }
+
+    #[test]
+    fn a_long_pattern_over_a_long_name_is_within_the_budget() {
+        // The scan costs the two lengths added: 4,101 here, far below the budget (their product
+        // would be past it).
+        let name = "s".repeat(2000);
+        let pattern = format!("{}*{}", "a".repeat(1000), "b".repeat(1100));
+        assert_eq!(
+            found(&[&name], &format!("1 of {pattern}")),
+            [none(&pattern), unused(&name)]
+        );
+    }
+}

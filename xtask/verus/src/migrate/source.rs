@@ -213,3 +213,45 @@ pub fn apply(source: &str, range: &Range<usize>, edits: &[Edit]) -> Option<Strin
     out.push_str(&source[at..range.end]);
     Some(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Edit, apply};
+
+    /// Edits apply in the whole source's coordinates, in order; one that overlaps an earlier
+    /// edit, reaches past the range or runs backwards makes it `None`, each on its own.
+    #[test]
+    fn apply_refuses_an_overlap_an_edit_past_the_range_and_a_reversed_edit() {
+        let source = "abcdefgh";
+        let range = 1..7;
+        assert_eq!(
+            apply(
+                source,
+                &range,
+                &[Edit::replace(4..5, "Y"), Edit::replace(2..3, "X")]
+            )
+            .as_deref(),
+            Some("bXdYfg")
+        );
+        // Overlapping, but inside the range and forwards.
+        assert_eq!(
+            apply(
+                source,
+                &range,
+                &[Edit::replace(2..4, ""), Edit::replace(3..5, "")]
+            ),
+            None
+        );
+        // Past the range's end, but alone and forwards.
+        assert_eq!(apply(source, &range, &[Edit::replace(6..8, "")]), None);
+        // Before the range's start.
+        assert_eq!(apply(source, &range, &[Edit::replace(0..2, "")]), None);
+        // Backwards, but alone and inside the range.
+        #[expect(
+            clippy::reversed_empty_ranges,
+            reason = "the reversed edit is the case"
+        )]
+        let reversed = Edit::replace(4..3, "");
+        assert_eq!(apply(source, &range, &[reversed]), None);
+    }
+}

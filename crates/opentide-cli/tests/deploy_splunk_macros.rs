@@ -706,6 +706,36 @@ fn a_caller_the_file_the_snapshot_and_the_tenant_hold_is_named_once() {
         "{}",
         row.to_compact()
     );
+    // The dry run of the retire names the same caller in its `retire` row.
+    let (code, out, err) = cli(
+        &stand,
+        ws.path(),
+        &[
+            &["--json"][..],
+            &RUN[..],
+            &["--dry-run", "--retire-definitions"],
+        ]
+        .concat(),
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let document = Json::parse(&out).unwrap();
+    let Some(Json::Array(changes)) = document.get("changes") else {
+        panic!("{out}")
+    };
+    let row = changes
+        .iter()
+        .find(|row| row.get("name").and_then(Json::as_str) == Some("inner"))
+        .unwrap();
+    assert_eq!(row.get("action").and_then(Json::as_str), Some("retire"));
+    let Some(Json::Array(callers)) = row.get("callers") else {
+        panic!("{}", row.to_compact())
+    };
+    assert!(
+        callers.iter().filter_map(Json::as_str).any(|caller| caller
+            == "macro 'outer(1)' (app search) of .opentide/configurations/platforms/splunk.toml"),
+        "{}",
+        row.to_compact()
+    );
     let (code, document, err) = json_run(&stand, ws.path(), &["--retire-definitions"]);
     assert_eq!(code, 1, "{}\n{err}", document.to_compact());
     let Some(Json::Array(raw)) = document.get("results") else {
@@ -847,6 +877,10 @@ fn a_sync_writes_the_snapshot_a_second_writes_nothing_and_check_finds_drift() {
     );
     let (code, _, _) = cli(&stand, ws.path(), &["--json", "sync", "splunk", "--check"]);
     assert_eq!(code, 0);
+    // In text, a line per tenant says what its sync came to.
+    let (code, out, err) = cli(&stand, ws.path(), &["sync", "splunk"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("  prod  2 macros · unchanged · "), "{out}");
     // The tenant changes: --check fails and writes nothing.
     stand
         .0

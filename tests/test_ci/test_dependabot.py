@@ -101,6 +101,27 @@ def test_bindings_node_ignores_its_own_release_packages() -> None:
     assert (entries[0].get("directories") or [entries[0]["directory"]]) == ["/bindings/node"]
 
 
+def test_verusdoc_follows_the_verus_pin() -> None:
+    """``xtask/verusdoc``'s html5ever and walkdir move with Verus's pinned manifest (#4150, #4155).
+
+    kuchikiki 0.8.2 is on html5ever 0.26: html5ever 0.40 left two markup5ever in the graph and
+    verusdoc did not compile, while PR CI (which never builds verusdoc) stayed green.
+    """
+    config: dict[str, Any] = yaml.safe_load(
+        (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    )
+    entries = [
+        update
+        for update in config["updates"]
+        if update["package-ecosystem"] == "cargo"
+        and "/xtask/verusdoc" in (update.get("directories") or [update["directory"]])
+    ]
+    assert len(entries) == 1
+    rules = {rule["dependency-name"]: rule for rule in entries[0].get("ignore", [])}
+    assert rules["html5ever"]["versions"] == [">= 0.27"]
+    assert rules["walkdir"]["update-types"] == ["version-update:semver-major"]
+
+
 def test_the_saphyr_crates_move_together() -> None:
     """``saphyr``, ``saphyr-parser`` and ``serde-saphyr`` are bumped in one PR (#3343).
 
