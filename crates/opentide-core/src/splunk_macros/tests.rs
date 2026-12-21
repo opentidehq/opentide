@@ -762,3 +762,47 @@ fn the_cycle_search_is_the_plain_definition_on_every_small_graph() {
     // A target past the last node is no node.
     assert_eq!(find_cycle(&vec![vec![5], vec![0]]), None);
 }
+
+/// Inside a call, a backslash hides the byte after it and a backtick in double quotes is
+/// text: neither closes the call.
+#[test]
+fn an_escaped_or_quoted_backtick_does_not_close_a_call() {
+    let escaped = "`mm(ab\\`)` x";
+    let spans: Vec<(usize, usize)> = calls(escaped)
+        .iter()
+        .map(|scanned| (scanned.span().start, scanned.span().end))
+        .collect();
+    assert_eq!(spans, [(0, 10)]);
+    let quoted = "`m(\"a`b\")` x";
+    assert_eq!(
+        only_calls(quoted),
+        [("m".to_owned(), vec!["\"a`b\"".to_owned()])]
+    );
+    assert_eq!(calls(quoted)[0].span(), 0..10);
+}
+
+/// A call whose quote is never closed is malformed up to and with its closing backtick.
+#[test]
+fn a_call_with_an_unclosed_quote_spans_to_its_backtick() {
+    assert_eq!(
+        calls("ab `m(\"x)` y"),
+        [Scanned::Malformed {
+            span: 3..10,
+            message: "the call's quotes are not balanced".to_owned(),
+        }]
+    );
+}
+
+/// A backslash hides the byte after it, and parentheses and commas in quotes are text.
+#[test]
+fn arguments_split_outside_quotes_and_escapes() {
+    assert_eq!(
+        split_arguments("\"a\\\",b\", \"(\", \")\", x"),
+        Ok(vec![
+            "\"a\\\",b\"".to_owned(),
+            "\"(\"".to_owned(),
+            "\")\"".to_owned(),
+            "x".to_owned(),
+        ])
+    );
+}

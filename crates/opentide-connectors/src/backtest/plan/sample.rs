@@ -241,6 +241,18 @@ mod tests {
             .collect()
     }
 
+    /// An hour falls in the bucket of its width that holds it: 07:00 at width 3 is 06:00.
+    #[test]
+    fn an_hour_falls_in_the_bucket_that_starts_at_its_multiple_of_the_width() {
+        let (strata, of) = stratify(&[ts("2026-11-30T07:30:00Z")], 3, false);
+        assert_eq!(of, [0]);
+        assert_eq!(strata.len(), 1);
+        assert_eq!(
+            (strata[0].day, strata[0].hour, strata[0].width),
+            (None, 6, 3)
+        );
+    }
+
     #[test]
     fn the_sample_has_the_budgeted_size_and_is_stratified() {
         let times = hourly(24 * 14);
