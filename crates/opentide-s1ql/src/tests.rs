@@ -1694,6 +1694,21 @@ fn the_bound_of_the_ocsf_hint_is_one_edit_and_two_from_sixteen_characters() {
 }
 
 #[test]
+fn the_ocsf_edits_are_counted_as_written_so_a_case_slip_is_an_edit_per_letter() {
+    // The specification counts the edits as `s1ql_field_near_miss` does: over the characters as
+    // written, case significant (`opentide_ocsf::near_miss` alone would fold the case).
+    assert_clean("ACTOR.user.name = 1");
+    assert_clean("SRC_ENDPOINT.ip = 1");
+    assert_clean("Src_Endpoit.ip = 1");
+    assert_clean("actor.USER.name = 1");
+    assert_clean("actor.user.NAME = 1");
+    // One case edit is one edit, at the first segment and deeper.
+    assert_ocsf("User.name = 1", "User.name", "user.name");
+    assert_ocsf("actor.User.name = 1", "actor.User.name", "actor.user.name");
+    assert_ocsf("actor.user.Name = 1", "actor.user.Name", "actor.user.name");
+}
+
+#[test]
 fn a_path_ocsf_resolves_has_no_hint() {
     assert_clean("actor.user.name = 'root'");
     assert_clean("actor.user.email_addr = 'a@b.c'");

@@ -942,9 +942,11 @@ fn near_miss_field(field: &ast::Field, name: &str, excluded: bool) -> Option<&'s
     if !name.contains(['.', ':']) && !is_field_position(field) {
         return None;
     }
-    // A path OCSF resolves is an OCSF-normalised event's field, never a typo of an EDR one
-    // (`s1ql_ocsf_field` reads the paths OCSF does not resolve). Read after the cheap rejections
-    // above: it is a lookup, with no allocation, but most names stop before it.
+    // A guard: a path OCSF resolves is an OCSF-normalised event's field, never a typo of an EDR
+    // one. No pair of the current catalogues triggers it (the sweep of
+    // `a_field_has_one_finding_and_a_real_ocsf_path_is_no_sentinelone_near_miss` finds none), so
+    // it holds only if the catalogues change and that sweep fails. Read after the cheap
+    // rejections above: a lookup with no allocation.
     opentide_ocsf::first_miss(name)?;
     nearest(name)
 }
@@ -976,7 +978,20 @@ fn ocsf_near_miss(name: &str) -> Option<String> {
     }
     // The path with the missed segment replaced by its near miss (`None` under a scalar parent:
     // `severity_id.foo` is no typo of anything), which must resolve whole.
-    let fixed = opentide_ocsf::resolve(name).err()?.suggestion?;
+    let error = opentide_ocsf::resolve(name).err()?;
+    let fixed = error.suggestion?;
+    // `opentide_ocsf::near_miss` folds the case; the specification (1.2) counts the edits as
+    // written, like `s1ql_field_near_miss`: a segment in other case than the attribute's is as
+    // many edits as it has letters that differ.
+    let suggested = fixed.split('.').nth(error.segment_index)?;
+    let chars = if error.segment.is_ascii() {
+        error.segment.len()
+    } else {
+        error.segment.chars().count()
+    };
+    if !within(&error.segment, suggested, near_miss_edits(chars)) {
+        return None;
+    }
     opentide_ocsf::resolve(&fixed).ok()?;
     Some(fixed)
 }
@@ -989,7 +1004,8 @@ fn ocsf_near_miss(name: &str) -> Option<String> {
 /// allowed, two from 16 bytes. The root attributes are ASCII and lower case, so for a segment
 /// that is ASCII with no upper-case letter the gate is exactly that (the same bound, the bytes'
 /// length as the screen, [`within`] over the same characters). A segment with an upper-case or
-/// non-ASCII character would need a lower-cased copy: it is never rejected, a superset.
+/// non-ASCII character would need a lower-cased copy: it is never rejected, a superset (the
+/// caller then holds the edits as written, case-sensitively, so such a segment rarely survives).
 pub(crate) fn root_in_reach(segment: &str) -> bool {
     static ROOTS: OnceLock<Vec<&'static str>> = OnceLock::new();
     if !segment.is_ascii() || segment.bytes().any(|b| b.is_ascii_uppercase()) {

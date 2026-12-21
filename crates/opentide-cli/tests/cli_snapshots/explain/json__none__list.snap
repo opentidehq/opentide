@@ -2006,7 +2006,7 @@ exit: 0
     },
     {
       "code": "s1ql_ocsf_field",
-      "meaning": "A field path in an S1QL query that is not an OCSF attribute path but is one edit (two for names of 16 characters or more) from one, in the one segment that fails to resolve (`src_endpiont.ip` for `src_endpoint.ip`): a hint. SentinelOne AI SIEM stores OCSF-normalised events with the OCSF attributes at the event root, and OCSF fixes its names, so a misspelling never matches such an event."
+      "meaning": "A field path in an S1QL query is not an OCSF attribute path but is one edit from one: OCSF fixes its attribute names, so a misspelling never matches an OCSF-normalised event."
     },
     {
       "code": "s1ql_parse_error",

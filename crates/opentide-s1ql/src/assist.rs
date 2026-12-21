@@ -157,12 +157,14 @@ fn ocsf_hover(path: &str) -> Option<String> {
 
 /// The completions after `<object>.` of an OCSF attribute path being typed (`actor.`,
 /// `actor.us`): the attributes under the object, as whole paths. Empty when the word has no dot,
-/// starts with one of SentinelOne's own roots, or its parent is no OCSF object.
+/// starts with a dot or one of SentinelOne's own roots, or its parent is no OCSF object.
 fn ocsf_completions(word: &str) -> Vec<CompletionItem> {
     let Some((parent, _)) = word.rsplit_once('.') else {
         return Vec::new();
     };
-    if crate::check::under_catalogued_root(parent) {
+    // An empty parent is a word that starts with the dot (`.`, `resources[*].`): no object, and
+    // `children("")` is the event root.
+    if parent.is_empty() || crate::check::under_catalogued_root(parent) {
         return Vec::new();
     }
     opentide_ocsf::children(parent)
@@ -647,5 +649,16 @@ mod tests {
         ] {
             assert_eq!(completions(source, source.len()), usual, "{source:?}");
         }
+        // A word that starts with the dot has no parent object: not the event root's attributes.
+        for source in [".", "a = .", "resources[*].", "observables[*].na"] {
+            assert_eq!(completions(source, source.len()), usual, "{source:?}");
+        }
+        // An underscore is part of an attribute's name.
+        let endpoint = completions("src_endpoint.", 13);
+        assert_eq!(
+            endpoint.len(),
+            opentide_ocsf::children("src_endpoint").len()
+        );
+        assert!(endpoint.iter().any(|i| i.label == "src_endpoint.ip"));
     }
 }
