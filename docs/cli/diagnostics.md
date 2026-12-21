@@ -6902,7 +6902,7 @@ configurations:
 
 ### How to fix
 
-Use the suggested field (`source_ip:10.0.0.1`). If the name is right and your messages hold it, it is a custom field that happens to sit one edit from a schema field; the check cannot tell it from a typo, so rename it or accept the warning. The values of the GIM fields (`gim_event_category`, `gim_event_type`) are not checked.
+Use the suggested field (`source_ip:10.0.0.1`). If the name is right and your messages hold it, it is a custom field that happens to sit one edit from a schema field: declare it in the `columns` of a `graylog` log source in `.opentide/configurations/visibility.toml` (`soruce_ip = { type = "ip" }`), and the check leaves it alone. The values of the GIM fields (`gim_event_category`, `gim_event_type`) are not checked.
 
 ## graylog_tenant_unauthorized
 
