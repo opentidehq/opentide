@@ -49,7 +49,7 @@ struct Memo {
     /// The end of the last token cut (ghost: the work bound's proof, [`scans`]).
     last: Ghost<int>,
     /// The bytes the scans of `scans` read, besides those of the strings' memos.
-    reads: Ghost<int>,
+    scan_reads: Ghost<int>,
     /// Where the `?"` scans have read to: no `"` from the last token's end up to it.
     qd: Ghost<int>,
     /// Where the `?'` scans have read to: no `'` from the last token's end up to it.
@@ -77,7 +77,7 @@ impl Memo {
             triple,
             single,
             last: Ghost(0),
-            reads: Ghost(0),
+            scan_reads: Ghost(0),
             qd: Ghost(0),
             qs: Ghost(0),
             tail: None,
@@ -890,7 +890,7 @@ proof fn lemma_line_end_at(b: Seq<u8>, i: int, e: int)
 struct Triple {
     lo: usize,
     hi: usize,
-    reads: Ghost<int>,
+    bytes_read: Ghost<int>,
     front: Ghost<int>,
     gate: Ghost<int>,
 }
@@ -908,7 +908,7 @@ spec fn triple_fails(b: Seq<u8>, lo: int, hi: int) -> bool {
 spec fn triple_ok(t: Triple, b: Seq<u8>, last: int) -> bool {
     &&& t.lo <= t.hi <= b.len()
     &&& triple_fails(b, t.lo as int, t.hi as int)
-    &&& 0 <= t.reads@ <= t.front@ <= b.len()
+    &&& 0 <= t.bytes_read@ <= t.front@ <= b.len()
     &&& t.front@ <= last || {
         &&& t.front@ <= t.gate@ + 1
         &&& 0 <= t.gate@ <= b.len()
@@ -945,7 +945,7 @@ impl Triple {
         ensures
             forall|b: Seq<u8>, last: int| 0 <= last ==> #[trigger] triple_ok(r, b, last),
     {
-        let r = Triple { lo: 0, hi: 0, reads: Ghost(0), front: Ghost(0), gate: Ghost(0) };
+        let r = Triple { lo: 0, hi: 0, bytes_read: Ghost(0), front: Ghost(0), gate: Ghost(0) };
         proof {
             assert forall|b: Seq<u8>, last: int| 0 <= last implies #[trigger] triple_ok(r, b, last) by {
                 reveal(triple_fails);
@@ -975,7 +975,7 @@ pub open spec fn triple_read(b: Seq<u8>, start: int) -> int {
 
 /// The work of the `"` scans' memos together: the `"` memo and the `"""` memo.
 spec fn pair_work(m: Skip, t: Triple) -> Work {
-    Work { reads: m.work().reads + t.reads@, front: m.work().front + t.front@ }
+    Work { reads: m.work().reads + t.bytes_read@, front: m.work().front + t.front@ }
 }
 
 /// The scan of a `"` token at `start` of `s`: `double_ref`; the `"""` string
@@ -998,7 +998,8 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r
             s.spec_bytes(),
             e as int,
         ),
-        final(triple).reads@ == old(triple).reads@ + if triple_at(s.spec_bytes(), start as int)
+        final(triple).bytes_read@ == old(triple).bytes_read@
+            + if triple_at(s.spec_bytes(), start as int)
             && !(old(triple).lo <= start < old(triple).hi) {
             triple_read(s.spec_bytes(), start as int)
         } else {
@@ -1042,7 +1043,8 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r
                         end as int
                     };
                     scans::count_reads((if end < len && b[end] != b'"' { end + 1 } else { end }) - start);
-                    triple.reads = Ghost(triple.reads@ + (stop - start));
+                    let ghost grown = triple.bytes_read@ + (stop - start);
+                    triple.bytes_read = Ghost(grown);
                     triple.front = Ghost(stop);
                     triple.gate = Ghost(end as int);
                     memo.pass(Ghost(end as int));
@@ -1073,7 +1075,8 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r
                         line as int
                     };
                     scans::count_reads((if line < len { line + 1 } else { line }) - start);
-                    triple.reads = Ghost(triple.reads@ + (stop - start));
+                    let ghost grown = triple.bytes_read@ + (stop - start);
+                    triple.bytes_read = Ghost(grown);
                     triple.front = Ghost(stop);
                     triple.gate = Ghost(line as int);
                     triple.lo = start;

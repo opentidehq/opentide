@@ -941,7 +941,7 @@ proof fn lemma_line_end_at(b: Seq<u8>, i: int, e: int)
 struct Triple {
     lo: usize,
     hi: usize,
-    reads: Ghost<int>,
+    bytes_read: Ghost<int>,
     front: Ghost<int>,
     gate: Ghost<int>,
 }
@@ -959,7 +959,7 @@ spec fn triple_fails(b: Seq<u8>, lo: int, hi: int) -> bool {
 spec fn triple_ok(t: Triple, b: Seq<u8>, last: int) -> bool {
     &&& t.lo <= t.hi <= b.len()
     &&& triple_fails(b, t.lo as int, t.hi as int)
-    &&& 0 <= t.reads@ <= t.front@ <= b.len()
+    &&& 0 <= t.bytes_read@ <= t.front@ <= b.len()
     &&& t.front@ <= last || {
         &&& t.front@ <= t.gate@ + 1
         &&& 0 <= t.gate@ <= b.len()
@@ -996,7 +996,7 @@ impl Triple {
         ensures
             forall|b: Seq<u8>, last: int| 0 <= last ==> #[trigger] triple_ok(r, b, last),
     {
-        let r = Triple { lo: 0, hi: 0, reads: Ghost(0), front: Ghost(0), gate: Ghost(0) };
+        let r = Triple { lo: 0, hi: 0, bytes_read: Ghost(0), front: Ghost(0), gate: Ghost(0) };
         proof {
             assert forall|b: Seq<u8>, last: int| 0 <= last implies #[trigger] triple_ok(
                 r,
@@ -1207,7 +1207,8 @@ fn quote_end(s: &str, start: usize, quote: u8, memo: &mut Skip) -> (r: Option<us
                 assert(b@[end - 1] == quote);
                 lemma_ascii_char(b@, end as int - 1);
             }
-            memo.reads = Ghost(memo.reads@ + (end - start) as int);
+            let ghost grown = memo.reads@ + (end - start) as int;
+            memo.reads = Ghost(grown);
             memo.front = Ghost(end as int);
             memo.last = Ghost(end as int);
             Some(end)
@@ -1221,7 +1222,8 @@ fn quote_end(s: &str, start: usize, quote: u8, memo: &mut Skip) -> (r: Option<us
             } else {
                 b@.len() as int
             };
-            memo.reads = Ghost(memo.reads@ + (read - start));
+            let ghost grown = memo.reads@ + (read - start);
+            memo.reads = Ghost(grown);
             memo.front = Ghost(read);
             memo.last = Ghost(start as int + 1);
             memo.lo = start;
@@ -1251,7 +1253,8 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r
             s.spec_bytes(),
             e as int,
         ),
-        final(triple).reads@ == old(triple).reads@ + if triple_at(s.spec_bytes(), start as int)
+        final(triple).bytes_read@ == old(triple).bytes_read@
+            + if triple_at(s.spec_bytes(), start as int)
             && !(old(triple).lo <= start < old(triple).hi) {
             triple_read(s.spec_bytes(), start as int)
         } else {
@@ -1286,7 +1289,8 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r
                     } else {
                         end as int
                     };
-                    triple.reads = Ghost(triple.reads@ + (stop - start));
+                    let ghost grown = triple.bytes_read@ + (stop - start);
+                    triple.bytes_read = Ghost(grown);
                     triple.front = Ghost(stop);
                     triple.gate = Ghost(end as int);
                     memo.last = Ghost(end as int);
@@ -1313,7 +1317,8 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r
                     } else {
                         line as int
                     };
-                    triple.reads = Ghost(triple.reads@ + (stop - start));
+                    let ghost grown = triple.bytes_read@ + (stop - start);
+                    triple.bytes_read = Ghost(grown);
                     triple.front = Ghost(stop);
                     triple.gate = Ghost(line as int);
                     triple.lo = start;

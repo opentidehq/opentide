@@ -109,7 +109,8 @@ pub(super) open spec fn is_ws(c: u8) -> bool {
 /// with no `*/` after it, once; the fuel spent).
 pub(super) open spec fn work(m: Memo, n: int) -> Work {
     Work {
-        reads: m.double.work().reads + m.triple.reads@ + m.single.work().reads + m.reads@,
+        reads: m.double.work().reads + m.triple.bytes_read@ + m.single.work().reads
+            + m.scan_reads@,
         front: m.double.work().front + m.triple.front@ + m.single.work().front + m.qd@ + m.qs@ + 2
             * (if m.tail is Some {
             n
@@ -164,7 +165,7 @@ pub(super) open spec fn memo_wf(m: Memo, b: Seq<u8>) -> bool {
     &&& m.double.last() <= m.last@
     &&& m.single.last() <= m.last@
     &&& 0 <= m.last@ <= b.len()
-    &&& 0 <= m.reads@
+    &&& 0 <= m.scan_reads@
     &&& q_ok(m.qd@, 0x22u8, b, m.last@)
     &&& q_ok(m.qs@, 0x27u8, b, m.last@)
     &&& tick_ok(m.tail, b, m.last@)
@@ -320,7 +321,7 @@ pub(super) fn number_end(s: &str, start: usize, memo: &mut Memo) -> (end: usize)
     let b = s.as_bytes();
     let _len = b.len();
     let ghost before = *memo;
-    let mut rd = Ghost(memo.reads@);
+    let mut rd = Ghost(memo.scan_reads@);
     let mut end = digits_end(b, start + 1, &mut rd);
     if end < b.len() && b[end] == b'.' {
         let after = digits_end(b, end + 1, &mut rd);
@@ -328,7 +329,7 @@ pub(super) fn number_end(s: &str, start: usize, memo: &mut Memo) -> (end: usize)
     } else {
         end = exponent_end(b, end, &mut rd);
     }
-    memo.reads = rd;
+    memo.scan_reads = rd;
     memo.last = Ghost(end as int);
     proof {
         lemma_mono(before, b@, end as int);
@@ -358,14 +359,14 @@ pub(super) fn dot_end(s: &str, start: usize, memo: &mut Memo) -> (end: usize)
     let b = s.as_bytes();
     let _len = b.len();
     let ghost before = *memo;
-    let mut rd = Ghost(memo.reads@);
+    let mut rd = Ghost(memo.scan_reads@);
     let digits = digits_end(b, start + 1, &mut rd);
     let end = if digits == start + 1 {
         digits
     } else {
         exponent_end(b, digits, &mut rd)
     };
-    memo.reads = rd;
+    memo.scan_reads = rd;
     memo.last = Ghost(end as int);
     proof {
         lemma_mono(before, b@, end as int);
@@ -642,7 +643,8 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option
     let quote = b[start + 1];
     if quote != b'"' && quote != b'\'' {
         count_reads(1);
-        memo.reads = Ghost(memo.reads@ + 1);
+        let ghost grown = memo.scan_reads@ + 1;
+        memo.scan_reads = Ghost(grown);
         memo.last = Ghost(start as int + 1);
         proof {
             lemma_mono(before, bs, start as int + 1);
@@ -713,7 +715,8 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option
         }) - (start + 2),
     );
     let ghost reads = ex - (start as int + 2);
-    memo.reads = Ghost(memo.reads@ + reads);
+    let ghost grown = memo.scan_reads@ + reads;
+    memo.scan_reads = Ghost(grown);
     if quote == b'"' {
         memo.qd = Ghost(ex);
     } else {
@@ -778,7 +781,7 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
             }
         }
     }
-    let mut rd = Ghost(memo.reads@);
+    let mut rd = Ghost(memo.scan_reads@);
     let ghost rd0 = rd@;
     let mut i = start + 1;
     let mut run: Option<usize> = None;
@@ -839,7 +842,7 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
         }
     }
     if let Some(e) = found {
-        memo.reads = rd;
+        memo.scan_reads = rd;
         memo.last = Ghost(e as int);
         proof {
             lemma_mono(before, bs, e as int);
@@ -865,7 +868,7 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
         }
         lemma_mono(before, bs, end);
     }
-    memo.reads = rd;
+    memo.scan_reads = rd;
     memo.last = Ghost(end);
     if memo.tail.is_none() {
         let t = match run {
@@ -917,7 +920,7 @@ pub(super) fn bracket_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option<
             assert(b@[start as int] != 0x5Bu8);
         }
     }
-    let mut rd = Ghost(memo.reads@);
+    let mut rd = Ghost(memo.scan_reads@);
     let ghost rd0 = rd@;
     let mut i = start + 1;
     let mut any = false;
@@ -953,14 +956,14 @@ pub(super) fn bracket_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option<
     }
     if any && i < len && b[i] == b']' {
         let e = i + 1;
-        memo.reads = rd;
+        memo.scan_reads = rd;
         memo.last = Ghost(e as int);
         proof {
             lemma_mono(before, bs, e as int);
         }
         Some(e)
     } else {
-        memo.reads = rd;
+        memo.scan_reads = rd;
         memo.bracket = Ghost(i as int);
         memo.last = Ghost(start as int + 1);
         proof {
@@ -1005,7 +1008,7 @@ pub(super) fn slash_end(s: &str, start: usize, memo: &mut Memo) -> (r: (usize, u
     let len = b.len();
     let ghost before = *memo;
     let ghost bs = b@;
-    let mut rd = Ghost(memo.reads@);
+    let mut rd = Ghost(memo.scan_reads@);
     if start + 1 >= len {
         memo.last = Ghost(start as int + 1);
         proof {
@@ -1017,7 +1020,7 @@ pub(super) fn slash_end(s: &str, start: usize, memo: &mut Memo) -> (r: (usize, u
     rd = Ghost(rd@ + 1);
     if b[start + 1] == b'/' {
         let le = line_end(b, start, &mut rd);
-        memo.reads = rd;
+        memo.scan_reads = rd;
         memo.last = Ghost(le as int);
         proof {
             lemma_mono(before, bs, le as int);
@@ -1025,7 +1028,7 @@ pub(super) fn slash_end(s: &str, start: usize, memo: &mut Memo) -> (r: (usize, u
         return (le, SLASH_LINE);
     }
     if b[start + 1] != b'*' || memo.no_block_end {
-        memo.reads = rd;
+        memo.scan_reads = rd;
         memo.last = Ghost(start as int + 1);
         proof {
             lemma_mono(before, bs, start as int + 1);
@@ -1036,7 +1039,7 @@ pub(super) fn slash_end(s: &str, start: usize, memo: &mut Memo) -> (r: (usize, u
     let Some(first) = find_block_end(b, start + 2, &mut rd) else {
         // No `*/` follows: the rest of the source was read, once.
         memo.no_block_end = true;
-        memo.reads = rd;
+        memo.scan_reads = rd;
         memo.last = Ghost(start as int + 1);
         proof {
             lemma_mono(before, bs, start as int + 1);
@@ -1046,7 +1049,7 @@ pub(super) fn slash_end(s: &str, start: usize, memo: &mut Memo) -> (r: (usize, u
     let ghost rd2 = rd@;
     let inner = find_open(b, start + 2, first - 1, &mut rd);
     if !inner {
-        memo.reads = rd;
+        memo.scan_reads = rd;
         memo.last = Ghost(first as int);
         proof {
             lemma_mono(before, bs, first as int);
@@ -1067,7 +1070,7 @@ pub(super) fn slash_end(s: &str, start: usize, memo: &mut Memo) -> (r: (usize, u
     };
     memo.fuel = Some(fuel);
     memo.spent = Ghost(fuel_spec(len as int) - fuel as int);
-    memo.reads = rd;
+    memo.scan_reads = rd;
     memo.last = Ghost(end as int);
     proof {
         lemma_mono(before, bs, end as int);
