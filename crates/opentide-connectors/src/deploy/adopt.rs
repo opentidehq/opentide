@@ -1,3 +1,5 @@
+//! Verus: out of scope (rule 3): three arms on the number of ids found, each held by a unit test
+//!
 //! Find before create (#4228, contract items 1 and 3): what a deployer does
 //! with a request that names no recorded id on a platform that adopts by
 //! marker ([`DeployRequest::adopt`]), written once for every platform.

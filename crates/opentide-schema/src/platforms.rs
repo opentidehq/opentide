@@ -1361,6 +1361,30 @@ mod tests {
     }
 
     #[test]
+    fn the_platforms_that_adopt_by_marker_keep_ids_and_no_plugin_does() {
+        // Each connector's pull request adds its own platform here (#4228).
+        assert_eq!(
+            super::ids_where(|platform| platform.adopts_by_marker),
+            Vec::<&str>::new()
+        );
+        for platform in super::PLATFORMS {
+            assert_eq!(
+                super::adopts_by_marker(platform.id),
+                platform.adopts_by_marker,
+                "{}",
+                platform.id
+            );
+            // A platform that keeps no id has nothing to adopt.
+            assert!(
+                !platform.adopts_by_marker || platform.external_id.is_stored(),
+                "{}",
+                platform.id
+            );
+        }
+        assert!(!super::adopts_by_marker("acme"));
+    }
+
+    #[test]
     fn a_graylog_id_is_24_lower_case_hex() {
         use super::{IdShape, external_id_problem};
         assert!(!super::has_integer_id("graylog"));

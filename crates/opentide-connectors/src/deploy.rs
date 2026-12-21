@@ -912,4 +912,86 @@ mod tests {
         );
         assert!(delete.body.is_empty());
     }
+
+    const STRATEGIES: [(StatusStrategy, Operation); 4] = [
+        (StatusStrategy::Preview, Operation::Create),
+        (StatusStrategy::Release, Operation::Create),
+        (StatusStrategy::Disablement, Operation::Disable),
+        (StatusStrategy::Deletion, Operation::Delete),
+    ];
+
+    #[test]
+    fn an_adoption_sends_what_its_strategy_does_and_names_no_id() {
+        for (strategy, operation) in STRATEGIES {
+            assert_eq!(
+                operation_of(&Planned::Adopt, strategy),
+                (operation, None),
+                "{strategy:?}"
+            );
+            assert_eq!(
+                deletes(&Planned::Adopt, strategy),
+                strategy == StatusStrategy::Deletion
+            );
+            // A planned delete deletes whatever the strategy; a create or an
+            // update never does.
+            assert!(deletes(&Planned::Delete("7".into()), strategy));
+            assert!(!deletes(&Planned::Create, strategy));
+            assert!(!deletes(&Planned::Update("7".into()), strategy));
+        }
+    }
+
+    #[test]
+    fn only_an_adoption_is_addressed_to_the_uuid_and_looked_up() {
+        let rule = rule();
+        let sent = || DeployRequest::new("id1", Operation::Update, b"{}".to_vec());
+        assert!(!sent().adopt);
+        for action in [
+            Planned::Create,
+            Planned::Update("id1".into()),
+            Planned::Delete("id1".into()),
+        ] {
+            assert_eq!(
+                for_action(sent(), &rule, &action, Operation::Delete),
+                sent(),
+                "{action:?}"
+            );
+        }
+        let adopted = for_action(sent(), &rule, &Planned::Adopt, Operation::Disable);
+        assert!(adopted.adopt);
+        assert_eq!(
+            (adopted.rule_id.as_str(), adopted.operation),
+            (UUID, Operation::Disable)
+        );
+        assert_eq!(adopted.body, b"{}");
+    }
+
+    #[test]
+    fn a_crowdstrike_or_sentinel_one_adoption_sends_the_create_body_under_the_uuid() {
+        let rule = rule();
+        let body = Json::object([("name", "n".into())]);
+        for (strategy, operation) in STRATEGIES {
+            let expected: &[u8] = if operation == Operation::Delete {
+                b""
+            } else {
+                br#"{"name":"n"}"#
+            };
+            for request in [
+                crowdstrike_request(&rule, &Planned::Adopt, strategy, &body),
+                sentinel_one_request(&rule, &Planned::Adopt, strategy, &body),
+            ] {
+                assert!(request.adopt, "{strategy:?}");
+                assert_eq!(
+                    (request.rule_id.as_str(), request.operation),
+                    (UUID, operation),
+                    "{strategy:?}"
+                );
+                assert_eq!(request.body, expected, "{strategy:?}");
+            }
+        }
+        // Neither looks up a rule it has an id for, or one it creates.
+        for action in [Planned::Create, Planned::Update("7".into())] {
+            assert!(!crowdstrike_request(&rule, &action, StatusStrategy::Release, &body).adopt);
+            assert!(!sentinel_one_request(&rule, &action, StatusStrategy::Release, &body).adopt);
+        }
+    }
 }
