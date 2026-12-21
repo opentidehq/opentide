@@ -1,6 +1,6 @@
 //! The core crate's text and JSON, and catalog ingestion (#2781).
 //!
-//! Two targets, each one function of the input that picks a facet with its
+//! Three targets, each one function of the input that picks a facet with its
 //! first byte (so a saved input names what it exercises, and a fuzzer's
 //! mutation of that byte moves between facets):
 //!
@@ -12,6 +12,8 @@
 //!   `DeclaredDatasets::from_visibility`, `glob_matches`, `declare_dataset`
 //!   and `elastic_tenants` on drawn `fields.json`, `visibility.toml` and
 //!   `elastic.toml` (`catalogs`).
+//! - `dataset`: the embedded datasets' container (`opentide_dataset`) on blobs
+//!   it did not write (`dataset`).
 
 #![expect(
     clippy::cast_possible_truncation,
@@ -25,6 +27,7 @@ use crate::Target;
 
 mod builder;
 mod catalogs;
+mod dataset;
 mod durations;
 mod helpers;
 mod ids;
@@ -45,5 +48,10 @@ pub const TARGETS: &[Target] = &[
         name: "catalogs",
         format: 1,
         run: catalogs::catalogs,
+    },
+    Target {
+        name: "dataset",
+        format: 1,
+        run: dataset::dataset,
     },
 ];

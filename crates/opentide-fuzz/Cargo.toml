@@ -43,6 +43,8 @@ opentide-core = { workspace = true, features = ["digest", "markdown", "shell"] }
 # harness is tooling, the top layer, so it may.
 opentide-cql.workspace = true
 opentide-datadog.workspace = true
+# The embedded datasets' container, on blobs no build script wrote (the `dataset` target).
+opentide-dataset.workspace = true
 opentide-s1ql.workspace = true
 opentide-ecs.workspace = true
 opentide-eql.workspace = true
