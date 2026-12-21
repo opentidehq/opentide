@@ -435,11 +435,19 @@ mod tests {
         assert!(!items.iter().any(|i| i.kind == "enum"));
         // At the very start of a string, before its quote: not inside it.
         let items = completions("'Process Creation' = event.type", 0);
-        assert!(!items.is_empty());
+        assert!(
+            items
+                .iter()
+                .any(|i| i.label == "src.process.name" && i.kind == "property")
+        );
         assert!(!items.iter().any(|i| i.kind == "enum"));
         // A quote left open at the end of the line before is not this line's.
         let source = "a = '\nevent.type = ";
-        assert!(!completions(source, source.len()).is_empty());
+        assert!(
+            completions(source, source.len())
+                .iter()
+                .any(|i| i.label == "src.process.name" && i.kind == "property")
+        );
     }
 
     #[test]

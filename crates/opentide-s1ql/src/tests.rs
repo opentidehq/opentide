@@ -1541,12 +1541,22 @@ fn a_byte_order_mark_does_not_part_a_later_method_from_its_call() {
 /// after a blank, or without its dot, it is no link.
 #[test]
 fn a_method_link_touches_the_call_and_starts_with_a_dot() {
+    let calls = |tree: &str| -> Vec<String> {
+        tree.lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("CALL@"))
+            .map(str::to_owned)
+            .collect()
+    };
     let tree = crate::debug_tree("lower(a).len() = 1");
-    assert!(tree.contains("CALL@0..14"), "{tree}");
-    for source in ["lower(a) .len() = 1", "lower(a)len() = 1"] {
+    assert_eq!(calls(&tree), ["CALL@0..14", "CALL@0..8"], "{tree}");
+    // Not a link: a call of its own after the blank, or after the call with no dot.
+    for (source, expected) in [
+        ("lower(a) .len() = 1", ["CALL@0..8", "CALL@9..15"]),
+        ("lower(a)len() = 1", ["CALL@0..8", "CALL@8..13"]),
+    ] {
         let tree = crate::debug_tree(source);
-        assert!(!tree.contains("CALL@0..1"), "{source}: {tree}");
-        assert!(tree.contains("CALL@0..8"), "{source}: {tree}");
+        assert_eq!(calls(&tree), expected, "{source}: {tree}");
     }
 }
 
@@ -1567,11 +1577,12 @@ fn a_star_before_matches_with_a_bad_modifier_is_a_search() {
     );
 }
 
-/// Each link of a method chain leaves the level it entered: two thousand chains, one after the
-/// other, never reach the nesting limit.
+/// Each link of a method chain leaves the level it entered: more chains, one after the other,
+/// than the nesting limit never reach it.
 #[test]
 fn method_chains_one_after_another_leave_their_levels() {
-    let source = format!("{}a = 1", "lower(s).len() = 1 and ".repeat(2_000));
+    let chains = crate::parser::MAX_DEPTH as usize + 1;
+    let source = format!("{}a = 1", "lower(s).len() = 1 and ".repeat(chains));
     assert!(crate::debug_errors(&source).is_empty());
 }
 

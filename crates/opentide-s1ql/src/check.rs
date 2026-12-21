@@ -1221,7 +1221,7 @@ pub(crate) fn visits() -> usize {
 mod numeric_tests {
     use super::numeric;
 
-    /// A string compares as a number only when it is digits with a dot (and a sign): what `f64`
+    /// A string compares as a number only when it is digits with a dot (and a leading `-`): what `f64`
     /// reads beyond that (`1e5`, `.5`, `inf`, `+1`) stays text.
     #[test]
     fn a_string_is_a_number_only_when_it_is_digits_and_a_dot() {
