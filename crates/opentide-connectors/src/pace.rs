@@ -307,7 +307,14 @@ pub open spec fn run(nows: Seq<u128>, limit: nat, window: u128) -> (Seq<u128>, S
     } else {
         let before = run(nows.drop_last(), limit, window);
         let after = step(before.0, limit, window, nows.last());
-        (after.0, if after.1 { before.1.push(nows.last()) } else { before.1 })
+        (
+            after.0,
+            if after.1 {
+                before.1.push(nows.last())
+            } else {
+                before.1
+            },
+        )
     }
 }
 
@@ -346,7 +353,10 @@ pub open spec fn all_at_or_before(made: Seq<u128>, now: u128) -> bool {
 proof fn lemma_expire(made: Seq<u128>, now: u128, window: u128)
     ensures
         dropped(made, now, window) <= made.len(),
-        expire(made, now, window) == made.subrange(dropped(made, now, window) as int, made.len() as int),
+        expire(made, now, window) == made.subrange(
+            dropped(made, now, window) as int,
+            made.len() as int,
+        ),
         forall|i: int|
             0 <= i < dropped(made, now, window) ==> since(now, #[trigger] made[i]) >= window,
         dropped(made, now, window) < made.len() ==> since(
@@ -358,10 +368,8 @@ proof fn lemma_expire(made: Seq<u128>, now: u128, window: u128)
     if made.len() > 0 && since(now, made[0]) >= window {
         let rest = made.drop_first();
         lemma_expire(rest, now, window);
-        assert(made.subrange(dropped(made, now, window) as int, made.len() as int) =~= rest.subrange(
-            dropped(rest, now, window) as int,
-            rest.len() as int,
-        ));
+        assert(made.subrange(dropped(made, now, window) as int, made.len() as int)
+            =~= rest.subrange(dropped(rest, now, window) as int, rest.len() as int));
         assert forall|i: int| 0 <= i < dropped(made, now, window) implies since(
             now,
             #[trigger] made[i],
@@ -511,7 +519,12 @@ pub proof fn theorem_paced(nows: Seq<u128>, limit: nat, window: u128)
         monotone(nows),
     ensures
         paced(run(nows, limit, window).1, limit, window),
-        nows.len() > 0 ==> held(run(nows, limit, window).0, run(nows, limit, window).1, nows.last(), window),
+        nows.len() > 0 ==> held(
+            run(nows, limit, window).0,
+            run(nows, limit, window).1,
+            nows.last(),
+            window,
+        ),
     decreases nows.len(),
 {
     if nows.len() > 0 {

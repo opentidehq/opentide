@@ -385,7 +385,12 @@ pub(crate) open spec fn name_at(names: Seq<Option<&[u8]>>, i: int) -> Option<Seq
 }
 
 /// No group before `g` has the name of entry `j`.
-pub(crate) open spec fn none_before(names: Seq<Option<&[u8]>>, lead: Seq<usize>, g: int, j: int) -> bool {
+pub(crate) open spec fn none_before(
+    names: Seq<Option<&[u8]>>,
+    lead: Seq<usize>,
+    g: int,
+    j: int,
+) -> bool {
     forall|h: int| 0 <= h < g ==> name_at(names, #[trigger] lead[h] as int) != name_at(names, j)
 }
 

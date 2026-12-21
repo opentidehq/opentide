@@ -302,7 +302,11 @@ pub open spec fn key_of(field: Field) -> Seq<char> {
 /// `failure`.
 pub open spec fn trailer(error: bool) -> Seq<Field> {
     seq![Field::Ok, Field::Status, Field::Message].add(
-        if error { seq![Field::Error] } else { Seq::empty() },
+        if error {
+            seq![Field::Error]
+        } else {
+            Seq::empty()
+        },
     ).add(
         seq![
             Field::SchemaVersion,
@@ -322,9 +326,7 @@ pub open spec fn trailer_keys(error: bool) -> Seq<Seq<char>> {
 }
 
 /// `members` without those whose key is one of `keys`, in their order.
-pub open spec fn without(members: Seq<(String, Json)>, keys: Seq<Seq<char>>) -> Seq<
-    (String, Json),
->
+pub open spec fn without(members: Seq<(String, Json)>, keys: Seq<Seq<char>>) -> Seq<(String, Json)>
     decreases members.len(),
 {
     if members.len() == 0 {
@@ -445,9 +447,8 @@ proof fn lemma_without_keeps(members: Seq<(String, Json)>, keys: Seq<Seq<char>>,
     requires
         !keys.contains(k),
     ensures
-        index_of(members, k) matches Some(i) ==> index_of(without(members, keys), k) matches Some(
-            j,
-        ) && 0 <= j < without(members, keys).len() && without(members, keys)[j] == members[i],
+        index_of(members, k) matches Some(i) ==> index_of(without(members, keys), k) matches Some(j)
+            && 0 <= j < without(members, keys).len() && without(members, keys)[j] == members[i],
     decreases members.len(),
 {
     if members.len() > 0 {

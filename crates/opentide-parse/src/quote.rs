@@ -187,8 +187,8 @@ proof fn lemma_set_bit(w: u128, k: u128, i: u128)
     ensures
         bit(w | (1u128 << k), i) == (bit(w, i) || i == k),
 {
-    assert(((w | (1u128 << k)) >> i) & 1u128 == 1u128 <==> (((w >> i) & 1u128 == 1u128) || i
-        == k)) by (bit_vector)
+    assert(((w | (1u128 << k)) >> i) & 1u128 == 1u128 <==> (((w >> i) & 1u128 == 1u128) || i == k))
+        by (bit_vector)
         requires
             k < 128,
             i < 128,
@@ -315,8 +315,8 @@ pub proof fn lemma_quoted(b: Seq<u8>, rule: QuoteRule, i: int)
         } else if !rule.stops@.contains(b[i]) && rule.escape is Doubled && b[i] == rule.delim && i
             + 1 < b.len() && b[i + 1] == rule.delim {
             lemma_quoted(b, rule, i + 2);
-        } else if !rule.stops@.contains(b[i]) && !(b[i] == rule.delim && !(rule.escape is Prev
-            && i > 0 && b[i - 1] == 0x5Cu8)) {
+        } else if !rule.stops@.contains(b[i]) && !(b[i] == rule.delim && !(rule.escape is Prev && i
+            > 0 && b[i - 1] == 0x5Cu8)) {
             lemma_quoted(b, rule, i + 1);
         }
     }
@@ -341,7 +341,8 @@ pub proof fn lemma_fails_from(b: Seq<u8>, rule: QuoteRule, i: int, f: int)
         if rule.escape is Backslash && b[i] == 0x5Cu8 {
             if i + 1 < b.len() && !rule.unescaped@.contains(b[i + 1]) {
                 lemma_fails_from(b, rule, i + 2, f);
-                assert forall|k: int| i <= k < f && #[trigger] b[k] == rule.delim implies quoted_ref(
+                assert forall|k: int|
+                    i <= k < f && #[trigger] b[k] == rule.delim implies quoted_ref(
                     b,
                     rule,
                     k + 1,
@@ -397,8 +398,8 @@ pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule, reads: &mut Ghost<int
     ensures
         res(r) == quoted_ref(b@, rule, from as int),
         old(reads)@ <= final(reads)@ <= old(reads)@ + (end_or(res(r)) - from) + 2,
-        final(reads)@ <= old(reads)@ + (reach(b@.len() as int, res(r)) - from) + if rule.escape
-            is Backslash {
+        final(reads)@ <= old(reads)@ + (reach(b@.len() as int, res(r)) - from)
+            + if rule.escape is Backslash {
             0int
         } else {
             1int
@@ -495,11 +496,8 @@ pub open spec fn fails(b: Seq<u8>, rule: QuoteRule, lo: int, hi: int) -> bool {
 #[verifier::opaque]
 pub open spec fn closes_at(b: Seq<u8>, rule: QuoteRule, lo: int, hi: int, end: int) -> bool {
     forall|k: int|
-        lo <= k < hi && k < b.len() && #[trigger] b[k] == rule.delim ==> quoted_ref(
-            b,
-            rule,
-            k + 1,
-        ) == Ok::<int, int>(end)
+        lo <= k < hi && k < b.len() && #[trigger] b[k] == rule.delim ==> quoted_ref(b, rule, k + 1)
+            == Ok::<int, int>(end)
 }
 
 /// A scan that fails from after the delimiter at `start`, at `f`, fails from
@@ -549,7 +547,8 @@ pub proof fn lemma_closes_from(b: Seq<u8>, rule: QuoteRule, i: int, e: int)
         if rule.escape is Backslash && b[i] == 0x5Cu8 {
             if i + 1 < b.len() && !rule.unescaped@.contains(b[i + 1]) {
                 lemma_closes_from(b, rule, i + 2, e);
-                assert forall|k: int| i <= k < e - 1 && #[trigger] b[k] == rule.delim implies quoted_ref(
+                assert forall|k: int|
+                    i <= k < e - 1 && #[trigger] b[k] == rule.delim implies quoted_ref(
                     b,
                     rule,
                     k + 1,
@@ -559,8 +558,8 @@ pub proof fn lemma_closes_from(b: Seq<u8>, rule: QuoteRule, i: int, e: int)
                     }
                 }
             }
-        } else if !rule.stops@.contains(b[i]) && !(b[i] == rule.delim && !(rule.escape is Prev
-            && i > 0 && b[i - 1] == 0x5Cu8)) {
+        } else if !rule.stops@.contains(b[i]) && !(b[i] == rule.delim && !(rule.escape is Prev && i
+            > 0 && b[i - 1] == 0x5Cu8)) {
             lemma_closes_from(b, rule, i + 1, e);
         }
     }
@@ -818,8 +817,8 @@ pub fn quote_end(text: &str, start: usize, rule: QuoteRule, memo: &mut Skip) -> 
     ensures
         final(memo).wf(text.spec_bytes(), rule),
         opt(r) == closed(quoted_ref(text.spec_bytes(), rule, start as int + 1)),
-        r matches Some(e) ==> start + 1 < e <= text.spec_bytes().len() && text.spec_bytes()[e
-            - 1] == rule.delim && is_char_boundary(text.spec_bytes(), e as int),
+        r matches Some(e) ==> start + 1 < e <= text.spec_bytes().len() && text.spec_bytes()[e - 1]
+            == rule.delim && is_char_boundary(text.spec_bytes(), e as int),
         r matches Some(e) ==> final(memo).declinable(start as int, e as int),
         final(memo).last() == resume_at(text.spec_bytes(), rule, start as int, r),
         !(rule.escape is Doubled) ==> final(memo).last() == scan_end(start as int, r),

@@ -113,9 +113,9 @@ verus! {
 /// YARA-X's blanks), or a letter or `-` of `start`, `end`, `start-half` and
 /// `end-half` (YARA-X's `\b{…}`). A `{` is none.
 pub open spec fn body_byte(c: u8) -> bool {
-    (0x30u8 <= c && c <= 0x39u8) || c == 0x2Cu8 || c == 0x20u8 || c == 0x2Du8 || c == 0x61u8
-        || c == 0x64u8 || c == 0x65u8 || c == 0x66u8 || c == 0x68u8 || c == 0x6Cu8 || c == 0x6Eu8
-        || c == 0x72u8 || c == 0x73u8 || c == 0x74u8
+    (0x30u8 <= c && c <= 0x39u8) || c == 0x2Cu8 || c == 0x20u8 || c == 0x2Du8 || c == 0x61u8 || c
+        == 0x64u8 || c == 0x65u8 || c == 0x66u8 || c == 0x68u8 || c == 0x6Cu8 || c == 0x6Eu8 || c
+        == 0x72u8 || c == 0x73u8 || c == 0x74u8
 }
 
 /// The `}` that closes a brace body from `i`: the first `}` at or after `i`

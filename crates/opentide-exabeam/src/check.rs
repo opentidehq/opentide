@@ -854,12 +854,7 @@ proof fn lemma_div_step(y: int, d: int)
         ;
         vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(y + d - 1, d, q, d - 1);
     } else {
-        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
-            y + d - 1,
-            d,
-            q + 1,
-            r - 1,
-        );
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(y + d - 1, d, q + 1, r - 1);
     }
 }
 

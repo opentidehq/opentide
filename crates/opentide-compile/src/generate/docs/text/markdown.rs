@@ -471,7 +471,8 @@ pub(crate) proof fn lemma_close_none(s: Seq<u8>, i: int, run: int, n: int)
         forall|k: int| i - run <= k < i ==> s[k] == 96u8,
         i - run == 0 || s[i - run - 1] != 96u8,
     ensures
-        (close_end(s, i, run, n) is None) == !(exists|a: int| a >= i - run && #[trigger] exact_run(s, a, n)),
+        (close_end(s, i, run, n) is None) == !(exists|a: int|
+            a >= i - run && #[trigger] exact_run(s, a, n)),
     decreases s.len() - i,
 {
     if i >= s.len() {
@@ -481,8 +482,12 @@ pub(crate) proof fn lemma_close_none(s: Seq<u8>, i: int, run: int, n: int)
             assert forall|a: int| a >= i - run implies !exact_run(s, a, n) by {
                 if exact_run(s, a, n) {
                     assert(a + n <= i);
-                    if a + n < i { assert(s[a + n] == 96u8); }
-                    if a > i - run { assert(s[a - 1] == 96u8); }
+                    if a + n < i {
+                        assert(s[a + n] == 96u8);
+                    }
+                    if a > i - run {
+                        assert(s[a - 1] == 96u8);
+                    }
                 }
             }
         }
@@ -494,11 +499,16 @@ pub(crate) proof fn lemma_close_none(s: Seq<u8>, i: int, run: int, n: int)
         lemma_close_none(s, i + 1, 0, n);
         assert forall|a: int| a >= i - run && exact_run(s, a, n) implies a >= i + 1 by {
             if a < i + 1 {
-                if a == i { assert(s[a] == 96u8); }
-                else {
+                if a == i {
+                    assert(s[a] == 96u8);
+                } else {
                     assert(a + n <= s.len());
-                    if a > i - run { assert(s[a - 1] == 96u8); }
-                    if a + n < i { assert(s[a + n] == 96u8); }
+                    if a > i - run {
+                        assert(s[a - 1] == 96u8);
+                    }
+                    if a + n < i {
+                        assert(s[a + n] == 96u8);
+                    }
                     assert(a + n <= i);
                     assert(a == i - run);
                     assert(a + n == i);
@@ -507,7 +517,6 @@ pub(crate) proof fn lemma_close_none(s: Seq<u8>, i: int, run: int, n: int)
         }
     }
 }
-
 
 pub(crate) open spec fn shift_opt(o: Option<int>, d: int) -> Option<int> {
     match o {
@@ -581,9 +590,7 @@ pub(crate) proof fn lemma_close_agree(u1: Seq<u8>, u2: Seq<u8>, k: int, r: int, 
     }
 }
 
-
 // ---- the reading ----
-
 /// ASCII punctuation: what a backslash escapes (CommonMark 2.4).
 pub(crate) open spec fn is_punct(b: u8) -> bool {
     (33u8 <= b <= 47u8) || (58u8 <= b <= 64u8) || (91u8 <= b <= 96u8) || (123u8 <= b <= 126u8)
@@ -621,7 +628,9 @@ pub(crate) proof fn lemma_bt_run(s: Seq<u8>)
     if s.len() > 0 && s[0] == 96u8 {
         lemma_bt_run(s.skip(1));
         assert forall|k: int| 0 <= k < bt_run(s) implies s[k] == 96u8 by {
-            if k > 0 { assert(s.skip(1)[k - 1] == s[k]); }
+            if k > 0 {
+                assert(s.skip(1)[k - 1] == s[k]);
+            }
         }
         if bt_run(s) < s.len() {
             assert(s.skip(1)[bt_run(s) - 1] == s[bt_run(s)]);
@@ -734,9 +743,7 @@ pub(crate) open spec fn lines_ok(s: Seq<u8>) -> bool
     }
 }
 
-
 // ---- tokens ----
-
 /// A byte that is neither a backslash nor a backtick is a token of its own.
 proof fn lemma_plain_byte(s: Seq<u8>)
     requires
@@ -821,12 +828,21 @@ pub(crate) open spec fn esc_run(n: nat) -> Seq<u8>
 proof fn lemma_esc_run_shape(n: nat)
     ensures
         esc_run(n).len() == 2 * n,
-        forall|k: int| 0 <= k < 2 * n ==> esc_run(n)[k] == if k % 2 == 0 { 92u8 } else { 96u8 },
+        forall|k: int|
+            0 <= k < 2 * n ==> esc_run(n)[k] == if k % 2 == 0 {
+                92u8
+            } else {
+                96u8
+            },
     decreases n,
 {
     if n > 0 {
         lemma_esc_run_shape((n - 1) as nat);
-        assert forall|k: int| 0 <= k < 2 * n implies esc_run(n)[k] == if k % 2 == 0 { 92u8 } else { 96u8 } by {
+        assert forall|k: int| 0 <= k < 2 * n implies esc_run(n)[k] == if k % 2 == 0 {
+            92u8
+        } else {
+            96u8
+        } by {
             if k >= 2 {
                 assert(esc_run(n)[k] == esc_run((n - 1) as nat)[k - 2]);
             }
@@ -855,7 +871,9 @@ proof fn lemma_esc_run(n: nat, t: Seq<u8>)
         lemma_esc_pair(s);
         assert(s.skip(2) =~= esc_run(m) + t);
         lemma_esc_run(m, t);
-        assert(esc_run(m).len() == 2 * m) by { lemma_esc_run_shape(m); }
+        assert(esc_run(m).len() == 2 * m) by {
+            lemma_esc_run_shape(m);
+        }
         assert(unesc(s) =~= ticks(n) + unesc(t));
     }
 }
@@ -898,9 +916,7 @@ proof fn lemma_code_span(s: Seq<u8>, e: int)
     lemma_tok_len(s);
 }
 
-
 // ---- words ----
-
 /// Whether a character, as its UTF-8 bytes, is a word character: an ASCII
 /// letter or digit, and no other character. CommonMark's flanking rule (6.2)
 /// is about punctuation and white space, so a `_` between two characters it
@@ -919,8 +935,10 @@ pub(crate) open spec fn lead_byte(b: u8) -> bool {
 /// at `a`, continuation bytes up to `p`, and the bytes between a word.
 pub(crate) open spec fn word_before(s: Seq<u8>, p: int) -> bool {
     exists|a: int|
-        0 <= a < p <= s.len() && #[trigger] lead_byte(s[a]) && a + lead_width(s[a]) == p
-            && (forall|j: int| a < j < p ==> !lead_byte(#[trigger] s[j])) && is_word(s.subrange(a, p))
+        0 <= a < p <= s.len() && #[trigger] lead_byte(s[a]) && a + lead_width(s[a]) == p && (forall|
+            j: int,
+        |
+            a < j < p ==> !lead_byte(#[trigger] s[j])) && is_word(s.subrange(a, p))
 }
 
 /// The character that starts at `p` of `s` is a word character.
@@ -951,7 +969,6 @@ pub(crate) open spec fn nothing_bare(prev: bool, s: Seq<u8>) -> bool {
 }
 
 // ---- the writer ----
-
 pub(crate) open spec fn has_break(s: Seq<u8>) -> bool {
     !no_break(s)
 }
@@ -1066,9 +1083,7 @@ pub(crate) open spec fn md(prev: bool, x: Seq<u8>) -> Seq<u8>
     }
 }
 
-
 // ---- the writer's steps ----
-
 pub(crate) proof fn lemma_bt_run_is(s: Seq<u8>, n: int)
     requires
         0 <= n <= s.len(),
@@ -1132,7 +1147,8 @@ proof fn lemma_step(prev: bool, x: Seq<u8>)
         vstd::utf8::valid_utf8(x.skip(step_len(prev, x))),
         step_piece(prev, x).len() >= 1,
         step_piece(prev, x).last() == 96u8 ==> x[step_len(prev, x) - 1] == 96u8,
-        x[step_len(prev, x) - 1] == 96u8 ==> step_len(prev, x) == x.len() || x[step_len(prev, x)] != 96u8,
+        x[step_len(prev, x) - 1] == 96u8 ==> step_len(prev, x) == x.len() || x[step_len(prev, x)]
+            != 96u8,
         x[0] != 96u8 ==> step_piece(prev, x)[0] != 96u8,
 {
     lemma_step_len(prev, x);
@@ -1231,7 +1247,6 @@ proof fn lemma_exact_concat(a: Seq<u8>, b: Seq<u8>, i: int, n: int)
     }
 }
 
-
 /// The rest of a text after a step has no run of exactly `n` backticks if
 /// the text has none, and no line break if the text has none.
 proof fn lemma_rest_runs(prev: bool, x: Seq<u8>, n: int)
@@ -1296,7 +1311,8 @@ proof fn lemma_piece_runs(prev: bool, x: Seq<u8>, n: int, a: int)
                     lemma_close_some(x, n0, 0, n0);
                     if has_break(x.subrange(n0, e)) {
                         let j = choose|j: int|
-                            0 <= j < e - n0 && (x.subrange(n0, e)[j] == 10u8 || x.subrange(n0, e)[j] == 13u8);
+                            0 <= j < e - n0 && (x.subrange(n0, e)[j] == 10u8 || x.subrange(n0, e)[j]
+                                == 13u8);
                         assert(x[n0 + j] == x.subrange(n0, e)[j]);
                         lemma_esc_run_shape(n0 as nat);
                         assert(n >= 2);
@@ -1315,7 +1331,8 @@ proof fn lemma_piece_runs(prev: bool, x: Seq<u8>, n: int, a: int)
                 None => {
                     if tick_escaped(x) {
                         let j = choose|j: int|
-                            0 <= j < x.skip(1).len() && (x.skip(1)[j] == 10u8 || x.skip(1)[j] == 13u8);
+                            0 <= j < x.skip(1).len() && (x.skip(1)[j] == 10u8 || x.skip(1)[j]
+                                == 13u8);
                         assert(x[1 + j] == x.skip(1)[j]);
                         lemma_esc_run_shape(1);
                         assert(n >= 2);
@@ -1408,12 +1425,22 @@ proof fn lemma_shift(prev: bool, prev2: bool, a: Seq<u8>, t2: Seq<u8>, p: int)
     let q = p - a.len();
     assert(s[p] == t2[q]);
     if !is_marker(s[p]) {
-        if (if q == 0 { prev2 } else { word_before(t2, q) }) && word_after(t2, q + 1) {
-            let before = if q == 0 { prev2 } else { word_before(t2, q) };
+        if (if q == 0 {
+            prev2
+        } else {
+            word_before(t2, q)
+        }) && word_after(t2, q + 1) {
+            let before = if q == 0 {
+                prev2
+            } else {
+                word_before(t2, q)
+            };
             assert(word_after(s, p + 1)) by {
                 let lw = lead_width(t2[q + 1]);
                 assert(s[p + 1] == t2[q + 1]);
-                assert forall|j: int| p + 1 < j < p + 1 + lw implies !lead_byte(#[trigger] s[j]) by {
+                assert forall|j: int| p + 1 < j < p + 1 + lw implies !lead_byte(
+                    #[trigger] s[j],
+                ) by {
                     assert(s[j] == t2[j - a.len()]);
                 }
                 assert(s.subrange(p + 1, p + 1 + lw) =~= t2.subrange(q + 1, q + 1 + lw));
@@ -1422,8 +1449,10 @@ proof fn lemma_shift(prev: bool, prev2: bool, a: Seq<u8>, t2: Seq<u8>, p: int)
                 if q == 0 {
                 } else {
                     let w = choose|w: int|
-                        0 <= w < q <= t2.len() && #[trigger] lead_byte(t2[w]) && w + lead_width(t2[w]) == q
-                            && (forall|j: int| w < j < q ==> !lead_byte(#[trigger] t2[j])) && is_word(t2.subrange(w, q));
+                        0 <= w < q <= t2.len() && #[trigger] lead_byte(t2[w]) && w + lead_width(
+                            t2[w],
+                        ) == q && (forall|j: int| w < j < q ==> !lead_byte(#[trigger] t2[j]))
+                            && is_word(t2.subrange(w, q));
                     let aw = w + a.len();
                     assert(s[aw] == t2[w]);
                     assert forall|j: int| aw < j < p implies !lead_byte(#[trigger] s[j]) by {
@@ -1458,12 +1487,11 @@ proof fn lemma_word_copied(prev: bool, y: Seq<u8>)
         assert(y[0] >= 0x80u8);
     }
     assert(y.len() > 0);
-    assert(md(prev, y) == step_piece(prev, y) + md(step_prev(prev, y), y.skip(step_len(prev, y)))) by {
+    assert(md(prev, y) == step_piece(prev, y) + md(step_prev(prev, y), y.skip(step_len(prev, y))))
+        by {
         lemma_step_len(prev, y);
     }
 }
-
-
 
 /// The proved facts about what is written for a text.
 pub(crate) open spec fn md_ok(prev: bool, x: Seq<u8>) -> bool {
@@ -1517,7 +1545,10 @@ proof fn lemma_md_copy(prev: bool, x: Seq<u8>)
     lemma_plain_bytes(p, t);
     assert(x =~= x.take(k) + xr);
     assert(unesc(s) =~= x);
-    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(s, q) by {
+    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(
+        s,
+        q,
+    ) by {
         if q < k {
             assert(s[q] == x[q]);
             if q >= 1 {
@@ -1540,7 +1571,9 @@ proof fn lemma_md_copy(prev: bool, x: Seq<u8>)
                         let lw = lead_width(xr[0]);
                         assert(s[1] == xr[0]);
                         assert(t.take(lw) == xr.take(lw));
-                        assert forall|j: int| 1 < j < 1 + lw implies !lead_byte(#[trigger] s[j]) by {
+                        assert forall|j: int| 1 < j < 1 + lw implies !lead_byte(
+                            #[trigger] s[j],
+                        ) by {
                             assert(s[j] == t[j - 1]);
                             assert(t[j - 1] == xr[j - 1]);
                         }
@@ -1591,7 +1624,10 @@ proof fn lemma_md_escape(prev: bool, x: Seq<u8>)
     assert(s.skip(2) =~= t);
     assert(x =~= seq![x[0]] + xr);
     assert(unesc(s) =~= x);
-    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(s, q) by {
+    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(
+        s,
+        q,
+    ) by {
         if q >= 2 {
             lemma_shift(prev, prev2, p, t, q);
         }
@@ -1633,7 +1669,10 @@ proof fn lemma_md_ticks_escaped(prev: bool, x: Seq<u8>)
     lemma_esc_run(n as nat, t);
     lemma_esc_run_shape(n as nat);
     assert(unesc(s) =~= x);
-    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(s, q) by {
+    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(
+        s,
+        q,
+    ) by {
         if q >= 2 * n {
             lemma_shift(prev, prev2, p, t, q);
         }
@@ -1694,7 +1733,10 @@ proof fn lemma_md_kept(prev: bool, x: Seq<u8>)
             }
         }
     }
-    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(s, q) by {
+    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(
+        s,
+        q,
+    ) by {
         if q >= e {
             lemma_shift(prev, prev2, p, t, q);
         }
@@ -1746,7 +1788,10 @@ proof fn lemma_md_raw(prev: bool, x: Seq<u8>)
     lemma_raw_run(s, n);
     assert(s.take(n) =~= x.take(n));
     assert(unesc(s) =~= x);
-    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(s, q) by {
+    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(
+        s,
+        q,
+    ) by {
         if q >= n {
             lemma_shift(prev, prev2, p, t, q);
         }
@@ -1787,7 +1832,6 @@ pub(crate) proof fn lemma_md(prev: bool, x: Seq<u8>)
     }
 }
 
-
 proof fn lemma_esc_run_push(m: nat)
     ensures
         esc_run(m + 1) == esc_run(m) + seq![92u8, 96u8],
@@ -1795,7 +1839,7 @@ proof fn lemma_esc_run_push(m: nat)
 {
     if m > 0 {
         lemma_esc_run_push((m - 1) as nat);
-        assert(esc_run(m + 1) =~= seq![92u8, 96u8] + esc_run(m) ) by {}
+        assert(esc_run(m + 1) =~= seq![92u8, 96u8] + esc_run(m)) by {}
         assert(esc_run(m + 1) =~= esc_run(m) + seq![92u8, 96u8]);
     } else {
         assert(esc_run(0) == seq![]);

@@ -961,8 +961,8 @@ pub open spec fn tables_ok<'a>(
 pub open spec fn children_match(children: Seq<Child>, plain: Seq<Green>, ids: Seq<Green>) -> bool {
     &&& children.len() == plain.len()
     &&& forall|i: int|
-        0 <= i < children.len() ==> #[trigger] element_view(children[i].0) == plain[i]
-            && (children[i].0 is Node) == (plain[i] is Node)
+        0 <= i < children.len() ==> #[trigger] element_view(children[i].0) == plain[i] && (
+        children[i].0 is Node) == (plain[i] is Node)
     &&& forall|i: int|
         0 <= i < children.len() && (#[trigger] children[i]).1 is Some ==> {
             let id = children[i].1->Some_0;
@@ -977,11 +977,10 @@ proof fn lemma_children_grow(children: Seq<Child>, plain: Seq<Green>, ids: Seq<G
     ensures
         children_match(children, plain, ids.push(g)),
 {
-    assert forall|i: int|
-        0 <= i < children.len() && (#[trigger] children[i]).1 is Some implies {
-            let id = children[i].1->Some_0;
-            id < ids.push(g).len() && ids.push(g)[id as int] == plain[i]
-        } by {}
+    assert forall|i: int| 0 <= i < children.len() && (#[trigger] children[i]).1 is Some implies {
+        let id = children[i].1->Some_0;
+        id < ids.push(g).len() && ids.push(g)[id as int] == plain[i]
+    } by {}
 }
 
 /// A new id leaves every entry naming what it did.
@@ -1034,9 +1033,7 @@ proof fn lemma_key_names_children(
         0 <= first <= children.len(),
         children.len() - first <= MAX_INTERNED_CHILDREN,
         forall|m: int|
-            0 <= m < children.len() - first ==> (#[trigger] children[first + m]).1 == Some(
-                key[m],
-            ),
+            0 <= m < children.len() - first ==> (#[trigger] children[first + m]).1 == Some(key[m]),
     ensures
         forall|j: int| 0 <= j < children.len() - first ==> #[trigger] key[j] < ids.len(),
         node_of(kind, (children.len() - first) as nat, key, ids) == (Green::Node {

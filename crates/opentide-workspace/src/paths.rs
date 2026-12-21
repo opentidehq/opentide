@@ -315,7 +315,6 @@ verus! {
 // prefix. A segment is no component when it is empty, or `.` outside a
 // verbatim path; `.` (verbatim) and `..` are components of their own; any
 // other is a name. A component is a tag and its bytes.
-
 /// The tag of a prefix component.
 pub open spec fn prefix_tag() -> int {
     0
@@ -382,7 +381,9 @@ pub open spec fn segment(verbatim: bool, seg: Seq<u8>) -> Seq<(int, Seq<u8>)> {
 
 /// The body components of `p` and then of the segment `seg`, which no
 /// separator parts from the end of `p`: read from the end, byte by byte.
-pub open spec fn body_with(windows: bool, verbatim: bool, p: Seq<u8>, seg: Seq<u8>) -> Seq<(int, Seq<u8>)>
+pub open spec fn body_with(windows: bool, verbatim: bool, p: Seq<u8>, seg: Seq<u8>) -> Seq<
+    (int, Seq<u8>),
+>
     decreases p.len(),
 {
     if p.len() == 0 {
@@ -425,14 +426,14 @@ pub open spec fn head(windows: bool, pre: int, verbatim: bool, p: Seq<u8>) -> Se
 }
 
 /// The components of the path whose text is `p`.
-pub open spec fn components(windows: bool, pre: int, verbatim: bool, p: Seq<u8>) -> Seq<(int, Seq<u8>)> {
+pub open spec fn components(windows: bool, pre: int, verbatim: bool, p: Seq<u8>) -> Seq<
+    (int, Seq<u8>),
+> {
     head(windows, pre, verbatim, p) + body(windows, verbatim, p.skip(pre))
 }
 
 /// The path's last component, when it is a name (`Path::file_name`).
-pub open spec fn file_name(windows: bool, pre: int, verbatim: bool, p: Seq<u8>) -> Option<
-    Seq<u8>,
-> {
+pub open spec fn file_name(windows: bool, pre: int, verbatim: bool, p: Seq<u8>) -> Option<Seq<u8>> {
     let cs = components(windows, pre, verbatim, p);
     if cs.len() > 0 && cs.last().0 == normal_tag() {
         Some(cs.last().1)

@@ -2630,8 +2630,8 @@ proof fn lemma_len_plain(t: Seq<u8>, a: int, b: int)
 /// it names is ASCII: one byte, written with two.
 proof fn lemma_yara_named_by(k: char)
     ensures
-        opentide_core::escape::named_by(yara_named(), k) matches Some(c) ==> (k as u32) < 0x80
-            && k != 'x' && (c as u32) < 0x80,
+        opentide_core::escape::named_by(yara_named(), k) matches Some(c) ==> (k as u32) < 0x80 && k
+            != 'x' && (c as u32) < 0x80,
 {
     reveal_with_fuel(opentide_core::escape::named_by, 6);
     let n = yara_named();

@@ -282,7 +282,6 @@ verus! {
 
 // ---------------------------------------------------------------------------
 // The specification: what the editor's text is.
-
 /// The char index of an editor position in `s`: `opentide_core`'s
 /// `first_hit`, where its proved `position_to_offset` stops (the first char of
 /// the line at or past the column, or the line's end; the end of the text

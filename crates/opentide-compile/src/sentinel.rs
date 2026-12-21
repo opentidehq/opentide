@@ -540,7 +540,8 @@ proof fn lemma_parents_source_has(ids: Seq<Seq<char>>, k: int)
     if k < init.len() {
         lemma_parents_source_has(init, k);
         assert(init[k] == ids[k]);
-        let i = choose|i: int| 0 <= i < parents_source(init).len() && parents_source(init)[i] == parent_spec(ids[k]);
+        let i = choose|i: int|
+            0 <= i < parents_source(init).len() && parents_source(init)[i] == parent_spec(ids[k]);
         assert(parents_source(ids)[i] == parents_source(init)[i]);
     } else {
         assert(parents_source(ids)[parents_source(init).len() as int] == parent_spec(ids[k]));

@@ -625,7 +625,14 @@ pub(crate) proof fn lemma_finishes_ext(ev1: Seq<Event>, ev2: Seq<Event>, n: nat,
 }
 
 /// A tombstone made a start: one more start, where it opens.
-pub(crate) proof fn lemma_starts_set(ev: Seq<Event>, eff: Seq<int>, p: int, e: Event, n: nat, i: int)
+pub(crate) proof fn lemma_starts_set(
+    ev: Seq<Event>,
+    eff: Seq<int>,
+    p: int,
+    e: Event,
+    n: nat,
+    i: int,
+)
     requires
         0 <= p < n <= ev.len(),
         n <= eff.len(),
@@ -937,21 +944,32 @@ pub(crate) proof fn lemma_frames_push(fr: Seq<Frame>, eff: Seq<int>, f: Frame, i
     requires
         fr.len() >= 1,
     ensures
-        frames_le(fr.push(f), eff, fr.len() + 1, i) == frames_le(fr, eff, fr.len(), i) + if eff[f.pos as int] <= i {
+        frames_le(fr.push(f), eff, fr.len() + 1, i) == frames_le(fr, eff, fr.len(), i)
+            + if eff[f.pos as int] <= i {
             1int
         } else {
             0
         },
 {
     assert(eff_of(fr.push(f), eff, fr.len() as int) == eff[f.pos as int]);
-    assert forall|j: int| 1 <= j < fr.len() implies #[trigger] eff_of(fr.push(f), eff, j) == eff_of(fr, eff, j) by {
+    assert forall|j: int| 1 <= j < fr.len() implies #[trigger] eff_of(fr.push(f), eff, j) == eff_of(
+        fr,
+        eff,
+        j,
+    ) by {
         assert(fr.push(f)[j] == fr[j]);
     }
     lemma_frames_ext(fr.push(f), eff, fr, eff, fr.len(), i);
 }
 
 /// At every event from `from` on, at most `b` nodes open.
-pub(crate) open spec fn bounded(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Frame>, from: int, b: int) -> bool {
+pub(crate) open spec fn bounded(
+    ev: Seq<Event>,
+    eff: Seq<int>,
+    fr: Seq<Frame>,
+    from: int,
+    b: int,
+) -> bool {
     forall|i: int| from <= i < ev.len() ==> #[trigger] cover(ev, eff, fr, i) <= b
 }
 
@@ -983,7 +1001,8 @@ pub(crate) proof fn lemma_bounded(
     ensures
         bounded(ev2, eff2, fr2, from, b2),
 {
-    assert forall|i: int| from <= i < ev2.len() implies #[trigger] cover(ev2, eff2, fr2, i) <= b2 by {
+    assert forall|i: int| from <= i < ev2.len() implies #[trigger] cover(ev2, eff2, fr2, i)
+        <= b2 by {
         if i < a && i < ev1.len() {
             assert(cover(ev1, eff1, fr1, i) <= b1);
         }
@@ -1029,7 +1048,8 @@ pub(crate) open spec fn frames_ok(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Frame>)
                 &&& eff[p] < p
             }
         }
-    &&& forall|j: int, k: int| 1 <= j < k < fr.len() ==> (#[trigger] fr[j]).pos < (#[trigger] fr[k]).pos
+    &&& forall|j: int, k: int|
+        1 <= j < k < fr.len() ==> (#[trigger] fr[j]).pos < (#[trigger] fr[k]).pos
     &&& forall|j: int, k: int|
         0 <= j < k < fr.len() ==> #[trigger] eff_of(fr, eff, j) <= #[trigger] eff_of(fr, eff, k)
     &&& forall|k: int, s: int|
@@ -1124,7 +1144,11 @@ pub(crate) proof fn lemma_plain_shape(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Fra
     let eff2 = eff.push(n);
     reveal(frames_ok);
     reveal(chains_ok);
-    assert forall|k: int| 0 <= k < fr.len() implies #[trigger] eff_of(fr, eff2, k) == eff_of(fr, eff, k) by {}
+    assert forall|k: int| 0 <= k < fr.len() implies #[trigger] eff_of(fr, eff2, k) == eff_of(
+        fr,
+        eff,
+        k,
+    ) by {}
     assert(frames_ok(ev2, eff2, fr)) by {
         assert forall|k: int, s: int|
             1 <= k < fr.len() && 0 <= s < ev2.len() && (#[trigger] fr[k]).pos < s && (
@@ -1133,7 +1157,8 @@ pub(crate) proof fn lemma_plain_shape(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Fra
         }
     }
     assert(chains_ok(ev2, eff2, fr)) by {
-        assert forall|s: int| 0 <= s < ev2.len() && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some implies {
+        assert forall|s: int|
+            0 <= s < ev2.len() && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some implies {
             let t = target(ev2, s);
             &&& s < t < ev2.len()
             &&& ev2[t] is Start ==> eff2[t] == eff2[s] && eff2[t] < t
@@ -1144,10 +1169,15 @@ pub(crate) proof fn lemma_plain_shape(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Fra
             assert(ev2[s] == ev[s]);
             assert(target(ev2, s) == target(ev, s));
         }
-        assert forall|t: int| 0 <= t < ev2.len() && (#[trigger] ev2[t]) is Start && eff2[t] < t implies exists|s: int|
-            0 <= s < t && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some && target(ev2, s) == t by {
+        assert forall|t: int|
+            0 <= t < ev2.len() && (#[trigger] ev2[t]) is Start && eff2[t] < t implies exists|s: int|
+
+            0 <= s < t && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some && target(ev2, s)
+                == t by {
             assert(ev2[t] == ev[t]);
-            let s = choose|s: int| 0 <= s < t && (#[trigger] ev[s]) is Start && fp(ev[s]) is Some && target(ev, s) == t;
+            let s = choose|s: int|
+                0 <= s < t && (#[trigger] ev[s]) is Start && fp(ev[s]) is Some && target(ev, s)
+                    == t;
             assert(ev2[s] == ev[s]);
         }
     }
@@ -1182,10 +1212,15 @@ pub(crate) proof fn lemma_plain_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Fra
     let eff2 = eff.push(n);
     let m = fr.len() as int;
     lemma_heads(ev, eff, fr);
-    assert forall|k: int| 0 <= k < m implies #[trigger] eff_of(fr, eff2, k) == eff_of(fr, eff, k) by {}
+    assert forall|k: int| 0 <= k < m implies #[trigger] eff_of(fr, eff2, k) == eff_of(
+        fr,
+        eff,
+        k,
+    ) by {}
     reveal(counts_ok);
     lemma_counts_push(ev, eff, e, n, n);
-    assert forall|i: int| 0 <= i <= n implies (i < n ==> #[trigger] cover(ev2, eff2, fr, i) == cover(ev, eff, fr, i)) && (i == n ==> cover(ev2, eff2, fr, i) == m - 1) by {
+    assert forall|i: int| 0 <= i <= n implies (i < n ==> #[trigger] cover(ev2, eff2, fr, i)
+        == cover(ev, eff, fr, i)) && (i == n ==> cover(ev2, eff2, fr, i) == m - 1) by {
         lemma_counts_push(ev, eff, e, n, i);
         lemma_frames_ext(fr, eff2, fr, eff, fr.len(), i);
         if i == n {
@@ -1193,7 +1228,12 @@ pub(crate) proof fn lemma_plain_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Fra
         }
     }
     assert(counts_ok(ev2, eff2)) by {
-        assert forall|i: int| 0 <= i < ev2.len() implies 0 <= #[trigger] starts_le(ev2, eff2, ev2.len(), i) - finishes_le(ev2, ev2.len(), i) by {
+        assert forall|i: int| 0 <= i < ev2.len() implies 0 <= #[trigger] starts_le(
+            ev2,
+            eff2,
+            ev2.len(),
+            i,
+        ) - finishes_le(ev2, ev2.len(), i) by {
             lemma_counts_push(ev, eff, e, n, i);
             if i == n {
                 lemma_cover_end(ev2, eff2, fr, i);
@@ -1217,14 +1257,38 @@ pub(crate) proof fn lemma_plain_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Fra
         &&& bounded(ev2, eff2, fr, eff_of(fr, eff2, k), maxpeak(fr, k))
     } by {
         lemma_maxpeak_ge(fr, k, m - 1);
-        lemma_bounded(ev, eff, fr, ev2, eff2, fr, eff_of(fr, eff, k), maxpeak(fr, k), maxpeak(fr, k), n, m - 1);
+        lemma_bounded(
+            ev,
+            eff,
+            fr,
+            ev2,
+            eff2,
+            fr,
+            eff_of(fr, eff, k),
+            maxpeak(fr, k),
+            maxpeak(fr, k),
+            n,
+            m - 1,
+        );
         if fr[k].last != NONE {
             let l = fr[k].last as int;
             assert(ev2[l] == ev[l]);
             if k + 1 < m {
                 lemma_maxpeak_ge(fr, k + 1, m - 1);
             }
-            lemma_bounded(ev, eff, fr, ev2, eff2, fr, eff[l], max(fr[k].last_peak as int, maxpeak(fr, k + 1)), max(fr[k].last_peak as int, maxpeak(fr, k + 1)), n, m - 1);
+            lemma_bounded(
+                ev,
+                eff,
+                fr,
+                ev2,
+                eff2,
+                fr,
+                eff[l],
+                max(fr[k].last_peak as int, maxpeak(fr, k + 1)),
+                max(fr[k].last_peak as int, maxpeak(fr, k + 1)),
+                n,
+                m - 1,
+            );
         }
     }
 }
@@ -1270,7 +1334,8 @@ pub(crate) proof fn lemma_start_frames(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Fr
     lemma_heads(ev, eff, fr);
     reveal(frames_ok);
     reveal(chains_ok);
-    assert forall|k: int| 0 <= k < m implies #[trigger] eff_of(fr2, eff2, k) == eff_of(fr, eff, k) && fr2[k] == fr[k] by {}
+    assert forall|k: int| 0 <= k < m implies #[trigger] eff_of(fr2, eff2, k) == eff_of(fr, eff, k)
+        && fr2[k] == fr[k] by {}
     assert(eff_of(fr2, eff2, m) == n);
     assert(frames_ok(ev2, eff2, fr2)) by {
         assert forall|k: int| 1 <= k < fr2.len() implies {
@@ -1300,12 +1365,14 @@ pub(crate) proof fn lemma_start_frames(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Fr
                 }
             }
         }
-        assert forall|j: int, k: int| 1 <= j < k < fr2.len() implies (#[trigger] fr2[j]).pos < (#[trigger] fr2[k]).pos by {
+        assert forall|j: int, k: int| 1 <= j < k < fr2.len() implies (#[trigger] fr2[j]).pos < (
+        #[trigger] fr2[k]).pos by {
             if k == m {
                 assert(fr[j].pos < n);
             }
         }
-        assert forall|j: int, k: int| 0 <= j < k < fr2.len() implies #[trigger] eff_of(fr2, eff2, j) <= #[trigger] eff_of(fr2, eff2, k) by {
+        assert forall|j: int, k: int| 0 <= j < k < fr2.len() implies #[trigger] eff_of(fr2, eff2, j)
+            <= #[trigger] eff_of(fr2, eff2, k) by {
             if k == m && j > 0 {
                 assert(eff_of(fr, eff, j) <= fr[j].pos);
             }
@@ -1342,7 +1409,8 @@ pub(crate) proof fn lemma_start_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Fr
     lemma_heads(ev, eff, fr);
     reveal(frames_ok);
     reveal(chains_ok);
-    assert forall|k: int| 0 <= k < m implies #[trigger] eff_of(fr2, eff2, k) == eff_of(fr, eff, k) && fr2[k] == fr[k] by {}
+    assert forall|k: int| 0 <= k < m implies #[trigger] eff_of(fr2, eff2, k) == eff_of(fr, eff, k)
+        && fr2[k] == fr[k] by {}
     assert(eff_of(fr2, eff2, m) == n);
     assert(chains_ok(ev2, eff2, fr2)) by {
         assert forall|s: int| 0 <= s < ev2.len() && (#[trigger] ev2[s]) is Start implies {
@@ -1353,7 +1421,8 @@ pub(crate) proof fn lemma_start_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Fr
             assert(ev2[s] == ev[s]);
             assert(ev2[eff[s]] == ev[eff[s]]);
         }
-        assert forall|s: int| 0 <= s < ev2.len() && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some implies {
+        assert forall|s: int|
+            0 <= s < ev2.len() && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some implies {
             let t = target(ev2, s);
             &&& s < t < ev2.len()
             &&& ev2[t] is Start ==> eff2[t] == eff2[s] && eff2[t] < t
@@ -1366,20 +1435,28 @@ pub(crate) proof fn lemma_start_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Fr
             assert(target(ev2, s) == t);
             assert(ev2[t] == ev[t]);
             if ev[t] is Tombstone {
-                let k = choose|k: int| 1 <= k < fr.len() && (#[trigger] fr[k]).pos == t && fr[k].child == s;
+                let k = choose|k: int|
+                    1 <= k < fr.len() && (#[trigger] fr[k]).pos == t && fr[k].child == s;
                 assert(fr2[k] == fr[k]);
             }
         }
-        assert forall|t: int| 0 <= t < ev2.len() && (#[trigger] ev2[t]) is Start && eff2[t] < t implies exists|s: int|
-            0 <= s < t && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some && target(ev2, s) == t by {
+        assert forall|t: int|
+            0 <= t < ev2.len() && (#[trigger] ev2[t]) is Start && eff2[t] < t implies exists|s: int|
+
+            0 <= s < t && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some && target(ev2, s)
+                == t by {
             assert(ev2[t] == ev[t]);
-            let s = choose|s: int| 0 <= s < t && (#[trigger] ev[s]) is Start && fp(ev[s]) is Some && target(ev, s) == t;
+            let s = choose|s: int|
+                0 <= s < t && (#[trigger] ev[s]) is Start && fp(ev[s]) is Some && target(ev, s)
+                    == t;
             assert(ev2[s] == ev[s]);
         }
         assert forall|s1: int, s2: int|
             0 <= s1 < ev2.len() && 0 <= s2 < ev2.len() && (#[trigger] ev2[s1]) is Start && (
-            #[trigger] ev2[s2]) is Start && fp(ev2[s1]) is Some && fp(ev2[s2]) is Some && target(ev2, s1)
-                == target(ev2, s2) implies s1 == s2 by {
+            #[trigger] ev2[s2]) is Start && fp(ev2[s1]) is Some && fp(ev2[s2]) is Some && target(
+                ev2,
+                s1,
+            ) == target(ev2, s2) implies s1 == s2 by {
             assert(ev2[s1] == ev[s1]);
             assert(ev2[s2] == ev[s2]);
         }
@@ -1409,11 +1486,13 @@ pub(crate) proof fn lemma_start_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Fra
     let f = opened(n, m);
     let fr2 = fr.push(f);
     lemma_heads(ev, eff, fr);
-    assert forall|k: int| 0 <= k < m implies #[trigger] eff_of(fr2, eff2, k) == eff_of(fr, eff, k) && fr2[k] == fr[k] by {}
+    assert forall|k: int| 0 <= k < m implies #[trigger] eff_of(fr2, eff2, k) == eff_of(fr, eff, k)
+        && fr2[k] == fr[k] by {}
     assert(eff_of(fr2, eff2, m) == n);
     reveal(counts_ok);
     lemma_counts_push(ev, eff, e, n, n);
-    assert forall|i: int| 0 <= i <= n implies (i < n ==> #[trigger] cover(ev2, eff2, fr2, i) == cover(ev, eff, fr, i)) && (i == n ==> cover(ev2, eff2, fr2, i) == m) by {
+    assert forall|i: int| 0 <= i <= n implies (i < n ==> #[trigger] cover(ev2, eff2, fr2, i)
+        == cover(ev, eff, fr, i)) && (i == n ==> cover(ev2, eff2, fr2, i) == m) by {
         lemma_counts_push(ev, eff, e, n, i);
         lemma_frames_push(fr, eff2, f, i);
         lemma_frames_ext(fr, eff2, fr, eff, fr.len(), i);
@@ -1422,7 +1501,12 @@ pub(crate) proof fn lemma_start_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Fra
         }
     }
     assert(counts_ok(ev2, eff2)) by {
-        assert forall|i: int| 0 <= i < ev2.len() implies 0 <= #[trigger] starts_le(ev2, eff2, ev2.len(), i) - finishes_le(ev2, ev2.len(), i) by {
+        assert forall|i: int| 0 <= i < ev2.len() implies 0 <= #[trigger] starts_le(
+            ev2,
+            eff2,
+            ev2.len(),
+            i,
+        ) - finishes_le(ev2, ev2.len(), i) by {
             lemma_counts_push(ev, eff, e, n, i);
             if i == n {
                 lemma_cover_end(ev2, eff2, fr2, i);
@@ -1452,11 +1536,35 @@ pub(crate) proof fn lemma_start_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Fra
         } else {
             lemma_maxpeak_push(fr, f, k);
             lemma_maxpeak_push(fr, f, k + 1);
-            lemma_bounded(ev, eff, fr, ev2, eff2, fr2, eff_of(fr, eff, k), maxpeak(fr, k), maxpeak(fr2, k), n, m);
+            lemma_bounded(
+                ev,
+                eff,
+                fr,
+                ev2,
+                eff2,
+                fr2,
+                eff_of(fr, eff, k),
+                maxpeak(fr, k),
+                maxpeak(fr2, k),
+                n,
+                m,
+            );
             if fr[k].last != NONE {
                 let l = fr[k].last as int;
                 assert(ev2[l] == ev[l]);
-                lemma_bounded(ev, eff, fr, ev2, eff2, fr2, eff[l], max(fr[k].last_peak as int, maxpeak(fr, k + 1)), max(fr[k].last_peak as int, maxpeak(fr2, k + 1)), n, m);
+                lemma_bounded(
+                    ev,
+                    eff,
+                    fr,
+                    ev2,
+                    eff2,
+                    fr2,
+                    eff[l],
+                    max(fr[k].last_peak as int, maxpeak(fr, k + 1)),
+                    max(fr[k].last_peak as int, maxpeak(fr2, k + 1)),
+                    n,
+                    m,
+                );
             }
         }
     }
@@ -1512,20 +1620,32 @@ pub(crate) open spec fn popped(fr: Seq<Frame>, g: Frame) -> Seq<Frame> {
 }
 
 /// Dropping the top frame uncounts it where it opens.
-pub(crate) proof fn lemma_frames_pop(fr: Seq<Frame>, eff1: Seq<int>, eff2: Seq<int>, g: Frame, i: int)
+pub(crate) proof fn lemma_frames_pop(
+    fr: Seq<Frame>,
+    eff1: Seq<int>,
+    eff2: Seq<int>,
+    g: Frame,
+    i: int,
+)
     requires
         fr.len() >= 2,
         g.pos == fr[fr.len() - 2].pos,
-        forall|j: int| 1 <= j < fr.len() - 1 ==> eff1[(#[trigger] fr[j]).pos as int] == eff2[fr[j].pos as int],
+        forall|j: int|
+            1 <= j < fr.len() - 1 ==> eff1[(#[trigger] fr[j]).pos as int] == eff2[fr[j].pos as int],
     ensures
-        frames_le(popped(fr, g), eff2, (fr.len() - 1) as nat, i) == frames_le(fr, eff1, fr.len(), i) - if eff_of(fr, eff1, fr.len() - 1) <= i {
+        frames_le(popped(fr, g), eff2, (fr.len() - 1) as nat, i) == frames_le(fr, eff1, fr.len(), i)
+            - if eff_of(fr, eff1, fr.len() - 1) <= i {
             1int
         } else {
             0
         },
 {
     let fr2 = popped(fr, g);
-    assert forall|j: int| 1 <= j < fr.len() - 1 implies #[trigger] eff_of(fr2, eff2, j) == eff_of(fr, eff1, j) by {
+    assert forall|j: int| 1 <= j < fr.len() - 1 implies #[trigger] eff_of(fr2, eff2, j) == eff_of(
+        fr,
+        eff1,
+        j,
+    ) by {
         if j == fr.len() - 2 {
             assert(fr2[j].pos == fr[j].pos);
         } else {
@@ -1539,7 +1659,12 @@ pub(crate) proof fn lemma_frames_pop(fr: Seq<Frame>, eff1: Seq<int>, eff2: Seq<i
 /// hold.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
-pub(crate) proof fn lemma_complete_frames(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Frame>, kind: SyntaxKind)
+pub(crate) proof fn lemma_complete_frames(
+    ev: Seq<Event>,
+    eff: Seq<int>,
+    fr: Seq<Frame>,
+    kind: SyntaxKind,
+)
     requires
         eff.len() == ev.len(),
         fr.len() >= 2,
@@ -1548,7 +1673,9 @@ pub(crate) proof fn lemma_complete_frames(ev: Seq<Event>, eff: Seq<int>, fr: Seq
     ensures
         ({
             let f = fr[fr.len() - 1];
-            let ev2 = ev.update(f.pos as int, Event::Start { kind, forward_parent: None }).push(Event::Finish);
+            let ev2 = ev.update(f.pos as int, Event::Start { kind, forward_parent: None }).push(
+                Event::Finish,
+            );
             let eff2 = eff.push(ev.len() as int);
             let fr2 = popped(fr, completed(fr[fr.len() - 2], f.pos, f.peak));
             frames_ok(ev2, eff2, fr2)
@@ -1567,7 +1694,11 @@ pub(crate) proof fn lemma_complete_frames(ev: Seq<Event>, eff: Seq<int>, fr: Seq
     reveal(frames_ok);
     reveal(chains_ok);
     assert(0 <= P < n);
-    assert forall|k: int| 0 <= k < m - 1 implies #[trigger] eff_of(fr2, eff2, k) == eff_of(fr, eff, k) && fr2[k].pos == fr[k].pos && fr2[k].child == fr[k].child by {
+    assert forall|k: int| 0 <= k < m - 1 implies #[trigger] eff_of(fr2, eff2, k) == eff_of(
+        fr,
+        eff,
+        k,
+    ) && fr2[k].pos == fr[k].pos && fr2[k].child == fr[k].child by {
         if k < m - 2 {
             assert(fr2[k] == fr[k]);
         }
@@ -1601,10 +1732,12 @@ pub(crate) proof fn lemma_complete_frames(ev: Seq<Event>, eff: Seq<int>, fr: Seq
                 assert(ev2[fr[k].child as int] == ev[fr[k].child as int]);
             }
         }
-        assert forall|j: int, k: int| 1 <= j < k < fr2.len() implies (#[trigger] fr2[j]).pos < (#[trigger] fr2[k]).pos by {
+        assert forall|j: int, k: int| 1 <= j < k < fr2.len() implies (#[trigger] fr2[j]).pos < (
+        #[trigger] fr2[k]).pos by {
             assert(fr[j].pos < fr[k].pos);
         }
-        assert forall|j: int, k: int| 0 <= j < k < fr2.len() implies #[trigger] eff_of(fr2, eff2, j) <= #[trigger] eff_of(fr2, eff2, k) by {
+        assert forall|j: int, k: int| 0 <= j < k < fr2.len() implies #[trigger] eff_of(fr2, eff2, j)
+            <= #[trigger] eff_of(fr2, eff2, k) by {
             assert(eff_of(fr, eff, j) <= eff_of(fr, eff, k));
         }
         assert forall|k: int, s: int|
@@ -1623,7 +1756,12 @@ pub(crate) proof fn lemma_complete_frames(ev: Seq<Event>, eff: Seq<int>, fr: Seq
 /// hold.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
-pub(crate) proof fn lemma_complete_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Frame>, kind: SyntaxKind)
+pub(crate) proof fn lemma_complete_chains(
+    ev: Seq<Event>,
+    eff: Seq<int>,
+    fr: Seq<Frame>,
+    kind: SyntaxKind,
+)
     requires
         eff.len() == ev.len(),
         fr.len() >= 2,
@@ -1632,7 +1770,9 @@ pub(crate) proof fn lemma_complete_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq
     ensures
         ({
             let f = fr[fr.len() - 1];
-            let ev2 = ev.update(f.pos as int, Event::Start { kind, forward_parent: None }).push(Event::Finish);
+            let ev2 = ev.update(f.pos as int, Event::Start { kind, forward_parent: None }).push(
+                Event::Finish,
+            );
             let eff2 = eff.push(ev.len() as int);
             let fr2 = popped(fr, completed(fr[fr.len() - 2], f.pos, f.peak));
             chains_ok(ev2, eff2, fr2)
@@ -1651,7 +1791,11 @@ pub(crate) proof fn lemma_complete_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq
     reveal(frames_ok);
     reveal(chains_ok);
     assert(0 <= P < n);
-    assert forall|k: int| 0 <= k < m - 1 implies #[trigger] eff_of(fr2, eff2, k) == eff_of(fr, eff, k) && fr2[k].pos == fr[k].pos && fr2[k].child == fr[k].child by {
+    assert forall|k: int| 0 <= k < m - 1 implies #[trigger] eff_of(fr2, eff2, k) == eff_of(
+        fr,
+        eff,
+        k,
+    ) && fr2[k].pos == fr[k].pos && fr2[k].child == fr[k].child by {
         if k < m - 2 {
             assert(fr2[k] == fr[k]);
         }
@@ -1673,7 +1817,8 @@ pub(crate) proof fn lemma_complete_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq
                 assert(ev2[eff[s]] == ev[eff[s]]);
             }
         }
-        assert forall|s: int| 0 <= s < ev2.len() && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some implies {
+        assert forall|s: int|
+            0 <= s < ev2.len() && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some implies {
             let t = target(ev2, s);
             &&& s < t < ev2.len()
             &&& ev2[t] is Start ==> eff2[t] == eff2[s] && eff2[t] < t
@@ -1686,35 +1831,44 @@ pub(crate) proof fn lemma_complete_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq
             let t = target(ev, s);
             assert(target(ev2, s) == t);
             if t == P {
-                let k = choose|k: int| 1 <= k < fr.len() && (#[trigger] fr[k]).pos == t && fr[k].child == s;
+                let k = choose|k: int|
+                    1 <= k < fr.len() && (#[trigger] fr[k]).pos == t && fr[k].child == s;
                 if k < m - 1 {
                     assert(fr[k].pos < fr[m - 1].pos);
                 }
             } else {
                 assert(ev2[t] == ev[t]);
                 if ev[t] is Tombstone {
-                    let k = choose|k: int| 1 <= k < fr.len() && (#[trigger] fr[k]).pos == t && fr[k].child == s;
+                    let k = choose|k: int|
+                        1 <= k < fr.len() && (#[trigger] fr[k]).pos == t && fr[k].child == s;
                     assert(k != m - 1);
                     assert(fr2[k].pos == fr[k].pos && fr2[k].child == fr[k].child);
                 }
             }
         }
-        assert forall|t: int| 0 <= t < ev2.len() && (#[trigger] ev2[t]) is Start && eff2[t] < t implies exists|s: int|
-            0 <= s < t && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some && target(ev2, s) == t by {
+        assert forall|t: int|
+            0 <= t < ev2.len() && (#[trigger] ev2[t]) is Start && eff2[t] < t implies exists|s: int|
+
+            0 <= s < t && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some && target(ev2, s)
+                == t by {
             if t == P {
                 let c = f.child as int;
                 assert(ev2[c] == ev[c]);
                 assert(target(ev2, c) == t);
             } else {
                 assert(ev2[t] == ev[t]);
-                let s = choose|s: int| 0 <= s < t && (#[trigger] ev[s]) is Start && fp(ev[s]) is Some && target(ev, s) == t;
+                let s = choose|s: int|
+                    0 <= s < t && (#[trigger] ev[s]) is Start && fp(ev[s]) is Some && target(ev, s)
+                        == t;
                 assert(ev2[s] == ev[s]);
             }
         }
         assert forall|s1: int, s2: int|
             0 <= s1 < ev2.len() && 0 <= s2 < ev2.len() && (#[trigger] ev2[s1]) is Start && (
-            #[trigger] ev2[s2]) is Start && fp(ev2[s1]) is Some && fp(ev2[s2]) is Some && target(ev2, s1)
-                == target(ev2, s2) implies s1 == s2 by {
+            #[trigger] ev2[s2]) is Start && fp(ev2[s1]) is Some && fp(ev2[s2]) is Some && target(
+                ev2,
+                s1,
+            ) == target(ev2, s2) implies s1 == s2 by {
             assert(ev2[s1] == ev[s1]);
             assert(ev2[s2] == ev[s2]);
         }
@@ -1724,14 +1878,21 @@ pub(crate) proof fn lemma_complete_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq
 /// The top frame completes at the end of the events: the counts and the
 /// peaks hold, its peak now the last node's of the frame below.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_complete_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Frame>, kind: SyntaxKind)
+pub(crate) proof fn lemma_complete_peaks(
+    ev: Seq<Event>,
+    eff: Seq<int>,
+    fr: Seq<Frame>,
+    kind: SyntaxKind,
+)
     requires
         wf(ev, eff, fr),
         fr.len() >= 2,
     ensures
         ({
             let f = fr[fr.len() - 1];
-            let ev2 = ev.update(f.pos as int, Event::Start { kind, forward_parent: None }).push(Event::Finish);
+            let ev2 = ev.update(f.pos as int, Event::Start { kind, forward_parent: None }).push(
+                Event::Finish,
+            );
             let eff2 = eff.push(ev.len() as int);
             let fr2 = popped(fr, completed(fr[fr.len() - 2], f.pos, f.peak));
             counts_ok(ev2, eff2) && peaks_ok(ev2, eff2, fr2)
@@ -1757,12 +1918,17 @@ pub(crate) proof fn lemma_complete_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<
         reveal(frames_ok);
     }
     assert(eff_of(fr, eff, m - 1) == eff[P]);
-    assert forall|k: int| 0 <= k < m - 1 implies #[trigger] eff_of(fr2, eff2, k) == eff_of(fr, eff, k) by {
+    assert forall|k: int| 0 <= k < m - 1 implies #[trigger] eff_of(fr2, eff2, k) == eff_of(
+        fr,
+        eff,
+        k,
+    ) by {
         if k < m - 2 {
             assert(fr2[k] == fr[k]);
         }
     }
-    assert forall|s: int| 0 <= s < ev2.len() && (#[trigger] ev2[s]) is Start implies eff2[s] <= s by {
+    assert forall|s: int| 0 <= s < ev2.len() && (#[trigger] ev2[s]) is Start implies eff2[s]
+        <= s by {
         if s != P {
             assert(ev2[s] == ev[s]);
         }
@@ -1774,10 +1940,21 @@ pub(crate) proof fn lemma_complete_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<
     // The totals: one start more, one finish more.
     lemma_count_set(ev, P, st, n as nat);
     lemma_counts_push(ev1, eff, Event::Finish, n, n);
-    assert forall|j: int| 1 <= j < fr.len() - 1 implies eff[(#[trigger] fr[j]).pos as int] == eff2[fr[j].pos as int] by {
+    assert forall|j: int| 1 <= j < fr.len() - 1 implies eff[(#[trigger] fr[j]).pos as int]
+        == eff2[fr[j].pos as int] by {
         assert(eff_of(fr, eff, j) <= fr[j].pos < ev.len());
     }
-    assert forall|i: int| 0 <= i <= n implies (i < n ==> #[trigger] cover(ev2, eff2, fr2, i) == cover(ev, eff, fr, i) && starts_le(ev2, eff2, ev2.len(), i) - finishes_le(ev2, ev2.len(), i) >= starts_le(ev, eff, ev.len(), i) - finishes_le(ev, ev.len(), i)) && (i == n ==> cover(ev2, eff2, fr2, i) == m - 2 && starts_le(ev2, eff2, ev2.len(), i) - finishes_le(ev2, ev2.len(), i) == 0) by {
+    assert forall|i: int| 0 <= i <= n implies (i < n ==> #[trigger] cover(ev2, eff2, fr2, i)
+        == cover(ev, eff, fr, i) && starts_le(ev2, eff2, ev2.len(), i) - finishes_le(
+        ev2,
+        ev2.len(),
+        i,
+    ) >= starts_le(ev, eff, ev.len(), i) - finishes_le(ev, ev.len(), i)) && (i == n ==> cover(
+        ev2,
+        eff2,
+        fr2,
+        i,
+    ) == m - 2 && starts_le(ev2, eff2, ev2.len(), i) - finishes_le(ev2, ev2.len(), i) == 0) by {
         lemma_counts_push(ev1, eff, Event::Finish, n, i);
         lemma_starts_set(ev, eff, P, st, n as nat, i);
         lemma_finishes_set(ev, P, st, n as nat, i);
@@ -1787,7 +1964,12 @@ pub(crate) proof fn lemma_complete_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<
         }
     }
     assert(counts_ok(ev2, eff2)) by {
-        assert forall|i: int| 0 <= i < ev2.len() implies 0 <= #[trigger] starts_le(ev2, eff2, ev2.len(), i) - finishes_le(ev2, ev2.len(), i) by {
+        assert forall|i: int| 0 <= i < ev2.len() implies 0 <= #[trigger] starts_le(
+            ev2,
+            eff2,
+            ev2.len(),
+            i,
+        ) - finishes_le(ev2, ev2.len(), i) by {
             lemma_counts_push(ev1, eff, Event::Finish, n, i);
             lemma_starts_set(ev, eff, P, st, n as nat, i);
             lemma_finishes_set(ev, P, st, n as nat, i);
@@ -1821,20 +2003,68 @@ pub(crate) proof fn lemma_complete_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<
         assert(fr[m - 1].peak >= m - 1);
         if k == m - 2 {
             assert(bounded(ev, eff, fr, eff_of(fr, eff, m - 1), maxpeak(fr, m - 1)));
-            lemma_bounded(ev, eff, fr, ev2, eff2, fr2, eff[P], f.peak as int, f.peak as int, n, m - 2);
-            lemma_bounded(ev, eff, fr, ev2, eff2, fr2, eff_of(fr, eff, k), maxpeak(fr, k), maxpeak(fr2, k), n, m - 2);
+            lemma_bounded(
+                ev,
+                eff,
+                fr,
+                ev2,
+                eff2,
+                fr2,
+                eff[P],
+                f.peak as int,
+                f.peak as int,
+                n,
+                m - 2,
+            );
+            lemma_bounded(
+                ev,
+                eff,
+                fr,
+                ev2,
+                eff2,
+                fr2,
+                eff_of(fr, eff, k),
+                maxpeak(fr, k),
+                maxpeak(fr2, k),
+                n,
+                m - 2,
+            );
         } else {
             assert(fr2[k] == fr[k]);
             lemma_maxpeak_pop(fr, g, k);
             lemma_maxpeak_ge(fr2, k, m - 2);
-            lemma_bounded(ev, eff, fr, ev2, eff2, fr2, eff_of(fr, eff, k), maxpeak(fr, k), maxpeak(fr2, k), n, m - 2);
+            lemma_bounded(
+                ev,
+                eff,
+                fr,
+                ev2,
+                eff2,
+                fr2,
+                eff_of(fr, eff, k),
+                maxpeak(fr, k),
+                maxpeak(fr2, k),
+                n,
+                m - 2,
+            );
             if fr[k].last != NONE {
                 let l = fr[k].last as int;
                 assert(l != P);
                 assert(ev2[l] == ev[l]);
                 lemma_maxpeak_pop(fr, g, k + 1);
                 lemma_maxpeak_ge(fr2, k + 1, m - 2);
-                lemma_bounded(ev, eff, fr, ev2, eff2, fr2, eff[l], max(fr[k].last_peak as int, maxpeak(fr, k + 1)), max(fr[k].last_peak as int, maxpeak(fr2, k + 1)), n, m - 2);
+                lemma_bounded(
+                    ev,
+                    eff,
+                    fr,
+                    ev2,
+                    eff2,
+                    fr2,
+                    eff[l],
+                    max(fr[k].last_peak as int, maxpeak(fr, k + 1)),
+                    max(fr[k].last_peak as int, maxpeak(fr2, k + 1)),
+                    n,
+                    m - 2,
+                );
             }
         }
     }
@@ -1883,7 +2113,9 @@ pub(crate) proof fn lemma_abandon_keeps(ev: Seq<Event>, eff: Seq<int>, fr: Seq<F
             &&& ev[f.pos as int] is Tombstone
             &&& ev2.len() == ev.len() || (ev2.len() == ev.len() - 1 && f.pos == ev.len() - 1)
             &&& forall|j: int| 0 <= j < ev2.len() ==> eff2[j] == eff[j]
-            &&& forall|j: int| 0 <= j < ev2.len() && (f.child == NONE || j != f.child) ==> #[trigger] ev2[j] == ev[j]
+            &&& forall|j: int|
+                0 <= j < ev2.len() && (f.child == NONE || j != f.child) ==> #[trigger] ev2[j]
+                    == ev[j]
             &&& f.child != NONE ==> {
                 let c = f.child as int;
                 &&& c < ev2.len()
@@ -1926,7 +2158,12 @@ pub(crate) proof fn lemma_abandon_frames(ev: Seq<Event>, eff: Seq<int>, fr: Seq<
     let fr2 = popped(fr, abandoned(fr[m - 2], f.peak));
     lemma_abandon_keeps(ev, eff, fr);
     reveal(frames_ok);
-    assert forall|k: int| 0 <= k < m - 1 implies #[trigger] eff_of(fr2, eff2, k) == eff_of(fr, eff, k) && fr2[k].pos == fr[k].pos && fr2[k].child == fr[k].child && (k >= 1 ==> fr[k].pos < f.pos) by {
+    assert forall|k: int| 0 <= k < m - 1 implies #[trigger] eff_of(fr2, eff2, k) == eff_of(
+        fr,
+        eff,
+        k,
+    ) && fr2[k].pos == fr[k].pos && fr2[k].child == fr[k].child && (k >= 1 ==> fr[k].pos
+        < f.pos) by {
         if k < m - 2 {
             assert(fr2[k] == fr[k]);
         }
@@ -1966,10 +2203,12 @@ pub(crate) proof fn lemma_abandon_frames(ev: Seq<Event>, eff: Seq<int>, fr: Seq<
             assert(ev2[c] == ev[c]);
         }
     }
-    assert forall|j: int, k: int| 1 <= j < k < fr2.len() implies (#[trigger] fr2[j]).pos < (#[trigger] fr2[k]).pos by {
+    assert forall|j: int, k: int| 1 <= j < k < fr2.len() implies (#[trigger] fr2[j]).pos < (
+    #[trigger] fr2[k]).pos by {
         assert(fr[j].pos < fr[k].pos);
     }
-    assert forall|j: int, k: int| 0 <= j < k < fr2.len() implies #[trigger] eff_of(fr2, eff2, j) <= #[trigger] eff_of(fr2, eff2, k) by {
+    assert forall|j: int, k: int| 0 <= j < k < fr2.len() implies #[trigger] eff_of(fr2, eff2, j)
+        <= #[trigger] eff_of(fr2, eff2, k) by {
         assert(eff_of(fr, eff, j) <= eff_of(fr, eff, k));
     }
     assert forall|k: int, s: int|
@@ -2003,7 +2242,8 @@ pub(crate) proof fn lemma_abandon_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq<
     lemma_abandon_keeps(ev, eff, fr);
     reveal(frames_ok);
     reveal(chains_ok);
-    assert forall|k: int| 0 <= k < m - 1 implies #[trigger] fr2[k].pos == fr[k].pos && fr2[k].child == fr[k].child by {
+    assert forall|k: int| 0 <= k < m - 1 implies #[trigger] fr2[k].pos == fr[k].pos && fr2[k].child
+        == fr[k].child by {
         if k < m - 2 {
             assert(fr2[k] == fr[k]);
         }
@@ -2019,7 +2259,8 @@ pub(crate) proof fn lemma_abandon_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq<
             assert(ev2[eff[s]] == ev[eff[s]]);
         }
     }
-    assert forall|s: int| 0 <= s < ev2.len() && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some implies {
+    assert forall|s: int|
+        0 <= s < ev2.len() && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some implies {
         let t = target(ev2, s);
         &&& s < t < ev2.len()
         &&& ev2[t] is Start ==> eff2[t] == eff2[s] && eff2[t] < t
@@ -2032,7 +2273,8 @@ pub(crate) proof fn lemma_abandon_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq<
         let t = target(ev, s);
         assert(target(ev2, s) == t);
         if ev[t] is Tombstone {
-            let k = choose|k: int| 1 <= k < fr.len() && (#[trigger] fr[k]).pos == t && fr[k].child == s;
+            let k = choose|k: int|
+                1 <= k < fr.len() && (#[trigger] fr[k]).pos == t && fr[k].child == s;
             assert(k != m - 1);
             assert(fr[k].pos < fr[m - 1].pos);
             assert(fr2[k].pos == fr[k].pos && fr2[k].child == fr[k].child);
@@ -2043,17 +2285,21 @@ pub(crate) proof fn lemma_abandon_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq<
             assert(ev2[t] == ev[t]);
         }
     }
-    assert forall|t: int| 0 <= t < ev2.len() && (#[trigger] ev2[t]) is Start && eff2[t] < t implies exists|s: int|
+    assert forall|t: int|
+        0 <= t < ev2.len() && (#[trigger] ev2[t]) is Start && eff2[t] < t implies exists|s: int|
         0 <= s < t && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some && target(ev2, s) == t by {
         assert(ev[t] is Start);
-        let s = choose|s: int| 0 <= s < t && (#[trigger] ev[s]) is Start && fp(ev[s]) is Some && target(ev, s) == t;
+        let s = choose|s: int|
+            0 <= s < t && (#[trigger] ev[s]) is Start && fp(ev[s]) is Some && target(ev, s) == t;
         assert(f.child == NONE || s != c);
         assert(ev2[s] == ev[s]);
     }
     assert forall|s1: int, s2: int|
         0 <= s1 < ev2.len() && 0 <= s2 < ev2.len() && (#[trigger] ev2[s1]) is Start && (
-        #[trigger] ev2[s2]) is Start && fp(ev2[s1]) is Some && fp(ev2[s2]) is Some && target(ev2, s1)
-            == target(ev2, s2) implies s1 == s2 by {
+        #[trigger] ev2[s2]) is Start && fp(ev2[s1]) is Some && fp(ev2[s2]) is Some && target(
+            ev2,
+            s1,
+        ) == target(ev2, s2) implies s1 == s2 by {
         assert(f.child == NONE || s1 != c);
         assert(f.child == NONE || s2 != c);
         assert(ev2[s1] == ev[s1]);
@@ -2090,10 +2336,15 @@ pub(crate) proof fn lemma_abandon_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<F
     assert forall|j: int| 1 <= j < m - 1 implies #[trigger] fr[j].pos < f.pos by {
         reveal(frames_ok);
     }
-    assert forall|j: int| 1 <= j < fr.len() - 1 implies eff[(#[trigger] fr[j]).pos as int] == eff2[fr[j].pos as int] by {
+    assert forall|j: int| 1 <= j < fr.len() - 1 implies eff[(#[trigger] fr[j]).pos as int]
+        == eff2[fr[j].pos as int] by {
         assert(fr[j].pos < f.pos);
     }
-    assert forall|k: int| 0 <= k < m - 1 implies #[trigger] eff_of(fr2, eff2, k) == eff_of(fr, eff, k) by {
+    assert forall|k: int| 0 <= k < m - 1 implies #[trigger] eff_of(fr2, eff2, k) == eff_of(
+        fr,
+        eff,
+        k,
+    ) by {
         if k < m - 2 {
             assert(fr2[k] == fr[k]);
         }
@@ -2102,7 +2353,8 @@ pub(crate) proof fn lemma_abandon_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<F
         }
     }
     // The same starts and finishes, the dropped event a tombstone.
-    assert forall|j: int| 0 <= j < n2 implies ((#[trigger] ev2[j]) is Start) == (ev[j] is Start) && (ev2[j] is Finish) == (ev[j] is Finish) && (ev2[j] is Start ==> eff2[j] == eff[j]) by {
+    assert forall|j: int| 0 <= j < n2 implies ((#[trigger] ev2[j]) is Start) == (ev[j] is Start)
+        && (ev2[j] is Finish) == (ev[j] is Finish) && (ev2[j] is Start ==> eff2[j] == eff[j]) by {
         if f.child != NONE && j == f.child {
         } else {
             assert(ev2[j] == ev[j]);
@@ -2113,13 +2365,28 @@ pub(crate) proof fn lemma_abandon_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<F
         assert(!(ev[n - 1] is Start) && !(ev[n - 1] is Finish));
     }
     reveal(counts_ok);
-    assert forall|i: int| 0 <= i < n2 implies #[trigger] cover(ev2, eff2, fr2, i) <= cover(ev, eff, fr, i) && starts_le(ev2, eff2, ev2.len(), i) - finishes_le(ev2, ev2.len(), i) == starts_le(ev, eff, ev.len(), i) - finishes_le(ev, ev.len(), i) by {
+    assert forall|i: int| 0 <= i < n2 implies #[trigger] cover(ev2, eff2, fr2, i) <= cover(
+        ev,
+        eff,
+        fr,
+        i,
+    ) && starts_le(ev2, eff2, ev2.len(), i) - finishes_le(ev2, ev2.len(), i) == starts_le(
+        ev,
+        eff,
+        ev.len(),
+        i,
+    ) - finishes_le(ev, ev.len(), i) by {
         lemma_starts_ext(ev2, eff2, ev, eff, n2 as nat, i);
         lemma_finishes_ext(ev2, ev, n2 as nat, i);
         lemma_frames_pop(fr, eff, eff2, g, i);
     }
     assert(counts_ok(ev2, eff2)) by {
-        assert forall|i: int| 0 <= i < ev2.len() implies 0 <= #[trigger] starts_le(ev2, eff2, ev2.len(), i) - finishes_le(ev2, ev2.len(), i) by {
+        assert forall|i: int| 0 <= i < ev2.len() implies 0 <= #[trigger] starts_le(
+            ev2,
+            eff2,
+            ev2.len(),
+            i,
+        ) - finishes_le(ev2, ev2.len(), i) by {
             lemma_starts_ext(ev2, eff2, ev, eff, n2 as nat, i);
             lemma_finishes_ext(ev2, ev, n2 as nat, i);
             assert(0 <= starts_le(ev, eff, ev.len(), i) - finishes_le(ev, ev.len(), i));
@@ -2157,20 +2424,68 @@ pub(crate) proof fn lemma_abandon_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<F
             }
         }
         if k == m - 2 {
-            lemma_bounded(ev, eff, fr, ev2, eff2, fr2, eff_of(fr, eff, k), maxpeak(fr, k), maxpeak(fr2, k), n2, 0);
+            lemma_bounded(
+                ev,
+                eff,
+                fr,
+                ev2,
+                eff2,
+                fr2,
+                eff_of(fr, eff, k),
+                maxpeak(fr, k),
+                maxpeak(fr2, k),
+                n2,
+                0,
+            );
             if fk.last != NONE {
                 let l = fk.last as int;
-                lemma_bounded(ev, eff, fr, ev2, eff2, fr2, eff[l], max(fk.last_peak as int, maxpeak(fr, k + 1)), max(g.last_peak as int, maxpeak(fr2, k + 1)), n2, 0);
+                lemma_bounded(
+                    ev,
+                    eff,
+                    fr,
+                    ev2,
+                    eff2,
+                    fr2,
+                    eff[l],
+                    max(fk.last_peak as int, maxpeak(fr, k + 1)),
+                    max(g.last_peak as int, maxpeak(fr2, k + 1)),
+                    n2,
+                    0,
+                );
             }
         } else {
             assert(fr2[k] == fk);
             lemma_maxpeak_pop(fr, g, k);
-            lemma_bounded(ev, eff, fr, ev2, eff2, fr2, eff_of(fr, eff, k), maxpeak(fr, k), maxpeak(fr2, k), n2, 0);
+            lemma_bounded(
+                ev,
+                eff,
+                fr,
+                ev2,
+                eff2,
+                fr2,
+                eff_of(fr, eff, k),
+                maxpeak(fr, k),
+                maxpeak(fr2, k),
+                n2,
+                0,
+            );
             if fk.last != NONE {
                 let l = fk.last as int;
                 lemma_maxpeak_pop(fr, g, k + 1);
                 lemma_maxpeak_mono(fr2, k + 1, k + 1);
-                lemma_bounded(ev, eff, fr, ev2, eff2, fr2, eff[l], max(fk.last_peak as int, maxpeak(fr, k + 1)), max(fk.last_peak as int, maxpeak(fr2, k + 1)), n2, 0);
+                lemma_bounded(
+                    ev,
+                    eff,
+                    fr,
+                    ev2,
+                    eff2,
+                    fr2,
+                    eff[l],
+                    max(fk.last_peak as int, maxpeak(fr, k + 1)),
+                    max(fk.last_peak as int, maxpeak(fr2, k + 1)),
+                    n2,
+                    0,
+                );
             }
         }
     }
@@ -2215,7 +2530,13 @@ pub(crate) open spec fn wrap_ev(ev: Seq<Event>, c: int) -> Seq<Event> {
 /// A `precede` recorded: the frames hold, the new one on top.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
-pub(crate) proof fn lemma_precede_frames(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Frame>, c: int, b: int)
+pub(crate) proof fn lemma_precede_frames(
+    ev: Seq<Event>,
+    eff: Seq<int>,
+    fr: Seq<Frame>,
+    c: int,
+    b: int,
+)
     requires
         wf(ev, eff, fr),
         can_wrap(ev, fr, c, b),
@@ -2230,7 +2551,8 @@ pub(crate) proof fn lemma_precede_frames(ev: Seq<Event>, eff: Seq<int>, fr: Seq<
     lemma_heads(ev, eff, fr);
     reveal(frames_ok);
     reveal(chains_ok);
-    assert forall|k: int| 0 <= k < m implies #[trigger] eff_of(fr2, eff2, k) == eff_of(fr, eff, k) && fr2[k] == fr[k] by {}
+    assert forall|k: int| 0 <= k < m implies #[trigger] eff_of(fr2, eff2, k) == eff_of(fr, eff, k)
+        && fr2[k] == fr[k] by {}
     assert(eff_of(fr2, eff2, m) == eff[c]);
     assert(eff_of(fr, eff, m - 1) <= eff[c]) by {
         if m > 1 {
@@ -2272,12 +2594,14 @@ pub(crate) proof fn lemma_precede_frames(ev: Seq<Event>, eff: Seq<int>, fr: Seq<
             }
         }
     }
-    assert forall|j: int, k: int| 1 <= j < k < fr2.len() implies (#[trigger] fr2[j]).pos < (#[trigger] fr2[k]).pos by {
+    assert forall|j: int, k: int| 1 <= j < k < fr2.len() implies (#[trigger] fr2[j]).pos < (
+    #[trigger] fr2[k]).pos by {
         if k < m {
             assert(fr[j].pos < fr[k].pos);
         }
     }
-    assert forall|j: int, k: int| 0 <= j < k < fr2.len() implies #[trigger] eff_of(fr2, eff2, j) <= #[trigger] eff_of(fr2, eff2, k) by {
+    assert forall|j: int, k: int| 0 <= j < k < fr2.len() implies #[trigger] eff_of(fr2, eff2, j)
+        <= #[trigger] eff_of(fr2, eff2, k) by {
         if k < m {
             assert(eff_of(fr, eff, j) <= eff_of(fr, eff, k));
         } else if j < m - 1 {
@@ -2295,7 +2619,13 @@ pub(crate) proof fn lemma_precede_frames(ev: Seq<Event>, eff: Seq<int>, fr: Seq<
 /// new one.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
-pub(crate) proof fn lemma_precede_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Frame>, c: int, b: int)
+pub(crate) proof fn lemma_precede_chains(
+    ev: Seq<Event>,
+    eff: Seq<int>,
+    fr: Seq<Frame>,
+    c: int,
+    b: int,
+)
     requires
         wf(ev, eff, fr),
         can_wrap(ev, fr, c, b),
@@ -2324,7 +2654,8 @@ pub(crate) proof fn lemma_precede_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq<
             assert(ev2[eff[s]] == ev[eff[s]]);
         }
     }
-    assert forall|s: int| 0 <= s < ev2.len() && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some implies {
+    assert forall|s: int|
+        0 <= s < ev2.len() && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some implies {
         let t = target(ev2, s);
         &&& s < t < ev2.len()
         &&& ev2[t] is Start ==> eff2[t] == eff2[s] && eff2[t] < t
@@ -2342,22 +2673,27 @@ pub(crate) proof fn lemma_precede_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq<
                 assert(ev2[t] == ev[t]);
             }
             if ev[t] is Tombstone {
-                let k = choose|k: int| 1 <= k < fr.len() && (#[trigger] fr[k]).pos == t && fr[k].child == s;
+                let k = choose|k: int|
+                    1 <= k < fr.len() && (#[trigger] fr[k]).pos == t && fr[k].child == s;
                 assert(fr2[k] == fr[k]);
             }
         }
     }
-    assert forall|t: int| 0 <= t < ev2.len() && (#[trigger] ev2[t]) is Start && eff2[t] < t implies exists|s: int|
+    assert forall|t: int|
+        0 <= t < ev2.len() && (#[trigger] ev2[t]) is Start && eff2[t] < t implies exists|s: int|
         0 <= s < t && (#[trigger] ev2[s]) is Start && fp(ev2[s]) is Some && target(ev2, s) == t by {
         assert(ev[t] is Start);
-        let s = choose|s: int| 0 <= s < t && (#[trigger] ev[s]) is Start && fp(ev[s]) is Some && target(ev, s) == t;
+        let s = choose|s: int|
+            0 <= s < t && (#[trigger] ev[s]) is Start && fp(ev[s]) is Some && target(ev, s) == t;
         assert(s != c);
         assert(ev2[s] == ev[s]);
     }
     assert forall|s1: int, s2: int|
         0 <= s1 < ev2.len() && 0 <= s2 < ev2.len() && (#[trigger] ev2[s1]) is Start && (
-        #[trigger] ev2[s2]) is Start && fp(ev2[s1]) is Some && fp(ev2[s2]) is Some && target(ev2, s1)
-            == target(ev2, s2) implies s1 == s2 by {
+        #[trigger] ev2[s2]) is Start && fp(ev2[s1]) is Some && fp(ev2[s2]) is Some && target(
+            ev2,
+            s1,
+        ) == target(ev2, s2) implies s1 == s2 by {
         if s1 != c {
             assert(ev2[s1] == ev[s1]);
         }
@@ -2371,7 +2707,13 @@ pub(crate) proof fn lemma_precede_chains(ev: Seq<Event>, eff: Seq<int>, fr: Seq<
 /// above the bound of what it wraps.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
-pub(crate) proof fn lemma_precede_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Frame>, c: int, b: int)
+pub(crate) proof fn lemma_precede_peaks(
+    ev: Seq<Event>,
+    eff: Seq<int>,
+    fr: Seq<Frame>,
+    c: int,
+    b: int,
+)
     requires
         wf(ev, eff, fr),
         can_wrap(ev, fr, c, b),
@@ -2396,10 +2738,12 @@ pub(crate) proof fn lemma_precede_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<F
             assert(fr[m - 1].pos < c && ev[c] is Start);
         }
     }
-    assert forall|k: int| 0 <= k < m implies #[trigger] eff_of(fr2, eff2, k) == eff_of(fr, eff, k) && fr2[k] == fr[k] by {}
+    assert forall|k: int| 0 <= k < m implies #[trigger] eff_of(fr2, eff2, k) == eff_of(fr, eff, k)
+        && fr2[k] == fr[k] by {}
     assert(eff_of(fr2, eff2, m) == a);
     assert(ev2 == ev1.push(Event::Tombstone));
-    assert forall|j: int| 0 <= j < n implies ((#[trigger] ev1[j]) is Start) == (ev[j] is Start) && (ev1[j] is Finish) == (ev[j] is Finish) by {
+    assert forall|j: int| 0 <= j < n implies ((#[trigger] ev1[j]) is Start) == (ev[j] is Start) && (
+    ev1[j] is Finish) == (ev[j] is Finish) by {
         if j != c {
             assert(ev1[j] == ev[j]);
         }
@@ -2407,14 +2751,21 @@ pub(crate) proof fn lemma_precede_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<F
     lemma_count_ext(ev1, ev, n as nat);
     lemma_counts_push(ev1, eff, Event::Tombstone, a, n);
     reveal(counts_ok);
-    assert forall|s: int| 0 <= s < ev2.len() && (#[trigger] ev2[s]) is Start implies eff2[s] <= s by {
+    assert forall|s: int| 0 <= s < ev2.len() && (#[trigger] ev2[s]) is Start implies eff2[s]
+        <= s by {
         assert(ev[s] is Start);
     }
-    assert forall|i: int| 0 <= i <= n implies (i < n ==> #[trigger] cover(ev2, eff2, fr2, i) == cover(ev, eff, fr, i) + if a <= i {
+    assert forall|i: int| 0 <= i <= n implies (i < n ==> #[trigger] cover(ev2, eff2, fr2, i)
+        == cover(ev, eff, fr, i) + if a <= i {
         1int
     } else {
         0
-    } && starts_le(ev2, eff2, ev2.len(), i) - finishes_le(ev2, ev2.len(), i) == starts_le(ev, eff, ev.len(), i) - finishes_le(ev, ev.len(), i)) && (i == n ==> cover(ev2, eff2, fr2, i) == m) by {
+    } && starts_le(ev2, eff2, ev2.len(), i) - finishes_le(ev2, ev2.len(), i) == starts_le(
+        ev,
+        eff,
+        ev.len(),
+        i,
+    ) - finishes_le(ev, ev.len(), i)) && (i == n ==> cover(ev2, eff2, fr2, i) == m) by {
         lemma_counts_push(ev1, eff, Event::Tombstone, a, i);
         lemma_starts_ext(ev1, eff, ev, eff, n as nat, i);
         lemma_finishes_ext(ev1, ev, n as nat, i);
@@ -2425,7 +2776,12 @@ pub(crate) proof fn lemma_precede_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<F
         }
     }
     assert(counts_ok(ev2, eff2)) by {
-        assert forall|i: int| 0 <= i < ev2.len() implies 0 <= #[trigger] starts_le(ev2, eff2, ev2.len(), i) - finishes_le(ev2, ev2.len(), i) by {
+        assert forall|i: int| 0 <= i < ev2.len() implies 0 <= #[trigger] starts_le(
+            ev2,
+            eff2,
+            ev2.len(),
+            i,
+        ) - finishes_le(ev2, ev2.len(), i) by {
             lemma_counts_push(ev1, eff, Event::Tombstone, a, i);
             lemma_starts_ext(ev1, eff, ev, eff, n as nat, i);
             lemma_finishes_ext(ev1, ev, n as nat, i);
@@ -2443,7 +2799,13 @@ pub(crate) proof fn lemma_precede_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<F
     // From where the wrapped node opens, at most `b` nodes were open.
     assert(bounded(ev, eff, fr, a, b)) by {
         if top.last == c {
-            assert(bounded(ev, eff, fr, eff[top.last as int], max(top.last_peak as int, maxpeak(fr, m))));
+            assert(bounded(
+                ev,
+                eff,
+                fr,
+                eff[top.last as int],
+                max(top.last_peak as int, maxpeak(fr, m)),
+            ));
         } else {
             assert(bounded(ev, eff, fr, eff_of(fr, eff, m - 1), maxpeak(fr, m - 1)));
         }
@@ -2473,13 +2835,37 @@ pub(crate) proof fn lemma_precede_peaks(ev: Seq<Event>, eff: Seq<int>, fr: Seq<F
         } else {
             lemma_maxpeak_push(fr, f, k);
             lemma_maxpeak_push(fr, f, k + 1);
-            lemma_bounded(ev, eff, fr, ev2, eff2, fr2, eff_of(fr, eff, k), maxpeak(fr, k), maxpeak(fr2, k), a, b + 1);
+            lemma_bounded(
+                ev,
+                eff,
+                fr,
+                ev2,
+                eff2,
+                fr2,
+                eff_of(fr, eff, k),
+                maxpeak(fr, k),
+                maxpeak(fr2, k),
+                a,
+                b + 1,
+            );
             if fr[k].last != NONE {
                 let l = fr[k].last as int;
                 if l != c {
                     assert(ev2[l] == ev[l]);
                 }
-                lemma_bounded(ev, eff, fr, ev2, eff2, fr2, eff[l], max(fr[k].last_peak as int, maxpeak(fr, k + 1)), max(fr[k].last_peak as int, maxpeak(fr2, k + 1)), a, b + 1);
+                lemma_bounded(
+                    ev,
+                    eff,
+                    fr,
+                    ev2,
+                    eff2,
+                    fr2,
+                    eff[l],
+                    max(fr[k].last_peak as int, maxpeak(fr, k + 1)),
+                    max(fr[k].last_peak as int, maxpeak(fr2, k + 1)),
+                    a,
+                    b + 1,
+                );
             }
         }
     }
@@ -2576,7 +2962,8 @@ pub(crate) proof fn lemma_no_heads(ev: Seq<Event>, eff: Seq<int>, cap: int, i: i
         forall|t: int| 0 <= t < ev.len() ==> !((#[trigger] ev[t]) is Start && eff[t] == i),
 {
     reveal(certified);
-    assert forall|t: int| 0 <= t < ev.len() implies !((#[trigger] ev[t]) is Start && eff[t] == i) by {
+    assert forall|t: int| 0 <= t < ev.len() implies !((#[trigger] ev[t]) is Start && eff[t]
+        == i) by {
         if ev[t] is Start && eff[t] == i {
             assert(ev[eff[t]] is Start && eff[eff[t]] == eff[t]);
         }
@@ -2588,7 +2975,15 @@ pub(crate) proof fn lemma_no_heads(ev: Seq<Event>, eff: Seq<int>, cap: int, i: i
 /// before `at` forwards to one at or before it, and `at` forwards to none
 /// before `bound`. No start of the chain lies between `at` and `bound`.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_chain_gap(ev: Seq<Event>, eff: Seq<int>, cap: int, i: int, at: int, bound: int, t: int)
+pub(crate) proof fn lemma_chain_gap(
+    ev: Seq<Event>,
+    eff: Seq<int>,
+    cap: int,
+    i: int,
+    at: int,
+    bound: int,
+    t: int,
+)
     requires
         certified(ev, eff, cap),
         0 <= i <= at < t < bound <= ev.len(),
@@ -2602,7 +2997,8 @@ pub(crate) proof fn lemma_chain_gap(ev: Seq<Event>, eff: Seq<int>, cap: int, i: 
 {
     reveal(certified);
     if ev[t] is Start && eff[t] == i {
-        let s = choose|s: int| 0 <= s < t && (#[trigger] ev[s]) is Start && fp(ev[s]) is Some && target(ev, s) == t;
+        let s = choose|s: int|
+            0 <= s < t && (#[trigger] ev[s]) is Start && fp(ev[s]) is Some && target(ev, s) == t;
         assert(eff[s] == i);
         if s > at {
             lemma_chain_gap(ev, eff, cap, i, at, bound, s);
@@ -2668,18 +3064,32 @@ pub(crate) proof fn lemma_replay_step(ev: Seq<Event>, eff: Seq<int>, cap: int, i
     ensures
         0 <= diff(ev, eff, i - 1),
         0 <= diff(ev, eff, i) <= cap,
-        diff(ev, eff, i) == diff(ev, eff, i - 1) + heads_le(ev, eff, ev.len(), i) - if ev[i] is Finish {
+        diff(ev, eff, i) == diff(ev, eff, i - 1) + heads_le(ev, eff, ev.len(), i)
+            - if ev[i] is Finish {
             1int
         } else {
             0
         },
         taken(ev, eff, i)[i] is Finish == ev[i] is Finish,
-        !(taken(ev, eff, i)[i] is Start) ==> heads_le(ev, eff, ev.len(), i) == 0 && taken(ev, eff, i).update(i, Event::Tombstone) == taken(ev, eff, i + 1),
+        !(taken(ev, eff, i)[i] is Start) ==> heads_le(ev, eff, ev.len(), i) == 0 && taken(
+            ev,
+            eff,
+            i,
+        ).update(i, Event::Tombstone) == taken(ev, eff, i + 1),
         taken(ev, eff, i)[i] is Start ==> {
             &&& taken(ev, eff, i)[i] == ev[i]
             &&& eff[i] == i
-            &&& fp(ev[i]) is None ==> heads_le(ev, eff, ev.len(), i) == 1 && taken(ev, eff, i).update(i, Event::Tombstone) == taken(ev, eff, i + 1)
-            &&& fp(ev[i]) is Some ==> taken(ev, eff, i).update(i, Event::Tombstone) == walked(ev, eff, i, i) && walked(ev, eff, i, ev.len() as int) == taken(ev, eff, i + 1)
+            &&& fp(ev[i]) is None ==> heads_le(ev, eff, ev.len(), i) == 1 && taken(
+                ev,
+                eff,
+                i,
+            ).update(i, Event::Tombstone) == taken(ev, eff, i + 1)
+            &&& fp(ev[i]) is Some ==> taken(ev, eff, i).update(i, Event::Tombstone) == walked(
+                ev,
+                eff,
+                i,
+                i,
+            ) && walked(ev, eff, i, ev.len() as int) == taken(ev, eff, i + 1)
         },
 {
     let n = ev.len() as int;
@@ -2702,7 +3112,8 @@ pub(crate) proof fn lemma_replay_step(ev: Seq<Event>, eff: Seq<int>, cap: int, i
         lemma_heads_before(ev, eff, cap, i);
         assert(heads_le(ev, eff, (i + 1) as nat, i) == 1);
         if fp(ev[i]) is None {
-            assert forall|t: int| i + 1 <= t < n implies !((#[trigger] ev[t]) is Start && eff[t] == i) by {
+            assert forall|t: int| i + 1 <= t < n implies !((#[trigger] ev[t]) is Start && eff[t]
+                == i) by {
                 lemma_chain_gap(ev, eff, cap, i, i, n, t);
             }
             lemma_heads_gap(ev, eff, (i + 1) as nat, ev.len(), i);

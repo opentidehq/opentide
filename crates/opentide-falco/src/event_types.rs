@@ -727,20 +727,32 @@ proof fn lemma_pop_shift(w: u64, j: int)
     requires
         0 <= j < 64,
     ensures
-        pop(w, j + 1) == (if bit(w, 0) { 1nat } else { 0nat }) + pop(w >> 1u64, j),
+        pop(w, j + 1) == (if bit(w, 0) {
+            1nat
+        } else {
+            0nat
+        }) + pop(w >> 1u64, j),
     decreases j,
 {
     if j > 0 {
         lemma_pop_shift(w, j - 1);
         lemma_bit_shift(w, (j - 1) as u64);
-        assert(pop(w, j + 1) == pop(w, j) + if bit(w, j) { 1nat } else { 0nat });
+        assert(pop(w, j + 1) == pop(w, j) + if bit(w, j) {
+            1nat
+        } else {
+            0nat
+        });
         assert(pop(w >> 1u64, j) == pop(w >> 1u64, j - 1) + if bit(w >> 1u64, j - 1) {
             1nat
         } else {
             0nat
         });
     } else {
-        assert(pop(w, 1) == pop(w, 0) + if bit(w, 0) { 1nat } else { 0nat });
+        assert(pop(w, 1) == pop(w, 0) + if bit(w, 0) {
+            1nat
+        } else {
+            0nat
+        });
     }
 }
 
@@ -750,7 +762,11 @@ proof fn lemma_pop_small(w: u64, j: int)
         w < 2,
         0 <= j <= 64,
     ensures
-        pop(w, j) == if j == 0 { 0 } else { w as nat },
+        pop(w, j) == if j == 0 {
+            0
+        } else {
+            w as nat
+        },
     decreases j,
 {
     if j > 0 {
@@ -767,7 +783,11 @@ proof fn lemma_pop_small(w: u64, j: int)
 /// At most `j` bits lie below `j`.
 proof fn lemma_pop_bound(w: u64, j: int)
     ensures
-        pop(w, j) <= if j < 0 { 0 } else { j },
+        pop(w, j) <= if j < 0 {
+            0
+        } else {
+            j
+        },
     decreases j,
 {
     if j > 0 {
@@ -786,8 +806,8 @@ proof fn lemma_count_ones(w: u64)
     } else {
         lemma_pop_shift(w, 63);
         let h = w >> 1u64;
-        assert(h < w && h as nat == (w as nat) / 2 && (bit(w, 0) <==> (w as nat) % 2 == 1)
-            && (w as nat) % 2 <= 1 && !bit(h, 63)) by {
+        assert(h < w && h as nat == (w as nat) / 2 && (bit(w, 0) <==> (w as nat) % 2 == 1) && (
+        w as nat) % 2 <= 1 && !bit(h, 63)) by {
             assert(w >= 2 ==> (w >> 1u64) < w) by (bit_vector);
             assert((w >> 1u64) == w / 2) by (bit_vector);
             assert(((w >> 0u64) & 1u64 == 1u64) <==> (w % 2 == 1)) by (bit_vector);
@@ -823,7 +843,15 @@ proof fn lemma_count_bound(w: Seq<u64>, n: int, size: int)
         0 <= size,
         forall|k: int| #[trigger] member(w, k) ==> k < size,
     ensures
-        count(w, n) <= if n < size { if n < 0 { 0 } else { n } } else { size },
+        count(w, n) <= if n < size {
+            if n < 0 {
+                0
+            } else {
+                n
+            }
+        } else {
+            size
+        },
     decreases n,
 {
     if n > 0 {

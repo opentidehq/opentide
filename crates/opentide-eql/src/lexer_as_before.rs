@@ -585,7 +585,6 @@ verus! {
 // `quoted_ref`. logos's callbacks `double_quote` and `single_quote` are the
 // edge: they hand the scans the source, the quote's offset and the lexer's
 // `extras`, and extend the token by what the scans return.
-
 /// An end the scans return, as an `int`.
 pub open spec fn opt(r: Option<usize>) -> Option<int> {
     match r {
@@ -999,7 +998,11 @@ impl Triple {
     {
         let r = Triple { lo: 0, hi: 0, reads: Ghost(0), front: Ghost(0), gate: Ghost(0) };
         proof {
-            assert forall|b: Seq<u8>, last: int| 0 <= last implies #[trigger] triple_ok(r, b, last) by {
+            assert forall|b: Seq<u8>, last: int| 0 <= last implies #[trigger] triple_ok(
+                r,
+                b,
+                last,
+            ) by {
                 reveal(triple_fails);
             }
         }
@@ -1042,7 +1045,11 @@ struct Skip {
 #[verifier::opaque]
 spec fn fails(b: Seq<u8>, quote: u8, lo: int, hi: int) -> bool {
     forall|k: int|
-        lo <= k < hi && k < b.len() && #[trigger] b[k] == quote ==> quoted_ref(b, quote, k + 1) is Err
+        lo <= k < hi && k < b.len() && #[trigger] b[k] == quote ==> quoted_ref(
+            b,
+            quote,
+            k + 1,
+        ) is Err
 }
 
 /// What the memo says of the source is true, and its counts are in step:
@@ -1109,7 +1116,8 @@ proof fn lemma_fails_record(b: Seq<u8>, quote: u8, start: int, f: int)
 {
     lemma_fails_from(b, quote, start + 1, f);
     reveal(fails);
-    assert forall|k: int| start <= k < f && k < b.len() && #[trigger] b[k] == quote implies quoted_ref(
+    assert forall|k: int|
+        start <= k < f && k < b.len() && #[trigger] b[k] == quote implies quoted_ref(
         b,
         quote,
         k + 1,
@@ -1481,11 +1489,12 @@ fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize, steps: &mut Ghost<
                     readings(next@),
                     true,
                 ),
-            decreases states@.len() - k + if closed {
-                0int
-            } else {
-                1int
-            },
+            decreases
+                    states@.len() - k + if closed {
+                        0int
+                    } else {
+                        1int
+                    },
         {
             *steps = Ghost(steps@ + 1);
             let (depth, phase) = states[k];
@@ -1500,13 +1509,15 @@ fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize, steps: &mut Ghost<
                     push((depth, STAR), &mut next);
                     proof {
                         lemma_push_reading(was, (depth, STAR));
-                    };
+                    }
+                    ;
                 }
                 if c == b'/' {
                     push((depth, SLASH), &mut next);
                     proof {
                         lemma_push_reading(was, (depth, SLASH));
-                    };
+                    }
+                    ;
                 }
                 let ghost half = next@;
                 push((depth, NORMAL), &mut next);
@@ -1534,7 +1545,8 @@ fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize, steps: &mut Ghost<
                     push((depth + 1, NORMAL), &mut next);
                     proof {
                         lemma_push_reading(was, ((depth + 1) as u32, NORMAL));
-                    };
+                    }
+                    ;
                 }
                 k += 1;
             }
@@ -1544,7 +1556,8 @@ fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize, steps: &mut Ghost<
                     lemma_contains_push(taken, states@[k - 1], (1u32, NORMAL));
                     lemma_contains_push(taken, states@[k - 1], (1u32, STAR));
                 }
-            };
+            }
+            ;
         }
         if next.len() > MAX_STATES {
             // Pathological input: the grammar's reading.
@@ -1588,11 +1601,13 @@ pub open spec fn ends(end: Option<usize>) -> Option<int> {
 /// [`push`] is `push_reading` of the paths: a path's reading is the path.
 proof fn lemma_push_reading(next: Seq<(u32, u8)>, state: (u32, u8))
     ensures
-        readings(if next.contains(state) {
-            next
-        } else {
-            next.push(state)
-        }) == push_reading(readings(next), reading(state)),
+        readings(
+            if next.contains(state) {
+                next
+            } else {
+                next.push(state)
+            },
+        ) == push_reading(readings(next), reading(state)),
 {
     assert(readings(next.push(state)) =~= readings(next).push(reading(state)));
     if readings(next).contains(reading(state)) {

@@ -696,7 +696,6 @@ pub(crate) fn escape_blocks(bytes: &[u8]) -> Vec<u8> {
 verus! {
 
 // ---- lines ----
-
 /// The index of the first line feed at or after `i`, or the length.
 pub(crate) open spec fn nl_from(s: Seq<u8>, i: int) -> int
     decreases s.len() - i,
@@ -744,7 +743,6 @@ pub(crate) proof fn lemma_line_end(s: Seq<u8>, a: int)
 }
 
 // ---- the fence rules ----
-
 /// The number of bytes `c` that `s[i..e]` starts with.
 pub(crate) open spec fn lrun(s: Seq<u8>, c: u8, i: int, e: int) -> int
     decreases e - i,
@@ -831,11 +829,11 @@ pub(crate) open spec fn lf0(s: Seq<u8>, j: int, e: int) -> bool
 {
     if j >= e {
         false
-    } else if s[j] == 32u8 || s[j] == 9u8 || s[j] == 62u8 || s[j] == 45u8 || s[j] == 42u8
-        || s[j] == 43u8 {
+    } else if s[j] == 32u8 || s[j] == 9u8 || s[j] == 62u8 || s[j] == 45u8 || s[j] == 42u8 || s[j]
+        == 43u8 {
         lf0(s, j + 1, e)
-    } else if ldig(s, j, e) > 0 && j + ldig(s, j, e) < e && (s[j + ldig(s, j, e)] == 46u8
-        || s[j + ldig(s, j, e)] == 41u8) {
+    } else if ldig(s, j, e) > 0 && j + ldig(s, j, e) < e && (s[j + ldig(s, j, e)] == 46u8 || s[j
+        + ldig(s, j, e)] == 41u8) {
         lf0(s, j + ldig(s, j, e) + 1, e)
     } else {
         starts3(s, j, e)
@@ -873,13 +871,13 @@ pub(crate) open spec fn lf_in(s: Seq<u8>, j: int, e: int) -> bool
 {
     if j >= e {
         false
-    } else if s[j] == 32u8 || s[j] == 9u8 || s[j] == 62u8 || s[j] == 45u8 || s[j] == 42u8
-        || s[j] == 43u8 {
+    } else if s[j] == 32u8 || s[j] == 9u8 || s[j] == 62u8 || s[j] == 45u8 || s[j] == 42u8 || s[j]
+        == 43u8 {
         lf_in(s, j + 1, e)
     } else if s[j] == 91u8 && j + 1 < e && s[j + 1] == 94u8 {
         fscan(s, j + 2, e)
-    } else if ldig(s, j, e) > 0 && j + ldig(s, j, e) < e && (s[j + ldig(s, j, e)] == 46u8
-        || s[j + ldig(s, j, e)] == 41u8) {
+    } else if ldig(s, j, e) > 0 && j + ldig(s, j, e) < e && (s[j + ldig(s, j, e)] == 46u8 || s[j
+        + ldig(s, j, e)] == 41u8) {
         lf_in(s, j + ldig(s, j, e) + 1, e)
     } else {
         starts3(s, j, e)
@@ -930,8 +928,8 @@ pub(crate) proof fn lemma_lf_cand(s: Seq<u8>, x: int, e: int)
         lf0(s, x, e) || exists|k: int| x <= k < e && #[trigger] cand(s, k, e),
     decreases e - x,
 {
-    if x < e && (s[x] == 32u8 || s[x] == 9u8 || s[x] == 62u8 || s[x] == 45u8 || s[x] == 42u8
-        || s[x] == 43u8) {
+    if x < e && (s[x] == 32u8 || s[x] == 9u8 || s[x] == 62u8 || s[x] == 45u8 || s[x] == 42u8 || s[x]
+        == 43u8) {
         lemma_lf_cand(s, x + 1, e);
     } else if x < e && s[x] == 91u8 && x + 1 < e && s[x + 1] == 94u8 {
         lemma_fscan_cand(s, x + 2, e);
@@ -955,7 +953,6 @@ pub(crate) proof fn lemma_ldig(s: Seq<u8>, i: int, e: int)
 }
 
 // ---- the lines outside a fence ----
-
 /// The lengths of the maximal backtick runs of `s[i..e]`.
 pub(crate) open spec fn bruns(s: Seq<u8>, i: int, e: int) -> Seq<int>
     decreases e - i,
@@ -1015,7 +1012,14 @@ pub(crate) open spec fn dbl(runs: Seq<int>) -> Seq<int>
         Seq::empty()
     } else {
         let r = runs[runs.len() - 1];
-        dbl(runs.drop_last()) + seq![r, if r > 0 { r - 1 } else { 0int }]
+        dbl(runs.drop_last()) + seq![
+            r,
+            if r > 0 {
+                r - 1
+            } else {
+                0int
+            },
+        ]
     }
 }
 
@@ -1046,28 +1050,15 @@ pub(crate) open spec fn esc_open(line: Seq<u8>, open: Seq<int>) -> Seq<int> {
 }
 
 // ---- the document ----
-
 #[verifier::decreases_by]
-proof fn eh_dec(
-    s: Seq<u8>,
-    a: int,
-    fence: Option<(u8, int)>,
-    doubt: bool,
-    open: Seq<int>,
-) {
+proof fn eh_dec(s: Seq<u8>, a: int, fence: Option<(u8, int)>, doubt: bool, open: Seq<int>) {
     if a >= 0 && a < s.len() {
         lemma_line_end(s, a);
     }
 }
 
 #[verifier::decreases_by]
-proof fn blk_dec(
-    s: Seq<u8>,
-    a: int,
-    fence: Option<(u8, int)>,
-    doubt: bool,
-    open: Seq<int>,
-) {
+proof fn blk_dec(s: Seq<u8>, a: int, fence: Option<(u8, int)>, doubt: bool, open: Seq<int>) {
     if a >= 0 && a < s.len() {
         lemma_line_end(s, a);
     }
@@ -1169,13 +1160,7 @@ pub(crate) open spec fn blk_free(
 
 /// Any document, from any state, has every line outside a fence free of
 /// tag-opening `<`: the per-line proof (`html::lemma_et_free`) at each line.
-proof fn lemma_blk_free(
-    s: Seq<u8>,
-    a: int,
-    fence: Option<(u8, int)>,
-    doubt: bool,
-    open: Seq<int>,
-)
+proof fn lemma_blk_free(s: Seq<u8>, a: int, fence: Option<(u8, int)>, doubt: bool, open: Seq<int>)
     ensures
         blk_free(s, a, fence, doubt, open),
     decreases s.len() - a,
@@ -1186,10 +1171,24 @@ proof fn lemma_blk_free(
         let line = s.subrange(a, b);
         match fence {
             Some((c, n)) => {
-                lemma_blk_free(s, b, if fence_close(s, a, b, c, n) { None } else { fence }, doubt, open);
+                lemma_blk_free(
+                    s,
+                    b,
+                    if fence_close(s, a, b, c, n) {
+                        None
+                    } else {
+                        fence
+                    },
+                    doubt,
+                    open,
+                );
             },
             None => {
-                let m = if doubt { None } else { fence_open(s, a, b) };
+                let m = if doubt {
+                    None
+                } else {
+                    fence_open(s, a, b)
+                };
                 if m is Some {
                     lemma_blk_free(s, b, m, doubt, open);
                 } else {
@@ -1202,7 +1201,6 @@ proof fn lemma_blk_free(
 }
 
 // ---- the output, read as a document ----
-
 /// `l[i..e]` is written as `o[j..f]`: each byte is copied, or a `<` is written
 /// `&lt;`.
 pub(crate) open spec fn simb(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int) -> bool
@@ -1282,15 +1280,7 @@ proof fn lemma_sim_adv(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int, r
 }
 
 /// `k` copied bytes in front of a writing of the rest are a writing.
-proof fn lemma_sim_copy_then(
-    l: Seq<u8>,
-    i: int,
-    e: int,
-    o: Seq<u8>,
-    j: int,
-    f: int,
-    k: int,
-)
+proof fn lemma_sim_copy_then(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int, k: int)
     requires
         wf(l, i, e, o, j, f),
         0 <= k,
@@ -1452,15 +1442,7 @@ proof fn lemma_sim_et(spans: bool, x: Seq<u8>, i: int)
                 k,
                 big.len() as int,
             );
-            lemma_sim_copy_then(
-                x,
-                i,
-                x.len() as int,
-                big,
-                0,
-                big.len() as int,
-                k,
-            );
+            lemma_sim_copy_then(x, i, x.len() as int, big, 0, big.len() as int, k);
         }
     }
 }
@@ -1578,7 +1560,8 @@ proof fn lemma_ldig_digits(s: Seq<u8>, i: int, e: int)
 {
     if i < e && 48u8 <= s[i] <= 57u8 {
         lemma_ldig_digits(s, i + 1, e);
-        assert forall|t: int| 0 <= t < ldig(s, i, e) implies 48u8 <= #[trigger] s[i + t] <= 57u8 by {
+        assert forall|t: int| 0 <= t < ldig(s, i, e) implies 48u8 <= #[trigger] s[i + t]
+            <= 57u8 by {
             if t > 0 {
                 assert(48u8 <= s[i + 1 + (t - 1)] <= 57u8);
             }
@@ -1670,14 +1653,7 @@ proof fn lemma_sim_num(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
         simb(l, i, e, o, j, f),
     ensures
         num_mark(l, i, e) == num_mark(o, j, f),
-        num_mark(l, i, e) ==> simb(
-            l,
-            i + ldig(l, i, e) + 1,
-            e,
-            o,
-            j + ldig(l, i, e) + 1,
-            f,
-        ),
+        num_mark(l, i, e) ==> simb(l, i + ldig(l, i, e) + 1, e, o, j + ldig(l, i, e) + 1, f),
 {
     lemma_sim_ldig(l, i, e, o, j, f);
     let d = ldig(l, i, e);
@@ -1778,7 +1754,11 @@ proof fn lemma_sim_fscan(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
         } else {
             assert(o[j + 1] == 108u8 && o[j + 2] == 116u8 && o[j + 3] == 59u8);
             lemma_sim_fscan(l, i + 1, e, o, j + 4, f);
-            assert(!cand(o, j, f) && !cand(o, j + 1, f) && !cand(o, j + 2, f) && !cand(o, j + 3, f));
+            assert(!cand(o, j, f) && !cand(o, j + 1, f) && !cand(o, j + 2, f) && !cand(
+                o,
+                j + 3,
+                f,
+            ));
             assert(fscan(o, j + 3, f) == fscan(o, j + 4, f));
             assert(fscan(o, j + 2, f) == fscan(o, j + 3, f));
             assert(fscan(o, j + 1, f) == fscan(o, j + 2, f));
@@ -1891,7 +1871,6 @@ proof fn lemma_sim_close(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int,
 }
 
 // ---- the lines of the output ----
-
 proof fn lemma_line_end_props(s: Seq<u8>, a: int)
     requires
         0 <= a < s.len(),
@@ -1994,13 +1973,7 @@ pub(crate) open spec fn fence_ok(fence: Option<(u8, int)>) -> bool {
 /// outside a fence free of tag-opening `<`, and finds the fences the writer
 /// found: the lines are the writer's lines, the fences close where it closed
 /// them.
-proof fn lemma_bfo(
-    s: Seq<u8>,
-    a: int,
-    fence: Option<(u8, int)>,
-    doubt: bool,
-    open: Seq<int>,
-)
+proof fn lemma_bfo(s: Seq<u8>, a: int, fence: Option<(u8, int)>, doubt: bool, open: Seq<int>)
     requires
         fence_ok(fence),
     ensures
@@ -2014,13 +1987,18 @@ proof fn lemma_bfo(
         let line = s.subrange(a, b);
         match fence {
             Some((c, n)) => {
-                let fence2 = if fence_close(s, a, b, c, n) { None } else { fence };
+                let fence2 = if fence_close(s, a, b, c, n) {
+                    None
+                } else {
+                    fence
+                };
                 lemma_bfo(s, b, fence2, doubt, open);
                 let rest = eh(s, b, fence2, doubt, open);
                 if b == s.len() {
                     assert(rest == Seq::<u8>::empty());
                 }
-                assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k] != 10u8 by {
+                assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k]
+                    != 10u8 by {
                     assert(line[k] == s[a + k]);
                 }
                 assert(line[line.len() - 1] == s[b - 1]);
@@ -2030,14 +2008,19 @@ proof fn lemma_bfo(
                 lemma_sim_close(s, a, b, o, 0, line.len() as int, c, n);
             },
             None => {
-                let m = if doubt { None } else { fence_open(s, a, b) };
+                let m = if doubt {
+                    None
+                } else {
+                    fence_open(s, a, b)
+                };
                 if m is Some {
                     lemma_bfo(s, b, m, doubt, open);
                     let rest = eh(s, b, m, doubt, open);
                     if b == s.len() {
                         assert(rest == Seq::<u8>::empty());
                     }
-                    assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k] != 10u8 by {
+                    assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k]
+                        != 10u8 by {
                         assert(line[k] == s[a + k]);
                     }
                     assert(line[line.len() - 1] == s[b - 1]);
@@ -2056,7 +2039,8 @@ proof fn lemma_bfo(
                     // the line is a writing of itself, and what is written has its shape
                     lemma_sim_et(spans, line, 0);
                     assert(line.skip(0) =~= line);
-                    assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k] != 10u8 by {
+                    assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k]
+                        != 10u8 by {
                         assert(line[k] == s[a + k]);
                     }
                     lemma_sim_nl(line, 0, line.len() as int, p, 0, p.len() as int);
@@ -2069,7 +2053,8 @@ proof fn lemma_bfo(
                     lemma_le_piece(p, rest);
                     lemma_et_free(spans, line);
                     let o = p + rest;
-                    assert forall|t: int| 0 <= t < line.len() implies #[trigger] line[0 + t] == s[a + t] by {}
+                    assert forall|t: int| 0 <= t < line.len() implies #[trigger] line[0 + t] == s[a
+                        + t] by {}
                     lemma_sim_cong(
                         line,
                         0,
@@ -2093,7 +2078,6 @@ proof fn lemma_bfo(
 }
 
 // ---- the document, read as one inline text ----
-
 /// The text a renderer reads inline: what `escape_html` writes for every line
 /// outside a fence, one after the other (`eh` with the fenced lines left out).
 /// Read as CommonMark reads inline text (`html::lt_free(true, ..)`: a backslash
@@ -2151,13 +2135,7 @@ pub(crate) open spec fn edt(
 }
 
 #[verifier::decreases_by]
-proof fn edt_dec(
-    s: Seq<u8>,
-    a: int,
-    fence: Option<(u8, int)>,
-    doubt: bool,
-    open: Seq<int>,
-) {
+proof fn edt_dec(s: Seq<u8>, a: int, fence: Option<(u8, int)>, doubt: bool, open: Seq<int>) {
     if a >= 0 && a < s.len() {
         lemma_line_end(s, a);
     }
@@ -2200,7 +2178,14 @@ proof fn lemma_dbl_has(runs: Seq<int>, r: int)
     let pre = dbl(runs.drop_last());
     let k = choose|k: int| 0 <= k < runs.len() && #[trigger] runs[k] == r;
     if k == m {
-        assert(dbl(runs) == pre + seq![q, if q > 0 { q - 1 } else { 0int }]);
+        assert(dbl(runs) == pre + seq![
+            q,
+            if q > 0 {
+                q - 1
+            } else {
+                0int
+            },
+        ]);
         assert(dbl(runs)[pre.len() as int] == r);
         if r > 0 {
             assert(dbl(runs)[pre.len() as int + 1] == r - 1);
@@ -2208,9 +2193,31 @@ proof fn lemma_dbl_has(runs: Seq<int>, r: int)
     } else {
         assert(runs.drop_last()[k] == r);
         lemma_dbl_has(runs.drop_last(), r);
-        lemma_has_cat(pre, seq![q, if q > 0 { q - 1 } else { 0int }], r);
+        lemma_has_cat(
+            pre,
+            seq![
+                q,
+                if q > 0 {
+                    q - 1
+                } else {
+                    0int
+                },
+            ],
+            r,
+        );
         if r > 0 {
-            lemma_has_cat(pre, seq![q, if q > 0 { q - 1 } else { 0int }], r - 1);
+            lemma_has_cat(
+                pre,
+                seq![
+                    q,
+                    if q > 0 {
+                        q - 1
+                    } else {
+                        0int
+                    },
+                ],
+                r - 1,
+            );
         }
     }
 }
@@ -2252,8 +2259,7 @@ proof fn lemma_bruns_has(y: Seq<u8>, i: int, a: int)
 /// A position a token can start at inside a run of backticks: at the start of
 /// the run, or just after its first backtick when a backslash stands before it.
 pub(crate) open spec fn elig(y: Seq<u8>, k: int) -> bool {
-    0 <= k < y.len() && y[k] == 96u8 && (k == 0 || y[k - 1] != 96u8 || (k >= 2 && y[k - 2]
-        == 92u8))
+    0 <= k < y.len() && y[k] == 96u8 && (k == 0 || y[k - 1] != 96u8 || (k >= 2 && y[k - 2] == 92u8))
 }
 
 /// The run read at such a position has the length of a maximal run, or one
@@ -2473,11 +2479,7 @@ proof fn lemma_line_doc(line: Seq<u8>, op: Seq<int>, rest: Seq<u8>)
     assert forall|n: int| open_has(op, n) implies open_has(op2, n) by {
         if dbt {
             lemma_has_cat(op, dbl(bruns(line, 0, line.len() as int)), n);
-            lemma_has_cat(
-                op + dbl(bruns(line, 0, line.len() as int)),
-                unpaired(false, line),
-                n,
-            );
+            lemma_has_cat(op + dbl(bruns(line, 0, line.len() as int)), unpaired(false, line), n);
         } else {
             lemma_has_cat(op, unpaired(true, line), n);
         }
@@ -2511,8 +2513,12 @@ proof fn lemma_line_doc(line: Seq<u8>, op: Seq<int>, rest: Seq<u8>)
                     assert(none_at(x, 0, n) == none_at(line, 0, n));
                     if close_end(line, 0, 0, n) is Some {
                         lemma_close_in_bruns(line, n);
-                        let j = choose|j: int| 0 <= j < bruns(line, 0, line.len() as int).len()
-                            && #[trigger] bruns(line, 0, line.len() as int)[j] == n;
+                        let j = choose|j: int|
+                            0 <= j < bruns(line, 0, line.len() as int).len() && #[trigger] bruns(
+                                line,
+                                0,
+                                line.len() as int,
+                            )[j] == n;
                         assert(open_has(op, bruns(line, 0, line.len() as int)[j]));
                         assert(any_open(bruns(line, 0, line.len() as int), op));
                     }
@@ -2562,13 +2568,7 @@ proof fn lemma_line_doc(line: Seq<u8>, op: Seq<int>, rest: Seq<u8>)
 
 /// The document `escape_html` writes, read as one inline text, has no
 /// tag-opening `<` outside a code span, from any state.
-proof fn lemma_edt(
-    s: Seq<u8>,
-    a: int,
-    fence: Option<(u8, int)>,
-    doubt: bool,
-    open: Seq<int>,
-)
+proof fn lemma_edt(s: Seq<u8>, a: int, fence: Option<(u8, int)>, doubt: bool, open: Seq<int>)
     ensures
         doc_ok(edt(s, a, fence, doubt, open), open),
     decreases s.len() - a,
@@ -2580,10 +2580,24 @@ proof fn lemma_edt(
         let line = s.subrange(a, b);
         match fence {
             Some((c, n)) => {
-                lemma_edt(s, b, if fence_close(s, a, b, c, n) { None } else { fence }, doubt, open);
+                lemma_edt(
+                    s,
+                    b,
+                    if fence_close(s, a, b, c, n) {
+                        None
+                    } else {
+                        fence
+                    },
+                    doubt,
+                    open,
+                );
             },
             None => {
-                let m = if doubt { None } else { fence_open(s, a, b) };
+                let m = if doubt {
+                    None
+                } else {
+                    fence_open(s, a, b)
+                };
                 if m is Some {
                     lemma_edt(s, b, m, doubt, open);
                 } else {
@@ -2594,7 +2608,8 @@ proof fn lemma_edt(
                     if b == s.len() {
                         assert(rest == Seq::<u8>::empty());
                     }
-                    assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k] != 10u8 by {
+                    assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k]
+                        != 10u8 by {
                         assert(line[k] == s[a + k]);
                     }
                     assert(line[line.len() - 1] == s[b - 1]);
@@ -2606,7 +2621,6 @@ proof fn lemma_edt(
 }
 
 // ---- the code ----
-
 /// The lengths a vector of `usize` holds, as integers.
 pub(crate) open spec fn ints(v: Seq<usize>) -> Seq<int> {
     v.map_values(|x: usize| x as int)

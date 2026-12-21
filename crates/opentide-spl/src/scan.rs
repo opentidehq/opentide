@@ -1379,7 +1379,6 @@ verus! {
 // text and bounds none panics (an `end` past the text is read as its end);
 // `skip_hidden` is `skip_ref`, which skips only from a quote or a backtick,
 // always forward and no further than `end`.
-
 /// Whether hidden text can start at a byte: a quote, or a backtick (a macro,
 /// or a comment's three).
 pub open spec fn opens_hidden(c: u8) -> bool {
@@ -1587,7 +1586,8 @@ proof fn lemma_comment_close(b: Seq<u8>, j: int, stop: int)
     requires
         0 <= j <= stop,
     ensures
-        j < comment_close(b, j, stop) <= stop || (comment_close(b, j, stop) == stop && stop - j < 3),
+        j < comment_close(b, j, stop) <= stop || (comment_close(b, j, stop) == stop && stop - j
+            < 3),
     decreases stop - j,
 {
     if stop - j >= 3 && !ticks(b, j) {
@@ -1678,13 +1678,18 @@ proof fn lemma_fails_at(b: Seq<u8>, rule: QuoteRule, i: int, f: int)
         if rule.escape is Backslash && b[i] == 0x5Cu8 {
             if i + 1 < b.len() && !rule.unescaped@.contains(b[i + 1]) {
                 lemma_fails_at(b, rule, i + 2, f);
-                assert forall|k: int| i <= k < f && #[trigger] b[k] == rule.delim implies kernel_quoted_ref(
+                assert forall|k: int|
+                    i <= k < f && #[trigger] b[k] == rule.delim implies kernel_quoted_ref(
                     b,
                     rule,
                     k + 1,
                 ) == Result::<int, int>::Err(f) by {
                     if k == i + 1 {
-                        assert(kernel_quoted_ref(b, rule, i + 2) == kernel_quoted_ref(b, rule, k + 1));
+                        assert(kernel_quoted_ref(b, rule, i + 2) == kernel_quoted_ref(
+                            b,
+                            rule,
+                            k + 1,
+                        ));
                     }
                 }
             }
@@ -1720,8 +1725,8 @@ proof fn lemma_first_tick(b: Seq<u8>, j: int, stop: int)
 
 proof fn lemma_macro_ref(b: Seq<u8>, start: int, end: int)
     ensures
-        macro_ref(b, start, end) matches Some(r) ==> 0 <= start < r && r <= stop_at(b, end)
-            && r <= b.len(),
+        macro_ref(b, start, end) matches Some(r) ==> 0 <= start < r && r <= stop_at(b, end) && r
+            <= b.len(),
 {
     let stop = stop_at(b, end);
     if 0 <= start < stop && b[start] == 0x60u8 {
@@ -1905,7 +1910,8 @@ pub(crate) fn quote_scan(bytes: &[u8], start: usize, memo: &mut NoClose) -> (r: 
             let miss = Miss { lo: start, hi: failed };
             proof {
                 assert forall|k: int|
-                    miss.lo <= k < miss.hi && #[trigger] bytes@[k] == quote implies kernel_quoted_ref(
+                    miss.lo <= k < miss.hi && #[trigger] bytes@[k]
+                        == quote implies kernel_quoted_ref(
                     window(bytes@, stop as int),
                     rule_of(quote),
                     k + 1,
@@ -1980,9 +1986,9 @@ pub open spec fn pairs_ref(b: Seq<u8>, start: int, end: int) -> Map<usize, usize
 /// one is inside the other.
 pub open spec fn nested(pairs: Map<usize, usize>) -> bool {
     &&& forall|a: usize| #[trigger] pairs.contains_key(a) ==> a < pairs[a]
-    &&& forall|a: usize, c: usize|
-        #[trigger] pairs.contains_key(a) && #[trigger] pairs.contains_key(c) && a < c ==> pairs[a]
-            < c || pairs[c] < pairs[a]
+    &&& forall|a: usize, c: usize| #[trigger]
+        pairs.contains_key(a) && #[trigger] pairs.contains_key(c) && a < c ==> pairs[a] < c
+            || pairs[c] < pairs[a]
 }
 
 /// The scan's state: the open `[`s rise, are before `i`, and lie outside
@@ -2312,9 +2318,13 @@ pub(crate) open spec fn stage_events(p: Seq<Pipeline>, id: int, k: int, first: b
 
 /// The walks of the subsearches of stage `k` of pipeline `id` from the
 /// `c`th on.
-pub(crate) open spec fn children_from(p: Seq<Pipeline>, id: int, k: int, c: int, first: bool) -> Seq<
-    (int, int),
->
+pub(crate) open spec fn children_from(
+    p: Seq<Pipeline>,
+    id: int,
+    k: int,
+    c: int,
+    first: bool,
+) -> Seq<(int, int)>
     decreases p.len() - id, 0int, children(p, id, k).len() - c,
 {
     if 0 <= id < p.len() && 0 <= c < children(p, id, k).len() {
@@ -2364,18 +2374,17 @@ proof fn lemma_built_kept(
     decreases MAX_SUBSEARCH_DEPTH + 1 - depth,
 {
     assert(q[id] == p[id]);
-    assert forall|k: int, c: int|
-        0 <= k < q[id].1@.len() && 0 <= c < q[id].1@[k]@.len() implies {
-            &&& id < #[trigger] q[id].1@[k]@[c] < q.len()
-            &&& (depth <= MAX_SUBSEARCH_DEPTH ==> built(
-                b,
-                pairs,
-                q,
-                q[id].1@[k]@[c] as int,
-                subs_of(b, pairs, q[id].0@[k], depth)[c],
-                depth + 1,
-            ))
-        } by {
+    assert forall|k: int, c: int| 0 <= k < q[id].1@.len() && 0 <= c < q[id].1@[k]@.len() implies {
+        &&& id < #[trigger] q[id].1@[k]@[c] < q.len()
+        &&& (depth <= MAX_SUBSEARCH_DEPTH ==> built(
+            b,
+            pairs,
+            q,
+            q[id].1@[k]@[c] as int,
+            subs_of(b, pairs, q[id].0@[k], depth)[c],
+            depth + 1,
+        ))
+    } by {
         let child = p[id].1@[k]@[c] as int;
         assert(id < child < p.len());
         if depth <= MAX_SUBSEARCH_DEPTH {
@@ -2527,18 +2536,17 @@ proof fn lemma_built_kept_after(
     decreases MAX_SUBSEARCH_DEPTH + 1 - depth,
 {
     assert(q[id] == p[id]);
-    assert forall|k: int, c: int|
-        0 <= k < q[id].1@.len() && 0 <= c < q[id].1@[k]@.len() implies {
-            &&& id < #[trigger] q[id].1@[k]@[c] < q.len()
-            &&& (depth <= MAX_SUBSEARCH_DEPTH ==> built(
-                b,
-                pairs,
-                q,
-                q[id].1@[k]@[c] as int,
-                subs_of(b, pairs, q[id].0@[k], depth)[c],
-                depth + 1,
-            ))
-        } by {
+    assert forall|k: int, c: int| 0 <= k < q[id].1@.len() && 0 <= c < q[id].1@[k]@.len() implies {
+        &&& id < #[trigger] q[id].1@[k]@[c] < q.len()
+        &&& (depth <= MAX_SUBSEARCH_DEPTH ==> built(
+            b,
+            pairs,
+            q,
+            q[id].1@[k]@[c] as int,
+            subs_of(b, pairs, q[id].0@[k], depth)[c],
+            depth + 1,
+        ))
+    } by {
         if depth <= MAX_SUBSEARCH_DEPTH {
             lemma_built_kept_after(
                 b,

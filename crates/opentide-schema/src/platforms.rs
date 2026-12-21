@@ -439,260 +439,263 @@ pub exec const PLATFORMS: &[Platform]
         lemma_all_in_order();
     }
     &[
-    Platform {
-        id: "sentinel",
-        label: "Microsoft Sentinel",
-        configuration_name: "Microsoft Sentinel",
-        config_class: "SentinelConfig",
-        external_id: ExternalId::None,
-        deploys: true,
-        compiles_offline: true,
-        live_check: true,
-        query_runner: true,
-        runner_languages: &["kql"],
-        offline_languages: &["kql"],
-        query_file_suffixes: &["kql"],
-        backtest: BacktestSupport::Available(Fidelity::Replayed),
-    },
-    Platform {
-        id: "microsoft_defender",
-        label: "Microsoft Defender",
-        configuration_name: "Microsoft Defender",
-        config_class: "MicrosoftDefenderConfig",
-        external_id: ExternalId::None,
-        deploys: true,
-        compiles_offline: false,
-        live_check: true,
-        query_runner: true,
-        runner_languages: &["kql"],
-        offline_languages: &["kql"],
-        query_file_suffixes: &["kql"],
-        backtest: BacktestSupport::Available(Fidelity::Replayed),
-    },
-    Platform {
-        id: "splunk",
-        label: "Splunk Enterprise Security",
-        configuration_name: "Splunk Enterprise",
-        config_class: "SplunkConfig",
-        external_id: ExternalId::None,
-        deploys: true,
-        compiles_offline: false,
-        live_check: true,
-        query_runner: true,
-        runner_languages: &["spl"],
-        offline_languages: &["spl"],
-        query_file_suffixes: &["spl"],
-        backtest: BacktestSupport::Available(Fidelity::Replayed),
-    },
-    Platform {
-        id: "sentinel_one",
-        label: "SentinelOne",
-        configuration_name: "Sentinel One",
-        config_class: "SentinelOneConfig",
-        external_id: ExternalId::Int,
-        deploys: true,
-        compiles_offline: false,
-        live_check: true,
-        query_runner: true,
-        runner_languages: &["powerquery"],
-        // A rule's bodies are S1QL 2.0 (`condition.single_event.query`, the
-        // correlation sub-queries), and a `.s1ql` file. A hunt, and the
-        // `--live` run, are PowerQuery, which the engine does not parse.
-        offline_languages: &["s1ql"],
-        query_file_suffixes: &["s1ql"],
-        backtest: BacktestSupport::Available(Fidelity::Estimated),
-    },
-    Platform {
-        id: "crowdstrike",
-        label: "CrowdStrike Falcon",
-        configuration_name: "Crowdstrike Falcon Correlation Rules",
-        config_class: "CrowdstrikeConfig",
-        external_id: ExternalId::Text { pattern: None },
-        deploys: true,
-        compiles_offline: false,
-        live_check: false,
-        query_runner: true,
-        runner_languages: &["cql"],
-        offline_languages: &["cql"],
-        query_file_suffixes: &["cql"],
-        backtest: BacktestSupport::Available(Fidelity::Replayed),
-    },
-    Platform {
-        id: "harfanglab",
-        label: "HarfangLab",
-        configuration_name: "HarfangLab",
-        config_class: "HarfangLabConfig",
-        external_id: ExternalId::None,
-        deploys: true,
-        compiles_offline: false,
-        live_check: false,
-        query_runner: true,
-        runner_languages: &["telemetry"],
-        // harfanglab-1.0 1.2: its YARA (the HarfangLab profile), and `.yar`
-        // and `.yara` files, checked offline as YARA-X 1.x compiles them
-        // (#1225), YARA-X-only syntax refused under the profile. Its Sigma
-        // (the `harfanglab` dialect of sigma-1.0, #1561): `.sigma` files, and,
-        // on this platform alone, `.yml` and `.yaml` files (`TIDE_SUFFIXES`).
-        offline_languages: &["yara", "sigma"],
-        query_file_suffixes: &["yar", "yara", "sigma", "yml", "yaml"],
-        backtest: BacktestSupport::Unsupported,
-    },
-    Platform {
-        id: "carbon_black_cloud",
-        label: "Carbon Black Cloud",
-        configuration_name: "Carbon Black Cloud Enterprise EDR",
-        config_class: "CarbonBlackConfig",
-        external_id: ExternalId::None,
-        deploys: true,
-        compiles_offline: false,
-        live_check: true,
-        query_runner: true,
-        runner_languages: &["lucene"],
-        offline_languages: &["lucene"],
-        query_file_suffixes: &["lucene"],
-        backtest: BacktestSupport::Available(Fidelity::Estimated),
-    },
-    Platform {
-        id: "elastic",
-        label: "Elastic Security",
-        configuration_name: "Elastic Security",
-        config_class: "ElasticConfig",
-        external_id: ExternalId::None,
-        deploys: true,
-        compiles_offline: true,
-        live_check: true,
-        query_runner: true,
-        runner_languages: &["esql", "eql", "lucene", "kuery"],
-        offline_languages: &["esql", "eql", "kuery", "lucene"],
-        query_file_suffixes: &["esql", "eql", "kuery", "lucene"],
-        backtest: BacktestSupport::Available(Fidelity::Native),
-    },
-    Platform {
-        id: "sysdig",
-        label: "Sysdig Secure",
-        configuration_name: "Sysdig Secure",
-        config_class: "SysdigConfig",
-        external_id: ExternalId::Int,
-        deploys: true,
-        compiles_offline: true,
-        live_check: false,
-        query_runner: false,
-        runner_languages: &[],
-        offline_languages: &["falco"],
-        query_file_suffixes: &["falco"],
-        backtest: BacktestSupport::Unsupported,
-    },
-    Platform {
-        id: "bitdefender",
-        label: "Bitdefender GravityZone",
-        configuration_name: "Bitdefender GravityZone",
-        config_class: "BitdefenderConfig",
-        external_id: ExternalId::Text {
-            pattern: Some(IdPattern {
-                regex: "[0-9a-f]{24}",
-                shape: "24 lower-case hex digits",
-            }),
+        Platform {
+            id: "sentinel",
+            label: "Microsoft Sentinel",
+            configuration_name: "Microsoft Sentinel",
+            config_class: "SentinelConfig",
+            external_id: ExternalId::None,
+            deploys: true,
+            compiles_offline: true,
+            live_check: true,
+            query_runner: true,
+            runner_languages: &["kql"],
+            offline_languages: &["kql"],
+            query_file_suffixes: &["kql"],
+            backtest: BacktestSupport::Available(Fidelity::Replayed),
         },
-        deploys: true,
-        // The createCustomRule request, without the tenant's targets.
-        compiles_offline: true,
-        live_check: false,
-        query_runner: false,
-        runner_languages: &[],
-        // A YARA signature, under the Bitdefender profile.
-        offline_languages: &["yara"],
-        query_file_suffixes: &["yar", "yara"],
-        backtest: BacktestSupport::Unsupported,
-    },
-    Platform {
-        id: "graylog",
-        label: "Graylog",
-        configuration_name: "Graylog",
-        config_class: "GraylogConfig",
-        external_id: ExternalId::Text {
-            pattern: Some(IdPattern {
-                regex: "[0-9a-f]{24}",
-                shape: "24 lower-case hex digits",
-            }),
+        Platform {
+            id: "microsoft_defender",
+            label: "Microsoft Defender",
+            configuration_name: "Microsoft Defender",
+            config_class: "MicrosoftDefenderConfig",
+            external_id: ExternalId::None,
+            deploys: true,
+            compiles_offline: false,
+            live_check: true,
+            query_runner: true,
+            runner_languages: &["kql"],
+            offline_languages: &["kql"],
+            query_file_suffixes: &["kql"],
+            backtest: BacktestSupport::Available(Fidelity::Replayed),
         },
-        deploys: true,
-        compiles_offline: true,
-        live_check: true,
-        query_runner: true,
-        runner_languages: &["lucene"],
-        // Lucene in the engine's Graylog dialect (graylog-1.0, "Query
-        // dialect"): Elastic's checks and Graylog's own.
-        offline_languages: &["lucene"],
-        query_file_suffixes: &["lucene"],
-        backtest: BacktestSupport::Available(Fidelity::Replayed),
-    },
-    Platform {
-        id: "exabeam",
-        label: "Exabeam New-Scale SIEM",
-        configuration_name: "Exabeam New-Scale SIEM",
-        config_class: "ExabeamConfig",
-        // The rule UUID Exabeam assigns, kept lower-case and canonical.
-        external_id: ExternalId::Text {
-            pattern: Some(IdPattern {
-                regex: "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                shape: "a canonical lower-case UUID (8-4-4-4-12 hex digits)",
-            }),
+        Platform {
+            id: "splunk",
+            label: "Splunk Enterprise Security",
+            configuration_name: "Splunk Enterprise",
+            config_class: "SplunkConfig",
+            external_id: ExternalId::None,
+            deploys: true,
+            compiles_offline: false,
+            live_check: true,
+            query_runner: true,
+            runner_languages: &["spl"],
+            offline_languages: &["spl"],
+            query_file_suffixes: &["spl"],
+            backtest: BacktestSupport::Available(Fidelity::Replayed),
         },
-        deploys: true,
-        compiles_offline: true,
-        live_check: true,
-        query_runner: true,
-        runner_languages: &["exabeam"],
-        // The sequence filters, profile `rule`, and a `.exabeam` file or an
-        // `system: exabeam` hunt, profile `search` (exabeam-1.0).
-        offline_languages: &["exabeam"],
-        query_file_suffixes: &["exabeam"],
-        backtest: BacktestSupport::Available(Fidelity::Replayed),
-    },
-    Platform {
-        id: "google_secops",
-        label: "Google Security Operations",
-        configuration_name: "Google Security Operations",
-        config_class: "GoogleSecopsConfig",
-        // google-secops-1.0: the rule id, never a revision (`@v_…`) or a
-        // resource name.
-        external_id: ExternalId::Text {
-            pattern: Some(IdPattern {
-                regex: "ru_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                shape: "ru_ and a lower-case UUID (ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1)",
-            }),
+        Platform {
+            id: "sentinel_one",
+            label: "SentinelOne",
+            configuration_name: "Sentinel One",
+            config_class: "SentinelOneConfig",
+            external_id: ExternalId::Int,
+            deploys: true,
+            compiles_offline: false,
+            live_check: true,
+            query_runner: true,
+            runner_languages: &["powerquery"],
+            // A rule's bodies are S1QL 2.0 (`condition.single_event.query`, the
+            // correlation sub-queries), and a `.s1ql` file. A hunt, and the
+            // `--live` run, are PowerQuery, which the engine does not parse.
+            offline_languages: &["s1ql"],
+            query_file_suffixes: &["s1ql"],
+            backtest: BacktestSupport::Available(Fidelity::Estimated),
         },
-        deploys: true,
-        compiles_offline: true,
-        live_check: true,
-        query_runner: true,
-        runner_languages: &["yaral"],
-        // The offline YARA-L check arrives with the engine import (E1).
-        offline_languages: &["yaral"],
-        query_file_suffixes: &["yaral", "yl2"],
-        backtest: BacktestSupport::Available(Fidelity::Native),
-    },
-    Platform {
-        id: "datadog",
-        label: "Datadog Cloud SIEM",
-        configuration_name: "Datadog Cloud SIEM",
-        config_class: "DatadogConfig",
-        // The rule id Datadog assigns. Its format is unverified (RFC
-        // rfc-datadog-cloud-siem.md §8.5, open question 4), so no pattern
-        // refuses a real shard.
-        external_id: ExternalId::Text { pattern: None },
-        deploys: true,
-        compiles_offline: true,
-        live_check: true,
-        query_runner: true,
-        runner_languages: &["datadog"],
-        // A block's queries, profile `rule`, and a `.datadog` file or a
-        // `system: datadog` hunt, profile `search` (RFC §6.1).
-        offline_languages: &["datadog"],
-        query_file_suffixes: &["datadog"],
-        backtest: BacktestSupport::Available(Fidelity::Estimated),
-    },
-]
+        Platform {
+            id: "crowdstrike",
+            label: "CrowdStrike Falcon",
+            configuration_name: "Crowdstrike Falcon Correlation Rules",
+            config_class: "CrowdstrikeConfig",
+            external_id: ExternalId::Text { pattern: None },
+            deploys: true,
+            compiles_offline: false,
+            live_check: false,
+            query_runner: true,
+            runner_languages: &["cql"],
+            offline_languages: &["cql"],
+            query_file_suffixes: &["cql"],
+            backtest: BacktestSupport::Available(Fidelity::Replayed),
+        },
+        Platform {
+            id: "harfanglab",
+            label: "HarfangLab",
+            configuration_name: "HarfangLab",
+            config_class: "HarfangLabConfig",
+            external_id: ExternalId::None,
+            deploys: true,
+            compiles_offline: false,
+            live_check: false,
+            query_runner: true,
+            runner_languages: &["telemetry"],
+            // harfanglab-1.0 1.2: its YARA (the HarfangLab profile), and `.yar`
+            // and `.yara` files, checked offline as YARA-X 1.x compiles them
+            // (#1225), YARA-X-only syntax refused under the profile. Its Sigma
+            // (the `harfanglab` dialect of sigma-1.0, #1561): `.sigma` files, and,
+            // on this platform alone, `.yml` and `.yaml` files (`TIDE_SUFFIXES`).
+            offline_languages: &["yara", "sigma"],
+            query_file_suffixes: &["yar", "yara", "sigma", "yml", "yaml"],
+            backtest: BacktestSupport::Unsupported,
+        },
+        Platform {
+            id: "carbon_black_cloud",
+            label: "Carbon Black Cloud",
+            configuration_name: "Carbon Black Cloud Enterprise EDR",
+            config_class: "CarbonBlackConfig",
+            external_id: ExternalId::None,
+            deploys: true,
+            compiles_offline: false,
+            live_check: true,
+            query_runner: true,
+            runner_languages: &["lucene"],
+            offline_languages: &["lucene"],
+            query_file_suffixes: &["lucene"],
+            backtest: BacktestSupport::Available(Fidelity::Estimated),
+        },
+        Platform {
+            id: "elastic",
+            label: "Elastic Security",
+            configuration_name: "Elastic Security",
+            config_class: "ElasticConfig",
+            external_id: ExternalId::None,
+            deploys: true,
+            compiles_offline: true,
+            live_check: true,
+            query_runner: true,
+            runner_languages: &["esql", "eql", "lucene", "kuery"],
+            offline_languages: &["esql", "eql", "kuery", "lucene"],
+            query_file_suffixes: &["esql", "eql", "kuery", "lucene"],
+            backtest: BacktestSupport::Available(Fidelity::Native),
+        },
+        Platform {
+            id: "sysdig",
+            label: "Sysdig Secure",
+            configuration_name: "Sysdig Secure",
+            config_class: "SysdigConfig",
+            external_id: ExternalId::Int,
+            deploys: true,
+            compiles_offline: true,
+            live_check: false,
+            query_runner: false,
+            runner_languages: &[],
+            offline_languages: &["falco"],
+            query_file_suffixes: &["falco"],
+            backtest: BacktestSupport::Unsupported,
+        },
+        Platform {
+            id: "bitdefender",
+            label: "Bitdefender GravityZone",
+            configuration_name: "Bitdefender GravityZone",
+            config_class: "BitdefenderConfig",
+            external_id: ExternalId::Text {
+                pattern: Some(
+                    IdPattern { regex: "[0-9a-f]{24}", shape: "24 lower-case hex digits" },
+                ),
+            },
+            deploys: true,
+            // The createCustomRule request, without the tenant's targets.
+            compiles_offline: true,
+            live_check: false,
+            query_runner: false,
+            runner_languages: &[],
+            // A YARA signature, under the Bitdefender profile.
+            offline_languages: &["yara"],
+            query_file_suffixes: &["yar", "yara"],
+            backtest: BacktestSupport::Unsupported,
+        },
+        Platform {
+            id: "graylog",
+            label: "Graylog",
+            configuration_name: "Graylog",
+            config_class: "GraylogConfig",
+            external_id: ExternalId::Text {
+                pattern: Some(
+                    IdPattern { regex: "[0-9a-f]{24}", shape: "24 lower-case hex digits" },
+                ),
+            },
+            deploys: true,
+            compiles_offline: true,
+            live_check: true,
+            query_runner: true,
+            runner_languages: &["lucene"],
+            // Lucene in the engine's Graylog dialect (graylog-1.0, "Query
+            // dialect"): Elastic's checks and Graylog's own.
+            offline_languages: &["lucene"],
+            query_file_suffixes: &["lucene"],
+            backtest: BacktestSupport::Available(Fidelity::Replayed),
+        },
+        Platform {
+            id: "exabeam",
+            label: "Exabeam New-Scale SIEM",
+            configuration_name: "Exabeam New-Scale SIEM",
+            config_class: "ExabeamConfig",
+            // The rule UUID Exabeam assigns, kept lower-case and canonical.
+            external_id: ExternalId::Text {
+                pattern: Some(
+                    IdPattern {
+                        regex: "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                        shape: "a canonical lower-case UUID (8-4-4-4-12 hex digits)",
+                    },
+                ),
+            },
+            deploys: true,
+            compiles_offline: true,
+            live_check: true,
+            query_runner: true,
+            runner_languages: &["exabeam"],
+            // The sequence filters, profile `rule`, and a `.exabeam` file or an
+            // `system: exabeam` hunt, profile `search` (exabeam-1.0).
+            offline_languages: &["exabeam"],
+            query_file_suffixes: &["exabeam"],
+            backtest: BacktestSupport::Available(Fidelity::Replayed),
+        },
+        Platform {
+            id: "google_secops",
+            label: "Google Security Operations",
+            configuration_name: "Google Security Operations",
+            config_class: "GoogleSecopsConfig",
+            // google-secops-1.0: the rule id, never a revision (`@v_…`) or a
+            // resource name.
+            external_id: ExternalId::Text {
+                pattern: Some(
+                    IdPattern {
+                        regex: "ru_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                        shape:
+                            "ru_ and a lower-case UUID (ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1)",
+                    },
+                ),
+            },
+            deploys: true,
+            compiles_offline: true,
+            live_check: true,
+            query_runner: true,
+            runner_languages: &["yaral"],
+            // The offline YARA-L check arrives with the engine import (E1).
+            offline_languages: &["yaral"],
+            query_file_suffixes: &["yaral", "yl2"],
+            backtest: BacktestSupport::Available(Fidelity::Native),
+        },
+        Platform {
+            id: "datadog",
+            label: "Datadog Cloud SIEM",
+            configuration_name: "Datadog Cloud SIEM",
+            config_class: "DatadogConfig",
+            // The rule id Datadog assigns. Its format is unverified (RFC
+            // rfc-datadog-cloud-siem.md §8.5, open question 4), so no pattern
+            // refuses a real shard.
+            external_id: ExternalId::Text { pattern: None },
+            deploys: true,
+            compiles_offline: true,
+            live_check: true,
+            query_runner: true,
+            runner_languages: &["datadog"],
+            // A block's queries, profile `rule`, and a `.datadog` file or a
+            // `system: datadog` hunt, profile `search` (RFC §6.1).
+            offline_languages: &["datadog"],
+            query_file_suffixes: &["datadog"],
+            backtest: BacktestSupport::Available(Fidelity::Estimated),
+        },
+    ]
 }
 
 /// The identifier variant `p` is written for: its row of [`PLATFORMS`]
@@ -724,8 +727,8 @@ pub open spec fn index(p: PlatformId) -> int {
 /// No two variants are written for one identifier.
 proof fn lemma_written_unique()
     ensures
-        forall|a: PlatformId, b: PlatformId|
-            #[trigger] written(a) == #[trigger] written(b) ==> a == b,
+        forall|a: PlatformId, b: PlatformId| #[trigger]
+            written(a) == #[trigger] written(b) ==> a == b,
 {
     reveal_strlit("sentinel");
     reveal_strlit("microsoft_defender");
@@ -748,8 +751,7 @@ proof fn lemma_written_unique()
 proof fn lemma_all_in_order()
     ensures
         forall|i: int| 0 <= i < COUNT ==> index(#[trigger] PlatformId::ALL[i]) == i,
-        forall|p: PlatformId|
-            0 <= #[trigger] index(p) < COUNT && PlatformId::ALL[index(p)] == p,
+        forall|p: PlatformId| 0 <= #[trigger] index(p) < COUNT && PlatformId::ALL[index(p)] == p,
 {
 }
 

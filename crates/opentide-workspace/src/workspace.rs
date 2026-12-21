@@ -697,7 +697,11 @@ pub open spec fn once_each(files: Seq<PathBuf>) -> bool {
 
 /// A refresh keeps `path`'s cached parse: the cache holds it and no change
 /// names it.
-pub open spec fn kept(old: HashMap<PathBuf, Arc<Parsed>>, stale: HashSet<PathBuf>, path: PathBuf) -> bool {
+pub open spec fn kept(
+    old: HashMap<PathBuf, Arc<Parsed>>,
+    stale: HashSet<PathBuf>,
+    path: PathBuf,
+) -> bool {
     index::parse_of(old, path) is Some && !set_has(stale, path)
 }
 
@@ -726,32 +730,55 @@ pub proof fn lemma_refresh_is_full_load(
     requires
         covers(scans, files),
         // `keep_unnamed`.
-        forall|j: int| 0 <= j < files.len() ==> #[trigger] index::parse_of(cache, files[j]) == if kept(
-            old,
-            stale,
-            files[j],
-        ) {
-            index::parse_of(old, files[j])
-        } else {
-            None
-        },
-        forall|j: int| 0 <= j < files.len() ==> (missing.contains(#[trigger] files[j]) == !kept(old, stale, files[j])),
+        forall|j: int|
+            0 <= j < files.len() ==> #[trigger] index::parse_of(cache, files[j]) == if kept(
+                old,
+                stale,
+                files[j],
+            ) {
+                index::parse_of(old, files[j])
+            } else {
+                None
+            },
+        forall|j: int|
+            0 <= j < files.len() ==> (missing.contains(#[trigger] files[j]) == !kept(
+                old,
+                stale,
+                files[j],
+            )),
         // `read_and_parse`.
         fresh.len() == missing.len(),
-        forall|k: int| 0 <= k < fresh.len() ==> #[trigger] fresh[k] == (missing[k], read_now(missing[k])),
+        forall|k: int|
+            0 <= k < fresh.len() ==> #[trigger] fresh[k] == (missing[k], read_now(missing[k])),
         // `take_in_fresh`.
-        forall|k: int| 0 <= k < fresh.len() ==> #[trigger] index::parse_of(refreshed, fresh[k].0) == Some(fresh[k].1),
-        forall|p: PathBuf| (forall|k: int| 0 <= k < fresh.len() ==> #[trigger] fresh[k].0 != p) ==> #[trigger] index::parse_of(refreshed, p) == index::parse_of(cache, p),
+        forall|k: int|
+            0 <= k < fresh.len() ==> #[trigger] index::parse_of(refreshed, fresh[k].0) == Some(
+                fresh[k].1,
+            ),
+        forall|p: PathBuf|
+            (forall|k: int| 0 <= k < fresh.len() ==> #[trigger] fresh[k].0 != p)
+                ==> #[trigger] index::parse_of(refreshed, p) == index::parse_of(cache, p),
         // A full load: every listed file read now.
-        forall|j: int| 0 <= j < files.len() ==> #[trigger] index::parse_of(full, files[j]) == Some(read_now(files[j])),
+        forall|j: int|
+            0 <= j < files.len() ==> #[trigger] index::parse_of(full, files[j]) == Some(
+                read_now(files[j]),
+            ),
         // The host contract.
-        forall|j: int| 0 <= j < files.len() && kept(old, stale, #[trigger] files[j]) ==> index::parse_of(old, files[j]) == Some(read_now(files[j])),
+        forall|j: int|
+            0 <= j < files.len() && kept(old, stale, #[trigger] files[j]) ==> index::parse_of(
+                old,
+                files[j],
+            ) == Some(read_now(files[j])),
     ensures
-        forall|j: int| 0 <= j < files.len() ==> #[trigger] index::parse_of(refreshed, files[j]) == index::parse_of(full, files[j]),
+        forall|j: int|
+            0 <= j < files.len() ==> #[trigger] index::parse_of(refreshed, files[j])
+                == index::parse_of(full, files[j]),
         index::discovery_order(scans, refreshed) == index::discovery_order(scans, full),
 {
-    assert forall|j: int| 0 <= j < files.len() implies #[trigger] index::parse_of(refreshed, files[j])
-        == index::parse_of(full, files[j]) by {
+    assert forall|j: int| 0 <= j < files.len() implies #[trigger] index::parse_of(
+        refreshed,
+        files[j],
+    ) == index::parse_of(full, files[j]) by {
         let f = files[j];
         if kept(old, stale, f) {
             assert(!missing.contains(f));
@@ -800,12 +827,13 @@ pub open spec fn named_by(cached: PathBuf, target: Option<PathBuf>, paths: Seq<&
 }
 
 // ---- The sets: the cached files a change names. ----
-
 /// The cached files `forms` name: each at or under a form, and each symbolic
 /// link whose target is (`links` maps a link to its target).
-pub open spec fn named(cached: Set<PathBuf>, links: Map<PathBuf, PathBuf>, forms: Set<PathBuf>) -> Set<
-    PathBuf,
-> {
+pub open spec fn named(
+    cached: Set<PathBuf>,
+    links: Map<PathBuf, PathBuf>,
+    forms: Set<PathBuf>,
+) -> Set<PathBuf> {
     cached.filter(
         |c: PathBuf|
             exists|f: PathBuf|
@@ -817,9 +845,11 @@ pub open spec fn named(cached: Set<PathBuf>, links: Map<PathBuf, PathBuf>, forms
 /// What `stale` gathers: the forms the cache holds and the cached links to
 /// a path under one of them; then, for the other forms, every cached file
 /// `stale_under` finds.
-pub open spec fn gathered(cached: Set<PathBuf>, links: Map<PathBuf, PathBuf>, forms: Set<PathBuf>) -> Set<
-    PathBuf,
-> {
+pub open spec fn gathered(
+    cached: Set<PathBuf>,
+    links: Map<PathBuf, PathBuf>,
+    forms: Set<PathBuf>,
+) -> Set<PathBuf> {
     let held = forms.intersect(cached);
     let other = forms.difference(cached);
     held.union(

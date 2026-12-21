@@ -2124,8 +2124,9 @@ proof fn lemma_excess_split(t: Seq<char>, a: int, b: int)
         excess(t.take(b)) == excess(t.take(a)) + excess(t.subrange(a, b)),
         excess(t.subrange(a, b)) >= 0,
         excess(t.subrange(a, b)) <= opentide_spec::utf8_len(t.subrange(a, b)),
-        all_ascii(t, a, b) ==> excess(t.subrange(a, b)) == 0 && opentide_spec::utf8_len(t.subrange(a, b))
-            == b - a,
+        all_ascii(t, a, b) ==> excess(t.subrange(a, b)) == 0 && opentide_spec::utf8_len(
+            t.subrange(a, b),
+        ) == b - a,
 {
     opentide_spec::lemma_utf16_split(t, a, b);
     opentide_spec::lemma_lengths_bounded(t.subrange(a, b));
@@ -2221,7 +2222,8 @@ pub open spec fn table_upto(
 ) -> bool {
     &&& lines_wf(t, ls, end)
     &&& starts.len() == ls.len()
-    &&& forall|j: int| 0 <= j < ls.len() ==> #[trigger] starts[j] == opentide_spec::utf8_len(t.take(ls[j]))
+    &&& forall|j: int|
+        0 <= j < ls.len() ==> #[trigger] starts[j] == opentide_spec::utf8_len(t.take(ls[j]))
     &&& ascii.len() <= ls.len()
     &&& forall|j: int|
         0 <= j < ascii.len() ==> #[trigger] ascii[j] == all_ascii(t, ls[j], line_end(t, ls, end, j))
@@ -2264,10 +2266,19 @@ proof fn lemma_lines_extend(t: Seq<char>, ls: Seq<int>, i: int)
     ) by {
         assert(opentide_spec::ends_break(t, ls[j] - 1, i));
     }
-    assert forall|j: int| 0 <= j < ls.len() implies ls[j] <= #[trigger] line_end(t, ls, i + 1, j) by {
+    assert forall|j: int| 0 <= j < ls.len() implies ls[j] <= #[trigger] line_end(
+        t,
+        ls,
+        i + 1,
+        j,
+    ) by {
         assert(ls[j] <= line_end(t, ls, i, j));
     }
-    assert forall|j: int| 0 <= j < ls.len() implies #[trigger] no_break(t, ls[j], line_end(t, ls, i + 1, j)) by {
+    assert forall|j: int| 0 <= j < ls.len() implies #[trigger] no_break(
+        t,
+        ls[j],
+        line_end(t, ls, i + 1, j),
+    ) by {
         assert(no_break(t, ls[j], line_end(t, ls, i, j)));
         if j == last {
             lemma_no_break_extend(t, ls[j], i);
@@ -2313,7 +2324,12 @@ proof fn lemma_lines_break(t: Seq<char>, ls: Seq<int>, i: int)
             assert(ls[a] <= i);
         }
     }
-    assert forall|j: int| 0 <= j < ls2.len() implies ls2[j] <= #[trigger] line_end(t, ls2, i + 1, j) by {
+    assert forall|j: int| 0 <= j < ls2.len() implies ls2[j] <= #[trigger] line_end(
+        t,
+        ls2,
+        i + 1,
+        j,
+    ) by {
         if j < ls.len() {
             assert(ls2[j] == ls[j]);
             assert(ls[j] <= line_end(t, ls, i, j));
@@ -2322,7 +2338,11 @@ proof fn lemma_lines_break(t: Seq<char>, ls: Seq<int>, i: int)
             }
         }
     }
-    assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] no_break(t, ls2[j], line_end(t, ls2, i + 1, j)) by {
+    assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] no_break(
+        t,
+        ls2[j],
+        line_end(t, ls2, i + 1, j),
+    ) by {
         if j < ls.len() {
             assert(ls2[j] == ls[j]);
             assert(no_break(t, ls[j], line_end(t, ls, i, j)));
@@ -2391,7 +2411,12 @@ proof fn lemma_lines_crlf(t: Seq<char>, ls: Seq<int>, i: int)
             assert(ls[a] < ls[last]);
         }
     }
-    assert forall|j: int| 0 <= j < ls2.len() implies ls2[j] <= #[trigger] line_end(t, ls2, i + 1, j) by {
+    assert forall|j: int| 0 <= j < ls2.len() implies ls2[j] <= #[trigger] line_end(
+        t,
+        ls2,
+        i + 1,
+        j,
+    ) by {
         if j < last {
             assert(ls2[j] == ls[j]);
             assert(ls[j] <= line_end(t, ls, i, j));
@@ -2400,7 +2425,11 @@ proof fn lemma_lines_crlf(t: Seq<char>, ls: Seq<int>, i: int)
             }
         }
     }
-    assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] no_break(t, ls2[j], line_end(t, ls2, i + 1, j)) by {
+    assert forall|j: int| 0 <= j < ls2.len() implies #[trigger] no_break(
+        t,
+        ls2[j],
+        line_end(t, ls2, i + 1, j),
+    ) by {
         if j < last {
             assert(ls2[j] == ls[j]);
             assert(no_break(t, ls[j], line_end(t, ls, i, j)));
@@ -2758,7 +2787,8 @@ proof fn lemma_ascii_line_hit(t: Seq<char>, gl: nat, gc: nat, a: int, le: int)
                 le
             };
             &&& first_hit(t, gl, gc, a) == target
-            &&& opentide_spec::utf8_len(t.take(target)) == opentide_spec::utf8_len(t.take(a)) + (target - a)
+            &&& opentide_spec::utf8_len(t.take(target)) == opentide_spec::utf8_len(t.take(a)) + (
+            target - a)
             &&& opentide_spec::utf8_len(t.take(le)) == opentide_spec::utf8_len(t.take(a)) + (le - a)
         }),
 {
@@ -2780,7 +2810,10 @@ proof fn lemma_ascii_line_hit(t: Seq<char>, gl: nat, gc: nat, a: int, le: int)
     lemma_excess_split(t, a, le);
     opentide_spec::lemma_utf16_split(t, a, le);
     if target < le {
-        assert(opentide_spec::pos_after(t, target) == (gl, opentide_spec::utf16_len(t.subrange(a, target))));
+        assert(opentide_spec::pos_after(t, target) == (
+            gl,
+            opentide_spec::utf16_len(t.subrange(a, target)),
+        ));
         assert(hits(t, gl, gc, target));
     } else if le == t.len() {
         assert(first_hit(t, gl, gc, le) == le);
@@ -2874,10 +2907,10 @@ proof fn lemma_byte_is_break(t: Seq<char>, k: int)
     requires
         0 <= k < t.len(),
     ensures
-        (vstd::utf8::encode_utf8(t)[opentide_spec::utf8_len(t.take(k)) as int] == 10u8)
-            == (t[k] == '\n'),
-        (vstd::utf8::encode_utf8(t)[opentide_spec::utf8_len(t.take(k)) as int] == 13u8)
-            == (t[k] == '\r'),
+        (vstd::utf8::encode_utf8(t)[opentide_spec::utf8_len(t.take(k)) as int] == 10u8) == (t[k]
+            == '\n'),
+        (vstd::utf8::encode_utf8(t)[opentide_spec::utf8_len(t.take(k)) as int] == 13u8) == (t[k]
+            == '\r'),
 {
     opentide_spec::lemma_encode_utf8_take(t, k);
     opentide_spec::lemma_encode_scalar(t[k]);
@@ -2905,13 +2938,19 @@ impl LineTable {
             ({
                 let le = line_end(t, self.line_chars@, t.len() as int, l);
                 &&& k <= le || (k == le + 1 && opentide_spec::in_crlf(t, k))
-                &&& opentide_spec::pos_after(t, k) == (l as nat, opentide_spec::utf16_len(
-                    t.subrange(self.line_chars@[l], if k <= le {
-                        k
-                    } else {
-                        le
-                    }),
-                ))
+                &&& opentide_spec::pos_after(t, k) == (
+                    l as nat,
+                    opentide_spec::utf16_len(
+                        t.subrange(
+                            self.line_chars@[l],
+                            if k <= le {
+                                k
+                            } else {
+                                le
+                            },
+                        ),
+                    ),
+                )
             }),
     {
         lemma_lines_pos(t, self.line_chars@, k, l);
@@ -3056,10 +3095,8 @@ impl LineTable {
         } else {
             assert(t.take(t.len() as int) =~= t);
         }
-        assert forall|j: int| ls[l] <= j <= le implies #[trigger] opentide_spec::pos_after(t, j) == (
-            l as nat,
-            opentide_spec::utf16_len(t.subrange(ls[l], j)),
-        ) by {
+        assert forall|j: int| ls[l] <= j <= le implies #[trigger] opentide_spec::pos_after(t, j)
+            == (l as nat, opentide_spec::utf16_len(t.subrange(ls[l], j))) by {
             self.lemma_line_of(t, j, l);
         }
         reveal(line_cols);
@@ -3138,7 +3175,10 @@ proof fn lemma_line_monotone(t: Seq<char>, a: int, b: int)
             a <= m < b && #[trigger] opentide_spec::is_break_char(t[m]) && !(m + 1 == b
                 && opentide_spec::in_crlf(t, b)) implies opentide_spec::pos_after(t, a).0
             < opentide_spec::pos_after(t, b).0 by {
-            if m < b - 1 && !(opentide_spec::is_break_char(t[b - 1]) && !opentide_spec::in_crlf(t, b)) {
+            if m < b - 1 && !(opentide_spec::is_break_char(t[b - 1]) && !opentide_spec::in_crlf(
+                t,
+                b,
+            )) {
                 assert(!opentide_spec::in_crlf(t, b - 1));
             }
         }
@@ -3154,9 +3194,8 @@ pub proof fn lemma_round_trip(t: Seq<char>, k: int)
         !opentide_spec::in_crlf(t, k),
     ensures
         opentide_spec::chars_within(t, opentide_spec::utf8_len(t.take(k))) == k,
-        offset_at(t, opentide_spec::pos_after(t, k).0, opentide_spec::pos_after(t, k).1) == opentide_spec::utf8_len(
-            t.take(k),
-        ),
+        offset_at(t, opentide_spec::pos_after(t, k).0, opentide_spec::pos_after(t, k).1)
+            == opentide_spec::utf8_len(t.take(k)),
 {
     if k < t.len() {
         opentide_spec::lemma_prefix_strict(t, k, k + 1);
@@ -3167,7 +3206,9 @@ pub proof fn lemma_round_trip(t: Seq<char>, k: int)
         lemma_line_monotone(t, j, k);
         if opentide_spec::pos_after(t, j).0 == l {
             assert(no_break(t, j, k)) by {
-                assert forall|m: int| j <= m < k implies !opentide_spec::is_break_char(#[trigger] t[m]) by {
+                assert forall|m: int| j <= m < k implies !opentide_spec::is_break_char(
+                    #[trigger] t[m],
+                ) by {
                     if opentide_spec::is_break_char(t[m]) {
                         assert(!(m + 1 == k && opentide_spec::in_crlf(t, k)));
                     }
@@ -3194,7 +3235,13 @@ pub open spec fn after(line: nat, column: nat, start_line: nat, start_column: na
 /// the prefix of that many chars, or all of them.
 pub open spec fn column16(line: Seq<char>, column: nat) -> nat {
     opentide_spec::utf16_len(
-        line.take(if column < line.len() { column as int } else { line.len() as int }),
+        line.take(
+            if column < line.len() {
+                column as int
+            } else {
+                line.len() as int
+            },
+        ),
     )
 }
 
@@ -3303,13 +3350,19 @@ proof fn lemma_lines_pos(t: Seq<char>, ls: Seq<int>, k: int, l: int)
         ({
             let le = line_end(t, ls, t.len() as int, l);
             &&& k <= le || (k == le + 1 && opentide_spec::in_crlf(t, k))
-            &&& opentide_spec::pos_after(t, k) == (l as nat, opentide_spec::utf16_len(
-                t.subrange(ls[l], if k <= le {
-                    k
-                } else {
-                    le
-                }),
-            ))
+            &&& opentide_spec::pos_after(t, k) == (
+                l as nat,
+                opentide_spec::utf16_len(
+                    t.subrange(
+                        ls[l],
+                        if k <= le {
+                            k
+                        } else {
+                            le
+                        },
+                    ),
+                ),
+            )
         }),
 {
     let le = line_end(t, ls, t.len() as int, l);
@@ -3429,9 +3482,8 @@ impl CharLines {
         &&& self.starts@.len() == self.line_chars@.len()
         &&& self.chars@.len() == self.line_chars@.len()
         &&& forall|j: int|
-            0 <= j < self.line_chars@.len() ==> #[trigger] self.starts@[j] == opentide_spec::utf8_len(
-                t.take(self.line_chars@[j]),
-            )
+            0 <= j < self.line_chars@.len() ==> #[trigger] self.starts@[j]
+                == opentide_spec::utf8_len(t.take(self.line_chars@[j]))
         &&& forall|j: int|
             0 <= j < self.line_chars@.len() ==> #[trigger] self.chars@[j] as int
                 == self.line_chars@[j]

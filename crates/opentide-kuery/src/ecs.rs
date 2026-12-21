@@ -675,9 +675,8 @@ pub(crate) open spec fn quad_value(s: Seq<u8>) -> Option<nat> {
     if s.len() == 4 && hex_digit(s[0]) is Some && hex_digit(s[1]) is Some && hex_digit(s[2]) is Some
         && hex_digit(s[3]) is Some {
         Some(
-            4096 * (hex_digit(s[0])->0 as nat) + 256 * (hex_digit(s[1])->0 as nat) + 16 * (hex_digit(
-                s[2],
-            )->0 as nat) + (hex_digit(s[3])->0 as nat),
+            4096 * (hex_digit(s[0])->0 as nat) + 256 * (hex_digit(s[1])->0 as nat) + 16 * (
+            hex_digit(s[2])->0 as nat) + (hex_digit(s[3])->0 as nat),
         )
     } else {
         None
@@ -918,9 +917,8 @@ proof fn lemma_no_backslash_byte(c: char)
         c != '\\',
     ensures
         forall|k: int|
-            0 <= k < vstd::utf8::encode_scalar(c as u32).len() ==> #[trigger] vstd::utf8::encode_scalar(
-                c as u32,
-            )[k] != 92u8,
+            0 <= k < vstd::utf8::encode_scalar(c as u32).len()
+                ==> #[trigger] vstd::utf8::encode_scalar(c as u32)[k] != 92u8,
 {
     opentide_spec::lemma_encode_scalar(c);
     let e = vstd::utf8::encode_scalar(c as u32);

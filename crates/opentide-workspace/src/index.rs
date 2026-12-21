@@ -516,15 +516,21 @@ pub open spec fn insert_entry<K, E>(m: Seq<(K, E)>, k: K, e: E) -> Seq<(K, E)> {
 }
 
 /// The entries of a family's parses, inserted one by one in order.
-pub open spec fn folded<P, K, E>(key: spec_fn(P) -> K, entry: spec_fn(P) -> E, parses: Seq<P>) -> Seq<
-    (K, E),
->
+pub open spec fn folded<P, K, E>(
+    key: spec_fn(P) -> K,
+    entry: spec_fn(P) -> E,
+    parses: Seq<P>,
+) -> Seq<(K, E)>
     decreases parses.len(),
 {
     if parses.len() == 0 {
         Seq::empty()
     } else {
-        insert_entry(folded(key, entry, parses.drop_last()), key(parses.last()), entry(parses.last()))
+        insert_entry(
+            folded(key, entry, parses.drop_last()),
+            key(parses.last()),
+            entry(parses.last()),
+        )
     }
 }
 
@@ -535,9 +541,11 @@ pub open spec fn distinct_keys<P, K>(key: spec_fn(P) -> K, parses: Seq<P>) -> bo
 }
 
 /// One entry per parse, in order.
-pub open spec fn slots<P, K, E>(key: spec_fn(P) -> K, entry: spec_fn(P) -> E, parses: Seq<P>) -> Seq<
-    (K, E),
-> {
+pub open spec fn slots<P, K, E>(
+    key: spec_fn(P) -> K,
+    entry: spec_fn(P) -> E,
+    parses: Seq<P>,
+) -> Seq<(K, E)> {
     parses.map_values(|p: P| (key(p), entry(p)))
 }
 
@@ -592,9 +600,8 @@ pub proof fn lemma_folded_is_slots<P, K, E>(
 {
     if parses.len() > 0 {
         let init = parses.drop_last();
-        assert forall|i: int, j: int| 0 <= i < j < init.len() implies key(#[trigger] init[i]) != key(
-            #[trigger] init[j],
-        ) by {
+        assert forall|i: int, j: int| 0 <= i < j < init.len() implies key(#[trigger] init[i])
+            != key(#[trigger] init[j]) by {
             assert(init[i] == parses[i] && init[j] == parses[j]);
         }
         lemma_folded_is_slots(key, entry, init);
@@ -685,7 +692,11 @@ pub open spec fn updated<P, K, E>(
 
 /// Every edit replaces a parse by one of the same identity, at a slot of
 /// the parses.
-pub open spec fn keeps_identities<P, K>(key: spec_fn(P) -> K, parses: Seq<P>, edits: Seq<(int, P)>) -> bool {
+pub open spec fn keeps_identities<P, K>(
+    key: spec_fn(P) -> K,
+    parses: Seq<P>,
+    edits: Seq<(int, P)>,
+) -> bool {
     forall|e: int|
         0 <= e < edits.len() ==> 0 <= (#[trigger] edits[e]).0 < parses.len() && key(edits[e].1)
             == key(parses[edits[e].0])
@@ -706,7 +717,8 @@ pub proof fn lemma_replace_all_is_refold<P, K, E>(
     ensures
         replaced(parses, edits).len() == parses.len(),
         distinct_keys(key, replaced(parses, edits)),
-        forall|i: int| 0 <= i < parses.len() ==> key(#[trigger] replaced(parses, edits)[i]) == key(parses[i]),
+        forall|i: int|
+            0 <= i < parses.len() ==> key(#[trigger] replaced(parses, edits)[i]) == key(parses[i]),
         folded(key, entry, replaced(parses, edits)) == updated(
             key,
             entry,
@@ -1068,17 +1080,16 @@ proof fn lemma_scan_slots_agree<S>(
     b: HashMap<PathBuf, Arc<Parsed>, S>,
 )
     requires
-        forall|i: int| 0 <= i < files.len() ==> parse_of(a, #[trigger] files[i]) == parse_of(b, files[i]),
+        forall|i: int|
+            0 <= i < files.len() ==> parse_of(a, #[trigger] files[i]) == parse_of(b, files[i]),
     ensures
         scan_slots(scan, files, a) == scan_slots(scan, files, b),
     decreases files.len(),
 {
     if files.len() > 0 {
         let init = files.drop_last();
-        assert forall|i: int| 0 <= i < init.len() implies parse_of(a, #[trigger] init[i]) == parse_of(
-            b,
-            init[i],
-        ) by {
+        assert forall|i: int| 0 <= i < init.len() implies parse_of(a, #[trigger] init[i])
+            == parse_of(b, init[i]) by {
             assert(init[i] == files[i]);
         }
         lemma_scan_slots_agree(scan, init, a, b);
@@ -1191,7 +1202,6 @@ pub open spec fn left_of(place: Place, here: Place, or_equal: bool) -> bool {
 }
 
 // ---- The model: the references as the refold writes them. ----
-
 /// Each object's references in turn, in index order: what `references`
 /// builds from every object.
 pub open spec fn flat<R>(blocks: Seq<Seq<R>>) -> Seq<R>
@@ -1213,8 +1223,10 @@ pub open spec fn block_start<R>(blocks: Seq<Seq<R>>, b: int) -> int {
 /// of block `b` is at `places[b]`, and the places rise strictly.
 pub open spec fn in_index_order(places: Seq<Place>, blocks: Seq<Seq<Place>>) -> bool {
     &&& places.len() == blocks.len()
-    &&& forall|a: int, b: int| 0 <= a < b < places.len() ==> place_lt(#[trigger] places[a], #[trigger] places[b])
-    &&& forall|b: int, j: int| 0 <= b < blocks.len() && 0 <= j < blocks[b].len() ==> #[trigger] blocks[b][j] == places[b]
+    &&& forall|a: int, b: int|
+        0 <= a < b < places.len() ==> place_lt(#[trigger] places[a], #[trigger] places[b])
+    &&& forall|b: int, j: int|
+        0 <= b < blocks.len() && 0 <= j < blocks[b].len() ==> #[trigger] blocks[b][j] == places[b]
 }
 
 /// `flat` of a concatenation.
@@ -1290,7 +1302,13 @@ proof fn lemma_in_a_block<R>(blocks: Seq<Seq<R>>, i: int) -> (b: int)
 /// For references in index order, a position from which every reference
 /// before is left of the run of block `t`'s place and the one at it is not
 /// is block `t`'s start; with `or_equal`, its end.
-pub proof fn lemma_bounds_are_the_block(places: Seq<Place>, blocks: Seq<Seq<Place>>, t: int, r: int, or_equal: bool)
+pub proof fn lemma_bounds_are_the_block(
+    places: Seq<Place>,
+    blocks: Seq<Seq<Place>>,
+    t: int,
+    r: int,
+    or_equal: bool,
+)
     requires
         in_index_order(places, blocks),
         0 <= t < blocks.len(),
@@ -1298,9 +1316,17 @@ pub proof fn lemma_bounds_are_the_block(places: Seq<Place>, blocks: Seq<Seq<Plac
         r == 0 || left_of(flat(blocks)[r - 1], places[t], or_equal),
         r == flat(blocks).len() || !left_of(flat(blocks)[r], places[t], or_equal),
     ensures
-        r == block_start(blocks, t) + if or_equal { blocks[t].len() as int } else { 0int },
+        r == block_start(blocks, t) + if or_equal {
+            blocks[t].len() as int
+        } else {
+            0int
+        },
 {
-    let goal = block_start(blocks, t) + if or_equal { blocks[t].len() as int } else { 0int };
+    let goal = block_start(blocks, t) + if or_equal {
+        blocks[t].len() as int
+    } else {
+        0int
+    };
     lemma_starts_rise(blocks, t, blocks.len() as int);
     assert(blocks.take(blocks.len() as int) =~= blocks);
     lemma_flat_split(blocks, t);
@@ -1336,10 +1362,11 @@ proof fn lemma_flat_places(objects: Objects, blocks: Seq<Seq<Reference>>)
         flat(blocks).map_values(|x: Reference| place_of(objects, x)) == flat(
             places_of(objects, blocks),
         ),
-        forall|b: int| 0 <= b <= blocks.len() ==> #[trigger] block_start(blocks, b) == block_start(
-            places_of(objects, blocks),
-            b,
-        ),
+        forall|b: int|
+            0 <= b <= blocks.len() ==> #[trigger] block_start(blocks, b) == block_start(
+                places_of(objects, blocks),
+                b,
+            ),
     decreases blocks.len(),
 {
     let ps = places_of(objects, blocks);
@@ -1347,9 +1374,11 @@ proof fn lemma_flat_places(objects: Objects, blocks: Seq<Seq<Reference>>)
         let init = blocks.drop_last();
         lemma_flat_places(objects, init);
         assert(ps.drop_last() =~= places_of(objects, init));
-        assert(flat(blocks).map_values(|x: Reference| place_of(objects, x)) =~= flat(init).map_values(
+        assert(flat(blocks).map_values(|x: Reference| place_of(objects, x)) =~= flat(
+            init,
+        ).map_values(|x: Reference| place_of(objects, x)) + blocks.last().map_values(
             |x: Reference| place_of(objects, x),
-        ) + blocks.last().map_values(|x: Reference| place_of(objects, x)));
+        ));
         assert forall|b: int| 0 <= b <= blocks.len() implies #[trigger] block_start(blocks, b)
             == block_start(ps, b) by {
             if b < blocks.len() {
@@ -1359,12 +1388,15 @@ proof fn lemma_flat_places(objects: Objects, blocks: Seq<Seq<Reference>>)
             } else {
                 assert(blocks.take(b) =~= blocks);
                 assert(ps.take(b) =~= ps);
-                assert(flat(blocks).map_values(|x: Reference| place_of(objects, x)).len()
-                    == flat(blocks).len());
+                assert(flat(blocks).map_values(|x: Reference| place_of(objects, x)).len() == flat(
+                    blocks,
+                ).len());
             }
         }
     } else {
-        assert(flat(blocks).map_values(|x: Reference| place_of(objects, x)) =~= Seq::<Place>::empty());
+        assert(flat(blocks).map_values(|x: Reference| place_of(objects, x)) =~= Seq::<
+            Place,
+        >::empty());
         assert forall|b: int| 0 <= b <= blocks.len() implies #[trigger] block_start(blocks, b)
             == block_start(ps, b) by {
             assert(blocks.take(b) =~= blocks);
@@ -1396,9 +1428,17 @@ pub proof fn lemma_splice_run_is_refold(
         0 <= t < blocks.len(),
         0 <= start <= end <= flat(blocks).len(),
         start == 0 || left_of(place_of(objects, flat(blocks)[start - 1]), places[t], false),
-        start == flat(blocks).len() || !left_of(place_of(objects, flat(blocks)[start]), places[t], false),
+        start == flat(blocks).len() || !left_of(
+            place_of(objects, flat(blocks)[start]),
+            places[t],
+            false,
+        ),
         end == start || left_of(place_of(objects, flat(blocks)[end - 1]), places[t], true),
-        end == flat(blocks).len() || !left_of(place_of(objects, flat(blocks)[end]), places[t], true),
+        end == flat(blocks).len() || !left_of(
+            place_of(objects, flat(blocks)[end]),
+            places[t],
+            true,
+        ),
     ensures
         start == block_start(blocks, t),
         end == block_start(blocks, t) + blocks[t].len(),
@@ -1410,8 +1450,14 @@ pub proof fn lemma_splice_run_is_refold(
     lemma_flat_places(objects, blocks);
     let pl = flat(ps);
     assert(pl.len() == refs.len());
-    assert forall|i: int| 0 <= i < refs.len() implies #[trigger] pl[i] == place_of(objects, refs[i]) by {
-        assert(refs.map_values(|x: Reference| place_of(objects, x))[i] == place_of(objects, refs[i]));
+    assert forall|i: int| 0 <= i < refs.len() implies #[trigger] pl[i] == place_of(
+        objects,
+        refs[i],
+    ) by {
+        assert(refs.map_values(|x: Reference| place_of(objects, x))[i] == place_of(
+            objects,
+            refs[i],
+        ));
     }
     assert(ps[t].len() == blocks[t].len());
     lemma_bounds_are_the_block(places, ps, t, start, false);
@@ -1437,8 +1483,9 @@ pub proof fn lemma_splice_is_refold<R>(blocks: Seq<Seq<R>>, t: int, found: Seq<R
     requires
         0 <= t < blocks.len(),
     ensures
-        flat(blocks).take(block_start(blocks, t)) + found + flat(blocks).skip(block_start(blocks, t) + blocks[t].len())
-            == flat(blocks.update(t, found)),
+        flat(blocks).take(block_start(blocks, t)) + found + flat(blocks).skip(
+            block_start(blocks, t) + blocks[t].len(),
+        ) == flat(blocks.update(t, found)),
 {
     let u = blocks.update(t, found);
     lemma_flat_split(blocks, t);

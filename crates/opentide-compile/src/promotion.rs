@@ -669,13 +669,20 @@ proof fn lemma_single_close(s: Seq<u8>, i: int)
 /// `s` with each span `[start, end)` of `spans` (in order, from `from`)
 /// replaced by `insert`, and every other byte as it was: the gaps between
 /// the spans, in order.
-pub open spec fn rebuilt(s: Seq<u8>, spans: Seq<(usize, usize)>, insert: Seq<u8>, from: int) -> Seq<u8>
+pub open spec fn rebuilt(s: Seq<u8>, spans: Seq<(usize, usize)>, insert: Seq<u8>, from: int) -> Seq<
+    u8,
+>
     decreases spans.len(),
 {
     if spans.len() == 0 {
         s.subrange(from, s.len() as int)
     } else {
-        s.subrange(from, spans[0].0 as int) + insert + rebuilt(s, spans.skip(1), insert, spans[0].1 as int)
+        s.subrange(from, spans[0].0 as int) + insert + rebuilt(
+            s,
+            spans.skip(1),
+            insert,
+            spans[0].1 as int,
+        )
     }
 }
 
@@ -744,12 +751,14 @@ proof fn lemma_in_order_neighbours(spans: Seq<(usize, usize)>, len: int, from: i
         }
         if in_order(spans, len, from) {
             assert(chained(rest, len, next));
-            assert forall|i: int| 0 <= i < spans.len() implies #[trigger] spans[i].0 <= spans[i].1 by {
+            assert forall|i: int| 0 <= i < spans.len() implies #[trigger] spans[i].0
+                <= spans[i].1 by {
                 if i > 0 {
                     assert(rest[i - 1] == spans[i]);
                 }
             }
-            assert forall|i: int| 0 <= i < spans.len() - 1 implies #[trigger] spans[i].1 <= spans[i + 1].0 by {
+            assert forall|i: int| 0 <= i < spans.len() - 1 implies #[trigger] spans[i].1 <= spans[i
+                + 1].0 by {
                 if i > 0 {
                     assert(rest[i - 1] == spans[i]);
                     assert(rest[i] == spans[i + 1]);
@@ -760,7 +769,8 @@ proof fn lemma_in_order_neighbours(spans: Seq<(usize, usize)>, len: int, from: i
             assert forall|i: int| 0 <= i < rest.len() implies #[trigger] rest[i].0 <= rest[i].1 by {
                 assert(rest[i] == spans[i + 1]);
             }
-            assert forall|i: int| 0 <= i < rest.len() - 1 implies #[trigger] rest[i].1 <= rest[i + 1].0 by {
+            assert forall|i: int| 0 <= i < rest.len() - 1 implies #[trigger] rest[i].1 <= rest[i
+                + 1].0 by {
                 assert(rest[i] == spans[i + 1]);
                 assert(rest[i + 1] == spans[i + 2]);
             }
@@ -858,7 +868,10 @@ proof fn lemma_rebuilt_last(s: Seq<u8>, spans: Seq<(usize, usize)>, insert: Seq<
         assert(spans[0] == last);
         assert(spans.skip(1).len() == 0);
         assert(spans.drop_last().len() == 0);
-        assert(rebuilt(s, spans.skip(1), insert, last.1 as int) == s.subrange(last.1 as int, s.len() as int));
+        assert(rebuilt(s, spans.skip(1), insert, last.1 as int) == s.subrange(
+            last.1 as int,
+            s.len() as int,
+        ));
         assert(rebuilt(t, spans.drop_last(), insert, from) == t.subrange(from, t.len() as int));
         assert(t.subrange(from, t.len() as int) =~= s.subrange(from, last.0 as int) + insert
             + s.subrange(last.1 as int, s.len() as int));
@@ -874,18 +887,10 @@ proof fn lemma_rebuilt_last(s: Seq<u8>, spans: Seq<(usize, usize)>, insert: Seq<
         assert(first.0 <= last.0);
         assert(t.subrange(from, first.0 as int) =~= s.subrange(from, first.0 as int));
         assert(init.len() > 0);
-        assert(rebuilt(t, init, insert, from) == t.subrange(from, first.0 as int) + insert + rebuilt(
-            t,
-            init.skip(1),
-            insert,
-            first.1 as int,
-        ));
-        assert(rebuilt(s, spans, insert, from) == s.subrange(from, first.0 as int) + insert + rebuilt(
-            s,
-            rest,
-            insert,
-            first.1 as int,
-        ));
+        assert(rebuilt(t, init, insert, from) == t.subrange(from, first.0 as int) + insert
+            + rebuilt(t, init.skip(1), insert, first.1 as int));
+        assert(rebuilt(s, spans, insert, from) == s.subrange(from, first.0 as int) + insert
+            + rebuilt(s, rest, insert, first.1 as int));
     }
 }
 
@@ -915,7 +920,8 @@ pub proof fn lemma_in_order_sorted_disjoint(spans: Seq<(usize, usize)>, len: int
         assert forall|i: int| 0 <= i < spans.len() implies #[trigger] spans[i].0 <= spans[i].1 by {
             assert(n[i].0 <= n[i].1);
         }
-        assert forall|i: int| 0 <= i < spans.len() - 1 implies #[trigger] spans[i].1 <= spans[i + 1].0 by {
+        assert forall|i: int| 0 <= i < spans.len() - 1 implies #[trigger] spans[i].1 <= spans[i
+            + 1].0 by {
             assert(n[i].1 <= n[i + 1].0);
         }
     }
@@ -973,10 +979,8 @@ pub open spec fn promoted_spans(src: Seq<u8>, facts: Seq<StatusFacts>) -> Seq<(u
 /// an anchor (`anchored_at`, past a tag).
 pub open spec fn admitted(src: Seq<u8>, facts: Seq<StatusFacts>) -> bool {
     forall|i: int|
-        0 <= i < facts.len() && (#[trigger] facts[i]).promoted ==> !facts[i].repeated && !anchored_at(
-            src,
-            facts[i].start as int,
-        )
+        0 <= i < facts.len() && (#[trigger] facts[i]).promoted ==> !facts[i].repeated
+            && !anchored_at(src, facts[i].start as int)
 }
 
 } // verus!

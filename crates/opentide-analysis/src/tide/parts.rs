@@ -435,10 +435,12 @@ verus! {
 pub open spec fn parts_wf(parts: Seq<InjectionPart>, len: int) -> bool {
     // each part is a non-empty range inside the text
     &&& forall|i: int|
-        0 <= i < parts.len() ==> (#[trigger] parts[i]).start < parts[i].end && parts[i].end <= len
-    // sorted and disjoint
+        0 <= i < parts.len() ==> (#[trigger] parts[i]).start < parts[i].end && parts[i].end
+            <= len
+        // sorted and disjoint
     &&& forall|i: int, j: int|
-        0 <= i < j < parts.len() ==> (#[trigger] parts[i]).end <= (#[trigger] parts[j]).start
+        0 <= i < j < parts.len() ==> (#[trigger] parts[i]).end <= (
+        #[trigger] parts[j]).start
     // every byte is in a part
     &&& forall|o: int| 0 <= o < len ==> #[trigger] covered(parts, o)
 }

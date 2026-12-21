@@ -417,7 +417,6 @@ verus! {
 // without a full key). The kernel is generic in what a slot holds, so the
 // proofs read the keys and nothing of JSON; the ledger below fills it with
 // `Line`.
-
 /// A key's three parts, as the specs read them: object, integration, target.
 pub type KeyView = (Seq<char>, Seq<char>, Seq<char>);
 
@@ -573,7 +572,8 @@ proof fn lemma_collapsed_distinct<V>(s: Seq<Slot<V>>)
                     let k0 = s[0].key()->Some_0;
                     lemma_collapsed_holds(rest, k0);
                     assert forall|i: int, j: int|
-                        0 <= i < j < c.len() && #[trigger] c[i].key() is Some implies #[trigger] c[j].key()
+                        0 <= i < j < c.len()
+                            && #[trigger] c[i].key() is Some implies #[trigger] c[j].key()
                         != c[i].key() by {
                         if i == 0 {
                             assert(c[j] == t[j - 1]);
@@ -586,7 +586,8 @@ proof fn lemma_collapsed_distinct<V>(s: Seq<Slot<V>>)
                     }
                 } else {
                     assert forall|i: int, j: int|
-                        0 <= i < j < c.len() && #[trigger] c[i].key() is Some implies #[trigger] c[j].key()
+                        0 <= i < j < c.len()
+                            && #[trigger] c[i].key() is Some implies #[trigger] c[j].key()
                         != c[i].key() by {
                         assert(i > 0);
                         assert(c[i] == t[i - 1] && c[j] == t[j - 1]);
@@ -609,7 +610,8 @@ proof fn lemma_collapsed_of_distinct<V>(s: Seq<Slot<V>>)
         let rest = s.skip(1);
         assert(distinct_keys(rest)) by {
             assert forall|i: int, j: int|
-                0 <= i < j < rest.len() && #[trigger] rest[i].key() is Some implies #[trigger] rest[j].key()
+                0 <= i < j < rest.len()
+                    && #[trigger] rest[i].key() is Some implies #[trigger] rest[j].key()
                 != rest[i].key() by {
                 assert(rest[i] == s[i + 1] && rest[j] == s[j + 1]);
             }
@@ -758,7 +760,6 @@ proof fn lemma_pop_suffix<V>(original: Seq<Slot<V>>, before: Seq<Slot<V>>, m: in
 // reads at line feeds and drops the carriage returns that end a line (a file
 // edited on Windows). A line is bytes, so one that is not UTF-8 is kept as it
 // is. What the lines mean (a JSON object or not) is the glue's, below.
-
 /// `s` without the carriage returns that end it.
 pub(crate) open spec fn trim_cr(s: Seq<u8>) -> Seq<u8>
     decreases s.len(),
@@ -831,7 +832,8 @@ proof fn lemma_trim_cr(s: Seq<u8>)
 {
     if s.len() > 0 && s.last() == 13u8 {
         lemma_trim_cr(s.drop_last());
-        assert forall|i: int| 0 <= i < trim_cr(s).len() implies #[trigger] trim_cr(s)[i] == s[i] by {
+        assert forall|i: int| 0 <= i < trim_cr(s).len() implies #[trigger] trim_cr(s)[i]
+            == s[i] by {
             assert(s.drop_last()[i] == s[i]);
         }
     }

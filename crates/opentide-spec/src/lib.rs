@@ -200,9 +200,7 @@ pub proof fn lemma_splice_undo<T>(s: Seq<T>, start: int, end: int, insert: Seq<T
 pub type CommentReading = (int, u8);
 
 /// `next` with `r` added, unless a reading of higher preference holds it.
-pub open spec fn push_reading(next: Seq<CommentReading>, r: CommentReading) -> Seq<
-    CommentReading,
-> {
+pub open spec fn push_reading(next: Seq<CommentReading>, r: CommentReading) -> Seq<CommentReading> {
     if next.contains(r) {
         next
     } else {
@@ -664,10 +662,7 @@ pub proof fn lemma_position_monotone(t: Seq<char>, a: nat, b: nat)
     requires
         a <= b,
     ensures
-        pos_le(
-            pos_after(t, chars_within(t, a) as int),
-            pos_after(t, chars_within(t, b) as int),
-        ),
+        pos_le(pos_after(t, chars_within(t, a) as int), pos_after(t, chars_within(t, b) as int)),
 {
     lemma_chars_within_monotone(t, a, b);
     lemma_chars_within(t, a);
@@ -682,9 +677,10 @@ pub proof fn lemma_pos_of_line(t: Seq<char>, a: int, b: int)
         0 <= a <= b <= t.len(),
         forall|i: int| a <= i < b ==> !is_break_char(#[trigger] t[i]),
     ensures
-        pos_of(t.take(b)) == (pos_of(t.take(a)).0, pos_of(t.take(a)).1 + utf16_len(
-            t.subrange(a, b),
-        )),
+        pos_of(t.take(b)) == (
+            pos_of(t.take(a)).0,
+            pos_of(t.take(a)).1 + utf16_len(t.subrange(a, b)),
+        ),
     decreases b - a,
 {
     if b > a {
@@ -756,8 +752,9 @@ pub proof fn lemma_byte_in_char(t: Seq<char>, p: int)
         utf8_len(t.take(chars_within(t, p as nat) as int)) <= p,
         p < utf8_len(t.take(chars_within(t, p as nat) as int + 1)),
         encode_utf8(t).len() == utf8_len(t),
-        encode_utf8(t)[p] == encode_scalar(t[chars_within(t, p as nat) as int] as u32)[p
-            - utf8_len(t.take(chars_within(t, p as nat) as int))],
+        encode_utf8(t)[p] == encode_scalar(t[chars_within(t, p as nat) as int] as u32)[p - utf8_len(
+            t.take(chars_within(t, p as nat) as int),
+        )],
 {
     lemma_chars_within(t, p as nat);
     let k = chars_within(t, p as nat) as int;
@@ -940,8 +937,8 @@ pub open spec fn white_space_at(b: Seq<u8>, i: int) -> bool {
         ||| c == 0x20u8
         ||| c == 0xC2u8 && i + 1 < b.len() && (b[i + 1] == 0x85u8 || b[i + 1] == 0xA0u8)
         ||| c == 0xE1u8 && i + 2 < b.len() && b[i + 1] == 0x9Au8 && b[i + 2] == 0x80u8
-        ||| c == 0xE2u8 && i + 2 < b.len() && b[i + 1] == 0x80u8 && (0x80u8 <= b[i + 2]
-            <= 0x8Au8 || b[i + 2] == 0xA8u8 || b[i + 2] == 0xA9u8 || b[i + 2] == 0xAFu8)
+        ||| c == 0xE2u8 && i + 2 < b.len() && b[i + 1] == 0x80u8 && (0x80u8 <= b[i + 2] <= 0x8Au8
+            || b[i + 2] == 0xA8u8 || b[i + 2] == 0xA9u8 || b[i + 2] == 0xAFu8)
         ||| c == 0xE2u8 && i + 2 < b.len() && b[i + 1] == 0x81u8 && b[i + 2] == 0x9Fu8
         ||| c == 0xE3u8 && i + 2 < b.len() && b[i + 1] == 0x80u8 && b[i + 2] == 0x80u8
     }
@@ -1096,8 +1093,8 @@ pub proof fn lemma_apart_all<T>(es: Seq<SpliceEdit<T>>)
             assert(init[i] == es[i] && init[i + 1] == es[i + 1]);
         }
         lemma_apart_all(init);
-        assert forall|i: int, j: int| 0 <= i < j < es.len() implies (#[trigger] es[j]).end
-            <= (#[trigger] es[i]).start by {
+        assert forall|i: int, j: int| 0 <= i < j < es.len() implies (#[trigger] es[j]).end <= (
+        #[trigger] es[i]).start by {
             if j < es.len() - 1 {
                 assert(init[i] == es[i] && init[j] == es[j]);
             } else if i < j - 1 {
@@ -1147,12 +1144,10 @@ pub proof fn lemma_applied_is_cut<T>(t: Seq<T>, es: Seq<SpliceEdit<T>>, from: in
             assert(init[i] == es[i] && init[i + 1] == es[i + 1]);
         }
         lemma_apart_all(es);
-        assert forall|i: int| 0 <= i < init.len() implies (#[trigger] init[i]).end <= t.len()
-            by {
+        assert forall|i: int| 0 <= i < init.len() implies (#[trigger] init[i]).end <= t.len() by {
             assert(init[i] == es[i]);
         }
-        assert forall|i: int| 0 <= i < init.len() implies e.end <= (#[trigger] init[i]).start
-            by {
+        assert forall|i: int| 0 <= i < init.len() implies e.end <= (#[trigger] init[i]).start by {
             assert(init[i] == es[i]);
             assert(es[es.len() - 1].end <= es[i].start);
         }
@@ -1192,12 +1187,10 @@ pub proof fn lemma_cut_len<T>(t: Seq<T>, es: Seq<SpliceEdit<T>>, from: int)
             assert(init[i] == es[i] && init[i + 1] == es[i + 1]);
         }
         lemma_apart_all(es);
-        assert forall|i: int| 0 <= i < init.len() implies (#[trigger] init[i]).end <= t.len()
-            by {
+        assert forall|i: int| 0 <= i < init.len() implies (#[trigger] init[i]).end <= t.len() by {
             assert(init[i] == es[i]);
         }
-        assert forall|i: int| 0 <= i < init.len() implies e.end <= (#[trigger] init[i]).start
-            by {
+        assert forall|i: int| 0 <= i < init.len() implies e.end <= (#[trigger] init[i]).start by {
             assert(init[i] == es[i]);
             assert(es[es.len() - 1].end <= es[i].start);
         }
@@ -1233,12 +1226,10 @@ pub proof fn lemma_outside_kept<T>(t: Seq<T>, es: Seq<SpliceEdit<T>>, from: int,
             assert(init[i] == es[i] && init[i + 1] == es[i + 1]);
         }
         lemma_apart_all(es);
-        assert forall|i: int| 0 <= i < init.len() implies (#[trigger] init[i]).end <= t.len()
-            by {
+        assert forall|i: int| 0 <= i < init.len() implies (#[trigger] init[i]).end <= t.len() by {
             assert(init[i] == es[i]);
         }
-        assert forall|i: int| 0 <= i < init.len() implies e.end <= (#[trigger] init[i]).start
-            by {
+        assert forall|i: int| 0 <= i < init.len() implies e.end <= (#[trigger] init[i]).start by {
             assert(init[i] == es[i]);
             assert(es[es.len() - 1].end <= es[i].start);
         }
@@ -1279,7 +1270,6 @@ proof fn lemma_shift_zero<T>(es: Seq<SpliceEdit<T>>, p: int)
 
 // Spans tiling a stretch of a text (#2639): the lexers' post-passes keep
 // the tiling they are given.
-
 /// Spans that tile `b[from..to]`: in order, contiguous, non-empty, from `from`
 /// to `to`, each ending on a char boundary of `b`.
 pub open spec fn tiles_between(spans: Seq<(int, int)>, b: Seq<u8>, from: int, to: int) -> bool {
@@ -1294,7 +1284,14 @@ pub open spec fn tiles_between(spans: Seq<(int, int)>, b: Seq<u8>, from: int, to
 }
 
 /// Two tilings, one after the other, tile both.
-pub proof fn lemma_tiles_between_append(a: Seq<(int, int)>, c: Seq<(int, int)>, b: Seq<u8>, x: int, y: int, z: int)
+pub proof fn lemma_tiles_between_append(
+    a: Seq<(int, int)>,
+    c: Seq<(int, int)>,
+    b: Seq<u8>,
+    x: int,
+    y: int,
+    z: int,
+)
     requires
         tiles_between(a, b, x, y),
         tiles_between(c, b, y, z),
@@ -1345,7 +1342,13 @@ pub proof fn lemma_tiles_between_one(b: Seq<u8>, x: int, y: int)
 }
 
 /// A span of a tiling is inside it, its start a char boundary.
-pub proof fn lemma_tiles_between_bounds(spans: Seq<(int, int)>, b: Seq<u8>, from: int, to: int, k: int)
+pub proof fn lemma_tiles_between_bounds(
+    spans: Seq<(int, int)>,
+    b: Seq<u8>,
+    from: int,
+    to: int,
+    k: int,
+)
     requires
         tiles_between(spans, b, from, to),
         is_char_boundary(b, from),
@@ -1366,7 +1369,13 @@ pub proof fn lemma_tiles_between_bounds(spans: Seq<(int, int)>, b: Seq<u8>, from
 
 /// A span of a tiling starts at or after the tiling does, on a char
 /// boundary.
-pub proof fn lemma_tiles_between_starts(spans: Seq<(int, int)>, b: Seq<u8>, from: int, to: int, k: int)
+pub proof fn lemma_tiles_between_starts(
+    spans: Seq<(int, int)>,
+    b: Seq<u8>,
+    from: int,
+    to: int,
+    k: int,
+)
     requires
         tiles_between(spans, b, from, to),
         is_char_boundary(b, from),

@@ -1296,10 +1296,11 @@ pub(crate) open spec fn scopes_hold(
     &&& opens.len() == ds.len() && parent.len() == ds.len() && scope.len() == ds.len()
     &&& below.len() == node.len() && below.len() >= 1 && below[0] == 0
     &&& forall|l: int|
-        1 <= l < below.len() ==> (#[trigger] below[l]) < l && node[l] < ds.len() && opens[node[l]
-            as int]
-    &&& forall|j: int| 0 <= j < ds.len() && #[trigger] opens[j] ==> exists|l: int|
-        1 <= l < below.len() && #[trigger] node[l] == j
+        1 <= l < below.len() ==> (#[trigger] below[l]) < l && node[l] < ds.len()
+            && opens[node[l] as int]
+    &&& forall|j: int|
+        0 <= j < ds.len() && #[trigger] opens[j] ==> exists|l: int|
+            1 <= l < below.len() && #[trigger] node[l] == j
     &&& forall|i: int|
         0 <= i < ds.len() ==> match #[trigger] parent[i] {
             Some(j) => is_ancestor(ds, j as int, i) && ds[j as int] + 1 == ds[i],
@@ -1307,8 +1308,11 @@ pub(crate) open spec fn scopes_hold(
         }
     &&& forall|i: int| 0 <= i < ds.len() ==> (#[trigger] scope[i]) < below.len()
     &&& forall|i: int, l: int|
-        0 <= i < ds.len() && 1 <= l < below.len() ==> (in_chain(below, #[trigger] scope[i] as int, l)
-            <==> is_ancestor(ds, #[trigger] node[l] as int, i))
+        0 <= i < ds.len() && 1 <= l < below.len() ==> (in_chain(
+            below,
+            #[trigger] scope[i] as int,
+            l,
+        ) <==> is_ancestor(ds, #[trigger] node[l] as int, i))
 }
 
 /// The scopes of a walk's nodes: each node's parent, and the layers of the
@@ -1404,8 +1408,15 @@ proof fn lemma_chain_of_open(below: Seq<usize>, open: Seq<(usize, usize)>, l: in
             0 <= t < u < open.len() ==> (#[trigger] open[t]).1 < (#[trigger] open[u]).1,
         0 <= l,
     ensures
-        in_chain(below, if open.len() == 0 { 0 } else { open.last().1 as int }, l) == (l == 0
-            || exists|t: int| 0 <= t < open.len() && (#[trigger] open[t]).1 == l),
+        in_chain(
+            below,
+            if open.len() == 0 {
+                0
+            } else {
+                open.last().1 as int
+            },
+            l,
+        ) == (l == 0 || exists|t: int| 0 <= t < open.len() && (#[trigger] open[t]).1 == l),
     decreases open.len(),
 {
     if open.len() > 0 {
@@ -1413,7 +1424,7 @@ proof fn lemma_chain_of_open(below: Seq<usize>, open: Seq<(usize, usize)>, l: in
         assert forall|t: int| 0 <= t < init.len() implies #[trigger] init[t] == open[t] by {}
         assert forall|t: int, u: int|
             0 <= t && u == t + 1 && u < init.len() implies #[trigger] below[init[u].1 as int] == (
-            #[trigger] init[t]).1 by {
+        #[trigger] init[t]).1 by {
             assert(init[u] == open[u] && init[t] == open[t]);
         }
         if init.len() > 0 {
@@ -1460,11 +1471,12 @@ spec fn layers_ok(
     node: Seq<usize>,
 ) -> bool {
     &&& forall|l: int|
-        1 <= l < below.len() ==> (#[trigger] below[l]) < l && 0 <= node[l] < index && opens[node[l]
-            as int]
+        1 <= l < below.len() ==> (#[trigger] below[l]) < l && 0 <= node[l] < index
+            && opens[node[l] as int]
     &&& forall|l: int, m: int| 1 <= l < m < below.len() ==> #[trigger] node[l] < #[trigger] node[m]
-    &&& forall|j: int| 0 <= j < index && #[trigger] opens[j] ==> exists|l: int|
-        1 <= l < below.len() && #[trigger] node[l] == j
+    &&& forall|j: int|
+        0 <= j < index && #[trigger] opens[j] ==> exists|l: int|
+            1 <= l < below.len() && #[trigger] node[l] == j
 }
 
 /// The parents of the nodes before `index`.
@@ -1517,7 +1529,11 @@ spec fn open_ok(
 ) -> bool {
     &&& forall|t: int|
         0 <= t < open.len() ==> 1 <= (#[trigger] open[t]).1 < below.len() && open[t].0
-            == ds[node[open[t].1 as int] as int] && covers(ds, node[open[t].1 as int] as int, index - 1)
+            == ds[node[open[t].1 as int] as int] && covers(
+            ds,
+            node[open[t].1 as int] as int,
+            index - 1,
+        )
     &&& open.len() > 0 ==> below[open[0].1 as int] == 0
     &&& forall|t: int, u: int|
         0 <= t && u == t + 1 && u < open.len() ==> #[trigger] below[open[u].1 as int] == (
@@ -1597,16 +1613,17 @@ proof fn lemma_pop(
     assert forall|t: int| 0 <= t < init.len() implies #[trigger] init[t] == open[t] by {}
     assert forall|t: int, u: int|
         0 <= t && u == t + 1 && u < init.len() implies #[trigger] below[init[u].1 as int] == (
-        #[trigger] init[t]).1 by {
+    #[trigger] init[t]).1 by {
         assert(init[u] == open[u] && init[t] == open[t]);
     }
-    assert forall|t: int, u: int|
-        0 <= t < u < init.len() implies (#[trigger] init[t]).1 < (#[trigger] init[u]).1 by {
+    assert forall|t: int, u: int| 0 <= t < u < init.len() implies (#[trigger] init[t]).1 < (
+    #[trigger] init[u]).1 by {
         assert(init[u] == open[u] && init[t] == open[t]);
     }
     assert forall|j: int|
-        0 <= j < index && #[trigger] opens[j] && covers(ds, j, index - 1) && ds[j] < depth
-            implies exists|t: int| 0 <= t < init.len() && node[(#[trigger] init[t]).1 as int] == j by {
+        0 <= j < index && #[trigger] opens[j] && covers(ds, j, index - 1) && ds[j]
+            < depth implies exists|t: int|
+        0 <= t < init.len() && node[(#[trigger] init[t]).1 as int] == j by {
         let t = choose|t: int| 0 <= t < open.len() && node[(#[trigger] open[t]).1 as int] == j;
         assert(t != open.len() - 1);
         assert(init[t] == open[t]);
@@ -1908,8 +1925,7 @@ proof fn lemma_add_layer(
         }
     }
     // The old chains are as they were, and none reaches the new layer.
-    assert forall|i: int, l: int|
-        0 <= i < index + 1 && 1 <= l < below2.len() implies (in_chain(
+    assert forall|i: int, l: int| 0 <= i < index + 1 && 1 <= l < below2.len() implies (in_chain(
         below2,
         #[trigger] scope[i] as int,
         l,
@@ -1920,17 +1936,19 @@ proof fn lemma_add_layer(
         }
     }
     // The new layer is on `open`, over the old top.
-    assert forall|t: int|
-        0 <= t < open2.len() implies 1 <= (#[trigger] open2[t]).1 < below2.len() && open2[t].0
-        == ds[node2[open2[t].1 as int] as int] && covers(ds, node2[open2[t].1 as int] as int, index)
-        by {
+    assert forall|t: int| 0 <= t < open2.len() implies 1 <= (#[trigger] open2[t]).1 < below2.len()
+        && open2[t].0 == ds[node2[open2[t].1 as int] as int] && covers(
+        ds,
+        node2[open2[t].1 as int] as int,
+        index,
+    ) by {
         if t < open.len() {
             assert(open2[t] == open[t]);
         }
     }
     assert forall|t: int, u: int|
         0 <= t && u == t + 1 && u < open2.len() implies #[trigger] below2[open2[u].1 as int] == (
-        #[trigger] open2[t]).1 by {
+    #[trigger] open2[t]).1 by {
         assert(open2[t] == open[t]);
         if u < open.len() {
             assert(open2[u] == open[u]);
@@ -1945,9 +1963,9 @@ proof fn lemma_add_layer(
     assert forall|t: int, u: int| 0 <= t < u < open2.len() implies (#[trigger] open2[t]).1 < (
     #[trigger] open2[u]).1 by {}
     assert forall|j: int|
-        0 <= j < index + 1 && #[trigger] opens[j] && covers(ds, j, index) && ds[j] < ANY_DEPTH
-            implies exists|t: int| 0 <= t < open2.len() && node2[(#[trigger] open2[t]).1 as int]
-        == j by {
+        0 <= j < index + 1 && #[trigger] opens[j] && covers(ds, j, index) && ds[j]
+            < ANY_DEPTH implies exists|t: int|
+        0 <= t < open2.len() && node2[(#[trigger] open2[t]).1 as int] == j by {
         if j == index {
             assert(node2[open2[open.len() as int].1 as int] == j);
         } else {
@@ -2034,7 +2052,9 @@ fn parent_up(
         forall|d: int|
             0 <= d < path@.len() ==> (#[trigger] path@[d]) < index && depths@[path@[d] as int] == d,
         forall|k: int|
-            0 < k < path@.len() ==> firsts(cells@)[#[trigger] path@[k] as int] == Some(path@[k - 1]),
+            0 < k < path@.len() ==> firsts(cells@)[#[trigger] path@[k] as int] == Some(
+                path@[k - 1],
+            ),
     ensures
         r == path@[depth - 1],
 {
@@ -2052,9 +2072,12 @@ fn parent_up(
             depth - 1 <= m < path.len(),
             j == path[m],
             forall|d: int|
-                0 <= d < path.len() ==> (#[trigger] path[d]) < index && depths@[path[d] as int] == d,
+                0 <= d < path.len() ==> (#[trigger] path[d]) < index && depths@[path[d] as int]
+                    == d,
             forall|k: int|
-                0 < k < path.len() ==> firsts(cells@)[#[trigger] path[k] as int] == Some(path[k - 1]),
+                0 < k < path.len() ==> firsts(cells@)[#[trigger] path[k] as int] == Some(
+                    path[k - 1],
+                ),
         decreases m,
     {
         proof {
@@ -2067,11 +2090,13 @@ fn parent_up(
             j = p;
             proof {
                 m = m - 1;
-            };
+            }
+            ;
         } else {
             proof {
                 assert(false);
-            };
+            }
+            ;
         }
     }
     proof {
@@ -2104,7 +2129,8 @@ proof fn lemma_path_levels(ds: Seq<usize>, index: int, path: Seq<usize>)
     requires
         path_ok(ds, index, path),
     ensures
-        forall|d: int| 0 <= d < path.len() ==> (#[trigger] path[d]) < index && ds[path[d] as int] == d,
+        forall|d: int|
+            0 <= d < path.len() ==> (#[trigger] path[d]) < index && ds[path[d] as int] == d,
 {
     reveal(path_ok);
 }
@@ -2125,14 +2151,14 @@ proof fn lemma_step_chain(
         path == path0.take(depth).push(index),
         forall|d: int| 0 <= d < path0.len() ==> (#[trigger] path0[d]) < index,
         depth > 0 ==> up == Some(path0[depth - 1]),
-        forall|k: int| 0 < k < path0.len() ==> pv0[#[trigger] path0[k] as int] == Some(path0[k - 1]),
+        forall|k: int|
+            0 < k < path0.len() ==> pv0[#[trigger] path0[k] as int] == Some(path0[k - 1]),
     ensures
         chain_ok(pv0.push(up), path, index + 1),
 {
     reveal(chain_ok);
-    assert forall|k: int| 0 < k < path.len() implies pv0.push(up)[#[trigger] path[k] as int] == Some(
-        path[k - 1],
-    ) by {
+    assert forall|k: int| 0 < k < path.len() implies pv0.push(up)[#[trigger] path[k] as int]
+        == Some(path[k - 1]) by {
         if k < depth {
             assert(path[k] == path0[k] && path[k - 1] == path0[k - 1]);
             assert(path0[k] < index);
@@ -2157,10 +2183,7 @@ proof fn lemma_step_chain(
 pub(crate) fn scope_walk(depths: &[usize], opens: &[bool]) -> (r: Option<ScopeWalk>)
     ensures
         r is Some <==> ((opens@.len() == 0 || depths@.len() == opens@.len()) && preorder(depths@)),
-        r matches Some(w) ==> w.depths() == depths@ && w.opens() == opens_of(
-            opens@,
-            depths@.len(),
-        ),
+        r matches Some(w) ==> w.depths() == depths@ && w.opens() == opens_of(opens@, depths@.len()),
 {
     // The pairs' views stay folded: the loop reads the plain sequences.
     hide(firsts);
@@ -2190,9 +2213,9 @@ pub(crate) fn scope_walk(depths: &[usize], opens: &[bool]) -> (r: Option<ScopeWa
         lemma_push_pair(Seq::<(usize, usize)>::empty(), (0usize, 0usize));
         assert(Seq::<(usize, usize)>::empty().push((0usize, 0usize)) =~= layers@);
         assert(layers@.len() == 1);
-        assert(firsts(layers@) =~= seq![0usize] && seconds(layers@) =~= seq![0usize]
-            && firsts(cells@) =~= Seq::<Option<usize>>::empty() && seconds(cells@)
-            =~= Seq::<usize>::empty()) by {
+        assert(firsts(layers@) =~= seq![0usize] && seconds(layers@) =~= seq![0usize] && firsts(
+            cells@,
+        ) =~= Seq::<Option<usize>>::empty() && seconds(cells@) =~= Seq::<usize>::empty()) by {
             reveal(firsts);
             reveal(seconds);
         }
@@ -2267,7 +2290,8 @@ pub(crate) fn scope_walk(depths: &[usize], opens: &[bool]) -> (r: Option<ScopeWa
             proof {
                 lemma_pop(ds, os, index as int, bv, nv, before, depth as int);
                 assert(open@ =~= before.drop_last());
-            };
+            }
+            ;
         }
         let ghost path0 = path;
         let ghost cells0 = cells@;
@@ -2321,11 +2345,13 @@ pub(crate) fn scope_walk(depths: &[usize], opens: &[bool]) -> (r: Option<ScopeWa
                 bv = below0.push(here);
                 nv = node0.push(index);
                 lemma_add_layer(ds, os, index as int, sv, below0, node0, open0);
-            };
+            }
+            ;
         } else {
             proof {
                 lemma_no_layer(ds, os, index as int, bv, nv, open@);
-            };
+            }
+            ;
         }
         index += 1;
     }

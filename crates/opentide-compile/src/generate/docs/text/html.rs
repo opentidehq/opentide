@@ -408,7 +408,6 @@ pub(crate) open spec fn unpaired(spans: bool, s: Seq<u8>) -> Seq<int>
 }
 
 // ---- lemmas ----
-
 /// The first byte of what is written: the byte, or `&` for a `<` written
 /// `&lt;`.
 proof fn lemma_et_first(spans: bool, x: Seq<u8>)
@@ -443,8 +442,8 @@ proof fn lemma_plain(spans: bool, q: Seq<u8>, r: Seq<u8>)
         assert(!opens_tag(s));
         assert(s.skip(1) =~= q.skip(1) + r);
         lemma_plain(spans, q.skip(1), r);
-        assert forall|k: int| 0 <= k < q.skip(1).len() implies q.skip(1)[k] != 92u8
-            && q.skip(1)[k] != 96u8 && q.skip(1)[k] != 60u8 by {
+        assert forall|k: int| 0 <= k < q.skip(1).len() implies q.skip(1)[k] != 92u8 && q.skip(1)[k]
+            != 96u8 && q.skip(1)[k] != 60u8 by {
             assert(q.skip(1)[k] == q[k + 1]);
         }
     } else {
@@ -465,8 +464,8 @@ proof fn lemma_plain_unp(spans: bool, q: Seq<u8>, r: Seq<u8>)
         assert(s[0] == q[0]);
         assert(tk(spans, s) == 1);
         assert(s.skip(1) =~= q.skip(1) + r);
-        assert forall|k: int| 0 <= k < q.skip(1).len() implies q.skip(1)[k] != 92u8
-            && q.skip(1)[k] != 96u8 by {
+        assert forall|k: int| 0 <= k < q.skip(1).len() implies q.skip(1)[k] != 92u8 && q.skip(1)[k]
+            != 96u8 by {
             assert(q.skip(1)[k] == q[k + 1]);
         }
         lemma_plain_unp(spans, q.skip(1), r);
@@ -682,7 +681,6 @@ pub(super) proof fn lemma_et_free(spans: bool, x: Seq<u8>)
 }
 
 // ---- the line read inside a document ----
-
 /// What a span left open reads once its closing run is found in `z`: the text
 /// after that run has no tag-opening `<` at the start of a token (and none is
 /// read when no run closes it).
@@ -705,7 +703,9 @@ pub(super) proof fn lemma_skip_cat(x: Seq<u8>, z: Seq<u8>, e: int)
     ensures
         (x + z).skip(x.len() + e) =~= z.skip(e),
 {
-    assert forall|k: int| 0 <= k < z.len() - e implies (x + z).skip(x.len() + e)[k] == z.skip(e)[k] by {
+    assert forall|k: int| 0 <= k < z.len() - e implies (x + z).skip(x.len() + e)[k] == z.skip(
+        e,
+    )[k] by {
         assert((x + z)[x.len() + e + k] == z[e + k]);
     }
 }

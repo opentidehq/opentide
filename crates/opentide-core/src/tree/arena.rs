@@ -1458,17 +1458,9 @@ proof fn lemma_boundary_suffix(bytes: Seq<u8>, off: int, j: int)
 proof fn lemma_append(a: Seq<char>, b: Seq<char>)
     ensures
         encode_utf8(a + b) == encode_utf8(a) + encode_utf8(b),
-        forall|off: int, len: int|
-            #[trigger] text_range(encode_utf8(a), off, len) ==> text_range(
-                encode_utf8(a + b),
-                off,
-                len,
-            ),
-        text_range(
-            encode_utf8(a + b),
-            encode_utf8(a).len() as int,
-            encode_utf8(b).len() as int,
-        ),
+        forall|off: int, len: int| #[trigger]
+            text_range(encode_utf8(a), off, len) ==> text_range(encode_utf8(a + b), off, len),
+        text_range(encode_utf8(a + b), encode_utf8(a).len() as int, encode_utf8(b).len() as int),
 {
     encode_utf8_concat(a, b);
     encode_utf8_valid_utf8(a);
@@ -1580,7 +1572,10 @@ pub(crate) proof fn lemma_grows_trans(
 
 /// The text of a string or date-time with this payload.
 pub(crate) open spec fn text_of(bytes: Seq<u8>, payload: u64) -> Seq<u8> {
-    bytes.subrange(pair_spec(payload).0 as int, (pair_spec(payload).0 + pair_spec(payload).1) as int)
+    bytes.subrange(
+        pair_spec(payload).0 as int,
+        (pair_spec(payload).0 + pair_spec(payload).1) as int,
+    )
 }
 
 /// The written text of a record that has some.
@@ -1668,8 +1663,12 @@ pub(crate) proof fn lemma_same_tree_grows(s: Buf, id: NodeId, wa: Buf, wb: Buf, 
         assert forall|x: int|
             pair_spec(a.payload).0 <= x < pair_spec(a.payload).0 + child_count(a) implies {
             let y = x - pair_spec(a.payload).0 + pair_spec(b2.payload).0;
-            (x < s.kids.len() && 0 <= y < wb.kids.len() && #[trigger] s.kids[x] < id)
-                ==> same_tree(s, s.kids[x], wb, wb.kids[y])
+            (x < s.kids.len() && 0 <= y < wb.kids.len() && #[trigger] s.kids[x] < id) ==> same_tree(
+                s,
+                s.kids[x],
+                wb,
+                wb.kids[y],
+            )
         } by {
             let y = x - pair_spec(a.payload).0 + pair_spec(b2.payload).0;
             if x < s.kids.len() && 0 <= y < wb.kids.len() && s.kids[x] < id {
@@ -1710,7 +1709,8 @@ impl Writer {
     /// stack is a node already written.
     pub(crate) closed spec fn wf(&self) -> bool {
         &&& nodes_wf(self.recs@, self.kids@, encode_utf8(self.text@))
-        &&& forall|i: int| 0 <= i < self.stack@.len() ==> #[trigger] self.stack@[i] < self.recs@.len()
+        &&& forall|i: int|
+            0 <= i < self.stack@.len() ==> #[trigger] self.stack@[i] < self.recs@.len()
     }
 
     /// The nodes written so far.
@@ -1829,7 +1829,13 @@ pub(crate) open spec fn kids_walk(
     from: int,
     to: int,
 ) -> (nat, Set<int>)
-    decreases 2 * (bound as int), if from < to { to - from } else { 0int },
+    decreases
+            2 * (bound as int),
+            if from < to {
+                to - from
+            } else {
+                0int
+            },
 {
     if 0 <= from && from < to && from < kids.len() {
         let (c1, s1) = if kids[from] < bound {
@@ -2036,7 +2042,8 @@ proof fn lemma_walk_open(
 
 /// Every copy `memo` holds is a node below `n`.
 pub(crate) open spec fn memo_below(memo: Seq<Option<NodeId>>, n: nat) -> bool {
-    forall|i: int| 0 <= i < memo.len() ==> (#[trigger] memo[i]) is Some ==> (memo[i]->Some_0 as int) < n
+    forall|i: int|
+        0 <= i < memo.len() ==> (#[trigger] memo[i]) is Some ==> (memo[i]->Some_0 as int) < n
 }
 
 /// The nodes the unfolded tree under `id` has: 1 for a scalar, and 1 plus its children's (a
@@ -2067,7 +2074,13 @@ pub(crate) open spec fn kids_size(
     from: int,
     to: int,
 ) -> nat
-    decreases 2 * (bound as int), if from < to { to - from } else { 0int },
+    decreases
+            2 * (bound as int),
+            if from < to {
+                to - from
+            } else {
+                0int
+            },
 {
     if 0 <= from && from < to && from < kids.len() {
         (if kids[from] < bound {
@@ -2121,23 +2134,14 @@ proof fn lemma_size_unfold(recs: Seq<Rec>, kids: Seq<NodeId>, bytes: Seq<u8>, id
         (id as int) < recs.len(),
     ensures
         tree_size(recs, kids, id) >= 1,
-        is_collection(kind_of(recs[id as int].meta)) ==> tree_size(recs, kids, id) == 1 + frame_left(
-            recs,
-            kids,
-            Open { id, next: 0, base: 0 },
-        ),
+        is_collection(kind_of(recs[id as int].meta)) ==> tree_size(recs, kids, id) == 1
+            + frame_left(recs, kids, Open { id, next: 0, base: 0 }),
 {
 }
 
 /// A frame with a child left: the child's size and the frame's left after it make the frame's
 /// left before.
-proof fn lemma_frame_step(
-    recs: Seq<Rec>,
-    kids: Seq<NodeId>,
-    bytes: Seq<u8>,
-    f: Open,
-    child: NodeId,
-)
+proof fn lemma_frame_step(recs: Seq<Rec>, kids: Seq<NodeId>, bytes: Seq<u8>, f: Open, child: NodeId)
     requires
         nodes_wf(recs, kids, bytes),
         frame_wf(recs, f),
@@ -2386,7 +2390,11 @@ proof fn lemma_frames_take(s: Buf, w: Buf, stack: Seq<NodeId>, open: Seq<Open>)
             }
         } else {
             assert(open[m - 1] == top);
-            assert(open2[m - 1] == Open { id: top.id, next: (top.next + 1) as usize, base: top.base });
+            assert(open2[m - 1] == Open {
+                id: top.id,
+                next: (top.next + 1) as usize,
+                base: top.base,
+            });
             let first = frame_first(s, top);
             assert forall|p: int| top.base <= p < stack.len() implies same_tree(
                 s,
@@ -2430,13 +2438,7 @@ proof fn lemma_frames_open(s: Buf, w: Buf, stack: Seq<NodeId>, open: Seq<Open>, 
 
 /// A frame with all its children copied closes: the stack falls to its base, and the frames
 /// below keep what they had.
-proof fn lemma_frames_close(
-    s: Buf,
-    wa: Buf,
-    wb: Buf,
-    stack: Seq<NodeId>,
-    open: Seq<Open>,
-)
+proof fn lemma_frames_close(s: Buf, wa: Buf, wb: Buf, stack: Seq<NodeId>, open: Seq<Open>)
     requires
         wa.wf(),
         wa.grows_to(wb),
@@ -2450,7 +2452,14 @@ proof fn lemma_frames_close(
     assert(frame_ok(s, wa, stack, open, m - 1, 0));
     let stack2 = stack.take(top.base as int);
     let open2 = open.drop_last();
-    assert forall|k: int| 0 <= k < m - 1 implies #[trigger] frame_ok(s, wb, stack2, open2, k, 1) by {
+    assert forall|k: int| 0 <= k < m - 1 implies #[trigger] frame_ok(
+        s,
+        wb,
+        stack2,
+        open2,
+        k,
+        1,
+    ) by {
         assert(frame_ok(s, wa, stack, open, k, 0));
         lemma_bases(s, wa, stack, open, 0, k + 1, m - 1);
         assert(open2[k] == open[k]);
@@ -2480,14 +2489,7 @@ proof fn lemma_frames_close(
 
 /// A collection whose children are all copied, and closed over them, is a copy of the source's.
 #[verifier::allow(assert_forall_implication)]
-proof fn lemma_close_tree(
-    s: Buf,
-    wa: Buf,
-    wb: Buf,
-    stack: Seq<NodeId>,
-    open: Seq<Open>,
-    c: NodeId,
-)
+proof fn lemma_close_tree(s: Buf, wa: Buf, wb: Buf, stack: Seq<NodeId>, open: Seq<Open>, c: NodeId)
     requires
         wa.wf(),
         wa.grows_to(wb),
@@ -2522,8 +2524,12 @@ proof fn lemma_close_tree(
     assert forall|x: int|
         pair_spec(a.payload).0 <= x < pair_spec(a.payload).0 + child_count(a) implies {
         let y = x - pair_spec(a.payload).0 + pair_spec(rec.payload).0;
-        (x < s.kids.len() && 0 <= y < wb.kids.len() && #[trigger] s.kids[x] < top.id)
-            ==> same_tree(s, s.kids[x], wb, wb.kids[y])
+        (x < s.kids.len() && 0 <= y < wb.kids.len() && #[trigger] s.kids[x] < top.id) ==> same_tree(
+            s,
+            s.kids[x],
+            wb,
+            wb.kids[y],
+        )
     } by {
         let y = x - pair_spec(a.payload).0 + pair_spec(rec.payload).0;
         if x < s.kids.len() && 0 <= y < wb.kids.len() && s.kids[x] < top.id {

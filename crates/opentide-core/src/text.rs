@@ -1115,7 +1115,8 @@ proof fn lemma_find_close_bound(s: Seq<char>)
                     assert(s.take(j + 1) =~= seq![s[0]] + s.skip(1).take(j));
                     assert(!s.take(j + 1).contains('}')) by {
                         if s.take(j + 1).contains('}') {
-                            let k = choose|k: int| 0 <= k < j + 1 && #[trigger] s.take(j + 1)[k] == '}';
+                            let k = choose|k: int|
+                                0 <= k < j + 1 && #[trigger] s.take(j + 1)[k] == '}';
                             if k > 0 {
                                 assert(s.skip(1).take(j)[k - 1] == '}');
                             }
@@ -1253,7 +1254,6 @@ pub open spec fn line_break_len(s: Seq<u8>, i: int) -> int {
     }
 }
 
-
 /// Whether byte `b` is a line break byte (`\n` or `\r`).
 pub open spec fn is_break_byte(b: u8) -> bool {
     b == 10u8 || b == 13u8
@@ -1270,8 +1270,7 @@ pub open spec fn bounds_wf(b: Seq<u8>, ls: Seq<(usize, usize)>) -> bool {
     &&& forall|j: int| 0 <= j < ls.len() ==> #[trigger] ls[j].0 <= ls[j].1 <= b.len()
     &&& forall|j: int, k: int|
         0 <= j < ls.len() && (#[trigger] ls[j]).0 <= k < ls[j].1 ==> !is_break_byte(#[trigger] b[k])
-    &&& forall|j: int|
-        0 <= j < ls.len() ==> (#[trigger] ls[j].1 == b.len() <==> j + 1 == ls.len())
+    &&& forall|j: int| 0 <= j < ls.len() ==> (#[trigger] ls[j].1 == b.len() <==> j + 1 == ls.len())
     &&& forall|j: int|
         0 <= j < ls.len() ==> is_char_boundary(b, #[trigger] ls[j].0 as int) && is_char_boundary(
             b,

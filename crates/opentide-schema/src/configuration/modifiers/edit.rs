@@ -385,10 +385,7 @@ proof fn lemma_same_keys(a: Seq<(String, Json)>, b: Seq<(String, Json)>, key: Se
 proof fn lemma_put(members: Seq<(String, Json)>, key: String, put: Json, other: Seq<char>)
     ensures
         value(insert_member(members, key, put), key@) == Some(put),
-        other != key@ ==> value(insert_member(members, key, put), other) == value(
-            members,
-            other,
-        ),
+        other != key@ ==> value(insert_member(members, key, put), other) == value(members, other),
 {
     let after = insert_member(members, key, put);
     lemma_index_of(members, key@);

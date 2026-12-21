@@ -643,7 +643,6 @@ pub struct ExIoError(io::Error);
 
 // ---------------------------------------------------------------------------
 // The specification: what the bytes of a frame are.
-
 /// The bytes `read_until(b'\n')` takes from `s`: through its first newline,
 /// else all of it.
 pub open spec fn line_len(s: Seq<u8>) -> nat
@@ -717,13 +716,29 @@ pub open spec fn lower(b: u8) -> u8 {
 
 /// `content-length`, the name the reader looks for.
 pub open spec fn content_length_name() -> Seq<u8> {
-    seq![99u8, 111u8, 110u8, 116u8, 101u8, 110u8, 116u8, 45u8, 108u8, 101u8, 110u8, 103u8, 116u8, 104u8]
+    seq![
+        99u8,
+        111u8,
+        110u8,
+        116u8,
+        101u8,
+        110u8,
+        116u8,
+        45u8,
+        108u8,
+        101u8,
+        110u8,
+        103u8,
+        116u8,
+        104u8,
+    ]
 }
 
 /// Whether `name` is `Content-Length` in any letter case
 /// (`eq_ignore_ascii_case`).
 pub open spec fn is_content_length(name: Seq<u8>) -> bool {
-    name.len() == 14 && forall|i: int| 0 <= i < 14 ==> lower(#[trigger] name[i]) == content_length_name()[i]
+    name.len() == 14 && forall|i: int|
+        0 <= i < 14 ==> lower(#[trigger] name[i]) == content_length_name()[i]
 }
 
 /// Whether `b` is an ASCII digit.
@@ -908,7 +923,6 @@ proof fn lemma_digits_val_monotonic(s: Seq<u8>, n: nat)
 
 // ---------------------------------------------------------------------------
 // The stream, and reading a frame from it.
-
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
 #[verifier::external_body]
@@ -923,10 +937,26 @@ impl View for Input<'_> {
 
 // ---------------------------------------------------------------------------
 // Writing and reading agree.
-
 /// `Content-Length: `, how `lsp-server` begins every frame it writes.
 pub open spec fn length_prefix() -> Seq<u8> {
-    seq![67u8, 111u8, 110u8, 116u8, 101u8, 110u8, 116u8, 45u8, 76u8, 101u8, 110u8, 103u8, 116u8, 104u8, 58u8, 32u8]
+    seq![
+        67u8,
+        111u8,
+        110u8,
+        116u8,
+        101u8,
+        110u8,
+        116u8,
+        45u8,
+        76u8,
+        101u8,
+        110u8,
+        103u8,
+        116u8,
+        104u8,
+        58u8,
+        32u8,
+    ]
 }
 
 /// `\r\n`.
@@ -996,7 +1026,8 @@ proof fn lemma_ascii_valid_utf8(bytes: Seq<u8>)
         assert(vstd::utf8::is_leading_byte_width_1(bytes[0]));
         assert(vstd::utf8::valid_first_scalar(bytes));
         assert(vstd::utf8::pop_first_scalar(bytes) =~= bytes.skip(1));
-        assert forall|i: int| 0 <= i < bytes.skip(1).len() implies #[trigger] bytes.skip(1)[i] < 128 by {
+        assert forall|i: int| 0 <= i < bytes.skip(1).len() implies #[trigger] bytes.skip(1)[i]
+            < 128 by {
             assert(bytes.skip(1)[i] == bytes[i + 1]);
         }
         lemma_ascii_valid_utf8(bytes.skip(1));
@@ -1214,15 +1245,16 @@ pub proof fn lemma_frames_round_trip(bodies: Seq<Seq<u8>>)
             assert(bodies.skip(1)[i] == bodies[i + 1]);
         }
         lemma_frames_round_trip(bodies.skip(1));
-        assert(read_frames(frames_of(bodies), bodies.len())
-            =~= seq![bodies[0]] + read_frames(rest, (bodies.len() - 1) as nat));
+        assert(read_frames(frames_of(bodies), bodies.len()) =~= seq![bodies[0]] + read_frames(
+            rest,
+            (bodies.len() - 1) as nat,
+        ));
         assert(bodies =~= seq![bodies[0]] + bodies.skip(1));
     }
 }
 
 // ---------------------------------------------------------------------------
 // The bodies of frames written back to back.
-
 /// The byte sequences of `bodies`.
 pub open spec fn views(bodies: Seq<Vec<u8>>) -> Seq<Seq<u8>> {
     bodies.map_values(|body: Vec<u8>| body@)

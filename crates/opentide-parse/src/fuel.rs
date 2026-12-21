@@ -159,7 +159,15 @@ pub(crate) open spec fn burn(b: Burn, u: FuelUse) -> Burn {
     match u {
         FuelUse::Look => {
             let (fuel, found) = spec_look(b.fuel);
-            Burn { fuel, looks: if found { b.looks + 1 } else { b.looks }, ..b }
+            Burn {
+                fuel,
+                looks: if found {
+                    b.looks + 1
+                } else {
+                    b.looks
+                },
+                ..b
+            }
         },
         FuelUse::Progress => if b.tokens == 0 || b.fuel.is_stalled() {
             b

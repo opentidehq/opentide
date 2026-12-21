@@ -348,7 +348,8 @@ pub open spec fn taken_has(taken: Seq<Vec<char>>, x: Seq<char>) -> bool {
 /// No two names of `names` are the same.
 pub open spec fn distinct(names: Seq<Seq<char>>) -> bool {
     forall|i: int, j: int|
-        0 <= i < names.len() && 0 <= j < names.len() && i != j ==> #[trigger] names[i] != #[trigger] names[j]
+        0 <= i < names.len() && 0 <= j < names.len() && i != j ==> #[trigger] names[i]
+            != #[trigger] names[j]
 }
 
 /// The characters of each name of `names`.

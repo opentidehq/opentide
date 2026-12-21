@@ -1016,8 +1016,8 @@ fn comment_scan(
                 c == rest@[i as int],
                 next@.len() <= MAX_READINGS,
                 forall|m: int|
-                    0 <= m < readings@.len() ==> 1 <= (#[trigger] readings@[m]).0 && (
-                    readings@[m].1 == Half::Star ==> i >= 3 && rest@[i - 1] == 42u8),
+                    0 <= m < readings@.len() ==> 1 <= (#[trigger] readings@[m]).0 && (readings@[m].1
+                        == Half::Star ==> i >= 3 && rest@[i - 1] == 42u8),
                 forall|m: int|
                     0 <= m < next@.len() ==> 1 <= (#[trigger] next@[m]).0 && (next@[m].1
                         == Half::Star ==> c == 42u8),
@@ -1025,11 +1025,12 @@ fn comment_scan(
                     Some(e) => 4 <= e <= rest@.len() && closes_at(rest@, e - 2),
                     None => true,
                 },
-            decreases readings@.len() - k + if closed {
-                0int
-            } else {
-                1int
-            },
+            decreases
+                    readings@.len() - k + if closed {
+                        0int
+                    } else {
+                        1int
+                    },
         {
             *steps = Ghost(steps@ + 1);
             let (depth, half) = readings[k];
@@ -1047,7 +1048,8 @@ fn comment_scan(
                             exact = push(&mut next, (depth - 1, Half::None)) && exact;
                             proof {
                                 lemma_push_reading(was, ((depth - 1) as u16, Half::None));
-                            };
+                            }
+                            ;
                         }
                     }
                 },
@@ -1057,7 +1059,8 @@ fn comment_scan(
                             exact = push(&mut next, (depth + 1, Half::None)) && exact;
                             proof {
                                 lemma_push_reading(was, ((depth + 1) as u16, Half::None));
-                            };
+                            }
+                            ;
                         } else {
                             exact = false;
                         }
@@ -1068,18 +1071,21 @@ fn comment_scan(
                         exact = push(&mut next, (depth, Half::Star)) && exact;
                         proof {
                             lemma_push_reading(was, (depth, Half::Star));
-                        };
+                        }
+                        ;
                     } else if c == b'/' {
                         exact = push(&mut next, (depth, Half::Slash)) && exact;
                         proof {
                             lemma_push_reading(was, (depth, Half::Slash));
-                        };
+                        }
+                        ;
                     }
                     let ghost before = next@;
                     exact = push(&mut next, (depth, Half::None)) && exact;
                     proof {
                         lemma_push_reading(before, (depth, Half::None));
-                    };
+                    }
+                    ;
                 },
             }
             if !closed {
@@ -1151,7 +1157,8 @@ proof fn lemma_push_reading(next: Seq<(u16, Half)>, r: (u16, Half))
 {
     assert(spec_readings(next.push(r)) =~= spec_readings(next).push(reading(r)));
     if spec_readings(next).contains(reading(r)) {
-        let w = choose|w: int| 0 <= w < spec_readings(next).len() && spec_readings(next)[w] == reading(r);
+        let w = choose|w: int|
+            0 <= w < spec_readings(next).len() && spec_readings(next)[w] == reading(r);
         assert(reading(next[w]) == reading(r));
         assert(next[w] == r);
     }
@@ -1169,7 +1176,6 @@ proof fn lemma_push_reading(next: Seq<(u16, Half)>, r: (u16, Half))
 // inside the source and on a char boundary. The driver holds one memo, starts
 // it at `Skip::new()` and writes it through `string_at` alone, so it lexes as
 // it would without the memo.
-
 /// An end the scans return, as an `int`.
 pub open spec fn opt(r: Option<usize>) -> Option<int> {
     match r {
@@ -1358,7 +1364,11 @@ impl Triple {
     {
         let r = Triple { lo: 0, hi: 0, reads: Ghost(0), front: Ghost(0), gate: Ghost(0) };
         proof {
-            assert forall|b: Seq<u8>, last: int| 0 <= last implies #[trigger] triple_ok(r, b, last) by {
+            assert forall|b: Seq<u8>, last: int| 0 <= last implies #[trigger] triple_ok(
+                r,
+                b,
+                last,
+            ) by {
                 reveal(triple_fails);
             }
         }
@@ -1447,7 +1457,11 @@ fn triple_scan(s: &str, start: usize, triple: &mut Triple, last: Ghost<int>) -> 
             e as int,
         ) && triple_ok(*final(triple), s.spec_bytes(), e as int),
         r.0 is None ==> forall|l: int|
-            l >= last@ && l >= start + 1 ==> #[trigger] triple_ok(*final(triple), s.spec_bytes(), l),
+            l >= last@ && l >= start + 1 ==> #[trigger] triple_ok(
+                *final(triple),
+                s.spec_bytes(),
+                l,
+            ),
         r.1 == if old(triple).lo <= start < old(triple).hi {
             0
         } else {
@@ -1495,7 +1509,8 @@ fn triple_scan(s: &str, start: usize, triple: &mut Triple, last: Ghost<int>) -> 
         Err(line) => {
             proof {
                 lemma_line_stop(bs, start + 3);
-                assert forall|k: int| start <= k < line && #[trigger] triple_at(bs, k) implies triple_ref(
+                assert forall|k: int|
+                    start <= k < line && #[trigger] triple_at(bs, k) implies triple_ref(
                     bs,
                     k + 3,
                 ) is None by {
@@ -1574,7 +1589,11 @@ fn string_at(
             Some(e) => e as int,
             None => start as int + 1,
         },
-        final(triple).reads@ == old(triple).reads@ + tq_read(*old(triple), s.spec_bytes(), start as int),
+        final(triple).reads@ == old(triple).reads@ + tq_read(
+            *old(triple),
+            s.spec_bytes(),
+            start as int,
+        ),
         0 <= final(calls)@ <= final(memo).last(),
         final(memo).work().reads <= 2 * final(calls)@ + final(memo).work().front,
 {
@@ -1619,7 +1638,6 @@ fn string_at(
 // ASCII text (`tok_at`). White space is read from its UTF-8 bytes
 // (`opentide_spec::white_space_at`), which a test holds to
 // `char::is_whitespace` for every `char`.
-
 // The kinds, as they are: `token` names them.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
@@ -1659,12 +1677,9 @@ fn tok_at(s: &str, pos: usize, reads: &mut Ghost<int>) -> (r: Option<(K, bool, b
 {
     let mut lexer = Tok::lexer(s.get(pos..).unwrap_or(""));
     match lexer.next() {
-        Some(Ok(tok)) => Some((
-            tok.kind(),
-            matches!(tok, Tok::Word | Tok::Star),
-            tok == Tok::Star,
-            lexer.span().end,
-        )),
+        Some(Ok(tok)) => Some(
+            (tok.kind(), matches!(tok, Tok::Word | Tok::Star), tok == Tok::Star, lexer.span().end),
+        ),
         _ => None,
     }
 }
@@ -1894,11 +1909,12 @@ fn quoted_identifier_at(s: &str, pos: usize, last: usize, reads: &mut Ghost<int>
                 Some(e) => e - pos,
                 None => 0,
             }) + 2,
-        decreases last - i + if stopped {
-            0int
-        } else {
-            1int
-        },
+        decreases
+                last - i + if stopped {
+                    0int
+                } else {
+                    1int
+                },
     {
         *reads = Ghost(reads@ + 2);
         if b[i] == b'`' {
@@ -1931,7 +1947,8 @@ fn quoted_identifier_at(s: &str, pos: usize, last: usize, reads: &mut Ghost<int>
                     }
                 }
                 if end is None {
-                    assert forall|k: int| pos + 3 <= k < i + lead_width(bytes[i as int]) implies bytes[k]
+                    assert forall|k: int|
+                        pos + 3 <= k < i + lead_width(bytes[i as int]) implies bytes[k]
                         != 0x60u8 by {
                         if k < i {
                             assert(i > pos + 1);
@@ -2111,7 +2128,8 @@ impl Scans {
         };
         proof {
             assert(r.string_miss.wf(b@, RULE));
-            assert(forall|b2: Seq<u8>, l: int| 0 <= l ==> #[trigger] triple_ok(r.triple_miss, b2, l));
+            assert(forall|b2: Seq<u8>, l: int|
+                0 <= l ==> #[trigger] triple_ok(r.triple_miss, b2, l));
         }
         r
     }
@@ -2136,10 +2154,14 @@ fn block_at(s: &str, pos: usize, scans: &mut Scans) -> (r: Option<usize>)
             pos + len,
         ),
         scans_ok(*final(scans), s.spec_bytes(), pos as int),
-        block_ok(*final(scans), s.spec_bytes().len() as int, pos + match r {
-            Some(len) => len as int,
-            None => 0int,
-        }),
+        block_ok(
+            *final(scans),
+            s.spec_bytes().len() as int,
+            pos + match r {
+                Some(len) => len as int,
+                None => 0int,
+            },
+        ),
         final(scans).local == old(scans).local,
 {
     let b = s.as_bytes();
@@ -2214,6 +2236,7 @@ fn token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (r: (K, usize))
         return (K::WHITESPACE, spaces - pos);
     }
     // The four bytes the next four checks look at.
+
     scans.local = Ghost(Work { reads: scans.local@.reads + 4, front: w0.front });
     if n - pos >= 2 && b[pos] == b'/' && b[pos + 1] == b'/' {
         let mut i = pos + 2;

@@ -432,8 +432,8 @@ spec fn slot_count(recent: Seq<(i128, usize)>, slot: int) -> nat
 
 /// The matches in view are in order of time.
 spec fn in_order(recent: Seq<(i128, usize)>) -> bool {
-    forall|a: int, b: int| 0 <= a < b < recent.len() ==> (#[trigger] recent[a]).0 <= (
-    #[trigger] recent[b]).0
+    forall|a: int, b: int|
+        0 <= a < b < recent.len() ==> (#[trigger] recent[a]).0 <= (#[trigger] recent[b]).0
 }
 
 /// What an entity holds at rest: every match is of a slot below the number of
@@ -441,8 +441,8 @@ spec fn in_order(recent: Seq<(i128, usize)>) -> bool {
 /// slot's count is the number of matches in view of it.
 spec fn consistent(recent: Seq<(i128, usize)>, counts: Seq<usize>) -> bool {
     &&& forall|k: int|
-        0 <= k < recent.len() ==> (#[trigger] recent[k]).1 < counts.len() && MIN_NANOS <= recent[k].0
-            <= MAX_NANOS
+        0 <= k < recent.len() ==> (#[trigger] recent[k]).1 < counts.len() && MIN_NANOS
+            <= recent[k].0 <= MAX_NANOS
     &&& in_order(recent)
     &&& forall|s: int| 0 <= s < counts.len() ==> #[trigger] counts[s] == slot_count(recent, s)
 }

@@ -71,7 +71,10 @@ pub proof fn lemma_paid_step_slack(
 {
     assert(k * (end - start) == k * end - k * start) by (nonlinear_arith);
     assert(k * start <= k * end) by (nonlinear_arith)
-        requires 0 <= k, start <= end;
+        requires
+            0 <= k,
+            start <= end,
+    ;
 }
 
 /// [`lemma_paid_step_slack`] with no slack.
@@ -201,15 +204,7 @@ pub proof fn lemma_chain_bound(k: int, f: int, n: int, ends: Seq<int>, works: Se
 }
 
 /// A run owes the bound at the end of its `m`th token.
-proof fn lemma_chain_owes(
-    k: int,
-    f: int,
-    d: int,
-    n: int,
-    ends: Seq<int>,
-    works: Seq<Work>,
-    m: int,
-)
+proof fn lemma_chain_owes(k: int, f: int, d: int, n: int, ends: Seq<int>, works: Seq<Work>, m: int)
     requires
         0 <= k,
         0 <= f,
@@ -218,17 +213,27 @@ proof fn lemma_chain_owes(
         chain_paid_slack(k, f, d, n, ends, works),
         0 <= m <= ends.len(),
     ensures
-        owes_slack(k, f, d, works[m], if m == 0 {
-            0
-        } else {
-            ends[m - 1]
-        }, n),
+        owes_slack(
+            k,
+            f,
+            d,
+            works[m],
+            if m == 0 {
+                0
+            } else {
+                ends[m - 1]
+            },
+            n,
+        ),
     decreases m,
 {
     if m == 0 {
         assert(works[0] == no_work());
         assert(0 <= f * n) by (nonlinear_arith)
-            requires 0 <= f, 0 <= n;
+            requires
+                0 <= f,
+                0 <= n,
+        ;
     } else {
         lemma_chain_owes(k, f, d, n, ends, works, m - 1);
         let i = m - 1;

@@ -384,7 +384,6 @@ pub fn has_dot_segment(url: &[u8]) -> bool {
 verus! {
 
 // ---- The bytes ----
-
 /// A byte the encoder escapes: a control character, DEL, a byte of a
 /// non-ASCII character, space, `"`, `#`, `<`, `>`, `?`, `` ` ``, `{`, `}`, `/`,
 /// `\` and `%` (the set `PATH_SEGMENT` of `opentide-compile`).
@@ -467,13 +466,11 @@ pub open spec fn decoded(e: Seq<u8>) -> Seq<u8>
 pub open spec fn well_escaped(e: Seq<u8>) -> bool {
     forall|i: int|
         0 <= i < e.len() && #[trigger] e[i] == 37u8 ==> i + 2 < e.len() && is_hex(e[i + 1])
-            && is_hex(e[i + 2]) && hex(unhex(e[i + 1])) == e[i + 1] && hex(unhex(e[i + 2]))
-            == e[i + 2] && escaped((unhex(e[i + 1]) * 16 + unhex(e[i + 2])) as u8)
+            && is_hex(e[i + 2]) && hex(unhex(e[i + 1])) == e[i + 1] && hex(unhex(e[i + 2])) == e[i
+            + 2] && escaped((unhex(e[i + 1]) * 16 + unhex(e[i + 2])) as u8)
 }
 
-
 // ---- The model of how a URL's path is read ----
-
 /// A byte that ends a URL's path: the query and the fragment follow.
 pub open spec fn is_stop(b: u8) -> bool {
     b == 63u8 || b == 35u8
@@ -537,7 +534,6 @@ pub open spec fn path_only(x: Seq<u8>) -> bool {
 }
 
 // ---- What the encoder writes ----
-
 /// A hexadecimal digit of `hex` reads back as its value.
 proof fn lemma_hex(n: u8)
     requires
@@ -565,10 +561,10 @@ proof fn lemma_chunk(b: u8)
         assert(c.skip(3) =~= Seq::<u8>::empty());
         assert((unhex(c[1]) * 16 + unhex(c[2])) as u8 == b);
         assert(decoded(c) =~= seq![b]);
-        assert forall|i: int|
-            0 <= i < c.len() && #[trigger] c[i] == 37u8 implies i + 2 < c.len() && is_hex(c[i + 1])
-            && is_hex(c[i + 2]) && hex(unhex(c[i + 1])) == c[i + 1] && hex(unhex(c[i + 2]))
-            == c[i + 2] && escaped((unhex(c[i + 1]) * 16 + unhex(c[i + 2])) as u8) by {
+        assert forall|i: int| 0 <= i < c.len() && #[trigger] c[i] == 37u8 implies i + 2 < c.len()
+            && is_hex(c[i + 1]) && is_hex(c[i + 2]) && hex(unhex(c[i + 1])) == c[i + 1] && hex(
+            unhex(c[i + 2]),
+        ) == c[i + 2] && escaped((unhex(c[i + 1]) * 16 + unhex(c[i + 2])) as u8) by {
             assert(i == 0);
         }
     } else {
@@ -592,10 +588,10 @@ proof fn lemma_well_escaped(s: Seq<u8>)
         lemma_well_escaped(s.drop_last());
         lemma_chunk(s.last());
         let e = init + c;
-        assert forall|i: int|
-            0 <= i < e.len() && #[trigger] e[i] == 37u8 implies i + 2 < e.len() && is_hex(e[i + 1])
-            && is_hex(e[i + 2]) && hex(unhex(e[i + 1])) == e[i + 1] && hex(unhex(e[i + 2]))
-            == e[i + 2] && escaped((unhex(e[i + 1]) * 16 + unhex(e[i + 2])) as u8) by {
+        assert forall|i: int| 0 <= i < e.len() && #[trigger] e[i] == 37u8 implies i + 2 < e.len()
+            && is_hex(e[i + 1]) && is_hex(e[i + 2]) && hex(unhex(e[i + 1])) == e[i + 1] && hex(
+            unhex(e[i + 2]),
+        ) == e[i + 2] && escaped((unhex(e[i + 1]) * 16 + unhex(e[i + 2])) as u8) by {
             if i < init.len() {
                 assert(e[i] == init[i]);
                 assert(i + 2 < init.len());
@@ -623,10 +619,10 @@ proof fn lemma_decoded_append(a: Seq<u8>, x: Seq<u8>)
     } else if a[0] == 37u8 {
         assert(3 <= a.len() && is_hex(a[1]) && is_hex(a[2]));
         let t = a.skip(3);
-        assert forall|i: int|
-            0 <= i < t.len() && #[trigger] t[i] == 37u8 implies i + 2 < t.len() && is_hex(t[i + 1])
-            && is_hex(t[i + 2]) && hex(unhex(t[i + 1])) == t[i + 1] && hex(unhex(t[i + 2]))
-            == t[i + 2] && escaped((unhex(t[i + 1]) * 16 + unhex(t[i + 2])) as u8) by {
+        assert forall|i: int| 0 <= i < t.len() && #[trigger] t[i] == 37u8 implies i + 2 < t.len()
+            && is_hex(t[i + 1]) && is_hex(t[i + 2]) && hex(unhex(t[i + 1])) == t[i + 1] && hex(
+            unhex(t[i + 2]),
+        ) == t[i + 2] && escaped((unhex(t[i + 1]) * 16 + unhex(t[i + 2])) as u8) by {
             assert(a[i + 3] == 37u8);
         }
         lemma_decoded_append(t, x);
@@ -635,10 +631,10 @@ proof fn lemma_decoded_append(a: Seq<u8>, x: Seq<u8>)
         assert(decoded(a) =~= seq![(unhex(a[1]) * 16 + unhex(a[2])) as u8] + decoded(t));
     } else {
         let t = a.skip(1);
-        assert forall|i: int|
-            0 <= i < t.len() && #[trigger] t[i] == 37u8 implies i + 2 < t.len() && is_hex(t[i + 1])
-            && is_hex(t[i + 2]) && hex(unhex(t[i + 1])) == t[i + 1] && hex(unhex(t[i + 2]))
-            == t[i + 2] && escaped((unhex(t[i + 1]) * 16 + unhex(t[i + 2])) as u8) by {
+        assert forall|i: int| 0 <= i < t.len() && #[trigger] t[i] == 37u8 implies i + 2 < t.len()
+            && is_hex(t[i + 1]) && is_hex(t[i + 2]) && hex(unhex(t[i + 1])) == t[i + 1] && hex(
+            unhex(t[i + 2]),
+        ) == t[i + 2] && escaped((unhex(t[i + 1]) * 16 + unhex(t[i + 2])) as u8) by {
             assert(a[i + 1] == 37u8);
         }
         lemma_decoded_append(t, x);
@@ -734,10 +730,11 @@ proof fn lemma_dot_units(e: Seq<u8>)
     if e.len() > 0 {
         if e[0] == 46u8 {
             let t = e.skip(1);
-            assert forall|i: int|
-                0 <= i < t.len() && #[trigger] t[i] == 37u8 implies i + 2 < t.len() && is_hex(t[i + 1])
-                && is_hex(t[i + 2]) && hex(unhex(t[i + 1])) == t[i + 1] && hex(unhex(t[i + 2]))
-                == t[i + 2] && escaped((unhex(t[i + 1]) * 16 + unhex(t[i + 2])) as u8) by {
+            assert forall|i: int| 0 <= i < t.len() && #[trigger] t[i] == 37u8 implies i + 2
+                < t.len() && is_hex(t[i + 1]) && is_hex(t[i + 2]) && hex(unhex(t[i + 1])) == t[i
+                + 1] && hex(unhex(t[i + 2])) == t[i + 2] && escaped(
+                (unhex(t[i + 1]) * 16 + unhex(t[i + 2])) as u8,
+            ) by {
                 assert(e[i + 1] == 37u8);
             }
             lemma_dot_units(t);
@@ -808,7 +805,8 @@ proof fn lemma_encoded_dots(s: Seq<u8>)
         let init = s.drop_last();
         let e = encoded(s);
         let c = chunk(s.last());
-        assert forall|k: int| 0 <= k < encoded(init).len() implies #[trigger] encoded(init)[k] == 46u8 by {
+        assert forall|k: int| 0 <= k < encoded(init).len() implies #[trigger] encoded(init)[k]
+            == 46u8 by {
             assert(e[k] == encoded(init)[k]);
         }
         lemma_encoded_dots(init);
@@ -869,7 +867,9 @@ proof fn lemma_pieces_append(p: Seq<u8>, cur: Seq<u8>, e: Seq<u8>)
     } else {
         assert(whole[0] == p[0]);
         assert(whole.skip(1) =~= p.skip(1) + seq![47u8] + e);
-        assert forall|k: int| 0 <= k < p.skip(1).len() implies !is_stop(#[trigger] p.skip(1)[k]) by {
+        assert forall|k: int| 0 <= k < p.skip(1).len() implies !is_stop(
+            #[trigger] p.skip(1)[k],
+        ) by {
             assert(p.skip(1)[k] == p[k + 1]);
         }
         assert(!is_stop(p[0]));
@@ -940,7 +940,6 @@ pub proof fn lemma_segment(base: Seq<u8>, s: Seq<u8>)
 }
 
 // ---- What no segment can carry, and the transport's refusal ----
-
 /// A text no segment can carry: empty (the path would name the collection
 /// above it), `.` or `..` (the path would name itself or its parent).
 pub open spec fn unsendable(s: Seq<u8>) -> bool {

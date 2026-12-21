@@ -1717,8 +1717,8 @@ verus! {
 /// `key` orders positions as `(line, character)` does.
 proof fn lemma_key_order(a: (u32, u32), b: (u32, u32))
     ensures
-        (a.0 as int * 0x1_0000_0000 + (a.1 as int) < b.0 as int * 0x1_0000_0000 + (b.1 as int))
-            == (a.0 < b.0 || a.0 == b.0 && a.1 < b.1),
+        (a.0 as int * 0x1_0000_0000 + (a.1 as int) < b.0 as int * 0x1_0000_0000 + (b.1 as int)) == (
+        a.0 < b.0 || a.0 == b.0 && a.1 < b.1),
         (a.0 as int * 0x1_0000_0000 + (a.1 as int) == b.0 as int * 0x1_0000_0000 + (b.1 as int))
             == (a == b),
 {
@@ -1829,7 +1829,8 @@ pub(crate) open spec fn count(keep: Seq<bool>, all: Seq<Item>, x: usize) -> nat
 
 /// Spans in order, by start then end.
 pub(crate) open spec fn ordered(spans: Seq<(u64, u64)>) -> bool {
-    forall|t: int, u: int| 0 <= t < u < spans.len() ==> !before(#[trigger] spans[u], #[trigger] spans[t])
+    forall|t: int, u: int|
+        0 <= t < u < spans.len() ==> !before(#[trigger] spans[u], #[trigger] spans[t])
 }
 
 /// The errors `merge` has added: in order by start then end, pairwise disjoint (none overlaps
@@ -1852,8 +1853,9 @@ proof fn lemma_kept(keep: Seq<bool>)
             0 <= t < kept(keep).len() ==> 0 <= #[trigger] kept(keep)[t] < keep.len() && keep[kept(
                 keep,
             )[t]],
-        forall|i: int| 0 <= i < keep.len() && keep[i] ==> exists|t: int|
-            0 <= t < kept(keep).len() && #[trigger] kept(keep)[t] == i,
+        forall|i: int|
+            0 <= i < keep.len() && keep[i] ==> exists|t: int|
+                0 <= t < kept(keep).len() && #[trigger] kept(keep)[t] == i,
         forall|t: int, u: int|
             0 <= t < u < kept(keep).len() ==> #[trigger] kept(keep)[t] < #[trigger] kept(keep)[u],
     decreases keep.len(),
@@ -2017,9 +2019,15 @@ pub(crate) open spec fn indexes(
 }
 
 /// Range `u` of `engine` is that of one of the engine's errors.
-pub(crate) open spec fn engine_error(engine: Seq<(u64, u64)>, all: Seq<Item>, found: int, u: int) -> bool {
-    exists|k: int| 0 <= k < found && all[k].kind == ERROR && #[trigger] all[k].start == engine[u].0
-        && all[k].end == engine[u].1
+pub(crate) open spec fn engine_error(
+    engine: Seq<(u64, u64)>,
+    all: Seq<Item>,
+    found: int,
+    u: int,
+) -> bool {
+    exists|k: int|
+        0 <= k < found && all[k].kind == ERROR && #[trigger] all[k].start == engine[u].0
+            && all[k].end == engine[u].1
 }
 
 /// Range `a` of `added` is that of an ECS error kept.
@@ -2053,7 +2061,8 @@ pub(crate) open spec fn hints_kept(hints: Seq<usize>, keep: Seq<bool>, all: Seq<
     &&& forall|a: int|
         0 <= a < hints.len() ==> hints[a] < keep.len() && keep[#[trigger] hints[a] as int]
             && all[hints[a] as int].kind == HINT
-    &&& forall|a: int, b: int| 0 <= a < b < hints.len() ==> #[trigger] hints[a] < #[trigger] hints[b]
+    &&& forall|a: int, b: int|
+        0 <= a < b < hints.len() ==> #[trigger] hints[a] < #[trigger] hints[b]
     &&& forall|k: int|
         0 <= k < keep.len() && keep[k] && (#[trigger] all[k]).kind == HINT ==> exists|a: int|
             0 <= a < hints.len() && #[trigger] hints[a] == k
@@ -2062,7 +2071,8 @@ pub(crate) open spec fn hints_kept(hints: Seq<usize>, keep: Seq<bool>, all: Seq<
 /// `counts` holds how many diagnostics kept have each identity.
 pub(crate) open spec fn counts_kept(counts: Seq<usize>, keep: Seq<bool>, all: Seq<Item>) -> bool {
     &&& counts.len() == all.len()
-    &&& forall|x: int| 0 <= x < counts.len() ==> #[trigger] counts[x] == count(keep, all, x as usize)
+    &&& forall|x: int|
+        0 <= x < counts.len() ==> #[trigger] counts[x] == count(keep, all, x as usize)
 }
 
 /// A diagnostic kept has identity `x` exactly when its count is above zero.
@@ -2104,12 +2114,7 @@ proof fn lemma_blocked_kept(all: Seq<Item>, keep: Seq<bool>, d: Item)
 }
 
 /// One of the engine's errors overlaps `d` exactly when one of their ranges does.
-proof fn lemma_blocked_engine(
-    all: Seq<Item>,
-    found: int,
-    engine: Seq<(u64, u64)>,
-    d: Item,
-)
+proof fn lemma_blocked_engine(all: Seq<Item>, found: int, engine: Seq<(u64, u64)>, d: Item)
     requires
         found <= all.len(),
         forall|u: int| 0 <= u < engine.len() ==> #[trigger] engine_error(engine, all, found, u),
@@ -2117,8 +2122,10 @@ proof fn lemma_blocked_engine(
             0 <= k < found && (#[trigger] all[k]).kind == ERROR ==> exists|u: int|
                 0 <= u < engine.len() && #[trigger] engine[u] == span(all[k]),
     ensures
-        (exists|u: int| 0 <= u < engine.len() && crosses(#[trigger] engine[u], span(d))) == (
-        exists|k: int| 0 <= k < found && #[trigger] blocks(all, k, d)),
+        (exists|u: int| 0 <= u < engine.len() && crosses(#[trigger] engine[u], span(d))) == (exists|
+            k: int,
+        |
+            0 <= k < found && #[trigger] blocks(all, k, d)),
 {
     if exists|u: int| 0 <= u < engine.len() && crosses(#[trigger] engine[u], span(d)) {
         let u = choose|u: int| 0 <= u < engine.len() && crosses(#[trigger] engine[u], span(d));
@@ -2147,8 +2154,10 @@ proof fn lemma_blocked_added(
         keep.len() <= all.len(),
         adds(added, keep, all, found),
     ensures
-        (exists|a: int| 0 <= a < added.len() && crosses(#[trigger] added[a], span(d))) == (
-        exists|k: int| found <= k < keep.len() && keep[k] && #[trigger] blocks(all, k, d)),
+        (exists|a: int| 0 <= a < added.len() && crosses(#[trigger] added[a], span(d))) == (exists|
+            k: int,
+        |
+            found <= k < keep.len() && keep[k] && #[trigger] blocks(all, k, d)),
 {
     if exists|a: int| 0 <= a < added.len() && crosses(#[trigger] added[a], span(d)) {
         let a = choose|a: int| 0 <= a < added.len() && crosses(#[trigger] added[a], span(d));
@@ -2182,10 +2191,11 @@ proof fn lemma_blocked(
         indexes(engine, reach, all, found),
         adds(added, keep, all, found),
     ensures
-        (exists|t: int| 0 <= t < kept(keep).len() && #[trigger] blocks(all, kept(keep)[t], d)) == (
-        (exists|u: int| 0 <= u < engine.len() && crosses(#[trigger] engine[u], span(d))) || (exists|
+        (exists|t: int| 0 <= t < kept(keep).len() && #[trigger] blocks(all, kept(keep)[t], d)) == ((
+        exists|u: int| 0 <= u < engine.len() && crosses(#[trigger] engine[u], span(d))) || (exists|
             a: int,
-        | 0 <= a < added.len() && crosses(#[trigger] added[a], span(d)))),
+        |
+            0 <= a < added.len() && crosses(#[trigger] added[a], span(d)))),
 {
     lemma_blocked_kept(all, keep, d);
     lemma_blocked_engine(all, found, engine, d);
@@ -2195,7 +2205,8 @@ proof fn lemma_blocked(
         if k < found {
             assert(exists|k2: int| 0 <= k2 < found && #[trigger] blocks(all, k2, d));
         } else {
-            assert(exists|k2: int| found <= k2 < keep.len() && keep[k2] && #[trigger] blocks(all, k2, d));
+            assert(exists|k2: int|
+                found <= k2 < keep.len() && keep[k2] && #[trigger] blocks(all, k2, d));
         }
     }
     if exists|k: int| 0 <= k < found && #[trigger] blocks(all, k, d) {
@@ -2314,7 +2325,8 @@ proof fn lemma_insert_members(spans: Seq<(u64, u64)>, q: int, x: (u64, u64))
         forall|b: int|
             0 <= b < spans.insert(q, x).len() ==> #[trigger] spans.insert(q, x)[b] == x || exists|
                 a: int,
-            | 0 <= a < spans.len() && spans.insert(q, x)[b] == #[trigger] spans[a],
+            |
+                0 <= a < spans.len() && spans.insert(q, x)[b] == #[trigger] spans[a],
 {
     spans.insert_ensures(q, x);
     let new = spans.insert(q, x);
@@ -2342,7 +2354,8 @@ proof fn lemma_concat_cross(a: Seq<(u64, u64)>, b: Seq<(u64, u64)>, x: (u64, u64
     ensures
         (exists|t: int| 0 <= t < (a + b).len() && crosses(#[trigger] (a + b)[t], x)) == ((exists|
             t: int,
-        | 0 <= t < a.len() && crosses(#[trigger] a[t], x)) || (exists|t: int|
+        |
+            0 <= t < a.len() && crosses(#[trigger] a[t], x)) || (exists|t: int|
             0 <= t < b.len() && crosses(#[trigger] b[t], x))),
 {
     let c = a + b;
@@ -2365,7 +2378,11 @@ proof fn lemma_concat_cross(a: Seq<(u64, u64)>, b: Seq<(u64, u64)>, x: (u64, u64
 }
 
 /// `more` holds `x` and what `spans` holds, and nothing else.
-pub(crate) open spec fn grows(spans: Seq<(u64, u64)>, more: Seq<(u64, u64)>, x: (u64, u64)) -> bool {
+pub(crate) open spec fn grows(
+    spans: Seq<(u64, u64)>,
+    more: Seq<(u64, u64)>,
+    x: (u64, u64),
+) -> bool {
     &&& exists|b: int| 0 <= b < more.len() && #[trigger] more[b] == x
     &&& forall|a: int|
         0 <= a < spans.len() ==> exists|b: int|
@@ -2453,11 +2470,19 @@ proof fn lemma_adds_keep(
 {
     let next = keep.push(b);
     assert forall|k: int|
-        found <= k < next.len() && next[k] && (#[trigger] all[k]).kind == ERROR implies exists|a: int|
+        found <= k < next.len() && next[k] && (#[trigger] all[k]).kind == ERROR implies exists|
+        a: int,
+    |
         0 <= a < added.len() && #[trigger] added[a] == span(all[k]) by {
         assert(keep[k]);
     }
-    assert forall|a: int| 0 <= a < added.len() implies #[trigger] ecs_error(added, next, all, found, a) by {
+    assert forall|a: int| 0 <= a < added.len() implies #[trigger] ecs_error(
+        added,
+        next,
+        all,
+        found,
+        a,
+    ) by {
         assert(ecs_error(added, keep, all, found, a));
         let k = choose|k: int|
             found <= k < keep.len() && keep[k] && all[k].kind == ERROR && #[trigger] all[k].start
@@ -2485,7 +2510,9 @@ proof fn lemma_adds_error(
     let next = keep.push(true);
     let j = keep.len() as int;
     assert forall|k: int|
-        found <= k < next.len() && next[k] && (#[trigger] all[k]).kind == ERROR implies exists|a: int|
+        found <= k < next.len() && next[k] && (#[trigger] all[k]).kind == ERROR implies exists|
+        a: int,
+    |
         0 <= a < more.len() && #[trigger] more[a] == span(all[k]) by {
         if k < j {
             assert(keep[k]);
@@ -2493,7 +2520,13 @@ proof fn lemma_adds_error(
             assert(exists|b: int| 0 <= b < more.len() && #[trigger] more[b] == added[a]);
         }
     }
-    assert forall|b: int| 0 <= b < more.len() implies #[trigger] ecs_error(more, next, all, found, b) by {
+    assert forall|b: int| 0 <= b < more.len() implies #[trigger] ecs_error(
+        more,
+        next,
+        all,
+        found,
+        b,
+    ) by {
         if more[b] == span(all[j]) {
             assert(next[j] && all[j].kind == ERROR);
             assert(all[j].start == more[b].0);
@@ -2501,8 +2534,8 @@ proof fn lemma_adds_error(
             let a = choose|a: int| 0 <= a < added.len() && more[b] == #[trigger] added[a];
             assert(ecs_error(added, keep, all, found, a));
             let k = choose|k: int|
-                found <= k < keep.len() && keep[k] && all[k].kind == ERROR && #[trigger] all[k].start
-                    == added[a].0 && all[k].end == added[a].1;
+                found <= k < keep.len() && keep[k] && all[k].kind == ERROR
+                    && #[trigger] all[k].start == added[a].0 && all[k].end == added[a].1;
             assert(next[k]);
         }
     }
@@ -2518,8 +2551,8 @@ proof fn lemma_hints_keep(hints: Seq<usize>, keep: Seq<bool>, all: Seq<Item>, b:
         hints_kept(hints, keep.push(b), all),
 {
     let next = keep.push(b);
-    assert forall|a: int| 0 <= a < hints.len() implies hints[a] < next.len() && next[#[trigger] hints[a] as int]
-        && all[hints[a] as int].kind == HINT by {
+    assert forall|a: int| 0 <= a < hints.len() implies hints[a] < next.len()
+        && next[#[trigger] hints[a] as int] && all[hints[a] as int].kind == HINT by {
         assert(keep[hints[a] as int]);
     }
     assert forall|k: int|
@@ -2541,14 +2574,15 @@ proof fn lemma_hints_hint(hints: Seq<usize>, keep: Seq<bool>, all: Seq<Item>)
 {
     let next = keep.push(true);
     let more = hints.push(keep.len() as usize);
-    assert forall|a: int| 0 <= a < more.len() implies more[a] < next.len() && next[#[trigger] more[a] as int]
-        && all[more[a] as int].kind == HINT by {
+    assert forall|a: int| 0 <= a < more.len() implies more[a] < next.len()
+        && next[#[trigger] more[a] as int] && all[more[a] as int].kind == HINT by {
         if a < hints.len() {
             assert(more[a] == hints[a]);
             assert(keep[hints[a] as int]);
         }
     }
-    assert forall|a: int, c: int| 0 <= a < c < more.len() implies #[trigger] more[a] < #[trigger] more[c] by {
+    assert forall|a: int, c: int| 0 <= a < c < more.len() implies #[trigger] more[a]
+        < #[trigger] more[c] by {
         if c < hints.len() {
             assert(hints[a] < hints[c]);
         } else {
@@ -2636,9 +2670,7 @@ pub(crate) open spec fn numbers<K>(entries: Seq<(u8, u64, u64, K)>, ids: Seq<usi
 }
 
 /// The items `merge_kept` reads of `entries`, numbered by `ids`.
-pub(crate) open spec fn items_of<K>(entries: Seq<(u8, u64, u64, K)>, ids: Seq<usize>) -> Seq<
-    Item,
-> {
+pub(crate) open spec fn items_of<K>(entries: Seq<(u8, u64, u64, K)>, ids: Seq<usize>) -> Seq<Item> {
     Seq::new(
         entries.len(),
         |i: int| Item { kind: entries[i].0, id: ids[i], start: entries[i].1, end: entries[i].2 },

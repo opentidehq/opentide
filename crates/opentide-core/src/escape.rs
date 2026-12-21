@@ -256,7 +256,9 @@ pub open spec fn no_bare(t: Escapes, r: Seq<char>) -> bool
 pub proof fn lemma_code_of_index(named: Seq<(char, char)>, c: char)
     ensures
         code_of(named, c) is Some ==> exists|i: int|
-            0 <= i < named.len() && (#[trigger] named[i]).0 == c && code_of(named, c) == Some(named[i].1),
+            0 <= i < named.len() && (#[trigger] named[i]).0 == c && code_of(named, c) == Some(
+                named[i].1,
+            ),
         code_of(named, c) is None ==> forall|i: int|
             0 <= i < named.len() ==> (#[trigger] named[i]).0 != c,
     decreases named.len(),
@@ -363,8 +365,9 @@ pub proof fn lemma_named_by_index_of(named: Seq<(char, char)>, k: char)
         lemma_named_by_index_of(named.skip(1), k);
         if named_by(named.skip(1), k) is Some {
             let i = choose|i: int|
-                0 <= i < named.skip(1).len() && (#[trigger] named.skip(1)[i]).1 == k
-                    && named.skip(1)[i].0 == named_by(named.skip(1), k)->Some_0;
+                0 <= i < named.skip(1).len() && (#[trigger] named.skip(1)[i]).1 == k && named.skip(
+                    1,
+                )[i].0 == named_by(named.skip(1), k)->Some_0;
             assert(named[i + 1] == named.skip(1)[i]);
         }
     }

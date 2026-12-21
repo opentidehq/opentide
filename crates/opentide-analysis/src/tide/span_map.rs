@@ -1012,10 +1012,11 @@ pub open spec fn map_ok(map: Seq<usize>, span: ByteSpan) -> bool {
     // the scalar is a span
     &&& span.start <= span.end
     // every mapped byte is inside the scalar
-    &&& forall|i: int| 0 <= i < map.len() ==> span.start <= #[trigger] map[i] < span.end
+    &&& forall|i: int|
+        0 <= i < map.len() ==> span.start <= #[trigger] map[i]
+            < span.end
     // monotone: a later byte never maps before an earlier one
-    &&& forall|i: int, j: int|
-        0 <= i <= j < map.len() ==> #[trigger] map[i] <= #[trigger] map[j]
+    &&& forall|i: int, j: int| 0 <= i <= j < map.len() ==> #[trigger] map[i] <= #[trigger] map[j]
 }
 
 /// The escapes of a scalar `span`: each is a span inside it, and they are
@@ -1023,8 +1024,8 @@ pub open spec fn map_ok(map: Seq<usize>, span: ByteSpan) -> bool {
 pub open spec fn esc_in(escapes: Seq<ByteSpan>, span: ByteSpan) -> bool {
     // each escape is a span inside the scalar
     &&& forall|i: int|
-        0 <= i < escapes.len() ==> span.start <= (#[trigger] escapes[i]).start
-            <= escapes[i].end <= span.end
+        0 <= i < escapes.len() ==> span.start <= (#[trigger] escapes[i]).start <= escapes[i].end
+            <= span.end
     // escapes: sorted by start and disjoint
     &&& forall|i: int, j: int|
         0 <= i < j < escapes.len() ==> (#[trigger] escapes[i]).end <= (#[trigger] escapes[j]).start
@@ -1034,8 +1035,8 @@ pub open spec fn esc_in(escapes: Seq<ByteSpan>, span: ByteSpan) -> bool {
 /// as a map of well formed escapes says it: the end of the escape `at` is in,
 /// else the one byte `at` is.
 pub open spec fn escape_end_spec(escapes: Seq<ByteSpan>, at: int) -> int {
-    if exists|i: int| 0 <= i < escapes.len() && (#[trigger] escapes[i]).start <= at && at
-        < escapes[i].end {
+    if exists|i: int|
+        0 <= i < escapes.len() && (#[trigger] escapes[i]).start <= at && at < escapes[i].end {
         escapes[choose|i: int|
             0 <= i < escapes.len() && (#[trigger] escapes[i]).start <= at && at
                 < escapes[i].end].end as int
@@ -1053,7 +1054,11 @@ pub open spec fn esc_ok(escapes: Seq<ByteSpan>) -> bool {
 /// What `escape_end` returns, on escapes in order: `escape_end_spec`, or
 /// `at` itself at the largest position.
 pub open spec fn ee(escapes: Seq<ByteSpan>, at: usize) -> int {
-    if at < usize::MAX { escape_end_spec(escapes, at as int) } else { at as int }
+    if at < usize::MAX {
+        escape_end_spec(escapes, at as int)
+    } else {
+        at as int
+    }
 }
 
 /// Escapes in order: each starts where or after the one before it ends.
@@ -1064,18 +1069,30 @@ pub open spec fn escapes_sorted(escapes: Seq<ByteSpan>) -> bool {
 
 /// `at + step`, or `top` when that is past it.
 pub open spec fn bump(at: usize, step: usize, top: usize) -> usize {
-    if at + step > top { top } else { (at + step) as usize }
+    if at + step > top {
+        top
+    } else {
+        (at + step) as usize
+    }
 }
 
 /// `at`, or `top` when it is past it.
 pub open spec fn below(at: usize, top: usize) -> usize {
-    if at > top { top } else { at }
+    if at > top {
+        top
+    } else {
+        at
+    }
 }
 
 /// The text's byte `k` of a push maps `min(k, cap)` bytes past where the
 /// push starts.
 pub open spec fn step_spec(k: int, cap: usize) -> usize {
-    if k < cap { k as usize } else { cap }
+    if k < cap {
+        k as usize
+    } else {
+        cap
+    }
 }
 
 impl ScalarBuf {
@@ -1178,8 +1195,8 @@ pub fn remap(map: &[usize], escapes: &[ByteSpan], host_span: ByteSpan, inner: By
     ensures
         r.start <= r.end,
         map@.len() == 0 ==> r.start == host_span.start,
-        map@.len() > 0 && inner.start >= map@.len() ==> r.start >= map@[map@.len() - 1]
-            && (map@[map@.len() - 1] < usize::MAX ==> r.start > map@[map@.len() - 1]),
+        map@.len() > 0 && inner.start >= map@.len() ==> r.start >= map@[map@.len() - 1] && (
+        map@[map@.len() - 1] < usize::MAX ==> r.start > map@[map@.len() - 1]),
         inner.start < map@.len() ==> r.start == map@[inner.start as int],
         map_wf(map@, escapes@, host_span) ==> {
             &&& host_span.start <= r.start <= r.end <= host_span.end
@@ -1187,21 +1204,44 @@ pub fn remap(map: &[usize], escapes: &[ByteSpan], host_span: ByteSpan, inner: By
                 escapes@,
                 map@[map@.len() - 1],
             )
-            &&& map@.len() > 0 && 0 < inner.end <= map@.len() && inner.start < inner.end ==> r.end
-                as int == ee(escapes@, map@[inner.end - 1])
+            &&& map@.len() > 0 && 0 < inner.end <= map@.len() && inner.start < inner.end
+                ==> r.end as int == ee(escapes@, map@[inner.end - 1])
         },
 {
     let n = map.len();
     if n == 0 {
         let s = host_span.start;
         let e = host_span.end;
-        return ByteSpan { start: s, end: if e < s { s } else { e } };
+        return ByteSpan {
+            start: s,
+            end: if e < s {
+                s
+            } else {
+                e
+            },
+        };
     }
     let after_last = escape_end(escapes, map[n - 1]);
-    let start = if inner.start < n { map[inner.start] } else { after_last };
-    let last_in = if inner.end == 0 { 0 } else { inner.end - 1 };
-    let end = if last_in < n { escape_end(escapes, map[last_in]) } else { after_last };
-    let end = if end < start { start } else { end };
+    let start = if inner.start < n {
+        map[inner.start]
+    } else {
+        after_last
+    };
+    let last_in = if inner.end == 0 {
+        0
+    } else {
+        inner.end - 1
+    };
+    let end = if last_in < n {
+        escape_end(escapes, map[last_in])
+    } else {
+        after_last
+    };
+    let end = if end < start {
+        start
+    } else {
+        end
+    };
     proof {
         if map_wf(map@, escapes@, host_span) {
             let last = (n - 1) as int;
@@ -1225,7 +1265,14 @@ pub fn remap(map: &[usize], escapes: &[ByteSpan], host_span: ByteSpan, inner: By
 
 /// `e` from `first` on: its start moved up to `first` when it is before it.
 pub open spec fn clip(e: ByteSpan, first: usize) -> ByteSpan {
-    ByteSpan { start: if e.start < first { first } else { e.start }, end: e.end }
+    ByteSpan {
+        start: if e.start < first {
+            first
+        } else {
+            e.start
+        },
+        end: e.end,
+    }
 }
 
 /// Each of `kept` is `clip` of one of the first `upto` of `all` that ends
@@ -1239,8 +1286,8 @@ pub open spec fn kept_from(
 ) -> bool {
     &&& src.len() == kept.len()
     &&& forall|a: int|
-        0 <= a < kept.len() ==> 0 <= #[trigger] src[a] < upto && all[src[a]].end > first
-            && kept[a] == clip(all[src[a]], first)
+        0 <= a < kept.len() ==> 0 <= #[trigger] src[a] < upto && all[src[a]].end > first && kept[a]
+            == clip(all[src[a]], first)
 }
 
 /// Each of the first `upto` of `all` that ends after `first` is kept:
@@ -1305,13 +1352,15 @@ proof fn lemma_kept_ee(
 {
     let pi = p as int;
     if held(all, pi) {
-        let cb = choose|b: int| 0 <= b < all.len() && (#[trigger] all[b]).start <= pi && pi < all[b].end;
+        let cb = choose|b: int|
+            0 <= b < all.len() && (#[trigger] all[b]).start <= pi && pi < all[b].end;
         lemma_held_unique(all, pi, cb);
         let a = dst[cb];
         assert(kept[a] == clip(all[cb], first));
         lemma_held_unique(kept, pi, a);
     } else if held(kept, pi) {
-        let ca = choose|i: int| 0 <= i < kept.len() && (#[trigger] kept[i]).start <= pi && pi < kept[i].end;
+        let ca = choose|i: int|
+            0 <= i < kept.len() && (#[trigger] kept[i]).start <= pi && pi < kept[i].end;
         let b2 = src[ca];
         assert(all[b2].start <= pi && pi < all[b2].end);
         assert(held(all, pi));
@@ -1320,7 +1369,11 @@ proof fn lemma_kept_ee(
 
 /// `clamp_pos`, in a contract.
 pub open spec fn clamp_spec(at: usize) -> usize {
-    if at > MAX_POS { MAX_POS } else { at }
+    if at > MAX_POS {
+        MAX_POS
+    } else {
+        at
+    }
 }
 
 /// The UTF-8 length of `c`.

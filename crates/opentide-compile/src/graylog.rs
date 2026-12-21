@@ -1031,7 +1031,8 @@ proof fn lemma_capped_push(mapped: Seq<char>, m: char)
 /// A list of tags with none twice, each a tag a definition takes.
 pub open spec fn tags_ok(tags: Seq<String>) -> bool {
     &&& forall|i: int| 0 <= i < tags.len() ==> tag_ok(#[trigger] tags[i]@)
-    &&& forall|i: int, j: int| 0 <= i < j < tags.len() ==> (#[trigger] tags[i])@ != (#[trigger] tags[j])@
+    &&& forall|i: int, j: int|
+        0 <= i < j < tags.len() ==> (#[trigger] tags[i])@ != (#[trigger] tags[j])@
 }
 
 /// Whether `tags` holds a tag whose text is `text`.
@@ -1054,8 +1055,8 @@ proof fn lemma_push_ok(tags: Seq<String>, tag: String)
             assert(after[i] == tags[i]);
         }
     }
-    assert forall|i: int, j: int| 0 <= i < j < after.len() implies (#[trigger] after[i])@
-        != (#[trigger] after[j])@ by {
+    assert forall|i: int, j: int| 0 <= i < j < after.len() implies (#[trigger] after[i])@ != (
+    #[trigger] after[j])@ by {
         if j < tags.len() {
             assert(after[i] == tags[i] && after[j] == tags[j]);
         } else {

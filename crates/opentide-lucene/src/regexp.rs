@@ -5053,8 +5053,9 @@ fn finish_state(ts: &mut [Edge], Ghost(n): Ghost<int>) -> (r: Vec<Edge>)
             assert(unsorted.to_multiset().count(merged@[k]) > 0);
             assert(unsorted.contains(merged@[k]));
         }
-        assert forall|k: int, l: int| #![trigger merged@[k], merged@[l]] 0 <= k < l < merged@.len()
-            implies merged@[k].0 <= merged@[l].0 by {
+        assert forall|k: int, l: int|
+            #![trigger merged@[k], merged@[l]]
+            0 <= k < l < merged@.len() implies merged@[k].0 <= merged@[l].0 by {
             assert(vstd::std_specs::slice::cmp_le(merged@[k], merged@[l]));
         }
     }
@@ -5128,15 +5129,20 @@ spec fn merge_set(c: Seq<usize>) -> bool {
 
 /// `stack`'s entries: states on the path, none visited, each at most its
 /// transitions in, all distinct.
-spec fn walk(a: &Automaton, stack: Seq<(usize, usize)>, path: Seq<bool>, visited: Seq<bool>) ->
-    bool {
+spec fn walk(
+    a: &Automaton,
+    stack: Seq<(usize, usize)>,
+    path: Seq<bool>,
+    visited: Seq<bool>,
+) -> bool {
     &&& forall|j: int| 0 <= j < stack.len() ==> (#[trigger] stack[j]).0 < a.trans.len()
-    &&& forall|j: int| 0 <= j < stack.len() ==> (#[trigger] stack[j]).1 <= a.trans[stack[j].0 as
-        int].len()
+    &&& forall|j: int|
+        0 <= j < stack.len() ==> (#[trigger] stack[j]).1 <= a.trans[stack[j].0 as int].len()
     &&& forall|j: int| 0 <= j < stack.len() ==> path[(#[trigger] stack[j]).0 as int]
     &&& forall|j: int| 0 <= j < stack.len() ==> !visited[(#[trigger] stack[j]).0 as int]
-    &&& forall|j: int, k: int| #![trigger stack[j], stack[k]] 0 <= j < k < stack.len() ==>
-        stack[j].0 != stack[k].0
+    &&& forall|j: int, k: int|
+        #![trigger stack[j], stack[k]]
+        0 <= j < k < stack.len() ==> stack[j].0 != stack[k].0
 }
 
 /// What is left of the top state's transitions.
@@ -5147,7 +5153,6 @@ spec fn left(a: &Automaton, stack: Seq<(usize, usize)>) -> int {
         0
     }
 }
-
 
 /// How many states `list[..k]` has together.
 spec fn states(list: Seq<Automaton>, k: int) -> int
@@ -5173,7 +5178,6 @@ proof fn lemma_states_mono(list: Seq<Automaton>, j: int, k: int)
     }
 }
 
-
 /// `ts` tiles the code points below `hi`: empty when `hi` is 0, else from
 /// the first code point to `hi - 1`, each interval right after the one
 /// before.
@@ -5190,7 +5194,6 @@ spec fn pair_ok(p: (usize, usize, usize), n1: int, n2: int, m: int) -> bool {
     &&& (p.1 as int) < n2
     &&& (p.2 as int) < m
 }
-
 
 /// A transition's end point in `determinize`: the code point, the
 /// destination, and `1` where it opens or `-1` right after it closes.
@@ -5245,14 +5248,16 @@ fn sort_points(points: &mut [Point], Ghost(n): Ghost<int>)
             assert(before.to_multiset().count(points@[k]) > 0);
             assert(before.contains(points@[k]));
         }
-        assert forall|k: int, l: int| #![trigger points@[k], points@[l]] 0 <= k < l < points@.len()
-            implies points@[k].0 <= points@[l].0 by {
+        assert forall|k: int, l: int|
+            #![trigger points@[k], points@[l]]
+            0 <= k < l < points@.len() implies points@[k].0 <= points@[l].0 by {
             let (x, y) = (points@[k], points@[l]);
             assert(key.ensures((&x,), x.0));
             assert(key.ensures((&y,), y.0));
             assert(vstd::std_specs::slice::key_le(key, x, y));
         }
-    };
+    }
+    ;
 }
 
 /// The queued state sets, each with its state of the determinized
@@ -5352,15 +5357,14 @@ fn determinize(a: Automaton, limit: u64, work: &mut u64) -> (r: Result<Automaton
                 out.ok(),
                 out.accept.len() >= 1,
                 (r as int) < out.accept.len(),
-                forall|t: int| 0 <= t < out.trans.len() && t != r ==> deterministic(
-                    #[trigger] out.trans[t]@,
-                ),
+                forall|t: int|
+                    0 <= t < out.trans.len() && t != r ==> deterministic(#[trigger] out.trans[t]@),
                 deterministic(out.trans[r as int]@),
                 out.trans[r as int]@.len() > 0 ==> (out.trans[r as int]@.last().1 as int) < last,
                 queue_ok(queue@, out.trans@, n as int),
                 forall|j: int| 0 <= j < queue@.len() ==> (#[trigger] queue@[j]).1 != r,
-                forall|k: Vec<usize>| #[trigger] ids@.contains_key(k) ==> ids@[k] <
-                    out.accept.len(),
+                forall|k: Vec<usize>| #[trigger]
+                    ids@.contains_key(k) ==> ids@[k] < out.accept.len(),
                 counts.len() == n,
                 ascending(open@),
                 below_n(open@, n as int),
@@ -5394,13 +5398,13 @@ fn determinize(a: Automaton, limit: u64, work: &mut u64) -> (r: Result<Automaton
                         let ghost qb = queue@;
                         queue.push_back((target, q));
                         proof {
-                            assert forall|t: int| 0 <= t < before.len() implies
-                                #[trigger] out.trans[t]@
+                            assert forall|t: int|
+                                0 <= t < before.len() implies #[trigger] out.trans[t]@
                                 == before[t]@ by {}
                             let qq = queue@;
-                            assert forall|j: int, k: int| #![trigger qq[j], qq[k]] 0 <= j < k <
-                                qq.len()
-                                implies qq[j].1 != qq[k].1 by {
+                            assert forall|j: int, k: int|
+                                #![trigger qq[j], qq[k]]
+                                0 <= j < k < qq.len() implies qq[j].1 != qq[k].1 by {
                                 if k == qq.len() - 1 {
                                     assert(qq[j] == qb[j]);
                                 }
@@ -5418,10 +5422,11 @@ fn determinize(a: Automaton, limit: u64, work: &mut u64) -> (r: Result<Automaton
                 let ghost before = out.trans@;
                 out.add(r, q, last as u32, (point - 1) as u32, work);
                 proof {
-                    assert forall|t: int| 0 <= t < out.trans.len() && t != r implies
-                        #[trigger] out.trans[t]@
+                    assert forall|t: int|
+                        0 <= t < out.trans.len() && t != r implies #[trigger] out.trans[t]@
                         == before[t]@ by {}
-                };
+                }
+                ;
             }
             i = apply(&points, i, &mut counts, &mut open);
             last = point;

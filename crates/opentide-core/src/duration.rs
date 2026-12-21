@@ -1378,9 +1378,7 @@ pub open spec fn part_value(part: Option<Seq<char>>) -> u128 {
 /// The saturating fold of days, hours, minutes and seconds into seconds:
 /// each product and sum saturates at `u128::MAX`.
 pub open spec fn fold(d: u128, h: u128, m: u128, s: u128) -> u128 {
-    clamp(
-        clamp(clamp(clamp(clamp(clamp(d * 24) + h) * 60) + m) * 60) + s,
-    )
+    clamp(clamp(clamp(clamp(clamp(clamp(d * 24) + h) * 60) + m) * 60) + s)
 }
 
 /// What [`duration_seconds`] returns for `value`.
@@ -1529,9 +1527,7 @@ pub open spec fn iso_step(s: IsoRun, c: char, weeks: bool, any_case: bool) -> Op
 }
 
 /// `s` after every character of `text`.
-pub open spec fn iso_from(s: IsoRun, text: Seq<char>, weeks: bool, any_case: bool) -> Option<
-    IsoRun,
->
+pub open spec fn iso_from(s: IsoRun, text: Seq<char>, weeks: bool, any_case: bool) -> Option<IsoRun>
     decreases text.len(),
 {
     if text.len() == 0 {
@@ -1640,33 +1636,36 @@ pub open spec fn unit_index(units: Seq<(char, u64)>, c: char, any_case: bool, fr
 /// unit (not before one already used, and not with no digits before it)
 /// completes it, adding its amount times the unit's seconds; anything else
 /// is not a run.
-pub open spec fn run_step(run: Run, c: char, units: Seq<(char, u64)>, any_case: bool) -> Option<Run> {
+pub open spec fn run_step(run: Run, c: char, units: Seq<(char, u64)>, any_case: bool) -> Option<
+    Run,
+> {
     if '0' <= c && c <= '9' {
-        Some(Run {
-            amount: run.amount * 10 + (c as nat - '0' as nat) as nat,
-            digits: true,
-            ..run
-        })
+        Some(Run { amount: run.amount * 10 + (c as nat - '0' as nat) as nat, digits: true, ..run })
     } else if !run.digits {
         None
     } else {
         match unit_index(units, c, any_case, run.next) {
             None => None,
-            Some(at) => Some(Run {
-                total: (run.total + run.amount * units[at as int].1) as nat,
-                amount: 0,
-                digits: false,
-                next: at + 1,
-                any: true,
-            }),
+            Some(at) => Some(
+                Run {
+                    total: (run.total + run.amount * units[at as int].1) as nat,
+                    amount: 0,
+                    digits: false,
+                    next: at + 1,
+                    any: true,
+                },
+            ),
         }
     }
 }
 
 /// `run` after every character of `text`, `None` once one cannot come next.
-pub open spec fn run_from(run: Run, text: Seq<char>, units: Seq<(char, u64)>, any_case: bool) -> Option<
-    Run,
->
+pub open spec fn run_from(
+    run: Run,
+    text: Seq<char>,
+    units: Seq<(char, u64)>,
+    any_case: bool,
+) -> Option<Run>
     decreases text.len(),
 {
     if text.len() == 0 {
@@ -1714,7 +1713,6 @@ impl Reader {
 // ---------------------------------------------------------------------------
 // Sentinel's durations written and read back (#2947)
 // ---------------------------------------------------------------------------
-
 /// `n` as two digits, `n` below 100.
 pub open spec fn pad2(n: nat) -> Seq<char> {
     seq![digit_char((n / 10) as u8), digit_char((n % 10) as u8)]
@@ -1928,8 +1926,16 @@ proof fn lemma_sentinel_time(st: IsoRun, days: nat, hours: nat, minutes: nat, se
     lemma_pad2(seconds);
     let wh = days > 0 || hours > 0;
     let wm = wh || minutes > 0;
-    let hp = if wh { pad2(hours).push('H') } else { Seq::empty() };
-    let mp = if wm { pad2(minutes).push('M') } else { Seq::empty() };
+    let hp = if wh {
+        pad2(hours).push('H')
+    } else {
+        Seq::empty()
+    };
+    let mp = if wm {
+        pad2(minutes).push('M')
+    } else {
+        Seq::empty()
+    };
     let sp = pad2(seconds).push('S');
     let s1 = IsoRun { run: Run { next: 0, ..st.run }, time: true, ends_t: true };
     assert(unit_is('T', 'T', true));
@@ -2000,12 +2006,22 @@ proof fn lemma_sentinel_time(st: IsoRun, days: nat, hours: nat, minutes: nat, se
     assert(iso_units(true, true)[2].1 == 1u64);
     assert(dec(pad2(seconds)) == seconds);
     let done = IsoRun {
-        run: Run { total: (s3.run.total + seconds * 1) as nat, amount: 0, digits: false, next: 3, any: true },
+        run: Run {
+            total: (s3.run.total + seconds * 1) as nat,
+            amount: 0,
+            digits: false,
+            next: 3,
+            any: true,
+        },
         time: true,
         ends_t: false,
     };
     assert(iso_from(s3, sp, true, true) == Some(done));
-    assert(s3.run.total == st.run.total + (if wh { hours * 3600 } else { 0 }) + (if wm {
+    assert(s3.run.total == st.run.total + (if wh {
+        hours * 3600
+    } else {
+        0
+    }) + (if wm {
         minutes * 60
     } else {
         0
@@ -2124,7 +2140,6 @@ pub proof fn lemma_sentinel_const_round_trip(seconds: u64)
 // ---------------------------------------------------------------------------
 // Elastic's durations written and read back (#2947)
 // ---------------------------------------------------------------------------
-
 /// The shorthand unit (a position in `shorthand_units`) Elastic writes
 /// `total` seconds in: the largest that holds it exactly, `s` for none.
 pub open spec fn exact_unit(total: nat) -> nat {
@@ -2285,7 +2300,6 @@ pub proof fn lemma_elastic_round_trip(total: nat)
 // ---------------------------------------------------------------------------
 // Whole numbers, Defender's schedule, EQL's `maxspan` (#2607)
 // ---------------------------------------------------------------------------
-
 /// `str::parse::<u64>`'s grammar: an optional `+`, then one or more ASCII
 /// digits whose number fits a `u64`.
 pub open spec fn parse_u64_spec(s: Seq<char>) -> Option<u64> {
@@ -2426,7 +2440,9 @@ pub open spec fn import_spec(iso: Seq<char>) -> Option<Schedule> {
 /// The seconds an ISO 8601 duration of one part states: `PT<n>S`, `PT<n>M`,
 /// `PT<n>H` or `P<n>D`, `n` any run of digits.
 pub open spec fn iso_seconds(iso: Seq<char>) -> Option<int> {
-    if iso.len() >= 3 && iso[0] == 'P' && iso[1] == 'T' && is_digits(iso.subrange(2, iso.len() - 1)) {
+    if iso.len() >= 3 && iso[0] == 'P' && iso[1] == 'T' && is_digits(
+        iso.subrange(2, iso.len() - 1),
+    ) {
         let n = dec(iso.subrange(2, iso.len() - 1)) as int;
         let unit = iso.last();
         if unit == 'S' {

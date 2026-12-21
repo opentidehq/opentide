@@ -15,7 +15,6 @@ use vstd::utf8::{
 
 verus! {
 
-
 /// The byte offset of the `k`th character of `t`.
 pub(crate) open spec fn off(t: Seq<char>, k: int) -> int {
     encode_utf8(t.take(k)).len() as int

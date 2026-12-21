@@ -202,19 +202,23 @@ fn push(
         let ghost before = out@;
         out.push(TemplateToken { start, end, class });
         proof {
-            assert forall|k: int| 0 <= k < out@.len() implies in_text(#[trigger] out@[k], bytes) by {
+            assert forall|k: int| 0 <= k < out@.len() implies in_text(
+                #[trigger] out@[k],
+                bytes,
+            ) by {
                 if k < before.len() {
                     assert(out@[k] == before[k]);
                 }
             }
-            assert forall|k: int| 0 <= k < out@.len() - 1 implies #[trigger] out@[k].end
-                <= out@[k + 1].start by {
+            assert forall|k: int| 0 <= k < out@.len() - 1 implies #[trigger] out@[k].end <= out@[k
+                + 1].start by {
                 assert(out@[k] == before[k]);
                 if k + 1 < before.len() {
                     assert(out@[k + 1] == before[k + 1]);
                 }
             }
-        };
+        }
+        ;
     }
 }
 
@@ -332,9 +336,8 @@ fn find_byte(bytes: &[u8], from: usize, to: usize, byte: u8, reads: &mut Ghost<i
 
 /// The first run of `width` closing braces inside `from..to`. Reads at most four bytes for each
 /// position it tries.
-fn find_close(bytes: &[u8], from: usize, to: usize, width: usize, reads: &mut Ghost<int>) -> (r: Option<
-    usize,
->)
+fn find_close(bytes: &[u8], from: usize, to: usize, width: usize, reads: &mut Ghost<int>) -> (r:
+    Option<usize>)
     requires
         to <= bytes@.len(),
         1 <= width <= 4,
@@ -370,7 +373,14 @@ fn find_close(bytes: &[u8], from: usize, to: usize, width: usize, reads: &mut Gh
             k += 1;
         }
         // The read that stopped the run, when there is one.
-        *reads = Ghost(reads@ + if k < width { 1int } else { 0int });
+        *reads =
+        Ghost(
+            reads@ + if k < width {
+                1int
+            } else {
+                0int
+            },
+        );
         if k == width {
             return Some(i);
         }
@@ -668,8 +678,7 @@ pub fn tokens(text: &str) -> (out: Vec<TemplateToken>)
 #[verifier::rlimit(200)]
 fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
     ensures
-        forall|k: int|
-            0 <= k < r.0@.len() ==> in_text(#[trigger] r.0@[k], text.spec_bytes()),
+        forall|k: int| 0 <= k < r.0@.len() ==> in_text(#[trigger] r.0@[k], text.spec_bytes()),
         sorted_disjoint(spans(r.0@)),
         r.1@ <= 40 * (text.spec_bytes().len() as int) + 10,
 {
@@ -763,6 +772,7 @@ fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
         }
         // `{{{{` opens a raw tag, `{{{` an unescaped variable; any other run is a tag whose first
         // two braces are the open.
+
         let mut width = 2;
         let ghost mut width_reads: int = 0;
         while width < 4 && open + width < len && bytes[open + width] == b'{'
@@ -790,7 +800,8 @@ fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
         if !(searched && body_start <= newline) {
             let ghost old_newline = newline;
             let ghost was_searched = searched;
-            newline = match find_byte(bytes, body_start, bytes.len(), b'\n', &mut line) {
+            newline =
+            match find_byte(bytes, body_start, bytes.len(), b'\n', &mut line) {
                 Some(n) => n,
                 None => bytes.len(),
             };
@@ -802,7 +813,8 @@ fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
                 } else {
                     0
                 } + (newline - body_start) + 1);
-            };
+            }
+            ;
         }
         let line_end = newline;
         proof {
@@ -859,7 +871,8 @@ fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
                             proof {
                                 dead_from = searched_from;
                                 raw_reads = scan@;
-                            };
+                            }
+                            ;
                         },
                     }
                     scan = Ghost(0);

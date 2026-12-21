@@ -1151,8 +1151,8 @@ pub(crate) proof fn lemma_letter_escapes()
     assert(crate::ecs::unq_value(upper, 6, 0) =~= Seq::<u8>::empty());
     assert(crate::ecs::unq_wild(upper, 6, 0) == false);
     assert forall|letter: u8|
-        (letter == 116u8 || letter == 114u8 || letter == 110u8)
-            implies crate::ecs::quoted_value_from(seq![92u8, 92u8, letter], 0) == seq![
+        (letter == 116u8 || letter == 114u8 || letter
+            == 110u8) implies crate::ecs::quoted_value_from(seq![92u8, 92u8, letter], 0) == seq![
         92u8,
         letter,
     ] by {

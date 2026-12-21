@@ -1247,13 +1247,17 @@ verus! {
 // inside a longer character, so a byte at a time reads what a character at a
 // time did (a backslash takes the whole next character: the bytes of a longer
 // one are never a delimiter, a line feed or a backslash).
-
 /// The scan of a string or a regular expression's body from `i`, with `d`
 /// the closing delimiter: `(true, the delimiter's index)`; a line feed or the
 /// end of the text stops it (`(false, where)`); a backslash takes the next
 /// character, but a line feed, which stops it there.
 pub open spec fn lp(b: Seq<u8>, d: u8, i: int) -> (bool, int)
-    decreases if 0 <= i < b.len() { b.len() - i + 1 } else { 0 },
+    decreases
+            if 0 <= i < b.len() {
+                b.len() - i + 1
+            } else {
+                0
+            },
 {
     if i < 0 || i >= b.len() {
         (false, b.len() as int)
@@ -1278,7 +1282,11 @@ pub open spec fn lp(b: Seq<u8>, d: u8, i: int) -> (bool, int)
 /// string ends (after its closing quote), or where it stopped.
 pub open spec fn str_ref(b: Seq<u8>, m: int) -> (bool, int) {
     let r = lp(b, 0x22u8, m);
-    if r.0 { (true, r.1 + 1) } else { r }
+    if r.0 {
+        (true, r.1 + 1)
+    } else {
+        r
+    }
 }
 
 /// The regular expression scan, with no memo, after an opening `/` at
@@ -1288,7 +1296,11 @@ pub open spec fn rx_ref(b: Seq<u8>, m: int) -> (bool, int) {
         (false, m)
     } else {
         let r = lp(b, 0x2Fu8, m);
-        if r.0 { (true, r.1 + 1) } else { r }
+        if r.0 {
+            (true, r.1 + 1)
+        } else {
+            r
+        }
     }
 }
 
@@ -1296,7 +1308,12 @@ pub open spec fn rx_ref(b: Seq<u8>, m: int) -> (bool, int) {
 /// toolkit's quote scanner reads them (#2911): a line feed stops them where
 /// it stands, and a backslash takes any byte but a line feed.
 pub open spec fn body_rule(d: u8) -> QuoteRule {
-    QuoteRule { delim: d, escape: Escape::Backslash, stops: ByteSet(0x400), unescaped: ByteSet(0x400) }
+    QuoteRule {
+        delim: d,
+        escape: Escape::Backslash,
+        stops: ByteSet(0x400),
+        unescaped: ByteSet(0x400),
+    }
 }
 
 /// The rules are ones the kernel scans by, and their sets hold a line feed
@@ -1377,10 +1394,8 @@ pub open spec fn covered(len: int, m: int, from: usize, stop: usize) -> bool {
 /// The same for block comments, from after any `/*`.
 pub open spec fn memo_blk(b: Seq<u8>, from: usize, stop: usize) -> bool {
     forall|k: int|
-        0 <= k <= b.len() && #[trigger] covered(b.len() as int, k, from, stop) ==> blk_ref(
-            b,
-            k,
-        ).0 == false
+        0 <= k <= b.len() && #[trigger] covered(b.len() as int, k, from, stop) ==> blk_ref(b, k).0
+            == false
 }
 
 /// No `*/` from `j` is none from any later `k`.
@@ -1407,8 +1422,12 @@ proof fn lemma_memo_blk(b: Seq<u8>, m: int)
         memo_blk(b, (b.len() - m) as usize, 0),
 {
     assert forall|k: int|
-        0 <= k <= b.len() && #[trigger] covered(b.len() as int, k, (b.len() - m) as usize, 0)
-            implies blk_ref(b, k).0 == false by {
+        0 <= k <= b.len() && #[trigger] covered(
+            b.len() as int,
+            k,
+            (b.len() - m) as usize,
+            0,
+        ) implies blk_ref(b, k).0 == false by {
         lemma_no_star_slash(b, m, k);
     }
 }

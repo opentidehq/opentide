@@ -1881,7 +1881,6 @@ closed spec fn stack_ok(s: Seq<Frame>) -> bool {
     forall|k: int| 0 <= k < s.len() ==> frame_ok(#[trigger] s[k])
 }
 
-
 /// What the strict reader writes for a piece of the pattern, and nothing else (a piece it
 /// sets a flag group aside after, `(?i)`, is written late: `renders` in the parent module):
 /// - a literal character as `lit_code` of it (`a` as itself, `[` as `\x{5B}`), and an escape
@@ -1931,10 +1930,11 @@ pub open spec fn lit_code(v: nat) -> Seq<char> {
 /// value), or `\x41`, `\x{263A}` (whose value is held by the differential tests, not by the
 /// proof).
 pub open spec fn lit_escape(piece: Seq<char>, code: nat) -> bool {
-    ||| piece.len() == 2 && piece[0] == '\\' && code == piece[1] as u32 as nat
-        && (piece[1] as u32) < 128 && !is_alnum(piece[1])
-    ||| piece.len() == 2 && piece[0] == '\\' && ctrl_escape_char(piece[1]) && code
-        == control_code(piece[1])
+    ||| piece.len() == 2 && piece[0] == '\\' && code == piece[1] as u32 as nat && (piece[1] as u32)
+        < 128 && !is_alnum(piece[1])
+    ||| piece.len() == 2 && piece[0] == '\\' && ctrl_escape_char(piece[1]) && code == control_code(
+        piece[1],
+    )
     ||| is_octal_escape(piece) && code == octal(piece.drop_first())
     ||| piece.len() >= 4 && piece[0] == '\\' && piece[1] == 'x'
 }
@@ -2023,9 +2023,9 @@ pub open spec fn count_shape(lo: Seq<char>, hi: Seq<char>, comma: bool) -> Seq<c
 
 /// `s` is `{n}`, `{n,}` or `{n,m}`: digits, an optional comma and digits.
 pub open spec fn count_core(s: Seq<char>) -> bool {
-    exists|lo: Seq<char>, hi: Seq<char>, comma: bool|
-        #[trigger] count_shape(lo, hi, comma) == s && lo.len() >= 1 && all_digits(lo)
-            && all_digits(hi) && (comma || hi.len() == 0)
+    exists|lo: Seq<char>, hi: Seq<char>, comma: bool| #[trigger]
+        count_shape(lo, hi, comma) == s && lo.len() >= 1 && all_digits(lo) && all_digits(hi) && (
+        comma || hi.len() == 0)
 }
 
 /// The text of a counted repetition: `{n}`, `{n,}` or `{n,m}`, and an optional lazy `?`.
@@ -2181,9 +2181,9 @@ pub open spec fn prop_out(pc: char, name: Seq<char>) -> Seq<char> {
 /// A property `piece` (`\pL`, `\p{Greek}`, `\p{^Lu}`) written as `\p{name}` or `\P{name}`, `name`
 /// a name of letters and `_`.
 pub open spec fn prop_piece(piece: Seq<char>, out: Seq<char>) -> bool {
-    exists|pc: char, name: Seq<char>|
-        #[trigger] prop_out(pc, name) == out && (pc == 'p' || pc == 'P') && name.len() >= 1
-            && all_names(name) && prop_name(piece, name)
+    exists|pc: char, name: Seq<char>| #[trigger]
+        prop_out(pc, name) == out && (pc == 'p' || pc == 'P') && name.len() >= 1 && all_names(name)
+            && prop_name(piece, name)
 }
 
 /// Flag groups the strict reader set aside, written after the last piece it wrote.
@@ -2199,8 +2199,8 @@ proof fn lemma_flush(chars: Seq<char>, i: int, out: Seq<char>, post: Seq<char>)
     if post.len() == 0 {
         assert(out + post =~= out);
     } else {
-        let (ps, os) = choose|ps: Seq<Seq<char>>, os: Seq<Seq<char>>|
-            #[trigger] rewritten_by(None, ps, os, chars.take(i), out);
+        let (ps, os) = choose|ps: Seq<Seq<char>>, os: Seq<Seq<char>>| #[trigger]
+            rewritten_by(None, ps, os, chars.take(i), out);
         assert(ps.len() > 0) by {
             if ps.len() == 0 {
                 assert(concat(ps) =~= Seq::<char>::empty());
@@ -2248,7 +2248,6 @@ proof fn lemma_flush(chars: Seq<char>, i: int, out: Seq<char>, post: Seq<char>)
 // where `read` accepts, one step at a time (`step`), so the twin's answer for a pattern `read`
 // refuses is never used. `products_ok` and `balanced` are what the twin finds; the theorem is
 // that `read` accepting a pattern implies both.
-
 /// The frame the pattern, and every group, starts in.
 closed spec fn frame0() -> Frame {
     Frame { operand: false, repeated: false, from: 0, last: 1, widest: 1 }
@@ -2383,8 +2382,8 @@ closed spec fn esc_end(chars: Seq<char>, i: int) -> int {
 /// Whether the escape at `i` is a class or a property, which a range cannot start from.
 closed spec fn esc_written(chars: Seq<char>, i: int) -> bool {
     i + 1 < chars.len() && (chars[i + 1] == 'd' || chars[i + 1] == 'D' || chars[i + 1] == 's'
-        || chars[i + 1] == 'S' || chars[i + 1] == 'w' || chars[i + 1] == 'W' || chars[i + 1]
-        == 'p' || chars[i + 1] == 'P')
+        || chars[i + 1] == 'S' || chars[i + 1] == 'w' || chars[i + 1] == 'W' || chars[i + 1] == 'p'
+        || chars[i + 1] == 'P')
 }
 
 /// The index after the class whose items start at `at` (`first`: no item read yet, so a `]` is
@@ -2469,11 +2468,14 @@ closed spec fn quote_step(chars: Seq<char>, i: int, cur: Frame) -> (int, Frame) 
     } else {
         chars.len() as int
     };
-    (j, if end > i + 2 {
-        atomed(cur)
-    } else {
-        Frame { repeated: false, ..cur }
-    })
+    (
+        j,
+        if end > i + 2 {
+            atomed(cur)
+        } else {
+            Frame { repeated: false, ..cur }
+        },
+    )
 }
 
 /// The index after the repetition operator at `i` (`*`, `+`, `?` and a lazy `?`), and the frame
@@ -2865,7 +2867,13 @@ proof fn lemma_scan_step(
     requires
         0 <= i < chars.len(),
         i < j <= chars.len(),
-        step(chars, i, cur, stack) == (Step { j, cur: cur2, stack: stack2, big: false, stray: false }),
+        step(chars, i, cur, stack) == (Step {
+            j,
+            cur: cur2,
+            stack: stack2,
+            big: false,
+            stray: false,
+        }),
     ensures
         scan(chars, i, cur, stack, false, false) == scan(chars, j, cur2, stack2, false, false),
 {

@@ -925,10 +925,13 @@ verus! {
 // ---------------------------------------------------------------------------
 // The edit distance and its lower bound (#2609)
 // ---------------------------------------------------------------------------
-
 /// The smaller of `m` and `n`.
 pub open spec fn least(m: int, n: int) -> int {
-    if m <= n { m } else { n }
+    if m <= n {
+        m
+    } else {
+        n
+    }
 }
 
 /// The optimal string alignment distance from `a` to `b`, as `strsim`'s
@@ -948,10 +951,14 @@ pub open spec fn osa(a: Seq<char>, b: Seq<char>) -> int
         let y = b.drop_last();
         let edit = least(
             least(osa(x, b) + 1, osa(a, y) + 1),
-            osa(x, y) + if a.last() == b.last() { 0int } else { 1int },
+            osa(x, y) + if a.last() == b.last() {
+                0int
+            } else {
+                1int
+            },
         );
-        if a.len() >= 2 && b.len() >= 2 && a.last() != b.last() && a.last() == y.last()
-            && x.last() == b.last() {
+        if a.len() >= 2 && b.len() >= 2 && a.last() != b.last() && a.last() == y.last() && x.last()
+            == b.last() {
             least(edit, osa(x.drop_last(), y.drop_last()) + 1)
         } else {
             edit
@@ -967,10 +974,11 @@ pub open spec fn shared_len(m: Multiset<char>, n: Multiset<char>) -> int {
 /// The bag distance from `a` to `b`: the characters one has that the other
 /// lacks, counting repeats, whichever of the two counts is more.
 pub open spec fn bag(a: Seq<char>, b: Seq<char>) -> int {
-    (if a.len() >= b.len() { a.len() as int } else { b.len() as int }) - shared_len(
-        a.to_multiset(),
-        b.to_multiset(),
-    )
+    (if a.len() >= b.len() {
+        a.len() as int
+    } else {
+        b.len() as int
+    }) - shared_len(a.to_multiset(), b.to_multiset())
 }
 
 /// `x` and `y` are what is left of `a` and `b` around a prefix and a suffix
@@ -1032,7 +1040,10 @@ proof fn lemma_shared_both(m: Multiset<char>, n: Multiset<char>, c: char)
     let i = m.intersection_with(n);
     let j = m.insert(c).intersection_with(n.insert(c));
     assert forall|v: char| #[trigger] j.count(v) == i.insert(c).count(v) by {
-        assert(j.count(v) == vstd::math::min(m.insert(c).count(v) as int, n.insert(c).count(v) as int));
+        assert(j.count(v) == vstd::math::min(
+            m.insert(c).count(v) as int,
+            n.insert(c).count(v) as int,
+        ));
         assert(i.count(v) == vstd::math::min(m.count(v) as int, n.count(v) as int));
     }
     assert(j =~= i.insert(c));
@@ -1096,8 +1107,11 @@ pub proof fn lemma_bag_le_osa(a: Seq<char>, b: Seq<char>)
         lemma_shared_both(x2m, y2m, u);
         lemma_shared_both(x2m.insert(u), y2m.insert(u), v);
         assert(bm =~= y2m.insert(u).insert(v)) by {
-            broadcast use vstd::multiset::group_multiset_axioms,
-                vstd::multiset::group_multiset_properties;
+            broadcast use
+                vstd::multiset::group_multiset_axioms,
+                vstd::multiset::group_multiset_properties,
+            ;
+
         }
     }
 }
@@ -1107,8 +1121,11 @@ pub proof fn lemma_bag_ends(p: Seq<char>, x: Seq<char>, y: Seq<char>, s: Seq<cha
     ensures
         bag(p + x + s, p + y + s) == bag(x, y),
 {
-    broadcast use vstd::multiset::group_multiset_axioms, vstd::multiset::group_multiset_properties,
-        vstd::seq_lib::group_to_multiset_ensures;
+    broadcast use
+        vstd::multiset::group_multiset_axioms,
+        vstd::multiset::group_multiset_properties,
+        vstd::seq_lib::group_to_multiset_ensures,
+    ;
 
     let (pm, xm, ym, sm) = (p.to_multiset(), x.to_multiset(), y.to_multiset(), s.to_multiset());
     vstd::seq_lib::lemma_multiset_commutative(p, x);
@@ -1299,16 +1316,14 @@ impl Bag {
         &&& vstd::utf8::is_ascii_chars(self.spelling@)
         &&& self.counts@.len() == 128
         &&& forall|c: char|
-            c <= '\u{7f}' ==> self.counts@[c as int] as int == #[trigger] self.spelling@.to_multiset().count(
-                c,
-            )
+            c <= '\u{7f}' ==> self.counts@[c as int] as int
+                == #[trigger] self.spelling@.to_multiset().count(c)
     }
 }
 
 // ---------------------------------------------------------------------------
 // The tie order (#2609)
 // ---------------------------------------------------------------------------
-
 /// `lex` is a total order: only a text equals itself, swapping the two
 /// reverses the result, and it is transitive.
 pub proof fn lemma_lex(a: Seq<char>, b: Seq<char>, c: Seq<char>)

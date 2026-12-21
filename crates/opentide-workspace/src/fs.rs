@@ -767,9 +767,10 @@ proof fn lemma_kept_shape(kinds: Seq<Kind>, n: int)
         0 <= n <= kinds.len(),
     ensures
         forall|j: int|
-            0 <= j < kept(kinds, n).len() ==> 0 <= #[trigger] kept(kinds, n)[j] < n
-                && kinds[kept(kinds, n)[j]] != Kind::Cur
-                && kinds[kept(kinds, n)[j]] != Kind::Parent,
+            0 <= j < kept(kinds, n).len() ==> 0 <= #[trigger] kept(kinds, n)[j] < n && kinds[kept(
+                kinds,
+                n,
+            )[j]] != Kind::Cur && kinds[kept(kinds, n)[j]] != Kind::Parent,
         forall|j: int, k: int|
             0 <= j < k < kept(kinds, n).len() ==> #[trigger] kept(kinds, n)[j] < #[trigger] kept(
                 kinds,

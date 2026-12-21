@@ -80,10 +80,10 @@ verus! {
 /// The ASCII bytes that end a word: white space and the characters a term
 /// cannot hold unescaped.
 pub open spec fn stops_word(c: u8) -> bool {
-    c == 0x20u8 || c == 0x09u8 || c == 0x0Du8 || c == 0x0Au8 || c == 0x28u8 || c == 0x29u8
-        || c == 0x5Bu8 || c == 0x5Du8 || c == 0x7Bu8 || c == 0x7Du8 || c == 0x22u8 || c == 0x3Au8
-        || c == 0x5Cu8 || c == 0x21u8 || c == 0x7Eu8 || c == 0x5Eu8 || c == 0x3Cu8 || c == 0x3Eu8
-        || c == 0x2Au8 || c == 0x3Fu8 || c == 0x2Cu8
+    c == 0x20u8 || c == 0x09u8 || c == 0x0Du8 || c == 0x0Au8 || c == 0x28u8 || c == 0x29u8 || c
+        == 0x5Bu8 || c == 0x5Du8 || c == 0x7Bu8 || c == 0x7Du8 || c == 0x22u8 || c == 0x3Au8 || c
+        == 0x5Cu8 || c == 0x21u8 || c == 0x7Eu8 || c == 0x5Eu8 || c == 0x3Cu8 || c == 0x3Eu8 || c
+        == 0x2Au8 || c == 0x3Fu8 || c == 0x2Cu8
 }
 
 /// Where the word's run from `i` ends: at the first stop byte, or the end.
@@ -100,7 +100,12 @@ pub open spec fn word_ref(b: Seq<u8>, i: int) -> int
 /// Where a phrase's body from `i` ends (after its closing quote), or the end
 /// of the text: a backslash takes the byte after it.
 pub open spec fn phrase_ref(b: Seq<u8>, i: int) -> (bool, int)
-    decreases if 0 <= i < b.len() { b.len() - i } else { 0 },
+    decreases
+            if 0 <= i < b.len() {
+                b.len() - i
+            } else {
+                0
+            },
 {
     if 0 <= i < b.len() {
         if b[i] == 0x22u8 {

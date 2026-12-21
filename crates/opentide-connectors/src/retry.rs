@@ -493,7 +493,12 @@ pub open spec fn honoured(asked: int) -> int {
 
 /// Whether `wait_nanos` gives a wait: `may_resend` allows the end, and
 /// fewer than `max_retries` resends were made.
-pub(crate) open spec fn wait_nanos_spec(max_retries: nat, idempotent: bool, ended: Ended, retried: nat) -> bool {
+pub(crate) open spec fn wait_nanos_spec(
+    max_retries: nat,
+    idempotent: bool,
+    ended: Ended,
+    retried: nat,
+) -> bool {
     may_resend(idempotent, ended) && retried < max_retries
 }
 

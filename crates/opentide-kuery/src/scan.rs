@@ -322,16 +322,16 @@ verus! {
 
 /// The ASCII bytes that end a word: white space, the delimiters, and `\`.
 pub open spec fn ascii_stop(c: u8) -> bool {
-    c == 0x20u8 || c == 0x09u8 || c == 0x0Du8 || c == 0x0Au8 || c == 0x5Cu8 || c == 0x28u8
-        || c == 0x29u8 || c == 0x3Au8 || c == 0x3Cu8 || c == 0x3Eu8 || c == 0x22u8 || c == 0x7Bu8
-        || c == 0x7Du8
+    c == 0x20u8 || c == 0x09u8 || c == 0x0Du8 || c == 0x0Au8 || c == 0x5Cu8 || c == 0x28u8 || c
+        == 0x29u8 || c == 0x3Au8 || c == 0x3Cu8 || c == 0x3Eu8 || c == 0x22u8 || c == 0x7Bu8 || c
+        == 0x7Du8
 }
 
 /// The characters Kibana lets a backslash escape: `\ ( ) : < > " * { } t r n`.
 pub open spec fn esc_char(e: u8) -> bool {
-    e == 0x5Cu8 || e == 0x28u8 || e == 0x29u8 || e == 0x3Au8 || e == 0x3Cu8 || e == 0x3Eu8
-        || e == 0x22u8 || e == 0x2Au8 || e == 0x7Bu8 || e == 0x7Du8 || e == 0x74u8 || e == 0x72u8
-        || e == 0x6Eu8
+    e == 0x5Cu8 || e == 0x28u8 || e == 0x29u8 || e == 0x3Au8 || e == 0x3Cu8 || e == 0x3Eu8 || e
+        == 0x22u8 || e == 0x2Au8 || e == 0x7Bu8 || e == 0x7Du8 || e == 0x74u8 || e == 0x72u8 || e
+        == 0x6Eu8
 }
 
 /// An ASCII hexadecimal digit.

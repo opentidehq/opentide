@@ -818,7 +818,6 @@ pub enum PatSeg {
 }
 
 // ---- The specs ----
-
 /// A path segment as the specs read it: a key's characters or an index.
 pub enum SegSpec {
     /// A member key.
@@ -872,7 +871,6 @@ pub open spec fn pats_view(v: Seq<PatSeg>) -> Seq<PatSpec> {
 }
 
 // ---- Keys: the escape table, through the shared kernel ----
-
 /// A character a key writes with a `\` before it.
 pub open spec fn special(c: char) -> bool {
     c == '.' || c == '[' || c == ']' || c == '*' || c == '\\'
@@ -1078,7 +1076,6 @@ proof fn lemma_key_text_shape(k: Seq<char>)
 }
 
 // ---- Indexes: decimal digits ----
-
 /// An ASCII digit.
 pub open spec fn is_dig(c: char) -> bool {
     48 <= c as u32 <= 57
@@ -1254,7 +1251,6 @@ pub proof fn lemma_index_of_num(n: usize)
 }
 
 // ---- Reading a path: the spec ----
-
 /// The index of the first `]` in `s`, if there is one.
 pub open spec fn close_at(s: Seq<char>) -> Option<nat>
     decreases s.len(),
@@ -1438,7 +1434,6 @@ pub open spec fn split_spec(s: Seq<char>) -> Option<Seq<SegSpec>> {
 }
 
 // ---- Writing a path: the spec ----
-
 /// The text of segments after the first: a key after a `.`, an index as it is.
 pub open spec fn join_rest(segs: Seq<SegSpec>) -> Seq<char>
     decreases segs.len(),
@@ -1465,7 +1460,6 @@ pub open spec fn join_spec(segs: Seq<SegSpec>) -> Seq<char> {
 }
 
 // ---- Matching: the spec ----
-
 /// Whether the pattern segment `p` matches the path segment `g`: a literal
 /// key or index only itself, `*` any key, `[]` any index.
 pub open spec fn seg_match(p: PatSpec, g: SegSpec) -> bool {
@@ -1489,7 +1483,6 @@ pub open spec fn matches_spec(p: Seq<PatSpec>, q: Seq<SegSpec>) -> bool {
 }
 
 // ---- Proofs about reading ----
-
 /// The first `]`: its place, and nothing before it is one.
 proof fn lemma_close_at(s: Seq<char>)
     ensures
@@ -2054,7 +2047,6 @@ pub proof fn lemma_star()
 }
 
 // ---- Proofs about matching ----
-
 /// **Covering is matching a prefix.** `p` covers `q` exactly when it matches
 /// `q` or one of its prefixes.
 pub proof fn theorem_covers_prefix(p: Seq<PatSpec>, q: Seq<SegSpec>)
@@ -2163,10 +2155,10 @@ proof fn lemma_join_rest_push(a: Seq<SegSpec>, g: SegSpec)
                     + piece(1, g)));
             },
             SegSpec::Index(n) => {
-                assert(join_rest(a.push(g)) =~= seq!['['] + num_str(n as nat) + seq![']']
-                    + (join_rest(a1) + piece(1, g)));
-                assert(join_rest(a) + piece(1, g) =~= seq!['['] + num_str(n as nat) + seq![']']
-                    + (join_rest(a1) + piece(1, g)));
+                assert(join_rest(a.push(g)) =~= seq!['['] + num_str(n as nat) + seq![']'] + (
+                join_rest(a1) + piece(1, g)));
+                assert(join_rest(a) + piece(1, g) =~= seq!['['] + num_str(n as nat) + seq![']'] + (
+                join_rest(a1) + piece(1, g)));
             },
         }
     }

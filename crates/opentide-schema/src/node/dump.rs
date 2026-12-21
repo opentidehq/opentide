@@ -297,7 +297,10 @@ pub open spec fn yaml_read(text: Seq<char>) -> Option<(Seq<u32>, nat)>
             if text.len() < 2 + n {
                 None
             } else {
-                match (hex_read(text.subrange(2, (2 + n) as int)), yaml_read(text.skip((2 + n) as int))) {
+                match (
+                    hex_read(text.subrange(2, (2 + n) as int)),
+                    yaml_read(text.skip((2 + n) as int)),
+                ) {
                     (Some(v), Some((rest, used))) => if scalar(v) {
                         Some((seq![v as u32] + rest, used + 2 + n))
                     } else {
@@ -324,12 +327,7 @@ pub open spec fn yaml_escape(c: char) -> Seq<char> {
     if code_of(yaml_named(), c) is Some {
         seq!['\\', code_of(yaml_named(), c)->Some_0]
     } else if c <= '\u{1f}' || ('\u{7f}' <= c <= '\u{9f}') {
-        seq![
-            '\\',
-            'x',
-            hex_char((c as u32 / 16) as nat),
-            hex_char((c as u32 % 16) as nat),
-        ]
+        seq!['\\', 'x', hex_char((c as u32 / 16) as nat), hex_char((c as u32 % 16) as nat)]
     } else if c == '\u{feff}' || c == '\u{fffe}' || c == '\u{ffff}' {
         seq![
             '\\',
@@ -524,8 +522,8 @@ pub proof fn lemma_yaml_named_agrees(k: char)
 
 /// A character YAML 1.2 prints as it is (`c-printable`, 5.1).
 pub open spec fn printable(c: char) -> bool {
-    c == '\t' || c == '\n' || c == '\r' || ('\u{20}' <= c <= '\u{7e}') || c == '\u{85}' || (
-    '\u{a0}' <= c <= '\u{d7ff}') || ('\u{e000}' <= c <= '\u{fffd}') || c >= '\u{10000}'
+    c == '\t' || c == '\n' || c == '\r' || ('\u{20}' <= c <= '\u{7e}') || c == '\u{85}' || ('\u{a0}'
+        <= c <= '\u{d7ff}') || ('\u{e000}' <= c <= '\u{fffd}') || c >= '\u{10000}'
 }
 
 /// A digit written reads back as its value.
@@ -591,7 +589,8 @@ proof fn lemma_hex4(v: u32)
             d0 == v % 16,
             v < 65536,
     ;
-    assert(((d3 * 16 + d2) * 16 + d1) * 16 + d0 == d3 * 4096 + d2 * 256 + d1 * 16 + d0) by (nonlinear_arith);
+    assert(((d3 * 16 + d2) * 16 + d1) * 16 + d0 == d3 * 4096 + d2 * 256 + d1 * 16 + d0)
+        by (nonlinear_arith);
 }
 
 /// One character more: its escape follows the body so far.
@@ -622,14 +621,22 @@ pub open spec fn points(text: Seq<char>) -> Seq<u32> {
 
 /// What one character's escape reads back as, at the front of any text that
 /// goes on as `after`: the character, and the escape's length.
-proof fn lemma_yaml_read_escape(table: Escapes, c: char, after: Seq<char>, rest: Seq<u32>, used: nat)
+proof fn lemma_yaml_read_escape(
+    table: Escapes,
+    c: char,
+    after: Seq<char>,
+    rest: Seq<u32>,
+    used: nat,
+)
     requires
         table.escape == '\\',
         table.named@ == yaml_named(),
         well_formed(table),
         yaml_read(after) == Some((rest, used)),
     ensures
-        yaml_read(yaml_escape(c) + after) == Some((seq![c as u32] + rest, used + yaml_escape(c).len())),
+        yaml_read(yaml_escape(c) + after) == Some(
+            (seq![c as u32] + rest, used + yaml_escape(c).len()),
+        ),
 {
     reveal_with_fuel(yaml_read, 2);
     let e = yaml_escape(c);
@@ -654,7 +661,10 @@ proof fn lemma_yaml_read_escape(table: Escapes, c: char, after: Seq<char>, rest:
         assert(text[1] == 'x');
         assert(short_escape('x') is None);
         assert(escape_digits('x') == Some(2nat));
-        assert(text.subrange(2, 4) =~= seq![hex_char((c as u32 / 16) as nat), hex_char((c as u32 % 16) as nat)]);
+        assert(text.subrange(2, 4) =~= seq![
+            hex_char((c as u32 / 16) as nat),
+            hex_char((c as u32 % 16) as nat),
+        ]);
         assert(text.skip(4) =~= after);
         lemma_hex2(c as u32);
         assert(scalar(c as u32 as nat));

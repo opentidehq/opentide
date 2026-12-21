@@ -738,8 +738,8 @@ proof fn lemma_node_depths_concat(a: Seq<Entry>, b: Seq<Entry>)
         assert((a + b).drop_last() =~= a + b.drop_last());
         assert((a + b).last() == b.last());
         if b.last().2 {
-            assert(node_depths(a) + node_depths(b.drop_last()).push(b.last().1) =~= (
-            node_depths(a) + node_depths(b.drop_last())).push(b.last().1));
+            assert(node_depths(a) + node_depths(b.drop_last()).push(b.last().1) =~= (node_depths(a)
+                + node_depths(b.drop_last())).push(b.last().1));
         }
     }
 }

@@ -599,7 +599,13 @@ pub open spec fn no_hyphens(t: Seq<char>) -> Seq<char>
 /// and `uuid:` anywhere, braces around what is left and every `-` dropped.
 pub open spec fn hex_digits(t: Seq<char>) -> Seq<char> {
     no_hyphens(
-        trim(without(without(trim(t, false), seq!['u', 'r', 'n', ':']), seq!['u', 'u', 'i', 'd', ':']), true),
+        trim(
+            without(
+                without(trim(t, false), seq!['u', 'r', 'n', ':']),
+                seq!['u', 'u', 'i', 'd', ':'],
+            ),
+            true,
+        ),
     )
 }
 
@@ -675,7 +681,15 @@ pub open spec fn all_nibbles(n: Seq<u8>) -> bool {
 
 /// The canonical form of the digits `n`: lower case, `8-4-4-4-12`.
 pub open spec fn canonical_text(n: Seq<u8>) -> Seq<char> {
-    Seq::new(36, |j: int| if hyphen_at(j) { '-' } else { hex_digit(n[digit_at(j)]) })
+    Seq::new(
+        36,
+        |j: int|
+            if hyphen_at(j) {
+                '-'
+            } else {
+                hex_digit(n[digit_at(j)])
+            },
+    )
 }
 
 /// [`canonical`] as a spec: the canonical form of what `t` spells.
@@ -769,9 +783,8 @@ proof fn lemma_shaped_prefix(t: Seq<char>, lower: bool, j: int)
     ensures
         no_hyphens(t.take(j)).len() == digit_count(j),
         forall|i: int|
-            0 <= i < no_hyphens(t.take(j)).len() ==> #[trigger] no_hyphens(t.take(j))[i] == t[char_at(
-                i,
-            )],
+            0 <= i < no_hyphens(t.take(j)).len() ==> #[trigger] no_hyphens(t.take(j))[i]
+                == t[char_at(i)],
     decreases j,
 {
     if j > 0 {

@@ -1023,7 +1023,6 @@ verus! {
 
 // ---- Types Verus does not see into, opaque: a proof knows them only
 // through the adapters' contracts. `ExternalId` is read as declared. ----
-
 /// `ExternalId`, read as declared.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
@@ -1060,12 +1059,9 @@ pub struct ExJsonValue(serde_json::Value);
 
 // `PathBuf` is opaque to the proofs: its specification is `index.rs`'s
 // (Verus takes one per crate).
-
 // The kind of ids a platform takes (`IdKind`) and the shape an id lacks
 // (`IdShape`) are Verus types of opentide-schema's own proofs.
-
 // ---- The model. ----
-
 /// A platform's tenants and their ids, as a shard holds them.
 pub type Platforms = IndexMap<String, IndexMap<String, String>>;
 
@@ -1122,8 +1118,8 @@ pub open spec fn lists(m: Model, platform: Seq<char>) -> bool
 pub open spec fn unique(m: Model) -> bool {
     &&& forall|i: int, j: int| 0 <= i < j < m.len() ==> (#[trigger] m[i]).0 != (#[trigger] m[j]).0
     &&& forall|i: int, a: int, b: int|
-        0 <= i < m.len() && 0 <= a < b < (#[trigger] m[i]).1.len() ==> (#[trigger] m[i].1[a]).0
-            != (#[trigger] m[i].1[b]).0
+        0 <= i < m.len() && 0 <= a < b < (#[trigger] m[i]).1.len() ==> (#[trigger] m[i].1[a]).0 != (
+        #[trigger] m[i].1[b]).0
 }
 
 /// Every platform the shard lists has a tenant.
@@ -1132,7 +1128,6 @@ pub open spec fn none_empty(m: Model) -> bool {
 }
 
 // ---- Text: trimming, as `str::trim` does, and the ids' shape. ----
-
 /// A tenant as a shard keys it: not empty, and without surrounding white
 /// space (what `read_tenants` accepts).
 pub open spec fn tenant_ok(t: Seq<char>) -> bool {
@@ -1190,7 +1185,6 @@ pub open spec fn normalises(platform: Seq<char>, value: ExternalId) -> bool {
 }
 
 // ---- Lemmas about the lookups. ----
-
 /// A lookup skips the entries before the first with the key.
 proof fn lemma_tenant_id_skip(ts: Tenants, tenant: Seq<char>, k: int)
     requires
@@ -1241,7 +1235,13 @@ proof fn lemma_stored_skip(m: Model, platform: Seq<char>, tenant: Seq<char>, k: 
 
 /// Replacing the id of the first tenant called `tenant`, at `j`, changes
 /// that lookup and no other.
-proof fn lemma_tenant_id_update(ts: Tenants, tenant: Seq<char>, j: int, id: Seq<char>, other: Seq<char>)
+proof fn lemma_tenant_id_update(
+    ts: Tenants,
+    tenant: Seq<char>,
+    j: int,
+    id: Seq<char>,
+    other: Seq<char>,
+)
     requires
         0 <= j < ts.len(),
         ts[j].0 == tenant,
@@ -1316,7 +1316,14 @@ proof fn lemma_tenant_id_push(ts: Tenants, tenant: Seq<char>, id: Seq<char>, oth
 }
 
 /// Replacing the first platform called `platform`, at `i`, with `ts`.
-proof fn lemma_stored_update(m: Model, platform: Seq<char>, i: int, ts: Tenants, p: Seq<char>, t: Seq<char>)
+proof fn lemma_stored_update(
+    m: Model,
+    platform: Seq<char>,
+    i: int,
+    ts: Tenants,
+    p: Seq<char>,
+    t: Seq<char>,
+)
     requires
         0 <= i < m.len(),
         m[i].0 == platform,
@@ -1392,7 +1399,6 @@ proof fn lemma_stored_push(m: Model, platform: Seq<char>, ts: Tenants, p: Seq<ch
     }
 }
 
-
 /// A platform's tenants with `tenant` removed, at `j`, when it is the first
 /// and the only one by that name.
 proof fn lemma_tenant_id_remove(ts: Tenants, tenant: Seq<char>, j: int, other: Seq<char>)
@@ -1465,24 +1471,25 @@ proof fn lemma_stored_remove(m: Model, platform: Seq<char>, i: int, p: Seq<char>
     }
 }
 
-
 /// What dropping `tenant` from a platform's tenants does: the first tenant by
 /// that name goes (`found`, at `j`), and every other lookup answers as it did;
 /// the platform keeps a tenant exactly when one was not `tenant`.
 proof fn lemma_remove_tenant(ts: Tenants, tenant: Seq<char>, found: Option<usize>, new_ts: Tenants)
     requires
-        forall|a: int, b: int| 0 <= a < b < ts.len() ==> (#[trigger] ts[a]).0 != (#[trigger] ts[b]).0,
-        found is Some ==> found->Some_0 < ts.len() && ts[found->Some_0 as int].0 == tenant
-            && (forall|k: int| 0 <= k < found->Some_0 ==> (#[trigger] ts[k]).0 != tenant)
-            && new_ts == ts.remove(found->Some_0 as int),
+        forall|a: int, b: int|
+            0 <= a < b < ts.len() ==> (#[trigger] ts[a]).0 != (#[trigger] ts[b]).0,
+        found is Some ==> found->Some_0 < ts.len() && ts[found->Some_0 as int].0 == tenant && (
+        forall|k: int| 0 <= k < found->Some_0 ==> (#[trigger] ts[k]).0 != tenant) && new_ts
+            == ts.remove(found->Some_0 as int),
         found is None ==> (forall|k: int| 0 <= k < ts.len() ==> (#[trigger] ts[k]).0 != tenant),
         found is None ==> new_ts == ts,
     ensures
-        forall|t: Seq<char>| #[trigger] tenant_id(new_ts, t) == if t == tenant {
-            None
-        } else {
-            tenant_id(ts, t)
-        },
+        forall|t: Seq<char>| #[trigger]
+            tenant_id(new_ts, t) == if t == tenant {
+                None
+            } else {
+                tenant_id(ts, t)
+            },
         (new_ts.len() > 0) == (exists|k: int| 0 <= k < ts.len() && (#[trigger] ts[k]).0 != tenant),
         found is Some ==> tenant_id(ts, tenant) == Some(ts[found->Some_0 as int].1),
         found is None ==> tenant_id(ts, tenant) is None,
@@ -1499,25 +1506,31 @@ proof fn lemma_remove_tenant(ts: Tenants, tenant: Seq<char>, found: Option<usize
                 assert(ts[j].0 != ts[k].0);
             }
         }
-        assert forall|t: Seq<char>| #[trigger] tenant_id(new_ts, t) == if t == tenant {
-            None
-        } else {
-            tenant_id(ts, t)
-        } by {
+        assert forall|t: Seq<char>| #[trigger]
+            tenant_id(new_ts, t) == if t == tenant {
+                None
+            } else {
+                tenant_id(ts, t)
+            } by {
             lemma_tenant_id_remove(ts, tenant, j, t);
         }
         assert(new_ts.len() == ts.len() - 1);
         if new_ts.len() > 0 {
-            let k = if j == 0 { 1 } else { 0 };
+            let k = if j == 0 {
+                1
+            } else {
+                0
+            };
             assert(0 <= k < ts.len() && k != j);
             assert(ts[k].0 != tenant);
         }
     } else {
-        assert forall|t: Seq<char>| #[trigger] tenant_id(new_ts, t) == if t == tenant {
-            None
-        } else {
-            tenant_id(ts, t)
-        } by {
+        assert forall|t: Seq<char>| #[trigger]
+            tenant_id(new_ts, t) == if t == tenant {
+                None
+            } else {
+                tenant_id(ts, t)
+            } by {
             if t == tenant {
                 lemma_tenant_id_skip(ts, tenant, ts.len() as int);
                 assert(ts.skip(ts.len() as int) =~= Tenants::empty());
@@ -1531,7 +1544,6 @@ proof fn lemma_remove_tenant(ts: Tenants, tenant: Seq<char>, found: Option<usize
 }
 
 // ---- Lemmas about text. ----
-
 /// Trimming the start leaves a suffix that does not start with white space.
 proof fn lemma_trim_start_shape(s: Seq<char>)
     ensures
@@ -1610,7 +1622,6 @@ proof fn lemma_digits_trimmed(s: Seq<char>)
 }
 
 // ---- Lookups under `unique`. ----
-
 /// With each platform and tenant listed once, the shard stores for a pair
 /// what the platform's entry binds the tenant to.
 proof fn lemma_stored_at(m: Model, i: int, p: Seq<char>, t: Seq<char>)
@@ -1644,7 +1655,8 @@ proof fn lemma_stored_absent(m: Model, p: Seq<char>, t: Seq<char>)
 /// With each tenant listed once, a tenant's id is the one its entry binds.
 proof fn lemma_tenant_at(ts: Tenants, j: int, t: Seq<char>)
     requires
-        forall|a: int, b: int| 0 <= a < b < ts.len() ==> (#[trigger] ts[a]).0 != (#[trigger] ts[b]).0,
+        forall|a: int, b: int|
+            0 <= a < b < ts.len() ==> (#[trigger] ts[a]).0 != (#[trigger] ts[b]).0,
         0 <= j < ts.len(),
         ts[j].0 == t,
     ensures
@@ -1699,15 +1711,17 @@ proof fn lemma_stored_entries(m: Model, p: Seq<char>, t: Seq<char>)
         unique(m),
     ensures
         forall|i: int, j: int|
-            0 <= i < m.len() && 0 <= j < m[i].1.len() && (#[trigger] m[i].1[j]).0 == t && m[i].0 == p
-                ==> stored(m, p, t) == Some(m[i].1[j].1),
+            0 <= i < m.len() && 0 <= j < m[i].1.len() && (#[trigger] m[i].1[j]).0 == t && m[i].0
+                == p ==> stored(m, p, t) == Some(m[i].1[j].1),
         stored(m, p, t) is Some ==> exists|i: int, j: int|
-            0 <= i < m.len() && 0 <= j < m[i].1.len() && (#[trigger] m[i].1[j]) == (t, stored(m, p, t)->Some_0)
-                && m[i].0 == p,
+            0 <= i < m.len() && 0 <= j < m[i].1.len() && (#[trigger] m[i].1[j]) == (
+                t,
+                stored(m, p, t)->Some_0,
+            ) && m[i].0 == p,
 {
     assert forall|i: int, j: int|
-        0 <= i < m.len() && 0 <= j < m[i].1.len() && (#[trigger] m[i].1[j]).0 == t && m[i].0 == p
-            implies stored(m, p, t) == Some(m[i].1[j].1) by {
+        0 <= i < m.len() && 0 <= j < m[i].1.len() && (#[trigger] m[i].1[j]).0 == t && m[i].0
+            == p implies stored(m, p, t) == Some(m[i].1[j].1) by {
         lemma_stored_at(m, i, p, t);
         lemma_tenant_at(m[i].1, j, t);
     }
@@ -1771,12 +1785,11 @@ proof fn lemma_loadable_rows(before: Model, after: Model, i: int, dropped: bool)
         loadable(before),
         0 <= i < before.len(),
         dropped ==> after == before.remove(i),
-        !dropped ==> after.len() == before.len() && after[i].0 == before[i].0 && after[i].1.len() > 0
-            && (forall|k: int| 0 <= k < after.len() && k != i ==> after[k] == before[k]) && (forall|
-            a: int,
-            b: int,
-        | 0 <= a < b < after[i].1.len() ==> (#[trigger] after[i].1[a]).0 != (#[trigger] after[i].1[b]).0)
-            && (forall|j: int|
+        !dropped ==> after.len() == before.len() && after[i].0 == before[i].0 && after[i].1.len()
+            > 0 && (forall|k: int| 0 <= k < after.len() && k != i ==> after[k] == before[k]) && (
+        forall|a: int, b: int|
+            0 <= a < b < after[i].1.len() ==> (#[trigger] after[i].1[a]).0 != (
+            #[trigger] after[i].1[b]).0) && (forall|j: int|
             0 <= j < after[i].1.len() ==> tenant_ok((#[trigger] after[i].1[j]).0) && id_ok(
                 after[i].0,
                 after[i].1[j].1,
@@ -1785,11 +1798,16 @@ proof fn lemma_loadable_rows(before: Model, after: Model, i: int, dropped: bool)
         loadable(after),
 {
     // Each row of `after` is a row of `before`, but for `i`'s tenants.
-    let src = |k: int| if dropped && k >= i { k + 1 } else { k };
+    let src = |k: int|
+        if dropped && k >= i {
+            k + 1
+        } else {
+            k
+        };
     assert forall|k: int| 0 <= k < after.len() implies (#[trigger] after[k]).0 == before[src(k)].0
         && (k != i || dropped ==> after[k] == before[src(k)]) by {}
-    assert forall|k: int, l: int| 0 <= k < l < after.len() implies (#[trigger] after[k]).0
-        != (#[trigger] after[l]).0 by {
+    assert forall|k: int, l: int| 0 <= k < l < after.len() implies (#[trigger] after[k]).0 != (
+    #[trigger] after[l]).0 by {
         assert(before[src(k)].0 != before[src(l)].0);
     }
     assert forall|k: int, a: int, b: int|
@@ -1818,7 +1836,6 @@ proof fn lemma_loadable_rows(before: Model, after: Model, i: int, dropped: bool)
 }
 
 // ---- `load` after `render`, over the model. ----
-
 /// `a` before `b`, by code point and then by length: the order of
 /// serde_json's map (a `BTreeMap<String, _>`), in which `render` writes the
 /// keys.
@@ -1986,14 +2003,14 @@ proof fn lemma_rendered_loadable(m: Model, r: Model)
     ) && id_ok(r[k].0, r[k].1[j].1) by {
         lemma_rendered_rows(m, r, k);
     }
-    assert forall|k: int, l: int| 0 <= k < l < r.len() implies (#[trigger] r[k]).0
-        != (#[trigger] r[l]).0 by {
+    assert forall|k: int, l: int| 0 <= k < l < r.len() implies (#[trigger] r[k]).0 != (
+    #[trigger] r[l]).0 by {
         assert(key_lt(r[k].0, r[l].0));
         lemma_key_lt_irreflexive(r[k].0);
     }
     assert forall|k: int, a: int, b: int|
-        0 <= k < r.len() && 0 <= a < b < (#[trigger] r[k]).1.len() implies (
-    #[trigger] r[k].1[a]).0 != (#[trigger] r[k].1[b]).0 by {
+        0 <= k < r.len() && 0 <= a < b < (#[trigger] r[k]).1.len() implies (#[trigger] r[k].1[a]).0
+        != (#[trigger] r[k].1[b]).0 by {
         assert(sorted_keys(r[k].1));
         assert(key_lt(r[k].1[a].0, r[k].1[b].0));
         lemma_key_lt_irreflexive(r[k].1[a].0);

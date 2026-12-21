@@ -482,9 +482,8 @@ proof fn lemma_made_by_prefix(candidates: Seq<String>, k: int, tag: Seq<char>)
     ensures
         made_by(candidates, tag),
 {
-    let m = choose|m: int| 0 <= m < candidates.take(k).len() && tag == tagged(
-        (#[trigger] candidates.take(k)[m])@,
-    );
+    let m = choose|m: int|
+        0 <= m < candidates.take(k).len() && tag == tagged((#[trigger] candidates.take(k)[m])@);
     assert(candidates.take(k)[m] == candidates[m]);
 }
 

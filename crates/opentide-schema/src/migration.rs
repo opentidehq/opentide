@@ -551,8 +551,10 @@ proof fn lemma_above(versions: Seq<Version>, low: int, high: int, between: int)
         low <= high,
     ensures
         above(versions, high) <= above(versions, low),
-        0 <= between < versions.len() && low < versions[between].key() <= high
-            ==> above(versions, high) < above(versions, low),
+        0 <= between < versions.len() && low < versions[between].key() <= high ==> above(
+            versions,
+            high,
+        ) < above(versions, low),
     decreases versions.len(),
 {
     if versions.len() > 0 {
@@ -594,7 +596,8 @@ proof fn lemma_listed(versions: Seq<Version>, order: Seq<usize>, n: usize, versi
     let pushed = order.push(n);
     assert(pushed[order.len() as int] == n);
     if listed(versions, order, version) {
-        let k = choose|k: int| 0 <= k < order.len() && #[trigger] versions[order[k] as int] == version;
+        let k = choose|k: int|
+            0 <= k < order.len() && #[trigger] versions[order[k] as int] == version;
         assert(pushed[k] == order[k]);
     }
 }

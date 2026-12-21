@@ -2083,7 +2083,6 @@ verus! {
 // quote, inside the source and on a char boundary. The driver holds one memo
 // per quote kind, starts it at `Skip::new()` and writes it through `string_at`
 // alone, so it lexes as it would without the memo.
-
 /// An end the scans return, as an `int`.
 pub open spec fn opt(r: Option<usize>) -> Option<int> {
     match r {
@@ -2411,8 +2410,7 @@ struct NoCompound {
 /// No compound scan from a char boundary in `lo..hi` finds one.
 #[verifier::opaque]
 spec fn none_from(b: Seq<u8>, lo: int, hi: int) -> bool {
-    forall|p: int|
-        lo <= p < hi && is_char_boundary(b, p) ==> !(#[trigger] compound_ref(b, p)).0
+    forall|p: int| lo <= p < hi && is_char_boundary(b, p) ==> !(#[trigger] compound_ref(b, p)).0
 }
 
 /// What the memo says of the source is true, and its counts are in step: the scans have read at
@@ -2504,11 +2502,10 @@ fn compound_at(s: &str, pos: usize, memo: &mut NoCompound) -> (r: (Option<usize>
         r.0 matches Some(n) ==> pos + n <= s.spec_bytes().len() && compound_ref(
             s.spec_bytes(),
             pos as int,
-        ).0 && n == compound_ref(s.spec_bytes(), pos as int).1 - pos
-            && is_char_boundary(s.spec_bytes(), pos + n) && compound_pos(
-            *final(memo),
-            pos as int + n,
-        ),
+        ).0 && n == compound_ref(s.spec_bytes(), pos as int).1 - pos && is_char_boundary(
+            s.spec_bytes(),
+            pos + n,
+        ) && compound_pos(*final(memo), pos as int + n),
         r.0 is None ==> !compound_ref(s.spec_bytes(), pos as int).0 && compound_pos(
             *final(memo),
             pos as int,
@@ -2566,11 +2563,13 @@ fn compound_at(s: &str, pos: usize, memo: &mut NoCompound) -> (r: (Option<usize>
         }
     }
     memo.reads = Ghost(memo.reads@ + (reach - pos) as int);
-    memo.front = Ghost(if memo.front@ > reach as int {
-        memo.front@
-    } else {
-        reach as int
-    });
+    memo.front = Ghost(
+        if memo.front@ > reach as int {
+            memo.front@
+        } else {
+            reach as int
+        },
+    );
     memo.scans = Ghost(memo.scans@ + 1);
     if found {
         memo.hit = Ghost(end as int);
@@ -2584,8 +2583,8 @@ fn compound_at(s: &str, pos: usize, memo: &mut NoCompound) -> (r: (Option<usize>
     memo.lo = pos;
     proof {
         reveal(none_from);
-        assert forall|p: int|
-            pos <= p < memo.hi && is_char_boundary(b@, p) implies !(#[trigger] compound_ref(b@, p)).0 by {
+        assert forall|p: int| pos <= p < memo.hi && is_char_boundary(b@, p) implies !(
+        #[trigger] compound_ref(b@, p)).0 by {
             lemma_compound_same(b@, pos as int, p);
         }
     }
@@ -2611,7 +2610,6 @@ fn compound_at(s: &str, pos: usize, memo: &mut NoCompound) -> (r: (Option<usize>
 // call word in `()` (`search_at`, `expr_at`). White space is read from its
 // UTF-8 bytes (`opentide_spec::white_space_at`), which a test holds to
 // `char::is_whitespace` for every `char`.
-
 // The kinds, as they are: the scanners name them.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
@@ -2872,11 +2870,8 @@ fn run_memo_at(s: &str, q: usize, class: u8, memo: &mut RunMemo, reads: &mut Gho
     let end = run_of(s, q, class, reads);
     proof {
         reveal(run_memo_ok);
-        assert forall|p: int| q <= p <= end implies #[trigger] run_end(
-            s.spec_bytes(),
-            class,
-            p,
-        ) == end by {
+        assert forall|p: int| q <= p <= end implies #[trigger] run_end(s.spec_bytes(), class, p)
+            == end by {
             lemma_run_end_from(s.spec_bytes(), class, q as int, p);
         }
     }
@@ -2927,10 +2922,9 @@ spec fn tick_memo_ok(b: Seq<u8>, m: TickMemo) -> bool {
     clippy::too_many_lines,
     reason = "one scan, comment and macro, with the proof of its memos' reads"
 )]
-fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo, reads: &mut Ghost<int>) -> (r: Option<(
-    bool,
-    usize,
-)>)
+fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo, reads: &mut Ghost<int>) -> (r: Option<
+    (bool, usize),
+>)
     requires
         pos < s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
@@ -2951,7 +2945,8 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo, reads: &mut Ghost<int>
         final(reads)@ <= old(reads)@ + 11 + (match r {
             Some(t) => 3 * (t.1 - pos),
             None => 0int,
-        }) + trip_cost(old(memo).triple, final(memo).triple, s.spec_bytes().len() as int) + (final(memo).gap_hi - old(memo).gap_hi),
+        }) + trip_cost(old(memo).triple, final(memo).triple, s.spec_bytes().len() as int) + (
+        final(memo).gap_hi - old(memo).gap_hi),
 {
     let b = s.as_bytes();
     let n = b.len();
@@ -3450,12 +3445,14 @@ fn template_end(s: &str, pos: usize, probe: &mut RunMemo, reads: &mut Ghost<int>
                 continue;
             }
             // The name after the `<<` is empty, or no `>>` follows it.
+
             proof {
                 assert(!marker_at(b@, i as int));
             }
             break;
         }
         // No `<<` starts here.
+
         proof {
             assert(!marker_at(b@, i as int));
         }
@@ -3502,8 +3499,9 @@ fn template_at(
         run_memo_ok(s.spec_bytes(), 3, *old(probe)),
         old(probe).hi <= s.spec_bytes().len(),
         old(memo).lo <= old(memo).hi ==> old(memo).lo <= pos,
-        old(probe).lo <= old(probe).hi ==> old(memo).lo <= old(memo).hi && old(probe).lo
-            <= old(memo).hi + 2,
+        old(probe).lo <= old(probe).hi ==> old(memo).lo <= old(memo).hi && old(probe).lo <= old(
+            memo,
+        ).hi + 2,
     ensures
         no_template(s.spec_bytes(), *final(memo)),
         run_memo_ok(s.spec_bytes(), 3, *final(probe)),
@@ -3692,8 +3690,9 @@ fn dynamic_end(s: &str, pos: usize, memo: &mut DynMemo, reads: &mut Ghost<int>) 
         final(memo).lo <= pos,
         old(memo).hi <= final(memo).hi,
         old(memo).fend <= final(memo).fend,
-        final(reads)@ <= old(reads)@ + (final(memo).hi - old(memo).hi)
-            + (final(memo).fend - old(memo).fend) + (match r {
+        final(reads)@ <= old(reads)@ + (final(memo).hi - old(memo).hi) + (final(memo).fend - old(
+            memo,
+        ).fend) + (match r {
             Some(e) => (e - pos) as int,
             None => 0int,
         }) + 4,
@@ -4158,8 +4157,8 @@ pub open spec fn sign_byte(c: u8) -> bool {
 /// stops at a `+` after its first character; a sign is alone.
 spec fn word_len_ref(b: Seq<u8>, p: int, ctx: Ctx) -> int {
     let end = word_end(b, p);
-    let call = first_hit(b, 3, p, end) == end && end + 1 < b.len() && b[end] == 0x28u8 && b[end
-        + 1] == 0x29u8;
+    let call = first_hit(b, 3, p, end) == end && end + 1 < b.len() && b[end] == 0x28u8 && b[end + 1]
+        == 0x29u8;
     let quote = first_hit(b, 0, p, end);
     let plus = first_hit(b, 1, p + lead_width(b[p]), end);
     if call {
@@ -4237,7 +4236,8 @@ fn word_token(s: &str, pos: usize, ctx: Ctx, run: &mut WordRun, done: &mut Ghost
         {
             e += 1;
         }
-        *run = WordRun {
+        *run =
+        WordRun {
             lo: pos,
             end: e,
             quote: unknown(),
@@ -4603,8 +4603,8 @@ fn expr_found(s: &str, pos: usize, names: &mut Names, logos: &mut Ghost<int>) ->
             Some(t) => t.1 as int,
             None => 0int,
         }) + 4,
-        final(names).dynr@ <= old(names).dynr@ + (final(names).dm.hi - old(names).dm.hi)
-            + (final(names).dm.fend - old(names).dm.fend) + (match r {
+        final(names).dynr@ <= old(names).dynr@ + (final(names).dm.hi - old(names).dm.hi) + (
+        final(names).dm.fend - old(names).dm.fend) + (match r {
             Some(t) => t.1 as int,
             None => 0int,
         }) + 4,
@@ -4624,13 +4624,10 @@ fn expr_found(s: &str, pos: usize, names: &mut Names, logos: &mut Ghost<int>) ->
 // The proof of the expression dispatch, with the memos of every scan it calls, takes more than the
 // default budget (the counts of the run, tick, word and logos scans made it longer).
 #[verifier::rlimit(100)]
-fn expr_token(
-    s: &str,
-    pos: usize,
-    first_char: usize,
-    scans: &mut Scans,
-    names: &mut Names,
-) -> (r: (K, usize))
+fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans, names: &mut Names) -> (r: (
+    K,
+    usize,
+))
     requires
         pos < s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
@@ -4710,6 +4707,7 @@ fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Sc
     // the operator and what lies between is white space or a comment: none ends in a backslash, so
     // the test of the byte before `pos` never fails, and the proof of the scan's reads has the
     // fact (`guarded`).
+
     if ctx.after_equals && ctx.not_search {
         if pos == 0 || b[pos - 1] != b'\\' {
             let (found, scanned) = compound_at(s, pos, &mut scans.no_compound);
@@ -4866,8 +4864,9 @@ fn next_token(
             *final(scans),
             s.spec_bytes().len() as int,
         ) - tick_slack(*old(scans), s.spec_bytes().len() as int)),
-        final(scans).raw@ <= old(scans).raw@ + 5 * r.1 + 9 + (final(scans).part.hi
-            - old(scans).part.hi),
+        final(scans).raw@ <= old(scans).raw@ + 5 * r.1 + 9 + (final(scans).part.hi - old(
+            scans,
+        ).part.hi),
         final(scans).logos@ <= old(scans).logos@ + r.1 + 4,
 {
     let b = s.as_bytes();
@@ -4957,8 +4956,8 @@ proof fn lemma_reads_total(m: Scans, nm: Names, b: Seq<u8>, n: int)
         m.logos@ <= 5 * n,
         compound_ok(m.no_compound, b),
     ensures
-        m.runs@ + m.ticks@ + m.wdone@ + run_reads(m.words) + m.raw@ + m.logos@ + nm.dynr@
-            + nm.tnr@ + m.no_compound.reads@ + m.quote_miss.double.work().reads
+        m.runs@ + m.ticks@ + m.wdone@ + run_reads(m.words) + m.raw@ + m.logos@ + nm.dynr@ + nm.tnr@
+            + m.no_compound.reads@ + m.quote_miss.double.work().reads
             + m.quote_miss.single.work().reads <= 95 * n,
 {
     reveal(dyn_memo_ok);
@@ -5406,12 +5405,13 @@ proof fn lemma_run_walk(b: Seq<u8>, j0: int, i: int, prev: bool, found: bool, fi
             let r = compound_run(b, i, prev, found, first);
             let e = part_stop(b, j0);
             &&& i <= r.1
-            &&& (r.1 > e ==> e < b.len() && b[e] == 0x22u8 && part_close(b, e + 1) is Some && r.2 is Some)
+            &&& (r.1 > e ==> e < b.len() && b[e] == 0x22u8 && part_close(b, e + 1) is Some
+                && r.2 is Some)
             &&& (r.1 <= e ==> step_start(b, j0, r.1))
             &&& (r.1 == e ==> e >= b.len() || b[e] != 0x22u8 || part_close(b, e + 1) is None)
             &&& (first is Some ==> r.2 == first)
-            &&& (first is None ==> (r.2 is Some ==> (r.2->Some_0 <= e && (r.2->Some_0 < e ==> (b[r.2->Some_0]
-                == 0x5Cu8 && match unit_at(b, r.2->Some_0) {
+            &&& (first is None ==> (r.2 is Some ==> (r.2->Some_0 <= e && (r.2->Some_0 < e ==> (
+            b[r.2->Some_0] == 0x5Cu8 && match unit_at(b, r.2->Some_0) {
                 Some((l, q)) => r.2->Some_0 + l <= e,
                 None => false,
             })))))
@@ -5450,11 +5450,14 @@ proof fn lemma_run_walk(b: Seq<u8>, j0: int, i: int, prev: bool, found: bool, fi
 
 /// A compound scan that ends past the walk's end `e`, from a step of the walk, is at `e` in some
 /// state: it read the units up to `e`, and the part that closes there.
-proof fn lemma_run_cross(b: Seq<u8>, j0: int, i: int, prev: bool, found: bool, first: Option<int>) -> (st: (
-    bool,
-    bool,
-    Option<int>,
-))
+proof fn lemma_run_cross(
+    b: Seq<u8>,
+    j0: int,
+    i: int,
+    prev: bool,
+    found: bool,
+    first: Option<int>,
+) -> (st: (bool, bool, Option<int>))
     requires
         valid_utf8(b),
         0 <= j0 <= b.len(),
@@ -5463,7 +5466,13 @@ proof fn lemma_run_cross(b: Seq<u8>, j0: int, i: int, prev: bool, found: bool, f
         i <= part_stop(b, j0),
         compound_run(b, i, prev, found, first).1 > part_stop(b, j0),
     ensures
-        compound_run(b, i, prev, found, first) == compound_run(b, part_stop(b, j0), st.0, st.1, st.2),
+        compound_run(b, i, prev, found, first) == compound_run(
+            b,
+            part_stop(b, j0),
+            st.0,
+            st.1,
+            st.2,
+        ),
     decreases b.len() - i,
 {
     let e = part_stop(b, j0);
@@ -5471,9 +5480,7 @@ proof fn lemma_run_cross(b: Seq<u8>, j0: int, i: int, prev: bool, found: bool, f
         (prev, found, first)
     } else {
         match unit_at(b, i) {
-            None => {
-                (prev, found, first)
-            },
+            None => { (prev, found, first) },
             Some((l, q)) => {
                 lemma_unit_valid(b, i, l, q);
                 lemma_unit_step(b, j0, i, l, q);
@@ -5693,11 +5700,18 @@ proof fn lemma_tail(b: Seq<u8>, p0: int, p: int)
                 lemma_part_stop(b, e + 1);
                 lemma_ascii_char(b, e);
                 let e2 = part_stop(b, e + 1);
-                lemma_run_walk(b, e + 1, e + 1, true, st.1 || st.0, if st.2 is None {
-                    Some(ee)
-                } else {
-                    st.2
-                });
+                lemma_run_walk(
+                    b,
+                    e + 1,
+                    e + 1,
+                    true,
+                    st.1 || st.0,
+                    if st.2 is None {
+                        Some(ee)
+                    } else {
+                        st.2
+                    },
+                );
                 lemma_run_miss(b, p, false, false, None);
                 if q.1 < e2 {
                     lemma_step_not_quote(b, e + 1, q.1);
@@ -5794,8 +5808,10 @@ proof fn lemma_tame_step(
             hi2
         } else {
             hit2
-        }) <= p < front2 && p < b.len() && is_char_boundary(b, p) && guarded(b, p)
-            && !opener_fail(b, p) implies #[trigger] tame(b, p, front2) by {
+        }) <= p < front2 && p < b.len() && is_char_boundary(b, p) && guarded(b, p) && !opener_fail(
+            b,
+            p,
+        ) implies #[trigger] tame(b, p, front2) by {
         if cr_reach(b, p0) <= front {
             assert(hi <= hi2 && hit <= hit2);
             assert(tame(b, p, front));

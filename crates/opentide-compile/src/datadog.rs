@@ -880,7 +880,8 @@ pub open spec fn spaces_inserted(text: Seq<char>, shown: Seq<char>) -> bool
 
 /// No two equal braces in a row: no `{{`, no `}}`.
 pub open spec fn no_doubled_brace(text: Seq<char>) -> bool {
-    forall|i: int| 0 <= i < text.len() - 1 ==> !(brace(#[trigger] text[i]) && text[i] == text[i + 1])
+    forall|i: int|
+        0 <= i < text.len() - 1 ==> !(brace(#[trigger] text[i]) && text[i] == text[i + 1])
 }
 
 /// What `escape_spec` is: spaces inserted into the text, no doubled brace,
@@ -913,7 +914,8 @@ proof fn lemma_escape(text: Seq<char>)
                 #[trigger] spaced.push(c)[i],
             ) && spaced.push(c)[i] == spaced.push(c)[i + 1]) by {
                 if i < before.len() - 1 {
-                    assert(spaced.push(c)[i] == before[i] && spaced.push(c)[i + 1] == before[i + 1]);
+                    assert(spaced.push(c)[i] == before[i] && spaced.push(c)[i + 1] == before[i
+                        + 1]);
                 }
             }
         } else {

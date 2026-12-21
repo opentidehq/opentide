@@ -563,7 +563,6 @@ pub open spec fn narrowest(json: Json) -> bool {
     json matches Json::UInt(value) ==> value > i64::MAX
 }
 
-
 /// Each key at most once.
 pub open spec fn unique_keys(members: Seq<(String, Json)>) -> bool {
     forall|i: int, j: int|
@@ -655,7 +654,8 @@ pub proof fn lemma_index_of(members: Seq<(String, Json)>, key: Seq<char>)
         assert(keys_of(members) =~= keys_of(rest).push(members.last().0@));
         if members.last().0@ != key {
             if keys_of(members).contains(key) {
-                let k = choose|k: int| 0 <= k < keys_of(members).len() && keys_of(members)[k] == key;
+                let k = choose|k: int|
+                    0 <= k < keys_of(members).len() && keys_of(members)[k] == key;
                 assert(k < rest.len());
                 assert(keys_of(rest)[k] == key);
             }
@@ -746,8 +746,8 @@ pub proof fn lemma_inserted(entries: Seq<(String, Json)>)
     ensures
         unique_keys(inserted(entries)),
         keys_of(inserted(entries)) == first_keys(entries),
-        forall|key: Seq<char>|
-            #[trigger] last_value(entries, key) == match index_of(inserted(entries), key) {
+        forall|key: Seq<char>| #[trigger]
+            last_value(entries, key) == match index_of(inserted(entries), key) {
                 Some(i) => Some(inserted(entries)[i].1),
                 None => None,
             },
@@ -762,13 +762,11 @@ pub proof fn lemma_inserted(entries: Seq<(String, Json)>)
         lemma_insert(inserted(rest), key, value);
         let after = inserted(entries);
         lemma_index_of(after, key@);
-        assert forall|other: Seq<char>| #[trigger] last_value(entries, other) == match index_of(
-            after,
-            other,
-        ) {
-            Some(i) => Some(after[i].1),
-            None => None,
-        } by {
+        assert forall|other: Seq<char>| #[trigger]
+            last_value(entries, other) == match index_of(after, other) {
+                Some(i) => Some(after[i].1),
+                None => None,
+            } by {
             if other != key@ {
                 assert(last_value(entries, other) == last_value(rest, other));
                 lemma_value_kept(inserted(rest), key, value, other);

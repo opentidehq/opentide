@@ -676,7 +676,8 @@ impl<F> Accounts<F> {
     /// The invariant.
     pub(crate) closed spec fn wf(&self) -> bool {
         // Nesting.
-        &&& self.frames@.len() <= MAX_DEPTH
+        &&& self.frames@.len()
+            <= MAX_DEPTH
         // Every collection opened is open or closed, not both, and the open
         // ones are a stack in the order they were opened.
         &&& self.serials@.len() == self.frames@.len()
@@ -685,25 +686,32 @@ impl<F> Accounts<F> {
         &&& forall|i: int| 0 <= i < self.serials@.len() ==> self.serials@[i] < self.opened@
         &&& forall|s: nat| #[trigger]
             self.closed@.contains(s) ==> s < self.opened@ && !self.serials@.contains(s)
-        &&& forall|s: nat| s < self.opened@ ==> #[trigger] self.closed@.contains(s)
-            || self.serials@.contains(s)
+        &&& forall|s: nat|
+            s < self.opened@ ==> #[trigger] self.closed@.contains(s) || self.serials@.contains(
+                s,
+            )
         // Sizes: each open collection's is the sum of its children's.
         &&& self.kids@.len() == self.frames@.len()
         &&& self.sizes@.len() == self.frames@.len()
         &&& forall|i: int|
-            0 <= i < self.frames@.len() ==> #[trigger] self.sizes@[i] == total(self.kids@[i])
+            0 <= i < self.frames@.len() ==> #[trigger] self.sizes@[i] == total(
+                self.kids@[i],
+            )
         // Anchors: an open collection's is defined, unique among those
         // open, and not finished.
         &&& forall|i: int|
-            0 <= i < self.frames@.len() && #[trigger] self.frames@[i].anchor != 0 ==> self.used@.contains(
+            0 <= i < self.frames@.len() && #[trigger] self.frames@[i].anchor != 0
+                ==> self.used@.contains(self.frames@[i].anchor) && !self.anchors@.contains_key(
                 self.frames@[i].anchor,
-            ) && !self.anchors@.contains_key(self.frames@[i].anchor)
+            )
         &&& forall|i: int, j: int|
             #![trigger self.frames@[i].anchor, self.frames@[j].anchor]
-            0 <= i < j < self.frames@.len() && self.frames@[i].anchor != 0 ==> self.frames@[i].anchor
-                != self.frames@[j].anchor
+            0 <= i < j < self.frames@.len() && self.frames@[i].anchor != 0
+                ==> self.frames@[i].anchor != self.frames@[j].anchor
         &&& forall|id: usize| #[trigger]
-            self.anchors@.contains_key(id) ==> id != 0 && self.used@.contains(id)
+            self.anchors@.contains_key(id) ==> id != 0 && self.used@.contains(
+                id,
+            )
         // The heaviest alias: the first of the largest size.
         &&& (self.heaviest is None) == (self.aliases@.len() == 0)
         &&& self.heaviest matches Some(h) ==> exists|k: int|
@@ -730,8 +738,9 @@ impl<F> Accounts<F> {
     /// Whether `closing` may be finished: its anchor is defined, not
     /// finished, and not the anchor of a collection still open.
     pub(crate) closed spec fn fits(&self, closing: Closing) -> bool {
-        closing.anchor == 0 || (self.used@.contains(closing.anchor)
-            && !self.anchors@.contains_key(closing.anchor) && !self.is_open(closing.anchor))
+        closing.anchor == 0 || (self.used@.contains(closing.anchor) && !self.anchors@.contains_key(
+            closing.anchor,
+        ) && !self.is_open(closing.anchor))
     }
 }
 

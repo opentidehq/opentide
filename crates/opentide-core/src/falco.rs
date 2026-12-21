@@ -750,16 +750,19 @@ proof fn lemma_index_of(names: Seq<Seq<char>>, name: Seq<char>)
     ensures
         -1 <= index_of(names, name) < names.len(),
         index_of(names, name) >= 0 ==> names[index_of(names, name)] == name,
-        forall|j: int| 0 <= j < names.len() && (index_of(names, name) < 0 || j < index_of(names, name))
-            ==> #[trigger] names[j] != name,
+        forall|j: int|
+            0 <= j < names.len() && (index_of(names, name) < 0 || j < index_of(names, name))
+                ==> #[trigger] names[j] != name,
     decreases names.len(),
 {
     if names.len() > 0 {
         let rest = names.drop_last();
         lemma_index_of(rest, name);
         assert forall|j: int|
-            0 <= j < names.len() && (index_of(names, name) < 0 || j < index_of(names, name)) implies
-            #[trigger] names[j] != name by {
+            0 <= j < names.len() && (index_of(names, name) < 0 || j < index_of(
+                names,
+                name,
+            )) implies #[trigger] names[j] != name by {
             if j < names.len() - 1 {
                 assert(names[j] == rest[j]);
             }
@@ -769,7 +772,9 @@ proof fn lemma_index_of(names: Seq<Seq<char>>, name: Seq<char>)
 
 /// A dictionary's `d[name] = value` over its view: the entry named `name`
 /// takes `value` in place, or `(name, value)` is appended.
-pub open spec fn upserted<V>(entries: Seq<(Seq<char>, V)>, name: Seq<char>, value: V) -> Seq<(Seq<char>, V)> {
+pub open spec fn upserted<V>(entries: Seq<(Seq<char>, V)>, name: Seq<char>, value: V) -> Seq<
+    (Seq<char>, V),
+> {
     let at = index_of(entries.map_values(|e: (Seq<char>, V)| e.0), name);
     if at >= 0 {
         entries.update(at, (name, value))
@@ -799,7 +804,9 @@ pub open spec fn capped<A>(s: Seq<A>) -> Seq<A> {
 
 /// What a list item stands for once the lists before it are flattened: the
 /// items of the flattened list it names, or itself.
-pub open spec fn item_spec(flat: Seq<(Seq<char>, Seq<Seq<char>>)>, item: Seq<char>) -> Seq<Seq<char>> {
+pub open spec fn item_spec(flat: Seq<(Seq<char>, Seq<Seq<char>>)>, item: Seq<char>) -> Seq<
+    Seq<char>,
+> {
     let at = index_of(flat.map_values(|e: (Seq<char>, Seq<Seq<char>>)| e.0), item);
     if at >= 0 {
         flat[at].1
@@ -810,7 +817,9 @@ pub open spec fn item_spec(flat: Seq<(Seq<char>, Seq<Seq<char>>)>, item: Seq<cha
 
 /// A list's items expanded against the lists flattened before it, in order,
 /// truncated at [`EXPANSION_LIMIT`] after each item.
-pub open spec fn expand_spec(flat: Seq<(Seq<char>, Seq<Seq<char>>)>, raw: Seq<Seq<char>>) -> Seq<Seq<char>>
+pub open spec fn expand_spec(flat: Seq<(Seq<char>, Seq<Seq<char>>)>, raw: Seq<Seq<char>>) -> Seq<
+    Seq<char>,
+>
     decreases raw.len(),
 {
     if raw.len() == 0 {
@@ -822,7 +831,9 @@ pub open spec fn expand_spec(flat: Seq<(Seq<char>, Seq<Seq<char>>)>, raw: Seq<Se
 
 /// Falco's `compile_list_infos` over lists in block order: each list's items
 /// expanded against the lists before it, then written under its name.
-pub open spec fn flatten_spec(lists: Seq<(Seq<char>, Seq<Seq<char>>)>) -> Seq<(Seq<char>, Seq<Seq<char>>)>
+pub open spec fn flatten_spec(lists: Seq<(Seq<char>, Seq<Seq<char>>)>) -> Seq<
+    (Seq<char>, Seq<Seq<char>>),
+>
     decreases lists.len(),
 {
     if lists.len() == 0 {
@@ -835,15 +846,22 @@ pub open spec fn flatten_spec(lists: Seq<(Seq<char>, Seq<Seq<char>>)>) -> Seq<(S
 
 /// Values, as text (`None` for a list or a mapping).
 pub open spec fn values_view(values: Seq<Option<String>>) -> Seq<Option<Seq<char>>> {
-    values.map_values(|value: Option<String>| match value {
-        Some(text) => Some(text@),
-        None => None,
-    })
+    values.map_values(
+        |value: Option<String>|
+            match value {
+                Some(text) => Some(text@),
+                None => None,
+            },
+    )
 }
 
 /// One `resolve_list` pass over a value list: each member equal to `name`
 /// replaced by `items`, every other kept.
-pub open spec fn pass_spec(values: Seq<Option<Seq<char>>>, name: Seq<char>, items: Seq<Seq<char>>) -> Seq<Option<Seq<char>>>
+pub open spec fn pass_spec(
+    values: Seq<Option<Seq<char>>>,
+    name: Seq<char>,
+    items: Seq<Seq<char>>,
+) -> Seq<Option<Seq<char>>>
     decreases values.len(),
 {
     if values.len() == 0 {
@@ -859,7 +877,10 @@ pub open spec fn pass_spec(values: Seq<Option<Seq<char>>>, name: Seq<char>, item
 
 /// The passes of the first `n` lists, each result truncated at
 /// [`EXPANSION_LIMIT`].
-pub open spec fn passes_spec(lists: Seq<(Seq<char>, Seq<Seq<char>>)>, values: Seq<Option<Seq<char>>>) -> Seq<Option<Seq<char>>>
+pub open spec fn passes_spec(
+    lists: Seq<(Seq<char>, Seq<Seq<char>>)>,
+    values: Seq<Option<Seq<char>>>,
+) -> Seq<Option<Seq<char>>>
     decreases lists.len(),
 {
     if lists.len() == 0 {

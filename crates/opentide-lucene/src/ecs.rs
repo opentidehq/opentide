@@ -205,8 +205,25 @@ verus! {
 /// (`QueryParserBase.escape`): `\ + - ! ( ) : ^ [ ] " { } ~ * ? | & /`.
 pub(crate) open spec fn lucene_specials() -> Seq<char> {
     seq![
-        '\\', '+', '-', '!', '(', ')', ':', '^', '[', ']', '"', '{', '}', '~', '*', '?', '|',
-        '&', '/',
+        '\\',
+        '+',
+        '-',
+        '!',
+        '(',
+        ')',
+        ':',
+        '^',
+        '[',
+        ']',
+        '"',
+        '{',
+        '}',
+        '~',
+        '*',
+        '?',
+        '|',
+        '&',
+        '/',
     ]
 }
 
@@ -262,9 +279,8 @@ proof fn lemma_no_backslash_byte(c: char)
         c != '\\',
     ensures
         forall|k: int|
-            0 <= k < vstd::utf8::encode_scalar(c as u32).len() ==> #[trigger] vstd::utf8::encode_scalar(
-                c as u32,
-            )[k] != 92u8,
+            0 <= k < vstd::utf8::encode_scalar(c as u32).len()
+                ==> #[trigger] vstd::utf8::encode_scalar(c as u32)[k] != 92u8,
 {
     opentide_spec::lemma_encode_scalar(c);
     let e = vstd::utf8::encode_scalar(c as u32);

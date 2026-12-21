@@ -481,7 +481,8 @@ fn emit(
                 assert(events@[e] == old(events)@[e]);
             }
         }
-    };
+    }
+    ;
 }
 
 /// Counts the three reads of a step: the character and the tests of the branches.
@@ -514,7 +515,8 @@ fn mask(masked: &mut Vec<char>, Ghost(chars): Ghost<Seq<char>>, k: usize, work: 
                 assert(masked@[j] == old(masked)@[j]);
             }
         }
-    };
+    }
+    ;
 }
 
 /// Whether `chars[a..b]` is a number of a numeric interval: digits, after one
@@ -574,11 +576,7 @@ fn numeric_interval(chars: &[char], lo: usize, hi: usize, work: &mut Ghost<int>)
 }
 
 /// The scan's state: what it found so far.
-pub(crate) open spec fn state_ok(
-    chars: Seq<char>,
-    events: Seq<Event>,
-    masked: Seq<char>,
-) -> bool {
+pub(crate) open spec fn state_ok(chars: Seq<char>, events: Seq<Event>, masked: Seq<char>) -> bool {
     masking(chars, masked) && all_placed(chars, events)
 }
 
@@ -891,8 +889,16 @@ pub(crate) fn scan_body(body: &str, chars: &[char]) -> (r: Scanned)
             offsets_ok(chars@, offs@),
             state_ok(chars@, events@, masked@),
             forall|k: int| i <= k < hi ==> interval_char(#[trigger] chars@[k]),
-            reads <= (if i < hi { hi } else { i as int }),
-            interval_work@ <= 12 * (if i < hi { hi } else { i as int }),
+            reads <= (if i < hi {
+                hi
+            } else {
+                i as int
+            }),
+            interval_work@ <= 12 * (if i < hi {
+                hi
+            } else {
+                i as int
+            }),
             work@ <= 12 * n,
         ensures
             work@ <= 12 * n,
@@ -930,8 +936,9 @@ pub(crate) fn scan_body(body: &str, chars: &[char]) -> (r: Scanned)
     proof {
         lemma_masking_offsets(chars@, masked@, n as int);
         assert(masked@.take(n as int) =~= masked@);
-        assert forall|k: int| 0 <= k <= chars@.len() implies utf8_len(masked@.take(k))
-            == utf8_len(#[trigger] chars@.take(k)) by {
+        assert forall|k: int| 0 <= k <= chars@.len() implies utf8_len(masked@.take(k)) == utf8_len(
+            #[trigger] chars@.take(k),
+        ) by {
             lemma_masking_offsets(chars@, masked@, k);
         }
     }

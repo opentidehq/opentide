@@ -380,8 +380,9 @@ proof fn lemma_code_of_index(named: Seq<(char, &'static str)>, c: char)
         lemma_code_of_index(named.skip(1), c);
         if code_of(named.skip(1), c) is Some {
             let i = choose|i: int|
-                0 <= i < named.skip(1).len() && (#[trigger] named.skip(1)[i]).0 == c
-                    && named.skip(1)[i].1@ == code_of(named.skip(1), c)->Some_0;
+                0 <= i < named.skip(1).len() && (#[trigger] named.skip(1)[i]).0 == c && named.skip(
+                    1,
+                )[i].1@ == code_of(named.skip(1), c)->Some_0;
             assert(named[i + 1] == named.skip(1)[i]);
         }
     }
@@ -430,9 +431,9 @@ proof fn lemma_match_at_index(named: Seq<(char, &'static str)>, r: Seq<char>, i:
         assert forall|a: int, b: int|
             #![trigger rest[a], rest[b]]
             0 <= a < rest.len() && 0 <= b < rest.len() && a != b implies !prefix(
-                rest[a].1@,
-                rest[b].1@,
-            ) by {
+            rest[a].1@,
+            rest[b].1@,
+        ) by {
             assert(rest[a] == named[a + 1]);
             assert(rest[b] == named[b + 1]);
         }
@@ -592,9 +593,9 @@ proof fn lemma_well_formed(t: Percent)
     assert forall|i: int, j: int|
         #![trigger n[i], n[j]]
         0 <= i < n.len() && 0 <= j < n.len() && i != j implies n[i].0 != n[j].0 && !prefix(
-            n[i].1@,
-            n[j].1@,
-        ) by {
+        n[i].1@,
+        n[j].1@,
+    ) by {
         let k: int = if n[i].1@[1] != n[j].1@[1] {
             1
         } else {
@@ -610,8 +611,8 @@ proof fn lemma_must_upto5(t: Percent, c: char)
         1 <= t.named@.len() <= 5,
     ensures
         must(t, c) == ((c == t.named@[0].0) || (t.named@.len() > 1 && c == t.named@[1].0) || (
-        t.named@.len() > 2 && c == t.named@[2].0) || (t.named@.len() > 3 && c == t.named@[3].0)
-            || (t.named@.len() > 4 && c == t.named@[4].0)),
+        t.named@.len() > 2 && c == t.named@[2].0) || (t.named@.len() > 3 && c == t.named@[3].0) || (
+        t.named@.len() > 4 && c == t.named@[4].0)),
 {
     let n = t.named@;
     lemma_must_of(t, c);

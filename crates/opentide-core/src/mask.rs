@@ -1062,7 +1062,12 @@ pub open spec fn live_at(text: Seq<u8>, mine: Seq<bool>, s: Seq<u8>, a: nat) -> 
 }
 
 /// Some live occurrence of some secret covers the byte at `p`.
-pub open spec fn covers_live(text: Seq<u8>, mine: Seq<bool>, secrets: Seq<Seq<u8>>, p: nat) -> bool {
+pub open spec fn covers_live(
+    text: Seq<u8>,
+    mine: Seq<bool>,
+    secrets: Seq<Seq<u8>>,
+    p: nat,
+) -> bool {
     exists|k: int, a: nat|
         0 <= k < secrets.len() && #[trigger] live_at(text, mine, secrets[k], a) && a <= p && p < a
             + secrets[k].len()
@@ -1087,7 +1092,13 @@ pub open spec fn holds_live(
 }
 
 /// `r` is the end of the longest live occurrence at `i`, or `i` when none.
-pub open spec fn reach_ok(text: Seq<u8>, mine: Seq<bool>, secrets: Seq<Seq<u8>>, i: nat, r: nat) -> bool {
+pub open spec fn reach_ok(
+    text: Seq<u8>,
+    mine: Seq<bool>,
+    secrets: Seq<Seq<u8>>,
+    i: nat,
+    r: nat,
+) -> bool {
     &&& i <= r <= text.len()
     &&& forall|k: int|
         0 <= k < secrets.len() && #[trigger] live_at(text, mine, secrets[k], i) ==> i
@@ -1107,10 +1118,8 @@ pub open spec fn written(n: nat) -> Seq<bool> {
     Seq::new(n, |_p: int| true)
 }
 
-
 // ---------------------------------------------------------------------------
 // One pass.
-
 /// Runs `[start, end)` of a text of `upto` bytes, each non-empty, in order,
 /// none overlapping the next.
 pub open spec fn runs_ok(runs: Seq<(nat, nat)>, upto: nat) -> bool {
@@ -1222,7 +1231,13 @@ proof fn lemma_runs_prefix(runs: Seq<(nat, nat)>, upto: nat)
 /// Rendering the text and the mask-written flags over the same runs keeps
 /// them in step: one flag a byte, and a byte flagged written is a byte of the
 /// mask when every flagged byte of the input was.
-proof fn lemma_render_mine(text: Seq<u8>, mine: Seq<bool>, runs: Seq<(nat, nat)>, mask: Seq<u8>, upto: nat)
+proof fn lemma_render_mine(
+    text: Seq<u8>,
+    mine: Seq<bool>,
+    runs: Seq<(nat, nat)>,
+    mask: Seq<u8>,
+    upto: nat,
+)
     requires
         runs_ok(runs, upto),
         upto <= text.len(),
@@ -1242,7 +1257,9 @@ proof fn lemma_render_mine(text: Seq<u8>, mine: Seq<bool>, runs: Seq<(nat, nat)>
     let rt = render(text, runs, mask, upto);
     let rm = render(mine, runs, written(mask.len()), upto);
     if runs.len() == 0 {
-        assert forall|p: int| 0 <= p < rt.len() && #[trigger] rm[p] implies mask.contains(rt[p]) by {
+        assert forall|p: int| 0 <= p < rt.len() && #[trigger] rm[p] implies mask.contains(
+            rt[p],
+        ) by {
             assert(rm[p] == mine[p] && rt[p] == text[p]);
         }
     } else {
@@ -1256,7 +1273,9 @@ proof fn lemma_render_mine(text: Seq<u8>, mine: Seq<bool>, runs: Seq<(nat, nat)>
         let tb = mine.subrange(run.1 as int, upto as int);
         assert(rt == a + mask + ta);
         assert(rm == b + written(mask.len()) + tb);
-        assert forall|p: int| 0 <= p < rt.len() && #[trigger] rm[p] implies mask.contains(rt[p]) by {
+        assert forall|p: int| 0 <= p < rt.len() && #[trigger] rm[p] implies mask.contains(
+            rt[p],
+        ) by {
             if p < a.len() {
                 assert(rm[p] == b[p] && rt[p] == a[p]);
             } else if p < a.len() + mask.len() {
@@ -1271,7 +1290,14 @@ proof fn lemma_render_mine(text: Seq<u8>, mine: Seq<bool>, runs: Seq<(nat, nat)>
 }
 
 /// The text and the flags rendered over the same runs have one length.
-proof fn lemma_render_len(text: Seq<u8>, mine: Seq<bool>, runs: Seq<(nat, nat)>, mask: Seq<u8>, w: Seq<bool>, upto: nat)
+proof fn lemma_render_len(
+    text: Seq<u8>,
+    mine: Seq<bool>,
+    runs: Seq<(nat, nat)>,
+    mask: Seq<u8>,
+    w: Seq<bool>,
+    upto: nat,
+)
     requires
         runs_ok(runs, upto),
         upto <= text.len(),
@@ -1304,9 +1330,8 @@ proof fn lemma_render_falses(mine: Seq<bool>, runs: Seq<(nat, nat)>, n: nat, upt
         lemma_runs_prefix(runs, upto);
         let prev = runs.drop_last();
         let run = runs.last();
-        assert forall|x: int|
-            0 <= x < prev.len() implies exists|p: int|
-                (#[trigger] prev[x]).0 <= p < prev[x].1 && !mine[p] by {
+        assert forall|x: int| 0 <= x < prev.len() implies exists|p: int|
+            (#[trigger] prev[x]).0 <= p < prev[x].1 && !mine[p] by {
             assert(prev[x] == runs[x]);
         }
         lemma_render_falses(mine, prev, n, run.0);
@@ -1344,7 +1369,8 @@ pub open spec fn pass_runs(
     &&& out == render(text, runs, mask, text.len())
     &&& out_mine == render(mine, runs, written(mask.len()), text.len())
     &&& forall|p: nat| #[trigger] in_run(runs, p) ==> covers_live(text, mine, secrets, p)
-    &&& forall|p: nat| p < text.len() && #[trigger] covers_live(text, mine, secrets, p) ==> in_run(runs, p)
+    &&& forall|p: nat|
+        p < text.len() && #[trigger] covers_live(text, mine, secrets, p) ==> in_run(runs, p)
     &&& forall|x: int|
         0 <= x < runs.len() ==> holds_live(text, mine, secrets, (#[trigger] runs[x]).0, runs[x].1)
 }
@@ -1358,11 +1384,17 @@ pub open spec fn pass(
     out: Seq<u8>,
     out_mine: Seq<bool>,
 ) -> bool {
-    exists|runs: Seq<(nat, nat)>| #[trigger] pass_runs(text, mine, secrets, mask, out, out_mine, runs)
+    exists|runs: Seq<(nat, nat)>| #[trigger]
+        pass_runs(text, mine, secrets, mask, out, out_mine, runs)
 }
 
 /// Each text of `texts` is the pass of the one before.
-pub open spec fn chain(texts: Seq<Seq<u8>>, mines: Seq<Seq<bool>>, secrets: Seq<Seq<u8>>, mask: Seq<u8>) -> bool {
+pub open spec fn chain(
+    texts: Seq<Seq<u8>>,
+    mines: Seq<Seq<bool>>,
+    secrets: Seq<Seq<u8>>,
+    mask: Seq<u8>,
+) -> bool {
     &&& texts.len() == mines.len()
     &&& texts.len() >= 1
     &&& forall|i: int|
@@ -1387,10 +1419,8 @@ pub open spec fn made_of_mask(secrets: Seq<Seq<u8>>, mask: Seq<u8>) -> bool {
     exists|k: int| 0 <= k < secrets.len() && #[trigger] mask_bytes_only(secrets[k], mask)
 }
 
-
 // ---------------------------------------------------------------------------
 // Whole words.
-
 /// `[start, end)` is a whole word of `text`: no word char just before it and
 /// none just after, as `word_before[i]` (the char that ends at `i` is a word
 /// char) and `word_at[i]` (the char that starts at `i` is) say.

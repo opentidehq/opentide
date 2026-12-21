@@ -240,10 +240,8 @@ proof fn lemma_count_bounded(s: Seq<u8>, pat: Seq<u8>, i: nat)
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // Where to cut.
-
 /// The bytes the first `k` lines take when each is followed by a newline.
 pub open spec fn sum_used(ls: Seq<Seq<u8>>, k: nat) -> nat
     decreases k,
