@@ -45,7 +45,8 @@ parameters, a call with ghost arguments that may not run (after `&&`) or follows
 statement, closures with a contract, statics, verifier attributes other than `external_body`,
 `rlimit` and `spinoff_prover`, view `@` or quantifiers in exec code): the contract is never weakened
 to make an item move. An impl or a block that holds ghost items alone (spec functions, type
-invariants, an `external_type_specification`) stays by design, whatever attributes it carries. A call with ghost arguments that its statement evaluates first is taken out
+invariants, an `external_type_specification`) stays by design, whatever attributes it carries.
+A call with ghost arguments that its statement evaluates first is taken out
 into a `let call_N = ..;` under `proof_with!` before it. Run `cargo fmt` and `cargo xtask verusfmt` as a commit of their own afterwards (add the
 file to `[verusfmt] files`). Proved functions (`#[verus_spec]` in a listed crate) are left out of
 the nightly's mutation testing of the unit tests, read from the source
