@@ -1332,6 +1332,31 @@ pub fn nested_counts(chars: &[char]) -> Option<(usize, usize)> {
     Some((from, to))
 }
 
+/// Whether `chars` counts a group with a `{` inside: a `{` before a `){`. A product of counts
+/// needs a counted repetition of a group that holds another, so a pattern without one has none,
+/// and [`check`] skips [`nested_counts`]' second read of it (and that read's allocations): most
+/// patterns hold no count at all.
+#[verus_spec]
+fn counts_a_group(chars: &[char]) -> bool {
+    let mut seen = false;
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= chars@.len(),
+        decreases chars@.len() - k,
+    ))]
+    while k < chars.len() {
+        if seen && chars[k] == ')' && k + 1 < chars.len() && chars[k + 1] == '{' {
+            return true;
+        }
+        if chars[k] == '{' {
+            seen = true;
+        }
+        k += 1;
+    }
+    false
+}
+
 /// [`rewrite`], and for a dialect that refuses, RE2's bound on nested counts
 /// ([`nested_counts`]): `(a{500}){3}` is [`Refusal::NestedRepetition`].
 #[verus_spec(r =>
@@ -1342,7 +1367,11 @@ pub fn nested_counts(chars: &[char]) -> Option<(usize, usize)> {
 )]
 pub fn check(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refusal> {
     rewrite(chars, d, out)?;
-    let product = if d.refuse { nested_counts(chars) } else { None };
+    let product = if d.refuse && counts_a_group(chars) {
+        nested_counts(chars)
+    } else {
+        None
+    };
     match product {
         Some((from, to)) => Err(Refusal::NestedRepetition(from, to)),
         None => Ok(()),
@@ -1751,6 +1780,25 @@ mod tests {
             checked("a{1001}", Dialect::EXABEAM),
             Err(Refusal::RepetitionTooLarge)
         );
+    }
+
+    /// A product of counts needs a counted group that holds a count: `check` reads only such a
+    /// pattern a second time.
+    #[test]
+    fn counts_a_group_needs_a_count_inside_a_counted_group() {
+        for (pattern, found) in [
+            ("", false),
+            ("a{3}", false),
+            ("a{2}b{3}", false),
+            ("(a){3}", false),
+            (r"\x{41}(a){3}", true),
+            ("(a{2}){3}", true),
+            ("((a{2})b){3}", true),
+            ("(a{2})", false),
+        ] {
+            let chars: Vec<char> = pattern.chars().collect();
+            assert_eq!(counts_a_group(&chars), found, "{pattern}");
+        }
     }
 
     /// `nested_counts` reports products only: a lone count over the bound and a descending
