@@ -2417,10 +2417,12 @@ fn kept(s: &str, i: usize, keep: Keep, reads: &mut Ghost<int>) -> (r: usize)
         }
         return 1;
     }
-    match keep {
-        Keep::Field | Keep::FieldDash | Keep::FieldPattern => field_width(s, i, reads),
-        _ => 0,
+    let mut width = 0;
+    if matches!(keep, Keep::Field | Keep::FieldDash | Keep::FieldPattern) {
+        let w = field_width(s, i, reads);
+        width = w;
     }
+    width
 }
 
 /// `from` advanced over the characters `keep` keeps: three bytes read a
@@ -2588,7 +2590,11 @@ fn word_end(s: &str, i: usize, reads: &mut Ghost<int>) -> (r: Option<usize>)
             3
         },
 {
-    if i >= text_len(s) || byte_at(s, i, reads) == b'#' {
+    if i >= text_len(s) {
+        return None;
+    }
+    let first = byte_at(s, i, reads);
+    if first == b'#' {
         return None;
     }
     let w = field_width(s, i, reads);
@@ -2622,7 +2628,11 @@ fn tag_end(s: &str, i: usize, reads: &mut Ghost<int>) -> (r: Option<usize>)
             1
         },
 {
-    if i >= text_len(s) || byte_at(s, i, reads) != b'#' {
+    if i >= text_len(s) {
+        return None;
+    }
+    let first = byte_at(s, i, reads);
+    if first != b'#' {
         return None;
     }
     proof {
@@ -3232,8 +3242,10 @@ fn scan(s: &str, start: usize, flags: Flags, reads: &mut Ghost<int>) -> (r: (
                 lemma_runs(s.spec_bytes(), start as int);
             }
             let j = skip_while(s, i, Keep::Space, reads);
-            if byte_at(s, j, reads) == b':' {
-                before_assign = byte_at(s, j + 1, reads) == b'=';
+            let colon = byte_at(s, j, reads);
+            if colon == b':' {
+                let eq = byte_at(s, j + 1, reads);
+                before_assign = eq == b'=';
             }
         }
         if before_assign {
@@ -3690,14 +3702,11 @@ impl Driver {
             final(self).stack@ == old(self).stack@,
             old(self).reads@ <= final(self).reads@ <= old(self).reads@ + end - old(self).pos,
     {
-        let is_match = matches!(kind, K::WORD) && text_is(
-            s,
-            self.pos,
-            end,
-            "match",
-            false,
-            &mut self.reads,
-        );
+        let mut is_match = false;
+        if matches!(kind, K::WORD) {
+            let m = text_is(s, self.pos, end, "match", false, &mut self.reads);
+            is_match = m;
+        }
         self.prev = Prev { kind, end, is_match, saved_name: false };
         self.emit_to(s, kind, end);
         self.was_field = false;
@@ -4094,8 +4103,9 @@ impl Driver {
         }
         // Where the index tail that looked past a `[` no `]` closes ends, if
         // one did (ghost: `-1` when none did).
-        let (kind, end, Ghost(tl)) = if let Some(end) = string {
-            (K::STRING_TOKEN, end, Ghost(-1int))
+        let ghost mut tl = -1int;
+        let (kind, end) = if let Some(end) = string {
+            (K::STRING_TOKEN, end)
         } else if c == b'/' && step_like {
             let r = self.regex(s);
             proof {
@@ -4103,9 +4113,12 @@ impl Driver {
             }
             return r;
         } else {
-            let (found, tl) = atom_scan(s, start, self.mode, &mut self.reads);
+            let (found, Ghost(tl1)) = atom_scan(s, start, self.mode, &mut self.reads);
+            proof {
+                tl = tl1;
+            }
             match found {
-                Some((kind, end)) => (kind, end, tl),
+                Some((kind, end)) => (kind, end),
                 None => {
                     proof {
                         lemma_spent_of(a1, *self, s, 0, 12);
@@ -4188,17 +4201,24 @@ impl Driver {
                 0
             },
     {
-        if was_field && text_is(s, start, end, "like", false, &mut self.reads) {
+        let mut like = false;
+        if was_field {
+            let l = text_is(s, start, end, "like", false, &mut self.reads);
+            like = l;
+        }
+        if like {
             self.mode = Mode::Value;
         } else {
-            self.was_field = !(text_is(s, start, end, "and", true, &mut self.reads) || text_is(
-                s,
-                start,
-                end,
-                "or",
-                true,
-                &mut self.reads,
-            ) || text_is(s, start, end, "not", true, &mut self.reads));
+            let mut word = text_is(s, start, end, "and", true, &mut self.reads);
+            if !word {
+                let o = text_is(s, start, end, "or", true, &mut self.reads);
+                word = o;
+                if !word {
+                    let n = text_is(s, start, end, "not", true, &mut self.reads);
+                    word = n;
+                }
+            }
+            self.was_field = !word;
         }
     }
 
@@ -4325,12 +4345,11 @@ impl Driver {
         let ghost r2 = self.reads@;
         // A longer word wins only where there are flags: it is read no
         // further than that needs (`word_beats`).
-        let beaten = scanned.is_some() || flags > from && word_beats(
-            s,
-            from,
-            flags,
-            &mut self.reads,
-        );
+        let mut beaten = scanned.is_some();
+        if !beaten && flags > from {
+            let beats = word_beats(s, from, flags, &mut self.reads);
+            beaten = beats;
+        }
         let ghost r3 = self.reads@;
         let ghost p3 = self.pos;
         if flags > from && !beaten {
@@ -4485,10 +4504,10 @@ impl Driver {
         let ghost q1 = self.reads@;
         let (kind, end) = match string {
             Some(end) => (K::STRING_TOKEN, end),
-            None => (
-                K::SAVED_QUERY_NAME_TOKEN,
-                skip_while(s, start, Keep::FieldPattern, &mut self.reads),
-            ),
+            None => {
+                let name_end = skip_while(s, start, Keep::FieldPattern, &mut self.reads);
+                (K::SAVED_QUERY_NAME_TOKEN, name_end)
+            },
         };
         let ghost m1 = self.memo;
         let ghost q2 = self.reads@;
