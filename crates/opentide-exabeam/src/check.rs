@@ -1204,7 +1204,7 @@ impl std::fmt::Display for Re2Refusal {
             ),
             Self::NestedRepetition(count) => write!(
                 f,
-                "bad repetition operator: {count} multiplies nested counts past {RE2_MAX_REPEAT}"
+                "invalid repetition size: {count} multiplies nested counts past {RE2_MAX_REPEAT}"
             ),
             Self::LookAround => f.write_str("look-around is not RE2"),
             Self::AtomicGroup => f.write_str("atomic groups are not RE2"),
@@ -3546,7 +3546,7 @@ mod unit {
         }
         assert_eq!(
             re2_refusal("(a{500}){3}").as_deref(),
-            Some("bad repetition operator: {3} multiplies nested counts past 1000")
+            Some("invalid repetition size: {3} multiplies nested counts past 1000")
         );
         assert_eq!(
             re2_rewrite("x(a{500}){3}?y"),
@@ -3575,7 +3575,7 @@ mod unit {
         assert_eq!(findings[0].code, codes::EXABEAM_REGEX);
         assert_eq!(
             findings[0].message,
-            "invalid RE2 pattern: bad repetition operator: {3} multiplies nested counts past 1000"
+            "invalid RE2 pattern: invalid repetition size: {3} multiplies nested counts past 1000"
         );
         for clean in [
             r#"process_command_line: RGX("(a{10}){3}")"#,

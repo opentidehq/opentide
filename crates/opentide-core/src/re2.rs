@@ -524,6 +524,40 @@ fn repetition_at(chars: &[char], at: usize) -> Option<(usize, u32, Option<u32>)>
     Some((i + 1, low, high))
 }
 
+/// Whether RE2 reads every count of the repetition from `at` to `end` as a number: its
+/// `ParseInteger` takes at most nine digits and no leading zero, so `a{01}` and `a{1234567890}`
+/// are a literal `{` to RE2, not a count.
+#[verus_spec(
+    requires
+        at < end <= chars@.len(),
+)]
+fn re2_counts(chars: &[char], at: usize, end: usize) -> bool {
+    let mut k = at + 1;
+    let mut run: usize = 0;
+    let mut zero = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at < end <= chars@.len(),
+            at + 1 <= k <= end,
+            run <= k,
+        decreases end - k,
+    ))]
+    while k < end {
+        if chars[k].is_ascii_digit() {
+            if run == 0 {
+                zero = chars[k] == '0';
+            } else if zero || run >= 9 {
+                return false;
+            }
+            run += 1;
+        } else {
+            run = 0;
+        }
+        k += 1;
+    }
+    true
+}
+
 /// The octal digits that follow the backslash at `at`, at most three.
 #[verus_spec(r =>
     requires
@@ -1095,7 +1129,14 @@ fn counted(
 ) -> Result<(usize, bool), Refusal> {
     let len = chars.len();
     proof_decl! { let ghost before = out@; }
-    let Some((end, low, high)) = repetition_at(chars, i) else {
+    // A refusing dialect reads `{` as RE2 does: a count only when RE2 parses its numbers.
+    let found = repetition_at(chars, i);
+    let counts = match found {
+        Some((end, _, _)) => !d.refuse || re2_counts(chars, i, end),
+        None => false,
+    };
+    let found = if counts { found } else { None };
+    let Some((end, low, high)) = found else {
         out.push('\\');
         out.push('{');
         proof! {
@@ -1651,6 +1692,30 @@ mod tests {
             checked(r"\x{263a", Dialect::YARAL),
             Err(Refusal::MissingBrace)
         );
+    }
+
+    /// RE2's `ParseInteger` takes no leading zero and at most nine digits: past that, `{` is a
+    /// literal, not a count, so a refusing dialect neither bounds nor refuses it (#4148).
+    #[test]
+    fn counts_re2_cannot_read_are_literal_braces() {
+        for d in [Dialect::YARAL, Dialect::EXABEAM] {
+            for (pattern, out) in [
+                ("a{01001}", r"a\{01001}"),
+                ("a{1234567890}", r"a\{1234567890}"),
+                ("a*{01}", r"a*\{01}"),
+                ("a{2}{01}", r"a{2}\{01}"),
+                ("a{1,0999}", r"a\{1,0999}"),
+                ("a{10,01}", r"a\{10,01}"),
+            ] {
+                // YARA-L writes a literal `}` as `\x{7D}`, Exabeam as itself.
+                let got = checked(pattern, d).map(|o| o.replace(r"\x{7D}", "}"));
+                assert_eq!(got.as_deref(), Ok(out), "{pattern}");
+            }
+            // Still counts: a lone zero, and nine digits.
+            assert_eq!(checked("a{0}", d).as_deref(), Ok("a{0}"));
+            assert_eq!(checked("a{123456789}", d), Err(Refusal::RepetitionTooLarge));
+            assert_eq!(checked("a*{0}", d), Err(Refusal::BadRepetition('{')));
+        }
     }
 
     /// Exabeam refuses a product of nested counts over 1000, as RE2 does, and keeps what RE2
