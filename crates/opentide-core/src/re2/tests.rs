@@ -434,35 +434,78 @@ fn exabeam_output_is_unchanged() {
     }
 }
 
-/// YARA-L reads no classes: a `]` it takes to close one may be a literal of a class still open,
-/// so after it no operator is refused as a repetition of a repetition; Exabeam reads the class
-/// and agrees on the valid ones.
+/// YARA-L's output tracks classes crudely (any `[` opens one, any `]` closes it), but what it
+/// refuses is decided by RE2's class: its end is where RE2's class grammar puts it (a `]` right
+/// after `[` or `[^` is a literal, an escape and `[:name:]` are one item each).
 #[test]
-fn yaral_refuses_no_repetition_after_a_bracket_it_cannot_place() {
+fn yaral_refuses_a_repetition_of_a_repetition_after_a_class_it_places_as_re2_does() {
+    for (pattern, refusal) in [
+        ("[a-z]+*", Refusal::BadRepetition('*')),
+        ("[a]b**", Refusal::BadRepetition('*')),
+        ("[[:alpha:]]**", Refusal::BadRepetition('*')),
+        ("[]a]**", Refusal::BadRepetition('*')),
+        ("[^]]{2}{3}", Refusal::BadRepetition('{')),
+        (r"[\]]**", Refusal::BadRepetition('*')),
+        (r"[\p{L}]**", Refusal::BadRepetition('*')),
+        ("[a[]**]", Refusal::BadRepetition('*')),
+        ("a]**", Refusal::BadRepetition('*')),
+        ("a]*+", Refusal::PossessiveQuantifier),
+        (r"[\x{41}]*+", Refusal::PossessiveQuantifier),
+        ("[a]*?*", Refusal::BadRepetition('*')),
+        ("[a]{2}{3}", Refusal::BadRepetition('{')),
+        ("[[:alpha:][:digit:]]**", Refusal::BadRepetition('*')),
+        ("[[:alpha:]x]**", Refusal::BadRepetition('*')),
+        ("[^[:alpha:]]**", Refusal::BadRepetition('*')),
+        // A second class after the first.
+        ("[a][b]**", Refusal::BadRepetition('*')),
+        ("[]a][]b]**", Refusal::BadRepetition('*')),
+    ] {
+        assert_eq!(yaral(pattern), Err(refusal), "{pattern}");
+    }
+    // Inside RE2's class nothing repeats anything, whatever a `]` in it looks like.
     for pattern in [
+        "[a*]*",
+        "[]a]*",
+        "[[:alpha:]]*",
         "[]+*]",
         "[^]*+]",
         "[]a**]",
         "[[:alpha:]+*]",
-        "[[:alpha:]]**",
+        r"[\]**]",
+        r"[\p{L}**]",
         "[]{2}{3}]",
         "[]*{2}+]",
         "[]{2}?*]",
-        "a]**",
-        "[a]b**",
-        r"[a]\.*+",
         "[a**",
+        "[[:alpha:]*+]*",
+        "[[:alpha:]**]",
+        "[^]]*",
+        "[a]*b*",
+        "[a]*?",
+        "[]a]{2}",
+        "[x{2}{3}]",
     ] {
         assert_eq!(yaral(pattern).as_deref(), Ok(pattern), "{pattern}");
     }
     for pattern in ["[]+*]", "[^]*+]", "[]a**]", "[[:alpha:]+*]"] {
         assert!(exabeam(pattern).is_ok(), "{pattern}");
     }
-    // Before any `]`, a class's operators are its own and what follows one is checked.
+    // Before any class, and after one the reader has closed, operators are checked as ever.
     for (pattern, refusal) in [
         ("a**[b]", Refusal::BadRepetition('*')),
         ("x{2}{3}[*]", Refusal::BadRepetition('{')),
+        ("[a]b*[c]*+", Refusal::PossessiveQuantifier),
     ] {
         assert_eq!(yaral(pattern), Err(refusal), "{pattern}");
     }
+}
+
+/// `[:` with no `:]` after it is looked up once, not once per class: a pattern of many of them
+/// is read in linear time (this test would not finish otherwise).
+#[test]
+fn yaral_reads_many_classes_with_an_unfinished_posix_name_in_linear_time() {
+    let pattern = "[[:x]".repeat(40_000);
+    assert_eq!(yaral(&pattern).as_deref(), Ok(pattern.as_str()));
+    let refused = format!("{pattern}**");
+    assert_eq!(yaral(&refused), Err(Refusal::BadRepetition('*')));
 }

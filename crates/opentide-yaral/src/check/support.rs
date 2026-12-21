@@ -1036,7 +1036,7 @@ mod tests {
             r"(a*)*",
             r"a{1001}",
             r"a+?b",
-            // A `]` the rewrite cannot place: these classes are valid RE2.
+            // A `]` the rewrite takes to close a class, in a class RE2 reads on: these are valid RE2.
             r"[]+*]",
             r"[^]*+]",
             r"[[:alpha:]+*]",

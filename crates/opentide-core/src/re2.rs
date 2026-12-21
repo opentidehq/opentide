@@ -13,14 +13,14 @@
 //!
 //! | | Exabeam | YARA-L |
 //! |---|---|---|
-//! | refusals before `regex-syntax` reads it (trailing backslash, back-references, a class name RE2 lacks, `a**`, `a*+`, a count over 1000 or a product of nested counts over 1000 (`(a{500}){3}`), look-arounds, atomic groups, group names, depth over 1000, flags outside `imsU`) | yes ([`Refusal`]) | only `a**`, `a*+`, `a{2}{3}` ([`Refusal::BadRepetition`], [`Refusal::PossessiveQuantifier`]), and none after a `]`, which may be a literal of a class it does not read (`[]a**]`); the rest (`\1`, a count over 1000, …) is left to `regex-syntax` |
+//! | refusals before `regex-syntax` reads it (trailing backslash, back-references, a class name RE2 lacks, `a**`, `a*+`, a count over 1000 or a product of nested counts over 1000 (`(a{500}){3}`), look-arounds, atomic groups, group names, depth over 1000, flags outside `imsU`) | yes ([`Refusal`]) | only `a**`, `a*+`, `a{2}{3}` ([`Refusal::BadRepetition`], [`Refusal::PossessiveQuantifier`]), not inside RE2's class (`[]a**]`; found by RE2's class grammar, for the refusals only); the rest (`\1`, …) is left to `regex-syntax` |
 //! | hex digits of `\x{..}` | upper case | lower case |
 //! | `\Q..\E` | each character as `\x{..}` | each character, after a backslash when `regex-syntax` escapes it |
 //! | `\p{..}`, `\P{..}`, `\x{..}` | the braces belong to the escape | the braces belong to the escape; without its `}`, `\p` and then a `{` that starts no repetition, which `regex-syntax` refuses |
 //! | `\C` (any byte) | left for `regex-syntax`, which refuses it | `.` |
 //! | `\/` | `\x{2F}` | `/` |
 //! | `\` and an ASCII punctuation character | `\x{..}` of it | kept as written (`\.`) |
-//! | a character class | read as RE2 reads it (the first `]` is a literal, `[` `&` `~` are literals, `[:name:]`) | any `[` starts one, any `]` ends it; only a `{` outside one is looked at |
+//! | a character class | read as RE2 reads it (the first `]` is a literal, `[` `&` `~` are literals, `[:name:]`) | the output: any `[` starts one, any `]` ends it, and only a `{` outside one is looked at; the refusals: RE2's class (`class_close`) |
 //! | `]` and `}` outside a class | `\x{5D}`, `\x{7D}` | as written |
 //!
 //! Both turn a `{` that starts no repetition into a literal, and an octal escape into the code
@@ -346,6 +346,80 @@ fn find_posix_end(chars: &[char], from: usize) -> Option<usize> {
         at += 1;
     }
     None
+}
+
+/// Where RE2's character class ends, for the `[` at `i`: the index after the `]` that closes it,
+/// or the length when none does. RE2's class: an optional `^`, then a `]` right there is a
+/// literal, then items up to an unescaped `]`: a backslash and the character after it (and for
+/// `\p{`, `\P{`, `\x{`, up to and including the `}`, when there is one), `[:name:]` as a unit,
+/// and any other character alone (a lone `[` is a literal). `none_from` is a memo: no `:]` at or
+/// after it, so that a `[:` with none after it is looked up once for the whole pattern.
+///
+/// For a dialect that reads no classes (YARA-L): its output tracks classes crudely, and this is
+/// what its refusals use, never its output.
+#[verus_spec(r =>
+    requires
+        i < chars@.len(),
+        chars@[i as int] == '[',
+        no_posix_end_from(chars@, *old(none_from) as int),
+    ensures
+        i < r <= chars@.len(),
+        no_posix_end_from(chars@, *final(none_from) as int),
+)]
+fn class_close(chars: &[char], i: usize, none_from: &mut usize) -> usize {
+    let len = chars.len();
+    let mut j = i + 1;
+    if j < len && chars[j] == '^' {
+        j += 1;
+    }
+    if j < len && chars[j] == ']' {
+        j += 1;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i < j <= len == chars@.len(),
+            no_posix_end_from(chars@, *none_from as int),
+        decreases len - j,
+    ))]
+    while j < len {
+        let c = chars[j];
+        if c == ']' {
+            return j + 1;
+        }
+        if c == '\\' {
+            if j + 1 >= len {
+                return len;
+            }
+            let next = chars[j + 1];
+            if (next == 'p' || next == 'P' || next == 'x') && j + 2 < len && chars[j + 2] == '{' {
+                if let Some(close) = find_char(chars, j + 3, '}') {
+                    j = close + 1;
+                } else {
+                    j += 2;
+                }
+            } else {
+                j += 2;
+            }
+        } else if c == '[' && j + 1 < len && chars[j + 1] == ':' {
+            let found = if j + 2 >= *none_from {
+                None
+            } else {
+                let found = find_posix_end(chars, j + 2);
+                if found.is_none() {
+                    *none_from = j + 2;
+                }
+                found
+            };
+            if let Some(end) = found {
+                j = end + 2;
+            } else {
+                j += 1;
+            }
+        } else {
+            j += 1;
+        }
+    }
+    len
 }
 
 /// Whether every character of `chars[from..to]` is an ASCII lower-case letter.
@@ -1270,10 +1344,13 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
     let mut in_class = false;
     // The last item was a repetition operator (`*`, `+`, `?`, `{n,m}`).
     let mut repeated = false;
-    // A dialect that reads no classes is past a `]` it took to close one: that `]` may be a
-    // literal of a class still open (`[]a**]`, `[[:alpha:]+*]`), so from there on nothing is
-    // taken for a repetition of a repetition (`regex-syntax` reads the rest, as before #4148).
-    let mut loose = false;
+    // A dialect that reads no classes (its output only tracks `[` and `]`) still needs to know
+    // where RE2's class ends, for what it refuses: the index after the `]` that closes the
+    // class opened last. Nothing is refused before it (`[]a**]`, `[[:alpha:]+*]` are classes),
+    // and the output never depends on it. Exabeam reads its classes: its `class_end` stays 0.
+    let mut class_end = 0usize;
+    // No `:]` is left at or after this index: `class_close`'s memo.
+    let mut none_from = len;
     let mut depth = 0u32;
     let mut names: Vec<(usize, usize)> = Vec::new();
     // For a dialect that refuses: the product of the counts nested around the last item, the
@@ -1300,6 +1377,8 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
             widest <= MAX_REPEAT,
             pairs_ok(stack@),
             gone ==> no_posix_end_from(chars@, i as int + 2),
+            class_end <= len,
+            no_posix_end_from(chars@, none_from as int),
         decreases len - i,
     ))]
     while i < len {
@@ -1314,6 +1393,9 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
             in_class = !closes;
         } else if c == '[' {
             in_class = true;
+            if !d.class_machine && i >= class_end {
+                class_end = class_close(chars, i, &mut none_from);
+            }
             i = open_class(chars, i, d, out);
             repeated = false;
             last = 1;
@@ -1322,8 +1404,7 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
             in_class = false;
             i = plain(chars, i, d, out);
             repeated = false;
-            loose = true;
-        } else if d.stacked && !in_class && !loose && (c == '*' || c == '+' || c == '?') {
+        } else if d.stacked && i >= class_end && (c == '*' || c == '+' || c == '?') {
             i = operator(chars, i, d, repeated, out)?;
             repeated = true;
         } else if d.refuse && c == '(' && i + 1 < len && chars[i + 1] == '?' {
@@ -1335,9 +1416,11 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
                 open_group(&mut last, &mut widest, &mut stack);
             }
         } else if c == '{' && !in_class {
+            // Inside RE2's class a count is a character: it repeats nothing.
+            let hidden = i < class_end;
             let (next, found) = counted(chars, i, repeated, d, &mut last, &mut widest, out)?;
             i = next;
-            repeated = found && d.stacked && !loose;
+            repeated = found && d.stacked && !hidden;
         } else {
             if d.refuse {
                 if c == '(' {
