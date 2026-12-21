@@ -16,7 +16,7 @@ use crate::syntax_util::slice;
 use logos::Logos;
 #[cfg(verus_keep_ghost)]
 use opentide_parse::_VERUS_VERIFIED_quoted_body;
-use opentide_parse::{ByteSet, Escape, Lexeme, QuoteRule, push_lexeme, quoted_body};
+use opentide_parse::{ByteSet, Escape, Lexeme, QuoteRule, lexeme_copy, push_lexeme, quoted_body};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{lemma_quoted, lexeme_span, quoted_ref as kernel_quoted_ref, tiled};
 #[cfg(verus_keep_ghost)]
@@ -399,13 +399,6 @@ fn quoted_name(source: &str, lexemes: &[Lexeme]) -> Option<TextRange> {
 #[verus_spec(r => ensures (r.0 as int, r.1 as int) == lexeme_span(*l))]
 fn span(l: &Lexeme) -> (usize, usize) {
     (usize::from(l.range.start()), usize::from(l.range.end()))
-}
-
-/// `l` itself. Trusted: a `Lexeme` is `Copy`.
-#[verus_verify(external_body)]
-#[verus_spec(r => ensures r == *l)]
-fn copied(l: &Lexeme) -> Lexeme {
-    *l
 }
 
 /// Whether `l` is blank or a comment. Trusted to return; the tiling holds
@@ -1184,7 +1177,7 @@ fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> Vec<Lex
         decreases n - i,
     ))]
     while i < n {
-        let l = copied(&lexemes[i]);
+        let l = lexeme_copy(&lexemes[i]);
         let (start, end) = span(&l);
         proof_decl! { let ghost sp = spans_of(lexemes@); }
         proof! {

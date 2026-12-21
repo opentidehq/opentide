@@ -8,7 +8,7 @@ use crate::syntax::SyntaxKind;
 use SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::{
-    ByteSet, Escape, Lexeme, QuoteRule, Skip, lexeme_bounds, push_lexeme, quote_end,
+    ByteSet, Escape, Lexeme, QuoteRule, Skip, lexeme_bounds, lexeme_copy, push_lexeme, quote_end,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{lexeme_span, quoted_ref, scan_end, tiled};
@@ -267,13 +267,6 @@ const PREFIX_OPERATORS: [&str; 4] = ["exists", "intersects", "in", "pmatch"];
 #[verus_spec(r => ensures (r.0 as int, r.1 as int) == lexeme_span(*l))]
 fn span(l: &Lexeme) -> (usize, usize) {
     lexeme_bounds(l)
-}
-
-/// `l` itself. Trusted: a `Lexeme` is `Copy`.
-#[verus_verify(external_body)]
-#[verus_spec(r => ensures r == *l)]
-fn copied(l: &Lexeme) -> Lexeme {
-    *l
 }
 
 /// The kind the post-pass gives a cut. Trusted to return; the tiling holds
@@ -727,7 +720,7 @@ fn relexed(source: &str, start: usize, end: usize) -> Vec<Lexeme> {
         decreases n - k,
     ))]
     while k < n {
-        let lexeme = copied(&inner[k]);
+        let lexeme = lexeme_copy(&inner[k]);
         let (from, to) = span(&lexeme);
         proof! {
             assert(is[k as int] == lexeme_span(inner@[k as int]));
@@ -950,7 +943,7 @@ fn split_glued(source: &str, lexemes: &[Lexeme]) -> Vec<Lexeme> {
     ))]
     while k < n {
         proof_decl! { let ghost read0 = read@; }
-        let l = copied(&lexemes[k]);
+        let l = lexeme_copy(&lexemes[k]);
         let (start, end) = span(&l);
         proof! {
             let sp = spans_of(lexemes@);
@@ -1080,7 +1073,7 @@ fn split_glued(source: &str, lexemes: &[Lexeme]) -> Vec<Lexeme> {
                         }
                         operand = operand_after(operand, &rest[r]);
                         proof_with! { Ghost(bs), Ghost(at) }
-                        push(&mut out, copied(&rest[r]));
+                        push(&mut out, lexeme_copy(&rest[r]));
                         proof! {
                             at = rs[r as int].1;
                         }
@@ -1089,7 +1082,7 @@ fn split_glued(source: &str, lexemes: &[Lexeme]) -> Vec<Lexeme> {
                     if paren {
                         operand = operand_after(operand, &lexemes[k + 1]);
                         proof_with! { Ghost(bs), Ghost(end as int) }
-                        push(&mut out, copied(&lexemes[k + 1]));
+                        push(&mut out, lexeme_copy(&lexemes[k + 1]));
                     }
                 }
                 if paren {

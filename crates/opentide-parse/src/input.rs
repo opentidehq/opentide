@@ -193,6 +193,15 @@ pub fn lexeme_bounds(l: &Lexeme) -> (usize, usize) {
     (usize::from(l.range.start()), usize::from(l.range.end()))
 }
 
+/// `l` itself. Trusted, with `lexeme_bounds`: a `Lexeme` is `Copy`, which
+/// Verus does not see through rowan's `TextRange`; the one copy every proved
+/// lexer can share.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == *l)]
+pub fn lexeme_copy(l: &Lexeme) -> Lexeme {
+    *l
+}
+
 /// The length of `s` in bytes.
 #[expect(
     clippy::needless_as_bytes,
