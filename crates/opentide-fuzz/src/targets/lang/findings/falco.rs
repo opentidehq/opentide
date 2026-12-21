@@ -29,6 +29,12 @@ pub fn exercise(text: &str, tokens: &[HighlightToken]) {
     if let Some(fault) = fields_fault(text, tokens, &opentide_falco::fields(text)) {
         known::fail("falco_fields", &format!("falco_fields: {fault}"));
     }
+    // Each expansion under a block list of the text's own name flattens every
+    // default list again: a corpus file that big is a list of conditions the
+    // sampled lines hold.
+    if text.len() > super::extra_max_input(opentide_analysis::LanguageId::Falco) {
+        return;
+    }
     let Some(name) = bare_list_name(text) else {
         return;
     };
@@ -71,8 +77,22 @@ fn fields_fault(text: &str, tokens: &[HighlightToken], fields: &[String]) -> Opt
     })
 }
 
+/// The bytes Falco's `resolve_list` takes for a name's ends: a name with
+/// another byte beside it (a vertical tab, which libsinsp reads as a blank)
+/// is not expanded.
+const DELIMITERS: &[u8] = b" \t\n\r(),=";
+
+/// Whether the span `start..end` of `text` has a delimiter (or an end of the
+/// text) on each side, as `resolve_list` asks of a name it expands.
+fn delimited(text: &str, start: usize, end: usize) -> bool {
+    let bytes = text.as_bytes();
+    let before = start.checked_sub(1).and_then(|at| bytes.get(at));
+    let after = bytes.get(end);
+    before.is_none_or(|b| DELIMITERS.contains(b)) && after.is_none_or(|b| DELIMITERS.contains(b))
+}
+
 /// The bare items of the lists of `e`, as the text has them: an item whose
-/// text is its value, a name a list can take.
+/// text is its value, between delimiters, a name a list can take.
 fn bare_items<'a>(e: &'a Expr, text: &str, out: &mut Vec<&'a str>) {
     match e {
         Expr::And(c, _) | Expr::Or(c, _) => c.iter().for_each(|c| bare_items(c, text, out)),
@@ -81,7 +101,10 @@ fn bare_items<'a>(e: &'a Expr, text: &str, out: &mut Vec<&'a str>) {
         Expr::List(values, _) => out.extend(
             values
                 .iter()
-                .filter(|(value, span)| text.get(span.start..span.end) == Some(value.as_str()))
+                .filter(|(value, span)| {
+                    text.get(span.start..span.end) == Some(value.as_str())
+                        && delimited(text, span.start, span.end)
+                })
                 .map(|(value, _)| value.as_str()),
         ),
         _ => {}
@@ -89,8 +112,13 @@ fn bare_items<'a>(e: &'a Expr, text: &str, out: &mut Vec<&'a str>) {
 }
 
 /// The first bare item of a list of `text`'s AST that a list can be named:
-/// letters, digits and `_`, starting with a letter or `_`, and not [`ITEM`].
+/// letters, digits and `_`, starting with a letter or `_`. `None` when the
+/// text has [`ITEM`] already: the parse would have it whatever the expansion
+/// did.
 fn bare_list_name(text: &str) -> Option<String> {
+    if text.contains(ITEM) {
+        return None;
+    }
     let ast = opentide_falco::debug_lower(text, true).ok()?;
     let mut items = Vec::new();
     bare_items(&ast, text, &mut items);
@@ -98,10 +126,9 @@ fn bare_list_name(text: &str) -> Option<String> {
         .into_iter()
         .find(|item| {
             let mut chars = item.chars();
-            *item != ITEM
-                && chars
-                    .next()
-                    .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            chars
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
                 && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
         })
         .map(str::to_owned)
@@ -240,6 +267,25 @@ mod tests {
         assert_eq!(bare_list_name("proc.name in (\"shells\")"), None);
         assert_eq!(bare_list_name(&format!("proc.name in ({ITEM})")), None);
         assert_eq!(bare_list_name("proc.name in ("), None);
+        // Falco does not expand a name beside a vertical tab or a form feed.
+        assert_eq!(bare_list_name("proc.name in (\x0bfoo)"), None);
+        assert_eq!(
+            bare_list_name(&format!("proc.name in (shells) or fd.name in ({ITEM})")),
+            None
+        );
+    }
+
+    #[test]
+    fn a_name_is_expanded_only_between_resolve_lists_delimiters() {
+        let text = "(a,b)\x0bc d=e";
+        assert!(delimited(text, 1, 2), "`a` after `(`, before `,`");
+        assert!(delimited(text, 3, 4), "`b` after `,`, before `)`");
+        assert!(!delimited(text, 6, 7), "`c` after a vertical tab");
+        assert!(delimited(text, 8, 9), "`d` after a space, before `=`");
+        assert!(delimited(text, 10, 11), "`e` at the end");
+        assert!(delimited("x", 0, 1), "the whole text");
+        assert!(!delimited("xy", 0, 1), "`x` before a letter");
+        assert!(!delimited("a\x0c", 0, 1), "`a` before a form feed");
     }
 
     #[test]

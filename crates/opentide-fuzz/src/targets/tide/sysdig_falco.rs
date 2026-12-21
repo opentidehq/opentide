@@ -35,9 +35,9 @@
 //! - generated, the same with the tenants' snapshots and state files in the
 //!   workspace (#4167): a name a tenant's snapshot joins, with no base in the
 //!   file there, is the snapshot's text, then the file's appends unless the
-//!   tenant's state records an append of the name; raw, with no tenant
-//!   configured, a rule with no `tenants` key (every tenant) is hovered too,
-//!   and is given every base's text, then every append's.
+//!   tenant's state records an append of the name; with no tenant
+//!   configured and no snapshot, a rule with no `tenants` key (every tenant)
+//!   is hovered too, and is given every base's text, then every append's.
 
 use std::path::Path;
 
@@ -712,7 +712,8 @@ fn questions<'a>(
                 text: None,
             });
         }
-        // With no base in the file, the bundled default is the base.
+        // No tenant known: every base, then every append. (With no base in
+        // the file, the bundled default would be the base.)
         if configured.is_empty()
             && snapshots.is_empty()
             && has_base
@@ -792,7 +793,13 @@ fn rule_hovers(text: &str, files: &[(String, String)], snapshots: Option<&Tenant
         let Some(at) = rule.find(&format!("{used}\n")) else {
             continue;
         };
-        let at = at + used.find(name).unwrap_or(0);
+        // The name's place in the condition: a list's name may also be a
+        // part of `proc.name`.
+        let at = at
+            + match question.kind {
+                DefinitionKind::Macro => 0,
+                DefinitionKind::List => "proc.name in (".len(),
+            };
         let mut ask = |id: usize, method: &str, offset: usize| -> Value {
             let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": {
                 "textDocument": { "uri": uri }, "position": position(&rule, offset),
