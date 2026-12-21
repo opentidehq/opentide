@@ -66,6 +66,12 @@ Copyright Splunk Inc.
 Licensed under the Apache License, Version 2.0 (data/catalogs/ecs/LICENSE.txt
 holds the licence text). Only dataset names, lineage, field names and
 expected values are kept.
+The Splunk_Audit, Assets_And_Identities and Incident_Management rows of the
+same file (DOC_MODELS in the script) are facts typed from Splunk's public
+documentation (help.splunk.com: the CIM manual's Splunk Audit Logs page and
+Enterprise Security's data model reference for dashboards), each dataset
+citing its page. Only dataset names, lineage, field names and tags are kept;
+no Splunk_SA_CIM or Enterprise Security file is copied.
 
 MITRE ATT&CK (src/opentide/data/vocabulary/att&ck*.vocab.toml, mitigations,
 datasources, the ATT&CK groups in actors.vocab.toml, and

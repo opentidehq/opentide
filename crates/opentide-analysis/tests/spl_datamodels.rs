@@ -92,6 +92,25 @@ fn acceptance_examples_from_the_issue() {
 }
 
 #[test]
+fn a_splunk_audit_field_typo_is_an_error_and_an_incomplete_es_model_is_not_checked() {
+    let typo =
+        "| tstats count from datamodel=Splunk_Audit.Search_Activity by Search_Activity.search_typ";
+    let found = diagnostics(LanguageId::Spl, "audit.spl", typo.into());
+    assert_eq!(
+        cim(&found, typo),
+        vec![(
+            codes::SPL_UNKNOWN_DATAMODEL_FIELD.to_string(),
+            "Search_Activity.search_typ".to_string(),
+            Some("Search_Activity.search_type".to_string()),
+        )]
+    );
+    // Enterprise Security's Notable_Events field list is incomplete: never checked.
+    let es = "| tstats count from datamodel=Incident_Management.Notable_Events by Notable_Events.anything_at_all";
+    let found = diagnostics(LanguageId::Spl, "es.spl", es.into());
+    assert!(cim(&found, es).is_empty(), "{found:?}");
+}
+
+#[test]
 fn tide_splunk_query_block_reports_the_field_in_object_coordinates() {
     let source = read("datamodel-fields.rule.yaml");
     let found = diagnostics(

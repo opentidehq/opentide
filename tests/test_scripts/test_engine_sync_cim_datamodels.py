@@ -62,9 +62,33 @@ def one(lineage: str, **extra: object) -> dict:
     return {"model": MODEL, "source": SOURCE, "complete": False, "datasets": [dataset]}
 
 
-def test_doc_models_ships_empty(sync: ModuleType) -> None:
-    assert sync.DOC_MODELS == []
-    assert sync.open_model_names(sync.DOC_MODELS) == sync.OPEN_MODEL_NAMES
+def test_doc_models_pins_the_three_typed_models(sync: ModuleType) -> None:
+    assert [
+        (m["model"], m["complete"], [d["lineage"] for d in m["datasets"]]) for m in sync.DOC_MODELS
+    ] == [
+        (
+            "Splunk_Audit",
+            True,
+            [
+                "Datamodel_Acceleration",
+                "Modular_Actions",
+                "Modular_Actions.Modular_Action_Invocations",
+                "Scheduler_Activity",
+                "Search_Activity",
+                "View_Activity",
+                "Web_Service_Errors",
+            ],
+        ),
+        ("Assets_And_Identities", False, ["All_Assets", "All_Identities"]),
+        ("Incident_Management", False, ["Notable_Events"]),
+    ]
+    assert sync.open_model_names(sync.DOC_MODELS) == [
+        "Domain_Analysis",
+        "Identity_Management",
+        "Splunk_CIM_Validation",
+        "Threat_Intelligence",
+        "UEBA",
+    ]
 
 
 def test_rows_of_a_fake_model(sync: ModuleType) -> None:
@@ -208,7 +232,7 @@ def test_models_list_keeps_a_model_with_no_datasets(sync: ModuleType) -> None:
 
 
 def test_render_without_doc_models_has_no_second_source(sync: ModuleType) -> None:
-    text = sync.render([], "src")
+    text = sync.render([], "src", sync.OPEN_MODEL_NAMES)
     assert "typed by hand" not in text
     assert text == text.rstrip("\n") + "\n"
     assert text.splitlines()[-1] == "models = " + sync.toml_list(sync.OPEN_MODEL_NAMES)

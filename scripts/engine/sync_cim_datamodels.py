@@ -200,8 +200,175 @@ class DocModel(TypedDict):
 # and leaves OPEN_MODEL_NAMES. Rule: `complete = True` only when the cited pages
 # list every dataset's whole field table; otherwise `False`, and the engine never
 # checks its fields. A model must not also come from pytest-splunk-addon or
-# OPEN_MODELS. Empty until the facts are typed in.
-DOC_MODELS: list[DocModel] = []
+# OPEN_MODELS. The other ES models (Domain_Analysis, Identity_Management,
+# Splunk_CIM_Validation, Threat_Intelligence, UEBA) have no public page that lists
+# their datasets, so they stay name-only.
+CIM_AUDIT = (
+    "https://help.splunk.com/en/splunk-enterprise/common-information-model/8.9/"
+    "data-models/splunk-audit-logs"
+)
+ES_DASHBOARDS = (
+    "https://help.splunk.com/en/splunk-enterprise-security-8/administer/8.9/dashboards/"
+    "data-model-reference-for-dashboards-in-splunk-enterprise-security"
+)
+DOC_MODELS: list[DocModel] = [
+    {
+        # The page's field table lists each dataset's own fields (inherited ones
+        # excluded) and its tag table the one child, Modular Action Invocations, by
+        # display name; the object name is the display name's spaces as underscores,
+        # as for the other CIM models. The ES dashboards reference writes
+        # `Modular_Actions.<field>` and `View_Activity.<field>`: roots.
+        "model": "Splunk_Audit",
+        "source": "typed from the CIM 8.9 manual, Splunk Audit Logs (field and tag tables)",
+        "complete": True,
+        "datasets": [
+            {
+                "lineage": "Datamodel_Acceleration",
+                "fields": [
+                    "access_count",
+                    "access_time",
+                    "app",
+                    "buckets",
+                    "buckets_size",
+                    "complete",
+                    "cron",
+                    "datamodel",
+                    "digest",
+                    "earliest",
+                    "is_inprogress",
+                    "last_error",
+                    "last_sid",
+                    "latest",
+                    "mod_time",
+                    "retention",
+                    "size",
+                    "summary_id",
+                ],
+                "citation": CIM_AUDIT,
+                "docs": "Data model acceleration summaries (Splunk audit).",
+            },
+            {
+                "lineage": "Modular_Actions",
+                "fields": [
+                    "action_mode",
+                    "action_status",
+                    "app",
+                    "duration",
+                    "component",
+                    "orig_rid",
+                    "orig_sid",
+                    "rid",
+                    "search_name",
+                    "action_name",
+                    "signature",
+                    "sid",
+                    "user",
+                ],
+                "tags": ["modaction"],
+                "citation": CIM_AUDIT,
+                "docs": "Adaptive response and custom alert action runs.",
+            },
+            {
+                "lineage": "Modular_Actions.Modular_Action_Invocations",
+                "fields": [],
+                "citation": CIM_AUDIT,
+                "docs": "Invocations of a modular action (tag=invocation).",
+            },
+            {
+                "lineage": "Scheduler_Activity",
+                "fields": [
+                    "app",
+                    "host",
+                    "savedsearch_name",
+                    "sid",
+                    "source",
+                    "sourcetype",
+                    "splunk_server",
+                    "status",
+                    "user",
+                ],
+                "citation": CIM_AUDIT,
+                "docs": "Scheduled search runs (Splunk audit).",
+            },
+            {
+                "lineage": "Search_Activity",
+                "fields": [
+                    "host",
+                    "info",
+                    "search",
+                    "search_et",
+                    "search_lt",
+                    "search_type",
+                    "source",
+                    "sourcetype",
+                    "user",
+                    "user_bunit",
+                    "user_category",
+                    "user_priority",
+                ],
+                "citation": CIM_AUDIT,
+                "docs": "Searches users and the scheduler ran (Splunk audit).",
+            },
+            {
+                "lineage": "View_Activity",
+                "fields": ["app", "spent", "uri", "user", "view"],
+                "citation": CIM_AUDIT,
+                "docs": "Dashboard and view loads (Splunk audit).",
+            },
+            {
+                "lineage": "Web_Service_Errors",
+                "fields": ["host", "source", "sourcetype", "event_id"],
+                "citation": CIM_AUDIT,
+                "docs": "splunkd web service errors (Splunk audit).",
+            },
+        ],
+    },
+    {
+        # The dashboards reference lists only the fields its panels read, not a
+        # field table: known datasets, fields never checked.
+        "model": "Assets_And_Identities",
+        "source": "typed from the ES 8.9 manual, data model reference for dashboards",
+        "complete": False,
+        "datasets": [
+            {
+                "lineage": "All_Assets",
+                "fields": ["priority", "bunit", "category", "owner"],
+                "citation": ES_DASHBOARDS,
+                "docs": "Enterprise Security asset inventory.",
+            },
+            {
+                "lineage": "All_Identities",
+                "fields": ["priority", "bunit", "category"],
+                "citation": ES_DASHBOARDS,
+                "docs": "Enterprise Security identity inventory.",
+            },
+        ],
+    },
+    {
+        "model": "Incident_Management",
+        "source": "typed from the ES 8.9 manual, data model reference for dashboards",
+        "complete": False,
+        "datasets": [
+            {
+                "lineage": "Notable_Events",
+                "fields": [
+                    "user",
+                    "src",
+                    "dest",
+                    "rule_name",
+                    "severity",
+                    "urgency",
+                    "security_domain",
+                    "status_label",
+                    "owner",
+                    "savedsearch_description",
+                ],
+                "citation": ES_DASHBOARDS,
+                "docs": "Enterprise Security notable events (findings).",
+            },
+        ],
+    },
+]
 
 # Short descriptions for the datasets detections read most.
 DOCS = {
