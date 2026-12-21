@@ -1,0 +1,21 @@
+# cargo deny for Verus's `verusdoc` post-processor (ci.yml's supply-chain job,
+# advisories only). Its own config, not the workspace's deny.toml: the
+# workspace run fails on an ignore that matches nothing there
+# (`-D advisory-not-detected`), and these match only this lock.
+#
+# verusdoc is Verus's code at the pinned commit with Verus's own dependency
+# versions (Cargo.toml here). It is built and run only by the nightly's
+# `verusdoc` job, on our own rustdoc output, to make an artifact nothing ships
+# or gates on: accepted risk under docs/internal/supply-chain.md's policy for
+# crates reached only through tools. Each entry goes when a Verus pin bump
+# moves kuchikiki/selectors off these crates.
+[advisories]
+db-urls = ["https://github.com/rustsec/advisory-db"]
+version = 2
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+ignore = [
+  { id = "RUSTSEC-2025-0057", reason = "unmaintained, not a vulnerability: fxhash 0.2.1 through selectors 0.22 (kuchikiki 0.8.2, Verus's verusdoc); a nightly-only doc tool in no artifact we ship" },
+  { id = "RUSTSEC-2026-0097", reason = "unsound only with a custom logger calling rand::rng(): rand 0.7.3 through phf_generator (selectors 0.22's build script, Verus's verusdoc), which installs no logger; a nightly-only doc tool in no artifact we ship" },
+]

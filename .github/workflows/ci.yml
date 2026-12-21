@@ -2149,7 +2149,7 @@ jobs:
       # Verus's `verusdoc` post-processor, built from the pinned source with this
       # lock (`cargo xtask verusdoc`, never shipped): advisories and yanked versions.
       - name: cargo deny (verusdoc, advisories)
-        run: cargo deny --config deny.toml --manifest-path xtask/verusdoc/Cargo.toml --locked check advisories
+        run: cargo deny --config xtask/verusdoc/deny.toml --manifest-path xtask/verusdoc/Cargo.toml --locked check advisories
 
   # ---------------------------------------------------------------------------
   # The one required check.
