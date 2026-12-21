@@ -385,3 +385,32 @@ pub(crate) struct Doc {
     /// The Sigma 1 aggregations after a condition.
     pub(crate) aggregations: Vec<ast::Aggregation>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Type, key_text};
+
+    #[test]
+    fn a_key_is_compared_without_its_quotes() {
+        assert_eq!(key_text("'a b'"), "a b");
+        assert_eq!(key_text("'it''s'"), "it's");
+        assert_eq!(key_text("\"a\\x41\""), "aA");
+        assert_eq!(key_text("a'b"), "a'b");
+        assert_eq!(key_text(""), "");
+    }
+
+    #[test]
+    fn a_message_names_each_type() {
+        for (ty, name) in [
+            (Type::Null, "null"),
+            (Type::Bool, "a boolean"),
+            (Type::Int, "an integer"),
+            (Type::Float, "a number"),
+            (Type::Timestamp, "a date"),
+            (Type::Str, "a string"),
+            (Type::Duration, "a duration"),
+        ] {
+            assert_eq!(ty.name(), name);
+        }
+    }
+}

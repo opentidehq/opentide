@@ -1172,4 +1172,42 @@ mod tests {
         let h = Catalog::cached(CatalogKind::HarfangLab);
         assert!(h.field_summary("CommandLine").is_none());
     }
+
+    #[test]
+    fn a_summary_is_the_named_category_or_service() {
+        let c = Catalog::cached(CatalogKind::Taxonomy);
+        assert_eq!(
+            c.service_summary(Some("windows"), "security"),
+            Some("The security log of windows, from the event log channel Security.")
+        );
+        assert_eq!(c.service_summary(Some("windows"), "no_such_service"), None);
+        assert_eq!(
+            c.category_summary(Some("windows"), "process_creation"),
+            Some("A process was created on windows.")
+        );
+        assert_eq!(
+            c.category_summary(None, "process_creation"),
+            Some("A process was created.")
+        );
+        assert_eq!(
+            c.category_summary(Some("windows"), "no_such_category"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_misspelt_log_source_is_suggested_its_name() {
+        let c = Catalog::cached(CatalogKind::Taxonomy);
+        assert_eq!(c.suggest_product("windos"), Some("windows"));
+        assert_eq!(c.suggest_product("zzzzzzzzzzzzzzzz"), None);
+        assert_eq!(
+            c.suggest_service(Some("windows"), "securty"),
+            Some("security")
+        );
+        assert_eq!(c.suggest_service(Some("windows"), "zzzzzzzzzzzzzzzz"), None);
+        assert_eq!(
+            c.suggest_category(Some("windows"), "proces_creation"),
+            Some("process_creation")
+        );
+    }
 }

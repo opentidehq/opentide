@@ -588,17 +588,13 @@ pub(crate) fn assembled_injection(source: &str, keys: &[YamlKey]) -> Option<Inje
     let Builder { core, items } = assembly.b;
     let (text, map, parts) = core.into_parts();
     let block_path = path(&BLOCK);
-    let written = |own: bool| -> Vec<usize> {
-        parts
-            .iter()
-            .filter(|p| !p.synthetic && (!own || p.field_path.starts_with(&block_path)))
-            .flat_map(|p| map[p.start..p.end].iter().copied())
-            .collect()
-    };
-    let mut real = written(true);
-    if real.is_empty() {
-        real = written(false);
-    }
+    // The written parts: every one is a field of the block (`selections`, `condition`,
+    // `logsource`, `false_positives`), so the span is the block's own text.
+    let mut real: Vec<usize> = parts
+        .iter()
+        .filter(|p| !p.synthetic)
+        .flat_map(|p| map[p.start..p.end].iter().copied())
+        .collect();
     if real.is_empty() {
         real.clone_from(&map);
     }
@@ -766,6 +762,17 @@ mod tests {
         );
         // The level is deploy's word for `alert_severity`: on its value.
         assert_eq!(source_of(&source, &inj, "high", 0), "High");
+    }
+
+    /// The block's span runs from its first written byte to its last: deploy's text and the
+    /// rule's other fields around it are not the block's.
+    #[test]
+    fn the_host_span_is_the_written_text_of_the_block() {
+        let source = rule(BASIC);
+        let inj = assemble(&source).unwrap();
+        let start = source.find("process_creation").unwrap();
+        let end = source.find("admins").unwrap() + "admins".len();
+        assert_eq!((inj.host_span.start, inj.host_span.end), (start, end));
     }
 
     fn path_at(inj: &InjectedQuery, needle: &str, nth: usize) -> Vec<String> {
