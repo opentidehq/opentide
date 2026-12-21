@@ -109,17 +109,7 @@ pub struct Input<'s> {
 }
 
 /// The seal on [`StrToken`]: only logos tokens implement it.
-mod sealed {
-    use vstd::prelude::*;
-
-    verus! {
-
-    /// Implemented for every logos token over a `str` source, and nothing
-    /// else.
-    pub trait Sealed<'s> {}
-
-    } // verus!
-}
+mod sealed;
 
 #[verus_verify]
 impl<'s> Input<'s> {
@@ -557,10 +547,8 @@ pub open spec fn lexeme_texts(input: Input<'_>, n: nat) -> Seq<char>
     }
 }
 
-
 // `lex`'s loop, proved (#2639): whatever a logos lexer returns within what
 // it promises (`TokenStream`), the lexemes tile the source.
-
 /// The source bytes of the token source `s`, as [`lex_tokens`] reads it.
 /// Uninterpreted: the proof holds for every meaning, and the logos adapter
 /// is trusted to mean the source it lexes (docs/internal/proofs.md).

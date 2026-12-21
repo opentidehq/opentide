@@ -32,10 +32,10 @@ verus_builtin = "0.0.0-2026-11-22-0344"
 # SHA-256 below) and run by `cargo xtask verusfmt`, which CI's lint job runs
 # with `--check` on `files`. `files` is an allow list, sorted: a migrated file
 # joins it (the file's `verus!` block then holds only ghost items), so that a
-# crate's migration is never also a reformat of what it did not move. Not on
-# the list: the five files whose `verus!` block is indented inside a `mod` or
-# `impl` (connectors' `elastic` and `extract/defender`, core's `node`, kql's
-# `lexer`, parse's `input`), which rustfmt indents and verusfmt does not.
+# crate's migration is never also a reformat of what it did not move. A
+# `verus!` block is never indented inside a `mod` or `impl`, which rustfmt
+# indents and verusfmt does not: such a module goes in a file of its own
+# (#4149 moved the six there were).
 [verusfmt]
 repository = "https://github.com/verus-lang/verusfmt"
 version = "0.7.5"
@@ -75,6 +75,8 @@ files = [
   "crates/opentide-connectors/src/deadline.rs",
   "crates/opentide-connectors/src/deploy/outcome.rs",
   "crates/opentide-connectors/src/drift/path.rs",
+  "crates/opentide-connectors/src/elastic/mask.rs",
+  "crates/opentide-connectors/src/extract/defender/pick.rs",
   "crates/opentide-connectors/src/extract/stem.rs",
   "crates/opentide-connectors/src/pace.rs",
   "crates/opentide-connectors/src/paging.rs",
@@ -89,7 +91,10 @@ files = [
   "crates/opentide-core/src/lib.rs",
   "crates/opentide-core/src/mask.rs",
   "crates/opentide-core/src/node/accounts.rs",
+  "crates/opentide-core/src/node/core_schema.rs",
   "crates/opentide-core/src/node/locate.rs",
+  "crates/opentide-core/src/node/mark.rs",
+  "crates/opentide-core/src/node/offsets.rs",
   "crates/opentide-core/src/re2.rs",
   "crates/opentide-core/src/re2/strict.rs",
   "crates/opentide-core/src/splunk_macros.rs",
@@ -123,6 +128,8 @@ files = [
   "crates/opentide-falco/src/utf8.rs",
   "crates/opentide-highlight/src/lib.rs",
   "crates/opentide-kql/src/check.rs",
+  "crates/opentide-kql/src/lexer.rs",
+  "crates/opentide-kql/src/lexer/driver.rs",
   "crates/opentide-kql/src/literal.rs",
   "crates/opentide-kuery/src/check.rs",
   "crates/opentide-kuery/src/ecs.rs",
@@ -140,6 +147,8 @@ files = [
   "crates/opentide-lucene/src/scan.rs",
   "crates/opentide-parse/src/fuel.rs",
   "crates/opentide-parse/src/green.rs",
+  "crates/opentide-parse/src/input.rs",
+  "crates/opentide-parse/src/input/sealed.rs",
   "crates/opentide-parse/src/quote.rs",
   "crates/opentide-parse/src/record.rs",
   "crates/opentide-parse/src/tile.rs",
