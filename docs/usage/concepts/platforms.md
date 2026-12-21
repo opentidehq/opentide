@@ -241,7 +241,7 @@ Only platforms with `can_validate=True` check queries on the tenant. CrowdStrike
 opentide validate query --platform crowdstrike          # the offline CQL check
 opentide validate query --platform crowdstrike --live   # reports unsupported
 opentide validate query --platform harfanglab           # the offline YARA and Sigma check
-opentide validate query --platform harfanglab --live    # reports unsupported
+opentide validate query --platform harfanglab --live    # exits 1: supported: false, no tenant check
 ```
 
 For the six that can, `opentide validate query` checks each query offline with
