@@ -2,7 +2,24 @@
 //! say decides the verdict. Its own test binary: `run` reads the workspace of the current
 //! directory, which this test changes.
 
+use std::path::PathBuf;
+
 use xtask_verus::scope::{ScopeArgs, run};
+
+/// Puts the working directory back, then removes the scratch workspace, even when an assert
+/// fails. Windows cannot remove a directory that is a process's working directory, so the order
+/// matters there (the nightly runs this test on Windows).
+struct Leave {
+    root: PathBuf,
+    before: PathBuf,
+}
+
+impl Drop for Leave {
+    fn drop(&mut self) {
+        let _ = std::env::set_current_dir(&self.before);
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
 
 #[test]
 fn verify_scope_passes_a_file_that_answers_the_question_and_fails_one_that_does_not() {
@@ -37,6 +54,12 @@ fn verify_scope_passes_a_file_that_answers_the_question_and_fails_one_that_does_
         format!("{head}[crates]\nverified = [\"opentide-spec\"]\nunverified = []\n\n[modules]\nbaseline = []\n"),
     )
     .unwrap();
+    // Keep this file to one test: `run` reads the workspace of the current directory, which is
+    // the whole process's, so a second test here would race this one under `cargo test`.
+    let _leave = Leave {
+        root: root.clone(),
+        before: std::env::current_dir().unwrap(),
+    };
     std::env::set_current_dir(&root).unwrap();
     let args = ScopeArgs {
         update_baseline: false,
@@ -55,6 +78,4 @@ fn verify_scope_passes_a_file_that_answers_the_question_and_fails_one_that_does_
     )
     .unwrap();
     assert!(!run(&args).unwrap());
-
-    let _ = std::fs::remove_dir_all(&root);
 }
