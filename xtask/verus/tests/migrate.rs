@@ -982,6 +982,23 @@ fn an_impl_with_attributes_and_an_exec_fn_stays_and_is_reported() {
     assert_eq!(finding.why, "an impl with attributes");
 }
 
+/// A fn written `exec` runs as a plain one does: an impl of them is not ghost.
+#[test]
+fn an_impl_with_attributes_of_explicit_exec_fns_is_reported() {
+    let migrated = run(concat!(
+        "pub struct Index<'a> {\n    text: &'a str,\n}\n\n",
+        "#[expect(clippy::elidable_lifetime_names, reason = \"Verus names it\")]\n",
+        "impl<'a> Index<'a> {\n    pub exec fn len(&self) -> usize {\n        self.text.len()\n    }\n}\n",
+    ));
+    let finding = migrated
+        .findings
+        .iter()
+        .find(|f| f.what.starts_with("impl"))
+        .unwrap();
+    assert!(!finding.by_design, "{finding:?}");
+    assert_eq!(finding.why, "an impl with attributes");
+}
+
 #[test]
 fn a_block_with_attributes_of_ghost_items_alone_stays_by_design() {
     let text = format!(

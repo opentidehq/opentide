@@ -817,6 +817,7 @@ impl<'a> Converter<'a> {
                 // Spec functions and type invariants (a `*SpecImpl` under
                 // `cfg(verus_keep_ghost)`, a lifetime named for Verus): ghost
                 // by nature, with whatever attributes they carry.
+                self.stay_refs.merge(Refs::of_impl(block));
                 return self.stay(range, what, ("an impl of ghost items alone".into(), true));
             }
             self.stay_refs.merge(Refs::of_impl(block));
@@ -990,13 +991,12 @@ pub fn first_trivia(trivia: &str) -> String {
     out
 }
 
-/// An exec fn: not `spec`, `proof`, `broadcast` or published.
 /// Whether every item of `block` is a spec, proof or broadcast function:
 /// nothing in it runs, so it stays in `verus!` by design.
 pub fn ghost_impl(block: &ItemImpl) -> bool {
     !block.items.is_empty()
         && block.items.iter().all(|item| match item {
-            ImplItem::Fn(function) => require_exec(&function.sig).is_err(),
+            ImplItem::Fn(function) => ghost_fn(&function.sig),
             _ => false,
         })
 }
@@ -1006,7 +1006,7 @@ pub fn ghost_impl(block: &ItemImpl) -> bool {
 /// group or `use`, or an impl of such functions.
 pub fn ghost_item(item: &Item) -> bool {
     match item {
-        Item::Fn(function) => require_exec(&function.sig).is_err(),
+        Item::Fn(function) => ghost_fn(&function.sig),
         Item::Struct(data) => {
             !matches!(data.mode, verus_syn::DataMode::Default)
                 || data.attrs.iter().any(|a| {
@@ -1022,6 +1022,15 @@ pub fn ghost_item(item: &Item) -> bool {
     }
 }
 
+/// A spec, proof or broadcast function, or a published one: never one
+/// written `exec`, which runs as a plain one does.
+fn ghost_fn(sig: &Signature) -> bool {
+    !matches!(sig.mode, FnMode::Default | FnMode::Exec(_))
+        || !matches!(sig.publish, Publish::Default)
+        || sig.broadcast.is_some()
+}
+
+/// An exec fn: not `spec`, `proof`, `broadcast` or published.
 fn require_exec(sig: &Signature) -> Result<(), Stay> {
     if !matches!(sig.mode, FnMode::Default) {
         return ghost("a spec, proof or axiom fn");

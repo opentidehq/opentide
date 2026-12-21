@@ -316,9 +316,8 @@ fn report_refused(
             },
             by_design: ghost,
         });
-        if ghost {
-            continue;
-        }
+        // By design or not, what its items name keeps its shape: the
+        // fields and functions a staying spec reads are not rewritten.
         if let Ok(parsed) = verus_syn::parse2::<verus_syn::File>(item.mac.tokens.clone()) {
             for inner in &parsed.items {
                 converter.stay_refs.merge(Refs::of_item(inner));
