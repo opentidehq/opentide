@@ -1314,6 +1314,27 @@ fn plan_view(result: &Json, summary: &Object, names: &Names) -> Vec<(Text, Optio
 mod tests {
     use super::*;
 
+    /// The rules the plan sends to each tenant of a platform, in the plan's
+    /// order: a tenant whose entry is no list is left out, and so is an entry
+    /// of a list that is no UUID.
+    #[test]
+    fn the_planned_rules_are_the_plans_uuids_by_tenant_of_the_platform() {
+        let mut dry = failed("planned".to_owned());
+        dry.result = serde_json::from_str(
+            r#"{"tenants": {
+                "splunk": {"prod": ["b", "a", 7], "dr": [], "odd": "c"},
+                "sentinel": {"eu": ["x"]}}}"#,
+        )
+        .expect("the test's JSON");
+        let rules = planned_rules(&dry, "splunk");
+        let rules: Vec<(&str, Vec<&str>)> = rules
+            .iter()
+            .map(|(tenant, uuids)| (tenant.as_str(), uuids.iter().map(String::as_str).collect()))
+            .collect();
+        assert_eq!(rules, [("prod", vec!["b", "a"]), ("dr", vec![])]);
+        assert!(planned_rules(&dry, "datadog").is_empty());
+    }
+
     #[test]
     fn code_spans_are_quoted_as_frames_quote_names() {
         assert_eq!(quoted("set `response` and `x`"), "set 'response' and 'x'");

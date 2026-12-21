@@ -6,7 +6,8 @@
 //! fields. They serve hover, completion and signature help; four of them make a finding
 //! (`s1ql_hyphen_field`, `s1ql_event_type_case`, `s1ql_unknown_function`, and the hint
 //! `s1ql_field_near_miss`), and none makes an error or a warning for an unknown field: only a
-//! hint, for a near miss of a catalogued one (specs/languages/s1ql-1.0.md, Requirements).
+//! hint, for a near miss of a catalogued one (specs/languages/s1ql-1.0.md, Requirements). The
+//! other hint, `s1ql_ocsf_field`, reads `opentide-ocsf`'s catalogue, not these (spec 1.2).
 //!
 //! Verus: out of scope (rule 5): the vendor's catalogues, held by the generator and its tests
 

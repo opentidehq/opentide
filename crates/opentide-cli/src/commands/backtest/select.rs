@@ -402,6 +402,28 @@ pub fn refused_by_git(error: &git::GitError, argument: &str) -> Box<Report> {
 mod tests {
     use super::*;
 
+    /// The head's `backtest.toml` is the one of the configuration folder: a
+    /// file of that name elsewhere, or another file of the folder, is not it.
+    #[test]
+    fn the_head_config_is_the_configuration_folders_backtest_toml() {
+        let changed = |path: &str, head: &str| git::ChangedRule {
+            path: path.to_owned(),
+            state: ChangeState::Modified,
+            base: None,
+            head: Some(head.to_owned()),
+        };
+        let files = [
+            changed("objects/rules/backtest.toml", "a rule's folder"),
+            changed(".opentide/configurations/platforms/splunk.toml", "splunk"),
+            changed(
+                "ws/.opentide/configurations/backtest.toml",
+                "the configuration",
+            ),
+        ];
+        assert_eq!(head_config(&files).as_deref(), Some("the configuration"));
+        assert_eq!(head_config(&files[..2]), None);
+    }
+
     fn rule(uuid: &str, name: &str) -> Rule {
         let yaml = format!("metadata:\n  uuid: {uuid}\nname: {name}\n");
         let document = opentide_schema::node::load(&yaml).unwrap();

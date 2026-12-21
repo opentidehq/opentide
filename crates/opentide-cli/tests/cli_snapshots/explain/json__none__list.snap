@@ -2005,6 +2005,10 @@ exit: 0
       "meaning": "`field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`."
     },
     {
+      "code": "s1ql_ocsf_field",
+      "meaning": "A field path in an S1QL query is not an OCSF attribute path but is one edit from one: OCSF fixes its attribute names, so a misspelling never matches an OCSF-normalised event."
+    },
+    {
       "code": "s1ql_parse_error",
       "meaning": "The S1QL query does not parse: an unbalanced bracket or parenthesis, a dangling operator, an empty group, a comparison with no right side, a list that holds a non-literal, an operator modifier the operator does not take, an unterminated string, a digit-led word that is not a number, or `->`."
     },
@@ -2861,13 +2865,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "712 diagnostic codes",
+  "message": "713 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 712
+    "codes": 713
   }
 }
 

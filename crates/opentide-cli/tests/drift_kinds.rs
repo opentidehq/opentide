@@ -303,3 +303,37 @@ fn a_run_of_kinds_alone_begins_the_sysdig_run_once() {
     assert_eq!(count(&report, "in_sync"), Json::from(2usize));
     assert_eq!(begun.load(Ordering::SeqCst), 1);
 }
+
+/// A run that reads a Sysdig rule and the objects of Sysdig that are not
+/// rules begins the Sysdig run once, as the rule's read: the objects' reads
+/// do not begin it again, which would forget what the rule's read read.
+#[test]
+fn a_run_of_a_sysdig_rule_and_its_kinds_begins_the_sysdig_run_once() {
+    let ws = workspace();
+    std::fs::write(
+        ws.path().join("objects/rules/shell.yaml"),
+        "name: Shell in a container\nmetadata:\n  uuid: 00000000-0000-4000-8099-000000000310\n  \
+         schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  \
+         tlp: clear\ndescription: Alerts.\nresponse:\n  alert_severity: High\nconfigurations:\n  \
+         sysdig:\n    schema: platform::sysdig::1.1\n    status: PRODUCTION\n    \
+         condition: spawned_process and container\n",
+    )
+    .unwrap();
+    let begun = Arc::new(AtomicUsize::new(0));
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Counting {
+            begun: Arc::clone(&begun),
+        }))
+        .unwrap();
+    let args = Args {
+        kinds: vec!["rule".to_owned(), "sysdig_policy_name".to_owned()],
+        ..Args::default()
+    };
+    let report = run(ws.path(), &args, &registry);
+    // The rule is planned (and, with no id recorded, not deployed), and the
+    // two policies were read.
+    assert_eq!(count(&report, "not_deployed"), Json::from(1usize));
+    assert_eq!(count(&report, "in_sync"), Json::from(2usize));
+    assert_eq!(begun.load(Ordering::SeqCst), 1);
+}

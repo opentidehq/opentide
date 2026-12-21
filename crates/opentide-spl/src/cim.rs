@@ -1032,6 +1032,10 @@ mod tests {
             "| datamodel Endpoint Processes search | stats count by Processes.process_name",
             "| from datamodel:\"Endpoint.Registry\" | stats count by registry_path",
             "| from datamodel Risk.All_Risk | search risk_score>0",
+            "| tstats count from datamodel=Splunk_Audit.Search_Activity by Search_Activity.user Search_Activity.search_type",
+            "| tstats count from datamodel=Splunk_Audit.Modular_Actions.Modular_Action_Invocations by Modular_Actions.action_status",
+            "| tstats count from datamodel=Assets_And_Identities.All_Assets by All_Assets.priority",
+            "| tstats count from datamodel=Incident_Management.Notable_Events by Notable_Events.urgency",
         ] {
             let found = analyze(src)
                 .diagnostics
@@ -1136,6 +1140,54 @@ mod tests {
         assert_eq!(near_miss("process_name", c, false), None);
         assert_eq!(near_miss("totally_different", c, false), None);
         assert_eq!(near_miss("Endpont", ["Endpoint"], true), Some("Endpoint"));
+    }
+
+    /// A name the catalogue lists by name only (`models`) has no dataset row,
+    /// and every dataset row cites the page it was typed from over https. A
+    /// model that gains rows must leave `models`, or `Cim::build` would hold
+    /// both. The engine matches model names case-insensitively and finds a
+    /// dataset by its name, so neither may collide ignoring case.
+    #[test]
+    fn name_only_models_have_no_rows_and_every_row_cites() {
+        let catalog = Catalog::cached();
+        let mut extra = std::collections::HashSet::new();
+        for name in &catalog.extra_models {
+            assert!(
+                extra.insert(name.to_lowercase()),
+                "{name} is listed twice in `models`"
+            );
+            let rows: Vec<&str> = catalog
+                .datamodels
+                .iter()
+                .filter(|d| d.model_name().eq_ignore_ascii_case(name))
+                .map(|d| d.name.as_str())
+                .collect();
+            assert!(rows.is_empty(), "{name} is name-only but has rows {rows:?}");
+            let model = Cim::cached().model(name).unwrap();
+            assert!(!model.complete, "{name}");
+            assert!(model.datasets.is_empty(), "{name}");
+        }
+        assert!(!catalog.datamodels.is_empty());
+        let mut names = std::collections::HashSet::new();
+        let mut spelling: std::collections::HashMap<String, &str> =
+            std::collections::HashMap::new();
+        for d in &catalog.datamodels {
+            assert!(
+                names.insert(d.name.to_lowercase()),
+                "{} is listed twice",
+                d.name
+            );
+            let model = d.model_name();
+            let first = spelling.entry(model.to_lowercase()).or_insert(model);
+            assert_eq!(*first, model, "{} spells its model differently", d.name);
+            let citation = d.citation.as_deref().unwrap_or("");
+            assert!(!citation.trim().is_empty(), "{} has no citation", d.name);
+            assert!(
+                citation.starts_with("https://"),
+                "{} cites {citation:?}",
+                d.name
+            );
+        }
     }
 
     #[test]
@@ -1684,6 +1736,16 @@ mod tests {
         );
     }
 
+    /// The Splunk_Audit roots that have no documented tag: the CIM manual's
+    /// tag table lists one for Modular_Actions only.
+    const UNTAGGED_SPLUNK_AUDIT_ROOTS: [&str; 5] = [
+        "Splunk_Audit.Datamodel_Acceleration",
+        "Splunk_Audit.Scheduler_Activity",
+        "Splunk_Audit.Search_Activity",
+        "Splunk_Audit.View_Activity",
+        "Splunk_Audit.Web_Service_Errors",
+    ];
+
     #[test]
     fn tags_of_the_catalog_select_one_root_each() {
         let cim = Cim::cached();
@@ -1691,11 +1753,14 @@ mod tests {
         for model in &cim.models {
             for root in model.roots() {
                 // Every root of a model with a field list has tags, but the
-                // CIM 4.x `Signatures` root the catalogue keeps for old searches.
+                // CIM 4.x `Signatures` root the catalogue keeps for old searches,
+                // and the Splunk_Audit roots the CIM manual's tag table does not
+                // list: only Modular_Actions has a tag (`modaction`).
                 assert!(
                     !root.tags().is_empty()
                         || !root.complete
-                        || root.name == "Event_Signatures.Signatures",
+                        || root.name == "Event_Signatures.Signatures"
+                        || UNTAGGED_SPLUNK_AUDIT_ROOTS.contains(&root.name.as_str()),
                     "{}",
                     root.name
                 );
@@ -1721,6 +1786,115 @@ mod tests {
         }
         assert!(seen >= 25, "{seen}");
         assert!(cim.dataset_of_tags(&BTreeSet::new()).is_none());
+    }
+
+    #[test]
+    fn splunk_audit_is_complete_and_the_other_doc_models_are_not() {
+        let cim = Cim::cached();
+        let audit = cim.model("Splunk_Audit").unwrap();
+        assert!(audit.complete);
+        assert_eq!(audit.datasets.len(), 7);
+        for name in ["Assets_And_Identities", "Incident_Management"] {
+            let model = cim.model(name).unwrap();
+            assert!(!model.complete, "{name}");
+            assert!(!model.datasets.is_empty(), "{name}");
+        }
+        assert_eq!(
+            cim.model("Assets_And_Identities").unwrap().datasets.len(),
+            2
+        );
+        assert_eq!(cim.model("Incident_Management").unwrap().datasets.len(), 1);
+        for name in [
+            "Domain_Analysis",
+            "Identity_Management",
+            "Splunk_CIM_Validation",
+            "Threat_Intelligence",
+            "UEBA",
+        ] {
+            let model = cim.model(name).unwrap();
+            assert!(!model.complete, "{name}");
+            assert!(model.datasets.is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn splunk_audit_field_typo_is_an_error_with_a_suggestion() {
+        let src = "| tstats count from datamodel=Splunk_Audit.Search_Activity by Search_Activity.search_typ";
+        let found = field_errors(src);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].severity, Severity::Error);
+        assert_eq!(
+            found[0].suggestion.as_deref(),
+            Some("Search_Activity.search_type")
+        );
+    }
+
+    #[test]
+    fn splunk_audit_real_fields_are_not_errors() {
+        for src in [
+            "| tstats count from datamodel=Splunk_Audit by Modular_Actions.action_status",
+            "| tstats count from datamodel=Splunk_Audit by View_Activity.view",
+            "| tstats count from datamodel=Splunk_Audit by Datamodel_Acceleration.summary_id",
+            "| tstats count from datamodel=Splunk_Audit by Scheduler_Activity.savedsearch_name",
+            "| tstats count from datamodel=Splunk_Audit by Web_Service_Errors.event_id",
+        ] {
+            assert!(
+                field_errors(src).is_empty(),
+                "{src}: {:?}",
+                field_errors(src)
+            );
+        }
+    }
+
+    #[test]
+    fn splunk_audit_dataset_near_miss_and_child_dataset() {
+        let src =
+            "| tstats count from datamodel=Splunk_Audit.Search_Activty by Search_Activity.user";
+        let found = diags(src, codes::SPL_UNKNOWN_DATAMODEL);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].severity, Severity::Error);
+        assert_eq!(
+            found[0].suggestion.as_deref(),
+            Some("Splunk_Audit.Search_Activity")
+        );
+        let child = "| tstats count from datamodel=Splunk_Audit.Modular_Actions.Modular_Action_Invocations by Modular_Actions.action_status";
+        assert!(diags(child, codes::SPL_UNKNOWN_DATAMODEL).is_empty());
+        assert!(field_errors(child).is_empty());
+        // The child is a dataset of its own: a near miss of it is suggested.
+        let typo = "| tstats count from datamodel=Splunk_Audit.Modular_Actions.Modular_Action_Invocation by Modular_Actions.sid";
+        let found = diags(typo, codes::SPL_UNKNOWN_DATAMODEL);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            found[0].suggestion.as_deref(),
+            Some("Splunk_Audit.Modular_Actions.Modular_Action_Invocations")
+        );
+    }
+
+    #[test]
+    fn the_modaction_tag_checks_fields_of_modular_actions() {
+        assert_eq!(
+            tagged("index=_internal tag=modaction action_staus=success"),
+            some("action_staus", "action_status")
+        );
+        assert!(tagged("index=_internal tag=modaction action_status=success").is_empty());
+    }
+
+    #[test]
+    fn incomplete_enterprise_security_models_are_never_checked() {
+        for src in [
+            "| tstats count from datamodel=Incident_Management.Notable_Events by Notable_Events.anything_at_all",
+            "| tstats count from datamodel=Assets_And_Identities.All_Asets by All_Assets.anything_at_all",
+        ] {
+            let found = analyze(src)
+                .diagnostics
+                .into_iter()
+                .filter(|d| {
+                    d.code == codes::SPL_UNKNOWN_DATAMODEL
+                        || d.code == codes::SPL_UNKNOWN_DATAMODEL_FIELD
+                })
+                .collect::<Vec<_>>();
+            assert!(found.is_empty(), "{src}: {found:?}");
+        }
     }
 
     #[test]

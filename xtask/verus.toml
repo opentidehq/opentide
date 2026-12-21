@@ -236,7 +236,9 @@ verified = [
   # `Input::new` both times, whatever the scans return (#4120); the single
   # quote's scan is the kernel's `Escape::Doubled`; `wildcard`: `\*` and `\?`
   # are no wildcard, a `*` or `?` after an even run of backslashes is one, and
-  # the highlight's pieces and the check read the same positions (#4120).
+  # the highlight's pieces and the check read the same positions (#4120);
+  # `condition`: `glob`, the selector match, is the kernel's `glob_matches`,
+  # the reference glob in linear work (#4147).
   "opentide-sigma",
   # `check`: the RE2 rewrite of a pattern is `opentide_core::re2`'s (#4121,
   # proved there; was proved here, #2647); datetimes and epochs: Hinnant's day count

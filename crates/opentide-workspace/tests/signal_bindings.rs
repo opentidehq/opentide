@@ -465,6 +465,44 @@ fn a_signal_listed_twice_in_one_objective_is_duplicate_signal_on_the_second() {
     );
 }
 
+/// Each signal bound is remembered by its first binding: a second signal bound after the
+/// first, then again, is duplicate_signal naming its own first entry.
+#[test]
+fn a_second_signal_listed_twice_is_duplicate_signal_on_its_own_repeat() {
+    const THIRD: &str = "00000000-0000-4000-8099-000000000003";
+    let fs = empty();
+    fs.write(
+        "/ws/objects/objectives/a.yaml",
+        objective(
+            OWNER,
+            "objective::1.0",
+            "green",
+            &[definition(SIGNAL, "Alpha"), definition(THIRD, "Gamma")],
+        ),
+    );
+    fs.write(
+        "/ws/objects/objectives/b.yaml",
+        objective(
+            CONSUMER,
+            "objective::1.1",
+            "green",
+            &[binding(SIGNAL), binding(THIRD), binding(THIRD)],
+        ),
+    );
+    let validation = run(&fs);
+    assert_eq!(
+        codes(&validation),
+        [(
+            "duplicate_signal".to_owned(),
+            "objective.signals[2].reuse".to_owned()
+        )]
+    );
+    assert_eq!(
+        issue(&validation, "duplicate_signal").message,
+        "Gamma is already entry 1 of this objective"
+    );
+}
+
 #[test]
 fn two_definitions_with_one_uuid_are_duplicate_id_on_the_later_and_only_the_first_is_in_the_library()
  {

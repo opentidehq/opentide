@@ -109,7 +109,7 @@ recovery rebuilt is noise. A fault inside a range is `datadog_range`, every othe
 | `datadog_slash_regex` | warning | a value between slashes that holds a pattern's characters (`/ab+c/`): searched as literal text |
 | `datadog_or_free_text` | warning | a bare word after `OR` right after a field clause (`@a:x OR y`): free text, not a value of the field |
 | `datadog_ocsf_attribute` | warning | an `@ocsf.*` path that is not an OCSF attribute (`@ocsf.src_endpoint.ipp`), with the near miss; paths Datadog's own integrations write, and what lies beneath one OCSF lacks, are spared |
-| `datadog_ocsf_value` | warning | a literal that an OCSF enum attribute cannot take (`@ocsf.severity_id:7`, `@ocsf.class_name:Authentcation`); wildcards, comparisons and ranges are not checked |
+| `datadog_ocsf_value` | warning | a literal that an OCSF enum attribute cannot take (`@ocsf.severity_id:7`, `@ocsf.class_name:Authentcation`); wildcards, comparisons and ranges are not checked, nor are the uids of a vendor's OCSF extension (the Windows, Linux and macOS extensions are checked) |
 | `datadog_pipelines_only` | warning | `_exists_:`, `_missing_:`, a quoted field name |
 | `datadog_unknown_attribute` | hint | a dotted bare key (`evt.name:x`), searched as a tag where an attribute was probably meant|
 

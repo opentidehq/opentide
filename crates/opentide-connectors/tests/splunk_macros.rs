@@ -79,6 +79,8 @@ struct Held {
     faults: Vec<Fault>,
     /// The next update of this stanza is followed by someone else's write.
     race_after_update: Option<String>,
+    /// The create of this stanza is followed by someone else's write.
+    race_after_create: Option<String>,
     /// The owner a create leaves, when not `nobody`: Splunk leaves the
     /// token's user through `servicesNS/nobody` (probed).
     create_owner: Option<String>,
@@ -161,6 +163,10 @@ impl Stand {
 
     fn race_after_update(&self, stanza: &str) {
         self.0.lock().unwrap().race_after_update = Some(stanza.to_owned());
+    }
+
+    fn race_after_create(&self, stanza: &str) {
+        self.0.lock().unwrap().race_after_create = Some(stanza.to_owned());
     }
 
     fn stanza(&self, app: &str, stanza: &str) -> Option<Value> {
@@ -286,7 +292,12 @@ impl Stand {
                         "acl": {"app": app, "owner": owner, "sharing": "app", "removable": true,
                                 "perms": {"read": ["*"], "write": ["admin", "power"]}},
                     });
-                    held.stanzas.insert(key, entry.clone());
+                    let mut written = entry.clone();
+                    if held.race_after_create.as_deref() == Some(stanza.as_str()) {
+                        held.race_after_create = None;
+                        written["content"]["definition"] = json!("index=console");
+                    }
+                    held.stanzas.insert(key, written);
                     (201, json!({"entry": [entry]}))
                 }
             }
@@ -724,6 +735,27 @@ fn a_create_with_no_answer_that_did_not_land_is_unconfirmed_and_not_resent() {
     stand.fail("POST", COLLECTION, None, false);
     let outcome = apply(&stand, &MacroDeploy::new(args_macro()));
     assert_eq!(failure_code(&outcome), macros::UNCONFIRMED);
+    assert_eq!(
+        stand.lines(),
+        [get(ARGS_PATH), post(COLLECTION), get(ARGS_PATH)]
+    );
+    assert_eq!(outcome.state, StateChange::Keep);
+}
+
+/// A create with no answer, then a read that shows the stanza with other
+/// content (someone else's write): not taken for the create, and not resent.
+#[test]
+fn a_create_with_no_answer_whose_read_shows_other_content_is_unconfirmed() {
+    let stand = Stand::new();
+    stand.race_after_create("corp_process_by_user(2)");
+    stand.fail("POST", COLLECTION, None, true);
+    let outcome = apply(&stand, &MacroDeploy::new(args_macro()));
+    assert_eq!(failure_code(&outcome), macros::UNCONFIRMED);
+    let message = &outcome.failure.as_ref().unwrap().message;
+    assert!(
+        message.contains("the tenant holds the stanza with other content"),
+        "{message}"
+    );
     assert_eq!(
         stand.lines(),
         [get(ARGS_PATH), post(COLLECTION), get(ARGS_PATH)]
@@ -1414,6 +1446,30 @@ fn the_macro_itself_is_not_its_own_caller_but_another_that_calls_it_is() {
     })
     .unwrap();
     assert_eq!(callers, ["macro 'corp_other' (app search)"]);
+}
+
+/// A macro of another app cannot see an app-shared macro, and a macro of
+/// its own app that does not call it is no caller: neither is named.
+#[test]
+fn a_macro_that_cannot_see_it_or_does_not_call_it_is_no_caller() {
+    let stand = Stand::new();
+    stand.hold(json!({
+        "name": "corp_elsewhere",
+        "acl": {"app": "other_app", "sharing": "app"},
+        "content": {"definition": "`corp_local` | head 1"},
+    }));
+    stand.hold(json!({
+        "name": "corp_unrelated",
+        "acl": {"app": "search", "sharing": "app"},
+        "content": {"definition": "index=x | head 2"},
+    }));
+    let callers = on_tenant(&stand, async |splunk, cx| {
+        splunk
+            .macro_callers(cx, &Identity::new("search", "corp_local", 0), "app")
+            .await
+    })
+    .unwrap();
+    assert!(callers.is_empty(), "{callers:?}");
 }
 
 #[test]

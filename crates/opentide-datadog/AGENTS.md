@@ -46,7 +46,9 @@ opentide-analysis.
   `@ocsf.*`: OCSF fixes its names, so a path outside `opentide-ocsf`'s catalog is
   `datadog_ocsf_attribute` (a warning, with the near miss), and a literal an enum attribute
   (`class_uid`, `severity_id`, any `*_id`; `class_name`, `category_name`) cannot take is
-  `datadog_ocsf_value`. Wildcards, comparisons and ranges are never checked as values.
+  `datadog_ocsf_value`. The catalog holds the Windows, Linux and macOS extensions, so their
+  uids and attributes are checked; the uids of an extension it lacks (a vendor's, `ocsf.rs`'s
+  `is_unheld_extension_uid`) are not. Wildcards, comparisons and ranges are never checked as values.
 - The `datadog` platform embeds the language: a block's `queries[].query` (profile `rule`) and a
   `system: datadog` hunt (profile `search`), through opentide-analysis's `tide::platform_field_language`
   and `hunt_query_language`. A case's `condition` is the platform model's, not this crate's.

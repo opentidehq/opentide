@@ -36,6 +36,14 @@ file's `search_constraints` (CIM's own definition of "this event belongs to the
 dataset", `tag=process tag=report` for Endpoint.Processes). A raw search that
 names those tags is scoped to the dataset, and the engine checks its fields.
 
+A second source, `DOC_MODELS`, holds data models typed in by hand from Splunk's
+public documentation (the Enterprise Security manual): per model a one-line
+`source`, whether its field tables are complete, and per dataset the lineage,
+fields, tags, values and the page that lists them. Each such model gets a
+`# <Model>: <source>` comment in the TOML. A model leaves `OPEN_MODEL_NAMES`'
+name-only list when `DOC_MODELS` gives it rows. Nothing is added to those
+fields (no base-event or asset enrichment): they are kept as typed.
+
 The engine reports `spl_unknown_datamodel_field` only for a field that is
 missing from a `complete` dataset *and* is a near miss of one it has, so a
 field a site adds to its CIM models is never an error.
@@ -53,6 +61,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NotRequired, TypedDict
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "data/catalogs/spl/datamodels.toml"
@@ -165,6 +174,205 @@ OPEN_MODEL_NAMES = [
     "UEBA",
 ]
 
+
+class DocDataset(TypedDict):
+    """One dataset typed from Splunk's documentation."""
+
+    lineage: str  # root to dataset, dotted: "Notable_Events.Notable"
+    fields: list[str]  # the fields this dataset defines, as the cited page lists them
+    citation: str  # URL of the page that lists the dataset
+    tags: NotRequired[list[str]]  # roots only
+    values: NotRequired[dict[str, list[str]]]  # values the page lists for a field
+    docs: NotRequired[str]  # one sentence; a default is written when absent
+
+
+class DocModel(TypedDict):
+    """A data model typed from Splunk's documentation."""
+
+    model: str  # the object name `datamodel=` uses
+    source: str  # one-line provenance, written to the TOML as a comment
+    complete: bool  # applies to every dataset of the model
+    datasets: list[DocDataset]
+
+
+# Data models typed in from Splunk's public documentation (a fact per field, each
+# dataset with the page that lists it). A model here gets its rows from this table
+# and leaves OPEN_MODEL_NAMES. Rule: `complete = True` only when the cited pages
+# list every dataset's whole field table; otherwise `False`, and the engine never
+# checks its fields. A model must not also come from pytest-splunk-addon or
+# OPEN_MODELS. The other ES models (Domain_Analysis, Identity_Management,
+# Splunk_CIM_Validation, Threat_Intelligence, UEBA) have no public page that lists
+# their datasets, so they stay name-only.
+CIM_AUDIT = (
+    "https://help.splunk.com/en/splunk-enterprise/common-information-model/8.9/"
+    "data-models/splunk-audit-logs"
+)
+ES_DASHBOARDS = (
+    "https://help.splunk.com/en/splunk-enterprise-security-8/administer/8.9/dashboards/"
+    "data-model-reference-for-dashboards-in-splunk-enterprise-security"
+)
+DOC_MODELS: list[DocModel] = [
+    {
+        # The page's field table lists each dataset's own fields (inherited ones
+        # excluded) and its tag table the one child, Modular Action Invocations, by
+        # display name; the object name is the display name's spaces as underscores,
+        # as for the other CIM models. The ES dashboards reference writes
+        # `Modular_Actions.<field>` and `View_Activity.<field>`: roots. The page
+        # shows no other nesting, so its six field tables are taken as the whole
+        # model; a dataset it leaves out costs a near-miss check, never an error.
+        "model": "Splunk_Audit",
+        "source": "typed from the CIM 8.9 manual, Splunk Audit Logs (field and tag tables)",
+        "complete": True,
+        "datasets": [
+            {
+                "lineage": "Datamodel_Acceleration",
+                "fields": [
+                    "access_count",
+                    "access_time",
+                    "app",
+                    "buckets",
+                    "buckets_size",
+                    "complete",
+                    "cron",
+                    "datamodel",
+                    "digest",
+                    "earliest",
+                    "is_inprogress",
+                    "last_error",
+                    "last_sid",
+                    "latest",
+                    "mod_time",
+                    "retention",
+                    "size",
+                    "summary_id",
+                ],
+                "citation": CIM_AUDIT,
+                "docs": "Data model acceleration summaries (Splunk audit).",
+            },
+            {
+                "lineage": "Modular_Actions",
+                "fields": [
+                    "action_mode",
+                    "action_status",
+                    "app",
+                    "duration",
+                    "component",
+                    "orig_rid",
+                    "orig_sid",
+                    "rid",
+                    "search_name",
+                    "action_name",
+                    "signature",
+                    "sid",
+                    "user",
+                ],
+                "tags": ["modaction"],
+                "citation": CIM_AUDIT,
+                "docs": "Adaptive response and custom alert action runs.",
+            },
+            {
+                "lineage": "Modular_Actions.Modular_Action_Invocations",
+                "fields": [],
+                "citation": CIM_AUDIT,
+                "docs": "Invocations of a modular action (tag=invocation).",
+            },
+            {
+                "lineage": "Scheduler_Activity",
+                "fields": [
+                    "app",
+                    "host",
+                    "savedsearch_name",
+                    "sid",
+                    "source",
+                    "sourcetype",
+                    "splunk_server",
+                    "status",
+                    "user",
+                ],
+                "citation": CIM_AUDIT,
+                "docs": "Scheduled search runs (Splunk audit).",
+            },
+            {
+                "lineage": "Search_Activity",
+                "fields": [
+                    "host",
+                    "info",
+                    "search",
+                    "search_et",
+                    "search_lt",
+                    "search_type",
+                    "source",
+                    "sourcetype",
+                    "user",
+                    "user_bunit",
+                    "user_category",
+                    "user_priority",
+                ],
+                "citation": CIM_AUDIT,
+                "docs": "Searches users and the scheduler ran (Splunk audit).",
+            },
+            {
+                "lineage": "View_Activity",
+                "fields": ["app", "spent", "uri", "user", "view"],
+                "citation": CIM_AUDIT,
+                "docs": "Dashboard and view loads (Splunk audit).",
+            },
+            {
+                "lineage": "Web_Service_Errors",
+                "fields": ["host", "source", "sourcetype", "event_id"],
+                "citation": CIM_AUDIT,
+                "docs": "splunkd web service errors (Splunk audit).",
+            },
+        ],
+    },
+    {
+        # The dashboards reference lists only the fields its panels read, not a
+        # field table: known datasets, fields never checked. It names the model
+        # "Assets And Identities"; the object name is its spaces as underscores.
+        "model": "Assets_And_Identities",
+        "source": "typed from the ES 8.9 manual, data model reference for dashboards",
+        "complete": False,
+        "datasets": [
+            {
+                "lineage": "All_Assets",
+                "fields": ["priority", "bunit", "category", "owner"],
+                "citation": ES_DASHBOARDS,
+                "docs": "Enterprise Security asset inventory.",
+            },
+            {
+                "lineage": "All_Identities",
+                "fields": ["priority", "bunit", "category"],
+                "citation": ES_DASHBOARDS,
+                "docs": "Enterprise Security identity inventory.",
+            },
+        ],
+    },
+    {
+        "model": "Incident_Management",
+        "source": "typed from the ES 8.9 manual, data model reference for dashboards",
+        "complete": False,
+        "datasets": [
+            {
+                "lineage": "Notable_Events",
+                "fields": [
+                    "user",
+                    "src",
+                    "dest",
+                    "rule_name",
+                    "severity",
+                    "urgency",
+                    "security_domain",
+                    "status_label",
+                    "owner",
+                    "savedsearch_description",
+                ],
+                "citation": ES_DASHBOARDS,
+                "docs": "Enterprise Security notable events (findings).",
+            },
+        ],
+    },
+]
+
 # Short descriptions for the datasets detections read most.
 DOCS = {
     "Endpoint.Processes": "Process creation (CIM Endpoint).",
@@ -240,6 +448,148 @@ def enrich(fields: list[str], root: bool) -> list[str]:
     return out
 
 
+NAME_RE = re.compile(r"[A-Za-z0-9_]+")
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def validate_doc_models(doc_models: list[DocModel], taken: set[str]) -> None:
+    """Stop with a clear message on a DOC_MODELS table the catalogue cannot take.
+
+    The engine matches model names case-insensitively, groups rows by the exact
+    model name, ANDs `complete` over a model's rows and finds a dataset by its
+    object name (the last lineage segment); each rule below protects one of those.
+    """
+    taken_folded = {name.casefold() for name in taken}
+    open_folded = {name.casefold() for name in OPEN_MODEL_NAMES}
+    seen: set[str] = set()
+    for doc in doc_models:
+        model = doc["model"]
+        if not NAME_RE.fullmatch(model):
+            raise SystemExit(f"DOC_MODELS: model name {model!r} must match ^[A-Za-z0-9_]+$")
+        if model.casefold() in taken_folded:
+            raise SystemExit(
+                f"DOC_MODELS: {model} is also a pytest-splunk-addon or OPEN_MODELS model"
+            )
+        if model.casefold() in seen:
+            raise SystemExit(
+                f"DOC_MODELS: {model} is listed twice (model names compare case-insensitively)"
+            )
+        seen.add(model.casefold())
+        if model.casefold() not in open_folded:
+            raise SystemExit(f"DOC_MODELS: {model} is not in OPEN_MODEL_NAMES")
+        if not doc["source"].strip():
+            raise SystemExit(f"DOC_MODELS: {model} has an empty source")
+        if CONTROL_RE.search(doc["source"]):
+            raise SystemExit(f"DOC_MODELS: {model} source has a control character")
+        if not doc["datasets"]:
+            raise SystemExit(f"DOC_MODELS: {model} has no datasets")
+        lineages: set[str] = set()
+        for dataset in doc["datasets"]:
+            lineage = dataset["lineage"]
+            if any(not NAME_RE.fullmatch(part) for part in lineage.split(".")):
+                raise SystemExit(
+                    f"DOC_MODELS: {model} lineage {lineage!r} has a segment "
+                    "that does not match [A-Za-z0-9_]+"
+                )
+            if lineage in lineages:
+                raise SystemExit(f"DOC_MODELS: {model} lists {lineage} twice")
+            lineages.add(lineage)
+            if dataset.get("tags") and "." in lineage:
+                raise SystemExit(
+                    f"DOC_MODELS: {model}.{lineage} has tags but is not a root dataset"
+                )
+            if not dataset["citation"].strip():
+                raise SystemExit(f"DOC_MODELS: {model}.{lineage} has no citation")
+            if CONTROL_RE.search(dataset.get("docs", "")):
+                raise SystemExit(f"DOC_MODELS: {model}.{lineage} docs has a control character")
+            fields = dataset["fields"]
+            for field in fields:
+                if fields.count(field) > 1:
+                    raise SystemExit(f"DOC_MODELS: {model}.{lineage} lists field {field} twice")
+            for key in dataset.get("values", {}):
+                if key not in fields:
+                    raise SystemExit(
+                        f"DOC_MODELS: {model}.{lineage} has values for {key}, "
+                        "which is not in its fields"
+                    )
+        by_object: dict[str, str] = {}
+        for lineage in implied_lineages(doc["datasets"]):
+            name = lineage.split(".")[-1].casefold()
+            if name in by_object:
+                raise SystemExit(
+                    f"DOC_MODELS: {model} has two datasets named {lineage.split('.')[-1]} "
+                    f"({by_object[name]} and {lineage}); the engine finds a dataset by that name"
+                )
+            by_object[name] = lineage
+        if doc["complete"]:
+            for dataset in doc["datasets"]:
+                parts = dataset["lineage"].split(".")
+                for i in range(1, len(parts)):
+                    ancestor = ".".join(parts[:i])
+                    if ancestor not in lineages:
+                        raise SystemExit(
+                            f"DOC_MODELS: {model} is complete but {dataset['lineage']} "
+                            f"implies {ancestor}, which is not listed"
+                        )
+
+
+def implied_lineages(datasets: list[DocDataset]) -> list[str]:
+    """The listed lineages and every ancestor they imply, each once, listed first."""
+    out: dict[str, None] = {d["lineage"]: None for d in datasets}
+    for dataset in datasets:
+        parts = dataset["lineage"].split(".")
+        for i in range(1, len(parts)):
+            out.setdefault(".".join(parts[:i]))
+    return list(out)
+
+
+def doc_rows(doc_models: list[DocModel], taken: set[str]) -> list[dict]:
+    """The catalogue rows of the documentation-typed models.
+
+    `taken` holds the models another source already gives rows to. Datasets a
+    lineage implies (`A.B.C` implies `A.B`) are added with no fields.
+    """
+    validate_doc_models(doc_models, taken)
+    rows: list[dict] = []
+    for doc in doc_models:
+        model = doc["model"]
+        datasets: dict[str, DocDataset] = {d["lineage"]: d for d in doc["datasets"]}
+        for dataset in doc["datasets"]:
+            parts = dataset["lineage"].split(".")
+            for i in range(1, len(parts)):
+                implied = ".".join(parts[:i])
+                datasets.setdefault(
+                    implied, {"lineage": implied, "fields": [], "citation": dataset["citation"]}
+                )
+        first = True
+        for lineage in sorted(datasets, key=lambda d: (d.split(".")[0], d.count("."), d)):
+            data = datasets[lineage]
+            name = lineage.split(".")[-1]
+            row = {
+                "name": f"{model}.{name}",
+                "model": model,
+                "prefix": lineage.split(".")[0],
+                "lineage": lineage,
+                "docs": data.get("docs") or f"{name} dataset of the {model} data model.",
+                "complete": doc["complete"],
+                "fields": list(data["fields"]),
+                "values": dict(data.get("values", {})),
+                "tags": list(data.get("tags", [])),
+                "citation": data["citation"],
+            }
+            if first:
+                row["source"] = doc["source"]
+                first = False
+            rows.append(row)
+    return rows
+
+
+def open_model_names(doc_models: list[DocModel]) -> list[str]:
+    """OPEN_MODEL_NAMES without the models DOC_MODELS gives rows to, in order."""
+    typed = {doc["model"].casefold() for doc in doc_models if doc["datasets"]}
+    return [name for name in OPEN_MODEL_NAMES if name.casefold() not in typed]
+
+
 def load(source: Path) -> list[dict]:
     rows = []
     for path in sorted((source / "pytest_splunk_addon/data_models").glob("*.json")):
@@ -289,6 +639,7 @@ def load(source: Path) -> list[dict]:
                 "citation": extra["citation"],
             }
         )
+    rows += doc_rows(DOC_MODELS, {str(row["model"]) for row in rows})
     return rows
 
 
@@ -300,7 +651,9 @@ def toml_list(values: list[str]) -> str:
     return "[" + ", ".join(toml_str(v) for v in values) + "]"
 
 
-def render(rows: list[dict], source: str) -> str:
+def render(rows: list[dict], source: str, open_models: list[str] | None = None) -> str:
+    if open_models is None:
+        open_models = open_model_names(DOC_MODELS)
     lines = [
         "# Splunk CIM data models: datasets, lineage and field names.",
         "# Generated by scripts/sync_cim_datamodels.py from",
@@ -317,11 +670,21 @@ def render(rows: list[dict], source: str) -> str:
         "# fields   the fields the dataset defines (children inherit their parents')",
         "# values   values CIM expects for a field (completion and hover only)",
         "# complete false: the fields are not a complete list and are never checked",
+    ]
+    if any(row.get("source") for row in rows):
+        lines += [
+            "#",
+            "# A `# <Model>: <source>` comment marks a model typed by hand from Splunk's",
+            "# public documentation (DOC_MODELS in the script); its datasets cite the page.",
+        ]
+    lines += [
         "",
-        "models = " + toml_list(OPEN_MODEL_NAMES),
+        "models = " + toml_list(open_models),
         "",
     ]
     for row in rows:
+        if row.get("source"):
+            lines.append(f"# {row['model']}: {row['source']}")
         lines.append("[[datamodels]]")
         for key in ("name", "model", "prefix", "lineage", "docs"):
             lines.append(f"{key} = {toml_str(row[key])}")
@@ -337,6 +700,12 @@ def render(rows: list[dict], source: str) -> str:
     return "\n".join(lines)
 
 
+def strip_commit_line(document: str) -> str:
+    """The document without the `# splunk/...@<commit>` line, which changes with every
+    checkout; `--check` compares what is left (the rows and the model comments)."""
+    return "\n".join(line for line in document.splitlines() if not line.startswith("# splunk/"))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
@@ -350,14 +719,7 @@ def main() -> None:
     text = render(rows, f"splunk/pytest-splunk-addon@{commit}")
     if args.check:
         current = OUT.read_text()
-
-        # The commit line changes with every checkout; compare the rows.
-        def strip(document: str) -> str:
-            return "\n".join(
-                line for line in document.splitlines() if not line.startswith("# splunk/")
-            )
-
-        if strip(current) != strip(text):
+        if strip_commit_line(current) != strip_commit_line(text):
             sys.exit(
                 f"{OUT.relative_to(ROOT)} is stale: rerun scripts/engine/sync_cim_datamodels.py"
             )

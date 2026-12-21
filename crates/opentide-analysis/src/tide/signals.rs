@@ -819,6 +819,25 @@ mod tests {
         format!("    - name: {name}\n      uuid: {uuid}\n")
     }
 
+    /// An empty mapping written as the top-level `uuid` names nothing, as an
+    /// empty string does: the object is indexed under its `metadata.uuid`.
+    #[test]
+    fn an_empty_top_level_uuid_falls_back_to_the_metadata_uuid() {
+        let identifier = |top: &str| {
+            let source =
+                format!("name: O\nuuid: {top}\nmetadata:\n  uuid: {A}\n  schema: objective::1.1\n");
+            index_object("/w/o.yaml", &source).and_then(|object| object.identifier.clone())
+        };
+        assert_eq!(identifier("{}").as_deref(), Some(A));
+        assert_eq!(identifier("''").as_deref(), Some(A));
+        assert_eq!(identifier("[]").as_deref(), Some(A));
+        assert_eq!(identifier("~").as_deref(), Some(A));
+        assert_eq!(identifier("false").as_deref(), Some(A));
+        // Written but naming nothing: no identifier at all.
+        assert_eq!(identifier("{a: 1}"), None);
+        assert_eq!(identifier(B).as_deref(), Some(B));
+    }
+
     #[test]
     fn the_library_is_the_first_definition_per_uuid_in_path_order() {
         // Given out of order: `a` owns A though `b` comes first in the slice.

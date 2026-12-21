@@ -4144,6 +4144,7 @@ dependencies = [
  "opentide-core",
  "opentide-dataset",
  "opentide-highlight",
+ "opentide-ocsf",
  "opentide-parse",
  "rowan",
  "serde",

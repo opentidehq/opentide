@@ -107,13 +107,26 @@ name as its suggestion; any other unknown field gets no finding. A name whose fi
 (`osSrc`, `src`) begins a catalogued field is compared only with the fields under it, so one
 process role is never a near miss of another.
 
+SentinelOne AI SIEM stores the OCSF attributes of a normalised event at the event root, with no
+prefix, next to its own fields and the producer's `unmapped.*` (`actor.user.name`,
+`severity_id == 5`, `src_endpoint.ip`). The root is shared, so its namespace is not closed and a
+path OCSF does not know is never reported for that alone. The hint `s1ql_ocsf_field` (the
+specification's 1.2) is for the near miss only: a path of two or more segments that is not under
+a catalogued root (`src`, `event`, ...), that [`opentide-ocsf`](../../crates/opentide-ocsf/AGENTS.md)
+(OCSF 1.10) does not resolve, and in which one segment is one edit (two from 16 characters) from an
+attribute of its object, with the whole path resolving once corrected: `src_endpiont.ip` is
+`src_endpoint.ip`, `actor.usr.name` is `actor.user.name`. It is not reported for a one-segment
+name, a path below a scalar, an accessor, an escape, a hyphen join or a `:`, and a path OCSF
+resolves is never a `s1ql_field_near_miss`. Hover on such an OCSF path gives its type, and `actor.`
+completes the attributes of the object.
+
 | Group | Codes |
 |-------|-------|
 | Refused by SentinelOne | `s1ql_pipe_in_rule`, `s1ql_bare_star`, `s1ql_not_star`, `s1ql_null_comparison`, `s1ql_shortcut_field`, `s1ql_any_quoted_field`, `s1ql_indexed_array`, `s1ql_bracket_key`, `s1ql_backtick`, `s1ql_unknown_function`, `s1ql_regex_too_long`, `s1ql_subquery_too_long` |
 | Accepted and never matching | `s1ql_legacy_operator`, `s1ql_unparenthesised_negation`, `s1ql_anycase_eq`, `s1ql_contradiction`, `s1ql_regex_backslash` |
 | Warnings (the reading depends on the data) | `s1ql_literal_backslash`, `s1ql_regex_dot`, `s1ql_hyphen_field`, `s1ql_all_field_search`, `s1ql_event_type_case`, `s1ql_subquery_leading_not` |
 | Syntax | `s1ql_parse_error` |
-| Hints (advice, never fails a run) | `s1ql_field_near_miss` |
+| Hints (advice, never fails a run) | `s1ql_field_near_miss`, `s1ql_ocsf_field` |
 
 `s1ql_legacy_operator` is a warning for `In (` (the 1.0 spelling of `in (`) and an error for the
 operators, and `s1ql_regex_backslash` is a warning before a dot or other punctuation.
@@ -125,7 +138,7 @@ references pinned in its `SOURCES.md` (facts only: no text of the references is 
 
 | File | Holds | Makes a finding |
 |------|-------|-----------------|
-| `fields.toml` | Field paths with a type and a summary written here | `s1ql_field_near_miss`, for a name one edit (two from 16 characters) from a field it lists; and to clear `s1ql_hyphen_field` for a name it lists |
+| `fields.toml` | Field paths with a type and a summary written here | `s1ql_field_near_miss` (and, for the paths it does not own, `s1ql_ocsf_field`, from the OCSF catalogue instead), for a name one edit (two from 16 characters) from a field it lists; and to clear `s1ql_hyphen_field` for a name it lists |
 | `values.toml` | The documented `event.type` and `event.category` values | `s1ql_event_type_case` |
 | `functions.toml` | The functions and methods with their arity | `s1ql_unknown_function` |
 | `operators.toml` | The text operators and their modifiers | no |

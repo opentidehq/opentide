@@ -25,7 +25,7 @@ and `cargo xtask check-languages` holds them there. The crate has no domain modu
 
 ## Place
 
-foundation, tier 2: depends on opentide-core, -dataset, -parse, -highlight. Wired into
+foundation, tier 2: depends on opentide-core, -dataset, -parse, -highlight, -ocsf. Wired into
 opentide-analysis (`ENGINES`) and the hosts by the language's wiring change, not by this crate.
 
 ## Invariants
@@ -46,14 +46,30 @@ opentide-analysis (`ENGINES`) and the hosts by the language's wiring change, not
   as written. After an operand a `*` is a multiplication unless `contains` or `matches` follows.
 - An unknown field, an unknown `event.type` value, a bare field, a quoted number against a numeric
   field, the arity of a call and `field."key"` are not diagnostics: the catalogues make a finding
-  only for the three the spec names (hyphen field, `event.type` case, unknown function) and one
-  hint, `s1ql_field_near_miss`: a field that is not catalogued and is one edit (two from 16
+  only for the three the spec names (hyphen field, `event.type` case, unknown function) and two
+  hints, the first `s1ql_field_near_miss`: a field that is not catalogued and is one edit (two from 16
   characters, `strsim::osa_distance` over the characters as written, case significant) from a
   catalogued one, suggested through `opentide_core::suggest::best`. It is reported only for a
   whole path (no accessor, no escape, no hyphen join), and a one-segment name only where a
   comparison's left side or `any()`/`all()` makes it a field: a bare word is a text search.
   When the name's first segment (before its first `.`) is the first segment of a catalogued
   field, only the fields under that segment are candidates: `osSrc.process.pid` is the OS-source
-  process's own field, two edits from `src.process.pid` and not a typo of it.
+  process's own field, two edits from `src.process.pid` and not a typo of it. A path that
+  `opentide_ocsf` resolves is never a near miss of a catalogued field (a real OCSF path is an
+  OCSF-normalised event's).
+- The second hint is `s1ql_ocsf_field` (specs/languages/s1ql-1.0.md 1.2): SentinelOne AI SIEM
+  keeps the OCSF attributes of a normalised event at the event root with no prefix, beside its own
+  fields and the producer's `unmapped.*`, so the root is not a closed namespace and only a near
+  miss is a finding. For a whole path (the exclusions of `s1ql_field_near_miss`, no `:`) of two or
+  more segments, whose first segment is not the first segment of a catalogued field (`src`,
+  `event`, `url`, ...: those are `s1ql_field_near_miss`'s), and which `opentide_ocsf::first_miss`
+  does not resolve, it is reported only when the segment OCSF lacks has a near miss
+  (`opentide_ocsf::near_miss`, the house threshold: one edit, two from 16 characters, over the
+  parent object's attributes, the event root's at index 0) whose replacement makes the whole path
+  resolve; the suggestion is that path. A one-segment name is never reported, nor a path below a
+  scalar. A field has one finding: `s1ql_field_near_miss` wins. It lives in `check.rs`, in the
+  walk's `field` check (no domain module, no second walk); the cheap rejections come first and the
+  near miss is computed only after a miss. Hover and completion read `opentide-ocsf` for an
+  uncatalogued path whose first segment is no catalogued root (`assist.rs`).
 - The nesting floor is 1,000 levels on a 1 MB stack, held by `tests/parser_depth.rs`; a change to
   the grammar's recursion is measured there first.

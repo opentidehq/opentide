@@ -24,7 +24,7 @@ The catalog is `searchbnf`-informed; opentide still owns the grammar. Unknown co
 | Stats aggregations (`kind = "aggregate"`) | **35** | **35** primary names (+ aliases) | Alias rows `c` / `distinct_count` / `p` / `percentile` added. `sum`/`avg`/`min`/`max` remain **eval** rows only (name-unique lookup). |
 | Functions total | **144** | — | — |
 | Search syntax | not catalogued (grammar partial) | [search-syntax.md](search-syntax.md), [macros.md](macros.md), [subsearches.md](subsearches.md), [comments.md](comments.md) | Knowledge OK; grammar/LSP modeling incomplete — [IMPLEMENTATION-GAPS.md](IMPLEMENTATION-GAPS.md) |
-| CIM data models and fields | every CIM model, dataset and field (`datamodels.toml`, generated) | [common-fields.md](common-fields.md), [cim-fields.md](cim-fields.md) | Enterprise Security models (Risk, Threat_Intelligence, ...) are known by name only |
+| CIM data models and fields | every CIM model, dataset and field (`datamodels.toml`, generated) | [common-fields.md](common-fields.md), [cim-fields.md](cim-fields.md) | Splunk_Audit is checked; Assets_And_Identities and Incident_Management have datasets, fields unchecked; the other Enterprise Security models (Threat_Intelligence, UEBA, ...) and Risk are known by name only |
 
 **Catalog ↔ grammar:** 150 commands = 17 dedicated parse rules + 133 `catalog_command_name` literals.
 

@@ -1373,9 +1373,10 @@ mod tests {
     }
 
     /// A fix that is not a planned deploy sends nothing to ask about: only a
-    /// planned deploy of the rule has an entry.
+    /// planned deploy of a Sysdig rule or membership, or of a Splunk rule, has
+    /// an entry.
     #[test]
-    fn only_a_planned_deploy_asks_the_workspace_what_it_sends() {
+    fn only_a_planned_deploy_of_a_rule_or_membership_asks_the_workspace_what_it_sends() {
         let env = Env::from_pairs(Vec::<(String, String)>::new());
         let never = || false;
         let missing = std::env::temp_dir().join("opentide-no-such-workspace-4060");
@@ -1423,5 +1424,49 @@ mod tests {
             sent.0.get(&0),
             Some(&Some(std::collections::BTreeSet::new()))
         );
+        // A Splunk rule's deploy asks too; a rule of a platform that sends
+        // nothing with it does not.
+        let findings = [
+            finding(drift::RULE, SPLUNK, "prod", RULE_A, "drifted"),
+            finding(drift::RULE, "sentinel", "prod", RULE_A, "drifted"),
+        ];
+        let fixes = [
+            fix(0, Action::Deploy, Resolved::Planned),
+            fix(1, Action::Deploy, Resolved::Planned),
+        ];
+        let sent = sent_with(&cx, &findings, &fixes, &staged).unwrap();
+        assert_eq!(sent.0.keys().copied().collect::<Vec<_>>(), [0]);
+        // Only a Sysdig rule or membership, or a Splunk rule, sends other
+        // objects: a planned deploy of another platform's rule, or of a
+        // Sysdig object that is neither, asks nothing.
+        let others = [
+            finding(drift::RULE, "sentinel", "eu", RULE_A, "drifted"),
+            finding(
+                sysdig_kinds::FALCO_DEFINITION,
+                "sysdig",
+                "eu3",
+                RULE_A,
+                "drifted",
+            ),
+            finding(
+                sysdig_kinds::POLICY_NAME,
+                "sysdig",
+                "eu3",
+                RULE_A,
+                "drifted",
+            ),
+            finding(
+                splunk_kinds::SEARCH_MACRO,
+                "splunk",
+                "prod",
+                RULE_A,
+                "drifted",
+            ),
+        ];
+        let fixes: Vec<Fix> = (0..others.len())
+            .map(|index| fix(index, Action::Deploy, Resolved::Planned))
+            .collect();
+        let sent = sent_with(&cx, &others, &fixes, &staged).unwrap();
+        assert!(sent.0.is_empty());
     }
 }
