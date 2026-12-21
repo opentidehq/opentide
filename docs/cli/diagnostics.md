@@ -376,7 +376,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`interrupted`](#interrupted) | The command was stopped before it finished: an `opentide serve` client cancelled the run. |
 | [`invalid_cve`](#invalid_cve) | A threat lists CVE identifiers Vulnerability-Lookup does not know. |
 | [`invalid_ref`](#invalid_ref) | A reference names an object that does not exist. |
-| [`invalid_uuid`](#invalid_uuid) | An object's `metadata.uuid` is not a UUID v4. |
+| [`invalid_uuid`](#invalid_uuid) | An object's `metadata.uuid` is not a UUID v4, or, for a rule, not a UUID of a version from 1 to 8. |
 | [`invalid_value`](#invalid_value) | A `sharing.toml` value has the wrong type. |
 | [`issues_found`](#issues_found) | The command ran and failed on what it found. |
 | [`kql_asim_parameter`](#kql_asim_parameter) | An ASIM parser is called with a misspelling of one of its parameters, or with a value of the wrong type. |
@@ -7203,9 +7203,9 @@ Point the field at an object that exists: `detection_model` takes an objective o
 
 ## invalid_uuid
 
-An object's `metadata.uuid` is not a UUID v4.
+An object's `metadata.uuid` is not a UUID v4, or, for a rule, not a UUID of a version from 1 to 8.
 
-Severity: error. Reported by `opentide validate` (uuid-format check). On an `objective::1.1`, a signal binding's `reuse`, and a signal definition's `uuid`, that is not a UUID v4 is reported by the same check, at `objective.signals[i].reuse` or `objective.signals[i].uuid`. A binding that already has another error (`binding_requires_1_1`, `signal_entry_mixed` or an unknown key) is reported for that error only.
+Severity: error. Reported by `opentide validate` (uuid-format check). A rule may keep the id it was imported with, such as a Sigma rule's `id` (HarfangLab's stock rules include version 1 UUIDs): its `metadata.uuid` is any UUID of version 1 to 8 written `8-4-4-4-12`, never the nil or the max UUID. Every other object's is a UUID v4. On an `objective::1.1`, a signal binding's `reuse`, and a signal definition's `uuid`, that is not a UUID v4 is reported by the same check, at `objective.signals[i].reuse` or `objective.signals[i].uuid`. A binding that already has another error (`binding_requires_1_1`, `signal_entry_mixed` or an unknown key) is reported for that error only.
 
 ### Example
 

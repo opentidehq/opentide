@@ -1466,7 +1466,7 @@ exit: 0
     },
     {
       "code": "invalid_uuid",
-      "meaning": "An object's `metadata.uuid` is not a UUID v4."
+      "meaning": "An object's `metadata.uuid` is not a UUID v4, or, for a rule, not a UUID of a version from 1 to 8."
     },
     {
       "code": "invalid_value",

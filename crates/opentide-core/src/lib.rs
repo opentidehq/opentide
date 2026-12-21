@@ -3986,7 +3986,7 @@ pub mod codes {
         SCHEMA_VALIDATION = "schema_validation"
             => "A Tide object does not match its schema: a required field is missing, or a value has the wrong shape.";
         VOCAB_UNKNOWN = "vocab_unknown" => "A value is not in the vocabulary its field draws from.";
-        INVALID_UUID = "invalid_uuid" => "An object id is not a version 4 UUID.";
+        INVALID_UUID = "invalid_uuid" => "An object id is not a version 4 UUID (a rule's: not a UUID of a version from 1 to 8).";
         BINDING_REQUIRES_1_1 = "binding_requires_1_1"
             => "A signal binding (reuse) is written on an objective::1.0 document, which only takes definitions.";
         SIGNAL_ENTRY_MIXED = "signal_entry_mixed"

@@ -174,7 +174,7 @@ mod validate {
         assert!(
             invalid
                 .iter()
-                .all(|d| d.message == "UUID \"bad-1\" is not a valid UUIDv4")
+                .all(|d| d.message == "UUID \"bad-1\" is not a valid UUID")
         );
         assert!(invalid.iter().all(|d| {
             d.help
@@ -184,23 +184,22 @@ mod validate {
         assert_eq!(with_code(&validation, "duplicate_id").len(), 2);
     }
 
-    #[test]
-    fn uuid_format_takes_only_canonical_version_4() {
+    /// The uuids `uuid-format` flags among `cases`, each written in the file `make` writes.
+    fn flagged_uuids(
+        directory: &str,
+        make: fn(&str, &str) -> String,
+        cases: &[(&str, &str, bool)],
+    ) -> (Vec<String>, Vec<String>, Vec<String>) {
         let fs = workspace();
-        let cases = [
-            ("a", "11111111-1111-1111-8111-111111111111", true),
-            ("b", "'{11111111-1111-4111-8111-111111111112}'", true),
-            ("c", "'11111111111141118111111111111113'", true),
-            ("d", "AAAAAAAA-1111-4111-8111-111111111114", false),
-        ];
         for (file, uuid, _) in cases {
-            fs.write(format!("/ws/objects/rules/{file}.yaml"), rule(uuid, file));
+            fs.write(
+                format!("/ws/objects/{directory}/{file}.yaml"),
+                make(uuid, file),
+            );
         }
         let validation = run(&fs, &Options::default());
-        let mut flagged: Vec<String> = with_code(&validation, "invalid_uuid")
-            .iter()
-            .map(|d| d.object_uuid.clone())
-            .collect();
+        let found = with_code(&validation, "invalid_uuid");
+        let mut flagged: Vec<String> = found.iter().map(|d| d.object_uuid.clone()).collect();
         flagged.sort();
         let mut expected: Vec<String> = cases
             .iter()
@@ -208,7 +207,56 @@ mod validate {
             .map(|(_, uuid, _)| uuid.trim_matches('\'').to_owned())
             .collect();
         expected.sort();
+        let messages = found.iter().map(|d| d.message.clone()).collect();
+        (flagged, expected, messages)
+    }
+
+    fn threat(uuid: &str, name: &str) -> String {
+        format!(
+            "name: {name}\nmetadata:\n  uuid: {uuid}\n  schema: threat::1.0\nthreat:\n  surface:\n    - Windows\n"
+        )
+    }
+
+    /// Every object but a rule takes a version 4 UUID alone, written `8-4-4-4-12`.
+    #[test]
+    fn uuid_format_takes_only_canonical_version_4_outside_rules() {
+        let cases = [
+            ("a", "11111111-1111-1111-8111-111111111111", true),
+            ("b", "'{11111111-1111-4111-8111-111111111112}'", true),
+            ("c", "'11111111111141118111111111111113'", true),
+            ("d", "AAAAAAAA-1111-4111-8111-111111111114", false),
+            ("e", "11111111-1111-8111-8111-111111111115", true),
+        ];
+        let (flagged, expected, messages) = flagged_uuids("threats", threat, &cases);
         assert_eq!(flagged, expected);
+        assert!(
+            messages
+                .iter()
+                .all(|m| m.ends_with("is not a valid UUIDv4"))
+        );
+    }
+
+    /// #4225: a rule keeps the id it was imported with, a UUID of any version from 1 to 8
+    /// (HarfangLab ships Sigma rules with version 1 UUIDs), but not the nil or the max UUID, and
+    /// always written `8-4-4-4-12`.
+    #[test]
+    fn a_rule_takes_a_uuid_of_any_version_from_1_to_8() {
+        let cases = [
+            ("a", "6ba7b810-9dad-11d1-80b4-00c04fd430c8", false),
+            ("b", "6FA459EA-EE8A-3CA4-894E-DB77E160355E", false),
+            ("c", "11111111-1111-4111-8111-111111111113", false),
+            ("d", "886313e1-3b8a-5372-9b90-0c9aee199e5d", false),
+            ("e", "320c3d4d-cc00-875b-8ec9-32d5f69181c0", false),
+            ("f", "320c3d4d-cc00-975b-8ec9-32d5f69181c6", true),
+            ("g", "'00000000-0000-0000-0000-000000000000'", true),
+            ("h", "ffffffff-ffff-ffff-ffff-ffffffffffff", true),
+            ("i", "'{6ba7b810-9dad-11d1-80b4-00c04fd430c9}'", true),
+            ("j", "'6ba7b8109dad11d180b400c04fd430ca'", true),
+        ];
+        let (flagged, expected, messages) = flagged_uuids("rules", rule, &cases);
+        assert_eq!(flagged, expected);
+        assert_eq!(messages.len(), 5);
+        assert!(messages.iter().all(|m| m.ends_with("is not a valid UUID")));
     }
 
     #[test]
