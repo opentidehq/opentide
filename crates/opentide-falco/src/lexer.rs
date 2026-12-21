@@ -602,8 +602,11 @@ pub fn word_end(text: &str, start: usize, at: usize, memo: &mut Memo) -> (end: u
     if i < len {
         memo.reads = Ghost(memo.reads@ + 1);
         count_reads(1);
-        if b[i] == b'(' && transformer(b, start, i, &mut memo.reads) {
-            end = i + 1;
+        if b[i] == b'(' {
+            let is_transformer = transformer(b, start, i, &mut memo.reads);
+            if is_transformer {
+                end = i + 1;
+            }
         }
     }
     proof {
@@ -974,12 +977,18 @@ fn prefix_operator(b: &[u8], at: usize, end: usize, read: &mut Ghost<int>) -> (r
         let op = ops[k];
         // The operators are at most ten bytes: the check is always true, and
         // says so.
-        if op.len() <= 10 && starts_with(b, at, end, op, read) {
-            // The operators are ASCII: the check is always true, and says so.
-            if at + op.len() < end && op.len() > 0 && all_ascii(b, at, at + op.len(), read) {
-                return Some(op.len());
+        if op.len() <= 10 {
+            let matched = starts_with(b, at, end, op, read);
+            if matched {
+                // The operators are ASCII: the check is always true, and says so.
+                if at + op.len() < end && op.len() > 0 {
+                    let ascii = all_ascii(b, at, at + op.len(), read);
+                    if ascii {
+                        return Some(op.len());
+                    }
+                }
+                return None;
             }
-            return None;
         }
         k += 1;
     }

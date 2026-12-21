@@ -1500,22 +1500,23 @@ impl Offsets {
 
     /// The first occurrence of `name` at or after `next`, the `from`th
     /// character, and its character index.
-    fn occurrence(&self, next: usize, name: &str, Ghost(from): Ghost<int>) -> (r: Option<
-        (usize, Ghost<int>),
-    >)
+    fn occurrence(&self, next: usize, name: &str, Ghost(from): Ghost<int>) -> (r: (
+        Option<usize>,
+        Ghost<int>,
+    ))
         requires
             name@.len() > 0,
             next <= encode_utf8(self.view()).len(),
             (0 <= from <= self.view().len() && next == off(self.view(), from)) || (from
                 > self.view().len() && next == encode_utf8(self.view()).len()),
         ensures
-            r is None ==> find(self.view(), name@, from) is None,
-            r matches Some((found, k)) ==> {
-                &&& find(self.view(), name@, from) == Some(k@)
-                &&& 0 <= k@
-                &&& k@ + name@.len() <= self.view().len()
-                &&& found == off(self.view(), k@)
-                &&& found + encode_utf8(name@).len() == off(self.view(), k@ + name@.len())
+            r.0 is None ==> find(self.view(), name@, from) is None,
+            r.0 matches Some(found) ==> {
+                &&& find(self.view(), name@, from) == Some(r.1@)
+                &&& 0 <= r.1@
+                &&& r.1@ + name@.len() <= self.view().len()
+                &&& found == off(self.view(), r.1@)
+                &&& found + encode_utf8(name@).len() == off(self.view(), r.1@ + name@.len())
                 &&& next <= found
             },
     {
@@ -1536,7 +1537,7 @@ impl Offsets {
                         lemma_find_none(t, n, from);
                     }
                 }
-                None
+                (None, Ghost(0))
             },
             Some(found) => {
                 proof {
@@ -1557,7 +1558,7 @@ impl Offsets {
                     assert(t.take(k + n.len()) =~= t.take(k) + n);
                     encode_utf8_concat(t.take(k), n);
                 }
-                Some((found, Ghost(k)))
+                (Some(found), Ghost(k))
             },
         }
     }
@@ -1779,7 +1780,8 @@ impl Offsets {
             proof {
                 use_type_invariant(&*self);
             }
-            let Some((found, Ghost(k))) = self.occurrence(next, name, Ghost(from)) else {
+            let (occurrence, Ghost(k)) = self.occurrence(next, name, Ghost(from));
+            let Some(found) = occurrence else {
                 assert(resolve_from(t, n, sub_spec, from) == t);
                 break;
             };
