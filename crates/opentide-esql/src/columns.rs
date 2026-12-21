@@ -652,6 +652,42 @@ impl Pattern {
     }
 }
 
+#[verus_verify]
+impl Pattern {
+    /// Whether `name` matches, in one pass ([`opentide_core::datasets::texts_match`],
+    /// as `glob_matches`): the text before the first star is a prefix, each
+    /// text between stars is found leftmost, and the text after the last star
+    /// ends the name. Trying every split for each star took exponential time
+    /// (`KEEP ************z`, #2589). Proved (#2635): the reference match of
+    /// the pattern's tokens, in steps linear in the texts and the name (`texts_match`).
+    /// It allocates one list, of the texts' slices.
+    #[verus_spec(r => ensures r == wild(tokens(self.pieces@), name.spec_bytes()))]
+    fn matches(&self, name: &str) -> bool {
+        proof! {
+            use_type_invariant(self);
+        }
+        let mut refs: Vec<&[u8]> = Vec::with_capacity(self.texts.len());
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                0 <= j <= self.texts@.len(),
+                refs@.len() == j,
+                forall|k: int| 0 <= k < j ==> #[trigger] refs@[k]@ == self.texts@[k]@,
+            decreases self.texts@.len() - j,
+        ))]
+        while j < self.texts.len() {
+            refs.push(self.texts[j].as_slice());
+            j += 1;
+        }
+        proof! {
+            assert(views(refs@) =~= self.texts@.map_values(|v: Vec<u8>| v@));
+        }
+        proof_decl! { let tracked mut steps: Ghost<nat> = Ghost(0); }
+        proof_with! { Tracked(&mut steps) }
+        texts_match(refs.as_slice(), name.as_bytes())
+    }
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -676,39 +712,6 @@ impl Pattern {
     spec fn texts_hold(self) -> bool {
         &&& self.texts@.len() >= 1
         &&& tokens(self.pieces@) == starred(self.texts@.map_values(|v: Vec<u8>| v@))
-    }
-
-    /// Whether `name` matches, in one pass ([`opentide_core::datasets::texts_match`],
-    /// as `glob_matches`): the text before the first star is a prefix, each
-    /// text between stars is found leftmost, and the text after the last star
-    /// ends the name. Trying every split for each star took exponential time
-    /// (`KEEP ************z`, #2589). Proved (#2635): the reference match of
-    /// the pattern's tokens, in steps linear in the texts and the name (`texts_match`).
-    /// It allocates one list, of the texts' slices.
-    fn matches(&self, name: &str) -> (r: bool)
-        ensures
-            r == wild(tokens(self.pieces@), name.spec_bytes()),
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        let mut refs: Vec<&[u8]> = Vec::with_capacity(self.texts.len());
-        let mut j = 0;
-        while j < self.texts.len()
-            invariant
-                0 <= j <= self.texts@.len(),
-                refs@.len() == j,
-                forall|k: int| 0 <= k < j ==> #[trigger] refs@[k]@ == self.texts@[k]@,
-            decreases self.texts@.len() - j,
-        {
-            refs.push(self.texts[j].as_slice());
-            j += 1;
-        }
-        proof {
-            assert(views(refs@) =~= self.texts@.map_values(|v: Vec<u8>| v@));
-        }
-        let mut steps: Ghost<nat> = Ghost(0);
-        texts_match(refs.as_slice(), name.as_bytes(), &mut steps)
     }
 }
 
