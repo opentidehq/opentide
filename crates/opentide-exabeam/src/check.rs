@@ -1172,6 +1172,8 @@ enum Re2Refusal {
     BadRepetition(char),
     /// A count above [`RE2_MAX_REPEAT`].
     RepetitionTooLarge,
+    /// Nested counts whose product is above [`RE2_MAX_REPEAT`]: the count that goes over.
+    NestedRepetition(String),
     /// `(?=`, `(?!`, `(?<=`, `(?<!`.
     LookAround,
     /// `(?>`.
@@ -1200,6 +1202,10 @@ impl std::fmt::Display for Re2Refusal {
                 f,
                 "bad repetition operator: counts are at most {RE2_MAX_REPEAT}"
             ),
+            Self::NestedRepetition(count) => write!(
+                f,
+                "bad repetition operator: {count} multiplies nested counts past {RE2_MAX_REPEAT}"
+            ),
             Self::LookAround => f.write_str("look-around is not RE2"),
             Self::AtomicGroup => f.write_str("atomic groups are not RE2"),
             Self::GroupName(name) => write!(f, "invalid capture group name `{name}`"),
@@ -1220,15 +1226,17 @@ impl std::fmt::Display for Re2Refusal {
 ///   `_` escapes it in RE2 (`\ `, `\'`);
 /// - `\Q…\E` quotes its text in RE2;
 /// - RE2 refuses a repetition of a repetition (`a**`, `a{2}{3}`), a count
-///   above 1000, and a flag other than `i`, `m`, `s`, `U`.
+///   above 1000, alone or as the product of nested counts (`(a{500}){3}`,
+///   #4148), and a flag other than `i`, `m`, `s`, `U`.
 ///
-/// The rewrite is `opentide_core::re2::rewrite` under `Dialect::EXABEAM`, over
-/// the pattern's characters, which Verus proves (#2647, #4121); this reads the
-/// names a refusal quotes.
+/// The rewrite is `opentide_core::re2::check` under `Dialect::EXABEAM`, over
+/// the pattern's characters, which Verus proves (#2647, #4121): the nested
+/// counts are `opentide_core::re2::read`'s check, proved; this reads the names
+/// a refusal quotes.
 fn re2_rewrite(pattern: &str) -> Result<String, Re2Refusal> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::with_capacity(pattern.len() + 8);
-    match re2::rewrite(&chars, Dialect::EXABEAM, &mut out) {
+    match re2::check(&chars, Dialect::EXABEAM, &mut out) {
         Ok(()) => Ok(out),
         Err(refused) => Err(Re2Refusal::named(refused, &chars)),
     }
@@ -1249,6 +1257,7 @@ impl Re2Refusal {
             re2::Refusal::PossessiveQuantifier => Self::PossessiveQuantifier,
             re2::Refusal::BadRepetition(operator) => Self::BadRepetition(operator),
             re2::Refusal::RepetitionTooLarge => Self::RepetitionTooLarge,
+            re2::Refusal::NestedRepetition(from, to) => Self::NestedRepetition(name(from, to)),
             re2::Refusal::LookAround => Self::LookAround,
             re2::Refusal::AtomicGroup => Self::AtomicGroup,
             re2::Refusal::GroupName(from, to) => Self::GroupName(name(from, to)),
@@ -3516,6 +3525,68 @@ mod unit {
         let deep = "(".repeat(1001);
         assert_eq!(re2_rewrite(&deep).unwrap_err(), Re2Refusal::TooDeep);
         assert_eq!(Re2Refusal::TooDeep.to_string(), "nesting deeper than 1000");
+    }
+
+    /// RE2 multiplies nested counts and refuses a product over 1000, as it refuses a lone
+    /// count over 1000 (#4148): `(a{500}){3}` is 1500. Checked against google-re2.
+    #[test]
+    fn nested_counts_past_1000_are_refused() {
+        for bad in [
+            "(a{500}){3}",
+            "(a{2}){501}",
+            "(a{500,}){3}",
+            "((a{10}){10}){11}",
+            "x(a{500}){3}?y",
+        ] {
+            assert!(
+                matches!(re2_rewrite(bad), Err(Re2Refusal::NestedRepetition(_))),
+                "{bad}: {:?}",
+                re2_rewrite(bad)
+            );
+        }
+        assert_eq!(
+            re2_refusal("(a{500}){3}").as_deref(),
+            Some("bad repetition operator: {3} multiplies nested counts past 1000")
+        );
+        assert_eq!(
+            re2_rewrite("x(a{500}){3}?y"),
+            Err(Re2Refusal::NestedRepetition("{3}?".into()))
+        );
+        for ok in [
+            "(a{10}){3}",
+            "a{1000}",
+            "(a{2}){500}",
+            "(a{500}){2,}",
+            "(a{1000}){0}",
+            "((a{10}){10}){10}",
+            "(a{500})(b{3})",
+            "[(a{500}){3}]",
+        ] {
+            assert!(re2_refusal(ok).is_none(), "{ok}: {:?}", re2_refusal(ok));
+        }
+        // A lone count keeps its refusal; a descending range is `regex-syntax`'s.
+        assert_eq!(re2_rewrite("a{1001}"), Err(Re2Refusal::RepetitionTooLarge));
+        assert!(re2_rewrite("a{3,2}").is_ok());
+        assert!(re2_refusal("a{3,2}").is_some());
+        // What a user sees: one `exabeam_regex` on the pattern.
+        let text = r#"process_command_line: RGX("(a{500}){3}")"#;
+        let findings = check(text, Profile::Rule).findings;
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].code, codes::EXABEAM_REGEX);
+        assert_eq!(
+            findings[0].message,
+            "invalid RE2 pattern: bad repetition operator: {3} multiplies nested counts past 1000"
+        );
+        for clean in [
+            r#"process_command_line: RGX("(a{10}){3}")"#,
+            r#"process_command_line: RGX("a{1000}")"#,
+        ] {
+            let findings = check(clean, Profile::Rule).findings;
+            assert!(
+                findings.iter().all(|f| f.code != codes::EXABEAM_REGEX),
+                "{clean}: {findings:?}"
+            );
+        }
     }
 
     #[test]

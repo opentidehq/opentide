@@ -551,6 +551,22 @@ fn regex() {
         &format!("{EVENTS}\n    $e.principal.hostname = /^web\\d{{2}}$/ nocase"),
         CONDITION,
     ));
+    // RE2 takes its braced escapes and refuses what `regex-syntax` takes (#4148).
+    for clean in [r"/\p{L}+/", r"/\x{263a}/", r"/(a{10}){3}/", r"/a{1000}/"] {
+        assert_clean(&rule(
+            &format!("{EVENTS}\n    $e.principal.hostname = {clean}"),
+            CONDITION,
+        ));
+    }
+    for refused in ["/a**/", "/(a{500}){3}/", "/a{1001}/"] {
+        assert_code(
+            &rule(
+                &format!("{EVENTS}\n    $e.principal.hostname = {refused}"),
+                CONDITION,
+            ),
+            codes::YARAL_REGEX,
+        );
+    }
 }
 
 #[test]
