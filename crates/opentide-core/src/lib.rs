@@ -5514,6 +5514,25 @@ x😀é
             Some(LanguageId::Exabeam)
         );
         assert_eq!(LanguageId::parse("EQL"), Some(LanguageId::Eql));
+        // With the asserts above, every extension the match names, each to its language.
+        for (extension, id) in [
+            ("kql", LanguageId::Kql),
+            ("spl", LanguageId::Spl),
+            ("esql", LanguageId::Esql),
+            ("kuery", LanguageId::Kuery),
+            ("lucene", LanguageId::Lucene),
+            ("yaral", LanguageId::Yaral),
+            ("yl2", LanguageId::Yaral),
+            ("datadog", LanguageId::Datadog),
+            ("s1ql", LanguageId::S1ql),
+            ("sigma", LanguageId::Sigma),
+        ] {
+            assert_eq!(
+                LanguageId::from_extension(extension),
+                Some(id),
+                "{extension}"
+            );
+        }
     }
 
     #[test]

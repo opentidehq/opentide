@@ -1523,3 +1523,72 @@ fn sentinelones_real_fields_beyond_the_tables_are_not_near_misses() {
     );
     assert_near_miss("Endpoint.name = 'x'", "Endpoint.name", "endpoint.name");
 }
+
+// ---- mutants of #4102 (#4164) ---------------------------------------------------------------
+
+/// A byte-order mark is whitespace at the start of the text only: a method call later in the
+/// text still touches the call before it.
+#[test]
+fn a_byte_order_mark_does_not_part_a_later_method_from_its_call() {
+    let source = "\u{feff}lower(a).len() = 1";
+    assert!(crate::debug_errors(source).is_empty());
+    let tree = crate::debug_tree(source);
+    assert!(tree.contains("CALL@3..17"), "{tree}");
+    assert!(tree.contains("IDENT@11..15 \".len\""), "{tree}");
+}
+
+/// A method is a link of the chain only when it is a `.name` that touches the call before it:
+/// after a blank, or without its dot, it is no link.
+#[test]
+fn a_method_link_touches_the_call_and_starts_with_a_dot() {
+    let calls = |tree: &str| -> Vec<String> {
+        tree.lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("CALL@"))
+            .map(str::to_owned)
+            .collect()
+    };
+    let tree = crate::debug_tree("lower(a).len() = 1");
+    assert_eq!(calls(&tree), ["CALL@0..14", "CALL@0..8"], "{tree}");
+    // Not a link: a call of its own after the blank, or after the call with no dot.
+    for (source, expected) in [
+        ("lower(a) .len() = 1", ["CALL@0..8", "CALL@9..15"]),
+        ("lower(a)len() = 1", ["CALL@0..8", "CALL@8..13"]),
+    ] {
+        let tree = crate::debug_tree(source);
+        assert_eq!(calls(&tree), expected, "{source}: {tree}");
+    }
+}
+
+/// `matches` with a modifier it does not take is still a text operator: the `*` before it starts
+/// a search, never a product.
+#[test]
+fn a_star_before_matches_with_a_bad_modifier_is_a_search() {
+    let source = "a = 1 * matches:anycase 'x'";
+    let tree = crate::debug_tree(source);
+    assert!(tree.contains("ALL_FIELDS@6..7"), "{tree}");
+    let errors = crate::debug_errors(source);
+    assert_eq!(errors.len(), 1, "{tree}");
+    assert!(
+        errors[0]
+            .message
+            .starts_with("this operator does not take that modifier"),
+        "{tree}"
+    );
+}
+
+/// Each link of a method chain leaves the level it entered: more chains, one after the other,
+/// than the nesting limit never reach it.
+#[test]
+fn method_chains_one_after_another_leave_their_levels() {
+    let chains = crate::parser::MAX_DEPTH as usize + 1;
+    let source = format!("{}a = 1", "lower(s).len() = 1 and ".repeat(chains));
+    assert!(crate::debug_errors(&source).is_empty());
+}
+
+/// A name may start with a backslash, which escapes the character after it.
+#[test]
+fn a_name_may_start_with_a_backslash() {
+    assert_eq!(crate::debug_lex("\\foo = 1")[0], (SyntaxKind::IDENT, 0..4));
+    assert!(crate::debug_errors("\\foo = 1").is_empty());
+}

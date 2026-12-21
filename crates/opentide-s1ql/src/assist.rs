@@ -417,6 +417,40 @@ mod tests {
     }
 
     #[test]
+    fn completion_inside_a_closed_string_lists_its_values() {
+        // The cursor after `'Pro` of a closed string: its field's values.
+        let items = completions("event.type = 'Process Creation'", 17);
+        assert!(
+            items
+                .iter()
+                .any(|i| i.label == "Process Creation" && i.kind == "enum")
+        );
+        // A character the lexer refuses is no open quote: no values.
+        let items = completions("event.type = @ ", 15);
+        assert!(!items.iter().any(|i| i.kind == "enum"));
+        // Inside a word that is not a string, and right after a closed string: no values.
+        let items = completions("event.type = abc", 15);
+        assert!(!items.iter().any(|i| i.kind == "enum"));
+        let items = completions("event.type = 'Process Creation'", 31);
+        assert!(!items.iter().any(|i| i.kind == "enum"));
+        // At the very start of a string, before its quote: not inside it.
+        let items = completions("'Process Creation' = event.type", 0);
+        assert!(
+            items
+                .iter()
+                .any(|i| i.label == "src.process.name" && i.kind == "property")
+        );
+        assert!(!items.iter().any(|i| i.kind == "enum"));
+        // A quote left open at the end of the line before is not this line's.
+        let source = "a = '\nevent.type = ";
+        assert!(
+            completions(source, source.len())
+                .iter()
+                .any(|i| i.label == "src.process.name" && i.kind == "property")
+        );
+    }
+
+    #[test]
     fn signature_help_names_the_call_and_the_argument() {
         let help = signature_help("net_ipsubnet(a, ", 16).expect("help");
         assert_eq!(help.active_parameter, 1);
