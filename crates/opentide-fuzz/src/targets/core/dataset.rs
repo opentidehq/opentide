@@ -21,6 +21,12 @@ use opentide_dataset::{
 
 use crate::input::rest;
 
+/// The most a blob's header may claim for the target to inflate it. The header's length is taken
+/// on trust (the build writes it): a few kilobytes of zstd blocks of one repeated byte under a
+/// 4 GiB length decode to hundreds of megabytes, past the run's time and memory limits, with the
+/// decoder doing what it should. Past this, only the header, `raw_len` and `WrongKind` are checked.
+const INFLATE_AT_MOST: usize = 1 << 20;
+
 pub fn dataset(u: &mut Unstructured<'_>) -> Result<()> {
     if u.arbitrary::<u8>()? % 2 == 0 {
         check(rest(u));
@@ -70,7 +76,11 @@ fn check(blob: &[u8]) {
         header.clone().map(|(_, len)| len),
         "{blob:?}"
     );
+    let inflate = matches!(header, Ok((_, len)) if len <= INFLATE_AT_MOST);
     for wanted in [Kind::Text, Kind::Postcard] {
+        if !inflate && matches!(header, Ok((found, _)) if found == wanted) {
+            continue;
+        }
         let decoded = decode(blob, wanted);
         match &header {
             Err(error) => assert_eq!(decoded.as_ref().err(), Some(error), "{blob:?}"),
@@ -98,6 +108,9 @@ fn check(blob: &[u8]) {
                 );
             }
         }
+    }
+    if !inflate && header.is_ok() {
+        return;
     }
     // The two typed readers: text is the decoded bytes when they are UTF-8, a value never panics.
     match (text(blob), decode(blob, Kind::Text)) {
