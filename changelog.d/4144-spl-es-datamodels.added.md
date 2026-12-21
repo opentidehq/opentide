@@ -1,0 +1,1 @@
+- **`opentide validate` checks the Splunk_Audit data model** ([#4144](https://github.com/opentidehq/opentide/issues/4144)). A near miss of one of its fields (`Search_Activity.search_typ`) is `spl_unknown_datamodel_field`. Datasets of Assets_And_Identities and Incident_Management are completed but not checked.
