@@ -176,6 +176,16 @@ pub fn posix_class(chars: &[char], from: usize, to: usize) -> bool {
     })
 }
 
+/// Whether `name`, the text between the braces of `\p{..}` or after `\p`, is a property RE2
+/// takes: `Any`, one of its general categories (`L`, `Lu`, …) or a script the host knows by a
+/// name of RE2's shape (`Greek`, `Old_Italic`), with an optional leading `^`. Not `Letter`,
+/// `Alphabetic`, `sc=Greek` or `greek`, which `regex-syntax` takes and RE2 refuses.
+#[must_use]
+pub fn property<S: Scripts>(name: &[char], scripts: &mut S) -> bool {
+    let from = usize::from(name.first() == Some(&'^'));
+    strict::known_property(name, from, name.len(), scripts)
+}
+
 /// Whether `chars[from..to]` names one of RE2's ASCII classes: a lookup in a table,
 /// uninterpreted in the proof of `rewrite` (its answer only picks a refusal), but for the
 /// shape of the names it takes: one or more lower-case ASCII letters, as `POSIX_CLASSES` has them.
@@ -1177,6 +1187,10 @@ fn operator(
         *final(last) <= MAX_REPEAT,
         *final(widest) <= MAX_REPEAT,
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the reader's state: the cursor's flags, the product and the output"
+)]
 fn counted(
     chars: &[char],
     i: usize,
@@ -1343,6 +1357,10 @@ fn plain(chars: &[char], i: usize, d: Dialect, out: &mut String) -> usize {
         old(out)@.len() == 0,
     ensures
         r is Ok ==> rewrites(Some(d), chars@, final(out)@),
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one branch per kind of token, as RE2 reads them"
 )]
 pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refusal> {
     let len = chars.len();

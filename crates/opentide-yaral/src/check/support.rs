@@ -679,32 +679,127 @@ fn refusal_message(refusal: Refusal) -> String {
         Refusal::BadRepetition(operator) => format!("bad repetition operator: {operator}"),
         Refusal::PossessiveQuantifier => "possessive quantifiers are not RE2".to_owned(),
         Refusal::RepetitionTooLarge => {
-            format!("bad repetition operator: counts are at most {}", re2::MAX_REPEAT)
+            format!(
+                "bad repetition operator: counts are at most {}",
+                re2::MAX_REPEAT
+            )
         }
         _ => "invalid regular expression".to_owned(),
     }
 }
 
+/// The scripts `regex-syntax` knows, the one question the RE2 reader asks of its host
+/// (`opentide_core::re2::property`).
+struct Scripts;
+
+impl re2::Scripts for Scripts {
+    fn known(&mut self, chars: &[char], from: usize, to: usize) -> bool {
+        let name: String = chars.get(from..to).unwrap_or_default().iter().collect();
+        regex_syntax::ParserBuilder::new()
+            .build()
+            .parse(&format!("\\p{{Script={name}}}"))
+            .is_ok()
+    }
+}
+
+/// The first `\p{..}`, `\P{..}` or `\pX` of `pattern` that names a property RE2 lacks (`regex-syntax`
+/// takes `\p{Letter}`, `\p{Alphabetic}`, `\p{sc=Greek}` and `\p{greek}`; RE2 refuses them), as
+/// written. An escaped backslash and a `\Q..\E` run hold none.
+fn unknown_property(pattern: &str) -> Option<String> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut i = 0;
+    while let Some(&c) = chars.get(i) {
+        if c != '\\' {
+            i += 1;
+            continue;
+        }
+        match chars.get(i + 1) {
+            None => break,
+            Some('Q') => {
+                i += 2;
+                while i < chars.len()
+                    && !(chars.get(i) == Some(&'\\') && chars.get(i + 1) == Some(&'E'))
+                {
+                    i += 1;
+                }
+                i += 2;
+            }
+            Some('p' | 'P') => {
+                let (from, to, end) = if chars.get(i + 2) == Some(&'{') {
+                    let rest = chars.get(i + 3..).unwrap_or_default();
+                    let Some(close) = rest.iter().position(|&c| c == '}') else {
+                        // No `}`: `regex-syntax` refuses it.
+                        i += 2;
+                        continue;
+                    };
+                    (i + 3, i + 3 + close, i + 4 + close)
+                } else if chars.get(i + 2).is_some() {
+                    (i + 2, i + 3, i + 3)
+                } else {
+                    break;
+                };
+                let name = chars.get(from..to).unwrap_or_default();
+                if !re2::property(name, &mut Scripts) {
+                    return Some(chars.get(i..end).unwrap_or_default().iter().collect());
+                }
+                i = end;
+            }
+            Some(_) => i += 2,
+        }
+    }
+    None
+}
+
+/// `rust` with each `\p{^X}` written `\P{X}` and each `\P{^X}` `\p{X}`: RE2 negates a property
+/// that way, `regex-syntax` does not read the `^`. An escaped backslash is skipped.
+fn negations_flipped(rust: &str) -> String {
+    let mut out = String::with_capacity(rust.len());
+    let mut chars = rust.chars().peekable();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        if c != '\\' {
+            continue;
+        }
+        let Some(next) = chars.next() else { break };
+        if (next == 'p' || next == 'P') && chars.clone().take(2).eq(['{', '^']) {
+            chars.next();
+            chars.next();
+            out.push(if next == 'p' { 'P' } else { 'p' });
+            out.push('{');
+        } else {
+            out.push(next);
+        }
+    }
+    out
+}
+
 /// Why RE2 refuses `pattern`, if it does: the kernel's refusal of a repetition of a
-/// repetition, else whatever `regex-syntax` refuses of the rewrite.
+/// repetition or of a count over 1000, else whatever `regex-syntax` refuses of the rewrite, else
+/// a `\p{..}` of a name `regex-syntax` takes and RE2 lacks.
 pub(crate) fn regex_problem(pattern: &str) -> Option<String> {
     let rust = match rewritten(pattern, Dialect::YARAL) {
         Ok(rust) => rust,
         Err(refusal) => return Some(refusal_message(refusal)),
     };
-    regex_syntax::ParserBuilder::new()
+    match regex_syntax::ParserBuilder::new()
         .build()
-        .parse(&rust)
-        .err()
-        .map(|e| {
+        .parse(&negations_flipped(&rust))
+    {
+        Err(e) => {
             let text = e.to_string();
-            text.lines()
-                .rev()
-                .find(|l| l.starts_with("error:"))
-                .map_or(text.clone(), |l| {
-                    l.trim_start_matches("error:").trim().to_string()
-                })
-        })
+            Some(
+                text.lines()
+                    .rev()
+                    .find(|l| l.starts_with("error:"))
+                    .map_or(text.clone(), |l| {
+                        l.trim_start_matches("error:").trim().to_string()
+                    }),
+            )
+        }
+        Ok(_) => {
+            unknown_property(pattern).map(|name| format!("invalid character class range: {name}"))
+        }
+    }
 }
 
 /// A pattern that starts with `.*` and has no anchor.
@@ -1010,7 +1105,12 @@ mod tests {
                     || problem.starts_with("bad repetition operator")
                     || problem.starts_with("possessive");
                 assert!(
-                    refused_before || pattern.contains("\\p{") || pattern.contains("\\x{"),
+                    refused_before
+                        || pattern.contains("\\p{")
+                        || pattern.contains("\\x{")
+                        // A property `regex-syntax` takes and RE2 lacks (`\Pp`).
+                        || (problem.starts_with("invalid character class range")
+                            && (pattern.contains("\\p") || pattern.contains("\\P"))),
                     "{pattern:?}: {problem}"
                 );
             } else if problem_before {
@@ -1059,14 +1159,79 @@ mod tests {
             ("a{2}*", "bad repetition operator: *"),
             ("a???", "bad repetition operator: ?"),
             ("a*??", "bad repetition operator: ?"),
-            ("a{1001}", "bad repetition operator: counts are at most 1000"),
-            ("(a{500}){3}", "bad repetition operator: counts are at most 1000"),
+            (
+                "a{1001}",
+                "bad repetition operator: counts are at most 1000",
+            ),
+            (
+                "(a{500}){3}",
+                "bad repetition operator: counts are at most 1000",
+            ),
         ] {
             assert_eq!(regex_problem(bad).as_deref(), Some(message), "{bad}");
         }
         // A missing brace is still `regex-syntax`'s to refuse.
         assert!(regex_problem(r"\p{L").is_some());
         assert_eq!(as_rust_pattern(r"\p{L"), r"\p\{L");
+    }
+
+    /// RE2's properties: `Any`, its categories and its scripts, by name; `regex-syntax` takes
+    /// more (`Letter`, `sc=Greek`, `greek`), and RE2 refuses those.
+    #[test]
+    fn a_property_is_one_re2_has() {
+        for ok in [
+            r"\p{L}",
+            r"\pL",
+            r"\p{Greek}",
+            r"\P{Greek}",
+            r"\p{^Greek}",
+            r"\P{^Greek}",
+            r"\p{Any}",
+            r"\p{Latin}",
+            r"\p{Lu}",
+            r"\p{Old_Italic}",
+            r"[\p{L}\pN]",
+            r"\\pX",
+            r"\Q\p{Letter}\E",
+            r"a\\p{Letter}",
+            r"\p{L}\p{Greek}+",
+        ] {
+            assert_eq!(regex_problem(ok), None, "{ok}");
+        }
+        for bad in [
+            r"\p{Letter}",
+            r"\p{Alphabetic}",
+            r"\p{sc=Greek}",
+            r"\p{greek}",
+            r"\P{Letter}",
+            r"\p{^Letter}",
+            r"[\p{Letter}]",
+            r"a\p{L}\p{Alphabetic}",
+            r"\\\p{Letter}",
+        ] {
+            let problem = regex_problem(bad);
+            assert!(
+                problem
+                    .as_deref()
+                    .is_some_and(|p| p.starts_with("invalid character class range: ")),
+                "{bad}: {problem:?}"
+            );
+        }
+        // A name `regex-syntax` itself lacks is its own refusal.
+        assert!(regex_problem(r"\pX").is_some());
+        assert!(regex_problem(r"\p{Nope}").is_some());
+        assert_eq!(
+            regex_problem(r"\p{Letter}").as_deref(),
+            Some(r"invalid character class range: \p{Letter}")
+        );
+        assert_eq!(
+            regex_problem(r"x\p{L}\p{Alphabetic}").as_deref(),
+            Some(r"invalid character class range: \p{Alphabetic}")
+        );
+        assert_eq!(
+            regex_problem(r"\p{sc=Greek}").as_deref(),
+            Some(r"invalid character class range: \p{sc=Greek}")
+        );
     }
 
     #[test]

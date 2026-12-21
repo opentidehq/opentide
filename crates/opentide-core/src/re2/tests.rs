@@ -1,6 +1,6 @@
 //! The reader's tests: what Verus does not prove, the refusals (the reader's own choice).
 
-use super::{Dialect, Fault, Refusal, Scripts, read, rewrite};
+use super::{Dialect, Fault, Refusal, Scripts, property, read, rewrite};
 
 fn exabeam(pattern: &str) -> Result<String, Refusal> {
     let chars: Vec<char> = pattern.chars().collect();
@@ -468,11 +468,11 @@ fn the_counts_switch_alone_decides_the_limit_and_the_product() {
         counts: false,
         ..Dialect::EXABEAM
     };
-    assert_eq!(with("(a{500}){3}", no_product).as_deref(), Ok("(a{500}){3}"));
     assert_eq!(
-        with(&"(".repeat(1001), no_product),
-        Err(Refusal::TooDeep)
+        with("(a{500}){3}", no_product).as_deref(),
+        Ok("(a{500}){3}")
     );
+    assert_eq!(with(&"(".repeat(1001), no_product), Err(Refusal::TooDeep));
 }
 
 #[test]
@@ -585,4 +585,44 @@ fn yaral_reads_many_classes_with_an_unfinished_posix_name_in_linear_time() {
     assert_eq!(yaral(&pattern).as_deref(), Ok(pattern.as_str()));
     let refused = format!("{pattern}**");
     assert_eq!(yaral(&refused), Err(Refusal::BadRepetition('*')));
+}
+
+/// A host that knows two scripts.
+struct Greek;
+
+impl Scripts for Greek {
+    fn known(&mut self, chars: &[char], from: usize, to: usize) -> bool {
+        let name: String = chars[from..to].iter().collect();
+        name == "Greek" || name == "Latin"
+    }
+}
+
+#[test]
+fn a_property_is_any_a_category_or_a_script_the_host_knows() {
+    let known = |name: &str| property(&name.chars().collect::<Vec<_>>(), &mut Greek);
+    for name in [
+        "Any", "L", "Lu", "Nd", "Zs", "Greek", "Latin", "^Greek", "^L", "^Any",
+    ] {
+        assert!(known(name), "{name}");
+    }
+    for name in [
+        "",
+        "^",
+        "^^L",
+        "Letter",
+        "Alphabetic",
+        "sc=Greek",
+        "greek",
+        "GREEK",
+        "any",
+        "l",
+        "LL",
+        "Cyrillic",
+        "Old_Italic",
+        "X",
+        "Greek ",
+        " L",
+    ] {
+        assert!(!known(name), "{name:?}");
+    }
 }
