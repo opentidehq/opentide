@@ -182,8 +182,6 @@ UNREACHED: tuple[Unreached, ...] = (
     Unreached(
         "crates/opentide-falco/src/lib.rs",
         (
-            "debug_lower",
-            "debug_expansion",
             "debug_operand",
             "debug_refusal",
             "debug_conformance",
@@ -194,7 +192,8 @@ UNREACHED: tuple[Unreached, ...] = (
         ),
         "the crate's own integration tests (lowering, list expansion, output operands, "
         "verdicts, conformance) and the corpus gate; the targets read Falco through "
-        "`analyze`, `debug_lex` and `debug_roundtrip`",
+        "`analyze`, `debug_lex`, `debug_roundtrip`, and `debug_lower` and `debug_expansion` "
+        "(the lowering and expansion oracles of `findings/falco.rs`, #4178)",
     ),
     Unreached(
         "crates/opentide-cql/src/lib.rs",
