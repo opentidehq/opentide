@@ -44,6 +44,11 @@ the extension's directory. An extension class's `class_uid` is the extension's u
 times 100000, plus its category's uid times 1000, plus the class's own (Windows'
 `registry_key_activity` is `2 * 100000 + 1 * 1000 + 1 = 201001`); its category is the
 class's own `category`, else its `extends` chain's (`system`, `discovery_result`).
+An extension directory holding anything else (`categories.json`, `includes/`) stops the
+script: it would be silently ignored. One type per attribute name: an extension object
+that overrides an attribute's type (Windows' `reg_key.path` is `reg_key_path_t`) is not
+modelled, the catalog keeps the dictionary's (`path` is `string_t`); `reg_key_path_t` is
+held as a data type only.
 
 Derived, as the schema server derives them: `class_uid` is the class's own uid
 and caption, `category_uid` its category's, and `type_uid` is
@@ -138,9 +143,14 @@ class Schema:
     def load_extensions(self, directory: Path) -> list[dict]:
         """Read every extension, add what it defines, then apply its patches."""
         found = []
-        for path in sorted(directory.glob("*/extension.json")):
-            meta = load(path)
-            found.append((meta, path.parent))
+        known = {"extension.json", "dictionary.json", "events", "objects", "profiles"}
+        for ext_dir in sorted(p for p in directory.glob("*") if p.is_dir()):
+            if not (ext_dir / "extension.json").is_file():
+                raise SystemExit(f"{ext_dir} has no extension.json")
+            unread = sorted(entry.name for entry in ext_dir.iterdir() if entry.name not in known)
+            if unread:
+                raise SystemExit(f"{ext_dir}: this script does not read {unread}")
+            found.append((load(ext_dir / "extension.json"), ext_dir))
         found.sort(key=lambda item: item[0]["uid"])
         for field in ("uid", "name"):
             values = [meta[field] for meta, _ in found]
@@ -237,11 +247,8 @@ class Schema:
         attributes = target["attributes"]
         for attr, body in patch["attributes"].items():
             old = attributes.get(attr)
-            if attr == "$include" or old is None:
-                if attr == "$include":
-                    attributes[attr] = list(dict.fromkeys([*attributes.get(attr, []), *body]))
-                else:
-                    attributes[attr] = body
+            if old is None:  # `qualify` has turned a `$include` into profiles
+                attributes[attr] = body
                 continue
             merged = {**old, **body}
             if "enum" in old and "enum" in body:
@@ -351,6 +358,8 @@ def build(schema: Schema, commit: str, version: str) -> dict:
         category = schema.category_of(name)
         # The `class_uid` is the category's uid times 1000 plus the class's own: 3002;
         # an extension's class adds the extension's uid times 100000: 201001.
+        if name != "base_event" and category not in category_by_name:
+            raise SystemExit(f"class {name}: category {category!r} is not in categories.json")
         uid = 0 if name == "base_event" else category_by_name[category]["uid"] * 1000 + doc["uid"]
         ext = schema.event_ext.get(name)
         if ext is not None:

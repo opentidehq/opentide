@@ -9,8 +9,9 @@
 //! literal that an enum attribute (`class_uid`, `severity_id`, any `*_id`) cannot take is
 //! `datadog_ocsf_value`. The checks are called from the one walk of `check.rs` and read the nodes
 //! it hands them; they never walk the tree themselves. Wildcards, comparisons and ranges are
-//! never checked as values, nor are the uids of an OCSF extension the catalogue lacks, a vendor's ([`is_extension_uid`]);
-//! the Windows, Linux and macOS extensions are in the catalogue and checked.
+//! never checked as values, nor are the uids of an OCSF extension the catalogue lacks, a
+//! vendor's ([`is_unheld_extension_uid`]); the Windows, Linux and macOS extensions are in the
+//! catalogue and checked.
 //!
 //! Verus: out of scope (rule 1): a near-miss and enum check over OCSF's catalogue: no exact spec ("a good suggestion"), held by unit tests and the pipeline paths.
 
@@ -50,13 +51,13 @@ const DATADOG_EXTENSIONS: [&str; 1] = ["metadata.environment"];
 /// defined with an id of 30 or more (the README of ocsf-schema's `extensions/`: "Category IDs
 /// must be >= 30 to avoid collisions with core"; the core ones are 1 to 8, and no platform
 /// extension defines one), so a category from 30 is a vendor's and is spared too.
-fn is_extension_uid(name: &str, number: i64) -> bool {
+fn is_unheld_extension_uid(name: &str, number: i64) -> bool {
     let unheld = |first: i64| {
-        number >= first
-            && u32::try_from(number / first)
-                .ok()
-                .and_then(opentide_ocsf::extension_by_uid)
-                .is_none()
+        // The extension's uid: 0 is a core value, and one the catalogue holds is checked.
+        u32::try_from(number / first)
+            .ok()
+            .filter(|&extension| extension > 0)
+            .is_some_and(|extension| opentide_ocsf::extension_by_uid(extension).is_none())
     };
     match name {
         "class_uid" => unheld(EXTENSION_CLASS_UID),
@@ -298,7 +299,9 @@ fn id_issue(
 ) -> Option<Issue> {
     let name = resolved.name();
     if let Ok(number) = text.parse::<i64>() {
-        if values.iter().any(|v| v.number() == Some(number)) || is_extension_uid(name, number) {
+        if values.iter().any(|v| v.number() == Some(number))
+            || is_unheld_extension_uid(name, number)
+        {
             return None;
         }
         return Some(Issue {

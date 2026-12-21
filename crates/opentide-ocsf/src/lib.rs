@@ -13,7 +13,9 @@
 //! [`Attribute::extension`], `None` for the core schema. An extension class's `class_uid` is the
 //! extension's uid times 100000 plus the category's times 1000 plus the class's own. What an
 //! extension adds to a core object (`process.euid`) is in that object, without a marker. A
-//! vendor's own extension is not in the catalog.
+//! vendor's own extension is not in the catalog. The catalog keeps one type per attribute name,
+//! so an extension object's override of an attribute's type (Windows' `reg_key.path` is a
+//! `reg_key_path_t`) is not modelled: it is the dictionary's `path`, a string.
 //!
 //! # What the catalog answers
 //!

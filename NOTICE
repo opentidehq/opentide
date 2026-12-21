@@ -17,7 +17,8 @@ from ocsf/ocsf-schema v1.10.0 by scripts/engine/sync_ocsf_catalog.py)
 Copyright OCSF a Series of LF Projects, LLC
 Licensed under the Apache License, Version 2.0 (data/catalogs/ocsf/LICENSE.txt,
 data/catalogs/ocsf/NOTICE). The catalog holds the core schema and its Linux, macOS and
-Windows extensions: names, types, uids and enum values with their captions, reformatted; the schema's descriptions are not copied.
+Windows extensions: names, types, uids and enum values with their captions, reformatted;
+the schema's descriptions are not copied.
 
 Azure Monitor Logs table reference (data/catalogs/kql/azure-monitor/tables.toml,
 generated from MicrosoftDocs/azure-monitor-docs by
