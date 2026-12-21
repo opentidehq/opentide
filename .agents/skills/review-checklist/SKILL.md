@@ -272,6 +272,18 @@ contract, the files a command writes, exit codes and a small rendering set; the 
    as a "phase 0" inside another one. `cargo xtask spec-fields` fails while any platform of the
    registry has no spec with a row matching its model (`datadog` shipped in 1.2.0 without one,
    opentidehq/specifications#115).
+   The spec and the change both hold **pull-request staging**
+   ([#4229](https://github.com/opentidehq/opentide/issues/4229)): the platform deploys to a
+   staging tenant from a pull or merge request (create, update, disable, delete) as from the
+   production job. Where the vendor assigns the rule id, the spec's "Pull-request staging" section
+   names the marker deploy writes and the listing call that finds it (so a rerun without the
+   deployment shard adopts the rule rather than creating a second one), the id goes into the pull
+   request's inflight id record, and the staging copy is removed when the pull request closes
+   unmerged; the connector's tests run as a pull request (`GITHUB_ACTIONS=true
+   GITHUB_EVENT_NAME=pull_request`) on recorded fixtures: create, rerun by id, rerun by marker,
+   two matches, a failed lookup. A change that refuses a pull-request create
+   (`deployment_state_unpersisted`) on a built-in platform, or a doc that tells users to give a
+   platform no staging tenant, is a finding.
 
 ## Related
 

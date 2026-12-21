@@ -252,6 +252,15 @@ fails when this table, its counts or those pages disagree with the registry.
    ([review-checklist](.agents/skills/review-checklist/SKILL.md) item 8). `cargo xtask
    spec-fields` fails while a platform of the registry has no spec there (`datadog` shipped in
    1.2.0 without one: specifications#115).
+7. A platform added, or its deploy changed → it deploys to a staging tenant from a pull or merge
+   request (create, update, disable, delete) the same as from the production job
+   ([#4229](https://github.com/opentidehq/opentide/issues/4229)). A platform whose vendor assigns
+   the rule id finds a rule it created earlier by the opentide marker it writes (adoption), records
+   the id in the pull request's inflight id record, and removes its staging copy when the pull
+   request closes unmerged, as its spec's "Pull-request staging" section says. No doc tells users
+   to give a platform no staging tenant, or to deploy it to production only.
+   `xtask/tests/platform_docs.rs` fails while a platform of the registry refuses a pull-request
+   create.
 
 ## Docs
 

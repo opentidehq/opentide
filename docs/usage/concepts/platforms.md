@@ -28,6 +28,8 @@ opentide integrates with **fourteen detection platforms** through connectors bui
 
 The offline check is the analysis engine that ships with `pip install opentide` (`opentide validate`, `opentide validate query`, `opentide lint`, [`opentide lsp`](../../cli/lsp.md)): it parses each query in its language, with the platform's tables or dialect, and needs no tenant.
 
+Every platform deploys to a staging tenant from a pull or merge request (create, update, disable and delete) the same as the production job does after merge ([CI/CD](../workflows/ci-cd.md)): give each platform a tenant accepting `PREVIEW` and a new rule is previewed there before it reaches production. On the platforms that keep vendor ids, a staging run finds a rule it created earlier by the opentide marker deploy writes into it, so a rerun of the pull request updates that rule instead of creating a second one, and records its id in the pull request's inflight shard; when the pull request closes unmerged, its staging copy is deleted ([Deployment state](deployment-state.md)).
+
 CLI `--platform` uses **registry keys** (`microsoft_defender`, `carbon_black_cloud`, `sentinel_one`). These are runtime identifiers; every platform ships with `pip install opentide`.
 
 A Sentinel deploy reads each analytics rule before it writes it, so a rule the workspace already holds reads `unchanged` and is not written; see [`opentide deploy`](../../cli/deploy.md#unchanged-rules).

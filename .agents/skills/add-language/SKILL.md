@@ -332,6 +332,10 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
   ([`engine-release-notes`](../engine-release-notes/SKILL.md)).
 - [ ] The new crate's name in [`docs/internal/publishing.md`](../../../docs/internal/publishing.md):
   its first publish to crates.io needs the maintainers' token.
+- [ ] A language that comes with a new platform: the platform is held to the root `AGENTS.md`
+  "Definition of done" item 7 and [`review-checklist`](../review-checklist/SKILL.md) item 8, so
+  it deploys to a staging tenant from a pull request (create, update, disable, delete) as from
+  the production job, its spec's "Pull-request staging" section first.
 - [ ] A companion pull request on [opentidehq/skills](https://github.com/opentidehq/skills) (the
   platform skill, `coverage.json`), and one on opentidehq/vscode-extension (the language's id,
   suffixes and grammar), each linked from this one.
