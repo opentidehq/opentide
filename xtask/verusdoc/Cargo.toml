@@ -23,4 +23,4 @@ walkdir = "2.5"
 kuchikiki = "0.8.2"
 serde_json = { version = "1.0.150", features = ["preserve_order"] }
 serde = { version = "1", features = ["std", "derive", "rc"] }
-html5ever = "0.26"
+html5ever = "0.40"
