@@ -494,17 +494,28 @@ fn skip_space(text: &str, from: usize, to: usize, reads: &mut Ghost<int>) -> (r:
         encode_utf8_valid_utf8(text@);
     }
     let mut k = from;
-    while k < to && is_space(text, k, reads)
+    let mut more = false;
+    if k < to {
+        let hit = is_space(text, k, reads);
+        more = hit;
+    }
+    while more
         invariant
             bytes@ == text.spec_bytes(),
             valid_utf8(bytes@),
             from <= k <= to <= bytes@.len(),
             is_char_boundary(bytes@, k as int),
             is_char_boundary(bytes@, to as int),
-            reads@ <= old(reads)@ + 5 * (k - from),
+            more ==> k < to,
+            reads@ <= old(reads)@ + 5 * (k - from) + 4,
         decreases to - k,
     {
         k = char_end(bytes, k, Ghost(to as int), reads);
+        more = false;
+        if k < to {
+            let hit = is_space(text, k, reads);
+            more = hit;
+        }
     }
     k
 }
@@ -527,17 +538,28 @@ fn word_end(text: &str, from: usize, to: usize, reads: &mut Ghost<int>) -> (r: u
         encode_utf8_valid_utf8(text@);
     }
     let mut k = from;
-    while k < to && is_word(text, k, reads)
+    let mut more = false;
+    if k < to {
+        let hit = is_word(text, k, reads);
+        more = hit;
+    }
+    while more
         invariant
             bytes@ == text.spec_bytes(),
             valid_utf8(bytes@),
             from <= k <= to <= bytes@.len(),
             is_char_boundary(bytes@, k as int),
             is_char_boundary(bytes@, to as int),
-            reads@ <= old(reads)@ + 5 * (k - from),
+            more ==> k < to,
+            reads@ <= old(reads)@ + 5 * (k - from) + 4,
         decreases to - k,
     {
         k = char_end(bytes, k, Ghost(to as int), reads);
+        more = false;
+        if k < to {
+            let hit = is_word(text, k, reads);
+            more = hit;
+        }
     }
     k
 }
@@ -995,45 +1017,68 @@ fn tag_body(
             } else {
                 push(out, at, stop, TemplateClass::Unknown, Ghost(b));
             }
-        } else if is_digit(lead) && is_number(bytes, at, stop, reads) {
-            push(out, at, stop, TemplateClass::Number, Ghost(b));
-        } else if first && is_helper(text, at, stop) {
-            push(out, at, stop, TemplateClass::Function, Ghost(b));
-        } else if first && (raw || is_else(bytes, at, stop, reads)) && is_conditional(
-            text,
-            at,
-            stop,
-        ) {
-            // A raw tag names its conditional without the sigil: `{{{{is_match "a" "b"}}}}`.
-            push(out, at, stop, TemplateClass::Keyword, Ghost(b));
-        } else if first && quoted_follows(text, stop, end, reads) {
-            // A word with quoted arguments is a helper or a conditional, never a variable.
-            push(out, at, stop, TemplateClass::Unknown, Ghost(b));
         } else {
-            // `service.name`, `[dot.key].name`: the key is the variable, the rest its property.
-            let split = if lead == b'[' {
-                match find_byte(bytes, at, stop, b']', reads) {
-                    Some(n) => {
-                        proof {
-                            lemma_ascii_char(b, n as int);
-                        }
-                        n + 1
-                    },
-                    None => stop,
-                }
+            let mut number = false;
+            if is_digit(lead) {
+                let n = is_number(bytes, at, stop, reads);
+                number = n;
+            }
+            if number {
+                push(out, at, stop, TemplateClass::Number, Ghost(b));
+            } else if first && is_helper(text, at, stop) {
+                push(out, at, stop, TemplateClass::Function, Ghost(b));
             } else {
-                match find_byte(bytes, at, stop, b'.', reads) {
-                    Some(n) => {
-                        proof {
-                            lemma_ascii_char(b, n as int);
-                        }
-                        n
-                    },
-                    None => stop,
+                let mut keyword = false;
+                if first {
+                    let mut named = raw;
+                    if !named {
+                        let e = is_else(bytes, at, stop, reads);
+                        named = e;
+                    }
+                    if named && is_conditional(text, at, stop) {
+                        keyword = true;
+                    }
                 }
-            };
-            push(out, at, split, TemplateClass::Variable, Ghost(b));
-            push(out, split, stop, TemplateClass::Property, Ghost(b));
+                if keyword {
+                    // A raw tag names its conditional without the sigil: `{{{{is_match "a" "b"}}}}`.
+                    push(out, at, stop, TemplateClass::Keyword, Ghost(b));
+                } else {
+                    let mut quoted_args = false;
+                    if first {
+                        let q = quoted_follows(text, stop, end, reads);
+                        quoted_args = q;
+                    }
+                    if quoted_args {
+                        // A word with quoted arguments is a helper or a conditional, never a variable.
+                        push(out, at, stop, TemplateClass::Unknown, Ghost(b));
+                    } else {
+                        // `service.name`, `[dot.key].name`: the key is the variable, the rest its property.
+                        let split = if lead == b'[' {
+                            match find_byte(bytes, at, stop, b']', reads) {
+                                Some(n) => {
+                                    proof {
+                                        lemma_ascii_char(b, n as int);
+                                    }
+                                    n + 1
+                                },
+                                None => stop,
+                            }
+                        } else {
+                            match find_byte(bytes, at, stop, b'.', reads) {
+                                Some(n) => {
+                                    proof {
+                                        lemma_ascii_char(b, n as int);
+                                    }
+                                    n
+                                },
+                                None => stop,
+                            }
+                        };
+                        push(out, at, split, TemplateClass::Variable, Ghost(b));
+                        push(out, split, stop, TemplateClass::Property, Ghost(b));
+                    }
+                }
+            }
         }
         first = false;
         at = stop;
