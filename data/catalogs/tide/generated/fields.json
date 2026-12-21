@@ -1,5 +1,5 @@
 {
-  "opentide": "0.0.0",
+  "opentide": "1.4.1-38-g41b5ebf99",
   "generator": "opentide.generation.lsp_catalog",
   "ref_leaves": {
     "threats": "threat",
