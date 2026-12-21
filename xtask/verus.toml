@@ -35,7 +35,7 @@ verus_builtin = "0.0.0-2026-11-22-0344"
 # crate's migration is never also a reformat of what it did not move. A
 # `verus!` block is never indented inside a `mod` or `impl`, which rustfmt
 # indents and verusfmt does not: such a module goes in a file of its own
-# (#4149 moved the six there were).
+# (#4149 moved the seven there were).
 [verusfmt]
 repository = "https://github.com/verus-lang/verusfmt"
 version = "0.7.5"
