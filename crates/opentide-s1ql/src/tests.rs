@@ -1592,3 +1592,219 @@ fn a_name_may_start_with_a_backslash() {
     assert_eq!(crate::debug_lex("\\foo = 1")[0], (SyntaxKind::IDENT, 0..4));
     assert!(crate::debug_errors("\\foo = 1").is_empty());
 }
+
+// ---- s1ql_ocsf_field -----------------------------------------------------------------------
+
+/// Asserts that `source` has exactly one finding, the OCSF hint for `written`, suggesting `meant`.
+#[track_caller]
+fn assert_ocsf(source: &str, written: &str, meant: &str) {
+    assert_eq!(
+        hints(source),
+        [(
+            codes::S1QL_OCSF_FIELD.to_owned(),
+            Severity::Hint,
+            Some(meant.to_owned()),
+            written.to_owned()
+        )],
+        "{source:?}"
+    );
+}
+
+#[test]
+fn a_misspelt_ocsf_segment_with_a_resolving_fix_is_a_hint_with_the_whole_path() {
+    // The first segment, a segment of an object, and the last segment.
+    assert_ocsf(
+        "src_endpiont.ip = '10.0.0.1'",
+        "src_endpiont.ip",
+        "src_endpoint.ip",
+    );
+    assert_ocsf(
+        "actor.usr.name = 'root'",
+        "actor.usr.name",
+        "actor.user.name",
+    );
+    assert_ocsf(
+        "actor.user.nmae = 'root'",
+        "actor.user.nmae",
+        "actor.user.name",
+    );
+    // Wherever the name stands, not only on a comparison's left side.
+    assert_ocsf("a = actor.usr.name", "actor.usr.name", "actor.user.name");
+    assert_ocsf(
+        "lower(actor.usr.name) = 'x'",
+        "actor.usr.name",
+        "actor.user.name",
+    );
+    assert_eq!(
+        codes::suggestion_kind(codes::S1QL_OCSF_FIELD),
+        Some(codes::SuggestionKind::Replacement)
+    );
+}
+
+#[test]
+fn the_ocsf_hint_says_what_is_wrong_and_what_to_write() {
+    let source = "x = 1 and src_endpiont.ip = '10.0.0.1'";
+    let result = analyze(source);
+    assert_eq!(result.diagnostics.len(), 1);
+    let d = &result.diagnostics[0];
+    assert_eq!(
+        d.message,
+        "`src_endpiont.ip` is not an OCSF attribute path; did you mean `src_endpoint.ip`? (OCSF \
+         fixes its attribute names, so a misspelling never matches an OCSF-normalised event; \
+         other sources carry fields of their own, so this is a hint)"
+    );
+    let lines = LineIndex::new(source);
+    let start = lines.offset(d.range.start);
+    assert_eq!((start, lines.offset(d.range.end)), (10, 25));
+    let findings = findings(source, &Context::RULE);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].span, ByteSpan::new(10, 25));
+    assert_eq!(findings[0].suggestion.as_deref(), Some("src_endpoint.ip"));
+}
+
+#[test]
+fn a_miss_whose_fix_still_fails_further_on_has_no_hint() {
+    // `usr` is `user`, but `nmae` is no attribute of the user: the path stays wrong.
+    assert_clean("actor.usr.nmae = 'x'");
+    assert_clean("src_endpiont.ipp = 'x'");
+    // A segment that is no near miss of any attribute of its object.
+    assert_clean("actor.zzzzzz.name = 'x'");
+    assert_clean("vendor.custom.field = 'x'");
+}
+
+#[test]
+fn the_bound_of_the_ocsf_hint_is_one_edit_and_two_from_sixteen_characters() {
+    // `connection_info` is 15 characters: one edit is a hint, two are not.
+    assert_eq!("connection_info".len(), 15);
+    assert_ocsf(
+        "connection_infa.direction = 'x'",
+        "connection_infa.direction",
+        "connection_info.direction",
+    );
+    assert_clean("connaction_infa.direction = 'x'");
+    // `tunnel_interface` is 16: two edits (two substitutions) are a hint, three are not.
+    assert_eq!("tunnel_interface".len(), 16);
+    assert_ocsf(
+        "tannel_interfice.ip = 'x'",
+        "tannel_interfice.ip",
+        "tunnel_interface.ip",
+    );
+    assert_clean("tannel_intarfice.ip = 'x'");
+    // The segment's length decides, not the path's: both clean paths above are over 16 characters.
+}
+
+#[test]
+fn a_path_ocsf_resolves_has_no_hint() {
+    assert_clean("actor.user.name = 'root'");
+    assert_clean("actor.user.email_addr = 'a@b.c'");
+    assert_clean("src_endpoint.ip = '10.0.0.1'");
+    assert_clean("severity_id = 5");
+    assert_clean("class_uid = 3002");
+    // Free-form: anything under `unmapped`, and under a `json_t` attribute.
+    assert_clean("unmapped.anything.here = 1");
+    assert_clean("unmapped.src_endpiont.ip = 1");
+}
+
+#[test]
+fn a_name_under_one_of_sentinelones_roots_is_never_an_ocsf_hint() {
+    // `s1ql_field_near_miss`'s business, unchanged.
+    assert_near_miss(
+        "src.process.nmae = 1",
+        "src.process.nmae",
+        "src.process.name",
+    );
+    // An uncatalogued child of a catalogued root is a field of its own, and no OCSF typo: `src`
+    // is the first segment of catalogued fields.
+    assert_clean("src.endpiont.ip = 1");
+    assert_clean("event.usr.name = 1");
+    // `url` is an OCSF object (`url.path`) and the first segment of catalogued fields.
+    assert_clean("url.pth = 1");
+}
+
+#[test]
+fn a_one_segment_name_is_never_an_ocsf_hint() {
+    assert_clean("clas_uid = 1");
+    assert_clean("severity_idd = 5");
+    assert_clean("any(clas_uid, src_endpiont) = 1");
+    assert_clean("clas_uid");
+}
+
+#[test]
+fn a_colon_an_accessor_an_escape_or_a_hyphen_join_has_no_ocsf_hint() {
+    // Each of these is one edit from `actor.user.name` but for the character that excludes it.
+    assert_clean("actor.us:r.name = 1");
+    assert_clean("actor.us\\er.name = 1");
+    assert_clean("actor.usr[*].name = 1");
+    assert_clean("actor.usr.name[*] = 1");
+    assert_eq!(found("actor.us-r.name = 1"), [codes::S1QL_HYPHEN_FIELD]);
+    assert_eq!(
+        found("actor.usr.name-actor.usr.name > 3"),
+        [codes::S1QL_HYPHEN_FIELD]
+    );
+    // The same without the character is a hint.
+    assert_ocsf("actor.usr.name = 1", "actor.usr.name", "actor.user.name");
+}
+
+#[test]
+fn a_path_being_typed_has_no_ocsf_hint() {
+    assert_clean("actor. = 1");
+    assert_clean("actor..name = 1");
+    assert_clean(".actor.name = 1");
+    assert_clean("actor.usr. = 1");
+}
+
+#[test]
+fn a_scalar_parent_has_no_ocsf_hint() {
+    // `severity_id` is an integer: `foo` is no typo of anything under it.
+    assert_clean("severity_id.foo = 1");
+    assert_clean("severity_id.nam = 1");
+    assert_clean("class_uid.x = 1");
+}
+
+#[test]
+fn a_field_has_one_finding_and_a_real_ocsf_path_is_no_sentinelone_near_miss() {
+    // Each of the two hints alone, never both.
+    assert_eq!(found("src.process.nmae = 1"), [codes::S1QL_FIELD_NEAR_MISS]);
+    assert_eq!(found("actor.usr.name = 1"), [codes::S1QL_OCSF_FIELD]);
+    // No attribute path OCSF resolves, to a depth of four objects, is a near miss of a
+    // SentinelOne field, in any position: a real path is one OCSF-normalised events carry.
+    // (None is today: the closest, `file.name` and `site.name`, are two edits apart at nine
+    // characters; this holds the line when the catalogues change.)
+    let mut frontier = vec![String::new()];
+    let mut seen = 0;
+    for _ in 0..4 {
+        let mut next = Vec::new();
+        for parent in &frontier {
+            for attribute in opentide_ocsf::children(parent) {
+                let path = if parent.is_empty() {
+                    attribute.name.clone()
+                } else {
+                    format!("{parent}.{}", attribute.name)
+                };
+                if Catalog::cached().field(&path).is_none() {
+                    let source = format!("{path} = 1");
+                    assert!(
+                        !found(&source).contains(&codes::S1QL_FIELD_NEAR_MISS.to_owned()),
+                        "{source}"
+                    );
+                    assert!(
+                        !found(&source).contains(&codes::S1QL_OCSF_FIELD.to_owned()),
+                        "{source}"
+                    );
+                    seen += 1;
+                }
+                next.push(path);
+            }
+        }
+        frontier = next;
+    }
+    assert!(seen > 1_000, "{seen}");
+}
+
+#[test]
+fn the_ocsf_hint_sits_beside_the_other_findings() {
+    assert_eq!(
+        found("actor.usr.name = null"),
+        [codes::S1QL_NULL_COMPARISON, codes::S1QL_OCSF_FIELD]
+    );
+}

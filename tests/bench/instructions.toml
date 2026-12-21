@@ -151,13 +151,13 @@ deploy-plan = 293932786
 deploy-plan_allocations = 1667239
 
 [s1ql]
-analyze_corpus = 1340784
-analyze_corpus_allocations = 4956
-analyze_external = 646522
+analyze_corpus = 1472543
+analyze_corpus_allocations = 5004
+analyze_external = 661645
 analyze_external_allocations = 2229
-parse_corpus = 613717
+parse_corpus = 613679
 parse_corpus_allocations = 1511
-parse_external = 280331
+parse_external = 280774
 parse_external_allocations = 601
 
 [sigma]

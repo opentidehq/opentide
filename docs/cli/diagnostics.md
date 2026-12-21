@@ -511,6 +511,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`s1ql_literal_backslash`](#s1ql_literal_backslash) | A single backslash in an S1QL string literal that is not a `matches` pattern: the engine reads a backslash as an escape and drops it, so the value is not the path written. Double it, or use a raw string `r'…'`. |
 | [`s1ql_not_star`](#s1ql_not_star) | `field != *` in an S1QL query, which SentinelOne refuses (HTTP 400): absence is `!(field = *)`. |
 | [`s1ql_null_comparison`](#s1ql_null_comparison) | `field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`. |
+| [`s1ql_ocsf_field`](#s1ql_ocsf_field) | A field path in an S1QL query that is not an OCSF attribute path but is one edit (two for names of 16 characters or more) from one, in the one segment that fails to resolve (`src_endpiont.ip` for `src_endpoint.ip`): a hint. SentinelOne AI SIEM stores OCSF-normalised events with the OCSF attributes at the event root, and OCSF fixes its names, so a misspelling never matches such an event. |
 | [`s1ql_parse_error`](#s1ql_parse_error) | The S1QL query does not parse: an unbalanced bracket or parenthesis, a dangling operator, an empty group, a comparison with no right side, a list that holds a non-literal, an operator modifier the operator does not take, an unterminated string, a digit-led word that is not a number, or `->`. |
 | [`s1ql_pipe_in_rule`](#s1ql_pipe_in_rule) | A SentinelOne rule body holds a single `|`: a rule body is one filter expression, and the console refuses a pipeline (`Don't understand [|]`). |
 | [`s1ql_regex_backslash`](#s1ql_regex_backslash) | A single backslash in the pattern of an S1QL `matches`: the string drops it before the regex sees it (`\d` reaches the regex as `d`). Error before a letter, a digit, a regex operator or at the end; warning before a dot or other punctuation. Double the backslash. |
@@ -9678,6 +9679,22 @@ Change the query where the frame points, then run `opentide validate query` (`--
 ## s1ql_null_comparison
 
 `field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`.
+
+Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
+
+## s1ql_ocsf_field
+
+A field path in an S1QL query that is not an OCSF attribute path but is one edit (two for names of 16 characters or more) from one, in the one segment that fails to resolve (`src_endpiont.ip` for `src_endpoint.ip`): a hint. SentinelOne AI SIEM stores OCSF-normalised events with the OCSF attributes at the event root, and OCSF fixes its names, so a misspelling never matches such an event.
 
 Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 

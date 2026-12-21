@@ -8,6 +8,11 @@
 //! contradiction is only one if no `or` stands anywhere) collect while the walk goes and decide
 //! when it ends.
 //!
+//! A field path gets at most one hint: `s1ql_field_near_miss` (a near miss of a field of
+//! SentinelOne's catalogue) or `s1ql_ocsf_field` (a near miss of an OCSF attribute path, read on
+//! `opentide-ocsf`, for a path that is not under one of the catalogue's roots), both from
+//! `Walker::field`.
+//!
 //! Verus: out of scope (rule 5): the spec's rule profile mirrors what SentinelOne accepts
 
 use crate::Context;
@@ -603,6 +608,21 @@ impl Walker<'_> {
                 span: span(name.text_range()),
                 suggestion: Some(near.to_owned()),
             });
+        } else if !(accessed || joined)
+            && let Some(fixed) = ocsf_near_miss(name.text())
+        {
+            self.findings.push(Finding {
+                code: codes::S1QL_OCSF_FIELD,
+                severity: Severity::Hint,
+                message: format!(
+                    "`{}` is not an OCSF attribute path; did you mean `{fixed}`? (OCSF fixes its \
+                     attribute names, so a misspelling never matches an OCSF-normalised event; \
+                     other sources carry fields of their own, so this is a hint)",
+                    name.text()
+                ),
+                span: span(name.text_range()),
+                suggestion: Some(fixed),
+            });
         }
     }
 
@@ -922,7 +942,46 @@ fn near_miss_field(field: &ast::Field, name: &str, excluded: bool) -> Option<&'s
     if !name.contains(['.', ':']) && !is_field_position(field) {
         return None;
     }
+    // A path OCSF resolves is an OCSF-normalised event's field, never a typo of an EDR one
+    // (`s1ql_ocsf_field` reads the paths OCSF does not resolve). Read after the cheap rejections
+    // above: it is a lookup, with no allocation, but most names stop before it.
+    opentide_ocsf::first_miss(name)?;
     nearest(name)
+}
+
+/// `s1ql_ocsf_field`: the OCSF attribute path `name` is a near miss of, when it is one.
+///
+/// SentinelOne AI SIEM keeps the OCSF attributes of a normalised event at the event root with no
+/// prefix, beside its own EDR fields and the producer's `unmapped.*`, so the root is not a closed
+/// namespace and only a near miss is a finding: `name` is a whole path (the caller has excluded an
+/// accessor and a hyphen join; no escape, no `:`), has a `.` (a one-segment name is a bare word
+/// or a comparison's left side, never reported here), does not start with the first segment of a
+/// catalogued field (those are [`near_miss_field`]'s), and the one segment OCSF's catalogue lacks
+/// ([`opentide_ocsf::first_miss`]) has a near miss under its parent whose replacement makes the
+/// whole path resolve. A scalar parent (`severity_id.foo`) and a miss that stays a miss further
+/// on have no finding.
+///
+/// The common names stop at the first three tests or at `first_miss`, none of which allocates;
+/// the near miss is computed after a miss only.
+///
+/// Verus: out of scope (rule 1): a near-miss check over OCSF's catalogue: no exact spec ("a good
+/// suggestion"), held by unit tests.
+fn ocsf_near_miss(name: &str) -> Option<String> {
+    if !name.contains('.') || name.contains([':', '\\']) || under_catalogued_root(name) {
+        return None;
+    }
+    opentide_ocsf::first_miss(name)?;
+    // The path with the missed segment replaced by its near miss (`None` under a scalar parent:
+    // `severity_id.foo` is no typo of anything), which must resolve whole.
+    let fixed = opentide_ocsf::resolve(name).err()?.suggestion?;
+    opentide_ocsf::resolve(&fixed).ok()?;
+    Some(fixed)
+}
+
+/// Whether the first segment of `path` is the first segment of a catalogued field (`src`, `osSrc`,
+/// `event`): a path SentinelOne's own schema owns, which OCSF's catalogue does not read.
+pub(crate) fn under_catalogued_root(path: &str) -> bool {
+    FieldIndex::cached().roots.contains_key(first_segment(path))
 }
 
 /// The catalogued field closest to `name` within [`near_miss_edits`] edits, by the rules of
