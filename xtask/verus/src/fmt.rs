@@ -167,12 +167,12 @@ pub fn run(args: &FmtArgs) -> Result<bool> {
     })?;
     if !status.success() {
         let how = if args.check {
-            "run `cargo xtask verusfmt` to format them"
+            "verusfmt names above the ones it would change or cannot format; `cargo xtask verusfmt` formats them"
         } else {
-            "verusfmt could not format them"
+            "verusfmt names above the ones it could not format"
         };
         println!(
-            "verusfmt: {} files not formatted ({status}): {how}",
+            "verusfmt: {} files checked, not all formatted ({status}): {how}",
             files.len()
         );
         return Ok(false);

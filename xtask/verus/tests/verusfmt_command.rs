@@ -161,7 +161,7 @@ fn check_passes_check_and_a_file_to_format_is_exit_1() {
     assert_eq!(output.status.code(), Some(1), "{}", text(&output));
     assert_eq!(scratch.log().trim(), format!("--verus-only --check {A}"));
     assert!(
-        text(&output).contains("run `cargo xtask verusfmt`"),
+        text(&output).contains("`cargo xtask verusfmt` formats them"),
         "{}",
         text(&output)
     );
