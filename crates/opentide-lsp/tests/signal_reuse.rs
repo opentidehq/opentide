@@ -1010,8 +1010,9 @@ fn a_reference_with_blanks_around_it_is_no_occurrence_of_its_object() {
 }
 
 /// A spelling of the UUID after a reference field that holds another object's UUID, outside every
-/// field, is an occurrence: the field before it is not the one it sits in, however far it
-/// reaches past that field's end.
+/// field, is an occurrence: the field before it is not the one it sits in. The spelling starts
+/// fewer bytes after that field's end (18) than a UUID is long (36), so a span whose end were
+/// `start - len` would fall inside the field and hide the occurrence (#4113).
 #[test]
 fn a_spelling_after_a_reference_to_another_object_is_an_occurrence() {
     let mut lsp = open_all();
