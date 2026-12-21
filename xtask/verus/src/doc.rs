@@ -49,7 +49,7 @@ fn verus_dir(path: &std::ffi::OsStr) -> Result<PathBuf> {
 }
 
 /// The environment names Verus's driver reads when cargo runs it (`rust_verify/src/cargo_verus.rs`
-/// at the pinned commit, which `cargo verus` sets the same way). The leading spaces are Verus's.
+/// at the pinned commit, which `cargo verus` sets the same way). [`DRIVER_ARGS`]'s leading space is Verus's.
 pub const DRIVER_VIA_CARGO: &str = "__VERUS_DRIVER_VIA_CARGO__";
 /// The arguments every crate Verus's driver takes as its own receives, each after [`DRIVER_ARGS_SEP`].
 pub const DRIVER_ARGS: &str = " __VERUS_DRIVER_ARGS__";
