@@ -1,0 +1,27 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "a:{ )",
+    "diagnostics": [
+      {
+        "code": "kuery_parse_error",
+        "severity": "error",
+        "range": "0:4-0:5",
+        "message": "KQL syntax error near `)`; expected a value, `not`, or `(`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:1-0:2 operator",
+      "0:2-0:3 punctuation.bracket",
+      "0:4-0:5 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "@service:web OR api",
+    "diagnostics": [
+      {
+        "code": "datadog_or_free_text",
+        "severity": "warning",
+        "range": "0:16-0:19",
+        "message": "`api` after `OR` is free text, not a value of `@service`: OR does not carry the field over; write `@service:(web OR api)`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:8 property",
+      "0:8-0:9 operator",
+      "0:9-0:12 string",
+      "0:13-0:15 keyword",
+      "0:16-0:19 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

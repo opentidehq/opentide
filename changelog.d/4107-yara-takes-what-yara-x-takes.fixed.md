@@ -1,0 +1,3 @@
+- **YARA: the checks take what YARA-X 1.x takes** ([#4107](https://github.com/opentidehq/opentide/issues/4107), [#4109](https://github.com/opentidehq/opentide/issues/4109)). Two forms YARA-X accepts were reported as errors in a raw `.yar` file; the HarfangLab and Bitdefender profiles still refuse both, as `yara_x_only_syntax`.
+  - `yara_type`: `a < b == c` (a comparison's result compared with `==` against an integer or another result) is no longer an error; `!=`, the orderings and a float or string on the other side still are
+  - `yara_regexp`: a repetition of a repetition (`a++`, `a*+`, `a{2}*`) is no longer an error; mixing it with a lazy `?` still is

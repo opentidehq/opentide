@@ -105,23 +105,38 @@ const ALIAS_ONE_IN: u8 = 4;
 /// of an integer (`generate::fault::extreme_count`): one rule in this many (#3584, for #1928).
 const EXTREME_COUNT_ONE_IN: u8 = 3;
 
+/// How often the generated mode of `semantic` keeps one Splunk block whose lookback is a count at
+/// the edge of an integer and runs it in the template workspace, where the dry run's minutes are
+/// held to the lookback (`generate::fault::splunk_lookback_edge`): one rule in this many (#4124).
+/// A drawn configuration cannot show #1928: its statuses, skew and offsets end the dry run
+/// before the Splunk payload or refuse a negative lookback through another check.
+const SPLUNK_EDGE_ONE_IN: u8 = 4;
+
 /// The generated mode of `semantic`: a rule and a configuration folder drawn
 /// together, the folder written into the workspace the rule is validated in.
 /// A rule of any revision, valid or with one field wrong, over a folder that
 /// is valid or has one field wrong.
 pub fn semantic_generated(u: &mut Unstructured<'_>) {
     let mut draw = Draw::new(u);
-    let (rule, config) = semantic_input(&mut draw);
-    if let Some((validation, dry_run)) = super::semantic_run_in(rule.text.as_bytes(), Some(&config))
-    {
-        super::semantic_check(rule.text.as_bytes(), &validation, dry_run.as_ref(), false);
+    let (rule, config, template) = semantic_input(&mut draw);
+    // The template's own settings (no skew, no offset) are what the exact value check holds.
+    let config = (!template).then_some(&config);
+    if let Some((validation, dry_run)) = super::semantic_run_in(rule.text.as_bytes(), config) {
+        super::semantic_check(
+            rule.text.as_bytes(),
+            &validation,
+            dry_run.as_ref(),
+            template,
+        );
     }
 }
 
 /// The rule and the configuration folder [`semantic_generated`] draws: a rule of either revision,
 /// sometimes with a multi-byte character put in it, sometimes with an alias chain after it and
-/// sometimes with a duration whose count is at the edge of an integer.
-fn semantic_input(draw: &mut Draw<'_, '_>) -> (Object, Config) {
+/// sometimes with a duration whose count is at the edge of an integer. The last flag is true for
+/// a rule that keeps one Splunk block with such a lookback (#4124): it runs in the template
+/// workspace, not over the configuration.
+fn semantic_input(draw: &mut Draw<'_, '_>) -> (Object, Config, bool) {
     let kind = if draw.flip() {
         ObjectKind::RuleV1_1
     } else {
@@ -147,7 +162,16 @@ fn semantic_input(draw: &mut Draw<'_, '_>) -> (Object, Config) {
             rule.text.push_str(chain);
         }
     }
-    (rule, config)
+    // After the edge-count step, for the same reason (#4124): the rule keeps one Splunk block.
+    let template = draw.chance(1, SPLUNK_EDGE_ONE_IN)
+        && fault::splunk_lookback_edge(draw, &mut rule.value).is_some();
+    if template {
+        rule.text = render::yaml(draw, &rule.value);
+        if let Some(chain) = &chain {
+            rule.text.push_str(chain);
+        }
+    }
+    (rule, config, template)
 }
 
 // --- revisions ----------------------------------------------------------------
@@ -1118,6 +1142,11 @@ mod tests {
         {
             rule.text = render::yaml(draw, &rule.value) + &chain;
         }
+        if draw.chance(1, SPLUNK_EDGE_ONE_IN)
+            && fault::splunk_lookback_edge(draw, &mut rule.value).is_some()
+        {
+            rule.text = render::yaml(draw, &rule.value) + &chain;
+        }
         rule.text
     }
 
@@ -1127,7 +1156,7 @@ mod tests {
         for seed in 0..300u64 {
             let data = bytes(seed + 900, 900);
             let mut u = Unstructured::new(&data);
-            let (rule, _) = semantic_input(&mut Draw::new(&mut u));
+            let (rule, _, _) = semantic_input(&mut Draw::new(&mut u));
             let mut by_hand = Unstructured::new(&data);
             let expected = semantic_input_by_hand(&mut Draw::new(&mut by_hand));
             assert_eq!(rule.text, expected, "seed {seed}");

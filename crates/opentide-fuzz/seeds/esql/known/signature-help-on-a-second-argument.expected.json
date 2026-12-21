@@ -1,0 +1,33 @@
+{
+  "at": [
+    19
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file",
+      "stack": "9.5"
+    },
+    "text": "ROW y = ROUND(1.5, 1)",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:3 keyword",
+      "0:4-0:5 property",
+      "0:6-0:7 operator",
+      "0:8-0:13 function.builtin",
+      "0:13-0:14 punctuation.bracket",
+      "0:14-0:17 number",
+      "0:17-0:18 punctuation.delimiter",
+      "0:19-0:20 number",
+      "0:20-0:21 punctuation.bracket"
+    ],
+    "at": [
+      {
+        "offset": 19,
+        "signature": "ROUND(number, [decimals]) [1]"
+      }
+    ],
+    "complete": []
+  }
+}

@@ -103,8 +103,12 @@ pub(super) fn let_value(p: &mut P<'_>) {
         expr::expr(p);
     } else if is_tabular(p) {
         tabular::tabular_expression(p);
-    } else {
-        expr::expr(p);
+    } else if let Some(value) = expr::expr_value(p)
+        && p.current() == K::PIPE
+    {
+        // A scalar expression a `|` follows (`let x = a and b | project c;`)
+        // is a query to Kusto, an error only to its binder: a scalar source.
+        tabular::pipe_scalar(p, value);
     }
     p.exit();
 }

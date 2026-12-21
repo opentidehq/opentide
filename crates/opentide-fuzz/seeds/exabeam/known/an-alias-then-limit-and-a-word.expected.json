@@ -1,0 +1,29 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "vendor:\"a\" AS t LIMIT x",
+    "diagnostics": [
+      {
+        "code": "exabeam_parse_error",
+        "severity": "error",
+        "range": "0:22-0:23",
+        "message": "LIMIT takes a positive integer"
+      }
+    ],
+    "tokens": [
+      "0:0-0:6 property",
+      "0:6-0:7 operator",
+      "0:7-0:10 string",
+      "0:11-0:13 keyword",
+      "0:14-0:15 type",
+      "0:16-0:21 keyword"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

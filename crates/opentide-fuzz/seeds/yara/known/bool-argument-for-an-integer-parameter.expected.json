@@ -1,0 +1,41 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "import \"math\"\n\nrule r {\n  condition:\n    math.entropy(true, 1) > 1\n}\n",
+    "diagnostics": [
+      {
+        "code": "yara_unknown_module_member",
+        "severity": "error",
+        "range": "4:4-4:25",
+        "message": "`math.entropy` takes (integer, integer) or (string); it is called with (a boolean, an integer)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:6 keyword",
+      "0:7-0:13 string",
+      "2:0-2:4 keyword",
+      "2:5-2:6 type",
+      "2:7-2:8 punctuation.bracket",
+      "3:2-3:11 keyword",
+      "3:11-3:12 punctuation.delimiter",
+      "4:4-4:8 type",
+      "4:8-4:9 punctuation.delimiter",
+      "4:9-4:16 function",
+      "4:16-4:17 punctuation.bracket",
+      "4:17-4:21 boolean",
+      "4:21-4:22 punctuation.delimiter",
+      "4:23-4:24 number",
+      "4:24-4:25 punctuation.bracket",
+      "4:26-4:27 operator",
+      "4:28-4:29 number",
+      "5:0-5:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

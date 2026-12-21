@@ -3,6 +3,7 @@
 
 use super::{P, expr, reserved, statement};
 use crate::syntax::SyntaxKind as K;
+use opentide_parse::CompletedMarker;
 
 /// `item, item, ...`
 fn list(p: &mut P<'_>, item: fn(&mut P<'_>)) {
@@ -31,6 +32,24 @@ pub(super) fn tabular_expression(p: &mut P<'_>) {
         let s = p.start();
         source(p);
         p.done(s, K::TABULAR_SOURCE);
+        while p.at(K::PIPE) {
+            p.bump();
+            operator(p);
+        }
+        p.exit();
+    }
+    p.done(m, K::TABULAR_EXPRESSION);
+}
+
+/// A scalar expression already parsed, as the source of the pipeline that
+/// follows it: `a and b | project c` (the current token is the `|`).
+pub(super) fn pipe_scalar(p: &mut P<'_>, value: CompletedMarker) {
+    let scalar = p.precede(value);
+    let scalar = p.done(scalar, K::SCALAR_SOURCE);
+    let source = p.precede(scalar);
+    let source = p.done(source, K::TABULAR_SOURCE);
+    let m = p.precede(source);
+    if p.enter() {
         while p.at(K::PIPE) {
             p.bump();
             operator(p);

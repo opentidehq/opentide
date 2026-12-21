@@ -690,7 +690,9 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("seeds/spl");
         let files: Vec<Vec<u8>> = std::fs::read_dir(&dir)
             .expect("seeds/spl")
-            .map(|e| std::fs::read(e.expect("an entry").path()).expect("a seed"))
+            .map(|e| e.expect("an entry").path())
+            .filter(|path| path.is_file())
+            .map(|path| std::fs::read(path).expect("a seed"))
             .collect();
         for text in SEEDS {
             let mut bytes = vec![0u8; 4];

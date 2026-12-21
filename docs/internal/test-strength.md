@@ -491,7 +491,9 @@ Equivalent mutants are likelier here than in the tests' night: a proof can be in
 change that the tests also cannot see (an index into a spec-only view, a counter a `ghost` block
 reads). They are triaged the same way, by a reason in the issue.
 
-### Every week: the replay's own score
+### Every night: the replay's own score
+
+The replay is mutated every night (Sunday with the week's differentials, Monday to Saturday alone; the date seeds the sample, #4127). The sections below say "week" for the Sunday run's sample.
 
 The nightly asks whether a package's unit tests notice a change. `engine-fuzz-weekly.yml` (#2783)
 asks the same of the fuzz replay alone: cargo-mutants mutates a sample of each parser crate (at most

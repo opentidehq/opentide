@@ -11,10 +11,14 @@
 //!   significant token (the toolkit puts the whitespace before a node in its
 //!   parent), or on a token, or on an empty range. A syntax error is the
 //!   parser's, placed on what it read, and is left out.
+//! - `listed`: `opentide_datadog::findings` under a profile lists what the
+//!   analysis under it reports: each finding's code, message, severity and
+//!   place, in order.
 //! - `lowercase`: a `datadog_lowercase_operator` finding covers `and`, `or` or
 //!   `not` in a spelling that is not upper case, the word its message names.
 
-use opentide_core::{Diagnostic, LineIndex, codes};
+use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
+use opentide_datadog::{Context, Profile};
 
 use super::super::Setting;
 use crate::known;
@@ -28,6 +32,18 @@ fn is_blank(c: char) -> bool {
 /// setting (`diagnostics`) and in the drawn one.
 pub fn exercise(text: &str, diagnostics: &[Diagnostic], setting: &Setting) {
     let lines = LineIndex::new(text);
+    for profile in [Profile::Rule, Profile::Search] {
+        if let Some(fault) = listed_fault(text, profile, &lines) {
+            known::fail(
+                "datadog_listed",
+                &format!(
+                    "datadog_listed: {profile:?} of `{}`: {fault}",
+                    text.escape_debug()
+                ),
+            );
+            return;
+        }
+    }
     let drawn = opentide_analysis::engines::engine(opentide_analysis::LanguageId::Datadog)
         .map(|engine| engine.analyze_for(text, &setting.engine()).diagnostics)
         .unwrap_or_default();
@@ -51,6 +67,34 @@ pub fn exercise(text: &str, diagnostics: &[Diagnostic], setting: &Setting) {
             return;
         }
     }
+}
+
+/// What `findings` under `profile` says that the analysis under it does not, if
+/// it does.
+fn listed_fault(text: &str, profile: Profile, lines: &LineIndex) -> Option<String> {
+    let listed = opentide_datadog::findings(text, profile);
+    let analysed = opentide_datadog::analyze_with(text, &Context { profile }).diagnostics;
+    if listed.len() != analysed.len() {
+        return Some(format!(
+            "{} findings, and the analysis reports {}",
+            listed.len(),
+            analysed.len()
+        ));
+    }
+    for (finding, d) in listed.iter().zip(&analysed) {
+        let start = finding.span.start.min(text.len());
+        let end = finding.span.end.min(text.len()).max(start);
+        if finding.code != d.code
+            || finding.message != d.message
+            || finding.severity != d.severity
+            || lines.range(ByteSpan::new(start, end)) != d.range
+        {
+            return Some(format!(
+                "the finding {finding:?} is not the analysis's {d:?}"
+            ));
+        }
+    }
+    None
 }
 
 /// What a finding `d` that covers `covered` says wrong of it, if it does: the
@@ -133,6 +177,22 @@ mod tests {
                 d.message
             );
         }
+    }
+
+    /// The listed findings are the analysis's, on a text with findings and on a
+    /// broken one.
+    #[test]
+    fn the_listed_findings_are_the_analysis() {
+        for text in ["  @a:1 and @b:2  OR @c:3  ", "@a:(", "", "*:x #t"] {
+            let lines = LineIndex::new(text);
+            for profile in [Profile::Rule, Profile::Search] {
+                assert_eq!(listed_fault(text, profile, &lines), None, "{text:?}");
+            }
+        }
+        assert!(
+            !opentide_datadog::findings("@a:1 and @b:2", Profile::Search).is_empty(),
+            "a finding to compare"
+        );
     }
 
     /// The real analysis passes them: a lower-case operator between fields and

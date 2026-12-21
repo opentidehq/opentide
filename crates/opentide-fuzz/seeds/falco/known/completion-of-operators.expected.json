@@ -1,0 +1,80 @@
+{
+  "at": [],
+  "complete": [
+    9
+  ],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "evt.type ",
+    "diagnostics": [
+      {
+        "code": "falco_parse_error",
+        "severity": "error",
+        "range": "0:8-0:9",
+        "message": "expected a valid check operator: one of 'exists', '<=', '<', '>=', '>', '==', '=', '!=', 'glob', 'iglob', 'contains', 'icontains', 'bcontains', 'startswith', 'bstartswith', 'endswith', 'regex', 'intersects', 'in', 'pmatch' (libsinsp)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:8 property"
+    ],
+    "at": [],
+    "complete": [
+      {
+        "offset": 9,
+        "items": [
+          "exists (operator)",
+          "<= (operator)",
+          "< (operator)",
+          ">= (operator)",
+          "> (operator)",
+          "== (operator)",
+          "= (operator)",
+          "!= (operator)",
+          "glob (operator)",
+          "iglob (operator)",
+          "contains (operator)",
+          "icontains (operator)",
+          "startswith (operator)",
+          "endswith (operator)",
+          "regex (operator)",
+          "intersects (operator)",
+          "in (operator)",
+          "pmatch (operator)",
+          "== oneof (operator)",
+          "== anyof (operator)",
+          "== allof (operator)",
+          "= oneof (operator)",
+          "= anyof (operator)",
+          "= allof (operator)",
+          "!= oneof (operator)",
+          "!= anyof (operator)",
+          "!= allof (operator)",
+          "glob oneof (operator)",
+          "glob anyof (operator)",
+          "glob allof (operator)",
+          "iglob oneof (operator)",
+          "iglob anyof (operator)",
+          "iglob allof (operator)",
+          "contains oneof (operator)",
+          "contains anyof (operator)",
+          "contains allof (operator)",
+          "icontains oneof (operator)",
+          "icontains anyof (operator)",
+          "icontains allof (operator)",
+          "startswith oneof (operator)",
+          "startswith anyof (operator)",
+          "startswith allof (operator)",
+          "endswith oneof (operator)",
+          "endswith anyof (operator)",
+          "endswith allof (operator)",
+          "regex oneof (operator)",
+          "regex anyof (operator)",
+          "regex allof (operator)"
+        ]
+      }
+    ]
+  }
+}

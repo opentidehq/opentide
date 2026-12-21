@@ -1,0 +1,49 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  meta:\n    author = \"a\"\n  events:\n    $e.metadata.event_type = \"USER_LOGIN\"\n    $e.security_result.variables[\"x\"].int64_val > 5\n  condition:\n    $e\n}\n",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:6 keyword",
+      "1:6-1:7 punctuation.delimiter",
+      "2:4-2:10 property",
+      "2:11-2:12 operator",
+      "2:13-2:16 string",
+      "3:2-3:8 keyword",
+      "3:8-3:9 punctuation.delimiter",
+      "4:4-4:6 variable",
+      "4:6-4:7 punctuation.delimiter",
+      "4:7-4:15 property",
+      "4:15-4:16 punctuation.delimiter",
+      "4:16-4:26 property",
+      "4:27-4:28 operator",
+      "4:29-4:41 string",
+      "5:4-5:6 variable",
+      "5:6-5:7 punctuation.delimiter",
+      "5:7-5:22 property",
+      "5:22-5:23 punctuation.delimiter",
+      "5:23-5:32 property",
+      "5:32-5:33 punctuation.bracket",
+      "5:33-5:36 string",
+      "5:36-5:37 punctuation.bracket",
+      "5:37-5:38 punctuation.delimiter",
+      "5:38-5:47 property",
+      "5:48-5:49 operator",
+      "5:50-5:51 number",
+      "6:2-6:11 keyword",
+      "6:11-6:12 punctuation.delimiter",
+      "7:4-7:6 variable",
+      "8:0-8:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

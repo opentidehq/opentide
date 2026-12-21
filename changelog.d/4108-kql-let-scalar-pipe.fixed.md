@@ -1,0 +1,1 @@
+- **KQL: a `let` of a scalar expression piped into an operator no longer reports `kql_parse_error`** ([#4108](https://github.com/opentidehq/opentide/issues/4108)). `let x = a and b >= c | project d` is one query to Kusto.Language, which rejects it only when it binds the scalar; the engine now parses it the same way instead of asking for a `;`.

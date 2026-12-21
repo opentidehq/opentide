@@ -1,0 +1,39 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "process where a == b and c == ?d",
+    "diagnostics": [
+      {
+        "code": "eql_field_comparison",
+        "severity": "error",
+        "range": "0:14-0:20",
+        "message": "Elasticsearch EQL cannot compare a field with another field (`==`); one side must be a constant"
+      },
+      {
+        "code": "eql_field_comparison",
+        "severity": "warning",
+        "range": "0:25-0:32",
+        "message": "`==` compares two fields; Elasticsearch rejects this unless the optional (`?`) field is unmapped and reads as null"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 type",
+      "0:8-0:13 keyword",
+      "0:14-0:15 property",
+      "0:16-0:18 operator",
+      "0:19-0:20 property",
+      "0:21-0:24 keyword",
+      "0:25-0:26 property",
+      "0:27-0:29 operator",
+      "0:30-0:31 operator",
+      "0:31-0:32 property"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

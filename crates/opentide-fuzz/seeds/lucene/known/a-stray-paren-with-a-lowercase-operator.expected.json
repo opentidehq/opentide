@@ -1,0 +1,38 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "a:1 and b:2 )",
+    "diagnostics": [
+      {
+        "code": "lucene_parse_error",
+        "severity": "error",
+        "range": "0:12-0:13",
+        "message": "Lucene syntax error near `)`"
+      },
+      {
+        "code": "lucene_lowercase_operator",
+        "severity": "warning",
+        "range": "0:4-0:7",
+        "message": "`and` is a search term in Lucene, not an operator; operators are upper case (`AND`)",
+        "suggestion": "AND"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:1-0:2 operator",
+      "0:2-0:3 string",
+      "0:4-0:7 string",
+      "0:8-0:9 property",
+      "0:9-0:10 operator",
+      "0:10-0:11 string",
+      "0:12-0:13 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

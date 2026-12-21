@@ -1,0 +1,40 @@
+{
+  "at": [
+    68
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "sentinel",
+      "profile": "file"
+    },
+    "text": "SecurityEvent\n| mv-expand Ip = IpAddress to typeof(string)\n| where Ip == \"x\"",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:13 type",
+      "1:0-1:1 operator.pipe",
+      "1:2-1:11 keyword",
+      "1:12-1:14 variable",
+      "1:15-1:16 operator",
+      "1:17-1:26 property",
+      "1:27-1:29 keyword",
+      "1:30-1:36 keyword",
+      "1:36-1:37 punctuation.bracket",
+      "1:37-1:43 type",
+      "1:43-1:44 punctuation.bracket",
+      "2:0-2:1 operator.pipe",
+      "2:2-2:7 keyword",
+      "2:8-2:10 variable",
+      "2:11-2:13 operator",
+      "2:14-2:17 string"
+    ],
+    "at": [
+      {
+        "offset": 68,
+        "hover": "**Ip** column (`string`)\n\nMade by `mv-expand`.",
+        "signature": "where(Predicate) [0]"
+      }
+    ],
+    "complete": []
+  }
+}

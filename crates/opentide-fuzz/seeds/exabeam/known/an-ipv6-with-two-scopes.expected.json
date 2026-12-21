@@ -1,0 +1,26 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "src_ip:fe80::1%a%b",
+    "diagnostics": [
+      {
+        "code": "exabeam_unquoted_value",
+        "severity": "warning",
+        "range": "0:7-0:18",
+        "message": "`fe80::1%a%b` is not quoted: Exabeam documents string values in double quotes"
+      }
+    ],
+    "tokens": [
+      "0:0-0:6 property",
+      "0:6-0:7 operator",
+      "0:7-0:18 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

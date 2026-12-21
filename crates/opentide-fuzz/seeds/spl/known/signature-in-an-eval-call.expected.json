@@ -1,0 +1,42 @@
+{
+  "at": [
+    22
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "| eval x=if(a=1, \"b\", ",
+    "diagnostics": [
+      {
+        "code": "spl_parse_error",
+        "severity": "error",
+        "range": "0:11-0:12",
+        "message": "unbalanced parentheses: this '(' is never closed"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 operator.pipe",
+      "0:2-0:6 keyword",
+      "0:7-0:8 variable",
+      "0:8-0:9 operator",
+      "0:9-0:11 function.builtin",
+      "0:11-0:12 punctuation.bracket",
+      "0:12-0:13 variable",
+      "0:13-0:14 operator",
+      "0:14-0:15 number",
+      "0:15-0:16 punctuation.delimiter",
+      "0:17-0:20 string",
+      "0:20-0:21 punctuation.delimiter"
+    ],
+    "at": [
+      {
+        "offset": 22,
+        "signature": "if(X,Y,Z) [2]"
+      }
+    ],
+    "complete": []
+  }
+}

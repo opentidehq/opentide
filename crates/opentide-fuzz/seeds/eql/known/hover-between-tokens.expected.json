@@ -1,0 +1,55 @@
+{
+  "at": [
+    0,
+    7,
+    8,
+    14,
+    15,
+    40
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "process where length(process.name) > 1",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:7 type",
+      "0:8-0:13 keyword",
+      "0:14-0:20 function.builtin",
+      "0:20-0:21 punctuation.bracket",
+      "0:21-0:28 property",
+      "0:28-0:29 punctuation.delimiter",
+      "0:29-0:33 property",
+      "0:33-0:34 punctuation.bracket",
+      "0:35-0:36 operator",
+      "0:37-0:38 number"
+    ],
+    "at": [
+      {
+        "offset": 0
+      },
+      {
+        "offset": 7
+      },
+      {
+        "offset": 8,
+        "hover": "**`where`**\n\nEvent condition.\n\n[Elastic docs](https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-basic-syntax)"
+      },
+      {
+        "offset": 14,
+        "hover": "**length** (function)\n\n```eql\nlength(<string>)\n```\n\nNumber of characters in a string.\n\n**Parameters**\n\n- `string` _string | null_ — Text whose characters are counted.\n\n**Returns** _integer | null_\n\n[Elastic docs](https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-length)"
+      },
+      {
+        "offset": 15,
+        "hover": "**length** (function)\n\n```eql\nlength(<string>)\n```\n\nNumber of characters in a string.\n\n**Parameters**\n\n- `string` _string | null_ — Text whose characters are counted.\n\n**Returns** _integer | null_\n\n[Elastic docs](https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-length)"
+      },
+      {
+        "offset": 40
+      }
+    ],
+    "complete": []
+  }
+}

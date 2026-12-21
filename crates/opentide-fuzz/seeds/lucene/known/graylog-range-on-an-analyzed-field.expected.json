@@ -1,0 +1,30 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "graylog",
+      "profile": "file"
+    },
+    "text": "message:[a TO b]",
+    "diagnostics": [
+      {
+        "code": "graylog_analyzed_field",
+        "severity": "warning",
+        "range": "0:8-0:16",
+        "message": "`message` is analysed (tokenised and lower-cased), so a range on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 property",
+      "0:7-0:8 operator",
+      "0:8-0:9 punctuation.bracket",
+      "0:9-0:10 number",
+      "0:11-0:13 keyword",
+      "0:14-0:15 number",
+      "0:15-0:16 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

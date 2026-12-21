@@ -1,0 +1,26 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "process where )",
+    "diagnostics": [
+      {
+        "code": "eql_parse_error",
+        "severity": "error",
+        "range": "0:14-0:15",
+        "message": "EQL syntax error near `)`; expected an expression or `not`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 type",
+      "0:8-0:13 keyword",
+      "0:14-0:15 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

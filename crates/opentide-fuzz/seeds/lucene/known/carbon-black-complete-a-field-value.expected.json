@@ -1,0 +1,36 @@
+{
+  "at": [],
+  "complete": [
+    10
+  ],
+  "answer": {
+    "setting": {
+      "platform": "carbon_black_cloud",
+      "profile": "file"
+    },
+    "text": "device_os:",
+    "diagnostics": [
+      {
+        "code": "lucene_parse_error",
+        "severity": "error",
+        "range": "0:10-0:10",
+        "message": "Lucene syntax error: a clause is missing after `device_os:`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:9 property",
+      "0:9-0:10 operator"
+    ],
+    "at": [],
+    "complete": [
+      {
+        "offset": 10,
+        "items": [
+          "WINDOWS (enum)",
+          "LINUX (enum)",
+          "MAC (enum)"
+        ]
+      }
+    ]
+  }
+}

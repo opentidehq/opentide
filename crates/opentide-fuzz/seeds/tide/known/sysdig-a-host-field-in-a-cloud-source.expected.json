@@ -1,0 +1,54 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "text": "name: A cloud rule that reads a host field\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000084\n  schema: rule::1.0\nconfigurations:\n  sysdig:\n    status: STAGING\n    source: awscloudtrail\n    output: A name was used\n    priority: NOTICE\n    condition: proc.name = bash and ct.name = x\n",
+    "diagnostics": [
+      {
+        "code": "falco_unknown_field",
+        "severity": "error",
+        "range": "10:15-10:24",
+        "message": "`proc.name` is a field of the `syscall` source, not of `awscloudtrail`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 tide.property",
+      "0:4-0:5 punctuation.delimiter",
+      "0:6-0:42 string",
+      "1:0-1:8 tide.property",
+      "1:8-1:9 punctuation.delimiter",
+      "2:2-2:6 tide.property",
+      "2:6-2:7 punctuation.delimiter",
+      "2:8-2:44 tide.uuid",
+      "3:2-3:8 tide.property",
+      "3:8-3:9 punctuation.delimiter",
+      "3:10-3:19 tide.schema",
+      "4:0-4:14 tide.property",
+      "4:14-4:15 punctuation.delimiter",
+      "5:2-5:8 tide.property",
+      "5:8-5:9 punctuation.delimiter",
+      "6:4-6:10 tide.property",
+      "6:10-6:11 punctuation.delimiter",
+      "6:12-6:19 string",
+      "7:4-7:10 tide.property",
+      "7:10-7:11 punctuation.delimiter",
+      "7:12-7:25 string",
+      "8:4-8:10 tide.property",
+      "8:10-8:11 punctuation.delimiter",
+      "9:4-9:12 tide.property",
+      "9:12-9:13 punctuation.delimiter",
+      "9:14-9:20 string",
+      "10:4-10:13 tide.property",
+      "10:13-10:14 punctuation.delimiter",
+      "10:15-10:24 property",
+      "10:25-10:26 operator",
+      "10:27-10:31 string",
+      "10:32-10:35 keyword",
+      "10:36-10:43 property",
+      "10:44-10:45 operator",
+      "10:46-10:47 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

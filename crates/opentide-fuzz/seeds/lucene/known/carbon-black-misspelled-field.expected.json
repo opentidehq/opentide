@@ -1,0 +1,33 @@
+{
+  "at": [
+    3
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "carbon_black_cloud",
+      "profile": "file"
+    },
+    "text": "process_nam:calc.exe",
+    "diagnostics": [
+      {
+        "code": "cbc_unknown_field",
+        "severity": "warning",
+        "range": "0:0-0:11",
+        "message": "`process_nam` is not a Carbon Black Cloud process search field; did you mean `process_name`?",
+        "suggestion": "process_name"
+      }
+    ],
+    "tokens": [
+      "0:0-0:11 property",
+      "0:11-0:12 operator",
+      "0:12-0:20 string"
+    ],
+    "at": [
+      {
+        "offset": 3
+      }
+    ],
+    "complete": []
+  }
+}

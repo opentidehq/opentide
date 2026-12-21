@@ -10,7 +10,7 @@
 
 use opentide_core::json::Json;
 
-use super::Draw;
+use super::{Draw, pools};
 use crate::choose;
 
 /// How a field was broken.
@@ -44,6 +44,12 @@ pub enum Kind {
     /// on it (#1928). Made by [`extreme_count`], after every other choice,
     /// for the same reason as [`Kind::Multibyte`].
     ExtremeCount,
+    /// The rule keeps one Splunk block and its `lookback` takes a count at
+    /// the edge of an integer in days or hours: the shape of #1928, which the
+    /// dry run turns into minutes (`count * 1440`) and a wrapped product
+    /// shows in the payload. Made by [`splunk_lookback_edge`], after every
+    /// other choice, for the same reason as [`Kind::Multibyte`] (#4124).
+    SplunkLookbackEdge,
 }
 
 /// The characters [`multibyte`] ends a text with: two, three and four bytes
@@ -279,6 +285,60 @@ pub fn extreme_count(draw: &mut Draw<'_, '_>, value: &mut Json) -> Option<Fault>
     })
 }
 
+/// The counts [`splunk_lookback_edge`] writes: `i64::MAX`, past it, past
+/// `u64::MAX`, the least that overflows once a day long (6.4e15 days is
+/// `i64::MAX` minutes), sixteen nines, and a count with leading zeros.
+const EDGE_COUNTS: &[&str] = &[
+    "9223372036854775807",
+    "9223372036854775808",
+    "18446744073709551616",
+    "6400000000000000",
+    "9999999999999999",
+    "0000000000000000000001",
+];
+
+/// The units [`splunk_lookback_edge`] writes: the ones that multiply the count.
+const EDGE_UNITS: &[&str] = &["d", "h"];
+
+/// Where a Splunk block holds its lookback.
+const LOOKBACK: [&str; 3] = ["scheduling", "timerange", "lookback"];
+
+/// Replaces the `configurations` of a rule with one Splunk block, a block of
+/// the pool that has a `lookback`, whose count is at the edge of an integer
+/// (#1928, #4124): the one place a wrapped count can show, since the dry
+/// run of a drawn configuration, with its own statuses, skew and offsets,
+/// ends before the payload or refuses a negative lookback through another
+/// check. The caller runs the rule in the template workspace and holds the
+/// payload to the minutes the lookback names (`exact`). `None` for a tree
+/// that is no rule.
+pub fn splunk_lookback_edge(draw: &mut Draw<'_, '_>, value: &mut Json) -> Option<Fault> {
+    let path: Vec<String> = LOOKBACK.iter().map(|key| (*key).to_owned()).collect();
+    let with: Vec<&Json> = pools::blocks_of("splunk")
+        .iter()
+        .filter(|block| {
+            LOOKBACK
+                .iter()
+                .try_fold(*block, |at, key| at.get(key))
+                .is_some()
+        })
+        .collect();
+    let mut block = (*with.get(draw.below(with.len()))?).clone();
+    let count = draw.pick(EDGE_COUNTS);
+    let unit = draw.pick(EDGE_UNITS);
+    *at(&mut block, &path)? = Json::Str(format!("{count}{unit}"));
+    let Json::Object(rule) = value else {
+        return None;
+    };
+    rule.insert(
+        "configurations".to_owned(),
+        Json::object([("splunk", block)]),
+    );
+    Some(Fault {
+        path: vec!["configurations".to_owned(), "splunk".to_owned()],
+        kind: Kind::SplunkLookbackEdge,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -391,6 +451,46 @@ mod tests {
                     written.add(&(fault, &durations));
                 }
             },
+        );
+    }
+
+    /// #4124: a rule keeps its one Splunk block, with a count at the edge of an integer.
+    #[test]
+    fn a_splunk_lookback_takes_a_count_at_the_edge_of_an_integer() {
+        let mut counts = std::collections::BTreeSet::new();
+        for seed in 0..=255u8 {
+            let data = [seed, seed.wrapping_mul(31), seed.wrapping_add(7), 9, 4];
+            let mut value = Json::object([
+                ("name", Json::str("a rule")),
+                (
+                    "configurations",
+                    Json::object([("sentinel", Json::object::<String>([]))]),
+                ),
+            ]);
+            let fault =
+                splunk_lookback_edge(&mut Draw::new(&mut Unstructured::new(&data)), &mut value)
+                    .expect("the pool has a Splunk block with a lookback");
+            assert_eq!(fault.kind, Kind::SplunkLookbackEdge);
+            let configurations = value.get("configurations").expect("configurations");
+            assert!(configurations.get("sentinel").is_none(), "{value:?}");
+            let lookback = LOOKBACK
+                .iter()
+                .try_fold(configurations.get("splunk").expect("a block"), |at, key| {
+                    at.get(key)
+                })
+                .and_then(Json::as_str)
+                .expect("a lookback");
+            let (count, unit) = duration(lookback).expect("a duration");
+            assert!(EDGE_UNITS.contains(&unit), "{lookback}");
+            counts.insert(count.to_owned());
+        }
+        assert_eq!(counts.len(), EDGE_COUNTS.len(), "{counts:?}");
+        assert_eq!(
+            splunk_lookback_edge(
+                &mut Draw::new(&mut Unstructured::new(&[1, 2, 3])),
+                &mut Json::Int(1)
+            ),
+            None
         );
     }
 

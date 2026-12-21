@@ -1,0 +1,32 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "sentinel",
+      "profile": "file"
+    },
+    "text": "print a = 1\n| where b == 1",
+    "diagnostics": [
+      {
+        "code": "kql_unknown_column",
+        "severity": "error",
+        "range": "1:8-1:9",
+        "message": "'b' is not a column of the print"
+      }
+    ],
+    "tokens": [
+      "0:0-0:5 keyword",
+      "0:6-0:7 variable",
+      "0:8-0:9 operator",
+      "0:10-0:11 number",
+      "1:0-1:1 operator.pipe",
+      "1:2-1:7 keyword",
+      "1:8-1:9 variable",
+      "1:10-1:12 operator",
+      "1:13-1:14 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

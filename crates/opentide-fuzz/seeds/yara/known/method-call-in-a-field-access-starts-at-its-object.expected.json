@@ -1,0 +1,48 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "import \"pe\"\n\nrule r {\n  condition:\n    pe.is_dll().x < 2 == 3\n}\n",
+    "diagnostics": [
+      {
+        "code": "yara_suspicious_expression",
+        "severity": "warning",
+        "range": "4:4-4:26",
+        "message": "an integer compared with a boolean"
+      },
+      {
+        "code": "yara_type",
+        "severity": "error",
+        "range": "4:16-4:17",
+        "message": "`.x`: an integer has no fields"
+      }
+    ],
+    "tokens": [
+      "0:0-0:6 keyword",
+      "0:7-0:11 string",
+      "2:0-2:4 keyword",
+      "2:5-2:6 type",
+      "2:7-2:8 punctuation.bracket",
+      "3:2-3:11 keyword",
+      "3:11-3:12 punctuation.delimiter",
+      "4:4-4:6 type",
+      "4:6-4:7 punctuation.delimiter",
+      "4:7-4:13 function",
+      "4:13-4:14 punctuation.bracket",
+      "4:14-4:15 punctuation.bracket",
+      "4:15-4:16 punctuation.delimiter",
+      "4:16-4:17 property",
+      "4:18-4:19 operator",
+      "4:20-4:21 number",
+      "4:22-4:24 operator",
+      "4:25-4:26 number",
+      "5:0-5:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

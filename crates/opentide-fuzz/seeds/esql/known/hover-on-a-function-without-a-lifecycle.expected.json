@@ -1,0 +1,41 @@
+{
+  "at": [
+    17
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file",
+      "stack": "9.5"
+    },
+    "text": "FROM a | WHERE MULTI_MATCH(\"x\", f)",
+    "diagnostics": [
+      {
+        "code": "esql_unavailable",
+        "severity": "warning",
+        "range": "0:15-0:26",
+        "message": "function `MULTI_MATCH()`: Elasticsearch 9.5 rejects it (it works on 9.1 to 9.3)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 operator.pipe",
+      "0:9-0:14 keyword",
+      "0:15-0:26 function.builtin",
+      "0:26-0:27 punctuation.bracket",
+      "0:27-0:30 string",
+      "0:30-0:31 punctuation.delimiter",
+      "0:32-0:33 property",
+      "0:33-0:34 punctuation.bracket"
+    ],
+    "at": [
+      {
+        "offset": 17,
+        "hover": "**MULTI_MATCH** (scalar function)\n\n```esql\nMULTI_MATCH(query, fields, [options, ...])\n```\n\nFull-text match of one query across several fields (removed after 9.3).\n\n**Parameters**\n\n- `query` _boolean | date | date_nanos | double | integer | ip | keyword | long | text | unsigned_long | version_\n- `fields` _boolean | keyword | date | date_nanos | double | integer | long | ip | unsigned_long | version_\n- `options` (optional) _function_named_parameters_\n\n**Returns** _boolean_\n\nReleases: 9.1 to 9.3."
+      }
+    ],
+    "complete": []
+  }
+}

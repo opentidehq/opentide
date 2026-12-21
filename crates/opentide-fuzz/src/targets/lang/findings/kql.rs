@@ -142,9 +142,19 @@ fn table_columns(table: &str) -> BTreeSet<String> {
 }
 
 /// The columns of the ASIM schema the parser `parser` returns, from the catalogue.
+///
+/// A parser the catalogue lists names a schema it lists (`asim_parsers_name_their_schema`'s
+/// rule, held here for every parser a text names): an answer of none for one is the
+/// catalogue's fault, not a table without columns.
 fn asim_columns(parser: &str) -> BTreeSet<String> {
-    opentide_kql::catalog::asim()
-        .schema_of(parser)
+    let asim = opentide_kql::catalog::asim();
+    if asim.parser(parser).is_some() && asim.schema_of(parser).is_none() {
+        known::fail(
+            "kql_asim_schema",
+            &format!("kql_asim_schema: the ASIM parser `{parser}` names no schema"),
+        );
+    }
+    asim.schema_of(parser)
         .map(|(_, schema)| schema.columns.iter().map(|c| c.name.clone()).collect())
         .unwrap_or_default()
 }

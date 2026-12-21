@@ -1,0 +1,24 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "search index=main ```status==200``` | stats count",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:6 keyword",
+      "0:7-0:12 property",
+      "0:12-0:13 operator",
+      "0:13-0:17 variable",
+      "0:18-0:35 comment",
+      "0:36-0:37 operator.pipe",
+      "0:38-0:43 keyword",
+      "0:44-0:49 function.builtin"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

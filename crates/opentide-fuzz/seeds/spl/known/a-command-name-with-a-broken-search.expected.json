@@ -1,0 +1,31 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "stats count by host x y z (",
+    "diagnostics": [
+      {
+        "code": "spl_parse_error",
+        "severity": "error",
+        "range": "0:26-0:27",
+        "message": "unbalanced parentheses: this '(' is never closed"
+      }
+    ],
+    "tokens": [
+      "0:0-0:5 keyword",
+      "0:6-0:11 function.builtin",
+      "0:12-0:14 keyword",
+      "0:15-0:19 property",
+      "0:20-0:21 variable",
+      "0:22-0:23 variable",
+      "0:24-0:25 variable",
+      "0:26-0:27 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

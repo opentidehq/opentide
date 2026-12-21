@@ -1,0 +1,26 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "#event_simpleName=ProcessRoutee",
+    "diagnostics": [
+      {
+        "code": "cql_unknown_event",
+        "severity": "warning",
+        "range": "0:18-0:31",
+        "message": "`ProcessRoutee` is not a Falcon event the engine knows (names are case-sensitive; a newer sensor may send events the catalog lacks)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:17 type",
+      "0:17-0:18 operator",
+      "0:18-0:31 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

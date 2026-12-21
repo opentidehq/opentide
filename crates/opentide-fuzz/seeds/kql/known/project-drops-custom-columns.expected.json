@@ -1,0 +1,32 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "sentinel",
+      "profile": "file"
+    },
+    "text": "SecurityEvent\n| project Account\n| where Foo_CF == 1",
+    "diagnostics": [
+      {
+        "code": "kql_unknown_column",
+        "severity": "error",
+        "range": "2:8-2:14",
+        "message": "'Foo_CF' is not a column after `project`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:13 type",
+      "1:0-1:1 operator.pipe",
+      "1:2-1:9 keyword",
+      "1:10-1:17 property",
+      "2:0-2:1 operator.pipe",
+      "2:2-2:7 keyword",
+      "2:8-2:14 variable",
+      "2:15-2:17 operator",
+      "2:18-2:19 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

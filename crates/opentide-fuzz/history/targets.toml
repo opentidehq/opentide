@@ -13,4 +13,9 @@
 # targets' dictionary (#2993).
 1927 = "semantic"
 2272 = "kql"
+# 1928 hides from a drawn configuration (its statuses end the dry run first, its skew and offsets
+# refuse a negative lookback through another check), so `semantic`'s generated mode keeps one Splunk
+# block with an edge count in one rule in four and runs it in the template workspace, where the
+# payload's minutes are held to the lookback (`generate::fault::splunk_lookback_edge`, #4124:
+# 75 of 2000 draws fail with the patch, none of 3000 before).
 1928 = "semantic"   # a wrong value: `semantic`'s value oracle (#2991) turns it into a failure

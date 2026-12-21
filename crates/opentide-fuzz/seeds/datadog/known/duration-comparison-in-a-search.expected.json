@@ -1,0 +1,27 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "@duration:>5s @x:[1s TO 2s]",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:9 property",
+      "0:9-0:10 operator",
+      "0:10-0:11 operator",
+      "0:11-0:13 number",
+      "0:14-0:16 property",
+      "0:16-0:17 operator",
+      "0:17-0:18 punctuation.bracket",
+      "0:18-0:20 number",
+      "0:21-0:23 keyword",
+      "0:24-0:26 number",
+      "0:26-0:27 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

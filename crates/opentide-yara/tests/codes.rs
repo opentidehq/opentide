@@ -1221,7 +1221,7 @@ fn every_range_is_balanced() {
 }
 
 /// YARA-X's own syntax, one case per construct the portability check lists.
-const YARA_X_ONLY: [&str; 18] = [
+const YARA_X_ONLY: [&str; 21] = [
     "rule a { condition: with x = 1 : ( x == 1 ) }",
     "rule a { condition: 1_000 == 1000 }",
     "rule a { condition: 1_0.5 > 1.0 }",
@@ -1238,12 +1238,43 @@ const YARA_X_ONLY: [&str; 18] = [
     "import \"pe\"\nrule a { condition: pe.sections.len() > 1 }",
     "rule a { condition: \"x\" matches /(?i)abc/ }",
     "rule a { condition: \"x\" matches /(|abc)/ }",
+    // A repetition of a repetition (#4109), and a comparison compared with `==` (#4107).
+    "rule a { strings: $a = /\\v\\/Names\\D\\D[\\w]{1,12}.doc+++m\\)/ ascii condition: $a }",
+    "rule a { strings: $a = /ab{2}*c/ condition: $a }",
+    "rule a { condition: (filesize \\ 2 + 1 * 3 - 4 % 5) & 0xF | 1 ^ 2 < 1 == 0 }",
     "rule a { condition: uint64(0) == 1 }",
     "rule a { condition: float32be(0) > 1.5 }",
     "rule a { strings: $a = \"abcd\" base64(\"!@#$%^&*(){}[].,|ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstu\") base64wide(\"!@#$%^&*(){}[].,|ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstv\") condition: $a }",
 ];
 
 /// `yara_x_syntax: allowed` (a raw file, #1225): YARA-X syntax is the language.
+#[test]
+fn a_comparison_is_compared_with_equals_only() {
+    // YARA-X takes `a < b == c` (a result against an integer or a result),
+    // `!=` and the orderings take none, and no result is a float or a string.
+    for (condition, codes_) in [
+        ("2 < 1 == 0", &[][..]),
+        ("0 == 2 < 1", &[]),
+        ("2 < 1 == 2 < 1", &[]),
+        ("\"a\" contains \"b\" == 1", &[]),
+        ("2 < 1 != 0", &["yara_type"]),
+        ("0 != 2 == 1", &[]),
+        ("2 < 1 < 3", &["yara_type"]),
+        ("2 < 1 == 0.0", &["yara_type"]),
+        ("2 < 1 == \"a\"", &["yara_type"]),
+    ] {
+        let source = format!("rule a {{ condition: {condition} }}");
+        let mut found: Vec<String> = analyze_with(&source, &Context::default())
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.code)
+            .collect();
+        found.sort();
+        assert_eq!(found, codes_, "{condition}");
+    }
+}
+
 #[test]
 fn yara_x_syntax_is_taken_when_allowed() {
     for source in YARA_X_ONLY {

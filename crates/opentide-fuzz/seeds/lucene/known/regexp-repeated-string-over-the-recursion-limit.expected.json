@@ -1,0 +1,26 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "elastic",
+      "profile": "file"
+    },
+    "text": "a:/(abc){400}|x/",
+    "diagnostics": [
+      {
+        "code": "lucene_regexp",
+        "severity": "warning",
+        "range": "0:2-0:16",
+        "message": "Elasticsearch 8.19 cannot compile this regular expression (its matches can be longer than Lucene 9's 1000-state recursion limit); 9.x accepts it"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:1-0:2 operator",
+      "0:2-0:16 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
