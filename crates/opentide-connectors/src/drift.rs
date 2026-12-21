@@ -698,6 +698,27 @@ mod tests {
             .collect()
     }
 
+    /// A number above `i64::MAX` (read as `UInt`) is the same as the float of
+    /// its value, as a smaller one is: `same_scalar` and the set comparison
+    /// both read it by value. 2^63 is the first such number, and a float
+    /// holds it exactly.
+    #[test]
+    fn a_number_above_the_signed_range_is_compared_by_its_value() {
+        let sent = json(r#"{"n": 9223372036854775808}"#);
+        assert_eq!(sent.get("n"), Some(&Json::UInt(1 << 63)));
+        let held = json(r#"{"n": 9223372036854775808.0}"#);
+        assert!(diff(&sent, &held, &Profile::default()).is_empty());
+        assert_eq!(
+            paths(&diff(&sent, &json(r#"{"n": 1.0}"#), &Profile::default())),
+            [("n".to_owned(), "changed")]
+        );
+        assert_eq!(
+            number(&Json::UInt(1 << 63)),
+            Some(9_223_372_036_854_775_808.0)
+        );
+        assert_eq!(canonical(&Json::UInt(1 << 63)), "9223372036854776000");
+    }
+
     #[test]
     fn the_body_of_the_dry_runs_one_write_is_the_sent_body() {
         const SENT: &str = r#"{"name": "rule", "status": "active"}"#;

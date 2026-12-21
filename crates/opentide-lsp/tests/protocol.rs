@@ -716,6 +716,42 @@ fn diagnostics_carry_what_the_client_reads() {
     }
 }
 
+/// A file that claims the duplicated UUID is named among the related
+/// information even when it is indexed under another identifier (a
+/// top-level `uuid` of its own).
+#[test]
+fn a_duplicate_claimed_under_another_identifier_is_related() {
+    let scratch = workspace("related-claimed", false);
+    let root = &scratch.0;
+    let copy = fixture(RULE).replacen(
+        "name: Sentinel KQL Rule\n",
+        "name: Sentinel KQL Rule\nuuid: 00000000-0000-4000-8003-0000000000ff\n",
+        1,
+    );
+    assert_ne!(copy, fixture(RULE));
+    std::fs::write(root.join("objects/rules/copy.yaml"), copy).unwrap();
+    let rule_uri = file_uri(&root.join("objects/rules/rule-1.0.yaml"));
+    let rich = json!({ "textDocument": { "publishDiagnostics": { "relatedInformation": true } } });
+    let (mut lsp, _) = start(json!({ "capabilities": rich, "rootUri": file_uri(root) }));
+    open(&mut lsp, &rule_uri, "opentide-yaml", &fixture(RULE));
+    let diagnostics = published_for(&mut lsp, &rule_uri);
+    let duplicate = diagnostics
+        .iter()
+        .find(|d| d["code"] == "duplicate_id")
+        .unwrap_or_else(|| panic!("{diagnostics:#?}"));
+    let related = duplicate["relatedInformation"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{duplicate}"));
+    assert_eq!(related.len(), 1, "{duplicate}");
+    assert!(
+        related[0]["location"]["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("objects/rules/copy.yaml"),
+        "{duplicate}"
+    );
+}
+
 const TYPOS: &str = "SecurityEvent | wher EventID == 4688 | projct Account";
 
 /// P2.4, P3.4: quick fixes name their diagnostic and are preferred;

@@ -137,23 +137,21 @@ fn engine_errors(search: &str) -> Vec<(String, usize, usize, String)> {
 fn checked_text(expanded: &Expanded) -> String {
     let mut text = expanded.text.clone().into_bytes();
     for piece in &expanded.pieces {
-        let mut at = piece.range.start;
-        while at < piece.range.end {
-            if text.get(at) == Some(&b'(') {
-                let mut close = at + 1;
-                while close < piece.range.end
-                    && text.get(close).is_some_and(u8::is_ascii_whitespace)
-                {
-                    close += 1;
-                }
-                if close < piece.range.end && text.get(close) == Some(&b')') {
-                    for byte in text.get_mut(at..=close).into_iter().flatten() {
-                        *byte = b' ';
-                    }
-                    at = close;
+        // A group already blanked is spaces now, so the scan steps over it.
+        for at in piece.range.clone() {
+            if text.get(at) != Some(&b'(') {
+                continue;
+            }
+            // The first byte after it that is no whitespace, inside the piece.
+            let close = (at + 1..piece.range.end)
+                .find(|&i| !text.get(i).is_some_and(u8::is_ascii_whitespace));
+            if let Some(close) = close
+                && text.get(close) == Some(&b')')
+            {
+                for byte in text.get_mut(at..=close).into_iter().flatten() {
+                    *byte = b' ';
                 }
             }
-            at += 1;
         }
     }
     // Only ASCII bytes were replaced, by ASCII: the text is still UTF-8.

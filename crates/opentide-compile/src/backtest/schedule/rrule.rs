@@ -317,6 +317,10 @@ impl Rule {
 
     /// Whether the nominal local time `n` (seconds on the zone's clock) is one
     /// the rule fires at, for the times a gap skips: `BYHOUR` names its hour.
+    /// Only a `SECONDLY` or `MINUTELY` rule is asked: an `HOURLY` one never
+    /// reads a gap ([`Self::local_hours`] places `INTERVAL=1`, and a larger one
+    /// is refused across any change of the clock from a day before its start,
+    /// which holds every gap [`Self::elapsed`] reads).
     fn names(&self, n: i64, start: (u32, u32)) -> bool {
         let day = n.div_euclid(DAY);
         let into = n.rem_euclid(DAY);
@@ -326,10 +330,6 @@ impl Rule {
             u32::try_from(into % 60).unwrap_or(0),
         );
         let (minute, second) = match self.freq {
-            Freq::Hourly => (
-                Self::allows(&Self::or(&self.by_minute, start.0), m),
-                Self::allows(&Self::or(&self.by_second, start.1), s),
-            ),
             Freq::Minutely => (
                 Self::allows(&self.by_minute, m),
                 Self::allows(&Self::or(&self.by_second, start.1), s),

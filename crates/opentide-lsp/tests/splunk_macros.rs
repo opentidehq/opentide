@@ -103,6 +103,36 @@ fn a_rules_calls_are_resolved_expanded_and_lead_to_their_entry() {
     assert!(text.contains("host=eu-*"), "{text}");
 }
 
+/// A client that watches no files is answered from the disk as it is at
+/// each request: a macro added to `splunk.toml` since resolves.
+#[test]
+fn a_macro_added_on_disk_resolves_on_the_next_request() {
+    let (_scratch, root) = workspace("added");
+    let mut lsp = start(&root);
+    let uri = file_uri(&root.join("objects/rules/r.yaml"));
+    let unknown = |published: &[serde_json::Value]| {
+        codes_of(published)
+            .into_iter()
+            .filter(|code| code == "splunk_macro_unknown")
+            .count()
+    };
+    let published = open(&mut lsp, &uri, "opentide-yaml", RULE);
+    assert_eq!(unknown(&published), 1, "{published:?}");
+    std::fs::write(
+        root.join(".opentide/configurations/platforms/splunk.toml"),
+        format!(
+            "{SPLUNK}\n[[macros]]\nname = \"corp_nope\"\ndefinition = \"index=b\"\ntenants = [\"prod\"]\n"
+        ),
+    )
+    .unwrap();
+    lsp.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": RULE }] }),
+    );
+    let published = published_for(&mut lsp, &uri);
+    assert_eq!(unknown(&published), 0, "{published:?}");
+}
+
 #[test]
 fn the_files_entries_are_checked_and_hovered() {
     let (_scratch, root) = workspace("toml");

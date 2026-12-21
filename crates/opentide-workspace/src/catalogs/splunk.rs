@@ -408,4 +408,19 @@ mod tests {
         assert!(super::resolvable(&fs, root, |tenant, _| told.push(tenant.to_owned())).is_empty());
         assert_eq!(told, ["t"]);
     }
+
+    /// Only a file that is not there is no snapshot: one that cannot be read
+    /// (here a folder where `meta.json` should be) is said, with its path.
+    #[test]
+    fn an_unreadable_meta_file_is_said_not_taken_for_no_snapshot() {
+        let fs = MemoryFs::new();
+        let root = Path::new("/ws");
+        fs.create_dir("/ws/.opentide/catalogs/splunk/t/meta.json");
+        let unread = read(&fs, root, "t").unwrap_err();
+        assert!(
+            matches!(&unread, SnapshotError::Read { path, .. }
+                if path == ".opentide/catalogs/splunk/t/meta.json"),
+            "{unread:?}"
+        );
+    }
 }

@@ -2305,3 +2305,28 @@ mod posix_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod definition_tests {
+    use opentide_schema::node;
+
+    use super::definition_uuid;
+
+    /// The `uuid` of an entry of `objective.signals`, as text, when it is a definition.
+    fn defined(entry: &str) -> Option<String> {
+        let document = node::load(entry).expect("the test's YAML");
+        definition_uuid(document.root_node().expect("a root")).map(|uuid| uuid.to_string())
+    }
+
+    /// A mapping with a `uuid` that holds a name defines it; a `reuse` makes the entry a binding,
+    /// whatever else it carries, and an entry that is no mapping defines nothing.
+    #[test]
+    fn a_definition_is_a_mapping_with_a_uuid_and_no_reuse() {
+        assert_eq!(defined("{uuid: s-1}").as_deref(), Some("s-1"));
+        assert_eq!(defined("{uuid: s-1, reuse: s-2}"), None);
+        assert_eq!(defined("{reuse: s-2}"), None);
+        assert_eq!(defined("{uuid: ''}"), None);
+        assert_eq!(defined("[s-1]"), None);
+        assert_eq!(defined("s-1"), None);
+    }
+}

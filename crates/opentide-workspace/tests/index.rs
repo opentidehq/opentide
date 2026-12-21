@@ -603,6 +603,38 @@ mod index {
         assert_eq!(index.signal("s-2").expect("in any case").owner, "o-1");
     }
 
+    /// A document that replaces the second file of a family takes that file's place, not the
+    /// first file's of the family.
+    #[test]
+    fn an_overlay_of_a_later_object_takes_its_own_files_place() {
+        let fs = Arc::new(MemoryFs::new());
+        fs.write("/ws/objects/objectives/o1.yaml", "metadata: {uuid: o-1}\n");
+        fs.write("/ws/objects/objectives/o2.yaml", "metadata: {uuid: o-2}\n");
+        fs.write("/ws/objects/rules/r1.yaml", "metadata: {uuid: r-1}\n");
+        let workspace = open(&fs);
+        let mut index = opentide_workspace::index::Index::clone(workspace.index());
+        let document = Arc::new(opentide_schema::node::load("metadata: {uuid: o-2}\n").unwrap());
+        assert!(index.overlay(
+            "objective",
+            "o-2",
+            PathBuf::from("/ws/shard.yaml"),
+            document
+        ));
+        let order: Vec<String> = index
+            .sources
+            .iter()
+            .map(|source| {
+                source
+                    .path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(order, ["o1.yaml", "shard.yaml", "r1.yaml"]);
+    }
+
     #[test]
     fn an_overlay_replaces_an_object_then_its_signals_and_references() {
         let fs = Arc::new(MemoryFs::new());

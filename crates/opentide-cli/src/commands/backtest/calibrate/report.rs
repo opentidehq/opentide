@@ -457,6 +457,19 @@ mod tests {
         }
     }
 
+    /// A row's error is the gap over the real count, when both counts are
+    /// known; `null` otherwise.
+    #[test]
+    fn a_rows_error_is_its_gap_over_the_real_count() {
+        let error = |row: &Row| row_json(row).get("error").cloned();
+        assert_eq!(error(&row(1, 15, 10)), Some(Json::Float(0.5)));
+        let unknown = Row {
+            real: None,
+            ..row(2, 15, 10)
+        };
+        assert_eq!(error(&unknown), Some(Json::Null));
+    }
+
     /// Twenty rules is enough to conclude from; nineteen is indicative only.
     #[test]
     fn twenty_rules_are_not_indicative_and_nineteen_are() {
