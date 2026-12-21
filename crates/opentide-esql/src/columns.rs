@@ -683,7 +683,7 @@ impl Pattern {
     /// text between stars is found leftmost, and the text after the last star
     /// ends the name. Trying every split for each star took exponential time
     /// (`KEEP ************z`, #2589). Proved (#2635): the reference match of
-    /// the pattern's tokens, in `texts × (len + 1)` steps (`texts_match`).
+    /// the pattern's tokens, in steps linear in the texts and the name (`texts_match`).
     /// It allocates one list, of the texts' slices.
     fn matches(&self, name: &str) -> (r: bool)
         ensures

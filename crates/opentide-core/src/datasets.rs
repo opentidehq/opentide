@@ -343,7 +343,17 @@ impl DeclaredDatasets {
         },
 )]
 pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    #[cfg(test)]
+    SEARCHED.set(SEARCHED.get() + haystack.len() + needle.len() + 1);
     memchr::memmem::find(haystack, needle)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What this thread's searches were given, as the proofs charge each call
+    /// to `find`: the haystack, the needle and one. The searches' share of the
+    /// ghost `steps` (it leaves out `has_at`'s comparisons), for the work test.
+    static SEARCHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
@@ -613,14 +623,78 @@ pub proof fn lemma_starred_push(texts: Seq<Seq<u8>>, s: Seq<u8>)
     }
 }
 
+/// The total length of `texts`.
+pub open spec fn total(texts: Seq<Seq<u8>>) -> nat
+    decreases texts.len(),
+{
+    if texts.len() == 0 {
+        0
+    } else {
+        total(texts.drop_last()) + texts.last().len()
+    }
+}
+
+/// Adding a text at the end adds its length.
+proof fn lemma_total_push(texts: Seq<Seq<u8>>, s: Seq<u8>)
+    ensures
+        total(texts.push(s)) == total(texts) + s.len(),
+{
+    assert(texts.push(s).drop_last() =~= texts);
+}
+
+/// The first `i + 1` texts are the first `i` and text `i`.
+proof fn lemma_total_take(tx: Seq<Seq<u8>>, i: int)
+    requires
+        0 <= i < tx.len(),
+    ensures
+        total(tx.take(i + 1)) == total(tx.take(i)) + tx[i].len(),
+{
+    assert(tx.take(i + 1).drop_last() =~= tx.take(i));
+    assert(tx.take(i + 1).last() == tx[i]);
+}
+
+/// A prefix of the texts is no longer in total than all of them.
+proof fn lemma_total_mono(tx: Seq<Seq<u8>>, i: int)
+    requires
+        0 <= i <= tx.len(),
+    ensures
+        total(tx.take(i)) <= total(tx),
+    decreases tx.len() - i,
+{
+    if i < tx.len() {
+        lemma_total_take(tx, i);
+        lemma_total_mono(tx, i + 1);
+    } else {
+        assert(tx.take(i) =~= tx);
+    }
+}
+
+/// An occurrence in `rest` at `j`, inside the window `[lo, lo + e)`, is an
+/// occurrence in the window's text at `j - lo`, and the other way round.
+proof fn lemma_window(rest: Seq<u8>, nd: Seq<u8>, lo: int, e: int, j: int)
+    requires
+        0 <= lo,
+        0 <= e,
+        lo + e <= rest.len(),
+        lo <= j,
+        j - lo + nd.len() <= e,
+    ensures
+        occurs_at(rest, nd, j) == occurs_at(rest.subrange(lo, lo + e), nd, j - lo),
+{
+    let h = rest.subrange(lo, lo + e);
+    assert(h.subrange(j - lo, j - lo + nd.len()) =~= rest.subrange(j, j + nd.len()));
+}
+
 /// Whether `t` holds `s` at `at`. `steps` counts the work: one for the
-/// call and one per byte compared, so at most what is left of `t` and one.
+/// call and one per byte compared, so at most what is left of `t` and one,
+/// and at most the length of `s` and one.
 fn has_at(t: &[u8], at: usize, s: &[u8], steps: &mut Ghost<nat>) -> (r: bool)
     requires
         at <= t@.len(),
     ensures
         r == occurs_at(t@, s@, at as int),
         final(steps)@ <= old(steps)@ + (t@.len() - at) + 1,
+        final(steps)@ <= old(steps)@ + s@.len() + 1,
 {
     *steps = Ghost(steps@ + 1);
     let len = t.len();
@@ -658,21 +732,123 @@ fn has_at(t: &[u8], at: usize, s: &[u8], steps: &mut Ghost<nat>) -> (r: bool)
     true
 }
 
+/// The leftmost occurrence of `needle` in `rest`, with the work of finding it
+/// bounded by where it is: `find` (trusted, linear in what it is given) over
+/// windows of candidate starts that double, each window's haystack cut so that
+/// a match in it starts inside the window. A window `[lo, lo + w)`, with
+/// `w = lo + m + 1` (`m` the needle's length), costs at most `3w`, and the
+/// windows before it sum to `lo`: so the work is `6 × position + 3m + 3`, an
+/// absent needle `6 × rest + 3m + 3`, and never the `rest` a plain search is
+/// charged for a needle found near the start.
+///
+/// `steps` counts what each search is given (its haystack and needle) and one.
+fn leftmost(rest: &[u8], needle: &[u8], steps: &mut Ghost<nat>) -> (r: Option<usize>)
+    ensures
+        match r {
+            Some(k) => occurs_at(rest@, needle@, k as int) && forall|j: int|
+                0 <= j < k ==> !#[trigger] occurs_at(rest@, needle@, j),
+            None => forall|j: int| !#[trigger] occurs_at(rest@, needle@, j),
+        },
+        match r {
+            Some(k) => final(steps)@ <= old(steps)@ + 6 * k + 3 * needle@.len() + 3,
+            None => final(steps)@ <= old(steps)@ + 6 * rest@.len() + 3 * needle@.len() + 3,
+        },
+{
+    let ghost given = steps@;
+    let len = rest.len();
+    let m = needle.len();
+    let mut lo: usize = 0;
+    loop
+        invariant
+            len == rest@.len(),
+            m == needle@.len(),
+            lo <= len,
+            given == old(steps)@,
+            steps@ <= given + 3 * lo,
+            forall|j: int| 0 <= j < lo ==> !#[trigger] occurs_at(rest@, needle@, j),
+        decreases len - lo,
+    {
+        let room = len - lo;
+        // The window reaches the end of `rest` when `lo + 2m >= room`.
+        let reached = m >= room || lo + m >= room - m;
+        let e = if reached {
+            room
+        } else {
+            lo + m + m
+        };
+        let hay = vstd::slice::slice_subrange(rest, lo, lo + e);
+        *steps = Ghost((steps@ + e + m + 1) as nat);
+        proof {
+            assert(e <= lo + 2 * m);
+            assert(e <= room);
+        }
+        match find(hay, needle) {
+            Some(k) => {
+                proof {
+                    lemma_window(rest@, needle@, lo as int, e as int, (lo + k) as int);
+                    assert forall|j: int| 0 <= j < lo + k implies !#[trigger] occurs_at(
+                        rest@,
+                        needle@,
+                        j,
+                    ) by {
+                        if lo <= j && occurs_at(rest@, needle@, j) {
+                            lemma_window(rest@, needle@, lo as int, e as int, j);
+                            assert(occurs_at(hay@, needle@, j - lo));
+                        }
+                    }
+                }
+                return Some(lo + k);
+            },
+            None => {
+                if reached {
+                    proof {
+                        assert forall|j: int| !#[trigger] occurs_at(rest@, needle@, j) by {
+                            if lo <= j && occurs_at(rest@, needle@, j) {
+                                lemma_window(rest@, needle@, lo as int, e as int, j);
+                                assert(occurs_at(hay@, needle@, j - lo));
+                            }
+                        }
+                    }
+                    return None;
+                }
+                let next = lo + (lo + m + 1);
+                proof {
+                    assert forall|j: int| 0 <= j < next implies !#[trigger] occurs_at(
+                        rest@,
+                        needle@,
+                        j,
+                    ) by {
+                        if lo <= j && occurs_at(rest@, needle@, j) {
+                            lemma_window(rest@, needle@, lo as int, e as int, j);
+                            assert(occurs_at(hay@, needle@, j - lo));
+                        }
+                    }
+                }
+                lo = next;
+            },
+        }
+    }
+}
+
 /// Whether `t` matches `texts[0]*texts[1]*…*texts[n - 1]` (the texts read
 /// literally), in one pass: the first text starts `t`, each text between
 /// stars is found leftmost in what is left, and the last ends `t`. One
 /// search per text, each in what the last left.
 ///
 /// `steps` counts the work: a comparison of the first or last text costs one
-/// per byte compared and one for the call, a search the bytes it is given and
-/// one (memchr's bound, trusted: `find`). Each text costs at most the length
-/// of `t` and one, so the whole match `texts × (len + 1)`, whatever the texts.
+/// per byte compared and one for the call, and a middle text's search is
+/// `leftmost`'s, which costs at most six times where it finds the text (or the
+/// length of what is left, when it is absent) plus three times the text and
+/// three. A match advances past the text it finds, so the positions add up to
+/// at most the length of `t`: the whole is `6 × len + 3 × total + 4 × texts`,
+/// linear in `t` and in the texts' total length, whatever their number
+/// (`total` is the sum of the texts' lengths).
 pub fn texts_match(texts: &[&[u8]], t: &[u8], steps: &mut Ghost<nat>) -> (r: bool)
     requires
         texts@.len() >= 1,
     ensures
         r == wild(starred(views(texts@)), t@),
-        final(steps)@ <= old(steps)@ + texts@.len() * (t@.len() + 1),
+        final(steps)@ <= old(steps)@ + 6 * t@.len() + 3 * total(views(texts@)) + 4 * texts@.len(),
 {
     let ghost tx = views(texts@);
     let ghost given = steps@;
@@ -681,12 +857,9 @@ pub fn texts_match(texts: &[&[u8]], t: &[u8], steps: &mut Ghost<nat>) -> (r: boo
     proof {
         assert(tx[0] == first@);
         lemma_lit_prefix(first@, after(tx, 0), t@);
-        let l = t@.len() as int;
-        assert(l + 1 <= texts@.len() * (l + 1)) by (nonlinear_arith)
-            requires
-                texts@.len() >= 1,
-                l >= 0,
-        ;
+        assert(tx.take(0).len() == 0);
+        lemma_total_take(tx, 0);
+        lemma_total_mono(tx, 1);
     }
     if !has_at(t, 0, first, steps) {
         return false;
@@ -704,26 +877,19 @@ pub fn texts_match(texts: &[&[u8]], t: &[u8], steps: &mut Ghost<nat>) -> (r: boo
             pos <= t@.len(),
             wild(starred(tx), t@) == wild(after(tx, i - 1), t@.skip(pos as int)),
             given == old(steps)@,
-            steps@ <= given + i * (t@.len() + 1),
+            steps@ <= given + 6 * pos + 3 * total(tx.take(i as int)) + 4 * i,
         decreases count - i,
     {
         let text = texts[i];
         let rest = vstd::slice::slice_subrange(t, pos, t.len());
-        // The search's work: the bytes it is given, and one.
-        *steps = Ghost(steps@ + rest@.len() + 1);
         proof {
-            let l = t@.len() as int;
-            assert(i * (l + 1) + (l + 1) == (i + 1) * (l + 1)) by (nonlinear_arith);
-            assert((i + 1) * (l + 1) <= count * (l + 1)) by (nonlinear_arith)
-                requires
-                    i + 1 < count,
-                    l >= 0,
-            ;
             assert(tx[i as int] == text@);
             assert(rest@ =~= t@.skip(pos as int));
             assert(after(tx, i as int)[0] == None::<u8>);
+            lemma_total_take(tx, i as int);
+            lemma_total_mono(tx, i + 1);
         }
-        match find(rest, text) {
+        match leftmost(rest, text, steps) {
             Some(at) => {
                 proof {
                     lemma_leftmost(text@, after(tx, i as int), rest@, at as int);
@@ -734,12 +900,6 @@ pub fn texts_match(texts: &[&[u8]], t: &[u8], steps: &mut Ghost<nat>) -> (r: boo
             None => {
                 proof {
                     lemma_absent(text@, after(tx, i as int), rest@);
-                    let l = t@.len() as int;
-                    assert((i + 1) * (l + 1) <= texts@.len() * (l + 1)) by (nonlinear_arith)
-                        requires
-                            i + 1 < texts@.len(),
-                            l >= 0,
-                    ;
                 }
                 return false;
             },
@@ -752,8 +912,8 @@ pub fn texts_match(texts: &[&[u8]], t: &[u8], steps: &mut Ghost<nat>) -> (r: boo
         assert(after(tx, count - 1) =~= Seq::<Option<u8>>::empty());
         assert(after(tx, count - 2) =~= seq![None::<u8>] + lit(last@));
         lemma_last(last@, t@.skip(pos as int));
-        let l = t@.len() as int;
-        assert((count - 1) * (l + 1) + (l + 1) == count * (l + 1)) by (nonlinear_arith);
+        lemma_total_take(tx, (count - 1) as int);
+        assert(tx.take(count as int) =~= tx);
     }
     if last.len() > t.len() - pos {
         return false;
@@ -772,12 +932,13 @@ pub fn texts_match(texts: &[&[u8]], t: &[u8], steps: &mut Ghost<nat>) -> (r: boo
 /// other character matches itself, case and all. The one copy: KQL's column
 /// patterns (`project-away Device*`) use it too (#1957).
 ///
-/// The pattern's texts between the stars go to [`texts_match`]: linear, and
+/// The pattern's texts between the stars go to `texts_match`: linear, and
 /// it allocates only the texts' list. Proved (#2635): the result is the
 /// reference match `wild` of the pattern's bytes, `*` a star. Over UTF-8
 /// that is the match by characters: a star's run ends where a literal
 /// character starts, and a character's bytes are found only where it is.
-/// Its work is bounded in `glob_scan`'s contract.
+/// Its work is at most `6 × (pattern + text + 1)` (`glob_scan`'s contract):
+/// linear in the two lengths together.
 pub fn glob_matches(pattern: &str, text: &str) -> (r: bool)
     ensures
         r == wild(glob_tokens(pattern.spec_bytes()), text.spec_bytes()),
@@ -786,49 +947,21 @@ pub fn glob_matches(pattern: &str, text: &str) -> (r: bool)
     glob_scan(pattern, text, &mut steps)
 }
 
-/// The number of `*` in `p`.
-pub open spec fn star_count(p: Seq<u8>) -> nat
-    decreases p.len(),
-{
-    if p.len() == 0 {
-        0
-    } else {
-        star_count(p.drop_last()) + if p.last() == 42u8 {
-            1nat
-        } else {
-            0nat
-        }
-    }
-}
-
-/// [`glob_matches`] with its work counted in `steps`: one per pattern byte
-/// read while splitting it at the stars, then [`texts_match`]'s
-/// `pieces × (len + 1)` for its `stars + 1` texts, and one more check of the
-/// first text: `pattern + (stars + 2) × (text + 1)`, linear in the text for
-/// any pattern (#2635).
-#[expect(
-    clippy::too_many_lines,
-    reason = "the loop invariants and the steps between its lines are the proof (#2635)"
-)]
+/// `glob_matches` with its work counted in `steps`: one per pattern byte read while
+/// splitting it at the stars, a check of the first text, and `texts_match`'s
+/// `6 × text + 3 × total + 4 × texts`, which with the texts' lengths and the
+/// stars between them adding up to the pattern's gives at most
+/// `6 × (pattern + text + 1)` in all: linear in the pattern and the text
+/// together, not their product (#2635).
 fn glob_scan(pattern: &str, text: &str, steps: &mut Ghost<nat>) -> (r: bool)
     ensures
         r == wild(glob_tokens(pattern.spec_bytes()), text.spec_bytes()),
-        final(steps)@ <= old(steps)@ + pattern.spec_bytes().len() + (star_count(
-            pattern.spec_bytes(),
-        ) + 2) * (text.spec_bytes().len() + 1),
+        final(steps)@ <= old(steps)@ + 6 * (pattern.spec_bytes().len() + text.spec_bytes().len()
+            + 1),
 {
     let ghost given = steps@;
     let p = pattern.as_bytes();
     let t = text.as_bytes();
-    proof {
-        let l = t@.len() as int;
-        let n = star_count(p@) as int;
-        assert(2 * (l + 1) <= (n + 2) * (l + 1)) by (nonlinear_arith)
-            requires
-                n >= 0,
-                l >= 0,
-        ;
-    }
     let mut texts: Vec<&[u8]> = Vec::new();
     let mut start = 0;
     let mut i = 0;
@@ -838,12 +971,12 @@ fn glob_scan(pattern: &str, text: &str, steps: &mut Ghost<nat>) -> (r: bool)
             t@ == text.spec_bytes(),
             0 <= start <= i <= p@.len(),
             texts@.len() == 0 ==> start == 0,
-            texts@.len() == star_count(p@.take(i as int)),
+            total(views(texts@)) + texts@.len() == start,
             given == old(steps)@,
             steps@ <= given + i + if texts@.len() == 0 {
                 0
             } else {
-                t@.len() + 1
+                start as int
             },
             glob_tokens(p@.take(i as int)) == (if texts@.len() == 0 {
                 lit(p@.subrange(start as int, i as int))
@@ -878,13 +1011,6 @@ fn glob_scan(pattern: &str, text: &str, steps: &mut Ghost<nat>) -> (r: bool)
                     assert(lit(piece@) == glob_tokens(p@.take(i as int)));
                     assert(glob_tokens(p@) == lit(piece@) + glob_tokens(p@.skip(i as int)));
                     lemma_lit_prefix(piece@, glob_tokens(p@.skip(i as int)), t@);
-                    let l = t@.len() as int;
-                    let n = star_count(p@) as int;
-                    assert(l + 1 <= (n + 2) * (l + 1)) by (nonlinear_arith)
-                        requires
-                            n >= 0,
-                            l >= 0,
-                    ;
                 }
                 return false;
             }
@@ -892,6 +1018,7 @@ fn glob_scan(pattern: &str, text: &str, steps: &mut Ghost<nat>) -> (r: bool)
             proof {
                 assert(views(texts@) =~= views(before).push(piece@));
                 lemma_starred_push(views(before), piece@);
+                lemma_total_push(views(before), piece@);
                 assert(lit(p@.subrange((i + 1) as int, (i + 1) as int)) =~= Seq::<
                     Option<u8>,
                 >::empty());
@@ -931,9 +1058,7 @@ fn glob_scan(pattern: &str, text: &str, steps: &mut Ghost<nat>) -> (r: bool)
         assert(p@.take(p@.len() as int) =~= p@);
         assert(views(texts@) =~= views(before).push(piece@));
         lemma_starred_push(views(before), piece@);
-        let n = star_count(p@) as int;
-        let l = t@.len() as int;
-        assert((l + 1) + (n + 1) * (l + 1) == (n + 2) * (l + 1)) by (nonlinear_arith);
+        lemma_total_push(views(before), piece@);
     }
     texts_match(texts.as_slice(), t, steps)
 }
@@ -1050,6 +1175,44 @@ mod tests {
         assert!(glob_matches("😀**😀", "😀😀"));
         assert!(!glob_matches("", "é"));
         assert!(glob_matches("", ""));
+        // A match far into a long text (the search gallops), and a middle
+        // text that is nowhere in it.
+        let far = format!("{}b", "a".repeat(1000));
+        assert!(glob_matches("*b*", &far));
+        assert!(glob_matches("a*aab", &far));
+        assert!(glob_matches("a*b*b", &format!("{far}b")));
+        assert!(!glob_matches("a*aab*", &"a".repeat(1000)));
+        assert!(!glob_matches("a*c*b", &far));
+        assert!(!glob_matches("a*bb*b", &far));
+        assert!(glob_matches("a**b", &far));
+    }
+
+    /// The searches of a glob are given at most `6 × (pattern + text + 1)`
+    /// bytes, `glob_scan`'s proved bound (#4147), on the input that made
+    /// charging each search the whole rest of the text quadratic: many middle
+    /// texts, each found at once, against a long text. Given the rest each
+    /// time, the 200 searches below are given four million bytes.
+    #[test]
+    fn a_glob_s_searches_are_linear_in_the_pattern_and_the_text() {
+        let given = |pattern: &str, text: &str, expected: bool| {
+            let before = SEARCHED.get();
+            assert_eq!(glob_matches(pattern, text), expected, "{pattern:?}");
+            SEARCHED.get() - before
+        };
+        let text = "a".repeat(20_000);
+        for (pattern, expected) in [
+            (format!("{}*b", "*a".repeat(200)), false),
+            (format!("{}*", "*a".repeat(200)), true),
+            (format!("*{}b*", "a".repeat(30)), false),
+            (format!("a*{}*a", "aa*".repeat(100)), true),
+        ] {
+            let bound = 6 * (pattern.len() + text.len() + 1);
+            let work = given(&pattern, &text, expected);
+            assert!(work <= bound, "{pattern:?}: {work} > {bound}");
+        }
+        let far = format!("{}b", "a".repeat(20_000));
+        let work = given("*b*", &far, true);
+        assert!(work <= 6 * (3 + far.len() + 1), "{work}");
     }
 
     #[test]
