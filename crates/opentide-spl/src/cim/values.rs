@@ -194,3 +194,17 @@ fn listed_values<'m>(
     }
     best
 }
+
+#[cfg(test)]
+mod tests {
+    use super::literal_after;
+
+    /// The literal of `= value`, without its quotes; an opening quote alone is none.
+    #[test]
+    fn a_lone_opening_quote_is_no_literal() {
+        assert_eq!(literal_after("= \"ab\"", 0, 7), Some((3, 5)));
+        assert_eq!(literal_after("=ab", 0, 3), Some((1, 3)));
+        assert_eq!(literal_after("= \"", 0, 3), None);
+        assert_eq!(literal_after("=\"", 0, 2), None);
+    }
+}

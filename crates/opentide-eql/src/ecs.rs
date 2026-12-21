@@ -686,6 +686,9 @@ system = "elastic"
             "any where event.category not in (\"process\") and event.type == \"connection\"",
             "any where event.category like \"proc*\" and event.type == \"connection\"",
             "any where event.category : \"proc*\" and event.type == \"connection\"",
+            // A pattern on the category opens the header's pin too.
+            "process where event.category like \"net*\" and event.type == \"connection\"",
+            "process where event.category : \"net*\" and event.type == \"connection\"",
             "any where event.category == \"process\" and event.type == other",
             // The type is excluded, or open.
             "process where event.type != \"connection\"",

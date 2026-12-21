@@ -556,3 +556,45 @@ fn by_names(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{by_names, search_terms, where_names};
+
+    fn names(source: &str, spans: &[(usize, usize)]) -> Vec<String> {
+        spans
+            .iter()
+            .map(|&(a, b)| source.get(a..b).unwrap_or_default().to_owned())
+            .collect()
+    }
+
+    /// A quoted value is skipped whole: a `name=` inside it is no term.
+    #[test]
+    fn a_term_inside_a_quoted_value_is_no_name() {
+        let source = "a=\"b c=d\" e=f";
+        assert_eq!(
+            names(source, &search_terms(source, 0, source.len())),
+            ["a", "e"]
+        );
+    }
+
+    /// The command word is not a name, and the end of the stage is where reading stops.
+    #[test]
+    fn the_where_command_word_is_no_name() {
+        let source = "where x";
+        assert_eq!(names(source, &where_names(source, 0, source.len())), ["x"]);
+        assert!(where_names("where", 0, 5).is_empty());
+        let source = "where x | y";
+        assert_eq!(names(source, &where_names(source, 0, 7)), ["x"]);
+    }
+
+    /// An option after `by` (`limit=10`) is skipped, its value with it.
+    #[test]
+    fn an_option_after_by_and_its_value_are_no_names() {
+        let source = "stats count by host limit=10 user";
+        assert_eq!(
+            names(source, &by_names(source, 0, source.len())),
+            ["host", "user"]
+        );
+    }
+}
