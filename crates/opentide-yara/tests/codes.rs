@@ -1033,6 +1033,51 @@ fn harfanglab_documented_contexts_and_modules() {
         );
     }
     assert_eq!(unconfirmed, catalog.known_modules.len() - confirmed.len());
+
+/// HarfangLab's agents define the string external variable `filepath`, which
+/// its stock rules use (#4212); no other profile, and no raw file, does.
+#[test]
+fn harfanglab_defines_filepath() {
+    let hl = Context::for_profile(Dialect::Harfanglab);
+    let bd = Context::for_profile(Dialect::Bitdefender);
+    let rule =
+        |condition: &str| format!("rule a {{ meta: context = \"file\" condition: {condition} }}");
+    for condition in [
+        "filepath contains \"\\\\Temp\\\\\"",
+        "filepath iendswith \".exe\"",
+        "filepath matches /\\.dll$/i",
+        "filepath == \"C:\\\\x\"",
+        "defined filepath",
+    ] {
+        assert_eq!(codes(&rule(condition), &hl), [], "{condition}");
+    }
+    // A string: neither an integer nor a boolean.
+    assert_eq!(
+        codes(&rule("filepath == 1"), &hl),
+        [("yara_type".to_string(), E)]
+    );
+    assert_eq!(
+        codes(&rule("filepath > 2"), &hl),
+        [("yara_type".to_string(), E)]
+    );
+    // Only HarfangLab defines it, and only that name.
+    let undefined = [("yara_undefined_identifier".to_string(), E)];
+    assert_eq!(codes(&rule("filepath contains \"x\""), &bd), undefined);
+    assert_eq!(codes(&rule("filepath contains \"x\""), &raw()), undefined);
+    assert_eq!(codes(&rule("filename contains \"x\""), &hl), undefined);
+    // A rule cannot take its name; elsewhere it can.
+    let named = "rule filepath { meta: context = \"file\" condition: true }";
+    assert_eq!(
+        codes(named, &hl),
+        [("yara_rule_identifier_conflict".to_string(), E)]
+    );
+    assert_eq!(codes(named, &bd), []);
+    // A loop variable or an earlier rule of that name still wins, as
+    // `yara_undefined_identifier`'s order has it.
+    assert_eq!(
+        codes(&rule("for any filepath in (1, 2) : ( filepath == 1 )"), &hl),
+        []
+    );
 }
 
 /// YARA-X is the language (#1225): its syntax is taken where the context

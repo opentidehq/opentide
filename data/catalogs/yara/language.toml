@@ -41,6 +41,12 @@ context_values = [
   "file", "memory", "file.pe", "file.elf", "file.macho", "file.pdf",
   "process", "thread",
 ]
+# The external variables HarfangLab's agents define: `filepath`, the scanned
+# file's path, which 8 of the rules HarfangLab ships use (#4212). HarfangLab
+# documents no other; one it defines and this table lacks is
+# `yara_undefined_identifier`.
+[profile.harfanglab.variables]
+filepath = "string"
 
 [profile.bitdefender]
 # Whether the platform is known to accept YARA-X-only syntax (`with`, digit
