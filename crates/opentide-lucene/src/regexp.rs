@@ -1076,19 +1076,21 @@ impl<'a> Parser<'a> {
 // only states, blocks and cells and numbers each block below `n`. Every loop
 // carries a `decreases`.
 
-verus! {
-
 /// Lucene's default `max_determinized_states`, which `query_string` uses.
+#[verus_verify]
 pub const DETERMINIZE_WORK_LIMIT: u64 = 10_000;
 
 /// Constructions larger than this are not built; the check then gives no
 /// verdict on complexity rather than guessing.
+#[verus_verify]
 const MAX_STATES: usize = 200_000;
 
 /// The first code point.
+#[verus_verify]
 const MIN_CODE_POINT: u32 = 0;
 
 /// The last code point.
+#[verus_verify]
 const MAX_CODE_POINT: u32 = 0x0010_FFFF;
 
 /// Work (states and transitions built, state sets visited) one check may
@@ -1106,17 +1108,3639 @@ const MAX_CODE_POINT: u32 = 0x0010_FFFF;
 /// of #3952 spent 14.5 million units, 150 ms natively, and ran past the fuzz
 /// target's 2 s once the build was instrumented. A body over the budget is not
 /// checked (`Verdict::Unchecked`), never given a wrong verdict.
+#[verus_verify]
 const WORK_BUDGET: u64 = 3_000_000;
 
 /// Counts `n` more units of the check's work, saturating.
+#[verus_verify]
 fn spend(work: &mut u64, n: u64) {
     *work = (*work).saturating_add(n);
 }
 
 /// Whether the check has done more work than `WORK_BUDGET`.
+#[verus_verify]
 fn over_budget(work: u64) -> bool {
     work > WORK_BUDGET
 }
+
+/// An automaton: per state, whether it accepts and its transitions. Its type
+/// invariant is `well_formed`: every automaton built is (#2648).
+#[verus_verify]
+#[derive(Debug)]
+struct Automaton {
+    accept: Vec<bool>,
+    /// Per state: `(min, max, dest)`, normalized like Lucene's `finishState`.
+    trans: Vec<Vec<Edge>>,
+}
+
+#[verus_verify]
+impl Automaton {
+    /// The automaton with no state.
+    #[verus_spec(r => ensures r.accept.len() == 0)]
+    fn empty() -> Self {
+        Automaton {
+            accept: Vec::new(),
+            trans: Vec::new(),
+        }
+    }
+
+    #[verus_spec(r => ensures r == self.accept.len(), r == self.trans.len())]
+    fn len(&self) -> usize {
+        proof! {
+            use_type_invariant(self);
+        }
+        self.accept.len()
+    }
+
+    /// This automaton with state `s` accepting exactly when `b`.
+    #[verus_spec(r =>
+        requires
+            s < self.accept.len(),
+        ensures
+            r.accept@ == self.accept@.update(s as int, b),
+            r.trans@ == self.trans@,
+    )]
+    fn with_accept(self, s: usize, b: bool) -> Self {
+        proof! {
+            use_type_invariant(&self);
+        }
+        let mut accept = self.accept;
+        let trans = self.trans;
+        accept.set(s, b);
+        Automaton { accept, trans }
+    }
+
+    /// This automaton with one more state, which neither accepts nor has a
+    /// transition.
+    #[verus_spec(r =>
+        ensures
+            r.accept@ == self.accept@.push(false),
+            r.trans.len() == self.trans.len() + 1,
+            forall|s: int| 0 <= s < self.trans.len() ==> #[trigger] r.trans[s]@ == self.trans[s]@,
+    )]
+    fn with_state(self, work: &mut u64) -> Self {
+        proof! {
+            use_type_invariant(&self);
+        }
+        spend(work, 1);
+        let mut accept = self.accept;
+        let mut trans = self.trans;
+        proof_decl! { let ghost before = trans@; }
+        accept.push(false);
+        trans.push(Vec::new());
+        proof! {
+            assert forall|s: int| 0 <= s < trans.len() implies edges(
+                #[trigger] trans[s]@,
+                trans.len() as int,
+            ) by {
+                if s < trans.len() - 1 {
+                    assert(edges(before[s]@, trans.len() - 1));
+                }
+            }
+        }
+        Automaton { accept, trans }
+    }
+
+    /// This automaton with every state's acceptance negated.
+    #[verus_spec(r => ensures r.accept.len() == self.accept.len(), r.trans@ == self.trans@)]
+    fn negated(self) -> Self {
+        proof! {
+            use_type_invariant(&self);
+        }
+        let mut accept = self.accept;
+        let trans = self.trans;
+        let n = accept.len();
+        let mut s = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(invariant accept.len() == n, decreases n - s))]
+        while s < n {
+            let flipped = !accept[s];
+            accept.set(s, flipped);
+            s += 1;
+        }
+        Automaton { accept, trans }
+    }
+
+    /// A copy: the same states and transitions (one allocation per
+    /// non-empty table, as `clone` makes).
+    #[verus_spec(r =>
+        ensures
+            r.accept@ == self.accept@,
+            r.trans.len() == self.trans.len(),
+            forall|s: int| 0 <= s < self.trans.len() ==> #[trigger] r.trans[s]@ == self.trans[s]@,
+    )]
+    fn copy(&self) -> Self {
+        proof! {
+            use_type_invariant(self);
+        }
+        let n = self.trans.len();
+        let mut accept: Vec<bool> = Vec::with_capacity(n);
+        let mut trans: Vec<Vec<Edge>> = Vec::with_capacity(n);
+        let mut s = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n == self.trans.len(),
+                n == self.accept.len(),
+                s <= n,
+                accept@ == self.accept@.take(s as int),
+                trans.len() == s,
+                forall|t: int| 0 <= t < s ==> #[trigger] trans[t]@ == self.trans[t]@,
+            decreases n - s,
+        ))]
+        while s < n {
+            let from = &self.trans[s];
+            let mut row: Vec<Edge> = Vec::with_capacity(from.len());
+            let mut k = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    row@ == from@.take(k as int),
+                    k <= from.len(),
+                decreases from.len() - k,
+            ))]
+            while k < from.len() {
+                row.push(from[k]);
+                k += 1;
+            }
+            proof! {
+                assert(row@ =~= from@);
+            }
+            accept.push(self.accept[s]);
+            trans.push(row);
+            proof! {
+                assert(accept@ =~= self.accept@.take(s + 1));
+            }
+            s += 1;
+        }
+        proof! {
+            assert(accept@ =~= self.accept@);
+            assert forall|t: int| 0 <= t < n implies edges(#[trigger] trans[t]@, n as int) by {
+                assert(trans[t]@ == self.trans[t]@);
+            }
+            assert forall|t: int| 0 <= t < n implies by_start(#[trigger] trans[t]@) by {
+                assert(trans[t]@ == self.trans[t]@);
+            }
+        }
+        Automaton { accept, trans }
+    }
+
+    /// The automaton, or no verdict when it is larger than `MAX_STATES` or
+    /// the work is over budget.
+    fn guard(self, work: u64) -> Built {
+        if self.len() > MAX_STATES || over_budget(work) {
+            Err(Build::Unknown)
+        } else {
+            Ok(self)
+        }
+    }
+
+    /// Whether every state's transitions are `deterministic`.
+    #[verus_spec(r => ensures r == self.is_det())]
+    fn is_deterministic(&self) -> bool {
+        proof! {
+            use_type_invariant(self);
+        }
+        let n = self.trans.len();
+        let mut s = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n == self.trans.len(),
+                forall|t: int| 0 <= t < s ==> deterministic(#[trigger] self.trans[t]@),
+            decreases n - s,
+        ))]
+        while s < n {
+            let ts = &self.trans[s];
+            let mut k = 1;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    1 <= k,
+                    s < n,
+                    n == self.trans.len(),
+                    ts@ == self.trans[s as int]@,
+                    forall|j: int| 0 <= j && j + 1 < k && j + 1 < ts.len() ==> #[trigger] ts@[j].1
+                        < ts@[j + 1].0,
+                decreases ts.len() - k,
+            ))]
+            while k < ts.len() {
+                if ts[k].0 <= ts[k - 1].1 {
+                    proof! {
+                        let j = k - 1;
+                        assert(!(ts@[j].1 < ts@[j + 1].0));
+                        assert(!deterministic(self.trans[s as int]@));
+                    }
+                    return false;
+                }
+                k += 1;
+            }
+            s += 1;
+        }
+        true
+    }
+}
+
+/// Why no automaton was built: `TooComplex` is Lucene's refusal, `Unknown`
+/// no verdict (too large to build here, or over the work budget).
+#[verus_verify]
+enum Build {
+    TooComplex,
+    Unknown,
+}
+
+/// An automaton being built: states and transitions are added in any order,
+/// and `finish` normalizes it into an `Automaton`.
+#[verus_verify]
+struct Builder {
+    accept: Vec<bool>,
+    trans: Vec<Vec<Edge>>,
+}
+
+#[verus_verify]
+impl Builder {
+    #[verus_spec(r => ensures r.ok(), r.accept.len() == 0)]
+    fn new() -> Self {
+        Builder {
+            accept: Vec::new(),
+            trans: Vec::new(),
+        }
+    }
+
+    #[verus_spec(r =>
+        requires
+            self.ok(),
+        ensures
+            r == self.accept.len(),
+            r == self.trans.len(),
+    )]
+    fn len(&self) -> usize {
+        self.accept.len()
+    }
+
+    /// A new state, which neither accepts nor has a transition.
+    #[verus_spec(r =>
+        requires
+            old(self).ok(),
+        ensures
+            final(self).ok(),
+            r == old(self).accept.len(),
+            final(self).accept@ == old(self).accept@.push(false),
+            final(self).trans.len() == old(self).trans.len() + 1,
+            forall|s: int|
+                0 <= s < old(self).trans.len() ==> #[trigger] final(self).trans[s]@ == old(
+                    self,
+                ).trans[s]@,
+            final(self).trans[r as int]@.len() == 0,
+    )]
+    fn create_state(&mut self, work: &mut u64) -> usize {
+        spend(work, 1);
+        self.accept.push(false);
+        self.trans.push(Vec::new());
+        proof! {
+            let n = self.trans.len() as int;
+            assert forall|s: int| 0 <= s < n implies edges(#[trigger] self.trans[s]@, n) by {
+                if s < n - 1 {
+                    assert(edges(old(self).trans[s]@, n - 1));
+                }
+            }
+        }
+        self.accept.len() - 1
+    }
+
+    /// State `s` accepts exactly when `b`.
+    #[verus_spec(
+        requires
+            old(self).ok(),
+            s < old(self).accept.len(),
+        ensures
+            final(self).ok(),
+            final(self).accept@ == old(self).accept@.update(s as int, b),
+            final(self).trans@ == old(self).trans@,
+    )]
+    fn set_accept(&mut self, s: usize, b: bool) {
+        self.accept.set(s, b);
+    }
+
+    /// A transition from `from` to `to` on `min..=max`.
+    #[verus_spec(
+        requires
+            old(self).ok(),
+            from < old(self).trans.len(),
+            to < old(self).trans.len(),
+            min <= max <= MAX_CODE_POINT,
+        ensures
+            final(self).ok(),
+            final(self).accept@ == old(self).accept@,
+            final(self).trans.len() == old(self).trans.len(),
+            final(self).trans[from as int]@ == old(self).trans[from as int]@.push((min, max, to)),
+            forall|s: int|
+                0 <= s < old(self).trans.len() && s != from ==> #[trigger] final(self).trans[s]@
+                    == old(self).trans[s]@,
+    )]
+    fn add(&mut self, from: usize, to: usize, min: u32, max: u32, work: &mut u64) {
+        spend(work, 1);
+        self.trans[from].push((min, max, to));
+        proof! {
+            let n = self.trans.len() as int;
+            assert forall|s: int| 0 <= s < n implies edges(#[trigger] self.trans[s]@, n) by {
+                assert(edges(old(self).trans[s]@, n));
+            }
+        };
+    }
+
+    /// Lucene's `copy`: append `other`'s states and transitions.
+    #[verus_spec(
+        requires
+            old(self).ok(),
+        ensures
+            final(self).ok(),
+            final(self).accept.len() == old(self).accept.len() + other.accept.len(),
+    )]
+    fn copy_from(&mut self, other: &Automaton, work: &mut u64) {
+        proof! {
+            use_type_invariant(other);
+        }
+        let offset = self.len();
+        let n = other.len();
+        let mut s = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.ok(),
+                n == other.accept.len(),
+                n == other.trans.len(),
+                s <= n,
+                self.accept.len() == offset + s,
+            decreases n - s,
+        ))]
+        while s < n {
+            let t = self.create_state(work);
+            self.set_accept(t, other.accept[s]);
+            s += 1;
+        }
+        let mut s = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.ok(),
+                well_formed(other.accept@, other.trans@),
+                n == other.trans.len(),
+                self.accept.len() == offset + n,
+            decreases n - s,
+        ))]
+        while s < n {
+            let ts = &other.trans[s];
+            let mut k = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    self.ok(),
+                    s < n,
+                    ts@ == other.trans[s as int]@,
+                    edges(ts@, n as int),
+                    self.accept.len() == offset + n,
+                decreases ts.len() - k,
+            ))]
+            while k < ts.len() {
+                let (min, max, d) = ts[k];
+                proof! {
+                    assert(edge(ts@[k as int], n as int));
+                }
+                self.add(offset + s, offset + d, min, max, work);
+                k += 1;
+            }
+            s += 1;
+        }
+    }
+
+    /// Copy `dest`'s transitions (and acceptance) onto `source`.
+    #[verus_spec(
+        requires
+            old(self).ok(),
+            source < old(self).accept.len(),
+        ensures
+            final(self).ok(),
+            final(self).accept.len() == old(self).accept.len(),
+    )]
+    fn add_epsilon(&mut self, source: usize, dest: usize, work: &mut u64) {
+        if dest >= self.len() {
+            return;
+        }
+        let count = self.trans[dest].len();
+        proof_decl! { let ghost orig = self.trans[dest as int]@; }
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.ok(),
+                self.accept.len() == old(self).accept.len(),
+                source < self.accept.len(),
+                dest < self.accept.len(),
+                k <= count,
+                count == orig.len(),
+                self.trans[dest as int]@.len() >= count,
+                forall|j: int| 0 <= j < count ==> #[trigger] self.trans[dest as int]@[j] == orig[j],
+            decreases count - k,
+        ))]
+        while k < count {
+            let (min, max, d) = self.trans[dest][k];
+            proof! {
+                assert(edge(self.trans[dest as int]@[k as int], self.trans.len() as int));
+            }
+            self.add(source, d, min, max, work);
+            k += 1;
+        }
+        if self.accept[dest] {
+            self.set_accept(source, true);
+        }
+    }
+
+    /// The builder, or no verdict when it is larger than `MAX_STATES` or the
+    /// work is over budget.
+    #[verus_spec(r => ensures r matches Ok(b) ==> b == self)]
+    fn guard(self, work: u64) -> Result<Builder, Build> {
+        if self.accept.len() > MAX_STATES || over_budget(work) {
+            Err(Build::Unknown)
+        } else {
+            Ok(self)
+        }
+    }
+
+    /// The units of work `finish` counts: every transition, saturating.
+    fn transitions(&self) -> u64 {
+        let mut total = 0u64;
+        let mut s = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(decreases self.trans.len() - s))]
+        while s < self.trans.len() {
+            total = total.saturating_add(self.trans[s].len() as u64);
+            s += 1;
+        }
+        total
+    }
+
+    /// `finish` for states whose transitions are already `deterministic`:
+    /// the merge alone, which gives what `finish` gives on them (sorted by
+    /// their first code point and disjoint, two ranges to one state touch
+    /// only when next to each other), deterministic. A tiling stays one.
+    #[verus_spec(r =>
+        requires
+            self.ok(),
+            forall|s: int| 0 <= s < self.trans.len() ==> raw_det(#[trigger] self.trans[s]@,
+                self.trans.len() as int),
+        ensures
+            r.accept@ == self.accept@,
+            r.trans.len() == self.trans.len(),
+            r.is_det(),
+            (forall|s: int| 0 <= s < self.trans.len() ==> tiles(#[trigger] self.trans[s]@))
+                ==> r.is_total(),
+    )]
+    fn finish_det(self, work: &mut u64) -> Automaton {
+        spend(work, self.transitions());
+        proof_decl! { let ghost orig = self.trans@; }
+        let accept = self.accept;
+        let mut trans = self.trans;
+        let n = trans.len();
+        let mut s = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n == trans.len(),
+                n == accept.len(),
+                n == orig.len(),
+                forall|t: int| 0 <= t < n ==> raw_det(#[trigger] orig[t]@, n as int),
+                forall|t: int| s <= t < n ==> #[trigger] trans[t]@ == orig[t]@,
+                forall|t: int| 0 <= t < s ==> merged_det(orig[t]@, #[trigger] trans[t]@, n as int),
+            decreases n - s,
+        ))]
+        while s < n {
+            proof! {
+                assert(raw_det(orig[s as int]@, n as int));
+            }
+            proof_decl! { let ghost before = trans@; }
+            proof_with! { Ghost(n as int) }
+            let merged = merge_runs(&trans[s]);
+            trans.set(s, merged);
+            proof! {
+                assert forall|t: int| s < t < n implies #[trigger] trans[t]@ == orig[t]@ by {
+                    assert(trans[t]@ == before[t]@);
+                }
+                assert forall|t: int| 0 <= t < s + 1 implies merged_det(
+                    orig[t]@,
+                    #[trigger] trans[t]@,
+                    n as int,
+                ) by {
+                    if t < s {
+                        assert(trans[t]@ == before[t]@);
+                    }
+                }
+            }
+            s += 1;
+        }
+        proof! {
+            assert forall|t: int| 0 <= t < n implies edges(#[trigger] trans[t]@, n as int) by {
+                assert(merged_det(orig[t]@, trans[t]@, n as int));
+            }
+            assert forall|t: int| 0 <= t < n implies by_start(#[trigger] trans[t]@) by {
+                assert(merged_det(orig[t]@, trans[t]@, n as int));
+            }
+        }
+        let r = Automaton { accept, trans };
+        proof! {
+            assert forall|t: int| 0 <= t < n implies deterministic(#[trigger] r.trans[t]@) by {
+                assert(merged_det(orig[t]@, r.trans[t]@, n as int));
+            }
+            if forall|t: int| 0 <= t < n ==> tiles(#[trigger] orig[t]@) {
+                assert forall|t: int| 0 <= t < n implies tiles(#[trigger] r.trans[t]@) by {
+                    assert(merged_det(orig[t]@, r.trans[t]@, n as int));
+                    assert(tiles(orig[t]@));
+                }
+            }
+        }
+        r
+    }
+}
+
+/// `finish_state` for transitions already `deterministic`: touching ranges
+/// to the same state merged, nothing sorted. They stay deterministic, and a
+/// tiling stays one.
+#[verus_spec(r =>
+    with
+        Ghost(n): Ghost<int>
+    requires
+        raw_det(ts@, n),
+    ensures
+        merged_det(ts@, r@, n),
+)]
+fn merge_runs(ts: &[Edge]) -> Vec<Edge> {
+    let mut merged: Vec<Edge> = Vec::with_capacity(ts.len());
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            edges(ts@, n),
+            deterministic(ts@),
+            k <= ts.len(),
+            edges(merged@, n),
+            deterministic(merged@),
+            (merged.len() > 0) == (k > 0),
+            k > 0 ==> merged@[merged.len() - 1].1 == ts@[k - 1].1,
+            k > 0 ==> merged@[0].0 == ts@[0].0,
+            tiles(ts@) ==> forall|j: int| #![trigger merged@[j]] 0 <= j && j + 1 < merged.len()
+                ==> merged@[j + 1].0 == merged@[j].1 + 1,
+        decreases ts.len() - k,
+    ))]
+    while k < ts.len() {
+        let (min, max, d) = ts[k];
+        proof! {
+            assert(edge(ts@[k as int], n));
+            if k > 0 {
+                assert(ts@[k - 1].1 < ts@[k as int].0);
+            }
+        }
+        let last = merged.len();
+        let mut joined = false;
+        if last > 0 {
+            let (lmin, lmax, ld) = merged[last - 1];
+            if ld == d && min <= lmax + 1 {
+                merged.set(last - 1, (lmin, lmax.max(max), ld));
+                joined = true;
+            }
+        }
+        if !joined {
+            merged.push((min, max, d));
+            proof! {
+                if tiles(ts@) && k > 0 {
+                    assert(ts@[k as int].0 == ts@[k - 1].1 + 1);
+                }
+            };
+        }
+        k += 1;
+    }
+    proof! {
+        assert forall|j: int| 0 <= j < merged@.len() implies (#[trigger] merged@[j]).0
+            <= merged@[j].1 by {
+            assert(edge(merged@[j], n));
+        }
+        lemma_det_by_start(merged@);
+        if tiles(ts@) {
+            assert(merged@[merged.len() - 1].1 == MAX_CODE_POINT);
+        }
+    }
+    merged
+}
+
+/// A hash table, read as the map it is. Trusted (docs/internal/proofs.md):
+/// `std::collections::HashMap` finds what was stored under an equal key,
+/// and `len` is its number of keys. Hashed with foldhash, not SipHash: the
+/// keys are state numbers and sets of them, and the product and subset
+/// constructions look one up for every transition they build (#3565).
+#[verus_verify(external_body, reject_recursive_types(K), reject_recursive_types(V))]
+struct Table<K, V> {
+    map: foldhash::HashMap<K, V>,
+}
+
+#[verus_verify]
+impl<K: std::hash::Hash + Eq, V: Copy> Table<K, V> {
+    /// An empty table.
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r@ == Map::<K, V>::empty())]
+    fn new() -> Self {
+        Table {
+            map: foldhash::HashMap::default(),
+        }
+    }
+
+    /// The value stored under `k`, if any.
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == if self@.contains_key(*k) {
+                Some(self@[*k])
+            } else {
+                None::<V>
+            },
+    )]
+    fn get(&self, k: &K) -> Option<V> {
+        self.map.get(k).copied()
+    }
+
+    /// Store `v` under `k`.
+    #[verus_verify(external_body)]
+    #[verus_spec(ensures final(self)@ == old(self)@.insert(k, v))]
+    fn insert(&mut self, k: K, v: V) {
+        self.map.insert(k, v);
+    }
+}
+
+#[verus_verify]
+impl Table<Vec<usize>, usize> {
+    /// The value stored under the set `k`, if any: a look-up by slice,
+    /// which allocates no key.
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r matches Some(q) ==> exists|key: Vec<usize>|
+                #[trigger] self@.contains_key(key) && self@[key] == q,
+    )]
+    fn get_set(&self, k: &[usize]) -> Option<usize> {
+        self.map.get(k).copied()
+    }
+}
+
+/// `slice::binary_search` on a strictly increasing `v`: `Ok` where `x` is,
+/// or `Err` where it would go (the one index each gives).
+#[verus_spec(r =>
+    requires
+        ascending(v@),
+    ensures
+        r matches Ok(i) ==> i < v.len() && v@[i as int] == x,
+        r matches Err(i) ==> i <= v.len() && (forall|j: int| 0 <= j < i ==> #[trigger] v@[j] < x)
+            && (forall|j: int| i <= j < v.len() ==> #[trigger] v@[j] > x),
+)]
+fn search(v: &[usize], x: usize) -> Result<usize, usize> {
+    let mut lo = 0;
+    let mut hi = v.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            hi <= v.len(),
+            lo <= hi,
+            ascending(v@),
+            forall|j: int| 0 <= j < lo ==> #[trigger] v@[j] < x,
+            forall|j: int| hi <= j < v.len() ==> #[trigger] v@[j] > x,
+        decreases hi - lo,
+    ))]
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        match v[mid].cmp(&x) {
+            std::cmp::Ordering::Less => {
+                proof! {
+                    assert forall|j: int| 0 <= j < mid + 1 implies #[trigger] v@[j] < x by {
+                        if j < mid {
+                            assert(v@[j] < v@[mid as int]);
+                        }
+                    }
+                }
+                lo = mid + 1;
+            }
+            std::cmp::Ordering::Greater => {
+                proof! {
+                    assert forall|j: int| mid <= j < v.len() implies #[trigger] v@[j] > x by {
+                        if j > mid {
+                            assert(v@[mid as int] < v@[j]);
+                        }
+                    }
+                }
+                hi = mid;
+            }
+            std::cmp::Ordering::Equal => return Ok(mid),
+        }
+    }
+    Err(lo)
+}
+
+/// `remap_spec`, by binary search.
+#[verus_spec(r =>
+    requires
+        merge_set(c@),
+    ensures
+        r as int == remap_spec(c@, s as int),
+        r <= s,
+)]
+fn remap(c: &[usize], s: usize) -> usize {
+    match search(c, s) {
+        Ok(_i) => {
+            proof! {
+                let i = _i;
+                assert forall|j: int| 0 <= j < i implies #[trigger] c@[j] < s by {
+                    assert(c@[j] < c@[i as int]);
+                }
+                assert forall|j: int| i <= j < c.len() implies #[trigger] c@[j] >= s by {
+                    if j > i {
+                        assert(c@[i as int] < c@[j]);
+                    }
+                }
+                lemma_below(c@, s as int, i as int);
+                if i > 0 {
+                    assert(c@[0] < c@[i as int]);
+                }
+            }
+            c[0]
+        }
+        Err(i) => {
+            proof! {
+                lemma_below(c@, s as int, i as int);
+            }
+            if i <= 1 {
+                s
+            } else {
+                proof! {
+                    assert(c@[i - 1] < s);
+                    assert(i - 1 <= c@[i - 1]);
+                }
+                s - (i - 1)
+            }
+        }
+    }
+}
+
+#[verus_spec(r => ensures r.accept.len() == 0)]
+fn make_empty() -> Automaton {
+    Automaton::empty()
+}
+
+/// The automaton of the empty string: one accepting state.
+#[verus_spec(r => ensures r.accept.len() == 1)]
+fn make_empty_string(work: &mut u64) -> Automaton {
+    spend(work, 1);
+    let mut accept: Vec<bool> = Vec::new();
+    let mut trans: Vec<Vec<Edge>> = Vec::new();
+    accept.push(true);
+    trans.push(Vec::new());
+    proof! {
+        assert(edges(trans[0]@, 1));
+    }
+    Automaton { accept, trans }
+}
+
+/// One character of `ranges`; no verdict on a range the parser never
+/// makes (empty, or past the last code point).
+#[verus_verify]
+fn make_class(ranges: &[(u32, u32)], work: &mut u64) -> Built {
+    if ranges.is_empty() {
+        return Ok(make_empty());
+    }
+    let mut b = Builder::new();
+    let s1 = b.create_state(work);
+    let s2 = b.create_state(work);
+    b.set_accept(s2, true);
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b.ok(),
+            b.accept.len() == 2,
+            s1 == 0,
+            s2 == 1,
+        decreases ranges.len() - k,
+    ))]
+    while k < ranges.len() {
+        let (min, max) = ranges[k];
+        if min > max || max > MAX_CODE_POINT {
+            return Err(Build::Unknown);
+        }
+        b.add(s1, s2, min, max, work);
+        k += 1;
+    }
+    Ok(b.finish(work))
+}
+
+/// The string `s`; no verdict past `MAX_STATES` characters (the guard's
+/// verdict on it) or on a value past the last code point.
+#[verus_verify]
+fn make_string(s: &[u32], work: &mut u64) -> Built {
+    if s.len() >= MAX_STATES {
+        return Err(Build::Unknown);
+    }
+    let mut b = Builder::new();
+    let mut last = b.create_state(work);
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b.ok(),
+            b.accept.len() == k + 1,
+            last == k,
+            s.len() < MAX_STATES,
+        decreases s.len() - k,
+    ))]
+    while k < s.len() {
+        let c = s[k];
+        if c > MAX_CODE_POINT {
+            return Err(Build::Unknown);
+        }
+        let next = b.create_state(work);
+        b.add(last, next, c, c, work);
+        last = next;
+        k += 1;
+    }
+    b.set_accept(last, true);
+    Ok(b.finish(work))
+}
+
+/// Every string: one accepting state with a loop on every code point.
+#[verus_verify]
+fn make_any_string(work: &mut u64) -> Automaton {
+    let mut b = Builder::new();
+    let s = b.create_state(work);
+    b.set_accept(s, true);
+    b.add(s, s, MIN_CODE_POINT, MAX_CODE_POINT, work);
+    b.finish(work)
+}
+
+/// The states the initial state reaches.
+#[verus_spec(live => ensures live.len() == a.accept.len())]
+fn reachable_from_initial(a: &Automaton) -> Vec<bool> {
+    proof! {
+        use_type_invariant(a);
+    }
+    let n = a.len();
+    let mut live: Vec<bool> = vec![false; n];
+    if n == 0 {
+        return live;
+    }
+    let mut stack: Vec<usize> = Vec::with_capacity(1);
+    stack.push(0);
+    live.set(0, true);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            live.len() == n,
+            n == a.trans.len(),
+            n == a.accept.len(),
+            well_formed(a.accept@, a.trans@),
+            forall|j: int| 0 <= j < stack.len() ==> #[trigger] stack@[j] < n,
+        decreases n - trues(live@), stack.len(),
+    ))]
+    while let Some(s) = stack.pop() {
+        proof_decl! { let ghost t0 = trues(live@); }
+        proof_decl! { let ghost st0 = stack.len(); }
+        let ts = &a.trans[s];
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                live.len() == n,
+                ts@ == a.trans[s as int]@,
+                edges(ts@, n as int),
+                stack.len() >= st0,
+                trues(live@) >= t0 + (stack.len() - st0),
+                forall|j: int| 0 <= j < stack.len() ==> #[trigger] stack@[j] < n,
+            decreases ts.len() - k,
+        ))]
+        while k < ts.len() {
+            let d = ts[k].2;
+            proof! {
+                assert(edge(ts@[k as int], n as int));
+            }
+            if !live[d] {
+                proof! {
+                    lemma_trues_set(live@, d as int);
+                }
+                live.set(d, true);
+                stack.push(d);
+            }
+            k += 1;
+        }
+        proof! {
+            lemma_trues_bound(live@);
+        };
+    }
+    live
+}
+
+/// The states that reach an accepting state.
+#[expect(
+    clippy::too_many_lines,
+    reason = "three loops: the reverse edges, the accepting states, the walk back"
+)]
+#[verus_spec(live => ensures live.len() == a.accept.len())]
+fn reaching_accept(a: &Automaton) -> Vec<bool> {
+    proof! {
+        use_type_invariant(a);
+    }
+    let n = a.len();
+    let mut rev: Vec<Vec<usize>> = Vec::with_capacity(n);
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            rev.len() == s,
+            s <= n,
+            forall|d: int, j: int| 0 <= d < rev.len() && 0 <= j < rev[d]@.len() ==>
+                #[trigger] rev[d]@[j] < n,
+        decreases n - s,
+    ))]
+    while s < n {
+        rev.push(Vec::new());
+        s += 1;
+    }
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            rev.len() == n,
+            n == a.trans.len(),
+            n == a.accept.len(),
+            well_formed(a.accept@, a.trans@),
+            forall|d: int, j: int| 0 <= d < rev.len() && 0 <= j < rev[d]@.len() ==>
+                #[trigger] rev[d]@[j] < n,
+        decreases n - s,
+    ))]
+    while s < n {
+        let ts = &a.trans[s];
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                rev.len() == n,
+                s < n,
+                ts@ == a.trans[s as int]@,
+                edges(ts@, n as int),
+                forall|d: int, j: int| 0 <= d < rev.len() && 0 <= j < rev[d]@.len() ==>
+                    #[trigger] rev[d]@[j] < n,
+            decreases ts.len() - k,
+        ))]
+        while k < ts.len() {
+            let d = ts[k].2;
+            proof! {
+                assert(edge(ts@[k as int], n as int));
+            }
+            proof_decl! { let ghost before = rev@; }
+            rev[d].push(s);
+            proof! {
+                assert forall|e: int, j: int| 0 <= e < rev.len() && 0 <= j < rev[e]@.len() implies
+                    #[trigger] rev[e]@[j] < n by {
+                    if e != d {
+                        assert(rev[e]@ == before[e]@);
+                    } else if j < before[e]@.len() {
+                        assert(rev[e]@[j] == before[e]@[j]);
+                    }
+                }
+            }
+            k += 1;
+        }
+        s += 1;
+    }
+    let mut live = a.accept.clone();
+    let mut stack: Vec<usize> = Vec::new();
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == a.accept.len(),
+            forall|j: int| 0 <= j < stack.len() ==> #[trigger] stack@[j] < n,
+        decreases n - s,
+    ))]
+    while s < n {
+        if a.accept[s] {
+            stack.push(s);
+        }
+        s += 1;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            live.len() == n,
+            rev.len() == n,
+            forall|d: int, j: int| 0 <= d < rev.len() && 0 <= j < rev[d]@.len() ==>
+                #[trigger] rev[d]@[j] < n,
+            forall|j: int| 0 <= j < stack.len() ==> #[trigger] stack@[j] < n,
+        decreases n - trues(live@), stack.len(),
+    ))]
+    while let Some(s) = stack.pop() {
+        proof_decl! { let ghost t0 = trues(live@); }
+        proof_decl! { let ghost st0 = stack.len(); }
+        let ps = &rev[s];
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                live.len() == n,
+                ps@ == rev[s as int]@,
+                s < n,
+                rev.len() == n,
+                forall|d: int, j: int| 0 <= d < rev.len() && 0 <= j < rev[d]@.len() ==>
+                    #[trigger] rev[d]@[j] < n,
+                stack.len() >= st0,
+                trues(live@) >= t0 + (stack.len() - st0),
+                forall|j: int| 0 <= j < stack.len() ==> #[trigger] stack@[j] < n,
+            decreases ps.len() - k,
+        ))]
+        while k < ps.len() {
+            let p = ps[k];
+            proof! {
+                assert(rev[s as int]@[k as int] < n);
+            }
+            if !live[p] {
+                proof! {
+                    lemma_trues_set(live@, p as int);
+                }
+                live.set(p, true);
+                stack.push(p);
+            }
+            k += 1;
+        }
+        proof! {
+            lemma_trues_bound(live@);
+        };
+    }
+    live
+}
+
+/// `a` without the states the initial state does not reach or that reach
+/// no accepting state.
+#[verus_verify]
+fn remove_dead_states(a: Automaton, work: &mut u64) -> Automaton {
+    match live_states(&a) {
+        None => a,
+        Some(live) => keep_live(a, live, work),
+    }
+}
+
+/// Which states of `a` the initial state reaches and reach an accepting
+/// state, or `None` when every state does: what [`remove_dead_states`] keeps.
+/// It spends no work.
+#[verus_spec(r => ensures r matches Some(live) ==> live.len() == a.accept.len())]
+fn live_states(a: &Automaton) -> Option<Vec<bool>> {
+    proof! {
+        use_type_invariant(a);
+    }
+    let from = reachable_from_initial(a);
+    let to = reaching_accept(a);
+    let n = a.len();
+    let mut live: Vec<bool> = Vec::with_capacity(n);
+    let mut all = true;
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            live.len() == s,
+            s <= n,
+            from.len() == n,
+            to.len() == n,
+        decreases n - s,
+    ))]
+    while s < n {
+        let l = from[s] && to[s];
+        live.push(l);
+        if !l {
+            all = false;
+        }
+        s += 1;
+    }
+    if all { None } else { Some(live) }
+}
+
+/// The work [`keep_live`] spends on `a` and `live`: a state for each live
+/// state, and for each transition between two live states one unit to add it
+/// and one when `finish` counts it. Counting it spends nothing.
+#[verus_spec(requires live@.len() == a.accept.len())]
+fn keep_live_cost(a: &Automaton, live: &[bool]) -> u64 {
+    proof! {
+        use_type_invariant(a);
+    }
+    let n = a.len();
+    let mut cost = 0u64;
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == a.trans.len(),
+            live@.len() == n,
+            s <= n,
+            well_formed(a.accept@, a.trans@),
+        decreases n - s,
+    ))]
+    while s < n {
+        if live[s] {
+            cost = cost.saturating_add(1);
+            let ts = &a.trans[s];
+            let mut k = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    s < n,
+                    live@.len() == n,
+                    ts@ == a.trans[s as int]@,
+                    edges(ts@, n as int),
+                decreases ts.len() - k,
+            ))]
+            while k < ts.len() {
+                let (_, _, d) = ts[k];
+                proof! {
+                    assert(edge(ts@[k as int], n as int));
+                }
+                if live[d] {
+                    cost = cost.saturating_add(2);
+                }
+                k += 1;
+            }
+        }
+        s += 1;
+    }
+    cost
+}
+
+/// `a` with only the states `live` marks, renumbered in order.
+#[verus_spec(requires live.len() == a.accept.len())]
+fn keep_live(a: Automaton, live: Vec<bool>, work: &mut u64) -> Automaton {
+    proof! {
+        use_type_invariant(&a);
+    }
+    let n = a.len();
+    let mut map: Vec<usize> = vec![usize::MAX; n];
+    let mut out = Builder::new();
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            out.ok(),
+            map.len() == n,
+            live.len() == n,
+            n == a.accept.len(),
+            s <= n,
+            forall|t: int| 0 <= t < s && live[t] ==> #[trigger] map[t] < out.accept.len(),
+        decreases n - s,
+    ))]
+    while s < n {
+        if live[s] {
+            let t = out.create_state(work);
+            map.set(s, t);
+            out.set_accept(t, a.accept[s]);
+        }
+        s += 1;
+    }
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            out.ok(),
+            map.len() == n,
+            live.len() == n,
+            n == a.trans.len(),
+            well_formed(a.accept@, a.trans@),
+            forall|t: int| 0 <= t < n && live[t] ==> #[trigger] map[t] < out.accept.len(),
+        decreases n - s,
+    ))]
+    while s < n {
+        if live[s] {
+            let ts = &a.trans[s];
+            let mut k = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    out.ok(),
+                    s < n,
+                    live[s as int],
+                    map.len() == n,
+                    live.len() == n,
+                    ts@ == a.trans[s as int]@,
+                    edges(ts@, n as int),
+                    forall|t: int| 0 <= t < n && live[t] ==> #[trigger] map[t] < out.accept.len(),
+                decreases ts.len() - k,
+            ))]
+            while k < ts.len() {
+                let (min, max, d) = ts[k];
+                proof! {
+                    assert(edge(ts@[k as int], n as int));
+                }
+                if live[d] {
+                    out.add(map[s], map[d], min, max, work);
+                }
+                k += 1;
+            }
+        }
+        s += 1;
+    }
+    out.finish(work)
+}
+
+/// Lucene's `mergeAcceptStatesWithNoTransition`: the accepting states with
+/// no transition become one.
+#[verus_verify]
+fn merge_accept_states_with_no_transition(a: Automaton, work: &mut u64) -> Automaton {
+    proof! {
+        use_type_invariant(&a);
+    }
+    let n = a.len();
+    let mut combined: Vec<usize> = Vec::new();
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == a.accept.len(),
+            n == a.trans.len(),
+            s <= n,
+            combined.len() <= s,
+            ascending(combined@),
+            forall|j: int| 0 <= j < combined.len() ==> j <= #[trigger] combined@[j] < s,
+        decreases n - s,
+    ))]
+    while s < n {
+        if a.accept[s] && a.trans[s].is_empty() {
+            combined.push(s);
+            proof! {
+                assert forall|j: int, k: int| #![trigger combined@[j], combined@[k]]
+                    0 <= j < k < combined.len() implies combined@[j] < combined@[k] by {
+                    if k == combined.len() - 1 {
+                        assert(combined@[j] < s);
+                    }
+                }
+            };
+        }
+        s += 1;
+    }
+    if combined.len() <= 1 {
+        return a;
+    }
+    let mut out = Builder::new();
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            out.ok(),
+            merge_set(combined@),
+            n == a.accept.len(),
+            s <= n,
+            forall|t: int| 0 <= t < s ==> #[trigger] remap_spec(combined@, t) < out.accept.len(),
+        decreases n - s,
+    ))]
+    while s < n {
+        let r = remap(&combined, s);
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                out.ok(),
+                forall|t: int| 0 <= t < s ==> #[trigger] remap_spec(combined@, t) <
+                    out.accept.len(),
+            decreases r + 1 - out.accept.len(),
+        ))]
+        while out.len() <= r {
+            out.create_state(work);
+        }
+        if a.accept[s] {
+            out.set_accept(r, true);
+        }
+        s += 1;
+    }
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            out.ok(),
+            merge_set(combined@),
+            n == a.trans.len(),
+            well_formed(a.accept@, a.trans@),
+            forall|t: int| 0 <= t < n ==> #[trigger] remap_spec(combined@, t) < out.accept.len(),
+        decreases n - s,
+    ))]
+    while s < n {
+        let ts = &a.trans[s];
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                out.ok(),
+                s < n,
+                merge_set(combined@),
+                ts@ == a.trans[s as int]@,
+                edges(ts@, n as int),
+                forall|t: int| 0 <= t < n ==> #[trigger] remap_spec(combined@, t) <
+                    out.accept.len(),
+            decreases ts.len() - k,
+        ))]
+        while k < ts.len() {
+            let (min, max, d) = ts[k];
+            proof! {
+                assert(edge(ts@[k as int], n as int));
+            }
+            let from = remap(&combined, s);
+            let to = remap(&combined, d);
+            out.add(from, to, min, max, work);
+            k += 1;
+        }
+        s += 1;
+    }
+    out.finish(work)
+}
+
+#[verus_verify]
+fn is_empty_language(a: &Automaton) -> bool {
+    proof! {
+        use_type_invariant(a);
+    }
+    let from = reachable_from_initial(a);
+    let n = a.len();
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from.len() == n,
+            n == a.accept.len(),
+        decreases n - s,
+    ))]
+    while s < n {
+        if from[s] && a.accept[s] {
+            return false;
+        }
+        s += 1;
+    }
+    true
+}
+
+/// The initial state accepts and loops on every code point, alone.
+#[verus_verify]
+fn is_total(a: &Automaton) -> bool {
+    proof! {
+        use_type_invariant(a);
+    }
+    if a.len() == 0 || !a.accept[0] || a.trans[0].len() != 1 {
+        return false;
+    }
+    let (min, max, d) = a.trans[0][0];
+    min == MIN_CODE_POINT && max == MAX_CODE_POINT && d == 0
+}
+
+/// Lucene's `getSingleton`: the automaton accepts exactly one string.
+#[verus_verify]
+fn is_singleton(a: &Automaton) -> bool {
+    proof! {
+        use_type_invariant(a);
+    }
+    let n = a.len();
+    if n == 0 {
+        return false;
+    }
+    let mut visited: Vec<bool> = vec![false; n];
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            visited.len() == n,
+            n == a.trans.len(),
+            n == a.accept.len(),
+            well_formed(a.accept@, a.trans@),
+            s < n,
+            !visited[s as int],
+        decreases n - trues(visited@),
+    ))]
+    loop {
+        proof! {
+            lemma_trues_set(visited@, s as int);
+            lemma_trues_bound(visited@.update(s as int, true));
+        }
+        visited.set(s, true);
+        if !a.accept[s] {
+            let ts = &a.trans[s];
+            if ts.len() == 1 {
+                let (min, max, d) = ts[0];
+                proof! {
+                    assert(edge(ts@[0], n as int));
+                }
+                if min == max && !visited[d] {
+                    s = d;
+                    continue;
+                }
+            }
+        } else if a.trans[s].is_empty() {
+            return true;
+        }
+        return false;
+    }
+}
+
+/// Lucene 9's recursion limit in `isFinite`.
+#[verus_verify]
+const MAX_RECURSION_LEVEL: usize = 1000;
+
+/// Lucene 9's recursive `isFinite` walks transitions depth first, in label
+/// order, and throws past 1000 levels unless it finds a cycle first.
+#[verus_verify]
+fn finite_check_overflows(a: &Automaton) -> bool {
+    proof! {
+        use_type_invariant(a);
+    }
+    let n = a.len();
+    if n == 0 {
+        return false;
+    }
+    let mut path: Vec<bool> = vec![false; n];
+    let mut visited: Vec<bool> = vec![false; n];
+    // (state, next transition index); the level is the stack depth - 1.
+    let mut stack: Vec<(usize, usize)> = Vec::with_capacity(1);
+    stack.push((0, 0));
+    path.set(0, true);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == a.trans.len(),
+            n == a.accept.len(),
+            well_formed(a.accept@, a.trans@),
+            path.len() == n,
+            visited.len() == n,
+            walk(a, stack@, path@, visited@),
+        decreases n - trues(visited@), n - trues(path@), left(a, stack@),
+    ))]
+    loop {
+        if stack.is_empty() {
+            break;
+        }
+        let top = stack.len() - 1;
+        let (state, next) = stack[top];
+        proof! {
+            lemma_trues_bound(visited@);
+            lemma_trues_bound(path@);
+        }
+        if next < a.trans[state].len() {
+            let d = a.trans[state][next].2;
+            proof! {
+                assert(edge(a.trans[state as int]@[next as int], n as int));
+            }
+            stack.set(top, (state, next + 1));
+            if path[d] {
+                return false; // a cycle: infinite, no overflow
+            }
+            if !visited[d] {
+                if stack.len() > MAX_RECURSION_LEVEL {
+                    return true;
+                }
+                proof! {
+                    lemma_trues_set(path@, d as int);
+                }
+                path.set(d, true);
+                stack.push((d, 0));
+                proof! {
+                    lemma_trues_bound(path@);
+                    let st = stack@;
+                    assert forall|j: int, k: int| #![trigger st[j], st[k]] 0 <= j < k < st.len()
+                        implies st[j].0 != st[k].0 by {
+                        if k == st.len() - 1 {
+                            assert(path[st[j].0 as int]);
+                        }
+                    }
+                };
+            }
+        } else {
+            proof! {
+                lemma_trues_set(visited@, state as int);
+            }
+            path.set(state, false);
+            visited.set(state, true);
+            proof_decl! { let ghost before = stack@; }
+            stack.pop();
+            proof! {
+                lemma_trues_bound(visited@);
+                let st = stack@;
+                assert forall|j: int| 0 <= j < st.len() implies path[(#[trigger] st[j]).0 as int]
+                    by {
+                    assert(before[j] == st[j]);
+                    assert(st[j].0 != state);
+                }
+            };
+        }
+    }
+    false
+}
+
+/// How many states `list` has together, or `None` past `MAX_STATES`.
+#[verus_spec(r =>
+    ensures
+        r matches Some(t) ==> t == states(list@, list@.len() as int) && t <= MAX_STATES,
+)]
+fn total_states(list: &[Automaton]) -> Option<usize> {
+    let mut total = 0usize;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= list.len(),
+            total == states(list@, i as int),
+            total <= MAX_STATES,
+        decreases list.len() - i,
+    ))]
+    while i < list.len() {
+        let n = list[i].len();
+        if n > MAX_STATES - total {
+            return None;
+        }
+        total += n;
+        i += 1;
+    }
+    Some(total)
+}
+
+/// Lucene's `concatenate` on `result`, which holds `list`'s states one
+/// after another: each automaton's transitions, and from each accepting
+/// state those of the next automata's initial states, through every one
+/// that accepts the empty string. False when the work is over budget.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Lucene's `concatenate` loops, each with the invariants that keep its offsets in range"
+)]
+#[verus_spec(ok =>
+    requires
+        old(result).ok(),
+        old(result).accept.len() == states(list@, list@.len() as int),
+        forall|j: int| 0 <= j < list.len() ==> (#[trigger] list@[j]).accept.len() > 0,
+    ensures
+        final(result).ok(),
+        final(result).accept.len() == old(result).accept.len(),
+)]
+fn link(list: &[Automaton], result: &mut Builder, work: &mut u64) -> bool {
+    let m = list.len();
+    proof_decl! { let ghost total = result.accept.len(); }
+    let mut offset: usize = 0;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            result.ok(),
+            result.accept.len() == total,
+            total == old(result).accept.len(),
+            total == states(list@, m as int),
+            m == list.len(),
+            i <= m,
+            offset == states(list@, i as int),
+            forall|j: int| 0 <= j < m ==> (#[trigger] list@[j]).accept.len() > 0,
+        decreases m - i,
+    ))]
+    while i < m {
+        if over_budget(*work) {
+            return false;
+        }
+        let a: &Automaton = &list[i];
+        proof! {
+            use_type_invariant(a);
+            lemma_states_mono(list@, i + 1, m as int);
+        }
+        let n = a.len();
+        let mut s = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                result.ok(),
+                result.accept.len() == total,
+                total == states(list@, m as int),
+                m == list.len(),
+                i < m,
+                *a == list@[i as int],
+                n == a.accept.len(),
+                n == a.trans.len(),
+                well_formed(a.accept@, a.trans@),
+                offset + n == states(list@, i + 1),
+                states(list@, i + 1) <= total,
+                forall|j: int| 0 <= j < m ==> (#[trigger] list@[j]).accept.len() > 0,
+            decreases n - s,
+        ))]
+        while s < n {
+            let ts = &a.trans[s];
+            let mut k = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    result.ok(),
+                    result.accept.len() == total,
+                    s < n,
+                    ts@ == a.trans[s as int]@,
+                    edges(ts@, n as int),
+                    offset + n <= total,
+                decreases ts.len() - k,
+            ))]
+            while k < ts.len() {
+                let (min, max, d) = ts[k];
+                proof! {
+                    assert(edge(ts@[k as int], n as int));
+                }
+                result.add(offset + s, offset + d, min, max, work);
+                k += 1;
+            }
+            if a.accept[s] {
+                let mut upto = i + 1;
+                let mut follow_offset = offset;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        result.ok(),
+                        result.accept.len() == total,
+                        total == states(list@, m as int),
+                        m == list.len(),
+                        i < upto <= m,
+                        s < n,
+                        offset + n <= total,
+                        follow_offset + n == states(list@, upto as int),
+                        forall|j: int| 0 <= j < m ==> (#[trigger] list@[j]).accept.len() > 0,
+                    decreases m - upto,
+                ))]
+                loop {
+                    if upto >= m {
+                        result.set_accept(offset + s, true);
+                        break;
+                    }
+                    let f: &Automaton = &list[upto];
+                    proof! {
+                        use_type_invariant(f);
+                        lemma_states_mono(list@, upto + 1, m as int);
+                        assert(f.accept.len() > 0);
+                    }
+                    let fs = &f.trans[0];
+                    let mut k = 0;
+                    #[cfg_attr(verus_keep_ghost, verus_spec(
+                        invariant
+                            result.ok(),
+                            result.accept.len() == total,
+                            s < n,
+                            offset + n <= total,
+                            fs@ == f.trans[0]@,
+                            edges(fs@, f.accept.len() as int),
+                            follow_offset + n + f.accept.len() <= total,
+                        decreases fs.len() - k,
+                    ))]
+                    while k < fs.len() {
+                        let (min, max, d) = fs[k];
+                        proof! {
+                            assert(edge(fs@[k as int], f.accept.len() as int));
+                        }
+                        result.add(offset + s, follow_offset + n + d, min, max, work);
+                        k += 1;
+                    }
+                    if f.accept[0] {
+                        follow_offset += f.len();
+                        upto += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            s += 1;
+        }
+        offset += n;
+        i += 1;
+    }
+    true
+}
+
+/// Lucene 10's `concatenate`.
+#[verus_verify]
+fn concatenate(list: &[Automaton], work: &mut u64) -> Built {
+    let m = list.len();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            m == list.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] list@[j]).accept.len() > 0,
+        decreases m - i,
+    ))]
+    while i < m {
+        if list[i].len() == 0 {
+            return Ok(make_empty());
+        }
+        i += 1;
+    }
+    let Some(total) = total_states(list) else {
+        return Err(Build::Unknown);
+    };
+    let mut result = Builder::new();
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            result.ok(),
+            result.accept.len() == s,
+            s <= total,
+        decreases total - s,
+    ))]
+    while s < total {
+        result.create_state(work);
+        s += 1;
+    }
+    if !link(list, &mut result, work) {
+        return Err(Build::Unknown);
+    }
+    if result.len() == 0 {
+        result.create_state(work);
+    }
+    Ok(remove_dead_states(result.finish(work), work))
+}
+
+/// Lucene 9's `concatenate`: an empty operand ends it with the states made
+/// so far, and dead states stay.
+#[verus_verify]
+fn concatenate_9(list: &[Automaton], work: &mut u64) -> Built {
+    if total_states(list).is_none() {
+        return Err(Build::Unknown);
+    }
+    let m = list.len();
+    let mut result = Builder::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            result.ok(),
+            m == list.len(),
+            i <= m,
+            result.accept.len() == states(list@, i as int),
+            forall|j: int| 0 <= j < i ==> (#[trigger] list@[j]).accept.len() > 0,
+        decreases m - i,
+    ))]
+    while i < m {
+        let n = list[i].len();
+        if n == 0 {
+            return Ok(result.finish(work));
+        }
+        let mut s = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                result.ok(),
+                result.accept.len() == states(list@, i as int) + s,
+                s <= n,
+            decreases n - s,
+        ))]
+        while s < n {
+            result.create_state(work);
+            s += 1;
+        }
+        i += 1;
+    }
+    if !link(list, &mut result, work) {
+        return Err(Build::Unknown);
+    }
+    if result.len() == 0 {
+        result.create_state(work);
+    }
+    Ok(result.finish(work))
+}
+
+/// Lucene's `union` before it is finished: a new initial state with each
+/// operand's initial transitions.
+#[verus_spec(r => ensures r.ok())]
+fn union_nfa(list: &[Automaton], work: &mut u64) -> Builder {
+    let mut result = Builder::new();
+    result.create_state(work);
+    let m = list.len();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            result.ok(),
+            m == list.len(),
+            i <= m,
+            result.accept.len() == 1 + states(list@, i as int),
+        decreases m - i,
+    ))]
+    while i < m {
+        result.copy_from(&list[i], work);
+        i += 1;
+    }
+    let mut offset: usize = 1;
+    let mut i = 0;
+    proof! {
+        lemma_states_mono(list@, 0, m as int);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            result.ok(),
+            m == list.len(),
+            i <= m,
+            result.accept.len() == 1 + states(list@, m as int),
+            states(list@, m as int) >= 0,
+            offset == 1 + states(list@, i as int),
+        decreases m - i,
+    ))]
+    while i < m {
+        let n = list[i].len();
+        if n != 0 {
+            result.add_epsilon(0, offset, work);
+            proof! {
+                lemma_states_mono(list@, i + 1, m as int);
+            }
+            offset += n;
+        }
+        i += 1;
+    }
+    result
+}
+
+/// Lucene 10's `union`.
+#[verus_verify]
+fn union(list: &[Automaton], work: &mut u64) -> Built {
+    let result = union_nfa(list, work).guard(*work)?.finish(work);
+    Ok(merge_accept_states_with_no_transition(
+        remove_dead_states(result, work),
+        work,
+    ))
+}
+
+/// Lucene 9's `union`.
+#[verus_verify]
+fn union_9(list: &[Automaton], work: &mut u64) -> Built {
+    let result = union_nfa(list, work).guard(*work)?.finish(work);
+    Ok(remove_dead_states(result, work))
+}
+
+/// Some transition of `a` goes to its initial state.
+#[verus_verify]
+fn to_initial(a: &Automaton) -> bool {
+    let n = a.trans.len();
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant n == a.trans.len(), decreases n - s))]
+    while s < n {
+        let ts = &a.trans[s];
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(decreases ts.len() - k))]
+        while k < ts.len() {
+            if ts[k].2 == 0 {
+                return true;
+            }
+            k += 1;
+        }
+        s += 1;
+    }
+    false
+}
+
+/// Lucene 10's `optional`.
+#[verus_verify]
+fn optional(a: Automaton, work: &mut u64) -> Automaton {
+    proof! {
+        use_type_invariant(&a);
+    }
+    if a.len() > 0 && a.accept[0] {
+        return a;
+    }
+    if !to_initial(&a) {
+        let mut result = a;
+        if result.len() == 0 {
+            result = result.with_state(work);
+        }
+        proof! {
+            use_type_invariant(&result);
+        }
+        return result.with_accept(0, true);
+    }
+    let mut result = Builder::new();
+    result.create_state(work);
+    result.set_accept(0, true);
+    result.copy_from(&a, work);
+    result.add_epsilon(0, 1, work);
+    result.finish(work)
+}
+
+/// Lucene 9's `optional`.
+#[verus_verify]
+fn optional_9(a: Automaton, work: &mut u64) -> Automaton {
+    let mut result = Builder::new();
+    result.create_state(work);
+    result.set_accept(0, true);
+    if a.len() > 0 {
+        result.copy_from(&a, work);
+        result.add_epsilon(0, 1, work);
+    }
+    result.finish(work)
+}
+
+/// How many states accept.
+#[verus_verify]
+fn accepting(a: &Automaton) -> usize {
+    let n = a.accept.len();
+    let mut count = 0usize;
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == a.accept.len(),
+            count <= s,
+            s <= n,
+        decreases n - s,
+    ))]
+    while s < n {
+        if a.accept[s] {
+            count += 1;
+        }
+        s += 1;
+    }
+    count
+}
+
+/// Lucene 10's `repeat` (`*`).
+#[verus_verify]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Lucene's `repeat` loops, each with the invariants that keep its state map in range"
+)]
+fn repeat_star(a: Automaton, work: &mut u64) -> Automaton {
+    proof! {
+        use_type_invariant(&a);
+    }
+    let n = a.len();
+    if n == 0 {
+        return a;
+    }
+    if a.accept[0] && accepting(&a) == 1 {
+        return a;
+    }
+    let mut b = Builder::new();
+    b.create_state(work);
+    b.set_accept(0, true);
+    let mut map: Vec<usize> = vec![0usize; n];
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b.ok(),
+            b.accept.len() >= 1,
+            map.len() == n,
+            n == a.accept.len(),
+            n == a.trans.len(),
+            forall|t: int| 0 <= t < n ==> #[trigger] map[t] < b.accept.len(),
+        decreases n - s,
+    ))]
+    while s < n {
+        if !a.accept[s] {
+            let t = b.create_state(work);
+            map.set(s, t);
+        } else if a.trans[s].is_empty() {
+            map.set(s, 0);
+        } else {
+            let t = b.create_state(work);
+            map.set(s, t);
+            b.set_accept(t, true);
+        }
+        s += 1;
+    }
+    proof_decl! { let ghost size = b.accept.len(); }
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b.ok(),
+            b.accept.len() == size,
+            map.len() == n,
+            n == a.trans.len(),
+            well_formed(a.accept@, a.trans@),
+            forall|t: int| 0 <= t < n ==> #[trigger] map[t] < size,
+        decreases n - s,
+    ))]
+    while s < n {
+        let ts = &a.trans[s];
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                b.ok(),
+                b.accept.len() == size,
+                s < n,
+                map.len() == n,
+                ts@ == a.trans[s as int]@,
+                edges(ts@, n as int),
+                forall|t: int| 0 <= t < n ==> #[trigger] map[t] < size,
+            decreases ts.len() - k,
+        ))]
+        while k < ts.len() {
+            let (min, max, d) = ts[k];
+            proof! {
+                assert(edge(ts@[k as int], n as int));
+            }
+            b.add(map[s], map[d], min, max, work);
+            k += 1;
+        }
+        s += 1;
+    }
+    let first = &a.trans[0];
+    proof! {
+        assert(edges(first@, n as int));
+    }
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b.ok(),
+            b.accept.len() == size,
+            size >= 1,
+            map.len() == n,
+            edges(first@, n as int),
+            forall|t: int| 0 <= t < n ==> #[trigger] map[t] < size,
+        decreases first.len() - k,
+    ))]
+    while k < first.len() {
+        let (min, max, d) = first[k];
+        proof! {
+            assert(edge(first@[k as int], n as int));
+        }
+        b.add(0, map[d], min, max, work);
+        k += 1;
+    }
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b.ok(),
+            b.accept.len() == size,
+            map.len() == n,
+            n == a.accept.len(),
+            edges(first@, n as int),
+            forall|t: int| 0 <= t < n ==> #[trigger] map[t] < size,
+        decreases n - s,
+    ))]
+    while s < n {
+        if a.accept[s] && map[s] != 0 {
+            let mut k = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    b.ok(),
+                    b.accept.len() == size,
+                    s < n,
+                    map.len() == n,
+                    edges(first@, n as int),
+                    forall|t: int| 0 <= t < n ==> #[trigger] map[t] < size,
+                decreases first.len() - k,
+            ))]
+            while k < first.len() {
+                let (min, max, d) = first[k];
+                proof! {
+                    assert(edge(first@[k as int], n as int));
+                }
+                b.add(map[s], map[d], min, max, work);
+                k += 1;
+            }
+        }
+        s += 1;
+    }
+    remove_dead_states(b.finish(work), work)
+}
+
+/// Lucene 9's `repeat` (`*`).
+#[verus_verify]
+fn repeat_star_9(a: Automaton, work: &mut u64) -> Automaton {
+    proof! {
+        use_type_invariant(&a);
+    }
+    let n = a.len();
+    if n == 0 {
+        return a;
+    }
+    let mut b = Builder::new();
+    b.create_state(work);
+    b.set_accept(0, true);
+    b.copy_from(&a, work);
+    let first = &a.trans[0];
+    proof! {
+        assert(edges(first@, n as int));
+    }
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b.ok(),
+            b.accept.len() == n + 1,
+            edges(first@, n as int),
+        decreases first.len() - k,
+    ))]
+    while k < first.len() {
+        let (min, max, d) = first[k];
+        proof! {
+            assert(edge(first@[k as int], n as int));
+        }
+        b.add(0, d + 1, min, max, work);
+        k += 1;
+    }
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b.ok(),
+            b.accept.len() == n + 1,
+            n == a.accept.len(),
+            edges(first@, n as int),
+        decreases n - s,
+    ))]
+    while s < n {
+        if a.accept[s] {
+            let mut k = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    b.ok(),
+                    b.accept.len() == n + 1,
+                    s < n,
+                    edges(first@, n as int),
+                decreases first.len() - k,
+            ))]
+            while k < first.len() {
+                let (min, max, d) = first[k];
+                proof! {
+                    assert(edge(first@[k as int], n as int));
+                }
+                b.add(s + 1, d + 1, min, max, work);
+                k += 1;
+            }
+        }
+        s += 1;
+    }
+    b.finish(work)
+}
+
+/// `count` copies of `a`, the allocations `vec![a.clone(); count]` makes.
+#[verus_spec(r =>
+    ensures
+        r.len() == count,
+        forall|j: int| 0 <= j < count ==> (#[trigger] r@[j]).accept@ == a.accept@,
+)]
+fn copies(a: &Automaton, count: usize) -> Vec<Automaton> {
+    let mut list: Vec<Automaton> = Vec::with_capacity(count);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            list.len() == i,
+            i <= count,
+            forall|j: int| 0 <= j < i ==> (#[trigger] list@[j]).accept@ == a.accept@,
+        decreases count - i,
+    ))]
+    while i < count {
+        list.push(a.copy());
+        i += 1;
+    }
+    list
+}
+
+/// `a`'s states (at least one) times `count`, saturating.
+#[verus_verify]
+fn repeat_size(a: &Automaton, count: u32) -> usize {
+    let n = a.len();
+    let size = if n > 1 { n } else { 1 };
+    (count as usize).saturating_mul(size)
+}
+
+/// Lucene 10's `repeat(a, count)` (`{count,}`).
+#[verus_verify]
+fn repeat_min(a: Automaton, count: u32, work: &mut u64) -> Built {
+    if count == 0 {
+        return Ok(repeat_star(a, work));
+    }
+    if repeat_size(&a, count) > MAX_STATES {
+        return Err(Build::Unknown);
+    }
+    let mut list = copies(&a, count as usize);
+    list.push(repeat_star(a, work));
+    concatenate(&list, work)
+}
+
+/// Lucene 9's `repeat(a, count)` (`{count,}`).
+#[verus_verify]
+fn repeat_min_9(a: Automaton, count: u32, work: &mut u64) -> Built {
+    if count == 0 {
+        return Ok(repeat_star_9(a, work));
+    }
+    if repeat_size(&a, count) > MAX_STATES {
+        return Err(Build::Unknown);
+    }
+    let mut list = copies(&a, count as usize);
+    list.push(repeat_star_9(a, work));
+    concatenate_9(&list, work)
+}
+
+/// Lucene's `repeat(a, min, max)` after its first `min` copies `b`: each of
+/// the `max - min` more copies of `a` follows the accepting states before
+/// it.
+#[verus_spec(r => ensures r.ok())]
+fn repeat_tail(a: &Automaton, b: &Automaton, min: u32, max: u32, work: &mut u64) -> Builder {
+    proof! {
+        use_type_invariant(a);
+        use_type_invariant(b);
+    }
+    let mut prev_accept: Vec<usize> = Vec::new();
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            forall|j: int| 0 <= j < prev_accept.len() ==> #[trigger] prev_accept@[j] <
+                b.accept.len(),
+        decreases b.accept.len() - s,
+    ))]
+    while s < b.accept.len() {
+        if b.accept[s] {
+            prev_accept.push(s);
+        }
+        s += 1;
+    }
+    let mut builder = Builder::new();
+    builder.copy_from(b, work);
+    let mut i = min;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            builder.ok(),
+            forall|j: int| 0 <= j < prev_accept.len() ==> #[trigger] prev_accept@[j] <
+                builder.accept.len(),
+        decreases max - i,
+    ))]
+    while i < max {
+        let n = builder.len();
+        builder.copy_from(a, work);
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                builder.ok(),
+                builder.accept.len() == n + a.accept.len(),
+                forall|j: int| 0 <= j < prev_accept.len() ==> #[trigger] prev_accept@[j] < n,
+            decreases prev_accept.len() - j,
+        ))]
+        while j < prev_accept.len() {
+            builder.add_epsilon(prev_accept[j], n, work);
+            j += 1;
+        }
+        prev_accept = Vec::new();
+        let mut s = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                builder.accept.len() == n + a.accept.len(),
+                forall|j: int| 0 <= j < prev_accept.len() ==> #[trigger] prev_accept@[j] <
+                    builder.accept.len(),
+            decreases a.accept.len() - s,
+        ))]
+        while s < a.accept.len() {
+            if a.accept[s] {
+                prev_accept.push(s + n);
+            }
+            s += 1;
+        }
+        i += 1;
+    }
+    builder
+}
+
+/// Lucene 10's `repeat(a, min, max)` (`{min,max}`).
+#[verus_verify]
+fn repeat_min_max(a: Automaton, min: u32, max: u32, work: &mut u64) -> Built {
+    if min > max {
+        return Ok(make_empty());
+    }
+    if repeat_size(&a, max) > MAX_STATES {
+        return Err(Build::Unknown);
+    }
+    let b = if min == 0 {
+        make_empty_string(work)
+    } else if min == 1 {
+        a.copy()
+    } else {
+        concatenate(&copies(&a, min as usize), work)?
+    };
+    let builder = repeat_tail(&a, &b, min, max, work);
+    Ok(remove_dead_states(builder.finish(work), work))
+}
+
+/// Lucene 9's `repeat(a, min, max)` (`{min,max}`).
+#[verus_verify]
+fn repeat_min_max_9(a: Automaton, min: u32, max: u32, work: &mut u64) -> Built {
+    if min > max {
+        return Ok(make_empty());
+    }
+    if repeat_size(&a, max) > MAX_STATES {
+        return Err(Build::Unknown);
+    }
+    let b = if min == 0 {
+        make_empty_string(work)
+    } else if min == 1 {
+        a.copy()
+    } else {
+        concatenate_9(&copies(&a, min as usize), work)?
+    };
+    let builder = repeat_tail(&a, &b, min, max, work);
+    Ok(builder.finish(work))
+}
+
+/// Lucene's `totalize`: a dead state that loops on every code point, and a
+/// transition to it on each code point a state has none for. Each state's
+/// transitions then `tiles` the code points (#2648).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the tiling invariant of each state's loop, as `totalize`'s proof needs it"
+)]
+#[verus_spec(r =>
+    requires
+        a.is_det(),
+    ensures
+        r.is_det(),
+        r.is_total(),
+        r.accept.len() == a.accept.len() + 1,
+)]
+fn totalize(a: &Automaton, work: &mut u64) -> Automaton {
+    proof! {
+        use_type_invariant(a);
+    }
+    let n = a.len();
+    let mut result = Builder::new();
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            result.ok(),
+            result.accept.len() == s,
+            s <= n,
+            n == a.accept.len(),
+            forall|t: int| 0 <= t < s ==> (#[trigger] result.trans[t]@).len() == 0,
+        decreases n - s,
+    ))]
+    while s < n {
+        let t = result.create_state(work);
+        result.set_accept(t, a.accept[s]);
+        s += 1;
+    }
+    let dead = result.create_state(work);
+    result.add(dead, dead, MIN_CODE_POINT, MAX_CODE_POINT, work);
+    proof! {
+        assert(result.trans[dead as int]@ == seq![(MIN_CODE_POINT, MAX_CODE_POINT, dead)]);
+    }
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            result.ok(),
+            result.accept.len() == n + 1,
+            dead == n,
+            n == a.trans.len(),
+            well_formed(a.accept@, a.trans@),
+            a.is_det(),
+            s <= n,
+            forall|t: int| 0 <= t < s ==> tiles(#[trigger] result.trans[t]@),
+            forall|t: int| s <= t < n ==> (#[trigger] result.trans[t]@).len() == 0,
+            result.trans[dead as int]@ == seq![(MIN_CODE_POINT, MAX_CODE_POINT, dead)],
+        decreases n - s,
+    ))]
+    while s < n {
+        let ts = &a.trans[s];
+        proof! {
+            assert(edges(ts@, n as int));
+            assert(deterministic(ts@));
+        }
+        proof_decl! { let ghost before = result.trans@; }
+        let mut maxi = MIN_CODE_POINT;
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                result.ok(),
+                result.accept.len() == n + 1,
+                result.trans.len() == before.len(),
+                dead == n,
+                s < n,
+                ts@ == a.trans[s as int]@,
+                edges(ts@, n as int),
+                deterministic(ts@),
+                k <= ts.len(),
+                k == 0 ==> maxi == MIN_CODE_POINT,
+                k > 0 ==> maxi == ts@[k - 1].1 + 1,
+                tiles_to(result.trans[s as int]@, maxi as int),
+                forall|t: int| 0 <= t < before.len() && t != s ==> #[trigger] result.trans[t]@ ==
+                    before[t]@,
+            decreases ts.len() - k,
+        ))]
+        while k < ts.len() {
+            let (min, max, d) = ts[k];
+            proof! {
+                assert(edge(ts@[k as int], n as int));
+                if k > 0 {
+                    assert(ts@[k - 1].1 < ts@[k as int].0);
+                }
+            }
+            proof_decl! { let ghost mid = result.trans@; }
+            if min > maxi {
+                result.add(s, dead, maxi, min - 1, work);
+            }
+            proof! {
+                assert forall|t: int| 0 <= t < before.len() && t != s implies
+                    #[trigger] result.trans[t]@
+                    == before[t]@ by {
+                    assert(result.trans[t]@ == mid[t]@);
+                }
+            }
+            proof_decl! { let ghost mid = result.trans@; }
+            result.add(s, d, min, max, work);
+            proof! {
+                assert forall|t: int| 0 <= t < before.len() && t != s implies
+                    #[trigger] result.trans[t]@
+                    == before[t]@ by {
+                    assert(result.trans[t]@ == mid[t]@);
+                }
+            }
+            if max + 1 > maxi {
+                maxi = max + 1;
+            }
+            k += 1;
+        }
+        proof_decl! { let ghost mid = result.trans@; }
+        if maxi <= MAX_CODE_POINT {
+            result.add(s, dead, maxi, MAX_CODE_POINT, work);
+        }
+        proof! {
+            assert(tiles(result.trans[s as int]@));
+            assert forall|t: int| 0 <= t < s + 1 implies tiles(#[trigger] result.trans[t]@) by {
+                if t < s {
+                    assert(result.trans[t]@ == mid[t]@);
+                    assert(mid[t]@ == before[t]@);
+                }
+            }
+            assert forall|t: int| s + 1 <= t < n implies (#[trigger] result.trans[t]@).len() == 0
+                by {
+                assert(result.trans[t]@ == mid[t]@);
+                assert(mid[t]@ == before[t]@);
+            }
+            assert(result.trans[dead as int]@ == mid[dead as int]@);
+            assert(mid[dead as int]@ == before[dead as int]@);
+        }
+        s += 1;
+    }
+    proof! {
+        assert forall|t: int| 0 <= t < n + 1 implies tiles(#[trigger] result.trans[t]@) by {
+            if t == n {
+                assert(result.trans[dead as int]@ == seq![(MIN_CODE_POINT, MAX_CODE_POINT, dead)]);
+            }
+        }
+        assert forall|t: int| 0 <= t < n + 1 implies raw_det(
+            #[trigger] result.trans[t]@,
+            (n + 1) as int,
+        ) by {
+            lemma_tiles_det(result.trans[t]@);
+        }
+    }
+    result.finish_det(work)
+}
+
+/// Why `determinize` stopped: Lucene's refusal, or the work budget.
+#[verus_verify]
+enum Determinize {
+    TooComplex,
+    OverBudget,
+}
+
+/// Lucene's `complement`: determinized, totalized, acceptance negated.
+#[verus_verify]
+fn complement(a: Automaton, limit: u64, work: &mut u64) -> Built {
+    let det = match determinize(a, limit, work) {
+        Ok(det) => det,
+        Err(Determinize::TooComplex) => return Err(Build::TooComplex),
+        Err(Determinize::OverBudget) => return Err(Build::Unknown),
+    };
+    let t = totalize(&det, work).negated();
+    Ok(remove_dead_states(t, work))
+}
+
+/// Lucene's `intersection`: the product automaton of the reachable pairs.
+#[verus_verify]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the product construction's loops, with the invariants on its pairs"
+)]
+fn intersection(a1: &Automaton, a2: &Automaton, work: &mut u64) -> Built {
+    proof! {
+        use_type_invariant(a1);
+        use_type_invariant(a2);
+    }
+    let n1 = a1.len();
+    let n2 = a2.len();
+    if n1 == 0 || n2 == 0 {
+        return Ok(make_empty());
+    }
+    let mut c = Builder::new();
+    c.create_state(work);
+    let mut ids: Table<(usize, usize), usize> = Table::new();
+    ids.insert((0, 0), 0);
+    let mut queue: std::collections::VecDeque<(usize, usize, usize)> =
+        std::collections::VecDeque::new();
+    queue.push_back((0, 0, 0));
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            c.ok(),
+            1 <= c.accept.len() <= MAX_STATES + 1,
+            n1 == a1.accept.len(),
+            n1 == a1.trans.len(),
+            n2 == a2.accept.len(),
+            n2 == a2.trans.len(),
+            well_formed(a1.accept@, a1.trans@),
+            well_formed(a2.accept@, a2.trans@),
+            forall|j: int| 0 <= j < queue@.len() ==> pair_ok(
+                #[trigger] queue@[j],
+                n1 as int,
+                n2 as int,
+                c.accept.len() as int,
+            ),
+            forall|k: (usize, usize)| #[trigger] ids@.contains_key(k) ==> ids@[k] < c.accept.len(),
+        decreases (MAX_STATES + 2 - c.accept.len()) + queue@.len(),
+    ))]
+    while let Some((s1, s2, s)) = queue.pop_front() {
+        // The product can stay under `MAX_STATES` and still cost many times
+        // the budget in transitions: stop as soon as the work is over it,
+        // not after the whole product (#3565).
+        if over_budget(*work) {
+            return Err(Build::Unknown);
+        }
+        c.set_accept(s, a1.accept[s1] && a2.accept[s2]);
+        let t1 = &a1.trans[s1];
+        let t2 = &a2.trans[s2];
+        proof! {
+            assert(edges(t1@, n1 as int));
+            assert(edges(t2@, n2 as int));
+        }
+        proof_decl! { let ghost q0 = queue@.len(); }
+        proof_decl! { let ghost c0 = c.accept.len(); }
+        let mut b2 = 0;
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                c.ok(),
+                1 <= c.accept.len() <= MAX_STATES + 1,
+                c.accept.len() >= c0,
+                queue@.len() - q0 == c.accept.len() - c0,
+                (s as int) < c.accept.len(),
+                edges(t1@, n1 as int),
+                edges(t2@, n2 as int),
+                b2 <= t2.len(),
+                forall|j: int| 0 <= j < queue@.len() ==> pair_ok(
+                    #[trigger] queue@[j],
+                    n1 as int,
+                    n2 as int,
+                    c.accept.len() as int,
+                ),
+                forall|k: (usize, usize)| #[trigger] ids@.contains_key(k) ==> ids@[k] <
+                    c.accept.len(),
+            decreases t1.len() - k,
+        ))]
+        while k < t1.len() {
+            let (min1, max1, d1) = t1[k];
+            proof! {
+                assert(edge(t1@[k as int], n1 as int));
+            }
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    b2 <= t2.len(),
+                decreases t2.len() - b2,
+            ))]
+            while b2 < t2.len() && t2[b2].1 < min1 {
+                b2 += 1;
+            }
+            let mut n = b2;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    c.ok(),
+                    1 <= c.accept.len() <= MAX_STATES + 1,
+                    c.accept.len() >= c0,
+                    queue@.len() - q0 == c.accept.len() - c0,
+                    (s as int) < c.accept.len(),
+                    edges(t2@, n2 as int),
+                    (d1 as int) < n1,
+                    min1 <= max1 <= MAX_CODE_POINT,
+                    n <= t2.len(),
+                    forall|j: int| 0 <= j < queue@.len() ==> pair_ok(
+                        #[trigger] queue@[j],
+                        n1 as int,
+                        n2 as int,
+                        c.accept.len() as int,
+                    ),
+                    forall|k: (usize, usize)| #[trigger] ids@.contains_key(k) ==> ids@[k]
+                        < c.accept.len(),
+                decreases t2.len() - n,
+            ))]
+            while n < t2.len() && max1 >= t2[n].0 {
+                let (min2, max2, d2) = t2[n];
+                proof! {
+                    assert(edge(t2@[n as int], n2 as int));
+                }
+                if max2 >= min1 {
+                    let r = match ids.get(&(d1, d2)) {
+                        Some(r) => r,
+                        None => {
+                            let r = c.create_state(work);
+                            if r > MAX_STATES {
+                                return Err(Build::Unknown);
+                            }
+                            ids.insert((d1, d2), r);
+                            queue.push_back((d1, d2, r));
+                            r
+                        }
+                    };
+                    let lo = if min1 > min2 { min1 } else { min2 };
+                    let hi = if max1 < max2 { max1 } else { max2 };
+                    c.add(s, r, lo, hi, work);
+                }
+                n += 1;
+            }
+            k += 1;
+        }
+    }
+    // `finish` counts every transition again: when that puts the work over
+    // the budget, `guard` gives no verdict anyway, so stop here, before
+    // sorting them and removing dead states (#3565). The caller reads "over
+    // budget" from the work, not the error: put it just past the budget.
+    if over_budget(work.saturating_add(c.transitions())) {
+        if *work <= WORK_BUDGET {
+            *work = WORK_BUDGET + 1;
+        }
+        return Err(Build::Unknown);
+    }
+    let a = c.finish(work);
+    let Some(live) = live_states(&a) else {
+        return Ok(a);
+    };
+    // Removing the dead states builds the live ones again and counts their
+    // transitions twice: when that puts the work over the budget, `guard`
+    // gives no verdict anyway, so stop before building them. A product of
+    // 73,917 states and 1.9 million transitions spent 3.9 million units past
+    // the budget there, more than half the time of its check (#3797).
+    if over_budget(work.saturating_add(keep_live_cost(&a, live.as_slice()))) {
+        if *work <= WORK_BUDGET {
+            *work = WORK_BUDGET + 1;
+        }
+        return Err(Build::Unknown);
+    }
+    Ok(keep_live(a, live, work))
+}
+
+/// The end points of the transitions of `set`'s states, in any order.
+#[verus_spec(
+    requires
+        below_n(set@, a.accept.len() as int),
+    ensures
+        points_ok(final(points)@, a.accept.len() as int),
+)]
+fn end_points(a: &Automaton, set: &[usize], points: &mut Vec<Point>) {
+    proof! {
+        use_type_invariant(a);
+    }
+    proof_decl! { let ghost n = a.accept.len(); }
+    points.clear();
+    let mut j = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == a.accept.len(),
+            n == a.trans.len(),
+            well_formed(a.accept@, a.trans@),
+            below_n(set@, n as int),
+            points_ok(points@, n as int),
+        decreases set.len() - j,
+    ))]
+    while j < set.len() {
+        let s = set[j];
+        let ts = &a.trans[s];
+        proof! {
+            assert(edges(ts@, n as int));
+        }
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                edges(ts@, n as int),
+                points_ok(points@, n as int),
+            decreases ts.len() - k,
+        ))]
+        while k < ts.len() {
+            let (min, max, d) = ts[k];
+            proof! {
+                assert(edge(ts@[k as int], n as int));
+            }
+            points.push((u64::from(min), d, 1));
+            points.push((u64::from(max) + 1, d, -1));
+            k += 1;
+        }
+        j += 1;
+    }
+}
+
+/// No destination open: `counts` zero again, `open` empty.
+#[verus_spec(
+    requires
+        below_n(old(open)@, old(counts).len() as int),
+    ensures
+        final(counts).len() == old(counts).len(),
+        final(open)@.len() == 0,
+)]
+fn reset(counts: &mut Vec<u32>, open: &mut Vec<usize>) {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            counts.len() == old(counts).len(),
+            below_n(open@, counts.len() as int),
+        ensures
+            open@.len() == 0,
+        decreases open@.len(),
+    ))]
+    while let Some(d) = open.pop() {
+        counts.set(d, 0);
+    }
+}
+
+/// `d` in the strictly increasing `open`, where it goes.
+#[verus_spec(
+    requires
+        ascending(old(open)@),
+    ensures
+        ascending(final(open)@),
+        forall|x: usize| #[trigger] final(open)@.contains(x) ==> x == d || old(open)@.contains(x),
+)]
+fn open_insert(open: &mut Vec<usize>, d: usize) {
+    if let Err(i) = search(open, d) {
+        proof_decl! { let ghost before = open@; }
+        open.insert(i, d);
+        proof! {
+            let v = open@;
+            assert forall|j: int, k: int| #![trigger v[j], v[k]] 0 <= j < k < v.len() implies v[j]
+                < v[k] by {
+                if k < i {
+                    assert(v[j] == before[j] && v[k] == before[k]);
+                } else if k == i {
+                    assert(v[j] == before[j]);
+                } else if j < i {
+                    assert(v[j] == before[j] && v[k] == before[k - 1]);
+                } else if j == i {
+                    assert(v[k] == before[k - 1]);
+                } else {
+                    assert(v[j] == before[j - 1] && v[k] == before[k - 1]);
+                }
+            }
+            assert forall|x: usize| #[trigger] v.contains(x) implies x == d || before.contains(x)
+                by {
+                let j = choose|j: int| 0 <= j < v.len() && v[j] == x;
+                if j < i {
+                    assert(before[j] == x);
+                } else if j > i {
+                    assert(before[j - 1] == x);
+                }
+            }
+        };
+    }
+}
+
+/// `open` without `d`.
+#[verus_spec(
+    requires
+        ascending(old(open)@),
+    ensures
+        ascending(final(open)@),
+        forall|x: usize| #[trigger] final(open)@.contains(x) ==> old(open)@.contains(x),
+)]
+fn open_remove(open: &mut Vec<usize>, d: usize) {
+    if let Ok(i) = search(open, d) {
+        proof_decl! { let ghost before = open@; }
+        open.remove(i);
+        proof! {
+            let v = open@;
+            assert forall|j: int, k: int| #![trigger v[j], v[k]] 0 <= j < k < v.len() implies v[j]
+                < v[k] by {
+                if k < i {
+                    assert(v[j] == before[j] && v[k] == before[k]);
+                } else if j < i {
+                    assert(v[j] == before[j] && v[k] == before[k + 1]);
+                } else {
+                    assert(v[j] == before[j + 1] && v[k] == before[k + 1]);
+                }
+            }
+            assert forall|x: usize| #[trigger] v.contains(x) implies before.contains(x) by {
+                let j = choose|j: int| 0 <= j < v.len() && v[j] == x;
+                if j < i {
+                    assert(before[j] == x);
+                } else {
+                    assert(before[j + 1] == x);
+                }
+            }
+        };
+    }
+}
+
+/// The points at `points[i]`'s code point, applied: each destination's
+/// count of open intervals, and `open` the destinations open after it, in
+/// order. The index of the next code point's first point.
+#[verus_spec(j =>
+    requires
+        i < points.len(),
+        points_ok(points@, old(counts).len() as int),
+        ascending(old(open)@),
+        below_n(old(open)@, old(counts).len() as int),
+    ensures
+        i < j <= points.len(),
+        forall|k: int| i <= k < j ==> (#[trigger] points@[k]).0 == points@[i as int].0,
+        j < points.len() ==> points@[j as int].0 != points@[i as int].0,
+        final(counts).len() == old(counts).len(),
+        ascending(final(open)@),
+        below_n(final(open)@, final(counts).len() as int),
+)]
+fn apply(points: &[Point], i: usize, counts: &mut Vec<u32>, open: &mut Vec<usize>) -> usize {
+    let point = points[i].0;
+    let mut j = i;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= j <= points.len(),
+            points@[i as int].0 == point,
+            forall|k: int| i <= k < j ==> (#[trigger] points@[k]).0 == point,
+            counts.len() == old(counts).len(),
+            points_ok(points@, counts.len() as int),
+            ascending(open@),
+            below_n(open@, counts.len() as int),
+        decreases points.len() - j,
+    ))]
+    while j < points.len() && points[j].0 == point {
+        let (_, d, delta) = points[j];
+        proof! {
+            assert(point_ok(points@[j as int], counts.len() as int));
+        }
+        let c = counts[d];
+        proof_decl! { let ghost before = open@; }
+        if delta > 0 {
+            counts.set(d, c.saturating_add(1));
+            if c == 0 {
+                open_insert(open, d);
+            }
+        } else if c > 0 {
+            counts.set(d, c - 1);
+            if c == 1 {
+                open_remove(open, d);
+            }
+        }
+        proof! {
+            assert forall|k: int| 0 <= k < open@.len() implies (#[trigger] open@[k] as int)
+                < counts.len() by {
+                assert(open@.contains(open@[k]));
+                if open@[k] != d {
+                    let l = choose|l: int| 0 <= l < before.len() && before[l] == open@[k];
+                    assert(before[l] < counts.len());
+                }
+            }
+        }
+        j += 1;
+    }
+    j
+}
+
+/// Some state of `set` accepts.
+#[verus_spec(requires below_n(set@, a.accept.len() as int))]
+fn accepts_any(a: &Automaton, set: &[usize]) -> bool {
+    let mut j = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            below_n(set@, a.accept.len() as int),
+        decreases set.len() - j,
+    ))]
+    while j < set.len() {
+        if a.accept[set[j]] {
+            return true;
+        }
+        j += 1;
+    }
+    false
+}
+
+/// Every transition's first code point, sorted, each once.
+#[verus_verify]
+fn alphabet(t: &Automaton) -> Vec<u32> {
+    let n = t.trans.len();
+    let mut total = 0usize;
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant n == t.trans.len(), decreases n - s))]
+    while s < n {
+        total = total.saturating_add(t.trans[s].len());
+        s += 1;
+    }
+    let mut points: Vec<u32> = Vec::with_capacity(total);
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant n == t.trans.len(), decreases n - s))]
+    while s < n {
+        let ts = &t.trans[s];
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(decreases ts.len() - k))]
+        while k < ts.len() {
+            points.push(ts[k].0);
+            k += 1;
+        }
+        s += 1;
+    }
+    points.sort_unstable();
+    // `Vec::dedup`: the first of each run of equal points stays.
+    if points.len() > 1 {
+        let len = points.len();
+        let mut w = 1;
+        let mut r = 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                points.len() == len,
+                1 <= w <= r <= len,
+            decreases len - r,
+        ))]
+        while r < len {
+            if points[r] != points[w - 1] {
+                let p = points[r];
+                points.set(w, p);
+                w += 1;
+            }
+            r += 1;
+        }
+        points.truncate(w);
+    }
+    points
+}
+
+/// Per state of the total `t`, the state each point leads to: the
+/// transition whose interval holds it, found by walking the state's
+/// transitions along the sorted points. A tiling has a first interval, so
+/// every look-up is in range (#2648).
+#[verus_spec(table =>
+    requires
+        t.is_total(),
+    ensures
+        table.len() == t.accept.len(),
+        forall|s: int| 0 <= s < table.len() ==> below_n(#[trigger] table[s]@, t.accept.len() as
+            int),
+        forall|s: int| 0 <= s < table.len() ==> (#[trigger] table[s]@).len() == points.len(),
+)]
+fn step_table(t: &Automaton, points: &[u32]) -> Vec<Vec<usize>> {
+    proof! {
+        use_type_invariant(t);
+    }
+    let n = t.len();
+    let mut table: Vec<Vec<usize>> = Vec::with_capacity(n);
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == t.accept.len(),
+            n == t.trans.len(),
+            well_formed(t.accept@, t.trans@),
+            t.is_total(),
+            table.len() == s,
+            s <= n,
+            forall|u: int| 0 <= u < table.len() ==> below_n(#[trigger] table[u]@, n as int),
+            forall|u: int| 0 <= u < table.len() ==> (#[trigger] table[u]@).len() == points.len(),
+        decreases n - s,
+    ))]
+    while s < n {
+        let ts = &t.trans[s];
+        proof! {
+            assert(tiles(ts@));
+            assert(edges(ts@, n as int));
+        }
+        let mut row: Vec<usize> = Vec::with_capacity(points.len());
+        let mut i = 0;
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                ts.len() > 0,
+                edges(ts@, n as int),
+                k < ts.len(),
+                below_n(row@, n as int),
+                row.len() == i,
+                i <= points.len(),
+            decreases points.len() - i,
+        ))]
+        while i < points.len() {
+            let c = points[i];
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    k < ts.len(),
+                decreases ts.len() - k,
+            ))]
+            while k + 1 < ts.len() && ts[k + 1].0 <= c {
+                k += 1;
+            }
+            proof! {
+                assert(edge(ts@[k as int], n as int));
+            }
+            row.push(ts[k].2);
+            i += 1;
+        }
+        table.push(row);
+        s += 1;
+    }
+    table
+}
+
+/// Hopcroft's refinement from acceptance, as Lucene's `minimize` runs it:
+/// a worklist of splitters (a block and a point), each splitting every block
+/// some of whose states, but not all, lead into it. A block is split into
+/// its states that lead into the splitter and the rest, and the smaller part
+/// becomes the splitter of the points not already waiting, so the work is
+/// `O(width · n log n)`, where Moore's rounds took `O(width · n²)` on a chain
+/// of states, as a long regexp body builds (#3487). The partition is the
+/// coarsest one that respects acceptance and the transitions, the one
+/// Moore's refinement gives, and the blocks are numbered in the order of
+/// their first state. `None` when the work is over budget.
+#[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]
+#[verus_verify(spinoff_prover)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Hopcroft's refinement: the predecessor lists, the worklist and the renumbering, each loop with its invariants"
+)]
+#[verus_spec(r =>
+    requires
+        table.len() == t.accept.len(),
+        t.accept.len() > 0,
+        forall|s: int| 0 <= s < table.len() ==> below_n(#[trigger] table[s]@, t.accept.len() as
+            int),
+        forall|s: int| 0 <= s < table.len() ==> (#[trigger] table[s]@).len() == width,
+    ensures
+        r matches Some(b) ==> b.len() == t.accept.len() && below_n(b@, t.accept.len() as int),
+)]
+fn refine(t: &Automaton, table: &[Vec<usize>], width: usize, work: &mut u64) -> Option<Vec<usize>> {
+    let n = t.accept.len();
+    let cells = n.checked_mul(width)?;
+    spend(work, cells as u64);
+    if over_budget(*work) {
+        return None;
+    }
+    // The states that lead to `q` on point `c`, as a list per cell
+    // `q * width + c`: `head` holds its last transition plus one (0 for
+    // none), `link` each transition's previous one in the list plus one,
+    // `src` the state it leaves. A transition's predecessor in its list was
+    // numbered before it, so a walk down a list ends.
+    let mut head: Vec<usize> = vec![0usize; cells];
+    let mut link: Vec<usize> = Vec::with_capacity(cells);
+    let mut src: Vec<usize> = Vec::with_capacity(cells);
+    let mut p: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == t.accept.len(),
+            n == table.len(),
+            cells == n * width,
+            head.len() == cells,
+            p <= n,
+            link.len() == p * width,
+            src.len() == link.len(),
+            forall|k: int| 0 <= k < head.len() ==> #[trigger] head@[k] <= link.len(),
+            forall|e: int| 0 <= e < link.len() ==> #[trigger] link@[e] <= e,
+            below_n(src@, n as int),
+            forall|s: int| 0 <= s < table.len() ==> below_n(#[trigger] table[s]@, n as int),
+            forall|s: int| 0 <= s < table.len() ==> (#[trigger] table[s]@).len() == width,
+        decreases n - p,
+    ))]
+    while p < n {
+        let row = &table[p];
+        let mut c: usize = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n == t.accept.len(),
+                cells == n * width,
+                head.len() == cells,
+                p < n,
+                c <= width,
+                row@.len() == width,
+                below_n(row@, n as int),
+                link.len() == p * width + c,
+                src.len() == link.len(),
+                forall|k: int| 0 <= k < head.len() ==> #[trigger] head@[k] <= link.len(),
+                forall|e: int| 0 <= e < link.len() ==> #[trigger] link@[e] <= e,
+                below_n(src@, n as int),
+            decreases width - c,
+        ))]
+        while c < width {
+            let q = row[c];
+            proof! {
+                lemma_cell(q as int, c as int, n as int, width as int);
+                lemma_cell(p as int, c as int, n as int, width as int);
+            }
+            let key = q * width + c;
+            let e = link.len();
+            link.push(head[key]);
+            src.push(p);
+            head.set(key, e + 1);
+            c += 1;
+        }
+        proof! {
+            lemma_next_row(p as int, width as int);
+        }
+        p += 1;
+    }
+    // The partition: `elems` holds the states block by block, block `b` at
+    // `first[b]..past[b]`, `loc` each state's place in it and `block` its
+    // block. The rejecting states come first, then the accepting ones.
+    let mut elems: Vec<usize> = Vec::with_capacity(n);
+    let mut block: Vec<usize> = vec![0usize; n];
+    let mut group: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == t.accept.len(),
+            block.len() == n,
+            below_n(elems@, n as int),
+            below_n(block@, 2),
+        decreases 2 - group,
+    ))]
+    while group < 2 {
+        let accepting = group == 1;
+        let mut s: usize = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n == t.accept.len(),
+                block.len() == n,
+                below_n(elems@, n as int),
+                below_n(block@, 2),
+            decreases n - s,
+        ))]
+        while s < n {
+            if t.accept[s] == accepting {
+                block.set(s, group);
+                elems.push(s);
+            }
+            s += 1;
+        }
+        group += 1;
+    }
+    let m = elems.len();
+    let mut rejecting: usize = 0;
+    let mut s: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == t.accept.len(),
+            rejecting <= s <= n,
+        decreases n - s,
+    ))]
+    while s < n {
+        if !t.accept[s] {
+            rejecting += 1;
+        }
+        s += 1;
+    }
+    if rejecting == 0 || rejecting >= m {
+        // One acceptance: every state of a total automaton accepts every
+        // string, or none does.
+        return Some(vec![0usize; n]);
+    }
+    let mut loc: Vec<usize> = vec![0usize; n];
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == t.accept.len(),
+            elems.len() == m,
+            0 < m,
+            loc.len() == n,
+            below_n(elems@, n as int),
+            below_n(loc@, m as int),
+        decreases m - i,
+    ))]
+    while i < m {
+        loc.set(elems[i], i);
+        i += 1;
+    }
+    let mut first: Vec<usize> = vec![0, rejecting];
+    let mut past: Vec<usize> = vec![rejecting, m];
+    // How many states of each block lead into the splitter at hand: they
+    // are moved to the front of the block's range.
+    let mut marked: Vec<usize> = vec![0, 0];
+    // Whether the splitter `(b, c)` waits, at `b * width + c`.
+    let mut waiting: Vec<bool> = Vec::new();
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            waiting.len() == i * width,
+            i <= 2,
+        decreases 2 - i,
+    ))]
+    while i < 2 {
+        let mut c: usize = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                waiting.len() == i * width + c,
+                c <= width,
+                i < 2,
+            decreases width - c,
+        ))]
+        while c < width {
+            waiting.push(false);
+            c += 1;
+        }
+        proof! {
+            lemma_next_row(i as int, width as int);
+        }
+        i += 1;
+    }
+    // The smaller of the two blocks splits on every point.
+    #[expect(
+        clippy::bool_to_int_with_if,
+        reason = "Verus has no specification of `usize::from(bool)`: the proof needs `smaller < 2`"
+    )]
+    let smaller: usize = if rejecting <= m - rejecting { 0 } else { 1 };
+    let mut splitters: Vec<(usize, usize)> = Vec::new();
+    let mut c: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            first.len() == 2,
+            waiting.len() == first.len() * width,
+            smaller < 2,
+            c <= width,
+            forall|j: int|
+                0 <= j < splitters.len() ==> (#[trigger] splitters@[j]).0 < first.len()
+                    && splitters@[j].1 < width,
+        decreases width - c,
+    ))]
+    while c < width {
+        proof! {
+            lemma_cell(smaller as int, c as int, 2, width as int);
+        }
+        waiting.set(smaller * width + c, true);
+        splitters.push((smaller, c));
+        c += 1;
+    }
+    let mut steps = 0u64;
+    let mut leading: Vec<usize> = Vec::new();
+    let mut touched: Vec<usize> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == t.accept.len(),
+            cells == n * width,
+            head.len() == cells,
+            src.len() == link.len(),
+            forall|k: int| 0 <= k < head.len() ==> #[trigger] head@[k] <= link.len(),
+            forall|e: int| 0 <= e < link.len() ==> #[trigger] link@[e] <= e,
+            below_n(src@, n as int),
+            elems.len() == m,
+            loc.len() == n,
+            block.len() == n,
+            below_n(elems@, n as int),
+            below_n(loc@, m as int),
+            first.len() == past.len(),
+            marked.len() == first.len(),
+            below_n(block@, first.len() as int),
+            ranges(first@, past@, m as int),
+            marks(marked@, first@, past@),
+            waiting.len() == first.len() * width,
+            forall|j: int|
+                0 <= j < splitters.len() ==> (#[trigger] splitters@[j]).0 < first.len()
+                    && splitters@[j].1 < width,
+            steps <= WORK_BUDGET,
+        decreases WORK_BUDGET - steps,
+    ))]
+    while let Some((b, c)) = splitters.pop() {
+        proof_decl! { let ghost before = steps; }
+        proof! {
+            lemma_cell(b as int, c as int, first.len() as int, width as int);
+        }
+        waiting.set(b * width + c, false);
+        // The states that lead into block `b` on point `c`.
+        leading.clear();
+        let mut i = first[b];
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n == t.accept.len(),
+                cells == n * width,
+                head.len() == cells,
+                src.len() == link.len(),
+                forall|k: int| 0 <= k < head.len() ==> #[trigger] head@[k] <= link.len(),
+                forall|e: int| 0 <= e < link.len() ==> #[trigger] link@[e] <= e,
+                below_n(src@, n as int),
+                elems.len() == m,
+                below_n(elems@, n as int),
+                b < first.len(),
+                first.len() == past.len(),
+                past@[b as int] <= m,
+                c < width,
+                below_n(leading@, n as int),
+            decreases past[b as int] - i,
+        ))]
+        while i < past[b] {
+            let q = elems[i];
+            proof! {
+                lemma_cell(q as int, c as int, n as int, width as int);
+            }
+            let mut at = head[q * width + c];
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    at <= link.len(),
+                    src.len() == link.len(),
+                    forall|e: int| 0 <= e < link.len() ==> #[trigger] link@[e] <= e,
+                    below_n(src@, n as int),
+                    below_n(leading@, n as int),
+                decreases at,
+            ))]
+            while at > 0 {
+                leading.push(src[at - 1]);
+                at = link[at - 1];
+            }
+            i += 1;
+        }
+        let cost = ((past[b] - first[b]) as u64)
+            .saturating_add(leading.len() as u64)
+            .saturating_add(1);
+        steps = steps.saturating_add(cost);
+        spend(work, cost);
+        if steps >= WORK_BUDGET || over_budget(*work) {
+            return None;
+        }
+        // Move each such state to the front of its block's range.
+        touched.clear();
+        let mut k: usize = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n == t.accept.len(),
+                elems.len() == m,
+                loc.len() == n,
+                block.len() == n,
+                below_n(elems@, n as int),
+                below_n(loc@, m as int),
+                below_n(leading@, n as int),
+                first.len() == past.len(),
+                marked.len() == first.len(),
+                below_n(block@, first.len() as int),
+                below_n(touched@, first.len() as int),
+                ranges(first@, past@, m as int),
+                marks(marked@, first@, past@),
+            decreases leading.len() - k,
+        ))]
+        while k < leading.len() {
+            let p = leading[k];
+            let y = block[p];
+            if marked[y] < past[y] - first[y] {
+                if marked[y] == 0 {
+                    touched.push(y);
+                }
+                let to = first[y] + marked[y];
+                let from = loc[p];
+                let other = elems[to];
+                elems.set(from, other);
+                elems.set(to, p);
+                loc.set(other, from);
+                loc.set(p, to);
+                marked.set(y, marked[y] + 1);
+            }
+            k += 1;
+        }
+        // Split each block some of whose states, but not all, lead in.
+        let mut k: usize = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n == t.accept.len(),
+                elems.len() == m,
+                block.len() == n,
+                below_n(elems@, n as int),
+                first.len() == past.len(),
+                marked.len() == first.len(),
+                below_n(block@, first.len() as int),
+                below_n(touched@, first.len() as int),
+                ranges(first@, past@, m as int),
+                marks(marked@, first@, past@),
+                waiting.len() == first.len() * width,
+                forall|j: int|
+                    0 <= j < splitters.len() ==> (#[trigger] splitters@[j]).0 < first.len()
+                        && splitters@[j].1 < width,
+                before < steps <= WORK_BUDGET,
+            decreases touched.len() - k,
+        ))]
+        while k < touched.len() {
+            let y = touched[k];
+            let moved = marked[y];
+            proof! {
+                assert(first@[y as int] <= past@[y as int] && past@[y as int] <= m);
+                assert(moved <= past@[y as int] - first@[y as int]);
+            }
+            marked.set(y, 0);
+            let size = past[y] - first[y];
+            if moved < size {
+                let cost = (moved as u64).saturating_add(width as u64);
+                steps = steps.saturating_add(cost);
+                spend(work, cost);
+                if steps >= WORK_BUDGET || over_budget(*work) {
+                    return None;
+                }
+                // The states that lead in become block `fresh`.
+                let fresh = first.len();
+                let start = first[y];
+                proof_decl! { let ghost f0 = first@; }
+                proof_decl! { let ghost p0 = past@; }
+                proof_decl! { let ghost k0 = marked@; }
+                proof! {
+                    assert(ranges(f0, p0, m as int));
+                    assert(marks(k0, f0, p0));
+                }
+                first.push(start);
+                past.push(start + moved);
+                marked.push(0);
+                first.set(y, start + moved);
+                proof! {
+                    assert forall|z: int| 0 <= z < first.len() implies #[trigger] first@[z]
+                        <= past@[z] && past@[z] <= m by {
+                        if z < fresh && z != y {
+                            assert(f0[z] == first@[z] && p0[z] == past@[z]);
+                            assert(f0[z] <= p0[z] && p0[z] <= m);
+                        }
+                    }
+                    assert forall|z: int| 0 <= z < first.len() implies #[trigger] marked@[z]
+                        <= past@[z] - first@[z] by {
+                        if z < fresh && z != y {
+                            assert(f0[z] == first@[z] && p0[z] == past@[z]);
+                            assert(k0[z] == marked@[z]);
+                            assert(k0[z] <= p0[z] - f0[z]);
+                        }
+                    }
+                    assert(ranges(first@, past@, m as int));
+                    assert(marks(marked@, first@, past@));
+                }
+                let mut i = start;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        n == t.accept.len(),
+                        elems.len() == m,
+                        block.len() == n,
+                        below_n(elems@, n as int),
+                        start + moved <= m,
+                        fresh < first.len(),
+                        below_n(block@, first.len() as int),
+                        ranges(first@, past@, m as int),
+                        marks(marked@, first@, past@),
+                    decreases start + moved - i,
+                ))]
+                while i < start + moved {
+                    block.set(elems[i], fresh);
+                    i += 1;
+                }
+                let mut d: usize = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        waiting.len() == fresh * width + d,
+                        d <= width,
+                        ranges(first@, past@, m as int),
+                        marks(marked@, first@, past@),
+                    decreases width - d,
+                ))]
+                while d < width {
+                    waiting.push(false);
+                    d += 1;
+                }
+                proof! {
+                    lemma_next_row(fresh as int, width as int);
+                }
+                // A waiting splitter `(y, d)` is now two; otherwise the
+                // smaller part is enough.
+                let mut d: usize = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        y < fresh,
+                        fresh + 1 == first.len(),
+                        ranges(first@, past@, m as int),
+                        marks(marked@, first@, past@),
+                        waiting.len() == first.len() * width,
+                        d <= width,
+                        forall|j: int|
+                            0 <= j < splitters.len() ==> (#[trigger] splitters@[j]).0
+                                < first.len() && splitters@[j].1 < width,
+                    decreases width - d,
+                ))]
+                while d < width {
+                    proof! {
+                        lemma_cell(y as int, d as int, first.len() as int, width as int);
+                        lemma_cell(fresh as int, d as int, first.len() as int, width as int);
+                    }
+                    let pick = if waiting[y * width + d] || moved <= size - moved {
+                        fresh
+                    } else {
+                        y
+                    };
+                    waiting.set(pick * width + d, true);
+                    splitters.push((pick, d));
+                    d += 1;
+                }
+            }
+            k += 1;
+        }
+    }
+    // Number the blocks in the order of their first state.
+    let mut order: Vec<usize> = vec![usize::MAX; first.len()];
+    let mut out: Vec<usize> = Vec::with_capacity(n);
+    let mut next = 0usize;
+    let mut s: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == t.accept.len(),
+            block.len() == n,
+            below_n(block@, order.len() as int),
+            out.len() == s,
+            s <= n,
+            next <= s,
+            below_n(out@, next as int),
+            forall|y: int|
+                0 <= y < order.len() ==> #[trigger] order@[y] == usize::MAX || order@[y] < next,
+        decreases n - s,
+    ))]
+    while s < n {
+        let y = block[s];
+        if order[y] == usize::MAX {
+            order.set(y, next);
+            next += 1;
+        }
+        out.push(order[y]);
+        s += 1;
+    }
+    Some(out)
+}
+
+/// The state numbered for block `b`, made on its first request.
+#[verus_spec(r =>
+    requires
+        b < old(order).len(),
+        old(out).ok(),
+        forall|c: int| 0 <= c < old(order).len() ==> #[trigger] old(order)@[c] == usize::MAX
+            || old(order)@[c] < old(out).accept.len(),
+    ensures
+        final(out).ok(),
+        final(order).len() == old(order).len(),
+        final(out).accept.len() >= old(out).accept.len(),
+        r < final(out).accept.len(),
+        final(order)@[b as int] == r,
+        forall|c: int| 0 <= c < final(order).len() ==> #[trigger] final(order)@[c] == usize::MAX
+            || final(order)@[c] < final(out).accept.len(),
+        forall|c: int|
+            0 <= c < final(order).len() && old(order)@[c] != usize::MAX ==>
+                #[trigger] final(order)@[c]
+                == old(order)@[c],
+)]
+fn assign(order: &mut Vec<usize>, b: usize, out: &mut Builder, work: &mut u64) -> usize {
+    if order[b] == usize::MAX {
+        let s = out.create_state(work);
+        order.set(b, s);
+    }
+    order[b]
+}
+
+/// Lucene 9's `minimize`: determinize (counting effort), then the minimal
+/// DFA without its dead state, by Hopcroft's refinement as Lucene's.
+#[verus_verify]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Lucene 9's `minimize` steps, each loop with its invariants"
+)]
+fn minimize_9(a: Automaton, work: &mut u64) -> Built {
+    proof! {
+        use_type_invariant(&a);
+    }
+    if a.len() == 0 || (!a.accept[0] && a.trans[0].is_empty()) {
+        return Ok(make_empty());
+    }
+    let det = match determinize(a, DETERMINIZE_WORK_LIMIT, work) {
+        Ok(det) => det,
+        Err(Determinize::TooComplex) => return Err(Build::TooComplex),
+        Err(Determinize::OverBudget) => return Err(Build::Unknown),
+    };
+    if is_total(&det) {
+        return Ok(det);
+    }
+    let t = totalize(&det, work);
+    proof! {
+        use_type_invariant(&t);
+    }
+    let n = t.len();
+    // Alphabet intervals: every transition start point.
+    let points = alphabet(&t);
+    let table = step_table(&t, &points);
+    let Some(block) = refine(&t, &table, points.len(), work) else {
+        return Err(Build::Unknown);
+    };
+    // Number blocks so the initial state's block is 0.
+    let mut order: Vec<usize> = vec![usize::MAX; n];
+    let mut out = Builder::new();
+    assign(&mut order, block[0], &mut out, work);
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            out.ok(),
+            n == t.accept.len(),
+            order.len() == n,
+            block.len() == n,
+            below_n(block@, n as int),
+            forall|c: int| 0 <= c < n ==> #[trigger] order@[c] == usize::MAX || order@[c]
+                < out.accept.len(),
+            forall|u: int| 0 <= u < s ==> #[trigger] order@[block@[u] as int] != usize::MAX,
+        decreases n - s,
+    ))]
+    while s < n {
+        proof_decl! { let ghost before = order@; }
+        let from = assign(&mut order, block[s], &mut out, work);
+        out.set_accept(from, t.accept[s]);
+        proof! {
+            assert forall|u: int| 0 <= u < s + 1 implies #[trigger] order@[block@[u] as int]
+                != usize::MAX by {
+                if u < s {
+                    assert(before[block@[u] as int] != usize::MAX);
+                }
+            }
+        }
+        s += 1;
+    }
+    let size = out.len();
+    let mut done: Vec<bool> = vec![false; size];
+    let mut s = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            out.ok(),
+            out.accept.len() == size,
+            done.len() == size,
+            n == t.trans.len(),
+            well_formed(t.accept@, t.trans@),
+            order.len() == n,
+            block.len() == n,
+            below_n(block@, n as int),
+            forall|u: int| 0 <= u < n ==> #[trigger] order@[block@[u] as int] < size,
+        decreases n - s,
+    ))]
+    while s < n {
+        let from = order[block[s]];
+        if !done[from] {
+            done.set(from, true);
+            let ts = &t.trans[s];
+            proof! {
+                assert(edges(ts@, n as int));
+            }
+            let mut k = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    out.ok(),
+                    out.accept.len() == size,
+                    from < size,
+                    edges(ts@, n as int),
+                    order.len() == n,
+                    block.len() == n,
+                    below_n(block@, n as int),
+                    forall|u: int| 0 <= u < n ==> #[trigger] order@[block@[u] as int] < size,
+                decreases ts.len() - k,
+            ))]
+            while k < ts.len() {
+                let (min, max, d) = ts[k];
+                proof! {
+                    assert(edge(ts@[k as int], n as int));
+                }
+                let to = order[block[d]];
+                out.add(from, to, min, max, work);
+                k += 1;
+            }
+        }
+        s += 1;
+    }
+    Ok(remove_dead_states(out.finish(work), work))
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// A transition: the code points `min..=max` lead to state `to`, as
 /// `(min, max, to)`.
@@ -1289,15 +4913,6 @@ proof fn lemma_tiles_cover(ts: Seq<Edge>)
     lemma_tiles_prefix(ts, ts.len() - 1);
 }
 
-/// An automaton: per state, whether it accepts and its transitions. Its type
-/// invariant is `well_formed`: every automaton built is (#2648).
-#[derive(Debug)]
-struct Automaton {
-    accept: Vec<bool>,
-    /// Per state: `(min, max, dest)`, normalized like Lucene's `finishState`.
-    trans: Vec<Vec<Edge>>,
-}
-
 impl Automaton {
     /// Every automaton is `well_formed`.
     #[verifier::type_invariant]
@@ -1314,226 +4929,9 @@ impl Automaton {
     spec fn is_total(&self) -> bool {
         forall|s: int| 0 <= s < self.trans.len() ==> tiles(#[trigger] self.trans[s]@)
     }
-
-    /// The automaton with no state.
-    fn empty() -> (r: Self)
-        ensures
-            r.accept.len() == 0,
-    {
-        Automaton { accept: Vec::new(), trans: Vec::new() }
-    }
-
-    fn len(&self) -> (r: usize)
-        ensures
-            r == self.accept.len(),
-            r == self.trans.len(),
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        self.accept.len()
-    }
-
-    /// This automaton with state `s` accepting exactly when `b`.
-    fn with_accept(self, s: usize, b: bool) -> (r: Self)
-        requires
-            s < self.accept.len(),
-        ensures
-            r.accept@ == self.accept@.update(s as int, b),
-            r.trans@ == self.trans@,
-    {
-        proof {
-            use_type_invariant(&self);
-        }
-        let mut accept = self.accept;
-        let trans = self.trans;
-        accept.set(s, b);
-        Automaton { accept, trans }
-    }
-
-    /// This automaton with one more state, which neither accepts nor has a
-    /// transition.
-    fn with_state(self, work: &mut u64) -> (r: Self)
-        ensures
-            r.accept@ == self.accept@.push(false),
-            r.trans.len() == self.trans.len() + 1,
-            forall|s: int| 0 <= s < self.trans.len() ==> #[trigger] r.trans[s]@ == self.trans[s]@,
-    {
-        proof {
-            use_type_invariant(&self);
-        }
-        spend(work, 1);
-        let mut accept = self.accept;
-        let mut trans = self.trans;
-        let ghost before = trans@;
-        accept.push(false);
-        trans.push(Vec::new());
-        proof {
-            assert forall|s: int| 0 <= s < trans.len() implies edges(
-                #[trigger] trans[s]@,
-                trans.len() as int,
-            ) by {
-                if s < trans.len() - 1 {
-                    assert(edges(before[s]@, trans.len() - 1));
-                }
-            }
-        }
-        Automaton { accept, trans }
-    }
-
-    /// This automaton with every state's acceptance negated.
-    fn negated(self) -> (r: Self)
-        ensures
-            r.accept.len() == self.accept.len(),
-            r.trans@ == self.trans@,
-    {
-        proof {
-            use_type_invariant(&self);
-        }
-        let mut accept = self.accept;
-        let trans = self.trans;
-        let n = accept.len();
-        let mut s = 0;
-        while s < n
-            invariant
-                accept.len() == n,
-            decreases n - s,
-        {
-            let flipped = !accept[s];
-            accept.set(s, flipped);
-            s += 1;
-        }
-        Automaton { accept, trans }
-    }
-
-    /// A copy: the same states and transitions (one allocation per
-    /// non-empty table, as `clone` makes).
-    fn copy(&self) -> (r: Self)
-        ensures
-            r.accept@ == self.accept@,
-            r.trans.len() == self.trans.len(),
-            forall|s: int| 0 <= s < self.trans.len() ==> #[trigger] r.trans[s]@ == self.trans[s]@,
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        let n = self.trans.len();
-        let mut accept: Vec<bool> = Vec::with_capacity(n);
-        let mut trans: Vec<Vec<Edge>> = Vec::with_capacity(n);
-        let mut s = 0;
-        while s < n
-            invariant
-                n == self.trans.len(),
-                n == self.accept.len(),
-                s <= n,
-                accept@ == self.accept@.take(s as int),
-                trans.len() == s,
-                forall|t: int| 0 <= t < s ==> #[trigger] trans[t]@ == self.trans[t]@,
-            decreases n - s,
-        {
-            let from = &self.trans[s];
-            let mut row: Vec<Edge> = Vec::with_capacity(from.len());
-            let mut k = 0;
-            while k < from.len()
-                invariant
-                    row@ == from@.take(k as int),
-                    k <= from.len(),
-                decreases from.len() - k,
-            {
-                row.push(from[k]);
-                k += 1;
-            }
-            proof {
-                assert(row@ =~= from@);
-            }
-            accept.push(self.accept[s]);
-            trans.push(row);
-            proof {
-                assert(accept@ =~= self.accept@.take(s + 1));
-            }
-            s += 1;
-        }
-        proof {
-            assert(accept@ =~= self.accept@);
-            assert forall|t: int| 0 <= t < n implies edges(#[trigger] trans[t]@, n as int) by {
-                assert(trans[t]@ == self.trans[t]@);
-            }
-            assert forall|t: int| 0 <= t < n implies by_start(#[trigger] trans[t]@) by {
-                assert(trans[t]@ == self.trans[t]@);
-            }
-        }
-        Automaton { accept, trans }
-    }
-
-    /// The automaton, or no verdict when it is larger than `MAX_STATES` or
-    /// the work is over budget.
-    fn guard(self, work: u64) -> Built {
-        if self.len() > MAX_STATES || over_budget(work) {
-            Err(Build::Unknown)
-        } else {
-            Ok(self)
-        }
-    }
-
-    /// Whether every state's transitions are `deterministic`.
-    fn is_deterministic(&self) -> (r: bool)
-        ensures
-            r == self.is_det(),
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        let n = self.trans.len();
-        let mut s = 0;
-        while s < n
-            invariant
-                n == self.trans.len(),
-                forall|t: int| 0 <= t < s ==> deterministic(#[trigger] self.trans[t]@),
-            decreases n - s,
-        {
-            let ts = &self.trans[s];
-            let mut k = 1;
-            while k < ts.len()
-                invariant
-                    1 <= k,
-                    s < n,
-                    n == self.trans.len(),
-                    ts@ == self.trans[s as int]@,
-                    forall|j: int| 0 <= j && j + 1 < k && j + 1 < ts.len() ==> #[trigger] ts@[j].1
-                        < ts@[j + 1].0,
-                decreases ts.len() - k,
-            {
-                if ts[k].0 <= ts[k - 1].1 {
-                    proof {
-                        let j = k - 1;
-                        assert(!(ts@[j].1 < ts@[j + 1].0));
-                        assert(!deterministic(self.trans[s as int]@));
-                    }
-                    return false;
-                }
-                k += 1;
-            }
-            s += 1;
-        }
-        true
-    }
-}
-
-/// Why no automaton was built: `TooComplex` is Lucene's refusal, `Unknown`
-/// no verdict (too large to build here, or over the work budget).
-enum Build {
-    TooComplex,
-    Unknown,
 }
 
 type Built = Result<Automaton, Build>;
-
-/// An automaton being built: states and transitions are added in any order,
-/// and `finish` normalizes it into an `Automaton`.
-struct Builder {
-    accept: Vec<bool>,
-    trans: Vec<Vec<Edge>>,
-}
 
 impl Builder {
     /// One acceptance per state, every transition an `edge`.
@@ -1541,215 +4939,6 @@ impl Builder {
         &&& self.accept.len() == self.trans.len()
         &&& forall|s: int|
             0 <= s < self.trans.len() ==> edges(#[trigger] self.trans[s]@, self.trans.len() as int)
-    }
-
-    fn new() -> (r: Self)
-        ensures
-            r.ok(),
-            r.accept.len() == 0,
-    {
-        Builder { accept: Vec::new(), trans: Vec::new() }
-    }
-
-    fn len(&self) -> (r: usize)
-        requires
-            self.ok(),
-        ensures
-            r == self.accept.len(),
-            r == self.trans.len(),
-    {
-        self.accept.len()
-    }
-
-    /// A new state, which neither accepts nor has a transition.
-    fn create_state(&mut self, work: &mut u64) -> (r: usize)
-        requires
-            old(self).ok(),
-        ensures
-            final(self).ok(),
-            r == old(self).accept.len(),
-            final(self).accept@ == old(self).accept@.push(false),
-            final(self).trans.len() == old(self).trans.len() + 1,
-            forall|s: int|
-                0 <= s < old(self).trans.len() ==> #[trigger] final(self).trans[s]@ == old(
-                    self,
-                ).trans[s]@,
-            final(self).trans[r as int]@.len() == 0,
-    {
-        spend(work, 1);
-        self.accept.push(false);
-        self.trans.push(Vec::new());
-        proof {
-            let n = self.trans.len() as int;
-            assert forall|s: int| 0 <= s < n implies edges(#[trigger] self.trans[s]@, n) by {
-                if s < n - 1 {
-                    assert(edges(old(self).trans[s]@, n - 1));
-                }
-            }
-        }
-        self.accept.len() - 1
-    }
-
-    /// State `s` accepts exactly when `b`.
-    fn set_accept(&mut self, s: usize, b: bool)
-        requires
-            old(self).ok(),
-            s < old(self).accept.len(),
-        ensures
-            final(self).ok(),
-            final(self).accept@ == old(self).accept@.update(s as int, b),
-            final(self).trans@ == old(self).trans@,
-    {
-        self.accept.set(s, b);
-    }
-
-    /// A transition from `from` to `to` on `min..=max`.
-    fn add(&mut self, from: usize, to: usize, min: u32, max: u32, work: &mut u64)
-        requires
-            old(self).ok(),
-            from < old(self).trans.len(),
-            to < old(self).trans.len(),
-            min <= max <= MAX_CODE_POINT,
-        ensures
-            final(self).ok(),
-            final(self).accept@ == old(self).accept@,
-            final(self).trans.len() == old(self).trans.len(),
-            final(self).trans[from as int]@ == old(self).trans[from as int]@.push((min, max, to)),
-            forall|s: int|
-                0 <= s < old(self).trans.len() && s != from ==> #[trigger] final(self).trans[s]@
-                    == old(self).trans[s]@,
-    {
-        spend(work, 1);
-        self.trans[from].push((min, max, to));
-        proof {
-            let n = self.trans.len() as int;
-            assert forall|s: int| 0 <= s < n implies edges(#[trigger] self.trans[s]@, n) by {
-                assert(edges(old(self).trans[s]@, n));
-            }
-        };
-    }
-
-    /// Lucene's `copy`: append `other`'s states and transitions.
-    fn copy_from(&mut self, other: &Automaton, work: &mut u64)
-        requires
-            old(self).ok(),
-        ensures
-            final(self).ok(),
-            final(self).accept.len() == old(self).accept.len() + other.accept.len(),
-    {
-        proof {
-            use_type_invariant(other);
-        }
-        let offset = self.len();
-        let n = other.len();
-        let mut s = 0;
-        while s < n
-            invariant
-                self.ok(),
-                n == other.accept.len(),
-                n == other.trans.len(),
-                s <= n,
-                self.accept.len() == offset + s,
-            decreases n - s,
-        {
-            let t = self.create_state(work);
-            self.set_accept(t, other.accept[s]);
-            s += 1;
-        }
-        let mut s = 0;
-        while s < n
-            invariant
-                self.ok(),
-                well_formed(other.accept@, other.trans@),
-                n == other.trans.len(),
-                self.accept.len() == offset + n,
-            decreases n - s,
-        {
-            let ts = &other.trans[s];
-            let mut k = 0;
-            while k < ts.len()
-                invariant
-                    self.ok(),
-                    s < n,
-                    ts@ == other.trans[s as int]@,
-                    edges(ts@, n as int),
-                    self.accept.len() == offset + n,
-                decreases ts.len() - k,
-            {
-                let (min, max, d) = ts[k];
-                proof {
-                    assert(edge(ts@[k as int], n as int));
-                }
-                self.add(offset + s, offset + d, min, max, work);
-                k += 1;
-            }
-            s += 1;
-        }
-    }
-
-    /// Copy `dest`'s transitions (and acceptance) onto `source`.
-    fn add_epsilon(&mut self, source: usize, dest: usize, work: &mut u64)
-        requires
-            old(self).ok(),
-            source < old(self).accept.len(),
-        ensures
-            final(self).ok(),
-            final(self).accept.len() == old(self).accept.len(),
-    {
-        if dest >= self.len() {
-            return;
-        }
-        let count = self.trans[dest].len();
-        let ghost orig = self.trans[dest as int]@;
-        let mut k = 0;
-        while k < count
-            invariant
-                self.ok(),
-                self.accept.len() == old(self).accept.len(),
-                source < self.accept.len(),
-                dest < self.accept.len(),
-                k <= count,
-                count == orig.len(),
-                self.trans[dest as int]@.len() >= count,
-                forall|j: int| 0 <= j < count ==> #[trigger] self.trans[dest as int]@[j] == orig[j],
-            decreases count - k,
-        {
-            let (min, max, d) = self.trans[dest][k];
-            proof {
-                assert(edge(self.trans[dest as int]@[k as int], self.trans.len() as int));
-            }
-            self.add(source, d, min, max, work);
-            k += 1;
-        }
-        if self.accept[dest] {
-            self.set_accept(source, true);
-        }
-    }
-
-    /// The builder, or no verdict when it is larger than `MAX_STATES` or the
-    /// work is over budget.
-    fn guard(self, work: u64) -> (r: Result<Builder, Build>)
-        ensures
-            r matches Ok(b) ==> b == self,
-    {
-        if self.accept.len() > MAX_STATES || over_budget(work) {
-            Err(Build::Unknown)
-        } else {
-            Ok(self)
-        }
-    }
-
-    /// The units of work `finish` counts: every transition, saturating.
-    fn transitions(&self) -> u64 {
-        let mut total = 0u64;
-        let mut s = 0;
-        while s < self.trans.len()
-            decreases self.trans.len() - s,
-        {
-            total = total.saturating_add(self.trans[s].len() as u64);
-            s += 1;
-        }
-        total
     }
 
     /// Lucene's `finishState` on every state: merge touching ranges to the
@@ -1787,83 +4976,6 @@ impl Builder {
             s += 1;
         }
         Automaton { accept, trans }
-    }
-
-    /// `finish` for states whose transitions are already `deterministic`:
-    /// the merge alone, which gives what `finish` gives on them (sorted by
-    /// their first code point and disjoint, two ranges to one state touch
-    /// only when next to each other), deterministic. A tiling stays one.
-    fn finish_det(self, work: &mut u64) -> (r: Automaton)
-        requires
-            self.ok(),
-            forall|s: int| 0 <= s < self.trans.len() ==> raw_det(#[trigger] self.trans[s]@,
-                self.trans.len() as int),
-        ensures
-            r.accept@ == self.accept@,
-            r.trans.len() == self.trans.len(),
-            r.is_det(),
-            (forall|s: int| 0 <= s < self.trans.len() ==> tiles(#[trigger] self.trans[s]@))
-                ==> r.is_total(),
-    {
-        spend(work, self.transitions());
-        let ghost orig = self.trans@;
-        let accept = self.accept;
-        let mut trans = self.trans;
-        let n = trans.len();
-        let mut s = 0;
-        while s < n
-            invariant
-                n == trans.len(),
-                n == accept.len(),
-                n == orig.len(),
-                forall|t: int| 0 <= t < n ==> raw_det(#[trigger] orig[t]@, n as int),
-                forall|t: int| s <= t < n ==> #[trigger] trans[t]@ == orig[t]@,
-                forall|t: int| 0 <= t < s ==> merged_det(orig[t]@, #[trigger] trans[t]@, n as int),
-            decreases n - s,
-        {
-            proof {
-                assert(raw_det(orig[s as int]@, n as int));
-            }
-            let ghost before = trans@;
-            let merged = merge_runs(&trans[s], Ghost(n as int));
-            trans.set(s, merged);
-            proof {
-                assert forall|t: int| s < t < n implies #[trigger] trans[t]@ == orig[t]@ by {
-                    assert(trans[t]@ == before[t]@);
-                }
-                assert forall|t: int| 0 <= t < s + 1 implies merged_det(
-                    orig[t]@,
-                    #[trigger] trans[t]@,
-                    n as int,
-                ) by {
-                    if t < s {
-                        assert(trans[t]@ == before[t]@);
-                    }
-                }
-            }
-            s += 1;
-        }
-        proof {
-            assert forall|t: int| 0 <= t < n implies edges(#[trigger] trans[t]@, n as int) by {
-                assert(merged_det(orig[t]@, trans[t]@, n as int));
-            }
-            assert forall|t: int| 0 <= t < n implies by_start(#[trigger] trans[t]@) by {
-                assert(merged_det(orig[t]@, trans[t]@, n as int));
-            }
-        }
-        let r = Automaton { accept, trans };
-        proof {
-            assert forall|t: int| 0 <= t < n implies deterministic(#[trigger] r.trans[t]@) by {
-                assert(merged_det(orig[t]@, r.trans[t]@, n as int));
-            }
-            if forall|t: int| 0 <= t < n ==> tiles(#[trigger] orig[t]@) {
-                assert forall|t: int| 0 <= t < n implies tiles(#[trigger] r.trans[t]@) by {
-                    assert(merged_det(orig[t]@, r.trans[t]@, n as int));
-                    assert(tiles(orig[t]@));
-                }
-            }
-        }
-        r
     }
 }
 
@@ -1941,88 +5053,13 @@ fn finish_state(ts: &mut [Edge], Ghost(n): Ghost<int>) -> (r: Vec<Edge>)
             assert(unsorted.to_multiset().count(merged@[k]) > 0);
             assert(unsorted.contains(merged@[k]));
         }
-        assert forall|k: int, l: int| #![trigger merged@[k], merged@[l]] 0 <= k < l < merged@.len()
-            implies merged@[k].0 <= merged@[l].0 by {
+        assert forall|k: int, l: int|
+            #![trigger merged@[k], merged@[l]]
+            0 <= k < l < merged@.len() implies merged@[k].0 <= merged@[l].0 by {
             assert(vstd::std_specs::slice::cmp_le(merged@[k], merged@[l]));
         }
     }
     merged
-}
-
-/// `finish_state` for transitions already `deterministic`: touching ranges
-/// to the same state merged, nothing sorted. They stay deterministic, and a
-/// tiling stays one.
-fn merge_runs(ts: &[Edge], Ghost(n): Ghost<int>) -> (r: Vec<Edge>)
-    requires
-        raw_det(ts@, n),
-    ensures
-        merged_det(ts@, r@, n),
-{
-    let mut merged: Vec<Edge> = Vec::with_capacity(ts.len());
-    let mut k = 0;
-    while k < ts.len()
-        invariant
-            edges(ts@, n),
-            deterministic(ts@),
-            k <= ts.len(),
-            edges(merged@, n),
-            deterministic(merged@),
-            (merged.len() > 0) == (k > 0),
-            k > 0 ==> merged@[merged.len() - 1].1 == ts@[k - 1].1,
-            k > 0 ==> merged@[0].0 == ts@[0].0,
-            tiles(ts@) ==> forall|j: int| #![trigger merged@[j]] 0 <= j && j + 1 < merged.len()
-                ==> merged@[j + 1].0 == merged@[j].1 + 1,
-        decreases ts.len() - k,
-    {
-        let (min, max, d) = ts[k];
-        proof {
-            assert(edge(ts@[k as int], n));
-            if k > 0 {
-                assert(ts@[k - 1].1 < ts@[k as int].0);
-            }
-        }
-        let last = merged.len();
-        let mut joined = false;
-        if last > 0 {
-            let (lmin, lmax, ld) = merged[last - 1];
-            if ld == d && min <= lmax + 1 {
-                merged.set(last - 1, (lmin, lmax.max(max), ld));
-                joined = true;
-            }
-        }
-        if !joined {
-            merged.push((min, max, d));
-            proof {
-                if tiles(ts@) && k > 0 {
-                    assert(ts@[k as int].0 == ts@[k - 1].1 + 1);
-                }
-            };
-        }
-        k += 1;
-    }
-    proof {
-        assert forall|j: int| 0 <= j < merged@.len() implies (#[trigger] merged@[j]).0
-            <= merged@[j].1 by {
-            assert(edge(merged@[j], n));
-        }
-        lemma_det_by_start(merged@);
-        if tiles(ts@) {
-            assert(merged@[merged.len() - 1].1 == MAX_CODE_POINT);
-        }
-    }
-    merged
-}
-
-/// A hash table, read as the map it is. Trusted (docs/internal/proofs.md):
-/// `std::collections::HashMap` finds what was stored under an equal key,
-/// and `len` is its number of keys. Hashed with foldhash, not SipHash: the
-/// keys are state numbers and sets of them, and the product and subset
-/// constructions look one up for every transition they build (#3565).
-#[verifier::external_body]
-#[verifier::reject_recursive_types(K)]
-#[verifier::reject_recursive_types(V)]
-struct Table<K, V> {
-    map: foldhash::HashMap<K, V>,
 }
 
 /// What a [`Table`] holds.
@@ -2036,104 +5073,9 @@ impl<K, V> View for Table<K, V> {
     }
 }
 
-impl<K: std::hash::Hash + Eq, V: Copy> Table<K, V> {
-    /// An empty table.
-    #[verifier::external_body]
-    fn new() -> (r: Self)
-        ensures
-            r@ == Map::<K, V>::empty(),
-    {
-        Table { map: foldhash::HashMap::default() }
-    }
-
-    /// The value stored under `k`, if any.
-    #[verifier::external_body]
-    fn get(&self, k: &K) -> (r: Option<V>)
-        ensures
-            r == if self@.contains_key(*k) {
-                Some(self@[*k])
-            } else {
-                None::<V>
-            },
-    {
-        self.map.get(k).copied()
-    }
-
-    /// Store `v` under `k`.
-    #[verifier::external_body]
-    fn insert(&mut self, k: K, v: V)
-        ensures
-            final(self)@ == old(self)@.insert(k, v),
-    {
-        self.map.insert(k, v);
-    }
-}
-
-impl Table<Vec<usize>, usize> {
-    /// The value stored under the set `k`, if any: a look-up by slice,
-    /// which allocates no key.
-    #[verifier::external_body]
-    fn get_set(&self, k: &[usize]) -> (r: Option<usize>)
-        ensures
-            r matches Some(q) ==> exists|key: Vec<usize>|
-                #[trigger] self@.contains_key(key) && self@[key] == q,
-    {
-        self.map.get(k).copied()
-    }
-}
-
 /// `v` is strictly increasing.
 spec fn ascending(v: Seq<usize>) -> bool {
     forall|j: int, k: int| #![trigger v[j], v[k]] 0 <= j < k < v.len() ==> v[j] < v[k]
-}
-
-/// `slice::binary_search` on a strictly increasing `v`: `Ok` where `x` is,
-/// or `Err` where it would go (the one index each gives).
-fn search(v: &[usize], x: usize) -> (r: Result<usize, usize>)
-    requires
-        ascending(v@),
-    ensures
-        r matches Ok(i) ==> i < v.len() && v@[i as int] == x,
-        r matches Err(i) ==> i <= v.len() && (forall|j: int| 0 <= j < i ==> #[trigger] v@[j] < x)
-            && (forall|j: int| i <= j < v.len() ==> #[trigger] v@[j] > x),
-{
-    let mut lo = 0;
-    let mut hi = v.len();
-    while lo < hi
-        invariant
-            hi <= v.len(),
-            lo <= hi,
-            ascending(v@),
-            forall|j: int| 0 <= j < lo ==> #[trigger] v@[j] < x,
-            forall|j: int| hi <= j < v.len() ==> #[trigger] v@[j] > x,
-        decreases hi - lo,
-    {
-        let mid = lo + (hi - lo) / 2;
-        match v[mid].cmp(&x) {
-            std::cmp::Ordering::Less => {
-                proof {
-                    assert forall|j: int| 0 <= j < mid + 1 implies #[trigger] v@[j] < x by {
-                        if j < mid {
-                            assert(v@[j] < v@[mid as int]);
-                        }
-                    }
-                }
-                lo = mid + 1;
-            },
-            std::cmp::Ordering::Greater => {
-                proof {
-                    assert forall|j: int| mid <= j < v.len() implies #[trigger] v@[j] > x by {
-                        if j > mid {
-                            assert(v@[mid as int] < v@[j]);
-                        }
-                    }
-                }
-                hi = mid;
-            },
-            std::cmp::Ordering::Equal => return Ok(mid),
-        }
-    }
-    Err(lo)
 }
 
 /// `i` splits `c` at `s`: every element before it is below `s`, none from
@@ -2185,684 +5127,22 @@ spec fn merge_set(c: Seq<usize>) -> bool {
     &&& forall|j: int| 0 <= j < c.len() ==> j <= #[trigger] c[j]
 }
 
-/// `remap_spec`, by binary search.
-fn remap(c: &[usize], s: usize) -> (r: usize)
-    requires
-        merge_set(c@),
-    ensures
-        r as int == remap_spec(c@, s as int),
-        r <= s,
-{
-    match search(c, s) {
-        Ok(_i) => {
-            proof {
-                let i = _i;
-                assert forall|j: int| 0 <= j < i implies #[trigger] c@[j] < s by {
-                    assert(c@[j] < c@[i as int]);
-                }
-                assert forall|j: int| i <= j < c.len() implies #[trigger] c@[j] >= s by {
-                    if j > i {
-                        assert(c@[i as int] < c@[j]);
-                    }
-                }
-                lemma_below(c@, s as int, i as int);
-                if i > 0 {
-                    assert(c@[0] < c@[i as int]);
-                }
-            }
-            c[0]
-        },
-        Err(i) => {
-            proof {
-                lemma_below(c@, s as int, i as int);
-            }
-            if i <= 1 {
-                s
-            } else {
-                proof {
-                    assert(c@[i - 1] < s);
-                    assert(i - 1 <= c@[i - 1]);
-                }
-                s - (i - 1)
-            }
-        },
-    }
-}
-
-fn make_empty() -> (r: Automaton)
-    ensures
-        r.accept.len() == 0,
-{
-    Automaton::empty()
-}
-
-/// The automaton of the empty string: one accepting state.
-fn make_empty_string(work: &mut u64) -> (r: Automaton)
-    ensures
-        r.accept.len() == 1,
-{
-    spend(work, 1);
-    let mut accept: Vec<bool> = Vec::new();
-    let mut trans: Vec<Vec<Edge>> = Vec::new();
-    accept.push(true);
-    trans.push(Vec::new());
-    proof {
-        assert(edges(trans[0]@, 1));
-    }
-    Automaton { accept, trans }
-}
-
-/// One character of `ranges`; no verdict on a range the parser never
-/// makes (empty, or past the last code point).
-fn make_class(ranges: &[(u32, u32)], work: &mut u64) -> Built {
-    if ranges.is_empty() {
-        return Ok(make_empty());
-    }
-    let mut b = Builder::new();
-    let s1 = b.create_state(work);
-    let s2 = b.create_state(work);
-    b.set_accept(s2, true);
-    let mut k = 0;
-    while k < ranges.len()
-        invariant
-            b.ok(),
-            b.accept.len() == 2,
-            s1 == 0,
-            s2 == 1,
-        decreases ranges.len() - k,
-    {
-        let (min, max) = ranges[k];
-        if min > max || max > MAX_CODE_POINT {
-            return Err(Build::Unknown);
-        }
-        b.add(s1, s2, min, max, work);
-        k += 1;
-    }
-    Ok(b.finish(work))
-}
-
-/// The string `s`; no verdict past `MAX_STATES` characters (the guard's
-/// verdict on it) or on a value past the last code point.
-fn make_string(s: &[u32], work: &mut u64) -> Built {
-    if s.len() >= MAX_STATES {
-        return Err(Build::Unknown);
-    }
-    let mut b = Builder::new();
-    let mut last = b.create_state(work);
-    let mut k = 0;
-    while k < s.len()
-        invariant
-            b.ok(),
-            b.accept.len() == k + 1,
-            last == k,
-            s.len() < MAX_STATES,
-        decreases s.len() - k,
-    {
-        let c = s[k];
-        if c > MAX_CODE_POINT {
-            return Err(Build::Unknown);
-        }
-        let next = b.create_state(work);
-        b.add(last, next, c, c, work);
-        last = next;
-        k += 1;
-    }
-    b.set_accept(last, true);
-    Ok(b.finish(work))
-}
-
-/// Every string: one accepting state with a loop on every code point.
-fn make_any_string(work: &mut u64) -> Automaton {
-    let mut b = Builder::new();
-    let s = b.create_state(work);
-    b.set_accept(s, true);
-    b.add(s, s, MIN_CODE_POINT, MAX_CODE_POINT, work);
-    b.finish(work)
-}
-
-/// The states the initial state reaches.
-fn reachable_from_initial(a: &Automaton) -> (live: Vec<bool>)
-    ensures
-        live.len() == a.accept.len(),
-{
-    proof {
-        use_type_invariant(a);
-    }
-    let n = a.len();
-    let mut live: Vec<bool> = vec![false; n];
-    if n == 0 {
-        return live;
-    }
-    let mut stack: Vec<usize> = Vec::with_capacity(1);
-    stack.push(0);
-    live.set(0, true);
-    while let Some(s) = stack.pop()
-        invariant
-            live.len() == n,
-            n == a.trans.len(),
-            n == a.accept.len(),
-            well_formed(a.accept@, a.trans@),
-            forall|j: int| 0 <= j < stack.len() ==> #[trigger] stack@[j] < n,
-        decreases n - trues(live@), stack.len(),
-    {
-        let ghost t0 = trues(live@);
-        let ghost st0 = stack.len();
-        let ts = &a.trans[s];
-        let mut k = 0;
-        while k < ts.len()
-            invariant
-                live.len() == n,
-                ts@ == a.trans[s as int]@,
-                edges(ts@, n as int),
-                stack.len() >= st0,
-                trues(live@) >= t0 + (stack.len() - st0),
-                forall|j: int| 0 <= j < stack.len() ==> #[trigger] stack@[j] < n,
-            decreases ts.len() - k,
-        {
-            let d = ts[k].2;
-            proof {
-                assert(edge(ts@[k as int], n as int));
-            }
-            if !live[d] {
-                proof {
-                    lemma_trues_set(live@, d as int);
-                }
-                live.set(d, true);
-                stack.push(d);
-            }
-            k += 1;
-        }
-        proof {
-            lemma_trues_bound(live@);
-        };
-    }
-    live
-}
-
-/// The states that reach an accepting state.
-#[expect(
-    clippy::too_many_lines,
-    reason = "three loops: the reverse edges, the accepting states, the walk back"
-)]
-fn reaching_accept(a: &Automaton) -> (live: Vec<bool>)
-    ensures
-        live.len() == a.accept.len(),
-{
-    proof {
-        use_type_invariant(a);
-    }
-    let n = a.len();
-    let mut rev: Vec<Vec<usize>> = Vec::with_capacity(n);
-    let mut s = 0;
-    while s < n
-        invariant
-            rev.len() == s,
-            s <= n,
-            forall|d: int, j: int| 0 <= d < rev.len() && 0 <= j < rev[d]@.len() ==>
-                #[trigger] rev[d]@[j] < n,
-        decreases n - s,
-    {
-        rev.push(Vec::new());
-        s += 1;
-    }
-    let mut s = 0;
-    while s < n
-        invariant
-            rev.len() == n,
-            n == a.trans.len(),
-            n == a.accept.len(),
-            well_formed(a.accept@, a.trans@),
-            forall|d: int, j: int| 0 <= d < rev.len() && 0 <= j < rev[d]@.len() ==>
-                #[trigger] rev[d]@[j] < n,
-        decreases n - s,
-    {
-        let ts = &a.trans[s];
-        let mut k = 0;
-        while k < ts.len()
-            invariant
-                rev.len() == n,
-                s < n,
-                ts@ == a.trans[s as int]@,
-                edges(ts@, n as int),
-                forall|d: int, j: int| 0 <= d < rev.len() && 0 <= j < rev[d]@.len() ==>
-                    #[trigger] rev[d]@[j] < n,
-            decreases ts.len() - k,
-        {
-            let d = ts[k].2;
-            proof {
-                assert(edge(ts@[k as int], n as int));
-            }
-            let ghost before = rev@;
-            rev[d].push(s);
-            proof {
-                assert forall|e: int, j: int| 0 <= e < rev.len() && 0 <= j < rev[e]@.len() implies
-                    #[trigger] rev[e]@[j] < n by {
-                    if e != d {
-                        assert(rev[e]@ == before[e]@);
-                    } else if j < before[e]@.len() {
-                        assert(rev[e]@[j] == before[e]@[j]);
-                    }
-                }
-            }
-            k += 1;
-        }
-        s += 1;
-    }
-    let mut live = a.accept.clone();
-    let mut stack: Vec<usize> = Vec::new();
-    let mut s = 0;
-    while s < n
-        invariant
-            n == a.accept.len(),
-            forall|j: int| 0 <= j < stack.len() ==> #[trigger] stack@[j] < n,
-        decreases n - s,
-    {
-        if a.accept[s] {
-            stack.push(s);
-        }
-        s += 1;
-    }
-    while let Some(s) = stack.pop()
-        invariant
-            live.len() == n,
-            rev.len() == n,
-            forall|d: int, j: int| 0 <= d < rev.len() && 0 <= j < rev[d]@.len() ==>
-                #[trigger] rev[d]@[j] < n,
-            forall|j: int| 0 <= j < stack.len() ==> #[trigger] stack@[j] < n,
-        decreases n - trues(live@), stack.len(),
-    {
-        let ghost t0 = trues(live@);
-        let ghost st0 = stack.len();
-        let ps = &rev[s];
-        let mut k = 0;
-        while k < ps.len()
-            invariant
-                live.len() == n,
-                ps@ == rev[s as int]@,
-                s < n,
-                rev.len() == n,
-                forall|d: int, j: int| 0 <= d < rev.len() && 0 <= j < rev[d]@.len() ==>
-                    #[trigger] rev[d]@[j] < n,
-                stack.len() >= st0,
-                trues(live@) >= t0 + (stack.len() - st0),
-                forall|j: int| 0 <= j < stack.len() ==> #[trigger] stack@[j] < n,
-            decreases ps.len() - k,
-        {
-            let p = ps[k];
-            proof {
-                assert(rev[s as int]@[k as int] < n);
-            }
-            if !live[p] {
-                proof {
-                    lemma_trues_set(live@, p as int);
-                }
-                live.set(p, true);
-                stack.push(p);
-            }
-            k += 1;
-        }
-        proof {
-            lemma_trues_bound(live@);
-        };
-    }
-    live
-}
-
-/// `a` without the states the initial state does not reach or that reach
-/// no accepting state.
-fn remove_dead_states(a: Automaton, work: &mut u64) -> Automaton {
-    match live_states(&a) {
-        None => a,
-        Some(live) => keep_live(a, live, work),
-    }
-}
-
-/// Which states of `a` the initial state reaches and reach an accepting
-/// state, or `None` when every state does: what [`remove_dead_states`] keeps.
-/// It spends no work.
-fn live_states(a: &Automaton) -> (r: Option<Vec<bool>>)
-    ensures
-        r matches Some(live) ==> live.len() == a.accept.len(),
-{
-    proof {
-        use_type_invariant(a);
-    }
-    let from = reachable_from_initial(a);
-    let to = reaching_accept(a);
-    let n = a.len();
-    let mut live: Vec<bool> = Vec::with_capacity(n);
-    let mut all = true;
-    let mut s = 0;
-    while s < n
-        invariant
-            live.len() == s,
-            s <= n,
-            from.len() == n,
-            to.len() == n,
-        decreases n - s,
-    {
-        let l = from[s] && to[s];
-        live.push(l);
-        if !l {
-            all = false;
-        }
-        s += 1;
-    }
-    if all {
-        None
-    } else {
-        Some(live)
-    }
-}
-
-/// The work [`keep_live`] spends on `a` and `live`: a state for each live
-/// state, and for each transition between two live states one unit to add it
-/// and one when `finish` counts it. Counting it spends nothing.
-fn keep_live_cost(a: &Automaton, live: &[bool]) -> u64
-    requires
-        live@.len() == a.accept.len(),
-{
-    proof {
-        use_type_invariant(a);
-    }
-    let n = a.len();
-    let mut cost = 0u64;
-    let mut s = 0;
-    while s < n
-        invariant
-            n == a.trans.len(),
-            live@.len() == n,
-            s <= n,
-            well_formed(a.accept@, a.trans@),
-        decreases n - s,
-    {
-        if live[s] {
-            cost = cost.saturating_add(1);
-            let ts = &a.trans[s];
-            let mut k = 0;
-            while k < ts.len()
-                invariant
-                    s < n,
-                    live@.len() == n,
-                    ts@ == a.trans[s as int]@,
-                    edges(ts@, n as int),
-                decreases ts.len() - k,
-            {
-                let (_, _, d) = ts[k];
-                proof {
-                    assert(edge(ts@[k as int], n as int));
-                }
-                if live[d] {
-                    cost = cost.saturating_add(2);
-                }
-                k += 1;
-            }
-        }
-        s += 1;
-    }
-    cost
-}
-
-/// `a` with only the states `live` marks, renumbered in order.
-fn keep_live(a: Automaton, live: Vec<bool>, work: &mut u64) -> Automaton
-    requires
-        live.len() == a.accept.len(),
-{
-    proof {
-        use_type_invariant(&a);
-    }
-    let n = a.len();
-    let mut map: Vec<usize> = vec![usize::MAX; n];
-    let mut out = Builder::new();
-    let mut s = 0;
-    while s < n
-        invariant
-            out.ok(),
-            map.len() == n,
-            live.len() == n,
-            n == a.accept.len(),
-            s <= n,
-            forall|t: int| 0 <= t < s && live[t] ==> #[trigger] map[t] < out.accept.len(),
-        decreases n - s,
-    {
-        if live[s] {
-            let t = out.create_state(work);
-            map.set(s, t);
-            out.set_accept(t, a.accept[s]);
-        }
-        s += 1;
-    }
-    let mut s = 0;
-    while s < n
-        invariant
-            out.ok(),
-            map.len() == n,
-            live.len() == n,
-            n == a.trans.len(),
-            well_formed(a.accept@, a.trans@),
-            forall|t: int| 0 <= t < n && live[t] ==> #[trigger] map[t] < out.accept.len(),
-        decreases n - s,
-    {
-        if live[s] {
-            let ts = &a.trans[s];
-            let mut k = 0;
-            while k < ts.len()
-                invariant
-                    out.ok(),
-                    s < n,
-                    live[s as int],
-                    map.len() == n,
-                    live.len() == n,
-                    ts@ == a.trans[s as int]@,
-                    edges(ts@, n as int),
-                    forall|t: int| 0 <= t < n && live[t] ==> #[trigger] map[t] < out.accept.len(),
-                decreases ts.len() - k,
-            {
-                let (min, max, d) = ts[k];
-                proof {
-                    assert(edge(ts@[k as int], n as int));
-                }
-                if live[d] {
-                    out.add(map[s], map[d], min, max, work);
-                }
-                k += 1;
-            }
-        }
-        s += 1;
-    }
-    out.finish(work)
-}
-
-/// Lucene's `mergeAcceptStatesWithNoTransition`: the accepting states with
-/// no transition become one.
-fn merge_accept_states_with_no_transition(a: Automaton, work: &mut u64) -> Automaton {
-    proof {
-        use_type_invariant(&a);
-    }
-    let n = a.len();
-    let mut combined: Vec<usize> = Vec::new();
-    let mut s = 0;
-    while s < n
-        invariant
-            n == a.accept.len(),
-            n == a.trans.len(),
-            s <= n,
-            combined.len() <= s,
-            ascending(combined@),
-            forall|j: int| 0 <= j < combined.len() ==> j <= #[trigger] combined@[j] < s,
-        decreases n - s,
-    {
-        if a.accept[s] && a.trans[s].is_empty() {
-            combined.push(s);
-            proof {
-                assert forall|j: int, k: int| #![trigger combined@[j], combined@[k]]
-                    0 <= j < k < combined.len() implies combined@[j] < combined@[k] by {
-                    if k == combined.len() - 1 {
-                        assert(combined@[j] < s);
-                    }
-                }
-            };
-        }
-        s += 1;
-    }
-    if combined.len() <= 1 {
-        return a;
-    }
-    let mut out = Builder::new();
-    let mut s = 0;
-    while s < n
-        invariant
-            out.ok(),
-            merge_set(combined@),
-            n == a.accept.len(),
-            s <= n,
-            forall|t: int| 0 <= t < s ==> #[trigger] remap_spec(combined@, t) < out.accept.len(),
-        decreases n - s,
-    {
-        let r = remap(&combined, s);
-        while out.len() <= r
-            invariant
-                out.ok(),
-                forall|t: int| 0 <= t < s ==> #[trigger] remap_spec(combined@, t) <
-                    out.accept.len(),
-            decreases r + 1 - out.accept.len(),
-        {
-            out.create_state(work);
-        }
-        if a.accept[s] {
-            out.set_accept(r, true);
-        }
-        s += 1;
-    }
-    let mut s = 0;
-    while s < n
-        invariant
-            out.ok(),
-            merge_set(combined@),
-            n == a.trans.len(),
-            well_formed(a.accept@, a.trans@),
-            forall|t: int| 0 <= t < n ==> #[trigger] remap_spec(combined@, t) < out.accept.len(),
-        decreases n - s,
-    {
-        let ts = &a.trans[s];
-        let mut k = 0;
-        while k < ts.len()
-            invariant
-                out.ok(),
-                s < n,
-                merge_set(combined@),
-                ts@ == a.trans[s as int]@,
-                edges(ts@, n as int),
-                forall|t: int| 0 <= t < n ==> #[trigger] remap_spec(combined@, t) <
-                    out.accept.len(),
-            decreases ts.len() - k,
-        {
-            let (min, max, d) = ts[k];
-            proof {
-                assert(edge(ts@[k as int], n as int));
-            }
-            let from = remap(&combined, s);
-            let to = remap(&combined, d);
-            out.add(from, to, min, max, work);
-            k += 1;
-        }
-        s += 1;
-    }
-    out.finish(work)
-}
-
-fn is_empty_language(a: &Automaton) -> bool {
-    proof {
-        use_type_invariant(a);
-    }
-    let from = reachable_from_initial(a);
-    let n = a.len();
-    let mut s = 0;
-    while s < n
-        invariant
-            from.len() == n,
-            n == a.accept.len(),
-        decreases n - s,
-    {
-        if from[s] && a.accept[s] {
-            return false;
-        }
-        s += 1;
-    }
-    true
-}
-
-/// The initial state accepts and loops on every code point, alone.
-fn is_total(a: &Automaton) -> bool {
-    proof {
-        use_type_invariant(a);
-    }
-    if a.len() == 0 || !a.accept[0] || a.trans[0].len() != 1 {
-        return false;
-    }
-    let (min, max, d) = a.trans[0][0];
-    min == MIN_CODE_POINT && max == MAX_CODE_POINT && d == 0
-}
-
-/// Lucene's `getSingleton`: the automaton accepts exactly one string.
-fn is_singleton(a: &Automaton) -> bool {
-    proof {
-        use_type_invariant(a);
-    }
-    let n = a.len();
-    if n == 0 {
-        return false;
-    }
-    let mut visited: Vec<bool> = vec![false; n];
-    let mut s = 0;
-    loop
-        invariant
-            visited.len() == n,
-            n == a.trans.len(),
-            n == a.accept.len(),
-            well_formed(a.accept@, a.trans@),
-            s < n,
-            !visited[s as int],
-        decreases n - trues(visited@),
-    {
-        proof {
-            lemma_trues_set(visited@, s as int);
-            lemma_trues_bound(visited@.update(s as int, true));
-        }
-        visited.set(s, true);
-        if !a.accept[s] {
-            let ts = &a.trans[s];
-            if ts.len() == 1 {
-                let (min, max, d) = ts[0];
-                proof {
-                    assert(edge(ts@[0], n as int));
-                }
-                if min == max && !visited[d] {
-                    s = d;
-                    continue;
-                }
-            }
-        } else if a.trans[s].is_empty() {
-            return true;
-        }
-        return false;
-    }
-}
-
-/// Lucene 9's recursion limit in `isFinite`.
-const MAX_RECURSION_LEVEL: usize = 1000;
-
 /// `stack`'s entries: states on the path, none visited, each at most its
 /// transitions in, all distinct.
-spec fn walk(a: &Automaton, stack: Seq<(usize, usize)>, path: Seq<bool>, visited: Seq<bool>) ->
-    bool {
+spec fn walk(
+    a: &Automaton,
+    stack: Seq<(usize, usize)>,
+    path: Seq<bool>,
+    visited: Seq<bool>,
+) -> bool {
     &&& forall|j: int| 0 <= j < stack.len() ==> (#[trigger] stack[j]).0 < a.trans.len()
-    &&& forall|j: int| 0 <= j < stack.len() ==> (#[trigger] stack[j]).1 <= a.trans[stack[j].0 as
-        int].len()
+    &&& forall|j: int|
+        0 <= j < stack.len() ==> (#[trigger] stack[j]).1 <= a.trans[stack[j].0 as int].len()
     &&& forall|j: int| 0 <= j < stack.len() ==> path[(#[trigger] stack[j]).0 as int]
     &&& forall|j: int| 0 <= j < stack.len() ==> !visited[(#[trigger] stack[j]).0 as int]
-    &&& forall|j: int, k: int| #![trigger stack[j], stack[k]] 0 <= j < k < stack.len() ==>
-        stack[j].0 != stack[k].0
+    &&& forall|j: int, k: int|
+        #![trigger stack[j], stack[k]]
+        0 <= j < k < stack.len() ==> stack[j].0 != stack[k].0
 }
 
 /// What is left of the top state's transitions.
@@ -2873,93 +5153,6 @@ spec fn left(a: &Automaton, stack: Seq<(usize, usize)>) -> int {
         0
     }
 }
-
-/// Lucene 9's recursive `isFinite` walks transitions depth first, in label
-/// order, and throws past 1000 levels unless it finds a cycle first.
-fn finite_check_overflows(a: &Automaton) -> bool {
-    proof {
-        use_type_invariant(a);
-    }
-    let n = a.len();
-    if n == 0 {
-        return false;
-    }
-    let mut path: Vec<bool> = vec![false; n];
-    let mut visited: Vec<bool> = vec![false; n];
-    // (state, next transition index); the level is the stack depth - 1.
-    let mut stack: Vec<(usize, usize)> = Vec::with_capacity(1);
-    stack.push((0, 0));
-    path.set(0, true);
-    loop
-        invariant
-            n == a.trans.len(),
-            n == a.accept.len(),
-            well_formed(a.accept@, a.trans@),
-            path.len() == n,
-            visited.len() == n,
-            walk(a, stack@, path@, visited@),
-        decreases n - trues(visited@), n - trues(path@), left(a, stack@),
-    {
-        if stack.is_empty() {
-            break;
-        }
-        let top = stack.len() - 1;
-        let (state, next) = stack[top];
-        proof {
-            lemma_trues_bound(visited@);
-            lemma_trues_bound(path@);
-        }
-        if next < a.trans[state].len() {
-            let d = a.trans[state][next].2;
-            proof {
-                assert(edge(a.trans[state as int]@[next as int], n as int));
-            }
-            stack.set(top, (state, next + 1));
-            if path[d] {
-                return false;  // a cycle: infinite, no overflow
-            }
-            if !visited[d] {
-                if stack.len() > MAX_RECURSION_LEVEL {
-                    return true;
-                }
-                proof {
-                    lemma_trues_set(path@, d as int);
-                }
-                path.set(d, true);
-                stack.push((d, 0));
-                proof {
-                    lemma_trues_bound(path@);
-                    let st = stack@;
-                    assert forall|j: int, k: int| #![trigger st[j], st[k]] 0 <= j < k < st.len()
-                        implies st[j].0 != st[k].0 by {
-                        if k == st.len() - 1 {
-                            assert(path[st[j].0 as int]);
-                        }
-                    }
-                };
-            }
-        } else {
-            proof {
-                lemma_trues_set(visited@, state as int);
-            }
-            path.set(state, false);
-            visited.set(state, true);
-            let ghost before = stack@;
-            stack.pop();
-            proof {
-                lemma_trues_bound(visited@);
-                let st = stack@;
-                assert forall|j: int| 0 <= j < st.len() implies path[(#[trigger] st[j]).0 as int]
-                    by {
-                    assert(before[j] == st[j]);
-                    assert(st[j].0 != state);
-                }
-            };
-        }
-    }
-    false
-}
-
 
 /// How many states `list[..k]` has together.
 spec fn states(list: Seq<Automaton>, k: int) -> int
@@ -2985,758 +5178,6 @@ proof fn lemma_states_mono(list: Seq<Automaton>, j: int, k: int)
     }
 }
 
-/// How many states `list` has together, or `None` past `MAX_STATES`.
-fn total_states(list: &[Automaton]) -> (r: Option<usize>)
-    ensures
-        r matches Some(t) ==> t == states(list@, list@.len() as int) && t <= MAX_STATES,
-{
-    let mut total = 0usize;
-    let mut i = 0;
-    while i < list.len()
-        invariant
-            i <= list.len(),
-            total == states(list@, i as int),
-            total <= MAX_STATES,
-        decreases list.len() - i,
-    {
-        let n = list[i].len();
-        if n > MAX_STATES - total {
-            return None;
-        }
-        total += n;
-        i += 1;
-    }
-    Some(total)
-}
-
-/// Lucene's `concatenate` on `result`, which holds `list`'s states one
-/// after another: each automaton's transitions, and from each accepting
-/// state those of the next automata's initial states, through every one
-/// that accepts the empty string. False when the work is over budget.
-#[expect(
-    clippy::too_many_lines,
-    reason = "Lucene's `concatenate` loops, each with the invariants that keep its offsets in range"
-)]
-fn link(list: &[Automaton], result: &mut Builder, work: &mut u64) -> (ok: bool)
-    requires
-        old(result).ok(),
-        old(result).accept.len() == states(list@, list@.len() as int),
-        forall|j: int| 0 <= j < list.len() ==> (#[trigger] list@[j]).accept.len() > 0,
-    ensures
-        final(result).ok(),
-        final(result).accept.len() == old(result).accept.len(),
-{
-    let m = list.len();
-    let ghost total = result.accept.len();
-    let mut offset: usize = 0;
-    let mut i = 0;
-    while i < m
-        invariant
-            result.ok(),
-            result.accept.len() == total,
-            total == old(result).accept.len(),
-            total == states(list@, m as int),
-            m == list.len(),
-            i <= m,
-            offset == states(list@, i as int),
-            forall|j: int| 0 <= j < m ==> (#[trigger] list@[j]).accept.len() > 0,
-        decreases m - i,
-    {
-        if over_budget(*work) {
-            return false;
-        }
-        let a: &Automaton = &list[i];
-        proof {
-            use_type_invariant(a);
-            lemma_states_mono(list@, i + 1, m as int);
-        }
-        let n = a.len();
-        let mut s = 0;
-        while s < n
-            invariant
-                result.ok(),
-                result.accept.len() == total,
-                total == states(list@, m as int),
-                m == list.len(),
-                i < m,
-                *a == list@[i as int],
-                n == a.accept.len(),
-                n == a.trans.len(),
-                well_formed(a.accept@, a.trans@),
-                offset + n == states(list@, i + 1),
-                states(list@, i + 1) <= total,
-                forall|j: int| 0 <= j < m ==> (#[trigger] list@[j]).accept.len() > 0,
-            decreases n - s,
-        {
-            let ts = &a.trans[s];
-            let mut k = 0;
-            while k < ts.len()
-                invariant
-                    result.ok(),
-                    result.accept.len() == total,
-                    s < n,
-                    ts@ == a.trans[s as int]@,
-                    edges(ts@, n as int),
-                    offset + n <= total,
-                decreases ts.len() - k,
-            {
-                let (min, max, d) = ts[k];
-                proof {
-                    assert(edge(ts@[k as int], n as int));
-                }
-                result.add(offset + s, offset + d, min, max, work);
-                k += 1;
-            }
-            if a.accept[s] {
-                let mut upto = i + 1;
-                let mut follow_offset = offset;
-                loop
-                    invariant
-                        result.ok(),
-                        result.accept.len() == total,
-                        total == states(list@, m as int),
-                        m == list.len(),
-                        i < upto <= m,
-                        s < n,
-                        offset + n <= total,
-                        follow_offset + n == states(list@, upto as int),
-                        forall|j: int| 0 <= j < m ==> (#[trigger] list@[j]).accept.len() > 0,
-                    decreases m - upto,
-                {
-                    if upto >= m {
-                        result.set_accept(offset + s, true);
-                        break;
-                    }
-                    let f: &Automaton = &list[upto];
-                    proof {
-                        use_type_invariant(f);
-                        lemma_states_mono(list@, upto + 1, m as int);
-                        assert(f.accept.len() > 0);
-                    }
-                    let fs = &f.trans[0];
-                    let mut k = 0;
-                    while k < fs.len()
-                        invariant
-                            result.ok(),
-                            result.accept.len() == total,
-                            s < n,
-                            offset + n <= total,
-                            fs@ == f.trans[0]@,
-                            edges(fs@, f.accept.len() as int),
-                            follow_offset + n + f.accept.len() <= total,
-                        decreases fs.len() - k,
-                    {
-                        let (min, max, d) = fs[k];
-                        proof {
-                            assert(edge(fs@[k as int], f.accept.len() as int));
-                        }
-                        result.add(offset + s, follow_offset + n + d, min, max, work);
-                        k += 1;
-                    }
-                    if f.accept[0] {
-                        follow_offset += f.len();
-                        upto += 1;
-                    } else {
-                        break;
-                    }
-                }
-            }
-            s += 1;
-        }
-        offset += n;
-        i += 1;
-    }
-    true
-}
-
-/// Lucene 10's `concatenate`.
-fn concatenate(list: &[Automaton], work: &mut u64) -> Built {
-    let m = list.len();
-    let mut i = 0;
-    while i < m
-        invariant
-            m == list.len(),
-            forall|j: int| 0 <= j < i ==> (#[trigger] list@[j]).accept.len() > 0,
-        decreases m - i,
-    {
-        if list[i].len() == 0 {
-            return Ok(make_empty());
-        }
-        i += 1;
-    }
-    let Some(total) = total_states(list) else {
-        return Err(Build::Unknown);
-    };
-    let mut result = Builder::new();
-    let mut s = 0;
-    while s < total
-        invariant
-            result.ok(),
-            result.accept.len() == s,
-            s <= total,
-        decreases total - s,
-    {
-        result.create_state(work);
-        s += 1;
-    }
-    if !link(list, &mut result, work) {
-        return Err(Build::Unknown);
-    }
-    if result.len() == 0 {
-        result.create_state(work);
-    }
-    Ok(remove_dead_states(result.finish(work), work))
-}
-
-/// Lucene 9's `concatenate`: an empty operand ends it with the states made
-/// so far, and dead states stay.
-fn concatenate_9(list: &[Automaton], work: &mut u64) -> Built {
-    if total_states(list).is_none() {
-        return Err(Build::Unknown);
-    }
-    let m = list.len();
-    let mut result = Builder::new();
-    let mut i = 0;
-    while i < m
-        invariant
-            result.ok(),
-            m == list.len(),
-            i <= m,
-            result.accept.len() == states(list@, i as int),
-            forall|j: int| 0 <= j < i ==> (#[trigger] list@[j]).accept.len() > 0,
-        decreases m - i,
-    {
-        let n = list[i].len();
-        if n == 0 {
-            return Ok(result.finish(work));
-        }
-        let mut s = 0;
-        while s < n
-            invariant
-                result.ok(),
-                result.accept.len() == states(list@, i as int) + s,
-                s <= n,
-            decreases n - s,
-        {
-            result.create_state(work);
-            s += 1;
-        }
-        i += 1;
-    }
-    if !link(list, &mut result, work) {
-        return Err(Build::Unknown);
-    }
-    if result.len() == 0 {
-        result.create_state(work);
-    }
-    Ok(result.finish(work))
-}
-
-/// Lucene's `union` before it is finished: a new initial state with each
-/// operand's initial transitions.
-fn union_nfa(list: &[Automaton], work: &mut u64) -> (r: Builder)
-    ensures
-        r.ok(),
-{
-    let mut result = Builder::new();
-    result.create_state(work);
-    let m = list.len();
-    let mut i = 0;
-    while i < m
-        invariant
-            result.ok(),
-            m == list.len(),
-            i <= m,
-            result.accept.len() == 1 + states(list@, i as int),
-        decreases m - i,
-    {
-        result.copy_from(&list[i], work);
-        i += 1;
-    }
-    let mut offset: usize = 1;
-    let mut i = 0;
-    proof {
-        lemma_states_mono(list@, 0, m as int);
-    }
-    while i < m
-        invariant
-            result.ok(),
-            m == list.len(),
-            i <= m,
-            result.accept.len() == 1 + states(list@, m as int),
-            states(list@, m as int) >= 0,
-            offset == 1 + states(list@, i as int),
-        decreases m - i,
-    {
-        let n = list[i].len();
-        if n != 0 {
-            result.add_epsilon(0, offset, work);
-            proof {
-                lemma_states_mono(list@, i + 1, m as int);
-            }
-            offset += n;
-        }
-        i += 1;
-    }
-    result
-}
-
-/// Lucene 10's `union`.
-fn union(list: &[Automaton], work: &mut u64) -> Built {
-    let result = union_nfa(list, work).guard(*work)?.finish(work);
-    Ok(merge_accept_states_with_no_transition(remove_dead_states(result, work), work))
-}
-
-/// Lucene 9's `union`.
-fn union_9(list: &[Automaton], work: &mut u64) -> Built {
-    let result = union_nfa(list, work).guard(*work)?.finish(work);
-    Ok(remove_dead_states(result, work))
-}
-
-/// Some transition of `a` goes to its initial state.
-fn to_initial(a: &Automaton) -> bool {
-    let n = a.trans.len();
-    let mut s = 0;
-    while s < n
-        invariant
-            n == a.trans.len(),
-        decreases n - s,
-    {
-        let ts = &a.trans[s];
-        let mut k = 0;
-        while k < ts.len()
-            decreases ts.len() - k,
-        {
-            if ts[k].2 == 0 {
-                return true;
-            }
-            k += 1;
-        }
-        s += 1;
-    }
-    false
-}
-
-/// Lucene 10's `optional`.
-fn optional(a: Automaton, work: &mut u64) -> Automaton {
-    proof {
-        use_type_invariant(&a);
-    }
-    if a.len() > 0 && a.accept[0] {
-        return a;
-    }
-    if !to_initial(&a) {
-        let mut result = a;
-        if result.len() == 0 {
-            result = result.with_state(work);
-        }
-        proof {
-            use_type_invariant(&result);
-        }
-        return result.with_accept(0, true);
-    }
-    let mut result = Builder::new();
-    result.create_state(work);
-    result.set_accept(0, true);
-    result.copy_from(&a, work);
-    result.add_epsilon(0, 1, work);
-    result.finish(work)
-}
-
-/// Lucene 9's `optional`.
-fn optional_9(a: Automaton, work: &mut u64) -> Automaton {
-    let mut result = Builder::new();
-    result.create_state(work);
-    result.set_accept(0, true);
-    if a.len() > 0 {
-        result.copy_from(&a, work);
-        result.add_epsilon(0, 1, work);
-    }
-    result.finish(work)
-}
-
-/// How many states accept.
-fn accepting(a: &Automaton) -> usize {
-    let n = a.accept.len();
-    let mut count = 0usize;
-    let mut s = 0;
-    while s < n
-        invariant
-            n == a.accept.len(),
-            count <= s,
-            s <= n,
-        decreases n - s,
-    {
-        if a.accept[s] {
-            count += 1;
-        }
-        s += 1;
-    }
-    count
-}
-
-/// Lucene 10's `repeat` (`*`).
-#[expect(
-    clippy::too_many_lines,
-    reason = "Lucene's `repeat` loops, each with the invariants that keep its state map in range"
-)]
-fn repeat_star(a: Automaton, work: &mut u64) -> Automaton {
-    proof {
-        use_type_invariant(&a);
-    }
-    let n = a.len();
-    if n == 0 {
-        return a;
-    }
-    if a.accept[0] && accepting(&a) == 1 {
-        return a;
-    }
-    let mut b = Builder::new();
-    b.create_state(work);
-    b.set_accept(0, true);
-    let mut map: Vec<usize> = vec![0usize; n];
-    let mut s = 0;
-    while s < n
-        invariant
-            b.ok(),
-            b.accept.len() >= 1,
-            map.len() == n,
-            n == a.accept.len(),
-            n == a.trans.len(),
-            forall|t: int| 0 <= t < n ==> #[trigger] map[t] < b.accept.len(),
-        decreases n - s,
-    {
-        if !a.accept[s] {
-            let t = b.create_state(work);
-            map.set(s, t);
-        } else if a.trans[s].is_empty() {
-            map.set(s, 0);
-        } else {
-            let t = b.create_state(work);
-            map.set(s, t);
-            b.set_accept(t, true);
-        }
-        s += 1;
-    }
-    let ghost size = b.accept.len();
-    let mut s = 0;
-    while s < n
-        invariant
-            b.ok(),
-            b.accept.len() == size,
-            map.len() == n,
-            n == a.trans.len(),
-            well_formed(a.accept@, a.trans@),
-            forall|t: int| 0 <= t < n ==> #[trigger] map[t] < size,
-        decreases n - s,
-    {
-        let ts = &a.trans[s];
-        let mut k = 0;
-        while k < ts.len()
-            invariant
-                b.ok(),
-                b.accept.len() == size,
-                s < n,
-                map.len() == n,
-                ts@ == a.trans[s as int]@,
-                edges(ts@, n as int),
-                forall|t: int| 0 <= t < n ==> #[trigger] map[t] < size,
-            decreases ts.len() - k,
-        {
-            let (min, max, d) = ts[k];
-            proof {
-                assert(edge(ts@[k as int], n as int));
-            }
-            b.add(map[s], map[d], min, max, work);
-            k += 1;
-        }
-        s += 1;
-    }
-    let first = &a.trans[0];
-    proof {
-        assert(edges(first@, n as int));
-    }
-    let mut k = 0;
-    while k < first.len()
-        invariant
-            b.ok(),
-            b.accept.len() == size,
-            size >= 1,
-            map.len() == n,
-            edges(first@, n as int),
-            forall|t: int| 0 <= t < n ==> #[trigger] map[t] < size,
-        decreases first.len() - k,
-    {
-        let (min, max, d) = first[k];
-        proof {
-            assert(edge(first@[k as int], n as int));
-        }
-        b.add(0, map[d], min, max, work);
-        k += 1;
-    }
-    let mut s = 0;
-    while s < n
-        invariant
-            b.ok(),
-            b.accept.len() == size,
-            map.len() == n,
-            n == a.accept.len(),
-            edges(first@, n as int),
-            forall|t: int| 0 <= t < n ==> #[trigger] map[t] < size,
-        decreases n - s,
-    {
-        if a.accept[s] && map[s] != 0 {
-            let mut k = 0;
-            while k < first.len()
-                invariant
-                    b.ok(),
-                    b.accept.len() == size,
-                    s < n,
-                    map.len() == n,
-                    edges(first@, n as int),
-                    forall|t: int| 0 <= t < n ==> #[trigger] map[t] < size,
-                decreases first.len() - k,
-            {
-                let (min, max, d) = first[k];
-                proof {
-                    assert(edge(first@[k as int], n as int));
-                }
-                b.add(map[s], map[d], min, max, work);
-                k += 1;
-            }
-        }
-        s += 1;
-    }
-    remove_dead_states(b.finish(work), work)
-}
-
-/// Lucene 9's `repeat` (`*`).
-fn repeat_star_9(a: Automaton, work: &mut u64) -> Automaton {
-    proof {
-        use_type_invariant(&a);
-    }
-    let n = a.len();
-    if n == 0 {
-        return a;
-    }
-    let mut b = Builder::new();
-    b.create_state(work);
-    b.set_accept(0, true);
-    b.copy_from(&a, work);
-    let first = &a.trans[0];
-    proof {
-        assert(edges(first@, n as int));
-    }
-    let mut k = 0;
-    while k < first.len()
-        invariant
-            b.ok(),
-            b.accept.len() == n + 1,
-            edges(first@, n as int),
-        decreases first.len() - k,
-    {
-        let (min, max, d) = first[k];
-        proof {
-            assert(edge(first@[k as int], n as int));
-        }
-        b.add(0, d + 1, min, max, work);
-        k += 1;
-    }
-    let mut s = 0;
-    while s < n
-        invariant
-            b.ok(),
-            b.accept.len() == n + 1,
-            n == a.accept.len(),
-            edges(first@, n as int),
-        decreases n - s,
-    {
-        if a.accept[s] {
-            let mut k = 0;
-            while k < first.len()
-                invariant
-                    b.ok(),
-                    b.accept.len() == n + 1,
-                    s < n,
-                    edges(first@, n as int),
-                decreases first.len() - k,
-            {
-                let (min, max, d) = first[k];
-                proof {
-                    assert(edge(first@[k as int], n as int));
-                }
-                b.add(s + 1, d + 1, min, max, work);
-                k += 1;
-            }
-        }
-        s += 1;
-    }
-    b.finish(work)
-}
-
-/// `count` copies of `a`, the allocations `vec![a.clone(); count]` makes.
-fn copies(a: &Automaton, count: usize) -> (r: Vec<Automaton>)
-    ensures
-        r.len() == count,
-        forall|j: int| 0 <= j < count ==> (#[trigger] r@[j]).accept@ == a.accept@,
-{
-    let mut list: Vec<Automaton> = Vec::with_capacity(count);
-    let mut i = 0;
-    while i < count
-        invariant
-            list.len() == i,
-            i <= count,
-            forall|j: int| 0 <= j < i ==> (#[trigger] list@[j]).accept@ == a.accept@,
-        decreases count - i,
-    {
-        list.push(a.copy());
-        i += 1;
-    }
-    list
-}
-
-/// `a`'s states (at least one) times `count`, saturating.
-fn repeat_size(a: &Automaton, count: u32) -> usize {
-    let n = a.len();
-    let size = if n > 1 {
-        n
-    } else {
-        1
-    };
-    (count as usize).saturating_mul(size)
-}
-
-/// Lucene 10's `repeat(a, count)` (`{count,}`).
-fn repeat_min(a: Automaton, count: u32, work: &mut u64) -> Built {
-    if count == 0 {
-        return Ok(repeat_star(a, work));
-    }
-    if repeat_size(&a, count) > MAX_STATES {
-        return Err(Build::Unknown);
-    }
-    let mut list = copies(&a, count as usize);
-    list.push(repeat_star(a, work));
-    concatenate(&list, work)
-}
-
-/// Lucene 9's `repeat(a, count)` (`{count,}`).
-fn repeat_min_9(a: Automaton, count: u32, work: &mut u64) -> Built {
-    if count == 0 {
-        return Ok(repeat_star_9(a, work));
-    }
-    if repeat_size(&a, count) > MAX_STATES {
-        return Err(Build::Unknown);
-    }
-    let mut list = copies(&a, count as usize);
-    list.push(repeat_star_9(a, work));
-    concatenate_9(&list, work)
-}
-
-/// Lucene's `repeat(a, min, max)` after its first `min` copies `b`: each of
-/// the `max - min` more copies of `a` follows the accepting states before
-/// it.
-fn repeat_tail(a: &Automaton, b: &Automaton, min: u32, max: u32, work: &mut u64) -> (r: Builder)
-    ensures
-        r.ok(),
-{
-    proof {
-        use_type_invariant(a);
-        use_type_invariant(b);
-    }
-    let mut prev_accept: Vec<usize> = Vec::new();
-    let mut s = 0;
-    while s < b.accept.len()
-        invariant
-            forall|j: int| 0 <= j < prev_accept.len() ==> #[trigger] prev_accept@[j] <
-                b.accept.len(),
-        decreases b.accept.len() - s,
-    {
-        if b.accept[s] {
-            prev_accept.push(s);
-        }
-        s += 1;
-    }
-    let mut builder = Builder::new();
-    builder.copy_from(b, work);
-    let mut i = min;
-    while i < max
-        invariant
-            builder.ok(),
-            forall|j: int| 0 <= j < prev_accept.len() ==> #[trigger] prev_accept@[j] <
-                builder.accept.len(),
-        decreases max - i,
-    {
-        let n = builder.len();
-        builder.copy_from(a, work);
-        let mut j = 0;
-        while j < prev_accept.len()
-            invariant
-                builder.ok(),
-                builder.accept.len() == n + a.accept.len(),
-                forall|j: int| 0 <= j < prev_accept.len() ==> #[trigger] prev_accept@[j] < n,
-            decreases prev_accept.len() - j,
-        {
-            builder.add_epsilon(prev_accept[j], n, work);
-            j += 1;
-        }
-        prev_accept = Vec::new();
-        let mut s = 0;
-        while s < a.accept.len()
-            invariant
-                builder.accept.len() == n + a.accept.len(),
-                forall|j: int| 0 <= j < prev_accept.len() ==> #[trigger] prev_accept@[j] <
-                    builder.accept.len(),
-            decreases a.accept.len() - s,
-        {
-            if a.accept[s] {
-                prev_accept.push(s + n);
-            }
-            s += 1;
-        }
-        i += 1;
-    }
-    builder
-}
-
-/// Lucene 10's `repeat(a, min, max)` (`{min,max}`).
-fn repeat_min_max(a: Automaton, min: u32, max: u32, work: &mut u64) -> Built {
-    if min > max {
-        return Ok(make_empty());
-    }
-    if repeat_size(&a, max) > MAX_STATES {
-        return Err(Build::Unknown);
-    }
-    let b = if min == 0 {
-        make_empty_string(work)
-    } else if min == 1 {
-        a.copy()
-    } else {
-        concatenate(&copies(&a, min as usize), work)?
-    };
-    let builder = repeat_tail(&a, &b, min, max, work);
-    Ok(remove_dead_states(builder.finish(work), work))
-}
-
-/// Lucene 9's `repeat(a, min, max)` (`{min,max}`).
-fn repeat_min_max_9(a: Automaton, min: u32, max: u32, work: &mut u64) -> Built {
-    if min > max {
-        return Ok(make_empty());
-    }
-    if repeat_size(&a, max) > MAX_STATES {
-        return Err(Build::Unknown);
-    }
-    let b = if min == 0 {
-        make_empty_string(work)
-    } else if min == 1 {
-        a.copy()
-    } else {
-        concatenate_9(&copies(&a, min as usize), work)?
-    };
-    let builder = repeat_tail(&a, &b, min, max, work);
-    Ok(builder.finish(work))
-}
-
-
 /// `ts` tiles the code points below `hi`: empty when `hi` is 0, else from
 /// the first code point to `hi - 1`, each interval right after the one
 /// before.
@@ -3746,173 +5187,6 @@ spec fn tiles_to(ts: Seq<Edge>, hi: int) -> bool {
     &&& forall|k: int| #![trigger ts[k]] 0 <= k && k + 1 < ts.len() ==> ts[k + 1].0 == ts[k].1 + 1
 }
 
-/// Lucene's `totalize`: a dead state that loops on every code point, and a
-/// transition to it on each code point a state has none for. Each state's
-/// transitions then `tiles` the code points (#2648).
-#[expect(
-    clippy::too_many_lines,
-    reason = "the tiling invariant of each state's loop, as `totalize`'s proof needs it"
-)]
-fn totalize(a: &Automaton, work: &mut u64) -> (r: Automaton)
-    requires
-        a.is_det(),
-    ensures
-        r.is_det(),
-        r.is_total(),
-        r.accept.len() == a.accept.len() + 1,
-{
-    proof {
-        use_type_invariant(a);
-    }
-    let n = a.len();
-    let mut result = Builder::new();
-    let mut s = 0;
-    while s < n
-        invariant
-            result.ok(),
-            result.accept.len() == s,
-            s <= n,
-            n == a.accept.len(),
-            forall|t: int| 0 <= t < s ==> (#[trigger] result.trans[t]@).len() == 0,
-        decreases n - s,
-    {
-        let t = result.create_state(work);
-        result.set_accept(t, a.accept[s]);
-        s += 1;
-    }
-    let dead = result.create_state(work);
-    result.add(dead, dead, MIN_CODE_POINT, MAX_CODE_POINT, work);
-    proof {
-        assert(result.trans[dead as int]@ == seq![(MIN_CODE_POINT, MAX_CODE_POINT, dead)]);
-    }
-    let mut s = 0;
-    while s < n
-        invariant
-            result.ok(),
-            result.accept.len() == n + 1,
-            dead == n,
-            n == a.trans.len(),
-            well_formed(a.accept@, a.trans@),
-            a.is_det(),
-            s <= n,
-            forall|t: int| 0 <= t < s ==> tiles(#[trigger] result.trans[t]@),
-            forall|t: int| s <= t < n ==> (#[trigger] result.trans[t]@).len() == 0,
-            result.trans[dead as int]@ == seq![(MIN_CODE_POINT, MAX_CODE_POINT, dead)],
-        decreases n - s,
-    {
-        let ts = &a.trans[s];
-        proof {
-            assert(edges(ts@, n as int));
-            assert(deterministic(ts@));
-        }
-        let ghost before = result.trans@;
-        let mut maxi = MIN_CODE_POINT;
-        let mut k = 0;
-        while k < ts.len()
-            invariant
-                result.ok(),
-                result.accept.len() == n + 1,
-                result.trans.len() == before.len(),
-                dead == n,
-                s < n,
-                ts@ == a.trans[s as int]@,
-                edges(ts@, n as int),
-                deterministic(ts@),
-                k <= ts.len(),
-                k == 0 ==> maxi == MIN_CODE_POINT,
-                k > 0 ==> maxi == ts@[k - 1].1 + 1,
-                tiles_to(result.trans[s as int]@, maxi as int),
-                forall|t: int| 0 <= t < before.len() && t != s ==> #[trigger] result.trans[t]@ ==
-                    before[t]@,
-            decreases ts.len() - k,
-        {
-            let (min, max, d) = ts[k];
-            proof {
-                assert(edge(ts@[k as int], n as int));
-                if k > 0 {
-                    assert(ts@[k - 1].1 < ts@[k as int].0);
-                }
-            }
-            let ghost mid = result.trans@;
-            if min > maxi {
-                result.add(s, dead, maxi, min - 1, work);
-            }
-            proof {
-                assert forall|t: int| 0 <= t < before.len() && t != s implies
-                    #[trigger] result.trans[t]@
-                    == before[t]@ by {
-                    assert(result.trans[t]@ == mid[t]@);
-                }
-            }
-            let ghost mid = result.trans@;
-            result.add(s, d, min, max, work);
-            proof {
-                assert forall|t: int| 0 <= t < before.len() && t != s implies
-                    #[trigger] result.trans[t]@
-                    == before[t]@ by {
-                    assert(result.trans[t]@ == mid[t]@);
-                }
-            }
-            if max + 1 > maxi {
-                maxi = max + 1;
-            }
-            k += 1;
-        }
-        let ghost mid = result.trans@;
-        if maxi <= MAX_CODE_POINT {
-            result.add(s, dead, maxi, MAX_CODE_POINT, work);
-        }
-        proof {
-            assert(tiles(result.trans[s as int]@));
-            assert forall|t: int| 0 <= t < s + 1 implies tiles(#[trigger] result.trans[t]@) by {
-                if t < s {
-                    assert(result.trans[t]@ == mid[t]@);
-                    assert(mid[t]@ == before[t]@);
-                }
-            }
-            assert forall|t: int| s + 1 <= t < n implies (#[trigger] result.trans[t]@).len() == 0
-                by {
-                assert(result.trans[t]@ == mid[t]@);
-                assert(mid[t]@ == before[t]@);
-            }
-            assert(result.trans[dead as int]@ == mid[dead as int]@);
-            assert(mid[dead as int]@ == before[dead as int]@);
-        }
-        s += 1;
-    }
-    proof {
-        assert forall|t: int| 0 <= t < n + 1 implies tiles(#[trigger] result.trans[t]@) by {
-            if t == n {
-                assert(result.trans[dead as int]@ == seq![(MIN_CODE_POINT, MAX_CODE_POINT, dead)]);
-            }
-        }
-        assert forall|t: int| 0 <= t < n + 1 implies raw_det(
-            #[trigger] result.trans[t]@,
-            (n + 1) as int,
-        ) by {
-            lemma_tiles_det(result.trans[t]@);
-        }
-    }
-    result.finish_det(work)
-}
-
-/// Why `determinize` stopped: Lucene's refusal, or the work budget.
-enum Determinize {
-    TooComplex,
-    OverBudget,
-}
-
-/// Lucene's `complement`: determinized, totalized, acceptance negated.
-fn complement(a: Automaton, limit: u64, work: &mut u64) -> Built {
-    let det = match determinize(a, limit, work) {
-        Ok(det) => det,
-        Err(Determinize::TooComplex) => return Err(Build::TooComplex),
-        Err(Determinize::OverBudget) => return Err(Build::Unknown),
-    };
-    let t = totalize(&det, work).negated();
-    Ok(remove_dead_states(t, work))
-}
-
 /// A queued pair of states: of `a1` (`n1` states), of `a2` (`n2`) and of
 /// the product, which has `m` states.
 spec fn pair_ok(p: (usize, usize, usize), n1: int, n2: int, m: int) -> bool {
@@ -3920,180 +5194,6 @@ spec fn pair_ok(p: (usize, usize, usize), n1: int, n2: int, m: int) -> bool {
     &&& (p.1 as int) < n2
     &&& (p.2 as int) < m
 }
-
-/// Lucene's `intersection`: the product automaton of the reachable pairs.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the product construction's loops, with the invariants on its pairs"
-)]
-fn intersection(a1: &Automaton, a2: &Automaton, work: &mut u64) -> Built {
-    proof {
-        use_type_invariant(a1);
-        use_type_invariant(a2);
-    }
-    let n1 = a1.len();
-    let n2 = a2.len();
-    if n1 == 0 || n2 == 0 {
-        return Ok(make_empty());
-    }
-    let mut c = Builder::new();
-    c.create_state(work);
-    let mut ids: Table<(usize, usize), usize> = Table::new();
-    ids.insert((0, 0), 0);
-    let mut queue: std::collections::VecDeque<(usize, usize, usize)> =
-        std::collections::VecDeque::new();
-    queue.push_back((0, 0, 0));
-    while let Some((s1, s2, s)) = queue.pop_front()
-        invariant
-            c.ok(),
-            1 <= c.accept.len() <= MAX_STATES + 1,
-            n1 == a1.accept.len(),
-            n1 == a1.trans.len(),
-            n2 == a2.accept.len(),
-            n2 == a2.trans.len(),
-            well_formed(a1.accept@, a1.trans@),
-            well_formed(a2.accept@, a2.trans@),
-            forall|j: int| 0 <= j < queue@.len() ==> pair_ok(
-                #[trigger] queue@[j],
-                n1 as int,
-                n2 as int,
-                c.accept.len() as int,
-            ),
-            forall|k: (usize, usize)| #[trigger] ids@.contains_key(k) ==> ids@[k] < c.accept.len(),
-        decreases (MAX_STATES + 2 - c.accept.len()) + queue@.len(),
-    {
-        // The product can stay under `MAX_STATES` and still cost many times
-        // the budget in transitions: stop as soon as the work is over it,
-        // not after the whole product (#3565).
-        if over_budget(*work) {
-            return Err(Build::Unknown);
-        }
-        c.set_accept(s, a1.accept[s1] && a2.accept[s2]);
-        let t1 = &a1.trans[s1];
-        let t2 = &a2.trans[s2];
-        proof {
-            assert(edges(t1@, n1 as int));
-            assert(edges(t2@, n2 as int));
-        }
-        let ghost q0 = queue@.len();
-        let ghost c0 = c.accept.len();
-        let mut b2 = 0;
-        let mut k = 0;
-        while k < t1.len()
-            invariant
-                c.ok(),
-                1 <= c.accept.len() <= MAX_STATES + 1,
-                c.accept.len() >= c0,
-                queue@.len() - q0 == c.accept.len() - c0,
-                (s as int) < c.accept.len(),
-                edges(t1@, n1 as int),
-                edges(t2@, n2 as int),
-                b2 <= t2.len(),
-                forall|j: int| 0 <= j < queue@.len() ==> pair_ok(
-                    #[trigger] queue@[j],
-                    n1 as int,
-                    n2 as int,
-                    c.accept.len() as int,
-                ),
-                forall|k: (usize, usize)| #[trigger] ids@.contains_key(k) ==> ids@[k] <
-                    c.accept.len(),
-            decreases t1.len() - k,
-        {
-            let (min1, max1, d1) = t1[k];
-            proof {
-                assert(edge(t1@[k as int], n1 as int));
-            }
-            while b2 < t2.len() && t2[b2].1 < min1
-                invariant
-                    b2 <= t2.len(),
-                decreases t2.len() - b2,
-            {
-                b2 += 1;
-            }
-            let mut n = b2;
-            while n < t2.len() && max1 >= t2[n].0
-                invariant
-                    c.ok(),
-                    1 <= c.accept.len() <= MAX_STATES + 1,
-                    c.accept.len() >= c0,
-                    queue@.len() - q0 == c.accept.len() - c0,
-                    (s as int) < c.accept.len(),
-                    edges(t2@, n2 as int),
-                    (d1 as int) < n1,
-                    min1 <= max1 <= MAX_CODE_POINT,
-                    n <= t2.len(),
-                    forall|j: int| 0 <= j < queue@.len() ==> pair_ok(
-                        #[trigger] queue@[j],
-                        n1 as int,
-                        n2 as int,
-                        c.accept.len() as int,
-                    ),
-                    forall|k: (usize, usize)| #[trigger] ids@.contains_key(k) ==> ids@[k]
-                        < c.accept.len(),
-                decreases t2.len() - n,
-            {
-                let (min2, max2, d2) = t2[n];
-                proof {
-                    assert(edge(t2@[n as int], n2 as int));
-                }
-                if max2 >= min1 {
-                    let r = match ids.get(&(d1, d2)) {
-                        Some(r) => r,
-                        None => {
-                            let r = c.create_state(work);
-                            if r > MAX_STATES {
-                                return Err(Build::Unknown);
-                            }
-                            ids.insert((d1, d2), r);
-                            queue.push_back((d1, d2, r));
-                            r
-                        },
-                    };
-                    let lo = if min1 > min2 {
-                        min1
-                    } else {
-                        min2
-                    };
-                    let hi = if max1 < max2 {
-                        max1
-                    } else {
-                        max2
-                    };
-                    c.add(s, r, lo, hi, work);
-                }
-                n += 1;
-            }
-            k += 1;
-        }
-    }
-    // `finish` counts every transition again: when that puts the work over
-    // the budget, `guard` gives no verdict anyway, so stop here, before
-    // sorting them and removing dead states (#3565). The caller reads "over
-    // budget" from the work, not the error: put it just past the budget.
-    if over_budget(work.saturating_add(c.transitions())) {
-        if *work <= WORK_BUDGET {
-            *work = WORK_BUDGET + 1;
-        }
-        return Err(Build::Unknown);
-    }
-    let a = c.finish(work);
-    let Some(live) = live_states(&a) else {
-        return Ok(a);
-    };
-    // Removing the dead states builds the live ones again and counts their
-    // transitions twice: when that puts the work over the budget, `guard`
-    // gives no verdict anyway, so stop before building them. A product of
-    // 73,917 states and 1.9 million transitions spent 3.9 million units past
-    // the budget there, more than half the time of its check (#3797).
-    if over_budget(work.saturating_add(keep_live_cost(&a, live.as_slice()))) {
-        if *work <= WORK_BUDGET {
-            *work = WORK_BUDGET + 1;
-        }
-        return Err(Build::Unknown);
-    }
-    Ok(keep_live(a, live, work))
-}
-
 
 /// A transition's end point in `determinize`: the code point, the
 /// destination, and `1` where it opens or `-1` right after it closes.
@@ -4117,52 +5217,6 @@ spec fn points_ok(ps: Seq<Point>, n: int) -> bool {
 /// The points in the order of their code points.
 spec fn by_point(ps: Seq<Point>) -> bool {
     forall|k: int, l: int| #![trigger ps[k], ps[l]] 0 <= k < l < ps.len() ==> ps[k].0 <= ps[l].0
-}
-
-/// The end points of the transitions of `set`'s states, in any order.
-fn end_points(a: &Automaton, set: &[usize], points: &mut Vec<Point>)
-    requires
-        below_n(set@, a.accept.len() as int),
-    ensures
-        points_ok(final(points)@, a.accept.len() as int),
-{
-    proof {
-        use_type_invariant(a);
-    }
-    let ghost n = a.accept.len();
-    points.clear();
-    let mut j = 0;
-    while j < set.len()
-        invariant
-            n == a.accept.len(),
-            n == a.trans.len(),
-            well_formed(a.accept@, a.trans@),
-            below_n(set@, n as int),
-            points_ok(points@, n as int),
-        decreases set.len() - j,
-    {
-        let s = set[j];
-        let ts = &a.trans[s];
-        proof {
-            assert(edges(ts@, n as int));
-        }
-        let mut k = 0;
-        while k < ts.len()
-            invariant
-                edges(ts@, n as int),
-                points_ok(points@, n as int),
-            decreases ts.len() - k,
-        {
-            let (min, max, d) = ts[k];
-            proof {
-                assert(edge(ts@[k as int], n as int));
-            }
-            points.push((u64::from(min), d, 1));
-            points.push((u64::from(max) + 1, d, -1));
-            k += 1;
-        }
-        j += 1;
-    }
 }
 
 /// `points` sorted by code point alone. [`apply`] reads only the points of one
@@ -4194,190 +5248,16 @@ fn sort_points(points: &mut [Point], Ghost(n): Ghost<int>)
             assert(before.to_multiset().count(points@[k]) > 0);
             assert(before.contains(points@[k]));
         }
-        assert forall|k: int, l: int| #![trigger points@[k], points@[l]] 0 <= k < l < points@.len()
-            implies points@[k].0 <= points@[l].0 by {
+        assert forall|k: int, l: int|
+            #![trigger points@[k], points@[l]]
+            0 <= k < l < points@.len() implies points@[k].0 <= points@[l].0 by {
             let (x, y) = (points@[k], points@[l]);
             assert(key.ensures((&x,), x.0));
             assert(key.ensures((&y,), y.0));
             assert(vstd::std_specs::slice::key_le(key, x, y));
         }
-    };
-}
-
-/// No destination open: `counts` zero again, `open` empty.
-fn reset(counts: &mut Vec<u32>, open: &mut Vec<usize>)
-    requires
-        below_n(old(open)@, old(counts).len() as int),
-    ensures
-        final(counts).len() == old(counts).len(),
-        final(open)@.len() == 0,
-{
-    while let Some(d) = open.pop()
-        invariant
-            counts.len() == old(counts).len(),
-            below_n(open@, counts.len() as int),
-        ensures
-            open@.len() == 0,
-        decreases open@.len(),
-    {
-        counts.set(d, 0);
     }
-}
-
-/// `d` in the strictly increasing `open`, where it goes.
-fn open_insert(open: &mut Vec<usize>, d: usize)
-    requires
-        ascending(old(open)@),
-    ensures
-        ascending(final(open)@),
-        forall|x: usize| #[trigger] final(open)@.contains(x) ==> x == d || old(open)@.contains(x),
-{
-    if let Err(i) = search(open, d) {
-        let ghost before = open@;
-        open.insert(i, d);
-        proof {
-            let v = open@;
-            assert forall|j: int, k: int| #![trigger v[j], v[k]] 0 <= j < k < v.len() implies v[j]
-                < v[k] by {
-                if k < i {
-                    assert(v[j] == before[j] && v[k] == before[k]);
-                } else if k == i {
-                    assert(v[j] == before[j]);
-                } else if j < i {
-                    assert(v[j] == before[j] && v[k] == before[k - 1]);
-                } else if j == i {
-                    assert(v[k] == before[k - 1]);
-                } else {
-                    assert(v[j] == before[j - 1] && v[k] == before[k - 1]);
-                }
-            }
-            assert forall|x: usize| #[trigger] v.contains(x) implies x == d || before.contains(x)
-                by {
-                let j = choose|j: int| 0 <= j < v.len() && v[j] == x;
-                if j < i {
-                    assert(before[j] == x);
-                } else if j > i {
-                    assert(before[j - 1] == x);
-                }
-            }
-        };
-    }
-}
-
-/// `open` without `d`.
-fn open_remove(open: &mut Vec<usize>, d: usize)
-    requires
-        ascending(old(open)@),
-    ensures
-        ascending(final(open)@),
-        forall|x: usize| #[trigger] final(open)@.contains(x) ==> old(open)@.contains(x),
-{
-    if let Ok(i) = search(open, d) {
-        let ghost before = open@;
-        open.remove(i);
-        proof {
-            let v = open@;
-            assert forall|j: int, k: int| #![trigger v[j], v[k]] 0 <= j < k < v.len() implies v[j]
-                < v[k] by {
-                if k < i {
-                    assert(v[j] == before[j] && v[k] == before[k]);
-                } else if j < i {
-                    assert(v[j] == before[j] && v[k] == before[k + 1]);
-                } else {
-                    assert(v[j] == before[j + 1] && v[k] == before[k + 1]);
-                }
-            }
-            assert forall|x: usize| #[trigger] v.contains(x) implies before.contains(x) by {
-                let j = choose|j: int| 0 <= j < v.len() && v[j] == x;
-                if j < i {
-                    assert(before[j] == x);
-                } else {
-                    assert(before[j + 1] == x);
-                }
-            }
-        };
-    }
-}
-
-/// The points at `points[i]`'s code point, applied: each destination's
-/// count of open intervals, and `open` the destinations open after it, in
-/// order. The index of the next code point's first point.
-fn apply(points: &[Point], i: usize, counts: &mut Vec<u32>, open: &mut Vec<usize>) -> (j: usize)
-    requires
-        i < points.len(),
-        points_ok(points@, old(counts).len() as int),
-        ascending(old(open)@),
-        below_n(old(open)@, old(counts).len() as int),
-    ensures
-        i < j <= points.len(),
-        forall|k: int| i <= k < j ==> (#[trigger] points@[k]).0 == points@[i as int].0,
-        j < points.len() ==> points@[j as int].0 != points@[i as int].0,
-        final(counts).len() == old(counts).len(),
-        ascending(final(open)@),
-        below_n(final(open)@, final(counts).len() as int),
-{
-    let point = points[i].0;
-    let mut j = i;
-    while j < points.len() && points[j].0 == point
-        invariant
-            i <= j <= points.len(),
-            points@[i as int].0 == point,
-            forall|k: int| i <= k < j ==> (#[trigger] points@[k]).0 == point,
-            counts.len() == old(counts).len(),
-            points_ok(points@, counts.len() as int),
-            ascending(open@),
-            below_n(open@, counts.len() as int),
-        decreases points.len() - j,
-    {
-        let (_, d, delta) = points[j];
-        proof {
-            assert(point_ok(points@[j as int], counts.len() as int));
-        }
-        let c = counts[d];
-        let ghost before = open@;
-        if delta > 0 {
-            counts.set(d, c.saturating_add(1));
-            if c == 0 {
-                open_insert(open, d);
-            }
-        } else if c > 0 {
-            counts.set(d, c - 1);
-            if c == 1 {
-                open_remove(open, d);
-            }
-        }
-        proof {
-            assert forall|k: int| 0 <= k < open@.len() implies (#[trigger] open@[k] as int)
-                < counts.len() by {
-                assert(open@.contains(open@[k]));
-                if open@[k] != d {
-                    let l = choose|l: int| 0 <= l < before.len() && before[l] == open@[k];
-                    assert(before[l] < counts.len());
-                }
-            }
-        }
-        j += 1;
-    }
-    j
-}
-
-/// Some state of `set` accepts.
-fn accepts_any(a: &Automaton, set: &[usize]) -> bool
-    requires
-        below_n(set@, a.accept.len() as int),
-{
-    let mut j = 0;
-    while j < set.len()
-        invariant
-            below_n(set@, a.accept.len() as int),
-        decreases set.len() - j,
-    {
-        if a.accept[set[j]] {
-            return true;
-        }
-        j += 1;
-    }
-    false
+    ;
 }
 
 /// The queued state sets, each with its state of the determinized
@@ -4477,15 +5357,14 @@ fn determinize(a: Automaton, limit: u64, work: &mut u64) -> (r: Result<Automaton
                 out.ok(),
                 out.accept.len() >= 1,
                 (r as int) < out.accept.len(),
-                forall|t: int| 0 <= t < out.trans.len() && t != r ==> deterministic(
-                    #[trigger] out.trans[t]@,
-                ),
+                forall|t: int|
+                    0 <= t < out.trans.len() && t != r ==> deterministic(#[trigger] out.trans[t]@),
                 deterministic(out.trans[r as int]@),
                 out.trans[r as int]@.len() > 0 ==> (out.trans[r as int]@.last().1 as int) < last,
                 queue_ok(queue@, out.trans@, n as int),
                 forall|j: int| 0 <= j < queue@.len() ==> (#[trigger] queue@[j]).1 != r,
-                forall|k: Vec<usize>| #[trigger] ids@.contains_key(k) ==> ids@[k] <
-                    out.accept.len(),
+                forall|k: Vec<usize>| #[trigger]
+                    ids@.contains_key(k) ==> ids@[k] < out.accept.len(),
                 counts.len() == n,
                 ascending(open@),
                 below_n(open@, n as int),
@@ -4519,13 +5398,13 @@ fn determinize(a: Automaton, limit: u64, work: &mut u64) -> (r: Result<Automaton
                         let ghost qb = queue@;
                         queue.push_back((target, q));
                         proof {
-                            assert forall|t: int| 0 <= t < before.len() implies
-                                #[trigger] out.trans[t]@
+                            assert forall|t: int|
+                                0 <= t < before.len() implies #[trigger] out.trans[t]@
                                 == before[t]@ by {}
                             let qq = queue@;
-                            assert forall|j: int, k: int| #![trigger qq[j], qq[k]] 0 <= j < k <
-                                qq.len()
-                                implies qq[j].1 != qq[k].1 by {
+                            assert forall|j: int, k: int|
+                                #![trigger qq[j], qq[k]]
+                                0 <= j < k < qq.len() implies qq[j].1 != qq[k].1 by {
                                 if k == qq.len() - 1 {
                                     assert(qq[j] == qb[j]);
                                 }
@@ -4543,10 +5422,11 @@ fn determinize(a: Automaton, limit: u64, work: &mut u64) -> (r: Result<Automaton
                 let ghost before = out.trans@;
                 out.add(r, q, last as u32, (point - 1) as u32, work);
                 proof {
-                    assert forall|t: int| 0 <= t < out.trans.len() && t != r implies
-                        #[trigger] out.trans[t]@
+                    assert forall|t: int|
+                        0 <= t < out.trans.len() && t != r implies #[trigger] out.trans[t]@
                         == before[t]@ by {}
-                };
+                }
+                ;
             }
             i = apply(&points, i, &mut counts, &mut open);
             last = point;
@@ -4561,130 +5441,6 @@ fn determinize(a: Automaton, limit: u64, work: &mut u64) -> (r: Result<Automaton
         }
     }
     Ok(out.finish_det(work))
-}
-
-
-/// Every transition's first code point, sorted, each once.
-fn alphabet(t: &Automaton) -> (points: Vec<u32>) {
-    let n = t.trans.len();
-    let mut total = 0usize;
-    let mut s = 0;
-    while s < n
-        invariant
-            n == t.trans.len(),
-        decreases n - s,
-    {
-        total = total.saturating_add(t.trans[s].len());
-        s += 1;
-    }
-    let mut points: Vec<u32> = Vec::with_capacity(total);
-    let mut s = 0;
-    while s < n
-        invariant
-            n == t.trans.len(),
-        decreases n - s,
-    {
-        let ts = &t.trans[s];
-        let mut k = 0;
-        while k < ts.len()
-            decreases ts.len() - k,
-        {
-            points.push(ts[k].0);
-            k += 1;
-        }
-        s += 1;
-    }
-    points.sort_unstable();
-    // `Vec::dedup`: the first of each run of equal points stays.
-    if points.len() > 1 {
-        let len = points.len();
-        let mut w = 1;
-        let mut r = 1;
-        while r < len
-            invariant
-                points.len() == len,
-                1 <= w <= r <= len,
-            decreases len - r,
-        {
-            if points[r] != points[w - 1] {
-                let p = points[r];
-                points.set(w, p);
-                w += 1;
-            }
-            r += 1;
-        }
-        points.truncate(w);
-    }
-    points
-}
-
-/// Per state of the total `t`, the state each point leads to: the
-/// transition whose interval holds it, found by walking the state's
-/// transitions along the sorted points. A tiling has a first interval, so
-/// every look-up is in range (#2648).
-fn step_table(t: &Automaton, points: &[u32]) -> (table: Vec<Vec<usize>>)
-    requires
-        t.is_total(),
-    ensures
-        table.len() == t.accept.len(),
-        forall|s: int| 0 <= s < table.len() ==> below_n(#[trigger] table[s]@, t.accept.len() as
-            int),
-        forall|s: int| 0 <= s < table.len() ==> (#[trigger] table[s]@).len() == points.len(),
-{
-    proof {
-        use_type_invariant(t);
-    }
-    let n = t.len();
-    let mut table: Vec<Vec<usize>> = Vec::with_capacity(n);
-    let mut s = 0;
-    while s < n
-        invariant
-            n == t.accept.len(),
-            n == t.trans.len(),
-            well_formed(t.accept@, t.trans@),
-            t.is_total(),
-            table.len() == s,
-            s <= n,
-            forall|u: int| 0 <= u < table.len() ==> below_n(#[trigger] table[u]@, n as int),
-            forall|u: int| 0 <= u < table.len() ==> (#[trigger] table[u]@).len() == points.len(),
-        decreases n - s,
-    {
-        let ts = &t.trans[s];
-        proof {
-            assert(tiles(ts@));
-            assert(edges(ts@, n as int));
-        }
-        let mut row: Vec<usize> = Vec::with_capacity(points.len());
-        let mut i = 0;
-        let mut k = 0;
-        while i < points.len()
-            invariant
-                ts.len() > 0,
-                edges(ts@, n as int),
-                k < ts.len(),
-                below_n(row@, n as int),
-                row.len() == i,
-                i <= points.len(),
-            decreases points.len() - i,
-        {
-            let c = points[i];
-            while k + 1 < ts.len() && ts[k + 1].0 <= c
-                invariant
-                    k < ts.len(),
-                decreases ts.len() - k,
-            {
-                k += 1;
-            }
-            proof {
-                assert(edge(ts@[k as int], n as int));
-            }
-            row.push(ts[k].2);
-            i += 1;
-        }
-        table.push(row);
-        s += 1;
-    }
-    table
 }
 
 /// `row * cols + col` names one of `rows * cols` cells.
@@ -4728,645 +5484,6 @@ spec fn ranges(first: Seq<usize>, past: Seq<usize>, m: int) -> bool {
 spec fn marks(marked: Seq<usize>, first: Seq<usize>, past: Seq<usize>) -> bool {
     &&& marked.len() == first.len()
     &&& forall|y: int| 0 <= y < first.len() ==> #[trigger] marked[y] <= past[y] - first[y]
-}
-
-/// Hopcroft's refinement from acceptance, as Lucene's `minimize` runs it:
-/// a worklist of splitters (a block and a point), each splitting every block
-/// some of whose states, but not all, lead into it. A block is split into
-/// its states that lead into the splitter and the rest, and the smaller part
-/// becomes the splitter of the points not already waiting, so the work is
-/// `O(width · n log n)`, where Moore's rounds took `O(width · n²)` on a chain
-/// of states, as a long regexp body builds (#3487). The partition is the
-/// coarsest one that respects acceptance and the transitions, the one
-/// Moore's refinement gives, and the blocks are numbered in the order of
-/// their first state. `None` when the work is over budget.
-#[verifier::loop_isolation(false)]
-#[verifier::spinoff_prover]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Hopcroft's refinement: the predecessor lists, the worklist and the renumbering, each loop with its invariants"
-)]
-fn refine(t: &Automaton, table: &[Vec<usize>], width: usize, work: &mut u64) -> (r: Option<
-    Vec<usize>,
->)
-    requires
-        table.len() == t.accept.len(),
-        t.accept.len() > 0,
-        forall|s: int| 0 <= s < table.len() ==> below_n(#[trigger] table[s]@, t.accept.len() as
-            int),
-        forall|s: int| 0 <= s < table.len() ==> (#[trigger] table[s]@).len() == width,
-    ensures
-        r matches Some(b) ==> b.len() == t.accept.len() && below_n(b@, t.accept.len() as int),
-{
-    let n = t.accept.len();
-    let cells = n.checked_mul(width)?;
-    spend(work, cells as u64);
-    if over_budget(*work) {
-        return None;
-    }
-    // The states that lead to `q` on point `c`, as a list per cell
-    // `q * width + c`: `head` holds its last transition plus one (0 for
-    // none), `link` each transition's previous one in the list plus one,
-    // `src` the state it leaves. A transition's predecessor in its list was
-    // numbered before it, so a walk down a list ends.
-    let mut head: Vec<usize> = vec![0usize; cells];
-    let mut link: Vec<usize> = Vec::with_capacity(cells);
-    let mut src: Vec<usize> = Vec::with_capacity(cells);
-    let mut p: usize = 0;
-    while p < n
-        invariant
-            n == t.accept.len(),
-            n == table.len(),
-            cells == n * width,
-            head.len() == cells,
-            p <= n,
-            link.len() == p * width,
-            src.len() == link.len(),
-            forall|k: int| 0 <= k < head.len() ==> #[trigger] head@[k] <= link.len(),
-            forall|e: int| 0 <= e < link.len() ==> #[trigger] link@[e] <= e,
-            below_n(src@, n as int),
-            forall|s: int| 0 <= s < table.len() ==> below_n(#[trigger] table[s]@, n as int),
-            forall|s: int| 0 <= s < table.len() ==> (#[trigger] table[s]@).len() == width,
-        decreases n - p,
-    {
-        let row = &table[p];
-        let mut c: usize = 0;
-        while c < width
-            invariant
-                n == t.accept.len(),
-                cells == n * width,
-                head.len() == cells,
-                p < n,
-                c <= width,
-                row@.len() == width,
-                below_n(row@, n as int),
-                link.len() == p * width + c,
-                src.len() == link.len(),
-                forall|k: int| 0 <= k < head.len() ==> #[trigger] head@[k] <= link.len(),
-                forall|e: int| 0 <= e < link.len() ==> #[trigger] link@[e] <= e,
-                below_n(src@, n as int),
-            decreases width - c,
-        {
-            let q = row[c];
-            proof {
-                lemma_cell(q as int, c as int, n as int, width as int);
-                lemma_cell(p as int, c as int, n as int, width as int);
-            }
-            let key = q * width + c;
-            let e = link.len();
-            link.push(head[key]);
-            src.push(p);
-            head.set(key, e + 1);
-            c += 1;
-        }
-        proof {
-            lemma_next_row(p as int, width as int);
-        }
-        p += 1;
-    }
-    // The partition: `elems` holds the states block by block, block `b` at
-    // `first[b]..past[b]`, `loc` each state's place in it and `block` its
-    // block. The rejecting states come first, then the accepting ones.
-    let mut elems: Vec<usize> = Vec::with_capacity(n);
-    let mut block: Vec<usize> = vec![0usize; n];
-    let mut group: usize = 0;
-    while group < 2
-        invariant
-            n == t.accept.len(),
-            block.len() == n,
-            below_n(elems@, n as int),
-            below_n(block@, 2),
-        decreases 2 - group,
-    {
-        let accepting = group == 1;
-        let mut s: usize = 0;
-        while s < n
-            invariant
-                n == t.accept.len(),
-                block.len() == n,
-                below_n(elems@, n as int),
-                below_n(block@, 2),
-            decreases n - s,
-        {
-            if t.accept[s] == accepting {
-                block.set(s, group);
-                elems.push(s);
-            }
-            s += 1;
-        }
-        group += 1;
-    }
-    let m = elems.len();
-    let mut rejecting: usize = 0;
-    let mut s: usize = 0;
-    while s < n
-        invariant
-            n == t.accept.len(),
-            rejecting <= s <= n,
-        decreases n - s,
-    {
-        if !t.accept[s] {
-            rejecting += 1;
-        }
-        s += 1;
-    }
-    if rejecting == 0 || rejecting >= m {
-        // One acceptance: every state of a total automaton accepts every
-        // string, or none does.
-        return Some(vec![0usize; n]);
-    }
-    let mut loc: Vec<usize> = vec![0usize; n];
-    let mut i: usize = 0;
-    while i < m
-        invariant
-            n == t.accept.len(),
-            elems.len() == m,
-            0 < m,
-            loc.len() == n,
-            below_n(elems@, n as int),
-            below_n(loc@, m as int),
-        decreases m - i,
-    {
-        loc.set(elems[i], i);
-        i += 1;
-    }
-    let mut first: Vec<usize> = vec![0, rejecting];
-    let mut past: Vec<usize> = vec![rejecting, m];
-    // How many states of each block lead into the splitter at hand: they
-    // are moved to the front of the block's range.
-    let mut marked: Vec<usize> = vec![0, 0];
-    // Whether the splitter `(b, c)` waits, at `b * width + c`.
-    let mut waiting: Vec<bool> = Vec::new();
-    let mut i: usize = 0;
-    while i < 2
-        invariant
-            waiting.len() == i * width,
-            i <= 2,
-        decreases 2 - i,
-    {
-        let mut c: usize = 0;
-        while c < width
-            invariant
-                waiting.len() == i * width + c,
-                c <= width,
-                i < 2,
-            decreases width - c,
-        {
-            waiting.push(false);
-            c += 1;
-        }
-        proof {
-            lemma_next_row(i as int, width as int);
-        }
-        i += 1;
-    }
-    // The smaller of the two blocks splits on every point.
-    #[expect(
-        clippy::bool_to_int_with_if,
-        reason = "Verus has no specification of `usize::from(bool)`: the proof needs `smaller < 2`"
-    )]
-    let smaller: usize = if rejecting <= m - rejecting {
-        0
-    } else {
-        1
-    };
-    let mut splitters: Vec<(usize, usize)> = Vec::new();
-    let mut c: usize = 0;
-    while c < width
-        invariant
-            first.len() == 2,
-            waiting.len() == first.len() * width,
-            smaller < 2,
-            c <= width,
-            forall|j: int|
-                0 <= j < splitters.len() ==> (#[trigger] splitters@[j]).0 < first.len()
-                    && splitters@[j].1 < width,
-        decreases width - c,
-    {
-        proof {
-            lemma_cell(smaller as int, c as int, 2, width as int);
-        }
-        waiting.set(smaller * width + c, true);
-        splitters.push((smaller, c));
-        c += 1;
-    }
-    let mut steps = 0u64;
-    let mut leading: Vec<usize> = Vec::new();
-    let mut touched: Vec<usize> = Vec::new();
-    while let Some((b, c)) = splitters.pop()
-        invariant
-            n == t.accept.len(),
-            cells == n * width,
-            head.len() == cells,
-            src.len() == link.len(),
-            forall|k: int| 0 <= k < head.len() ==> #[trigger] head@[k] <= link.len(),
-            forall|e: int| 0 <= e < link.len() ==> #[trigger] link@[e] <= e,
-            below_n(src@, n as int),
-            elems.len() == m,
-            loc.len() == n,
-            block.len() == n,
-            below_n(elems@, n as int),
-            below_n(loc@, m as int),
-            first.len() == past.len(),
-            marked.len() == first.len(),
-            below_n(block@, first.len() as int),
-            ranges(first@, past@, m as int),
-            marks(marked@, first@, past@),
-            waiting.len() == first.len() * width,
-            forall|j: int|
-                0 <= j < splitters.len() ==> (#[trigger] splitters@[j]).0 < first.len()
-                    && splitters@[j].1 < width,
-            steps <= WORK_BUDGET,
-        decreases WORK_BUDGET - steps,
-    {
-        let ghost before = steps;
-        proof {
-            lemma_cell(b as int, c as int, first.len() as int, width as int);
-        }
-        waiting.set(b * width + c, false);
-        // The states that lead into block `b` on point `c`.
-        leading.clear();
-        let mut i = first[b];
-        while i < past[b]
-            invariant
-                n == t.accept.len(),
-                cells == n * width,
-                head.len() == cells,
-                src.len() == link.len(),
-                forall|k: int| 0 <= k < head.len() ==> #[trigger] head@[k] <= link.len(),
-                forall|e: int| 0 <= e < link.len() ==> #[trigger] link@[e] <= e,
-                below_n(src@, n as int),
-                elems.len() == m,
-                below_n(elems@, n as int),
-                b < first.len(),
-                first.len() == past.len(),
-                past@[b as int] <= m,
-                c < width,
-                below_n(leading@, n as int),
-            decreases past[b as int] - i,
-        {
-            let q = elems[i];
-            proof {
-                lemma_cell(q as int, c as int, n as int, width as int);
-            }
-            let mut at = head[q * width + c];
-            while at > 0
-                invariant
-                    at <= link.len(),
-                    src.len() == link.len(),
-                    forall|e: int| 0 <= e < link.len() ==> #[trigger] link@[e] <= e,
-                    below_n(src@, n as int),
-                    below_n(leading@, n as int),
-                decreases at,
-            {
-                leading.push(src[at - 1]);
-                at = link[at - 1];
-            }
-            i += 1;
-        }
-        let cost = ((past[b] - first[b]) as u64).saturating_add(leading.len() as u64).saturating_add(1);
-        steps = steps.saturating_add(cost);
-        spend(work, cost);
-        if steps >= WORK_BUDGET || over_budget(*work) {
-            return None;
-        }
-        // Move each such state to the front of its block's range.
-        touched.clear();
-        let mut k: usize = 0;
-        while k < leading.len()
-            invariant
-                n == t.accept.len(),
-                elems.len() == m,
-                loc.len() == n,
-                block.len() == n,
-                below_n(elems@, n as int),
-                below_n(loc@, m as int),
-                below_n(leading@, n as int),
-                first.len() == past.len(),
-                marked.len() == first.len(),
-                below_n(block@, first.len() as int),
-                below_n(touched@, first.len() as int),
-                ranges(first@, past@, m as int),
-                marks(marked@, first@, past@),
-            decreases leading.len() - k,
-        {
-            let p = leading[k];
-            let y = block[p];
-            if marked[y] < past[y] - first[y] {
-                if marked[y] == 0 {
-                    touched.push(y);
-                }
-                let to = first[y] + marked[y];
-                let from = loc[p];
-                let other = elems[to];
-                elems.set(from, other);
-                elems.set(to, p);
-                loc.set(other, from);
-                loc.set(p, to);
-                marked.set(y, marked[y] + 1);
-            }
-            k += 1;
-        }
-        // Split each block some of whose states, but not all, lead in.
-        let mut k: usize = 0;
-        while k < touched.len()
-            invariant
-                n == t.accept.len(),
-                elems.len() == m,
-                block.len() == n,
-                below_n(elems@, n as int),
-                first.len() == past.len(),
-                marked.len() == first.len(),
-                below_n(block@, first.len() as int),
-                below_n(touched@, first.len() as int),
-                ranges(first@, past@, m as int),
-                marks(marked@, first@, past@),
-                waiting.len() == first.len() * width,
-                forall|j: int|
-                    0 <= j < splitters.len() ==> (#[trigger] splitters@[j]).0 < first.len()
-                        && splitters@[j].1 < width,
-                before < steps <= WORK_BUDGET,
-            decreases touched.len() - k,
-        {
-            let y = touched[k];
-            let moved = marked[y];
-            proof {
-                assert(first@[y as int] <= past@[y as int] && past@[y as int] <= m);
-                assert(moved <= past@[y as int] - first@[y as int]);
-            }
-            marked.set(y, 0);
-            let size = past[y] - first[y];
-            if moved < size {
-                let cost = (moved as u64).saturating_add(width as u64);
-                steps = steps.saturating_add(cost);
-                spend(work, cost);
-                if steps >= WORK_BUDGET || over_budget(*work) {
-                    return None;
-                }
-                // The states that lead in become block `fresh`.
-                let fresh = first.len();
-                let start = first[y];
-                let ghost f0 = first@;
-                let ghost p0 = past@;
-                let ghost k0 = marked@;
-                proof {
-                    assert(ranges(f0, p0, m as int));
-                    assert(marks(k0, f0, p0));
-                }
-                first.push(start);
-                past.push(start + moved);
-                marked.push(0);
-                first.set(y, start + moved);
-                proof {
-                    assert forall|z: int| 0 <= z < first.len() implies #[trigger] first@[z]
-                        <= past@[z] && past@[z] <= m by {
-                        if z < fresh && z != y {
-                            assert(f0[z] == first@[z] && p0[z] == past@[z]);
-                            assert(f0[z] <= p0[z] && p0[z] <= m);
-                        }
-                    }
-                    assert forall|z: int| 0 <= z < first.len() implies #[trigger] marked@[z]
-                        <= past@[z] - first@[z] by {
-                        if z < fresh && z != y {
-                            assert(f0[z] == first@[z] && p0[z] == past@[z]);
-                            assert(k0[z] == marked@[z]);
-                            assert(k0[z] <= p0[z] - f0[z]);
-                        }
-                    }
-                    assert(ranges(first@, past@, m as int));
-                    assert(marks(marked@, first@, past@));
-                }
-                let mut i = start;
-                while i < start + moved
-                    invariant
-                        n == t.accept.len(),
-                        elems.len() == m,
-                        block.len() == n,
-                        below_n(elems@, n as int),
-                        start + moved <= m,
-                        fresh < first.len(),
-                        below_n(block@, first.len() as int),
-                        ranges(first@, past@, m as int),
-                        marks(marked@, first@, past@),
-                    decreases start + moved - i,
-                {
-                    block.set(elems[i], fresh);
-                    i += 1;
-                }
-                let mut d: usize = 0;
-                while d < width
-                    invariant
-                        waiting.len() == fresh * width + d,
-                        d <= width,
-                        ranges(first@, past@, m as int),
-                        marks(marked@, first@, past@),
-                    decreases width - d,
-                {
-                    waiting.push(false);
-                    d += 1;
-                }
-                proof {
-                    lemma_next_row(fresh as int, width as int);
-                }
-                // A waiting splitter `(y, d)` is now two; otherwise the
-                // smaller part is enough.
-                let mut d: usize = 0;
-                while d < width
-                    invariant
-                        y < fresh,
-                        fresh + 1 == first.len(),
-                        ranges(first@, past@, m as int),
-                        marks(marked@, first@, past@),
-                        waiting.len() == first.len() * width,
-                        d <= width,
-                        forall|j: int|
-                            0 <= j < splitters.len() ==> (#[trigger] splitters@[j]).0
-                                < first.len() && splitters@[j].1 < width,
-                    decreases width - d,
-                {
-                    proof {
-                        lemma_cell(y as int, d as int, first.len() as int, width as int);
-                        lemma_cell(fresh as int, d as int, first.len() as int, width as int);
-                    }
-                    let pick = if waiting[y * width + d] || moved <= size - moved {
-                        fresh
-                    } else {
-                        y
-                    };
-                    waiting.set(pick * width + d, true);
-                    splitters.push((pick, d));
-                    d += 1;
-                }
-            }
-            k += 1;
-        }
-    }
-    // Number the blocks in the order of their first state.
-    let mut order: Vec<usize> = vec![usize::MAX; first.len()];
-    let mut out: Vec<usize> = Vec::with_capacity(n);
-    let mut next = 0usize;
-    let mut s: usize = 0;
-    while s < n
-        invariant
-            n == t.accept.len(),
-            block.len() == n,
-            below_n(block@, order.len() as int),
-            out.len() == s,
-            s <= n,
-            next <= s,
-            below_n(out@, next as int),
-            forall|y: int|
-                0 <= y < order.len() ==> #[trigger] order@[y] == usize::MAX || order@[y] < next,
-        decreases n - s,
-    {
-        let y = block[s];
-        if order[y] == usize::MAX {
-            order.set(y, next);
-            next += 1;
-        }
-        out.push(order[y]);
-        s += 1;
-    }
-    Some(out)
-}
-
-/// The state numbered for block `b`, made on its first request.
-fn assign(order: &mut Vec<usize>, b: usize, out: &mut Builder, work: &mut u64) -> (r: usize)
-    requires
-        b < old(order).len(),
-        old(out).ok(),
-        forall|c: int| 0 <= c < old(order).len() ==> #[trigger] old(order)@[c] == usize::MAX
-            || old(order)@[c] < old(out).accept.len(),
-    ensures
-        final(out).ok(),
-        final(order).len() == old(order).len(),
-        final(out).accept.len() >= old(out).accept.len(),
-        r < final(out).accept.len(),
-        final(order)@[b as int] == r,
-        forall|c: int| 0 <= c < final(order).len() ==> #[trigger] final(order)@[c] == usize::MAX
-            || final(order)@[c] < final(out).accept.len(),
-        forall|c: int|
-            0 <= c < final(order).len() && old(order)@[c] != usize::MAX ==>
-                #[trigger] final(order)@[c]
-                == old(order)@[c],
-{
-    if order[b] == usize::MAX {
-        let s = out.create_state(work);
-        order.set(b, s);
-    }
-    order[b]
-}
-
-/// Lucene 9's `minimize`: determinize (counting effort), then the minimal
-/// DFA without its dead state, by Hopcroft's refinement as Lucene's.
-#[expect(
-    clippy::too_many_lines,
-    reason = "Lucene 9's `minimize` steps, each loop with its invariants"
-)]
-fn minimize_9(a: Automaton, work: &mut u64) -> Built {
-    proof {
-        use_type_invariant(&a);
-    }
-    if a.len() == 0 || (!a.accept[0] && a.trans[0].is_empty()) {
-        return Ok(make_empty());
-    }
-    let det = match determinize(a, DETERMINIZE_WORK_LIMIT, work) {
-        Ok(det) => det,
-        Err(Determinize::TooComplex) => return Err(Build::TooComplex),
-        Err(Determinize::OverBudget) => return Err(Build::Unknown),
-    };
-    if is_total(&det) {
-        return Ok(det);
-    }
-    let t = totalize(&det, work);
-    proof {
-        use_type_invariant(&t);
-    }
-    let n = t.len();
-    // Alphabet intervals: every transition start point.
-    let points = alphabet(&t);
-    let table = step_table(&t, &points);
-    let Some(block) = refine(&t, &table, points.len(), work) else {
-        return Err(Build::Unknown);
-    };
-    // Number blocks so the initial state's block is 0.
-    let mut order: Vec<usize> = vec![usize::MAX; n];
-    let mut out = Builder::new();
-    assign(&mut order, block[0], &mut out, work);
-    let mut s = 0;
-    while s < n
-        invariant
-            out.ok(),
-            n == t.accept.len(),
-            order.len() == n,
-            block.len() == n,
-            below_n(block@, n as int),
-            forall|c: int| 0 <= c < n ==> #[trigger] order@[c] == usize::MAX || order@[c]
-                < out.accept.len(),
-            forall|u: int| 0 <= u < s ==> #[trigger] order@[block@[u] as int] != usize::MAX,
-        decreases n - s,
-    {
-        let ghost before = order@;
-        let from = assign(&mut order, block[s], &mut out, work);
-        out.set_accept(from, t.accept[s]);
-        proof {
-            assert forall|u: int| 0 <= u < s + 1 implies #[trigger] order@[block@[u] as int]
-                != usize::MAX by {
-                if u < s {
-                    assert(before[block@[u] as int] != usize::MAX);
-                }
-            }
-        }
-        s += 1;
-    }
-    let size = out.len();
-    let mut done: Vec<bool> = vec![false; size];
-    let mut s = 0;
-    while s < n
-        invariant
-            out.ok(),
-            out.accept.len() == size,
-            done.len() == size,
-            n == t.trans.len(),
-            well_formed(t.accept@, t.trans@),
-            order.len() == n,
-            block.len() == n,
-            below_n(block@, n as int),
-            forall|u: int| 0 <= u < n ==> #[trigger] order@[block@[u] as int] < size,
-        decreases n - s,
-    {
-        let from = order[block[s]];
-        if !done[from] {
-            done.set(from, true);
-            let ts = &t.trans[s];
-            proof {
-                assert(edges(ts@, n as int));
-            }
-            let mut k = 0;
-            while k < ts.len()
-                invariant
-                    out.ok(),
-                    out.accept.len() == size,
-                    from < size,
-                    edges(ts@, n as int),
-                    order.len() == n,
-                    block.len() == n,
-                    below_n(block@, n as int),
-                    forall|u: int| 0 <= u < n ==> #[trigger] order@[block@[u] as int] < size,
-                decreases ts.len() - k,
-            {
-                let (min, max, d) = ts[k];
-                proof {
-                    assert(edge(ts@[k as int], n as int));
-                }
-                let to = order[block[d]];
-                out.add(from, to, min, max, work);
-                k += 1;
-            }
-        }
-        s += 1;
-    }
-    Ok(remove_dead_states(out.finish(work), work))
 }
 
 } // verus!

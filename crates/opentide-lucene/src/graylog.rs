@@ -18,7 +18,10 @@
 //!   (`"`), which Graylog's validator still calls OK.
 //! - `graylog_double_backslash`: `\\` is one literal backslash in a Graylog
 //!   query, so `\\\\` matches two.
-//! - `graylog_analyzed_field`: `message` and `full_message` are tokenised.
+//! - `graylog_analyzed_field`: `message`, `full_message` and the schema's
+//!   `text/standard` fields are tokenised.
+//! - `graylog_schema_field`: a near miss of a Graylog Schema field
+//!   ([`crate::graylog_schema`]).
 //!
 //! Verified on Graylog 7.2.2 and 6.3.5 (`crates/testdata/oracles/graylog/`).
 
@@ -226,7 +229,10 @@ pub(crate) fn analyzed_field(
     else {
         return;
     };
-    if !ANALYZED.contains(&field) {
+    // `message` and `full_message`, and the schema fields the standard analyser tokenises.
+    if !ANALYZED.contains(&field)
+        && !crate::graylog_schema::field(field).is_some_and(|f| f.analyzed)
+    {
         return;
     }
     out.push(Diagnostic::warning(
@@ -285,8 +291,6 @@ pub(crate) struct RegexScan {
     pub masked: String,
 }
 
-verus! {
-
 // The scan of a regex body is proved with Verus (#2647,
 // `.agents/skills/verus/SKILL.md`), over the body's characters: no body
 // panics it (every index stays inside the body, and the cursor only moves
@@ -298,6 +302,7 @@ verus! {
 // The messages are written outside the proof, from what it found.
 
 /// What the scan found: the finding's kind, for its message.
+#[verus_verify]
 pub(crate) enum Found {
     /// `\b` or `\B` outside a class: PCRE's word boundary, masked.
     WordBoundary,
@@ -315,6 +320,7 @@ pub(crate) enum Found {
 
 /// A finding: the characters `from..to` of the body, which are its bytes
 /// `at..at + len`.
+#[verus_verify]
 pub(crate) struct Event {
     /// What was found.
     pub found: Found,
@@ -331,6 +337,28 @@ pub(crate) struct Event {
     /// Its length in bytes.
     pub len: usize,
 }
+
+/// A character of a group's prefix after its `?`: ASCII.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads comparisons, not `RangeInclusive::contains`"
+)]
+#[verus_spec(r => ensures r ==> (c as u32) < 0x80)]
+fn prefix_char(c: char) -> bool {
+    ('a' <= c && c <= 'z')
+        || ('A' <= c && c <= 'Z')
+        || ('0' <= c && c <= '9')
+        || c == '_'
+        || c == '<'
+        || c == '>'
+        || c == '='
+        || c == '!'
+        || c == ':'
+        || c == '-'
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// What the scan of a body gives: the findings in order, the masked copy,
 /// and the characters the interval scans read (a work count).
@@ -453,7 +481,8 @@ fn emit(
                 assert(events@[e] == old(events)@[e]);
             }
         }
-    };
+    }
+    ;
 }
 
 /// Counts the three reads of a step: the character and the tests of the branches.
@@ -486,7 +515,8 @@ fn mask(masked: &mut Vec<char>, Ghost(chars): Ghost<Seq<char>>, k: usize, work: 
                 assert(masked@[j] == old(masked)@[j]);
             }
         }
-    };
+    }
+    ;
 }
 
 /// Whether `chars[a..b]` is a number of a numeric interval: digits, after one
@@ -545,22 +575,8 @@ fn numeric_interval(chars: &[char], lo: usize, hi: usize, work: &mut Ghost<int>)
     d < hi && int_at(chars, lo, d, work) && int_at(chars, d + 1, hi, work)
 }
 
-/// A character of a group's prefix after its `?`: ASCII.
-#[expect(clippy::manual_range_contains, reason = "Verus reads comparisons, not `RangeInclusive::contains`")]
-fn prefix_char(c: char) -> (r: bool)
-    ensures
-        r ==> (c as u32) < 0x80,
-{
-    ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') || c == '_' || c
-        == '<' || c == '>' || c == '=' || c == '!' || c == ':' || c == '-'
-}
-
 /// The scan's state: what it found so far.
-pub(crate) open spec fn state_ok(
-    chars: Seq<char>,
-    events: Seq<Event>,
-    masked: Seq<char>,
-) -> bool {
+pub(crate) open spec fn state_ok(chars: Seq<char>, events: Seq<Event>, masked: Seq<char>) -> bool {
     masking(chars, masked) && all_placed(chars, events)
 }
 
@@ -873,8 +889,16 @@ pub(crate) fn scan_body(body: &str, chars: &[char]) -> (r: Scanned)
             offsets_ok(chars@, offs@),
             state_ok(chars@, events@, masked@),
             forall|k: int| i <= k < hi ==> interval_char(#[trigger] chars@[k]),
-            reads <= (if i < hi { hi } else { i as int }),
-            interval_work@ <= 12 * (if i < hi { hi } else { i as int }),
+            reads <= (if i < hi {
+                hi
+            } else {
+                i as int
+            }),
+            interval_work@ <= 12 * (if i < hi {
+                hi
+            } else {
+                i as int
+            }),
             work@ <= 12 * n,
         ensures
             work@ <= 12 * n,
@@ -912,8 +936,9 @@ pub(crate) fn scan_body(body: &str, chars: &[char]) -> (r: Scanned)
     proof {
         lemma_masking_offsets(chars@, masked@, n as int);
         assert(masked@.take(n as int) =~= masked@);
-        assert forall|k: int| 0 <= k <= chars@.len() implies utf8_len(masked@.take(k))
-            == utf8_len(#[trigger] chars@.take(k)) by {
+        assert forall|k: int| 0 <= k <= chars@.len() implies utf8_len(masked@.take(k)) == utf8_len(
+            #[trigger] chars@.take(k),
+        ) by {
             lemma_masking_offsets(chars@, masked@, k);
         }
     }
@@ -1000,7 +1025,7 @@ fn operator(c: char, at: usize, len: usize) -> BodyFinding {
     }
 }
 
-/// Documentation of a built-in message field, or of `_exists_`.
+/// Documentation of a built-in message field, a Graylog Schema field, or of `_exists_`.
 pub fn field_docs(name: &str) -> Option<String> {
     if name == "_exists_" {
         return Some(format!(
@@ -1011,9 +1036,10 @@ pub fn field_docs(name: &str) -> Option<String> {
         .iter()
         .find(|(n, _)| *n == name)
         .map(|(n, d)| format!("**`{n}`** (Graylog message field)\n\n{d}\n\n[Graylog docs]({DOCS})"))
+        .or_else(|| crate::graylog_schema::field(name).map(crate::graylog_schema::markdown))
 }
 
-/// The built-in message fields and `_exists_`, for completion.
+/// The built-in message fields, the Graylog Schema's fields and `_exists_`, for completion.
 pub fn completions() -> Vec<CompletionItem> {
     MESSAGE_FIELDS
         .iter()
@@ -1022,6 +1048,7 @@ pub fn completions() -> Vec<CompletionItem> {
                 .with_detail("Graylog message field")
                 .with_docs(*d)
         })
+        .chain(crate::graylog_schema::completions())
         .chain(std::iter::once(
             CompletionItem::new("_exists_", "keyword")
                 .with_detail("Graylog")
@@ -1406,6 +1433,10 @@ mod tests {
         assert!(field_docs("message").unwrap().contains("Analysed"));
         assert!(field_docs("_exists_").is_some());
         assert!(field_docs("EventID").is_none());
-        assert_eq!(completions().len(), MESSAGE_FIELDS.len() + 1);
+        assert!(field_docs("source_ip").is_some());
+        assert_eq!(
+            completions().len(),
+            MESSAGE_FIELDS.len() + crate::graylog_schema::fields().len() + 1
+        );
     }
 }

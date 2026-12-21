@@ -21,7 +21,30 @@ impl Parameter {
     }
 }
 
+/// Functions that bring in fields whose names the query does not spell, besides
+/// the `parsing` category and the functions with a `prefix` parameter.
+const DYNAMIC_FUNCTIONS: &[&str] = &[
+    "join",
+    "selfjoin",
+    "selfjoinfilter",
+    "match",
+    "correlate",
+    "definetable",
+    "readfile",
+];
+
 impl Function {
+    /// Whether the fields after a call of this function may have names the query does not
+    /// spell: it parses text into fields (the `parsing` category, or a `prefix` parameter) or
+    /// joins another source ([`DYNAMIC_FUNCTIONS`]).
+    fn brings_in_fields(&self) -> bool {
+        self.category.iter().any(|c| c == "parsing")
+            || self.parameters.iter().any(|p| p.name == "prefix")
+            || DYNAMIC_FUNCTIONS
+                .iter()
+                .any(|d| self.name.eq_ignore_ascii_case(d))
+    }
+
     pub fn parameter(&self, name: &str) -> Option<&Parameter> {
         self.parameters.iter().find(|p| p.answers_to(name))
     }
@@ -70,6 +93,8 @@ pub struct Catalog {
     /// Fields on (nearly) every sensor event.
     pub common_fields: Vec<String>,
     by_function: HashMap<String, usize>,
+    /// Per function, [`Function::brings_in_fields`], decided once.
+    dynamic: Vec<bool>,
     by_event: HashMap<String, usize>,
     by_field: HashMap<String, usize>,
 }
@@ -112,6 +137,7 @@ impl Catalog {
                 .enumerate()
                 .map(|(i, f)| (f.name.clone(), i))
                 .collect();
+            let dynamic = functions.iter().map(Function::brings_in_fields).collect();
             Catalog {
                 functions,
                 events,
@@ -119,6 +145,7 @@ impl Catalog {
                 platforms,
                 common_fields,
                 by_function,
+                dynamic,
                 by_event,
                 by_field,
             }
@@ -127,9 +154,31 @@ impl Catalog {
 
     /// A function by name, without regard to case (CQL resolves them so).
     pub fn function(&self, name: &str) -> Option<&Function> {
-        self.by_function
-            .get(&name.to_ascii_lowercase())
-            .map(|&i| &self.functions[i])
+        self.function_index(name).map(|i| &self.functions[i])
+    }
+
+    /// The function [`Catalog::function`] finds, and whether the fields after a call of it may
+    /// have names the query does not spell.
+    pub(crate) fn function_and_dynamic(&self, name: &str) -> (Option<&Function>, bool) {
+        match self.function_index(name) {
+            Some(i) => (Some(&self.functions[i]), self.dynamic[i]),
+            None => (None, false),
+        }
+    }
+
+    fn function_index(&self, name: &str) -> Option<usize> {
+        // The keys are lower case: fold the name into a stack buffer, which holds any name of
+        // a function (a longer name is no function's, but is folded on the heap all the same).
+        let mut buffer = [0u8; 64];
+        let folded = match buffer.get_mut(..name.len()) {
+            Some(room) => {
+                room.copy_from_slice(name.as_bytes());
+                room.make_ascii_lowercase();
+                std::str::from_utf8(room).ok()?
+            }
+            None => return self.by_function.get(&name.to_ascii_lowercase()).copied(),
+        };
+        self.by_function.get(folded).copied()
     }
 
     /// An event by its exact name.

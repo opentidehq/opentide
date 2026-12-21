@@ -7,6 +7,8 @@
 //! tree again, so the walk is linear in the tree. The checks that need the whole query (a
 //! contradiction is only one if no `or` stands anywhere) collect while the walk goes and decide
 //! when it ends.
+//!
+//! Verus: out of scope (rule 5): the spec's rule profile mirrors what SentinelOne accepts
 
 use crate::Context;
 use crate::ast;
@@ -18,7 +20,8 @@ use opentide_highlight::Capture;
 use opentide_parse::ast::AstNode;
 use opentide_parse::{Ancestors, walk_once};
 use rowan::{NodeOrToken, TextRange};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::OnceLock;
 
 /// A correlation sub-query's longest text, in characters (`sub_query exceeds maximum length of
 /// 8192 characters`).
@@ -38,6 +41,9 @@ pub struct Finding {
     pub message: String,
     /// Where it is, in bytes.
     pub span: ByteSpan,
+    /// The text to write in place of the span, for a finding that names one
+    /// (`s1ql_field_near_miss`).
+    pub suggestion: Option<String>,
 }
 
 /// What the walk keeps of a node above the element it is at.
@@ -153,6 +159,7 @@ impl Walker<'_> {
             severity,
             message,
             span,
+            suggestion: None,
         });
     }
 
@@ -545,7 +552,9 @@ impl Walker<'_> {
 
     /// The checks of a field path: an indexed array, a bracketed key, a hyphenated name.
     fn field(&mut self, n: &ast::Field) {
+        let mut accessed = false;
         for accessor in n.accessors() {
+            accessed = true;
             let Some(key) = accessor.key() else { continue };
             match key.kind() {
                 K::NUMBER => self.error(
@@ -570,7 +579,8 @@ impl Walker<'_> {
         let Some(name) = n.name().filter(|t| t.kind() == K::IDENT) else {
             return;
         };
-        if hyphenated(name.text()) && Catalog::cached().field(name.text()).is_none() {
+        let joined = hyphenated(name.text());
+        if joined && Catalog::cached().field(name.text()).is_none() {
             self.warning(
                 codes::S1QL_HYPHEN_FIELD,
                 format!(
@@ -580,6 +590,19 @@ impl Walker<'_> {
                 ),
                 span(name.text_range()),
             );
+        }
+        if let Some(near) = near_miss_field(n, name.text(), accessed || joined) {
+            self.findings.push(Finding {
+                code: codes::S1QL_FIELD_NEAR_MISS,
+                severity: Severity::Hint,
+                message: format!(
+                    "`{}` is not a field of SentinelOne's documented schema; did you mean `{near}`? \
+                     (third-party sources carry fields of their own, so this is a hint)",
+                    name.text()
+                ),
+                span: span(name.text_range()),
+                suggestion: Some(near.to_owned()),
+            });
         }
     }
 
@@ -867,30 +890,254 @@ fn has_regex_dot(pattern: &str) -> bool {
     false
 }
 
+/// The most edits a field path of `len` characters may be from a catalogued field and still be a
+/// near miss: one, two from 16 characters (the bound `opentide-ecs` uses for ECS fields).
+const fn near_miss_edits(len: usize) -> usize {
+    if len >= 16 { 2 } else { 1 }
+}
+
+/// The catalogued field `name` is a near miss of: `name` is a whole path (no accessor, no escape,
+/// no hyphen join), not itself catalogued, and within [`near_miss_edits`] edits of a catalogued
+/// field (the optimal string alignment distance over its characters, a swapped pair one edit,
+/// case significant); among those within the bound, [`opentide_core::suggest::best`] chooses.
+///
+/// When the name's first segment (the text before its first `.`) is the first segment of a
+/// catalogued field, only the fields under that segment are candidates: `osSrc.process.pid` is a
+/// field of the OS-source process, two edits from `src.process.pid` and not a typo of it.
+///
+/// A one-segment name (no `.`, no `:`) is a field only where a comparison or `any()`/`all()`
+/// makes it one: elsewhere a bare word is a text search (`message` is catalogued, `messages` a
+/// word), so it is not a near miss of anything.
+///
+/// `excluded` is whether the caller has found that the field has an accessor or a hyphen join
+/// ([`hyphenated`]), which leave it no near miss.
+fn near_miss_field(field: &ast::Field, name: &str, excluded: bool) -> Option<&'static str> {
+    if excluded || name.contains('\\') {
+        return None;
+    }
+    let catalog = Catalog::cached();
+    if catalog.field(name).is_some() {
+        return None;
+    }
+    if !name.contains(['.', ':']) && !is_field_position(field) {
+        return None;
+    }
+    nearest(name)
+}
+
+/// The catalogued field closest to `name` within [`near_miss_edits`] edits, by the rules of
+/// [`near_miss_field`] for a name that passed its checks.
+pub(crate) fn nearest(name: &str) -> Option<&'static str> {
+    let len = if name.is_ascii() {
+        name.len()
+    } else {
+        name.chars().count()
+    };
+    let limit = near_miss_edits(len);
+    let mut near = FieldIndex::cached()
+        .candidates(first_segment(name), len, limit)
+        .iter()
+        .filter(|entry| within(entry.name, name, limit))
+        .map(|entry| entry.name);
+    // `best` of one candidate is that candidate: it is only called to choose between two.
+    let first = near.next()?;
+    match near.next() {
+        None => Some(first),
+        Some(second) => opentide_core::suggest::best(name, [first, second].into_iter().chain(near)),
+    }
+}
+
+/// One catalogued field, measured once.
+#[derive(Clone, Copy)]
+struct Entry {
+    name: &'static str,
+    /// The name's length in characters.
+    chars: usize,
+}
+
+/// The catalogued fields grouped by first segment, each group (and the whole) in order of length,
+/// built once: a lookup reads only the fields of the name's root, and of the lengths a near miss
+/// can have, where it used to measure every field of the catalogue.
+struct FieldIndex {
+    /// Every field, shortest first.
+    all: Vec<Entry>,
+    /// The fields under each first segment, shortest first, in order of segment.
+    roots: BTreeMap<&'static str, Vec<Entry>>,
+}
+
+impl FieldIndex {
+    fn cached() -> &'static Self {
+        static INDEX: OnceLock<FieldIndex> = OnceLock::new();
+        INDEX.get_or_init(|| {
+            let mut all: Vec<Entry> = Catalog::cached()
+                .fields
+                .iter()
+                .map(|f| Entry {
+                    name: f.name.as_str(),
+                    chars: f.name.chars().count(),
+                })
+                .collect();
+            all.sort_by_key(|e| (e.chars, e.name));
+            let mut roots: BTreeMap<&'static str, Vec<Entry>> = BTreeMap::new();
+            for entry in &all {
+                roots
+                    .entry(first_segment(entry.name))
+                    .or_default()
+                    .push(*entry);
+            }
+            FieldIndex { all, roots }
+        })
+    }
+
+    /// The fields a name under `root` of `len` characters can be a near miss of, within `limit`
+    /// edits: the fields under `root` when there are any, else every field, of a length within
+    /// `limit` of `len`.
+    fn candidates(&self, root: &str, len: usize, limit: usize) -> &[Entry] {
+        let group = self
+            .roots
+            .get(root)
+            .map_or(self.all.as_slice(), Vec::as_slice);
+        let from = group.partition_point(|e| e.chars < len.saturating_sub(limit));
+        let to = group.partition_point(|e| e.chars <= len + limit);
+        &group[from..to]
+    }
+}
+
+/// Whether `a` and `b` are within `limit` edits of each other, the optimal string alignment
+/// distance over characters (`strsim::osa_distance(a, b) <= limit`).
+///
+/// For ASCII text the text the two share at both ends is set aside first (it changes no distance).
+/// With one edit allowed what remains decides it by its shape, with no distance computed: one edit
+/// changes at most two characters of each side, and all of them lie between the shared ends. With
+/// two edits the edits may lie far apart, so the remainders are measured.
+pub(crate) fn within(one: &str, other: &str, limit: usize) -> bool {
+    if !(one.is_ascii() && other.is_ascii()) {
+        return strsim::osa_distance(one, other) <= limit;
+    }
+    let (left, right) = (one.as_bytes(), other.as_bytes());
+    let head = left.iter().zip(right).take_while(|(l, r)| l == r).count();
+    let tail = left[head..]
+        .iter()
+        .rev()
+        .zip(right[head..].iter().rev())
+        .take_while(|(l, r)| l == r)
+        .count();
+    let left = &left[head..left.len() - tail];
+    let right = &right[head..right.len() - tail];
+    if limit == 1 {
+        // Neither remainder starts, or ends, with the other's character: an insertion, a deletion
+        // or a substitution is one character against none or one, and a swapped pair is two
+        // against two that read each other's way round.
+        return match (left, right) {
+            ([] | [_], [] | [_]) => true,
+            ([first, second], [third, fourth]) => first == fourth && second == third,
+            _ => false,
+        };
+    }
+    if left.len().max(right.len()) > BOUNDED_MAX {
+        return strsim::osa_distance(one, other) <= limit;
+    }
+    bounded_osa(left, right, limit)
+}
+
+/// The longest remainder [`bounded_osa`] measures on the stack.
+const BOUNDED_MAX: usize = 48;
+
+/// `strsim::osa_distance(left, right) <= limit` for ASCII text of at most [`BOUNDED_MAX`] bytes
+/// each, without an allocation: only the cells of the table within `limit` of its diagonal can be
+/// within the limit, values past it are all "over", and the walk stops once two rows in a row are
+/// over (a swapped pair reaches back two rows).
+fn bounded_osa(left: &[u8], right: &[u8], limit: usize) -> bool {
+    let (rows, cols) = (left.len(), right.len());
+    if rows.abs_diff(cols) > limit {
+        return false;
+    }
+    if rows == 0 || cols == 0 {
+        return rows.max(cols) <= limit;
+    }
+    // Values are kept at `over`, one past the limit: all that matters is whether one is within it.
+    let over = u8::try_from(limit + 1).unwrap_or(u8::MAX);
+    let step = |value: u8| value.saturating_add(1).min(over);
+    let at = |count: usize| u8::try_from(count).unwrap_or(u8::MAX).min(over);
+    let mut two_back = [over; BOUNDED_MAX + 1];
+    let mut one_back = [over; BOUNDED_MAX + 1];
+    let mut current = [over; BOUNDED_MAX + 1];
+    for (col, cell) in one_back.iter_mut().enumerate().take(cols + 1) {
+        *cell = at(col);
+    }
+    let mut previous_over = false;
+    for row in 1..=rows {
+        current[..=cols].fill(over);
+        current[0] = at(row);
+        let mut least = current[0];
+        for col in row.saturating_sub(limit).max(1)..=(row + limit).min(cols) {
+            let mut value = step(one_back[col]).min(step(current[col - 1]));
+            value = value.min(one_back[col - 1] + u8::from(left[row - 1] != right[col - 1]));
+            if row > 1
+                && col > 1
+                && left[row - 1] == right[col - 2]
+                && left[row - 2] == right[col - 1]
+            {
+                value = value.min(step(two_back[col - 2]));
+            }
+            current[col] = value.min(over);
+            least = least.min(current[col]);
+        }
+        let row_over = usize::from(least) > limit;
+        if row_over && previous_over {
+            return false;
+        }
+        previous_over = row_over;
+        two_back = one_back;
+        one_back = current;
+    }
+    usize::from(one_back[cols]) <= limit
+}
+
+/// The text of a field path before its first `.`: the whole path when it has none.
+fn first_segment(path: &str) -> &str {
+    path.split_once('.').map_or(path, |(first, _)| first)
+}
+
+/// Whether the field is where a name can only be a field: the left side of a comparison, or an
+/// argument of `any()` or `all()`.
+fn is_field_position(field: &ast::Field) -> bool {
+    let Some(parent) = field.syntax().parent() else {
+        return false;
+    };
+    match parent.kind() {
+        K::FIELD_SET => true,
+        K::COMPARISON => ast::Comparison::cast(parent).is_some_and(
+            |c| matches!(c.lhs(), Some(ast::Expr::Field(f)) if f.syntax() == field.syntax()),
+        ),
+        _ => false,
+    }
+}
+
 /// Whether a path is a hyphen that joins two parts that each hold a dot (`a.b-c.d`).
 fn hyphenated(path: &str) -> bool {
-    let mut parts: Vec<&str> = Vec::new();
-    let mut start = 0;
+    let dotted =
+        |s: &str| s.contains('.') && s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
     let bytes = path.as_bytes();
+    let mut start = 0;
+    let mut before = false;
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
             b'\\' => i += 1,
             b'-' => {
-                parts.push(path.get(start..i).unwrap_or(""));
+                let part = dotted(path.get(start..i).unwrap_or(""));
+                if before && part {
+                    return true;
+                }
+                before = part;
                 start = i + 1;
             }
             _ => {}
         }
         i += 1;
     }
-    parts.push(path.get(start..).unwrap_or(""));
-    parts.windows(2).any(|w| {
-        let dotted = |s: &str| {
-            s.contains('.') && s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        };
-        dotted(w[0]) && dotted(w[1])
-    })
+    before && dotted(path.get(start..).unwrap_or(""))
 }
 
 /// Whether a string is, as a whole, an indexed array field name: `name[digits]` in a dotted

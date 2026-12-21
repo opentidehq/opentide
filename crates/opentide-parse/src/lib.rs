@@ -51,6 +51,8 @@
 //! assert_eq!(parse.green.to_string(), source);
 //! ```
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 pub mod ast;
 pub mod conformance;
 
@@ -62,6 +64,7 @@ mod memo;
 mod parser;
 mod quote;
 mod record;
+mod tile;
 mod token_set;
 mod tree;
 pub mod walk;
@@ -81,8 +84,9 @@ pub use quote::{ByteSet, Escape, QuoteRule, Skip, quote_end, quoted_body};
 #[cfg(verus_keep_ghost)]
 pub use quote::{
     bit, closed, closes_at, end_or, fails, lemma_closes_from, lemma_fails_from, lemma_quoted, opt,
-    quoted_ref, reach, res, scan_end,
+    quoted_ref, reach, res, resume_at, scan_end,
 };
+pub use tile::tile;
 pub use token_set::{TokenKind, TokenSet};
 pub use tree::{MAX_TREE_DEPTH, Parse, SyntaxError, build, repairs};
 pub use walk::{Ancestors, walk_once};

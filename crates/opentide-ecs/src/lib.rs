@@ -7,11 +7,14 @@
 //! names MUST NOT be checked against one. Where a query reads ECS indices
 //! ([`indices_are_ecs`]), the engines check a known field's type (an error
 //! only where Elasticsearch rejects the query) and warn about a near miss of
-//! an ECS field ([`unknown_field`]); any other unknown field is fine.
+//! an ECS field ([`unknown_field`]); any other unknown field is fine. The
+//! values ECS allows for a field (`event.category`, ...) are never closed
+//! either: only a near miss of one is reported ([`unknown_value_diagnostic`]).
 //!
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 #![expect(
     missing_docs,
     reason = "imported from language-server with public items undocumented: crates/AGENTS.md, Lints"
@@ -24,6 +27,12 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 mod check;
+mod values;
+
+pub use values::{
+    ValueChecks, allowed_value_near_miss, expected_event_types, unexpected_event_type_diagnostic,
+    unknown_value_diagnostic,
+};
 
 pub use check::{
     ValueType, declared_fields, field_type, index_not_declared, indices_are_ecs, is_ecs_index,
@@ -54,6 +63,10 @@ pub struct EcsField {
 pub struct AllowedValue {
     pub name: String,
     pub short: String,
+    /// For an `event.category` value: the `event.type` values ECS expects
+    /// with it. Empty for every other value.
+    #[serde(default)]
+    pub expected_event_types: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -106,6 +119,313 @@ pub fn with_prefix(prefix: &str) -> &'static [EcsField] {
     fields().get(start..end).unwrap_or_default()
 }
 
+/// Whether `a` sorts before `b`.
+#[verus_spec(r => ensures r == lex_lt(a@, b@))]
+fn less(a: &[u8], b: &[u8]) -> bool {
+    let mut i = 0;
+    proof! {
+        assert(a@.skip(0) =~= a@);
+        assert(b@.skip(0) =~= b@);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= a@.len(),
+            i <= b@.len(),
+            lex_lt(a@, b@) == lex_lt(a@.skip(i as int), b@.skip(i as int)),
+        decreases a@.len() - i,
+    ))]
+    while i < a.len() && i < b.len() && a[i] == b[i] {
+        proof! {
+            assert(a@.skip(i as int).drop_first() =~= a@.skip(i + 1));
+            assert(b@.skip(i as int).drop_first() =~= b@.skip(i + 1));
+        }
+        i += 1;
+    }
+    if i < a.len() && i < b.len() {
+        proof! {
+            assert(a@.skip(i as int)[0] == a@[i as int]);
+            assert(b@.skip(i as int)[0] == b@[i as int]);
+        }
+        a[i] < b[i]
+    } else {
+        i == a.len() && i < b.len()
+    }
+}
+
+/// Whether `s` starts with `p`.
+#[verus_spec(r => ensures r == has_prefix(s@, p@))]
+fn starts_with(s: &[u8], p: &[u8]) -> bool {
+    if p.len() > s.len() {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            p@.len() <= s@.len(),
+            i <= p@.len(),
+            forall|k: int| 0 <= k < i ==> s@[k] == p@[k],
+        decreases p@.len() - i,
+    ))]
+    while i < p.len() {
+        if s[i] != p[i] {
+            proof! {
+                assert(s@.take(p@.len() as int)[i as int] != p@[i as int]);
+            }
+            return false;
+        }
+        i += 1;
+    }
+    proof! {
+        assert(s@.take(p@.len() as int) =~= p@);
+    }
+    true
+}
+
+/// A catalog's names, strictly sorted: the bound the searches rely on is
+/// the type's invariant, checked once by [`Names::new`].
+#[verus_verify]
+pub(crate) struct Names {
+    names: Vec<&'static str>,
+}
+
+#[verus_verify]
+impl Names {
+    /// No names: strictly sorted, as every list of none is.
+    #[verus_spec(r => ensures r@ == Seq::<&'static str>::empty())]
+    pub(crate) fn empty() -> Self {
+        Names { names: Vec::new() }
+    }
+
+    /// `names`, when they are strictly sorted: `None` otherwise.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r is Some <==> strictly_sorted(names@),
+            r matches Some(n) ==> n@ == names@,
+    )]
+    pub(crate) fn new(names: Vec<&'static str>) -> Option<Self> {
+        let mut i = 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                1 <= i,
+                forall|a: int, b: int|
+                    0 <= a < b < i && b < names@.len() ==> lex_lt(
+                        #[trigger] names@[a].spec_bytes(),
+                        #[trigger] names@[b].spec_bytes(),
+                    ),
+            decreases names@.len() - i,
+        ))]
+        while i < names.len() {
+            if !less(names[i - 1].as_bytes(), names[i].as_bytes()) {
+                return None;
+            }
+            proof! {
+                assert forall|a: int, b: int|
+                    0 <= a < b < i + 1 && b < names@.len() implies lex_lt(
+                    #[trigger] names@[a].spec_bytes(),
+                    #[trigger] names@[b].spec_bytes(),
+                ) by {
+                    if b == i && a < i - 1 {
+                        lemma_lex_transitive(
+                            names@[a].spec_bytes(),
+                            names@[i - 1].spec_bytes(),
+                            names@[b].spec_bytes(),
+                        );
+                    }
+                }
+            }
+            i += 1;
+        }
+        Some(Self { names })
+    }
+
+    /// The first index whose name does not sort before `key`.
+    #[verus_spec(r =>
+        ensures
+            r <= self@.len(),
+            forall|k: int| 0 <= k < r ==> lex_lt(#[trigger] self@[k].spec_bytes(), key@),
+            forall|k: int| r <= k < self@.len() ==> !lex_lt(#[trigger] self@[k].spec_bytes(), key@),
+    )]
+    fn lower_bound(&self, key: &[u8]) -> usize {
+        proof! {
+            use_type_invariant(self);
+        }
+        let mut lo = 0;
+        let mut hi = self.names.len();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                lo <= hi <= self@.len(),
+                strictly_sorted(self@),
+                forall|k: int| 0 <= k < lo ==> lex_lt(#[trigger] self@[k].spec_bytes(), key@),
+                forall|k: int|
+                    hi <= k < self@.len() ==> !lex_lt(#[trigger] self@[k].spec_bytes(), key@),
+            decreases hi - lo,
+        ))]
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if less(self.names[mid].as_bytes(), key) {
+                proof! {
+                    assert forall|k: int| 0 <= k < mid + 1 implies lex_lt(
+                        #[trigger] self@[k].spec_bytes(),
+                        key@,
+                    ) by {
+                        if k < mid {
+                            lemma_lex_transitive(
+                                self@[k].spec_bytes(),
+                                self@[mid as int].spec_bytes(),
+                                key@,
+                            );
+                        }
+                    }
+                }
+                lo = mid + 1;
+            } else {
+                proof! {
+                    assert forall|k: int| mid <= k < self@.len() implies !lex_lt(
+                        #[trigger] self@[k].spec_bytes(),
+                        key@,
+                    ) by {
+                        if k > mid && lex_lt(self@[k].spec_bytes(), key@) {
+                            lemma_lex_transitive(
+                                self@[mid as int].spec_bytes(),
+                                self@[k].spec_bytes(),
+                                key@,
+                            );
+                        }
+                    }
+                }
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    /// Where `name` is.
+    ///
+    /// Proved (#2638): `Some(i)` exactly when name `i` is `name`; `None`
+    /// when no name is.
+    #[verus_spec(r =>
+        ensures
+            r matches Some(i) ==> i < self@.len() && self@[i as int].spec_bytes()
+                == name.spec_bytes(),
+            r is None ==> forall|k: int|
+                0 <= k < self@.len() ==> #[trigger] self@[k].spec_bytes() != name.spec_bytes(),
+    )]
+    pub(crate) fn find(&self, name: &str) -> Option<usize> {
+        proof! {
+            use_type_invariant(self);
+        }
+        let key = name.as_bytes();
+        let i = self.lower_bound(key);
+        if i < self.names.len() && !less(key, self.names[i].as_bytes()) {
+            proof! {
+                lex_total(self@[i as int].spec_bytes(), key@);
+            }
+            return Some(i);
+        }
+        proof! {
+            assert forall|k: int| 0 <= k < self@.len() implies #[trigger] self@[k].spec_bytes()
+                != name.spec_bytes() by {
+                if k < i {
+                    if self@[k].spec_bytes() == key@ {
+                        lemma_lex_irreflexive(key@);
+                    }
+                } else if self@[k].spec_bytes() == key@ {
+                    if k > i {
+                        assert(lex_lt(self@[i as int].spec_bytes(), self@[k].spec_bytes()));
+                    } else {
+                        lemma_lex_irreflexive(key@);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// The block of names that start with `prefix`.
+    ///
+    /// Proved (#2638): `(start, end)` with name `i` in `start..end` exactly
+    /// when it starts with `prefix`.
+    #[verus_spec(r =>
+        ensures
+            r.0 <= r.1 <= self@.len(),
+            forall|k: int|
+                0 <= k < self@.len() ==> (r.0 <= k < r.1 <==> has_prefix(
+                    #[trigger] self@[k].spec_bytes(),
+                    prefix.spec_bytes(),
+                )),
+    )]
+    pub(crate) fn prefix_block(&self, prefix: &str) -> (usize, usize) {
+        proof! {
+            use_type_invariant(self);
+        }
+        let p = prefix.as_bytes();
+        let start = self.lower_bound(p);
+        let mut lo = start;
+        let mut hi = self.names.len();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                start <= lo <= hi <= self@.len(),
+                strictly_sorted(self@),
+                forall|k: int| 0 <= k < start ==> lex_lt(#[trigger] self@[k].spec_bytes(), p@),
+                forall|k: int|
+                    start <= k < self@.len() ==> !lex_lt(#[trigger] self@[k].spec_bytes(), p@),
+                forall|k: int| start <= k < lo ==> has_prefix(#[trigger] self@[k].spec_bytes(), p@),
+                forall|k: int|
+                    hi <= k < self@.len() ==> !has_prefix(#[trigger] self@[k].spec_bytes(), p@),
+            decreases hi - lo,
+        ))]
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if starts_with(self.names[mid].as_bytes(), p) {
+                proof! {
+                    assert forall|k: int| start <= k < mid + 1 implies has_prefix(
+                        #[trigger] self@[k].spec_bytes(),
+                        p@,
+                    ) by {
+                        if k < mid {
+                            lemma_prefix_between(
+                                p@,
+                                self@[k].spec_bytes(),
+                                self@[mid as int].spec_bytes(),
+                            );
+                        }
+                    }
+                }
+                lo = mid + 1;
+            } else {
+                proof! {
+                    assert forall|k: int| mid <= k < self@.len() implies !has_prefix(
+                        #[trigger] self@[k].spec_bytes(),
+                        p@,
+                    ) by {
+                        if k > mid && has_prefix(self@[k].spec_bytes(), p@) {
+                            lemma_prefix_between(
+                                p@,
+                                self@[mid as int].spec_bytes(),
+                                self@[k].spec_bytes(),
+                            );
+                        }
+                    }
+                }
+                hi = mid;
+            }
+        }
+        proof! {
+            assert forall|k: int| 0 <= k < start implies !has_prefix(
+                #[trigger] self@[k].spec_bytes(),
+                p@,
+            ) by {
+                if has_prefix(self@[k].spec_bytes(), p@) {
+                    lemma_prefix_not_before(self@[k].spec_bytes(), p@);
+                }
+            }
+        }
+        (start, lo)
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// `a` sorts before `b`: the byte-wise order of `str`'s `Ord`.
@@ -217,76 +537,6 @@ proof fn lemma_prefix_between(p: Seq<u8>, y: Seq<u8>, z: Seq<u8>)
     }
 }
 
-/// Whether `a` sorts before `b`.
-fn less(a: &[u8], b: &[u8]) -> (r: bool)
-    ensures
-        r == lex_lt(a@, b@),
-{
-    let mut i = 0;
-    proof {
-        assert(a@.skip(0) =~= a@);
-        assert(b@.skip(0) =~= b@);
-    }
-    while i < a.len() && i < b.len() && a[i] == b[i]
-        invariant
-            i <= a@.len(),
-            i <= b@.len(),
-            lex_lt(a@, b@) == lex_lt(a@.skip(i as int), b@.skip(i as int)),
-        decreases a@.len() - i,
-    {
-        proof {
-            assert(a@.skip(i as int).drop_first() =~= a@.skip(i + 1));
-            assert(b@.skip(i as int).drop_first() =~= b@.skip(i + 1));
-        }
-        i += 1;
-    }
-    if i < a.len() && i < b.len() {
-        proof {
-            assert(a@.skip(i as int)[0] == a@[i as int]);
-            assert(b@.skip(i as int)[0] == b@[i as int]);
-        }
-        a[i] < b[i]
-    } else {
-        i == a.len() && i < b.len()
-    }
-}
-
-/// Whether `s` starts with `p`.
-fn starts_with(s: &[u8], p: &[u8]) -> (r: bool)
-    ensures
-        r == has_prefix(s@, p@),
-{
-    if p.len() > s.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < p.len()
-        invariant
-            p@.len() <= s@.len(),
-            i <= p@.len(),
-            forall|k: int| 0 <= k < i ==> s@[k] == p@[k],
-        decreases p@.len() - i,
-    {
-        if s[i] != p[i] {
-            proof {
-                assert(s@.take(p@.len() as int)[i as int] != p@[i as int]);
-            }
-            return false;
-        }
-        i += 1;
-    }
-    proof {
-        assert(s@.take(p@.len() as int) =~= p@);
-    }
-    true
-}
-
-/// A catalog's names, strictly sorted: the bound the searches rely on is
-/// the type's invariant, checked once by [`Names::new`].
-pub(crate) struct Names {
-    names: Vec<&'static str>,
-}
-
 impl Names {
     /// The names, in order.
     pub(crate) closed spec fn view(self) -> Seq<&'static str> {
@@ -297,235 +547,6 @@ impl Names {
     #[verifier::type_invariant]
     spec fn sorted(self) -> bool {
         strictly_sorted(self.names@)
-    }
-
-    /// No names: strictly sorted, as every list of none is.
-    pub(crate) fn empty() -> (r: Self)
-        ensures
-            r@ == Seq::<&'static str>::empty(),
-    {
-        Names { names: Vec::new() }
-    }
-
-    /// `names`, when they are strictly sorted: `None` otherwise.
-    #[must_use]
-    pub(crate) fn new(names: Vec<&'static str>) -> (r: Option<Self>)
-        ensures
-            r is Some <==> strictly_sorted(names@),
-            r matches Some(n) ==> n@ == names@,
-    {
-        let mut i = 1;
-        while i < names.len()
-            invariant
-                1 <= i,
-                forall|a: int, b: int|
-                    0 <= a < b < i && b < names@.len() ==> lex_lt(
-                        #[trigger] names@[a].spec_bytes(),
-                        #[trigger] names@[b].spec_bytes(),
-                    ),
-            decreases names@.len() - i,
-        {
-            if !less(names[i - 1].as_bytes(), names[i].as_bytes()) {
-                return None;
-            }
-            proof {
-                assert forall|a: int, b: int|
-                    0 <= a < b < i + 1 && b < names@.len() implies lex_lt(
-                    #[trigger] names@[a].spec_bytes(),
-                    #[trigger] names@[b].spec_bytes(),
-                ) by {
-                    if b == i && a < i - 1 {
-                        lemma_lex_transitive(
-                            names@[a].spec_bytes(),
-                            names@[i - 1].spec_bytes(),
-                            names@[b].spec_bytes(),
-                        );
-                    }
-                }
-            }
-            i += 1;
-        }
-        Some(Self { names })
-    }
-
-    /// The first index whose name does not sort before `key`.
-    fn lower_bound(&self, key: &[u8]) -> (r: usize)
-        ensures
-            r <= self@.len(),
-            forall|k: int| 0 <= k < r ==> lex_lt(#[trigger] self@[k].spec_bytes(), key@),
-            forall|k: int| r <= k < self@.len() ==> !lex_lt(#[trigger] self@[k].spec_bytes(), key@),
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        let mut lo = 0;
-        let mut hi = self.names.len();
-        while lo < hi
-            invariant
-                lo <= hi <= self@.len(),
-                strictly_sorted(self@),
-                forall|k: int| 0 <= k < lo ==> lex_lt(#[trigger] self@[k].spec_bytes(), key@),
-                forall|k: int|
-                    hi <= k < self@.len() ==> !lex_lt(#[trigger] self@[k].spec_bytes(), key@),
-            decreases hi - lo,
-        {
-            let mid = lo + (hi - lo) / 2;
-            if less(self.names[mid].as_bytes(), key) {
-                proof {
-                    assert forall|k: int| 0 <= k < mid + 1 implies lex_lt(
-                        #[trigger] self@[k].spec_bytes(),
-                        key@,
-                    ) by {
-                        if k < mid {
-                            lemma_lex_transitive(
-                                self@[k].spec_bytes(),
-                                self@[mid as int].spec_bytes(),
-                                key@,
-                            );
-                        }
-                    }
-                }
-                lo = mid + 1;
-            } else {
-                proof {
-                    assert forall|k: int| mid <= k < self@.len() implies !lex_lt(
-                        #[trigger] self@[k].spec_bytes(),
-                        key@,
-                    ) by {
-                        if k > mid && lex_lt(self@[k].spec_bytes(), key@) {
-                            lemma_lex_transitive(
-                                self@[mid as int].spec_bytes(),
-                                self@[k].spec_bytes(),
-                                key@,
-                            );
-                        }
-                    }
-                }
-                hi = mid;
-            }
-        }
-        lo
-    }
-
-    /// Where `name` is.
-    ///
-    /// Proved (#2638): `Some(i)` exactly when name `i` is `name`; `None`
-    /// when no name is.
-    pub(crate) fn find(&self, name: &str) -> (r: Option<usize>)
-        ensures
-            r matches Some(i) ==> i < self@.len() && self@[i as int].spec_bytes()
-                == name.spec_bytes(),
-            r is None ==> forall|k: int|
-                0 <= k < self@.len() ==> #[trigger] self@[k].spec_bytes() != name.spec_bytes(),
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        let key = name.as_bytes();
-        let i = self.lower_bound(key);
-        if i < self.names.len() && !less(key, self.names[i].as_bytes()) {
-            proof {
-                lex_total(self@[i as int].spec_bytes(), key@);
-            }
-            return Some(i);
-        }
-        proof {
-            assert forall|k: int| 0 <= k < self@.len() implies #[trigger] self@[k].spec_bytes()
-                != name.spec_bytes() by {
-                if k < i {
-                    if self@[k].spec_bytes() == key@ {
-                        lemma_lex_irreflexive(key@);
-                    }
-                } else if self@[k].spec_bytes() == key@ {
-                    if k > i {
-                        assert(lex_lt(self@[i as int].spec_bytes(), self@[k].spec_bytes()));
-                    } else {
-                        lemma_lex_irreflexive(key@);
-                    }
-                }
-            }
-        }
-        None
-    }
-
-    /// The block of names that start with `prefix`.
-    ///
-    /// Proved (#2638): `(start, end)` with name `i` in `start..end` exactly
-    /// when it starts with `prefix`.
-    pub(crate) fn prefix_block(&self, prefix: &str) -> (r: (usize, usize))
-        ensures
-            r.0 <= r.1 <= self@.len(),
-            forall|k: int|
-                0 <= k < self@.len() ==> (r.0 <= k < r.1 <==> has_prefix(
-                    #[trigger] self@[k].spec_bytes(),
-                    prefix.spec_bytes(),
-                )),
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        let p = prefix.as_bytes();
-        let start = self.lower_bound(p);
-        let mut lo = start;
-        let mut hi = self.names.len();
-        while lo < hi
-            invariant
-                start <= lo <= hi <= self@.len(),
-                strictly_sorted(self@),
-                forall|k: int| 0 <= k < start ==> lex_lt(#[trigger] self@[k].spec_bytes(), p@),
-                forall|k: int|
-                    start <= k < self@.len() ==> !lex_lt(#[trigger] self@[k].spec_bytes(), p@),
-                forall|k: int| start <= k < lo ==> has_prefix(#[trigger] self@[k].spec_bytes(), p@),
-                forall|k: int|
-                    hi <= k < self@.len() ==> !has_prefix(#[trigger] self@[k].spec_bytes(), p@),
-            decreases hi - lo,
-        {
-            let mid = lo + (hi - lo) / 2;
-            if starts_with(self.names[mid].as_bytes(), p) {
-                proof {
-                    assert forall|k: int| start <= k < mid + 1 implies has_prefix(
-                        #[trigger] self@[k].spec_bytes(),
-                        p@,
-                    ) by {
-                        if k < mid {
-                            lemma_prefix_between(
-                                p@,
-                                self@[k].spec_bytes(),
-                                self@[mid as int].spec_bytes(),
-                            );
-                        }
-                    }
-                }
-                lo = mid + 1;
-            } else {
-                proof {
-                    assert forall|k: int| mid <= k < self@.len() implies !has_prefix(
-                        #[trigger] self@[k].spec_bytes(),
-                        p@,
-                    ) by {
-                        if k > mid && has_prefix(self@[k].spec_bytes(), p@) {
-                            lemma_prefix_between(
-                                p@,
-                                self@[mid as int].spec_bytes(),
-                                self@[k].spec_bytes(),
-                            );
-                        }
-                    }
-                }
-                hi = mid;
-            }
-        }
-        proof {
-            assert forall|k: int| 0 <= k < start implies !has_prefix(
-                #[trigger] self@[k].spec_bytes(),
-                p@,
-            ) by {
-                if has_prefix(self@[k].spec_bytes(), p@) {
-                    lemma_prefix_not_before(self@[k].spec_bytes(), p@);
-                }
-            }
-        }
-        (start, lo)
     }
 }
 

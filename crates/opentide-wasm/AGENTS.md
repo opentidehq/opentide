@@ -8,7 +8,7 @@ the `opentide-wasm-web` zip on each GitHub Release.
 ## Place
 
 bindings: depends on the facade, `opentide` (`analysis` and `lsp`). Nothing depends on it. It
-inherits the workspace's lints, `unsafe_code = "forbid"` included.
+inherits the workspace's lints, `unsafe_code = "deny"` included.
 
 ## Invariants
 

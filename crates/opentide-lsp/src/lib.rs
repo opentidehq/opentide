@@ -12,6 +12,8 @@
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead (its
 //! `lsp` feature).
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 mod blocks;
 mod checks;
 mod drift_config;

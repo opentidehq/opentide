@@ -29,6 +29,8 @@
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 pub mod catalogs;
 pub mod catalogue;
 pub mod config;

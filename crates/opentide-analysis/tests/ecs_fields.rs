@@ -194,3 +194,58 @@ fn analyze_queries_reports_them_too() {
         vec![(codes::ECS_UNKNOWN_FIELD, Severity::Warning)]
     );
 }
+
+#[test]
+fn an_eql_rule_checks_its_header_against_its_event_category_field() {
+    let values = |found: &[Diagnostic]| -> Vec<(String, Option<String>)> {
+        found
+            .iter()
+            .filter(|d| {
+                d.code == codes::ECS_UNKNOWN_VALUE || d.code == codes::ECS_UNEXPECTED_EVENT_TYPE
+            })
+            .map(|d| (d.code.clone(), d.suggestion.clone()))
+            .collect()
+    };
+    let eql = |query: &str, extra: &str| {
+        tide(&rule(&format!(
+            "    type: eql\n    language: eql\n    index: [logs-aws.cloudtrail-*]\n{extra}    query: '{query}'\n"
+        )))
+    };
+    // The default field: the header is an `event.category`.
+    let found = eql("proces where true", "");
+    assert_eq!(
+        values(&found),
+        vec![(
+            codes::ECS_UNKNOWN_VALUE.to_string(),
+            Some("process".to_string())
+        )],
+        "{found:?}"
+    );
+    let found = eql("process where event.type == \"connection\"", "");
+    assert_eq!(values(&found).len(), 1, "{found:?}");
+    // `event_category_override: event.type`, as Elastic's AWS rules set it:
+    // `info` is an `event.type`, and the header pins no category.
+    let override_type = "    eql: {event_category_override: event.type}\n";
+    for query in [
+        "info where event.outcome == \"success\"",
+        "process where event.type == \"connection\"",
+    ] {
+        let found = eql(query, override_type);
+        assert!(values(&found).is_empty(), "{query}: {found:?}");
+    }
+    let found = eql("inf0 where true", override_type);
+    assert_eq!(
+        values(&found),
+        vec![(
+            codes::ECS_UNKNOWN_VALUE.to_string(),
+            Some("info".to_string())
+        )],
+        "{found:?}"
+    );
+    // A field without allowed values: the header is not checked.
+    let found = eql(
+        "proces where true",
+        "    eql: {event_category_override: event.action}\n",
+    );
+    assert!(values(&found).is_empty(), "{found:?}");
+}

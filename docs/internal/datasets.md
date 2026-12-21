@@ -139,10 +139,12 @@ Every dataset compiled in is redistributed in every binary, wheel, crate, npm pa
 | `malapi` (removed) | malapi.io | **None found**: no licence or terms of use found, no public source repository | — | **Removed** ([#1753](https://github.com/opentidehq/opentide/issues/1753)): the owner decided opentide has no dependency on it; `vocab sync` skips it |
 | Falco catalog (`data/catalogs/falco/`) | falcosecurity/libs, falco, plugins, rules | Apache-2.0; the driver's event table MIT or GPL-2.0-only (used under MIT) | Licence text and upstream NOTICE | In `NOTICE`, `LICENSE.txt`, `LICENSE-MIT.txt`, `NOTICE` |
 | ECS fields (`data/catalogs/ecs/`) | elastic/ecs | Apache-2.0 | Licence text and upstream NOTICE | Shipped |
+| OCSF schema (`data/catalogs/ocsf/`) | ocsf/ocsf-schema (the core schema at a pinned release; names, types, uids and enum values, captions as the schema has them; no descriptions) | Apache-2.0 | Licence text and upstream NOTICE | In `NOTICE`, `data/catalogs/ocsf/LICENSE.txt`, `data/catalogs/ocsf/NOTICE` |
 | Azure Monitor tables (`kql/azure-monitor/`) | MicrosoftDocs/azure-monitor-docs | CC BY 4.0 | Credit, licence link, changes indicated | In `NOTICE` |
 | KQL core (`kql/core/`) | MicrosoftDocs/dataexplorer-docs | CC BY 4.0 (`LICENSE`; code samples MIT) | Credit, licence link, changes indicated | In `NOTICE` (added by #1753) |
 | ASIM (`kql/asim/`) | Azure/Azure-Sentinel | MIT | Copyright and licence | In `NOTICE` |
 | Defender and Sentinel tables (`kql/defender/`, `kql/sentinel/`) | Microsoft Learn pages, cited per entry | Not confirmed (names and types are facts) | — | Named in `NOTICE`; descriptions to be confirmed as written here |
+| Defender advanced hunting schema (`kql/defender/schema.toml`) | Microsoft Learn's advanced hunting table pages (MicrosoftDocs/defender-docs) | CC BY 4.0 | Credit, licence link, changes indicated; names and types only, no descriptions | In `NOTICE` |
 | SPL (`spl/`) | Splunk documentation, cited per entry; CIM data models from splunk/pytest-splunk-addon (Apache-2.0) | Splunk docs: not confirmed (names are facts); CIM: Apache-2.0 | CIM: licence text | Named in `NOTICE`; descriptions to be confirmed as written here |
 | ES\|QL, EQL (`esql/`, `eql/`) | elastic/elasticsearch documentation | AGPL-3.0, SSPL or Elastic License 2.0 (the repository's `LICENSE.txt`) | — (facts only; ES\|QL descriptions written here) | Named in `NOTICE`; EQL descriptions to be confirmed as written here |
 | CQL (`cql/`) | CrowdStrike reference (facts), logscale-community-content (Unlicense), others | Unlicense, MIT, Apache-2.0, LGPL-2.1 (names only) | Licence texts | Shipped |
@@ -151,6 +153,7 @@ Every dataset compiled in is redistributed in every binary, wheel, crate, npm pa
 | YARA (`yara/`) | VirusTotal/yara-x, VirusTotal/yara | BSD-3-Clause | Copyright, conditions, disclaimer in binary distributions | Shipped |
 | YARA-L (`yaral/`) | Google Security Operations documentation | CC BY 4.0 | Credit, licence link | In `NOTICE`, `yaral/NOTICE` |
 | Bitdefender, Carbon Black (`bitdefender/`, `carbon_black/`) | Vendor pages and MIT repositories, facts only | — (no text copied) | — | In `NOTICE` and each `NOTICE` |
+| Graylog Schema (`graylog/`) | Graylog2/graylog-schema (the entity CSVs' name and type columns); the GIM names from Graylog2/graylog2-server's `GraylogSchemaFields`, facts only | CC BY-SA 4.0; SSPL (names only) | — (no text copied) | In `NOTICE`, `graylog/NOTICE` |
 | Time zones (`tz/`) | IANA tzdata | Public domain | — | In `NOTICE`, `tz/NOTICE` |
 | Tide field catalog, schemas, templates, explain pages, the other vocabularies | opentide and opentidehq/specifications | opentide's own (EUPL-1.2); the specifications' as that repository states | — | Not re-audited here |
 

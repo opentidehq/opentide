@@ -49,8 +49,14 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
     };
     if let Some(attribute) = ast::Attribute::cast(parent.clone()) {
         let name = name(attribute.syntax())?;
+        if name.starts_with("@ocsf.") {
+            return crate::ocsf::hover_attribute(name);
+        }
         let attribute = Catalog::cached().attribute(name.strip_prefix('@')?)?;
         return Some(catalog::markdown(attribute, false));
+    }
+    if let Some(text) = ocsf_value_hover(&token, source) {
+        return Some(text);
     }
     if let Some(key) = ast::TagKey::cast(parent) {
         return Catalog::cached()
@@ -67,6 +73,37 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// The hover of a number written as the value of an `@ocsf.*` enum attribute: its caption.
+fn ocsf_value_hover(token: &SyntaxToken, source: &str) -> Option<String> {
+    let clause = token.parent_ancestors().find_map(ast::FieldClause::cast)?;
+    let field = clause.field()?;
+    let range = field.syntax().text_range();
+    let field = source.get(usize::from(range.start())..usize::from(range.end()))?;
+    if !field.starts_with("@ocsf.") {
+        return None;
+    }
+    crate::ocsf::hover_value(field, token.text())
+}
+
+/// The `@attribute` before the `:` that ends `head`, when `head` ends in `@attr:` or `@attr:<partial>`:
+/// the field whose value is being typed.
+fn field_before_value(head: &str) -> Option<&str> {
+    let colon = head.rfind(':')?;
+    let tail = head.get(colon + 1..)?;
+    // The value typed so far holds no space: a phrase being typed is not completed.
+    if tail.contains(char::is_whitespace) {
+        return None;
+    }
+    let before = head.get(..colon)?;
+    let start = before
+        .char_indices()
+        .rev()
+        .find(|&(_, c)| !path_char(c))
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    let field = before.get(start..)?;
+    field.starts_with("@ocsf.").then_some(field)
 }
 
 /// Whether `c` can be part of an attribute path as completion reads it.
@@ -257,6 +294,12 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
                 item
             })
             .collect();
+    }
+    if let Some(field) = field_before_value(before) {
+        return crate::ocsf::complete_values(field);
+    }
+    if word.starts_with("@ocsf") {
+        return crate::ocsf::complete_path(word);
     }
     if word.starts_with('@') {
         let mut items: Vec<CompletionItem> = catalog

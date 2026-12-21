@@ -5,7 +5,9 @@
 # cargo-mutants: the shard's outcome is the files it leaves, never a malformed
 # line in the step's outputs.
 #
-# Reads MUTANTS_MINUTES, SHARD and RUNNER_TEMP, and the plan in `mutants-plan/`.
+# Reads MUTANTS_MINUTES, SHARD and RUNNER_TEMP, and the plan in `mutants-plan/`; and
+# MUTANTS_KIND: `tests` (the default) or `spec`, the spec-gap night (#4122), which mutates
+# the proved functions only and runs the proof ahead of the tests (mutants-spec-cargo.sh).
 # Writes `mutants-shard/status` (cargo-mutants' exit status, always) and exits 0
 # for the statuses that reported (0 all caught, 2 missed, 3 timeouts, 124 and 137
 # the time box); a build or baseline failure (1, 4, any other) fails the shard
@@ -29,11 +31,40 @@ status=0
 ) &
 sampler=$!
 
+# An error before the box: stop the sampler too, or its `sleep` holds the step's output open.
+die() {
+  kill "${sampler}" 2>/dev/null || true
+  echo "::error::$1"
+  exit 1
+}
+
 # The shard's packages and its part of them (`--package`, `--shard`), as the plan
 # weighed them: one argument a line.
 python3 scripts/ci/nightly_mutants.py shard-args --plan mutants-plan \
-  --shard "${SHARD}" > "${RUNNER_TEMP}/mutants-scope.txt" || { echo "::error::the shard's scope could not be read"; exit 1; }
+  --shard "${SHARD}" > "${RUNNER_TEMP}/mutants-scope.txt" || die "the shard's scope could not be read"
 mapfile -t scope < "${RUNNER_TEMP}/mutants-scope.txt"
+
+# The functions Verus proves are not mutated by the tests' night: the proof is their check,
+# not a test (#4114, #4122), and the plan left them out of its count by the same arguments.
+# The spec-gap night takes exactly those and no others (`--re`), under `$CARGO` of the proof
+# and the tests in turn, called as cargo-mutants itself (the `cargo mutants` subcommand
+# would set `$CARGO` to cargo).
+kind="${MUTANTS_KIND:-tests}"
+case "${kind}" in
+  tests) select=() ; runner=(cargo mutants) ;;
+  spec)
+    select=(--select)
+    runner=(env "CARGO=${PWD}/scripts/ci/mutants-spec-cargo.sh" "OPENTIDE_REAL_CARGO=$(command -v cargo)" cargo-mutants mutants)
+    ;;
+  *) die "MUTANTS_KIND ${kind} is neither tests nor spec" ;;
+esac
+python3 scripts/ci/nightly_mutants.py exclude-args ${select[@]+"${select[@]}"} > "${RUNNER_TEMP}/mutants-proved.txt" \
+  || die "the proved functions could not be listed"
+mapfile -t proved < "${RUNNER_TEMP}/mutants-proved.txt"
+if [ "${kind}" = spec ] && [ "${#proved[@]}" -eq 0 ]; then
+  # An empty `--re` selects every mutant: with nothing proved there is nothing to run.
+  die "the spec-gap night found no proved function, and the plan listed mutants"
+fi
 
 # Without the step's output and summary files: a test (or a mutant of it) that
 # writes the step's outputs, as `xtask fuzz select` does, would append to this
@@ -42,8 +73,8 @@ mapfile -t scope < "${RUNNER_TEMP}/mutants-scope.txt"
 mutants() {
   env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STATE \
     timeout --signal=INT --kill-after=10m "$1" \
-    cargo mutants --in-place --in-diff mutants-plan/mutants.diff \
-      "${scope[@]}" --shuffle --timeout-multiplier 3 \
+    "${runner[@]}" --in-place --in-diff mutants-plan/mutants.diff \
+      "${scope[@]}" ${proved[@]+"${proved[@]}"} --shuffle --timeout-multiplier 3 \
       --caught --unviable --cargo-test-arg=--profile=mutants \
       --output mutants-shard
 }

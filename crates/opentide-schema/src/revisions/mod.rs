@@ -161,13 +161,11 @@ pub fn revisions_of(family: &str) -> Vec<&'static Revision> {
     revisions
 }
 
-verus! {
-
 /// The index of the greatest of `versions`, the last one if several are
 /// equal (as a stable sort and a `pop` choose), `None` for none.
 ///
 /// Proved: it is in range, nothing is greater, and nothing after it is equal.
-pub(crate) fn newest_index(versions: &[Version]) -> (r: Option<usize>)
+#[verus_spec(r =>
     ensures
         (versions@.len() == 0) == (r is None),
         r matches Some(i) ==> {
@@ -177,13 +175,14 @@ pub(crate) fn newest_index(versions: &[Version]) -> (r: Option<usize>)
             &&& forall|j: int| i < j < versions@.len() ==> #[trigger] versions@[j].key()
                 < versions@[i as int].key()
         },
-{
+)]
+pub(crate) fn newest_index(versions: &[Version]) -> Option<usize> {
     if versions.is_empty() {
         return None;
     }
     let mut best = 0;
     let mut i = 1;
-    while i < versions.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             0 < versions@.len(),
             1 <= i <= versions@.len(),
@@ -191,7 +190,8 @@ pub(crate) fn newest_index(versions: &[Version]) -> (r: Option<usize>)
             forall|j: int| 0 <= j < i ==> #[trigger] versions@[j].key() <= versions@[best as int].key(),
             forall|j: int| best < j < i ==> #[trigger] versions@[j].key() < versions@[best as int].key(),
         decreases versions.len() - i,
-    {
+    ))]
+    while i < versions.len() {
         if versions[best] <= versions[i] {
             best = i;
         }
@@ -199,8 +199,6 @@ pub(crate) fn newest_index(versions: &[Version]) -> (r: Option<usize>)
     }
     Some(best)
 }
-
-} // verus!
 
 /// A family's newest revision (`schema_registry.latest_identifier`): what
 /// `new` and the templates write, and what an unknown revision of the family

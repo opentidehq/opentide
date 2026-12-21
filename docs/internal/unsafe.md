@@ -13,12 +13,13 @@ with tree-sitter (#1231). A crate that comes to need `unsafe` copies the workspa
 with `unsafe_code = "deny"`, allows it on each item with a reason, and is listed in
 `xtask/tests/lint_policy.rs`, which fails when a copy drifts or another crate leaves the
 workspace table. Every member, the PyO3 binding (`bindings/python/`) included, inherits
-`forbid`, but two:
+`forbid`, but three (the third, `opentide-spec`, writes no `unsafe`):
 
 | Crate | Why it copies the table with `deny` |
 |-------|-------------------------------------|
 | `bindings/node` | napi-rs: each `#[napi]` item expands to a static constructor (the `ctor` crate) that registers it with Node and carries `#[allow(unsafe_code)]`, which `forbid` refuses whatever the item. The crate writes no `unsafe` of its own and has no row below; an `unsafe` there would need its own `allow`, `SAFETY:` comment and row |
 | `crates/opentide-fuzz-engine` | The SanitizerCoverage runtime written in Rust: LLVM's instrumentation calls `__sanitizer_cov_*` symbols the crate must export (`#[unsafe(no_mangle)]`) and hands them raw tables. The crate is Linux-only, never published, and not instrumented itself. Each site below has its own `allow`, `SAFETY:` comment and row; ADR 0020 bounds the set |
+| `crates/opentide-spec` | Verus's `assume_specification`s (ADR 0021): a proof run expands each to an `unsafe fn` the verifier reads and never runs, and `forbid` refuses the `allow` that run needs; a normal build erases them whole. The one module that holds them, `src/std_specs.rs`, carries `#![cfg_attr(verus_keep_ghost, allow(unsafe_code))]`, so a normal build keeps `deny`. The crate has no `unsafe` keyword and no row below; `cargo xtask verify-scope` fails on an `allow`, `expect` or `warn` of `unsafe_code` in any other file of any package but the other two, on that module without exactly this attribute, and on an `unsafe` keyword outside them |
 
 The `unsafe` napi-rs and PyO3 generate sits in their macros' expansions, which these lints do
 not report (code from an external macro); the crates that ship it (`napi`, `pyo3`) answer for it.

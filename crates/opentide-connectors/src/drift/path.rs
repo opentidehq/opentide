@@ -39,6 +39,760 @@ use opentide_core::escape::{code_of, named_by, well_formed};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
+/// The entries of the key table: each special character is its own code.
+#[verus_verify]
+const KEY_NAMED: [(char, char); 5] = [('.', '.'), ('[', '['), (']', ']'), ('*', '*'), ('\\', '\\')];
+
+// ---- The code ----
+
+/// Whether `c` is written with a `\` before it in a key.
+#[verus_spec(r => ensures r == special(c))]
+fn is_special(c: char) -> bool {
+    c == '.' || c == '[' || c == ']' || c == '*' || c == '\\'
+}
+
+/// The text's characters.
+#[verus_spec(out => ensures out@ == text@)]
+fn chars_of(text: &str) -> Vec<char> {
+    let mut out: Vec<char> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter => invariant out@ == iter.history()))]
+    for c in text.chars() {
+        out.push(c);
+    }
+    proof! {
+        assert(out@ =~= text@);
+    }
+    out
+}
+
+/// The kernel's escape table for keys.
+#[verus_spec(t => ensures t.escape == '\\', t.named@ == key_named(), well_formed(t))]
+fn key_escapes() -> Escapes {
+    let t = Escapes {
+        escape: '\\',
+        named: &KEY_NAMED,
+    };
+    proof! {
+        assert(t.named@ =~= key_named());
+        lemma_key_table_well_formed(t);
+    }
+    t
+}
+
+/// `key` as one segment: each special character preceded by `\`, and an empty
+/// key written `\e`.
+///
+/// Proved: the text is `key_text`, which `read_body` reads back as the key
+/// (`lemma_read_esc`) and which no other key writes.
+#[verus_spec(r => ensures r@ == key_text(key@))]
+pub fn escape(key: &str) -> String {
+    if key.is_empty() {
+        let mut out = String::new();
+        out.push('\\');
+        out.push('e');
+        proof! {
+            assert(key@.len() == 0);
+            assert(out@ =~= key_text(key@));
+        }
+        out
+    } else {
+        let t = key_escapes();
+        let r = escape::write(&t, key);
+        proof! {
+            lemma_written_esc(t, key@);
+        }
+        r
+    }
+}
+
+/// The digit that writes `d` (below ten).
+#[verus_spec(c => requires d < 10, ensures c == dchar(d as nat))]
+fn digit_char(d: u8) -> char {
+    (48u8 + d) as char
+}
+
+/// `n` in decimal, appended to `out`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "Verus: `n % 10` is below ten"
+)]
+#[verus_spec(ensures final(out)@ == old(out)@ + num_str(n as nat), decreases n)]
+fn push_decimal(n: usize, out: &mut String) {
+    proof_decl! { let ghost start = out@; }
+    if n >= 10 {
+        push_decimal(n / 10, out);
+        proof! {
+            assert(out@ == start + num_str((n / 10) as nat));
+        }
+    }
+    out.push(digit_char((n % 10) as u8));
+    proof! {
+        reveal_with_fuel(num_str, 2);
+        if n >= 10 {
+            assert(num_str(n as nat) == num_str((n / 10) as nat).push(dchar((n % 10) as nat)));
+            assert(start + num_str((n / 10) as nat).push(dchar((n % 10) as nat)) =~= (start
+                + num_str((n / 10) as nat)).push(dchar((n % 10) as nat)));
+        } else {
+            assert(num_str(n as nat) =~= seq![dchar(n as nat)]);
+            assert(start + seq![dchar(n as nat)] =~= start.push(dchar(n as nat)));
+        }
+    }
+}
+
+/// The path of `segments`: keys joined by `.`, an index written `[n]` after
+/// its list, each special character of a key escaped. The root, no segments,
+/// is the empty path.
+///
+/// Proved: the text is `join_spec`, which `split` reads back as exactly
+/// `segments` (`theorem_round_trip`), so two different sequences never print
+/// the same path (`theorem_join_injective`).
+#[verus_spec(r => ensures r@ == join_spec(segs_view(segments@)))]
+pub fn join(segments: &[Segment]) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    proof! {
+        assert(segs_view(segments@).take(0) =~= Seq::<SegSpec>::empty());
+        assert(join_spec(Seq::<SegSpec>::empty()) =~= Seq::<char>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= segments.len(),
+            out@ == join_spec(segs_view(segments@).take(at as int)),
+        decreases segments.len() - at,
+    ))]
+    while at < segments.len() {
+        proof_decl! { let ghost before = segs_view(segments@).take(at as int); }
+        proof_decl! { let ghost g = segs_view(segments@)[at as int]; }
+        proof_decl! { let ghost start = out@; }
+        match &segments[at] {
+            Segment::Key(key) => {
+                if at > 0 {
+                    out.push('.');
+                }
+                let text = escape(key.as_str());
+                out.push_str(text.as_str());
+            }
+            Segment::Index(index) => {
+                out.push('[');
+                push_decimal(*index, &mut out);
+                out.push(']');
+            }
+        }
+        proof! {
+            assert(segs_view(segments@).take(at as int + 1) =~= before.push(g));
+            lemma_join_push(before, g);
+            assert(g == segments@[at as int]@);
+            assert(before.len() == at);
+            assert(out@ =~= start + piece(at as nat, g));
+        }
+        at += 1;
+    }
+    proof! {
+        assert(segs_view(segments@).take(at as int) =~= segs_view(segments@));
+    }
+    out
+}
+
+/// The index in `digits` (a decimal without a leading zero), or `None`.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reasons about the comparisons, not `contains`"
+)]
+#[verus_spec(r => ensures r == index_spec(digits@))]
+fn index_of(digits: &[char]) -> Option<usize> {
+    if digits.is_empty() || (digits[0] == '0' && digits.len() > 1) {
+        return None;
+    }
+    let mut value: usize = 0;
+    let mut at: usize = 0;
+    proof! {
+        assert(digits@.take(0) =~= Seq::<char>::empty());
+        assert(all_dig(digits@.take(0)));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= digits.len(),
+            all_dig(digits@.take(at as int)),
+            value as nat == dec(digits@.take(at as int)),
+        decreases digits.len() - at,
+    ))]
+    while at < digits.len() {
+        let c = digits[at];
+        let u = c as u32;
+        if u < 48 || u > 57 {
+            return None;
+        }
+        let d = (u - 48) as usize;
+        proof! {
+            let p = digits@.take(at as int + 1);
+            assert(p.drop_last() =~= digits@.take(at as int));
+            assert(p.last() == digits@[at as int]);
+            reveal_with_fuel(dec, 2);
+            lemma_dec_take_mono(digits@, at as int + 1, digits@.len() as int);
+        }
+        if value > (usize::MAX - d) / 10 {
+            proof! {
+                assert(dec(digits@.take(at as int + 1)) > usize::MAX);
+                assert(digits@.take(digits@.len() as int) =~= digits@);
+            }
+            return None;
+        }
+        value = value * 10 + d;
+        proof! {
+            let p = digits@.take(at as int + 1);
+            assert(all_dig(p)) by {
+                assert forall|i: int| 0 <= i < p.len() implies is_dig(#[trigger] p[i]) by {
+                    if i < at as int {
+                        assert(digits@.take(at as int)[i] == p[i]);
+                    }
+                }
+            }
+        }
+        at += 1;
+    }
+    proof! {
+        assert(digits@.take(digits@.len() as int) =~= digits@);
+    }
+    Some(value)
+}
+
+/// The key `tok` reads as, if it reads as one: `read_body` over the text.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(k) => read_body(tok@) == Some(k@),
+            None => read_body(tok@) is None,
+        },
+)]
+fn unescape(tok: &[char]) -> Option<String> {
+    let mut out = String::new();
+    let mut i: usize = 0;
+    proof! {
+        assert(tok@.skip(0) =~= tok@);
+        assert(out@ =~= Seq::<char>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= tok.len(),
+            read_body(tok@) == pre_str(out@, read_body(tok@.skip(i as int))),
+        decreases tok.len() - i,
+    ))]
+    while i < tok.len() {
+        let c = tok[i];
+        proof! {
+            assert(tok@.skip(i as int)[0] == c);
+        }
+        if c == '\\' {
+            if i + 1 >= tok.len() {
+                proof! {
+                    assert(tok@.skip(i as int).len() == 1);
+                }
+                return None;
+            }
+            let next = tok[i + 1];
+            proof! {
+                assert(tok@.skip(i as int)[1] == next);
+            }
+            if is_special(next) {
+                proof! {
+                    assert(tok@.skip(i as int).skip(2) =~= tok@.skip(i as int + 2));
+                    let rest_read = read_body(tok@.skip(i as int + 2));
+                    assert(read_body(tok@.skip(i as int)) == match rest_read {
+                        Some(t) => Some(seq![next] + t),
+                        None => None,
+                    });
+                    match rest_read {
+                        Some(t) => {
+                            assert(out@ + (seq![next] + t) =~= out@.push(next) + t);
+                        },
+                        None => {},
+                    }
+                }
+                out.push(next);
+                i += 2;
+            } else {
+                return None;
+            }
+        } else if is_special(c) {
+            return None;
+        } else {
+            proof! {
+                assert(tok@.skip(i as int).skip(1) =~= tok@.skip(i as int + 1));
+                match read_body(tok@.skip(i as int + 1)) {
+                    Some(t) => {
+                        assert(out@ + (seq![c] + t) =~= out@.push(c) + t);
+                    },
+                    None => {},
+                }
+            }
+            out.push(c);
+            i += 1;
+        }
+    }
+    proof! {
+        assert(tok@.skip(i as int).len() == 0);
+        assert(read_body(tok@.skip(i as int)) == Some(Seq::<char>::empty()));
+        assert(out@ + Seq::<char>::empty() =~= out@);
+    }
+    Some(out)
+}
+
+/// The first `]` after `from` in `cs`, if there is one.
+#[verus_spec(r =>
+    requires
+        from <= cs.len(),
+    ensures
+        match r {
+            Some(end) => from <= end < cs.len() && close_at(cs@.skip(from as int)) == Some(
+                (end - from) as nat,
+            ),
+            None => close_at(cs@.skip(from as int)) is None,
+        },
+)]
+fn find_close(cs: &[char], from: usize) -> Option<usize> {
+    let mut end = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= end <= cs.len(),
+            forall|k: int| from <= k < end ==> cs@[k] != ']',
+        decreases cs.len() - end,
+    ))]
+    while end < cs.len() && cs[end] != ']' {
+        end += 1;
+    }
+    proof! {
+        let s = cs@.skip(from as int);
+        assert forall|i: int| 0 <= i < end - from implies s[i] != ']' by {
+            assert(s[i] == cs@[from as int + i]);
+        }
+        if end < cs.len() {
+            assert(s[(end - from) as int] == cs@[end as int]);
+            lemma_close_at_exact(s, (end - from) as nat);
+        } else {
+            assert forall|i: int| 0 <= i < s.len() implies s[i] != ']' by {
+                assert(s[i] == cs@[from as int + i]);
+            }
+            lemma_close_at_none(s);
+        }
+    }
+    if end < cs.len() { Some(end) } else { None }
+}
+
+/// The key segment of `cs` from `start`: its end (at a `.`, a `[` or the end of
+/// the text) and the segment, or `None` when it is not one.
+#[expect(clippy::manual_map, reason = "Verus has no closures in exec code")]
+#[verus_spec(r =>
+    requires
+        start <= cs.len(),
+    ensures
+        match r {
+            Some((end, seg)) => start < end <= cs.len() && key_step(cs@.skip(start as int))
+                == Some(((end - start) as nat, seg@)),
+            None => key_step(cs@.skip(start as int)) is None,
+        },
+)]
+fn key_at(cs: &[char], start: usize) -> Option<(usize, PatSeg)> {
+    let mut at = start;
+    proof! {
+        lemma_tok_len_bound(cs@.skip(start as int));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start <= at <= cs.len(),
+            tok_len(cs@.skip(start as int)) == (at - start) + tok_len(cs@.skip(at as int)),
+        decreases cs.len() - at,
+    ))]
+    while at < cs.len() && cs[at] != '.' && cs[at] != '[' {
+        proof! {
+            let s = cs@.skip(at as int);
+            assert(s[0] == cs@[at as int]);
+            if cs@[at as int] == '\\' && at + 1 < cs.len() {
+                assert(s.skip(2) =~= cs@.skip(at as int + 2));
+            } else {
+                assert(s.skip(1) =~= cs@.skip(at as int + 1));
+            }
+        }
+        if cs[at] == '\\' && at + 1 < cs.len() {
+            at += 2;
+        } else {
+            at += 1;
+        }
+    }
+    let end = at;
+    proof! {
+        let s = cs@.skip(end as int);
+        if end < cs.len() {
+            assert(s[0] == cs@[end as int]);
+        }
+        assert(tok_len(s) == 0);
+    }
+    if end == start {
+        return None;
+    }
+    let tok = slice_subrange(cs, start, end);
+    proof! {
+        let s = cs@.skip(start as int);
+        assert(tok@ =~= s.take((end - start) as int));
+        lemma_tok_len_bound(s);
+    }
+    if end - start == 2 && tok[0] == '\\' && tok[1] == 'e' {
+        proof! {
+            assert(tok@ =~= seq!['\\', 'e']);
+        }
+        Some((end, PatSeg::Key(String::new())))
+    } else if end - start == 1 && tok[0] == '*' {
+        proof! {
+            assert(tok@ =~= seq!['*']);
+        }
+        Some((end, PatSeg::AnyKey))
+    } else {
+        match unescape(tok) {
+            None => None,
+            Some(key) => Some((end, PatSeg::Key(key))),
+        }
+    }
+}
+
+/// The item of `cs` at `at`: an index `[n]` or `[]`, or a key. Its end and the
+/// segment, or `None` when it is not one.
+// Measured: alone (`--verify-function item_at`) this proves without a spun-off prover; in the
+// module's shared prover it exceeds its rlimit, with vstd's `lemma_seq_subrange_index` taking 56%
+// of the quantifier instantiations (`--profile`). Not a cost of this function's own proof.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    requires
+        at < cs.len(),
+    ensures
+        match r {
+            Some((after, seg)) => at < after <= cs.len() && item(cs@.skip(at as int)) == pre_cons(
+                seg@,
+                rest(cs@.skip(after as int)),
+            ),
+            None => item(cs@.skip(at as int)) is None,
+        },
+)]
+fn item_at(cs: &[char], at: usize) -> Option<(usize, PatSeg)> {
+    proof_decl! { let ghost s0 = cs@.skip(at as int); }
+    let seg: PatSeg;
+    let after: usize;
+    if cs[at] == '[' {
+        let start = at + 1;
+        proof! {
+            assert(s0[0] == '[');
+            assert(s0.skip(1) =~= cs@.skip(start as int));
+        }
+        match find_close(cs, start) {
+            None => {
+                proof! {
+                    lemma_item_close_none(s0);
+                }
+                return None;
+            }
+            Some(end) => {
+                proof! {
+                    assert(close_at(s0.skip(1)) == Some((end - start) as nat));
+                }
+                if end == start {
+                    seg = PatSeg::AnyIndex;
+                    proof! {
+                        lemma_item_index_step(s0, 0, seg@);
+                    }
+                } else {
+                    let digits = slice_subrange(cs, start, end);
+                    proof! {
+                        assert(digits@ =~= s0.skip(1).take((end - start) as int));
+                    }
+                    match index_of(digits) {
+                        None => {
+                            proof! {
+                                lemma_item_index_none(s0, (end - start) as nat);
+                            }
+                            return None;
+                        }
+                        Some(index) => {
+                            seg = PatSeg::Index(index);
+                            proof! {
+                                lemma_item_index_step(s0, (end - start) as nat, seg@);
+                            }
+                        }
+                    }
+                }
+                after = end + 1;
+                proof! {
+                    assert(s0.skip((end - start) as int + 2) =~= cs@.skip(after as int));
+                }
+            }
+        }
+    } else {
+        proof! {
+            assert(s0[0] != '[');
+        }
+        match key_at(cs, at) {
+            None => {
+                proof! {
+                    lemma_item_key_none(s0);
+                }
+                return None;
+            }
+            Some((end, key)) => {
+                seg = key;
+                after = end;
+                proof! {
+                    lemma_item_key_step(s0, (end - at) as nat, seg@);
+                    assert(s0.skip((end - at) as int) =~= cs@.skip(end as int));
+                }
+            }
+        }
+    }
+    Some((after, seg))
+}
+
+/// `pattern` as its segments: `[]` is any index and an unescaped `*` alone is
+/// any key; `\*` is the literal key. `None` when it is not a pattern.
+///
+/// Proved: the segments are `parse_spec` of the text, and `None` exactly when
+/// it is `None`.
+#[expect(
+    clippy::len_zero,
+    clippy::question_mark,
+    clippy::manual_let_else,
+    reason = "Verus: `len` is what its specs name, and it has no `?` or `let ... else` in exec code"
+)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(v) => parse_spec(pattern@) == Some(pats_view(v@)),
+            None => parse_spec(pattern@) is None,
+        },
+)]
+pub fn parse_pattern(pattern: &str) -> Option<Vec<PatSeg>> {
+    let cs = chars_of(pattern);
+    let mut out: Vec<PatSeg> = Vec::new();
+    if cs.len() == 0 {
+        proof! {
+            assert(pats_view(out@) =~= Seq::<PatSpec>::empty());
+        }
+        return Some(out);
+    }
+    let mut at: usize = 0;
+    proof! {
+        assert(cs@.skip(0) =~= cs@);
+        assert(pats_view(out@) =~= Seq::<PatSpec>::empty());
+        assert(pre_pats(Seq::<PatSpec>::empty(), item(cs@)) == item(cs@));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            cs@ == pattern@,
+            at < cs.len(),
+            pre_pats(pats_view(out@), item(cs@.skip(at as int))) == item(cs@),
+        decreases cs.len() - at,
+    ))]
+    loop {
+        proof_decl! { let ghost s0 = cs@.skip(at as int); }
+        proof_decl! { let ghost whole = item(cs@); }
+        let (after, seg) = match item_at(&cs, at) {
+            Some(found) => found,
+            None => return None,
+        };
+        proof! {
+            assert(pats_view(out@.push(seg)) =~= pats_view(out@).push(seg@));
+            lemma_advance(pats_view(out@), seg@, s0, cs@.skip(after as int), whole);
+            lemma_rest_cases(cs@.skip(after as int));
+        }
+        out.push(seg);
+        at = after;
+        if at >= cs.len() {
+            proof! {
+                assert(cs@.skip(at as int) =~= Seq::<char>::empty());
+                assert(pats_view(out@) + Seq::<PatSpec>::empty() =~= pats_view(out@));
+            }
+            return Some(out);
+        }
+        if cs[at] == '.' {
+            at += 1;
+            if at >= cs.len() || cs[at] == '[' {
+                return None;
+            }
+            proof! {
+                assert(cs@.skip(at as int) =~= cs@.skip(at as int - 1).skip(1));
+            }
+        } else if cs[at] != '[' {
+            return None;
+        }
+    }
+}
+
+/// `path` as its segments, or `None` when it is not a path: an empty
+/// segment, a bad escape, an unclosed or malformed index, a key after an index
+/// with no `.`, a wildcard. The root, the empty path, is no segments.
+///
+/// Proved: the segments are `split_spec` of the text, which `join` writes back
+/// as that text (`theorem_split_join`): nothing malformed has segments.
+#[expect(
+    clippy::question_mark,
+    clippy::manual_let_else,
+    reason = "Verus has no `?` or `let ... else` in exec code"
+)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(v) => split_spec(path@) == Some(segs_view(v@)),
+            None => split_spec(path@) is None,
+        },
+)]
+pub fn split(path: &str) -> Option<Vec<Segment>> {
+    let parsed = match parse_pattern(path) {
+        Some(parsed) => parsed,
+        None => return None,
+    };
+    let mut out: Vec<Segment> = Vec::new();
+    let mut at = 0;
+    proof_decl! { let ghost ps = pats_view(parsed@); }
+    proof! {
+        assert(ps.take(0) =~= Seq::<PatSpec>::empty());
+        assert(segs_view(out@) =~= segs_of(ps.take(0)));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= parsed.len(),
+            ps == pats_view(parsed@),
+            parse_spec(path@) == Some(ps),
+            segs_view(out@) == segs_of(ps.take(at as int)),
+            no_wild(ps.take(at as int)),
+        decreases parsed.len() - at,
+    ))]
+    while at < parsed.len() {
+        proof_decl! { let ghost before = ps.take(at as int); }
+        match &parsed[at] {
+            PatSeg::Key(key) => {
+                out.push(Segment::Key(key.clone()));
+            }
+            PatSeg::Index(index) => {
+                out.push(Segment::Index(*index));
+            }
+            PatSeg::AnyKey | PatSeg::AnyIndex => {
+                proof! {
+                    assert(is_wild(ps[at as int]));
+                    assert(!no_wild(ps));
+                }
+                return None;
+            }
+        }
+        proof! {
+            assert(ps.take(at as int + 1) =~= before.push(ps[at as int]));
+            assert(segs_of(ps.take(at as int + 1)) =~= segs_of(before).push(seg_of(ps[at as int])));
+            assert(segs_view(out@) =~= segs_of(ps.take(at as int + 1)));
+            assert(no_wild(ps.take(at as int + 1))) by {
+                assert forall|i: int| 0 <= i < at as int + 1 implies !is_wild(
+                    #[trigger] ps.take(at as int + 1)[i],
+                ) by {
+                    if i < at as int {
+                        assert(ps.take(at as int)[i] == ps.take(at as int + 1)[i]);
+                    }
+                }
+            }
+        }
+        at += 1;
+    }
+    proof! {
+        assert(ps.take(at as int) =~= ps);
+    }
+    Some(out)
+}
+
+/// Whether the pattern segment `pattern` matches the path segment `path`.
+#[verus_spec(r => ensures r == seg_match(pattern@, path@))]
+fn seg_matches(pattern: &PatSeg, path: &Segment) -> bool {
+    match (pattern, path) {
+        (PatSeg::Key(a), Segment::Key(b)) => *a == *b,
+        (PatSeg::Index(a), Segment::Index(b)) => *a == *b,
+        (PatSeg::AnyKey, Segment::Key(_)) => true,
+        (PatSeg::AnyIndex, Segment::Index(_)) => true,
+        _ => false,
+    }
+}
+
+/// Whether `pattern`'s segments match, one by one, the first of `path`'s.
+#[verus_spec(r => ensures r == covers_spec(pats_view(pattern@), segs_view(path@)))]
+fn prefix_matches(pattern: &[PatSeg], path: &[Segment]) -> bool {
+    if pattern.len() > path.len() {
+        return false;
+    }
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= pattern.len(),
+            pattern.len() <= path.len(),
+            forall|j: int|
+                0 <= j < at ==> #[trigger] seg_match(pats_view(pattern@)[j], segs_view(path@)[j]),
+        decreases pattern.len() - at,
+    ))]
+    while at < pattern.len() {
+        proof! {
+            assert(pats_view(pattern@)[at as int] == pattern@[at as int]@);
+            assert(segs_view(path@)[at as int] == path@[at as int]@);
+        }
+        if !seg_matches(&pattern[at], &path[at]) {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// Whether `pattern` matches `path`: the same number of segments, each
+/// matching.
+///
+/// Proved: `matches_spec`, as many segments and each matching (`[]` any
+/// index, `*` any key, a literal only itself).
+#[verus_spec(r => ensures r == matches_spec(pats_view(pattern@), segs_view(path@)))]
+pub fn matches(pattern: &[PatSeg], path: &[Segment]) -> bool {
+    pattern.len() == path.len() && prefix_matches(pattern, path)
+}
+
+/// Whether `pattern` covers `path`: it matches `path` or one of its prefixes,
+/// so a pattern for a member covers everything below it.
+///
+/// Proved: `covers_spec`, equal to matching some prefix
+/// (`theorem_covers_prefix`) and monotone (`theorem_covers_monotone`).
+#[verus_spec(r => ensures r == covers_spec(pats_view(pattern@), segs_view(path@)))]
+pub fn covers(pattern: &[PatSeg], path: &[Segment]) -> bool {
+    prefix_matches(pattern, path)
+}
+
+/// Whether the pattern text `pattern` matches `path`; text that is not a
+/// pattern matches nothing.
+#[verus_spec(r =>
+    ensures
+        r == match parse_spec(pattern@) {
+            Some(p) => matches_spec(p, segs_view(path@)),
+            None => false,
+        },
+)]
+pub fn matches_text(pattern: &str, path: &[Segment]) -> bool {
+    match parse_pattern(pattern) {
+        Some(parsed) => matches(&parsed, path),
+        None => false,
+    }
+}
+
+/// Whether the pattern text `pattern` covers `path`; text that is not a
+/// pattern covers nothing.
+#[verus_spec(r =>
+    ensures
+        r == match parse_spec(pattern@) {
+            Some(p) => covers_spec(p, segs_view(path@)),
+            None => false,
+        },
+)]
+pub fn covers_text(pattern: &str, path: &[Segment]) -> bool {
+    match parse_pattern(pattern) {
+        Some(parsed) => covers(&parsed, path),
+        None => false,
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// One segment of a path: a member key or a list index.
@@ -63,17 +817,7 @@ pub enum PatSeg {
     Index(usize),
 }
 
-/// The entries of the key table: each special character is its own code.
-const KEY_NAMED: [(char, char); 5] = [
-    ('.', '.'),
-    ('[', '['),
-    (']', ']'),
-    ('*', '*'),
-    ('\\', '\\'),
-];
-
 // ---- The specs ----
-
 /// A path segment as the specs read it: a key's characters or an index.
 pub enum SegSpec {
     /// A member key.
@@ -127,7 +871,6 @@ pub open spec fn pats_view(v: Seq<PatSeg>) -> Seq<PatSpec> {
 }
 
 // ---- Keys: the escape table, through the shared kernel ----
-
 /// A character a key writes with a `\` before it.
 pub open spec fn special(c: char) -> bool {
     c == '.' || c == '[' || c == ']' || c == '*' || c == '\\'
@@ -333,7 +1076,6 @@ proof fn lemma_key_text_shape(k: Seq<char>)
 }
 
 // ---- Indexes: decimal digits ----
-
 /// An ASCII digit.
 pub open spec fn is_dig(c: char) -> bool {
     48 <= c as u32 <= 57
@@ -509,7 +1251,6 @@ pub proof fn lemma_index_of_num(n: usize)
 }
 
 // ---- Reading a path: the spec ----
-
 /// The index of the first `]` in `s`, if there is one.
 pub open spec fn close_at(s: Seq<char>) -> Option<nat>
     decreases s.len(),
@@ -693,7 +1434,6 @@ pub open spec fn split_spec(s: Seq<char>) -> Option<Seq<SegSpec>> {
 }
 
 // ---- Writing a path: the spec ----
-
 /// The text of segments after the first: a key after a `.`, an index as it is.
 pub open spec fn join_rest(segs: Seq<SegSpec>) -> Seq<char>
     decreases segs.len(),
@@ -720,7 +1460,6 @@ pub open spec fn join_spec(segs: Seq<SegSpec>) -> Seq<char> {
 }
 
 // ---- Matching: the spec ----
-
 /// Whether the pattern segment `p` matches the path segment `g`: a literal
 /// key or index only itself, `*` any key, `[]` any index.
 pub open spec fn seg_match(p: PatSpec, g: SegSpec) -> bool {
@@ -744,7 +1483,6 @@ pub open spec fn matches_spec(p: Seq<PatSpec>, q: Seq<SegSpec>) -> bool {
 }
 
 // ---- Proofs about reading ----
-
 /// The first `]`: its place, and nothing before it is one.
 proof fn lemma_close_at(s: Seq<char>)
     ensures
@@ -1309,7 +2047,6 @@ pub proof fn lemma_star()
 }
 
 // ---- Proofs about matching ----
-
 /// **Covering is matching a prefix.** `p` covers `q` exactly when it matches
 /// `q` or one of its prefixes.
 pub proof fn theorem_covers_prefix(p: Seq<PatSpec>, q: Seq<SegSpec>)
@@ -1368,119 +2105,6 @@ pub proof fn lemma_seg_match(a: Seq<char>, n: usize, g: SegSpec)
 {
 }
 
-// ---- The code ----
-
-/// Whether `c` is written with a `\` before it in a key.
-fn is_special(c: char) -> (r: bool)
-    ensures
-        r == special(c),
-{
-    c == '.' || c == '[' || c == ']' || c == '*' || c == '\\'
-}
-
-/// The text's characters.
-fn chars_of(text: &str) -> (out: Vec<char>)
-    ensures
-        out@ == text@,
-{
-    let mut out: Vec<char> = Vec::new();
-    for c in iter: text.chars()
-        invariant
-            out@ == iter.history(),
-    {
-        out.push(c);
-    }
-    proof {
-        assert(out@ =~= text@);
-    }
-    out
-}
-
-/// The kernel's escape table for keys.
-fn key_escapes() -> (t: Escapes)
-    ensures
-        t.escape == '\\',
-        t.named@ == key_named(),
-        well_formed(t),
-{
-    let t = Escapes { escape: '\\', named: &KEY_NAMED };
-    proof {
-        assert(t.named@ =~= key_named());
-        lemma_key_table_well_formed(t);
-    }
-    t
-}
-
-/// `key` as one segment: each special character preceded by `\`, and an empty
-/// key written `\e`.
-///
-/// Proved: the text is `key_text`, which `read_body` reads back as the key
-/// (`lemma_read_esc`) and which no other key writes.
-pub fn escape(key: &str) -> (r: String)
-    ensures
-        r@ == key_text(key@),
-{
-    if key.is_empty() {
-        let mut out = String::new();
-        out.push('\\');
-        out.push('e');
-        proof {
-            assert(key@.len() == 0);
-            assert(out@ =~= key_text(key@));
-        }
-        out
-    } else {
-        let t = key_escapes();
-        let r = escape::write(&t, key);
-        proof {
-            lemma_written_esc(t, key@);
-        }
-        r
-    }
-}
-
-/// The digit that writes `d` (below ten).
-fn digit_char(d: u8) -> (c: char)
-    requires
-        d < 10,
-    ensures
-        c == dchar(d as nat),
-{
-    (48u8 + d) as char
-}
-
-/// `n` in decimal, appended to `out`.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus: `n % 10` is below ten, and a proof block ends the body"
-)]
-fn push_decimal(n: usize, out: &mut String)
-    ensures
-        final(out)@ == old(out)@ + num_str(n as nat),
-    decreases n,
-{
-    let ghost start = out@;
-    if n >= 10 {
-        push_decimal(n / 10, out);
-        proof {
-            assert(out@ == start + num_str((n / 10) as nat));
-        }
-    }
-    out.push(digit_char((n % 10) as u8));
-    proof {
-        reveal_with_fuel(num_str, 2);
-        if n >= 10 {
-            assert(num_str(n as nat) == num_str((n / 10) as nat).push(dchar((n % 10) as nat)));
-            assert(start + num_str((n / 10) as nat).push(dchar((n % 10) as nat)) =~= (start
-                + num_str((n / 10) as nat)).push(dchar((n % 10) as nat)));
-        } else {
-            assert(num_str(n as nat) =~= seq![dchar(n as nat)]);
-            assert(start + seq![dchar(n as nat)] =~= start.push(dchar(n as nat)));
-        }
-    }
-}
-
 /// `a` and the pieces of `g` written at `at`: a key after the first segment
 /// is preceded by `.`.
 pub open spec fn piece(at: nat, g: SegSpec) -> Seq<char> {
@@ -1531,10 +2155,10 @@ proof fn lemma_join_rest_push(a: Seq<SegSpec>, g: SegSpec)
                     + piece(1, g)));
             },
             SegSpec::Index(n) => {
-                assert(join_rest(a.push(g)) =~= seq!['['] + num_str(n as nat) + seq![']']
-                    + (join_rest(a1) + piece(1, g)));
-                assert(join_rest(a) + piece(1, g) =~= seq!['['] + num_str(n as nat) + seq![']']
-                    + (join_rest(a1) + piece(1, g)));
+                assert(join_rest(a.push(g)) =~= seq!['['] + num_str(n as nat) + seq![']'] + (
+                join_rest(a1) + piece(1, g)));
+                assert(join_rest(a) + piece(1, g) =~= seq!['['] + num_str(n as nat) + seq![']'] + (
+                join_rest(a1) + piece(1, g)));
             },
         }
     }
@@ -1582,61 +2206,6 @@ proof fn lemma_join_push(a: Seq<SegSpec>, g: SegSpec)
     }
 }
 
-/// The path of `segments`: keys joined by `.`, an index written `[n]` after
-/// its list, each special character of a key escaped. The root, no segments,
-/// is the empty path.
-///
-/// Proved: the text is `join_spec`, which `split` reads back as exactly
-/// `segments` (`theorem_round_trip`), so two different sequences never print
-/// the same path (`theorem_join_injective`).
-pub fn join(segments: &[Segment]) -> (r: String)
-    ensures
-        r@ == join_spec(segs_view(segments@)),
-{
-    let mut out = String::new();
-    let mut at = 0;
-    proof {
-        assert(segs_view(segments@).take(0) =~= Seq::<SegSpec>::empty());
-        assert(join_spec(Seq::<SegSpec>::empty()) =~= Seq::<char>::empty());
-    }
-    while at < segments.len()
-        invariant
-            at <= segments.len(),
-            out@ == join_spec(segs_view(segments@).take(at as int)),
-        decreases segments.len() - at,
-    {
-        let ghost before = segs_view(segments@).take(at as int);
-        let ghost g = segs_view(segments@)[at as int];
-        let ghost start = out@;
-        match &segments[at] {
-            Segment::Key(key) => {
-                if at > 0 {
-                    out.push('.');
-                }
-                let text = escape(key.as_str());
-                out.push_str(text.as_str());
-            },
-            Segment::Index(index) => {
-                out.push('[');
-                push_decimal(*index, &mut out);
-                out.push(']');
-            },
-        }
-        proof {
-            assert(segs_view(segments@).take(at as int + 1) =~= before.push(g));
-            lemma_join_push(before, g);
-            assert(g == segments@[at as int]@);
-            assert(before.len() == at);
-            assert(out@ =~= start + piece(at as nat, g));
-        }
-        at += 1;
-    }
-    proof {
-        assert(segs_view(segments@).take(at as int) =~= segs_view(segments@));
-    }
-    out
-}
-
 /// The monotone prefix: the value of the first `i` digits never exceeds that of
 /// the first `j`.
 proof fn lemma_dec_take_mono(d: Seq<char>, i: int, j: int)
@@ -1654,197 +2223,11 @@ proof fn lemma_dec_take_mono(d: Seq<char>, i: int, j: int)
     }
 }
 
-/// The index in `digits` (a decimal without a leading zero), or `None`.
-#[expect(
-    clippy::manual_range_contains,
-    reason = "Verus reasons about the comparisons, not `contains`"
-)]
-fn index_of(digits: &[char]) -> (r: Option<usize>)
-    ensures
-        r == index_spec(digits@),
-{
-    if digits.is_empty() || (digits[0] == '0' && digits.len() > 1) {
-        return None;
-    }
-    let mut value: usize = 0;
-    let mut at: usize = 0;
-    proof {
-        assert(digits@.take(0) =~= Seq::<char>::empty());
-        assert(all_dig(digits@.take(0)));
-    }
-    while at < digits.len()
-        invariant
-            at <= digits.len(),
-            all_dig(digits@.take(at as int)),
-            value as nat == dec(digits@.take(at as int)),
-        decreases digits.len() - at,
-    {
-        let c = digits[at];
-        let u = c as u32;
-        if u < 48 || u > 57 {
-            return None;
-        }
-        let d = (u - 48) as usize;
-        proof {
-            let p = digits@.take(at as int + 1);
-            assert(p.drop_last() =~= digits@.take(at as int));
-            assert(p.last() == digits@[at as int]);
-            reveal_with_fuel(dec, 2);
-            lemma_dec_take_mono(digits@, at as int + 1, digits@.len() as int);
-        }
-        if value > (usize::MAX - d) / 10 {
-            proof {
-                assert(dec(digits@.take(at as int + 1)) > usize::MAX);
-                assert(digits@.take(digits@.len() as int) =~= digits@);
-            }
-            return None;
-        }
-        value = value * 10 + d;
-        proof {
-            let p = digits@.take(at as int + 1);
-            assert(all_dig(p)) by {
-                assert forall|i: int| 0 <= i < p.len() implies is_dig(#[trigger] p[i]) by {
-                    if i < at as int {
-                        assert(digits@.take(at as int)[i] == p[i]);
-                    }
-                }
-            }
-        }
-        at += 1;
-    }
-    proof {
-        assert(digits@.take(digits@.len() as int) =~= digits@);
-    }
-    Some(value)
-}
-
 /// `s` with `p` before it, if there is an `s`.
 pub open spec fn pre_str(p: Seq<char>, s: Option<Seq<char>>) -> Option<Seq<char>> {
     match s {
         Some(t) => Some(p + t),
         None => None,
-    }
-}
-
-/// The key `tok` reads as, if it reads as one: `read_body` over the text.
-fn unescape(tok: &[char]) -> (r: Option<String>)
-    ensures
-        match r {
-            Some(k) => read_body(tok@) == Some(k@),
-            None => read_body(tok@) is None,
-        },
-{
-    let mut out = String::new();
-    let mut i: usize = 0;
-    proof {
-        assert(tok@.skip(0) =~= tok@);
-        assert(out@ =~= Seq::<char>::empty());
-    }
-    while i < tok.len()
-        invariant
-            i <= tok.len(),
-            read_body(tok@) == pre_str(out@, read_body(tok@.skip(i as int))),
-        decreases tok.len() - i,
-    {
-        let c = tok[i];
-        proof {
-            assert(tok@.skip(i as int)[0] == c);
-        }
-        if c == '\\' {
-            if i + 1 >= tok.len() {
-                proof {
-                    assert(tok@.skip(i as int).len() == 1);
-                }
-                return None;
-            }
-            let next = tok[i + 1];
-            proof {
-                assert(tok@.skip(i as int)[1] == next);
-            }
-            if is_special(next) {
-                proof {
-                    assert(tok@.skip(i as int).skip(2) =~= tok@.skip(i as int + 2));
-                    let rest_read = read_body(tok@.skip(i as int + 2));
-                    assert(read_body(tok@.skip(i as int)) == match rest_read {
-                        Some(t) => Some(seq![next] + t),
-                        None => None,
-                    });
-                    match rest_read {
-                        Some(t) => {
-                            assert(out@ + (seq![next] + t) =~= out@.push(next) + t);
-                        },
-                        None => {},
-                    }
-                }
-                out.push(next);
-                i += 2;
-            } else {
-                return None;
-            }
-        } else if is_special(c) {
-            return None;
-        } else {
-            proof {
-                assert(tok@.skip(i as int).skip(1) =~= tok@.skip(i as int + 1));
-                match read_body(tok@.skip(i as int + 1)) {
-                    Some(t) => {
-                        assert(out@ + (seq![c] + t) =~= out@.push(c) + t);
-                    },
-                    None => {},
-                }
-            }
-            out.push(c);
-            i += 1;
-        }
-    }
-    proof {
-        assert(tok@.skip(i as int).len() == 0);
-        assert(read_body(tok@.skip(i as int)) == Some(Seq::<char>::empty()));
-        assert(out@ + Seq::<char>::empty() =~= out@);
-    }
-    Some(out)
-}
-
-/// The first `]` after `from` in `cs`, if there is one.
-fn find_close(cs: &[char], from: usize) -> (r: Option<usize>)
-    requires
-        from <= cs.len(),
-    ensures
-        match r {
-            Some(end) => from <= end < cs.len() && close_at(cs@.skip(from as int)) == Some(
-                (end - from) as nat,
-            ),
-            None => close_at(cs@.skip(from as int)) is None,
-        },
-{
-    let mut end = from;
-    while end < cs.len() && cs[end] != ']'
-        invariant
-            from <= end <= cs.len(),
-            forall|k: int| from <= k < end ==> cs@[k] != ']',
-        decreases cs.len() - end,
-    {
-        end += 1;
-    }
-    proof {
-        let s = cs@.skip(from as int);
-        assert forall|i: int| 0 <= i < end - from implies s[i] != ']' by {
-            assert(s[i] == cs@[from as int + i]);
-        }
-        if end < cs.len() {
-            assert(s[(end - from) as int] == cs@[end as int]);
-            lemma_close_at_exact(s, (end - from) as nat);
-        } else {
-            assert forall|i: int| 0 <= i < s.len() implies s[i] != ']' by {
-                assert(s[i] == cs@[from as int + i]);
-            }
-            lemma_close_at_none(s);
-        }
-    }
-    if end < cs.len() {
-        Some(end)
-    } else {
-        None
     }
 }
 
@@ -1883,82 +2266,6 @@ proof fn lemma_close_at_none(s: Seq<char>)
             assert(t[i] == s[i + 1]);
         }
         lemma_close_at_none(t);
-    }
-}
-
-/// The key segment of `cs` from `start`: its end (at a `.`, a `[` or the end of
-/// the text) and the segment, or `None` when it is not one.
-#[expect(
-    clippy::manual_map,
-    reason = "Verus has no closures in exec code"
-)]
-fn key_at(cs: &[char], start: usize) -> (r: Option<(usize, PatSeg)>)
-    requires
-        start <= cs.len(),
-    ensures
-        match r {
-            Some((end, seg)) => start < end <= cs.len() && key_step(cs@.skip(start as int))
-                == Some(((end - start) as nat, seg@)),
-            None => key_step(cs@.skip(start as int)) is None,
-        },
-{
-    let mut at = start;
-    proof {
-        lemma_tok_len_bound(cs@.skip(start as int));
-    }
-    while at < cs.len() && cs[at] != '.' && cs[at] != '['
-        invariant
-            start <= at <= cs.len(),
-            tok_len(cs@.skip(start as int)) == (at - start) + tok_len(cs@.skip(at as int)),
-        decreases cs.len() - at,
-    {
-        proof {
-            let s = cs@.skip(at as int);
-            assert(s[0] == cs@[at as int]);
-            if cs@[at as int] == '\\' && at + 1 < cs.len() {
-                assert(s.skip(2) =~= cs@.skip(at as int + 2));
-            } else {
-                assert(s.skip(1) =~= cs@.skip(at as int + 1));
-            }
-        }
-        if cs[at] == '\\' && at + 1 < cs.len() {
-            at += 2;
-        } else {
-            at += 1;
-        }
-    }
-    let end = at;
-    proof {
-        let s = cs@.skip(end as int);
-        if end < cs.len() {
-            assert(s[0] == cs@[end as int]);
-        }
-        assert(tok_len(s) == 0);
-    }
-    if end == start {
-        return None;
-    }
-    let tok = slice_subrange(cs, start, end);
-    proof {
-        let s = cs@.skip(start as int);
-        assert(tok@ =~= s.take((end - start) as int));
-        lemma_tok_len_bound(s);
-    }
-    if end - start == 2 && tok[0] == '\\' && tok[1] == 'e' {
-        proof {
-            assert(tok@ =~= seq!['\\', 'e']);
-        }
-        Some((end, PatSeg::Key(String::new())))
-    } else if end - start == 1 && tok[0] == '*' {
-        proof {
-            assert(tok@ =~= seq!['*']);
-        }
-        Some((end, PatSeg::AnyKey))
-    } else {
-        match unescape(tok) {
-            None => None,
-            Some(key) => Some((end, PatSeg::Key(key))),
-        }
     }
 }
 
@@ -2071,346 +2378,6 @@ proof fn lemma_rest_cases(s: Seq<char>)
         s.len() > 0 && s[0] == '[' ==> rest(s) == item(s),
         s.len() > 0 && s[0] != '.' && s[0] != '[' ==> rest(s) is None,
 {
-}
-
-/// The item of `cs` at `at`: an index `[n]` or `[]`, or a key. Its end and the
-/// segment, or `None` when it is not one.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus expands a proof block to a statement"
-)]
-fn item_at(cs: &[char], at: usize) -> (r: Option<(usize, PatSeg)>)
-    requires
-        at < cs.len(),
-    ensures
-        match r {
-            Some((after, seg)) => at < after <= cs.len() && item(cs@.skip(at as int)) == pre_cons(
-                seg@,
-                rest(cs@.skip(after as int)),
-            ),
-            None => item(cs@.skip(at as int)) is None,
-        },
-{
-    let ghost s0 = cs@.skip(at as int);
-    let seg: PatSeg;
-    let after: usize;
-    if cs[at] == '[' {
-        let start = at + 1;
-        proof {
-            assert(s0[0] == '[');
-            assert(s0.skip(1) =~= cs@.skip(start as int));
-        }
-        match find_close(cs, start) {
-            None => {
-                proof {
-                    lemma_item_close_none(s0);
-                }
-                return None;
-            },
-            Some(end) => {
-                proof {
-                    assert(close_at(s0.skip(1)) == Some((end - start) as nat));
-                }
-                if end == start {
-                    seg = PatSeg::AnyIndex;
-                    proof {
-                        lemma_item_index_step(s0, 0, seg@);
-                    }
-                } else {
-                    let digits = slice_subrange(cs, start, end);
-                    proof {
-                        assert(digits@ =~= s0.skip(1).take((end - start) as int));
-                    }
-                    match index_of(digits) {
-                        None => {
-                            proof {
-                                lemma_item_index_none(s0, (end - start) as nat);
-                            }
-                            return None;
-                        },
-                        Some(index) => {
-                            seg = PatSeg::Index(index);
-                            proof {
-                                lemma_item_index_step(s0, (end - start) as nat, seg@);
-                            }
-                        },
-                    }
-                }
-                after = end + 1;
-                proof {
-                    assert(s0.skip((end - start) as int + 2) =~= cs@.skip(after as int));
-                }
-            },
-        }
-    } else {
-        proof {
-            assert(s0[0] != '[');
-        }
-        match key_at(cs, at) {
-            None => {
-                proof {
-                    lemma_item_key_none(s0);
-                }
-                return None;
-            },
-            Some((end, key)) => {
-                seg = key;
-                after = end;
-                proof {
-                    lemma_item_key_step(s0, (end - at) as nat, seg@);
-                    assert(s0.skip((end - at) as int) =~= cs@.skip(end as int));
-                }
-            },
-        }
-    }
-    Some((after, seg))
-}
-
-/// `pattern` as its segments: `[]` is any index and an unescaped `*` alone is
-/// any key; `\*` is the literal key. `None` when it is not a pattern.
-///
-/// Proved: the segments are `parse_spec` of the text, and `None` exactly when
-/// it is `None`.
-#[expect(
-    clippy::len_zero,
-    clippy::question_mark,
-    clippy::manual_let_else,
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus: `len` is what its specs name, and it has no `?` or `let ... else` in exec code"
-)]
-pub fn parse_pattern(pattern: &str) -> (r: Option<Vec<PatSeg>>)
-    ensures
-        match r {
-            Some(v) => parse_spec(pattern@) == Some(pats_view(v@)),
-            None => parse_spec(pattern@) is None,
-        },
-{
-    let cs = chars_of(pattern);
-    let mut out: Vec<PatSeg> = Vec::new();
-    if cs.len() == 0 {
-        proof {
-            assert(pats_view(out@) =~= Seq::<PatSpec>::empty());
-        }
-        return Some(out);
-    }
-    let mut at: usize = 0;
-    proof {
-        assert(cs@.skip(0) =~= cs@);
-        assert(pats_view(out@) =~= Seq::<PatSpec>::empty());
-        assert(pre_pats(Seq::<PatSpec>::empty(), item(cs@)) == item(cs@));
-    }
-    loop
-        invariant
-            cs@ == pattern@,
-            at < cs.len(),
-            pre_pats(pats_view(out@), item(cs@.skip(at as int))) == item(cs@),
-        decreases cs.len() - at,
-    {
-        let ghost s0 = cs@.skip(at as int);
-        let ghost whole = item(cs@);
-        let (after, seg) = match item_at(&cs, at) {
-            Some(found) => found,
-            None => return None,
-        };
-        proof {
-            assert(pats_view(out@.push(seg)) =~= pats_view(out@).push(seg@));
-            lemma_advance(pats_view(out@), seg@, s0, cs@.skip(after as int), whole);
-            lemma_rest_cases(cs@.skip(after as int));
-        }
-        out.push(seg);
-        at = after;
-        if at >= cs.len() {
-            proof {
-                assert(cs@.skip(at as int) =~= Seq::<char>::empty());
-                assert(pats_view(out@) + Seq::<PatSpec>::empty() =~= pats_view(out@));
-            }
-            return Some(out);
-        }
-        if cs[at] == '.' {
-            at += 1;
-            if at >= cs.len() || cs[at] == '[' {
-                return None;
-            }
-            proof {
-                assert(cs@.skip(at as int) =~= cs@.skip(at as int - 1).skip(1));
-            }
-        } else if cs[at] != '[' {
-            return None;
-        }
-    }
-}
-
-/// `path` as its segments, or `None` when it is not a path: an empty
-/// segment, a bad escape, an unclosed or malformed index, a key after an index
-/// with no `.`, a wildcard. The root, the empty path, is no segments.
-///
-/// Proved: the segments are `split_spec` of the text, which `join` writes back
-/// as that text (`theorem_split_join`): nothing malformed has segments.
-#[expect(
-    clippy::question_mark,
-    clippy::manual_let_else,
-    reason = "Verus has no `?` or `let ... else` in exec code"
-)]
-pub fn split(path: &str) -> (r: Option<Vec<Segment>>)
-    ensures
-        match r {
-            Some(v) => split_spec(path@) == Some(segs_view(v@)),
-            None => split_spec(path@) is None,
-        },
-{
-    let parsed = match parse_pattern(path) {
-        Some(parsed) => parsed,
-        None => return None,
-    };
-    let mut out: Vec<Segment> = Vec::new();
-    let mut at = 0;
-    let ghost ps = pats_view(parsed@);
-    proof {
-        assert(ps.take(0) =~= Seq::<PatSpec>::empty());
-        assert(segs_view(out@) =~= segs_of(ps.take(0)));
-    }
-    while at < parsed.len()
-        invariant
-            at <= parsed.len(),
-            ps == pats_view(parsed@),
-            parse_spec(path@) == Some(ps),
-            segs_view(out@) == segs_of(ps.take(at as int)),
-            no_wild(ps.take(at as int)),
-        decreases parsed.len() - at,
-    {
-        let ghost before = ps.take(at as int);
-        match &parsed[at] {
-            PatSeg::Key(key) => {
-                out.push(Segment::Key(key.clone()));
-            },
-            PatSeg::Index(index) => {
-                out.push(Segment::Index(*index));
-            },
-            PatSeg::AnyKey | PatSeg::AnyIndex => {
-                proof {
-                    assert(is_wild(ps[at as int]));
-                    assert(!no_wild(ps));
-                }
-                return None;
-            },
-        }
-        proof {
-            assert(ps.take(at as int + 1) =~= before.push(ps[at as int]));
-            assert(segs_of(ps.take(at as int + 1)) =~= segs_of(before).push(seg_of(ps[at as int])));
-            assert(segs_view(out@) =~= segs_of(ps.take(at as int + 1)));
-            assert(no_wild(ps.take(at as int + 1))) by {
-                assert forall|i: int| 0 <= i < at as int + 1 implies !is_wild(
-                    #[trigger] ps.take(at as int + 1)[i],
-                ) by {
-                    if i < at as int {
-                        assert(ps.take(at as int)[i] == ps.take(at as int + 1)[i]);
-                    }
-                }
-            }
-        }
-        at += 1;
-    }
-    proof {
-        assert(ps.take(at as int) =~= ps);
-    }
-    Some(out)
-}
-
-/// Whether the pattern segment `pattern` matches the path segment `path`.
-fn seg_matches(pattern: &PatSeg, path: &Segment) -> (r: bool)
-    ensures
-        r == seg_match(pattern@, path@),
-{
-    match (pattern, path) {
-        (PatSeg::Key(a), Segment::Key(b)) => *a == *b,
-        (PatSeg::Index(a), Segment::Index(b)) => *a == *b,
-        (PatSeg::AnyKey, Segment::Key(_)) => true,
-        (PatSeg::AnyIndex, Segment::Index(_)) => true,
-        _ => false,
-    }
-}
-
-/// Whether `pattern`'s segments match, one by one, the first of `path`'s.
-fn prefix_matches(pattern: &[PatSeg], path: &[Segment]) -> (r: bool)
-    ensures
-        r == covers_spec(pats_view(pattern@), segs_view(path@)),
-{
-    if pattern.len() > path.len() {
-        return false;
-    }
-    let mut at = 0;
-    while at < pattern.len()
-        invariant
-            at <= pattern.len(),
-            pattern.len() <= path.len(),
-            forall|j: int|
-                0 <= j < at ==> #[trigger] seg_match(pats_view(pattern@)[j], segs_view(path@)[j]),
-        decreases pattern.len() - at,
-    {
-        proof {
-            assert(pats_view(pattern@)[at as int] == pattern@[at as int]@);
-            assert(segs_view(path@)[at as int] == path@[at as int]@);
-        }
-        if !seg_matches(&pattern[at], &path[at]) {
-            return false;
-        }
-        at += 1;
-    }
-    true
-}
-
-/// Whether `pattern` matches `path`: the same number of segments, each
-/// matching.
-///
-/// Proved: `matches_spec`, as many segments and each matching (`[]` any
-/// index, `*` any key, a literal only itself).
-pub fn matches(pattern: &[PatSeg], path: &[Segment]) -> (r: bool)
-    ensures
-        r == matches_spec(pats_view(pattern@), segs_view(path@)),
-{
-    pattern.len() == path.len() && prefix_matches(pattern, path)
-}
-
-/// Whether `pattern` covers `path`: it matches `path` or one of its prefixes,
-/// so a pattern for a member covers everything below it.
-///
-/// Proved: `covers_spec`, equal to matching some prefix
-/// (`theorem_covers_prefix`) and monotone (`theorem_covers_monotone`).
-pub fn covers(pattern: &[PatSeg], path: &[Segment]) -> (r: bool)
-    ensures
-        r == covers_spec(pats_view(pattern@), segs_view(path@)),
-{
-    prefix_matches(pattern, path)
-}
-
-/// Whether the pattern text `pattern` matches `path`; text that is not a
-/// pattern matches nothing.
-pub fn matches_text(pattern: &str, path: &[Segment]) -> (r: bool)
-    ensures
-        r == match parse_spec(pattern@) {
-            Some(p) => matches_spec(p, segs_view(path@)),
-            None => false,
-        },
-{
-    match parse_pattern(pattern) {
-        Some(parsed) => matches(&parsed, path),
-        None => false,
-    }
-}
-
-/// Whether the pattern text `pattern` covers `path`; text that is not a
-/// pattern covers nothing.
-pub fn covers_text(pattern: &str, path: &[Segment]) -> (r: bool)
-    ensures
-        r == match parse_spec(pattern@) {
-            Some(p) => covers_spec(p, segs_view(path@)),
-            None => false,
-        },
-{
-    match parse_pattern(pattern) {
-        Some(parsed) => covers(&parsed, path),
-        None => false,
-    }
 }
 
 } // verus!

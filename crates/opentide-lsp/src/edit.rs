@@ -41,9 +41,8 @@ use vstd::utf8::{
     is_char_boundary_start_end_of_seq,
 };
 
-verus! {
-
 /// An editor position: a line and a column of UTF-16 units.
+#[verus_verify]
 #[derive(Clone, Copy)]
 pub struct Pos {
     /// The line, from 0.
@@ -53,6 +52,7 @@ pub struct Pos {
 }
 
 /// A range edit: the positions it replaces, and what it has in its place.
+#[verus_verify]
 pub struct Change {
     /// The range replaced; none replaces the whole text.
     pub range: Option<(Pos, Pos)>,
@@ -61,8 +61,227 @@ pub struct Change {
 }
 
 // ---------------------------------------------------------------------------
-// The specification: what the editor's text is.
+// The kernel.
 
+/// The UTF-16 units of `c`.
+#[verus_spec(n => ensures n == char_utf16_len(c))]
+fn utf16_units(c: char) -> u128 {
+    if (c as u32) < 0x1_0000 { 1 } else { 2 }
+}
+
+/// The UTF-8 bytes of `c`.
+#[verus_spec(n => ensures n == char_utf8_len(c))]
+fn utf8_units(c: char) -> usize {
+    let v = c as u32;
+    if v < 0x80 {
+        1
+    } else if v < 0x800 {
+        2
+    } else if v < 0x1_0000 {
+        3
+    } else {
+        4
+    }
+}
+
+/// The char index of `position` in `text` (`position_index`) and its byte
+/// offset, in one scan.
+#[expect(
+    clippy::cast_lossless,
+    clippy::needless_as_bytes,
+    reason = "Verus reasons about `as`, not `From`, and about the bytes' length"
+)]
+#[verus_spec(r =>
+    ensures
+        r.0 == position_index(text@, position),
+        r.0 <= text@.len(),
+        r.1 == utf8_len(text@.take(r.0 as int)),
+)]
+pub fn position_at(text: &str, position: Pos) -> (usize, usize) {
+    proof_decl! { let ghost t = text@; }
+    let line = position.line as u128;
+    let character = position.character as u128;
+    let _bytes = text.as_bytes().len();
+    proof! {
+        lemma_encode_utf8_len(t);
+        lemma_encode_utf8_take(t, 0);
+        assert(t.take(t.len() as int) =~= t);
+    }
+    let mut row: u128 = 0;
+    let mut col: u128 = 0;
+    let mut cr = false;
+    let mut idx: usize = 0;
+    let mut k: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            t == text@,
+            line == position.line as u128,
+            character == position.character as u128,
+            k == iter.index(),
+            iter.history() == t.take(iter.index()),
+            k <= t.len(),
+            _bytes == utf8_len(t),
+            idx == utf8_len(t.take(k as int)),
+            (row as nat, col as nat) == pos_of(t.take(k as int)),
+            cr == (k > 0 && t[k as int - 1] == '\r'),
+            cr ==> !hits(t, line as nat, character as nat, k as int - 1),
+            row <= k,
+            col <= 2 * k,
+            first_hit(t, line as nat, character as nat, 0) == first_hit(
+                t,
+                line as nat,
+                character as nat,
+                k as int,
+            ),
+    ))]
+    for c in text.chars() {
+        proof! {
+            assert(c == t[k as int]);
+            lemma_encode_utf8_take(t, k as int);
+            lemma_prefix_monotonic(t, k + 1, t.len() as int);
+            assert(t.take(t.len() as int) =~= t);
+            assert(t.take(k + 1).drop_last() =~= t.take(k as int));
+            assert(t.take(k + 1).last() == c);
+            lemma_char_lengths(c);
+            let s = t.take(k + 1);
+            if k > 0 {
+                assert(s[s.len() - 2] == t[k as int - 1]);
+            }
+        }
+        if c == '\n' && cr {
+            // The `\n` of a `\r\n` is no position: the scan stopped at the `\r`
+            // if the line was this one, and the line goes on after the `\n`.
+            proof! {
+                assert(in_crlf(t, k as int));
+                assert(!in_crlf(t, k as int - 1));
+                assert(!hits(t, line as nat, character as nat, k as int));
+            };
+        } else {
+            if row == line && (col >= character || c == '\n' || c == '\r') {
+                proof! {
+                    assert(k < t.len());
+                    assert(!in_crlf(t, k as int));
+                    assert(hits(t, line as nat, character as nat, k as int));
+                    assert(first_hit(t, line as nat, character as nat, k as int) == k as int);
+                    assert(line as nat == position.line as nat && character as nat
+                        == position.character as nat);
+                }
+                return (k, idx);
+            }
+            if c == '\n' || c == '\r' {
+                row += 1;
+                col = 0;
+            } else {
+                col += utf16_units(c);
+            }
+            proof! {
+                assert(!in_crlf(t, k as int));
+                assert(!hits(t, line as nat, character as nat, k as int));
+            };
+        }
+        cr = c == '\r';
+        idx += utf8_units(c);
+        k += 1;
+    }
+    proof! {
+        assert(k == t.len());
+        assert(t.take(k as int) =~= t);
+    }
+    (k, idx)
+}
+
+/// `text` with chars `i..j`, the bytes `from..to`, replaced by `insert`:
+/// the text before them, then `insert`, then the text after, written once
+/// into a string of the right size.
+#[verus_spec(r =>
+    with
+        Ghost(i): Ghost<int>,
+        Ghost(j): Ghost<int>
+    requires
+        0 <= i <= j <= text@.len(),
+        from == utf8_len(text@.take(i)),
+        to == utf8_len(text@.take(j)),
+    ensures
+        r@ == splice(text@, i, j, insert@),
+)]
+pub fn splice_string(text: &str, from: usize, to: usize, insert: &str) -> String {
+    proof_decl! { let ghost t = text@; }
+    proof! {
+        lemma_split_bytes(t, i);
+        lemma_split_bytes(t, j);
+    }
+    let (head, _) = text.split_at(from);
+    let (_, tail) = text.split_at(to);
+    proof! {
+        assert(head.spec_bytes() == encode_utf8(t.take(i)));
+        lemma_bytes_are_the_text(head@, t.take(i));
+        assert(tail.spec_bytes() == encode_utf8(t.skip(j)));
+        lemma_bytes_are_the_text(tail@, t.skip(j));
+    }
+    let capacity = if insert.len() <= usize::MAX - text.len() {
+        text.len() + insert.len()
+    } else {
+        usize::MAX
+    };
+    let mut out = String::with_capacity(capacity);
+    out.push_str(head);
+    out.push_str(insert);
+    out.push_str(tail);
+    proof! {
+        assert(out@ =~= splice(t, i, j, insert@));
+    }
+    out
+}
+
+/// `text` after one change.
+#[verus_spec(r => ensures r@ == apply_spec(text@, range, insert@))]
+pub fn apply_change(text: &str, range: Option<(Pos, Pos)>, insert: &str) -> String {
+    match range {
+        None => insert.to_owned(),
+        Some((start, end)) => {
+            let (i, from) = position_at(text, start);
+            let (j, to) = position_at(text, end);
+            // An end before the start is an empty range at the start.
+            proof_decl! { let ghost k: int = if j >= i { j as int } else { i as int }; }
+            let to = if j >= i { to } else { from };
+            proof_with! { Ghost(i as int), Ghost(k) }
+            splice_string(text, from, to, insert)
+        }
+    }
+}
+
+/// `text` after every change, in order: `apply_all`.
+#[verus_spec(r => ensures r@ == apply_all(text@, changes@))]
+pub fn apply_changes(text: String, changes: &[Change]) -> String {
+    proof_decl! { let ghost original = text@; }
+    let mut current = text;
+    let mut n: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= changes.len(),
+            current@ == apply_all(original, changes@.take(n as int)),
+        decreases changes.len() - n,
+    ))]
+    while n < changes.len() {
+        let next = apply_change(current.as_str(), changes[n].range, changes[n].text.as_str());
+        proof! {
+            assert(changes@.take(n as int + 1).drop_last() =~= changes@.take(n as int));
+            assert(changes@.take(n as int + 1).last() == changes@[n as int]);
+        }
+        current = next;
+        n += 1;
+    }
+    proof! {
+        assert(changes@.take(changes@.len() as int) =~= changes@);
+    }
+    current
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+// ---------------------------------------------------------------------------
+// The specification: what the editor's text is.
 /// The char index of an editor position in `s`: `opentide_core`'s
 /// `first_hit`, where its proved `position_to_offset` stops (the first char of
 /// the line at or past the column, or the line's end; the end of the text
@@ -99,152 +318,6 @@ pub open spec fn apply_all(s: Seq<char>, changes: Seq<Change>) -> Seq<char>
         let before = apply_all(s, changes.drop_last());
         apply_spec(before, changes.last().range, changes.last().text@)
     }
-}
-
-// ---------------------------------------------------------------------------
-// The kernel.
-
-/// The UTF-16 units of `c`.
-fn utf16_units(c: char) -> (n: u128)
-    ensures
-        n == char_utf16_len(c),
-{
-    if (c as u32) < 0x1_0000 {
-        1
-    } else {
-        2
-    }
-}
-
-/// The UTF-8 bytes of `c`.
-fn utf8_units(c: char) -> (n: usize)
-    ensures
-        n == char_utf8_len(c),
-{
-    let v = c as u32;
-    if v < 0x80 {
-        1
-    } else if v < 0x800 {
-        2
-    } else if v < 0x1_0000 {
-        3
-    } else {
-        4
-    }
-}
-
-/// The char index of `position` in `text` (`position_index`) and its byte
-/// offset, in one scan.
-#[expect(
-    clippy::cast_lossless,
-    clippy::needless_as_bytes,
-    reason = "Verus reasons about `as`, not `From`, and about the bytes' length"
-)]
-pub fn position_at(text: &str, position: Pos) -> (r: (usize, usize))
-    ensures
-        r.0 == position_index(text@, position),
-        r.0 <= text@.len(),
-        r.1 == utf8_len(text@.take(r.0 as int)),
-{
-    let ghost t = text@;
-    let line = position.line as u128;
-    let character = position.character as u128;
-    let _bytes = text.as_bytes().len();
-    proof {
-        lemma_encode_utf8_len(t);
-        lemma_encode_utf8_take(t, 0);
-        assert(t.take(t.len() as int) =~= t);
-    }
-    let mut row: u128 = 0;
-    let mut col: u128 = 0;
-    let mut cr = false;
-    let mut idx: usize = 0;
-    let mut k: usize = 0;
-    for c in iter: text.chars()
-        invariant
-            t == text@,
-            line == position.line as u128,
-            character == position.character as u128,
-            k == iter.index(),
-            iter.history() == t.take(iter.index()),
-            k <= t.len(),
-            _bytes == utf8_len(t),
-            idx == utf8_len(t.take(k as int)),
-            (row as nat, col as nat) == pos_of(t.take(k as int)),
-            cr == (k > 0 && t[k as int - 1] == '\r'),
-            cr ==> !hits(t, line as nat, character as nat, k as int - 1),
-            row <= k,
-            col <= 2 * k,
-            first_hit(t, line as nat, character as nat, 0) == first_hit(
-                t,
-                line as nat,
-                character as nat,
-                k as int,
-            ),
-    {
-        proof {
-            assert(c == t[k as int]);
-            lemma_encode_utf8_take(t, k as int);
-            lemma_prefix_monotonic(t, k + 1, t.len() as int);
-            assert(t.take(t.len() as int) =~= t);
-            assert(t.take(k + 1).drop_last() =~= t.take(k as int));
-            assert(t.take(k + 1).last() == c);
-            lemma_char_lengths(c);
-            let s = t.take(k + 1);
-            if k > 0 {
-                assert(s[s.len() - 2] == t[k as int - 1]);
-            }
-        }
-        if c == '\n' && cr {
-            // The `\n` of a `\r\n` is no position: the scan stopped at the `\r`
-            // if the line was this one, and the line goes on after the `\n`.
-            proof {
-                assert(in_crlf(t, k as int));
-                assert(!in_crlf(t, k as int - 1));
-                assert(!hits(t, line as nat, character as nat, k as int));
-            };
-        } else {
-            if row == line && (col >= character || c == '\n' || c == '\r') {
-                proof {
-                    assert(k < t.len());
-                    assert(!in_crlf(t, k as int));
-                    assert(hits(t, line as nat, character as nat, k as int));
-                    assert(first_hit(t, line as nat, character as nat, k as int) == k as int);
-                    assert(line as nat == position.line as nat && character as nat
-                        == position.character as nat);
-                }
-                return (k, idx);
-            }
-            if c == '\n' || c == '\r' {
-                row += 1;
-                col = 0;
-            } else {
-                col += utf16_units(c);
-            }
-            proof {
-                assert(!in_crlf(t, k as int));
-                assert(!hits(t, line as nat, character as nat, k as int));
-            };
-        }
-        cr = c == '\r';
-        idx += utf8_units(c);
-        k += 1;
-    }
-    proof {
-        assert(k == t.len());
-        assert(t.take(k as int) =~= t);
-    }
-    (k, idx)
-}
-
-/// A string with room for `capacity` bytes and nothing in it. Trusted
-/// adapter: `String::with_capacity` holds no text (docs/internal/proofs.md).
-#[verifier::external_body]
-fn with_capacity(capacity: usize) -> (r: String)
-    ensures
-        r@ == Seq::<char>::empty(),
-{
-    String::with_capacity(capacity)
 }
 
 /// The byte offset of the end of `t`'s first `k` chars is a char boundary of
@@ -290,102 +363,6 @@ proof fn lemma_bytes_are_the_text(a: Seq<char>, b: Seq<char>)
 {
     encode_utf8_decode_utf8(a);
     encode_utf8_decode_utf8(b);
-}
-
-/// `text` with chars `i..j`, the bytes `from..to`, replaced by `insert`:
-/// the text before them, then `insert`, then the text after, written once
-/// into a string of the right size.
-pub fn splice_string(
-    text: &str,
-    Ghost(i): Ghost<int>,
-    Ghost(j): Ghost<int>,
-    from: usize,
-    to: usize,
-    insert: &str,
-) -> (r: String)
-    requires
-        0 <= i <= j <= text@.len(),
-        from == utf8_len(text@.take(i)),
-        to == utf8_len(text@.take(j)),
-    ensures
-        r@ == splice(text@, i, j, insert@),
-{
-    let ghost t = text@;
-    proof {
-        lemma_split_bytes(t, i);
-        lemma_split_bytes(t, j);
-    }
-    let (head, _) = text.split_at(from);
-    let (_, tail) = text.split_at(to);
-    proof {
-        assert(head.spec_bytes() == encode_utf8(t.take(i)));
-        lemma_bytes_are_the_text(head@, t.take(i));
-        assert(tail.spec_bytes() == encode_utf8(t.skip(j)));
-        lemma_bytes_are_the_text(tail@, t.skip(j));
-    }
-    let capacity = if insert.len() <= usize::MAX - text.len() {
-        text.len() + insert.len()
-    } else {
-        usize::MAX
-    };
-    let mut out = with_capacity(capacity);
-    out.push_str(head);
-    out.push_str(insert);
-    out.push_str(tail);
-    proof {
-        assert(out@ =~= splice(t, i, j, insert@));
-    }
-    out
-}
-
-/// `text` after one change.
-pub fn apply_change(text: &str, range: Option<(Pos, Pos)>, insert: &str) -> (r: String)
-    ensures
-        r@ == apply_spec(text@, range, insert@),
-{
-    match range {
-        None => insert.to_owned(),
-        Some((start, end)) => {
-            let (i, from) = position_at(text, start);
-            let (j, to) = position_at(text, end);
-            // An end before the start is an empty range at the start.
-            let ghost k: int = if j >= i { j as int } else { i as int };
-            let to = if j >= i {
-                to
-            } else {
-                from
-            };
-            splice_string(text, Ghost(i as int), Ghost(k), from, to, insert)
-        },
-    }
-}
-
-/// `text` after every change, in order: `apply_all`.
-pub fn apply_changes(text: String, changes: &[Change]) -> (r: String)
-    ensures
-        r@ == apply_all(text@, changes@),
-{
-    let ghost original = text@;
-    let mut current = text;
-    let mut n: usize = 0;
-    while n < changes.len()
-        invariant
-            n <= changes.len(),
-            current@ == apply_all(original, changes@.take(n as int)),
-        decreases changes.len() - n,
-    {
-        let next = apply_change(current.as_str(), changes[n].range, changes[n].text.as_str());
-        proof {
-            assert(changes@.take(n as int + 1).drop_last() =~= changes@.take(n as int));
-            assert(changes@.take(n as int + 1).last() == changes@[n as int]);
-        }
-        current = next;
-        n += 1;
-    }
-    proof {
-        assert(changes@.take(changes@.len() as int) =~= changes@);
-    }
-    current
 }
 
 } // verus!

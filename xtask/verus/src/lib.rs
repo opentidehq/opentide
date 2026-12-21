@@ -20,10 +20,19 @@
 //! Cargo's timing report then gives each crate's proving time ([`timings`]),
 //! printed slowest first and, with `--budget`, held to its budget.
 
+pub mod compare;
+pub mod doc;
+pub mod fmt;
+pub mod migrate;
 pub mod pin;
+pub mod scope;
 pub mod timings;
+pub mod unsafe_gate;
 
+pub use doc::DocArgs;
+pub use fmt::FmtArgs;
 pub use pin::{Pin, check, opted_in, select};
+pub use scope::ScopeArgs;
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
@@ -51,18 +60,24 @@ pub struct VerifyArgs {
     /// the crates this run did not prove
     #[arg(long, value_name = "FILE", conflicts_with = "check")]
     pub record: Option<PathBuf>,
+    /// Prove the crates at this git revision too, in a copy of its tree, and
+    /// fail unless each crate's `verification results:: N verified` line is
+    /// the same there and in the working tree: a refactor of verified code
+    /// (`cargo xtask verus-migrate`) loses no obligation and adds none
+    #[arg(long, value_name = "REV", conflicts_with_all = ["check", "record", "budget"])]
+    pub compare: Option<String>,
+    /// With `--compare`, also hold the erased build to the revision's: the
+    /// crate's macro expansion under a normal build holds the same items
+    /// (`rustc -Zunpretty=expanded`, an `impl` split in two read as one)
+    #[arg(long, requires = "compare")]
+    pub erased: bool,
 }
 
 /// Runs `cargo xtask verify`: whether every proof holds (and every crate is
 /// within its budget). An error is a run that could not happen.
 pub fn run(args: &VerifyArgs) -> Result<bool> {
     let metadata = cargo_metadata()?;
-    let root: PathBuf = serde_json::from_str::<serde_json::Value>(&metadata)
-        .context("parse the cargo metadata")?
-        .get("workspace_root")
-        .and_then(serde_json::Value::as_str)
-        .map(PathBuf::from)
-        .context("cargo metadata names no workspace_root")?;
+    let root = workspace_root(&metadata)?;
     let pin = Pin::read(&root)?;
     let manifest = read(&root.join("Cargo.toml"))?;
     let lock = read(&root.join("Cargo.lock"))?;
@@ -94,6 +109,17 @@ pub fn run(args: &VerifyArgs) -> Result<bool> {
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map_or_else(|| root.join("target"), PathBuf::from)
         .join("verus");
+    if let Some(rev) = &args.compare {
+        let plan = compare::Plan {
+            root: &root,
+            target: &target,
+            pin: &pin,
+            crates: &crates,
+            rev,
+            erased: args.erased,
+        };
+        return compare::run(&plan);
+    }
     let started = std::time::Instant::now();
     let since = std::time::SystemTime::now();
     let status = cargo_verus(&root, &target, &pin, &crates)?;
@@ -163,12 +189,22 @@ fn cargo_verus(
         })
 }
 
+/// The `workspace_root` of `cargo metadata`'s document.
+fn workspace_root(metadata: &str) -> Result<PathBuf> {
+    serde_json::from_str::<serde_json::Value>(metadata)
+        .context("parse the cargo metadata")?
+        .get("workspace_root")
+        .and_then(serde_json::Value::as_str)
+        .map(PathBuf::from)
+        .context("cargo metadata names no workspace_root")
+}
+
 fn read(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))
 }
 
 /// `cargo metadata --format-version 1 --no-deps` of the workspace this runs in.
-fn cargo_metadata() -> Result<String> {
+pub(crate) fn cargo_metadata() -> Result<String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
     let mut command = Command::new(&cargo);
     command.args(["metadata", "--format-version", "1", "--no-deps"]);

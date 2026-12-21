@@ -18,8 +18,42 @@ use std::path::Path;
 pub struct Pin {
     /// The Verus release.
     pub verus: Verus,
-    /// The crates it proves.
+    /// The crates it proves, and the ones it does not.
     pub crates: Crates,
+    /// The modules that may hold no proof and no classification yet.
+    #[serde(default)]
+    pub modules: Modules,
+    /// The formatter of what stays in `verus!`, and the files it holds.
+    pub verusfmt: Verusfmt,
+    /// The documentation post-processor of the release.
+    pub verusdoc: Verusdoc,
+}
+
+/// The `[verusdoc]` table: Verus's rustdoc post-processor, which the release's
+/// zip does not ship (`scripts/verusdoc-install.sh` builds it).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Verusdoc {
+    /// The SHA-256 of `source/verusdoc/src/main.rs` at `[verus] commit`.
+    pub sha256: String,
+}
+
+/// The `[verusfmt]` table: the formatter `cargo xtask verusfmt` runs
+/// (`scripts/verusfmt-install.sh` installs it) and the files CI holds to it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Verusfmt {
+    /// The repository whose releases the formatter is installed from.
+    pub repository: String,
+    /// The release, without the `v` of its tag; `verusfmt --version` prints it.
+    pub version: String,
+    /// The SHA-256 of the release's `verusfmt-x86_64-unknown-linux-gnu.tar.xz`.
+    pub sha256: String,
+    /// The source files, from the repository root, whose `verus!` blocks CI
+    /// holds to the formatter: sorted, each holding a `verus!` block. A
+    /// migrated file joins the list; a file leaves it when its last `verus!`
+    /// block goes.
+    pub files: Vec<String>,
 }
 
 /// The `[verus]` table: what CI builds and the workspace depends on.
@@ -51,6 +85,41 @@ pub struct Verus {
 pub struct Crates {
     /// The crates with verified modules, in the order they are verified.
     pub verified: Vec<String>,
+    /// The workspace crates with no proof, each with the rule of the
+    /// five-rule test it fails or the issue that plans its proofs
+    /// ([`crate::scope`]).
+    #[serde(default)]
+    pub unverified: Vec<Unverified>,
+}
+
+/// One entry of `[crates] unverified`: a crate with no verified module, and
+/// why (`cargo xtask verify-scope`, [`crate::scope`]).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Unverified {
+    /// The package's name.
+    #[serde(rename = "crate")]
+    pub krate: String,
+    /// The rule of `.agents/skills/verus/SKILL.md` section 1 (1 to 5) the
+    /// crate fails: it is out of scope.
+    #[serde(default)]
+    pub rule: Option<u8>,
+    /// The issue that plans the crate's proofs: it is in scope, not proved yet.
+    #[serde(default)]
+    pub pending: Option<u32>,
+    /// One line: what the crate is and why that verdict holds.
+    pub reason: String,
+}
+
+/// The `[modules]` table.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Modules {
+    /// The source files of verified crates that hold no proof and carry no
+    /// `//! Verus:` line, as of the day the gate landed: sorted paths from the
+    /// repository root. The list only shrinks ([`crate::scope`]).
+    #[serde(default)]
+    pub baseline: Vec<String>,
 }
 
 impl Pin {
@@ -191,6 +260,15 @@ verus_builtin = "0.0.0-0"
 
 [crates]
 verified = ["a", "b"]
+
+[verusfmt]
+repository = "https://github.com/verus-lang/verusfmt"
+version = "0.1.0"
+sha256 = "00"
+files = []
+
+[verusdoc]
+sha256 = "00"
 "#;
 
     const MANIFEST: &str = r#"

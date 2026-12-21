@@ -34,16 +34,39 @@ thread_local! {
     pub(crate) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-verus! {
-
 /// Counts `n` bytes read, for the tests. Trusted, and read by no proof.
-#[verifier::external_body]
+#[verus_verify(external_body)]
 pub(super) fn count_reads(n: usize) {
     #[cfg(test)]
     READS.with(|reads| reads.set(reads.get().saturating_add(n)));
     #[cfg(not(test))]
     let _ = n;
 }
+
+/// The fuel [`super::es_comment_end`] has for a whole source of `len` bytes.
+#[verus_spec(r => ensures r == fuel_spec(len as int))]
+pub(crate) fn comment_fuel(len: usize) -> usize {
+    if len <= (usize::MAX - 4096) / 6 {
+        6 * len + 4096
+    } else {
+        usize::MAX
+    }
+}
+
+/// A token a `/` starts: the division, a line comment, a block comment.
+#[verus_verify]
+pub(super) const SLASH_PLAIN: u8 = 0;
+
+/// See [`SLASH_PLAIN`].
+#[verus_verify]
+pub(super) const SLASH_LINE: u8 = 1;
+
+/// See [`SLASH_PLAIN`].
+#[verus_verify]
+pub(super) const SLASH_BLOCK: u8 = 2;
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The fuel a source of `n` bytes gives the simulation of nested comments, whatever the
 /// comments: 6 steps for each byte and 4096 more, saturating.
@@ -55,29 +78,7 @@ pub(crate) open spec fn fuel_spec(n: int) -> int {
     }
 }
 
-/// The fuel [`super::es_comment_end`] has for a whole source of `len` bytes.
-pub(crate) fn comment_fuel(len: usize) -> (r: usize)
-    ensures
-        r == fuel_spec(len as int),
-{
-    if len <= (usize::MAX - 4096) / 6 {
-        6 * len + 4096
-    } else {
-        usize::MAX
-    }
-}
-
-/// A token a `/` starts: the division, a line comment, a block comment.
-pub(super) const SLASH_PLAIN: u8 = 0;
-
-/// See [`SLASH_PLAIN`].
-pub(super) const SLASH_LINE: u8 = 1;
-
-/// See [`SLASH_PLAIN`].
-pub(super) const SLASH_BLOCK: u8 = 2;
-
 // ---- The bound -----------------------------------------------------------------------------
-
 /// The bytes a scan reads for each byte of its token.
 pub(super) open spec fn work_k() -> int {
     4
@@ -109,8 +110,8 @@ pub(super) open spec fn is_ws(c: u8) -> bool {
 pub(super) open spec fn work(m: Memo, n: int) -> Work {
     Work {
         reads: m.double.work().reads + m.triple.reads@ + m.single.work().reads + m.reads@,
-        front: m.double.work().front + m.triple.front@ + m.single.work().front + m.qd@ + m.qs@ + 2 * (
-        if m.tail is Some {
+        front: m.double.work().front + m.triple.front@ + m.single.work().front + m.qd@ + m.qs@ + 2
+            * (if m.tail is Some {
             n
         } else {
             0
@@ -222,7 +223,6 @@ pub(super) proof fn lex_reads_linear(n: int, ends: Seq<int>, works: Seq<Work>)
 }
 
 // ---- Runs of bytes -------------------------------------------------------------------------
-
 /// The end of the digits from `i`, counting the bytes read: the run and the byte after it.
 fn digits_end(b: &[u8], i: usize, rd: &mut Ghost<int>) -> (r: usize)
     requires
@@ -250,7 +250,8 @@ fn digits_end(b: &[u8], i: usize, rd: &mut Ghost<int>) -> (r: usize)
     if j < b.len() {
         count_reads(1);
     }
-    *rd = Ghost(
+    *rd =
+    Ghost(
         rd@ + (j - i) + if j < b@.len() {
             1int
         } else {
@@ -295,7 +296,6 @@ fn exponent_end(b: &[u8], i: usize, rd: &mut Ghost<int>) -> (r: usize)
 }
 
 // ---- Numbers -------------------------------------------------------------------------------
-
 /// The end of the number that starts at the digit at `start`: `[0-9]+`,
 /// `[0-9]+\.[0-9]*(exp)?` and `[0-9]+exp`. Paid: it reads at most three bytes more than the
 /// number is long.
@@ -374,7 +374,6 @@ pub(super) fn dot_end(s: &str, start: usize, memo: &mut Memo) -> (end: usize)
 }
 
 // ---- Strings -------------------------------------------------------------------------------
-
 /// The scan of a `"` token at `start`: [`super::double_end`] on the lexer's memos, paid.
 pub(super) fn double_scan(s: &str, start: usize, memo: &mut Memo) -> (r: Option<usize>)
     requires
@@ -456,7 +455,6 @@ pub(super) fn single_scan(s: &str, start: usize, memo: &mut Memo) -> (r: Option<
 }
 
 // ---- Runs of bytes, again ------------------------------------------------------------------
-
 /// The end of the white space from `i`, counting the bytes read.
 fn ws_end(b: &[u8], i: usize, rd: &mut Ghost<int>) -> (r: usize)
     requires
@@ -484,7 +482,8 @@ fn ws_end(b: &[u8], i: usize, rd: &mut Ghost<int>) -> (r: usize)
     if j < b.len() {
         count_reads(1);
     }
-    *rd = Ghost(
+    *rd =
+    Ghost(
         rd@ + (j - i) + if j < b@.len() {
             1int
         } else {
@@ -521,7 +520,8 @@ fn ticks_end(b: &[u8], i: usize, rd: &mut Ghost<int>) -> (r: usize)
     if j < b.len() {
         count_reads(1);
     }
-    *rd = Ghost(
+    *rd =
+    Ghost(
         rd@ + (j - i) + if j < b@.len() {
             1int
         } else {
@@ -559,7 +559,8 @@ fn line_end(b: &[u8], i: usize, rd: &mut Ghost<int>) -> (r: usize)
     if j < b.len() {
         count_reads(1);
     }
-    *rd = Ghost(
+    *rd =
+    Ghost(
         rd@ + (j - i) + if j < b@.len() {
             1int
         } else {
@@ -598,7 +599,6 @@ fn find_open(b: &[u8], from: usize, to: usize, rd: &mut Ghost<int>) -> (r: bool)
 }
 
 // ---- `?` strings ---------------------------------------------------------------------------
-
 /// The end of the raw string a `?` at `start` opens, or none for the optional-field marker
 /// (the token is then the `?`, so `start + 1`). The scan reads to the first quote not after a
 /// backslash, else to the end of the line, and a scan that reads past its token ends at the
@@ -650,6 +650,7 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option
         return None;
     }
     // The front of this quote's scans is not past the quote just after the `?`.
+
     proof {
         if quote == 0x22u8 {
             if before.qd@ > start + 1 {
@@ -704,7 +705,13 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option
         }
         lemma_mono(before, bs, end);
     }
-    count_reads((if i < len { i + 1 } else { len }) - (start + 2));
+    count_reads(
+        (if i < len {
+            i + 1
+        } else {
+            len
+        }) - (start + 2),
+    );
     let ghost reads = ex - (start as int + 2);
     memo.reads = Ghost(memo.reads@ + reads);
     if quote == b'"' {
@@ -717,7 +724,6 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option
 }
 
 // ---- Names ---------------------------------------------------------------------------------
-
 /// The end of the name in backticks that starts at the backtick at `start`: a doubled backtick
 /// is one inside; of a run of backticks an odd run ends the name at its end, and an even one is
 /// all content, unless nothing closes later, when the name ends one backtick before the run's
@@ -790,16 +796,20 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
             match found {
                 None => rd@ <= rd0 + 2 * (i - (start + 1)) && match run {
                     None => forall|k: int| start + 1 <= k < i ==> (#[trigger] b@[k]) != 0x60u8,
-                    Some(re) => start + 2 <= re <= i && b@[re as int - 1] == 0x60u8
-                        && forall|k: int| re <= k < i ==> (#[trigger] b@[k]) != 0x60u8,
+                    Some(re) => start + 2 <= re <= i && b@[re as int - 1] == 0x60u8 && forall|
+                        k: int,
+                    |
+                        re <= k < i ==> (#[trigger] b@[k]) != 0x60u8,
                 },
                 Some(e) => rd@ <= rd0 + 2 * (e - (start + 1)) && start + 1 < e && e <= limit,
             },
-        decreases limit - i, if found is None {
-            1int
-        } else {
-            0int
-        },
+        decreases
+                limit - i,
+                if found is None {
+                    1int
+                } else {
+                    0int
+                },
     {
         if b[i] == b'`' {
             let ghost here = rd@;
@@ -824,7 +834,8 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
                 if let Some(re) = run {
                     assert(forall|k: int| re <= k < i ==> (#[trigger] b@[k]) != 0x60u8);
                 }
-            };
+            }
+            ;
         }
     }
     if let Some(e) = found {
@@ -837,6 +848,7 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
     }
     // No odd run: `i` reached the limit, which is the source's end unless a scan found that
     // no backtick follows.
+
     #[expect(clippy::manual_map, reason = "Verus reads a match, not a closure")]
     let r: Option<usize> = match run {
         Some(re) => Some(re - 1),
@@ -866,7 +878,6 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> (r: Opt
 }
 
 // ---- Indexes -------------------------------------------------------------------------------
-
 /// The end of the index `[` (`\s*[0-9]+`)+ `\s*]` that the `[` at `start` opens, or none (the
 /// token is the `[`: `start + 1`). The scan reads the white space and digits that follow and
 /// the byte after them, and a scan that reads past its token holds no `[` in what it read, so no
@@ -922,11 +933,13 @@ pub(super) fn bracket_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option<
             } else {
                 0int
             },
-        decreases len - i, if done {
-            0int
-        } else {
-            1int
-        },
+        decreases
+                len - i,
+                if done {
+                    0int
+                } else {
+                    1int
+                },
     {
         let after_space = ws_end(b, i, &mut rd);
         let e = digits_end(b, after_space, &mut rd);
@@ -958,7 +971,6 @@ pub(super) fn bracket_end(s: &str, start: usize, memo: &mut Memo) -> (r: Option<
 }
 
 // ---- Comments ------------------------------------------------------------------------------
-
 /// What the `/` at `start` starts: the token's end and its kind. `//` to the end of the line;
 /// `/*` to where Elasticsearch ends the comment (`slash`'s account in the parent module); a
 /// division otherwise. A `/*` with no `*/` after it reads the rest of the source once, and

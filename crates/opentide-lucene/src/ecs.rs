@@ -11,30 +11,15 @@ use crate::tree::{Node, Tree, walk_with_ancestors};
 use opentide_core::escape::Escapes;
 #[cfg(verus_keep_ghost)]
 use opentide_core::escape::{code_of, named_by, no_bare, read, well_formed};
-use opentide_core::std_specs::string_with_capacity;
 use opentide_core::{Diagnostic, LineIndex};
 use opentide_ecs::ValueType;
+use std::cell::OnceCell;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 
-verus! {
-
-/// The characters Lucene's query parser escapes with a backslash
-/// (`QueryParserBase.escape`): `\ + - ! ( ) : ^ [ ] " { } ~ * ? | & /`.
-pub(crate) open spec fn lucene_specials() -> Seq<char> {
-    seq![
-        '\\', '+', '-', '!', '(', ')', ':', '^', '[', ']', '"', '{', '}', '~', '*', '?', '|',
-        '&', '/',
-    ]
-}
-
-/// Lucene's named escapes: each special is its own code (`\*` is `*`).
-pub(crate) open spec fn lucene_named() -> Seq<(char, char)> {
-    lucene_specials().map_values(|c: char| (c, c))
-}
-
 /// The entries of [`lucene_escapes`].
+#[verus_verify]
 const LUCENE_NAMED: [(char, char); 19] = [
     ('\\', '\\'),
     ('+', '+'),
@@ -65,20 +50,186 @@ const LUCENE_NAMED: [(char, char); 19] = [
 /// and a test writes with it and reads back.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the table unescape is proved against (#2927); no Lucene writer yet")
+    expect(
+        dead_code,
+        reason = "the table unescape is proved against (#2927); no Lucene writer yet"
+    )
 )]
-pub(crate) fn lucene_escapes() -> (t: Escapes)
-    ensures
-        t.escape == '\\',
-        t.named@ == lucene_named(),
-        well_formed(t),
-{
-    let t = Escapes { escape: '\\', named: &LUCENE_NAMED };
-    proof {
+#[verus_spec(t => ensures t.escape == '\\', t.named@ == lucene_named(), well_formed(t))]
+pub(crate) fn lucene_escapes() -> Escapes {
+    let t = Escapes {
+        escape: '\\',
+        named: &LUCENE_NAMED,
+    };
+    proof! {
         assert(t.named@ =~= lucene_named());
         reveal_with_fuel(code_of, 2);
     }
     t
+}
+
+/// `raw`'s bytes (`bytes`) from `from` to `to`, for a `from` on a char
+/// boundary and a `to` that is the end or an ASCII byte: `str::split_at`, at
+/// char boundaries.
+#[verus_spec(r =>
+    requires
+        bytes@ == raw.spec_bytes(),
+        from <= to <= raw.spec_bytes().len(),
+        vstd::utf8::is_char_boundary(raw.spec_bytes(), from as int),
+        to < raw.spec_bytes().len() ==> raw.spec_bytes()[to as int] < 0x80u8,
+    ensures
+        r.spec_bytes() == raw.spec_bytes().subrange(from as int, to as int),
+)]
+fn plain_run<'a>(raw: &'a str, bytes: &[u8], from: usize, to: usize) -> &'a str {
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(raw@);
+        vstd::utf8::valid_utf8_split(raw.spec_bytes(), from as int);
+    }
+    let tail = raw.split_at(from).1;
+    if to == bytes.len() {
+        proof! {
+            assert(tail.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
+        }
+        return tail;
+    }
+    proof! {
+        let ghost b = raw.spec_bytes();
+        assert(tail.spec_bytes()[(to - from) as int] == b[to as int]);
+        vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(
+            tail.spec_bytes(),
+            (to - from) as int,
+        );
+    }
+    let r = tail.split_at(to - from).0;
+    proof! {
+        assert(r.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
+    }
+    r
+}
+
+/// A term with Lucene's backslash escapes removed: a backslash before any
+/// character is that character, and a backslash at the end is dropped.
+///
+/// Proved (#2927): no panic, and the value's bytes are `lucene_value_from`
+/// of the text's; on text with nothing bare under Lucene's table it is the
+/// table's own reading (`lemma_lucene_value_agrees`). Text between escapes
+/// is copied as the term's own bytes, one `push_str` per run.
+#[verus_spec(r => ensures vstd::utf8::encode_utf8(r@) == lucene_value_from(raw.spec_bytes(), 0))]
+fn unescape(raw: &str) -> String {
+    let t = raw.as_bytes();
+    let len = t.len();
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(raw@);
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
+        assert(vstd::utf8::is_char_boundary(t@, 0));
+    }
+    let mut out = String::with_capacity(len);
+    let mut i: usize = 0;
+    let mut run: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t@ == raw.spec_bytes(),
+            len == t@.len(),
+            vstd::utf8::valid_utf8(t@),
+            run <= i <= len,
+            vstd::utf8::is_char_boundary(t@, run as int),
+            lucene_value_from(t@, 0) == vstd::utf8::encode_utf8(out@) + t@.subrange(
+                run as int,
+                i as int,
+            ) + lucene_value_from(t@, i as int),
+        decreases len - i,
+    ))]
+    while i < len {
+        if t[i] == b'\\' {
+            proof_decl! { let ghost before = out@; }
+            let plain = plain_run(raw, t, run, i);
+            out.push_str(plain);
+            proof! {
+                vstd::utf8::encode_utf8_concat(before, plain@);
+                assert(out@ == before + plain@);
+                assert(plain.spec_bytes() == t@.subrange(run as int, i as int));
+                opentide_spec::lemma_ascii_char(t@, i as int);
+            }
+            // The byte after the backslash is itself: it starts the next
+            // run, and the scan goes on after it.
+            run = i + 1;
+            if i + 1 < len {
+                proof! {
+                    assert(t@.subrange(i + 1, i + 2) =~= seq![t@[i + 1]]);
+                    assert(lucene_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@)
+                        + t@.subrange(i + 1, i + 2) + lucene_value_from(t@, i + 2));
+                }
+                i += 2;
+            } else {
+                proof! {
+                    assert(t@.subrange(i + 1, i + 1) =~= Seq::<u8>::empty());
+                    assert(lucene_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@)
+                        + t@.subrange(i + 1, i + 1) + lucene_value_from(t@, i + 1));
+                }
+                i += 1;
+            }
+        } else {
+            proof! {
+                assert(vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i + 1)
+                    =~= vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i as int)
+                    + seq![t@[i as int]]);
+                assert(lucene_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
+                    run as int,
+                    i + 1,
+                ) + lucene_value_from(t@, i + 1));
+            }
+            i += 1;
+        }
+    }
+    proof_decl! { let ghost before = out@; }
+    let plain = plain_run(raw, t, run, len);
+    out.push_str(plain);
+    proof! {
+        vstd::utf8::encode_utf8_concat(before, plain@);
+        assert(out@ == before + plain@);
+        assert(plain.spec_bytes() == t@.subrange(run as int, len as int));
+        assert(lucene_value_from(t@, len as int) =~= Seq::<u8>::empty());
+        assert(vstd::utf8::encode_utf8(out@) =~= vstd::utf8::encode_utf8(before) + t@.subrange(
+            run as int,
+            len as int,
+        ) + Seq::<u8>::empty());
+    }
+    out
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// The characters Lucene's query parser escapes with a backslash
+/// (`QueryParserBase.escape`): `\ + - ! ( ) : ^ [ ] " { } ~ * ? | & /`.
+pub(crate) open spec fn lucene_specials() -> Seq<char> {
+    seq![
+        '\\',
+        '+',
+        '-',
+        '!',
+        '(',
+        ')',
+        ':',
+        '^',
+        '[',
+        ']',
+        '"',
+        '{',
+        '}',
+        '~',
+        '*',
+        '?',
+        '|',
+        '&',
+        '/',
+    ]
+}
+
+/// Lucene's named escapes: each special is its own code (`\*` is `*`).
+pub(crate) open spec fn lucene_named() -> Seq<(char, char)> {
+    lucene_specials().map_values(|c: char| (c, c))
 }
 
 /// The UTF-8 bytes of a term's text `t` read from byte `i` as Lucene reads
@@ -100,136 +251,6 @@ pub(crate) open spec fn lucene_value_from(t: Seq<u8>, i: int) -> Seq<u8>
     } else {
         seq![t[i]] + lucene_value_from(t, i + 1)
     }
-}
-
-/// `raw`'s bytes (`bytes`) from `from` to `to`, for a `from` on a char
-/// boundary and a `to` that is the end or an ASCII byte: `str::split_at`, at
-/// char boundaries.
-fn plain_run<'a>(raw: &'a str, bytes: &[u8], from: usize, to: usize) -> (r: &'a str)
-    requires
-        bytes@ == raw.spec_bytes(),
-        from <= to <= raw.spec_bytes().len(),
-        vstd::utf8::is_char_boundary(raw.spec_bytes(), from as int),
-        to < raw.spec_bytes().len() ==> raw.spec_bytes()[to as int] < 0x80u8,
-    ensures
-        r.spec_bytes() == raw.spec_bytes().subrange(from as int, to as int),
-{
-    proof {
-        vstd::utf8::encode_utf8_valid_utf8(raw@);
-        vstd::utf8::valid_utf8_split(raw.spec_bytes(), from as int);
-    }
-    let tail = raw.split_at(from).1;
-    if to == bytes.len() {
-        proof {
-            assert(tail.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
-        }
-        return tail;
-    }
-    proof {
-        let ghost b = raw.spec_bytes();
-        assert(tail.spec_bytes()[(to - from) as int] == b[to as int]);
-        vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(
-            tail.spec_bytes(),
-            (to - from) as int,
-        );
-    }
-    let r = tail.split_at(to - from).0;
-    proof {
-        assert(r.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
-    }
-    r
-}
-
-/// A term with Lucene's backslash escapes removed: a backslash before any
-/// character is that character, and a backslash at the end is dropped.
-///
-/// Proved (#2927): no panic, and the value's bytes are `lucene_value_from`
-/// of the text's; on text with nothing bare under Lucene's table it is the
-/// table's own reading (`lemma_lucene_value_agrees`). Text between escapes
-/// is copied as the term's own bytes, one `push_str` per run.
-fn unescape(raw: &str) -> (r: String)
-    ensures
-        vstd::utf8::encode_utf8(r@) == lucene_value_from(raw.spec_bytes(), 0),
-{
-    let t = raw.as_bytes();
-    let len = t.len();
-    proof {
-        vstd::utf8::encode_utf8_valid_utf8(raw@);
-        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
-        assert(t@.subrange(0, 0) =~= Seq::<u8>::empty());
-        assert(vstd::utf8::is_char_boundary(t@, 0));
-    }
-    let mut out = string_with_capacity(len);
-    let mut i: usize = 0;
-    let mut run: usize = 0;
-    while i < len
-        invariant
-            t@ == raw.spec_bytes(),
-            len == t@.len(),
-            vstd::utf8::valid_utf8(t@),
-            run <= i <= len,
-            vstd::utf8::is_char_boundary(t@, run as int),
-            lucene_value_from(t@, 0) == vstd::utf8::encode_utf8(out@) + t@.subrange(
-                run as int,
-                i as int,
-            ) + lucene_value_from(t@, i as int),
-        decreases len - i,
-    {
-        if t[i] == b'\\' {
-            let ghost before = out@;
-            let plain = plain_run(raw, t, run, i);
-            out.push_str(plain);
-            proof {
-                vstd::utf8::encode_utf8_concat(before, plain@);
-                assert(out@ == before + plain@);
-                assert(plain.spec_bytes() == t@.subrange(run as int, i as int));
-                opentide_spec::lemma_ascii_char(t@, i as int);
-            }
-            // The byte after the backslash is itself: it starts the next
-            // run, and the scan goes on after it.
-            run = i + 1;
-            if i + 1 < len {
-                proof {
-                    assert(t@.subrange(i + 1, i + 2) =~= seq![t@[i + 1]]);
-                    assert(lucene_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@)
-                        + t@.subrange(i + 1, i + 2) + lucene_value_from(t@, i + 2));
-                }
-                i += 2;
-            } else {
-                proof {
-                    assert(t@.subrange(i + 1, i + 1) =~= Seq::<u8>::empty());
-                    assert(lucene_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@)
-                        + t@.subrange(i + 1, i + 1) + lucene_value_from(t@, i + 1));
-                }
-                i += 1;
-            }
-        } else {
-            proof {
-                assert(vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i + 1)
-                    =~= vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i as int)
-                    + seq![t@[i as int]]);
-                assert(lucene_value_from(t@, 0) =~= vstd::utf8::encode_utf8(out@) + t@.subrange(
-                    run as int,
-                    i + 1,
-                ) + lucene_value_from(t@, i + 1));
-            }
-            i += 1;
-        }
-    }
-    let ghost before = out@;
-    let plain = plain_run(raw, t, run, len);
-    out.push_str(plain);
-    proof {
-        vstd::utf8::encode_utf8_concat(before, plain@);
-        assert(out@ == before + plain@);
-        assert(plain.spec_bytes() == t@.subrange(run as int, len as int));
-        assert(lucene_value_from(t@, len as int) =~= Seq::<u8>::empty());
-        assert(vstd::utf8::encode_utf8(out@) =~= vstd::utf8::encode_utf8(before) + t@.subrange(
-            run as int,
-            len as int,
-        ) + Seq::<u8>::empty());
-    }
-    out
 }
 
 /// Bytes from `a` to `b` with no backslash among them are themselves in the
@@ -258,9 +279,8 @@ proof fn lemma_no_backslash_byte(c: char)
         c != '\\',
     ensures
         forall|k: int|
-            0 <= k < vstd::utf8::encode_scalar(c as u32).len() ==> #[trigger] vstd::utf8::encode_scalar(
-                c as u32,
-            )[k] != 92u8,
+            0 <= k < vstd::utf8::encode_scalar(c as u32).len()
+                ==> #[trigger] vstd::utf8::encode_scalar(c as u32)[k] != 92u8,
 {
     opentide_spec::lemma_encode_scalar(c);
     let e = vstd::utf8::encode_scalar(c as u32);
@@ -430,8 +450,92 @@ fn term_queries(node: &Node, out: &mut Vec<Node>) {
     }
 }
 
-/// `ecs_type_mismatch` and `ecs_unknown_field` for a query (Elastic dialect)
-/// whose indices hold ECS documents. A query that does not parse gets none.
+/// Whether `ancestors` hold a clause that negates what is below it
+/// (`NOT x`, `!x`, `-x`).
+fn negated(ancestors: &[Node]) -> bool {
+    ancestors.iter().any(|a| {
+        a.kind() == K::ModifiedClause
+            && a.first_child()
+                .is_some_and(|m| matches!(m.kind(), K::Not | K::Prohibited))
+    })
+}
+
+/// The values of a `field:` body that name the field's values outright: a
+/// term or phrase, or a group of them joined by `OR`. `None` for a wildcard,
+/// fuzzy term, regexp, range, `AND`, or negation, which select something
+/// else.
+fn exact_values(body: &Node, source: &str) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    let mut stack = vec![body.clone()];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            K::TermQuery => {
+                let term = node.term().filter(|t| t.kind() == K::Term)?;
+                if node.children().iter().any(|c| c.kind() == K::Fuzzy) {
+                    return None;
+                }
+                out.push(unescape(term.text(source)));
+            }
+            K::PhraseQuery => out.push(phrase_text(&node.phrase()?, source)),
+            K::Group | K::BooleanQuery => {
+                if node.children().iter().any(|c| {
+                    matches!(
+                        c.kind(),
+                        K::And | K::ModifiedClause | K::Error | K::FieldQuery
+                    )
+                }) {
+                    return None;
+                }
+                stack.extend(node.children().into_iter().filter(|c| c.kind() != K::Or));
+            }
+            _ => return None,
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The `event.category` values every match of the query has to be: those of
+/// an `event.category:value` clause joined to the rest by `AND` alone (at the
+/// top, or in a group that is). `None` when there are none, or when one does
+/// not name its values outright.
+fn category_pins(root: &Node, source: &str) -> Option<Vec<String>> {
+    let mut pins = Vec::new();
+    let mut stack = vec![root.clone()];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            K::SourceFile | K::Group => stack.extend(node.children()),
+            K::BooleanQuery => {
+                let children = node.children();
+                let clauses = children
+                    .iter()
+                    .filter(|c| !matches!(c.kind(), K::And | K::Or))
+                    .count();
+                // Only `AND` joins them: `a b` is `a OR b` by default.
+                let ands = children.iter().filter(|c| c.kind() == K::And).count();
+                if children.iter().any(|c| c.kind() == K::Or) || ands + 1 != clauses {
+                    continue;
+                }
+                stack.extend(children);
+            }
+            K::FieldQuery => {
+                let name = node
+                    .field()
+                    .and_then(|f| f.first_child())
+                    .filter(|t| t.kind() == K::Term)
+                    .map(|t| unescape(t.text(source)));
+                if name.as_deref() == Some("event.category") {
+                    pins.extend(exact_values(&node.query()?, source)?);
+                }
+            }
+            _ => {}
+        }
+    }
+    (!pins.is_empty()).then_some(pins)
+}
+
+/// `ecs_type_mismatch`, `ecs_unknown_field`, `ecs_unknown_value` and
+/// `ecs_unexpected_event_type` for a query (Elastic dialect) whose indices
+/// hold ECS documents. A query that does not parse gets none.
 pub fn ecs_diagnostics(source: &str) -> Vec<Diagnostic> {
     let tree = Tree::parse(source);
     if tree.has_error() {
@@ -443,12 +547,103 @@ pub fn ecs_diagnostics(source: &str) -> Vec<Diagnostic> {
         lines: &lines,
     };
     let mut out = Vec::new();
-    walk_with_ancestors(&tree.root(), |node, _| {
+    let root = tree.root();
+    // The `event.category` values the query pins, read when an `event.type`
+    // needs them.
+    let pins = OnceCell::new();
+    let mut values = opentide_ecs::ValueChecks::default();
+    walk_with_ancestors(&root, |node, ancestors| {
         if node.kind() == K::FieldQuery {
             check_field_query(node, cx, &mut out);
+            check_values(node, ancestors, cx, &pins, &root, &mut values, &mut out);
         }
     });
+    out.extend(values.finish());
     out
+}
+
+/// `ecs_unknown_value` for the terms of a field with ECS allowed values, and
+/// `ecs_unexpected_event_type` for an `event.type` the pinned categories do
+/// not expect. `query_string` matches a keyword exactly, so case counts.
+fn check_values(
+    node: &Node,
+    ancestors: &[Node],
+    cx: Cx<'_>,
+    pins: &OnceCell<Option<Vec<String>>>,
+    root: &Node,
+    values: &mut opentide_ecs::ValueChecks,
+    out: &mut Vec<Diagnostic>,
+) {
+    let source = cx.source;
+    let Some(name) = node
+        .field()
+        .and_then(|f| f.first_child())
+        .filter(|t| t.kind() == K::Term)
+        .map(|t| unescape(t.text(source)))
+    else {
+        return;
+    };
+    if opentide_ecs::field(&name).is_none_or(|f| f.allowed.is_empty()) {
+        return;
+    }
+    let Some(body) = node.query() else {
+        return;
+    };
+    let mut queries = Vec::new();
+    term_queries(&body, &mut queries);
+    for query in queries {
+        // A wildcard, a fuzzy term, a regexp or a range is no literal.
+        let (value, at) = match query.kind() {
+            K::TermQuery => {
+                let Some(term) = query.term().filter(|t| t.kind() == K::Term) else {
+                    continue;
+                };
+                if query.children().iter().any(|c| c.kind() == K::Fuzzy) {
+                    continue;
+                }
+                (unescape(term.text(source)), term)
+            }
+            K::PhraseQuery => {
+                let Some(phrase) = query.phrase() else {
+                    continue;
+                };
+                (phrase_text(&phrase, source), phrase)
+            }
+            _ => continue,
+        };
+        if values.check(&name, &value, false, || cx.range(at.span())) {
+            // A near miss of an allowed value is no value to hint.
+        } else if name == "event.type"
+            && !negated(ancestors)
+            && !query_negated(&query, node)
+            && let Some(pinned) = pins.get_or_init(|| category_pins(root, source))
+            && let Some(d) =
+                opentide_ecs::unexpected_event_type_diagnostic(pinned, &value, false, || {
+                    cx.range(at.span())
+                })
+        {
+            out.push(d);
+        }
+    }
+}
+
+/// Whether a clause of the `field:( ... )` group `field_query`, between it
+/// and `query`, negates `query`.
+fn query_negated(query: &Node, field_query: &Node) -> bool {
+    let mut node = query.parent();
+    while let Some(n) = node {
+        if n.range() == field_query.range() {
+            return false;
+        }
+        if n.kind() == K::ModifiedClause
+            && n.first_child()
+                .is_some_and(|m| matches!(m.kind(), K::Not | K::Prohibited))
+        {
+            return true;
+        }
+        node = n.parent();
+    }
+    false
 }
 
 fn check_field_query(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
@@ -709,5 +904,172 @@ mod tests {
         assert_eq!(d.len(), 1, "{d:?}");
         assert_eq!(d[0].code, codes::ECS_UNKNOWN_FIELD);
         assert_eq!(d[0].suggestion.as_deref(), Some("process.name"));
+    }
+
+    fn values_of(query: &str) -> Vec<Diagnostic> {
+        ecs_diagnostics(query)
+            .into_iter()
+            .filter(|d| {
+                d.code == opentide_core::codes::ECS_UNKNOWN_VALUE
+                    || d.code == opentide_core::codes::ECS_UNEXPECTED_EVENT_TYPE
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_near_miss_of_an_allowed_value_warns() {
+        let d = values_of("event.category:proces");
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].code, opentide_core::codes::ECS_UNKNOWN_VALUE);
+        assert_eq!(d[0].severity, opentide_core::Severity::Warning);
+        assert_eq!(d[0].suggestion.as_deref(), Some("process"));
+        assert_eq!(
+            (d[0].range.start.character, d[0].range.end.character),
+            (15, 21)
+        );
+        for query in [
+            "event.category:\"proces\"",
+            "event.category:Process",
+            "event.outcome:(success OR faliure)",
+            "NOT event.outcome:sucess",
+            "-event.outcome:sucess",
+            "host.name:a AND event.kind:alerts",
+            "event.category:process AND (event.type:strat OR event.type:end)",
+        ] {
+            let d = values_of(query);
+            assert_eq!(d.len(), 1, "{query}: {d:?}");
+            assert_eq!(
+                d[0].code,
+                opentide_core::codes::ECS_UNKNOWN_VALUE,
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn allowed_literals_and_other_forms_are_not_values() {
+        for query in [
+            "event.category:process AND event.outcome:(success OR failure)",
+            // Custom values, wildcards, fuzzy terms, regexps, ranges, `exists`.
+            "event.category:dns",
+            "event.category:proc*",
+            "event.category:proce?s",
+            "event.category:proces~",
+            "event.category:/proces/",
+            "event.category:[proces TO proces]",
+            "event.category:*",
+            "_exists_:event.category",
+            "process.name:proces",
+            "event.nope:proces",
+        ] {
+            assert!(
+                values_of(query).is_empty(),
+                "{query}: {:?}",
+                values_of(query)
+            );
+        }
+    }
+
+    #[test]
+    fn a_declared_field_is_not_checked_for_values() {
+        let _scope = opentide_core::datasets::scope_thread(Some(
+            opentide_core::datasets::DeclaredDatasets::from_visibility(
+                r#"
+[[logsources]]
+name = "logs-custom.*"
+description = "Custom."
+system = "elastic"
+
+[logsources.columns]
+"event.category" = { type = "keyword" }
+"event.type" = { type = "keyword" }
+"#,
+            )
+            .unwrap(),
+        ));
+        let query = "event.category:proces AND event.type:strat";
+        opentide_ecs::with_declared_fields(&["logs-custom.*"], || {
+            assert!(values_of(query).is_empty());
+            assert!(values_of("event.category:process AND event.type:connection").is_empty());
+        });
+        assert_eq!(values_of(query).len(), 2);
+    }
+
+    #[test]
+    fn an_event_type_the_pinned_category_does_not_expect_is_a_hint() {
+        let d = values_of("event.category:process AND event.type:connection");
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].code, opentide_core::codes::ECS_UNEXPECTED_EVENT_TYPE);
+        assert_eq!(d[0].severity, opentide_core::Severity::Hint);
+        assert_eq!(
+            (d[0].range.start.character, d[0].range.end.character),
+            (38, 48)
+        );
+        for query in [
+            "event.type:connection AND event.category:process",
+            "event.category:\"process\" AND event.type:\"connection\"",
+            "event.category:(process OR file) AND event.type:connection",
+            "event.category:process AND event.type:(start OR connection)",
+            "(event.category:process) AND (event.type:start OR event.type:connection)",
+            "(event.category:process AND host.name:a) AND event.type:connection",
+            "event.category:process AND host.name:a AND (event.type:connection AND NOT host.id:b)",
+            "event.category:process AND event.category:file AND event.type:connection",
+        ] {
+            let d = values_of(query);
+            assert_eq!(d.len(), 1, "{query}: {d:?}");
+            assert_eq!(
+                d[0].code,
+                opentide_core::codes::ECS_UNEXPECTED_EVENT_TYPE,
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_event_type_is_not_hinted_without_a_certain_pin() {
+        for query in [
+            "event.category:process AND event.type:start",
+            "event.category:(process OR network) AND event.type:connection",
+            "event.category:network AND event.type:connection",
+            // No pin: no category, an `OR`, space-joined clauses (`OR` by default),
+            // a `NOT`, a pattern, a custom category.
+            "event.type:connection",
+            "event.category:process OR event.type:connection",
+            "event.category:process event.type:connection",
+            "event.category:process AND host.name:a event.type:connection",
+            "NOT event.category:process AND event.type:connection",
+            "event.category:(NOT process) AND event.type:connection",
+            "event.category:(process AND NOT file) AND event.type:connection",
+            "event.category:(process AND file) AND event.type:connection",
+            "event.category:proc* AND event.type:connection",
+            "event.category:(process OR proc*) AND event.type:connection",
+            "event.category:dns AND event.type:connection",
+            "event.category:process AND NOT event.type:connection",
+            "event.category:process AND -event.type:connection",
+            "event.category:process AND event.type:(NOT connection)",
+            "event.category:process AND event.type:conn*",
+            "event.category:process AND event.type:[a TO z]",
+            // Not an ECS event type.
+            "event.category:process AND event.type:process_started",
+        ] {
+            let found = values_of(query);
+            assert!(
+                found
+                    .iter()
+                    .all(|d| d.code != opentide_core::codes::ECS_UNEXPECTED_EVENT_TYPE),
+                "{query}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn both_spellings_of_a_value_are_a_known_difference() {
+        for query in [
+            "event.outcome:(success OR Success)",
+            "event.outcome:Success AND event.outcome:success",
+        ] {
+            assert!(values_of(query).is_empty(), "{query}");
+        }
+        assert_eq!(values_of("event.outcome:Success").len(), 1);
     }
 }

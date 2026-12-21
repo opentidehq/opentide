@@ -48,27 +48,21 @@
 //! words is taken as given (`docs/internal/proofs.md`).
 
 use std::cmp::Ordering;
-use std::str::Chars;
 
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::{compare, lex, total_key};
 #[cfg(verus_keep_ghost)]
 use vstd::multiset::Multiset;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::iter::IteratorSpec;
 
-verus! {
-
 /// The most edits a candidate may be from a value of `len` characters and
 /// still be suggested: a third of the length, at least one.
-pub fn max_edits(len: usize) -> (r: usize)
-    ensures
-        r >= 1,
-        r == (if len < 3 { 3 } else { len }) / 3,
-{
+#[verus_spec(r => ensures r >= 1, r == (if len < 3 { 3 } else { len }) / 3)]
+pub fn max_edits(len: usize) -> usize {
     len.max(3) / 3
 }
-
-} // verus!
 
 /// `value` without case, whitespace, `-` or `_`: two spellings that fold to
 /// the same string are the same word.
@@ -290,15 +284,654 @@ fn words<'s>(a: &'s str, b: &'s str) -> (&'s str, &'s str) {
     (&a[start..a.len() - end], &b[start..b.len() - end])
 }
 
+/// `strsim::osa_distance`: the optimal string alignment distance, counted in
+/// characters.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r as int == osa(a@, b@))]
+fn osa_distance(a: &str, b: &str) -> usize {
+    strsim::osa_distance(a, b)
+}
+
+/// `a` and `b` after the prefix they share.
+#[verus_spec(r =>
+    ensures
+        r.0@ == a@.skip(prefix_len(a@, b@) as int),
+        r.1@ == b@.skip(prefix_len(a@, b@) as int),
+)]
+fn skip_prefix<'s>(a: &'s str, b: &'s str) -> (&'s str, &'s str) {
+    let mut left = a.chars();
+    let mut right = b.chars();
+    proof_decl! { let ghost mut p = Seq::<char>::empty(); }
+    proof! { assert(a@ == p + left.remaining()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            a@ == p + left.remaining(),
+            b@ == p + right.remaining(),
+            prefix_len(a@, b@) == p.len() + prefix_len(left.remaining(), right.remaining()),
+        decreases left.remaining().len(),
+    ))]
+    loop {
+        let (rx, ry) = (left.as_str(), right.as_str());
+        proof_decl! { let ghost (before_x, before_y) = (left.remaining(), right.remaining()); }
+        match (left.next(), right.next()) {
+            (Some(one), Some(other)) => {
+                if one != other {
+                    proof! { assert(prefix_len(before_x, before_y) == 0); }
+                    proof! { assert(a@.skip(p.len() as int) =~= rx@); }
+                    proof! { assert(b@.skip(p.len() as int) =~= ry@); }
+                    return (rx, ry);
+                }
+                proof! {
+                    assert(before_x =~= seq![one] + left.remaining());
+                    assert(before_y =~= seq![one] + right.remaining());
+                    assert(before_x.drop_first() =~= left.remaining());
+                    assert(before_y.drop_first() =~= right.remaining());
+                    assert(p + before_x =~= p.push(one) + left.remaining());
+                    assert(p + before_y =~= p.push(one) + right.remaining());
+                    p = p.push(one);
+                };
+            }
+            _ => {
+                proof! { assert(prefix_len(before_x, before_y) == 0); }
+                proof! { assert(a@.skip(p.len() as int) =~= rx@); }
+                proof! { assert(b@.skip(p.len() as int) =~= ry@); }
+                return (rx, ry);
+            }
+        }
+    }
+}
+
+/// `a` and `b` before the suffix they share.
+#[verus_spec(r =>
+    ensures
+        r.0@ == a@.take(a@.len() - suffix_len(a@, b@)),
+        r.1@ == b@.take(b@.len() - suffix_len(a@, b@)),
+)]
+fn skip_suffix<'s>(a: &'s str, b: &'s str) -> (&'s str, &'s str) {
+    let mut left = a.chars();
+    let mut right = b.chars();
+    proof_decl! { let ghost mut s = Seq::<char>::empty(); }
+    proof! { assert(a@ == left.remaining() + s); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            a@ == left.remaining() + s,
+            b@ == right.remaining() + s,
+            suffix_len(a@, b@) == s.len() + suffix_len(left.remaining(), right.remaining()),
+        decreases left.remaining().len(),
+    ))]
+    loop {
+        let (rx, ry) = (left.as_str(), right.as_str());
+        proof_decl! { let ghost (before_x, before_y) = (left.remaining(), right.remaining()); }
+        match (left.next_back(), right.next_back()) {
+            (Some(one), Some(other)) => {
+                if one != other {
+                    proof! { assert(suffix_len(before_x, before_y) == 0); }
+                    proof! { assert(a@.take(a@.len() - s.len()) =~= rx@); }
+                    proof! { assert(b@.take(b@.len() - s.len()) =~= ry@); }
+                    return (rx, ry);
+                }
+                proof! {
+                    assert(before_x =~= left.remaining().push(one));
+                    assert(before_y =~= right.remaining().push(one));
+                    assert(before_x.drop_last() =~= left.remaining());
+                    assert(before_y.drop_last() =~= right.remaining());
+                    assert(before_x + s =~= left.remaining() + (seq![one] + s));
+                    assert(before_y + s =~= right.remaining() + (seq![one] + s));
+                    s = seq![one] + s;
+                };
+            }
+            _ => {
+                proof! { assert(suffix_len(before_x, before_y) == 0); }
+                proof! { assert(a@.take(a@.len() - s.len()) =~= rx@); }
+                proof! { assert(b@.take(b@.len() - s.len()) =~= ry@); }
+                return (rx, ry);
+            }
+        }
+    }
+}
+
+/// What is left of `a` and `b` once the prefix and the suffix they share are
+/// set aside: the part an edit has to change.
+#[verus_spec(r => ensures (r.0@, r.1@) == mid(a@, b@), ends(a@, b@, r.0@, r.1@))]
+fn middles<'s>(a: &'s str, b: &'s str) -> (&'s str, &'s str) {
+    let (after_a, after_b) = skip_prefix(a, b);
+    let r = skip_suffix(after_a, after_b);
+    proof! {
+        lemma_mid(a@, b@);
+    }
+    r
+}
+
+/// The number of characters of `s`.
+#[verus_spec(r => ensures r == s@.len())]
+fn char_count(s: &str) -> usize {
+    let mut chars = s.chars();
+    let mut count = 0usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            count + chars.remaining().len() == s@.len(),
+            s@.len() <= s.len(),
+        ensures
+            count == s@.len(),
+        decreases chars.remaining().len(),
+    ))]
+    #[expect(
+        clippy::while_let_loop,
+        reason = "Verus has no `while let`: the loop carries its invariants"
+    )]
+    loop {
+        match chars.next() {
+            Some(_) => count += 1,
+            None => break,
+        }
+    }
+    count
+}
+
+/// `max_edits` of the whole words of `value` and `other` that hold their
+/// middles (`words`).
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r as int == word_limit(value@, other@))]
+fn word_bound(value: &str, other: &str) -> usize {
+    let (wa, wb) = words(value, other);
+    max_edits(wa.chars().count().max(wb.chars().count()))
+}
+
+/// The distance between `value` and `other` (lower-cased spellings), when it
+/// is within the bound: the optimal string alignment distance between their
+/// middles, `None` past `screen_bound`. The cheap cuts come first (the
+/// difference in length, the bag distance), and each only drops a candidate
+/// whose distance is past the bound (`lemma_osa_gap`, `lemma_bag_cut`).
+#[verus_spec(r =>
+    requires
+        value_len == value@.len(),
+        other_len == other@.len(),
+        value_bag matches Some(bag) ==> bag.wf() && bag.spelling@ == value@,
+    ensures
+        r is None ==> osa(mid(value@, other@).0, mid(value@, other@).1) > screen_bound(
+            value@,
+            other@,
+            edits as int,
+        ),
+        r matches Some(d) ==> d == osa(mid(value@, other@).0, mid(value@, other@).1) && d
+            <= screen_bound(value@, other@, edits as int),
+)]
+fn screen(
+    value: &str,
+    value_len: usize,
+    value_bag: Option<&Bag>,
+    other: &str,
+    other_len: usize,
+    edits: usize,
+) -> Option<usize> {
+    proof_decl! { let ghost (ma, mb) = mid(value@, other@); }
+    proof! {
+        lemma_mid(value@, other@);
+        lemma_bag_cut(value@, other@, ma, mb);
+        lemma_osa_gap(ma, mb);
+        let (p, s) = choose|p: Seq<char>, s: Seq<char>| value@ == p + ma + s && other@ == p + mb
+            + s;
+        assert(value@.len() == p.len() + ma.len() + s.len());
+        assert(other@.len() == p.len() + mb.len() + s.len());
+    }
+    // The distance is at least the difference in length: skip the rest.
+    #[expect(
+        clippy::manual_abs_diff,
+        reason = "vstd has no specification of `abs_diff`"
+    )]
+    let gap = if value_len >= other_len {
+        value_len - other_len
+    } else {
+        other_len - value_len
+    };
+    if gap > edits {
+        return None;
+    }
+    // Nor fewer than the characters one has that the other lacks, the same
+    // over the whole spellings as over what lies between their shared prefix
+    // and suffix: measured first, as most candidates of a near length stop
+    // here, before the distance (most of what an unknown name cost).
+    let bag = match value_bag {
+        Some(counted) => counted.distance(other),
+        None => bag_distance(value, other),
+    };
+    let past_edits = match bag {
+        Some(d) => d > edits,
+        None => false,
+    };
+    if past_edits {
+        return None;
+    }
+    // A common prefix and suffix cost no edit: measure what lies between,
+    // against a third of the words it falls in.
+    let (a, b) = middles(value, other);
+    let words = word_bound(value, other);
+    let bound = if edits <= words { edits } else { words };
+    let (len_a, len_b) = (char_count(a), char_count(b));
+    #[expect(
+        clippy::manual_abs_diff,
+        reason = "vstd has no specification of `abs_diff`"
+    )]
+    let middle_gap = if len_a >= len_b {
+        len_a - len_b
+    } else {
+        len_b - len_a
+    };
+    if middle_gap > bound {
+        return None;
+    }
+    let past_bound = match bag {
+        Some(d) => d > bound,
+        None => false,
+    };
+    if past_bound {
+        return None;
+    }
+    #[cfg(test)]
+    tests::DISTANCES.with(|n| n.set(n.get() + 1));
+    let distance = osa_distance(a, b);
+    if distance > bound {
+        return None;
+    }
+    Some(distance)
+}
+
+/// The distance between the middles of `value` and `other`, with no bound:
+/// for a candidate that is the same word.
+#[verus_spec(r => ensures r == osa(mid(value@, other@).0, mid(value@, other@).1))]
+fn measure(value: &str, other: &str) -> usize {
+    let (a, b) = middles(value, other);
+    #[cfg(test)]
+    tests::DISTANCES.with(|n| n.set(n.get() + 1));
+    osa_distance(a, b)
+}
+
+/// `counts` with each ASCII character of `a` counted once more: a count
+/// past `u32::MAX` included, as a count is as wide as a spelling's length.
+#[verus_spec(
+    requires
+        a.is_ascii(),
+        forall|k: int| 0 <= k < 128 ==> old(counts)@[k] + a@.len() <= usize::MAX,
+    ensures
+        forall|c: char|
+            c <= '\u{7f}' ==> final(counts)@[c as int] == old(counts)@[c as int] + #[trigger] a@.to_multiset().count(
+                c,
+            ),
+)]
+fn add_letters(counts: &mut [usize; 128], a: &str) {
+    proof_decl! { let ghost start = counts@; }
+    let bytes = a.as_bytes();
+    proof! {
+        vstd::string::is_ascii_spec_bytes(a);
+    }
+    let mut at = 0;
+    proof! {
+        lemma_none_counted(a@);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= bytes@.len() == a@.len(),
+            bytes@ == Seq::new(a@.len(), |k: int| a@[k] as u8),
+            vstd::utf8::is_ascii_chars(a@),
+            forall|k: int| 0 <= k < 128 ==> start[k] + a@.len() <= usize::MAX,
+            counts@.len() == 128,
+            forall|c: char|
+                c <= '\u{7f}' ==> counts@[c as int] == start[c as int] + #[trigger] a@.take(
+                    at as int,
+                ).to_multiset().count(c),
+        decreases bytes.len() - at,
+    ))]
+    while at < bytes.len() {
+        let slot = usize::from(bytes[at]);
+        proof! {
+            broadcast use vstd::multiset::group_multiset_axioms,
+                vstd::multiset::group_multiset_properties, vstd::seq_lib::group_to_multiset_ensures;
+
+            let c = a@[at as int];
+            assert(a@.take(at + 1) =~= a@.take(at as int).push(c));
+            assert(slot == c as int);
+            lemma_count_le(a@.take(at as int), c);
+            assert(counts@[c as int] == start[c as int] + a@.take(at as int).to_multiset().count(c));
+        }
+        counts[slot] += 1;
+        at += 1;
+        proof! {
+            broadcast use vstd::multiset::group_multiset_axioms,
+                vstd::multiset::group_multiset_properties, vstd::seq_lib::group_to_multiset_ensures;
+
+            assert(a@.take(at as int) =~= a@.take(at - 1).push(a@[at - 1]));
+        };
+    }
+    proof! { assert(a@.take(at as int) =~= a@); }
+}
+
+/// The characters `a` has that `b` lacks, or the reverse, whichever is more,
+/// counting repeats: a lower bound of the edit distance, Levenshtein's or
+/// the optimal string alignment's (an insertion or a deletion changes it by
+/// one, a substitution by at most one, a transposition not at all), and far
+/// cheaper to measure. `None` when either is not ASCII.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        r is Some <==> a.is_ascii() && b.is_ascii(),
+        r matches Some(d) ==> d as int == bag(a@, b@),
+)]
+pub fn bag_distance(a: &str, b: &str) -> Option<usize> {
+    if !a.is_ascii() || !b.is_ascii() {
+        return None;
+    }
+    #[cfg(test)]
+    tests::VALUES_COUNTED.with(|n| n.set(n.get() + 1));
+    // The characters both share, counting repeats: `a` has `a.len() -
+    // shared` the other lacks, and `b` has `b.len() - shared`. One pass over
+    // each spelling, where summing all 128 counts cost more than the
+    // spellings themselves on the short names it measures (ADR 0014). A
+    // count is a `usize`, as no spelling holds more bytes than that.
+    let (bytes_a, bytes_b) = (a.as_bytes(), b.as_bytes());
+    proof! {
+        vstd::string::is_ascii_spec_bytes(a);
+        vstd::string::is_ascii_spec_bytes(b);
+        assert(bytes_a@.len() == a@.len());
+        assert(bytes_b@.len() == b@.len());
+    }
+    proof_decl! { let ghost (am, bs) = (a@.to_multiset(), b@); }
+    let len_a = bytes_a.len();
+    let mut counts = [0usize; 128];
+    proof! { assert(counts@ =~= Seq::new(128, |k: int| 0usize)); }
+    add_letters(&mut counts, a);
+    proof! { assert(counted(counts@, am)); }
+    let mut shared = 0usize;
+    let mut at = 0;
+    proof! {
+        broadcast use vstd::multiset::group_multiset_axioms,
+            vstd::multiset::group_multiset_properties, vstd::seq_lib::group_to_multiset_ensures;
+
+        assert(bs.take(0) =~= Seq::<char>::empty());
+        assert forall|c: char| c <= '\u{7f}' implies counts@[c as int] + #[trigger] am.intersection_with(
+            bs.take(0).to_multiset(),
+        ).count(c) == am.count(c) by {
+            assert(am.intersection_with(bs.take(0).to_multiset()).count(c) == 0);
+        }
+        lemma_shared_bounded(am, bs.take(0).to_multiset());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= bytes_b@.len() == bs.len(),
+            bs == b@,
+            bytes_b@ == Seq::new(bs.len(), |k: int| bs[k] as u8),
+            vstd::utf8::is_ascii_chars(bs),
+            left_over(counts@, am, bs.take(at as int).to_multiset()),
+            shared == shared_len(am, bs.take(at as int).to_multiset()),
+        decreases bytes_b.len() - at,
+    ))]
+    while at < bytes_b.len() {
+        let byte = bytes_b[at];
+        let slot = usize::from(byte);
+        proof_decl! { let ghost c = bs[at as int]; }
+        proof_decl! { let ghost n = bs.take(at as int).to_multiset(); }
+        proof! {
+            broadcast use vstd::multiset::group_multiset_axioms,
+                vstd::multiset::group_multiset_properties, vstd::seq_lib::group_to_multiset_ensures;
+
+            assert(bs.take(at + 1) =~= bs.take(at as int).push(c));
+            assert(slot == c as int);
+            assert(counts@[c as int] + am.intersection_with(n).count(c) == am.count(c));
+            lemma_shared_bounded(am, n);
+        }
+        if counts[slot] > 0 {
+            counts[slot] -= 1;
+            shared += 1;
+            proof! {
+                broadcast use vstd::multiset::group_multiset_axioms,
+                    vstd::multiset::group_multiset_properties;
+
+                assert(am.intersection_with(n.insert(c)) =~= am.intersection_with(n).insert(c));
+            };
+        } else {
+            proof! {
+                broadcast use vstd::multiset::group_multiset_axioms,
+                    vstd::multiset::group_multiset_properties;
+
+                assert(am.intersection_with(n.insert(c)) =~= am.intersection_with(n));
+            };
+        }
+        at += 1;
+    }
+    proof! {
+        assert(bs.take(at as int) =~= bs);
+        lemma_shared_bounded(am, bs.to_multiset());
+        vstd::seq_lib::to_multiset_len(bs);
+    }
+    let longer = if len_a >= bytes_b.len() {
+        len_a
+    } else {
+        bytes_b.len()
+    };
+    Some(longer - shared)
+}
+
+/// One spelling's letters, counted once, for its [`bag_distance`] to many
+/// others: each measure copies the 128 counts instead of counting the
+/// spelling again. `None` for a spelling that is not ASCII, or too long for
+/// a count to fit a byte.
+#[verus_verify]
+struct Bag {
+    counts: [u8; 128],
+    len: usize,
+    /// The spelling counted (ghost: the proofs read it).
+    #[cfg(verus_keep_ghost_body)]
+    spelling: Ghost<Seq<char>>,
+}
+
+#[verus_verify]
+impl Bag {
+    #[verus_spec(r =>
+        ensures
+            r is Some <==> a.is_ascii() && a@.len() <= 255,
+            r matches Some(bag) ==> bag.wf() && bag.spelling@ == a@,
+    )]
+    fn new(a: &str) -> Option<Self> {
+        let bytes = a.as_bytes();
+        proof! {
+            vstd::string::is_ascii_spec_bytes(a);
+        }
+        if !a.is_ascii() || bytes.len() > usize::from(u8::MAX) {
+            return None;
+        }
+        #[cfg(test)]
+        tests::VALUES_COUNTED.with(|n| n.set(n.get() + 1));
+        let mut counts = [0u8; 128];
+        proof! { assert(counts@ =~= Seq::new(128, |k: int| 0u8)); }
+        proof! { assert(a@.len() <= 255); }
+        let mut at = 0;
+        proof! {
+            lemma_none_counted(a@);
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                at <= bytes@.len() == a@.len() <= 255,
+                bytes@ == Seq::new(a@.len(), |k: int| a@[k] as u8),
+                vstd::utf8::is_ascii_chars(a@),
+                counts@.len() == 128,
+                forall|c: char|
+                    c <= '\u{7f}' ==> counts@[c as int] as int == #[trigger] a@.take(
+                        at as int,
+                    ).to_multiset().count(c),
+            decreases bytes.len() - at,
+        ))]
+        while at < bytes.len() {
+            let byte = bytes[at];
+            let slot = usize::from(byte);
+            proof! {
+                broadcast use vstd::multiset::group_multiset_axioms,
+                    vstd::multiset::group_multiset_properties,
+                    vstd::seq_lib::group_to_multiset_ensures;
+
+                let c = a@[at as int];
+                assert(a@.take(at + 1) =~= a@.take(at as int).push(c));
+                assert(slot == c as int);
+                lemma_count_le(a@.take(at as int), c);
+            }
+            counts[slot] += 1;
+            at += 1;
+            proof! {
+                broadcast use vstd::multiset::group_multiset_axioms,
+                    vstd::multiset::group_multiset_properties,
+                    vstd::seq_lib::group_to_multiset_ensures;
+
+                assert(a@.take(at as int) =~= a@.take(at - 1).push(a@[at - 1]));
+            };
+        }
+        proof! { assert(a@.take(at as int) =~= a@); }
+        Some(
+            #[cfg_attr(verus_keep_ghost, verus_spec(with spelling: Ghost(a@)))]
+            Self {
+                counts,
+                len: a.len(),
+            },
+        )
+    }
+
+    /// [`bag_distance`] from this spelling to `b`.
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+        ensures
+            r is Some <==> b.is_ascii(),
+            r matches Some(d) ==> d as int == bag(self.spelling@, b@),
+    )]
+    fn distance(&self, b: &str) -> Option<usize> {
+        if !b.is_ascii() {
+            return None;
+        }
+        let y = b.as_bytes();
+        proof! {
+            vstd::string::is_ascii_spec_bytes(b);
+        }
+        proof_decl! { let ghost (am, bs) = (self.spelling@.to_multiset(), b@); }
+        let mut counts = self.counts;
+        let mut shared = 0usize;
+        let mut at = 0;
+        proof! {
+            broadcast use vstd::multiset::group_multiset_axioms,
+                vstd::multiset::group_multiset_properties, vstd::seq_lib::group_to_multiset_ensures;
+
+            assert(bs.take(0) =~= Seq::<char>::empty());
+            assert forall|c: char| c <= '\u{7f}' implies counts@[c as int] as int
+                + #[trigger] am.intersection_with(bs.take(0).to_multiset()).count(c) == am.count(c) by {
+                assert(am.intersection_with(bs.take(0).to_multiset()).count(c) == 0);
+            }
+            lemma_shared_bounded(am, bs.take(0).to_multiset());
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                at <= y@.len() == bs.len(),
+                bs == b@,
+                y@ == Seq::new(bs.len(), |k: int| bs[k] as u8),
+                vstd::utf8::is_ascii_chars(bs),
+                counts@.len() == 128,
+                forall|c: char|
+                    c <= '\u{7f}' ==> counts@[c as int] as int + #[trigger] am.intersection_with(
+                        bs.take(at as int).to_multiset(),
+                    ).count(c) == am.count(c),
+                shared == shared_len(am, bs.take(at as int).to_multiset()),
+            decreases y.len() - at,
+        ))]
+        while at < y.len() {
+            let byte = y[at];
+            let slot = usize::from(byte);
+            proof_decl! { let ghost c = bs[at as int]; }
+            proof_decl! { let ghost n = bs.take(at as int).to_multiset(); }
+            proof! {
+                broadcast use vstd::multiset::group_multiset_axioms,
+                    vstd::multiset::group_multiset_properties,
+                    vstd::seq_lib::group_to_multiset_ensures;
+
+                assert(bs.take(at + 1) =~= bs.take(at as int).push(c));
+                assert(slot == c as int);
+                assert(counts@[c as int] + am.intersection_with(n).count(c) == am.count(c));
+                lemma_shared_bounded(am, n);
+            }
+            if counts[slot] > 0 {
+                counts[slot] -= 1;
+                shared += 1;
+                proof! {
+                    broadcast use vstd::multiset::group_multiset_axioms,
+                        vstd::multiset::group_multiset_properties;
+
+                    assert(am.intersection_with(n.insert(c)) =~= am.intersection_with(n).insert(c));
+                };
+            } else {
+                proof! {
+                    broadcast use vstd::multiset::group_multiset_axioms,
+                        vstd::multiset::group_multiset_properties;
+
+                    assert(am.intersection_with(n.insert(c)) =~= am.intersection_with(n));
+                };
+            }
+            at += 1;
+        }
+        proof! {
+            assert(bs.take(at as int) =~= bs);
+            lemma_shared_bounded(am, bs.to_multiset());
+            vstd::seq_lib::to_multiset_len(bs);
+        }
+        let longer = if self.len >= y.len() {
+            self.len
+        } else {
+            y.len()
+        };
+        Some(longer - shared)
+    }
+}
+
+#[verus_verify]
+struct Scored<'a> {
+    candidate: &'a str,
+    index: usize,
+    same_word: bool,
+    distance: usize,
+    prefix: f64,
+}
+
+#[verus_verify]
+impl Scored<'_> {
+    #[verus_spec(r => ensures r == order_spec(*a, *b))]
+    fn order(a: &Self, b: &Self) -> Ordering {
+        if a.same_word != b.same_word {
+            return if a.same_word {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+        }
+        if a.distance != b.distance {
+            return if a.distance < b.distance {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+        }
+        match b.prefix.total_cmp(&a.prefix) {
+            Ordering::Equal => a.candidate.cmp(b.candidate),
+            other => other,
+        }
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 // ---------------------------------------------------------------------------
 // The edit distance and its lower bound (#2609)
 // ---------------------------------------------------------------------------
-
 /// The smaller of `m` and `n`.
 pub open spec fn least(m: int, n: int) -> int {
-    if m <= n { m } else { n }
+    if m <= n {
+        m
+    } else {
+        n
+    }
 }
 
 /// The optimal string alignment distance from `a` to `b`, as `strsim`'s
@@ -318,10 +951,14 @@ pub open spec fn osa(a: Seq<char>, b: Seq<char>) -> int
         let y = b.drop_last();
         let edit = least(
             least(osa(x, b) + 1, osa(a, y) + 1),
-            osa(x, y) + if a.last() == b.last() { 0int } else { 1int },
+            osa(x, y) + if a.last() == b.last() {
+                0int
+            } else {
+                1int
+            },
         );
-        if a.len() >= 2 && b.len() >= 2 && a.last() != b.last() && a.last() == y.last()
-            && x.last() == b.last() {
+        if a.len() >= 2 && b.len() >= 2 && a.last() != b.last() && a.last() == y.last() && x.last()
+            == b.last() {
             least(edit, osa(x.drop_last(), y.drop_last()) + 1)
         } else {
             edit
@@ -337,10 +974,11 @@ pub open spec fn shared_len(m: Multiset<char>, n: Multiset<char>) -> int {
 /// The bag distance from `a` to `b`: the characters one has that the other
 /// lacks, counting repeats, whichever of the two counts is more.
 pub open spec fn bag(a: Seq<char>, b: Seq<char>) -> int {
-    (if a.len() >= b.len() { a.len() as int } else { b.len() as int }) - shared_len(
-        a.to_multiset(),
-        b.to_multiset(),
-    )
+    (if a.len() >= b.len() {
+        a.len() as int
+    } else {
+        b.len() as int
+    }) - shared_len(a.to_multiset(), b.to_multiset())
 }
 
 /// `x` and `y` are what is left of `a` and `b` around a prefix and a suffix
@@ -402,7 +1040,10 @@ proof fn lemma_shared_both(m: Multiset<char>, n: Multiset<char>, c: char)
     let i = m.intersection_with(n);
     let j = m.insert(c).intersection_with(n.insert(c));
     assert forall|v: char| #[trigger] j.count(v) == i.insert(c).count(v) by {
-        assert(j.count(v) == vstd::math::min(m.insert(c).count(v) as int, n.insert(c).count(v) as int));
+        assert(j.count(v) == vstd::math::min(
+            m.insert(c).count(v) as int,
+            n.insert(c).count(v) as int,
+        ));
         assert(i.count(v) == vstd::math::min(m.count(v) as int, n.count(v) as int));
     }
     assert(j =~= i.insert(c));
@@ -466,8 +1107,11 @@ pub proof fn lemma_bag_le_osa(a: Seq<char>, b: Seq<char>)
         lemma_shared_both(x2m, y2m, u);
         lemma_shared_both(x2m.insert(u), y2m.insert(u), v);
         assert(bm =~= y2m.insert(u).insert(v)) by {
-            broadcast use vstd::multiset::group_multiset_axioms,
-                vstd::multiset::group_multiset_properties;
+            broadcast use
+                vstd::multiset::group_multiset_axioms,
+                vstd::multiset::group_multiset_properties,
+            ;
+
         }
     }
 }
@@ -477,8 +1121,11 @@ pub proof fn lemma_bag_ends(p: Seq<char>, x: Seq<char>, y: Seq<char>, s: Seq<cha
     ensures
         bag(p + x + s, p + y + s) == bag(x, y),
 {
-    broadcast use vstd::multiset::group_multiset_axioms, vstd::multiset::group_multiset_properties,
-        vstd::seq_lib::group_to_multiset_ensures;
+    broadcast use
+        vstd::multiset::group_multiset_axioms,
+        vstd::multiset::group_multiset_properties,
+        vstd::seq_lib::group_to_multiset_ensures,
+    ;
 
     let (pm, xm, ym, sm) = (p.to_multiset(), x.to_multiset(), y.to_multiset(), s.to_multiset());
     vstd::seq_lib::lemma_multiset_commutative(p, x);
@@ -511,25 +1158,6 @@ pub proof fn lemma_bag_cut(value: Seq<char>, other: Seq<char>, a: Seq<char>, b: 
     let (p, s) = choose|p: Seq<char>, s: Seq<char>| value == p + a + s && other == p + b + s;
     lemma_bag_ends(p, a, b, s);
     lemma_bag_le_osa(a, b);
-}
-
-/// `strsim::osa_distance`: the optimal string alignment distance, counted in
-/// characters.
-#[verifier::external_body]
-fn osa_distance(a: &str, b: &str) -> (r: usize)
-    ensures
-        r as int == osa(a@, b@),
-{
-    strsim::osa_distance(a, b)
-}
-
-/// What `chars` has not read yet (`Chars::as_str`).
-#[verifier::external_body]
-pub(crate) fn rest<'s>(chars: &Chars<'s>) -> (r: &'s str)
-    ensures
-        r@ == chars.remaining(),
-{
-    chars.as_str()
 }
 
 /// How many characters `a` and `b` share at their start.
@@ -631,254 +1259,14 @@ proof fn lemma_osa_gap(a: Seq<char>, b: Seq<char>)
     }
 }
 
-/// `a` and `b` after the prefix they share.
-fn skip_prefix<'s>(a: &'s str, b: &'s str) -> (r: (&'s str, &'s str))
-    ensures
-        r.0@ == a@.skip(prefix_len(a@, b@) as int),
-        r.1@ == b@.skip(prefix_len(a@, b@) as int),
-{
-    let mut left = a.chars();
-    let mut right = b.chars();
-    let ghost mut p = Seq::<char>::empty();
-    assert(a@ == p + left.remaining());
-    loop
-        invariant
-            a@ == p + left.remaining(),
-            b@ == p + right.remaining(),
-            prefix_len(a@, b@) == p.len() + prefix_len(left.remaining(), right.remaining()),
-        decreases left.remaining().len(),
-    {
-        let (rx, ry) = (rest(&left), rest(&right));
-        let ghost (before_x, before_y) = (left.remaining(), right.remaining());
-        match (left.next(), right.next()) {
-            (Some(one), Some(other)) => {
-                if one != other {
-                    assert(prefix_len(before_x, before_y) == 0);
-                    assert(a@.skip(p.len() as int) =~= rx@);
-                    assert(b@.skip(p.len() as int) =~= ry@);
-                    return (rx, ry);
-                }
-                proof {
-                    assert(before_x =~= seq![one] + left.remaining());
-                    assert(before_y =~= seq![one] + right.remaining());
-                    assert(before_x.drop_first() =~= left.remaining());
-                    assert(before_y.drop_first() =~= right.remaining());
-                    assert(p + before_x =~= p.push(one) + left.remaining());
-                    assert(p + before_y =~= p.push(one) + right.remaining());
-                    p = p.push(one);
-                };
-            },
-            _ => {
-                assert(prefix_len(before_x, before_y) == 0);
-                assert(a@.skip(p.len() as int) =~= rx@);
-                assert(b@.skip(p.len() as int) =~= ry@);
-                return (rx, ry);
-            },
-        }
-    }
-}
-
-/// `a` and `b` before the suffix they share.
-fn skip_suffix<'s>(a: &'s str, b: &'s str) -> (r: (&'s str, &'s str))
-    ensures
-        r.0@ == a@.take(a@.len() - suffix_len(a@, b@)),
-        r.1@ == b@.take(b@.len() - suffix_len(a@, b@)),
-{
-    let mut left = a.chars();
-    let mut right = b.chars();
-    let ghost mut s = Seq::<char>::empty();
-    assert(a@ == left.remaining() + s);
-    loop
-        invariant
-            a@ == left.remaining() + s,
-            b@ == right.remaining() + s,
-            suffix_len(a@, b@) == s.len() + suffix_len(left.remaining(), right.remaining()),
-        decreases left.remaining().len(),
-    {
-        let (rx, ry) = (rest(&left), rest(&right));
-        let ghost (before_x, before_y) = (left.remaining(), right.remaining());
-        match (left.next_back(), right.next_back()) {
-            (Some(one), Some(other)) => {
-                if one != other {
-                    assert(suffix_len(before_x, before_y) == 0);
-                    assert(a@.take(a@.len() - s.len()) =~= rx@);
-                    assert(b@.take(b@.len() - s.len()) =~= ry@);
-                    return (rx, ry);
-                }
-                proof {
-                    assert(before_x =~= left.remaining().push(one));
-                    assert(before_y =~= right.remaining().push(one));
-                    assert(before_x.drop_last() =~= left.remaining());
-                    assert(before_y.drop_last() =~= right.remaining());
-                    assert(before_x + s =~= left.remaining() + (seq![one] + s));
-                    assert(before_y + s =~= right.remaining() + (seq![one] + s));
-                    s = seq![one] + s;
-                };
-            },
-            _ => {
-                assert(suffix_len(before_x, before_y) == 0);
-                assert(a@.take(a@.len() - s.len()) =~= rx@);
-                assert(b@.take(b@.len() - s.len()) =~= ry@);
-                return (rx, ry);
-            },
-        }
-    }
-}
-
-/// What is left of `a` and `b` once the prefix and the suffix they share are
-/// set aside: the part an edit has to change.
-fn middles<'s>(a: &'s str, b: &'s str) -> (r: (&'s str, &'s str))
-    ensures
-        (r.0@, r.1@) == mid(a@, b@),
-        ends(a@, b@, r.0@, r.1@),
-{
-    let (after_a, after_b) = skip_prefix(a, b);
-    let r = skip_suffix(after_a, after_b);
-    proof {
-        lemma_mid(a@, b@);
-    }
-    r
-}
-
-/// The number of characters of `s`.
-fn char_count(s: &str) -> (r: usize)
-    ensures
-        r == s@.len(),
-{
-    let mut chars = s.chars();
-    let mut count = 0usize;
-    #[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
-    loop
-        invariant
-            count + chars.remaining().len() == s@.len(),
-            s@.len() <= s.len(),
-        ensures
-            count == s@.len(),
-        decreases chars.remaining().len(),
-    {
-        match chars.next() {
-            Some(_) => count += 1,
-            None => break,
-        }
-    }
-    count
-}
-
 /// The bound a typo in the words holding the middles may take
 /// (`max_edits` of the longer of those words, `words`); not proved.
 pub uninterp spec fn word_limit(value: Seq<char>, other: Seq<char>) -> int;
-
-/// `max_edits` of the whole words of `value` and `other` that hold their
-/// middles (`words`).
-#[verifier::external_body]
-fn word_bound(value: &str, other: &str) -> (r: usize)
-    ensures
-        r as int == word_limit(value@, other@),
-{
-    let (wa, wb) = words(value, other);
-    max_edits(wa.chars().count().max(wb.chars().count()))
-}
 
 /// The bound `screen` measures the middles of `value` and `other` against:
 /// `edits`, and no more than a third of the words they fall in.
 pub open spec fn screen_bound(value: Seq<char>, other: Seq<char>, edits: int) -> int {
     least(edits, word_limit(value, other))
-}
-
-/// The distance between `value` and `other` (lower-cased spellings), when it
-/// is within the bound: the optimal string alignment distance between their
-/// middles, `None` past `screen_bound`. The cheap cuts come first (the
-/// difference in length, the bag distance), and each only drops a candidate
-/// whose distance is past the bound (`lemma_osa_gap`, `lemma_bag_cut`).
-fn screen(
-    value: &str,
-    value_len: usize,
-    value_bag: Option<&Bag>,
-    other: &str,
-    other_len: usize,
-    edits: usize,
-) -> (r: Option<usize>)
-    requires
-        value_len == value@.len(),
-        other_len == other@.len(),
-        value_bag matches Some(bag) ==> bag.wf() && bag.spelling@ == value@,
-    ensures
-        r is None ==> osa(mid(value@, other@).0, mid(value@, other@).1) > screen_bound(
-            value@,
-            other@,
-            edits as int,
-        ),
-        r matches Some(d) ==> d == osa(mid(value@, other@).0, mid(value@, other@).1) && d
-            <= screen_bound(value@, other@, edits as int),
-{
-    let ghost (ma, mb) = mid(value@, other@);
-    proof {
-        lemma_mid(value@, other@);
-        lemma_bag_cut(value@, other@, ma, mb);
-        lemma_osa_gap(ma, mb);
-        let (p, s) = choose|p: Seq<char>, s: Seq<char>| value@ == p + ma + s && other@ == p + mb
-            + s;
-        assert(value@.len() == p.len() + ma.len() + s.len());
-        assert(other@.len() == p.len() + mb.len() + s.len());
-    }
-    // The distance is at least the difference in length: skip the rest.
-    #[expect(clippy::manual_abs_diff, reason = "vstd has no specification of `abs_diff`")]
-    let gap = if value_len >= other_len { value_len - other_len } else { other_len - value_len };
-    if gap > edits {
-        return None;
-    }
-    // Nor fewer than the characters one has that the other lacks, the same
-    // over the whole spellings as over what lies between their shared prefix
-    // and suffix: measured first, as most candidates of a near length stop
-    // here, before the distance (most of what an unknown name cost).
-    let bag = match value_bag {
-        Some(counted) => counted.distance(other),
-        None => bag_distance(value, other),
-    };
-    let past_edits = match bag {
-        Some(d) => d > edits,
-        None => false,
-    };
-    if past_edits {
-        return None;
-    }
-    // A common prefix and suffix cost no edit: measure what lies between,
-    // against a third of the words it falls in.
-    let (a, b) = middles(value, other);
-    let words = word_bound(value, other);
-    let bound = if edits <= words { edits } else { words };
-    let (len_a, len_b) = (char_count(a), char_count(b));
-    #[expect(clippy::manual_abs_diff, reason = "vstd has no specification of `abs_diff`")]
-    let middle_gap = if len_a >= len_b { len_a - len_b } else { len_b - len_a };
-    if middle_gap > bound {
-        return None;
-    }
-    let past_bound = match bag {
-        Some(d) => d > bound,
-        None => false,
-    };
-    if past_bound {
-        return None;
-    }
-    #[cfg(test)]
-    tests::DISTANCES.with(|n| n.set(n.get() + 1));
-    let distance = osa_distance(a, b);
-    if distance > bound {
-        return None;
-    }
-    Some(distance)
-}
-
-/// The distance between the middles of `value` and `other`, with no bound:
-/// for a candidate that is the same word.
-fn measure(value: &str, other: &str) -> (r: usize)
-    ensures
-        r == osa(mid(value@, other@).0, mid(value@, other@).1),
-{
-    let (a, b) = middles(value, other);
-    #[cfg(test)]
-    tests::DISTANCES.with(|n| n.set(n.get() + 1));
-    osa_distance(a, b)
 }
 
 /// Nothing counted yet: no character of an empty prefix.
@@ -921,174 +1309,6 @@ pub open spec fn left_over(counts: Seq<usize>, m: Multiset<char>, n: Multiset<ch
         )
 }
 
-/// `counts` with each ASCII character of `a` counted once more: a count
-/// past `u32::MAX` included, as a count is as wide as a spelling's length.
-fn add_letters(counts: &mut [usize; 128], a: &str)
-    requires
-        a.is_ascii(),
-        forall|k: int| 0 <= k < 128 ==> old(counts)@[k] + a@.len() <= usize::MAX,
-    ensures
-        forall|c: char|
-            c <= '\u{7f}' ==> final(counts)@[c as int] == old(counts)@[c as int] + #[trigger] a@.to_multiset().count(
-                c,
-            ),
-{
-    let ghost start = counts@;
-    let bytes = a.as_bytes();
-    proof {
-        vstd::string::is_ascii_spec_bytes(a);
-    }
-    let mut at = 0;
-    proof {
-        lemma_none_counted(a@);
-    }
-    while at < bytes.len()
-        invariant
-            at <= bytes@.len() == a@.len(),
-            bytes@ == Seq::new(a@.len(), |k: int| a@[k] as u8),
-            vstd::utf8::is_ascii_chars(a@),
-            forall|k: int| 0 <= k < 128 ==> start[k] + a@.len() <= usize::MAX,
-            counts@.len() == 128,
-            forall|c: char|
-                c <= '\u{7f}' ==> counts@[c as int] == start[c as int] + #[trigger] a@.take(
-                    at as int,
-                ).to_multiset().count(c),
-        decreases bytes.len() - at,
-    {
-        let slot = usize::from(bytes[at]);
-        proof {
-            broadcast use vstd::multiset::group_multiset_axioms,
-                vstd::multiset::group_multiset_properties, vstd::seq_lib::group_to_multiset_ensures;
-
-            let c = a@[at as int];
-            assert(a@.take(at + 1) =~= a@.take(at as int).push(c));
-            assert(slot == c as int);
-            lemma_count_le(a@.take(at as int), c);
-            assert(counts@[c as int] == start[c as int] + a@.take(at as int).to_multiset().count(c));
-        }
-        counts[slot] += 1;
-        at += 1;
-        proof {
-            broadcast use vstd::multiset::group_multiset_axioms,
-                vstd::multiset::group_multiset_properties, vstd::seq_lib::group_to_multiset_ensures;
-
-            assert(a@.take(at as int) =~= a@.take(at - 1).push(a@[at - 1]));
-        };
-    }
-    assert(a@.take(at as int) =~= a@);
-}
-
-/// The characters `a` has that `b` lacks, or the reverse, whichever is more,
-/// counting repeats: a lower bound of the edit distance, Levenshtein's or
-/// the optimal string alignment's (an insertion or a deletion changes it by
-/// one, a substitution by at most one, a transposition not at all), and far
-/// cheaper to measure. `None` when either is not ASCII.
-#[must_use]
-pub fn bag_distance(a: &str, b: &str) -> (r: Option<usize>)
-    ensures
-        r is Some <==> a.is_ascii() && b.is_ascii(),
-        r matches Some(d) ==> d as int == bag(a@, b@),
-{
-    if !a.is_ascii() || !b.is_ascii() {
-        return None;
-    }
-    #[cfg(test)]
-    tests::VALUES_COUNTED.with(|n| n.set(n.get() + 1));
-    // The characters both share, counting repeats: `a` has `a.len() -
-    // shared` the other lacks, and `b` has `b.len() - shared`. One pass over
-    // each spelling, where summing all 128 counts cost more than the
-    // spellings themselves on the short names it measures (ADR 0014). A
-    // count is a `usize`, as no spelling holds more bytes than that.
-    let (bytes_a, bytes_b) = (a.as_bytes(), b.as_bytes());
-    proof {
-        vstd::string::is_ascii_spec_bytes(a);
-        vstd::string::is_ascii_spec_bytes(b);
-        assert(bytes_a@.len() == a@.len());
-        assert(bytes_b@.len() == b@.len());
-    }
-    let ghost (am, bs) = (a@.to_multiset(), b@);
-    let len_a = bytes_a.len();
-    let mut counts = [0usize; 128];
-    assert(counts@ =~= Seq::new(128, |k: int| 0usize));
-    add_letters(&mut counts, a);
-    assert(counted(counts@, am));
-    let mut shared = 0usize;
-    let mut at = 0;
-    proof {
-        broadcast use vstd::multiset::group_multiset_axioms,
-            vstd::multiset::group_multiset_properties, vstd::seq_lib::group_to_multiset_ensures;
-
-        assert(bs.take(0) =~= Seq::<char>::empty());
-        assert forall|c: char| c <= '\u{7f}' implies counts@[c as int] + #[trigger] am.intersection_with(
-            bs.take(0).to_multiset(),
-        ).count(c) == am.count(c) by {
-            assert(am.intersection_with(bs.take(0).to_multiset()).count(c) == 0);
-        }
-        lemma_shared_bounded(am, bs.take(0).to_multiset());
-    }
-    while at < bytes_b.len()
-        invariant
-            at <= bytes_b@.len() == bs.len(),
-            bs == b@,
-            bytes_b@ == Seq::new(bs.len(), |k: int| bs[k] as u8),
-            vstd::utf8::is_ascii_chars(bs),
-            left_over(counts@, am, bs.take(at as int).to_multiset()),
-            shared == shared_len(am, bs.take(at as int).to_multiset()),
-        decreases bytes_b.len() - at,
-    {
-        let byte = bytes_b[at];
-        let slot = usize::from(byte);
-        let ghost c = bs[at as int];
-        let ghost n = bs.take(at as int).to_multiset();
-        proof {
-            broadcast use vstd::multiset::group_multiset_axioms,
-                vstd::multiset::group_multiset_properties, vstd::seq_lib::group_to_multiset_ensures;
-
-            assert(bs.take(at + 1) =~= bs.take(at as int).push(c));
-            assert(slot == c as int);
-            assert(counts@[c as int] + am.intersection_with(n).count(c) == am.count(c));
-            lemma_shared_bounded(am, n);
-        }
-        if counts[slot] > 0 {
-            counts[slot] -= 1;
-            shared += 1;
-            proof {
-                broadcast use vstd::multiset::group_multiset_axioms,
-                    vstd::multiset::group_multiset_properties;
-
-                assert(am.intersection_with(n.insert(c)) =~= am.intersection_with(n).insert(c));
-            };
-        } else {
-            proof {
-                broadcast use vstd::multiset::group_multiset_axioms,
-                    vstd::multiset::group_multiset_properties;
-
-                assert(am.intersection_with(n.insert(c)) =~= am.intersection_with(n));
-            };
-        }
-        at += 1;
-    }
-    proof {
-        assert(bs.take(at as int) =~= bs);
-        lemma_shared_bounded(am, bs.to_multiset());
-        vstd::seq_lib::to_multiset_len(bs);
-    }
-    let longer = if len_a >= bytes_b.len() { len_a } else { bytes_b.len() };
-    Some(longer - shared)
-}
-
-/// One spelling's letters, counted once, for its [`bag_distance`] to many
-/// others: each measure copies the 128 counts instead of counting the
-/// spelling again. `None` for a spelling that is not ASCII, or too long for
-/// a count to fit a byte.
-struct Bag {
-    counts: [u8; 128],
-    len: usize,
-    /// The spelling counted (ghost: the proofs read it).
-    #[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: the proofs read it"))]
-    spelling: Ghost<Seq<char>>,
-}
-
 impl Bag {
     /// The counts are the spelling's, which is ASCII and at most 255 bytes.
     spec fn wf(&self) -> bool {
@@ -1096,214 +1316,14 @@ impl Bag {
         &&& vstd::utf8::is_ascii_chars(self.spelling@)
         &&& self.counts@.len() == 128
         &&& forall|c: char|
-            c <= '\u{7f}' ==> self.counts@[c as int] as int == #[trigger] self.spelling@.to_multiset().count(
-                c,
-            )
-    }
-
-    fn new(a: &str) -> (r: Option<Self>)
-        ensures
-            r is Some <==> a.is_ascii() && a@.len() <= 255,
-            r matches Some(bag) ==> bag.wf() && bag.spelling@ == a@,
-    {
-        let bytes = a.as_bytes();
-        proof {
-            vstd::string::is_ascii_spec_bytes(a);
-        }
-        if !a.is_ascii() || bytes.len() > usize::from(u8::MAX) {
-            return None;
-        }
-        #[cfg(test)]
-        tests::VALUES_COUNTED.with(|n| n.set(n.get() + 1));
-        let mut counts = [0u8; 128];
-        assert(counts@ =~= Seq::new(128, |k: int| 0u8));
-        assert(a@.len() <= 255);
-        let mut at = 0;
-        proof {
-            lemma_none_counted(a@);
-        }
-        while at < bytes.len()
-            invariant
-                at <= bytes@.len() == a@.len() <= 255,
-                bytes@ == Seq::new(a@.len(), |k: int| a@[k] as u8),
-                vstd::utf8::is_ascii_chars(a@),
-                counts@.len() == 128,
-                forall|c: char|
-                    c <= '\u{7f}' ==> counts@[c as int] as int == #[trigger] a@.take(
-                        at as int,
-                    ).to_multiset().count(c),
-            decreases bytes.len() - at,
-        {
-            let byte = bytes[at];
-            let slot = usize::from(byte);
-            proof {
-                broadcast use vstd::multiset::group_multiset_axioms,
-                    vstd::multiset::group_multiset_properties,
-                    vstd::seq_lib::group_to_multiset_ensures;
-
-                let c = a@[at as int];
-                assert(a@.take(at + 1) =~= a@.take(at as int).push(c));
-                assert(slot == c as int);
-                lemma_count_le(a@.take(at as int), c);
-            }
-            counts[slot] += 1;
-            at += 1;
-            proof {
-                broadcast use vstd::multiset::group_multiset_axioms,
-                    vstd::multiset::group_multiset_properties,
-                    vstd::seq_lib::group_to_multiset_ensures;
-
-                assert(a@.take(at as int) =~= a@.take(at - 1).push(a@[at - 1]));
-            };
-        }
-        assert(a@.take(at as int) =~= a@);
-        Some(Self { counts, len: a.len(), spelling: Ghost(a@) })
-    }
-
-    /// [`bag_distance`] from this spelling to `b`.
-    fn distance(&self, b: &str) -> (r: Option<usize>)
-        requires
-            self.wf(),
-        ensures
-            r is Some <==> b.is_ascii(),
-            r matches Some(d) ==> d as int == bag(self.spelling@, b@),
-    {
-        if !b.is_ascii() {
-            return None;
-        }
-        let y = b.as_bytes();
-        proof {
-            vstd::string::is_ascii_spec_bytes(b);
-        }
-        let ghost (am, bs) = (self.spelling@.to_multiset(), b@);
-        let mut counts = self.counts;
-        let mut shared = 0usize;
-        let mut at = 0;
-        proof {
-            broadcast use vstd::multiset::group_multiset_axioms,
-                vstd::multiset::group_multiset_properties, vstd::seq_lib::group_to_multiset_ensures;
-
-            assert(bs.take(0) =~= Seq::<char>::empty());
-            assert forall|c: char| c <= '\u{7f}' implies counts@[c as int] as int
-                + #[trigger] am.intersection_with(bs.take(0).to_multiset()).count(c) == am.count(c) by {
-                assert(am.intersection_with(bs.take(0).to_multiset()).count(c) == 0);
-            }
-            lemma_shared_bounded(am, bs.take(0).to_multiset());
-        }
-        while at < y.len()
-            invariant
-                at <= y@.len() == bs.len(),
-                bs == b@,
-                y@ == Seq::new(bs.len(), |k: int| bs[k] as u8),
-                vstd::utf8::is_ascii_chars(bs),
-                counts@.len() == 128,
-                forall|c: char|
-                    c <= '\u{7f}' ==> counts@[c as int] as int + #[trigger] am.intersection_with(
-                        bs.take(at as int).to_multiset(),
-                    ).count(c) == am.count(c),
-                shared == shared_len(am, bs.take(at as int).to_multiset()),
-            decreases y.len() - at,
-        {
-            let byte = y[at];
-            let slot = usize::from(byte);
-            let ghost c = bs[at as int];
-            let ghost n = bs.take(at as int).to_multiset();
-            proof {
-                broadcast use vstd::multiset::group_multiset_axioms,
-                    vstd::multiset::group_multiset_properties,
-                    vstd::seq_lib::group_to_multiset_ensures;
-
-                assert(bs.take(at + 1) =~= bs.take(at as int).push(c));
-                assert(slot == c as int);
-                assert(counts@[c as int] + am.intersection_with(n).count(c) == am.count(c));
-                lemma_shared_bounded(am, n);
-            }
-            if counts[slot] > 0 {
-                counts[slot] -= 1;
-                shared += 1;
-                proof {
-                    broadcast use vstd::multiset::group_multiset_axioms,
-                        vstd::multiset::group_multiset_properties;
-
-                    assert(am.intersection_with(n.insert(c)) =~= am.intersection_with(n).insert(c));
-                };
-            } else {
-                proof {
-                    broadcast use vstd::multiset::group_multiset_axioms,
-                        vstd::multiset::group_multiset_properties;
-
-                    assert(am.intersection_with(n.insert(c)) =~= am.intersection_with(n));
-                };
-            }
-            at += 1;
-        }
-        proof {
-            assert(bs.take(at as int) =~= bs);
-            lemma_shared_bounded(am, bs.to_multiset());
-            vstd::seq_lib::to_multiset_len(bs);
-        }
-        let longer = if self.len >= y.len() { self.len } else { y.len() };
-        Some(longer - shared)
+            c <= '\u{7f}' ==> self.counts@[c as int] as int
+                == #[trigger] self.spelling@.to_multiset().count(c)
     }
 }
 
 // ---------------------------------------------------------------------------
 // The tie order (#2609)
 // ---------------------------------------------------------------------------
-
-/// `m` against `n` as integers.
-pub open spec fn compare(m: int, n: int) -> Ordering {
-    if m < n {
-        Ordering::Less
-    } else if m == n {
-        Ordering::Equal
-    } else {
-        Ordering::Greater
-    }
-}
-
-/// The order `f64::total_cmp` ranks floats by (IEEE 754's totalOrder): an
-/// integer key of each float's bits.
-pub uninterp spec fn total_key(x: f64) -> int;
-
-/// `f64::total_cmp`: a total order of every float.
-#[verifier::external_body]
-fn total_cmp(a: f64, b: f64) -> (r: Ordering)
-    ensures
-        r == compare(total_key(a), total_key(b)),
-{
-    a.total_cmp(&b)
-}
-
-/// The lexicographic order of two texts by their characters' code points.
-pub open spec fn lex(a: Seq<char>, b: Seq<char>) -> Ordering
-    decreases a.len(),
-{
-    if a.len() == 0 {
-        if b.len() == 0 {
-            Ordering::Equal
-        } else {
-            Ordering::Less
-        }
-    } else if b.len() == 0 {
-        Ordering::Greater
-    } else if a[0] != b[0] {
-        compare(a[0] as int, b[0] as int)
-    } else {
-        lex(a.drop_first(), b.drop_first())
-    }
-}
-
-/// `str`'s `Ord`: its UTF-8 bytes compared lexicographically, which orders
-/// two texts as their characters' code points do.
-#[verifier::external_body]
-fn text_cmp(a: &str, b: &str) -> (r: Ordering)
-    ensures
-        r == lex(a@, b@),
-{
-    a.cmp(b)
-}
-
 /// `lex` is a total order: only a text equals itself, swapping the two
 /// reverses the result, and it is transitive.
 pub proof fn lemma_lex(a: Seq<char>, b: Seq<char>, c: Seq<char>)
@@ -1341,14 +1361,6 @@ pub open spec fn reverse(o: Ordering) -> Ordering {
     }
 }
 
-struct Scored<'a> {
-    candidate: &'a str,
-    index: usize,
-    same_word: bool,
-    distance: usize,
-    prefix: f64,
-}
-
 /// The tie order: the same word first, then the fewest edits, then the best
 /// start (`total_cmp`, the larger first), then the text.
 spec fn order_spec(a: Scored, b: Scored) -> Ordering {
@@ -1383,32 +1395,6 @@ proof fn lemma_order(a: Scored, b: Scored, c: Scored)
 {
     lemma_lex(a.candidate@, b.candidate@, c.candidate@);
     lemma_lex(b.candidate@, a.candidate@, c.candidate@);
-}
-
-impl Scored<'_> {
-    fn order(a: &Self, b: &Self) -> (r: Ordering)
-        ensures
-            r == order_spec(*a, *b),
-    {
-        if a.same_word != b.same_word {
-            return if a.same_word {
-                Ordering::Less
-            } else {
-                Ordering::Greater
-            };
-        }
-        if a.distance != b.distance {
-            return if a.distance < b.distance {
-                Ordering::Less
-            } else {
-                Ordering::Greater
-            };
-        }
-        match total_cmp(b.prefix, a.prefix) {
-            Ordering::Equal => text_cmp(a.candidate, b.candidate),
-            other => other,
-        }
-    }
 }
 
 } // verus!

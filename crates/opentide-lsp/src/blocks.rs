@@ -20,16 +20,6 @@
 
 use vstd::prelude::*;
 
-verus! {
-
-/// A fold of line `i` ends inside the text of `n` lines, after `i`.
-pub open spec fn end_ok(i: int, end: Option<usize>, n: int) -> bool {
-    match end {
-        Some(e) => i < e && e < n,
-        None => true,
-    }
-}
-
 /// The folds of `indents`: for each line that starts one, the line it ends
 /// on. A line starts a fold when a later line is indented deeper than it
 /// before a line that is not (a blank line has no indent and is skipped); it
@@ -38,28 +28,29 @@ pub open spec fn end_ok(i: int, end: Option<usize>, n: int) -> bool {
     clippy::too_many_lines,
     clippy::len_zero,
     clippy::manual_unwrap_or_default,
-    clippy::semicolon_if_nothing_returned,
     reason = "Verus reasons about `len`, not `is_empty`, has no `unwrap_or_default`, and the loops carry their invariants"
 )]
-pub fn fold_ends(indents: &[Option<usize>]) -> (ends: Vec<Option<usize>>)
+#[verus_spec(ends =>
     ensures
         ends.len() == indents.len(),
         forall|i: int| 0 <= i < ends.len() ==> end_ok(i, #[trigger] ends@[i], indents.len() as int),
-{
+)]
+pub fn fold_ends(indents: &[Option<usize>]) -> Vec<Option<usize>> {
     let n = indents.len();
     let mut ends: Vec<Option<usize>> = Vec::new();
     let mut k = 0;
-    while k < n
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             k <= n,
             ends.len() == k,
             forall|i: int| 0 <= i < ends.len() ==> #[trigger] ends@[i].is_none(),
         decreases n - k,
-    {
+    ))]
+    while k < n {
         ends.push(None);
         k += 1;
     }
-    proof {
+    proof! {
         assert forall|i: int| 0 <= i < ends.len() implies end_ok(i, #[trigger] ends@[i], n as int) by {
             assert(ends@[i].is_none());
         }
@@ -70,7 +61,7 @@ pub fn fold_ends(indents: &[Option<usize>]) -> (ends: Vec<Option<usize>>)
     // The last line with an indent seen so far.
     let mut last: usize = 0;
     let mut j = 0;
-    while j < n
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             j <= n,
             n == indents.len(),
@@ -79,10 +70,11 @@ pub fn fold_ends(indents: &[Option<usize>]) -> (ends: Vec<Option<usize>>)
             forall|k: int| 0 <= k < open.len() ==> #[trigger] open@[k] < j,
             forall|i: int| 0 <= i < ends.len() ==> end_ok(i, #[trigger] ends@[i], n as int),
         decreases n - j,
-    {
+    ))]
+    while j < n {
         if let Some(indent) = indents[j] {
             // A line no deeper than a block's start ends that block.
-            while open.len() > 0
+            #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     j < n,
                     n == indents.len(),
@@ -91,7 +83,8 @@ pub fn fold_ends(indents: &[Option<usize>]) -> (ends: Vec<Option<usize>>)
                     forall|k: int| 0 <= k < open.len() ==> #[trigger] open@[k] < j,
                     forall|i: int| 0 <= i < ends.len() ==> end_ok(i, #[trigger] ends@[i], n as int),
                 decreases open.len(),
-            {
+            ))]
+            while open.len() > 0 {
                 let top = open[open.len() - 1];
                 let top_indent = match indents[top] {
                     Some(x) => x,
@@ -102,9 +95,9 @@ pub fn fold_ends(indents: &[Option<usize>]) -> (ends: Vec<Option<usize>>)
                 }
                 open.pop();
                 if top < last {
-                    let ghost before = ends@;
+                    proof_decl! { let ghost before = ends@; }
                     ends.set(top, Some(last));
-                    proof {
+                    proof! {
                         assert forall|i: int| 0 <= i < ends.len() implies end_ok(
                             i,
                             #[trigger] ends@[i],
@@ -123,7 +116,7 @@ pub fn fold_ends(indents: &[Option<usize>]) -> (ends: Vec<Option<usize>>)
         j += 1;
     }
     // The end of the text ends every block still open.
-    while open.len() > 0
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             j == n,
             n == indents.len(),
@@ -132,13 +125,14 @@ pub fn fold_ends(indents: &[Option<usize>]) -> (ends: Vec<Option<usize>>)
             forall|k: int| 0 <= k < open.len() ==> #[trigger] open@[k] < j,
             forall|i: int| 0 <= i < ends.len() ==> end_ok(i, #[trigger] ends@[i], n as int),
         decreases open.len(),
-    {
+    ))]
+    while open.len() > 0 {
         let top = open[open.len() - 1];
         open.pop();
         if top < last {
-            let ghost before = ends@;
+            proof_decl! { let ghost before = ends@; }
             ends.set(top, Some(last));
-            proof {
+            proof! {
                 assert forall|i: int| 0 <= i < ends.len() implies end_ok(
                     i,
                     #[trigger] ends@[i],
@@ -163,7 +157,7 @@ pub fn fold_ends(indents: &[Option<usize>]) -> (ends: Vec<Option<usize>>)
     clippy::collapsible_if,
     reason = "Verus has no `unwrap_or_default` and no `let` chains"
 )]
-pub fn enclosing(indents: &[Option<usize>], line: usize) -> (r: (usize, usize))
+#[verus_spec(r =>
     requires
         indents.len() > 0,
     ensures
@@ -171,27 +165,25 @@ pub fn enclosing(indents: &[Option<usize>], line: usize) -> (r: (usize, usize))
         r.0 <= (if line < indents.len() { line } else { (indents.len() - 1) as usize }),
         (if line < indents.len() { line } else { (indents.len() - 1) as usize }) <= r.1,
         r.1 < indents.len(),
-{
+)]
+pub fn enclosing(indents: &[Option<usize>], line: usize) -> (usize, usize) {
     let n = indents.len();
-    let line = if line < n {
-        line
-    } else {
-        n - 1
-    };
+    let line = if line < n { line } else { n - 1 };
     let indent = match indents[line] {
         Some(x) => x,
         None => 0,
     };
     let mut parent = line;
     let mut i = line;
-    while i > 0
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= line,
             line < n,
             n == indents.len(),
             parent <= line,
         decreases i,
-    {
+    ))]
+    while i > 0 {
         i -= 1;
         if let Some(p) = indents[i] {
             if p < indent {
@@ -206,7 +198,7 @@ pub fn enclosing(indents: &[Option<usize>], line: usize) -> (r: (usize, usize))
     };
     let mut end = line;
     let mut j = parent + 1;
-    while j < n
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             parent < n,
             n == indents.len(),
@@ -214,7 +206,8 @@ pub fn enclosing(indents: &[Option<usize>], line: usize) -> (r: (usize, usize))
             end < n,
             j <= n,
         decreases n - j,
-    {
+    ))]
+    while j < n {
         if let Some(c) = indents[j] {
             if c <= parent_indent {
                 break;
@@ -226,6 +219,17 @@ pub fn enclosing(indents: &[Option<usize>], line: usize) -> (r: (usize, usize))
         j += 1;
     }
     (parent, end)
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// A fold of line `i` ends inside the text of `n` lines, after `i`.
+pub open spec fn end_ok(i: int, end: Option<usize>, n: int) -> bool {
+    match end {
+        Some(e) => i < e && e < n,
+        None => true,
+    }
 }
 
 } // verus!

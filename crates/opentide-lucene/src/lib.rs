@@ -13,6 +13,7 @@
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 #![expect(
     missing_docs,
     reason = "imported from language-server with public items undocumented: crates/AGENTS.md, Lints"
@@ -22,6 +23,7 @@ pub mod carbon_black;
 mod check;
 mod ecs;
 pub mod graylog;
+pub mod graylog_schema;
 mod highlight;
 mod lexer;
 mod parser;

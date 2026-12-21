@@ -141,15 +141,26 @@ Every diagnostic has a stable code (`opentide_core::codes`) and a test that fail
 | `cql_match_guard` | error | an aggregate function as a `match` guard, which must be a filter |
 | `cql_regex_group_under_or` | warning | a regex with named groups under `or`, where its fields are not extracted (the grammar subset; the fields page's "DOES NOT WORK" example) |
 | `cql_unknown_event` | warning | `#event_simpleName` compared with a literal no Falcon event has; a near match is suggested |
+| `cql_unknown_field` | warning | in a query that reads CrowdStrike Parsing Standard (CPS) data, a field that is a near miss of an ECS field (`process.nmae`): the rule is in [Field near misses](#field-near-misses); the ECS field is suggested |
+| `cql_event_field_near_miss` | hint | in a query that pins a catalogued Falcon event, a field that is a near miss of a field seen with it; a hint, since the catalog lists what public queries read, not the event schema |
 | `cql_correlate_aggregate` | error | a Next-Gen SIEM correlation rule combines `correlate()` with another aggregate function (developer.crowdstrike.com, Next-Gen SIEM correlation rules) |
 
 Not checked, on purpose:
 
-- **Field existence.** A LogScale event has whatever fields its parser produced; an unknown field is never a finding.
+- **Field existence.** A LogScale event has whatever fields its parser produced; an unknown field is never a finding. Only a near miss of a name the standard or the catalog knows is reported, and only where the query reads CPS data or a pinned Falcon event ([Field near misses](#field-near-misses)).
 - **Saved searches, lookup files, repositories and views** (`$falcon/...()`, `match(file=...)`, `readFile()`, `#repo`). They live in the tenant. They are completed and highlighted, not resolved.
 - **The Next-Gen SIEM function allow-list** (language version `xdr1`). CrowdStrike does not publish it; it is only readable from a tenant (GraphQL `languageRestrictions`). The catalog records `ngsiem = true` only where CrowdStrike's own published queries use the function.
 - **Regex bodies.** LogScale's engines (JitRex, and regex engine v2 since 1.236) are not Rust's `regex`; a body is highlighted, not compiled.
 - **Correlation-rule fields** (`details.trigger`, `details.outcome`, `schedule.frequency`, `schedule.lookback`). They are Tide object fields, which the opentide models check; the language server places those findings.
+
+## Field near misses
+
+`crates/opentide-cql/src/cps.rs` reads the field names a query uses and reports a near miss of a known name, never a name's absence (precision over recall).
+
+- **CPS scope.** CrowdStrike's Parsing Standard (developer.crowdstrike.com/ngsiem/cps/overview/) keeps ECS fields at the root of the event and vendor fields under `Vendor.`. A query reads CPS data when it pins `#Vendor` or `#event.module` with `=` (not under `not`), or pins `#repo` to a literal repository `data/catalogs/cql/fields.toml` does not list as CrowdStrike-managed (a wildcard and the `search-all` view pin nothing), and mentions neither `#event_simpleName` nor `event_simpleName`. There, a field that `opentide_ecs::unknown_field` finds to be a near miss of an ECS field is `cql_unknown_field`. `Vendor.*`, `@*`, `#*`, names with a capital letter after the first segment (CPS's extension rule: `observer.Fictional_field`, `Parser.version`) and the catalog's own fields are never reported. The values of `observer.type` are not checked: CrowdStrike publishes them as a non-exhaustive list.
+- **Falcon events.** When every `#event_simpleName=` the query pins is an event the catalog has, a field of four characters or more that is a near miss (`opentide_core::suggest::closest`, a third of the length) of a field seen with those events or of `common_fields`, and is neither one of them, nor seen with any other event, nor in the field catalog, is `cql_event_field_near_miss`.
+- **Which names.** The left of a filter, and the value of a parameter whose catalog type is `field` or `array<field>` (a bare name, a string, or an array of them). An array element (`CommandLine[0]`) is not read.
+- **Names the query makes** are never reported: `:=` targets, `as=` values, the new name of a `rename(field=[[old, new]])` pair, `eval(x = ...)` and other names a function does not declare, and the named groups of a regex. No name after a step that makes data-dependent fields (a function of the `parsing` category or with a `prefix` parameter, `join`, `match`, `correlate`, `defineTable`, `readFile`, or a saved search) is read.
 
 ## Hover, completion, signature help
 

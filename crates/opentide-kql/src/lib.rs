@@ -3,6 +3,7 @@
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 #![expect(
     missing_docs,
     reason = "imported from language-server with public items undocumented: crates/AGENTS.md, Lints"
@@ -99,6 +100,10 @@ fn sentinel_columns() -> &'static str {
 #[cfg(test)]
 fn defender_columns() -> &'static str {
     opentide_dataset::text!("data/catalogs/kql/defender/columns.toml")
+}
+#[cfg(test)]
+fn defender_schema() -> &'static str {
+    opentide_dataset::text!("data/catalogs/kql/defender/schema.toml")
 }
 #[cfg(test)]
 fn operator_options() -> &'static str {
@@ -616,6 +621,7 @@ impl Catalog {
                     docs: column.description.clone(),
                     citation: Some(Arc::clone(citation)),
                     from_reference: true,
+                    from_schema: false,
                     declared: false,
                 });
             }
@@ -632,6 +638,7 @@ impl Catalog {
                 docs: Some(Arc::from("Event time in advanced hunting.")),
                 citation: row.citation.as_deref().map(Arc::from),
                 from_reference: false,
+                from_schema: false,
                 declared: false,
             });
         }
@@ -929,6 +936,7 @@ impl Catalog {
                     docs: column.description.as_deref().map(Arc::from),
                     citation: None,
                     from_reference: false,
+                    from_schema: false,
                     declared: true,
                 });
             }
@@ -2047,6 +2055,9 @@ mod tests {
             .enumerate()
             .map(|(i, c)| ((Arc::clone(&c.table), Arc::clone(&c.name)), i))
             .collect();
+        if profile == Dialect::Defender {
+            eager_schema(&mut tables, &mut columns, &mut hand, reference);
+        }
         eager_reference_columns(profile, &mut tables, &mut columns, &mut hand, reference);
         eager_timestamps(&tables, &mut columns, &mut hand);
         catalog.lazy = tables
@@ -2061,6 +2072,53 @@ mod tests {
         catalog.columns = columns;
         catalog.reindex();
         catalog
+    }
+
+    /// The generated advanced hunting schema's columns the hand-written file and the reference
+    /// lack, after the hand-written ones; every table it lists is documented.
+    fn eager_schema(
+        tables: &mut [TableRow],
+        columns: &mut Vec<ColumnRow>,
+        hand: &mut HashMap<(Arc<str>, Arc<str>), usize>,
+        reference: &BTreeMap<String, catalog::AzureMonitorTable>,
+    ) {
+        let pages: HashMap<String, String> =
+            rows::<rows_model::SchemaTableRow>("", defender_schema(), "tables")
+                .into_iter()
+                .map(|t| (t.name, t.page))
+                .collect();
+        let mut have: HashSet<(Arc<str>, String)> = hand
+            .keys()
+            .map(|(table, name)| (Arc::clone(table), name.to_lowercase()))
+            .collect();
+        for mut column in rows::<ColumnRow>("", defender_schema(), "columns") {
+            let in_reference = reference
+                .get(&*column.table)
+                .and_then(|t| t.columns.as_ref())
+                .is_some_and(|listed| {
+                    listed
+                        .iter()
+                        .any(|c| c.name.eq_ignore_ascii_case(&column.name))
+                });
+            let key = (Arc::clone(&column.table), Arc::clone(&column.name));
+            if in_reference || !have.insert((Arc::clone(&column.table), column.name.to_lowercase()))
+            {
+                continue;
+            }
+            column.type_name = rows_model::trusted_page_type(column.type_name.take());
+            column.profile = Some("defender".into());
+            column.from_schema = true;
+            column.citation = pages
+                .get(&*column.table)
+                .map(|page| Arc::from(page.as_str()));
+            hand.insert(key, columns.len());
+            columns.push(column);
+        }
+        for table in tables {
+            if pages.contains_key(&table.name) {
+                table.documented = true;
+            }
+        }
     }
 
     /// The reference's columns of each table, after the hand-written ones.
@@ -2112,6 +2170,7 @@ mod tests {
                     docs: column.description.clone(),
                     citation: Some(Arc::clone(&reference.citation)),
                     from_reference: true,
+                    from_schema: false,
                     declared: false,
                 });
             }
@@ -2138,6 +2197,7 @@ mod tests {
                     docs: Some(Arc::from("Event time in advanced hunting.")),
                     citation: row.citation.as_deref().map(Arc::from),
                     from_reference: false,
+                    from_schema: false,
                     declared: false,
                 });
             }
@@ -2216,6 +2276,7 @@ mod tests {
                             docs: column.description.as_deref().map(Arc::from),
                             citation: None,
                             from_reference: false,
+                            from_schema: false,
                             declared: true,
                         });
                     }
@@ -2734,6 +2795,10 @@ mod tests {
                     rows::<TableRow>("", defender_tables(), "tables"),
                     rows::<ColumnRow>("", defender_columns(), "columns"),
                 ),
+                (
+                    rows::<rows_model::SchemaTableRow>("", defender_schema(), "tables"),
+                    rows::<ColumnRow>("", defender_schema(), "columns"),
+                ),
                 |table, column| {
                     reference
                         .get(table)?
@@ -2742,6 +2807,14 @@ mod tests {
                         .iter()
                         .find(|c| &*c.name == column)
                         .map(|c| Arc::clone(&c.type_name))
+                },
+                |table, column| {
+                    reference
+                        .get(table)
+                        .and_then(|t| t.columns.as_ref())
+                        .is_some_and(|listed| {
+                            listed.iter().any(|c| c.name.eq_ignore_ascii_case(column))
+                        })
                 },
             );
             let (pre_tables, pre_columns) = hand_written_rows(profile);
@@ -3717,7 +3790,7 @@ mod tests {
         assert!(docs.is_some());
         let d = Catalog::cached(Dialect::Defender);
         assert!(d.table("DeviceProcessEvents").is_some_and(|t| t.documented));
-        assert!(d.table("ExposureGraphNodes").is_some_and(|t| !t.documented));
+        assert!(d.table("ExposureGraphNodes").is_some_and(|t| t.documented));
         assert!(d.asim_parser("_Im_NetworkSession").is_none());
     }
 

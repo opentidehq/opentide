@@ -10,6 +10,7 @@
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 #![expect(
     missing_docs,
     reason = "imported from language-server with public items undocumented: crates/AGENTS.md, Lints"
@@ -18,6 +19,7 @@ pub mod assist;
 pub mod catalog;
 mod catalog_model;
 pub mod check;
+mod cps;
 mod highlight;
 // The parser's pieces and the typed AST of `cql.ungram` (written by `cargo xtask codegen`):
 // public but hidden, as KQL's and SPL's, for the crate's corpus, tree and conformance tests

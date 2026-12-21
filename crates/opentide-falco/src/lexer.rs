@@ -103,6 +103,261 @@ impl Default for Memo {
     }
 }
 
+/// The `"` string's rule.
+#[verus_verify]
+pub const DOUBLE: QuoteRule = QuoteRule {
+    delim: 0x22,
+    escape: Escape::Prev,
+    stops: ByteSet(0),
+    unescaped: ByteSet(0),
+};
+
+/// The `'` string's rule.
+#[verus_verify]
+pub const SINGLE: QuoteRule = QuoteRule {
+    delim: 0x27,
+    escape: Escape::Prev,
+    stops: ByteSet(0),
+    unescaped: ByteSet(0),
+};
+
+/// The quoted string whose opening `d` is at `start`, through the memo: the
+/// kernel's [`quote_end`] under `d`'s rule, so the end after its closing
+/// quote, or none when it is unclosed (logos then cuts the quote alone,
+/// `start + 1`). Sound (`first_close`) and paid for: the kernel's scan reads
+/// at most two bytes more than it moves its memo's front, against the one-byte
+/// token from `start` at least.
+#[verus_spec(r =>
+    requires
+        start < text.spec_bytes().len(),
+        text.spec_bytes()[start as int] == d,
+        d == 0x22u8 || d == 0x27u8,
+        old(memo).wf(text.spec_bytes(), start as int),
+    ensures
+        r matches Some(e) ==> first_close(text.spec_bytes(), d, start + 1) == Some(e as int - 1)
+            && start + 1 < e <= text.spec_bytes().len() && is_char_boundary(
+            text.spec_bytes(),
+            e as int,
+        ),
+        r is None ==> first_close(text.spec_bytes(), d, start + 1) is None,
+        final(memo).wf(
+            text.spec_bytes(),
+            match r {
+                Some(e) => e as int,
+                None => start as int + 1,
+            },
+        ),
+        final(memo).work().front <= work_f() * text.spec_bytes().len(),
+        paid(
+            work_k(),
+            old(memo).work(),
+            final(memo).work(),
+            start as int,
+            match r {
+                Some(e) => e as int,
+                None => start as int + 1,
+            },
+        ),
+)]
+pub fn quote_scan(text: &str, start: usize, d: u8, memo: &mut Memo) -> Option<usize> {
+    proof! {
+        lemma_rule(d);
+        lemma_kernel_is_first_close(text.spec_bytes(), d, start as int + 1);
+        old(memo).lemma_front(text.spec_bytes(), start as int);
+    }
+    let r = if d == b'"' {
+        let before = memo.double.spans();
+        let r = quote_end(text, start, DOUBLE, &mut memo.double);
+        count_spans(before, memo.double.spans());
+        r
+    } else {
+        let before = memo.single.spans();
+        let r = quote_end(text, start, SINGLE, &mut memo.single);
+        count_spans(before, memo.single.spans());
+        r
+    };
+    proof! {
+        memo.lemma_front(text.spec_bytes(), scan_end(start as int, r));
+    }
+    r
+}
+
+/// Adds `n` bytes read to this thread's count, in tests: the run-time
+/// twin of the ghost counts (`Memo::reads`, the post-pass's `read`), bumped
+/// at the same places, so a test bounds the work a text costs.
+#[verus_verify(external_body)]
+fn count_reads(n: usize) {
+    #[cfg(test)]
+    READS.set(READS.get() + n);
+    #[cfg(not(test))]
+    let _ = n;
+}
+
+/// Adds to this thread's count, in tests, the bytes a quote memo spanned
+/// between two of its counts (`opentide_parse::Skip::spans`, which only grows:
+/// `quote_end` ensures it).
+#[verus_spec(requires before <= after)]
+fn count_spans(before: usize, after: usize) {
+    count_reads(after - before);
+}
+
+/// A letter.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads comparisons, not `contains`"
+)]
+#[verus_spec(r => ensures r ==> c < 0x80u8)]
+fn is_letter(c: u8) -> bool {
+    (b'A' <= c && c <= b'Z') || (b'a' <= c && c <= b'z')
+}
+
+/// A letter, a digit or `_`.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads comparisons, not `contains`"
+)]
+#[verus_spec(r => ensures r ==> c < 0x80u8)]
+fn is_name_byte(c: u8) -> bool {
+    is_letter(c) || (b'0' <= c && c <= b'9') || c == b'_'
+}
+
+/// The kind of a token, or of logos's error, and its text. Claims nothing:
+/// the kind does not move a lexeme's span.
+#[verus_verify(external_body)]
+fn token_kind(token: Result<Token, ()>, text: &str) -> rowan::SyntaxKind {
+    match token {
+        Ok(Token::Whitespace) => K::Whitespace,
+        Ok(Token::QuotedString) => K::QuotedString,
+        Ok(Token::Word) => {
+            if text.ends_with('(') {
+                K::TransformerName
+            } else if text.contains('.') {
+                K::FieldName
+            } else {
+                K::Identifier
+            }
+        }
+        Ok(Token::Number) => K::Number,
+        Ok(Token::LParen) => K::LParen,
+        Ok(Token::RParen) => K::RParen,
+        Ok(Token::LBracket) => K::LBracket,
+        Ok(Token::RBracket) => K::RBracket,
+        Ok(Token::Comma) => K::Comma,
+        Ok(Token::Eq) => K::Eq,
+        Ok(Token::Other) => K::Other,
+        Err(()) => K::ErrorToken,
+    }
+    .raw()
+}
+
+/// The lexemes of `source` logos and `opentide_parse::lex` give, before the
+/// post-pass, on a memo of their own (logos's `extras`).
+#[verus_spec(r => ensures tiled(r@, source.spec_bytes()))]
+fn lex_unsplit(source: &str) -> Vec<Lexeme> {
+    opentide_parse::lex::<Token>(source, token_kind)
+}
+
+/// The operators libsinsp lexes as a prefix of the word that starts where an
+/// operator may stand (`lex_operator_list` without a trailing blank), in its
+/// order: `exists`, then the list operators.
+#[cfg(test)]
+const PREFIX_OPERATORS: [&str; 4] = ["exists", "intersects", "in", "pmatch"];
+
+/// The span of `l`: the toolkit's one trusted read of it.
+#[verus_spec(r => ensures (r.0 as int, r.1 as int) == lexeme_span(*l))]
+fn span(l: &Lexeme) -> (usize, usize) {
+    lexeme_bounds(l)
+}
+
+/// `l` itself. Trusted: a `Lexeme` is `Copy`.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == *l)]
+fn copied(l: &Lexeme) -> Lexeme {
+    *l
+}
+
+/// The kind the post-pass gives a cut. Trusted to return; the tiling holds
+/// whatever it answers.
+#[verus_verify(external_body)]
+fn cut_kind(kind: Cut) -> rowan::SyntaxKind {
+    match kind {
+        Cut::Identifier => K::Identifier,
+        Cut::LParen => K::LParen,
+        Cut::TransformerName => K::TransformerName,
+    }
+    .raw()
+}
+
+/// The kinds the post-pass makes.
+#[verus_verify]
+pub enum Cut {
+    /// A name, or an operator cut off a word.
+    Identifier,
+    /// A transformer's `(`.
+    LParen,
+    /// A transformer's name and its `(`.
+    TransformerName,
+}
+
+/// The kinds the post-pass asks about. Trusted to return; the proof holds
+/// whatever they answer.
+#[verus_verify(external_body)]
+fn kind_is(l: &Lexeme, kind: Asked) -> bool {
+    let kinds: &[K] = match kind {
+        Asked::TransformerName => &[K::TransformerName],
+        Asked::Glues => &[K::Other, K::Number, K::LBracket, K::RBracket],
+        Asked::Name => &[K::Identifier, K::FieldName],
+        Asked::Identifier => &[K::Identifier],
+        Asked::LParen => &[K::LParen],
+        Asked::Whitespace => &[K::Whitespace],
+        Asked::BeforeOperator => &[K::FieldName, K::RBracket, K::RParen],
+        Asked::BeforeNumberOperator => &[K::Whitespace, K::FieldName, K::RBracket, K::RParen],
+    };
+    kinds.iter().any(|k| k.raw() == l.kind)
+}
+
+/// The kind questions of [`kind_is`].
+#[verus_verify]
+pub enum Asked {
+    /// A transformer's name with its `(`.
+    TransformerName,
+    /// A lexeme a transformer's name glues to: a bare string's piece.
+    Glues,
+    /// An identifier or a field.
+    Name,
+    /// An identifier.
+    Identifier,
+    /// A `(`.
+    LParen,
+    /// Blanks.
+    Whitespace,
+    /// What an operator may follow: a field, a `]` or a `)`.
+    BeforeOperator,
+    /// What a `<` or `>` that stands as an operator follows: blank, a field,
+    /// a `]` or a `)`.
+    BeforeNumberOperator,
+}
+
+/// The kind of `l`. Trusted to return; the lexeme it is copied to has the
+/// span the proof gives it, whatever it answers.
+#[verus_verify(external_body)]
+fn kind_of(l: &Lexeme) -> rowan::SyntaxKind {
+    l.kind
+}
+
+/// Whether, `l` pushed, the last lexeme not blank is a field, a `]` or a
+/// `)`: `was` when `l` is blank. The post-pass keeps it as it pushes, where
+/// it walked back over the blanks of its output before each name.
+#[verus_verify]
+fn operand_after(was: bool, l: &Lexeme) -> bool {
+    if kind_is(l, Asked::Whitespace) {
+        was
+    } else {
+        kind_is(l, Asked::BeforeOperator)
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 // The lexer's scans are proved with Verus (#2639, #2711,
@@ -180,22 +435,6 @@ pub open spec fn first_close(b: Seq<u8>, d: u8, j: int) -> Option<int>
 pub open spec fn rule_of(d: u8) -> QuoteRule {
     QuoteRule { delim: d, escape: Escape::Prev, stops: ByteSet(0), unescaped: ByteSet(0) }
 }
-
-/// The `"` string's rule.
-pub const DOUBLE: QuoteRule = QuoteRule {
-    delim: 0x22,
-    escape: Escape::Prev,
-    stops: ByteSet(0),
-    unescaped: ByteSet(0),
-};
-
-/// The `'` string's rule.
-pub const SINGLE: QuoteRule = QuoteRule {
-    delim: 0x27,
-    escape: Escape::Prev,
-    stops: ByteSet(0),
-    unescaped: ByteSet(0),
-};
 
 /// Falco's rules are ones the kernel scans by: no byte stops them.
 proof fn lemma_rule(d: u8)
@@ -294,105 +533,6 @@ impl Memo {
         self.double.lemma_wf(b, DOUBLE);
         self.single.lemma_wf(b, SINGLE);
     }
-}
-
-/// The quoted string whose opening `d` is at `start`, through the memo: the
-/// kernel's [`quote_end`] under `d`'s rule, so the end after its closing
-/// quote, or none when it is unclosed (logos then cuts the quote alone,
-/// `start + 1`). Sound (`first_close`) and paid for: the kernel's scan reads
-/// at most two bytes more than it moves its memo's front, against the one-byte
-/// token from `start` at least.
-pub fn quote_scan(text: &str, start: usize, d: u8, memo: &mut Memo) -> (r: Option<usize>)
-    requires
-        start < text.spec_bytes().len(),
-        text.spec_bytes()[start as int] == d,
-        d == 0x22u8 || d == 0x27u8,
-        old(memo).wf(text.spec_bytes(), start as int),
-    ensures
-        r matches Some(e) ==> first_close(text.spec_bytes(), d, start + 1) == Some(e as int - 1)
-            && start + 1 < e <= text.spec_bytes().len() && is_char_boundary(
-            text.spec_bytes(),
-            e as int,
-        ),
-        r is None ==> first_close(text.spec_bytes(), d, start + 1) is None,
-        final(memo).wf(
-            text.spec_bytes(),
-            match r {
-                Some(e) => e as int,
-                None => start as int + 1,
-            },
-        ),
-        final(memo).work().front <= work_f() * text.spec_bytes().len(),
-        paid(
-            work_k(),
-            old(memo).work(),
-            final(memo).work(),
-            start as int,
-            match r {
-                Some(e) => e as int,
-                None => start as int + 1,
-            },
-        ),
-{
-    proof {
-        lemma_rule(d);
-        lemma_kernel_is_first_close(text.spec_bytes(), d, start as int + 1);
-        old(memo).lemma_front(text.spec_bytes(), start as int);
-    }
-    let r = if d == b'"' {
-        let before = memo.double.spans();
-        let r = quote_end(text, start, DOUBLE, &mut memo.double);
-        count_spans(before, memo.double.spans());
-        r
-    } else {
-        let before = memo.single.spans();
-        let r = quote_end(text, start, SINGLE, &mut memo.single);
-        count_spans(before, memo.single.spans());
-        r
-    };
-    proof {
-        memo.lemma_front(text.spec_bytes(), scan_end(start as int, r));
-    }
-    r
-}
-
-/// Adds `n` bytes read to this thread's count, in tests: the run-time
-/// twin of the ghost counts (`Memo::reads`, the post-pass's `read`), bumped
-/// at the same places, so a test bounds the work a text costs.
-#[verifier::external_body]
-fn count_reads(n: usize) {
-    #[cfg(test)]
-    READS.set(READS.get() + n);
-    #[cfg(not(test))]
-    let _ = n;
-}
-
-/// Adds to this thread's count, in tests, the bytes a quote memo spanned
-/// between two of its counts (`opentide_parse::Skip::spans`, which only grows:
-/// `quote_end` ensures it).
-fn count_spans(before: usize, after: usize)
-    requires
-        before <= after,
-{
-    count_reads(after - before);
-}
-
-/// A letter.
-#[expect(clippy::manual_range_contains, reason = "Verus reads comparisons, not `contains`")]
-fn is_letter(c: u8) -> (r: bool)
-    ensures
-        r ==> c < 0x80u8,
-{
-    (b'A' <= c && c <= b'Z') || (b'a' <= c && c <= b'z')
-}
-
-/// A letter, a digit or `_`.
-#[expect(clippy::manual_range_contains, reason = "Verus reads comparisons, not `contains`")]
-fn is_name_byte(c: u8) -> (r: bool)
-    ensures
-        r ==> c < 0x80u8,
-{
-    is_letter(c) || (b'0' <= c && c <= b'9') || c == b'_'
 }
 
 /// Where a word ends, its regex having matched `start..at`: then its
@@ -594,44 +734,11 @@ pub proof fn lex_reads_total(n: int, ends: Seq<int>, works: Seq<Work>, post: int
     lex_reads_linear(n, ends, works);
 }
 
-} // verus!
-
-verus! {
-
 // The logos token, opaque to the proofs: the driver only names it.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
 #[verifier::external_body]
 struct ExToken(Token);
-
-/// The kind of a token, or of logos's error, and its text. Claims nothing:
-/// the kind does not move a lexeme's span.
-#[verifier::external_body]
-fn token_kind(token: Result<Token, ()>, text: &str) -> rowan::SyntaxKind {
-    match token {
-        Ok(Token::Whitespace) => K::Whitespace,
-        Ok(Token::QuotedString) => K::QuotedString,
-        Ok(Token::Word) => {
-            if text.ends_with('(') {
-                K::TransformerName
-            } else if text.contains('.') {
-                K::FieldName
-            } else {
-                K::Identifier
-            }
-        }
-        Ok(Token::Number) => K::Number,
-        Ok(Token::LParen) => K::LParen,
-        Ok(Token::RParen) => K::RParen,
-        Ok(Token::LBracket) => K::LBracket,
-        Ok(Token::RBracket) => K::RBracket,
-        Ok(Token::Comma) => K::Comma,
-        Ok(Token::Eq) => K::Eq,
-        Ok(Token::Other) => K::Other,
-        Err(()) => K::ErrorToken,
-    }
-    .raw()
-}
 
 /// Lexes `source`: the lexemes tile it (`tiled`).
 pub(crate) fn lex(source: &str) -> (r: Vec<Lexeme>)
@@ -655,15 +762,6 @@ fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
     split_glued_transformers(source, lex_unsplit(source), reads)
 }
 
-/// The lexemes of `source` logos and `opentide_parse::lex` give, before the
-/// post-pass, on a memo of their own (logos's `extras`).
-fn lex_unsplit(source: &str) -> (r: Vec<Lexeme>)
-    ensures
-        tiled(r@, source.spec_bytes()),
-{
-    opentide_parse::lex::<Token>(source, token_kind)
-}
-
 /// The cuts the context-free lexer leaves to its caller, where libsinsp's
 /// lexer reads on from the grammar's position:
 ///
@@ -685,16 +783,6 @@ fn split_glued_transformers(source: &str, lexemes: Vec<Lexeme>, reads: &mut Ghos
     split_glued(source, &lexemes, reads)
 }
 
-} // verus!
-
-/// The operators libsinsp lexes as a prefix of the word that starts where an
-/// operator may stand (`lex_operator_list` without a trailing blank), in its
-/// order: `exists`, then the list operators.
-#[cfg(test)]
-const PREFIX_OPERATORS: [&str; 4] = ["exists", "intersects", "in", "pmatch"];
-
-verus! {
-
 // The post-pass is proved with Verus (#2639, `.agents/skills/verus/SKILL.md`)
 // over the lexemes' spans: when the lexemes it is given tile the source
 // (in order, contiguous, non-empty, from 0 to its length, each ending on a
@@ -708,83 +796,6 @@ verus! {
 /// The spans of `ls`, in order.
 pub open spec fn spans_of(ls: Seq<Lexeme>) -> Seq<(int, int)> {
     ls.map_values(|l: Lexeme| lexeme_span(l))
-}
-
-/// The span of `l`: the toolkit's one trusted read of it.
-fn span(l: &Lexeme) -> (r: (usize, usize))
-    ensures
-        (r.0 as int, r.1 as int) == lexeme_span(*l),
-{
-    lexeme_bounds(l)
-}
-
-/// `l` itself. Trusted: a `Lexeme` is `Copy`.
-#[verifier::external_body]
-fn copied(l: &Lexeme) -> (r: Lexeme)
-    ensures
-        r == *l,
-{
-    *l
-}
-
-/// The kind the post-pass gives a cut. Trusted to return; the tiling holds
-/// whatever it answers.
-#[verifier::external_body]
-fn cut_kind(kind: Cut) -> rowan::SyntaxKind {
-    match kind {
-        Cut::Identifier => K::Identifier,
-        Cut::LParen => K::LParen,
-        Cut::TransformerName => K::TransformerName,
-    }
-    .raw()
-}
-
-/// The kinds the post-pass makes.
-pub enum Cut {
-    /// A name, or an operator cut off a word.
-    Identifier,
-    /// A transformer's `(`.
-    LParen,
-    /// A transformer's name and its `(`.
-    TransformerName,
-}
-
-/// The kinds the post-pass asks about. Trusted to return; the proof holds
-/// whatever they answer.
-#[verifier::external_body]
-fn kind_is(l: &Lexeme, kind: Asked) -> bool {
-    let kinds: &[K] = match kind {
-        Asked::TransformerName => &[K::TransformerName],
-        Asked::Glues => &[K::Other, K::Number, K::LBracket, K::RBracket],
-        Asked::Name => &[K::Identifier, K::FieldName],
-        Asked::Identifier => &[K::Identifier],
-        Asked::LParen => &[K::LParen],
-        Asked::Whitespace => &[K::Whitespace],
-        Asked::BeforeOperator => &[K::FieldName, K::RBracket, K::RParen],
-        Asked::BeforeNumberOperator => &[K::Whitespace, K::FieldName, K::RBracket, K::RParen],
-    };
-    kinds.iter().any(|k| k.raw() == l.kind)
-}
-
-/// The kind questions of [`kind_is`].
-pub enum Asked {
-    /// A transformer's name with its `(`.
-    TransformerName,
-    /// A lexeme a transformer's name glues to: a bare string's piece.
-    Glues,
-    /// An identifier or a field.
-    Name,
-    /// An identifier.
-    Identifier,
-    /// A `(`.
-    LParen,
-    /// Blanks.
-    Whitespace,
-    /// What an operator may follow: a field, a `]` or a `)`.
-    BeforeOperator,
-    /// What a `<` or `>` that stands as an operator follows: blank, a field,
-    /// a `]` or a `)`.
-    BeforeNumberOperator,
 }
 
 /// Whether the last lexeme of `out`, whose spans tile `b[0..pos]`, is a `<`
@@ -836,13 +847,6 @@ proof fn lemma_piece_boundary(b: Seq<u8>, p: Seq<u8>, from: int, k: int)
     is_char_boundary_iff_not_is_continuation_byte(p, k);
     is_char_boundary_iff_not_is_continuation_byte(b, from + k);
     assert(p[k] == b[from + k]);
-}
-
-/// The kind of `l`. Trusted to return; the lexeme it is copied to has the
-/// span the proof gives it, whatever it answers.
-#[verifier::external_body]
-fn kind_of(l: &Lexeme) -> rowan::SyntaxKind {
-    l.kind
 }
 
 /// The lexemes of `source[start..end]`, a word's rest, lexed on its own
@@ -1270,17 +1274,6 @@ fn split_glued(source: &str, lexemes: &[Lexeme], reads: &mut Ghost<int>) -> (r: 
     }
     *reads = Ghost(reads@ + read@);
     out
-}
-
-/// Whether, `l` pushed, the last lexeme not blank is a field, a `]` or a
-/// `)`: `was` when `l` is blank. The post-pass keeps it as it pushes, where
-/// it walked back over the blanks of its output before each name.
-fn operand_after(was: bool, l: &Lexeme) -> bool {
-    if kind_is(l, Asked::Whitespace) {
-        was
-    } else {
-        kind_is(l, Asked::BeforeOperator)
-    }
 }
 
 } // verus!

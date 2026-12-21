@@ -15,14 +15,11 @@ use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{Grammar, Input, Parse, Parser, build};
 use vstd::prelude::*;
 
-verus! {
-
 /// The parser's input: `source`'s lexemes, which tile it (`lex`'s `ensures`).
+#[verus_verify]
 fn input(source: &str, grammar: Grammar) -> Input<'_> {
     Input::new(source, lex(source), grammar)
 }
-
-} // verus!
 
 /// Nesting (groups, subsearches) deeper than this is one error: the floor
 /// of `crates/opentide-analysis/tests/deep_queries.rs`, which tree-sitter

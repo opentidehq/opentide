@@ -119,17 +119,9 @@ fn quoted(lex: &mut logos::Lexer<'_, Token>) -> bool {
     }
 }
 
-verus! {
-
-// The logos token, opaque to the proofs: the driver only names it.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-#[verifier::external_body]
-struct ExToken(Token);
-
 /// The kind of a token, or of logos's error, and its text. Claims nothing:
 /// the kind does not move a lexeme's span.
-#[verifier::external_body]
+#[verus_verify(external_body)]
 fn token_kind(token: Result<Token, ()>, text: &str) -> rowan::SyntaxKind {
     match token {
         Ok(Token::Whitespace) => K::Whitespace,
@@ -162,7 +154,7 @@ fn token_kind(token: Result<Token, ()>, text: &str) -> rowan::SyntaxKind {
 /// [`K::Word`] for a keyword candidate that ends the query or sits directly
 /// before `)` or `}`: Kibana reads it as value text. Claims nothing: the kind
 /// does not move a lexeme's span.
-#[verifier::external_body]
+#[verus_verify(external_body)]
 fn masked(source: &str, l: &Lexeme) -> Option<rowan::SyntaxKind> {
     let keyword = [K::OrKw, K::AndKw, K::NotKw].map(K::raw).contains(&l.kind);
     let next = source.as_bytes().get(usize::from(l.range.end())).copied();
@@ -174,16 +166,14 @@ fn masked(source: &str, l: &Lexeme) -> Option<rowan::SyntaxKind> {
 /// grammar has no keyword. With `mask`, one that ends the query or sits
 /// directly before `)` or `}` stays a word: Kibana reads it as value text.
 /// The lexemes tile `source` (`tiled`): the mask changes kinds alone.
-pub(crate) fn lex(source: &str, mask: bool) -> (r: Vec<Lexeme>)
-    ensures
-        tiled(r@, source.spec_bytes()),
-{
+#[verus_spec(r => ensures tiled(r@, source.spec_bytes()))]
+pub(crate) fn lex(source: &str, mask: bool) -> Vec<Lexeme> {
     let mut lexemes = opentide_parse::lex::<Token>(source, token_kind);
     if mask {
-        let ghost lexed = lexemes@;
+        proof_decl! { let ghost lexed = lexemes@; }
         let n = lexemes.len();
         let mut i = 0;
-        while i < n
+        #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n == lexed.len(),
                 lexemes@.len() == n,
@@ -191,13 +181,14 @@ pub(crate) fn lex(source: &str, mask: bool) -> (r: Vec<Lexeme>)
                 forall|k: int|
                     0 <= k < n ==> lexeme_span(#[trigger] lexemes@[k]) == lexeme_span(lexed[k]),
             decreases n - i,
-        {
+        ))]
+        while i < n {
             if let Some(kind) = masked(source, &lexemes[i]) {
                 set_kind(&mut lexemes, i, kind);
             }
             i += 1;
         }
-        proof {
+        proof! {
             lemma_tiled_rekinded(lexed, lexemes@, source.spec_bytes());
         };
     }
@@ -205,27 +196,16 @@ pub(crate) fn lex(source: &str, mask: bool) -> (r: Vec<Lexeme>)
 }
 
 /// The parser's input: `source`'s lexemes ([`lex`]), which tile it.
+#[verus_verify]
 pub(crate) fn input(source: &str, mask: bool, grammar: Grammar) -> Input<'_> {
     Input::new(source, lex(source, mask), grammar)
-}
-
-/// Lexeme `k` of `lexemes` is a quote the lexer left unclosed: a `"` alone.
-/// The lexer's `"` token is the quote scan's (`scan::quote_scan`): a string
-/// it closes is `"…"`, two bytes at least, and one it does not close is logos's
-/// error over the `"` alone (trusted, docs/internal/proofs.md).
-pub open spec fn unclosed_at(lexemes: Seq<Lexeme>, b: Seq<u8>, k: int) -> bool {
-    let (start, end) = lexeme_span(lexemes[k]);
-    &&& 0 <= k < lexemes.len()
-    &&& 0 <= start < b.len()
-    &&& end == start + 1
-    &&& b[start] == 0x22u8
 }
 
 /// Where the first quote the lexer left unclosed starts, among `lexemes` of
 /// `source`: `Some(i)` exactly when lexeme `k` is one (`unclosed_at`), starts
 /// at `i`, and no lexeme before it is one. It reads the lexer's lexemes, where
 /// the check re-scanned the text, so it cannot disagree with the lexer (#2910).
-pub(crate) fn first_unclosed(source: &str, lexemes: &[Lexeme]) -> (r: Option<usize>)
+#[verus_spec(r =>
     requires
         tiled(lexemes@, source.spec_bytes()),
     ensures
@@ -233,20 +213,22 @@ pub(crate) fn first_unclosed(source: &str, lexemes: &[Lexeme]) -> (r: Option<usi
         r matches Some(i) ==> exists|k: int|
             #[trigger] unclosed_at(lexemes@, source.spec_bytes(), k) && lexeme_span(lexemes@[k]).0
                 == i && forall|j: int| 0 <= j < k ==> !unclosed_at(lexemes@, source.spec_bytes(), j),
-{
+)]
+pub(crate) fn first_unclosed(source: &str, lexemes: &[Lexeme]) -> Option<usize> {
     let b = source.as_bytes();
     let mut k = 0;
-    while k < lexemes.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             b@ == source.spec_bytes(),
             tiled(lexemes@, b@),
             0 <= k <= lexemes@.len(),
             forall|j: int| 0 <= j < k ==> !#[trigger] unclosed_at(lexemes@, b@, j),
         decreases lexemes@.len() - k,
-    {
+    ))]
+    while k < lexemes.len() {
         let (start, end) = lexeme_bounds(&lexemes[k]);
         if start < b.len() && end == start + 1 && b[start] == b'"' {
-            proof {
+            proof! {
                 assert(unclosed_at(lexemes@, b@, k as int));
             }
             return Some(start);
@@ -258,9 +240,31 @@ pub(crate) fn first_unclosed(source: &str, lexemes: &[Lexeme]) -> (r: Option<usi
 
 /// Where the first quote the lexer leaves unclosed in `source` starts
 /// ([`first_unclosed`] over [`lex`]'s lexemes).
+#[verus_verify]
 pub(crate) fn unclosed_quote(source: &str) -> Option<usize> {
     let lexemes = lex(source, false);
     first_unclosed(source, &lexemes)
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+// The logos token, opaque to the proofs: the driver only names it.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExToken(Token);
+
+/// Lexeme `k` of `lexemes` is a quote the lexer left unclosed: a `"` alone.
+/// The lexer's `"` token is the quote scan's (`scan::quote_scan`): a string
+/// it closes is `"…"`, two bytes at least, and one it does not close is logos's
+/// error over the `"` alone (trusted, docs/internal/proofs.md).
+pub open spec fn unclosed_at(lexemes: Seq<Lexeme>, b: Seq<u8>, k: int) -> bool {
+    let (start, end) = lexeme_span(lexemes[k]);
+    &&& 0 <= k < lexemes.len()
+    &&& 0 <= start < b.len()
+    &&& end == start + 1
+    &&& b[start] == 0x22u8
 }
 
 } // verus!
@@ -347,7 +351,7 @@ mod tests {
         ];
         for text in small_strings(&alphabet, 5) {
             for m in (0..=text.len()).filter(|m| text.is_char_boundary(*m)) {
-                let (end, _) = crate::scan::word_end(&text, m);
+                let end = crate::scan::word_end(&text, m);
                 assert_eq!(end, word_end_by_chars(&text, m), "{text:?} from {m}");
             }
         }

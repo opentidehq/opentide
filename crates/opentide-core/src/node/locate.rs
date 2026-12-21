@@ -265,6 +265,327 @@ impl Document {
     }
 }
 
+/// `close_in` of `text[from..to]`: the index, from `from`, of the quote
+/// that closes a scalar opened with `quote` just before `from`.
+#[verus_spec(r =>
+    requires
+        from <= to <= text@.len(),
+    ensures
+        r matches Some(c) ==> from + c < to && text@[from + c] == quote,
+        close_in(text@.subrange(from as int, to as int), quote) == match r {
+            Some(c) => Some(c as int),
+            None => None::<int>,
+        },
+)]
+fn closing_quote(text: &[char], from: usize, to: usize, quote: char) -> Option<usize> {
+    proof_decl! { let ghost s = text@.subrange(from as int, to as int); }
+    proof! {
+        lemma_close_in(s, quote);
+        assert(text@.subrange(from as int, to as int) =~= s);
+    }
+    let mut at = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= at <= to,
+            to <= text@.len(),
+            s == text@.subrange(from as int, to as int),
+            close_in(s, quote) == shift(
+                close_in(text@.subrange(at as int, to as int), quote),
+                at - from,
+            ),
+        decreases to - at,
+    ))]
+    while at < to {
+        proof_decl! { let ghost rest = text@.subrange(at as int, to as int); }
+        proof! {
+            assert(rest[0] == text@[at as int]);
+            assert(rest.skip(1) =~= text@.subrange(at + 1, to as int));
+            if at + 2 <= to {
+                assert(rest.skip(2) =~= text@.subrange(at + 2, to as int));
+            }
+            if at + 1 < to {
+                assert(rest[1] == text@[at + 1]);
+            }
+        }
+        if text[at] == '\\' && quote == '"' {
+            if at + 1 >= to {
+                return None;
+            }
+            at += 2;
+        } else if text[at] == quote {
+            if quote == '\'' && at + 1 < to && text[at + 1] == '\'' {
+                at += 2;
+            } else {
+                proof! {
+                    assert(s[at - from] == text@[at as int]);
+                }
+                return Some(at - from);
+            }
+        } else {
+            at += 1;
+        }
+    }
+    proof! {
+        assert(text@.subrange(at as int, to as int) =~= Seq::<char>::empty());
+    }
+    None
+}
+
+/// `one_line_spec`: a span inside the line, never empty.
+#[verus_spec(r =>
+    ensures
+        r matches Some((first, last)) ==> first < last <= text@.len(),
+        one_line_spec(text@, start_col as int, end_col as int, unquote) == match r {
+            Some((first, last)) => Some((first as int, last as int)),
+            None => None::<(int, int)>,
+        },
+)]
+fn one_line_cols(
+    text: &[char],
+    start_col: usize,
+    end_col: usize,
+    unquote: bool,
+) -> Option<(usize, usize)> {
+    if start_col < 1 || end_col <= start_col {
+        return None;
+    }
+    let mut first = start_col - 1;
+    let end = end_col - 1;
+    let top = if end < text.len() { end } else { text.len() };
+    let mut last = top;
+    // saphyr ends a flow collection that is a block sequence's item, and a
+    // quoted scalar, after the blanks that follow it (`- {k: v}   `). Only
+    // YAML's blanks: a plain scalar may end in a space YAML does not treat
+    // as white space (U+00A0, U+3000), which is the scalar's own.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            last <= top <= text@.len(),
+            trim_blanks(text@, first as int, top as int) == trim_blanks(
+                text@,
+                first as int,
+                last as int,
+            ),
+        decreases last,
+    ))]
+    while last > first && (text[last - 1] == ' ' || text[last - 1] == '\t') {
+        last -= 1;
+    }
+    proof_decl! { let ghost first0 = first as int; }
+    proof_decl! { let ghost last0 = last as int; }
+    if unquote && first < text.len() && (text[first] == '"' || text[first] == '\'') {
+        proof! {
+            lemma_trim_blanks(text@, first0, top as int);
+        }
+        let quote = text[first];
+        if let Some(close) = closing_quote(text, first + 1, last, quote) {
+            last = first + 1 + close;
+            first += 1;
+        }
+    }
+    if last <= first {
+        None
+    } else {
+        Some((first, last))
+    }
+}
+
+/// The last `-` of `text` before column `upto` (from 0): where an empty
+/// sequence item's dash is.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(d) => d < upto && d < text@.len() && text@[d as int] == '-' && forall|j: int|
+                d < j < upto && j < text@.len() ==> #[trigger] text@[j] != '-',
+            None => forall|j: int| 0 <= j < upto && j < text@.len() ==> #[trigger] text@[j] != '-',
+        },
+)]
+fn last_dash(text: &[char], upto: usize) -> Option<usize> {
+    let mut i = if upto < text.len() { upto } else { text.len() };
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= upto,
+            i <= text@.len(),
+            forall|j: int| i <= j < upto && j < text@.len() ==> #[trigger] text@[j] != '-',
+        decreases i,
+    ))]
+    while i > 0 {
+        if text[i - 1] == '-' {
+            return Some(i - 1);
+        }
+        i -= 1;
+    }
+    None
+}
+
+/// The chars `first..last` of `line`, as a string.
+#[verus_spec(r =>
+    requires
+        first <= last <= line@.len(),
+    ensures
+        r@ == line@.subrange(first as int, last as int),
+)]
+fn chars_between(line: &[char], first: usize, last: usize) -> String {
+    let mut text = String::new();
+    let mut at = first;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            first <= at <= last <= line@.len(),
+            text@ == line@.subrange(first as int, at as int),
+        decreases last - at,
+    ))]
+    while at < last {
+        text.push(line[at]);
+        at += 1;
+        proof! { assert(text@ =~= line@.subrange(first as int, at as int)); }
+    }
+    text
+}
+
+/// The span a finding takes on `line` from the 1-based columns `start_col`
+/// to `end_col` (`one_line_spec`): its columns from 0 (`last` exclusive) and
+/// its text, exactly the line's chars between them.
+#[verus_spec(r =>
+    ensures
+        r matches Some((first, last, text)) ==> first < last <= line@.len() && text@
+            == line@.subrange(first as int, last as int) && one_line_spec(
+            line@,
+            start_col as int,
+            end_col as int,
+            unquote,
+        ) == Some((first as int, last as int)),
+        r is None ==> one_line_spec(line@, start_col as int, end_col as int, unquote) is None,
+)]
+pub(crate) fn span_on_line(
+    line: &[char],
+    start_col: usize,
+    end_col: usize,
+    unquote: bool,
+) -> Option<(usize, usize, String)> {
+    let (first, last) = one_line_cols(line, start_col, end_col, unquote)?;
+    Some((first, last, chars_between(line, first, last)))
+}
+
+/// A line's chars, made the first time a span reads the line, so many
+/// errors on one long line (a flow mapping) read it once.
+#[verus_verify(external_body)]
+pub(crate) struct LineCell(OnceLock<Box<[char]>>);
+
+#[verus_verify]
+impl LineCell {
+    /// The chars of `source`'s bytes `start..end`: `None` unless both are
+    /// char boundaries in order. Trusted adapter: `str::get` and
+    /// `OnceLock::get_or_init`, which returns what its first call made; a
+    /// line's cell is filled only here, from that line's byte range
+    /// (`Tree::set_source` makes one cell a line of `split_lines`).
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r matches Some(chars) ==> start <= end && opentide_spec::char_boundary(
+                source@,
+                start as nat,
+            ) && opentide_spec::char_boundary(source@, end as nat) && chars@ == source@.subrange(
+                opentide_spec::chars_within(source@, start as nat) as int,
+                opentide_spec::chars_within(source@, end as nat) as int,
+            ),
+    )]
+    pub(crate) fn chars<'a>(
+        &'a self,
+        source: &'a str,
+        start: usize,
+        end: usize,
+    ) -> Option<&'a [char]> {
+        let line = source.get(start..end)?;
+        Some(self.0.get_or_init(|| line.chars().collect()))
+    }
+}
+
+/// Byte ranges of the lines of `source`: split on `\r\n`, `\r` and `\n`, as
+/// YAML breaks lines, without a last empty line (`yaml_lines`). Every
+/// range starts and ends on a char boundary.
+#[verus_spec(lines =>
+    ensures
+        yaml_lines(encode_utf8(source@), lines@),
+        forall|i: int|
+            0 <= i < lines@.len() ==> opentide_spec::char_boundary(
+                source@,
+                #[trigger] lines@[i].0 as nat,
+            ) && opentide_spec::char_boundary(source@, lines@[i].1 as nat),
+)]
+pub(crate) fn split_lines(source: &str) -> Vec<(usize, usize)> {
+    proof_decl! { let ghost t = source@; }
+    let mut lines: Vec<(usize, usize)> = Vec::new();
+    let mut start = 0;
+    let bytes = source.as_bytes();
+    let mut at = 0;
+    proof! {
+        opentide_spec::lemma_encode_utf8_len(t);
+        opentide_spec::lemma_boundary_ends(t);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t == source@,
+            bytes@ == encode_utf8(t),
+            bytes@.len() == opentide_spec::utf8_len(t),
+            start <= at <= bytes@.len(),
+            lines_upto(bytes@, lines@, start as int),
+            forall|j: int| start <= j < at ==> !is_break(#[trigger] bytes@[j]),
+            opentide_spec::char_boundary(t, start as nat),
+            forall|i: int|
+                0 <= i < lines@.len() ==> opentide_spec::char_boundary(
+                    t,
+                    #[trigger] lines@[i].0 as nat,
+                ) && opentide_spec::char_boundary(t, lines@[i].1 as nat),
+        decreases bytes@.len() - at,
+    ))]
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if byte == b'\r' || byte == b'\n' {
+            proof_decl! { let ghost before = lines@; }
+            proof! {
+                opentide_spec::lemma_ascii_byte(t, at as int);
+            }
+            lines.push((start, at));
+            at += if byte == b'\r' && at + 1 < bytes.len() && bytes[at + 1] == b'\n' {
+                proof! {
+                    opentide_spec::lemma_ascii_byte(t, at + 1);
+                }
+                2
+            } else {
+                1
+            };
+            start = at;
+            proof! {
+                assert(lines@ == before.push(lines@.last()));
+                assert forall|i: int| 0 < i < lines@.len() implies #[trigger] lines@[i].0 == lines@[i
+                    - 1].1 + break_len(bytes@, lines@[i - 1].1 as int) by {
+                    if i < lines@.len() - 1 {
+                        assert(lines@[i] == before[i] && lines@[i - 1] == before[i - 1]);
+                    }
+                }
+                assert forall|i: int| 0 <= i < lines@.len() implies broken_line(
+                    bytes@,
+                    #[trigger] lines@[i],
+                ) by {
+                    if i < lines@.len() - 1 {
+                        assert(lines@[i] == before[i]);
+                    }
+                }
+            };
+        } else {
+            at += 1;
+        }
+    }
+    if start < bytes.len() {
+        proof_decl! { let ghost before = lines@; }
+        lines.push((start, bytes.len()));
+        proof! {
+            assert(lines@.drop_last() =~= before);
+        };
+    }
+    lines
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// Whether YAML reads `c` as a blank: a space or a tab.
@@ -320,70 +641,6 @@ pub proof fn lemma_close_in(s: Seq<char>, quote: char)
     if s.len() >= 2 {
         lemma_close_in(s.skip(2), quote);
     }
-}
-
-/// `close_in` of `text[from..to]`: the index, from `from`, of the quote
-/// that closes a scalar opened with `quote` just before `from`.
-fn closing_quote(text: &[char], from: usize, to: usize, quote: char) -> (r: Option<usize>)
-    requires
-        from <= to <= text@.len(),
-    ensures
-        r matches Some(c) ==> from + c < to && text@[from + c] == quote,
-        close_in(text@.subrange(from as int, to as int), quote) == match r {
-            Some(c) => Some(c as int),
-            None => None::<int>,
-        },
-{
-    let ghost s = text@.subrange(from as int, to as int);
-    proof {
-        lemma_close_in(s, quote);
-        assert(text@.subrange(from as int, to as int) =~= s);
-    }
-    let mut at = from;
-    while at < to
-        invariant
-            from <= at <= to,
-            to <= text@.len(),
-            s == text@.subrange(from as int, to as int),
-            close_in(s, quote) == shift(
-                close_in(text@.subrange(at as int, to as int), quote),
-                at - from,
-            ),
-        decreases to - at,
-    {
-        let ghost rest = text@.subrange(at as int, to as int);
-        proof {
-            assert(rest[0] == text@[at as int]);
-            assert(rest.skip(1) =~= text@.subrange(at + 1, to as int));
-            if at + 2 <= to {
-                assert(rest.skip(2) =~= text@.subrange(at + 2, to as int));
-            }
-            if at + 1 < to {
-                assert(rest[1] == text@[at + 1]);
-            }
-        }
-        if text[at] == '\\' && quote == '"' {
-            if at + 1 >= to {
-                return None;
-            }
-            at += 2;
-        } else if text[at] == quote {
-            if quote == '\'' && at + 1 < to && text[at + 1] == '\'' {
-                at += 2;
-            } else {
-                proof {
-                    assert(s[at - from] == text@[at as int]);
-                }
-                return Some(at - from);
-            }
-        } else {
-            at += 1;
-        }
-    }
-    proof {
-        assert(text@.subrange(at as int, to as int) =~= Seq::<char>::empty());
-    }
-    None
 }
 
 /// `last` brought back over the blanks before it, never below `first`.
@@ -456,163 +713,6 @@ pub open spec fn one_line_spec(t: Seq<char>, start_col: int, end_col: int, unquo
     }
 }
 
-/// `one_line_spec`: a span inside the line, never empty.
-fn one_line_cols(text: &[char], start_col: usize, end_col: usize, unquote: bool) -> (r: Option<
-    (usize, usize),
->)
-    ensures
-        r matches Some((first, last)) ==> first < last <= text@.len(),
-        one_line_spec(text@, start_col as int, end_col as int, unquote) == match r {
-            Some((first, last)) => Some((first as int, last as int)),
-            None => None::<(int, int)>,
-        },
-{
-    if start_col < 1 || end_col <= start_col {
-        return None;
-    }
-    let mut first = start_col - 1;
-    let end = end_col - 1;
-    let top = if end < text.len() {
-        end
-    } else {
-        text.len()
-    };
-    let mut last = top;
-    // saphyr ends a flow collection that is a block sequence's item, and a
-    // quoted scalar, after the blanks that follow it (`- {k: v}   `). Only
-    // YAML's blanks: a plain scalar may end in a space YAML does not treat
-    // as white space (U+00A0, U+3000), which is the scalar's own.
-    while last > first && (text[last - 1] == ' ' || text[last - 1] == '\t')
-        invariant
-            last <= top <= text@.len(),
-            trim_blanks(text@, first as int, top as int) == trim_blanks(
-                text@,
-                first as int,
-                last as int,
-            ),
-        decreases last,
-    {
-        last -= 1;
-    }
-    let ghost first0 = first as int;
-    let ghost last0 = last as int;
-    if unquote && first < text.len() && (text[first] == '"' || text[first] == '\'') {
-        proof {
-            lemma_trim_blanks(text@, first0, top as int);
-        }
-        let quote = text[first];
-        if let Some(close) = closing_quote(text, first + 1, last, quote) {
-            last = first + 1 + close;
-            first += 1;
-        }
-    }
-    if last <= first {
-        None
-    } else {
-        Some((first, last))
-    }
-}
-
-/// The last `-` of `text` before column `upto` (from 0): where an empty
-/// sequence item's dash is.
-fn last_dash(text: &[char], upto: usize) -> (r: Option<usize>)
-    ensures
-        match r {
-            Some(d) => d < upto && d < text@.len() && text@[d as int] == '-' && forall|j: int|
-                d < j < upto && j < text@.len() ==> #[trigger] text@[j] != '-',
-            None => forall|j: int| 0 <= j < upto && j < text@.len() ==> #[trigger] text@[j] != '-',
-        },
-{
-    let mut i = if upto < text.len() {
-        upto
-    } else {
-        text.len()
-    };
-    while i > 0
-        invariant
-            i <= upto,
-            i <= text@.len(),
-            forall|j: int| i <= j < upto && j < text@.len() ==> #[trigger] text@[j] != '-',
-        decreases i,
-    {
-        if text[i - 1] == '-' {
-            return Some(i - 1);
-        }
-        i -= 1;
-    }
-    None
-}
-
-/// The chars `first..last` of `line`, as a string.
-fn chars_between(line: &[char], first: usize, last: usize) -> (r: String)
-    requires
-        first <= last <= line@.len(),
-    ensures
-        r@ == line@.subrange(first as int, last as int),
-{
-    let mut text = String::new();
-    let mut at = first;
-    while at < last
-        invariant
-            first <= at <= last <= line@.len(),
-            text@ == line@.subrange(first as int, at as int),
-        decreases last - at,
-    {
-        text.push(line[at]);
-        at += 1;
-        assert(text@ =~= line@.subrange(first as int, at as int));
-    }
-    text
-}
-
-/// The span a finding takes on `line` from the 1-based columns `start_col`
-/// to `end_col` (`one_line_spec`): its columns from 0 (`last` exclusive) and
-/// its text, exactly the line's chars between them.
-pub(crate) fn span_on_line(line: &[char], start_col: usize, end_col: usize, unquote: bool) -> (r:
-    Option<(usize, usize, String)>)
-    ensures
-        r matches Some((first, last, text)) ==> first < last <= line@.len() && text@
-            == line@.subrange(first as int, last as int) && one_line_spec(
-            line@,
-            start_col as int,
-            end_col as int,
-            unquote,
-        ) == Some((first as int, last as int)),
-        r is None ==> one_line_spec(line@, start_col as int, end_col as int, unquote) is None,
-{
-    let (first, last) = one_line_cols(line, start_col, end_col, unquote)?;
-    Some((first, last, chars_between(line, first, last)))
-}
-
-/// A line's chars, made the first time a span reads the line, so many
-/// errors on one long line (a flow mapping) read it once.
-#[verifier::external_body]
-pub(crate) struct LineCell(OnceLock<Box<[char]>>);
-
-impl LineCell {
-    /// The chars of `source`'s bytes `start..end`: `None` unless both are
-    /// char boundaries in order. Trusted adapter: `str::get` and
-    /// `OnceLock::get_or_init`, which returns what its first call made; a
-    /// line's cell is filled only here, from that line's byte range
-    /// (`Tree::set_source` makes one cell a line of `split_lines`).
-    #[verifier::external_body]
-    pub(crate) fn chars<'a>(&'a self, source: &'a str, start: usize, end: usize) -> (r: Option<
-        &'a [char],
-    >)
-        ensures
-            r matches Some(chars) ==> start <= end && opentide_spec::char_boundary(
-                source@,
-                start as nat,
-            ) && opentide_spec::char_boundary(source@, end as nat) && chars@ == source@.subrange(
-                opentide_spec::chars_within(source@, start as nat) as int,
-                opentide_spec::chars_within(source@, end as nat) as int,
-            ),
-    {
-        let line = source.get(start..end)?;
-        Some(self.0.get_or_init(|| line.chars().collect()))
-    }
-}
-
 /// Whether byte `b` breaks a line in YAML: `\r` or `\n`.
 pub open spec fn is_break(b: u8) -> bool {
     b == 13 || b == 10
@@ -659,90 +759,6 @@ pub open spec fn yaml_lines(b: Seq<u8>, lines: Seq<(usize, usize)>) -> bool {
         &&& lines.last().0 < lines.last().1 == b.len()
         &&& forall|j: int| lines.last().0 <= j < lines.last().1 ==> !is_break(#[trigger] b[j])
     }
-}
-
-/// Byte ranges of the lines of `source`: split on `\r\n`, `\r` and `\n`, as
-/// YAML breaks lines, without a last empty line (`yaml_lines`). Every
-/// range starts and ends on a char boundary.
-pub(crate) fn split_lines(source: &str) -> (lines: Vec<(usize, usize)>)
-    ensures
-        yaml_lines(encode_utf8(source@), lines@),
-        forall|i: int|
-            0 <= i < lines@.len() ==> opentide_spec::char_boundary(
-                source@,
-                #[trigger] lines@[i].0 as nat,
-            ) && opentide_spec::char_boundary(source@, lines@[i].1 as nat),
-{
-    let ghost t = source@;
-    let mut lines: Vec<(usize, usize)> = Vec::new();
-    let mut start = 0;
-    let bytes = source.as_bytes();
-    let mut at = 0;
-    proof {
-        opentide_spec::lemma_encode_utf8_len(t);
-        opentide_spec::lemma_boundary_ends(t);
-    }
-    while at < bytes.len()
-        invariant
-            t == source@,
-            bytes@ == encode_utf8(t),
-            bytes@.len() == opentide_spec::utf8_len(t),
-            start <= at <= bytes@.len(),
-            lines_upto(bytes@, lines@, start as int),
-            forall|j: int| start <= j < at ==> !is_break(#[trigger] bytes@[j]),
-            opentide_spec::char_boundary(t, start as nat),
-            forall|i: int|
-                0 <= i < lines@.len() ==> opentide_spec::char_boundary(
-                    t,
-                    #[trigger] lines@[i].0 as nat,
-                ) && opentide_spec::char_boundary(t, lines@[i].1 as nat),
-        decreases bytes@.len() - at,
-    {
-        let byte = bytes[at];
-        if byte == b'\r' || byte == b'\n' {
-            let ghost before = lines@;
-            proof {
-                opentide_spec::lemma_ascii_byte(t, at as int);
-            }
-            lines.push((start, at));
-            at += if byte == b'\r' && at + 1 < bytes.len() && bytes[at + 1] == b'\n' {
-                proof {
-                    opentide_spec::lemma_ascii_byte(t, at + 1);
-                }
-                2
-            } else {
-                1
-            };
-            start = at;
-            proof {
-                assert(lines@ == before.push(lines@.last()));
-                assert forall|i: int| 0 < i < lines@.len() implies #[trigger] lines@[i].0 == lines@[i
-                    - 1].1 + break_len(bytes@, lines@[i - 1].1 as int) by {
-                    if i < lines@.len() - 1 {
-                        assert(lines@[i] == before[i] && lines@[i - 1] == before[i - 1]);
-                    }
-                }
-                assert forall|i: int| 0 <= i < lines@.len() implies broken_line(
-                    bytes@,
-                    #[trigger] lines@[i],
-                ) by {
-                    if i < lines@.len() - 1 {
-                        assert(lines@[i] == before[i]);
-                    }
-                }
-            };
-        } else {
-            at += 1;
-        }
-    }
-    if start < bytes.len() {
-        let ghost before = lines@;
-        lines.push((start, bytes.len()));
-        proof {
-            assert(lines@.drop_last() =~= before);
-        };
-    }
-    lines
 }
 
 } // verus!

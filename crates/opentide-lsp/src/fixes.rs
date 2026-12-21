@@ -21,9 +21,8 @@
 use crate::edit::Pos;
 use vstd::prelude::*;
 
-verus! {
-
 /// A range of an editor text: `start` up to, not including, `end`.
+#[verus_verify]
 #[derive(Clone, Copy)]
 pub struct Span {
     /// Where it starts.
@@ -32,21 +31,9 @@ pub struct Span {
     pub end: Pos,
 }
 
-/// `a` is at or before `b`: by line, then by column.
-pub open spec fn pos_le(a: Pos, b: Pos) -> bool {
-    a.line < b.line || (a.line == b.line && a.character <= b.character)
-}
-
-/// `a` is before `b`.
-pub open spec fn pos_lt(a: Pos, b: Pos) -> bool {
-    a.line < b.line || (a.line == b.line && a.character < b.character)
-}
-
 /// `a` is before `b`, as the code compares the pairs.
-fn before(a: Pos, b: Pos) -> (r: bool)
-    ensures
-        r == pos_lt(a, b),
-{
+#[verus_spec(r => ensures r == pos_lt(a, b))]
+fn before(a: Pos, b: Pos) -> bool {
     a.line < b.line || (a.line == b.line && a.character < b.character)
 }
 
@@ -60,7 +47,7 @@ fn before(a: Pos, b: Pos) -> (r: bool)
 /// it starts is not refused: the next kept one starts at or after its end, as
 /// written, which does not make it a range.
 #[expect(clippy::len_zero, reason = "Verus reasons about `len`, not `is_empty`")]
-pub fn select_disjoint(spans: &[Span]) -> (kept: Vec<usize>)
+#[verus_spec(kept =>
     ensures
         forall|k: int| 0 <= k < kept.len() ==> #[trigger] kept@[k] < spans.len(),
         forall|a: int, b: int|
@@ -75,10 +62,11 @@ pub fn select_disjoint(spans: &[Span]) -> (kept: Vec<usize>)
                 spans@[#[trigger] kept@[a] as int].start,
                 spans@[#[trigger] kept@[b] as int].start,
             ),
-{
+)]
+pub fn select_disjoint(spans: &[Span]) -> Vec<usize> {
     let mut kept: Vec<usize> = Vec::new();
     let mut i: usize = 0;
-    while i < spans.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= spans.len(),
             forall|k: int| 0 <= k < kept.len() ==> #[trigger] kept@[k] < i,
@@ -95,7 +83,8 @@ pub fn select_disjoint(spans: &[Span]) -> (kept: Vec<usize>)
                     spans@[#[trigger] kept@[b] as int].start,
                 ),
         decreases spans.len() - i,
-    {
+    ))]
+    while i < spans.len() {
         let start = spans[i].start;
         let fits = if kept.len() == 0 {
             true
@@ -104,7 +93,7 @@ pub fn select_disjoint(spans: &[Span]) -> (kept: Vec<usize>)
             !before(start, last.end) && !before(start, last.start)
         };
         if fits {
-            proof {
+            proof! {
                 let n = kept.len() as int;
                 if n > 0 {
                     let last = spans@[kept@[n - 1] as int];
@@ -144,13 +133,17 @@ pub fn select_disjoint(spans: &[Span]) -> (kept: Vec<usize>)
 /// of the word its stage starts with, on the stage's first line: from the
 /// range's start, never past its end. The range itself when the word would
 /// end after it.
-#[expect(clippy::cast_possible_truncation, reason = "`units` is at most `u32::MAX` there")]
-pub fn narrowed(range: Span, units: usize) -> (r: Span)
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "`units` is at most `u32::MAX` there"
+)]
+#[verus_spec(r =>
     ensures
         r.start == range.start,
         pos_le(r.end, range.end) || r == range,
         r == range || r.end.line == range.start.line,
-{
+)]
+pub fn narrowed(range: Span, units: usize) -> Span {
     let units = if units > u32::MAX as usize {
         u32::MAX
     } else {
@@ -161,13 +154,32 @@ pub fn narrowed(range: Span, units: usize) -> (r: Span)
     } else {
         range.start.character + units
     };
-    let end = Pos { line: range.start.line, character };
+    let end = Pos {
+        line: range.start.line,
+        character,
+    };
     // Never past the diagnostic's own end.
     if before(range.end, end) {
         range
     } else {
-        Span { start: range.start, end }
+        Span {
+            start: range.start,
+            end,
+        }
     }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// `a` is at or before `b`: by line, then by column.
+pub open spec fn pos_le(a: Pos, b: Pos) -> bool {
+    a.line < b.line || (a.line == b.line && a.character <= b.character)
+}
+
+/// `a` is before `b`.
+pub open spec fn pos_lt(a: Pos, b: Pos) -> bool {
+    a.line < b.line || (a.line == b.line && a.character < b.character)
 }
 
 } // verus!

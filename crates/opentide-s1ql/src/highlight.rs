@@ -2,6 +2,8 @@
 //! node that holds it: [`crate::check`]'s walk hands each token here, so the checks and the
 //! highlight stay one walk (ADR 0014 §5a, ADR 0017 §3.3). Only captures the frozen
 //! HighlightSpec has: a field is `property`, a regular expression a `string`.
+//!
+//! Verus: out of scope (rule 2): a token's colour
 
 use crate::catalog::Catalog;
 use crate::syntax::{SyntaxKind as K, SyntaxToken};

@@ -197,6 +197,24 @@ summary sets each shard's estimate against the time it took, and folds the night
 mutant into the next plan's costs, so a package that got slower is planned for within a few nights.
 If one keeps overrunning, check its seed or measured cost, not the box.
 
+### Spec gaps: the proved functions' night
+
+The nightly's `mutants` jobs leave out the functions Verus proves (`exclude-args`). A second set
+of jobs, `spec-gaps-plan`, `spec-gaps` and `spec-gaps-report`, mutates exactly those (`plan --kind
+spec`, `exclude-args --select`, `report --kind spec`) on its own base (`spec-gaps-state`), shards
+and time box (#4122). Its oracle is not the tests alone: cargo-mutants runs as `cargo-mutants
+mutants` with `$CARGO` set to `scripts/ci/mutants-spec-cargo.sh`, which runs the proof of the
+mutated crate (`cargo run -p xtask-verus -- -p <crate>`) before the tests. A mutant that no
+longer verifies is caught, **one that verifies and passes the tests is missed: a spec gap**, in an
+issue titled "Spec gap: ..." labelled `mutants`, with its own key marker (`spec-gap-keys`). A
+mutant costs its crate's proving time (`tests/bench/verus.toml`) plus its tests, so the plan seeds
+each crate's cost from both. By hand: set `OPENTIDE_REAL_CARGO="$(command -v cargo)"` and
+`CARGO="$PWD/scripts/ci/mutants-spec-cargo.sh"`, with Verus on `PATH`
+(`scripts/verus-install.sh`), and run `cargo-mutants mutants --in-place -p <crate> -f <file>` (the
+issue's own command). Answer one as in section 5, except that the kill is usually in the
+**contract** (see the [`verus`](../verus/SKILL.md) skill, "Spec gaps"): the verdicts below read the
+same, with "a test fails on it" meaning "it no longer verifies, or a test fails on it".
+
 ### The weekly replay
 
 `engine-fuzz-weekly.yml` (`scripts/ci/weekly_fuzz.py`) runs a sample of each parser crate's mutants
@@ -453,9 +471,15 @@ So, while writing the code, for each function you add or change:
 - Committing after an interrupted `--in-place` run without checking `git status`, or while a run is
   in progress because a hook reported uncommitted changes.
 - Reading `Found 0 mutants` (a filter that matched nothing) as a clean run.
-- Expecting mutants inside `verus!`: cargo-mutants does not mutate proved code, so `--in-diff` of a
-  change that only touches a proved function lists 0. The proof is the check there
-  (`cargo xtask verify`); the unproved glue around it is what a run reports.
+- Expecting mutants in proved code: cargo-mutants does not mutate inside `verus!` (a macro), and
+  the functions that moved out of it as `#[verus_spec]` (`cargo xtask verus-migrate`, #4116) are
+  excluded by name: the nightly's plan and shards pass `scripts/ci/nightly_mutants.py
+  exclude-args`, one `--exclude-re` per file, generated from the `#[verus_spec]` and
+  `#[verus_verify]` functions of the crates `xtask/verus.toml` lists (an `external_body` one is
+  trusted, not proved, and stays mutated). So `--in-diff` of a change that only touches a proved
+  function lists 0. The proof is the check there (`cargo xtask verify`); the unproved glue around it
+  is what a run reports. A by-hand run does not exclude them: a survivor there in a proved function
+  is not a bug (its contract is held by Verus; #4122 makes Verus the oracle for them).
 - Holding a pull request for a mutants run: the nightly mutates its diff (section 6).
 - A generator choice written as `match d.below(n)` or `match *weighted(…)`, or logic inside a
   `choose!` arm where no mutant can reach it.

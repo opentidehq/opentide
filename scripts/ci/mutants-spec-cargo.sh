@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# `$CARGO` for cargo-mutants in the spec-gap night (nightly.yml's `spec-gaps` jobs,
+# scripts/ci/nightly_mutants.py, #4122): cargo-mutants calls it where it would call cargo, with
+# `check --tests`, `test --no-run` (or nextest's) to build and `test` (or `nextest run`) to test.
+# The tests' phase is changed to two steps, the proof, then the tests: a mutant of a proved
+# function that no longer verifies fails the first, so cargo-mutants counts it caught; one that
+# still verifies runs the package's tests, and one that passes them is a survivor, a spec gap.
+# Every other call goes to the real cargo untouched, so the build phases and cargo-mutants' own
+# `cargo metadata` are as ever.
+#
+# The proof is `cargo run -p xtask-verus` (the driver apart from xtask, #2716) on the mutant's
+# `--package`s: Verus compiles the mutated tree under its own Rust and proves those crates only.
+#
+# Environment: OPENTIDE_REAL_CARGO, the cargo to run (default `cargo`).
+set -u
+real="${OPENTIDE_REAL_CARGO:-cargo}"
+
+phase=other
+case "${1-}" in
+  test) phase=test ;;
+  nextest) [ "${2-}" = run ] && phase=test ;;
+esac
+for arg in "$@"; do
+  # Building the tests is not testing them.
+  [ "${arg}" = "--no-run" ] && phase=other
+done
+
+if [ "${phase}" = test ]; then
+  packages=()
+  for arg in "$@"; do
+    case "${arg}" in
+      # `name@version` when two versions of a package are in the tree.
+      --package=*) name="${arg#--package=}"; packages+=(-p "${name%%@*}") ;;
+    esac
+  done
+  if [ "${#packages[@]}" -eq 0 ]; then
+    echo "mutants-spec-cargo: the test phase names no --package: the shard's scope is missing" >&2
+    exit 2
+  fi
+  # The shard's compiler flags (a linker, lints) are for the tests' build; Verus builds with its
+  # own driver and the pinned Rust (`cargo verus focus` unsets what it must).
+  env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER \
+    "${real}" run --locked --quiet --package xtask-verus -- "${packages[@]}" >&2 || {
+    echo "mutants-spec-cargo: the proof of ${packages[*]} does not hold: the mutant is caught" >&2
+    exit 1
+  }
+fi
+exec "${real}" "$@"

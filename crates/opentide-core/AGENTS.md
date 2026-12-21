@@ -45,8 +45,8 @@ crate depends on it.
   one-character codes after an escape character (`\\`, `\"`, `\n`) uses `escape::write` with its
   language's `Escapes`, and proves the table well formed and its reader in agreement with
   `escape::read` on text with nothing bare (opentide-kql's `literal.rs`). A second hand-written
-  loop over the same escapes is a review finding. `std_specs` holds `string_with_capacity`, the
-  one trusted `String::with_capacity` the proved writers use.
+  loop over the same escapes is a review finding. The proved writers call `String::with_capacity`
+  itself: its specification is in `opentide-spec`'s `std_specs` (ADR 0021).
 
 [#821]: https://github.com/opentidehq/opentide/issues/821
 - Markdown becomes plain text through `markdown::to_text` only: never a line-by-line or regex

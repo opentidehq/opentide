@@ -58,11 +58,10 @@ pub use compact_str::CompactString;
 pub(crate) use locate::{LineCell, split_lines};
 pub use locate::{Locator, Span};
 
-verus! {
-
 /// How deeply collections may nest. A Tide object nests a dozen levels; the
 /// bound keeps every walk over a tree (comparison, cloning, writing) far from
 /// the stack's limit.
+#[verus_verify]
 pub const MAX_DEPTH: usize = 512;
 
 /// How many nodes a document may hold once every alias is expanded, unless
@@ -70,13 +69,13 @@ pub const MAX_DEPTH: usize = 512;
 /// a few hundred; nested aliases that repeat each other ten times reach this
 /// at five levels, where copying the tree out takes about half a second
 /// and each further level ten times longer (#1927).
+#[verus_verify]
 pub const MAX_EXPANDED_NODES: u64 = 100_000;
 
 /// How many times its written size a document past [`MAX_EXPANDED_NODES`]
 /// may expand to, so a large file without nested aliases still loads.
+#[verus_verify]
 pub const EXPANSION_FACTOR: u64 = 10;
-
-} // verus!
 
 pub use mark::Mark;
 use mark::Marks;
@@ -88,8 +87,6 @@ mod mark {
     #[cfg(verus_keep_ghost)]
     use vstd::std_specs::iter::IteratorSpec;
 
-    verus! {
-
     /// A position in the document: lines and columns from 1, columns in Unicode
     /// code points, as the CLI prints them.
     ///
@@ -97,12 +94,205 @@ mod mark {
     /// two, and a workspace holds a hundred thousand nodes (#1071). A document
     /// past 4 Gi code points or lines is far beyond what opentide reads; its
     /// positions there would read as the last one.
+    #[verus_verify]
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
     pub struct Mark {
         index: u32,
         line: u32,
         column: u32,
     }
+
+    /// One more, or `u32::MAX` at it.
+    #[verus_spec(r =>
+        ensures
+            r == if n == u32::MAX {
+                u32::MAX
+            } else {
+                (n + 1) as u32
+            },
+    )]
+    fn next_small(n: u32) -> u32 {
+        if n == u32::MAX { u32::MAX } else { n + 1 }
+    }
+
+    /// The marks of a source, from char indexes alone: its line and column
+    /// are counted from the text, never taken from the parser. Reads the text
+    /// once while the indexes asked for grow, as the parser's events do, and
+    /// from its start again when one goes back.
+    #[verus_verify]
+    pub(crate) struct Marks<'s> {
+        source: &'s str,
+        /// The chars after the one at `index`.
+        chars: std::str::Chars<'s>,
+        /// The char at `index`, `None` at the end.
+        next: Option<char>,
+        index: usize,
+        line: u32,
+        column: u32,
+        #[cfg(verus_keep_ghost_body)]
+        text: Ghost<Seq<char>>,
+    }
+
+    #[verus_verify]
+    impl<'s> Marks<'s> {
+        /// The marks of `source`, from its first char.
+        #[expect(
+            clippy::needless_as_bytes,
+            reason = "Verus specifies `as_bytes`, not `str::len`"
+        )]
+        #[verus_spec(r => ensures r.wf(), r.text() == source@, r.at() == 0)]
+        pub(crate) fn new(source: &'s str) -> Self {
+            proof_decl! { let ghost t = source@; }
+            proof! {
+                opentide_spec::lemma_encode_utf8_len(t);
+                opentide_spec::lemma_lengths_bounded(t);
+            }
+            let _bytes = source.as_bytes().len();
+            proof! { assert(t.len() <= _bytes); }
+            let mut chars = source.chars();
+            let next = chars.next();
+            proof! {
+                if t.len() > 0 {
+                    assert(t.skip(0).skip(1) =~= t.skip(1));
+                }
+            }
+            proof_with! { text: Ghost(t) }
+            Marks {
+                source,
+                chars,
+                next,
+                index: 0,
+                line: 1,
+                column: 1,
+            }
+        }
+
+        /// The mark of char `index`: of the text's end past it. Total.
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "checked: at most `u32::MAX` where it is cast"
+        )]
+        #[verus_spec(r =>
+            requires
+                old(self).wf(),
+            ensures
+                final(self).wf(),
+                final(self).text() == old(self).text(),
+                r.is_at(
+                    old(self).text(),
+                    if index < old(self).text().len() {
+                        index as int
+                    } else {
+                        old(self).text().len() as int
+                    },
+                ),
+        )]
+        pub(crate) fn mark(&mut self, index: usize) -> Mark {
+            if index < self.index {
+                *self = Marks::new(self.source);
+            }
+            proof_decl! { let ghost t = self.text@; }
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    self.wf(),
+                    self.text@ == t,
+                    self.index <= index,
+                ensures
+                    self.wf(),
+                    self.text@ == t,
+                    self.index == if index < t.len() {
+                        index
+                    } else {
+                        t.len() as usize
+                    },
+                decreases t.len() - self.index,
+            ))]
+            while self.index < index {
+                let Some(c) = self.next else {
+                    break;
+                };
+                let after = self.chars.next();
+                proof_decl! { let ghost k = self.index as int; }
+                proof! {
+                    if k + 1 < t.len() {
+                        assert(t.skip(k + 1).skip(1) =~= t.skip(k + 2));
+                        assert(t.skip(k + 1)[0] == t[k + 1]);
+                    }
+                }
+                // A line starts after `c` when it breaks one: `\n`, or a `\r`
+                // whose `\n` does not follow.
+                let breaks = match after {
+                    Some('\n') => c == '\n',
+                    _ => c == '\n' || c == '\r',
+                };
+                if breaks {
+                    self.line = next_small(self.line);
+                    self.column = 1;
+                } else {
+                    self.column = next_small(self.column);
+                }
+                self.index += 1;
+                self.next = after;
+                proof! {
+                    lemma_line_bounds(t, k);
+                    assert(is_line_start(t, k + 1) == breaks);
+                    assert(self.next == if k + 1 < t.len() {
+                        Some(t[k + 1])
+                    } else {
+                        None
+                    });
+                    assert(self.index < t.len() ==> self.chars.remaining() == t.skip(self.index + 1));
+                    assert(breaks_before(t, k + 1) == breaks_before(t, k) + if breaks {
+                        1int
+                    } else {
+                        0int
+                    });
+                    assert(self.line == small(1 + breaks_before(t, k + 1)));
+                    assert(self.column == small(1 + (k + 1) - last_start(t, k + 1)));
+                };
+            }
+            let index = if self.index > u32::MAX as usize {
+                u32::MAX
+            } else {
+                self.index as u32
+            };
+            Mark {
+                index,
+                line: self.line,
+                column: self.column,
+            }
+        }
+
+        /// The mark of the end of the stream (`Mark::is_stream_end`): where
+        /// the parser reports what the end of the input closes or breaks.
+        #[verus_spec(r =>
+            requires
+                old(self).wf(),
+            ensures
+                final(self).wf(),
+                final(self).text() == old(self).text(),
+                r.is_stream_end(old(self).text()),
+        )]
+        pub(crate) fn stream_end(&mut self) -> Mark {
+            proof_decl! { let ghost t = self.text@; }
+            let end = self.mark(usize::MAX);
+            proof! {
+                lemma_line_bounds(t, t.len() as int);
+            }
+            if end.column == 1 {
+                end
+            } else {
+                Mark {
+                    index: end.index,
+                    line: next_small(end.line),
+                    column: 1,
+                }
+            }
+        }
+    }
+
+    // The contract: what the code above is proved against. Ghost only, erased from a normal build.
+    verus! {
 
     /// `n`, or `u32::MAX` past it: how a mark holds a position.
     pub open spec fn small(n: int) -> u32 {
@@ -209,39 +399,7 @@ mod mark {
         last_start(t, t.len() as int) < t.len()
     }
 
-    /// One more, or `u32::MAX` at it.
-    fn next_small(n: u32) -> (r: u32)
-        ensures
-            r == if n == u32::MAX {
-                u32::MAX
-            } else {
-                (n + 1) as u32
-            },
-    {
-        if n == u32::MAX {
-            u32::MAX
-        } else {
-            n + 1
-        }
-    }
-
-    /// The marks of a source, from char indexes alone: its line and column
-    /// are counted from the text, never taken from the parser. Reads the text
-    /// once while the indexes asked for grow, as the parser's events do, and
-    /// from its start again when one goes back.
-    pub(crate) struct Marks<'s> {
-        source: &'s str,
-        /// The chars after the one at `index`.
-        chars: std::str::Chars<'s>,
-        /// The char at `index`, `None` at the end.
-        next: Option<char>,
-        index: usize,
-        line: u32,
-        column: u32,
-        #[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: the proofs read it"))]
-        text: Ghost<Seq<char>>,
-    }
-
+    #[expect(clippy::elidable_lifetime_names, reason = "the impl holds only spec functions, erased from the normal build")]
     impl<'s> Marks<'s> {
         /// The text.
         pub(crate) closed spec fn text(&self) -> Seq<char> {
@@ -267,140 +425,6 @@ mod mark {
             &&& self.index < t.len() ==> self.chars.remaining() == t.skip(self.index + 1)
             &&& self.line == small(1 + breaks_before(t, self.index as int))
             &&& self.column == small(1 + self.index - last_start(t, self.index as int))
-        }
-
-        /// The marks of `source`, from its first char.
-        #[expect(clippy::needless_as_bytes, reason = "Verus specifies `as_bytes`, not `str::len`")]
-        pub(crate) fn new(source: &'s str) -> (r: Self)
-            ensures
-                r.wf(),
-                r.text() == source@,
-                r.at() == 0,
-        {
-            let ghost t = source@;
-            proof {
-                opentide_spec::lemma_encode_utf8_len(t);
-                opentide_spec::lemma_lengths_bounded(t);
-            }
-            let _bytes = source.as_bytes().len();
-            assert(t.len() <= _bytes);
-            let mut chars = source.chars();
-            let next = chars.next();
-            proof {
-                if t.len() > 0 {
-                    assert(t.skip(0).skip(1) =~= t.skip(1));
-                }
-            }
-            Marks { source, chars, next, index: 0, line: 1, column: 1, text: Ghost(t) }
-        }
-
-        /// The mark of char `index`: of the text's end past it. Total.
-        #[expect(clippy::cast_possible_truncation, reason = "checked: at most `u32::MAX` where it is cast")]
-        pub(crate) fn mark(&mut self, index: usize) -> (r: Mark)
-            requires
-                old(self).wf(),
-            ensures
-                final(self).wf(),
-                final(self).text() == old(self).text(),
-                r.is_at(
-                    old(self).text(),
-                    if index < old(self).text().len() {
-                        index as int
-                    } else {
-                        old(self).text().len() as int
-                    },
-                ),
-        {
-            if index < self.index {
-                *self = Marks::new(self.source);
-            }
-            let ghost t = self.text@;
-            while self.index < index
-                invariant
-                    self.wf(),
-                    self.text@ == t,
-                    self.index <= index,
-                ensures
-                    self.wf(),
-                    self.text@ == t,
-                    self.index == if index < t.len() {
-                        index
-                    } else {
-                        t.len() as usize
-                    },
-                decreases t.len() - self.index,
-            {
-                let Some(c) = self.next else {
-                    break;
-                };
-                let after = self.chars.next();
-                let ghost k = self.index as int;
-                proof {
-                    if k + 1 < t.len() {
-                        assert(t.skip(k + 1).skip(1) =~= t.skip(k + 2));
-                        assert(t.skip(k + 1)[0] == t[k + 1]);
-                    }
-                }
-                // A line starts after `c` when it breaks one: `\n`, or a `\r`
-                // whose `\n` does not follow.
-                let breaks = match after {
-                    Some('\n') => c == '\n',
-                    _ => c == '\n' || c == '\r',
-                };
-                if breaks {
-                    self.line = next_small(self.line);
-                    self.column = 1;
-                } else {
-                    self.column = next_small(self.column);
-                }
-                self.index += 1;
-                self.next = after;
-                proof {
-                    lemma_line_bounds(t, k);
-                    assert(is_line_start(t, k + 1) == breaks);
-                    assert(self.next == if k + 1 < t.len() {
-                        Some(t[k + 1])
-                    } else {
-                        None
-                    });
-                    assert(self.index < t.len() ==> self.chars.remaining() == t.skip(self.index + 1));
-                    assert(breaks_before(t, k + 1) == breaks_before(t, k) + if breaks {
-                        1int
-                    } else {
-                        0int
-                    });
-                    assert(self.line == small(1 + breaks_before(t, k + 1)));
-                    assert(self.column == small(1 + (k + 1) - last_start(t, k + 1)));
-                };
-            }
-            let index = if self.index > u32::MAX as usize {
-                u32::MAX
-            } else {
-                self.index as u32
-            };
-            Mark { index, line: self.line, column: self.column }
-        }
-
-        /// The mark of the end of the stream (`Mark::is_stream_end`): where
-        /// the parser reports what the end of the input closes or breaks.
-        pub(crate) fn stream_end(&mut self) -> (r: Mark)
-            requires
-                old(self).wf(),
-            ensures
-                final(self).wf(),
-                final(self).text() == old(self).text(),
-                r.is_stream_end(old(self).text()),
-        {
-            let ghost t = self.text@;
-            let end = self.mark(usize::MAX);
-            proof {
-                lemma_line_bounds(t, t.len() as int);
-            }
-            if end.column == 1 {
-                end
-            } else {
-                Mark { index: end.index, line: next_small(end.line), column: 1 }
-            }
         }
     }
 
@@ -566,18 +590,6 @@ mod offsets {
     #[cfg(verus_keep_ghost)]
     use vstd::utf8::encode_utf8;
 
-    verus! {
-
-    /// Whether byte `b` is a quote that opens a YAML flow scalar.
-    pub open spec fn is_quote_byte(b: u8) -> bool {
-        b == 34 || b == 39
-    }
-
-    /// Whether byte `b` ends a node property (a tag or an anchor).
-    pub open spec fn ends_property(b: u8) -> bool {
-        b == 32 || b == 9 || b == 13 || b == 10
-    }
-
     /// The end, in bytes, of the scalar written at `start..end` in `source`
     /// (`end` the parser's end mark): for a quoted scalar, just after its
     /// closing quote. The parser's end mark for a quoted scalar runs on over the
@@ -590,45 +602,53 @@ mod offsets {
     /// just after a quote. Every byte it compares is ASCII, so it reads the
     /// UTF-8 bytes and never lands inside a char.
     #[must_use]
-    pub fn scalar_end(source: &str, start: usize, end: usize) -> (r: usize)
+    #[verus_spec(r =>
         ensures
             r == end || (start < r <= opentide_spec::utf8_len(source@) && is_quote_byte(
                 encode_utf8(source@)[r - 1],
             ) && opentide_spec::char_boundary(source@, r as nat)),
-    {
-        let ghost t = source@;
+    )]
+    pub fn scalar_end(source: &str, start: usize, end: usize) -> usize {
+        proof_decl! { let ghost t = source@; }
         let bytes = source.as_bytes();
         let n = bytes.len();
-        proof {
+        proof! {
             opentide_spec::lemma_encode_utf8_len(t);
         }
         let mut at = start;
         // The node's properties (a tag, an anchor, either order), each followed
         // by blanks.
-        while at < n && (bytes[at] == b'!' || bytes[at] == b'&')
+        #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n == bytes@.len(),
                 start <= at,
             decreases n - at,
-        {
-            let ghost from = at;
-            while at < n && !(bytes[at] == b' ' || bytes[at] == b'\t' || bytes[at] == b'\r' || bytes[at]
-                == b'\n')
+        ))]
+        while at < n && (bytes[at] == b'!' || bytes[at] == b'&') {
+            proof_decl! { let ghost from = at; }
+            #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     n == bytes@.len(),
                     from <= at <= n,
                     from < n,
                     !ends_property(bytes@[from as int]),
                 decreases n - at,
+            ))]
+            while at < n
+                && !(bytes[at] == b' '
+                    || bytes[at] == b'\t'
+                    || bytes[at] == b'\r'
+                    || bytes[at] == b'\n')
             {
                 at += 1;
             }
-            while at < n && (bytes[at] == b' ' || bytes[at] == b'\t')
+            #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     n == bytes@.len(),
                     from < at <= n,
                 decreases n - at,
-            {
+            ))]
+            while at < n && (bytes[at] == b' ' || bytes[at] == b'\t') {
                 at += 1;
             }
         }
@@ -640,7 +660,7 @@ mod offsets {
             return end;
         }
         let mut i = at + 1;
-        while i < n
+        #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 t == source@,
                 n == bytes@.len(),
@@ -649,7 +669,8 @@ mod offsets {
                 start <= at < i,
                 quote == 34 || quote == 39,
             decreases n - i,
-        {
+        ))]
+        while i < n {
             if quote == b'"' && bytes[i] == b'\\' {
                 // An escape: the next byte is not the closing quote.
                 if i + 1 >= n {
@@ -661,7 +682,7 @@ mod offsets {
                     // `''`: a quote inside single quotes.
                     i += 2;
                 } else {
-                    proof {
+                    proof! {
                         opentide_spec::lemma_ascii_byte(t, i as int);
                     }
                     return i + 1;
@@ -675,48 +696,35 @@ mod offsets {
 
     /// The byte offset of each char of a text, and of its end: a mark's char
     /// index as a byte offset, always on a char boundary.
+    #[verus_verify]
     pub struct CharOffsets {
         offsets: Vec<usize>,
-        #[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: the proofs read it"))]
+        #[cfg(verus_keep_ghost_body)]
         text: Ghost<Seq<char>>,
     }
 
+    #[verus_verify]
     impl CharOffsets {
-        /// The text the offsets are of.
-        pub closed spec fn text(&self) -> Seq<char> {
-            self.text@
-        }
-
-        /// Offset `k` is the UTF-8 length of the first `k` chars, for each `k`
-        /// up to the text's length.
-        #[verifier::type_invariant]
-        spec fn inv(&self) -> bool {
-            &&& self.offsets@.len() == self.text@.len() + 1
-            &&& forall|k: int|
-                0 <= k <= self.text@.len() ==> #[trigger] self.offsets@[k] == opentide_spec::utf8_len(
-                    self.text@.take(k),
-                )
-        }
-
         /// The offsets of `source`'s chars.
         #[must_use]
-        #[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
-        pub fn new(source: &str) -> (r: Self)
-            ensures
-                r.text() == source@,
-        {
-            let ghost t = source@;
+        #[expect(
+            clippy::while_let_loop,
+            reason = "Verus has no `while let`: the loop carries its invariants"
+        )]
+        #[verus_spec(r => ensures r.text() == source@)]
+        pub fn new(source: &str) -> Self {
+            proof_decl! { let ghost t = source@; }
             let bytes = source.as_bytes();
             let _len = bytes.len();
             let mut offsets: Vec<usize> = Vec::new();
             let mut chars = source.chars();
             let mut at = 0usize;
-            let ghost mut i: int = 0;
-            proof {
+            proof_decl! { let ghost mut i: int = 0; }
+            proof! {
                 opentide_spec::lemma_encode_utf8_len(t);
                 assert(t.take(0) =~= Seq::<char>::empty());
             }
-            loop
+            #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant_except_break
                     t == source@,
                     bytes@ == encode_utf8(t),
@@ -736,11 +744,12 @@ mod offsets {
                     forall|k: int|
                         0 <= k < i ==> #[trigger] offsets@[k] == opentide_spec::utf8_len(t.take(k)),
                 decreases t.len() - i,
-            {
+            ))]
+            loop {
                 let Some(c) = chars.next() else {
                     break;
                 };
-                proof {
+                proof! {
                     assert(c == t[i]);
                     opentide_spec::lemma_encode_scalar(c);
                     opentide_spec::lemma_prefix_monotonic(t, i + 1, t.len() as int);
@@ -751,18 +760,19 @@ mod offsets {
                 }
                 offsets.push(at);
                 at += c.len_utf8();
-                proof {
+                proof! {
                     i = i + 1;
                 };
             }
             offsets.push(at);
-            CharOffsets { offsets, text: Ghost(t) }
+            proof_with! { text: Ghost(t) }
+            CharOffsets { offsets }
         }
 
         /// The byte offset of char `index`, or of the text's end past it: the
         /// UTF-8 length of the chars before it, a char boundary.
         #[must_use]
-        pub fn byte(&self, index: usize) -> (r: usize)
+        #[verus_spec(r =>
             ensures
                 r == opentide_spec::utf8_len(
                     self.text().take(
@@ -774,8 +784,9 @@ mod offsets {
                     ),
                 ),
                 opentide_spec::char_boundary(self.text(), r as nat),
-        {
-            proof {
+        )]
+        pub fn byte(&self, index: usize) -> usize {
+            proof! {
                 use_type_invariant(self);
                 let t = self.text@;
                 opentide_spec::lemma_prefix_boundary(
@@ -792,6 +803,37 @@ mod offsets {
             } else {
                 self.offsets[self.offsets.len() - 1]
             }
+        }
+    }
+
+    // The contract: what the code above is proved against. Ghost only, erased from a normal build.
+    verus! {
+
+    /// Whether byte `b` is a quote that opens a YAML flow scalar.
+    pub open spec fn is_quote_byte(b: u8) -> bool {
+        b == 34 || b == 39
+    }
+
+    /// Whether byte `b` ends a node property (a tag or an anchor).
+    pub open spec fn ends_property(b: u8) -> bool {
+        b == 32 || b == 9 || b == 13 || b == 10
+    }
+
+    impl CharOffsets {
+        /// The text the offsets are of.
+        pub closed spec fn text(&self) -> Seq<char> {
+            self.text@
+        }
+
+        /// Offset `k` is the UTF-8 length of the first `k` chars, for each `k`
+        /// up to the text's length.
+        #[verifier::type_invariant]
+        spec fn inv(&self) -> bool {
+            &&& self.offsets@.len() == self.text@.len() + 1
+            &&& forall|k: int|
+                0 <= k <= self.text@.len() ==> #[trigger] self.offsets@[k] == opentide_spec::utf8_len(
+                    self.text@.take(k),
+                )
         }
     }
 
@@ -1096,6 +1138,441 @@ fn resolve_plain(text: Cow<'_, str>) -> Parsed<'_> {
 mod core_schema {
     use vstd::prelude::*;
 
+    /// The type the core schema gives a plain scalar.
+    #[verus_verify]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Class {
+        Null,
+        Bool(bool),
+        /// A core integer that fits 64 bits.
+        Int(i64),
+        /// A core integer past 64 bits.
+        OutOfRange,
+        Float,
+        Str,
+    }
+
+    /// `b` is the four bytes `w0 w1 w2 w3`.
+    #[verus_spec(r => ensures r == (b@ == seq![w0, w1, w2, w3]))]
+    fn word4(b: &[u8], w0: u8, w1: u8, w2: u8, w3: u8) -> bool {
+        let r = b.len() == 4 && b[0] == w0 && b[1] == w1 && b[2] == w2 && b[3] == w3;
+        proof! {
+            if r {
+                assert(b@ =~= seq![w0, w1, w2, w3]);
+            }
+            if b@ == seq![w0, w1, w2, w3] {
+                assert(b@[3] == w3);
+            }
+        }
+        r
+    }
+
+    /// `b` is the five bytes `w0 w1 w2 w3 w4`.
+    #[verus_spec(r => ensures r == (b@ == seq![w0, w1, w2, w3, w4]))]
+    fn word5(b: &[u8], w0: u8, w1: u8, w2: u8, w3: u8, w4: u8) -> bool {
+        let r = b.len() == 5 && b[0] == w0 && b[1] == w1 && b[2] == w2 && b[3] == w3 && b[4] == w4;
+        proof! {
+            if r {
+                assert(b@ =~= seq![w0, w1, w2, w3, w4]);
+            }
+            if b@ == seq![w0, w1, w2, w3, w4] {
+                assert(b@[4] == w4);
+            }
+        }
+        r
+    }
+
+    /// `is_digit`.
+    #[expect(
+        clippy::manual_range_contains,
+        reason = "Verus has no specification of `RangeInclusive::contains`"
+    )]
+    #[verus_spec(r => ensures r == is_digit(base, c))]
+    fn digit(base: u8, c: u8) -> bool {
+        if base == 8 {
+            b'0' <= c && c <= b'7'
+        } else if base == 10 {
+            b'0' <= c && c <= b'9'
+        } else {
+            (b'0' <= c && c <= b'9') || (b'a' <= c && c <= b'f') || (b'A' <= c && c <= b'F')
+        }
+    }
+
+    /// `digit_value`.
+    #[verus_spec(r => requires is_digit(16, c), ensures r == digit_value(c))]
+    fn digit_of(c: u8) -> u8 {
+        if c <= b'9' {
+            c - b'0'
+        } else if c >= b'a' {
+            c - b'a' + 10
+        } else {
+            c - b'A' + 10
+        }
+    }
+
+    /// What the digits of a core integer give.
+    #[verus_verify]
+    enum Digits {
+        /// Not one digit of the base or more.
+        Not,
+        /// Digits whose value passes the limit.
+        Over,
+        /// Digits, and their value.
+        Value(u64),
+    }
+
+    /// The digits of `base` that `b` holds from `from`, and their value up
+    /// to `limit`, in one pass.
+    #[verus_spec(r =>
+        requires
+            from <= b@.len(),
+            base == 8 || base == 10 || base == 16,
+            limit <= 0x8000_0000_0000_0000u64,
+        ensures
+            (r is Not) == !all_digits(base, b@.skip(from as int)),
+            r is Over ==> value(base as int, b@.skip(from as int)) > limit,
+            r matches Digits::Value(v) ==> v == value(base as int, b@.skip(from as int)) && v
+                <= limit,
+    )]
+    fn digits(base: u8, b: &[u8], from: usize, limit: u64) -> Digits {
+        let len = b.len();
+        if from >= len {
+            return Digits::Not;
+        }
+        let mut acc: u64 = 0;
+        let mut over = false;
+        let mut at = from;
+        proof! {
+            assert(b@.subrange(from as int, from as int) =~= Seq::<u8>::empty());
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                from <= at <= len,
+                len == b@.len(),
+                acc <= limit,
+                limit <= 0x8000_0000_0000_0000u64,
+                base == 8 || base == 10 || base == 16,
+                forall|k: int| from <= k < at ==> #[trigger] is_digit(base, b@[k]),
+                !over ==> acc == value(base as int, b@.subrange(from as int, at as int)),
+                over ==> value(base as int, b@.subrange(from as int, at as int)) > limit,
+            decreases len - at,
+        ))]
+        while at < len {
+            let byte = b[at];
+            if !digit(base, byte) {
+                proof! { assert(b@.skip(from as int)[at - from] == b@[at as int]); }
+                return Digits::Not;
+            }
+            let unit = digit_of(byte);
+            proof_decl! { let ghost before = value(base as int, b@.subrange(from as int, at as int)); }
+            proof! {
+                let s = b@.subrange(from as int, at + 1);
+                assert(s.drop_last() =~= b@.subrange(from as int, at as int));
+                assert(s.last() == byte);
+                assert(value(base as int, s) == before * base + unit);
+            }
+            if over {
+                proof! {
+                    assert(before * base + unit > limit) by (nonlinear_arith)
+                        requires
+                            before > limit,
+                            limit >= 0,
+                            base >= 1,
+                            unit >= 0,
+                    ;
+                };
+            } else {
+                let scale = u64::from(base);
+                if acc > limit / scale {
+                    proof! {
+                        assert(acc * scale > limit) by (nonlinear_arith)
+                            requires
+                                acc > limit / scale,
+                                scale > 0,
+                                limit >= 0,
+                        ;
+                    }
+                    over = true;
+                } else {
+                    proof! {
+                        assert(acc * scale <= limit) by (nonlinear_arith)
+                            requires
+                                acc <= limit / scale,
+                                scale > 0,
+                                limit >= 0,
+                        ;
+                    }
+                    let next = acc * scale + u64::from(unit);
+                    if next > limit {
+                        over = true;
+                    } else {
+                        acc = next;
+                    }
+                }
+            }
+            at += 1;
+        }
+        proof! {
+            assert(b@.subrange(from as int, len as int) =~= b@.skip(from as int));
+            assert forall|k: int| 0 <= k < b@.skip(from as int).len() implies #[trigger] is_digit(
+                base,
+                b@.skip(from as int)[k],
+            ) by {
+                assert(b@.skip(from as int)[k] == b@[from + k]);
+            }
+        }
+        if over {
+            Digits::Over
+        } else {
+            Digits::Value(acc)
+        }
+    }
+
+    /// `b`'s class if it is a core integer (`is_core_integer`).
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "proved: `v` is at most `i64::MAX` where it is cast"
+    )]
+    #[verus_spec(r =>
+        ensures
+            r is None == !is_core_integer(b@),
+            r matches Some(c) ==> c == int_class(b@),
+    )]
+    fn integer(b: &[u8]) -> Option<Class> {
+        let n = b.len();
+        let (base, from, negative) = if n >= 2 && b[0] == b'0' && b[1] == b'o' {
+            (8u8, 2usize, false)
+        } else if n >= 2 && b[0] == b'0' && b[1] == b'x' {
+            (16, 2, false)
+        } else if n >= 1 && b[0] == b'-' {
+            (10, 1, true)
+        } else if n >= 1 && b[0] == b'+' {
+            (10, 1, false)
+        } else {
+            proof! {
+                assert(b@.skip(0) =~= b@);
+            }
+            (10, 0, false)
+        };
+        let limit = if negative {
+            0x8000_0000_0000_0000u64
+        } else {
+            0x7FFF_FFFF_FFFF_FFFFu64
+        };
+        match digits(base, b, from, limit) {
+            Digits::Not => None,
+            Digits::Over => Some(Class::OutOfRange),
+            Digits::Value(v) => {
+                if !negative {
+                    Some(Class::Int(v as i64))
+                } else if v == limit {
+                    Some(Class::Int(i64::MIN))
+                } else {
+                    Some(Class::Int(-(v as i64)))
+                }
+            }
+        }
+    }
+
+    /// How many decimal digits `b` holds from `i` (`run`).
+    #[verus_spec(r =>
+        requires
+            i <= b@.len(),
+        ensures
+            r == run(b@, i as int),
+            i + r <= b@.len(),
+    )]
+    fn run_from(b: &[u8], i: usize) -> usize {
+        let mut j = i;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= j <= b@.len(),
+                run(b@, i as int) == (j - i) + run(b@, j as int),
+            decreases b.len() - j,
+        ))]
+        while j < b.len() {
+            if !digit(10, b[j]) {
+                return j - i;
+            }
+            j += 1;
+        }
+        j - i
+    }
+
+    /// Whether `b`, from `i`, is `([eE][-+]?[0-9]+)?` and nothing more
+    /// (`exponent_ends`).
+    #[verus_spec(r => requires i <= b@.len(), ensures r == exponent_ends(b@, i as int))]
+    fn exponent(b: &[u8], i: usize) -> bool {
+        let n = b.len();
+        if i == n {
+            return true;
+        }
+        if b[i] != b'e' && b[i] != b'E' {
+            return false;
+        }
+        let j = if i + 1 < n && (b[i + 1] == b'+' || b[i + 1] == b'-') {
+            i + 2
+        } else {
+            i + 1
+        };
+        let digits = run_from(b, j);
+        digits > 0 && j + digits == n
+    }
+
+    /// Whether `b` is a core float (`is_core_float`).
+    #[expect(
+        clippy::bool_to_int_with_if,
+        reason = "Verus has no specification of `usize::from(bool)`"
+    )]
+    #[verus_spec(r => ensures r == is_core_float(b@))]
+    fn core_float(b: &[u8]) -> bool {
+        let len = b.len();
+        if len == 4
+            && (word4(b, b'.', b'i', b'n', b'f')
+                || word4(b, b'.', b'I', b'n', b'f')
+                || word4(b, b'.', b'I', b'N', b'F')
+                || word4(b, b'.', b'n', b'a', b'n')
+                || word4(b, b'.', b'N', b'a', b'N')
+                || word4(b, b'.', b'N', b'A', b'N'))
+        {
+            return true;
+        }
+        if len == 5 && (b[0] == b'+' || b[0] == b'-') {
+            let tail = b.split_at(1).1;
+            proof! {
+                assert(tail@ =~= b@.skip(1));
+            }
+            if word4(tail, b'.', b'i', b'n', b'f')
+                || word4(tail, b'.', b'I', b'n', b'f')
+                || word4(tail, b'.', b'I', b'N', b'F')
+            {
+                return true;
+            }
+        }
+        proof! {
+            if is_sign(b@, 0) && is_inf(b@.skip(1)) {
+                assert(b@.skip(1).len() == 4);
+                assert(len == 5);
+            }
+            assert(!is_float_word(b@));
+        }
+        let sign: usize = if len > 0 && (b[0] == b'+' || b[0] == b'-') {
+            1
+        } else {
+            0
+        };
+        let whole = run_from(b, sign);
+        let point = sign + whole;
+        if point < len && b[point] == b'.' {
+            let fraction = run_from(b, point + 1);
+            whole + fraction > 0 && exponent(b, point + 1 + fraction)
+        } else {
+            whole > 0 && exponent(b, point)
+        }
+    }
+
+    /// The class of the plain scalar `b` (`class`).
+    #[verus_spec(r => ensures r == class(b@))]
+    fn classify(b: &[u8]) -> Class {
+        let n = b.len();
+        let null = n == 0
+            || (n == 1 && b[0] == b'~')
+            || (n == 4
+                && (word4(b, b'n', b'u', b'l', b'l')
+                    || word4(b, b'N', b'u', b'l', b'l')
+                    || word4(b, b'N', b'U', b'L', b'L')));
+        proof! {
+            if n == 1 && b[0] == b'~' {
+                assert(b@ =~= seq![b'~']);
+            }
+            if b@ == seq![b'~'] {
+                assert(b@[0] == b'~');
+            }
+        }
+        if null {
+            return Class::Null;
+        }
+        if n == 4
+            && (word4(b, b't', b'r', b'u', b'e')
+                || word4(b, b'T', b'r', b'u', b'e')
+                || word4(b, b'T', b'R', b'U', b'E'))
+        {
+            return Class::Bool(true);
+        }
+        if n == 5
+            && (word5(b, b'f', b'a', b'l', b's', b'e')
+                || word5(b, b'F', b'a', b'l', b's', b'e')
+                || word5(b, b'F', b'A', b'L', b'S', b'E'))
+        {
+            return Class::Bool(false);
+        }
+        if let Some(class) = integer(b) {
+            return class;
+        }
+        if core_float(b) {
+            Class::Float
+        } else {
+            Class::Str
+        }
+    }
+
+    /// The value of a core float, read by saphyr's `parse_core_schema_fp`
+    /// (Rust's `f64` parser, and the named infinities and NaN). Trusted: it
+    /// reads every text of the core schema's float grammar.
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures is_core_float(b@) ==> r is Some)]
+    pub(crate) fn float_of(b: &[u8]) -> Option<f64> {
+        core::str::from_utf8(b)
+            .ok()
+            .and_then(saphyr::parse_core_schema_fp)
+    }
+
+    /// A plain scalar's value under the core schema.
+    #[verus_verify]
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub(crate) enum Resolved {
+        Null,
+        Bool(bool),
+        Int(i64),
+        /// A core integer past 64 bits.
+        OutOfRange,
+        Float(f64),
+        /// The text itself.
+        Str,
+    }
+
+    /// The plain scalar `b`'s value under the core schema.
+    ///
+    /// Proved: the type taken is exactly the core schema's (`class`): null,
+    /// boolean and integer values are the ones the text writes, an integer
+    /// past 64 bits is refused rather than rounded, and only a core float is
+    /// a float.
+    #[verus_spec(r =>
+        ensures
+            match class(b@) {
+                Class::Null => r == Resolved::Null,
+                Class::Bool(flag) => r == Resolved::Bool(flag),
+                Class::Int(integer) => r == Resolved::Int(integer),
+                Class::OutOfRange => r == Resolved::OutOfRange,
+                Class::Float => r is Float,
+                Class::Str => r == Resolved::Str,
+            },
+    )]
+    pub(crate) fn resolve(b: &[u8]) -> Resolved {
+        match classify(b) {
+            Class::Null => Resolved::Null,
+            Class::Bool(flag) => Resolved::Bool(flag),
+            Class::Int(integer) => Resolved::Int(integer),
+            Class::OutOfRange => Resolved::OutOfRange,
+            Class::Float => match float_of(b) {
+                Some(float) => Resolved::Float(float),
+                None => Resolved::Str,
+            },
+            Class::Str => Resolved::Str,
+        }
+    }
+
+    // The contract: what the code above is proved against. Ghost only, erased from a normal build.
     verus! {
 
     /// A digit of `base` (8, 10 or 16; hex digits in either case).
@@ -1259,19 +1736,6 @@ mod core_schema {
         is_float_word(b) || is_float_number(b)
     }
 
-    /// The type the core schema gives a plain scalar.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub(crate) enum Class {
-        Null,
-        Bool(bool),
-        /// A core integer that fits 64 bits.
-        Int(i64),
-        /// A core integer past 64 bits.
-        OutOfRange,
-        Float,
-        Str,
-    }
-
     /// The core integer `b`'s class.
     pub(crate) open spec fn int_class(b: Seq<u8>) -> Class {
         let v = integer_value(b);
@@ -1319,431 +1783,6 @@ mod core_schema {
         assert(!is_inf(hex.skip(1)) && !is_inf(oct.skip(1)));
         assert(run(hex, 0) == 1 + run(hex, 1));
         assert(run(oct, 0) == 1 + run(oct, 1));
-    }
-
-    /// `b` is the four bytes `w0 w1 w2 w3`.
-    fn word4(b: &[u8], w0: u8, w1: u8, w2: u8, w3: u8) -> (r: bool)
-        ensures
-            r == (b@ == seq![w0, w1, w2, w3]),
-    {
-        let r = b.len() == 4 && b[0] == w0 && b[1] == w1 && b[2] == w2 && b[3] == w3;
-        proof {
-            if r {
-                assert(b@ =~= seq![w0, w1, w2, w3]);
-            }
-            if b@ == seq![w0, w1, w2, w3] {
-                assert(b@[3] == w3);
-            }
-        }
-        r
-    }
-
-    /// `b` is the five bytes `w0 w1 w2 w3 w4`.
-    fn word5(b: &[u8], w0: u8, w1: u8, w2: u8, w3: u8, w4: u8) -> (r: bool)
-        ensures
-            r == (b@ == seq![w0, w1, w2, w3, w4]),
-    {
-        let r = b.len() == 5 && b[0] == w0 && b[1] == w1 && b[2] == w2 && b[3] == w3 && b[4]
-            == w4;
-        proof {
-            if r {
-                assert(b@ =~= seq![w0, w1, w2, w3, w4]);
-            }
-            if b@ == seq![w0, w1, w2, w3, w4] {
-                assert(b@[4] == w4);
-            }
-        }
-        r
-    }
-
-    /// `is_digit`.
-    #[expect(clippy::manual_range_contains, reason = "Verus has no specification of `RangeInclusive::contains`")]
-    fn digit(base: u8, c: u8) -> (r: bool)
-        ensures
-            r == is_digit(base, c),
-    {
-        if base == 8 {
-            b'0' <= c && c <= b'7'
-        } else if base == 10 {
-            b'0' <= c && c <= b'9'
-        } else {
-            (b'0' <= c && c <= b'9') || (b'a' <= c && c <= b'f') || (b'A' <= c && c <= b'F')
-        }
-    }
-
-    /// `digit_value`.
-    fn digit_of(c: u8) -> (r: u8)
-        requires
-            is_digit(16, c),
-        ensures
-            r == digit_value(c),
-    {
-        if c <= b'9' {
-            c - b'0'
-        } else if c >= b'a' {
-            c - b'a' + 10
-        } else {
-            c - b'A' + 10
-        }
-    }
-
-    /// What the digits of a core integer give.
-    enum Digits {
-        /// Not one digit of the base or more.
-        Not,
-        /// Digits whose value passes the limit.
-        Over,
-        /// Digits, and their value.
-        Value(u64),
-    }
-
-    /// The digits of `base` that `b` holds from `from`, and their value up
-    /// to `limit`, in one pass.
-    fn digits(base: u8, b: &[u8], from: usize, limit: u64) -> (r: Digits)
-        requires
-            from <= b@.len(),
-            base == 8 || base == 10 || base == 16,
-            limit <= 0x8000_0000_0000_0000u64,
-        ensures
-            (r is Not) == !all_digits(base, b@.skip(from as int)),
-            r is Over ==> value(base as int, b@.skip(from as int)) > limit,
-            r matches Digits::Value(v) ==> v == value(base as int, b@.skip(from as int)) && v
-                <= limit,
-    {
-        let len = b.len();
-        if from >= len {
-            return Digits::Not;
-        }
-        let mut acc: u64 = 0;
-        let mut over = false;
-        let mut at = from;
-        proof {
-            assert(b@.subrange(from as int, from as int) =~= Seq::<u8>::empty());
-        }
-        while at < len
-            invariant
-                from <= at <= len,
-                len == b@.len(),
-                acc <= limit,
-                limit <= 0x8000_0000_0000_0000u64,
-                base == 8 || base == 10 || base == 16,
-                forall|k: int| from <= k < at ==> #[trigger] is_digit(base, b@[k]),
-                !over ==> acc == value(base as int, b@.subrange(from as int, at as int)),
-                over ==> value(base as int, b@.subrange(from as int, at as int)) > limit,
-            decreases len - at,
-        {
-            let byte = b[at];
-            if !digit(base, byte) {
-                assert(b@.skip(from as int)[at - from] == b@[at as int]);
-                return Digits::Not;
-            }
-            let unit = digit_of(byte);
-            let ghost before = value(base as int, b@.subrange(from as int, at as int));
-            proof {
-                let s = b@.subrange(from as int, at + 1);
-                assert(s.drop_last() =~= b@.subrange(from as int, at as int));
-                assert(s.last() == byte);
-                assert(value(base as int, s) == before * base + unit);
-            }
-            if over {
-                proof {
-                    assert(before * base + unit > limit) by (nonlinear_arith)
-                        requires
-                            before > limit,
-                            limit >= 0,
-                            base >= 1,
-                            unit >= 0,
-                    ;
-                };
-            } else {
-                let scale = u64::from(base);
-                if acc > limit / scale {
-                    proof {
-                        assert(acc * scale > limit) by (nonlinear_arith)
-                            requires
-                                acc > limit / scale,
-                                scale > 0,
-                                limit >= 0,
-                        ;
-                    }
-                    over = true;
-                } else {
-                    proof {
-                        assert(acc * scale <= limit) by (nonlinear_arith)
-                            requires
-                                acc <= limit / scale,
-                                scale > 0,
-                                limit >= 0,
-                        ;
-                    }
-                    let next = acc * scale + u64::from(unit);
-                    if next > limit {
-                        over = true;
-                    } else {
-                        acc = next;
-                    }
-                }
-            }
-            at += 1;
-        }
-        proof {
-            assert(b@.subrange(from as int, len as int) =~= b@.skip(from as int));
-            assert forall|k: int| 0 <= k < b@.skip(from as int).len() implies #[trigger] is_digit(
-                base,
-                b@.skip(from as int)[k],
-            ) by {
-                assert(b@.skip(from as int)[k] == b@[from + k]);
-            }
-        }
-        if over {
-            Digits::Over
-        } else {
-            Digits::Value(acc)
-        }
-    }
-
-    /// `b`'s class if it is a core integer (`is_core_integer`).
-    #[expect(clippy::cast_possible_wrap, reason = "proved: `v` is at most `i64::MAX` where it is cast")]
-    fn integer(b: &[u8]) -> (r: Option<Class>)
-        ensures
-            r is None == !is_core_integer(b@),
-            r matches Some(c) ==> c == int_class(b@),
-    {
-        let n = b.len();
-        let (base, from, negative) = if n >= 2 && b[0] == b'0' && b[1] == b'o' {
-            (8u8, 2usize, false)
-        } else if n >= 2 && b[0] == b'0' && b[1] == b'x' {
-            (16, 2, false)
-        } else if n >= 1 && b[0] == b'-' {
-            (10, 1, true)
-        } else if n >= 1 && b[0] == b'+' {
-            (10, 1, false)
-        } else {
-            proof {
-                assert(b@.skip(0) =~= b@);
-            }
-            (10, 0, false)
-        };
-        let limit = if negative {
-            0x8000_0000_0000_0000u64
-        } else {
-            0x7FFF_FFFF_FFFF_FFFFu64
-        };
-        match digits(base, b, from, limit) {
-            Digits::Not => None,
-            Digits::Over => Some(Class::OutOfRange),
-            Digits::Value(v) => {
-                if !negative {
-                    Some(Class::Int(v as i64))
-                } else if v == limit {
-                    Some(Class::Int(i64::MIN))
-                } else {
-                    Some(Class::Int(-(v as i64)))
-                }
-            },
-        }
-    }
-
-    /// How many decimal digits `b` holds from `i` (`run`).
-    fn run_from(b: &[u8], i: usize) -> (r: usize)
-        requires
-            i <= b@.len(),
-        ensures
-            r == run(b@, i as int),
-            i + r <= b@.len(),
-    {
-        let mut j = i;
-        while j < b.len()
-            invariant
-                i <= j <= b@.len(),
-                run(b@, i as int) == (j - i) + run(b@, j as int),
-            decreases b.len() - j,
-        {
-            if !digit(10, b[j]) {
-                return j - i;
-            }
-            j += 1;
-        }
-        j - i
-    }
-
-    /// Whether `b`, from `i`, is `([eE][-+]?[0-9]+)?` and nothing more
-    /// (`exponent_ends`).
-    fn exponent(b: &[u8], i: usize) -> (r: bool)
-        requires
-            i <= b@.len(),
-        ensures
-            r == exponent_ends(b@, i as int),
-    {
-        let n = b.len();
-        if i == n {
-            return true;
-        }
-        if b[i] != b'e' && b[i] != b'E' {
-            return false;
-        }
-        let j = if i + 1 < n && (b[i + 1] == b'+' || b[i + 1] == b'-') {
-            i + 2
-        } else {
-            i + 1
-        };
-        let digits = run_from(b, j);
-        digits > 0 && j + digits == n
-    }
-
-    /// Whether `b` is a core float (`is_core_float`).
-    #[expect(clippy::bool_to_int_with_if, reason = "Verus has no specification of `usize::from(bool)`")]
-    fn core_float(b: &[u8]) -> (r: bool)
-        ensures
-            r == is_core_float(b@),
-    {
-        let len = b.len();
-        if len == 4 && (word4(b, b'.', b'i', b'n', b'f') || word4(b, b'.', b'I', b'n', b'f') || word4(
-            b,
-            b'.',
-            b'I',
-            b'N',
-            b'F',
-        ) || word4(b, b'.', b'n', b'a', b'n') || word4(b, b'.', b'N', b'a', b'N') || word4(
-            b,
-            b'.',
-            b'N',
-            b'A',
-            b'N',
-        )) {
-            return true;
-        }
-        if len == 5 && (b[0] == b'+' || b[0] == b'-') {
-            let tail = b.split_at(1).1;
-            proof {
-                assert(tail@ =~= b@.skip(1));
-            }
-            if word4(tail, b'.', b'i', b'n', b'f') || word4(tail, b'.', b'I', b'n', b'f') || word4(
-                tail,
-                b'.',
-                b'I',
-                b'N',
-                b'F',
-            ) {
-                return true;
-            }
-        }
-        proof {
-            if is_sign(b@, 0) && is_inf(b@.skip(1)) {
-                assert(b@.skip(1).len() == 4);
-                assert(len == 5);
-            }
-            assert(!is_float_word(b@));
-        }
-        let sign: usize = if len > 0 && (b[0] == b'+' || b[0] == b'-') {
-            1
-        } else {
-            0
-        };
-        let whole = run_from(b, sign);
-        let point = sign + whole;
-        if point < len && b[point] == b'.' {
-            let fraction = run_from(b, point + 1);
-            whole + fraction > 0 && exponent(b, point + 1 + fraction)
-        } else {
-            whole > 0 && exponent(b, point)
-        }
-    }
-
-    /// The class of the plain scalar `b` (`class`).
-    fn classify(b: &[u8]) -> (r: Class)
-        ensures
-            r == class(b@),
-    {
-        let n = b.len();
-        let null = n == 0 || (n == 1 && b[0] == b'~') || (n == 4 && (word4(b, b'n', b'u', b'l', b'l')
-            || word4(b, b'N', b'u', b'l', b'l') || word4(b, b'N', b'U', b'L', b'L')));
-        proof {
-            if n == 1 && b[0] == b'~' {
-                assert(b@ =~= seq![b'~']);
-            }
-            if b@ == seq![b'~'] {
-                assert(b@[0] == b'~');
-            }
-        }
-        if null {
-            return Class::Null;
-        }
-        if n == 4 && (word4(b, b't', b'r', b'u', b'e') || word4(b, b'T', b'r', b'u', b'e') || word4(
-            b,
-            b'T',
-            b'R',
-            b'U',
-            b'E',
-        )) {
-            return Class::Bool(true);
-        }
-        if n == 5 && (word5(b, b'f', b'a', b'l', b's', b'e') || word5(b, b'F', b'a', b'l', b's', b'e')
-            || word5(b, b'F', b'A', b'L', b'S', b'E')) {
-            return Class::Bool(false);
-        }
-        if let Some(class) = integer(b) {
-            return class;
-        }
-        if core_float(b) {
-            Class::Float
-        } else {
-            Class::Str
-        }
-    }
-
-    /// The value of a core float, read by saphyr's `parse_core_schema_fp`
-    /// (Rust's `f64` parser, and the named infinities and NaN). Trusted: it
-    /// reads every text of the core schema's float grammar.
-    #[verifier::external_body]
-    pub(crate) fn float_of(b: &[u8]) -> (r: Option<f64>)
-        ensures
-            is_core_float(b@) ==> r is Some,
-    {
-        core::str::from_utf8(b).ok().and_then(saphyr::parse_core_schema_fp)
-    }
-
-    /// A plain scalar's value under the core schema.
-    #[derive(Debug, Clone, Copy, PartialEq)]
-    pub(crate) enum Resolved {
-        Null,
-        Bool(bool),
-        Int(i64),
-        /// A core integer past 64 bits.
-        OutOfRange,
-        Float(f64),
-        /// The text itself.
-        Str,
-    }
-
-    /// The plain scalar `b`'s value under the core schema.
-    ///
-    /// Proved: the type taken is exactly the core schema's (`class`): null,
-    /// boolean and integer values are the ones the text writes, an integer
-    /// past 64 bits is refused rather than rounded, and only a core float is
-    /// a float.
-    pub(crate) fn resolve(b: &[u8]) -> (r: Resolved)
-        ensures
-            match class(b@) {
-                Class::Null => r == Resolved::Null,
-                Class::Bool(flag) => r == Resolved::Bool(flag),
-                Class::Int(integer) => r == Resolved::Int(integer),
-                Class::OutOfRange => r == Resolved::OutOfRange,
-                Class::Float => r is Float,
-                Class::Str => r == Resolved::Str,
-            },
-    {
-        match classify(b) {
-            Class::Null => Resolved::Null,
-            Class::Bool(flag) => Resolved::Bool(flag),
-            Class::Int(integer) => Resolved::Int(integer),
-            Class::OutOfRange => Resolved::OutOfRange,
-            Class::Float => match float_of(b) {
-                Some(float) => Resolved::Float(float),
-                None => Resolved::Str,
-            },
-            Class::Str => Resolved::Str,
-        }
     }
 
     } // verus!

@@ -3,6 +3,8 @@
 //! Shared by the crate (`catalog.rs` reads the models) and by its build script (`#[path]`), which
 //! parses the catalogue files once and stores them pre-parsed: this file depends on `serde` and
 //! on nothing else of the crate.
+//!
+//! Verus: out of scope (rule 5): the data model of the vendor's catalogues
 
 use serde::{Deserialize, Serialize};
 

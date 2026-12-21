@@ -5,7 +5,7 @@
 use crate::highlight::capture;
 use crate::syntax::{self, SyntaxKind as K};
 use crate::tree::{self, Node, Tree, walk_once};
-use crate::{AnalyzeResult, Dialect, carbon_black, cut, graylog, parser, regexp};
+use crate::{AnalyzeResult, Dialect, carbon_black, cut, graylog, graylog_schema, parser, regexp};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, Severity, codes};
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans, tokens_in};
 #[cfg(verus_keep_ghost)]
@@ -75,10 +75,7 @@ pub(crate) fn analyze_with(source: &str, dialect: Dialect) -> AnalyzeResult {
         }
         K::FieldName => {
             field_wildcard(node, cx, &mut diagnostics);
-            if dialect == Dialect::CarbonBlack {
-                elasticsearch_field_syntax(node, cx, &mut diagnostics);
-                carbon_black::check_field(node, cx, &mut diagnostics);
-            }
+            dialect_field(node, cx, dialect, &mut diagnostics);
         }
         K::FieldQuery => range_operator(node, cx, dialect, &mut diagnostics),
         K::RangeQuery => {
@@ -322,6 +319,19 @@ fn kuery_ranges(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
     }
 }
 
+/// The checks a dialect adds on a field name: Carbon Black's process search fields, the
+/// Graylog Schema's.
+fn dialect_field(node: &Node, cx: Cx<'_>, dialect: Dialect, out: &mut Vec<Diagnostic>) {
+    match dialect {
+        Dialect::CarbonBlack => {
+            elasticsearch_field_syntax(node, cx, out);
+            carbon_black::check_field(node, cx, out);
+        }
+        Dialect::Graylog => graylog_schema::check_field(node, cx, out),
+        Dialect::Elastic => {}
+    }
+}
+
 fn field_wildcard(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
     let source = cx.source;
     if node
@@ -412,9 +422,8 @@ fn escapes(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
     }
 }
 
-verus! {
-
 /// What `escapes` reports on a value's text.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EscapeFinding {
     /// `\u` at this byte without four hex digits after it.
@@ -426,28 +435,6 @@ pub(crate) enum EscapeFinding {
     Lone(usize),
 }
 
-/// An ASCII hex digit.
-pub(crate) open spec fn hex(c: u8) -> bool {
-    (0x30u8 <= c <= 0x39u8) || (0x41u8 <= c <= 0x46u8) || (0x61u8 <= c <= 0x66u8)
-}
-
-/// Four hex digits follow the `\u` at byte `i` of `b`.
-pub(crate) open spec fn four_hex(b: Seq<u8>, i: int) -> bool {
-    i + 6 <= b.len() && hex(b[i + 2]) && hex(b[i + 3]) && hex(b[i + 4]) && hex(b[i + 5])
-}
-
-/// The escape `escapes` reports at byte `i` of a value's text: a `\` that
-/// starts an escape (`opentide_spec::starts_escape`, read as pairs from the
-/// start) with a byte after it, which is `u` without four hex digits, or,
-/// in a phrase, another ASCII letter or digit.
-pub(crate) open spec fn flagged(b: Seq<u8>, i: int, phrase: bool) -> bool {
-    &&& starts_escape(b, i)
-    &&& i + 1 < b.len()
-    &&& (b[i + 1] == 0x75u8 && !four_hex(b, i) || phrase && b[i + 1] != 0x75u8 && ascii_alnum(
-        b[i + 1],
-    ))
-}
-
 /// The escape `escapes` reports on a value's text `t`, if any: the first
 /// `i` that `flagged` holds of (`Unicode` for a `u`, `Dropped` with the
 /// letter otherwise); with none, `Lone` when the last byte is a `\` that
@@ -456,7 +443,7 @@ pub(crate) open spec fn flagged(b: Seq<u8>, i: int, phrase: bool) -> bool {
 /// Proved (#2926): a finding's span (`i..i + 2`, or `i..i + 1` for `Lone`)
 /// is inside the text and both its ends are char boundaries; the finding is
 /// the one the spec names. No index is out of bounds on any text.
-pub(crate) fn escape_finding(t: &str, phrase: bool) -> (r: Option<EscapeFinding>)
+#[verus_spec(r =>
     ensures
         r matches Some(EscapeFinding::Unicode(i)) ==> {
             &&& flagged(t.spec_bytes(), i as int, phrase)
@@ -483,13 +470,14 @@ pub(crate) fn escape_finding(t: &str, phrase: bool) -> (r: Option<EscapeFinding>
             &&& forall|j: int| !flagged(t.spec_bytes(), j, phrase)
             &&& !starts_escape(t.spec_bytes(), t.spec_bytes().len() - 1)
         },
-{
+)]
+pub(crate) fn escape_finding(t: &str, phrase: bool) -> Option<EscapeFinding> {
     let b = t.as_bytes();
-    proof {
+    proof! {
         vstd::utf8::encode_utf8_valid_utf8(t@);
     }
     let mut i: usize = 0;
-    while i < b.len() && b.len() - i >= 2
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             b@ == t.spec_bytes(),
             vstd::utf8::valid_utf8(b@),
@@ -497,33 +485,38 @@ pub(crate) fn escape_finding(t: &str, phrase: bool) -> (r: Option<EscapeFinding>
             backslashes_before(b@, i as int) % 2 == 0,
             forall|j: int| 0 <= j < i ==> !flagged(b@, j, phrase),
         decreases b@.len() - i,
-    {
+    ))]
+    while i < b.len() && b.len() - i >= 2 {
         if b[i] != b'\\' {
-            proof {
+            proof! {
                 assert(backslashes_before(b@, i + 1) == 0);
             }
             i += 1;
             continue;
         }
         let next = b[i + 1];
-        proof {
+        proof! {
             opentide_spec::lemma_ascii_char(b@, i as int);
         }
         if next == b'u' {
-            if !(b.len() - i >= 6 && is_hex(b[i + 2]) && is_hex(b[i + 3]) && is_hex(b[i + 4])
-                && is_hex(b[i + 5])) {
-                proof {
+            if !(b.len() - i >= 6
+                && is_hex(b[i + 2])
+                && is_hex(b[i + 3])
+                && is_hex(b[i + 4])
+                && is_hex(b[i + 5]))
+            {
+                proof! {
                     opentide_spec::lemma_ascii_char(b@, i + 1);
                 }
                 return Some(EscapeFinding::Unicode(i));
             }
         } else if phrase && is_alnum(next) {
-            proof {
+            proof! {
                 opentide_spec::lemma_ascii_char(b@, i + 1);
             }
             return Some(EscapeFinding::Dropped(i, next));
         }
-        proof {
+        proof! {
             // The byte after the `\` is escaped; the one after the pair
             // ends a run of two more backslashes, or none.
             assert(backslashes_before(b@, i + 1) == backslashes_before(b@, i as int) + 1);
@@ -533,12 +526,12 @@ pub(crate) fn escape_finding(t: &str, phrase: bool) -> (r: Option<EscapeFinding>
         i += 2;
     }
     if b.len() - i == 1 && b[i] == b'\\' {
-        proof {
+        proof! {
             opentide_spec::lemma_ascii_char(b@, i as int);
         }
         return Some(EscapeFinding::Lone(i));
     }
-    proof {
+    proof! {
         // The last byte is passed over as the second half of a pair, or it
         // is no `\`.
         if b@.len() > 0 && i == b@.len() {
@@ -556,10 +549,8 @@ pub(crate) fn escape_finding(t: &str, phrase: bool) -> (r: Option<EscapeFinding>
     clippy::manual_range_contains,
     reason = "Verus reads comparisons, not Range::contains"
 )]
-fn is_hex(c: u8) -> (r: bool)
-    ensures
-        r == hex(c),
-{
+#[verus_spec(r => ensures r == hex(c))]
+fn is_hex(c: u8) -> bool {
     (b'0' <= c && c <= b'9') || (b'A' <= c && c <= b'F') || (b'a' <= c && c <= b'f')
 }
 
@@ -568,26 +559,47 @@ fn is_hex(c: u8) -> (r: bool)
     clippy::manual_range_contains,
     reason = "Verus reads comparisons, not Range::contains"
 )]
-fn is_alnum(c: u8) -> (r: bool)
-    ensures
-        r == ascii_alnum(c),
-{
+#[verus_spec(r => ensures r == ascii_alnum(c))]
+fn is_alnum(c: u8) -> bool {
     (b'0' <= c && c <= b'9') || (b'A' <= c && c <= b'Z') || (b'a' <= c && c <= b'z')
+}
+
+/// The bytes of the quick fix for a dropped backslash before `letter`
+/// (`\\{letter}`): the call site `escapes` writes them as the suggestion.
+#[verus_spec(r => ensures r@ == dropped_fix_text(letter))]
+pub(crate) fn dropped_fix(letter: u8) -> [u8; 3] {
+    [b'\\', b'\\', letter]
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// An ASCII hex digit.
+pub(crate) open spec fn hex(c: u8) -> bool {
+    (0x30u8 <= c <= 0x39u8) || (0x41u8 <= c <= 0x46u8) || (0x61u8 <= c <= 0x66u8)
+}
+
+/// Four hex digits follow the `\u` at byte `i` of `b`.
+pub(crate) open spec fn four_hex(b: Seq<u8>, i: int) -> bool {
+    i + 6 <= b.len() && hex(b[i + 2]) && hex(b[i + 3]) && hex(b[i + 4]) && hex(b[i + 5])
+}
+
+/// The escape `escapes` reports at byte `i` of a value's text: a `\` that
+/// starts an escape (`opentide_spec::starts_escape`, read as pairs from the
+/// start) with a byte after it, which is `u` without four hex digits, or,
+/// in a phrase, another ASCII letter or digit.
+pub(crate) open spec fn flagged(b: Seq<u8>, i: int, phrase: bool) -> bool {
+    &&& starts_escape(b, i)
+    &&& i + 1 < b.len()
+    &&& (b[i + 1] == 0x75u8 && !four_hex(b, i) || phrase && b[i + 1] != 0x75u8 && ascii_alnum(
+        b[i + 1],
+    ))
 }
 
 /// The text the `escapes` quick fix writes over a dropped `\{letter}`: two
 /// backslashes and the letter.
 pub(crate) open spec fn dropped_fix_text(letter: u8) -> Seq<u8> {
     seq![0x5cu8, 0x5cu8, letter]
-}
-
-/// The bytes of the quick fix for a dropped backslash before `letter`
-/// (`\\{letter}`): the call site `escapes` writes them as the suggestion.
-pub(crate) fn dropped_fix(letter: u8) -> (r: [u8; 3])
-    ensures
-        r@ == dropped_fix_text(letter),
-{
-    [b'\\', b'\\', letter]
 }
 
 /// An even run of backslashes ends just before `j` and before `a`, no

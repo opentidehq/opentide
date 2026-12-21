@@ -24,6 +24,7 @@ members = [
     "crates/opentide-cql",
     "crates/opentide-exabeam",
     "crates/opentide-ecs",
+    "crates/opentide-ocsf",
     "crates/opentide-yara",
     "crates/opentide-yaral",
     "crates/opentide-datadog",
@@ -73,6 +74,7 @@ opentide-falco = { path = "crates/opentide-falco", version = "=1.4.1" }
 opentide-cql = { path = "crates/opentide-cql", version = "=1.4.1" }
 opentide-exabeam = { path = "crates/opentide-exabeam", version = "=1.4.1" }
 opentide-ecs = { path = "crates/opentide-ecs", version = "=1.4.1" }
+opentide-ocsf = { path = "crates/opentide-ocsf", version = "=1.4.1" }
 opentide-yara = { path = "crates/opentide-yara", version = "=1.4.1" }
 opentide-yaral = { path = "crates/opentide-yaral", version = "=1.4.1" }
 opentide-datadog = { path = "crates/opentide-datadog", version = "=1.4.1" }
@@ -177,6 +179,12 @@ rowan = "0.17.0"
 # xtask/verus.toml pins: Verus refuses a vstd of another commit, and
 # `cargo xtask verify` refuses a pin this line does not match.
 vstd = "=0.0.0-2026-11-29-0413"
+# The syntax crate Verus's own macros parse `verus!` with, for `cargo xtask
+# verus-migrate` (xtask/verus/src/migrate, #4116) alone: it moves exec code out of
+# `verus!` into `#[verus_spec]` by the spans this parses. The release `vstd`'s
+# `verus_builtin_macros` locks: pinned exactly, so a Verus upgrade moves it on
+# purpose (Cargo.lock holds one `verus_syn`).
+verus_syn = { version = "=0.0.0-2026-11-01-0251", features = ["full", "visit", "visit-mut", "extra-traits"] }
 # The grammar DSL the typed-AST codegen reads (`cargo xtask codegen`, #1221 item i):
 # rust-analyzer's, zero dependencies, a dependency of xtask only.
 ungrammar = "=1.16.1"
@@ -278,6 +286,10 @@ wait4 = "0.2"
 # napi-rs binding) copies it, with `deny`, and writes no `unsafe`: each
 # `#[napi]` item expands to a static constructor carrying
 # `#[allow(unsafe_code)]`, which `forbid` refuses (docs/internal/unsafe.md).
+# crates/opentide-spec copies it too, with `deny` (ADR 0021): Verus's
+# `assume_specification`, which only a proof run expands to an `unsafe fn`,
+# lives in its one module, `std_specs.rs`; `cargo xtask verify-scope` holds
+# every `allow` of `unsafe_code` to that module.
 #
 # CI runs clippy with `-D warnings`, so a `warn` here fails CI as `deny` does;
 # `warn` lets a local build carry on while you work. An `allow` in a crate's

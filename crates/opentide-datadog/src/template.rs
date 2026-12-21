@@ -49,16 +49,8 @@ fn note_read() {
     READ.with(|read| read.set(read.get().saturating_add(1)));
 }
 
-verus! {
-
-/// `c.is_alphanumeric()` (Unicode's Alphabetic and Numeric): uninterpreted, the proofs hold for
-/// whatever it answers. Trusted: docs/internal/proofs.md.
-#[verifier::external_body]
-fn is_alphanumeric(c: char) -> bool {
-    c.is_alphanumeric()
-}
-
 /// What a token of a message is.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TemplateClass {
     /// `{{`, `}}`, `{{{{`, `}}}}`.
@@ -84,6 +76,7 @@ pub enum TemplateClass {
 }
 
 /// A token's byte range in the message, and what it is.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TemplateToken {
     /// The first byte.
@@ -99,7 +92,7 @@ pub struct TemplateToken {
 /// negates any conditional with `^`, though a page lists `#is_priority` alone.
 ///
 /// A catalogue lookup, uninterpreted in the proof of [`tokens`]: only its answer picks a class.
-#[verifier::external_body]
+#[verus_verify(external_body)]
 fn is_conditional(text: &str, from: usize, to: usize) -> bool {
     text.get(from..to).is_some_and(|word| {
         template_variables().iter().any(|row| {
@@ -112,7 +105,7 @@ fn is_conditional(text: &str, from: usize, to: usize) -> bool {
 
 /// Whether the catalogue lists the helper `text[from..to]`; uninterpreted, as
 /// `is_conditional`.
-#[verifier::external_body]
+#[verus_verify(external_body)]
 fn is_helper(text: &str, from: usize, to: usize) -> bool {
     text.get(from..to).is_some_and(|word| {
         template_variables()
@@ -120,6 +113,33 @@ fn is_helper(text: &str, from: usize, to: usize) -> bool {
             .any(|row| row.kind == "helper" && row.name == word)
     })
 }
+
+/// How many bytes the character whose lead byte is `lead` takes.
+#[verus_spec(w => ensures w == lead_width(lead))]
+fn width(lead: u8) -> usize {
+    if lead < 0x80 {
+        1
+    } else if lead < 0xe0 {
+        2
+    } else if lead < 0xf0 {
+        3
+    } else {
+        4
+    }
+}
+
+/// Whether `b` is an ASCII digit.
+#[verus_verify]
+#[expect(
+    clippy::manual_is_ascii_check,
+    reason = "Verus specifies no `u8::is_ascii_digit`"
+)]
+fn is_digit(b: u8) -> bool {
+    matches!(b, b'0'..=b'9')
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The run of backslashes that ends at byte `i` of `bytes`.
 pub open spec fn backslashes(bytes: Seq<u8>, i: int) -> nat
@@ -182,35 +202,23 @@ fn push(
         let ghost before = out@;
         out.push(TemplateToken { start, end, class });
         proof {
-            assert forall|k: int| 0 <= k < out@.len() implies in_text(#[trigger] out@[k], bytes) by {
+            assert forall|k: int| 0 <= k < out@.len() implies in_text(
+                #[trigger] out@[k],
+                bytes,
+            ) by {
                 if k < before.len() {
                     assert(out@[k] == before[k]);
                 }
             }
-            assert forall|k: int| 0 <= k < out@.len() - 1 implies #[trigger] out@[k].end
-                <= out@[k + 1].start by {
+            assert forall|k: int| 0 <= k < out@.len() - 1 implies #[trigger] out@[k].end <= out@[k
+                + 1].start by {
                 assert(out@[k] == before[k]);
                 if k + 1 < before.len() {
                     assert(out@[k + 1] == before[k + 1]);
                 }
             }
-        };
-    }
-}
-
-/// How many bytes the character whose lead byte is `lead` takes.
-fn width(lead: u8) -> (w: usize)
-    ensures
-        w == lead_width(lead),
-{
-    if lead < 0x80 {
-        1
-    } else if lead < 0xe0 {
-        2
-    } else if lead < 0xf0 {
-        3
-    } else {
-        4
+        }
+        ;
     }
 }
 
@@ -328,9 +336,8 @@ fn find_byte(bytes: &[u8], from: usize, to: usize, byte: u8, reads: &mut Ghost<i
 
 /// The first run of `width` closing braces inside `from..to`. Reads at most four bytes for each
 /// position it tries.
-fn find_close(bytes: &[u8], from: usize, to: usize, width: usize, reads: &mut Ghost<int>) -> (r: Option<
-    usize,
->)
+fn find_close(bytes: &[u8], from: usize, to: usize, width: usize, reads: &mut Ghost<int>) -> (r:
+    Option<usize>)
     requires
         to <= bytes@.len(),
         1 <= width <= 4,
@@ -366,7 +373,14 @@ fn find_close(bytes: &[u8], from: usize, to: usize, width: usize, reads: &mut Gh
             k += 1;
         }
         // The read that stopped the run, when there is one.
-        *reads = Ghost(reads@ + if k < width { 1int } else { 0int });
+        *reads =
+        Ghost(
+            reads@ + if k < width {
+                1int
+            } else {
+                0int
+            },
+        );
         if k == width {
             return Some(i);
         }
@@ -457,7 +471,7 @@ fn is_word(text: &str, at: usize, reads: &mut Ghost<int>) -> (r: bool)
         is_char_boundary_start_end_of_seq(text.spec_bytes());
     }
     match text[at..].chars().next() {
-        Some(c) => is_alphanumeric(c) || c == '_' || c == '.' || c == '-' || c == '@' || c == '#'
+        Some(c) => c.is_alphanumeric() || c == '_' || c == '.' || c == '-' || c == '@' || c == '#'
             || c == '^' || c == '/',
         None => false,
     }
@@ -585,12 +599,6 @@ fn quoted_follows(text: &str, from: usize, to: usize, reads: &mut Ghost<int>) ->
     next < to && text.as_bytes()[next] == b'"'
 }
 
-/// Whether `b` is an ASCII digit.
-#[expect(clippy::manual_is_ascii_check, reason = "Verus specifies no `u8::is_ascii_digit`")]
-fn is_digit(b: u8) -> bool {
-    matches!(b, b'0'..=b'9')
-}
-
 /// Whether `bytes[from..to]` is digits and dots. Reads one byte for each.
 fn is_number(bytes: &[u8], from: usize, to: usize, reads: &mut Ghost<int>) -> (r: bool)
     requires
@@ -670,8 +678,7 @@ pub fn tokens(text: &str) -> (out: Vec<TemplateToken>)
 #[verifier::rlimit(200)]
 fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
     ensures
-        forall|k: int|
-            0 <= k < r.0@.len() ==> in_text(#[trigger] r.0@[k], text.spec_bytes()),
+        forall|k: int| 0 <= k < r.0@.len() ==> in_text(#[trigger] r.0@[k], text.spec_bytes()),
         sorted_disjoint(spans(r.0@)),
         r.1@ <= 40 * (text.spec_bytes().len() as int) + 10,
 {
@@ -765,6 +772,7 @@ fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
         }
         // `{{{{` opens a raw tag, `{{{` an unescaped variable; any other run is a tag whose first
         // two braces are the open.
+
         let mut width = 2;
         let ghost mut width_reads: int = 0;
         while width < 4 && open + width < len && bytes[open + width] == b'{'
@@ -792,7 +800,8 @@ fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
         if !(searched && body_start <= newline) {
             let ghost old_newline = newline;
             let ghost was_searched = searched;
-            newline = match find_byte(bytes, body_start, bytes.len(), b'\n', &mut line) {
+            newline =
+            match find_byte(bytes, body_start, bytes.len(), b'\n', &mut line) {
                 Some(n) => n,
                 None => bytes.len(),
             };
@@ -804,7 +813,8 @@ fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
                 } else {
                     0
                 } + (newline - body_start) + 1);
-            };
+            }
+            ;
         }
         let line_end = newline;
         proof {
@@ -861,7 +871,8 @@ fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
                             proof {
                                 dead_from = searched_from;
                                 raw_reads = scan@;
-                            };
+                            }
+                            ;
                         },
                     }
                     scan = Ghost(0);

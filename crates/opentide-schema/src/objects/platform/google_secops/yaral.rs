@@ -410,6 +410,31 @@ pub fn section_findings(block: Node<'_>) -> Vec<Finding> {
 
 // --- YaraLMatch ------------------------------------------------------------
 
+/// A `<n>m`, `<n>h` or `<n>d` duration in minutes, or `None`. Digits past
+/// `u64` are still a duration: they exceed every bound (`u64::MAX`).
+#[verus_spec(r => ensures r == minutes_of(window.spec_bytes()))]
+pub fn window_minutes(window: &str) -> Option<u64> {
+    let bytes = window.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let last = bytes.len() - 1;
+    let factor: u64 = match bytes[last] {
+        b'm' => 1,
+        b'h' => 60,
+        b'd' => 1440,
+        _ => return None,
+    };
+    let digits = &bytes[..last];
+    proof! { assert(digits@ == bytes@.drop_last()); }
+    let (count, _) = positive_count(digits)?;
+    proof! {
+        lemma_scale(decimal(digits@), factor);
+    }
+    Some(count.saturating_mul(factor))
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// `text` as `<n>m`, `<n>h` or `<n>d` (`n` a positive count), in minutes:
@@ -426,32 +451,6 @@ pub open spec fn minutes_of(text: Seq<u8>) -> Option<u64> {
     } else {
         None
     }
-}
-
-/// A `<n>m`, `<n>h` or `<n>d` duration in minutes, or `None`. Digits past
-/// `u64` are still a duration: they exceed every bound (`u64::MAX`).
-pub fn window_minutes(window: &str) -> (r: Option<u64>)
-    ensures
-        r == minutes_of(window.spec_bytes()),
-{
-    let bytes = window.as_bytes();
-    if bytes.is_empty() {
-        return None;
-    }
-    let last = bytes.len() - 1;
-    let factor: u64 = match bytes[last] {
-        b'm' => 1,
-        b'h' => 60,
-        b'd' => 1440,
-        _ => return None,
-    };
-    let digits = &bytes[..last];
-    assert(digits@ == bytes@.drop_last());
-    let (count, _) = positive_count(digits)?;
-    proof {
-        lemma_scale(decimal(digits@), factor);
-    }
-    Some(count.saturating_mul(factor))
 }
 
 } // verus!

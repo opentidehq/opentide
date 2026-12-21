@@ -100,7 +100,7 @@ cargo clippy --workspace --all-targets -- -D warnings
   fails the build. Use `#[allow]` only where an expectation cannot be fulfilled, and say why beside
   it. Adding a lint to the workspace allow-list is a decision of its own, with its reason, never
   part of a fix.
-- `unsafe_code` is forbidden, and no crate holds any `unsafe`; one that came to need it would
+- `unsafe_code` is forbidden in every crate but the three that copy the table with `deny` (ADR 0021: `opentide-spec` holds Verus's `assume_specification`s in `std_specs.rs`, the one module that allows the lint, for a proof run alone), and no crate holds any `unsafe` but the fuzzing engine; one that came to need it would
   need a `// SAFETY:` comment on every block. `xtask/tests/lint_policy.rs` fails when a crate
   leaves the workspace table, or when `bindings/node`'s copy of it drifts.
 - `missing_docs` holds for every new crate. Inaccurate docs are worse than none.

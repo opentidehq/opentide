@@ -14,14 +14,11 @@ use crate::syntax::SyntaxKind as K;
 use opentide_parse::{Grammar, Input, Parse, Parser, TokenSet, build};
 use vstd::prelude::*;
 
-verus! {
-
 /// The parser's input: `source`'s lexemes, which tile it (`lexer::lex`'s `ensures`).
+#[verus_verify]
 fn input(source: &str, grammar: Grammar) -> Input<'_> {
     Input::new(source, lexer::lex(source), grammar)
 }
-
-} // verus!
 
 /// The toolkit's view of the language. The nesting limit sits above the
 /// floor `deep_queries` holds (1,000 parentheses) by the levels a query's own

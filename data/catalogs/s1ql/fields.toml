@@ -542,3 +542,78 @@ summary = "The source port, on the process's side of a connection."
 name = "detail-type"
 type = "string"
 summary = "A hyphenated field name of some third-party sources; the hyphen is part of the name."
+
+[[field]]
+name = "osSrc.process.name"
+type = "string"
+summary = "The image file name of the OS-source process (`osSrc`), a process role SentinelOne records beside `src` and `tgt`."
+
+[[field]]
+name = "osSrc.process.cmdline"
+type = "string"
+summary = "The command line of the OS-source process."
+
+[[field]]
+name = "osSrc.process.user"
+type = "string"
+summary = "The user the OS-source process runs as."
+
+[[field]]
+name = "osSrc.process.image.path"
+type = "string"
+summary = "The image path of the OS-source process."
+
+[[field]]
+name = "osSrc.process.image.sha1"
+type = "string"
+summary = "The SHA-1 hash of the OS-source process image."
+
+[[field]]
+name = "osSrc.process.image.sha256"
+type = "string"
+summary = "The SHA-256 hash of the OS-source process image."
+
+[[field]]
+name = "osSrc.process.image.md5"
+type = "string"
+summary = "The MD5 hash of the OS-source process image."
+
+[[field]]
+name = "osSrc.process.storyline.id"
+type = "string"
+summary = "The storyline of the OS-source process."
+
+[[field]]
+name = "osSrc.process.parent.name"
+type = "string"
+summary = "The image file name of the OS-source process's parent."
+
+[[field]]
+name = "osSrc.process.parent.cmdline"
+type = "string"
+summary = "The command line of the OS-source process's parent."
+
+[[field]]
+name = "osSrc.process.parent.user"
+type = "string"
+summary = "The user the OS-source process's parent runs as."
+
+[[field]]
+name = "osSrc.process.parent.image.sha1"
+type = "string"
+summary = "The SHA-1 hash of the image of the OS-source process's parent."
+
+[[field]]
+name = "osSrc.process.parent.image.sha256"
+type = "string"
+summary = "The SHA-256 hash of the image of the OS-source process's parent."
+
+[[field]]
+name = "osSrc.process.parent.image.md5"
+type = "string"
+summary = "The MD5 hash of the image of the OS-source process's parent."
+
+[[field]]
+name = "src.process.netConnCount"
+type = "number"
+summary = "How many network connections the acting process has made or received, in and out together."

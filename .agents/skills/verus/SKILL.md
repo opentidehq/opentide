@@ -1,6 +1,6 @@
 ---
 name: verus
-description: Formal verification of opentide's Rust with Verus - which functions are in scope (the five rules every reviewer applies), how a proof is written in place next to the code it proves (spec, proof and exec functions, requires/ensures, loop invariants, bit_vector and nonlinear_arith, assume_specification at the edges), how cargo xtask verify and the CI job run it, the trusted base, and what a review checks in a verified module. Use when writing or reviewing any Rust change that computes an offset, span, bound, count, ordering, routing decision or round trip, when touching a verified module, or when taking a proof issue from the Verus epic (#2587).
+description: Formal verification of opentide's Rust with Verus - which functions are in scope (the five rules every reviewer applies), how a proof is written in place next to the code it proves (spec, proof and exec functions, requires/ensures, loop invariants, bit_vector and nonlinear_arith, assume_specification at the edges), how cargo xtask verify and the CI job run it, the scope gate (cargo xtask verify-scope), the trusted base, and what a review checks in a verified module. Use when writing or reviewing any Rust change that computes an offset, span, bound, count, ordering, routing decision or round trip, when touching a verified module, or when taking a proof issue from the Verus epic (#2587).
 license: EUPL-1.2
 metadata:
   author: opentidehq
@@ -53,7 +53,9 @@ user gains it; never write a copy beside it.
 | Kernel | Where | What it gives a caller |
 |--------|-------|------------------------|
 | Quoted-string scan | `opentide_parse::{quote_end, quoted_body, QuoteRule, Skip}` (re-exported; the `quote` module itself is private) | the scan equals the plain reference scan whatever the memo holds, the end is after the closing delimiter, and the reads are paid (two per token byte) |
+| Lexeme tiling gate | `opentide_parse::tile` | the lexemes of a lexer cut by hand (no logos, so no `lex_tokens`) come back as they are when they tile their source (`tiled`) and as the source in one error lexeme when they do not, so `Input::new`'s precondition is proved at the verified `input` that calls it (`opentide-sigma`'s `lexer::input`); a flaw in the scans is then a failing test, never a tree that misses bytes |
 | Escape table | `opentide_core::escape` (`Escapes`, `write`, `read`) | `read(write(s)) == s` and no escaped character left bare, for a writer that puts user text inside quotes; and its converse, `lemma_written_read` (`write(read(r)) == r`: a reader that accepts a text accepts only the writer's output, so the writer is injective); a language proves its table well formed and its reader equal to `read` on text with nothing bare (drift's `drift::path` also gives its table to the kernel from a ghost `Escapes` over the same const, `key_table`) |
+| RE2 reader | `opentide_core::re2` (`rewrite` with `Dialect::{EXABEAM, YARAL}`, `strict::read` with `Scripts`, `Fault`, `Refusal`) | one proved reader of RE2 syntax for Exabeam, YARA-L and Sigma: no panic on any pattern, every literal character kept (`rewrites`), one pass over the characters. `strict::read` (Sigma) also ensures `Ok ==> products_ok(chars) && balanced(chars)`: every counted repetition, its count multiplied into those of the repetitions it nests in, is at most `MAX_REPEAT` (1000; RE2's `RepetitionWalker`; `product` never overflows), every group and class is closed and no `)` is stray, so a pattern that is not is refused. The specs are what `scan` finds, a second reader of the pattern as a spec that `read` is tied to step by step; the theorem is an implication (where `read` refuses for another reason the twin's answer is unused), not an equivalence with RE2. `rewrite` (Exabeam, YARA-L) proves neither: Exabeam's dialect refuses a count over 1000 on its own and does not multiply nested counts, YARA-L's refuses nothing. A reader that differs from RE2 in a detail adds a field to `Dialect` and proves it once; it does not copy the reader. |
 | Secret masker | `opentide_core::mask` (`mask_secrets`, `mask_identifiers`, `scrub`) | every byte of every occurrence of a secret is masked, in one pass; a caller never writes its own redaction |
 | Char-boundary cut | `opentide_core::text::cut` | exactly `text[start..end]` when both ends are boundaries; a caller states the precondition and a verified caller discharges it |
 | Small text helpers | `opentide_core::text` (`hex`, `universal_newlines`, `with_newlines_of`, `fill`) | one proved copy each |
@@ -72,19 +74,42 @@ macro resolution) is not proved: a wrong set only changes a hint (rule 2) and th
 libsinsp's, which moves with the vendor (rule 5). Its `CodeSet`, the bit set it computes on, is
 proved. A mirror of a vendor's table belongs to the vendor's oracle and the corpus.
 
+**The gate asks it for you** (`cargo xtask verify-scope`, #4115). A workspace crate is in
+`xtask/verus.toml`'s `[crates] verified`, or has an `unverified` entry: `rule = K` is the rule (1 to 5)
+it fails, `pending = <issue>` the issue that plans its proofs, and a one-line reason. A `.rs` file of
+a verified crate holds a proof (`verus!`, `#[verus_spec]`, `#[verus_verify]`) or says why not in its
+first doc comment, one of:
+
+```rust
+//! Verus: proved in #2610
+//! Verus: pending #4119
+//! Verus: out of scope (rule 5): mirrors libsinsp's table, which moves with the vendor
+```
+
+Generated files (`generated/`) and tests (`tests/`, `tests.rs`, `*_tests.rs`) are exempt. The files
+that predate the gate are `[modules] baseline`, which only shrinks: a new file is never added to it,
+and `--update-baseline` removes the entries whose file has since gained a proof or a line and
+refuses to write while anything else is unanswered. Answer the question in the file; do not look
+for a way around the list.
+
 **When a change touches an in-scope function**, the pull request does one of:
 
 1. **It is in a verified module:** the proof still passes (`cargo xtask verify`), and a spec it
    changes is reviewed as an API change (a wrong spec proves the wrong thing).
 2. **It is not verified yet:** link its proof issue under #2587, or open one with the template in
    section 5. New code in scope that lands in a module already verified lands with its contract.
-3. **It turned out out of scope:** say which rule fails, in one line in the PR body.
+   A new file without one carries `//! Verus: pending #N` (the gate fails without it).
+3. **It turned out out of scope:** say which rule fails, in one line in the PR body, and in the
+   file as `//! Verus: out of scope (rule K): <reason>`.
 
 ## 2. Writing a proof in place
 
 Proofs live in the crate and module that own the code, so the proof is of what ships, not of a copy.
 Ghost code (`spec` and `proof` functions, `requires`, `ensures`, `invariant`, `decreases`) is erased
 from a normal build; `cargo build`, the wasm targets and the wheel are unchanged.
+
+The sketch below puts everything in one `verus!` block, the older form. **Exec code is written in
+`verus_spec` style** (next subsection) and only the ghost items stay in `verus!`.
 
 ```rust
 use vstd::prelude::*;
@@ -142,16 +167,29 @@ impl TokenSet {
   with `encode_utf8_valid_utf8` and `is_char_boundary_iff_not_is_continuation_byte`. `reveal_strlit`
   comes from the prelude, not `vstd::string`, and use `StringExecFns::append` for `push_str`.
 - **Quoted strings:** a lexer's string scan is `opentide_parse::quote_end` under a `QuoteRule`
-  (delimiter, backslash or libsinsp escape, stop bytes, bytes a backslash cannot take) through a
+  (delimiter, backslash, libsinsp or YAML-doubled (`Escape::Doubled`, `''`) escape, stop bytes,
+  bytes a backslash cannot take) through a
   `Skip` memo (#2910): equal to `quoted_ref`, the memo sound whatever it holds, its reads
   counted in the loop and `paid` with two per token byte (`Skip::decline`, `Skip::pass`,
   `quoted_body` over a slice for a bounded scan). Prove the language's own shape around it (triple quotes, a continuation);
-  never write another copy of the scan or its memo lemma.
-- **Outside crates at the edge:** an `assume_specification` states what the code relies on from
-  `rowan`, `regex`, `url` or the standard library (`str::find`, `from_str_radix`), and nothing more.
-  Write it to the true behaviour: `u8::from_str_radix` accepts a leading `+`, which is exactly what
-  made `/\x+F/` pass (#2592). Prefer a small exec function of your own with a full proof over a
-  trusted wrapper.
+  never write another copy of the scan or its memo lemma. A lexer under `Escape::Doubled` goes on
+  where an unclosed scan stopped (`resume_at`), not after the delimiter: the failure of a
+  pair-escaped scan says nothing of the delimiters inside it, so the memo records none.
+- **Outside crates at the edge:** a proof that calls a standard-library function (`str::trim`,
+  `char::from_u32`, `String::with_capacity`, `mem::replace`) calls **that function** and relies on
+  one `assume_specification` for it, in `crates/opentide-spec/src/std_specs.rs`: the one module of
+  the workspace that may hold one (ADR 0021: a normal build erases it, a proof run expands it to an
+  `unsafe fn`, so `opentide-spec` alone copies the lint table with `unsafe_code = "deny"` and the
+  module allows it under `cfg(verus_keep_ghost)`; `cargo xtask verify-scope` fails on an `allow`
+  of the lint anywhere else). Never write a wrapper with
+  `#[verifier::external_body]` around a std function in a crate: look in `std_specs.rs`, then in
+  `vstd` (a function it specifies cannot be specified again), and add the specification there, with
+  its row in `docs/internal/proofs.md`. State what the library documents and nothing more, and no
+  `ensures` at all for an answer no proof reads (`char::is_alphanumeric`). Write it to the true
+  behaviour: `u8::from_str_radix` accepts a leading `+`, which is exactly what made `/\x+F/` pass
+  (#2592). A crate whose *behaviour* the proof models (`logos`, `rowan`, `regex`, `saphyr`, `url`,
+  `indexmap`) stays a small adapter with `external_body` in the module that models it. Prefer a
+  small exec function of your own with a full proof over either.
 - **No `admit()`, no `assume(...)`, no `#[verifier::external_body]`** in a merged proof, except
   where `docs/internal/proofs.md` lists it with its reason (the trusted base).
 - **State the converse when the issue is about losing data.** A one-way `ensures` ("only when ...")
@@ -169,12 +207,87 @@ impl TokenSet {
   with a regression test that fails without the fix ([`review-checklist`](../review-checklist/SKILL.md)),
   then prove. Fifteen of the epic's sub-issues were found this way.
 
+### Exec code in `verus_spec` style (the house style)
+
+`#[verus_spec]`, `#[verus_verify]`, `proof!` and `proof_decl!` come in through `vstd::prelude`. They
+put the contract on ordinary Rust, and a normal build erases them, so rustfmt, clippy, rust-analyzer
+and rustdoc see plain functions. New proofs use this style from the first line; existing `verus!`
+exec code moves in the migration of the epic (#4114), not by hand in an unrelated change.
+
+| Item | Where | How |
+|------|-------|-----|
+| `spec fn`, `proof fn`, lemmas, broadcast groups | a `verus! { }` block at the end of the module | ghost by nature |
+| `#[verifier::type_invariant]`, `closed spec fn view` | the same block | they are spec functions; the struct itself stays plain under `#[verus_verify]` |
+| `external_type_specification` | the same block, under `#[cfg(verus_keep_ghost)]` | as before |
+| Exec functions, `impl` blocks, loops, `assert`, ghost locals | plain Rust | the attributes and macros below |
+
+- **A function:** `#[verus_spec(r => requires ..., ensures ..., decreases ...)]` above a plain
+  signature; the return value is named by the pattern before `=>`, the return type stays plain.
+  `#[verus_verify]` goes on the struct, enum, const or `impl` that verified code uses, and
+  `#[verus_verify(external_body)]` marks a trusted adapter (it gets its row in the trusted base).
+- **A loop:** `#[cfg_attr(verus_keep_ghost, verus_spec(invariant ..., decreases ...))]` on the
+  `while`, `loop` or `for`. The crate root of a crate with such a loop needs
+  `#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]`. Why: an attribute on a loop is an
+  attribute on an expression, which rustc accepts only behind `proc_macro_hygiene`; the `cfg_attr`
+  turns the feature on for a Verus run alone, so the stable build never sees a feature gate or the
+  loop's contract. Do **not** also name `stmt_expr_attributes`: Verus already enables it, and
+  naming it again is an error.
+- **Proof code:** `proof! { ... }` for a proof block and for an `assert` in exec code,
+  `proof_decl! { let ghost x = ...; }` for a ghost local, `#[verus_spec(with Ghost(x))]` for a ghost
+  argument (not on a trait). A call with ghost arguments is a statement or the right side of a
+  `let` (`proof_with! { Ghost(x) }` goes before it), so bind it first when it sits in a `match` or
+  `if` condition (`let n = f(x); match n { .. }`); one after a `&&` cannot be hoisted and keeps
+  its function in `verus!`.
+- **`dual_spec`** (`#[verus_verify(dual_spec(kind_byte), open)]`) makes one function its own spec
+  twin, so a lookup table such as `Kind::byte` is written once. Use it for lookup tables and nowhere
+  else; it is a macro-level hack for free functions, and it still needs `ensures r == twin(..)`, as
+  the contract is not inferred from the body.
+
+```rust
+// crates/opentide-core/src/text.rs (the pilot): the exec function is plain Rust
+// with its contract in attributes; `hex_spec` lives in the `verus!` block above.
+/// `bytes` as lowercase hex digits, two per byte.
+#[must_use]
+#[verus_spec(out =>
+    ensures
+        out@ == hex_spec(bytes@),
+        out@.len() == 2 * bytes@.len(),
+)]
+pub fn hex(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= bytes@.len(),
+            out@ == hex_spec(bytes@.take(i as int)),
+            out@.len() == 2 * i,
+        decreases bytes@.len() - i,
+    ))]
+    while i < bytes.len() {
+        let byte = bytes[i];
+        out.push(hex_digit_exec(byte / 16));
+        out.push(hex_digit_exec(byte % 16));
+        proof! { assert(bytes@.take(i + 1).drop_last() =~= bytes@.take(i as int)); }
+        i += 1;
+        proof! { assert(out@ =~= hex_spec(bytes@.take(i as int))); }
+    }
+    proof! { assert(bytes@.take(i as int) =~= bytes@); }
+    out
+}
+```
+
+A function written this way is mutated by `cargo mutants` (it is plain Rust to it), where code
+inside `verus!` is not; see [`mutants`](../mutants/SKILL.md).
+
 ## 3. Running it
 
 | Command | What |
 |---------|------|
 | `export PATH="$(scripts/verus-install.sh):$PATH"` | install the pinned release, as Verus's `INSTALL.md` says: its prebuilt zip (checked against the pinned SHA-256) and the Rust release it runs on, cached under `~/.cache/opentide-verus/` |
 | `cargo xtask verify` | every crate `xtask/verus.toml` lists, in one `cargo verus focus` run, with each crate's proving time; `-p <crate>` for one or more (their verified dependencies are compiled, not proved again: name a changed dependency too), `--budget tests/bench/verus.toml` to hold the times to their budgets, `--check` for the pin alone |
+| `cargo xtask verify-scope` | the scope gate: every crate verified or classified, every module proved or classified (section 1); and an `allow`/`expect` of `unsafe_code` anywhere but `std_specs.rs`, in `src/`, `tests/`, `benches/`, `examples/` or `build.rs` (ADR 0021); no Verus needed, reads manifests and sources; `--update-baseline` only removes baseline entries with no use left |
+| `export PATH="$(scripts/verusfmt-install.sh):$PATH"`, `cargo xtask verusfmt [--check] [FILES]` | format what stays in `verus!` with the pinned verusfmt (`xtask/verus.toml`'s `[verusfmt]`, version and SHA-256; `--verus-only`, `cargo fmt` owns the rest). By default the files of `[verusfmt] files`, which CI's `engine-lint` holds to it; `FILES` or `--all` for any file with a `verus!` block. **A migrated file joins the list**, formatted in the same commit (the migration's own diff stays the move; run `verus-migrate`, `cargo fmt`, `cargo xtask verusfmt <file>`, then add the file). A `verus!` block verusfmt cannot parse leaves its file off the list, with the construct named in the issue |
+| `export PATH="$(scripts/verus-install.sh):$(scripts/verusdoc-install.sh):$PATH"`, `cargo xtask verusdoc [-p <crate>]` | the verified crates' rustdoc with every `requires` and `ensures` shown, in `target/verusdoc/doc` (the nightly's `verusdoc` artifact): read a contract there rather than in a table of prose (`docs/internal/proofs.md` says what each module proves in a line). `scripts/verusdoc-install.sh` builds Verus's `verusdoc` post-processor, which the release does not ship, from the pinned commit's `source/verusdoc`, checked against a SHA-256 |
 | `cargo verus verify -p <crate> -- --expand-errors` | while writing a proof: which conjunct failed (run with `RUSTUP_TOOLCHAIN` set to the pin's `rust`) |
 | `cargo verus focus --locked -p <crate> --target-dir <dir> -- --verify-only-module <m> --verify-function <f>` | a proof loop of about a minute instead of the crate's three (run with `RUSTUP_TOOLCHAIN` set) |
 | `cargo build`, `cargo nextest run` | unchanged: ghost code is erased, the workspace's `rust-toolchain.toml` builds |
@@ -211,7 +324,9 @@ changes, under `PR gate`, and on every push and the nightly.
   under `#[cfg(verus_keep_ghost)]` (a normal build would warn on the unused proxy), and list it in
   the trusted base.
 - **An item outside `verus!`.** A constant or helper a contract names moves inside the block.
-- **`rustfmt` skips `verus!` bodies.** Format them by hand; keep a table's entries one per line.
+- **`rustfmt` does not format inside `verus!`.** Exec code in `verus_spec` style is plain Rust and
+  rustfmt formats it. What stays in `verus!` (specs, lemmas, the contract block, and exec code not
+  yet moved) is formatted by hand, a table's entries one per line, until #4122 adds verusfmt.
 - **A doc link to a `spec` or `proof` item** (erased in a normal build) breaks the Engine lint
   (`RUSTDOCFLAGS=-D warnings`): write it as a code span (#3117, #3126).
 - **`u8::is_ascii_digit` is unsupported** inside `verus!`: compare a range.
@@ -228,15 +343,37 @@ changes, under `PR gate`, and on every push and the nightly.
 
 ## 4. Reviewing a verified module
 
-- [ ] `cargo xtask verify` is green for the crate, in CI.
+- [ ] `cargo xtask verify` is green for the crate, in CI, and so is `cargo xtask verify-scope`: a
+      new file proves or carries its `//! Verus:` line, a new crate is verified or has its
+      `unverified` entry, and the baseline did not grow.
+- [ ] New exec code is in `verus_spec` style, with only ghost items in `verus!`; a loop's
+      `cfg_attr` and the crate root's `proc_macro_hygiene` are in place; `dual_spec` only on a lookup
+      table, with its `ensures r == twin(..)`.
 - [ ] Every `requires` is met by every caller in plain code too: a precondition the callers do not
       establish moves the bug, it does not remove it.
 - [ ] The spec says what the issue says, in terms a reviewer can check without the code. A spec that
       restates the implementation proves nothing.
-- [ ] No new `admit`, `assume`, `external_body` or `assume_specification` outside the trusted list.
+- [ ] No new `admit`, `assume`, `external_body` or `assume_specification` outside the trusted list;
+      an `assume_specification` is in `opentide-spec`'s `std_specs.rs` and nowhere else.
 - [ ] A loosened `ensures` or a strengthened `requires` is called out in the PR body: it is an API change.
-- [ ] Lints still hold on what `verus!` expands to (`forbid(unsafe_code)`, `clippy::pedantic`,
+- [ ] The file is formatted by `cargo fmt` and, when it holds a `verus!` block, by `cargo xtask
+      verusfmt` (a file of `[verusfmt] files`; a newly migrated one joins it).
+- [ ] Lints still hold on what `verus!` expands to (`deny(unsafe_code)`, `clippy::pedantic`,
       `missing_docs`).
+
+### Spec gaps: is the contract enough?
+
+A proof says the code meets its contract, never that the contract says enough. The nightly's
+spec-gap run mutates the proved functions (`#[verus_spec]`, `#[verus_verify]`; not inside
+`verus!`) and runs `cargo xtask verify -p <crate>` and then the package's tests on each mutant: one
+that **verifies and passes the tests** is filed as an issue titled "Spec gap" (label `mutants`,
+[`mutants`](../mutants/SKILL.md), section 5). Answer it by strengthening the contract (the
+result's value in `ensures`, a loop `invariant` that pins the state, a `requires` the change
+breaks) until the mutant no longer verifies, or with the test that fails on it, or show it is
+equivalent. Writing the contract, ask what mutants of the body would still verify: a result left
+unconstrained, a loop whose invariant says nothing about the output, a branch no `ensures` mentions.
+Method and cost: [`docs/internal/test-strength.md`](../../../docs/internal/test-strength.md), "The
+proved code: spec gaps".
 
 ## 5. A proof issue
 
@@ -250,4 +387,5 @@ Title `Verus: prove <what> (<crate>)`, labels `rust`, `area:verification`, `type
 - [`review-checklist`](../review-checklist/SKILL.md): the scope question on every Rust change
 - [`rust`](../rust/SKILL.md), [`rust-engine`](../rust-engine/SKILL.md): the workspace loop and the engine's rules
 - [`docs/internal/test-strength.md`](../../../docs/internal/test-strength.md): mutation testing; in a
-  proved module a surviving mutant either breaks a proof or is provably equivalent
+  proved module a mutant either breaks a proof (caught) or is a spec gap, the nightly's "Spec gap"
+  issues, or is provably equivalent

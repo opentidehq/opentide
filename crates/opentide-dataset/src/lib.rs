@@ -87,18 +87,20 @@ pub enum DatasetError {
 /// on trust no further.
 const MAX_RESERVE: usize = 16 * 1024 * 1024;
 
-verus! {
-
 /// The blob's first bytes.
+#[verus_verify]
 pub const MAGIC: [u8; 3] = *b"OTD";
 
 /// The container's version, the byte after the magic.
+#[verus_verify]
 pub const VERSION: u8 = 1;
 
 /// The container's header: magic, version, kind, raw length.
+#[verus_verify]
 pub const HEADER_LEN: usize = 9;
 
 /// What a blob holds.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     /// The dataset's own text (UTF-8).
@@ -106,6 +108,155 @@ pub enum Kind {
     /// A model, serialised with postcard.
     Postcard,
 }
+
+#[verus_verify]
+impl Kind {
+    /// The byte the header holds for this kind.
+    #[must_use]
+    #[verus_spec(r => ensures r == kind_byte(self))]
+    pub const fn byte(self) -> u8 {
+        match self {
+            Self::Text => 0,
+            Self::Postcard => 1,
+        }
+    }
+
+    #[verus_spec(r => ensures r == kind_of(byte))]
+    const fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            0 => Some(Self::Text),
+            1 => Some(Self::Postcard),
+            _ => None,
+        }
+    }
+}
+
+/// The header of a blob of `kind` holding `len` raw bytes, as the build's
+/// encoder writes it before the zstd frame.
+#[must_use]
+#[expect(clippy::cast_possible_truncation, reason = "each byte is below 256")]
+#[verus_spec(r => ensures r@ == written(kind, len))]
+pub fn header_bytes(kind: Kind, len: u32) -> [u8; HEADER_LEN] {
+    let r = [
+        MAGIC[0],
+        MAGIC[1],
+        MAGIC[2],
+        VERSION,
+        kind.byte(),
+        (len % 256) as u8,
+        (len / 256 % 256) as u8,
+        (len / 65536 % 256) as u8,
+        (len / 16_777_216) as u8,
+    ];
+    proof! { assert(r@ =~= written(kind, len)); }
+    r
+}
+
+/// The raw length the header of `blob` states, without decoding it.
+///
+/// # Errors
+///
+/// `blob` is not a dataset blob.
+#[verus_spec(r =>
+    ensures
+        r == (match read_blob(blob@) {
+            Ok((_, len)) => Ok(len),
+            Err(error) => Err::<usize, DatasetError>(error),
+        }),
+)]
+pub fn raw_len(blob: &[u8]) -> Result<usize, DatasetError> {
+    match header(blob) {
+        Ok((_, len)) => Ok(len),
+        Err(error) => Err(error),
+    }
+}
+
+/// The kind and raw length the header of `blob` states: read from its first
+/// [`HEADER_LEN`] bytes alone, for any `blob`.
+#[verus_spec(r => ensures r == read_blob(blob@))]
+fn header(blob: &[u8]) -> Result<(Kind, usize), DatasetError> {
+    if blob.len() < HEADER_LEN {
+        return Err(DatasetError::NotABlob);
+    }
+    if blob[0] != MAGIC[0] || blob[1] != MAGIC[1] || blob[2] != MAGIC[2] {
+        return Err(DatasetError::NotABlob);
+    }
+    if blob[3] != VERSION {
+        return Err(DatasetError::Version(blob[3]));
+    }
+    let Some(kind) = Kind::from_byte(blob[4]) else {
+        return Err(DatasetError::UnknownKind(blob[4]));
+    };
+    let len = u32::from(blob[5])
+        + 256 * u32::from(blob[6])
+        + 65536 * u32::from(blob[7])
+        + 16_777_216 * u32::from(blob[8]);
+    Ok((kind, len as usize))
+}
+
+/// The first `len + 1` bytes `frame` decodes to (fewer when it holds fewer),
+/// or why it does not decode. Trusted adapter (docs/internal/proofs.md):
+/// `ruzstd`'s streaming decoder turns the frame into its bytes, and
+/// `Read::take` stops one byte past `len`, so a crafted length neither
+/// reserves nor decodes more than that.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r is Ok ==> r->Ok_0@ == inflated(frame@).take(
+            if inflated(frame@).len() <= len { inflated(frame@).len() as int } else { len + 1 },
+        ),
+)]
+fn inflate(frame: &[u8], len: usize) -> Result<Vec<u8>, DatasetError> {
+    let mut frame = frame;
+    let mut decoder = ruzstd::decoding::StreamingDecoder::new(&mut frame)
+        .map_err(|error| DatasetError::Frame(error.to_string()))?;
+    // The header's length is not trusted: a crafted one must not make a reservation that aborts
+    // the process (or panics, on wasm32), nor let a frame decode past the length it states. The
+    // largest dataset is 3.4 MB; the vector grows from the reservation if a blob is larger.
+    let mut out = Vec::with_capacity(len.min(MAX_RESERVE));
+    std::io::Read::take(&mut decoder, len as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|error| DatasetError::Frame(error.to_string()))?;
+    Ok(out)
+}
+
+/// The bytes of `blob`, decoded; `kind` is what the caller expects it to hold.
+///
+/// Proved: bytes come back only from a blob whose header states `kind` and
+/// exactly as many bytes as the frame decodes to; the length is checked
+/// before the bytes are returned.
+///
+/// # Errors
+///
+/// The blob is damaged, of another kind, or of another version.
+#[verus_spec(r =>
+    ensures
+        r is Ok ==> read_blob(blob@) == Ok::<(Kind, usize), DatasetError>(
+            (kind, r->Ok_0@.len() as usize),
+        ),
+        r is Ok ==> r->Ok_0@ == inflated(blob@.skip(HEADER_LEN as int)),
+)]
+pub fn decode(blob: &[u8], kind: Kind) -> Result<Vec<u8>, DatasetError> {
+    let (found, len) = header(blob)?;
+    // `Kind`'s bytes are distinct: the comparison the proof reads.
+    if found.byte() != kind.byte() {
+        return Err(DatasetError::WrongKind {
+            wanted: kind,
+            found,
+        });
+    }
+    let out = inflate(&blob[HEADER_LEN..], len)?;
+    if out.len() != len {
+        return Err(DatasetError::Length {
+            expected: len,
+            actual: out.len(),
+        });
+    }
+    Ok(out)
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The byte the header holds for `kind`.
 pub open spec fn kind_byte(kind: Kind) -> u8 {
@@ -126,37 +277,11 @@ pub open spec fn kind_of(byte: u8) -> Option<Kind> {
     }
 }
 
-impl Kind {
-    /// The byte the header holds for this kind.
-    #[must_use]
-    pub const fn byte(self) -> (r: u8)
-        ensures
-            r == kind_byte(self),
-    {
-        match self {
-            Self::Text => 0,
-            Self::Postcard => 1,
-        }
-    }
-
-    const fn from_byte(byte: u8) -> (r: Option<Self>)
-        ensures
-            r == kind_of(byte),
-    {
-        match byte {
-            0 => Some(Self::Text),
-            1 => Some(Self::Postcard),
-            _ => None,
-        }
-    }
-}
-
 /// `DatasetError`'s variants, which the contracts name. Declared outside
 /// `verus!`, as its `thiserror` derive is plain code.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
 pub struct ExDatasetError(DatasetError);
-
 
 /// The four bytes `b`, little endian.
 pub open spec fn le32(b0: u8, b1: u8, b2: u8, b3: u8) -> u32 {
@@ -220,125 +345,8 @@ pub proof fn lemma_header_round_trip(kind: Kind, len: u32, frame: Seq<u8>)
     ) == len);
 }
 
-/// The header of a blob of `kind` holding `len` raw bytes, as the build's
-/// encoder writes it before the zstd frame.
-#[must_use]
-#[expect(clippy::cast_possible_truncation, reason = "each byte is below 256")]
-pub fn header_bytes(kind: Kind, len: u32) -> (r: [u8; HEADER_LEN])
-    ensures
-        r@ == written(kind, len),
-{
-    let r = [
-        MAGIC[0],
-        MAGIC[1],
-        MAGIC[2],
-        VERSION,
-        kind.byte(),
-        (len % 256) as u8,
-        (len / 256 % 256) as u8,
-        (len / 65536 % 256) as u8,
-        (len / 16_777_216) as u8,
-    ];
-    assert(r@ =~= written(kind, len));
-    r
-}
-
-/// The raw length the header of `blob` states, without decoding it.
-///
-/// # Errors
-///
-/// `blob` is not a dataset blob.
-pub fn raw_len(blob: &[u8]) -> (r: Result<usize, DatasetError>)
-    ensures
-        r == (match read_blob(blob@) {
-            Ok((_, len)) => Ok(len),
-            Err(error) => Err::<usize, DatasetError>(error),
-        }),
-{
-    match header(blob) {
-        Ok((_, len)) => Ok(len),
-        Err(error) => Err(error),
-    }
-}
-
-/// The kind and raw length the header of `blob` states: read from its first
-/// [`HEADER_LEN`] bytes alone, for any `blob`.
-fn header(blob: &[u8]) -> (r: Result<(Kind, usize), DatasetError>)
-    ensures
-        r == read_blob(blob@),
-{
-    if blob.len() < HEADER_LEN {
-        return Err(DatasetError::NotABlob);
-    }
-    if blob[0] != MAGIC[0] || blob[1] != MAGIC[1] || blob[2] != MAGIC[2] {
-        return Err(DatasetError::NotABlob);
-    }
-    if blob[3] != VERSION {
-        return Err(DatasetError::Version(blob[3]));
-    }
-    let Some(kind) = Kind::from_byte(blob[4]) else {
-        return Err(DatasetError::UnknownKind(blob[4]));
-    };
-    let len = u32::from(blob[5]) + 256 * u32::from(blob[6]) + 65536 * u32::from(blob[7])
-        + 16_777_216 * u32::from(blob[8]);
-    Ok((kind, len as usize))
-}
-
 /// The bytes a zstd frame decodes to, up to its end or its first damage.
 pub uninterp spec fn inflated(frame: Seq<u8>) -> Seq<u8>;
-
-/// The first `len + 1` bytes `frame` decodes to (fewer when it holds fewer),
-/// or why it does not decode. Trusted adapter (docs/internal/proofs.md):
-/// `ruzstd`'s streaming decoder turns the frame into its bytes, and
-/// `Read::take` stops one byte past `len`, so a crafted length neither
-/// reserves nor decodes more than that.
-#[verifier::external_body]
-fn inflate(frame: &[u8], len: usize) -> (r: Result<Vec<u8>, DatasetError>)
-    ensures
-        r is Ok ==> r->Ok_0@ == inflated(frame@).take(
-            if inflated(frame@).len() <= len { inflated(frame@).len() as int } else { len + 1 },
-        ),
-{
-    let mut frame = frame;
-    let mut decoder = ruzstd::decoding::StreamingDecoder::new(&mut frame)
-        .map_err(|error| DatasetError::Frame(error.to_string()))?;
-    // The header's length is not trusted: a crafted one must not make a reservation that aborts
-    // the process (or panics, on wasm32), nor let a frame decode past the length it states. The
-    // largest dataset is 3.4 MB; the vector grows from the reservation if a blob is larger.
-    let mut out = Vec::with_capacity(len.min(MAX_RESERVE));
-    std::io::Read::take(&mut decoder, len as u64 + 1)
-        .read_to_end(&mut out)
-        .map_err(|error| DatasetError::Frame(error.to_string()))?;
-    Ok(out)
-}
-
-/// The bytes of `blob`, decoded; `kind` is what the caller expects it to hold.
-///
-/// Proved: bytes come back only from a blob whose header states `kind` and
-/// exactly as many bytes as the frame decodes to; the length is checked
-/// before the bytes are returned.
-///
-/// # Errors
-///
-/// The blob is damaged, of another kind, or of another version.
-pub fn decode(blob: &[u8], kind: Kind) -> (r: Result<Vec<u8>, DatasetError>)
-    ensures
-        r is Ok ==> read_blob(blob@) == Ok::<(Kind, usize), DatasetError>(
-            (kind, r->Ok_0@.len() as usize),
-        ),
-        r is Ok ==> r->Ok_0@ == inflated(blob@.skip(HEADER_LEN as int)),
-{
-    let (found, len) = header(blob)?;
-    // `Kind`'s bytes are distinct: the comparison the proof reads.
-    if found.byte() != kind.byte() {
-        return Err(DatasetError::WrongKind { wanted: kind, found });
-    }
-    let out = inflate(&blob[HEADER_LEN..], len)?;
-    if out.len() != len {
-        return Err(DatasetError::Length { expected: len, actual: out.len() });
-    }
-    Ok(out)
-}
 
 } // verus!
 

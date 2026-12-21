@@ -70,9 +70,8 @@ type Captured<'a> = (
     Option<&'a str>,
 );
 
-verus! {
-
 /// Why a value is not a duration.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DurationError {
     /// Not one of the two forms.
@@ -92,7 +91,1241 @@ pub enum DurationError {
 /// ([`elastic_seconds`]), rather than written into the payload as a saturated
 /// number (#1982). Within it, every number deploy writes (`from` is `interval`
 /// plus `lookback`, [`elastic_window`]) is exact.
+#[verus_verify]
 pub const ELASTIC_MAX_SECONDS: u128 = 0x7fff_ffff_ffff_ffff;
+
+/// The parts the duration patterns capture from `value`: the shorthand
+/// (`<n>d<n>h<n>m<n>s`, at least one part), else ISO 8601 (`P<n>DT<n>H<n>M<n>S`,
+/// at least one part, a `T` only before a time part). Trusted adapter
+/// (docs/internal/proofs.md): the `regex` crate matches the two patterns, and
+/// each group a match captures is `[0-9]+`.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r is Some == captured(value@) is Some,
+        r matches Some((d, h, m, s)) ==> {
+            let p = captured(value@)->0;
+            &&& viewed(d) == p.0 && viewed(h) == p.1 && viewed(m) == p.2 && viewed(s) == p.3
+            &&& digit_part(p.0) && digit_part(p.1) && digit_part(p.2) && digit_part(p.3)
+        },
+)]
+fn captures(value: &str) -> Option<Captured<'_>> {
+    let (short, iso) = patterns();
+    let found = if value.is_empty() {
+        None
+    } else if let Some(found) = short.captures(value) {
+        Some(found)
+    } else if value != "P"
+        && value != "PT"
+        && iso_time_part_ok(value)
+        && let Some(found) = iso.captures(value)
+    {
+        Some(found)
+    } else {
+        None
+    }?;
+    let part = |index: usize| found.get(index).map(|digits| digits.as_str());
+    Some((part(1), part(2), part(3), part(4)))
+}
+
+/// The number `digits` writes, saturated at `u128::MAX`: what
+/// `str::parse::<u128>` gives for a run of digits, `u128::MAX` where it
+/// overflows.
+#[expect(
+    clippy::while_let_loop,
+    reason = "Verus has no `while let`: the loop carries its invariants"
+)]
+#[verus_spec(r => requires is_digits(digits@), ensures r == clamp(dec(digits@) as int))]
+fn decimal(digits: &str) -> u128 {
+    proof_decl! { let ghost t = digits@; }
+    let mut value: u128 = 0;
+    let mut chars = digits.chars();
+    proof_decl! { let ghost mut i: int = 0; }
+    proof! { assert(t.take(0) =~= Seq::<char>::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= t.len(),
+            is_digits(t),
+            chars.remaining() == t.skip(i),
+            value == clamp(dec(t.take(i)) as int),
+        ensures
+            i == t.len(),
+        decreases t.len() - i,
+    ))]
+    loop {
+        let Some(c) = chars.next() else {
+            break;
+        };
+        proof! {
+            assert(c == t[i]);
+            assert(t.take(i + 1).drop_last() =~= t.take(i));
+            lemma_digit_step(dec(t.take(i)), (c as nat - '0' as nat) as nat);
+        }
+        value = value
+            .saturating_mul(10)
+            .saturating_add(u128::from(c as u32 - '0' as u32));
+        proof! {
+            i = i + 1;
+        };
+    }
+    proof! { assert(t.take(i) =~= t); }
+    value
+}
+
+/// A captured part's value: `0` when left out.
+#[verus_spec(r => requires digit_part(viewed(digits)), ensures r == part_value(viewed(digits)))]
+fn part(digits: Option<&str>) -> u128 {
+    match digits {
+        Some(digits) => decimal(digits),
+        None => 0,
+    }
+}
+
+/// The duration in seconds, saturated at `u128::MAX` (any number of digits
+/// is a duration, however large; only zero matters). Elastic's callers bound
+/// it at [`ELASTIC_MAX_SECONDS`] ([`elastic_seconds`]).
+///
+/// Proved: the saturating fold of the parts the pattern captures
+/// (`((d·24+h)·60+m)·60+s` whenever that fits), refused when it is zero and
+/// zero is not allowed.
+///
+/// # Errors
+///
+/// [`DurationError::Format`] for a value in neither form,
+/// [`DurationError::NotPositive`] for zero where it is not allowed.
+#[verus_spec(r => ensures r == duration_spec(value@, allow_zero))]
+pub fn duration_seconds(value: &str, allow_zero: bool) -> Result<u128, DurationError> {
+    let Some((d, h, m, s)) = captures(value) else {
+        return Err(DurationError::Format);
+    };
+    let total = part(d)
+        .saturating_mul(24)
+        .saturating_add(part(h))
+        .saturating_mul(60)
+        .saturating_add(part(m))
+        .saturating_mul(60)
+        .saturating_add(part(s));
+    if total == 0 && !allow_zero {
+        return Err(DurationError::NotPositive);
+    }
+    Ok(total)
+}
+
+/// An Elastic duration opentide writes, in seconds: the shorthand
+/// (`1h10m`) or ISO 8601 (`PT1H`, `P14D`), refused past
+/// [`ELASTIC_MAX_SECONDS`] rather than written as a saturated number (#1982).
+///
+/// Proved: `elastic_spec`, [`Iso8601::seconds`] on Elastic's grammar: `Ok`
+/// exactly when the text is a duration of at most [`ELASTIC_MAX_SECONDS`]
+/// (positive, where zero is not allowed), and then its seconds. The test
+/// `elastic_seconds_reads_what_the_patterns_match` holds it equal to
+/// [`duration_seconds`] (the regular expressions) bounded as before.
+///
+/// # Errors
+///
+/// As [`duration_seconds`], or [`DurationError::TooLong`] past
+/// [`ELASTIC_MAX_SECONDS`].
+#[verus_spec(r =>
+    ensures
+        r == elastic_spec(value@, allow_zero),
+        r matches Ok(seconds) ==> seconds <= ELASTIC_MAX_SECONDS,
+)]
+pub fn elastic_seconds(value: &str, allow_zero: bool) -> Result<u128, DurationError> {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "ELASTIC_MAX_SECONDS is a u63"
+    )]
+    let grammar = Iso8601 {
+        weeks: false,
+        any_case: false,
+        shorthand: true,
+        max_seconds: ELASTIC_MAX_SECONDS as u64,
+    };
+    let seconds = match grammar.seconds(value) {
+        Ok(seconds) => seconds,
+        Err(Iso8601Error::Format) => return Err(DurationError::Format),
+        Err(Iso8601Error::TooLong) => return Err(DurationError::TooLong),
+    };
+    if seconds == 0 && !allow_zero {
+        return Err(DurationError::NotPositive);
+    }
+    Ok(u128::from(seconds))
+}
+
+/// The window a rule runs over, in seconds: `interval` plus `lookback`,
+/// saturated at `u128::MAX`.
+///
+/// Proved: exact whenever both are at most [`ELASTIC_MAX_SECONDS`], as every
+/// value [`elastic_seconds`] returns is.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        r == clamp(interval + lookback),
+        interval <= ELASTIC_MAX_SECONDS && lookback <= ELASTIC_MAX_SECONDS ==> r == interval
+            + lookback,
+)]
+pub fn elastic_window(interval: u128, lookback: u128) -> u128 {
+    interval.saturating_add(lookback)
+}
+
+/// An ISO 8601 duration grammar (`P1W`, `P1DT2H`, `PT30M`): a date part
+/// of weeks (when allowed) and days, a time part of hours, minutes and
+/// seconds, each `<digits><designator>` written at most once and in that
+/// order, at least one written. Digits are ASCII only.
+#[verus_verify]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Iso8601 {
+    /// Whether the date part takes weeks (`P2W`).
+    pub weeks: bool,
+    /// Whether the designators may be written in any ASCII case (`pt1h`).
+    pub any_case: bool,
+    /// Whether the shorthand `<n>d<n>h<n>m<n>s` (lower case, in that order:
+    /// `30m`, `1h10m`) is read too, before ISO 8601.
+    pub shorthand: bool,
+    /// The longest duration taken, in seconds.
+    pub max_seconds: u64,
+}
+
+/// Why a text is not an [`Iso8601`] duration.
+#[verus_verify]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Iso8601Error {
+    /// Neither the shorthand (where taken) nor ISO 8601.
+    Format,
+    /// Longer than the grammar's `max_seconds` (a part too long for a `u64`
+    /// included).
+    TooLong,
+}
+
+/// The most days a Sentinel duration holds: 999,999,999, the bound rules
+/// have always been accepted under, kept so that no rule that passes fails
+/// now. It is opentide's own limit, not Microsoft's: Microsoft's documentation of
+/// scheduled analytics rules bounds `queryFrequency` and `queryPeriod` to
+/// 14 days, which the tenant checks at deploy. Past this bound
+/// [`Iso8601::seconds`] returns [`Iso8601Error::TooLong`], so `validate`
+/// reports the value and deploy refuses it.
+#[verus_verify]
+pub const SENTINEL_MAX_DAYS: u64 = 999_999_999;
+
+/// The longest Sentinel duration, in seconds: [`SENTINEL_MAX_DAYS`] and a day
+/// less one second.
+#[verus_verify]
+pub const SENTINEL_MAX_SECONDS: u64 = SENTINEL_MAX_DAYS * 86_400 + 86_399;
+
+/// Sentinel's durations (`frequency`, `lookback`, `grouping_lookback`,
+/// `suppression`): ISO 8601 with weeks in any case (`PT1H`, `p1w`), or the
+/// shorthand older catalogues use (`30m`, `1h10m`), at most
+/// [`SENTINEL_MAX_SECONDS`].
+#[verus_verify]
+pub const SENTINEL: Iso8601 = Iso8601 {
+    weeks: true,
+    any_case: true,
+    shorthand: true,
+    max_seconds: SENTINEL_MAX_SECONDS,
+};
+
+/// Seconds in a minute, an hour, a day and a week.
+#[verus_verify]
+const MINUTE: u64 = 60;
+#[verus_verify]
+const HOUR: u64 = 3600;
+#[verus_verify]
+const DAY: u64 = 86_400;
+#[verus_verify]
+const WEEK: u64 = 7 * DAY;
+
+/// The shorthand's units, in order.
+#[verus_verify]
+const SHORTHAND_UNITS: [(char, u64); 4] = [('d', DAY), ('h', HOUR), ('m', MINUTE), ('s', 1)];
+
+/// ISO 8601's date units, with and without weeks, and its time units.
+#[verus_verify]
+const DATE_UNITS_WEEKS: [(char, u64); 2] = [('W', WEEK), ('D', DAY)];
+#[verus_verify]
+const DATE_UNITS: [(char, u64); 1] = [('D', DAY)];
+#[verus_verify]
+const TIME_UNITS: [(char, u64); 3] = [('H', HOUR), ('M', MINUTE), ('S', 1)];
+
+/// A run of `<digits><unit>` parts read so far.
+#[verus_verify]
+struct Parts {
+    /// The sum in seconds, `None` once it overflowed a `u64`.
+    seconds: Option<u64>,
+    /// Whether any part was written.
+    any: bool,
+}
+
+/// Whether `c` is the unit `unit` (an upper-case one, in any case: `c` in
+/// ASCII upper case).
+#[verus_spec(r => ensures r == unit_is(c, unit, any_case))]
+fn is_unit(c: char, unit: char, any_case: bool) -> bool {
+    if any_case {
+        c.to_ascii_uppercase() == unit
+    } else {
+        c == unit
+    }
+}
+
+/// A reader of `<digits><unit>` parts, one character at a time.
+#[verus_verify]
+struct Reader {
+    /// What the parts read so far add up to.
+    read: Parts,
+    /// The first unit the next part may use.
+    next: usize,
+    /// The digits of the part being read, `None` past `u64::MAX`.
+    amount: Option<u64>,
+    /// Whether the part being read has digits yet.
+    digits: bool,
+    /// What the parts read so far are, as numbers (the specification).
+    #[cfg(verus_keep_ghost_body)]
+    run: Ghost<Run>,
+}
+
+#[verus_verify]
+impl Reader {
+    /// No part read.
+    #[verus_spec(r =>
+        ensures
+            r.next == 0,
+            !r.digits,
+            r.holds(),
+            r.run@ == run_init(),
+    )]
+    fn new() -> Self {
+        proof_with! { run: Ghost(run_init()) }
+        Self {
+            read: Parts {
+                seconds: Some(0),
+                any: false,
+            },
+            next: 0,
+            amount: Some(0),
+            digits: false,
+        }
+    }
+
+    /// The time part begins: its units start again.
+    #[verus_spec(
+        ensures
+            old(self).holds() ==> final(self).holds() && final(self).run@ == (Run {
+                next: 0,
+                ..old(self).run@
+            }),
+    )]
+    fn begin_time(&mut self) {
+        self.next = 0;
+        proof! {
+            self.run = Ghost(Run { next: 0, ..self.run@ });
+        };
+    }
+
+    /// Reads `c` against `units`; `false` when it cannot come next: a unit
+    /// with no digits before it, or one not later in `units` than the last.
+    ///
+    /// Proved, for a reader that holds a run and units worth a second or
+    /// more: it reads `c` exactly as `run_step` does, and holds the run that
+    /// gives.
+    #[verus_spec(ok =>
+        requires
+            old(self).next <= units.len(),
+        ensures
+            final(self).next <= units.len(),
+            old(self).holds() && units_positive(units@) ==> {
+                &&& ok == (run_step(old(self).run@, c, units@, any_case) is Some)
+                &&& ok ==> final(self).holds() && Some(final(self).run@) == run_step(
+                    old(self).run@,
+                    c,
+                    units@,
+                    any_case,
+                )
+            },
+    )]
+    fn step(&mut self, c: char, units: &[(char, u64)], any_case: bool) -> bool {
+        proof_decl! { let ghost run = self.run@; }
+        #[expect(
+            clippy::manual_range_contains,
+            reason = "Verus has no specification of `RangeInclusive::contains`"
+        )]
+        if '0' <= c && c <= '9' {
+            let digit = u64::from(c as u32 - '0' as u32);
+            self.amount = match self.amount {
+                Some(amount) => match amount.checked_mul(10) {
+                    Some(tens) => tens.checked_add(digit),
+                    None => None,
+                },
+                None => None,
+            };
+            self.digits = true;
+            proof! {
+                assert(digit == c as u32 - '0' as u32);
+                self.run = Ghost(Run {
+                    amount: run.amount * 10 + (c as nat - '0' as nat) as nat,
+                    digits: true,
+                    ..run
+                });
+            }
+            return true;
+        }
+        if !self.digits {
+            return false;
+        }
+        let mut at = self.next;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.next <= at <= units.len(),
+                unit_index(units@, c, any_case, self.next as nat) == unit_index(
+                    units@,
+                    c,
+                    any_case,
+                    at as nat,
+                ),
+        ensures
+            at < units.len() ==> unit_is(c, units@[at as int].0, any_case),
+            decreases units.len() - at,
+        ))]
+        while at < units.len() {
+            proof! {
+                reveal_with_fuel(unit_index, 2);
+            }
+            if is_unit(c, units[at].0, any_case) {
+                break;
+            }
+            at += 1;
+        }
+        proof! {
+            reveal_with_fuel(unit_index, 2);
+        }
+        if at == units.len() {
+            return false;
+        }
+        proof! {
+            assert(unit_index(units@, c, any_case, at as nat) == Some(at as nat));
+        }
+        let size = units[at].1;
+        self.next = at + 1;
+        self.read.seconds = match (self.read.seconds, self.amount) {
+            (Some(sum), Some(amount)) => match amount.checked_mul(size) {
+                Some(part) => sum.checked_add(part),
+                None => None,
+            },
+            _ => None,
+        };
+        self.read.any = true;
+        self.amount = Some(0);
+        self.digits = false;
+        proof! {
+            let more = Run {
+                total: (run.total + run.amount * units[at as int].1) as nat,
+                amount: 0,
+                digits: false,
+                next: (at + 1) as nat,
+                any: true,
+            };
+            if units_positive(units@) {
+                assert(units[at as int].1 >= 1);
+                assert(run.amount * size >= run.amount) by (nonlinear_arith)
+                    requires
+                        size >= 1,
+                        run.amount >= 0,
+                ;
+                assert(run.amount * size >= 0) by (nonlinear_arith)
+                    requires
+                        size >= 1,
+                        run.amount >= 0,
+                ;
+            }
+            self.run = Ghost(more);
+        }
+        true
+    }
+}
+
+/// Reads `text` as a run of `<digits><unit>` parts whose units appear in
+/// `units` order, each at most once; `None` when it is not one. The whole
+/// text is read before an overflow counts, so a malformed text is a format
+/// error however long its digits.
+///
+/// Proved, for `units` worth a second or more: a run, exactly when
+/// `run_from` reads `text` and ends between parts; then the seconds its
+/// parts add up to, `amount * unit` each, as exact as a `u64` holds (`None`
+/// past it), and whether any part is written.
+#[expect(
+    clippy::while_let_loop,
+    reason = "Verus has no `while let`: the loop carries its invariants"
+)]
+#[verus_spec(r =>
+    requires
+        units_positive(units@),
+    ensures
+        r is Some == (run_from(run_init(), text@, units@, false) matches Some(run) && !run.digits),
+        r matches Some(p) ==> {
+            let run = run_from(run_init(), text@, units@, false)->0;
+            &&& p.any == run.any
+            &&& p.seconds == fits(run.total)
+        },
+)]
+fn parts(text: &str, units: &[(char, u64)]) -> Option<Parts> {
+    proof_decl! { let ghost t = text@; }
+    let mut reader = Reader::new();
+    let mut chars = text.chars();
+    proof_decl! { let ghost mut i: int = 0; }
+    proof! {
+        assert(t.skip(0) =~= t);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= t.len(),
+            t == text@,
+            chars.remaining() == t.skip(i),
+            reader.next <= units.len(),
+            reader.holds(),
+            units_positive(units@),
+            run_from(reader.run@, t.skip(i), units@, false) == run_from(
+                run_init(),
+                t,
+                units@,
+                false,
+            ),
+        ensures
+            i == t.len(),
+        decreases t.len() - i,
+    ))]
+    loop {
+        let Some(c) = chars.next() else {
+            break;
+        };
+        proof! {
+            assert(c == t[i]);
+            assert(t.skip(i).len() > 0);
+            assert(t.skip(i)[0] == c);
+            assert(t.skip(i).drop_first() =~= t.skip(i + 1));
+        }
+        proof_decl! { let ghost before = reader.run@; }
+        proof! {
+            assert(run_from(before, t.skip(i), units@, false) == run_from(run_init(), t, units@, false));
+        }
+        if !reader.step(c, units, false) {
+            proof! {
+                reveal_with_fuel(run_from, 2);
+                assert(run_from(before, t.skip(i), units@, false) is None);
+                assert(run_from(run_init(), t, units@, false) is None);
+            }
+            return None;
+        }
+        proof! {
+            reveal_with_fuel(run_from, 2);
+            i = i + 1;
+        };
+    }
+    proof! {
+        assert(t.skip(i) =~= Seq::<char>::empty());
+        reveal_with_fuel(run_from, 2);
+        assert(run_from(reader.run@, t.skip(i), units@, false) == Some(reader.run@));
+    }
+    if reader.digits {
+        proof! {
+            assert(run_from(run_init(), t, units@, false) == Some(reader.run@));
+            assert(reader.run@.digits);
+        }
+        return None;
+    }
+    Some(reader.read)
+}
+
+/// `seconds`, or [`Iso8601Error::TooLong`] when it overflowed or is past
+/// `max`.
+#[verus_spec(r =>
+    ensures
+        r matches Ok(value) ==> value <= max,
+        r == (match seconds {
+            Some(seconds) if seconds <= max => Ok(seconds),
+            _ => Err(Iso8601Error::TooLong),
+        }),
+)]
+fn bounded(seconds: Option<u64>, max: u64) -> Result<u64, Iso8601Error> {
+    match seconds {
+        Some(seconds) if seconds <= max => Ok(seconds),
+        _ => Err(Iso8601Error::TooLong),
+    }
+}
+
+#[verus_verify]
+impl Iso8601 {
+    /// The duration `text` spells, in seconds. `text` is read as given:
+    /// callers trim it where blanks are allowed.
+    ///
+    /// Proved: never more than `max_seconds`, and never an overflow or a
+    /// panic, whatever the text; exactly `iso8601_spec`. A text the shorthand
+    /// reads (`30m`, `1h10m`: a run of `<digits><unit>` parts, `run_from`) is
+    /// the sum of its parts, `amount * unit` each, when that is at most
+    /// `max_seconds`, else [`Iso8601Error::TooLong`]. Any other text is
+    /// `iso_spec`: the run with the `T` that restarts the units, over the
+    /// exact numbers, after the `P`.
+    ///
+    /// # Errors
+    ///
+    /// [`Iso8601Error::Format`] for a text of neither shape,
+    /// [`Iso8601Error::TooLong`] for one longer than `max_seconds`.
+    #[verus_spec(r =>
+        ensures
+            r matches Ok(seconds) ==> seconds <= self.max_seconds,
+            r == iso8601_spec(self.weeks, self.any_case, self.shorthand, self.max_seconds, text@),
+    )]
+    pub fn seconds(&self, text: &str) -> Result<u64, Iso8601Error> {
+        proof! {
+            assert(SHORTHAND_UNITS@ =~= shorthand_units());
+            assert(units_positive(SHORTHAND_UNITS@));
+            reveal_with_fuel(run_from, 2);
+        }
+        let shorthand = if self.shorthand {
+            parts(text, &SHORTHAND_UNITS)
+        } else {
+            None
+        };
+        if let Some(Parts { seconds, any: true }) = shorthand {
+            return bounded(seconds, self.max_seconds);
+        }
+        self.iso(text)
+    }
+
+    /// ISO 8601: `P`, the date part, then `T` and the time part (the first
+    /// `T` splits them), in any ASCII case where the grammar allows it. A
+    /// text that ends with its `T`, and one with no part, are not durations.
+    #[expect(
+        clippy::while_let_loop,
+        reason = "Verus has no `while let`: the loop carries its invariants"
+    )]
+    #[verus_spec(r =>
+        ensures
+            r matches Ok(seconds) ==> seconds <= self.max_seconds,
+            r == iso_spec(text@, self.weeks, self.any_case, self.max_seconds),
+    )]
+    fn iso(&self, text: &str) -> Result<u64, Iso8601Error> {
+        proof_decl! { let ghost t = text@; }
+        let mut chars = text.chars();
+        match chars.next() {
+            Some(c) if is_unit(c, 'P', self.any_case) => {}
+            _ => return Err(Iso8601Error::Format),
+        }
+        let date: &[(char, u64)] = if self.weeks {
+            &DATE_UNITS_WEEKS
+        } else {
+            &DATE_UNITS
+        };
+        proof! {
+            assert(date@ =~= date_units(self.weeks));
+            assert(TIME_UNITS@ =~= time_units());
+            assert(units_positive(date@));
+            assert(units_positive(TIME_UNITS@));
+            assert(t.skip(1) =~= t.drop_first());
+        }
+        let mut reader = Reader::new();
+        let mut time = false;
+        let mut ends_with_t = false;
+        proof_decl! { let ghost mut i: int = 1; }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                1 <= i <= t.len(),
+                t == text@,
+                chars.remaining() == t.skip(i),
+                reader.next <= (if time {
+                    TIME_UNITS.len()
+                } else {
+                    date.len()
+                }),
+                reader.holds(),
+                date@ =~= date_units(self.weeks),
+                units_positive(date@),
+                units_positive(TIME_UNITS@),
+                TIME_UNITS@ =~= time_units(),
+                iso_from(
+                    IsoRun { run: reader.run@, time, ends_t: ends_with_t },
+                    t.skip(i),
+                    self.weeks,
+                    self.any_case,
+                ) == iso_from(iso_start(), t.drop_first(), self.weeks, self.any_case),
+            ensures
+                i == t.len(),
+            decreases t.len() - i,
+        ))]
+        loop {
+            let Some(c) = chars.next() else {
+                break;
+            };
+            proof_decl! { let ghost before = IsoRun { run: reader.run@, time, ends_t: ends_with_t }; }
+            proof! {
+                assert(c == t[i]);
+                assert(t.skip(i).len() > 0);
+                assert(t.skip(i)[0] == c);
+                assert(t.skip(i).drop_first() =~= t.skip(i + 1));
+                reveal_with_fuel(iso_from, 2);
+            }
+            ends_with_t = false;
+            if !time && !reader.digits && is_unit(c, 'T', self.any_case) {
+                time = true;
+                ends_with_t = true;
+                reader.begin_time();
+            } else if !reader.step(c, if time { &TIME_UNITS } else { date }, self.any_case) {
+                proof! {
+                    assert(iso_step(before, c, self.weeks, self.any_case) is None);
+                    assert(iso_from(iso_start(), t.drop_first(), self.weeks, self.any_case) is None);
+                }
+                return Err(Iso8601Error::Format);
+            }
+            proof! {
+                i = i + 1;
+            };
+        }
+        proof! {
+            assert(t.skip(i) =~= Seq::<char>::empty());
+            reveal_with_fuel(iso_from, 2);
+        }
+        if reader.digits || ends_with_t || !reader.read.any {
+            return Err(Iso8601Error::Format);
+        }
+        bounded(reader.read.seconds, self.max_seconds)
+    }
+}
+
+/// The number `text` writes, as `str::parse::<u64>` reads it: `None` for an
+/// empty text, a character other than an ASCII digit (after one leading
+/// `+`), or a number past `u64::MAX`.
+#[verus_spec(r => ensures r == parse_u64_spec(text@))]
+pub fn decimal_u64(text: &str) -> Option<u64> {
+    let mut probe = text.chars();
+    let digits = match probe.next() {
+        Some('+') => probe.as_str(),
+        _ => text,
+    };
+    proof! { assert(digits@ =~= if text@.len() > 0 && text@[0] == '+' { text@.drop_first() } else { text@ }); }
+    digits_u64(digits)
+}
+
+/// The number the ASCII digits `digits` write, `None` for anything else or
+/// past `u64::MAX`.
+#[expect(
+    clippy::while_let_loop,
+    reason = "Verus has no `while let`: the loop carries its invariants"
+)]
+#[verus_spec(r =>
+    ensures
+        r == (if is_digits(digits@) && dec(digits@) <= u64::MAX {
+            Some(dec(digits@) as u64)
+        } else {
+            None
+        }),
+)]
+#[expect(clippy::question_mark, reason = "the `else` arm carries a proof")]
+fn digits_u64(digits: &str) -> Option<u64> {
+    proof_decl! { let ghost t = digits@; }
+    let mut chars = digits.chars();
+    let mut value: u64 = 0;
+    let mut any = false;
+    proof_decl! { let ghost mut i: int = 0; }
+    proof! { assert(t.take(0) =~= Seq::<char>::empty()); }
+    proof! { assert(t.skip(0) =~= t); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t == digits@,
+            0 <= i <= t.len(),
+            chars.remaining() == t.skip(i),
+            any <==> i > 0,
+            forall|j: int| 0 <= j < i ==> '0' <= #[trigger] t[j] <= '9',
+            value == dec(t.take(i)),
+        ensures
+            i == t.len(),
+        decreases t.len() - i,
+    ))]
+    loop {
+        let Some(c) = chars.next() else {
+            break;
+        };
+        proof! {
+            assert(c == t.skip(i)[0]);
+            assert(c == t[i]);
+        }
+        #[expect(
+            clippy::manual_range_contains,
+            reason = "Verus has no specification of `RangeInclusive::contains`"
+        )]
+        let not_digit = c < '0' || c > '9';
+        if not_digit {
+            proof! { assert(!is_digits(t)); }
+            return None;
+        }
+        proof! {
+            assert(t.take(i + 1).drop_last() =~= t.take(i));
+            assert(t.take(i + 1).last() == c);
+        }
+        let digit = u64::from(c as u32 - '0' as u32);
+        let Some(tens) = value.checked_mul(10) else {
+            proof! {
+                lemma_parse_past(t, i + 1);
+            }
+            return None;
+        };
+        let Some(next) = tens.checked_add(digit) else {
+            proof! {
+                lemma_parse_past(t, i + 1);
+            }
+            return None;
+        };
+        value = next;
+        any = true;
+        proof! {
+            i = i + 1;
+        };
+    }
+    if !any {
+        return None;
+    }
+    proof! { assert(t.take(i) =~= t); }
+    Some(value)
+}
+
+/// `text` as a positive whole number written without a leading zero
+/// (`12`, not `012` or `0`), or `None` when it is not one or does not fit a
+/// `u64` (`count_spec`).
+#[verus_spec(r => ensures r == count_spec(text@))]
+pub fn count(text: &str) -> Option<u64> {
+    let mut chars = text.chars();
+    let first = chars.next()?;
+    #[expect(
+        clippy::manual_range_contains,
+        reason = "Verus has no specification of `RangeInclusive::contains`"
+    )]
+    let not_leading = first < '1' || first > '9';
+    if not_leading {
+        return None;
+    }
+    let r = decimal_u64(text);
+    proof! { assert(text@[0] == first); }
+    r
+}
+
+/// `zero_spec` of `text`.
+#[expect(
+    clippy::while_let_loop,
+    reason = "Verus has no `while let`: the loop carries its invariants"
+)]
+#[verus_spec(r => ensures r == zero_spec(text@))]
+fn zero(text: &str) -> bool {
+    proof_decl! { let ghost t = text@; }
+    let mut chars = text.chars();
+    proof_decl! { let ghost mut i: int = 0; }
+    let mut any = false;
+    proof! { assert(t.skip(0) =~= t); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t == text@,
+            0 <= i <= t.len(),
+            chars.remaining() == t.skip(i),
+            forall|j: int| 0 <= j < i ==> #[trigger] t[j] == '0',
+            any <==> i > 0,
+        ensures
+            i == t.len(),
+        decreases t.len() - i,
+    ))]
+    loop {
+        let Some(c) = chars.next() else {
+            break;
+        };
+        proof! {
+            assert(c == t.skip(i)[0]);
+            assert(c == t[i]);
+        }
+        if c != '0' {
+            proof! { assert(t[i] != '0'); }
+            return false;
+        }
+        any = true;
+        proof! {
+            i = i + 1;
+        };
+    }
+    any
+}
+
+/// A Defender `schedule` duration (microsoft-defender-1.0): `NRT`, `<n>H` or
+/// `<n>D`.
+#[verus_verify]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Schedule {
+    /// `NRT`: near real time, a zero frequency.
+    NearRealTime,
+    /// `<n>H`.
+    Hours(u64),
+    /// `<n>D`.
+    Days(u64),
+}
+
+/// The digit `d` writes.
+#[verus_spec(c => requires d < 10, ensures c == digit_char(d))]
+fn digit_char_exec(d: u8) -> char {
+    (48 + d) as char
+}
+
+/// `out` with `n` written in decimal after it.
+#[verus_spec(ensures final(out)@ == old(out)@ + decimal_text(n as nat), decreases n)]
+fn push_decimal(out: &mut String, n: u64) {
+    if n >= 10 {
+        push_decimal(out, n / 10);
+    }
+    out.push(digit_char_exec((n % 10) as u8));
+    proof! { assert(n < 10 ==> decimal_text(n as nat) =~= seq![digit_char((n % 10) as u8)]); }
+}
+
+/// `out` with `n`, below 100, written after it as two digits.
+#[verus_spec(requires n < 100, ensures final(out)@ == old(out)@ + pad2(n as nat))]
+fn push_pair(out: &mut String, n: u64) {
+    out.push(digit_char_exec(((n % 100) / 10) as u8));
+    out.push(digit_char_exec((n % 10) as u8));
+    proof! { assert(out@ =~= old(out)@ + pad2(n as nat)); }
+}
+
+/// A duration as the Sentinel API takes it: whole units keep their
+/// zero-padded time fields (`PT01H00M00S`, `PT30M00S`), whole days stay bare
+/// (`P1D`), none is `PT0S`.
+///
+/// Proved: it writes `sentinel_text`, which [`Iso8601::seconds`] on
+/// [`SENTINEL`] reads back as the same number of seconds for every duration
+/// up to [`SENTINEL_MAX_SECONDS`] (`lemma_sentinel_round_trip`).
+#[must_use]
+#[verus_spec(r => ensures r@ == sentinel_text(seconds))]
+pub fn sentinel_isoformat(seconds: u64) -> String {
+    let days = seconds / 86_400;
+    let mut rest = seconds % 86_400;
+    let hours = rest / 3600;
+    rest %= 3600;
+    let minutes = rest / 60;
+    let secs = rest % 60;
+    proof! { assert((seconds % 86_400) % 3600 == seconds % 3600) by (nonlinear_arith); }
+    proof! { assert((seconds % 3600) % 60 == seconds % 60) by (nonlinear_arith); }
+    proof! { assert(days == seconds / 86_400 && hours == (seconds % 86_400) / 3600); }
+    proof! { assert(minutes == (seconds % 3600) / 60 && secs == seconds % 60); }
+    let mut out = String::new();
+    out.push('P');
+    if days > 0 {
+        push_decimal(&mut out, days);
+        out.push('D');
+    }
+    let timed = hours > 0 || minutes > 0 || secs > 0;
+    if timed {
+        out.push('T');
+        let mut bigger = days > 0 || hours > 0;
+        if bigger {
+            push_pair(&mut out, hours);
+            out.push('H');
+        }
+        bigger = bigger || minutes > 0;
+        if bigger {
+            push_pair(&mut out, minutes);
+            out.push('M');
+        }
+        push_pair(&mut out, secs);
+        out.push('S');
+    }
+    if days == 0 && !timed {
+        let mut zero = String::new();
+        zero.push('P');
+        zero.push('T');
+        zero.push('0');
+        zero.push('S');
+        proof! { assert(zero@ =~= seq!['P', 'T', '0', 'S']); }
+        return zero;
+    }
+    proof! { assert(out@ =~= sentinel_text(seconds)); }
+    out
+}
+
+/// `total` seconds as Elastic date math: the amount in the largest unit
+/// that holds it exactly, then the unit (`6m`, `1h`, `61m`), `0s` for none.
+///
+/// Proved: it writes `elastic_text`, which [`elastic_seconds`] reads back as
+/// the same number of seconds for every duration from one second to
+/// [`ELASTIC_MAX_SECONDS`] (`lemma_elastic_round_trip`).
+#[must_use]
+#[expect(
+    clippy::manual_is_multiple_of,
+    reason = "Verus has no specification of `is_multiple_of`"
+)]
+#[verus_spec(r => ensures r@ == elastic_text(total as nat))]
+pub fn elastic_format(total: u64) -> String {
+    let (unit, size): (char, u64) = if total == 0 {
+        ('s', 1)
+    } else if total % 86_400 == 0 {
+        ('d', 86_400)
+    } else if total % 3600 == 0 {
+        ('h', 3600)
+    } else if total % 60 == 0 {
+        ('m', 60)
+    } else {
+        ('s', 1)
+    };
+    proof! {
+        assert(shorthand_units()[0] == ('d', 86_400u64));
+        assert(shorthand_units()[1] == ('h', 3600u64));
+        assert(shorthand_units()[2] == ('m', 60u64));
+        assert(shorthand_units()[3] == ('s', 1u64));
+        assert((unit, size) == shorthand_units()[exact_unit(total as nat) as int]);
+    }
+    let mut out = String::new();
+    push_decimal(&mut out, total / size);
+    out.push(unit);
+    proof! { assert(out@ =~= elastic_text(total as nat)); }
+    out
+}
+
+/// An Elastic duration as date math (`5m`, `1h`): [`elastic_format`] of its
+/// seconds.
+///
+/// Proved: `Ok` exactly when the duration is positive and at most
+/// [`ELASTIC_MAX_SECONDS`], and the text reads back as the same seconds:
+/// `elastic_seconds(elastic_date_math(v)) == elastic_seconds(v)`.
+///
+/// # Errors
+///
+/// As [`elastic_seconds`] with no zero allowed.
+#[verus_spec(r =>
+    ensures
+        r is Ok == (elastic_spec(value@, false) is Ok),
+        r matches Ok(text) ==> elastic_spec(text@, false) == elastic_spec(value@, false),
+)]
+pub fn elastic_date_math(value: &str) -> Result<String, DurationError> {
+    let seconds = elastic_seconds(value, false)?;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "at most ELASTIC_MAX_SECONDS, proved"
+    )]
+    let total = seconds as u64;
+    proof! {
+        assert(seconds > 0);
+        lemma_elastic_round_trip(total as nat);
+    }
+    Ok(elastic_format(total))
+}
+
+/// The schedule Graph's ISO 8601 duration `iso` imports as: `NRT` for a
+/// zero duration, `<n>H` for `PT<n>H` or `PT<n>M` in whole hours, `<n>D` for
+/// `P<n>D`, and `None` for a duration the block cannot write (`import_spec`).
+#[expect(
+    clippy::manual_map,
+    reason = "Verus has no specification of `Option::map` with a function"
+)]
+#[verus_spec(r => ensures r == import_spec(iso@))]
+#[expect(clippy::question_mark, reason = "the `else` arm carries a proof")]
+pub fn import_schedule(iso: &str) -> Option<Schedule> {
+    proof_decl! { let ghost t = iso@; }
+    let mut chars = iso.chars();
+    let head = chars.next()?;
+    if head != 'P' {
+        return None;
+    }
+    let after = chars.as_str();
+    proof! { assert(after@ =~= t.skip(1)); }
+    let mut time = after.chars();
+    let second = time.next();
+    if let Some('T') = second {
+        proof! { assert(t[1] == 'T'); }
+        let Some(unit) = time.next_back() else {
+            proof! { assert(t.skip(2).len() == 0); }
+            return None;
+        };
+        let number = time.as_str();
+        proof! { assert(t.skip(2).last() == unit); }
+        proof! { assert(number@ =~= t.skip(2).drop_last()); }
+        if zero(number) && (unit == 'S' || unit == 'M' || unit == 'H') {
+            return Some(Schedule::NearRealTime);
+        }
+        if unit == 'H' {
+            return match count(number) {
+                Some(n) => Some(Schedule::Hours(n)),
+                None => None,
+            };
+        }
+        if unit == 'M' {
+            return match count(number) {
+                Some(n) => {
+                    if n % 60 == 0 {
+                        Some(Schedule::Hours(n / 60))
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            };
+        }
+        return None;
+    }
+    proof! { assert(!(t.len() >= 2 && t[1] == 'T')); }
+    let mut days = after.chars();
+    let last = days.next_back()?;
+    if last != 'D' {
+        return None;
+    }
+    let digits = days.as_str();
+    proof! { assert(digits@ =~= t.subrange(1, t.len() - 1)); }
+    if zero(digits) {
+        return Some(Schedule::NearRealTime);
+    }
+    match count(digits) {
+        Some(n) => Some(Schedule::Days(n)),
+        None => None,
+    }
+}
+
+/// The text `s` is written as: `NRT`, `<n>H` or `<n>D`, `n` in decimal
+/// (`schedule_text`).
+#[verus_spec(r => ensures r@ == schedule_text(s))]
+pub fn write_schedule(s: Schedule) -> String {
+    let mut out = String::new();
+    match s {
+        Schedule::NearRealTime => {
+            out.push('N');
+            out.push('R');
+            out.push('T');
+        }
+        Schedule::Hours(n) => {
+            push_decimal(&mut out, n);
+            out.push('H');
+        }
+        Schedule::Days(n) => {
+            push_decimal(&mut out, n);
+            out.push('D');
+        }
+    }
+    proof! { assert(out@ =~= schedule_text(s)); }
+    out
+}
+
+/// Graph's ISO 8601 schedule duration as the block writes it
+/// (microsoft-defender-1.0, `schedule`): a zero duration is `NRT`, `PT<n>H`
+/// is `<n>H`, `P<n>D` is `<n>D`, and whole hours in minutes are hours.
+/// `None` for a duration the block cannot write. What it writes reads back
+/// ([`read_schedule`]) as the same length of time.
+#[verus_spec(r =>
+    ensures
+        r is Some <==> import_spec(iso@) is Some,
+        r matches Some(text) ==> text@ == schedule_text(import_spec(iso@)->Some_0) && read_spec(
+            text@,
+        ) == import_spec(iso@),
+)]
+#[expect(clippy::manual_map, reason = "the `Some` arm carries a proof")]
+pub fn short_duration(iso: &str) -> Option<String> {
+    match import_schedule(iso) {
+        Some(s) => {
+            proof! {
+                lemma_import_seconds(iso@);
+                lemma_schedule_round_trip(s);
+            }
+            Some(write_schedule(s))
+        }
+        None => None,
+    }
+}
+
+/// `NRT`, `<n>H` or `<n>D` as a schedule (`read_spec`): `n` a positive whole
+/// number without a leading zero; `None` for anything else (`0H`, `01H`,
+/// `1h`, `PT1H`).
+#[verus_spec(r => ensures r == read_spec(text@))]
+pub fn read_schedule(text: &str) -> Option<Schedule> {
+    proof_decl! { let ghost t = text@; }
+    let mut chars = text.chars();
+    let unit = chars.next_back()?;
+    let number = chars.as_str();
+    proof! { assert(number@ =~= t.drop_last()); }
+    if unit == 'T' {
+        let mut nr = number.chars();
+        let first = nr.next();
+        let second = nr.next();
+        let third = nr.next();
+        if let (Some('N'), Some('R'), None) = (first, second, third) {
+            proof! { assert(t =~= seq!['N', 'R', 'T']); }
+            return Some(Schedule::NearRealTime);
+        }
+        proof! {
+            assert(t != seq!['N', 'R', 'T']) by {
+                if t == seq!['N', 'R', 'T'] {
+                    assert(number@ =~= seq!['N', 'R']);
+                }
+            }
+        }
+        return None;
+    }
+    proof! { assert(t != seq!['N', 'R', 'T']); }
+    match count(number) {
+        Some(n) => {
+            if unit == 'H' {
+                Some(Schedule::Hours(n))
+            } else if unit == 'D' {
+                Some(Schedule::Days(n))
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
+/// The milliseconds one EQL `maxspan` unit stands for: 1 for `ms`, 1000
+/// for `s`, 60 000 for `m`, 3 600 000 for `h`, 86 400 000 for `d`, and
+/// `None` for any other unit (`maxspan_factor_spec`).
+#[verus_spec(r => ensures r == maxspan_factor_spec(unit@))]
+pub fn maxspan_factor(unit: &str) -> Option<u64> {
+    proof_decl! { let ghost t = unit@; }
+    let mut chars = unit.chars();
+    let first = chars.next();
+    let second = chars.next();
+    let third = chars.next();
+    let r = match (first, second, third) {
+        (Some('m'), Some('s'), None) => Some(1),
+        (Some('s'), None, _) => Some(1_000),
+        (Some('m'), None, _) => Some(60_000),
+        (Some('h'), None, _) => Some(3_600_000),
+        (Some('d'), None, _) => Some(86_400_000),
+        _ => None,
+    };
+    proof! {
+        if t.len() == 1 {
+            assert(t =~= seq![t[0]]);
+        }
+        if t.len() == 2 {
+            assert(t =~= seq![t[0], t[1]]);
+        }
+    }
+    r
+}
+
+/// The milliseconds `with maxspan=<value><unit>` stands for: the value times
+/// the unit's factor, `u64::MAX` past it; `Some` exactly when the value and
+/// unit are valid (`maxspan_valid`).
+#[verus_spec(r =>
+    ensures
+        r is Some <==> maxspan_valid(viewed(value), viewed(unit)),
+        r matches Some(ms) ==> ms as int == ({
+            let n = parse_u64_spec(viewed(value)->Some_0)->Some_0 as int;
+            let f = maxspan_factor_spec(viewed(unit)->Some_0)->Some_0 as int;
+            if n * f > u64::MAX { u64::MAX as int } else { n * f }
+        }),
+)]
+#[expect(clippy::question_mark, reason = "the `else` arm carries a proof")]
+pub fn maxspan_millis(value: Option<&str>, unit: Option<&str>) -> Option<u64> {
+    let Some(text) = value else {
+        proof! { assert(parse_u64_spec(Seq::<char>::empty()) is None); }
+        return None;
+    };
+    let n = decimal_u64(text)?;
+    if n == 0 {
+        return None;
+    }
+    let name = unit?;
+    let factor = maxspan_factor(name)?;
+    Some(n.saturating_mul(factor))
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The parts the duration patterns capture from `value` (days, hours, minutes,
 /// seconds: each the digits it writes, or `None` for a part left out), or
@@ -145,9 +1378,7 @@ pub open spec fn part_value(part: Option<Seq<char>>) -> u128 {
 /// The saturating fold of days, hours, minutes and seconds into seconds:
 /// each product and sum saturates at `u128::MAX`.
 pub open spec fn fold(d: u128, h: u128, m: u128, s: u128) -> u128 {
-    clamp(
-        clamp(clamp(clamp(clamp(clamp(d * 24) + h) * 60) + m) * 60) + s,
-    )
+    clamp(clamp(clamp(clamp(clamp(clamp(d * 24) + h) * 60) + m) * 60) + s)
 }
 
 /// What [`duration_seconds`] returns for `value`.
@@ -214,132 +1445,12 @@ proof fn lemma_digit_step(v: nat, digit: nat)
 {
 }
 
-/// The parts the duration patterns capture from `value`: the shorthand
-/// (`<n>d<n>h<n>m<n>s`, at least one part), else ISO 8601 (`P<n>DT<n>H<n>M<n>S`,
-/// at least one part, a `T` only before a time part). Trusted adapter
-/// (docs/internal/proofs.md): the `regex` crate matches the two patterns, and
-/// each group a match captures is `[0-9]+`.
-#[verifier::external_body]
-fn captures(value: &str) -> (r: Option<Captured<'_>>)
-    ensures
-        r is Some == captured(value@) is Some,
-        r matches Some((d, h, m, s)) ==> {
-            let p = captured(value@)->0;
-            &&& viewed(d) == p.0 && viewed(h) == p.1 && viewed(m) == p.2 && viewed(s) == p.3
-            &&& digit_part(p.0) && digit_part(p.1) && digit_part(p.2) && digit_part(p.3)
-        },
-{
-    let (short, iso) = patterns();
-    let found = if value.is_empty() {
-        None
-    } else if let Some(found) = short.captures(value) {
-        Some(found)
-    } else if value != "P"
-        && value != "PT"
-        && iso_time_part_ok(value)
-        && let Some(found) = iso.captures(value)
-    {
-        Some(found)
-    } else {
-        None
-    }?;
-    let part = |index: usize| found.get(index).map(|digits| digits.as_str());
-    Some((part(1), part(2), part(3), part(4)))
-}
-
 /// A captured part's text.
 pub open spec fn viewed(part: Option<&str>) -> Option<Seq<char>> {
     match part {
         Some(s) => Some(s@),
         None => None,
     }
-}
-
-/// The number `digits` writes, saturated at `u128::MAX`: what
-/// `str::parse::<u128>` gives for a run of digits, `u128::MAX` where it
-/// overflows.
-#[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
-fn decimal(digits: &str) -> (r: u128)
-    requires
-        is_digits(digits@),
-    ensures
-        r == clamp(dec(digits@) as int),
-{
-    let ghost t = digits@;
-    let mut value: u128 = 0;
-    let mut chars = digits.chars();
-    let ghost mut i: int = 0;
-    assert(t.take(0) =~= Seq::<char>::empty());
-    loop
-        invariant
-            0 <= i <= t.len(),
-            is_digits(t),
-            chars.remaining() == t.skip(i),
-            value == clamp(dec(t.take(i)) as int),
-        ensures
-            i == t.len(),
-        decreases t.len() - i,
-    {
-        let Some(c) = chars.next() else {
-            break;
-        };
-        proof {
-            assert(c == t[i]);
-            assert(t.take(i + 1).drop_last() =~= t.take(i));
-            lemma_digit_step(dec(t.take(i)), (c as nat - '0' as nat) as nat);
-        }
-        value = value.saturating_mul(10).saturating_add(u128::from(c as u32 - '0' as u32));
-        proof {
-            i = i + 1;
-        };
-    }
-    assert(t.take(i) =~= t);
-    value
-}
-
-/// A captured part's value: `0` when left out.
-fn part(digits: Option<&str>) -> (r: u128)
-    requires
-        digit_part(viewed(digits)),
-    ensures
-        r == part_value(viewed(digits)),
-{
-    match digits {
-        Some(digits) => decimal(digits),
-        None => 0,
-    }
-}
-
-/// The duration in seconds, saturated at `u128::MAX` (any number of digits
-/// is a duration, however large; only zero matters). Elastic's callers bound
-/// it at [`ELASTIC_MAX_SECONDS`] ([`elastic_seconds`]).
-///
-/// Proved: the saturating fold of the parts the pattern captures
-/// (`((d·24+h)·60+m)·60+s` whenever that fits), refused when it is zero and
-/// zero is not allowed.
-///
-/// # Errors
-///
-/// [`DurationError::Format`] for a value in neither form,
-/// [`DurationError::NotPositive`] for zero where it is not allowed.
-pub fn duration_seconds(value: &str, allow_zero: bool) -> (r: Result<u128, DurationError>)
-    ensures
-        r == duration_spec(value@, allow_zero),
-{
-    let Some((d, h, m, s)) = captures(value) else {
-        return Err(DurationError::Format);
-    };
-    let total = part(d)
-        .saturating_mul(24)
-        .saturating_add(part(h))
-        .saturating_mul(60)
-        .saturating_add(part(m))
-        .saturating_mul(60)
-        .saturating_add(part(s));
-    if total == 0 && !allow_zero {
-        return Err(DurationError::NotPositive);
-    }
-    Ok(total)
 }
 
 /// What [`elastic_seconds`] returns for `text`: [`Iso8601::seconds`] on
@@ -357,115 +1468,6 @@ pub open spec fn elastic_spec(text: Seq<char>, allow_zero: bool) -> Result<u128,
         Err(Iso8601Error::TooLong) => Err(DurationError::TooLong),
     }
 }
-
-/// An Elastic duration opentide writes, in seconds: the shorthand
-/// (`1h10m`) or ISO 8601 (`PT1H`, `P14D`), refused past
-/// [`ELASTIC_MAX_SECONDS`] rather than written as a saturated number (#1982).
-///
-/// Proved: `elastic_spec`, [`Iso8601::seconds`] on Elastic's grammar: `Ok`
-/// exactly when the text is a duration of at most [`ELASTIC_MAX_SECONDS`]
-/// (positive, where zero is not allowed), and then its seconds. The test
-/// `elastic_seconds_reads_what_the_patterns_match` holds it equal to
-/// [`duration_seconds`] (the regular expressions) bounded as before.
-///
-/// # Errors
-///
-/// As [`duration_seconds`], or [`DurationError::TooLong`] past
-/// [`ELASTIC_MAX_SECONDS`].
-pub fn elastic_seconds(value: &str, allow_zero: bool) -> (r: Result<u128, DurationError>)
-    ensures
-        r == elastic_spec(value@, allow_zero),
-        r matches Ok(seconds) ==> seconds <= ELASTIC_MAX_SECONDS,
-{
-    #[expect(clippy::cast_possible_truncation, reason = "ELASTIC_MAX_SECONDS is a u63")]
-    let grammar = Iso8601 {
-        weeks: false,
-        any_case: false,
-        shorthand: true,
-        max_seconds: ELASTIC_MAX_SECONDS as u64,
-    };
-    let seconds = match grammar.seconds(value) {
-        Ok(seconds) => seconds,
-        Err(Iso8601Error::Format) => return Err(DurationError::Format),
-        Err(Iso8601Error::TooLong) => return Err(DurationError::TooLong),
-    };
-    if seconds == 0 && !allow_zero {
-        return Err(DurationError::NotPositive);
-    }
-    Ok(u128::from(seconds))
-}
-
-/// The window a rule runs over, in seconds: `interval` plus `lookback`,
-/// saturated at `u128::MAX`.
-///
-/// Proved: exact whenever both are at most [`ELASTIC_MAX_SECONDS`], as every
-/// value [`elastic_seconds`] returns is.
-#[must_use]
-pub fn elastic_window(interval: u128, lookback: u128) -> (r: u128)
-    ensures
-        r == clamp(interval + lookback),
-        interval <= ELASTIC_MAX_SECONDS && lookback <= ELASTIC_MAX_SECONDS ==> r == interval
-            + lookback,
-{
-    interval.saturating_add(lookback)
-}
-
-/// An ISO 8601 duration grammar (`P1W`, `P1DT2H`, `PT30M`): a date part
-/// of weeks (when allowed) and days, a time part of hours, minutes and
-/// seconds, each `<digits><designator>` written at most once and in that
-/// order, at least one written. Digits are ASCII only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Iso8601 {
-    /// Whether the date part takes weeks (`P2W`).
-    pub weeks: bool,
-    /// Whether the designators may be written in any ASCII case (`pt1h`).
-    pub any_case: bool,
-    /// Whether the shorthand `<n>d<n>h<n>m<n>s` (lower case, in that order:
-    /// `30m`, `1h10m`) is read too, before ISO 8601.
-    pub shorthand: bool,
-    /// The longest duration taken, in seconds.
-    pub max_seconds: u64,
-}
-
-/// Why a text is not an [`Iso8601`] duration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Iso8601Error {
-    /// Neither the shorthand (where taken) nor ISO 8601.
-    Format,
-    /// Longer than the grammar's `max_seconds` (a part too long for a `u64`
-    /// included).
-    TooLong,
-}
-
-/// The most days a Sentinel duration holds: 999,999,999, the bound rules
-/// have always been accepted under, kept so that no rule that passes fails
-/// now. It is opentide's own limit, not Microsoft's: Microsoft's documentation of
-/// scheduled analytics rules bounds `queryFrequency` and `queryPeriod` to
-/// 14 days, which the tenant checks at deploy. Past this bound
-/// [`Iso8601::seconds`] returns [`Iso8601Error::TooLong`], so `validate`
-/// reports the value and deploy refuses it.
-pub const SENTINEL_MAX_DAYS: u64 = 999_999_999;
-
-/// The longest Sentinel duration, in seconds: [`SENTINEL_MAX_DAYS`] and a day
-/// less one second.
-pub const SENTINEL_MAX_SECONDS: u64 = SENTINEL_MAX_DAYS * 86_400 + 86_399;
-
-/// Sentinel's durations (`frequency`, `lookback`, `grouping_lookback`,
-/// `suppression`): ISO 8601 with weeks in any case (`PT1H`, `p1w`), or the
-/// shorthand older catalogues use (`30m`, `1h10m`), at most
-/// [`SENTINEL_MAX_SECONDS`].
-pub const SENTINEL: Iso8601 = Iso8601 {
-    weeks: true,
-    any_case: true,
-    shorthand: true,
-    max_seconds: SENTINEL_MAX_SECONDS,
-};
-
-/// Seconds in a minute, an hour, a day and a week.
-const MINUTE: u64 = 60;
-const HOUR: u64 = 3600;
-const DAY: u64 = 86_400;
-const WEEK: u64 = 7 * DAY;
 
 /// The shorthand's units, in order, as numbers (`SHORTHAND_UNITS`).
 pub open spec fn shorthand_units() -> Seq<(char, u64)> {
@@ -525,9 +1527,7 @@ pub open spec fn iso_step(s: IsoRun, c: char, weeks: bool, any_case: bool) -> Op
 }
 
 /// `s` after every character of `text`.
-pub open spec fn iso_from(s: IsoRun, text: Seq<char>, weeks: bool, any_case: bool) -> Option<
-    IsoRun,
->
+pub open spec fn iso_from(s: IsoRun, text: Seq<char>, weeks: bool, any_case: bool) -> Option<IsoRun>
     decreases text.len(),
 {
     if text.len() == 0 {
@@ -588,22 +1588,6 @@ pub open spec fn iso8601_spec(
     }
 }
 
-/// The shorthand's units, in order.
-const SHORTHAND_UNITS: [(char, u64); 4] = [('d', DAY), ('h', HOUR), ('m', MINUTE), ('s', 1)];
-
-/// ISO 8601's date units, with and without weeks, and its time units.
-const DATE_UNITS_WEEKS: [(char, u64); 2] = [('W', WEEK), ('D', DAY)];
-const DATE_UNITS: [(char, u64); 1] = [('D', DAY)];
-const TIME_UNITS: [(char, u64); 3] = [('H', HOUR), ('M', MINUTE), ('S', 1)];
-
-/// A run of `<digits><unit>` parts read so far.
-struct Parts {
-    /// The sum in seconds, `None` once it overflowed a `u64`.
-    seconds: Option<u64>,
-    /// Whether any part was written.
-    any: bool,
-}
-
 /// Whether `c` is the unit `unit` (in any ASCII case when `any_case`).
 pub open spec fn unit_is(c: char, unit: char, any_case: bool) -> bool {
     if any_case {
@@ -652,33 +1636,36 @@ pub open spec fn unit_index(units: Seq<(char, u64)>, c: char, any_case: bool, fr
 /// unit (not before one already used, and not with no digits before it)
 /// completes it, adding its amount times the unit's seconds; anything else
 /// is not a run.
-pub open spec fn run_step(run: Run, c: char, units: Seq<(char, u64)>, any_case: bool) -> Option<Run> {
+pub open spec fn run_step(run: Run, c: char, units: Seq<(char, u64)>, any_case: bool) -> Option<
+    Run,
+> {
     if '0' <= c && c <= '9' {
-        Some(Run {
-            amount: run.amount * 10 + (c as nat - '0' as nat) as nat,
-            digits: true,
-            ..run
-        })
+        Some(Run { amount: run.amount * 10 + (c as nat - '0' as nat) as nat, digits: true, ..run })
     } else if !run.digits {
         None
     } else {
         match unit_index(units, c, any_case, run.next) {
             None => None,
-            Some(at) => Some(Run {
-                total: (run.total + run.amount * units[at as int].1) as nat,
-                amount: 0,
-                digits: false,
-                next: at + 1,
-                any: true,
-            }),
+            Some(at) => Some(
+                Run {
+                    total: (run.total + run.amount * units[at as int].1) as nat,
+                    amount: 0,
+                    digits: false,
+                    next: at + 1,
+                    any: true,
+                },
+            ),
         }
     }
 }
 
 /// `run` after every character of `text`, `None` once one cannot come next.
-pub open spec fn run_from(run: Run, text: Seq<char>, units: Seq<(char, u64)>, any_case: bool) -> Option<
-    Run,
->
+pub open spec fn run_from(
+    run: Run,
+    text: Seq<char>,
+    units: Seq<(char, u64)>,
+    any_case: bool,
+) -> Option<Run>
     decreases text.len(),
 {
     if text.len() == 0 {
@@ -705,34 +1692,6 @@ pub open spec fn units_positive(units: Seq<(char, u64)>) -> bool {
     forall|i: int| 0 <= i < units.len() ==> #[trigger] units[i].1 >= 1
 }
 
-/// Whether `c` is the unit `unit` (an upper-case one, in any case: `c` in
-/// ASCII upper case).
-fn is_unit(c: char, unit: char, any_case: bool) -> (r: bool)
-    ensures
-        r == unit_is(c, unit, any_case),
-{
-    if any_case {
-        c.to_ascii_uppercase() == unit
-    } else {
-        c == unit
-    }
-}
-
-/// A reader of `<digits><unit>` parts, one character at a time.
-struct Reader {
-    /// What the parts read so far add up to.
-    read: Parts,
-    /// The first unit the next part may use.
-    next: usize,
-    /// The digits of the part being read, `None` past `u64::MAX`.
-    amount: Option<u64>,
-    /// Whether the part being read has digits yet.
-    digits: bool,
-    /// What the parts read so far are, as numbers (the specification).
-    #[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: only the proof reads it"))]
-    run: Ghost<Run>,
-}
-
 impl Reader {
     /// The reader holds what `run` says, a number past a `u64` as `None`.
     spec fn holds(&self) -> bool {
@@ -749,400 +1708,11 @@ impl Reader {
             None => run.total > u64::MAX,
         })
     }
-
-    /// No part read.
-    fn new() -> (r: Self)
-        ensures
-            r.next == 0,
-            !r.digits,
-            r.holds(),
-            r.run@ == run_init(),
-    {
-        Self {
-            read: Parts { seconds: Some(0), any: false },
-            next: 0,
-            amount: Some(0),
-            digits: false,
-            run: Ghost(run_init()),
-        }
-    }
-
-    /// The time part begins: its units start again.
-    fn begin_time(&mut self)
-        ensures
-            old(self).holds() ==> final(self).holds() && final(self).run@ == (Run {
-                next: 0,
-                ..old(self).run@
-            }),
-    {
-        self.next = 0;
-        proof {
-            self.run = Ghost(Run { next: 0, ..self.run@ });
-        };
-    }
-
-    /// Reads `c` against `units`; `false` when it cannot come next: a unit
-    /// with no digits before it, or one not later in `units` than the last.
-    ///
-    /// Proved, for a reader that holds a run and units worth a second or
-    /// more: it reads `c` exactly as `run_step` does, and holds the run that
-    /// gives.
-    fn step(&mut self, c: char, units: &[(char, u64)], any_case: bool) -> (ok: bool)
-        requires
-            old(self).next <= units.len(),
-        ensures
-            final(self).next <= units.len(),
-            old(self).holds() && units_positive(units@) ==> {
-                &&& ok == (run_step(old(self).run@, c, units@, any_case) is Some)
-                &&& ok ==> final(self).holds() && Some(final(self).run@) == run_step(
-                    old(self).run@,
-                    c,
-                    units@,
-                    any_case,
-                )
-            },
-    {
-        let ghost run = self.run@;
-        #[expect(clippy::manual_range_contains, reason = "Verus has no specification of `RangeInclusive::contains`")]
-        if '0' <= c && c <= '9' {
-            let digit = u64::from(c as u32 - '0' as u32);
-            self.amount = match self.amount {
-                Some(amount) => match amount.checked_mul(10) {
-                    Some(tens) => tens.checked_add(digit),
-                    None => None,
-                },
-                None => None,
-            };
-            self.digits = true;
-            proof {
-                assert(digit == c as u32 - '0' as u32);
-                self.run = Ghost(Run {
-                    amount: run.amount * 10 + (c as nat - '0' as nat) as nat,
-                    digits: true,
-                    ..run
-                });
-            }
-            return true;
-        }
-        if !self.digits {
-            return false;
-        }
-        let mut at = self.next;
-        while at < units.len()
-            invariant
-                self.next <= at <= units.len(),
-                unit_index(units@, c, any_case, self.next as nat) == unit_index(
-                    units@,
-                    c,
-                    any_case,
-                    at as nat,
-                ),
-        ensures
-            at < units.len() ==> unit_is(c, units@[at as int].0, any_case),
-            decreases units.len() - at,
-        {
-            proof {
-                reveal_with_fuel(unit_index, 2);
-            }
-            if is_unit(c, units[at].0, any_case) {
-                break;
-            }
-            at += 1;
-        }
-        proof {
-            reveal_with_fuel(unit_index, 2);
-        }
-        if at == units.len() {
-            return false;
-        }
-        proof {
-            assert(unit_index(units@, c, any_case, at as nat) == Some(at as nat));
-        }
-        let size = units[at].1;
-        self.next = at + 1;
-        self.read.seconds = match (self.read.seconds, self.amount) {
-            (Some(sum), Some(amount)) => match amount.checked_mul(size) {
-                Some(part) => sum.checked_add(part),
-                None => None,
-            },
-            _ => None,
-        };
-        self.read.any = true;
-        self.amount = Some(0);
-        self.digits = false;
-        proof {
-            let more = Run {
-                total: (run.total + run.amount * units[at as int].1) as nat,
-                amount: 0,
-                digits: false,
-                next: (at + 1) as nat,
-                any: true,
-            };
-            if units_positive(units@) {
-                assert(units[at as int].1 >= 1);
-                assert(run.amount * size >= run.amount) by (nonlinear_arith)
-                    requires
-                        size >= 1,
-                        run.amount >= 0,
-                ;
-                assert(run.amount * size >= 0) by (nonlinear_arith)
-                    requires
-                        size >= 1,
-                        run.amount >= 0,
-                ;
-            }
-            self.run = Ghost(more);
-        }
-        true
-    }
-}
-
-/// Reads `text` as a run of `<digits><unit>` parts whose units appear in
-/// `units` order, each at most once; `None` when it is not one. The whole
-/// text is read before an overflow counts, so a malformed text is a format
-/// error however long its digits.
-///
-/// Proved, for `units` worth a second or more: a run, exactly when
-/// `run_from` reads `text` and ends between parts; then the seconds its
-/// parts add up to, `amount * unit` each, as exact as a `u64` holds (`None`
-/// past it), and whether any part is written.
-#[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
-fn parts(text: &str, units: &[(char, u64)]) -> (r: Option<Parts>)
-    requires
-        units_positive(units@),
-    ensures
-        r is Some == (run_from(run_init(), text@, units@, false) matches Some(run) && !run.digits),
-        r matches Some(p) ==> {
-            let run = run_from(run_init(), text@, units@, false)->0;
-            &&& p.any == run.any
-            &&& p.seconds == fits(run.total)
-        },
-{
-    let ghost t = text@;
-    let mut reader = Reader::new();
-    let mut chars = text.chars();
-    let ghost mut i: int = 0;
-    proof {
-        assert(t.skip(0) =~= t);
-    }
-    loop
-        invariant
-            0 <= i <= t.len(),
-            t == text@,
-            chars.remaining() == t.skip(i),
-            reader.next <= units.len(),
-            reader.holds(),
-            units_positive(units@),
-            run_from(reader.run@, t.skip(i), units@, false) == run_from(
-                run_init(),
-                t,
-                units@,
-                false,
-            ),
-        ensures
-            i == t.len(),
-        decreases t.len() - i,
-    {
-        let Some(c) = chars.next() else {
-            break;
-        };
-        proof {
-            assert(c == t[i]);
-            assert(t.skip(i).len() > 0);
-            assert(t.skip(i)[0] == c);
-            assert(t.skip(i).drop_first() =~= t.skip(i + 1));
-        }
-        let ghost before = reader.run@;
-        proof {
-            assert(run_from(before, t.skip(i), units@, false) == run_from(run_init(), t, units@, false));
-        }
-        if !reader.step(c, units, false) {
-            proof {
-                reveal_with_fuel(run_from, 2);
-                assert(run_from(before, t.skip(i), units@, false) is None);
-                assert(run_from(run_init(), t, units@, false) is None);
-            }
-            return None;
-        }
-        proof {
-            reveal_with_fuel(run_from, 2);
-            i = i + 1;
-        };
-    }
-    proof {
-        assert(t.skip(i) =~= Seq::<char>::empty());
-        reveal_with_fuel(run_from, 2);
-        assert(run_from(reader.run@, t.skip(i), units@, false) == Some(reader.run@));
-    }
-    if reader.digits {
-        proof {
-            assert(run_from(run_init(), t, units@, false) == Some(reader.run@));
-            assert(reader.run@.digits);
-        }
-        return None;
-    }
-    Some(reader.read)
-}
-
-/// `seconds`, or [`Iso8601Error::TooLong`] when it overflowed or is past
-/// `max`.
-fn bounded(seconds: Option<u64>, max: u64) -> (r: Result<u64, Iso8601Error>)
-    ensures
-        r matches Ok(value) ==> value <= max,
-        r == (match seconds {
-            Some(seconds) if seconds <= max => Ok(seconds),
-            _ => Err(Iso8601Error::TooLong),
-        }),
-{
-    match seconds {
-        Some(seconds) if seconds <= max => Ok(seconds),
-        _ => Err(Iso8601Error::TooLong),
-    }
-}
-
-impl Iso8601 {
-    /// The duration `text` spells, in seconds. `text` is read as given:
-    /// callers trim it where blanks are allowed.
-    ///
-    /// Proved: never more than `max_seconds`, and never an overflow or a
-    /// panic, whatever the text; exactly `iso8601_spec`. A text the shorthand
-    /// reads (`30m`, `1h10m`: a run of `<digits><unit>` parts, `run_from`) is
-    /// the sum of its parts, `amount * unit` each, when that is at most
-    /// `max_seconds`, else [`Iso8601Error::TooLong`]. Any other text is
-    /// `iso_spec`: the run with the `T` that restarts the units, over the
-    /// exact numbers, after the `P`.
-    ///
-    /// # Errors
-    ///
-    /// [`Iso8601Error::Format`] for a text of neither shape,
-    /// [`Iso8601Error::TooLong`] for one longer than `max_seconds`.
-    pub fn seconds(&self, text: &str) -> (r: Result<u64, Iso8601Error>)
-        ensures
-            r matches Ok(seconds) ==> seconds <= self.max_seconds,
-            r == iso8601_spec(self.weeks, self.any_case, self.shorthand, self.max_seconds, text@),
-    {
-        proof {
-            assert(SHORTHAND_UNITS@ =~= shorthand_units());
-            assert(units_positive(SHORTHAND_UNITS@));
-            reveal_with_fuel(run_from, 2);
-        }
-        let shorthand = if self.shorthand {
-            parts(text, &SHORTHAND_UNITS)
-        } else {
-            None
-        };
-        if let Some(Parts { seconds, any: true }) = shorthand {
-            return bounded(seconds, self.max_seconds);
-        }
-        self.iso(text)
-    }
-
-    /// ISO 8601: `P`, the date part, then `T` and the time part (the first
-    /// `T` splits them), in any ASCII case where the grammar allows it. A
-    /// text that ends with its `T`, and one with no part, are not durations.
-    #[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
-    fn iso(&self, text: &str) -> (r: Result<u64, Iso8601Error>)
-        ensures
-            r matches Ok(seconds) ==> seconds <= self.max_seconds,
-            r == iso_spec(text@, self.weeks, self.any_case, self.max_seconds),
-    {
-        let ghost t = text@;
-        let mut chars = text.chars();
-        match chars.next() {
-            Some(c) if is_unit(c, 'P', self.any_case) => {},
-            _ => return Err(Iso8601Error::Format),
-        }
-        let date: &[(char, u64)] = if self.weeks {
-            &DATE_UNITS_WEEKS
-        } else {
-            &DATE_UNITS
-        };
-        proof {
-            assert(date@ =~= date_units(self.weeks));
-            assert(TIME_UNITS@ =~= time_units());
-            assert(units_positive(date@));
-            assert(units_positive(TIME_UNITS@));
-            assert(t.skip(1) =~= t.drop_first());
-        }
-        let mut reader = Reader::new();
-        let mut time = false;
-        let mut ends_with_t = false;
-        let ghost mut i: int = 1;
-        loop
-            invariant
-                1 <= i <= t.len(),
-                t == text@,
-                chars.remaining() == t.skip(i),
-                reader.next <= (if time {
-                    TIME_UNITS.len()
-                } else {
-                    date.len()
-                }),
-                reader.holds(),
-                date@ =~= date_units(self.weeks),
-                units_positive(date@),
-                units_positive(TIME_UNITS@),
-                TIME_UNITS@ =~= time_units(),
-                iso_from(
-                    IsoRun { run: reader.run@, time, ends_t: ends_with_t },
-                    t.skip(i),
-                    self.weeks,
-                    self.any_case,
-                ) == iso_from(iso_start(), t.drop_first(), self.weeks, self.any_case),
-            ensures
-                i == t.len(),
-            decreases t.len() - i,
-        {
-            let Some(c) = chars.next() else {
-                break;
-            };
-            let ghost before = IsoRun { run: reader.run@, time, ends_t: ends_with_t };
-            proof {
-                assert(c == t[i]);
-                assert(t.skip(i).len() > 0);
-                assert(t.skip(i)[0] == c);
-                assert(t.skip(i).drop_first() =~= t.skip(i + 1));
-                reveal_with_fuel(iso_from, 2);
-            }
-            ends_with_t = false;
-            if !time && !reader.digits && is_unit(c, 'T', self.any_case) {
-                time = true;
-                ends_with_t = true;
-                reader.begin_time();
-            } else if !reader.step(
-                c,
-                if time {
-                    &TIME_UNITS
-                } else {
-                    date
-                },
-                self.any_case,
-            ) {
-                proof {
-                    assert(iso_step(before, c, self.weeks, self.any_case) is None);
-                    assert(iso_from(iso_start(), t.drop_first(), self.weeks, self.any_case) is None);
-                }
-                return Err(Iso8601Error::Format);
-            }
-            proof {
-                i = i + 1;
-            };
-        }
-        proof {
-            assert(t.skip(i) =~= Seq::<char>::empty());
-            reveal_with_fuel(iso_from, 2);
-        }
-        if reader.digits || ends_with_t || !reader.read.any {
-            return Err(Iso8601Error::Format);
-        }
-        bounded(reader.read.seconds, self.max_seconds)
-    }
 }
 
 // ---------------------------------------------------------------------------
 // Sentinel's durations written and read back (#2947)
 // ---------------------------------------------------------------------------
-
 /// `n` as two digits, `n` below 100.
 pub open spec fn pad2(n: nat) -> Seq<char> {
     seq![digit_char((n / 10) as u8), digit_char((n % 10) as u8)]
@@ -1356,8 +1926,16 @@ proof fn lemma_sentinel_time(st: IsoRun, days: nat, hours: nat, minutes: nat, se
     lemma_pad2(seconds);
     let wh = days > 0 || hours > 0;
     let wm = wh || minutes > 0;
-    let hp = if wh { pad2(hours).push('H') } else { Seq::empty() };
-    let mp = if wm { pad2(minutes).push('M') } else { Seq::empty() };
+    let hp = if wh {
+        pad2(hours).push('H')
+    } else {
+        Seq::empty()
+    };
+    let mp = if wm {
+        pad2(minutes).push('M')
+    } else {
+        Seq::empty()
+    };
     let sp = pad2(seconds).push('S');
     let s1 = IsoRun { run: Run { next: 0, ..st.run }, time: true, ends_t: true };
     assert(unit_is('T', 'T', true));
@@ -1428,12 +2006,22 @@ proof fn lemma_sentinel_time(st: IsoRun, days: nat, hours: nat, minutes: nat, se
     assert(iso_units(true, true)[2].1 == 1u64);
     assert(dec(pad2(seconds)) == seconds);
     let done = IsoRun {
-        run: Run { total: (s3.run.total + seconds * 1) as nat, amount: 0, digits: false, next: 3, any: true },
+        run: Run {
+            total: (s3.run.total + seconds * 1) as nat,
+            amount: 0,
+            digits: false,
+            next: 3,
+            any: true,
+        },
         time: true,
         ends_t: false,
     };
     assert(iso_from(s3, sp, true, true) == Some(done));
-    assert(s3.run.total == st.run.total + (if wh { hours * 3600 } else { 0 }) + (if wm {
+    assert(s3.run.total == st.run.total + (if wh {
+        hours * 3600
+    } else {
+        0
+    }) + (if wm {
         minutes * 60
     } else {
         0
@@ -1442,6 +2030,11 @@ proof fn lemma_sentinel_time(st: IsoRun, days: nat, hours: nat, minutes: nat, se
 
 /// Every duration up to the longest Sentinel takes is written as a text that
 /// reads back as the same number of seconds.
+// Measured: alone (`--verify-function lemma_sentinel_round_trip`, 1.3 s) this proves without a
+// spun-off prover; in the module's shared prover it fails. Not `Chars::as_str`'s specification (the
+// `suggest::rest` wrapper it replaced, put back, fails the same) and not the `re2` module (left
+// out of the crate, it fails the same).
+#[verifier::spinoff_prover]
 pub proof fn lemma_sentinel_round_trip(seconds: u64)
     requires
         seconds <= SENTINEL_MAX_SECONDS,
@@ -1547,7 +2140,6 @@ pub proof fn lemma_sentinel_const_round_trip(seconds: u64)
 // ---------------------------------------------------------------------------
 // Elastic's durations written and read back (#2947)
 // ---------------------------------------------------------------------------
-
 /// The shorthand unit (a position in `shorthand_units`) Elastic writes
 /// `total` seconds in: the largest that holds it exactly, `s` for none.
 pub open spec fn exact_unit(total: nat) -> nat {
@@ -1708,7 +2300,6 @@ pub proof fn lemma_elastic_round_trip(total: nat)
 // ---------------------------------------------------------------------------
 // Whole numbers, Defender's schedule, EQL's `maxspan` (#2607)
 // ---------------------------------------------------------------------------
-
 /// `str::parse::<u64>`'s grammar: an optional `+`, then one or more ASCII
 /// digits whose number fits a `u64`.
 pub open spec fn parse_u64_spec(s: Seq<char>) -> Option<u64> {
@@ -1739,95 +2330,6 @@ proof fn lemma_dec_grows(s: Seq<char>, k: int)
     } else {
         assert(s.take(k) =~= s);
     }
-}
-
-/// The number `text` writes, as `str::parse::<u64>` reads it: `None` for an
-/// empty text, a character other than an ASCII digit (after one leading
-/// `+`), or a number past `u64::MAX`.
-pub fn decimal_u64(text: &str) -> (r: Option<u64>)
-    ensures
-        r == parse_u64_spec(text@),
-{
-    let mut probe = text.chars();
-    let digits = match probe.next() {
-        Some('+') => crate::suggest::rest(&probe),
-        _ => text,
-    };
-    assert(digits@ =~= if text@.len() > 0 && text@[0] == '+' { text@.drop_first() } else { text@ });
-    digits_u64(digits)
-}
-
-/// The number the ASCII digits `digits` write, `None` for anything else or
-/// past `u64::MAX`.
-#[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
-fn digits_u64(digits: &str) -> (r: Option<u64>)
-    ensures
-        r == (if is_digits(digits@) && dec(digits@) <= u64::MAX {
-            Some(dec(digits@) as u64)
-        } else {
-            None
-        }),
-{
-    let ghost t = digits@;
-    let mut chars = digits.chars();
-    let mut value: u64 = 0;
-    let mut any = false;
-    let ghost mut i: int = 0;
-    assert(t.take(0) =~= Seq::<char>::empty());
-    assert(t.skip(0) =~= t);
-    loop
-        invariant
-            t == digits@,
-            0 <= i <= t.len(),
-            chars.remaining() == t.skip(i),
-            any <==> i > 0,
-            forall|j: int| 0 <= j < i ==> '0' <= #[trigger] t[j] <= '9',
-            value == dec(t.take(i)),
-        ensures
-            i == t.len(),
-        decreases t.len() - i,
-    {
-        let Some(c) = chars.next() else {
-            break;
-        };
-        proof {
-            assert(c == t.skip(i)[0]);
-            assert(c == t[i]);
-        }
-        #[expect(clippy::manual_range_contains, reason = "Verus has no specification of `RangeInclusive::contains`")]
-        let not_digit = c < '0' || c > '9';
-        if not_digit {
-            assert(!is_digits(t));
-            return None;
-        }
-        proof {
-            assert(t.take(i + 1).drop_last() =~= t.take(i));
-            assert(t.take(i + 1).last() == c);
-        }
-        let digit = u64::from(c as u32 - '0' as u32);
-        let Some(tens) = value.checked_mul(10) else {
-            proof {
-                lemma_parse_past(t, i + 1);
-            }
-            return None;
-        };
-        let Some(next) = tens.checked_add(digit) else {
-            proof {
-                lemma_parse_past(t, i + 1);
-            }
-            return None;
-        };
-        value = next;
-        any = true;
-        proof {
-            i = i + 1;
-        };
-    }
-    if !any {
-        return None;
-    }
-    assert(t.take(i) =~= t);
-    Some(value)
 }
 
 /// A prefix of `digits` past `u64::MAX` puts the whole past it, or is not
@@ -1889,78 +2391,6 @@ proof fn lemma_dec_zero(s: Seq<char>)
     }
 }
 
-/// `text` as a positive whole number written without a leading zero
-/// (`12`, not `012` or `0`), or `None` when it is not one or does not fit a
-/// `u64` (`count_spec`).
-pub fn count(text: &str) -> (r: Option<u64>)
-    ensures
-        r == count_spec(text@),
-{
-    let mut chars = text.chars();
-    let first = chars.next()?;
-    #[expect(clippy::manual_range_contains, reason = "Verus has no specification of `RangeInclusive::contains`")]
-    let not_leading = first < '1' || first > '9';
-    if not_leading {
-        return None;
-    }
-    let r = decimal_u64(text);
-    assert(text@[0] == first);
-    r
-}
-
-/// `zero_spec` of `text`.
-#[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
-fn zero(text: &str) -> (r: bool)
-    ensures
-        r == zero_spec(text@),
-{
-    let ghost t = text@;
-    let mut chars = text.chars();
-    let ghost mut i: int = 0;
-    let mut any = false;
-    assert(t.skip(0) =~= t);
-    loop
-        invariant
-            t == text@,
-            0 <= i <= t.len(),
-            chars.remaining() == t.skip(i),
-            forall|j: int| 0 <= j < i ==> #[trigger] t[j] == '0',
-            any <==> i > 0,
-        ensures
-            i == t.len(),
-        decreases t.len() - i,
-    {
-        let Some(c) = chars.next() else {
-            break;
-        };
-        proof {
-            assert(c == t.skip(i)[0]);
-            assert(c == t[i]);
-        }
-        if c != '0' {
-            assert(t[i] != '0');
-            return false;
-        }
-        any = true;
-        proof {
-            i = i + 1;
-        };
-    }
-    any
-}
-
-/// A Defender `schedule` duration (microsoft-defender-1.0): `NRT`, `<n>H` or
-/// `<n>D`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Schedule {
-    /// `NRT`: near real time, a zero frequency.
-    NearRealTime,
-    /// `<n>H`.
-    Hours(u64),
-    /// `<n>D`.
-    Days(u64),
-}
-
 /// The schedule Graph's ISO 8601 duration imports as (`PT<n>H`, `PT<n>M` in
 /// whole hours, `P<n>D`, or a zero one as `NRT`); `None` for a duration the
 /// block cannot write.
@@ -2010,7 +2440,9 @@ pub open spec fn import_spec(iso: Seq<char>) -> Option<Schedule> {
 /// The seconds an ISO 8601 duration of one part states: `PT<n>S`, `PT<n>M`,
 /// `PT<n>H` or `P<n>D`, `n` any run of digits.
 pub open spec fn iso_seconds(iso: Seq<char>) -> Option<int> {
-    if iso.len() >= 3 && iso[0] == 'P' && iso[1] == 'T' && is_digits(iso.subrange(2, iso.len() - 1)) {
+    if iso.len() >= 3 && iso[0] == 'P' && iso[1] == 'T' && is_digits(
+        iso.subrange(2, iso.len() - 1),
+    ) {
         let n = dec(iso.subrange(2, iso.len() - 1)) as int;
         let unit = iso.last();
         if unit == 'S' {
@@ -2180,319 +2612,6 @@ pub proof fn lemma_schedule_round_trip(s: Schedule)
     }
 }
 
-/// The digit `d` writes.
-fn digit_char_exec(d: u8) -> (c: char)
-    requires
-        d < 10,
-    ensures
-        c == digit_char(d),
-{
-    (48 + d) as char
-}
-
-/// `out` with `n` written in decimal after it.
-fn push_decimal(out: &mut String, n: u64)
-    ensures
-        final(out)@ == old(out)@ + decimal_text(n as nat),
-    decreases n,
-{
-    if n >= 10 {
-        push_decimal(out, n / 10);
-    }
-    out.push(digit_char_exec((n % 10) as u8));
-    assert(n < 10 ==> decimal_text(n as nat) =~= seq![digit_char((n % 10) as u8)]);
-}
-
-/// `out` with `n`, below 100, written after it as two digits.
-fn push_pair(out: &mut String, n: u64)
-    requires
-        n < 100,
-    ensures
-        final(out)@ == old(out)@ + pad2(n as nat),
-{
-    out.push(digit_char_exec(((n % 100) / 10) as u8));
-    out.push(digit_char_exec((n % 10) as u8));
-    assert(out@ =~= old(out)@ + pad2(n as nat));
-}
-
-/// A duration as the Sentinel API takes it: whole units keep their
-/// zero-padded time fields (`PT01H00M00S`, `PT30M00S`), whole days stay bare
-/// (`P1D`), none is `PT0S`.
-///
-/// Proved: it writes `sentinel_text`, which [`Iso8601::seconds`] on
-/// [`SENTINEL`] reads back as the same number of seconds for every duration
-/// up to [`SENTINEL_MAX_SECONDS`] (`lemma_sentinel_round_trip`).
-#[must_use]
-pub fn sentinel_isoformat(seconds: u64) -> (r: String)
-    ensures
-        r@ == sentinel_text(seconds),
-{
-    let days = seconds / 86_400;
-    let mut rest = seconds % 86_400;
-    let hours = rest / 3600;
-    rest %= 3600;
-    let minutes = rest / 60;
-    let secs = rest % 60;
-    assert((seconds % 86_400) % 3600 == seconds % 3600) by (nonlinear_arith);
-    assert((seconds % 3600) % 60 == seconds % 60) by (nonlinear_arith);
-    assert(days == seconds / 86_400 && hours == (seconds % 86_400) / 3600);
-    assert(minutes == (seconds % 3600) / 60 && secs == seconds % 60);
-    let mut out = String::new();
-    out.push('P');
-    if days > 0 {
-        push_decimal(&mut out, days);
-        out.push('D');
-    }
-    let timed = hours > 0 || minutes > 0 || secs > 0;
-    if timed {
-        out.push('T');
-        let mut bigger = days > 0 || hours > 0;
-        if bigger {
-            push_pair(&mut out, hours);
-            out.push('H');
-        }
-        bigger = bigger || minutes > 0;
-        if bigger {
-            push_pair(&mut out, minutes);
-            out.push('M');
-        }
-        push_pair(&mut out, secs);
-        out.push('S');
-    }
-    if days == 0 && !timed {
-        let mut zero = String::new();
-        zero.push('P');
-        zero.push('T');
-        zero.push('0');
-        zero.push('S');
-        assert(zero@ =~= seq!['P', 'T', '0', 'S']);
-        return zero;
-    }
-    assert(out@ =~= sentinel_text(seconds));
-    out
-}
-
-/// `total` seconds as Elastic date math: the amount in the largest unit
-/// that holds it exactly, then the unit (`6m`, `1h`, `61m`), `0s` for none.
-///
-/// Proved: it writes `elastic_text`, which [`elastic_seconds`] reads back as
-/// the same number of seconds for every duration from one second to
-/// [`ELASTIC_MAX_SECONDS`] (`lemma_elastic_round_trip`).
-#[must_use]
-#[expect(
-    clippy::manual_is_multiple_of,
-    reason = "Verus has no specification of `is_multiple_of`"
-)]
-pub fn elastic_format(total: u64) -> (r: String)
-    ensures
-        r@ == elastic_text(total as nat),
-{
-    let (unit, size): (char, u64) = if total == 0 {
-        ('s', 1)
-    } else if total % 86_400 == 0 {
-        ('d', 86_400)
-    } else if total % 3600 == 0 {
-        ('h', 3600)
-    } else if total % 60 == 0 {
-        ('m', 60)
-    } else {
-        ('s', 1)
-    };
-    proof {
-        assert(shorthand_units()[0] == ('d', 86_400u64));
-        assert(shorthand_units()[1] == ('h', 3600u64));
-        assert(shorthand_units()[2] == ('m', 60u64));
-        assert(shorthand_units()[3] == ('s', 1u64));
-        assert((unit, size) == shorthand_units()[exact_unit(total as nat) as int]);
-    }
-    let mut out = String::new();
-    push_decimal(&mut out, total / size);
-    out.push(unit);
-    assert(out@ =~= elastic_text(total as nat));
-    out
-}
-
-/// An Elastic duration as date math (`5m`, `1h`): [`elastic_format`] of its
-/// seconds.
-///
-/// Proved: `Ok` exactly when the duration is positive and at most
-/// [`ELASTIC_MAX_SECONDS`], and the text reads back as the same seconds:
-/// `elastic_seconds(elastic_date_math(v)) == elastic_seconds(v)`.
-///
-/// # Errors
-///
-/// As [`elastic_seconds`] with no zero allowed.
-pub fn elastic_date_math(value: &str) -> (r: Result<String, DurationError>)
-    ensures
-        r is Ok == (elastic_spec(value@, false) is Ok),
-        r matches Ok(text) ==> elastic_spec(text@, false) == elastic_spec(value@, false),
-{
-    let seconds = elastic_seconds(value, false)?;
-    #[expect(clippy::cast_possible_truncation, reason = "at most ELASTIC_MAX_SECONDS, proved")]
-    let total = seconds as u64;
-    proof {
-        assert(seconds > 0);
-        lemma_elastic_round_trip(total as nat);
-    }
-    Ok(elastic_format(total))
-}
-
-/// The schedule Graph's ISO 8601 duration `iso` imports as: `NRT` for a
-/// zero duration, `<n>H` for `PT<n>H` or `PT<n>M` in whole hours, `<n>D` for
-/// `P<n>D`, and `None` for a duration the block cannot write (`import_spec`).
-#[expect(clippy::manual_map, reason = "Verus has no specification of `Option::map` with a function")]
-pub fn import_schedule(iso: &str) -> (r: Option<Schedule>)
-    ensures
-        r == import_spec(iso@),
-{
-    let ghost t = iso@;
-    let mut chars = iso.chars();
-    let head = chars.next()?;
-    if head != 'P' {
-        return None;
-    }
-    let after = crate::suggest::rest(&chars);
-    assert(after@ =~= t.skip(1));
-    let mut time = after.chars();
-    let second = time.next();
-    if let Some('T') = second {
-        assert(t[1] == 'T');
-        let Some(unit) = time.next_back() else {
-            assert(t.skip(2).len() == 0);
-            return None;
-        };
-        let number = crate::suggest::rest(&time);
-        assert(t.skip(2).last() == unit);
-        assert(number@ =~= t.skip(2).drop_last());
-        if zero(number) && (unit == 'S' || unit == 'M' || unit == 'H') {
-            return Some(Schedule::NearRealTime);
-        }
-        if unit == 'H' {
-            return match count(number) {
-                Some(n) => Some(Schedule::Hours(n)),
-                None => None,
-            };
-        }
-        if unit == 'M' {
-            return match count(number) {
-                Some(n) => if n % 60 == 0 {
-                    Some(Schedule::Hours(n / 60))
-                } else {
-                    None
-                },
-                None => None,
-            };
-        }
-        return None;
-    }
-    assert(!(t.len() >= 2 && t[1] == 'T'));
-    let mut days = after.chars();
-    let last = days.next_back()?;
-    if last != 'D' {
-        return None;
-    }
-    let digits = crate::suggest::rest(&days);
-    assert(digits@ =~= t.subrange(1, t.len() - 1));
-    if zero(digits) {
-        return Some(Schedule::NearRealTime);
-    }
-    match count(digits) {
-        Some(n) => Some(Schedule::Days(n)),
-        None => None,
-    }
-}
-
-/// The text `s` is written as: `NRT`, `<n>H` or `<n>D`, `n` in decimal
-/// (`schedule_text`).
-pub fn write_schedule(s: Schedule) -> (r: String)
-    ensures
-        r@ == schedule_text(s),
-{
-    let mut out = String::new();
-    match s {
-        Schedule::NearRealTime => {
-            out.push('N');
-            out.push('R');
-            out.push('T');
-        },
-        Schedule::Hours(n) => {
-            push_decimal(&mut out, n);
-            out.push('H');
-        },
-        Schedule::Days(n) => {
-            push_decimal(&mut out, n);
-            out.push('D');
-        },
-    }
-    assert(out@ =~= schedule_text(s));
-    out
-}
-
-/// Graph's ISO 8601 schedule duration as the block writes it
-/// (microsoft-defender-1.0, `schedule`): a zero duration is `NRT`, `PT<n>H`
-/// is `<n>H`, `P<n>D` is `<n>D`, and whole hours in minutes are hours.
-/// `None` for a duration the block cannot write. What it writes reads back
-/// ([`read_schedule`]) as the same length of time.
-pub fn short_duration(iso: &str) -> (r: Option<String>)
-    ensures
-        r is Some <==> import_spec(iso@) is Some,
-        r matches Some(text) ==> text@ == schedule_text(import_spec(iso@)->Some_0) && read_spec(
-            text@,
-        ) == import_spec(iso@),
-{
-    match import_schedule(iso) {
-        Some(s) => {
-            proof {
-                lemma_import_seconds(iso@);
-                lemma_schedule_round_trip(s);
-            }
-            Some(write_schedule(s))
-        },
-        None => None,
-    }
-}
-
-/// `NRT`, `<n>H` or `<n>D` as a schedule (`read_spec`): `n` a positive whole
-/// number without a leading zero; `None` for anything else (`0H`, `01H`,
-/// `1h`, `PT1H`).
-pub fn read_schedule(text: &str) -> (r: Option<Schedule>)
-    ensures
-        r == read_spec(text@),
-{
-    let ghost t = text@;
-    let mut chars = text.chars();
-    let unit = chars.next_back()?;
-    let number = crate::suggest::rest(&chars);
-    assert(number@ =~= t.drop_last());
-    if unit == 'T' {
-        let mut nr = number.chars();
-        let first = nr.next();
-        let second = nr.next();
-        let third = nr.next();
-        if let (Some('N'), Some('R'), None) = (first, second, third) {
-            assert(t =~= seq!['N', 'R', 'T']);
-            return Some(Schedule::NearRealTime);
-        }
-        assert(t != seq!['N', 'R', 'T']) by {
-            if t == seq!['N', 'R', 'T'] {
-                assert(number@ =~= seq!['N', 'R']);
-            }
-        }
-        return None;
-    }
-    assert(t != seq!['N', 'R', 'T']);
-    match count(number) {
-        Some(n) => if unit == 'H' {
-            Some(Schedule::Hours(n))
-        } else if unit == 'D' {
-            Some(Schedule::Days(n))
-        } else {
-            None
-        },
-        None => None,
-    }
-}
-
 /// The milliseconds one EQL `maxspan` unit stands for: `ms`, `s`, `m`, `h`,
 /// `d`.
 pub open spec fn maxspan_factor_spec(unit: Seq<char>) -> Option<u64> {
@@ -2511,37 +2630,6 @@ pub open spec fn maxspan_factor_spec(unit: Seq<char>) -> Option<u64> {
     }
 }
 
-/// The milliseconds one EQL `maxspan` unit stands for: 1 for `ms`, 1000
-/// for `s`, 60 000 for `m`, 3 600 000 for `h`, 86 400 000 for `d`, and
-/// `None` for any other unit (`maxspan_factor_spec`).
-pub fn maxspan_factor(unit: &str) -> (r: Option<u64>)
-    ensures
-        r == maxspan_factor_spec(unit@),
-{
-    let ghost t = unit@;
-    let mut chars = unit.chars();
-    let first = chars.next();
-    let second = chars.next();
-    let third = chars.next();
-    let r = match (first, second, third) {
-        (Some('m'), Some('s'), None) => Some(1),
-        (Some('s'), None, _) => Some(1_000),
-        (Some('m'), None, _) => Some(60_000),
-        (Some('h'), None, _) => Some(3_600_000),
-        (Some('d'), None, _) => Some(86_400_000),
-        _ => None,
-    };
-    proof {
-        if t.len() == 1 {
-            assert(t =~= seq![t[0]]);
-        }
-        if t.len() == 2 {
-            assert(t =~= seq![t[0], t[1]]);
-        }
-    }
-    r
-}
-
 /// A `maxspan` value and unit that `check_maxspan` (opentide-eql) accepts:
 /// a whole number above zero as `str::parse::<u64>` reads it (no value
 /// reads as the empty text), and a known unit.
@@ -2552,31 +2640,6 @@ pub open spec fn maxspan_valid(value: Option<Seq<char>>, unit: Option<Seq<char>>
     };
     &&& parse_u64_spec(text) matches Some(n) && n > 0
     &&& unit matches Some(u) && maxspan_factor_spec(u) is Some
-}
-
-/// The milliseconds `with maxspan=<value><unit>` stands for: the value times
-/// the unit's factor, `u64::MAX` past it; `Some` exactly when the value and
-/// unit are valid (`maxspan_valid`).
-pub fn maxspan_millis(value: Option<&str>, unit: Option<&str>) -> (r: Option<u64>)
-    ensures
-        r is Some <==> maxspan_valid(viewed(value), viewed(unit)),
-        r matches Some(ms) ==> ms as int == ({
-            let n = parse_u64_spec(viewed(value)->Some_0)->Some_0 as int;
-            let f = maxspan_factor_spec(viewed(unit)->Some_0)->Some_0 as int;
-            if n * f > u64::MAX { u64::MAX as int } else { n * f }
-        }),
-{
-    let Some(text) = value else {
-        assert(parse_u64_spec(Seq::<char>::empty()) is None);
-        return None;
-    };
-    let n = decimal_u64(text)?;
-    if n == 0 {
-        return None;
-    }
-    let name = unit?;
-    let factor = maxspan_factor(name)?;
-    Some(n.saturating_mul(factor))
 }
 
 } // verus!

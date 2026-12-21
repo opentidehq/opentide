@@ -22,18 +22,14 @@ std::thread_local! {
     static THREAD_REPAIRS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-verus! {
-
 /// Counts one repair. It claims nothing (no `ensures`): the proofs do not
 /// rest on it. Trusted: docs/internal/proofs.md.
-#[verifier::external_body]
+#[verus_verify(external_body)]
 pub(crate) fn note_repair() {
     REPAIRS.fetch_add(1, Ordering::Relaxed);
     #[cfg(test)]
     THREAD_REPAIRS.with(|count| count.set(count.get() + 1));
 }
-
-} // verus!
 
 /// How many repairs the scalar and assembled-injection builders have made
 /// in this process (see the module doc): zero in a correct engine.

@@ -385,6 +385,32 @@ platform_block! {
 // The named check `google_secops_rule_shape` ([`block_findings`]).
 // ---------------------------------------------------------------------------
 
+/// A positive `<n>s`, `<n>m`, `<n>h` or `<n>d` duration in seconds, or
+/// `None`.
+#[verus_spec(r => ensures r == seconds_of(value.spec_bytes()))]
+pub fn duration_seconds(value: &str) -> Option<u64> {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let last = bytes.len() - 1;
+    let factor: u64 = match bytes[last] {
+        b's' => 1,
+        b'm' => 60,
+        b'h' => 3600,
+        b'd' => 86_400,
+        _ => return None,
+    };
+    let digits = &bytes[..last];
+    proof! { assert(digits@ == bytes@.drop_last()); }
+    let (count, _) = positive_count(digits)?;
+    proof! {
+        lemma_scale(decimal(digits@), factor);
+    }
+    Some(count.saturating_mul(factor))
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// `text` as `<n>s`, `<n>m`, `<n>h` or `<n>d` (`n` a positive count), in
@@ -403,33 +429,6 @@ pub open spec fn seconds_of(text: Seq<u8>) -> Option<u64> {
     } else {
         None
     }
-}
-
-/// A positive `<n>s`, `<n>m`, `<n>h` or `<n>d` duration in seconds, or
-/// `None`.
-pub fn duration_seconds(value: &str) -> (r: Option<u64>)
-    ensures
-        r == seconds_of(value.spec_bytes()),
-{
-    let bytes = value.as_bytes();
-    if bytes.is_empty() {
-        return None;
-    }
-    let last = bytes.len() - 1;
-    let factor: u64 = match bytes[last] {
-        b's' => 1,
-        b'm' => 60,
-        b'h' => 3600,
-        b'd' => 86_400,
-        _ => return None,
-    };
-    let digits = &bytes[..last];
-    assert(digits@ == bytes@.drop_last());
-    let (count, _) = positive_count(digits)?;
-    proof {
-        lemma_scale(decimal(digits@), factor);
-    }
-    Some(count.saturating_mul(factor))
 }
 
 } // verus!

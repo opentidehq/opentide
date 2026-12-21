@@ -53,6 +53,767 @@ use vstd::{
     },
 };
 
+/// The lowercase hex digit of the nibble `n`.
+#[verus_spec(c => requires n < 16, ensures c == hex_digit(n))]
+pub(crate) fn hex_digit_exec(n: u8) -> char {
+    if n < 10 {
+        (48 + n) as char
+    } else {
+        (87 + n) as char
+    }
+}
+
+/// `bytes` as lowercase hex digits, two per byte.
+#[must_use]
+#[verus_spec(out => ensures out@ == hex_spec(bytes@), out@.len() == 2 * bytes@.len())]
+pub fn hex(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= bytes@.len(),
+            out@ == hex_spec(bytes@.take(i as int)),
+            out@.len() == 2 * i,
+        decreases bytes@.len() - i,
+    ))]
+    while i < bytes.len() {
+        let byte = bytes[i];
+        out.push(hex_digit_exec(byte / 16));
+        out.push(hex_digit_exec(byte % 16));
+        proof! {
+            assert(bytes@.take(i + 1).drop_last() =~= bytes@.take(i as int));
+        }
+        i += 1;
+        proof! { assert(out@ =~= hex_spec(bytes@.take(i as int))); }
+    }
+    proof! { assert(bytes@.take(i as int) =~= bytes@); }
+    out
+}
+
+/// Whether `text` has a `\r`.
+#[verus_spec(r => ensures r == text@.contains('\r'))]
+fn contains_cr(text: &str) -> bool {
+    proof_decl! { let ghost t = text@; }
+    let mut chars = text.chars();
+    proof_decl! { let ghost mut i: int = 0; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t == text@,
+            0 <= i <= t.len(),
+            chars.remaining() == t.skip(i),
+            forall|j: int| 0 <= j < i ==> t[j] != '\r',
+        decreases t.len() - i,
+    ))]
+    loop {
+        let Some(c) = chars.next() else {
+            proof! {
+                assert(!t.contains('\r')) by {
+                    if t.contains('\r') {
+                        let j = choose|j: int| 0 <= j < t.len() && t[j] == '\r';
+                        assert(j < i);
+                    }
+                }
+            }
+            return false;
+        };
+        if c == '\r' {
+            proof! { assert(t[i] == '\r'); }
+            proof! { assert(t.contains('\r')); }
+            return true;
+        }
+        proof! {
+            i = i + 1;
+        };
+    }
+}
+
+/// `text` with `\r\n` and a lone `\r` read as `\n` (`universal`): `None`
+/// when `text` has no `\r`, which reads as itself.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(s) => s@ == universal(text@) && !s@.contains('\r'),
+            None => universal(text@) == text@ && !text@.contains('\r'),
+        },
+)]
+#[expect(
+    clippy::while_let_loop,
+    reason = "Verus has no `while let`: the loop carries its invariants"
+)]
+fn universal_newlines_owned(text: &str) -> Option<String> {
+    proof_decl! { let ghost t = text@; }
+    if !contains_cr(text) {
+        proof! {
+            lemma_universal_without_cr(t);
+        }
+        return None;
+    }
+    let mut out = String::new();
+    let mut chars = text.chars();
+    let mut after_cr = false;
+    proof_decl! { let ghost mut i: int = 0; }
+    proof! {
+        assert(t.skip(0) =~= t);
+        assert(out@ + universal(t.skip(0)) =~= universal(t));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= t.len(),
+            chars.remaining() == t.skip(i),
+            out@ + (if after_cr {
+                universal_after_cr(t.skip(i))
+            } else {
+                universal(t.skip(i))
+            }) == universal(t),
+            !out@.contains('\r'),
+        ensures
+            out@ == universal(t),
+            !out@.contains('\r'),
+        decreases t.len() - i,
+    ))]
+    loop {
+        proof_decl! { let ghost r = t.skip(i); }
+        proof_decl! { let ghost before = out@; }
+        let Some(c) = chars.next() else {
+            proof! { assert(r.len() == 0); }
+            proof! { assert(universal(r) =~= seq![]); }
+            proof! { assert(universal_after_cr(r) =~= seq![]); }
+            proof! { assert(out@ + seq![] =~= out@); }
+            break;
+        };
+        proof! {
+            assert(c == r[0]);
+            assert(r.skip(1) =~= t.skip(i + 1));
+            if r.len() >= 2 {
+                assert(r.skip(2) =~= t.skip(i + 1).skip(1));
+            }
+        }
+        if c == '\r' {
+            out.push('\n');
+            after_cr = true;
+            proof! {
+                assert(out@ + universal_after_cr(t.skip(i + 1)) =~= before + universal(r));
+            };
+        } else if c == '\n' && after_cr {
+            after_cr = false;
+        } else {
+            out.push(c);
+            after_cr = false;
+            proof! {
+                assert(out@ + universal(t.skip(i + 1)) =~= before + universal(r));
+            };
+        }
+        proof! {
+            assert(!out@.contains('\r')) by {
+                if out@.contains('\r') {
+                    let j = choose|j: int| 0 <= j < out@.len() && out@[j] == '\r';
+                    assert(j < before.len() ==> before[j] == '\r');
+                }
+            }
+            i = i + 1;
+        };
+    }
+    Some(out)
+}
+
+/// Whether `text` has a CRLF (`has_crlf`).
+#[verus_spec(r => ensures r == has_crlf(text@))]
+fn contains_crlf(text: &str) -> bool {
+    proof_decl! { let ghost t = text@; }
+    let mut chars = text.chars();
+    proof_decl! { let ghost mut i: int = 0; }
+    let mut after_cr = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t == text@,
+            0 <= i <= t.len(),
+            chars.remaining() == t.skip(i),
+            after_cr == (i > 0 && t[i - 1] == '\r'),
+            forall|j: int| 0 < j < i ==> !(#[trigger] t[j] == '\n' && t[j - 1] == '\r'),
+        decreases t.len() - i,
+    ))]
+    loop {
+        let Some(c) = chars.next() else {
+            proof! {
+                assert(!has_crlf(t)) by {
+                    if has_crlf(t) {
+                        let j = choose|j: int| 0 < j < t.len() && #[trigger] t[j] == '\n' && t[j - 1] == '\r';
+                        assert(j < i);
+                    }
+                }
+            }
+            return false;
+        };
+        proof! {
+            assert(c == t[i]);
+        }
+        if after_cr && c == '\n' {
+            proof! { assert(t[i] == '\n' && t[i - 1] == '\r'); }
+            proof! { assert(has_crlf(t)); }
+            return true;
+        }
+        after_cr = c == '\r';
+        proof! {
+            i = i + 1;
+        };
+    }
+}
+
+/// `text` in CRLF (`crlf`).
+#[expect(
+    clippy::while_let_loop,
+    reason = "Verus has no `while let`: the loop carries its invariants"
+)]
+#[verus_spec(out =>
+    ensures
+        out@ == crlf(text@),
+        forall|j: int|
+            0 <= j < out@.len() && #[trigger] out@[j] == '\n' ==> j > 0 && out@[j - 1] == '\r',
+)]
+fn with_crlf(text: &str) -> String {
+    proof_decl! { let ghost t = text@; }
+    let mut out = String::new();
+    let mut chars = text.chars();
+    proof_decl! { let ghost mut i: int = 0; }
+    let mut after_cr = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= t.len(),
+            chars.remaining() == t.skip(i),
+            after_cr == (i > 0 && t[i - 1] == '\r'),
+            out@ == crlf(t.take(i)),
+            i > 0 ==> out@.len() > 0 && out@.last() == t[i - 1],
+            forall|j: int|
+                0 <= j < out@.len() && #[trigger] out@[j] == '\n' ==> j > 0 && out@[j - 1] == '\r',
+        ensures
+            i == t.len(),
+        decreases t.len() - i,
+    ))]
+    loop {
+        proof_decl! { let ghost before = out@; }
+        let Some(c) = chars.next() else {
+            break;
+        };
+        proof! {
+            assert(c == t[i]);
+            assert(t.take(i + 1).drop_last() =~= t.take(i));
+            assert(t.take(i + 1).last() == c);
+            if i > 0 {
+                assert(t.take(i + 1)[i - 1] == t[i - 1]);
+            }
+        }
+        if c == '\n' && !after_cr {
+            out.push('\r');
+            out.push('\n');
+            proof! { assert(out@ =~= before + seq!['\r', '\n']); }
+        } else {
+            out.push(c);
+        }
+        after_cr = c == '\r';
+        proof! {
+            i = i + 1;
+        };
+    }
+    proof! { assert(t.take(i) =~= t); }
+    out
+}
+
+/// The line ending a file uses: `"\r\n"` when it has one CRLF, else
+/// `"\n"`.
+#[must_use]
+#[verus_spec(r => ensures r@ == newline_spec(text@))]
+pub fn newline_of(text: &str) -> &'static str {
+    proof! {
+        reveal_strlit("\r\n");
+        reveal_strlit("\n");
+    }
+    if contains_crlf(text) { "\r\n" } else { "\n" }
+}
+
+/// `written`, text an editor produced from `original`, in `original`'s line
+/// ending (`newline_of`): every line break of `written` (`\r\n`, a lone
+/// `\r`, `\n`) is written as it. Read with universal newlines first, so text
+/// without a `\r` is not copied in an LF file. Proved: `breaks_as`, every
+/// other character kept.
+#[must_use]
+#[verus_spec(out => ensures out@ == breaks_as(written@, newline_spec(original@)))]
+pub fn with_newlines_of(written: String, original: &str) -> String {
+    proof_decl! { let ghost t = written@; }
+    let text = match universal_newlines_owned(written.as_str()) {
+        Some(text) => text,
+        None => written,
+    };
+    proof! {
+        lemma_breaks_as_universal(t, newline_spec(original@));
+        lemma_crlf_without_cr(text@);
+        lemma_lf_as_lf(text@);
+    }
+    if contains_crlf(original) {
+        with_crlf(text.as_str())
+    } else {
+        text
+    }
+}
+
+/// Whether `a` and `b` are the same text.
+#[verus_spec(r => ensures r == (left@ == right@))]
+fn str_eq(left: &str, right: &str) -> bool {
+    let mut lefts = left.chars();
+    let mut rights = right.chars();
+    proof_decl! { let ghost mut i: int = 0; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= left@.len(),
+            i <= right@.len(),
+            lefts.remaining() == left@.skip(i),
+            rights.remaining() == right@.skip(i),
+            left@.take(i) == right@.take(i),
+        decreases left@.len() - i,
+    ))]
+    loop {
+        match (lefts.next(), rights.next()) {
+            (None, None) => {
+                proof! { assert(left@ =~= left@.take(i)); }
+                proof! { assert(right@ =~= right@.take(i)); }
+                return true;
+            }
+            (Some(lc), Some(rc)) => {
+                if lc != rc {
+                    proof! { assert(left@[i] != right@[i]); }
+                    return false;
+                }
+                proof! {
+                    assert(left@.take(i + 1) =~= left@.take(i).push(lc));
+                    assert(right@.take(i + 1) =~= right@.take(i).push(rc));
+                    i = i + 1;
+                };
+            }
+            _ => {
+                proof! { assert(left@.len() != right@.len()); }
+                return false;
+            }
+        }
+    }
+}
+
+/// The value `values` gives `name`: `lookup`.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(v) => lookup(values@, name@) == Some(v@),
+            None => lookup(values@, name@) is None,
+        },
+)]
+fn find_value<'v>(values: &[(&str, &'v str)], name: &str) -> Option<&'v str> {
+    let mut k = 0;
+    proof! { assert(values@.skip(0) =~= values@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= k <= values@.len(),
+            lookup(values@, name@) == lookup(values@.skip(k as int), name@),
+        decreases values@.len() - k,
+    ))]
+    while k < values.len() {
+        let (key, value) = values[k];
+        proof! { assert(values@.skip(k as int)[0] == values@[k as int]); }
+        if str_eq(key, name) {
+            return Some(value);
+        }
+        proof! { assert(values@.skip(k as int).skip(1) =~= values@.skip(k + 1)); }
+        k += 1;
+    }
+    None
+}
+
+/// `template` with each `{name}` placeholder that `values` names replaced by
+/// its value, in one pass: a value is never read as a placeholder, and a
+/// placeholder `values` does not name is kept as it is.
+#[must_use]
+// Its own solver: the escape table's slice of pairs (`escape::Escapes`) in the
+// same crate took this loop past its resource limit in a shared one.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(out => ensures out@ == fill_spec(template@, values@))]
+#[expect(
+    clippy::needless_else,
+    reason = "a proof stood in the `else`, erased from the normal build"
+)]
+pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
+    proof_decl! { let ghost t = template@; }
+    proof_decl! { let ghost vs = values@; }
+    let mut out = String::new();
+    // The name read since an unclosed `{`, while there is one.
+    let mut name = String::new();
+    let mut open = false;
+    let mut chars = template.chars();
+    proof_decl! { let ghost mut i: int = 0; }
+    proof_decl! { let ghost mut p: int = 0; }
+    proof! {
+        assert(t.skip(0) =~= t);
+        assert(out@ + fill_spec(t, vs) =~= fill_spec(t, vs));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant_except_break
+            t == template@,
+            vs == values@,
+            chars.remaining() == t.skip(i),
+            fill_state(t, vs, out@, i, open, p, name@),
+        ensures
+            out@ == fill_spec(t, vs),
+        decreases t.len() - i,
+    ))]
+    loop {
+        proof_decl! { let ghost before = out@; }
+        proof_decl! { let ghost name0 = name@; }
+        let Some(c) = chars.next() else {
+            if open {
+                proof! {
+                    assert(t.skip(p + 1) =~= name@);
+                    lemma_fill_unclosed(t, vs, p);
+                    assert(t.skip(p) =~= seq!['{'] + name@);
+                }
+                out.push('{');
+                out.push_str(name.as_str());
+                proof! { assert(out@ =~= before + seq!['{'] + name@); }
+            } else {
+                proof! { assert(t.skip(i) =~= Seq::<char>::empty()); }
+                proof! { assert(out@ + seq![] =~= out@); }
+            }
+            break;
+        };
+        proof! {
+            assert(c == t[i]);
+        }
+        if open {
+            if c == '}' {
+                proof! {
+                    lemma_fill_close(t, vs, p, i);
+                }
+                match find_value(values, name.as_str()) {
+                    Some(value) => out.push_str(value),
+                    None => {
+                        out.push('{');
+                        out.push_str(name.as_str());
+                        out.push('}');
+                    }
+                }
+                proof! {
+                    assert(out@ =~= before + replacement(name0, vs));
+                    assert(out@ + fill_spec(t.skip(i + 1), vs) =~= before + fill_spec(
+                        t.skip(p),
+                        vs,
+                    ));
+                }
+                name = String::new();
+                open = false;
+            } else {
+                name.push(c);
+                proof! {
+                    assert(t.subrange(p + 1, i + 1) =~= name0.push(c));
+                    assert(!name@.contains('}')) by {
+                        if name@.contains('}') {
+                            let j = choose|j: int| 0 <= j < name@.len() && name@[j] == '}';
+                            assert(j < name0.len() ==> name0[j] == '}');
+                        }
+                    }
+                };
+            }
+        } else if c == '{' {
+            open = true;
+            proof! {
+                p = i;
+                assert(t.subrange(i + 1, i + 1) =~= name@);
+            };
+        } else {
+            out.push(c);
+            proof! {
+                lemma_fill_plain(t, vs, i);
+                assert(out@ =~= before + seq![c]);
+                assert(out@ + fill_spec(t.skip(i + 1), vs) =~= before + fill_spec(t.skip(i), vs));
+            };
+        }
+        proof! {
+            i = i + 1;
+        };
+    }
+    out
+}
+
+/// `text[start..end]` for a range a scanner computed (#2935).
+///
+/// Every scanner and lexer cuts the text at bounds it found itself: a
+/// token's, a match's, a character's or an ASCII byte's. Those bounds are
+/// char boundaries, which `str::get` re-checks and a verified caller can
+/// prove. The precondition is the whole contract: both ends are char
+/// boundaries of `text` and `start <= end`.
+///
+/// A caller that does not discharge it (an unverified one, or a range that
+/// is not what it computed) fails a debug assertion; a release build reads
+/// the empty text rather than panic or cut a character in two.
+///
+/// Proved (`cargo xtask verify`): under the precondition the result is
+/// exactly the bytes `text[start..end]`, and the fallback is unreachable.
+#[inline]
+#[must_use]
+#[verus_spec(r =>
+    requires
+        start <= end,
+        is_char_boundary(text.spec_bytes(), start as int),
+        is_char_boundary(text.spec_bytes(), end as int),
+    ensures
+        r.spec_bytes() =~= text.spec_bytes().subrange(start as int, end as int),
+)]
+pub fn cut(text: &str, start: usize, end: usize) -> &str {
+    if start <= end && text.is_char_boundary(start) && text.is_char_boundary(end) {
+        // `split_at` is what vstd specifies; the index syntax has no `ensures` for `str`.
+        let (head, _) = text.split_at(end);
+        proof! {
+            let bytes = text.spec_bytes();
+            let kept = head.spec_bytes();
+            // `head` is `bytes[..end]`: `start` is a boundary of it, as of `bytes`.
+            encode_utf8_valid_utf8(text@);
+            encode_utf8_valid_utf8(head@);
+            if start == end {
+                is_char_boundary_start_end_of_seq(kept);
+            } else if start != 0 {
+                is_char_boundary_iff_not_is_continuation_byte(bytes, start as int);
+                is_char_boundary_iff_not_is_continuation_byte(kept, start as int);
+                assert(kept[start as int] == bytes[start as int]);
+            }
+        }
+        let (_, piece) = head.split_at(start);
+        piece
+    } else {
+        // Unreachable under the precondition; a caller that breaks it is a bug to find.
+        debug_assert!(false, "{start}..{end} in {} bytes", text.len());
+        ""
+    }
+}
+
+/// The first line of `bytes` from byte `from`: its content is `from..end`,
+/// its line break `end..next`, and the next line starts at `next`. The
+/// content holds no `\r` or `\n`; the break is the one that starts at `end`
+/// (`line_break_len`), none only at the end of the text; and unless `from` is
+/// the end, `next` is past `from`, so reading line after line tiles the text:
+/// each line's content and break, in order, are the text.
+#[verus_spec(r =>
+    requires
+        from <= bytes.len(),
+    ensures
+        from <= r.0 <= r.1 <= bytes.len(),
+        forall|k: int| from <= k < r.0 ==> #[trigger] bytes@[k] != 10u8 && bytes@[k] != 13u8,
+        r.1 - r.0 == line_break_len(bytes@, r.0 as int),
+        r.0 == bytes.len() <==> r.1 == r.0,
+        from < bytes.len() ==> r.1 > from,
+)]
+pub fn next_line_in(bytes: &[u8], from: usize) -> (usize, usize) {
+    let n = bytes.len();
+    let mut end = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= end <= n,
+            n == bytes.len(),
+            forall|k: int| from <= k < end ==> #[trigger] bytes@[k] != 10u8 && bytes@[k] != 13u8,
+        decreases n - end,
+    ))]
+    while end < n && bytes[end] != 10 && bytes[end] != 13 {
+        end += 1;
+    }
+    if end == n {
+        (end, end)
+    } else if bytes[end] == 13 && end + 1 < n && bytes[end + 1] == 10 {
+        (end, end + 2)
+    } else {
+        (end, end + 1)
+    }
+}
+
+/// The lines of `text` as `(start, content end)` byte ranges, ended by `\n`,
+/// `\r\n` or a lone `\r`; a text that ends in a break has an empty last line.
+/// Proved (`bounds_wf`): they are what [`next_line_in`] reads, from 0 on, on
+/// char boundaries.
+#[must_use]
+#[expect(clippy::too_many_lines, reason = "the loop carries its proof")]
+#[verus_spec(r => ensures bounds_wf(text.spec_bytes(), r@))]
+pub fn line_bounds(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    #[allow(
+        unused_variables,
+        reason = "named in the loop's invariants, which clippy does not see"
+    )]
+    let n = bytes.len();
+    proof! {
+        encode_utf8_valid_utf8(text@);
+        is_char_boundary_start_end_of_seq(text.spec_bytes());
+    }
+    proof_decl! { let ghost b = text.spec_bytes(); }
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut from = 0usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            bytes@ == b,
+            n == b.len(),
+            valid_utf8(b),
+            from <= n,
+            is_char_boundary(b, from as int),
+        invariant_except_break
+            out@.len() == 0 ==> from == 0,
+            out@.len() > 0 ==> from == out@.last().1 + line_break_len(b, out@.last().1 as int),
+            out@.len() > 0 ==> line_break_len(b, out@.last().1 as int) > 0,
+            forall|j: int| 0 <= j < out@.len() ==> #[trigger] out@[j].0 <= out@[j].1 < b.len(),
+            forall|j: int, k: int|
+                0 <= j < out@.len() && (#[trigger] out@[j]).0 <= k < out@[j].1 ==> !is_break_byte(#[trigger] b[k]),
+            forall|j: int|
+                0 <= j < out@.len() ==> is_char_boundary(b, #[trigger] out@[j].0 as int)
+                    && is_char_boundary(b, out@[j].1 as int),
+            forall|j: int|
+                0 <= j && j + 1 < out@.len() ==> #[trigger] out@[j + 1].0 == out@[j].1
+                    + line_break_len(b, out@[j].1 as int) && line_break_len(b, out@[j].1 as int) > 0,
+            out@.len() > 0 ==> out@[0].0 == 0,
+        ensures
+            bounds_wf(b, out@),
+        decreases n - from,
+    ))]
+    loop {
+        let (end, next) = next_line_in(bytes, from);
+        proof! {
+            if end == n {
+                is_char_boundary_start_end_of_seq(b);
+            } else {
+                assert(is_break_byte(b[end as int]));
+                assert(b[end as int] < 0x80u8);
+                lemma_ascii_char(b, end as int);
+                if next == end + 2 {
+                    assert(b[end as int + 1] == 10u8);
+                    lemma_ascii_char(b, end as int + 1);
+                }
+            }
+        }
+        proof_decl! { let ghost before = out@; }
+        out.push((from, end));
+        proof! {
+            assert forall|j: int, k: int|
+                0 <= j < out@.len() && (#[trigger] out@[j]).0 <= k < out@[j].1 implies !is_break_byte(
+                #[trigger] b[k],
+            ) by {
+                if j < before.len() {
+                    assert(out@[j] == before[j]);
+                }
+            }
+            assert forall|j: int| 0 <= j < out@.len() implies #[trigger] out@[j].0 <= out@[j].1 <= b.len() by {
+                if j < before.len() {
+                    assert(out@[j] == before[j]);
+                }
+            }
+        }
+        if next == end {
+            proof! {
+                assert(end == n);
+                assert(out@[0].0 == 0) by {
+                    if before.len() > 0 {
+                        assert(out@[0] == before[0]);
+                    }
+                }
+                assert forall|j: int| 0 <= j < out@.len() implies is_char_boundary(b, #[trigger] out@[j].0 as int)
+                    && is_char_boundary(b, out@[j].1 as int) by {
+                    if j < before.len() {
+                        assert(out@[j] == before[j]);
+                    }
+                }
+                assert forall|j: int| 0 <= j < out@.len() implies (#[trigger] out@[j].1 == b.len()
+                    <==> j + 1 == out@.len()) by {
+                    if j < before.len() {
+                        assert(out@[j] == before[j]);
+                    }
+                }
+                assert forall|j: int| 0 <= j && j + 1 < out@.len() implies #[trigger] out@[j + 1].0
+                    == out@[j].1 + line_break_len(b, out@[j].1 as int) && line_break_len(
+                    b,
+                    out@[j].1 as int,
+                ) > 0 by {
+                    if j + 1 < before.len() {
+                        assert(out@[j] == before[j] && out@[j + 1] == before[j + 1]);
+                    } else {
+                        assert(out@[j] == before[j]);
+                    }
+                }
+            }
+            break;
+        }
+        from = next;
+    }
+    out
+}
+
+/// The byte offset of 0-based `column` (in chars) of 0-based `line` in `text`,
+/// whose `bounds` are [`line_bounds`]'s: a line past the last reads as the
+/// last, a column past the line's content as its end. Proved: the offset is
+/// on the line, at most its content's end, and a char boundary.
+#[must_use]
+#[verus_spec(r =>
+    requires
+        bounds_wf(text.spec_bytes(), bounds@),
+    ensures
+        r <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), r as int),
+        ({
+            let i = if line < bounds@.len() {
+                line as int
+            } else {
+                bounds@.len() - 1
+            };
+            bounds@[i].0 <= r <= bounds@[i].1
+        }),
+)]
+pub fn line_offset(text: &str, bounds: &[(usize, usize)], line: usize, column: usize) -> usize {
+    let bytes = text.as_bytes();
+    proof! {
+        encode_utf8_valid_utf8(text@);
+    }
+    proof_decl! { let ghost b = text.spec_bytes(); }
+    let i = if line < bounds.len() {
+        line
+    } else {
+        bounds.len() - 1
+    };
+    let (start, end) = bounds[i];
+    let mut p = start;
+    let mut c = 0usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            bytes@ == b,
+            valid_utf8(b),
+            start <= p <= end <= b.len(),
+            is_char_boundary(b, p as int),
+            is_char_boundary(b, end as int),
+        decreases end - p,
+    ))]
+    while c < column && p < end {
+        proof! {
+            lemma_char_end(b, p as int);
+            lemma_char_within(b, p as int, end as int);
+        }
+        p += lead_width_exec(bytes[p]);
+        c += 1;
+    }
+    p
+}
+
+/// The bytes the UTF-8 character whose lead byte is `b` takes
+/// (`opentide_spec::lead_width`).
+#[verus_spec(r => ensures r == lead_width(b))]
+fn lead_width_exec(b: u8) -> usize {
+    if b < 0x80 {
+        1
+    } else if b < 0xe0 {
+        2
+    } else if b < 0xf0 {
+        3
+    } else {
+        4
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// The lowercase hex digit of `n`, a nibble.
@@ -61,20 +822,6 @@ pub open spec fn hex_digit(n: u8) -> char {
         ((48 + n) as u8) as char
     } else {
         ((87 + n) as u8) as char
-    }
-}
-
-/// The lowercase hex digit of the nibble `n`.
-pub(crate) fn hex_digit_exec(n: u8) -> (c: char)
-    requires
-        n < 16,
-    ensures
-        c == hex_digit(n),
-{
-    if n < 10 {
-        (48 + n) as char
-    } else {
-        (87 + n) as char
     }
 }
 
@@ -87,35 +834,6 @@ pub open spec fn hex_spec(b: Seq<u8>) -> Seq<char>
     } else {
         hex_spec(b.drop_last()) + seq![hex_digit(b.last() / 16), hex_digit(b.last() % 16)]
     }
-}
-
-/// `bytes` as lowercase hex digits, two per byte.
-#[must_use]
-pub fn hex(bytes: &[u8]) -> (out: String)
-    ensures
-        out@ == hex_spec(bytes@),
-        out@.len() == 2 * bytes@.len(),
-{
-    let mut out = String::new();
-    let mut i = 0;
-    while i < bytes.len()
-        invariant
-            0 <= i <= bytes@.len(),
-            out@ == hex_spec(bytes@.take(i as int)),
-            out@.len() == 2 * i,
-        decreases bytes@.len() - i,
-    {
-        let byte = bytes[i];
-        out.push(hex_digit_exec(byte / 16));
-        out.push(hex_digit_exec(byte % 16));
-        proof {
-            assert(bytes@.take(i + 1).drop_last() =~= bytes@.take(i as int));
-        }
-        i += 1;
-        assert(out@ =~= hex_spec(bytes@.take(i as int)));
-    }
-    assert(bytes@.take(i as int) =~= bytes@);
-    out
 }
 
 /// `t` read with universal newlines: `\r\n` and a lone `\r` as `\n`, from the
@@ -165,170 +883,9 @@ proof fn lemma_universal_without_cr(t: Seq<char>)
     }
 }
 
-/// Whether `text` has a `\r`.
-fn contains_cr(text: &str) -> (r: bool)
-    ensures
-        r == text@.contains('\r'),
-{
-    let ghost t = text@;
-    let mut chars = text.chars();
-    let ghost mut i: int = 0;
-    loop
-        invariant
-            t == text@,
-            0 <= i <= t.len(),
-            chars.remaining() == t.skip(i),
-            forall|j: int| 0 <= j < i ==> t[j] != '\r',
-        decreases t.len() - i,
-    {
-        let Some(c) = chars.next() else {
-            assert(!t.contains('\r')) by {
-                if t.contains('\r') {
-                    let j = choose|j: int| 0 <= j < t.len() && t[j] == '\r';
-                    assert(j < i);
-                }
-            }
-            return false;
-        };
-        if c == '\r' {
-            assert(t[i] == '\r');
-            assert(t.contains('\r'));
-            return true;
-        }
-        proof {
-            i = i + 1;
-        };
-    }
-}
-
-/// `text` with `\r\n` and a lone `\r` read as `\n` (`universal`): `None`
-/// when `text` has no `\r`, which reads as itself.
-fn universal_newlines_owned(text: &str) -> (r: Option<String>)
-    ensures
-        match r {
-            Some(s) => s@ == universal(text@) && !s@.contains('\r'),
-            None => universal(text@) == text@ && !text@.contains('\r'),
-        },
-{
-    let ghost t = text@;
-    if !contains_cr(text) {
-        proof {
-            lemma_universal_without_cr(t);
-        }
-        return None;
-    }
-    let mut out = String::new();
-    let mut chars = text.chars();
-    let mut after_cr = false;
-    let ghost mut i: int = 0;
-    proof {
-        assert(t.skip(0) =~= t);
-        assert(out@ + universal(t.skip(0)) =~= universal(t));
-    }
-    loop
-        invariant
-            0 <= i <= t.len(),
-            chars.remaining() == t.skip(i),
-            out@ + (if after_cr {
-                universal_after_cr(t.skip(i))
-            } else {
-                universal(t.skip(i))
-            }) == universal(t),
-            !out@.contains('\r'),
-        ensures
-            out@ == universal(t),
-            !out@.contains('\r'),
-        decreases t.len() - i,
-    {
-        let ghost r = t.skip(i);
-        let ghost before = out@;
-        let Some(c) = chars.next() else {
-            assert(r.len() == 0);
-            assert(universal(r) =~= seq![]);
-            assert(universal_after_cr(r) =~= seq![]);
-            assert(out@ + seq![] =~= out@);
-            break;
-        };
-        proof {
-            assert(c == r[0]);
-            assert(r.skip(1) =~= t.skip(i + 1));
-            if r.len() >= 2 {
-                assert(r.skip(2) =~= t.skip(i + 1).skip(1));
-            }
-        }
-        if c == '\r' {
-            out.push('\n');
-            after_cr = true;
-            proof {
-                assert(out@ + universal_after_cr(t.skip(i + 1)) =~= before + universal(r));
-            };
-        } else if c == '\n' && after_cr {
-            after_cr = false;
-        } else {
-            out.push(c);
-            after_cr = false;
-            proof {
-                assert(out@ + universal(t.skip(i + 1)) =~= before + universal(r));
-            };
-        }
-        proof {
-            assert(!out@.contains('\r')) by {
-                if out@.contains('\r') {
-                    let j = choose|j: int| 0 <= j < out@.len() && out@[j] == '\r';
-                    assert(j < before.len() ==> before[j] == '\r');
-                }
-            }
-            i = i + 1;
-        };
-    }
-    Some(out)
-}
-
 /// Whether `t` has a CRLF.
 pub open spec fn has_crlf(t: Seq<char>) -> bool {
     exists|i: int| 0 < i < t.len() && #[trigger] t[i] == '\n' && t[i - 1] == '\r'
-}
-
-/// Whether `text` has a CRLF (`has_crlf`).
-fn contains_crlf(text: &str) -> (r: bool)
-    ensures
-        r == has_crlf(text@),
-{
-    let ghost t = text@;
-    let mut chars = text.chars();
-    let ghost mut i: int = 0;
-    let mut after_cr = false;
-    loop
-        invariant
-            t == text@,
-            0 <= i <= t.len(),
-            chars.remaining() == t.skip(i),
-            after_cr == (i > 0 && t[i - 1] == '\r'),
-            forall|j: int| 0 < j < i ==> !(#[trigger] t[j] == '\n' && t[j - 1] == '\r'),
-        decreases t.len() - i,
-    {
-        let Some(c) = chars.next() else {
-            assert(!has_crlf(t)) by {
-                if has_crlf(t) {
-                    let j = choose|j: int| 0 < j < t.len() && #[trigger] t[j] == '\n' && t[j - 1] == '\r';
-                    assert(j < i);
-                }
-            }
-            return false;
-        };
-        proof {
-            assert(c == t[i]);
-        }
-        if after_cr && c == '\n' {
-            assert(t[i] == '\n' && t[i - 1] == '\r');
-            assert(has_crlf(t));
-            return true;
-        }
-        after_cr = c == '\r';
-        proof {
-            i = i + 1;
-        };
-    }
 }
 
 /// `t` with every `\n` that does not follow a `\r` written as `\r\n`: every
@@ -343,60 +900,6 @@ pub open spec fn crlf(t: Seq<char>) -> Seq<char>
     } else {
         crlf(t.drop_last()).push(t.last())
     }
-}
-
-/// `text` in CRLF (`crlf`).
-#[expect(clippy::while_let_loop, reason = "Verus has no `while let`: the loop carries its invariants")]
-fn with_crlf(text: &str) -> (out: String)
-    ensures
-        out@ == crlf(text@),
-        forall|j: int|
-            0 <= j < out@.len() && #[trigger] out@[j] == '\n' ==> j > 0 && out@[j - 1] == '\r',
-{
-    let ghost t = text@;
-    let mut out = String::new();
-    let mut chars = text.chars();
-    let ghost mut i: int = 0;
-    let mut after_cr = false;
-    loop
-        invariant
-            0 <= i <= t.len(),
-            chars.remaining() == t.skip(i),
-            after_cr == (i > 0 && t[i - 1] == '\r'),
-            out@ == crlf(t.take(i)),
-            i > 0 ==> out@.len() > 0 && out@.last() == t[i - 1],
-            forall|j: int|
-                0 <= j < out@.len() && #[trigger] out@[j] == '\n' ==> j > 0 && out@[j - 1] == '\r',
-        ensures
-            i == t.len(),
-        decreases t.len() - i,
-    {
-        let ghost before = out@;
-        let Some(c) = chars.next() else {
-            break;
-        };
-        proof {
-            assert(c == t[i]);
-            assert(t.take(i + 1).drop_last() =~= t.take(i));
-            assert(t.take(i + 1).last() == c);
-            if i > 0 {
-                assert(t.take(i + 1)[i - 1] == t[i - 1]);
-            }
-        }
-        if c == '\n' && !after_cr {
-            out.push('\r');
-            out.push('\n');
-            assert(out@ =~= before + seq!['\r', '\n']);
-        } else {
-            out.push(c);
-        }
-        after_cr = c == '\r';
-        proof {
-            i = i + 1;
-        };
-    }
-    assert(t.take(i) =~= t);
-    out
 }
 
 /// The line ending `newline_of` gives a file `t`: `\r\n` when it has a
@@ -538,47 +1041,6 @@ proof fn lemma_lf_as_lf(u: Seq<char>)
     }
 }
 
-/// The line ending a file uses: `"\r\n"` when it has one CRLF, else
-/// `"\n"`.
-#[must_use]
-pub fn newline_of(text: &str) -> (r: &'static str)
-    ensures
-        r@ == newline_spec(text@),
-{
-    proof {
-        reveal_strlit("\r\n");
-        reveal_strlit("\n");
-    }
-    if contains_crlf(text) { "\r\n" } else { "\n" }
-}
-
-/// `written`, text an editor produced from `original`, in `original`'s line
-/// ending (`newline_of`): every line break of `written` (`\r\n`, a lone
-/// `\r`, `\n`) is written as it. Read with universal newlines first, so text
-/// without a `\r` is not copied in an LF file. Proved: `breaks_as`, every
-/// other character kept.
-#[must_use]
-pub fn with_newlines_of(written: String, original: &str) -> (out: String)
-    ensures
-        out@ == breaks_as(written@, newline_spec(original@)),
-{
-    let ghost t = written@;
-    let text = match universal_newlines_owned(written.as_str()) {
-        Some(text) => text,
-        None => written,
-    };
-    proof {
-        lemma_breaks_as_universal(t, newline_spec(original@));
-        lemma_crlf_without_cr(text@);
-        lemma_lf_as_lf(text@);
-    }
-    if contains_crlf(original) {
-        with_crlf(text.as_str())
-    } else {
-        text
-    }
-}
-
 /// The index in `s` of its first `}`.
 pub open spec fn find_close(s: Seq<char>) -> Option<int>
     decreases s.len(),
@@ -653,7 +1115,8 @@ proof fn lemma_find_close_bound(s: Seq<char>)
                     assert(s.take(j + 1) =~= seq![s[0]] + s.skip(1).take(j));
                     assert(!s.take(j + 1).contains('}')) by {
                         if s.take(j + 1).contains('}') {
-                            let k = choose|k: int| 0 <= k < j + 1 && #[trigger] s.take(j + 1)[k] == '}';
+                            let k = choose|k: int|
+                                0 <= k < j + 1 && #[trigger] s.take(j + 1)[k] == '}';
                             if k > 0 {
                                 assert(s.skip(1).take(j)[k - 1] == '}');
                             }
@@ -776,235 +1239,6 @@ proof fn lemma_find_close_after(name: Seq<char>, r: Seq<char>)
     }
 }
 
-/// Whether `a` and `b` are the same text.
-fn str_eq(left: &str, right: &str) -> (r: bool)
-    ensures
-        r == (left@ == right@),
-{
-    let mut lefts = left.chars();
-    let mut rights = right.chars();
-    let ghost mut i: int = 0;
-    loop
-        invariant
-            0 <= i <= left@.len(),
-            i <= right@.len(),
-            lefts.remaining() == left@.skip(i),
-            rights.remaining() == right@.skip(i),
-            left@.take(i) == right@.take(i),
-        decreases left@.len() - i,
-    {
-        match (lefts.next(), rights.next()) {
-            (None, None) => {
-                assert(left@ =~= left@.take(i));
-                assert(right@ =~= right@.take(i));
-                return true;
-            },
-            (Some(lc), Some(rc)) => {
-                if lc != rc {
-                    assert(left@[i] != right@[i]);
-                    return false;
-                }
-                proof {
-                    assert(left@.take(i + 1) =~= left@.take(i).push(lc));
-                    assert(right@.take(i + 1) =~= right@.take(i).push(rc));
-                    i = i + 1;
-                };
-            },
-            _ => {
-                assert(left@.len() != right@.len());
-                return false;
-            },
-        }
-    }
-}
-
-/// The value `values` gives `name`: `lookup`.
-fn find_value<'v>(values: &[(&str, &'v str)], name: &str) -> (r: Option<&'v str>)
-    ensures
-        match r {
-            Some(v) => lookup(values@, name@) == Some(v@),
-            None => lookup(values@, name@) is None,
-        },
-{
-    let mut k = 0;
-    assert(values@.skip(0) =~= values@);
-    while k < values.len()
-        invariant
-            0 <= k <= values@.len(),
-            lookup(values@, name@) == lookup(values@.skip(k as int), name@),
-        decreases values@.len() - k,
-    {
-        let (key, value) = values[k];
-        assert(values@.skip(k as int)[0] == values@[k as int]);
-        if str_eq(key, name) {
-            return Some(value);
-        }
-        assert(values@.skip(k as int).skip(1) =~= values@.skip(k + 1));
-        k += 1;
-    }
-    None
-}
-
-/// `template` with each `{name}` placeholder that `values` names replaced by
-/// its value, in one pass: a value is never read as a placeholder, and a
-/// placeholder `values` does not name is kept as it is.
-#[must_use]
-// Its own solver: the escape table's slice of pairs (`escape::Escapes`) in the
-// same crate took this loop past its resource limit in a shared one.
-#[verifier::spinoff_prover]
-pub fn fill(template: &str, values: &[(&str, &str)]) -> (out: String)
-    ensures
-        out@ == fill_spec(template@, values@),
-{
-    let ghost t = template@;
-    let ghost vs = values@;
-    let mut out = String::new();
-    // The name read since an unclosed `{`, while there is one.
-    let mut name = String::new();
-    let mut open = false;
-    let mut chars = template.chars();
-    let ghost mut i: int = 0;
-    let ghost mut p: int = 0;
-    proof {
-        assert(t.skip(0) =~= t);
-        assert(out@ + fill_spec(t, vs) =~= fill_spec(t, vs));
-    }
-    loop
-        invariant_except_break
-            t == template@,
-            vs == values@,
-            chars.remaining() == t.skip(i),
-            fill_state(t, vs, out@, i, open, p, name@),
-        ensures
-            out@ == fill_spec(t, vs),
-        decreases t.len() - i,
-    {
-        let ghost before = out@;
-        let ghost name0 = name@;
-        let Some(c) = chars.next() else {
-            if open {
-                proof {
-                    assert(t.skip(p + 1) =~= name@);
-                    lemma_fill_unclosed(t, vs, p);
-                    assert(t.skip(p) =~= seq!['{'] + name@);
-                }
-                out.push('{');
-                out.push_str(name.as_str());
-                assert(out@ =~= before + seq!['{'] + name@);
-            } else {
-                assert(t.skip(i) =~= Seq::<char>::empty());
-                assert(out@ + seq![] =~= out@);
-            }
-            break;
-        };
-        proof {
-            assert(c == t[i]);
-        }
-        if open {
-            if c == '}' {
-                proof {
-                    lemma_fill_close(t, vs, p, i);
-                }
-                match find_value(values, name.as_str()) {
-                    Some(value) => out.push_str(value),
-                    None => {
-                        out.push('{');
-                        out.push_str(name.as_str());
-                        out.push('}');
-                    },
-                }
-                proof {
-                    assert(out@ =~= before + replacement(name0, vs));
-                    assert(out@ + fill_spec(t.skip(i + 1), vs) =~= before + fill_spec(
-                        t.skip(p),
-                        vs,
-                    ));
-                }
-                name = String::new();
-                open = false;
-            } else {
-                name.push(c);
-                proof {
-                    assert(t.subrange(p + 1, i + 1) =~= name0.push(c));
-                    assert(!name@.contains('}')) by {
-                        if name@.contains('}') {
-                            let j = choose|j: int| 0 <= j < name@.len() && name@[j] == '}';
-                            assert(j < name0.len() ==> name0[j] == '}');
-                        }
-                    }
-                };
-            }
-        } else if c == '{' {
-            open = true;
-            proof {
-                p = i;
-                assert(t.subrange(i + 1, i + 1) =~= name@);
-            };
-        } else {
-            out.push(c);
-            proof {
-                lemma_fill_plain(t, vs, i);
-                assert(out@ =~= before + seq![c]);
-                assert(out@ + fill_spec(t.skip(i + 1), vs) =~= before + fill_spec(t.skip(i), vs));
-            };
-        }
-        proof {
-            i = i + 1;
-        };
-    }
-    out
-}
-
-/// `text[start..end]` for a range a scanner computed (#2935).
-///
-/// Every scanner and lexer cuts the text at bounds it found itself: a
-/// token's, a match's, a character's or an ASCII byte's. Those bounds are
-/// char boundaries, which `str::get` re-checks and a verified caller can
-/// prove. The precondition is the whole contract: both ends are char
-/// boundaries of `text` and `start <= end`.
-///
-/// A caller that does not discharge it (an unverified one, or a range that
-/// is not what it computed) fails a debug assertion; a release build reads
-/// the empty text rather than panic or cut a character in two.
-///
-/// Proved (`cargo xtask verify`): under the precondition the result is
-/// exactly the bytes `text[start..end]`, and the fallback is unreachable.
-#[inline]
-#[must_use]
-pub fn cut(text: &str, start: usize, end: usize) -> (r: &str)
-    requires
-        start <= end,
-        is_char_boundary(text.spec_bytes(), start as int),
-        is_char_boundary(text.spec_bytes(), end as int),
-    ensures
-        r.spec_bytes() =~= text.spec_bytes().subrange(start as int, end as int),
-{
-    if start <= end && text.is_char_boundary(start) && text.is_char_boundary(end) {
-        // `split_at` is what vstd specifies; the index syntax has no `ensures` for `str`.
-        let (head, _) = text.split_at(end);
-        proof {
-            let bytes = text.spec_bytes();
-            let kept = head.spec_bytes();
-            // `head` is `bytes[..end]`: `start` is a boundary of it, as of `bytes`.
-            encode_utf8_valid_utf8(text@);
-            encode_utf8_valid_utf8(head@);
-            if start == end {
-                is_char_boundary_start_end_of_seq(kept);
-            } else if start != 0 {
-                is_char_boundary_iff_not_is_continuation_byte(bytes, start as int);
-                is_char_boundary_iff_not_is_continuation_byte(kept, start as int);
-                assert(kept[start as int] == bytes[start as int]);
-            }
-        }
-        let (_, piece) = head.split_at(start);
-        piece
-    } else {
-        // Unreachable under the precondition; a caller that breaks it is a bug to find.
-        debug_assert!(false, "{start}..{end} in {} bytes", text.len());
-        ""
-    }
-}
-
 /// The length of the line break that starts at byte `i` of `s`: 2 for
 /// `\r\n`, 1 for a lone `\r` or a `\n`, 0 where none starts (`\r` and `\n`
 /// are ASCII, so no UTF-8 character holds one of their bytes).
@@ -1019,43 +1253,6 @@ pub open spec fn line_break_len(s: Seq<u8>, i: int) -> int {
         0
     }
 }
-
-/// The first line of `bytes` from byte `from`: its content is `from..end`,
-/// its line break `end..next`, and the next line starts at `next`. The
-/// content holds no `\r` or `\n`; the break is the one that starts at `end`
-/// (`line_break_len`), none only at the end of the text; and unless `from` is
-/// the end, `next` is past `from`, so reading line after line tiles the text:
-/// each line's content and break, in order, are the text.
-pub fn next_line_in(bytes: &[u8], from: usize) -> (r: (usize, usize))
-    requires
-        from <= bytes.len(),
-    ensures
-        from <= r.0 <= r.1 <= bytes.len(),
-        forall|k: int| from <= k < r.0 ==> #[trigger] bytes@[k] != 10u8 && bytes@[k] != 13u8,
-        r.1 - r.0 == line_break_len(bytes@, r.0 as int),
-        r.0 == bytes.len() <==> r.1 == r.0,
-        from < bytes.len() ==> r.1 > from,
-{
-    let n = bytes.len();
-    let mut end = from;
-    while end < n && bytes[end] != 10 && bytes[end] != 13
-        invariant
-            from <= end <= n,
-            n == bytes.len(),
-            forall|k: int| from <= k < end ==> #[trigger] bytes@[k] != 10u8 && bytes@[k] != 13u8,
-        decreases n - end,
-    {
-        end += 1;
-    }
-    if end == n {
-        (end, end)
-    } else if bytes[end] == 13 && end + 1 < n && bytes[end + 1] == 10 {
-        (end, end + 2)
-    } else {
-        (end, end + 1)
-    }
-}
-
 
 /// Whether byte `b` is a line break byte (`\n` or `\r`).
 pub open spec fn is_break_byte(b: u8) -> bool {
@@ -1073,8 +1270,7 @@ pub open spec fn bounds_wf(b: Seq<u8>, ls: Seq<(usize, usize)>) -> bool {
     &&& forall|j: int| 0 <= j < ls.len() ==> #[trigger] ls[j].0 <= ls[j].1 <= b.len()
     &&& forall|j: int, k: int|
         0 <= j < ls.len() && (#[trigger] ls[j]).0 <= k < ls[j].1 ==> !is_break_byte(#[trigger] b[k])
-    &&& forall|j: int|
-        0 <= j < ls.len() ==> (#[trigger] ls[j].1 == b.len() <==> j + 1 == ls.len())
+    &&& forall|j: int| 0 <= j < ls.len() ==> (#[trigger] ls[j].1 == b.len() <==> j + 1 == ls.len())
     &&& forall|j: int|
         0 <= j < ls.len() ==> is_char_boundary(b, #[trigger] ls[j].0 as int) && is_char_boundary(
             b,
@@ -1085,190 +1281,6 @@ pub open spec fn bounds_wf(b: Seq<u8>, ls: Seq<(usize, usize)>) -> bool {
             b,
             ls[j].1 as int,
         ) && line_break_len(b, ls[j].1 as int) > 0
-}
-
-/// The lines of `text` as `(start, content end)` byte ranges, ended by `\n`,
-/// `\r\n` or a lone `\r`; a text that ends in a break has an empty last line.
-/// Proved (`bounds_wf`): they are what [`next_line_in`] reads, from 0 on, on
-/// char boundaries.
-#[must_use]
-#[expect(clippy::too_many_lines, reason = "the loop carries its proof")]
-pub fn line_bounds(text: &str) -> (r: Vec<(usize, usize)>)
-    ensures
-        bounds_wf(text.spec_bytes(), r@),
-{
-    let bytes = text.as_bytes();
-    #[allow(unused_variables, reason = "named in the loop's invariants, which clippy does not see")]
-    let n = bytes.len();
-    proof {
-        encode_utf8_valid_utf8(text@);
-        is_char_boundary_start_end_of_seq(text.spec_bytes());
-    }
-    let ghost b = text.spec_bytes();
-    let mut out: Vec<(usize, usize)> = Vec::new();
-    let mut from = 0usize;
-    loop
-        invariant_except_break
-            out@.len() == 0 ==> from == 0,
-            out@.len() > 0 ==> from == out@.last().1 + line_break_len(b, out@.last().1 as int),
-            out@.len() > 0 ==> line_break_len(b, out@.last().1 as int) > 0,
-            forall|j: int| 0 <= j < out@.len() ==> #[trigger] out@[j].0 <= out@[j].1 < b.len(),
-            forall|j: int, k: int|
-                0 <= j < out@.len() && (#[trigger] out@[j]).0 <= k < out@[j].1 ==> !is_break_byte(#[trigger] b[k]),
-            forall|j: int|
-                0 <= j < out@.len() ==> is_char_boundary(b, #[trigger] out@[j].0 as int)
-                    && is_char_boundary(b, out@[j].1 as int),
-            forall|j: int|
-                0 <= j && j + 1 < out@.len() ==> #[trigger] out@[j + 1].0 == out@[j].1
-                    + line_break_len(b, out@[j].1 as int) && line_break_len(b, out@[j].1 as int) > 0,
-            out@.len() > 0 ==> out@[0].0 == 0,
-        invariant
-            bytes@ == b,
-            n == b.len(),
-            valid_utf8(b),
-            from <= n,
-            is_char_boundary(b, from as int),
-        ensures
-            bounds_wf(b, out@),
-        decreases n - from,
-    {
-        let (end, next) = next_line_in(bytes, from);
-        proof {
-            if end == n {
-                is_char_boundary_start_end_of_seq(b);
-            } else {
-                assert(is_break_byte(b[end as int]));
-                assert(b[end as int] < 0x80u8);
-                lemma_ascii_char(b, end as int);
-                if next == end + 2 {
-                    assert(b[end as int + 1] == 10u8);
-                    lemma_ascii_char(b, end as int + 1);
-                }
-            }
-        }
-        let ghost before = out@;
-        out.push((from, end));
-        proof {
-            assert forall|j: int, k: int|
-                0 <= j < out@.len() && (#[trigger] out@[j]).0 <= k < out@[j].1 implies !is_break_byte(
-                #[trigger] b[k],
-            ) by {
-                if j < before.len() {
-                    assert(out@[j] == before[j]);
-                }
-            }
-            assert forall|j: int| 0 <= j < out@.len() implies #[trigger] out@[j].0 <= out@[j].1 <= b.len() by {
-                if j < before.len() {
-                    assert(out@[j] == before[j]);
-                }
-            }
-        }
-        if next == end {
-            proof {
-                assert(end == n);
-                assert(out@[0].0 == 0) by {
-                    if before.len() > 0 {
-                        assert(out@[0] == before[0]);
-                    }
-                }
-                assert forall|j: int| 0 <= j < out@.len() implies is_char_boundary(b, #[trigger] out@[j].0 as int)
-                    && is_char_boundary(b, out@[j].1 as int) by {
-                    if j < before.len() {
-                        assert(out@[j] == before[j]);
-                    }
-                }
-                assert forall|j: int| 0 <= j < out@.len() implies (#[trigger] out@[j].1 == b.len()
-                    <==> j + 1 == out@.len()) by {
-                    if j < before.len() {
-                        assert(out@[j] == before[j]);
-                    }
-                }
-                assert forall|j: int| 0 <= j && j + 1 < out@.len() implies #[trigger] out@[j + 1].0
-                    == out@[j].1 + line_break_len(b, out@[j].1 as int) && line_break_len(
-                    b,
-                    out@[j].1 as int,
-                ) > 0 by {
-                    if j + 1 < before.len() {
-                        assert(out@[j] == before[j] && out@[j + 1] == before[j + 1]);
-                    } else {
-                        assert(out@[j] == before[j]);
-                    }
-                }
-            }
-            break;
-        }
-        from = next;
-    }
-    out
-}
-
-/// The byte offset of 0-based `column` (in chars) of 0-based `line` in `text`,
-/// whose `bounds` are [`line_bounds`]'s: a line past the last reads as the
-/// last, a column past the line's content as its end. Proved: the offset is
-/// on the line, at most its content's end, and a char boundary.
-#[must_use]
-pub fn line_offset(text: &str, bounds: &[(usize, usize)], line: usize, column: usize) -> (r: usize)
-    requires
-        bounds_wf(text.spec_bytes(), bounds@),
-    ensures
-        r <= text.spec_bytes().len(),
-        is_char_boundary(text.spec_bytes(), r as int),
-        ({
-            let i = if line < bounds@.len() {
-                line as int
-            } else {
-                bounds@.len() - 1
-            };
-            bounds@[i].0 <= r <= bounds@[i].1
-        }),
-{
-    let bytes = text.as_bytes();
-    proof {
-        encode_utf8_valid_utf8(text@);
-    }
-    let ghost b = text.spec_bytes();
-    let i = if line < bounds.len() {
-        line
-    } else {
-        bounds.len() - 1
-    };
-    let (start, end) = bounds[i];
-    let mut p = start;
-    let mut c = 0usize;
-    while c < column && p < end
-        invariant
-            bytes@ == b,
-            valid_utf8(b),
-            start <= p <= end <= b.len(),
-            is_char_boundary(b, p as int),
-            is_char_boundary(b, end as int),
-        decreases end - p,
-    {
-        proof {
-            lemma_char_end(b, p as int);
-            lemma_char_within(b, p as int, end as int);
-        }
-        p += lead_width_exec(bytes[p]);
-        c += 1;
-    }
-    p
-}
-
-/// The bytes the UTF-8 character whose lead byte is `b` takes
-/// (`opentide_spec::lead_width`).
-fn lead_width_exec(b: u8) -> (r: usize)
-    ensures
-        r == lead_width(b),
-{
-    if b < 0x80 {
-        1
-    } else if b < 0xe0 {
-        2
-    } else if b < 0xf0 {
-        3
-    } else {
-        4
-    }
 }
 
 } // verus!

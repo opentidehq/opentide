@@ -5,6 +5,8 @@
 //!
 //! The field entries are the ones the walk kept; the checks read each entry's key and the shape of
 //! its value, never the tree below.
+//!
+//! Verus: out of scope (rule 5): the modifier combinations of sigma-1.0; `is_network` is `std::net`'s parse (rule 4); the wildcard reading is `wildcard`'s, proved
 
 use crate::ast;
 use crate::attributes::{Ctx, Top, find, is_reserved, what};
@@ -12,6 +14,7 @@ use crate::catalog::Document;
 use crate::check::Sink;
 use crate::logsource::Logsource;
 use crate::model::{self, FieldKey, Scalar, Shape, Type, key_of};
+use crate::wildcard::has_wildcard;
 use crate::{Dialect, SyntaxNode};
 use foldhash::HashMap;
 use opentide_core::{ByteSpan, Severity, codes};
@@ -238,21 +241,6 @@ fn values(entry_key: ByteSpan, shape: &Shape, sink: &mut Sink) -> Vec<Val> {
             out
         }
     }
-}
-
-/// Whether `text` has a `*` or a `?` a backslash does not escape.
-pub(crate) fn has_wildcard(text: &str) -> bool {
-    let mut escaped = false;
-    for c in text.chars() {
-        if escaped {
-            escaped = false;
-        } else if c == '\\' {
-            escaped = true;
-        } else if c == '*' || c == '?' {
-            return true;
-        }
-    }
-    false
 }
 
 /// One field entry of a search identifier: its modifiers, its values, its name.

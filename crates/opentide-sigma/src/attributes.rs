@@ -5,6 +5,8 @@
 //! Each reads the document's top-level entries through the typed AST and the shape of their
 //! values: the attributes are small and flat, so this is a read of a few direct children, never
 //! a second walk.
+//!
+//! Verus: out of scope (rule 5): the attribute tables mirror sigma-1.0's, which moves with the specification
 
 use crate::Dialect;
 use crate::ast;

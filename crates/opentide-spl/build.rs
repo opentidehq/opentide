@@ -14,7 +14,9 @@
 #[path = "src/catalog_model.rs"]
 mod catalog_model;
 
-use catalog_model::{CommandOption, CommandRow, DatamodelRow, FieldRow, FunctionRow, MacroRow};
+use catalog_model::{
+    CommandOption, CommandRow, DatamodelRow, DatamodelTags, FieldRow, FunctionRow, MacroRow,
+};
 use serde::Deserialize;
 
 const COMMANDS: &str = "data/catalogs/spl/commands.toml";
@@ -49,6 +51,12 @@ struct DatamodelsFile {
     datamodels: Vec<DatamodelRow>,
 }
 
+/// The tags of `datamodels.toml`: its rows read by `name` and `tags` alone.
+#[derive(Deserialize)]
+struct TagsFile {
+    datamodels: Vec<DatamodelTags>,
+}
+
 /// `macros.toml`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,6 +85,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         toml::from_str(&read(FIELDS)?).map_err(|error| format!("{FIELDS}: {error}"))?;
     let datamodels: DatamodelsFile =
         toml::from_str(&read(DATAMODELS)?).map_err(|error| format!("{DATAMODELS}: {error}"))?;
+    let tags: TagsFile =
+        toml::from_str(&read(DATAMODELS)?).map_err(|error| format!("{DATAMODELS}: {error}"))?;
     let macros: MacrosFile =
         toml::from_str(&read(MACROS)?).map_err(|error| format!("{MACROS}: {error}"))?;
     let options: OptionsFile =
@@ -93,6 +103,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             macros.macros,
             options.options,
         ),
+    )?;
+    // Apart from the catalog: only a search that names a tag reads them.
+    datasets.value(
+        "spl-datamodel-tags",
+        &[DATAMODELS],
+        &tags
+            .datamodels
+            .into_iter()
+            .filter(|row| !row.tags.is_empty())
+            .collect::<Vec<_>>(),
     )?;
     Ok(())
 }

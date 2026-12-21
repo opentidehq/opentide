@@ -141,6 +141,8 @@ RULES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("scripts/engine/*", (), ALL),
     ("scripts/build/*", ("python", "pylint"), ()),
     ("scripts/*.py", ("python", "pylint"), ()),
+    # The pinned verusfmt's installer: engine-lint's `verusfmt` step runs it.
+    ("scripts/verusfmt-install.sh", ("ci", "rust"), ()),
     ("scripts/*.sh", ("ci",), ()),
     # What the engine compiles in, and its hosts.
     ("highlights/test/*", ("textmate",), ()),

@@ -43,6 +43,560 @@ use rowan::{GreenNode, GreenToken, NodeOrToken, SyntaxKind};
 use std::collections::hash_map::Entry;
 use vstd::prelude::*;
 
+/// The most distinct tokens, and separately the most distinct nodes, one
+/// builder interns. An ordinary query, even a large one, repeats a few
+/// hundred names, keywords and punctuation; past this the cache would save
+/// little memory and only grow.
+#[verus_verify]
+pub const MAX_INTERNED: usize = 4_096;
+
+/// The most children a node may have to be interned, as in rowan: larger
+/// nodes rarely repeat.
+#[verus_verify]
+pub const MAX_INTERNED_CHILDREN: usize = 3;
+
+/// rowan's `GreenToken::new`. Trusted (docs/internal/proofs.md): the token
+/// has the kind and text it is made with.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures token_view(r) == (Green::Token { kind: kind.0, text: text@ }))]
+fn new_token(kind: SyntaxKind, text: &str) -> GreenToken {
+    GreenToken::new(kind, text)
+}
+
+/// A hash table with foldhash's per-map seed (ADR 0014 §5b): a map, as
+/// [`intern_token`] and [`intern_node`] state. Trusted
+/// (docs/internal/proofs.md): `std::collections::HashMap` stores and finds
+/// keys by `Eq`, which is structural for these keys.
+#[verus_verify(external_body, reject_recursive_types(K), reject_recursive_types(V))]
+pub(crate) struct Table<K, V> {
+    map: foldhash::HashMap<K, V>,
+}
+
+#[verus_verify]
+impl<K: std::hash::Hash + Eq, V> Table<K, V> {
+    /// An empty table sized for `capacity` entries.
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r@ == Map::<K, V>::empty())]
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            map: foldhash::HashMap::with_capacity_and_hasher(
+                capacity,
+                foldhash::fast::RandomState::default(),
+            ),
+        }
+    }
+
+    /// How many entries the table holds.
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r == self@.len())]
+    fn len(&self) -> usize {
+        self.map.len()
+    }
+}
+
+/// The token interned under `kind` and `text`, and its id: the one the
+/// table holds, or else a new token, stored under `id`. One lookup, with the
+/// key hashed once (the entry API).
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        old(tokens)@.contains_key((kind, text)) ==> {
+            &&& !r.2
+            &&& final(tokens)@ == old(tokens)@
+            &&& token_view(r.0) == token_view(old(tokens)@[(kind, text)].0)
+            &&& r.1 == old(tokens)@[(kind, text)].1
+        },
+        !old(tokens)@.contains_key((kind, text)) ==> {
+            &&& r.2
+            &&& r.1 == id
+            &&& token_view(r.0) == (Green::Token { kind: kind.0, text: text@ })
+            &&& final(tokens)@ == old(tokens)@.insert((kind, text), final(tokens)@[(kind, text)])
+            &&& final(tokens)@[(kind, text)].1 == id
+            &&& token_view(final(tokens)@[(kind, text)].0) == token_view(r.0)
+        },
+)]
+fn intern_token<'a>(
+    tokens: &mut Table<TokenKey<'a>, (GreenToken, u32)>,
+    kind: SyntaxKind,
+    text: &'a str,
+    id: u32,
+) -> (GreenToken, u32, bool) {
+    match tokens.map.entry((kind, text)) {
+        Entry::Occupied(entry) => {
+            let (token, id) = entry.get();
+            (token.clone(), *id, false)
+        }
+        Entry::Vacant(entry) => {
+            let token = GreenToken::new(kind, text);
+            entry.insert((token.clone(), id));
+            (token, id, true)
+        }
+    }
+}
+
+/// The node interned under `key`, and its id: the one the table holds (the
+/// children from `first` are dropped), or else a new node of `kind` made of
+/// them, stored under `id`. One lookup, with the key hashed once.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    requires
+        first <= old(children).len(),
+    ensures
+        final(children)@ == old(children)@.take(first as int),
+        old(nodes)@.contains_key(key) ==> {
+            &&& !r.2
+            &&& final(nodes)@ == old(nodes)@
+            &&& node_view(r.0) == node_view(old(nodes)@[key].0)
+            &&& r.1 == old(nodes)@[key].1
+        },
+        !old(nodes)@.contains_key(key) ==> {
+            &&& r.2
+            &&& r.1 == id
+            &&& node_view(r.0) == (Green::Node {
+                kind: kind.0,
+                children: old(children)@.skip(first as int).map_values(
+                    |c: Child| element_view(c.0),
+                ),
+            })
+            &&& final(nodes)@ == old(nodes)@.insert(key, final(nodes)@[key])
+            &&& final(nodes)@[key].1 == id
+            &&& node_view(final(nodes)@[key].0) == node_view(r.0)
+        },
+)]
+fn intern_node(
+    nodes: &mut Table<NodeKey, (GreenNode, u32)>,
+    key: NodeKey,
+    kind: SyntaxKind,
+    children: &mut Vec<Child>,
+    first: usize,
+    id: u32,
+) -> (GreenNode, u32, bool) {
+    match nodes.map.entry(key) {
+        Entry::Occupied(entry) => {
+            children.truncate(first);
+            let (node, id) = entry.get();
+            (node.clone(), *id, false)
+        }
+        Entry::Vacant(entry) => {
+            let node = GreenNode::new(kind, children.drain(first..).map(|(c, _)| c));
+            entry.insert((node.clone(), id));
+            (node, id, true)
+        }
+    }
+}
+
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    requires
+        first <= old(children).len(),
+    ensures
+        final(children)@ == old(children)@.take(first as int),
+        node_view(r) == (Green::Node {
+            kind: kind.0,
+            children: old(children)@.skip(first as int).map_values(|c: Child| element_view(c.0)),
+        }),
+)]
+fn make_node(kind: SyntaxKind, children: &mut Vec<Child>, first: usize) -> GreenNode {
+    GreenNode::new(kind, children.drain(first..).map(|(c, _)| c))
+}
+
+/// Builds one green tree.
+#[verus_verify]
+pub(crate) struct Builder<'a> {
+    /// Each open node's kind and its first child in `children`.
+    parents: Vec<(SyntaxKind, usize)>,
+    children: Vec<Child>,
+    /// The interned tokens, and their ids.
+    tokens: Table<TokenKey<'a>, (GreenToken, u32)>,
+    /// The interned nodes, and their ids.
+    nodes: Table<NodeKey, (GreenNode, u32)>,
+    /// The id the next element interned takes.
+    next_id: u32,
+    /// The calls so far.
+    #[cfg(verus_keep_ghost_body)]
+    ops: Ghost<Seq<Op>>,
+    /// What each id names.
+    #[cfg(verus_keep_ghost_body)]
+    ids: Ghost<Seq<Green>>,
+    /// Lookups in the tables so far.
+    #[cfg(verus_keep_ghost_body)]
+    lookups: Ghost<nat>,
+    /// The entries those lookups could walk: the size of the table at each.
+    #[cfg(verus_keep_ghost_body)]
+    probes: Ghost<nat>,
+}
+
+#[verus_verify]
+impl<'a> Builder<'a> {
+    /// A builder for a tree of about `tokens` tokens: each cache is sized
+    /// for that many entries, up to [`MAX_INTERNED`], so it never grows.
+    #[verus_spec(r => ensures r.wf(), r.ops() == Seq::<Op>::empty(), r.lookups() == 0)]
+    pub(crate) fn new(tokens: usize) -> Self {
+        let capacity = if tokens < MAX_INTERNED {
+            tokens
+        } else {
+            MAX_INTERNED
+        };
+        proof_with! { ops: Ghost(Seq::empty()), ids: Ghost(Seq::empty()), lookups: Ghost(0), probes: Ghost(0) }
+        let b = Self {
+            parents: Vec::new(),
+            children: Vec::new(),
+            tokens: Table::with_capacity(capacity),
+            nodes: Table::with_capacity(capacity),
+            next_id: 0,
+        };
+        proof! {
+            assert(b.tokens@.dom() =~= Set::empty());
+            assert(b.nodes@.dom() =~= Set::empty());
+        }
+        b
+    }
+
+    /// Adds a token to the open node. A full table is not consulted.
+    #[verus_spec(
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).ops() == old(self).ops().push(Op::Token { kind: kind.0, text: text@ }),
+            token_texts(final(self).ops()) == token_texts(old(self).ops()) + text@,
+            run(final(self).ops()) == step(
+                run(old(self).ops()),
+                Op::Token { kind: kind.0, text: text@ },
+            ),
+            old(self).interned_tokens() >= MAX_INTERNED ==> final(self).lookups() == old(
+                self,
+            ).lookups(),
+            final(self).interned_nodes() == old(self).interned_nodes(),
+    )]
+    pub(crate) fn token(&mut self, kind: SyntaxKind, text: &'a str) {
+        proof_decl! { let ghost plain = run(self.ops@); }
+        proof_decl! { let ghost g = Green::Token { kind: kind.0, text: text@ }; }
+        let child = if self.tokens.len() >= MAX_INTERNED {
+            (new_token(kind, text), None)
+        } else {
+            proof! {
+                self.probes@ = self.probes@ + self.tokens@.len();
+                self.lookups@ = self.lookups@ + 1;
+            }
+            let id = self.next_id;
+            let (token, found, interned) = intern_token(&mut self.tokens, kind, text, id);
+            if interned {
+                self.next_id = id + 1;
+                proof! {
+                    let ids0 = old(self).ids@;
+                    let stored = self.tokens@[(kind, text)];
+                    lemma_children_grow(self.children@, plain.children, ids0, g);
+                    lemma_tables_grow(old(self).tokens@, self.nodes@, ids0, g);
+                    self.ids@ = ids0.push(g);
+                    assert(self.ids@.take(ids0.len() as int) =~= ids0);
+                    assert(token_entry_ok((kind, text), stored, self.ids@));
+                    assert(self.tokens@.dom() =~= old(self).tokens@.dom().insert((kind, text)));
+                };
+            }
+            (token, Some(found))
+        };
+        self.children.push((NodeOrToken::Token(child.0), child.1));
+        proof! {
+            self.ops@ = self.ops@.push(Op::Token { kind: kind.0, text: text@ });
+            assert(self.ops@.drop_last() =~= old(self).ops@);
+            assert(run(self.ops@).children =~= plain.children.push(g));
+            lemma_token_texts_push(old(self).ops@, Op::Token { kind: kind.0, text: text@ });
+            lemma_run_push(old(self).ops@, Op::Token { kind: kind.0, text: text@ });
+        };
+    }
+
+    /// Opens a node.
+    #[verus_spec(
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).ops() == old(self).ops().push(Op::Start { kind: kind.0 }),
+            token_texts(final(self).ops()) == token_texts(old(self).ops()),
+            run(final(self).ops()) == step(run(old(self).ops()), Op::Start { kind: kind.0 }),
+            final(self).open_nodes() == old(self).open_nodes() + 1,
+            final(self).lookups() == old(self).lookups(),
+    )]
+    pub(crate) fn start_node(&mut self, kind: SyntaxKind) {
+        self.parents.push((kind, self.children.len()));
+        proof! {
+            self.ops@ = self.ops@.push(Op::Start { kind: kind.0 });
+            assert(self.ops@.drop_last() =~= old(self).ops@);
+            lemma_token_texts_push(old(self).ops@, Op::Start { kind: kind.0 });
+            lemma_run_push(old(self).ops@, Op::Start { kind: kind.0 });
+        };
+    }
+
+    /// With no node open, opens one of `kind` around every element built so
+    /// far: it becomes the root (rowan's `start_node_at` a checkpoint at the
+    /// start).
+    #[verus_spec(
+        requires
+            old(self).wf(),
+            run(old(self).ops()).parents.len() == 0,
+        ensures
+            final(self).wf(),
+            final(self).ops() == old(self).ops().push(Op::Wrap { kind: kind.0 }),
+            token_texts(final(self).ops()) == token_texts(old(self).ops()),
+            run(final(self).ops()) == step(run(old(self).ops()), Op::Wrap { kind: kind.0 }),
+            final(self).open_nodes() == 1,
+            final(self).lookups() == old(self).lookups(),
+    )]
+    pub(crate) fn wrap(&mut self, kind: SyntaxKind) {
+        self.parents.push((kind, 0));
+        proof! {
+            self.ops@ = self.ops@.push(Op::Wrap { kind: kind.0 });
+            assert(self.ops@.drop_last() =~= old(self).ops@);
+            lemma_token_texts_push(old(self).ops@, Op::Wrap { kind: kind.0 });
+            lemma_run_push(old(self).ops@, Op::Wrap { kind: kind.0 });
+        };
+    }
+
+    /// Closes the open node. With none open it does nothing, as the plain
+    /// builder does (`step`): `replay` opens and closes nodes in pairs, and
+    /// a stray close leaves the tree the plain builder's, with no panic.
+    #[verus_spec(
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).ops() == old(self).ops().push(Op::Finish),
+            token_texts(final(self).ops()) == token_texts(old(self).ops()),
+            run(final(self).ops()) == step(run(old(self).ops()), Op::Finish),
+            old(self).interned_nodes() >= MAX_INTERNED ==> final(self).lookups() == old(
+                self,
+            ).lookups(),
+            final(self).interned_tokens() == old(self).interned_tokens(),
+    )]
+    pub(crate) fn finish_node(&mut self) {
+        if self.parents.is_empty() {
+            proof! {
+                self.ops@ = self.ops@.push(Op::Finish);
+                assert(self.ops@.drop_last() =~= old(self).ops@);
+                lemma_token_texts_push(old(self).ops@, Op::Finish);
+                lemma_run_push(old(self).ops@, Op::Finish);
+            }
+            return;
+        }
+        self.close_node();
+        proof! {
+            lemma_token_texts_push(old(self).ops@, Op::Finish);
+            lemma_run_push(old(self).ops@, Op::Finish);
+        };
+    }
+
+    /// Closes the open node, one that is open ([`Builder::finish_node`]
+    /// checks).
+    #[verus_spec(
+        requires
+            old(self).wf(),
+            old(self).open_nodes() > 0,
+        ensures
+            final(self).wf(),
+            final(self).ops() == old(self).ops().push(Op::Finish),
+            final(self).open_nodes() + 1 == old(self).open_nodes(),
+            old(self).interned_nodes() >= MAX_INTERNED ==> final(self).lookups() == old(
+                self,
+            ).lookups(),
+            final(self).interned_tokens() == old(self).interned_tokens(),
+    )]
+    fn close_node(&mut self) {
+        proof_decl! { let ghost plain = run(self.ops@); }
+        let last = self.parents.len() - 1;
+        let kind = self.parents[last].0;
+        let first = self.parents[last].1;
+        proof! {
+            assert(self.parents@[last as int].1 == plain.parents[last as int].1);
+        }
+        let child = self.node(kind, first);
+        self.parents.pop();
+        self.children.push(child);
+        proof! {
+            self.ops@ = self.ops@.push(Op::Finish);
+            assert(self.ops@.drop_last() =~= old(self).ops@);
+            let p = run(self.ops@);
+            assert(p.parents =~= plain.parents.drop_last());
+            assert(p.children =~= plain.children.take(first as int).push(
+                Green::Node { kind: kind.0, children: plain.children.skip(first as int) },
+            ));
+            assert(self.parents@ =~= old(self).parents@.drop_last());
+        };
+    }
+
+    /// The intern ids of the children from `first` on, when each has one and
+    /// there are at most [`MAX_INTERNED_CHILDREN`]: a node's key.
+    #[verus_spec(r =>
+        requires
+            first <= self.children@.len(),
+        ensures
+            r matches Some(ids) ==> {
+                &&& self.children@.len() - first <= MAX_INTERNED_CHILDREN
+                &&& forall|m: int|
+                    0 <= m < self.children@.len() - first ==> (#[trigger] self.children@[first
+                        + m]).1 == Some(ids[m])
+                &&& forall|m: int|
+                    self.children@.len() - first <= m < MAX_INTERNED_CHILDREN ==> #[trigger] ids[m]
+                        == 0
+            },
+    )]
+    fn child_ids(&self, first: usize) -> Option<[u32; MAX_INTERNED_CHILDREN]> {
+        let n = self.children.len() - first;
+        if n > MAX_INTERNED_CHILDREN {
+            return None;
+        }
+        let mut ids = [0u32; MAX_INTERNED_CHILDREN];
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                first <= self.children@.len() <= usize::MAX,
+                n == self.children@.len() - first,
+                n <= MAX_INTERNED_CHILDREN,
+                0 <= j <= n,
+                forall|m: int|
+                    0 <= m < j ==> (#[trigger] self.children@[first + m]).1 == Some(ids[m]),
+                forall|m: int| j <= m < MAX_INTERNED_CHILDREN ==> #[trigger] ids[m] == 0,
+            decreases n - j,
+        ))]
+        while j < n {
+            ids[j] = self.children[first + j].1?;
+            j += 1;
+        }
+        Some(ids)
+    }
+
+    /// Builds the node of `kind` from the children from `first` on,
+    /// interning it when it may be. The children go into the node.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            first <= old(self).children@.len(),
+        ensures
+            final(self).ops == old(self).ops,
+            final(self).parents == old(self).parents,
+            final(self).children@ == old(self).children@.take(first as int),
+            element_view(r.0) == (Green::Node {
+                kind: kind.0,
+                children: run(old(self).ops@).children.skip(first as int),
+            }),
+            r.0 is Node,
+            final(self).wf_tables(),
+            final(self).ids@.take(old(self).ids@.len() as int) == old(self).ids@,
+            final(self).ids@.len() >= old(self).ids@.len(),
+            r.1 matches Some(id) ==> id < final(self).ids@.len() && final(self).ids@[id as int]
+                == element_view(r.0),
+            final(self).lookups@ <= old(self).lookups@ + 1,
+            old(self).nodes@.len() >= MAX_INTERNED ==> final(self).lookups@ == old(self).lookups@,
+            final(self).tokens@ == old(self).tokens@,
+    )]
+    fn node(&mut self, kind: SyntaxKind, first: usize) -> Child {
+        proof_decl! { let ghost plain = run(self.ops@); }
+        proof_decl! { let ghost kids = plain.children.skip(first as int); }
+        let key_ids = if self.nodes.len() < MAX_INTERNED {
+            self.child_ids(first)
+        } else {
+            None
+        };
+        match key_ids {
+            Some(ids) => {
+                let n = self.children.len() - first;
+                proof! {
+                    lemma_key_names_children(
+                        self.children@,
+                        plain.children,
+                        self.ids@,
+                        kind.0,
+                        first as int,
+                        ids,
+                    );
+                    self.probes@ = self.probes@ + self.nodes@.len();
+                    self.lookups@ = self.lookups@ + 1;
+                }
+                let key = (kind, n, ids);
+                let id = self.next_id;
+                let (node, found, interned) =
+                    intern_node(&mut self.nodes, key, kind, &mut self.children, first, id);
+                if interned {
+                    self.next_id = id + 1;
+                    proof! {
+                        let ids0 = old(self).ids@;
+                        let g = node_view(node);
+                        lemma_children_views(
+                            old(self).children@,
+                            plain.children,
+                            ids0,
+                            first as int,
+                        );
+                        lemma_tables_grow(self.tokens@, old(self).nodes@, ids0, g);
+                        self.ids@ = ids0.push(g);
+                        assert(self.ids@.take(ids0.len() as int) =~= ids0);
+                        let ids1 = self.ids@;
+                        assert(Seq::new(n as nat, |m: int| ids1[ids[m] as int]) =~= Seq::new(
+                            n as nat,
+                            |m: int| ids0[ids[m] as int],
+                        ));
+                        assert(node_entry_ok(key, self.nodes@[key], self.ids@));
+                        assert(self.nodes@.dom() =~= old(self).nodes@.dom().insert(key));
+                    }
+                    (NodeOrToken::Node(node), Some(id))
+                } else {
+                    proof! {
+                        assert(self.ids@.take(self.ids@.len() as int) =~= self.ids@);
+                    }
+                    (NodeOrToken::Node(node), Some(found))
+                }
+            }
+            None => {
+                let node = make_node(kind, &mut self.children, first);
+                proof! {
+                    lemma_children_views(
+                        old(self).children@,
+                        plain.children,
+                        old(self).ids@,
+                        first as int,
+                    );
+                    assert(self.ids@.take(self.ids@.len() as int) =~= self.ids@);
+                }
+                (NodeOrToken::Node(node), None)
+            }
+        }
+    }
+
+    /// The finished tree: its one root node, or `None` when the starts and
+    /// finishes did not leave exactly one node. It is the plain builder's.
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+        ensures
+            match r {
+                Some(n) => plain_root(run(self.ops())) == Some(node_view(n)) && text(node_view(n))
+                    == token_texts(self.ops()),
+                None => plain_root(run(self.ops())) is None,
+            },
+    )]
+    pub(crate) fn finish(self) -> Option<GreenNode> {
+        proof_decl! { let ghost plain = run(self.ops@); }
+        proof! {
+            lemma_run_texts(self.ops@);
+        }
+        if !self.parents.is_empty() || self.children.len() != 1 {
+            return None;
+        }
+        let mut children = self.children;
+        proof! {
+            assert(element_view(children@[0].0) == plain.children[0]);
+            assert(children@.last() == children@[0]);
+            assert(plain.children =~= seq![plain.children[0]]);
+            lemma_texts_one(plain.children[0]);
+        }
+        match children.pop() {
+            Some((NodeOrToken::Node(node), _)) => Some(node),
+            _ => None,
+        }
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 // rowan's green elements, opaque: what a proof knows of one is its
@@ -64,16 +618,6 @@ pub struct ExGreenToken(GreenToken);
 #[verifier::reject_recursive_types(N)]
 #[verifier::reject_recursive_types(T)]
 pub struct ExNodeOrToken<N, T>(NodeOrToken<N, T>);
-
-/// The most distinct tokens, and separately the most distinct nodes, one
-/// builder interns. An ordinary query, even a large one, repeats a few
-/// hundred names, keywords and punctuation; past this the cache would save
-/// little memory and only grow.
-pub const MAX_INTERNED: usize = 4_096;
-
-/// The most children a node may have to be interned, as in rowan: larger
-/// nodes rarely repeat.
-pub const MAX_INTERNED_CHILDREN: usize = 3;
 
 /// A green element as plain data: a token's kind and text, a node's kind and
 /// children. Two elements with one view are the same tree, shared or not.
@@ -98,16 +642,6 @@ pub open spec fn element_view(e: NodeOrToken<GreenNode, GreenToken>) -> Green {
         NodeOrToken::Node(n) => node_view(n),
         NodeOrToken::Token(t) => token_view(t),
     }
-}
-
-/// rowan's `GreenToken::new`. Trusted (docs/internal/proofs.md): the token
-/// has the kind and text it is made with.
-#[verifier::external_body]
-fn new_token(kind: SyntaxKind, text: &str) -> (r: GreenToken)
-    ensures
-        token_view(r) == (Green::Token { kind: kind.0, text: text@ }),
-{
-    GreenToken::new(kind, text)
 }
 
 /// One call a builder takes: what [`build`](crate::build) feeds it.
@@ -373,17 +907,6 @@ type TokenKey<'a> = (SyntaxKind, &'a str);
 /// builder's life, so equal keys are equal nodes.
 type NodeKey = (SyntaxKind, usize, [u32; MAX_INTERNED_CHILDREN]);
 
-/// A hash table with foldhash's per-map seed (ADR 0014 §5b): a map, as
-/// [`intern_token`] and [`intern_node`] state. Trusted
-/// (docs/internal/proofs.md): `std::collections::HashMap` stores and finds
-/// keys by `Eq`, which is structural for these keys.
-#[verifier::external_body]
-#[verifier::reject_recursive_types(K)]
-#[verifier::reject_recursive_types(V)]
-pub(crate) struct Table<K, V> {
-    map: foldhash::HashMap<K, V>,
-}
-
 /// What a [`Table`] holds.
 pub(crate) uninterp spec fn table_view<K, V>(t: &Table<K, V>) -> Map<K, V>;
 
@@ -393,134 +916,6 @@ impl<K, V> View for Table<K, V> {
     closed spec fn view(&self) -> Map<K, V> {
         table_view(self)
     }
-}
-
-impl<K: std::hash::Hash + Eq, V> Table<K, V> {
-    /// An empty table sized for `capacity` entries.
-    #[verifier::external_body]
-    fn with_capacity(capacity: usize) -> (r: Self)
-        ensures
-            r@ == Map::<K, V>::empty(),
-    {
-        Self {
-            map: foldhash::HashMap::with_capacity_and_hasher(
-                capacity,
-                foldhash::fast::RandomState::default(),
-            ),
-        }
-    }
-
-    /// How many entries the table holds.
-    #[verifier::external_body]
-    fn len(&self) -> (r: usize)
-        ensures
-            r == self@.len(),
-    {
-        self.map.len()
-    }
-}
-
-/// The token interned under `kind` and `text`, and its id: the one the
-/// table holds, or else a new token, stored under `id`. One lookup, with the
-/// key hashed once (the entry API).
-#[verifier::external_body]
-fn intern_token<'a>(
-    tokens: &mut Table<TokenKey<'a>, (GreenToken, u32)>,
-    kind: SyntaxKind,
-    text: &'a str,
-    id: u32,
-) -> (r: (GreenToken, u32, bool))
-    ensures
-        old(tokens)@.contains_key((kind, text)) ==> {
-            &&& !r.2
-            &&& final(tokens)@ == old(tokens)@
-            &&& token_view(r.0) == token_view(old(tokens)@[(kind, text)].0)
-            &&& r.1 == old(tokens)@[(kind, text)].1
-        },
-        !old(tokens)@.contains_key((kind, text)) ==> {
-            &&& r.2
-            &&& r.1 == id
-            &&& token_view(r.0) == (Green::Token { kind: kind.0, text: text@ })
-            &&& final(tokens)@ == old(tokens)@.insert((kind, text), final(tokens)@[(kind, text)])
-            &&& final(tokens)@[(kind, text)].1 == id
-            &&& token_view(final(tokens)@[(kind, text)].0) == token_view(r.0)
-        },
-{
-    match tokens.map.entry((kind, text)) {
-        Entry::Occupied(entry) => {
-            let (token, id) = entry.get();
-            (token.clone(), *id, false)
-        },
-        Entry::Vacant(entry) => {
-            let token = GreenToken::new(kind, text);
-            entry.insert((token.clone(), id));
-            (token, id, true)
-        },
-    }
-}
-
-/// The node interned under `key`, and its id: the one the table holds (the
-/// children from `first` are dropped), or else a new node of `kind` made of
-/// them, stored under `id`. One lookup, with the key hashed once.
-#[verifier::external_body]
-fn intern_node(
-    nodes: &mut Table<NodeKey, (GreenNode, u32)>,
-    key: NodeKey,
-    kind: SyntaxKind,
-    children: &mut Vec<Child>,
-    first: usize,
-    id: u32,
-) -> (r: (GreenNode, u32, bool))
-    requires
-        first <= old(children).len(),
-    ensures
-        final(children)@ == old(children)@.take(first as int),
-        old(nodes)@.contains_key(key) ==> {
-            &&& !r.2
-            &&& final(nodes)@ == old(nodes)@
-            &&& node_view(r.0) == node_view(old(nodes)@[key].0)
-            &&& r.1 == old(nodes)@[key].1
-        },
-        !old(nodes)@.contains_key(key) ==> {
-            &&& r.2
-            &&& r.1 == id
-            &&& node_view(r.0) == (Green::Node {
-                kind: kind.0,
-                children: old(children)@.skip(first as int).map_values(
-                    |c: Child| element_view(c.0),
-                ),
-            })
-            &&& final(nodes)@ == old(nodes)@.insert(key, final(nodes)@[key])
-            &&& final(nodes)@[key].1 == id
-            &&& node_view(final(nodes)@[key].0) == node_view(r.0)
-        },
-{
-    match nodes.map.entry(key) {
-        Entry::Occupied(entry) => {
-            children.truncate(first);
-            let (node, id) = entry.get();
-            (node.clone(), *id, false)
-        },
-        Entry::Vacant(entry) => {
-            let node = GreenNode::new(kind, children.drain(first..).map(|(c, _)| c));
-            entry.insert((node.clone(), id));
-            (node, id, true)
-        },
-    }
-}
-
-#[verifier::external_body]
-fn make_node(kind: SyntaxKind, children: &mut Vec<Child>, first: usize) -> (r: GreenNode)
-    requires
-        first <= old(children).len(),
-    ensures
-        final(children)@ == old(children)@.take(first as int),
-        node_view(r) == (Green::Node {
-            kind: kind.0,
-            children: old(children)@.skip(first as int).map_values(|c: Child| element_view(c.0)),
-        }),
-{
-    GreenNode::new(kind, children.drain(first..).map(|(c, _)| c))
 }
 
 /// The node of `kind` whose `n` children are the elements `key` names in
@@ -566,8 +961,8 @@ pub open spec fn tables_ok<'a>(
 pub open spec fn children_match(children: Seq<Child>, plain: Seq<Green>, ids: Seq<Green>) -> bool {
     &&& children.len() == plain.len()
     &&& forall|i: int|
-        0 <= i < children.len() ==> #[trigger] element_view(children[i].0) == plain[i]
-            && (children[i].0 is Node) == (plain[i] is Node)
+        0 <= i < children.len() ==> #[trigger] element_view(children[i].0) == plain[i] && (
+        children[i].0 is Node) == (plain[i] is Node)
     &&& forall|i: int|
         0 <= i < children.len() && (#[trigger] children[i]).1 is Some ==> {
             let id = children[i].1->Some_0;
@@ -582,11 +977,10 @@ proof fn lemma_children_grow(children: Seq<Child>, plain: Seq<Green>, ids: Seq<G
     ensures
         children_match(children, plain, ids.push(g)),
 {
-    assert forall|i: int|
-        0 <= i < children.len() && (#[trigger] children[i]).1 is Some implies {
-            let id = children[i].1->Some_0;
-            id < ids.push(g).len() && ids.push(g)[id as int] == plain[i]
-        } by {}
+    assert forall|i: int| 0 <= i < children.len() && (#[trigger] children[i]).1 is Some implies {
+        let id = children[i].1->Some_0;
+        id < ids.push(g).len() && ids.push(g)[id as int] == plain[i]
+    } by {}
 }
 
 /// A new id leaves every entry naming what it did.
@@ -639,9 +1033,7 @@ proof fn lemma_key_names_children(
         0 <= first <= children.len(),
         children.len() - first <= MAX_INTERNED_CHILDREN,
         forall|m: int|
-            0 <= m < children.len() - first ==> (#[trigger] children[first + m]).1 == Some(
-                key[m],
-            ),
+            0 <= m < children.len() - first ==> (#[trigger] children[first + m]).1 == Some(key[m]),
     ensures
         forall|j: int| 0 <= j < children.len() - first ==> #[trigger] key[j] < ids.len(),
         node_of(kind, (children.len() - first) as nat, key, ids) == (Green::Node {
@@ -668,28 +1060,10 @@ proof fn lemma_children_views(children: Seq<Child>, plain: Seq<Green>, ids: Seq<
     assert(children.skip(first).map_values(|c: Child| element_view(c.0)) =~= plain.skip(first));
 }
 
-/// Builds one green tree.
-#[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: only the proofs read it"))]
-pub(crate) struct Builder<'a> {
-    /// Each open node's kind and its first child in `children`.
-    parents: Vec<(SyntaxKind, usize)>,
-    children: Vec<Child>,
-    /// The interned tokens, and their ids.
-    tokens: Table<TokenKey<'a>, (GreenToken, u32)>,
-    /// The interned nodes, and their ids.
-    nodes: Table<NodeKey, (GreenNode, u32)>,
-    /// The id the next element interned takes.
-    next_id: u32,
-    /// The calls so far.
-    ops: Ghost<Seq<Op>>,
-    /// What each id names.
-    ids: Ghost<Seq<Green>>,
-    /// Lookups in the tables so far.
-    lookups: Ghost<nat>,
-    /// The entries those lookups could walk: the size of the table at each.
-    probes: Ghost<nat>,
-}
-
+#[expect(
+    clippy::elidable_lifetime_names,
+    reason = "the type invariant of Verus matches the impl's generics"
+)]
 impl<'a> Builder<'a> {
     /// The calls so far.
     pub closed spec fn ops(&self) -> Seq<Op> {
@@ -747,377 +1121,6 @@ impl<'a> Builder<'a> {
         &&& children_match(self.children@, plain.children, self.ids@)
         &&& self.wf_tables()
         &&& self.lookups@ <= self.ops@.len()
-    }
-
-    /// A builder for a tree of about `tokens` tokens: each cache is sized
-    /// for that many entries, up to [`MAX_INTERNED`], so it never grows.
-    pub(crate) fn new(tokens: usize) -> (r: Self)
-        ensures
-            r.wf(),
-            r.ops() == Seq::<Op>::empty(),
-            r.lookups() == 0,
-    {
-        let capacity = if tokens < MAX_INTERNED {
-            tokens
-        } else {
-            MAX_INTERNED
-        };
-        let b = Self {
-            parents: Vec::new(),
-            children: Vec::new(),
-            tokens: Table::with_capacity(capacity),
-            nodes: Table::with_capacity(capacity),
-            next_id: 0,
-            ops: Ghost(Seq::empty()),
-            ids: Ghost(Seq::empty()),
-            lookups: Ghost(0),
-            probes: Ghost(0),
-        };
-        proof {
-            assert(b.tokens@.dom() =~= Set::empty());
-            assert(b.nodes@.dom() =~= Set::empty());
-        }
-        b
-    }
-
-    /// Adds a token to the open node. A full table is not consulted.
-    pub(crate) fn token(&mut self, kind: SyntaxKind, text: &'a str)
-        requires
-            old(self).wf(),
-        ensures
-            final(self).wf(),
-            final(self).ops() == old(self).ops().push(Op::Token { kind: kind.0, text: text@ }),
-            token_texts(final(self).ops()) == token_texts(old(self).ops()) + text@,
-            run(final(self).ops()) == step(
-                run(old(self).ops()),
-                Op::Token { kind: kind.0, text: text@ },
-            ),
-            old(self).interned_tokens() >= MAX_INTERNED ==> final(self).lookups() == old(
-                self,
-            ).lookups(),
-            final(self).interned_nodes() == old(self).interned_nodes(),
-    {
-        let ghost plain = run(self.ops@);
-        let ghost g = Green::Token { kind: kind.0, text: text@ };
-        let child = if self.tokens.len() >= MAX_INTERNED {
-            (new_token(kind, text), None)
-        } else {
-            proof {
-                self.probes@ = self.probes@ + self.tokens@.len();
-                self.lookups@ = self.lookups@ + 1;
-            }
-            let id = self.next_id;
-            let (token, found, interned) = intern_token(&mut self.tokens, kind, text, id);
-            if interned {
-                self.next_id = id + 1;
-                proof {
-                    let ids0 = old(self).ids@;
-                    let stored = self.tokens@[(kind, text)];
-                    lemma_children_grow(self.children@, plain.children, ids0, g);
-                    lemma_tables_grow(old(self).tokens@, self.nodes@, ids0, g);
-                    self.ids@ = ids0.push(g);
-                    assert(self.ids@.take(ids0.len() as int) =~= ids0);
-                    assert(token_entry_ok((kind, text), stored, self.ids@));
-                    assert(self.tokens@.dom() =~= old(self).tokens@.dom().insert((kind, text)));
-                };
-            }
-            (token, Some(found))
-        };
-        self.children.push((NodeOrToken::Token(child.0), child.1));
-        proof {
-            self.ops@ = self.ops@.push(Op::Token { kind: kind.0, text: text@ });
-            assert(self.ops@.drop_last() =~= old(self).ops@);
-            assert(run(self.ops@).children =~= plain.children.push(g));
-            lemma_token_texts_push(old(self).ops@, Op::Token { kind: kind.0, text: text@ });
-            lemma_run_push(old(self).ops@, Op::Token { kind: kind.0, text: text@ });
-        };
-    }
-
-    /// Opens a node.
-    pub(crate) fn start_node(&mut self, kind: SyntaxKind)
-        requires
-            old(self).wf(),
-        ensures
-            final(self).wf(),
-            final(self).ops() == old(self).ops().push(Op::Start { kind: kind.0 }),
-            token_texts(final(self).ops()) == token_texts(old(self).ops()),
-            run(final(self).ops()) == step(run(old(self).ops()), Op::Start { kind: kind.0 }),
-            final(self).open_nodes() == old(self).open_nodes() + 1,
-            final(self).lookups() == old(self).lookups(),
-    {
-        self.parents.push((kind, self.children.len()));
-        proof {
-            self.ops@ = self.ops@.push(Op::Start { kind: kind.0 });
-            assert(self.ops@.drop_last() =~= old(self).ops@);
-            lemma_token_texts_push(old(self).ops@, Op::Start { kind: kind.0 });
-            lemma_run_push(old(self).ops@, Op::Start { kind: kind.0 });
-        };
-    }
-
-    /// With no node open, opens one of `kind` around every element built so
-    /// far: it becomes the root (rowan's `start_node_at` a checkpoint at the
-    /// start).
-    pub(crate) fn wrap(&mut self, kind: SyntaxKind)
-        requires
-            old(self).wf(),
-            run(old(self).ops()).parents.len() == 0,
-        ensures
-            final(self).wf(),
-            final(self).ops() == old(self).ops().push(Op::Wrap { kind: kind.0 }),
-            token_texts(final(self).ops()) == token_texts(old(self).ops()),
-            run(final(self).ops()) == step(run(old(self).ops()), Op::Wrap { kind: kind.0 }),
-            final(self).open_nodes() == 1,
-            final(self).lookups() == old(self).lookups(),
-    {
-        self.parents.push((kind, 0));
-        proof {
-            self.ops@ = self.ops@.push(Op::Wrap { kind: kind.0 });
-            assert(self.ops@.drop_last() =~= old(self).ops@);
-            lemma_token_texts_push(old(self).ops@, Op::Wrap { kind: kind.0 });
-            lemma_run_push(old(self).ops@, Op::Wrap { kind: kind.0 });
-        };
-    }
-
-    /// Closes the open node. With none open it does nothing, as the plain
-    /// builder does (`step`): `replay` opens and closes nodes in pairs, and
-    /// a stray close leaves the tree the plain builder's, with no panic.
-    pub(crate) fn finish_node(&mut self)
-        requires
-            old(self).wf(),
-        ensures
-            final(self).wf(),
-            final(self).ops() == old(self).ops().push(Op::Finish),
-            token_texts(final(self).ops()) == token_texts(old(self).ops()),
-            run(final(self).ops()) == step(run(old(self).ops()), Op::Finish),
-            old(self).interned_nodes() >= MAX_INTERNED ==> final(self).lookups() == old(
-                self,
-            ).lookups(),
-            final(self).interned_tokens() == old(self).interned_tokens(),
-    {
-        if self.parents.is_empty() {
-            proof {
-                self.ops@ = self.ops@.push(Op::Finish);
-                assert(self.ops@.drop_last() =~= old(self).ops@);
-                lemma_token_texts_push(old(self).ops@, Op::Finish);
-                lemma_run_push(old(self).ops@, Op::Finish);
-            }
-            return;
-        }
-        self.close_node();
-        proof {
-            lemma_token_texts_push(old(self).ops@, Op::Finish);
-            lemma_run_push(old(self).ops@, Op::Finish);
-        };
-    }
-
-    /// Closes the open node, one that is open ([`Builder::finish_node`]
-    /// checks).
-    fn close_node(&mut self)
-        requires
-            old(self).wf(),
-            old(self).open_nodes() > 0,
-        ensures
-            final(self).wf(),
-            final(self).ops() == old(self).ops().push(Op::Finish),
-            final(self).open_nodes() + 1 == old(self).open_nodes(),
-            old(self).interned_nodes() >= MAX_INTERNED ==> final(self).lookups() == old(
-                self,
-            ).lookups(),
-            final(self).interned_tokens() == old(self).interned_tokens(),
-    {
-        let ghost plain = run(self.ops@);
-        let last = self.parents.len() - 1;
-        let kind = self.parents[last].0;
-        let first = self.parents[last].1;
-        proof {
-            assert(self.parents@[last as int].1 == plain.parents[last as int].1);
-        }
-        let child = self.node(kind, first);
-        self.parents.pop();
-        self.children.push(child);
-        proof {
-            self.ops@ = self.ops@.push(Op::Finish);
-            assert(self.ops@.drop_last() =~= old(self).ops@);
-            let p = run(self.ops@);
-            assert(p.parents =~= plain.parents.drop_last());
-            assert(p.children =~= plain.children.take(first as int).push(
-                Green::Node { kind: kind.0, children: plain.children.skip(first as int) },
-            ));
-            assert(self.parents@ =~= old(self).parents@.drop_last());
-        };
-    }
-
-    /// The intern ids of the children from `first` on, when each has one and
-    /// there are at most [`MAX_INTERNED_CHILDREN`]: a node's key.
-    fn child_ids(&self, first: usize) -> (r: Option<[u32; MAX_INTERNED_CHILDREN]>)
-        requires
-            first <= self.children@.len(),
-        ensures
-            r matches Some(ids) ==> {
-                &&& self.children@.len() - first <= MAX_INTERNED_CHILDREN
-                &&& forall|m: int|
-                    0 <= m < self.children@.len() - first ==> (#[trigger] self.children@[first
-                        + m]).1 == Some(ids[m])
-                &&& forall|m: int|
-                    self.children@.len() - first <= m < MAX_INTERNED_CHILDREN ==> #[trigger] ids[m]
-                        == 0
-            },
-    {
-        let n = self.children.len() - first;
-        if n > MAX_INTERNED_CHILDREN {
-            return None;
-        }
-        let mut ids = [0u32; MAX_INTERNED_CHILDREN];
-        let mut j = 0;
-        while j < n
-            invariant
-                first <= self.children@.len() <= usize::MAX,
-                n == self.children@.len() - first,
-                n <= MAX_INTERNED_CHILDREN,
-                0 <= j <= n,
-                forall|m: int|
-                    0 <= m < j ==> (#[trigger] self.children@[first + m]).1 == Some(ids[m]),
-                forall|m: int| j <= m < MAX_INTERNED_CHILDREN ==> #[trigger] ids[m] == 0,
-            decreases n - j,
-        {
-            ids[j] = self.children[first + j].1?;
-            j += 1;
-        }
-        Some(ids)
-    }
-
-    /// Builds the node of `kind` from the children from `first` on,
-    /// interning it when it may be. The children go into the node.
-    fn node(&mut self, kind: SyntaxKind, first: usize) -> (r: Child)
-        requires
-            old(self).wf(),
-            first <= old(self).children@.len(),
-        ensures
-            final(self).ops == old(self).ops,
-            final(self).parents == old(self).parents,
-            final(self).children@ == old(self).children@.take(first as int),
-            element_view(r.0) == (Green::Node {
-                kind: kind.0,
-                children: run(old(self).ops@).children.skip(first as int),
-            }),
-            r.0 is Node,
-            final(self).wf_tables(),
-            final(self).ids@.take(old(self).ids@.len() as int) == old(self).ids@,
-            final(self).ids@.len() >= old(self).ids@.len(),
-            r.1 matches Some(id) ==> id < final(self).ids@.len() && final(self).ids@[id as int]
-                == element_view(r.0),
-            final(self).lookups@ <= old(self).lookups@ + 1,
-            old(self).nodes@.len() >= MAX_INTERNED ==> final(self).lookups@ == old(self).lookups@,
-            final(self).tokens@ == old(self).tokens@,
-    {
-        let ghost plain = run(self.ops@);
-        let ghost kids = plain.children.skip(first as int);
-        let key_ids = if self.nodes.len() < MAX_INTERNED {
-            self.child_ids(first)
-        } else {
-            None
-        };
-        match key_ids {
-            Some(ids) => {
-                let n = self.children.len() - first;
-                proof {
-                    lemma_key_names_children(
-                        self.children@,
-                        plain.children,
-                        self.ids@,
-                        kind.0,
-                        first as int,
-                        ids,
-                    );
-                    self.probes@ = self.probes@ + self.nodes@.len();
-                    self.lookups@ = self.lookups@ + 1;
-                }
-                let key = (kind, n, ids);
-                let id = self.next_id;
-                let (node, found, interned) = intern_node(
-                    &mut self.nodes,
-                    key,
-                    kind,
-                    &mut self.children,
-                    first,
-                    id,
-                );
-                if interned {
-                    self.next_id = id + 1;
-                    proof {
-                        let ids0 = old(self).ids@;
-                        let g = node_view(node);
-                        lemma_children_views(
-                            old(self).children@,
-                            plain.children,
-                            ids0,
-                            first as int,
-                        );
-                        lemma_tables_grow(self.tokens@, old(self).nodes@, ids0, g);
-                        self.ids@ = ids0.push(g);
-                        assert(self.ids@.take(ids0.len() as int) =~= ids0);
-                        let ids1 = self.ids@;
-                        assert(Seq::new(n as nat, |m: int| ids1[ids[m] as int]) =~= Seq::new(
-                            n as nat,
-                            |m: int| ids0[ids[m] as int],
-                        ));
-                        assert(node_entry_ok(key, self.nodes@[key], self.ids@));
-                        assert(self.nodes@.dom() =~= old(self).nodes@.dom().insert(key));
-                    }
-                    (NodeOrToken::Node(node), Some(id))
-                } else {
-                    proof {
-                        assert(self.ids@.take(self.ids@.len() as int) =~= self.ids@);
-                    }
-                    (NodeOrToken::Node(node), Some(found))
-                }
-            },
-            None => {
-                let node = make_node(kind, &mut self.children, first);
-                proof {
-                    lemma_children_views(
-                        old(self).children@,
-                        plain.children,
-                        old(self).ids@,
-                        first as int,
-                    );
-                    assert(self.ids@.take(self.ids@.len() as int) =~= self.ids@);
-                }
-                (NodeOrToken::Node(node), None)
-            },
-        }
-    }
-
-    /// The finished tree: its one root node, or `None` when the starts and
-    /// finishes did not leave exactly one node. It is the plain builder's.
-    pub(crate) fn finish(self) -> (r: Option<GreenNode>)
-        requires
-            self.wf(),
-        ensures
-            match r {
-                Some(n) => plain_root(run(self.ops())) == Some(node_view(n)) && text(node_view(n))
-                    == token_texts(self.ops()),
-                None => plain_root(run(self.ops())) is None,
-            },
-    {
-        let ghost plain = run(self.ops@);
-        proof {
-            lemma_run_texts(self.ops@);
-        }
-        if !self.parents.is_empty() || self.children.len() != 1 {
-            return None;
-        }
-        let mut children = self.children;
-        proof {
-            assert(element_view(children@[0].0) == plain.children[0]);
-            assert(children@.last() == children@[0]);
-            assert(plain.children =~= seq![plain.children[0]]);
-            lemma_texts_one(plain.children[0]);
-        }
-        match children.pop() {
-            Some((NodeOrToken::Node(node), _)) => Some(node),
-            _ => None,
-        }
     }
 }
 

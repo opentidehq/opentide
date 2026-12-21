@@ -1,4 +1,6 @@
 //! The parser's one finding: `sigma_parse_error`, the first syntax error of a file.
+//!
+//! Verus: out of scope (rule 2): the wording of the one parse finding
 
 use crate::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};

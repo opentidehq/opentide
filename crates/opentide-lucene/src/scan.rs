@@ -34,6 +34,671 @@ use vstd::utf8::{
     is_char_boundary_start_end_of_seq,
 };
 
+/// The white space character at `i` (`i < len`): its length, 0 for none, and
+/// the bytes read.
+#[verus_spec(r =>
+    with
+        -> r_ghost: Ghost<int>
+    requires
+        i < b@.len(),
+    ensures
+        r as int == ws_len(b@, i as int),
+        r_ghost@ <= 3,
+        r > 0 ==> r_ghost@ <= r,
+        i + r <= b@.len(),
+)]
+fn ws_len_at(b: &[u8], i: usize) -> usize {
+    let c = b[i];
+    if c == 0x20 || c == 0x09 || c == 0x0D || c == 0x0A {
+        proof_with! { |= Ghost(1) }
+        1
+    } else if c == 0xE3 {
+        if b.len() - i >= 3 && b[i + 1] == 0x80 && b[i + 2] == 0x80 {
+            proof_with! { |= Ghost(3) }
+            3
+        } else {
+            proof_with! { |= Ghost(3) }
+            0
+        }
+    } else {
+        proof_with! { |= Ghost(1) }
+        0
+    }
+}
+
+/// The end of the run of white space from `pos`, a char boundary, and the
+/// bytes read: those it takes and at most three more.
+#[verus_spec(r =>
+    with
+        -> r_ghost: Ghost<int>
+    requires
+        pos <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), pos as int),
+    ensures
+        pos <= r <= text.spec_bytes().len(),
+        r as int == ws_run(text.spec_bytes(), pos as int),
+        r_ghost@ <= r - pos + 3,
+        is_char_boundary(text.spec_bytes(), r as int),
+)]
+pub fn ws_end(text: &str, pos: usize) -> usize {
+    let b = text.as_bytes();
+    let len = b.len();
+    proof! {
+        encode_utf8_valid_utf8(text@);
+    }
+    let mut i = pos;
+    proof_decl! { let ghost mut reads: int = 0; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            pos <= i <= len,
+            len == b@.len(),
+            b@ == text.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            is_char_boundary(b@, i as int),
+            ws_run(b@, i as int) == ws_run(b@, pos as int),
+            reads <= i - pos,
+        decreases len - i,
+    ))]
+    while i < len {
+        proof_with! { => Ghost(cost) }
+        let n = ws_len_at(b, i);
+        if n == 0 {
+            return {
+                proof_decl! { let ghost ghost_out = reads + cost; }
+                proof_with! { |= Ghost(ghost_out) }
+                i
+            };
+        }
+        proof! {
+            reads = reads + cost;
+            if n == 1 {
+                lemma_ascii_char(b@, i as int);
+            } else {
+                lemma_char_end(b@, i as int);
+            }
+        }
+        i += n;
+    }
+    proof! {
+        is_char_boundary_start_end_of_seq(text.spec_bytes());
+    }
+    proof_with! { |= Ghost(reads) }
+    i
+}
+
+/// The end of the run of spaces from `pos`, and the bytes read: one for each
+/// byte taken and the one after.
+#[verus_spec(r =>
+    with
+        -> r_ghost: Ghost<int>
+    requires
+        pos <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), pos as int),
+    ensures
+        pos <= r <= text.spec_bytes().len(),
+        r as int == sp_run(text.spec_bytes(), pos as int),
+        r_ghost@ <= r - pos + 1,
+        is_char_boundary(text.spec_bytes(), r as int),
+)]
+pub fn sp_end(text: &str, pos: usize) -> usize {
+    let b = text.as_bytes();
+    let len = b.len();
+    proof! {
+        encode_utf8_valid_utf8(text@);
+        is_char_boundary_start_end_of_seq(text.spec_bytes());
+    }
+    let mut i = pos;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            pos <= i <= len,
+            len == b@.len(),
+            b@ == text.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            is_char_boundary(b@, i as int),
+            sp_run(b@, i as int) == sp_run(b@, pos as int),
+        decreases len - i,
+    ))]
+    while i < len {
+        if b[i] != 0x20 {
+            return {
+                proof_decl! { let ghost ghost_out = (i - pos + 1) as int; }
+                proof_with! { |= Ghost(ghost_out) }
+                i
+            };
+        }
+        proof! {
+            lemma_ascii_char(b@, i as int);
+        }
+        i += 1;
+    }
+    proof_decl! { let ghost ghost_out = (i - pos) as int; }
+    proof_with! { |= Ghost(ghost_out) }
+    i
+}
+
+/// The end of the term run from `start`, whether it holds an unescaped `*` or
+/// `?`, and the bytes read: at most three for each byte taken, and three more.
+/// The end is a char boundary: the run stops at an ASCII byte, a `\` that
+/// ends the text, the lead of U+3000, or the end.
+#[expect(
+    clippy::too_many_lines,
+    reason = "a proved function: its contract and loop invariants are most of its lines"
+)]
+#[verus_spec(r =>
+    with
+        -> r_ghost: Ghost<int>
+    requires
+        start <= text.spec_bytes().len(),
+    ensures
+        start <= r.0 <= text.spec_bytes().len(),
+        r.0 as int == term_go(text.spec_bytes(), start as int, sign, wild_stops, start as int),
+        r_ghost@ <= 3 * (r.0 - start) + 3,
+        is_char_boundary(text.spec_bytes(), r.0 as int),
+)]
+pub fn term_end(text: &str, start: usize, sign: bool, wild_stops: bool) -> (usize, bool) {
+    let b = text.as_bytes();
+    let len = b.len();
+    proof! {
+        encode_utf8_valid_utf8(text@);
+        is_char_boundary_start_end_of_seq(text.spec_bytes());
+    }
+    let mut i = start;
+    let mut wild = false;
+    proof_decl! { let ghost mut reads: int = 0; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start <= i <= len,
+            len == b@.len(),
+            b@ == text.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            is_char_boundary(b@, len as int),
+            term_go(b@, start as int, sign, wild_stops, i as int) == term_go(
+                b@,
+                start as int,
+                sign,
+                wild_stops,
+                start as int,
+            ),
+            reads <= 3 * (i - start),
+        decreases len - i,
+    ))]
+    while i < len {
+        let c = b[i];
+        if c == 0x5C {
+            proof! {
+                lemma_ascii_char(b@, i as int);
+                reads = reads + 1;
+            }
+            if len - i < 2 {
+                return {
+                    proof_with! { |= Ghost(reads) }
+                    (i, wild)
+                };
+            }
+            i += 2;
+            proof! {
+                reads = reads + 1;
+            }
+            continue;
+        }
+        if c == 0x2A || c == 0x3F {
+            proof! {
+                lemma_ascii_char(b@, i as int);
+                reads = reads + 1;
+            }
+            if wild_stops {
+                return {
+                    proof_with! { |= Ghost(reads) }
+                    (i, wild)
+                };
+            }
+            wild = true;
+            i += 1;
+            proof! {
+                reads = reads + 2;
+            }
+            continue;
+        }
+        let ascii_stop = c == 0x20
+            || c == 0x09
+            || c == 0x0D
+            || c == 0x0A
+            || c == 0x21
+            || c == 0x28
+            || c == 0x29
+            || c == 0x3A
+            || c == 0x5E
+            || c == 0x5B
+            || c == 0x5D
+            || c == 0x22
+            || c == 0x7B
+            || c == 0x7D
+            || c == 0x7E
+            || c == 0x2F;
+        let sign_stop = sign && i == start && (c == 0x2B || c == 0x2D);
+        if ascii_stop || sign_stop {
+            proof! {
+                lemma_ascii_char(b@, i as int);
+                reads = reads + 1;
+            }
+            return {
+                proof_with! { |= Ghost(reads) }
+                (i, wild)
+            };
+        }
+        if c == 0xE3 && len - i >= 3 && b[i + 1] == 0x80 && b[i + 2] == 0x80 {
+            proof! {
+                reads = reads + 3;
+                is_char_boundary_iff_not_is_continuation_byte(b@, i as int);
+            }
+            return {
+                proof_with! { |= Ghost(reads) }
+                (i, wild)
+            };
+        }
+        i += 1;
+        proof! {
+            reads = reads + 3;
+        };
+    }
+    proof_with! { |= Ghost(reads) }
+    (i, wild)
+}
+
+/// Whether `c` is an ASCII digit.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads comparisons, not ranges"
+)]
+#[verus_spec(r => ensures r == is_digit(c))]
+fn digit(c: u8) -> bool {
+    0x30 <= c && c <= 0x39
+}
+
+/// The end of the run of digits from `from`, and the bytes read.
+#[verus_spec(r =>
+    with
+        -> r_ghost: Ghost<int>
+    requires
+        from <= b@.len(),
+    ensures
+        from <= r <= b@.len(),
+        r as int == dig_end(b@, from as int),
+        r_ghost@ <= r - from + 1,
+        forall|k: int| from <= k < r ==> is_digit(b@[k]),
+)]
+fn digits_end(b: &[u8], from: usize) -> usize {
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= b@.len(),
+            dig_end(b@, i as int) == dig_end(b@, from as int),
+            forall|k: int| from <= k < i ==> is_digit(b@[k]),
+        decreases b@.len() - i,
+    ))]
+    while i < b.len() {
+        if !digit(b[i]) {
+            return {
+                proof_decl! { let ghost ghost_out = (i - from + 1) as int; }
+                proof_with! { |= Ghost(ghost_out) }
+                i
+            };
+        }
+        i += 1;
+    }
+    proof_decl! { let ghost ghost_out = (i - from) as int; }
+    proof_with! { |= Ghost(ghost_out) }
+    i
+}
+
+/// The end of the boost at `pos` (a `^`), and the bytes read: at most the bytes
+/// it takes and three more.
+#[verus_spec(r =>
+    with
+        -> r_ghost: Ghost<int>
+    requires
+        pos < text.spec_bytes().len(),
+    ensures
+        match r {
+            Some(e) => boost_ref(text.spec_bytes(), pos as int) == Some(e as int) && pos < e
+                <= text.spec_bytes().len() && is_char_boundary(text.spec_bytes(), e as int),
+            None => boost_ref(text.spec_bytes(), pos as int) is None,
+        },
+        r_ghost@ <= (match r {
+            Some(e) => e - pos,
+            None => 1,
+        }) + 3,
+)]
+pub fn boost_end(text: &str, pos: usize) -> Option<usize> {
+    let b = text.as_bytes();
+    let len = b.len();
+    proof! {
+        encode_utf8_valid_utf8(text@);
+    }
+    proof_with! { => Ghost(c1) }
+    let e1 = digits_end(b, pos + 1);
+    if e1 == pos + 1 {
+        return {
+            proof_decl! { let ghost ghost_out = c1 + 1; }
+            proof_with! { |= Ghost(ghost_out) }
+            None
+        };
+    }
+    proof! {
+        assert(is_digit(b@[e1 as int - 1]));
+        lemma_ascii_char(b@, e1 as int - 1);
+    }
+    if e1 < len && b[e1] == 0x2E {
+        proof_with! { => Ghost(c2) }
+        let e2 = digits_end(b, e1 + 1);
+        if e2 > e1 + 1 {
+            proof! {
+                assert(is_digit(b@[e2 as int - 1]));
+                lemma_ascii_char(b@, e2 as int - 1);
+            }
+            return {
+                proof_decl! { let ghost ghost_out = 1 + c1 + 1 + c2; }
+                proof_with! { |= Ghost(ghost_out) }
+                Some(e2)
+            };
+        }
+        return {
+            proof_decl! { let ghost ghost_out = 1 + c1 + 1 + c2; }
+            proof_with! { |= Ghost(ghost_out) }
+            Some(e1)
+        };
+    }
+    proof_decl! { let ghost ghost_out = 1 + c1 + 1; }
+    proof_with! { |= Ghost(ghost_out) }
+    Some(e1)
+}
+
+/// The end of the bound that starts at `pos`, and the bytes read: one for each
+/// byte it takes.
+#[verus_spec(r =>
+    with
+        -> r_ghost: Ghost<int>
+    requires
+        pos < text.spec_bytes().len(),
+    ensures
+        pos < r <= text.spec_bytes().len(),
+        r as int == range_ref(text.spec_bytes(), pos as int),
+        r_ghost@ <= r - pos,
+        is_char_boundary(text.spec_bytes(), r as int),
+)]
+pub fn range_end(text: &str, pos: usize) -> usize {
+    let b = text.as_bytes();
+    let len = b.len();
+    proof! {
+        encode_utf8_valid_utf8(text@);
+        is_char_boundary_start_end_of_seq(text.spec_bytes());
+    }
+    if b[pos] == 0x20 || b[pos] == 0x5D || b[pos] == 0x7D {
+        proof! {
+            lemma_ascii_char(b@, pos as int);
+        }
+        return {
+            proof_with! { |= Ghost(1) }
+            pos + 1
+        };
+    }
+    let mut i = pos + 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            pos < i <= len,
+            len == b@.len(),
+            b@ == text.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            !bound_stop(b@[pos as int]),
+            bound_go(b@, i as int) == bound_go(b@, pos as int + 1),
+        decreases len - i,
+    ))]
+    while i < len {
+        if b[i] == 0x20 || b[i] == 0x5D || b[i] == 0x7D {
+            proof! {
+                lemma_ascii_char(b@, i as int);
+            }
+            return {
+                proof_decl! { let ghost ghost_out = (i - pos) as int; }
+                proof_with! { |= Ghost(ghost_out) }
+                i
+            };
+        }
+        i += 1;
+    }
+    proof_decl! { let ghost ghost_out = (i - pos) as int; }
+    proof_with! { |= Ghost(ghost_out) }
+    i
+}
+
+/// What a scan answers: where the phrase ends (after its closing quote), how
+/// many bytes it read, and the memo after it.
+#[verus_verify]
+pub struct Scanned {
+    /// The index after the close, or none.
+    pub end: Option<usize>,
+    /// The bytes the scan read.
+    pub read: usize,
+    /// The memo's `from` after the scan.
+    pub from: usize,
+    /// The memo's `stop` after the scan.
+    pub stop: usize,
+}
+
+/// The scan that stopped at `at`, from `m`: nothing closed, and the memo is
+/// now where it started and where it stopped.
+#[verus_spec(r =>
+    requires
+        m <= at <= len,
+    ensures
+        r.end is None,
+        r.read == at - m,
+        r.from == len - m,
+        r.stop == len - at,
+)]
+fn failed(len: usize, m: usize, at: usize) -> Scanned {
+    Scanned {
+        end: None,
+        read: at - m,
+        from: len - m,
+        stop: len - at,
+    }
+}
+
+/// The scan after the opening `"` that ends at `m`, through the memo.
+/// Unclosed, it reads to where it stopped once and remembers where from and
+/// to: a scan from a quote inside that range reaches the same stop, and
+/// fails too. So `"\"\"\"…` without a closing quote is read once rather than
+/// once per quote.
+#[verus_spec(r =>
+    requires
+        1 <= m <= text.spec_bytes().len(),
+        text.spec_bytes()[m as int - 1] == 0x22u8,
+        memo_ok(text.spec_bytes(), from, stop),
+    ensures
+        memo_ok(text.spec_bytes(), r.from, r.stop),
+        answers(
+            text.spec_bytes().len() as int,
+            m as int,
+            from,
+            stop,
+            r,
+            quote_ref(text.spec_bytes(), m as int),
+        ),
+        r.end matches Some(e) ==> is_char_boundary(text.spec_bytes(), e as int),
+)]
+pub fn phrase_end(text: &str, m: usize, from: usize, stop: usize) -> Scanned {
+    let b = text.as_bytes();
+    let len = b.len();
+    if len - m <= from && len - m > stop {
+        proof! {
+            assert(b@[m as int - 1] == 0x22u8);
+        }
+        return Scanned {
+            end: None,
+            read: 0,
+            from,
+            stop,
+        };
+    }
+    let mut i = m;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            m <= i <= len,
+            len == b@.len(),
+            b@ == text.spec_bytes(),
+            1 <= m,
+            memo_ok(b@, from, stop),
+            !covered(len as int, m as int, from, stop),
+            lq(b@, i as int) == lq(b@, m as int),
+        decreases len - i,
+    ))]
+    while i < len {
+        let byte = b[i];
+        if byte == b'"' {
+            proof! {
+                encode_utf8_valid_utf8(text@);
+                lemma_ascii_char(b@, i as int);
+                assert(lq(b@, i as int) == (true, i as int));
+            }
+            return Scanned {
+                end: Some(i + 1),
+                read: i + 1 - m,
+                from,
+                stop,
+            };
+        }
+        if byte == b'\\' {
+            if i + 1 >= len {
+                proof! {
+                    assert(lq(b@, i as int) == (false, len as int));
+                    lemma_memo(b@, m as int, len as int);
+                }
+                return failed(len, m, len);
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    proof! {
+        assert(lq(b@, i as int) == (false, len as int));
+        lemma_memo(b@, m as int, len as int);
+    }
+    failed(len, m, len)
+}
+
+/// What a regular expression scan answers: whether a plain `/` closed it, the
+/// end of the token (that `/`'s end, or the last `\/` pair's: none for
+/// neither), and the bytes read.
+#[verus_verify]
+pub struct Regexp {
+    /// A plain `/` closed it.
+    pub closed: bool,
+    /// Where the token ends.
+    pub end: Option<usize>,
+    /// The bytes the scan read.
+    pub read: usize,
+}
+
+/// The regular expression scan after the opening `/` that ends at `m`: the
+/// longest match, `/` closing it and `\/` not. It reads each byte once. When
+/// no plain `/` closes it, it has read to the end, and no `/` is left at or
+/// after the end of its token (the last `\/` pair's), or after `m`.
+#[verus_spec(r =>
+    requires
+        1 <= m <= text.spec_bytes().len(),
+        text.spec_bytes()[m as int - 1] == 0x2Fu8,
+    ensures
+        ({
+            let want = rx_go(text.spec_bytes(), m as int, -1);
+            &&& r.closed == want.0
+            &&& match r.end {
+                Some(e) => want.1 == e as int && m <= e <= text.spec_bytes().len()
+                    && is_char_boundary(text.spec_bytes(), e as int),
+                None => !want.0 && want.1 == -1,
+            }
+        }),
+        r.closed ==> r.read == r.end->Some_0 - m,
+        !r.closed ==> r.read == text.spec_bytes().len() - m,
+        !r.closed ==> slash_free(
+            text.spec_bytes(),
+            match r.end {
+                Some(e) => e as int,
+                None => m as int,
+            },
+        ),
+)]
+pub fn regexp_end(text: &str, m: usize) -> Regexp {
+    let b = text.as_bytes();
+    let len = b.len();
+    proof! {
+        encode_utf8_valid_utf8(text@);
+        is_char_boundary_start_end_of_seq(text.spec_bytes());
+    }
+    let mut i = m;
+    let mut cand: Option<usize> = None;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            m <= i <= len,
+            len == b@.len(),
+            b@ == text.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            is_char_boundary(b@, len as int),
+            1 <= m,
+            match cand {
+                Some(c) => m <= c <= i && rx_go(b@, i as int, c as int) == rx_go(
+                    b@,
+                    m as int,
+                    -1,
+                ) && is_char_boundary(b@, c as int) && (forall|k: int|
+                    c <= k < i ==> #[trigger] b@[k] != 0x2Fu8),
+                None => rx_go(b@, i as int, -1) == rx_go(b@, m as int, -1) && (forall|k: int|
+                    m <= k < i ==> #[trigger] b@[k] != 0x2Fu8),
+            },
+        decreases len - i,
+    ))]
+    while i < len {
+        let byte = b[i];
+        if byte == b'/' {
+            proof! {
+                lemma_ascii_char(b@, i as int);
+            }
+            return Regexp {
+                closed: true,
+                end: Some(i + 1),
+                read: i + 1 - m,
+            };
+        }
+        if byte == b'\\' && len - i >= 2 && b[i + 1] == b'/' {
+            proof! {
+                lemma_ascii_char(b@, i as int + 1);
+            }
+            cand = Some(i + 2);
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    proof! {
+        // Every `/` from `cand` on was passed, and a `/` is only passed in a pair.
+        match cand {
+            Some(c) => {
+                assert(slash_free(b@, c as int));
+            },
+            None => {
+                assert(slash_free(b@, m as int));
+            },
+        }
+    }
+    Regexp {
+        closed: false,
+        end: cand,
+        read: len - m,
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// The ASCII white space: space, tab, carriage return, line feed.
@@ -79,121 +744,6 @@ pub open spec fn sp_run(b: Seq<u8>, i: int) -> int
     }
 }
 
-/// The white space character at `i` (`i < len`): its length, 0 for none, and
-/// the bytes read.
-fn ws_len_at(b: &[u8], i: usize) -> (r: (usize, Ghost<int>))
-    requires
-        i < b@.len(),
-    ensures
-        r.0 as int == ws_len(b@, i as int),
-        r.1@ <= 3,
-        r.0 > 0 ==> r.1@ <= r.0,
-        i + r.0 <= b@.len(),
-{
-    let c = b[i];
-    if c == 0x20 || c == 0x09 || c == 0x0D || c == 0x0A {
-        (1, Ghost(1))
-    } else if c == 0xE3 {
-        if b.len() - i >= 3 && b[i + 1] == 0x80 && b[i + 2] == 0x80 {
-            (3, Ghost(3))
-        } else {
-            (0, Ghost(3))
-        }
-    } else {
-        (0, Ghost(1))
-    }
-}
-
-/// The end of the run of white space from `pos`, a char boundary, and the
-/// bytes read: those it takes and at most three more.
-pub fn ws_end(text: &str, pos: usize) -> (r: (usize, Ghost<int>))
-    requires
-        pos <= text.spec_bytes().len(),
-        is_char_boundary(text.spec_bytes(), pos as int),
-    ensures
-        pos <= r.0 <= text.spec_bytes().len(),
-        r.0 as int == ws_run(text.spec_bytes(), pos as int),
-        r.1@ <= r.0 - pos + 3,
-        is_char_boundary(text.spec_bytes(), r.0 as int),
-{
-    let b = text.as_bytes();
-    let len = b.len();
-    proof {
-        encode_utf8_valid_utf8(text@);
-    }
-    let mut i = pos;
-    let ghost mut reads: int = 0;
-    while i < len
-        invariant
-            pos <= i <= len,
-            len == b@.len(),
-            b@ == text.spec_bytes(),
-            vstd::utf8::valid_utf8(b@),
-            is_char_boundary(b@, i as int),
-            ws_run(b@, i as int) == ws_run(b@, pos as int),
-            reads <= i - pos,
-        decreases len - i,
-    {
-        let (n, Ghost(cost)) = ws_len_at(b, i);
-        if n == 0 {
-            return (i, Ghost(reads + cost));
-        }
-        proof {
-            reads = reads + cost;
-            if n == 1 {
-                lemma_ascii_char(b@, i as int);
-            } else {
-                lemma_char_end(b@, i as int);
-            }
-        }
-        i += n;
-    }
-    proof {
-        is_char_boundary_start_end_of_seq(text.spec_bytes());
-    }
-    (i, Ghost(reads))
-}
-
-/// The end of the run of spaces from `pos`, and the bytes read: one for each
-/// byte taken and the one after.
-pub fn sp_end(text: &str, pos: usize) -> (r: (usize, Ghost<int>))
-    requires
-        pos <= text.spec_bytes().len(),
-        is_char_boundary(text.spec_bytes(), pos as int),
-    ensures
-        pos <= r.0 <= text.spec_bytes().len(),
-        r.0 as int == sp_run(text.spec_bytes(), pos as int),
-        r.1@ <= r.0 - pos + 1,
-        is_char_boundary(text.spec_bytes(), r.0 as int),
-{
-    let b = text.as_bytes();
-    let len = b.len();
-    proof {
-        encode_utf8_valid_utf8(text@);
-        is_char_boundary_start_end_of_seq(text.spec_bytes());
-    }
-    let mut i = pos;
-    while i < len
-        invariant
-            pos <= i <= len,
-            len == b@.len(),
-            b@ == text.spec_bytes(),
-            vstd::utf8::valid_utf8(b@),
-            is_char_boundary(b@, i as int),
-            sp_run(b@, i as int) == sp_run(b@, pos as int),
-        decreases len - i,
-    {
-        if b[i] != 0x20 {
-            return (i, Ghost((i - pos + 1) as int));
-        }
-        proof {
-            lemma_ascii_char(b@, i as int);
-        }
-        i += 1;
-    }
-    (i, Ghost((i - pos) as int))
-}
-
 /// The ASCII characters that end a term, besides white space: `! ( ) : ^ [ ] " { } ~ /`.
 pub open spec fn term_ascii_stop(c: u8) -> bool {
     c == 0x21u8 || c == 0x28u8 || c == 0x29u8 || c == 0x3Au8 || c == 0x5Eu8 || c == 0x5Bu8
@@ -233,105 +783,6 @@ pub open spec fn term_go(b: Seq<u8>, start: int, sign: bool, wild_stops: bool, i
     }
 }
 
-/// The end of the term run from `start`, whether it holds an unescaped `*` or
-/// `?`, and the bytes read: at most three for each byte taken, and three more.
-/// The end is a char boundary: the run stops at an ASCII byte, a `\` that
-/// ends the text, the lead of U+3000, or the end.
-pub fn term_end(text: &str, start: usize, sign: bool, wild_stops: bool) -> (r: (
-    usize,
-    bool,
-    Ghost<int>,
-))
-    requires
-        start <= text.spec_bytes().len(),
-    ensures
-        start <= r.0 <= text.spec_bytes().len(),
-        r.0 as int == term_go(text.spec_bytes(), start as int, sign, wild_stops, start as int),
-        r.2@ <= 3 * (r.0 - start) + 3,
-        is_char_boundary(text.spec_bytes(), r.0 as int),
-{
-    let b = text.as_bytes();
-    let len = b.len();
-    proof {
-        encode_utf8_valid_utf8(text@);
-        is_char_boundary_start_end_of_seq(text.spec_bytes());
-    }
-    let mut i = start;
-    let mut wild = false;
-    let ghost mut reads: int = 0;
-    while i < len
-        invariant
-            start <= i <= len,
-            len == b@.len(),
-            b@ == text.spec_bytes(),
-            vstd::utf8::valid_utf8(b@),
-            is_char_boundary(b@, len as int),
-            term_go(b@, start as int, sign, wild_stops, i as int) == term_go(
-                b@,
-                start as int,
-                sign,
-                wild_stops,
-                start as int,
-            ),
-            reads <= 3 * (i - start),
-        decreases len - i,
-    {
-        let c = b[i];
-        if c == 0x5C {
-            proof {
-                lemma_ascii_char(b@, i as int);
-                reads = reads + 1;
-            }
-            if len - i < 2 {
-                return (i, wild, Ghost(reads));
-            }
-            i += 2;
-            proof {
-                reads = reads + 1;
-            }
-            continue ;
-        }
-        if c == 0x2A || c == 0x3F {
-            proof {
-                lemma_ascii_char(b@, i as int);
-                reads = reads + 1;
-            }
-            if wild_stops {
-                return (i, wild, Ghost(reads));
-            }
-            wild = true;
-            i += 1;
-            proof {
-                reads = reads + 2;
-            }
-            continue ;
-        }
-        let ascii_stop = c == 0x20 || c == 0x09 || c == 0x0D || c == 0x0A || c == 0x21 || c
-            == 0x28 || c == 0x29 || c == 0x3A || c == 0x5E || c == 0x5B || c == 0x5D || c == 0x22
-            || c == 0x7B || c == 0x7D || c == 0x7E || c == 0x2F;
-        let sign_stop = sign && i == start && (c == 0x2B || c == 0x2D);
-        if ascii_stop || sign_stop {
-            proof {
-                lemma_ascii_char(b@, i as int);
-                reads = reads + 1;
-            }
-            return (i, wild, Ghost(reads));
-        }
-        if c == 0xE3 && len - i >= 3 && b[i + 1] == 0x80 && b[i + 2] == 0x80 {
-            proof {
-                reads = reads + 3;
-                is_char_boundary_iff_not_is_continuation_byte(b@, i as int);
-            }
-            return (i, wild, Ghost(reads));
-        }
-        i += 1;
-        proof {
-            reads = reads + 3;
-        };
-    }
-    (i, wild, Ghost(reads))
-}
-
 /// Whether `c` is an ASCII digit.
 pub open spec fn is_digit(c: u8) -> bool {
     0x30u8 <= c && c <= 0x39u8
@@ -366,84 +817,6 @@ pub open spec fn boost_ref(b: Seq<u8>, pos: int) -> Option<int> {
     }
 }
 
-/// Whether `c` is an ASCII digit.
-#[expect(clippy::manual_range_contains, reason = "Verus reads comparisons, not ranges")]
-fn digit(c: u8) -> (r: bool)
-    ensures
-        r == is_digit(c),
-{
-    0x30 <= c && c <= 0x39
-}
-
-/// The end of the run of digits from `from`, and the bytes read.
-fn digits_end(b: &[u8], from: usize) -> (r: (usize, Ghost<int>))
-    requires
-        from <= b@.len(),
-    ensures
-        from <= r.0 <= b@.len(),
-        r.0 as int == dig_end(b@, from as int),
-        r.1@ <= r.0 - from + 1,
-        forall|k: int| from <= k < r.0 ==> is_digit(b@[k]),
-{
-    let mut i = from;
-    while i < b.len()
-        invariant
-            from <= i <= b@.len(),
-            dig_end(b@, i as int) == dig_end(b@, from as int),
-            forall|k: int| from <= k < i ==> is_digit(b@[k]),
-        decreases b@.len() - i,
-    {
-        if !digit(b[i]) {
-            return (i, Ghost((i - from + 1) as int));
-        }
-        i += 1;
-    }
-    (i, Ghost((i - from) as int))
-}
-
-/// The end of the boost at `pos` (a `^`), and the bytes read: at most the bytes
-/// it takes and three more.
-pub fn boost_end(text: &str, pos: usize) -> (r: (Option<usize>, Ghost<int>))
-    requires
-        pos < text.spec_bytes().len(),
-    ensures
-        match r.0 {
-            Some(e) => boost_ref(text.spec_bytes(), pos as int) == Some(e as int) && pos < e
-                <= text.spec_bytes().len() && is_char_boundary(text.spec_bytes(), e as int),
-            None => boost_ref(text.spec_bytes(), pos as int) is None,
-        },
-        r.1@ <= (match r.0 {
-            Some(e) => e - pos,
-            None => 1,
-        }) + 3,
-{
-    let b = text.as_bytes();
-    let len = b.len();
-    proof {
-        encode_utf8_valid_utf8(text@);
-    }
-    let (e1, Ghost(c1)) = digits_end(b, pos + 1);
-    if e1 == pos + 1 {
-        return (None, Ghost(c1 + 1));
-    }
-    proof {
-        assert(is_digit(b@[e1 as int - 1]));
-        lemma_ascii_char(b@, e1 as int - 1);
-    }
-    if e1 < len && b[e1] == 0x2E {
-        let (e2, Ghost(c2)) = digits_end(b, e1 + 1);
-        if e2 > e1 + 1 {
-            proof {
-                assert(is_digit(b@[e2 as int - 1]));
-                lemma_ascii_char(b@, e2 as int - 1);
-            }
-            return (Some(e2), Ghost(1 + c1 + 1 + c2));
-        }
-        return (Some(e1), Ghost(1 + c1 + 1 + c2));
-    }
-    (Some(e1), Ghost(1 + c1 + 1))
-}
-
 /// The ASCII bytes that end a range's bound: a space, `]` and `}`.
 pub open spec fn bound_stop(c: u8) -> bool {
     c == 0x20u8 || c == 0x5Du8 || c == 0x7Du8
@@ -468,51 +841,6 @@ pub open spec fn range_ref(b: Seq<u8>, pos: int) -> int {
     } else {
         bound_go(b, pos + 1)
     }
-}
-
-/// The end of the bound that starts at `pos`, and the bytes read: one for each
-/// byte it takes.
-pub fn range_end(text: &str, pos: usize) -> (r: (usize, Ghost<int>))
-    requires
-        pos < text.spec_bytes().len(),
-    ensures
-        pos < r.0 <= text.spec_bytes().len(),
-        r.0 as int == range_ref(text.spec_bytes(), pos as int),
-        r.1@ <= r.0 - pos,
-        is_char_boundary(text.spec_bytes(), r.0 as int),
-{
-    let b = text.as_bytes();
-    let len = b.len();
-    proof {
-        encode_utf8_valid_utf8(text@);
-        is_char_boundary_start_end_of_seq(text.spec_bytes());
-    }
-    if b[pos] == 0x20 || b[pos] == 0x5D || b[pos] == 0x7D {
-        proof {
-            lemma_ascii_char(b@, pos as int);
-        }
-        return (pos + 1, Ghost(1));
-    }
-    let mut i = pos + 1;
-    while i < len
-        invariant
-            pos < i <= len,
-            len == b@.len(),
-            b@ == text.spec_bytes(),
-            vstd::utf8::valid_utf8(b@),
-            !bound_stop(b@[pos as int]),
-            bound_go(b@, i as int) == bound_go(b@, pos as int + 1),
-        decreases len - i,
-    {
-        if b[i] == 0x20 || b[i] == 0x5D || b[i] == 0x7D {
-            proof {
-                lemma_ascii_char(b@, i as int);
-            }
-            return (i, Ghost((i - pos) as int));
-        }
-        i += 1;
-    }
-    (i, Ghost((i - pos) as int))
 }
 
 /// The scan of a phrase's body from `i`: `(true, the closing quote's index)`;
@@ -614,19 +942,6 @@ proof fn lemma_memo(b: Seq<u8>, m: int, at: int)
     }
 }
 
-/// What a scan answers: where the phrase ends (after its closing quote), how
-/// many bytes it read, and the memo after it.
-pub struct Scanned {
-    /// The index after the close, or none.
-    pub end: Option<usize>,
-    /// The bytes the scan read.
-    pub read: usize,
-    /// The memo's `from` after the scan.
-    pub from: usize,
-    /// The memo's `stop` after the scan.
-    pub stop: usize,
-}
-
 /// How a scan answers `r` the reference scan's `want`, through a memo
 /// `(from, stop)`, from `m` in a text of `len` bytes.
 pub open spec fn answers(
@@ -656,91 +971,6 @@ pub open spec fn answers(
             }
         },
     }
-}
-
-/// The scan that stopped at `at`, from `m`: nothing closed, and the memo is
-/// now where it started and where it stopped.
-fn failed(len: usize, m: usize, at: usize) -> (r: Scanned)
-    requires
-        m <= at <= len,
-    ensures
-        r.end is None,
-        r.read == at - m,
-        r.from == len - m,
-        r.stop == len - at,
-{
-    Scanned { end: None, read: at - m, from: len - m, stop: len - at }
-}
-
-/// The scan after the opening `"` that ends at `m`, through the memo.
-/// Unclosed, it reads to where it stopped once and remembers where from and
-/// to: a scan from a quote inside that range reaches the same stop, and
-/// fails too. So `"\"\"\"…` without a closing quote is read once rather than
-/// once per quote.
-pub fn phrase_end(text: &str, m: usize, from: usize, stop: usize) -> (r: Scanned)
-    requires
-        1 <= m <= text.spec_bytes().len(),
-        text.spec_bytes()[m as int - 1] == 0x22u8,
-        memo_ok(text.spec_bytes(), from, stop),
-    ensures
-        memo_ok(text.spec_bytes(), r.from, r.stop),
-        answers(
-            text.spec_bytes().len() as int,
-            m as int,
-            from,
-            stop,
-            r,
-            quote_ref(text.spec_bytes(), m as int),
-        ),
-        r.end matches Some(e) ==> is_char_boundary(text.spec_bytes(), e as int),
-{
-    let b = text.as_bytes();
-    let len = b.len();
-    if len - m <= from && len - m > stop {
-        proof {
-            assert(b@[m as int - 1] == 0x22u8);
-        }
-        return Scanned { end: None, read: 0, from, stop };
-    }
-    let mut i = m;
-    while i < len
-        invariant
-            m <= i <= len,
-            len == b@.len(),
-            b@ == text.spec_bytes(),
-            1 <= m,
-            memo_ok(b@, from, stop),
-            !covered(len as int, m as int, from, stop),
-            lq(b@, i as int) == lq(b@, m as int),
-        decreases len - i,
-    {
-        let byte = b[i];
-        if byte == b'"' {
-            proof {
-                encode_utf8_valid_utf8(text@);
-                lemma_ascii_char(b@, i as int);
-                assert(lq(b@, i as int) == (true, i as int));
-            }
-            return Scanned { end: Some(i + 1), read: i + 1 - m, from, stop };
-        }
-        if byte == b'\\' {
-            if i + 1 >= len {
-                proof {
-                    assert(lq(b@, i as int) == (false, len as int));
-                    lemma_memo(b@, m as int, len as int);
-                }
-                return failed(len, m, len);
-            }
-            i += 2;
-        } else {
-            i += 1;
-        }
-    }
-    proof {
-        assert(lq(b@, i as int) == (false, len as int));
-        lemma_memo(b@, m as int, len as int);
-    }
-    failed(len, m, len)
 }
 
 /// The phrase scanner's reads against where the lexer is. `pos` is where it
@@ -822,105 +1052,6 @@ pub open spec fn rx_go(b: Seq<u8>, i: int, cand: int) -> (bool, int)
     } else {
         rx_go(b, i + 1, cand)
     }
-}
-
-/// What a regular expression scan answers: whether a plain `/` closed it, the
-/// end of the token (that `/`'s end, or the last `\/` pair's: none for
-/// neither), and the bytes read.
-pub struct Regexp {
-    /// A plain `/` closed it.
-    pub closed: bool,
-    /// Where the token ends.
-    pub end: Option<usize>,
-    /// The bytes the scan read.
-    pub read: usize,
-}
-
-/// The regular expression scan after the opening `/` that ends at `m`: the
-/// longest match, `/` closing it and `\/` not. It reads each byte once. When
-/// no plain `/` closes it, it has read to the end, and no `/` is left at or
-/// after the end of its token (the last `\/` pair's), or after `m`.
-pub fn regexp_end(text: &str, m: usize) -> (r: Regexp)
-    requires
-        1 <= m <= text.spec_bytes().len(),
-        text.spec_bytes()[m as int - 1] == 0x2Fu8,
-    ensures
-        ({
-            let want = rx_go(text.spec_bytes(), m as int, -1);
-            &&& r.closed == want.0
-            &&& match r.end {
-                Some(e) => want.1 == e as int && m <= e <= text.spec_bytes().len()
-                    && is_char_boundary(text.spec_bytes(), e as int),
-                None => !want.0 && want.1 == -1,
-            }
-        }),
-        r.closed ==> r.read == r.end->Some_0 - m,
-        !r.closed ==> r.read == text.spec_bytes().len() - m,
-        !r.closed ==> slash_free(
-            text.spec_bytes(),
-            match r.end {
-                Some(e) => e as int,
-                None => m as int,
-            },
-        ),
-{
-    let b = text.as_bytes();
-    let len = b.len();
-    proof {
-        encode_utf8_valid_utf8(text@);
-        is_char_boundary_start_end_of_seq(text.spec_bytes());
-    }
-    let mut i = m;
-    let mut cand: Option<usize> = None;
-    while i < len
-        invariant
-            m <= i <= len,
-            len == b@.len(),
-            b@ == text.spec_bytes(),
-            vstd::utf8::valid_utf8(b@),
-            is_char_boundary(b@, len as int),
-            1 <= m,
-            match cand {
-                Some(c) => m <= c <= i && rx_go(b@, i as int, c as int) == rx_go(
-                    b@,
-                    m as int,
-                    -1,
-                ) && is_char_boundary(b@, c as int) && (forall|k: int|
-                    c <= k < i ==> #[trigger] b@[k] != 0x2Fu8),
-                None => rx_go(b@, i as int, -1) == rx_go(b@, m as int, -1) && (forall|k: int|
-                    m <= k < i ==> #[trigger] b@[k] != 0x2Fu8),
-            },
-        decreases len - i,
-    {
-        let byte = b[i];
-        if byte == b'/' {
-            proof {
-                lemma_ascii_char(b@, i as int);
-            }
-            return Regexp { closed: true, end: Some(i + 1), read: i + 1 - m };
-        }
-        if byte == b'\\' && len - i >= 2 && b[i + 1] == b'/' {
-            proof {
-                lemma_ascii_char(b@, i as int + 1);
-            }
-            cand = Some(i + 2);
-            i += 2;
-        } else {
-            i += 1;
-        }
-    }
-    proof {
-        // Every `/` from `cand` on was passed, and a `/` is only passed in a pair.
-        match cand {
-            Some(c) => {
-                assert(slash_free(b@, c as int));
-            },
-            None => {
-                assert(slash_free(b@, m as int));
-            },
-        }
-    }
-    Regexp { closed: false, end: cand, read: len - m }
 }
 
 /// A scan of one token keeps the bound that the lexer's scans have read at

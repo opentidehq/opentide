@@ -8,13 +8,14 @@
 # A push already ran ci.yml's every job on the commit; the nightly adds what
 # is too slow or too wide for that: the engine's tests on macOS and Windows,
 # SDK conformance, coverage, the benchmarks, the vendor-parser oracles, the
-# fuzz targets, the mutation testing of the night's new code, and every
+# fuzz targets, the mutation testing of the night's new code (the unit tests' and, for
+# the proved functions, the spec gaps), the proofs' rustdoc, and every
 # package on every target (release-check.yml, without the antivirus gate)
 # with the Windows CLI smoke and the vscode-extension check on its assets.
 #
 # It calls coverage.yml, bench.yml, oracle.yml, platform-e2e.yml, engine-fuzz.yml and
 # release-check.yml (which calls release-pipeline.yml: two levels). Each job
-# states its own permissions; only `mutants-report`, `report` and, in
+# states its own permissions; only `mutants-report`, `spec-gaps-report`, `report` and, in
 # engine-fuzz.yml and platform-e2e.yml, `report` write (issues).
 name: Nightly
 
@@ -668,6 +669,277 @@ jobs:
           # night start a day back.
           retention-days: 90
 
+  # Spec gaps (#4122, docs/internal/test-strength.md, "The proved code: spec gaps"): the
+  # mutation testing of the functions Verus proves, which the jobs above leave out (the
+  # proof is their check). The same machinery on the other side of
+  # `nightly_mutants.py exclude-args`: cargo-mutants on the proved functions of the night's
+  # changed lines (`plan --kind spec`: its own base, `spec-gaps-state`), each shard run
+  # with `$CARGO` the wrapper `scripts/ci/mutants-spec-cargo.sh`, which proves the mutated
+  # crate (`xtask-verus -p <crate>`) before it runs the package's tests. A mutant that no
+  # longer verifies is caught by the proof; one that still verifies AND passes the tests is
+  # a gap in the contract, filed as an issue labelled `mutants` and titled "Spec gap".
+  # Time-boxed and sharded as the jobs above; survivors never fail the nightly.
+  spec-gaps-plan:
+    name: Spec gaps plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # the last night's spec-gaps-state artifact (gh api, gh run download)
+    outputs:
+      base: ${{ steps.plan.outputs.base }}
+      head: ${{ steps.plan.outputs.head }}
+      count: ${{ steps.plan.outputs.count }}
+      shard-count: ${{ steps.plan.outputs.shard-count }}
+      shards: ${{ steps.plan.outputs.shards }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE_BRANCH: development
+      # `cargo mutants --list` reads the manifests only: the runner's stable cargo.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-mutants@27.1.0
+          fallback: cargo-binstall
+      - name: The base, the diff and the shards
+        id: plan
+        run: python3 scripts/ci/nightly_mutants.py plan --kind spec --out spec-plan
+      - name: Upload the plan
+        if: steps.plan.outputs.count != '0'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spec-plan
+          path: |
+            spec-plan/mutants.diff
+            spec-plan/bases.json
+            spec-plan/shards.json
+            spec-plan/costs.json
+          retention-days: 14
+
+  # One shard of the spec-gap night: the `mutants` job's steps (scripts/ci/mutants-shard.sh,
+  # MUTANTS_KIND=spec) with Verus installed as the `verify` job installs it. The tests are
+  # nextest's `mutants` profile, address-space cap included.
+  spec-gaps:
+    name: Spec gaps (shard ${{ matrix.shard }})
+    needs: spec-gaps-plan
+    if: needs.spec-gaps-plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        shard: ${{ fromJSON(needs.spec-gaps-plan.outputs.shards) }}
+    env:
+      RUSTFLAGS: "-Clink-arg=-fuse-ld=mold"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: always
+      INSTA_UPDATE: "no"
+      OPENTIDE_PYTHON: python
+      PYO3_PYTHON: /usr/bin/python3
+      NEXTEST_TEST_THREADS: "8"
+      MUTANTS_MINUTES: "100"
+      MUTANTS_TEST_AS_MB: "2048"
+      MUTANTS_KIND: spec
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+            /usr/share/swift /usr/local/julia* /opt/az
+          df -h /
+      - name: Install mold
+        run: sudo apt-get install -y -q --no-install-recommends mold || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold; }
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: cargo-nextest@0.9.148,cargo-mutants@27.1.0
+      # The pinned Verus (xtask/verus.toml), installed and cached as the `verify` job does.
+      - name: The pinned Verus
+        id: pin
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import tomllib
+          verus = tomllib.load(open("xtask/verus.toml", "rb"))["verus"]
+          print(f"key=verus-{verus['release']}-{verus['sha256'][:16]}")
+          PY
+      - name: Restore Verus
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/verus
+          key: ${{ steps.pin.outputs.key }}
+      - name: Install Verus
+        run: scripts/verus-install.sh "${RUNNER_TEMP}/verus" >> "$GITHUB_PATH"
+      - name: Keep Verus
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/verus
+          key: ${{ steps.pin.outputs.key }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: spec-plan
+          path: mutants-plan
+      # Statuses as the `mutants` job's: 0, 2, 3, 124 and 137 report; the rest fail the shard.
+      - name: The shard's mutants, time-boxed
+        run: scripts/ci/mutants-shard.sh
+      - name: Upload the outcomes
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spec-shard-${{ matrix.shard }}
+          path: |
+            mutants-shard/status
+            mutants-shard/flaky
+            mutants-shard/mutants.out/*.txt
+            mutants-shard/mutants.out/*.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The shards merged; on development, one issue per pull request whose proved code has a
+  # mutant that still verifies and passes the tests, no issue holding it yet (its own hidden
+  # marker, `spec-gap-keys`). Its next night's base, `spec-gaps-state`, only when every shard
+  # reported.
+  spec-gaps-report:
+    name: Spec gaps report
+    needs: [spec-gaps-plan, spec-gaps]
+    if: always() && needs.spec-gaps-plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: spec-gaps-report-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write # an issue per pull request with new spec gaps
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE: ${{ needs.spec-gaps-plan.outputs.base }}
+      HEAD_SHA: ${{ needs.spec-gaps-plan.outputs.head }}
+      SHARDS: ${{ needs.spec-gaps-plan.outputs.shard-count }}
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-mutants@27.1.0
+          fallback: cargo-binstall
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.spec-gaps-plan.outputs.count != '0'
+        with:
+          name: spec-plan
+          path: spec-plan
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.spec-gaps-plan.outputs.count != '0'
+        with:
+          pattern: spec-shard-*
+          path: shards
+      - name: Merge the shards and file the new spec gaps
+        run: |
+          args=()
+          if [[ "${GITHUB_REF}" == "refs/heads/development" ]]; then
+            args+=(--file-issues)
+          fi
+          python3 scripts/ci/nightly_mutants.py report --kind spec --shards shards \
+            --shard-count "${SHARDS}" --base "${BASE}" --head "${HEAD_SHA}" --plan spec-plan \
+            --state-dir spec-state "${args[@]}"
+      - name: Upload the next night's base
+        if: github.ref == 'refs/heads/development' && hashFiles('spec-state/state.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spec-gaps-state
+          path: spec-state/state.json
+          retention-days: 90
+
+  # The verified crates' rustdoc with every contract shown (#4122, `cargo xtask verusdoc`,
+  # docs/internal/proofs.md): Verus's macros write each `requires` and `ensures` into the docs
+  # in ghost mode, and Verus's `verusdoc` post-processor (not in its release; built from the
+  # pinned commit's source by scripts/verusdoc-install.sh) rewrites the HTML. Uploaded as the
+  # `verusdoc` artifact: not published, nothing gates on it.
+  verusdoc:
+    name: Proof docs (verusdoc)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The pins
+        id: pin
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import hashlib, tomllib
+          pin = tomllib.load(open("xtask/verus.toml", "rb"))
+          verus, doc = pin["verus"], pin["verusdoc"]
+          lock = hashlib.sha256(open("xtask/verusdoc/Cargo.lock", "rb").read()).hexdigest()[:16]
+          print(f"verus=verus-{verus['release']}-{verus['sha256'][:16]}")
+          print(f"doc=verusdoc-{verus['commit'][:12]}-{doc['sha256'][:16]}-{lock}")
+          PY
+      - name: Restore Verus
+        id: verus-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/verus
+          key: ${{ steps.pin.outputs.verus }}
+      - name: Install Verus
+        run: scripts/verus-install.sh "${RUNNER_TEMP}/verus" >> "$GITHUB_PATH"
+      - name: Keep Verus
+        if: steps.verus-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/verus
+          key: ${{ steps.pin.outputs.verus }}
+      - name: Restore verusdoc
+        id: doc-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/verusdoc
+          key: ${{ steps.pin.outputs.doc }}
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+      # Builds the post-processor only when the cache missed.
+      - name: Install verusdoc
+        run: scripts/verusdoc-install.sh "${RUNNER_TEMP}/verusdoc" >> "$GITHUB_PATH"
+      - name: Keep verusdoc
+        if: steps.doc-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/verusdoc
+          key: ${{ steps.pin.outputs.doc }}
+      - name: cargo xtask verusdoc
+        run: cargo run --locked --quiet --package xtask-verus --bin verus-doc
+      - name: Upload the docs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verusdoc
+          path: target/verusdoc/doc
+          retention-days: 14
+
   # Every package on every target, installed on its OS, and Python 3.11-3.15
   # with the full E2E set: a release pull request's check (release-check.yml),
   # without the antivirus gate. The two jobs below take its artifacts.
@@ -770,6 +1042,10 @@ jobs:
       - mutants-plan
       - mutants
       - mutants-report
+      - spec-gaps-plan
+      - spec-gaps
+      - spec-gaps-report
+      - verusdoc
       - packages
       - cli-windows-smoke
     if: always()

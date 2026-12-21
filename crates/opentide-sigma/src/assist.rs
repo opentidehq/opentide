@@ -7,6 +7,8 @@
 //! seldom a tree: the keys above the cursor, by indentation, give its path, and the document
 //! around it (parsed once) gives the kind of the document, its log source and its search
 //! identifiers. Neither rebuilds a catalogue: both read the cached ones.
+//!
+//! Verus: out of scope (rule 2): hover and completion are read by a person, and a wrong hint costs a click
 
 use crate::Dialect;
 use crate::ast;

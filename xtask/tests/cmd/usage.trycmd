@@ -27,6 +27,10 @@ Commands:
   fuzz               Build and run the coverage-guided fuzzing engine: `fuzz build`, `fuzz run TARGET`, `fuzz list` and `fuzz smoke` (ADR 0020, #2761)
   fuzz-floors        Check that the fuzz floors (`xtask/coverage.toml`'s `[fuzz.floor]`, `xtask/fuzz.toml`'s `floor_inputs`) only rise against `--base`, unless the pull request is labelled `fuzz-floor-lowered` with its reason in the body (#2891)
   verify             Prove the verified crates with Verus: the pin, the crates and the Verus it runs are in xtask/verus.toml (#2588)
+  verify-scope       Check that every workspace crate and every module of a verified crate has answered the Verus scope question (#4115)
+  verusfmt           Format what stays in `verus!` with the pinned verusfmt (#4122)
+  verusdoc           Build the verified crates' rustdoc with each contract shown (#4122)
+  verus-migrate      Moves the exec code of a `verus!` block out, into plain Rust with `#[verus_spec]` attributes (#4116)
   help               Print this message or the help of the given subcommand(s)
 
 Options:

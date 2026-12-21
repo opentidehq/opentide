@@ -19,6 +19,98 @@ use crate::text::hex_digit_exec;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::char::is_ascii_control;
 
+/// `text` as the inside of a YARA string literal (a `meta` value):
+/// `\` and `"` escaped, `\n` and `\t` as those escapes, and every other ASCII
+/// control character as `\xNN`, so no raw control character reaches the
+/// rule (#1939). A `\r` is dropped, as `escape_yara_string` dropped it, so its
+/// payload does not change, and the same text with CRLF or LF line endings
+/// writes the same rule.
+/// Characters outside ASCII are kept as they are (YARA reads UTF-8).
+#[must_use]
+#[verus_spec(out =>
+    ensures
+        out@ == escaped(text@),
+        yara_body(out@),
+        yara_unescape(out@) == drop_cr(text@),
+)]
+#[expect(
+    clippy::while_let_loop,
+    reason = "Verus has no `while let`: the loop carries its invariants"
+)]
+pub fn escape_string(text: &str) -> String {
+    proof_decl! { let ghost t = text@; }
+    let mut out = String::new();
+    let mut chars = text.chars();
+    proof_decl! { let ghost mut i: int = 0; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= t.len(),
+            chars.remaining() == t.skip(i),
+            out@ == escaped(t.take(i)),
+            yara_body(out@),
+            yara_unescape(out@) == drop_cr(t.take(i)),
+        ensures
+            i == t.len(),
+        decreases t.len() - i,
+    ))]
+    loop {
+        let Some(c) = chars.next() else {
+            proof! { assert(t.take(i) =~= t); }
+            break;
+        };
+        proof! {
+            assert(c == t[i]);
+            assert(t.take(i + 1).drop_last() =~= t.take(i));
+            lemma_escape_char(c);
+            lemma_body_concat(out@, escape_char(c));
+            reveal_with_fuel(drop_cr, 2);
+            assert(seq![c].drop_last() =~= Seq::<char>::empty());
+            assert(t.take(i + 1).last() == c);
+            if c == '\r' {
+                assert(drop_cr(seq![c]) =~= seq![]);
+            } else {
+                assert(drop_cr(seq![c]) =~= seq![c]);
+            }
+        }
+        proof_decl! { let ghost before = out@; }
+        if c == '\\' {
+            out.push('\\');
+            out.push('\\');
+        } else if c == '"' {
+            out.push('\\');
+            out.push('"');
+        } else if c == '\n' {
+            out.push('\\');
+            out.push('n');
+        } else if c == '\t' {
+            out.push('\\');
+            out.push('t');
+        } else if c == '\r' {
+        } else if c.is_ascii_control() {
+            let v = c as u32;
+            out.push('\\');
+            out.push('x');
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "an ASCII control character is below 128"
+            )]
+            let high = (v / 16) as u8;
+            let low = (v % 16) as u8;
+            out.push(hex_digit_exec(high));
+            out.push(hex_digit_exec(low));
+        } else {
+            out.push(c);
+        }
+        proof! {
+            assert(out@ =~= before + escape_char(c));
+            i = i + 1;
+        };
+    }
+    proof! { assert(t.take(i) =~= t); }
+    out
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// Whether `c` is a hex digit YARA reads in `\xNN`, and its value.
@@ -204,88 +296,6 @@ proof fn lemma_escape_char(c: char)
         assert(e.skip(1) =~= seq![]);
         assert(yara_unescape(e) =~= seq![c]);
     }
-}
-
-/// `text` as the inside of a YARA string literal (a `meta` value):
-/// `\` and `"` escaped, `\n` and `\t` as those escapes, and every other ASCII
-/// control character as `\xNN`, so no raw control character reaches the
-/// rule (#1939). A `\r` is dropped, as `escape_yara_string` dropped it, so its
-/// payload does not change, and the same text with CRLF or LF line endings
-/// writes the same rule.
-/// Characters outside ASCII are kept as they are (YARA reads UTF-8).
-#[must_use]
-pub fn escape_string(text: &str) -> (out: String)
-    ensures
-        out@ == escaped(text@),
-        yara_body(out@),
-        yara_unescape(out@) == drop_cr(text@),
-{
-    let ghost t = text@;
-    let mut out = String::new();
-    let mut chars = text.chars();
-    let ghost mut i: int = 0;
-    loop
-        invariant
-            0 <= i <= t.len(),
-            chars.remaining() == t.skip(i),
-            out@ == escaped(t.take(i)),
-            yara_body(out@),
-            yara_unescape(out@) == drop_cr(t.take(i)),
-        ensures
-            i == t.len(),
-        decreases t.len() - i,
-    {
-        let Some(c) = chars.next() else {
-            assert(t.take(i) =~= t);
-            break;
-        };
-        proof {
-            assert(c == t[i]);
-            assert(t.take(i + 1).drop_last() =~= t.take(i));
-            lemma_escape_char(c);
-            lemma_body_concat(out@, escape_char(c));
-            reveal_with_fuel(drop_cr, 2);
-            assert(seq![c].drop_last() =~= Seq::<char>::empty());
-            assert(t.take(i + 1).last() == c);
-            if c == '\r' {
-                assert(drop_cr(seq![c]) =~= seq![]);
-            } else {
-                assert(drop_cr(seq![c]) =~= seq![c]);
-            }
-        }
-        let ghost before = out@;
-        if c == '\\' {
-            out.push('\\');
-            out.push('\\');
-        } else if c == '"' {
-            out.push('\\');
-            out.push('"');
-        } else if c == '\n' {
-            out.push('\\');
-            out.push('n');
-        } else if c == '\t' {
-            out.push('\\');
-            out.push('t');
-        } else if c == '\r' {
-        } else if c.is_ascii_control() {
-            let v = c as u32;
-            out.push('\\');
-            out.push('x');
-            #[expect(clippy::cast_possible_truncation, reason = "an ASCII control character is below 128")]
-            let high = (v / 16) as u8;
-            let low = (v % 16) as u8;
-            out.push(hex_digit_exec(high));
-            out.push(hex_digit_exec(low));
-        } else {
-            out.push(c);
-        }
-        proof {
-            assert(out@ =~= before + escape_char(c));
-            i = i + 1;
-        };
-    }
-    assert(t.take(i) =~= t);
-    out
 }
 
 } // verus!

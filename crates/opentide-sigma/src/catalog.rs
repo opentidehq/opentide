@@ -16,6 +16,8 @@
 //! Both [`Catalog`]s answer the same questions (is this log source known, which fields does it
 //! have, what does a field mean, is a modifier accepted), so the analysis asks them without
 //! caring which dialect it holds.
+//!
+//! Verus: out of scope (rule 5): the catalogues of the specification and of HarfangLab, held by the generator and its tests
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;

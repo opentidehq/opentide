@@ -14,14 +14,15 @@ the reference and the conformance results are [`docs/engine/DATADOG.md`](../../d
 | `src/highlight.rs` | The highlight of §6.8: a token's capture from its kind and its parent's (`capture`) |
 | `src/catalog.rs` | The reserved and standard attributes (`data/catalogs/datadog/`, `scripts/engine/sync_datadog_catalog.py`), for hover and completion |
 | `src/assist.rs` | Hover and completion |
+| `src/ocsf.rs` | A domain module: the checks, hover and completion of `@ocsf.*` attributes (Datadog Cloud SIEM's OCSF events) on `opentide-ocsf`'s catalog; `check.rs`'s walk calls it |
 
 The files are the roles of ADR 0017's layout
 ([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)),
-and `cargo xtask check-languages` holds them there. The crate has no domain modules.
+and `cargo xtask check-languages` holds them there. Its one domain module is `ocsf.rs`.
 
 ## Place
 
-foundation, tier 2: depends on opentide-core, -dataset, -parse, -highlight. Used by
+foundation, tier 2: depends on opentide-core, -dataset, -parse, -highlight, -ocsf. Used by
 opentide-analysis.
 
 ## Invariants
@@ -41,7 +42,11 @@ opentide-analysis.
 - The precedence is settled (AND, written or implied, tighter than OR; `&&`, `||` and `!` are
   operators): `datadog_mixed_boolean` states it, and stays a warning.
 - An attribute the catalogue lacks is never a finding: pipelines remap attributes (RFC §14).
-  `datadog_unknown_attribute` is a hint on a dotted bare key only.
+  `datadog_unknown_attribute` is a hint on a dotted bare key only. The one closed namespace is
+  `@ocsf.*`: OCSF fixes its names, so a path outside `opentide-ocsf`'s catalog is
+  `datadog_ocsf_attribute` (a warning, with the near miss), and a literal an enum attribute
+  (`class_uid`, `severity_id`, any `*_id`; `class_name`, `category_name`) cannot take is
+  `datadog_ocsf_value`. Wildcards, comparisons and ranges are never checked as values.
 - The `datadog` platform embeds the language: a block's `queries[].query` (profile `rule`) and a
   `system: datadog` hunt (profile `search`), through opentide-analysis's `tide::platform_field_language`
   and `hunt_query_language`. A case's `condition` is the platform model's, not this crate's.

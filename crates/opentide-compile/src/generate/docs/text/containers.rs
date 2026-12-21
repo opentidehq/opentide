@@ -78,7 +78,6 @@ use vstd::prelude::*;
 verus! {
 
 // ---- the container markers of a line ----
-
 /// The first `]` of `s[i..e]` that no backslash escapes (a backslash and the byte
 /// after it are one step), or `e`.
 pub(crate) open spec fn lab_esc(s: Seq<u8>, i: int, e: int) -> int
@@ -142,8 +141,8 @@ proof fn lemma_lab_esc(s: Seq<u8>, i: int, e: int)
 pub(crate) open spec fn item_end(s: Seq<u8>, j: int, e: int) -> int {
     if j < 0 || j >= e || j >= s.len() {
         j
-    } else if s[j] == 32u8 || s[j] == 9u8 || s[j] == 62u8 || s[j] == 45u8 || s[j] == 42u8
-        || s[j] == 43u8 {
+    } else if s[j] == 32u8 || s[j] == 9u8 || s[j] == 62u8 || s[j] == 45u8 || s[j] == 42u8 || s[j]
+        == 43u8 {
         j + 1
     } else if fn_item(s, j, e) {
         fn_item_end(s, j, e)
@@ -176,7 +175,6 @@ pub(crate) open spec fn cstart(s: Seq<u8>, j: int, e: int) -> int
 pub(crate) open spec fn ropen(s: Seq<u8>, a: int, e: int) -> Option<(u8, int)> {
     fence_open(s, cstart(s, a, e), e)
 }
-
 
 /// The line `s[a..e]` closes the renderer's fence of `n` bytes `c`. A fence that
 /// opened in no container is closed by a line read with no container markers
@@ -309,16 +307,10 @@ proof fn lemma_ropen(s: Seq<u8>, a: int, e: int)
 }
 
 // ---- the lines of a document ----
-
 /// What the machine of `escape_html` reads each line as: `1` opens a fence, `2`
 /// is inside one, `3` closes it, `0` is outside a fence (escaped). The same rules
 /// as `eh`, with the line codes written instead of the bytes.
-pub(crate) open spec fn mfl(
-    s: Seq<u8>,
-    a: int,
-    fence: Option<(u8, int)>,
-    doubt: bool,
-) -> Seq<int>
+pub(crate) open spec fn mfl(s: Seq<u8>, a: int, fence: Option<(u8, int)>, doubt: bool) -> Seq<int>
     decreases s.len() - a,
     via mfl_dec
 {
@@ -501,13 +493,7 @@ pub(crate) open spec fn emit(s: Seq<u8>, a: int, codes: Seq<int>, open: Seq<int>
 
 /// `eh` is `emit` of the codes `mfl` gives: the machine's lines are the lines it
 /// copies, and every other line is escaped.
-proof fn lemma_mfl_eh(
-    s: Seq<u8>,
-    a: int,
-    fence: Option<(u8, int)>,
-    doubt: bool,
-    open: Seq<int>,
-)
+proof fn lemma_mfl_eh(s: Seq<u8>, a: int, fence: Option<(u8, int)>, doubt: bool, open: Seq<int>)
     ensures
         eh(s, a, fence, doubt, open) =~= emit(s, a, mfl(s, a, fence, doubt), open),
     decreases s.len() - a,
@@ -559,19 +545,13 @@ proof fn lemma_containers(s: Seq<u8>)
     requires
         quiet(s, 0, None),
     ensures
-        eh(s, 0, None, false, Seq::empty()) =~= emit(
-            s,
-            0,
-            rfl(s, 0, None),
-            Seq::empty(),
-        ),
+        eh(s, 0, None, false, Seq::empty()) =~= emit(s, 0, rfl(s, 0, None), Seq::empty()),
 {
     lemma_quiet(s, 0, None);
     lemma_mfl_eh(s, 0, None, false, Seq::empty());
 }
 
 // ---- table rows ----
-
 /// A table row is cut into cells at the `|` at `k` of the line (GFM 4.10). A
 /// `|` after a backslash does not cut; the cut here takes it too.
 pub(crate) open spec fn row_cut(line: Seq<u8>, k: int) -> bool {

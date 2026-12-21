@@ -17,22 +17,13 @@
 //!
 //! `apply` in the parent module applies each edit of a modifier in turn.
 
-#![cfg_attr(
-    verus_keep_ghost,
-    expect(
-        missing_docs,
-        reason = "Verus writes an undocumented accessor for each of `Op`'s tuple variants"
-    )
-)]
-
 use opentide_core::json::{Json, Object};
 #[cfg(verus_keep_ghost)]
 use opentide_core::json::{index_of, insert_member, keys_of, lemma_index_of, unique_keys};
 use vstd::prelude::*;
 
-verus! {
-
 /// What an edit does at its path.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Op {
     /// The value replaces the field.
@@ -51,6 +42,7 @@ pub enum Op {
 }
 
 /// One operation on one path of a platform block.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Edit {
     /// The keys from the block's root to the field: never empty.
@@ -58,6 +50,234 @@ pub struct Edit {
     /// What the edit does there.
     pub op: Op,
 }
+
+/// `op` applied to the member `key` of `table`.
+#[expect(
+    clippy::ptr_arg,
+    reason = "the key goes into the table as a `String`, by the clone vstd specifies"
+)]
+#[verus_spec(applied =>
+    ensures
+        law(*op, value(old(table)@, key@), value(final(table)@, key@), applied),
+        idle(*op, value(old(table)@, key@)) ==> final(table)@ == old(table)@,
+        forall|other: Seq<char>|
+            other != key@ ==> #[trigger] value(final(table)@, other) == value(old(table)@, other),
+)]
+fn edit_member(table: &mut Object, key: &String, op: &Op) -> bool {
+    proof_decl! { let ghost before = table@; }
+    match op {
+        Op::Set(set) => {
+            table.put(key.clone(), set.copied());
+            proof! {
+                assert forall|other: Seq<char>| true implies #[trigger] value(table@, other)
+                    == (if other == key@ { Some(*set) } else { value(before, other) }) by {
+                    lemma_put(before, *key, *set, other);
+                }
+            }
+            true
+        }
+        Op::Fill(fill) => {
+            let unset = match table.member(key.as_str()) {
+                None => true,
+                Some(Json::Null) => true,
+                Some(_) => false,
+            };
+            if unset {
+                table.put(key.clone(), fill.copied());
+                proof! {
+                    assert forall|other: Seq<char>| true implies #[trigger] value(table@, other)
+                        == (if other == key@ { Some(*fill) } else { value(before, other) }) by {
+                        lemma_put(before, *key, *fill, other);
+                    }
+                }
+            }
+            true
+        }
+        Op::Unset => {
+            table.take(key.as_str());
+            proof! {
+                lemma_index_of(before, key@);
+                if let Some(i) = index_of(before, key@) {
+                    assert forall|other: Seq<char>| true implies #[trigger] value(table@, other)
+                        == (if other == key@ { None } else { value(before, other) }) by {
+                        lemma_take(before, i, other);
+                    }
+                }
+            }
+            true
+        }
+        Op::Prefix(added) | Op::Suffix(added) => {
+            let prefix = matches!(op, Op::Prefix(_));
+            let joined = match table.member(key.as_str()) {
+                None | Some(Json::Null) => added.clone(),
+                Some(Json::Str(current)) => {
+                    if prefix {
+                        let mut joined = added.clone();
+                        joined.push_str(current.as_str());
+                        joined
+                    } else {
+                        let mut joined = current.clone();
+                        joined.push_str(added.as_str());
+                        joined
+                    }
+                }
+                Some(_) => return false,
+            };
+            proof! {
+                assert(added@ + Seq::<char>::empty() =~= added@);
+                assert(Seq::<char>::empty() + added@ =~= added@);
+            }
+            proof_decl! { let ghost written = Json::Str(joined); }
+            table.put(key.clone(), Json::Str(joined));
+            proof! {
+                assert forall|other: Seq<char>| true implies #[trigger] value(table@, other)
+                    == (if other == key@ { Some(written) } else { value(before, other) }) by {
+                    lemma_put(before, *key, written, other);
+                }
+            }
+            true
+        }
+    }
+}
+
+/// `op` applied at `path[from..]` under `table`: the tables on the way are
+/// made where a key is missing or names something else, except for `unset`,
+/// which goes only through the tables there.
+#[verus_spec(applied =>
+    requires
+        from < path@.len(),
+    ensures
+        law(
+            *op,
+            at(old(table)@, path@.subrange(from as int, path@.len() as int)),
+            at(final(table)@, path@.subrange(from as int, path@.len() as int)),
+            applied,
+        ),
+        idle(*op, at(old(table)@, path@.subrange(from as int, path@.len() as int)))
+            ==> final(table)@ == old(table)@,
+        forall|q: Seq<String>|
+            apart(path@.subrange(from as int, path@.len() as int), q) ==> #[trigger] at(
+                final(table)@,
+                q,
+            ) == at(old(table)@, q),
+    decreases path@.len() - from,
+)]
+fn edit_from(table: &mut Object, path: &[String], from: usize, op: &Op) -> bool {
+    proof_decl! { let ghost before = table@; }
+    proof_decl! { let ghost rest = path@.subrange(from as int, path@.len() as int); }
+    let key = &path[from];
+    proof! { assert(rest[0] == *key); }
+    if from + 1 == path.len() {
+        let applied = edit_member(table, key, op);
+        proof! {
+            assert forall|q: Seq<String>| apart(rest, q) implies #[trigger] at(table@, q) == at(
+                before,
+                q,
+            ) by {
+                let k = choose|k: int| 0 <= k < rest.len() && k < q.len() && #[trigger] rest[k]@
+                    != q[k]@;
+                assert(k == 0);
+                lemma_at_first(table@, before, q);
+            }
+        }
+        return applied;
+    }
+    if let Op::Unset = op {
+        let through = matches!(table.member(key.as_str()), Some(Json::Object(_)));
+        if !through {
+            return true;
+        }
+    }
+    let slot = table.put(key.clone(), Json::Null);
+    let mut inner = match slot {
+        Some(Json::Object(inner)) => inner,
+        _ => Object::new(),
+    };
+    proof_decl! { let ghost start = inner; }
+    proof! {
+        lemma_index_of(before, key@);
+        // What the path read under the table, it reads in `start`.
+        match value(before, key@) {
+            Some(Json::Object(found)) => {
+                assert(start == found);
+                lemma_at_inner(before, rest, found);
+            },
+            _ => {
+                assert(start@ == Seq::<(String, Json)>::empty());
+                lemma_at_empty(rest.drop_first());
+            },
+        }
+        assert(rest.drop_first() =~= path@.subrange(from + 1, path@.len() as int));
+    }
+    let applied = edit_from(&mut inner, path, from + 1, op);
+    proof_decl! { let ghost done = inner; }
+    table.put(key.clone(), Json::Object(inner));
+    proof! {
+        let ghost restored = insert_member(before, *key, Json::Object(done));
+        lemma_put_twice(before, *key, Json::Null, Json::Object(done));
+        assert(table@ == restored);
+        lemma_put(before, *key, Json::Object(done), key@);
+        lemma_at_inner(restored, rest, done);
+        // Idle: the inner table is the one taken out, put back in its place.
+        if idle(*op, at(before, rest)) {
+            assert(value(before, key@) matches Some(Json::Object(_)));
+            Object::axiom_members(done, start);
+            let i = index_of(before, key@)->Some_0;
+            lemma_put_back(before, *key, i);
+        }
+        // Off the path: another first key reads its own member; the same
+        // first key parts below it.
+        assert forall|q: Seq<String>| apart(rest, q) implies #[trigger] at(table@, q) == at(
+            before,
+            q,
+        ) by {
+            if q.len() > 0 {
+                lemma_put(before, *key, Json::Object(done), q[0]@);
+                if q[0]@ != key@ {
+                    lemma_at_first(table@, before, q);
+                } else {
+                    let k = choose|k: int| 0 <= k < rest.len() && k < q.len() && #[trigger] rest[k]@
+                        != q[k]@;
+                    assert(k > 0);
+                    let tail = q.drop_first();
+                    assert(rest.drop_first()[k - 1] == rest[k]);
+                    assert(tail[k - 1] == q[k]);
+                    assert(apart(path@.subrange(from + 1, path@.len() as int), tail));
+                    lemma_at_inner(restored, q, done);
+                    match value(before, key@) {
+                        Some(Json::Object(found)) => {
+                            lemma_at_inner(before, q, found);
+                        },
+                        _ => {
+                            lemma_at_empty(tail);
+                        },
+                    }
+                }
+            }
+        }
+    }
+    applied
+}
+
+/// `op` applied at `path` under `block`: whether it applied (a prefix or
+/// suffix on a field that holds something other than text is refused), and
+/// the laws of the module doc.
+#[verus_spec(applied =>
+    requires
+        path@.len() > 0,
+    ensures
+        law(*op, at(old(block)@, path@), at(final(block)@, path@), applied),
+        idle(*op, at(old(block)@, path@)) ==> final(block)@ == old(block)@,
+        forall|q: Seq<String>|
+            apart(path@, q) ==> #[trigger] at(final(block)@, q) == at(old(block)@, q),
+)]
+pub fn apply_edit(block: &mut Object, path: &[String], op: &Op) -> bool {
+    proof! { assert(path@.subrange(0, path@.len() as int) =~= path@); }
+    edit_from(block, path, 0, op)
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The value of the member `key` of `members`.
 pub open spec fn value(members: Seq<(String, Json)>, key: Seq<char>) -> Option<Json> {
@@ -165,10 +385,7 @@ proof fn lemma_same_keys(a: Seq<(String, Json)>, b: Seq<(String, Json)>, key: Se
 proof fn lemma_put(members: Seq<(String, Json)>, key: String, put: Json, other: Seq<char>)
     ensures
         value(insert_member(members, key, put), key@) == Some(put),
-        other != key@ ==> value(insert_member(members, key, put), other) == value(
-            members,
-            other,
-        ),
+        other != key@ ==> value(insert_member(members, key, put), other) == value(members, other),
 {
     let after = insert_member(members, key, put);
     lemma_index_of(members, key@);
@@ -326,230 +543,6 @@ proof fn lemma_at_empty(path: Seq<String>)
     if path.len() > 0 {
         assert(index_of(Seq::<(String, Json)>::empty(), path[0]@) is None);
     }
-}
-
-/// `op` applied to the member `key` of `table`.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus expands the proof blocks to statements"
-)]
-#[expect(
-    clippy::ptr_arg,
-    reason = "the key goes into the table as a `String`, by the clone vstd specifies"
-)]
-fn edit_member(table: &mut Object, key: &String, op: &Op) -> (applied: bool)
-    ensures
-        law(*op, value(old(table)@, key@), value(final(table)@, key@), applied),
-        idle(*op, value(old(table)@, key@)) ==> final(table)@ == old(table)@,
-        forall|other: Seq<char>|
-            other != key@ ==> #[trigger] value(final(table)@, other) == value(old(table)@, other),
-{
-    let ghost before = table@;
-    match op {
-        Op::Set(set) => {
-            table.put(key.clone(), set.copied());
-            proof {
-                assert forall|other: Seq<char>| true implies #[trigger] value(table@, other)
-                    == (if other == key@ { Some(*set) } else { value(before, other) }) by {
-                    lemma_put(before, *key, *set, other);
-                }
-            }
-            true
-        },
-        Op::Fill(fill) => {
-            let unset = match table.member(key.as_str()) {
-                None => true,
-                Some(Json::Null) => true,
-                Some(_) => false,
-            };
-            if unset {
-                table.put(key.clone(), fill.copied());
-                proof {
-                    assert forall|other: Seq<char>| true implies #[trigger] value(table@, other)
-                        == (if other == key@ { Some(*fill) } else { value(before, other) }) by {
-                        lemma_put(before, *key, *fill, other);
-                    }
-                }
-            }
-            true
-        },
-        Op::Unset => {
-            table.take(key.as_str());
-            proof {
-                lemma_index_of(before, key@);
-                if let Some(i) = index_of(before, key@) {
-                    assert forall|other: Seq<char>| true implies #[trigger] value(table@, other)
-                        == (if other == key@ { None } else { value(before, other) }) by {
-                        lemma_take(before, i, other);
-                    }
-                }
-            }
-            true
-        },
-        Op::Prefix(added) | Op::Suffix(added) => {
-            let prefix = matches!(op, Op::Prefix(_));
-            let joined = match table.member(key.as_str()) {
-                None | Some(Json::Null) => added.clone(),
-                Some(Json::Str(current)) => if prefix {
-                    let mut joined = added.clone();
-                    joined.push_str(current.as_str());
-                    joined
-                } else {
-                    let mut joined = current.clone();
-                    joined.push_str(added.as_str());
-                    joined
-                },
-                Some(_) => return false,
-            };
-            proof {
-                assert(added@ + Seq::<char>::empty() =~= added@);
-                assert(Seq::<char>::empty() + added@ =~= added@);
-            }
-            let ghost written = Json::Str(joined);
-            table.put(key.clone(), Json::Str(joined));
-            proof {
-                assert forall|other: Seq<char>| true implies #[trigger] value(table@, other)
-                    == (if other == key@ { Some(written) } else { value(before, other) }) by {
-                    lemma_put(before, *key, written, other);
-                }
-            }
-            true
-        },
-    }
-}
-
-/// `op` applied at `path[from..]` under `table`: the tables on the way are
-/// made where a key is missing or names something else, except for `unset`,
-/// which goes only through the tables there.
-fn edit_from(table: &mut Object, path: &[String], from: usize, op: &Op) -> (applied: bool)
-    requires
-        from < path@.len(),
-    ensures
-        law(
-            *op,
-            at(old(table)@, path@.subrange(from as int, path@.len() as int)),
-            at(final(table)@, path@.subrange(from as int, path@.len() as int)),
-            applied,
-        ),
-        idle(*op, at(old(table)@, path@.subrange(from as int, path@.len() as int)))
-            ==> final(table)@ == old(table)@,
-        forall|q: Seq<String>|
-            apart(path@.subrange(from as int, path@.len() as int), q) ==> #[trigger] at(
-                final(table)@,
-                q,
-            ) == at(old(table)@, q),
-    decreases path@.len() - from,
-{
-    let ghost before = table@;
-    let ghost rest = path@.subrange(from as int, path@.len() as int);
-    let key = &path[from];
-    assert(rest[0] == *key);
-    if from + 1 == path.len() {
-        let applied = edit_member(table, key, op);
-        proof {
-            assert forall|q: Seq<String>| apart(rest, q) implies #[trigger] at(table@, q) == at(
-                before,
-                q,
-            ) by {
-                let k = choose|k: int| 0 <= k < rest.len() && k < q.len() && #[trigger] rest[k]@
-                    != q[k]@;
-                assert(k == 0);
-                lemma_at_first(table@, before, q);
-            }
-        }
-        return applied;
-    }
-    if let Op::Unset = op {
-        let through = matches!(table.member(key.as_str()), Some(Json::Object(_)));
-        if !through {
-            return true;
-        }
-    }
-    let slot = table.put(key.clone(), Json::Null);
-    let mut inner = match slot {
-        Some(Json::Object(inner)) => inner,
-        _ => Object::new(),
-    };
-    let ghost start = inner;
-    proof {
-        lemma_index_of(before, key@);
-        // What the path read under the table, it reads in `start`.
-        match value(before, key@) {
-            Some(Json::Object(found)) => {
-                assert(start == found);
-                lemma_at_inner(before, rest, found);
-            },
-            _ => {
-                assert(start@ == Seq::<(String, Json)>::empty());
-                lemma_at_empty(rest.drop_first());
-            },
-        }
-        assert(rest.drop_first() =~= path@.subrange(from + 1, path@.len() as int));
-    }
-    let applied = edit_from(&mut inner, path, from + 1, op);
-    let ghost done = inner;
-    table.put(key.clone(), Json::Object(inner));
-    proof {
-        let ghost restored = insert_member(before, *key, Json::Object(done));
-        lemma_put_twice(before, *key, Json::Null, Json::Object(done));
-        assert(table@ == restored);
-        lemma_put(before, *key, Json::Object(done), key@);
-        lemma_at_inner(restored, rest, done);
-        // Idle: the inner table is the one taken out, put back in its place.
-        if idle(*op, at(before, rest)) {
-            assert(value(before, key@) matches Some(Json::Object(_)));
-            Object::axiom_members(done, start);
-            let i = index_of(before, key@)->Some_0;
-            lemma_put_back(before, *key, i);
-        }
-        // Off the path: another first key reads its own member; the same
-        // first key parts below it.
-        assert forall|q: Seq<String>| apart(rest, q) implies #[trigger] at(table@, q) == at(
-            before,
-            q,
-        ) by {
-            if q.len() > 0 {
-                lemma_put(before, *key, Json::Object(done), q[0]@);
-                if q[0]@ != key@ {
-                    lemma_at_first(table@, before, q);
-                } else {
-                    let k = choose|k: int| 0 <= k < rest.len() && k < q.len() && #[trigger] rest[k]@
-                        != q[k]@;
-                    assert(k > 0);
-                    let tail = q.drop_first();
-                    assert(rest.drop_first()[k - 1] == rest[k]);
-                    assert(tail[k - 1] == q[k]);
-                    assert(apart(path@.subrange(from + 1, path@.len() as int), tail));
-                    lemma_at_inner(restored, q, done);
-                    match value(before, key@) {
-                        Some(Json::Object(found)) => {
-                            lemma_at_inner(before, q, found);
-                        },
-                        _ => {
-                            lemma_at_empty(tail);
-                        },
-                    }
-                }
-            }
-        }
-    }
-    applied
-}
-
-/// `op` applied at `path` under `block`: whether it applied (a prefix or
-/// suffix on a field that holds something other than text is refused), and
-/// the laws of the module doc.
-pub fn apply_edit(block: &mut Object, path: &[String], op: &Op) -> (applied: bool)
-    requires
-        path@.len() > 0,
-    ensures
-        law(*op, at(old(block)@, path@), at(final(block)@, path@), applied),
-        idle(*op, at(old(block)@, path@)) ==> final(block)@ == old(block)@,
-        forall|q: Seq<String>|
-            apart(path@, q) ==> #[trigger] at(final(block)@, q) == at(old(block)@, q),
-{
-    assert(path@.subrange(0, path@.len() as int) =~= path@);
-    edit_from(block, path, 0, op)
 }
 
 } // verus!

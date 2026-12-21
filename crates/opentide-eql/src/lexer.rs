@@ -254,6 +254,290 @@ fn single_quote(lex: &mut Lexer<'_, Token>) -> K {
     }
 }
 
+/// EQL's `"` string for the toolkit's quote scanner (#2914): a line break
+/// stops it where it stands, and a backslash takes any byte but a line feed
+/// (bits 0x0A and 0x0D: `0x2400`; 0x0A alone: `0x400`).
+#[verus_verify]
+pub(crate) const DOUBLE: QuoteRule = QuoteRule {
+    delim: 0x22,
+    escape: Escape::Backslash,
+    stops: ByteSet(0x2400),
+    unescaped: ByteSet(0x400),
+};
+
+/// EQL's `'` string: as [`DOUBLE`], under `'`.
+#[verus_verify]
+pub(crate) const SINGLE: QuoteRule = QuoteRule {
+    delim: 0x27,
+    escape: Escape::Backslash,
+    stops: ByteSet(0x2400),
+    unescaped: ByteSet(0x400),
+};
+
+/// A `"""` scan from `from`: `triple_ref`, and where it stopped when it found
+/// none, the end of the line (`line_stop`).
+#[verus_spec(r =>
+    requires
+        from <= b@.len(),
+    ensures
+        match r {
+            Ok(e) => triple_ref(b@, from as int) == Some(e as int) && from < e <= b@.len()
+                && b@[e - 1] == 0x22u8,
+            Err(l) => triple_ref(b@, from as int) is None && l == line_stop(b@, from as int),
+        },
+)]
+fn triple_body(b: &[u8], from: usize) -> Result<usize, usize> {
+    let len = b.len();
+    let mut i = from;
+    proof! {
+        lemma_line_end(b@, from as int);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == b@.len(),
+            from <= i <= len,
+            triple_ref(b@, i as int) == triple_ref(b@, from as int),
+            line_stop(b@, i as int) == line_stop(b@, from as int),
+        decreases len - i,
+    ))]
+    while i < len {
+        let c = b[i];
+        if c == b'\r' || c == b'\n' {
+            return Err(i);
+        }
+        if c == b'"' {
+            // A run of five quotes is all that matters.
+            let mut run = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    len == b@.len(),
+                    i < len,
+                    0 <= run <= 5,
+                    i + run <= len,
+                    quote_run(b@, i as int, 5) == run + quote_run(b@, (i + run) as int, (5 - run) as nat),
+                    forall|k: int| i <= k < i + run ==> #[trigger] b@[k] == 0x22u8,
+                decreases 5 - run,
+            ))]
+            while run < 5 && i + run < len && b[i + run] == b'"' {
+                run += 1;
+            }
+            if run >= 3 {
+                proof! {
+                    // `run` quotes from `i`: the last is at `i + run - 1`.
+                    assert(b@[(i + run - 1) as int] == 0x22u8) by {
+                        lemma_run_quotes(b@, i as int, run as int);
+                    }
+                }
+                return Ok(i + run);
+            }
+            if i + run >= len || b[i + run] == b'\r' || b[i + run] == b'\n' {
+                proof! {
+                    lemma_line_end_at(b@, i as int, (i + run) as int);
+                }
+                return Err(i + run);
+            }
+            proof! {
+                lemma_line_end_skip(b@, i as int, (i + run + 1) as int);
+            }
+            i += run + 1;
+        } else {
+            i += 1;
+        }
+    }
+    Err(len)
+}
+
+/// The scan of the `quote` string at `start` of `s` (`quote` is `"` or `'`):
+/// the toolkit's (`opentide_parse::quote_end`) under the quote's rule, so the
+/// index after its closing quote, or none, as `quoted_ref` reads it from after
+/// the quote whatever the memo holds, the memo kept true; paid with two bytes
+/// per byte of the token from `start` (the kernel's). logos calls it at
+/// increasing starts (`last`), which the callback cannot state: it is trusted
+/// (docs/internal/proofs.md). The end is after a quote, which is ASCII, so a
+/// char boundary.
+#[verus_spec(r =>
+    requires
+        old(memo).wf(s.spec_bytes(), rule_of(quote)),
+        quote == 0x22u8 || quote == 0x27u8,
+        start < s.spec_bytes().len(),
+        s.spec_bytes()[start as int] == quote,
+        old(memo).last() <= start,
+    ensures
+        final(memo).wf(s.spec_bytes(), rule_of(quote)),
+        opt(r) == match quoted_ref(s.spec_bytes(), quote, start as int + 1) {
+            Ok(e) => Some(e),
+            Err(_) => None,
+        },
+        r matches Some(e) ==> start < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+        final(memo).last() == match r {
+            Some(e) => e as int,
+            None => start as int + 1,
+        },
+        paid(
+            2,
+            old(memo).work(),
+            final(memo).work(),
+            start as int,
+            match r {
+                Some(e) => e as int,
+                None => start as int + 1,
+            },
+        ),
+)]
+fn quote_end(s: &str, start: usize, quote: u8, memo: &mut Skip) -> Option<usize> {
+    proof! {
+        lemma_rule(quote);
+        lemma_eql_kernel(s.spec_bytes(), quote, start as int + 1);
+    }
+    let rule = if quote == b'"' { DOUBLE } else { SINGLE };
+    let before = memo.spans();
+    let r = opentide_parse::quote_end(s, start, rule, memo);
+    scans::count_reads(memo.spans() - before);
+    r
+}
+
+/// `?"` and `?'` open a raw string (a backslash is a character, `\"` too); a lone `?` is the
+/// optional-field marker. The string ends at the first quote not after a backslash, else at
+/// the last quote of the line (a `\"` may close it too). The scan is [`scans::question_end`].
+fn question(lex: &mut Lexer<'_, Token>) -> K {
+    let start = lex.span().start;
+    match scans::question_end(lex.source(), start, &mut lex.extras) {
+        Some(end) => {
+            extend(lex, end);
+            K::STRING_TOKEN
+        }
+        None => K::QUESTION,
+    }
+}
+
+/// A name in backticks: a doubled backtick is one inside. Of a run of backticks, an odd run
+/// ends the name at its end, and an even one is all content, unless nothing closes later, when
+/// the name ends one backtick before the run's end. The scan is [`scans::quoted_name_end`].
+fn quoted_name(lex: &mut Lexer<'_, Token>) -> K {
+    let start = lex.span().start;
+    match scans::quoted_name_end(lex.source(), start, &mut lex.extras) {
+        Some(end) => {
+            extend(lex, end);
+            K::QUOTED_IDENT_TOKEN
+        }
+        None => K::ERROR_TOKEN,
+    }
+}
+
+// ---- Indexes and comments ------------------------------------------------------------------
+
+/// `[` (`\s*[0-9]+`)+ `\s*]` is an index token; else the bracket opens an event. The scan is
+/// [`scans::bracket_end`].
+fn bracket(lex: &mut Lexer<'_, Token>) -> K {
+    let start = lex.span().start;
+    match scans::bracket_end(lex.source(), start, &mut lex.extras) {
+        Some(end) => {
+            extend(lex, end);
+            K::INDEX_TOKEN
+        }
+        None => K::L_BRACK,
+    }
+}
+
+/// `//` to the end of the line, `/* ... */` as Elasticsearch ends it, or the division. Without
+/// an inner `/*` the first `*/` ends a block comment. Otherwise where Elasticsearch ends it;
+/// where it reads no comment at all, the first `*/` (the grammar's reading, which the
+/// analysis reports). The scan is [`scans::slash_end`].
+fn slash(lex: &mut Lexer<'_, Token>) -> K {
+    let start = lex.span().start;
+    let (end, kind) = scans::slash_end(lex.source(), start, &mut lex.extras);
+    match kind {
+        scans::SLASH_LINE => {
+            extend(lex, end);
+            K::LINE_COMMENT
+        }
+        scans::SLASH_BLOCK => {
+            extend(lex, end);
+            K::BLOCK_COMMENT
+        }
+        _ => K::SLASH,
+    }
+}
+
+/// A path's phase: plain text, or half of a two-character delimiter seen.
+#[verus_verify]
+const NORMAL: u8 = 0;
+
+/// A `*` seen: a `/` next closes the innermost level.
+#[verus_verify]
+const STAR: u8 = 1;
+
+/// A `/` seen: a `*` next opens a nested level.
+#[verus_verify]
+const SLASH: u8 = 2;
+
+/// More open paths than this and the comment is left to the grammar.
+#[verus_verify]
+const MAX_STATES: usize = 96;
+
+/// Adds a state unless an earlier (higher-priority) path already holds it.
+#[verus_spec(
+    ensures
+        final(next)@ == if old(next)@.contains(state) {
+            old(next)@
+        } else {
+            old(next)@.push(state)
+        },
+        final(next)@.contains(state),
+        forall|x: (u32, u8)| old(next)@.contains(x) ==> #[trigger] final(next)@.contains(x),
+)]
+fn push(state: (u32, u8), next: &mut Vec<(u32, u8)>) {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= next@.len(),
+            next@ == old(next)@,
+            forall|m: int| 0 <= m < i ==> #[trigger] next@[m] != state,
+        decreases next@.len() - i,
+    ))]
+    while i < next.len() {
+        if next[i].0 == state.0 && next[i].1 == state.1 {
+            proof! {
+                assert(next@[i as int] == state);
+            }
+            return;
+        }
+        i += 1;
+    }
+    proof! {
+        assert(!next@.contains(state));
+        assert forall|x: (u32, u8)| next@.contains(x) implies #[trigger] next@.push(state).contains(
+            x,
+        ) by {
+            lemma_contains_push(next@, state, x);
+        }
+        lemma_contains_push(next@, state, state);
+    }
+    next.push(state);
+}
+
+// ---- The lexer -----------------------------------------------------------------------------
+
+/// The kind of a token, or of logos's error. Claims nothing: the kind does
+/// not move a lexeme's span.
+#[verus_verify(external_body)]
+fn token_kind(token: Result<Token, ()>) -> rowan::SyntaxKind {
+    match token {
+        Ok(token) => token.kind().raw(),
+        Err(()) => K::ERROR_TOKEN.raw(),
+    }
+}
+
+/// Lexes `source`: every byte is in exactly one lexeme (`tiled`).
+#[verus_spec(r => ensures opentide_parse::tiled(r@, source.spec_bytes()))]
+pub fn lex(source: &str) -> Vec<Lexeme> {
+    opentide_parse::lex::<Token>(source, |token, _text| token_kind(token))
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 // The memo of the quoted scans and the scans it saves are proved with Verus
@@ -356,24 +640,6 @@ pub open spec fn double_ref(b: Seq<u8>, i: int) -> Option<int> {
     }
 }
 
-/// EQL's `"` string for the toolkit's quote scanner (#2914): a line break
-/// stops it where it stands, and a backslash takes any byte but a line feed
-/// (bits 0x0A and 0x0D: `0x2400`; 0x0A alone: `0x400`).
-pub(crate) const DOUBLE: QuoteRule = QuoteRule {
-    delim: 0x22,
-    escape: Escape::Backslash,
-    stops: ByteSet(0x2400),
-    unescaped: ByteSet(0x400),
-};
-
-/// EQL's `'` string: as [`DOUBLE`], under `'`.
-pub(crate) const SINGLE: QuoteRule = QuoteRule {
-    delim: 0x27,
-    escape: Escape::Backslash,
-    stops: ByteSet(0x2400),
-    unescaped: ByteSet(0x400),
-};
-
 /// The rule of the quote `q`.
 pub(crate) open spec fn rule_of(q: u8) -> QuoteRule {
     if q == 0x22u8 {
@@ -425,76 +691,6 @@ proof fn lemma_eql_kernel(b: Seq<u8>, q: u8, i: int)
             lemma_eql_kernel(b, q, i + 1);
         }
     }
-}
-
-/// A `"""` scan from `from`: `triple_ref`, and where it stopped when it found
-/// none, the end of the line (`line_stop`).
-fn triple_body(b: &[u8], from: usize) -> (r: Result<usize, usize>)
-    requires
-        from <= b@.len(),
-    ensures
-        match r {
-            Ok(e) => triple_ref(b@, from as int) == Some(e as int) && from < e <= b@.len()
-                && b@[e - 1] == 0x22u8,
-            Err(l) => triple_ref(b@, from as int) is None && l == line_stop(b@, from as int),
-        },
-{
-    let len = b.len();
-    let mut i = from;
-    proof {
-        lemma_line_end(b@, from as int);
-    }
-    while i < len
-        invariant
-            len == b@.len(),
-            from <= i <= len,
-            triple_ref(b@, i as int) == triple_ref(b@, from as int),
-            line_stop(b@, i as int) == line_stop(b@, from as int),
-        decreases len - i,
-    {
-        let c = b[i];
-        if c == b'\r' || c == b'\n' {
-            return Err(i);
-        }
-        if c == b'"' {
-            // A run of five quotes is all that matters.
-            let mut run = 0;
-            while run < 5 && i + run < len && b[i + run] == b'"'
-                invariant
-                    len == b@.len(),
-                    i < len,
-                    0 <= run <= 5,
-                    i + run <= len,
-                    quote_run(b@, i as int, 5) == run + quote_run(b@, (i + run) as int, (5 - run) as nat),
-                    forall|k: int| i <= k < i + run ==> #[trigger] b@[k] == 0x22u8,
-                decreases 5 - run,
-            {
-                run += 1;
-            }
-            if run >= 3 {
-                proof {
-                    // `run` quotes from `i`: the last is at `i + run - 1`.
-                    assert(b@[(i + run - 1) as int] == 0x22u8) by {
-                        lemma_run_quotes(b@, i as int, run as int);
-                    }
-                }
-                return Ok(i + run);
-            }
-            if i + run >= len || b[i + run] == b'\r' || b[i + run] == b'\n' {
-                proof {
-                    lemma_line_end_at(b@, i as int, (i + run) as int);
-                }
-                return Err(i + run);
-            }
-            proof {
-                lemma_line_end_skip(b@, i as int, (i + run + 1) as int);
-            }
-            i += run + 1;
-        } else {
-            i += 1;
-        }
-    }
-    Err(len)
 }
 
 /// The first `n` of a run of quotes are quotes.
@@ -782,61 +978,6 @@ spec fn pair_work(m: Skip, t: Triple) -> Work {
     Work { reads: m.work().reads + t.reads@, front: m.work().front + t.front@ }
 }
 
-/// The scan of the `quote` string at `start` of `s` (`quote` is `"` or `'`):
-/// the toolkit's (`opentide_parse::quote_end`) under the quote's rule, so the
-/// index after its closing quote, or none, as `quoted_ref` reads it from after
-/// the quote whatever the memo holds, the memo kept true; paid with two bytes
-/// per byte of the token from `start` (the kernel's). logos calls it at
-/// increasing starts (`last`), which the callback cannot state: it is trusted
-/// (docs/internal/proofs.md). The end is after a quote, which is ASCII, so a
-/// char boundary.
-fn quote_end(s: &str, start: usize, quote: u8, memo: &mut Skip) -> (r: Option<usize>)
-    requires
-        old(memo).wf(s.spec_bytes(), rule_of(quote)),
-        quote == 0x22u8 || quote == 0x27u8,
-        start < s.spec_bytes().len(),
-        s.spec_bytes()[start as int] == quote,
-        old(memo).last() <= start,
-    ensures
-        final(memo).wf(s.spec_bytes(), rule_of(quote)),
-        opt(r) == match quoted_ref(s.spec_bytes(), quote, start as int + 1) {
-            Ok(e) => Some(e),
-            Err(_) => None,
-        },
-        r matches Some(e) ==> start < e <= s.spec_bytes().len() && is_char_boundary(
-            s.spec_bytes(),
-            e as int,
-        ),
-        final(memo).last() == match r {
-            Some(e) => e as int,
-            None => start as int + 1,
-        },
-        paid(
-            2,
-            old(memo).work(),
-            final(memo).work(),
-            start as int,
-            match r {
-                Some(e) => e as int,
-                None => start as int + 1,
-            },
-        ),
-{
-    proof {
-        lemma_rule(quote);
-        lemma_eql_kernel(s.spec_bytes(), quote, start as int + 1);
-    }
-    let rule = if quote == b'"' {
-        DOUBLE
-    } else {
-        SINGLE
-    };
-    let before = memo.spans();
-    let r = opentide_parse::quote_end(s, start, rule, memo);
-    scans::count_reads(memo.spans() - before);
-    r
-}
-
 /// The scan of a `"` token at `start` of `s`: `double_ref`; the `"""` string
 /// first, then `quote_end`. A `"""` scan that finds no close records the line
 /// it read, so a later `"""` on it is not scanned again (`triple_fails`), and
@@ -954,73 +1095,6 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> (r
     r
 }
 
-} // verus!
-
-/// `?"` and `?'` open a raw string (a backslash is a character, `\"` too); a lone `?` is the
-/// optional-field marker. The string ends at the first quote not after a backslash, else at
-/// the last quote of the line (a `\"` may close it too). The scan is [`scans::question_end`].
-fn question(lex: &mut Lexer<'_, Token>) -> K {
-    let start = lex.span().start;
-    match scans::question_end(lex.source(), start, &mut lex.extras) {
-        Some(end) => {
-            extend(lex, end);
-            K::STRING_TOKEN
-        }
-        None => K::QUESTION,
-    }
-}
-
-/// A name in backticks: a doubled backtick is one inside. Of a run of backticks, an odd run
-/// ends the name at its end, and an even one is all content, unless nothing closes later, when
-/// the name ends one backtick before the run's end. The scan is [`scans::quoted_name_end`].
-fn quoted_name(lex: &mut Lexer<'_, Token>) -> K {
-    let start = lex.span().start;
-    match scans::quoted_name_end(lex.source(), start, &mut lex.extras) {
-        Some(end) => {
-            extend(lex, end);
-            K::QUOTED_IDENT_TOKEN
-        }
-        None => K::ERROR_TOKEN,
-    }
-}
-
-// ---- Indexes and comments ------------------------------------------------------------------
-
-/// `[` (`\s*[0-9]+`)+ `\s*]` is an index token; else the bracket opens an event. The scan is
-/// [`scans::bracket_end`].
-fn bracket(lex: &mut Lexer<'_, Token>) -> K {
-    let start = lex.span().start;
-    match scans::bracket_end(lex.source(), start, &mut lex.extras) {
-        Some(end) => {
-            extend(lex, end);
-            K::INDEX_TOKEN
-        }
-        None => K::L_BRACK,
-    }
-}
-
-/// `//` to the end of the line, `/* ... */` as Elasticsearch ends it, or the division. Without
-/// an inner `/*` the first `*/` ends a block comment. Otherwise where Elasticsearch ends it;
-/// where it reads no comment at all, the first `*/` (the grammar's reading, which the
-/// analysis reports). The scan is [`scans::slash_end`].
-fn slash(lex: &mut Lexer<'_, Token>) -> K {
-    let start = lex.span().start;
-    let (end, kind) = scans::slash_end(lex.source(), start, &mut lex.extras);
-    match kind {
-        scans::SLASH_LINE => {
-            extend(lex, end);
-            K::LINE_COMMENT
-        }
-        scans::SLASH_BLOCK => {
-            extend(lex, end);
-            K::BLOCK_COMMENT
-        }
-        _ => K::SLASH,
-    }
-}
-
-verus! {
-
 /// Whether `bytes` holds a `*/` at `j`.
 pub open spec fn closes_at(bytes: Seq<u8>, j: int) -> bool {
     0 <= j && j + 1 < bytes.len() && bytes[j] == 42u8 && bytes[j + 1] == 47u8
@@ -1064,18 +1138,6 @@ fn find_block_end(bytes: &[u8], from: usize, rd: &mut Ghost<int>) -> (r: Option<
     *rd = Ghost(rd@ + (len - from));
     None
 }
-
-/// A path's phase: plain text, or half of a two-character delimiter seen.
-const NORMAL: u8 = 0;
-
-/// A `*` seen: a `/` next closes the innermost level.
-const STAR: u8 = 1;
-
-/// A `/` seen: a `*` next opens a nested level.
-const SLASH: u8 = 2;
-
-/// More open paths than this and the comment is left to the grammar.
-const MAX_STATES: usize = 96;
 
 /// Where Elasticsearch's lexer ends the block comment that opens at `start`.
 ///
@@ -1453,74 +1515,11 @@ proof fn lemma_contains_push<T>(s: Seq<T>, x: T, y: T)
     }
 }
 
-/// Adds a state unless an earlier (higher-priority) path already holds it.
-fn push(state: (u32, u8), next: &mut Vec<(u32, u8)>)
-    ensures
-        final(next)@ == if old(next)@.contains(state) {
-            old(next)@
-        } else {
-            old(next)@.push(state)
-        },
-        final(next)@.contains(state),
-        forall|x: (u32, u8)| old(next)@.contains(x) ==> #[trigger] final(next)@.contains(x),
-{
-    let mut i = 0;
-    while i < next.len()
-        invariant
-            0 <= i <= next@.len(),
-            next@ == old(next)@,
-            forall|m: int| 0 <= m < i ==> #[trigger] next@[m] != state,
-        decreases next@.len() - i,
-    {
-        if next[i].0 == state.0 && next[i].1 == state.1 {
-            proof {
-                assert(next@[i as int] == state);
-            }
-            return;
-        }
-        i += 1;
-    }
-    proof {
-        assert(!next@.contains(state));
-        assert forall|x: (u32, u8)| next@.contains(x) implies #[trigger] next@.push(state).contains(
-            x,
-        ) by {
-            lemma_contains_push(next@, state, x);
-        }
-        lemma_contains_push(next@, state, state);
-    }
-    next.push(state);
-}
-
-} // verus!
-
-// ---- The lexer -----------------------------------------------------------------------------
-
-verus! {
-
 // The logos token, opaque to the proofs: `lex` only names it.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
 #[verifier::external_body]
 struct ExToken(Token);
-
-/// The kind of a token, or of logos's error. Claims nothing: the kind does
-/// not move a lexeme's span.
-#[verifier::external_body]
-fn token_kind(token: Result<Token, ()>) -> rowan::SyntaxKind {
-    match token {
-        Ok(token) => token.kind().raw(),
-        Err(()) => K::ERROR_TOKEN.raw(),
-    }
-}
-
-/// Lexes `source`: every byte is in exactly one lexeme (`tiled`).
-pub fn lex(source: &str) -> (r: Vec<Lexeme>)
-    ensures
-        opentide_parse::tiled(r@, source.spec_bytes()),
-{
-    opentide_parse::lex::<Token>(source, |token, _text| token_kind(token))
-}
 
 } // verus!
 

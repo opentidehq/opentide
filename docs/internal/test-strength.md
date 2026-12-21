@@ -53,6 +53,14 @@ entry below the default (the gate never loosens), no entry for a crate that is n
 names the work item that creates it, and no exclude list (a member none of whose lines were
 measured fails).
 
+Proved functions are not mutated by the nightly: a function carrying `#[verus_spec]` or
+`#[verus_verify]` in a crate `xtask/verus.toml` lists is excluded by name, generated from the source
+by `scripts/ci/nightly_mutants.py exclude-args` (never a hand list), because its contract is held
+by the proof and a surviving mutant of its body is no bug the unit tests must kill
+([#4116](https://github.com/opentidehq/opentide/issues/4116)); Verus is their oracle, in a second
+nightly run of its own ([#4122](https://github.com/opentidehq/opentide/issues/4122), "The proved
+code: spec gaps" below). An `external_body` function is trusted, not proved, and is mutated.
+
 One declaration is not an exclusion: a `[[ghost]]` entry (`crate`, `reason`) names a crate that
 holds only Verus ghost code, which a normal build erases, so no run measures a line of it
 (`opentide-spec`, [#2584](https://github.com/opentidehq/opentide/issues/2584)). It passes only
@@ -439,6 +447,49 @@ An issue's mutant is closed by a test that fails on it, or as equivalent with th
 `exclude_re` in `.cargo/mutants.toml` keeps a recurring one out; `#[mutants::skip]` does not compile
 here, as the workspace has no `mutants` dependency). The working loop is the
 [`mutants`](../../.agents/skills/mutants/SKILL.md) skill.
+
+### The proved code: spec gaps
+
+A function Verus proves has a contract, and the proof says the code meets it. It does not say the
+contract is *enough*: a contract that says too little (an `ensures` that drops the result's value,
+a loop `invariant` weaker than the loop needs, a `requires` that is never used) lets a wrong body
+verify. Mutation testing finds that, with Verus as the oracle instead of the unit tests (#4122): a
+mutant of a proved function that **still verifies and still passes the package's tests** is a
+**spec gap**, and the contract (or a test) is missing the thing the mutant changed.
+
+The nightly runs it beside the tests' night, in its own jobs (`spec-gaps-plan`, `spec-gaps`,
+`spec-gaps-report` of `nightly.yml`), on the same diff base and with the same time boxes, shards
+and packing, and nothing else shared (`nightly_mutants.py plan --kind spec`, `report --kind spec`):
+
+- **What is mutated.** Exactly the functions the tests' night leaves out: `exclude-args --select`
+  prints the same patterns the exclusion generator writes as `--re` instead of `--exclude-re`, read
+  from the sources (`#[verus_spec]`, `#[verus_verify]`, an `impl` that carries it, never
+  `external_body`). Code inside `verus!` is a macro and is not mutated. With nothing proved, the
+  plan lists nothing: an empty `--re` would select every mutant.
+- **The oracle.** cargo-mutants' test command is `$CARGO` (cargo-mutants runs `cargo-mutants mutants`
+  itself, not as a `cargo` subcommand, so it can be set): `scripts/ci/mutants-spec-cargo.sh` passes
+  every build to cargo, and for the test phase first runs `cargo run -p xtask-verus -- -p <crate>`
+  (the proof of the mutated crate, on the mutated tree, in place) and only then the nextest run.
+  A mutant that fails to verify is *caught* (by the proof); one that verifies runs the tests, and
+  one the tests also pass is *missed*, a spec gap. The baseline is the same two steps on the
+  unmutated tree, so a crate that does not verify fails the shard, as any failing baseline does.
+- **What a night costs.** A mutant's seconds are its crate's proof (`tests/bench/verus.toml`'s
+  budget) plus the crate's tests (the seeds above), so a spec-gap shard holds fewer mutants than a
+  tests' one; the plan measures them as the other night does (`spec-gaps-state` carries the costs
+  and the files the box did not reach, for seven days).
+- **The issue.** One per pull request, labelled `mutants` like the others, titled
+  **"Spec gap: N mutants of proved code in #N's code verify and pass the tests"**, with a hidden
+  marker of its own (`spec-gap-keys`: a spec gap and a tests' survivor of the same line are two
+  findings) and a command that reruns it (`mutants-spec-cargo.sh` as `$CARGO`).
+- **Answering one.** Strengthen the contract until the mutant no longer verifies (the result's
+  value in `ensures`, a loop `invariant` that pins the state, a `requires` the change breaks), or
+  add the test that fails on it, or show it equivalent with the reason (an `exclude_re` in
+  `.cargo/mutants.toml`). Then run it again, by hand, with the issue's command, and expect the
+  mutant caught.
+
+Equivalent mutants are likelier here than in the tests' night: a proof can be indifferent to a
+change that the tests also cannot see (an index into a spec-only view, a counter a `ghost` block
+reads). They are triaged the same way, by a reason in the issue.
 
 ### Every night: the replay's own score
 

@@ -121,3 +121,85 @@ fn tide_splunk_query_block_reports_the_field_in_object_coordinates() {
             .any(|d| d.code == codes::SPL_UNKNOWN_DATAMODEL_FIELD)
     );
 }
+
+/// `(code, text under the range, suggestion, severity)` of the findings of `code`.
+fn findings(
+    diagnostics: &[Diagnostic],
+    source: &str,
+    code: &str,
+) -> Vec<(String, Option<String>, Severity)> {
+    diagnostics
+        .iter()
+        .filter(|d| d.code == code)
+        .map(|d| {
+            let line = source.lines().nth(d.range.start.line as usize).unwrap();
+            let text =
+                line[d.range.start.character as usize..d.range.end.character as usize].to_string();
+            (text, d.suggestion.clone(), d.severity)
+        })
+        .collect()
+}
+
+#[test]
+fn an_unexpected_cim_value_is_a_hint_and_never_a_warning() {
+    let source = "| tstats count from datamodel=Authentication where Authentication.action=sucess by Authentication.user";
+    let found = diagnostics(LanguageId::Spl, "a.spl", source.into());
+    assert_eq!(
+        findings(&found, source, codes::SPL_DATAMODEL_VALUE),
+        vec![(
+            "sucess".to_string(),
+            Some("success".to_string()),
+            Severity::Hint
+        )]
+    );
+    // The values are completions first: a listed one, in any case, says nothing.
+    let source = "| tstats count from datamodel=Authentication where Authentication.action=Success";
+    let found = diagnostics(LanguageId::Spl, "b.spl", source.into());
+    assert!(findings(&found, source, codes::SPL_DATAMODEL_VALUE).is_empty());
+    assert!(
+        found
+            .iter()
+            .all(|d| d.severity == Severity::Hint || d.code != codes::SPL_DATAMODEL_VALUE),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_tag_scoped_search_warns_about_a_near_miss_of_the_datasets_fields() {
+    let source = "index=win tag=authentication action=failure reason_idd=4 | stats count by user";
+    let found = diagnostics(LanguageId::Spl, "a.spl", source.into());
+    assert_eq!(
+        findings(&found, source, codes::SPL_UNKNOWN_DATAMODEL_FIELD),
+        vec![(
+            "reason_idd".to_string(),
+            Some("reason_id".to_string()),
+            Severity::Warning
+        )]
+    );
+    // A field a stage created is the search's own.
+    let source = "tag=authentication | eval reason_idd=1 | search reason_idd=4";
+    let found = diagnostics(LanguageId::Spl, "b.spl", source.into());
+    assert!(findings(&found, source, codes::SPL_UNKNOWN_DATAMODEL_FIELD).is_empty());
+    // A raw search without a CIM tag is nobody's dataset.
+    let source = "index=win reason_idd=4";
+    let found = diagnostics(LanguageId::Spl, "c.spl", source.into());
+    assert!(findings(&found, source, codes::SPL_UNKNOWN_DATAMODEL_FIELD).is_empty());
+}
+
+#[test]
+fn tide_splunk_query_block_reports_the_tag_scoped_field() {
+    let source = read("datamodel-fields.rule.yaml").replace(
+        "      | tstats count from datamodel=Endpoint.Processes\n        where Processes.process_name=\"cmd.exe\"\n        by Processes.dest Processes.proces_name\n      | `drop_dm_object_name(Processes)`\n      | table dest process_name\n",
+        "      tag=process tag=report process_nam=\"cmd.exe\"\n      | stats count by dest\n",
+    );
+    assert!(source.contains("tag=process"), "{source}");
+    let found = diagnostics(LanguageId::TideYaml, "tag-scoped.rule.yaml", source.clone());
+    assert_eq!(
+        findings(&found, &source, codes::SPL_UNKNOWN_DATAMODEL_FIELD),
+        vec![(
+            "process_nam".to_string(),
+            Some("process_name".to_string()),
+            Severity::Warning
+        )]
+    );
+}

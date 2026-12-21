@@ -53,7 +53,8 @@ package is licence-scanned for oracle names (`scripts/engine/license-scan.sh`): 
 Kusto's library in a file the crate ships. Catalog syncs:
 `scripts/engine/sync_kql_learn_signatures.py`, `sync_azure_monitor_tables.py`,
 `sync_asim_schemas.py`, `sync_defender_functions.py` (advanced hunting's own functions, the
-Defender dialect's).
+Defender dialect's), `sync_defender_schema.py` (every advanced hunting table's column names and
+types, merged by `rows_model::profile_rows` under the Defender dialect only).
 
 ## Do not
 

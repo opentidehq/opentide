@@ -52,6 +52,587 @@ impl<'a> Input<'a> {
     }
 }
 
+/// The most a header makes the reader reserve up front for a body: 1 MiB.
+#[verus_verify]
+pub const RESERVE: usize = 1_048_576;
+
+/// What a header line is to the reader.
+#[verus_verify]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Header {
+    /// The blank line that ends the header.
+    End,
+    /// `Content-Length: n`.
+    Length(usize),
+    /// Any other `Name: value`.
+    Other,
+    /// A line `lsp-server` refuses: the session ends, nothing after it can
+    /// be framed.
+    Broken,
+}
+
+/// Where reading a frame from `input` ends.
+#[verus_verify]
+#[cfg(verus_keep_ghost)]
+pub enum Scan {
+    /// A whole frame: its header and `Content-Length` body, ending at `end`.
+    Frame { start: nat, end: nat },
+    /// A header `lsp-server` refuses, or the end of input in the header:
+    /// what was read so far, `input[..end]`, is returned.
+    Stopped { end: nat },
+    /// A body the input ends before: the session ends with `UnexpectedEof`.
+    ShortBody,
+}
+
+// ---------------------------------------------------------------------------
+// The kernel.
+
+/// Whether `s[..hi]` is `": "`-free before `i`, found at the first match.
+#[verus_spec(r =>
+    requires
+        hi <= s.len(),
+    ensures
+        match colon_space(s@.take(hi as int)) {
+            Some(i) => r == Some(i as usize) && i + 2 <= hi,
+            None => r is None,
+        },
+)]
+fn find_colon_space(s: &[u8], hi: usize) -> Option<usize> {
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            hi <= s.len(),
+            i <= hi,
+            colon_space(s@.take(hi as int)) == colon_space_from(s@.take(hi as int), i as nat),
+        decreases hi - i,
+    ))]
+    while hi > 0 && i < hi - 1 {
+        if s[i] == 58 && s[i + 1] == 32 {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The byte `i` of `content-length`.
+#[verus_spec(b => requires i < 14, ensures b == content_length_name()[i as int])]
+fn content_length_byte(i: usize) -> u8 {
+    match i {
+        0 => 99,
+        1 => 111,
+        2 => 110,
+        3 => 116,
+        4 => 101,
+        5 => 110,
+        6 => 116,
+        7 => 45,
+        8 => 108,
+        9 => 101,
+        10 => 110,
+        11 => 103,
+        12 => 116,
+        _ => 104,
+    }
+}
+
+/// `s[..hi]` is `Content-Length` in any letter case.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reasons about comparisons, not `RangeInclusive::contains`"
+)]
+#[verus_spec(r => requires hi <= s.len(), ensures r == is_content_length(s@.take(hi as int)))]
+fn is_content_length_prefix(s: &[u8], hi: usize) -> bool {
+    if hi != 14 {
+        return false;
+    }
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            hi == 14,
+            hi <= s.len(),
+            i <= 14,
+            forall|j: int| 0 <= j < i ==> lower(#[trigger] s@[j]) == content_length_name()[j],
+        decreases 14 - i,
+    ))]
+    while i < 14 {
+        let b = s[i];
+        let lowered = if b >= 65 && b <= 90 { b + 32 } else { b };
+        if lowered != content_length_byte(i) {
+            proof! {
+                assert(!is_content_length(s@.take(hi as int))) by {
+                    assert(s@.take(hi as int)[i as int] == s@[i as int]);
+                }
+            }
+            return false;
+        }
+        i += 1;
+    }
+    proof! {
+        assert(is_content_length(s@.take(hi as int))) by {
+            assert forall|j: int| 0 <= j < 14 implies lower(#[trigger] s@.take(hi as int)[j])
+                == content_length_name()[j] by {
+                assert(s@.take(hi as int)[j] == s@[j]);
+            }
+        }
+    }
+    true
+}
+
+/// `s[lo..hi].parse::<usize>()`.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reasons about comparisons, not `RangeInclusive::contains`"
+)]
+#[verus_spec(r =>
+    requires
+        lo <= hi <= s.len(),
+    ensures
+        r == parse_usize(s@.subrange(lo as int, hi as int)),
+)]
+fn parse_usize_range(s: &[u8], lo: usize, hi: usize) -> Option<usize> {
+    proof_decl! { let ghost value = s@.subrange(lo as int, hi as int); }
+    let mut start = lo;
+    if lo < hi && s[lo] == 43 {
+        start = lo + 1;
+    }
+    proof! {
+        assert(value.len() == hi - lo);
+        assert(lo < hi ==> value[0] == s@[lo as int]);
+    }
+    proof_decl! { let ghost digits = unsigned(value); }
+    proof! { assert(digits =~= s@.subrange(start as int, hi as int)); }
+    if start == hi {
+        return None;
+    }
+    let mut acc: usize = 0;
+    let mut i = start;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start <= i <= hi,
+            hi <= s.len(),
+            lo <= start,
+            value == s@.subrange(lo as int, hi as int),
+            digits == unsigned(value),
+            digits =~= s@.subrange(start as int, hi as int),
+            all_digits(s@.subrange(start as int, i as int)),
+            acc as nat == digits_val(s@.subrange(start as int, i as int)),
+        decreases hi - i,
+    ))]
+    while i < hi {
+        let b = s[i];
+        if b < 48 || b > 57 {
+            proof! {
+                assert(!is_digit(s@[i as int]));
+                assert(digits[i as int - start as int] == s@[i as int]);
+                assert(!all_digits(digits));
+                lemma_parse_usize_none(value, digits);
+            }
+            return None;
+        }
+        let d = (b - 48) as usize;
+        if acc > (usize::MAX - d) / 10 {
+            // `acc * 10 + d` exceeds `usize::MAX`: every longer run of digits
+            // does too, since a digit never lowers the value.
+            proof! {
+                if all_digits(digits) {
+                    let run = s@.subrange(start as int, i as int + 1);
+                    assert(run.drop_last() =~= s@.subrange(start as int, i as int));
+                    assert(run.last() == s@[i as int]);
+                    assert(digits_val(run) == acc as nat * 10 + d as nat);
+                    assert(acc as nat * 10 + d as nat > usize::MAX as nat) by (nonlinear_arith)
+                        requires
+                            acc > (usize::MAX - d) / 10,
+                            d <= 9,
+                    ;
+                    assert(digits.take((i + 1 - start) as int) =~= run);
+                    lemma_digits_val_monotonic(digits, (i + 1 - start) as nat);
+                    assert(digits_val(digits) > usize::MAX as nat);
+                }
+                lemma_parse_usize_none(value, digits);
+            }
+            return None;
+        }
+        proof! {
+            assert(s@.subrange(start as int, i as int + 1).drop_last()
+                =~= s@.subrange(start as int, i as int));
+            assert(s@.subrange(start as int, i as int + 1).last() == s@[i as int]);
+            assert forall|j: int| 0 <= j < s@.subrange(start as int, i as int + 1).len() implies is_digit(
+                #[trigger] s@.subrange(start as int, i as int + 1)[j],
+            ) by {
+                if j < i - start {
+                    assert(s@.subrange(start as int, i as int)[j] == s@.subrange(
+                        start as int,
+                        i as int + 1,
+                    )[j]);
+                }
+            }
+            assert(acc * 10 + d <= usize::MAX) by (nonlinear_arith)
+                requires
+                    acc <= (usize::MAX - d) / 10,
+                    d <= 9,
+            ;
+        }
+        acc = acc * 10 + d;
+        i += 1;
+    }
+    proof! { assert(s@.subrange(start as int, hi as int) =~= digits); }
+    Some(acc)
+}
+
+#[verus_verify]
+impl Input<'_> {
+    /// Appends the next line to `buf`: `BufRead::read_until(b'\n', buf)`,
+    /// which takes bytes through the first newline or to the end of input.
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r is Ok ==> ({
+                let n = r->Ok_0 as nat;
+                &&& n == line_len(old(self)@)
+                &&& final(buf)@ == old(buf)@ + old(self)@.take(n as int)
+                &&& final(self)@ == old(self)@.skip(n as int)
+            }),
+    )]
+    pub fn read_line(&mut self, buf: &mut Vec<u8>) -> io::Result<usize> {
+        self.reader.read_until(b'\n', buf)
+    }
+
+    /// Appends at most `max` of the next bytes to `buf`, and consumes exactly
+    /// those: one `Read::read` straight into `buf`'s spare room (at most
+    /// [`CHUNK`] bytes at a time), which `BufRead` consumes as it returns
+    /// them. Zero only at the end of input.
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r is Ok ==> ({
+                let n = r->Ok_0 as nat;
+                &&& n <= max
+                &&& n <= old(self)@.len()
+                &&& final(buf)@ == old(buf)@ + old(self)@.take(n as int)
+                &&& final(self)@ == old(self)@.skip(n as int)
+                &&& (max > 0 && n == 0) ==> old(self)@.len() == 0
+            }),
+    )]
+    pub fn read_chunk(&mut self, buf: &mut Vec<u8>, max: usize) -> io::Result<usize> {
+        let start = buf.len();
+        buf.resize(start + max.min(CHUNK), 0);
+        loop {
+            match self.reader.read(&mut buf[start..]) {
+                Ok(n) => {
+                    buf.truncate(start + n);
+                    return Ok(n);
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(err) => {
+                    buf.truncate(start);
+                    return Err(err);
+                }
+            }
+        }
+    }
+}
+
+/// The most one read of a body asks for: 64 KiB.
+#[verus_verify]
+pub const CHUNK: usize = 65_536;
+
+/// The error a body the stream ends before gives: what `read_exact`
+/// reports, which `lsp-server` returned here.
+#[verus_verify(external_body)]
+fn short_body() -> io::Error {
+    io::Error::new(io::ErrorKind::UnexpectedEof, "failed to fill whole buffer")
+}
+
+/// What a header line is to the reader: `line` as `read_until` returned it.
+#[verus_spec(h => ensures h == line_kind(line@, valid_utf8(line@)))]
+pub fn header_line(line: &[u8]) -> Header {
+    let utf8 = std::str::from_utf8(line).is_ok();
+    let n = line.len();
+    if !utf8 || n < 2 || line[n - 2] != 13 || line[n - 1] != 10 {
+        return Header::Broken;
+    }
+    // `content` is `line[..n - 2]`.
+    let content = n - 2;
+    if content == 0 {
+        return Header::End;
+    }
+    let Some(colon) = find_colon_space(line, content) else {
+        return Header::Broken;
+    };
+    if !is_content_length_prefix(line, colon) {
+        proof! {
+            assert(!is_content_length(line@.take(content as int).take(colon as int))) by {
+                assert(line@.take(content as int).take(colon as int) =~= line@.take(colon as int));
+            }
+        }
+        return Header::Other;
+    }
+    proof! { assert(line@.take(content as int).take(colon as int) =~= line@.take(colon as int)); }
+    proof! {
+        assert(line@.take(content as int).skip(colon as int + 2) =~= line@.subrange(
+            colon as int + 2,
+            content as int,
+        ));
+    }
+    match parse_usize_range(line, colon + 2, content) {
+        Some(length) => Header::Length(length),
+        None => Header::Broken,
+    }
+}
+
+/// The bytes a `Content-Length` of `size` reserves up front: the length,
+/// but never more than `RESERVE`.
+#[verus_spec(r => ensures r <= RESERVE, r <= size, r == size || r == RESERVE)]
+pub fn body_reserve(size: usize) -> usize {
+    if size < RESERVE { size } else { RESERVE }
+}
+
+/// Reads the next frame's bytes from `input`, header and body, for
+/// `lsp-server` to parse from memory (`protocol::read_raw_frame`).
+///
+/// On `Ok`, the bytes are exactly the prefix `scan` names, with where the
+/// body starts for a whole frame, and `input` is left at the byte after it.
+/// A body `input` ends before is an `Err`. Memory is asked for once up front,
+/// `body_reserve` bytes once the header is read, and otherwise for the bytes
+/// read (room for at most `CHUNK` a read, kept to what arrived).
+#[expect(
+    clippy::too_many_lines,
+    clippy::question_mark,
+    reason = "one loop and its proof; Verus does not support `?`"
+)]
+#[verus_spec(r =>
+    ensures
+        r is Ok ==> match scan(old(input)@) {
+            Scan::Frame { start, end } => {
+                &&& 0 < start <= end <= old(input)@.len()
+                &&& r->Ok_0.0@ == old(input)@.take(end as int)
+                &&& r->Ok_0.1 matches Some(at) && at as nat == start
+                &&& final(input)@ == old(input)@.skip(end as int)
+            },
+            Scan::Stopped { end } => {
+                &&& r->Ok_0.0@ == old(input)@.take(end as int)
+                &&& r->Ok_0.1 is None
+                &&& final(input)@ == old(input)@.skip(end as int)
+            },
+            Scan::ShortBody => false,
+        },
+        scan(old(input)@) is ShortBody ==> r is Err,
+)]
+pub fn read_raw(input: &mut Input) -> io::Result<(Vec<u8>, Option<usize>)> {
+    proof_decl! { let ghost whole = input@; }
+    let mut raw: Vec<u8> = Vec::new();
+    let mut size: Option<usize> = None;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            whole == old(input)@,
+            raw@ == whole.take(raw@.len() as int),
+            raw@.len() <= whole.len(),
+            input@ == whole.skip(raw@.len() as int),
+            scan(whole) == scan_from(whole, raw@.len() as nat, size),
+        decreases whole.len() - raw@.len(),
+    ))]
+    loop {
+        let mut line: Vec<u8> = Vec::new();
+        proof_decl! { let ghost before = input@; }
+        let n = match input.read_line(&mut line) {
+            Ok(n) => n,
+            Err(err) => return Err(err),
+        };
+        proof! {
+            lemma_line_len(before);
+        }
+        proof_decl! { let ghost at: nat = raw@.len(); }
+        if n == 0 {
+            proof! {
+                assert(before.len() == 0);
+                assert(whole.skip(at as int).len() == 0);
+                assert(at == whole.len());
+                assert(scan_from(whole, at as nat, size) == Scan::Stopped { end: at as nat });
+                assert(scan(whole) == Scan::Stopped { end: at as nat });
+                assert(whole.take(at as int) =~= whole);
+                assert(whole.skip(at as int) =~= input@);
+            }
+            return Ok((raw, None));
+        }
+        raw.extend_from_slice(&line);
+        let kind = header_line(&line);
+        proof! {
+            assert(line@ == before.take(n as int));
+            assert(before == whole.skip(at as int));
+            assert(raw@ == whole.take((at + n) as int)) by {
+                assert(whole.take(at as int) + whole.skip(at as int).take(n as int) =~= whole.take(
+                    (at + n) as int,
+                ));
+            }
+            assert(input@ == whole.skip((at + n) as int)) by {
+                assert(whole.skip(at as int).skip(n as int) =~= whole.skip((at + n) as int));
+            }
+            assert(kind == line_kind(line@, valid_utf8(line@)));
+            assert(n as nat == line_len(whole.skip(at as int)));
+            assert(kind == line_kind(
+                whole.skip(at as int).take(line_len(whole.skip(at as int)) as int),
+                valid_utf8(whole.skip(at as int).take(line_len(whole.skip(at as int)) as int)),
+            ));
+            lemma_scan_step(whole, at as nat, size, kind);
+        }
+        match kind {
+            Header::Broken => {
+                proof! {
+                    assert(scan(whole) == Scan::Stopped { end: (at + n) as nat });
+                }
+                return Ok((raw, None));
+            }
+            Header::Other => {}
+            Header::Length(length) => {
+                size = Some(length);
+            }
+            Header::End => {
+                let Some(length) = size else {
+                    proof! {
+                        assert(scan(whole) == Scan::Stopped { end: (at + n) as nat });
+                    }
+                    return Ok((raw, None));
+                };
+                let start = raw.len();
+                let reserve = body_reserve(length);
+                raw.reserve(reserve);
+                let mut got: usize = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        whole == old(input)@,
+                        got <= length,
+                        raw@.len() <= whole.len(),
+                        raw@.len() == at + n + got,
+                        start == at + n,
+                        raw@ == whole.take(raw@.len() as int),
+                        input@ == whole.skip(raw@.len() as int),
+                        size == Some(length),
+                        scan(whole) == if whole.len() - (at + n) >= length {
+                            Scan::Frame { start: (at + n) as nat, end: (at + n + length) as nat }
+                        } else {
+                            Scan::ShortBody
+                        },
+                    decreases length - got,
+                ))]
+                while got < length {
+                    proof_decl! { let ghost before = input@; }
+                    let chunk = match input.read_chunk(&mut raw, length - got) {
+                        Ok(chunk) => chunk,
+                        Err(err) => return Err(err),
+                    };
+                    if chunk == 0 {
+                        proof! {
+                            assert(before.len() == 0);
+                            assert(whole.len() == at + n + got);
+                        }
+                        return Err(short_body());
+                    }
+                    proof! {
+                        assert(before == whole.skip((at + n + got) as int));
+                        assert(raw@ == whole.take((at + n + got + chunk) as int)) by {
+                            assert(whole.take((at + n + got) as int) + whole.skip((at + n + got) as int).take(
+                                chunk as int,
+                            ) =~= whole.take((at + n + got + chunk) as int));
+                        }
+                        assert(input@ == whole.skip((at + n + got + chunk) as int)) by {
+                            assert(whole.skip((at + n + got) as int).skip(chunk as int)
+                                =~= whole.skip((at + n + got + chunk) as int));
+                        }
+                    }
+                    got += chunk;
+                }
+                proof! {
+                    assert(whole.len() - (at + n) >= length);
+                }
+                return Ok((raw, Some(start)));
+            }
+        }
+    }
+}
+
+/// The bodies of the frames `input` holds, one after the other, until one
+/// is not a whole frame; and whether the stream ended them without an error.
+/// Without one, they are all the frames (`all_frames`): `frames_of(bodies)`
+/// gives `bodies` back (`lemma_bodies_round_trip`).
+#[expect(clippy::manual_let_else, reason = "the error arm carries its proof")]
+#[verus_spec(r =>
+    ensures
+        read_frames(old(input)@, r.0@.len()) == views(r.0@),
+        r.1 ==> all_frames(old(input)@, views(r.0@)),
+)]
+pub fn read_bodies(input: &mut Input) -> (Vec<Vec<u8>>, bool) {
+    proof_decl! { let ghost whole = input@; }
+    let mut bodies: Vec<Vec<u8>> = Vec::new();
+    proof_decl! { let ghost mut at: int = 0; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            whole == old(input)@,
+            0 <= at <= whole.len(),
+            input@ == whole.skip(at),
+            forall|m: nat|
+                #[trigger] read_frames(whole, bodies@.len() + m) == views(bodies@) + read_frames(
+                    whole.skip(at),
+                    m,
+                ),
+        decreases whole.len() - at,
+    ))]
+    loop {
+        proof_decl! { let ghost before = input@; }
+        let (mut raw, start) = match read_raw(input) {
+            Ok(read) => read,
+            Err(_) => {
+                proof! {
+                    assert(read_frames(whole.skip(at), 0) == Seq::<Seq<u8>>::empty());
+                    assert(read_frames(whole, bodies@.len() + 0) =~= views(bodies@));
+                }
+                return (bodies, false);
+            }
+        };
+        let Some(start) = start else {
+            proof! {
+                assert(read_frames(whole.skip(at), 0) == Seq::<Seq<u8>>::empty());
+                assert(read_frames(whole.skip(at), 1) == Seq::<Seq<u8>>::empty());
+                assert(read_frames(whole, bodies@.len() + 0) =~= views(bodies@));
+                assert(read_frames(whole, bodies@.len() + 1) =~= views(bodies@));
+            }
+            return (bodies, true);
+        };
+        proof_decl! { let ghost end: int = raw@.len() as int; }
+        let body = raw.split_off(start);
+        proof! {
+            let (s, e) = match scan(before) {
+                Scan::Frame { start, end } => (start, end),
+                _ => (0nat, 0nat),
+            };
+            assert(scan(before) == Scan::Frame { start: s, end: e });
+            assert(start == s && end == e);
+            assert(before.take(e as int).subrange(s as int, e as int) =~= before.subrange(
+                s as int,
+                e as int,
+            ));
+            assert(body@ =~= before.subrange(s as int, e as int));
+            assert(before.skip(end) =~= whole.skip(at + end));
+            assert forall|m: nat| #[trigger] read_frames(whole, bodies@.len() + 1 + m)
+                == views(bodies@.push(body)) + read_frames(whole.skip(at + end), m) by {
+                assert(read_frames(before, m + 1) == seq![body@] + read_frames(
+                    before.skip(end),
+                    m,
+                ));
+                assert(read_frames(whole, bodies@.len() + (m + 1)) == views(bodies@)
+                    + read_frames(before, m + 1));
+                assert(views(bodies@.push(body)) =~= views(bodies@).push(body@));
+                assert(bodies@.len() + 1 + m == bodies@.len() + (m + 1));
+            }
+        }
+        bodies.push(body);
+        proof! {
+            at = at + end;
+        };
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 // `std::io::Error`, opaque: the kernel only passes it on.
@@ -60,12 +641,8 @@ verus! {
 #[verifier::external_body]
 pub struct ExIoError(io::Error);
 
-/// The most a header makes the reader reserve up front for a body: 1 MiB.
-pub const RESERVE: usize = 1_048_576;
-
 // ---------------------------------------------------------------------------
 // The specification: what the bytes of a frame are.
-
 /// The bytes `read_until(b'\n')` takes from `s`: through its first newline,
 /// else all of it.
 pub open spec fn line_len(s: Seq<u8>) -> nat
@@ -110,20 +687,6 @@ pub proof fn lemma_line_len(s: Seq<u8>)
     }
 }
 
-/// What a header line is to the reader.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Header {
-    /// The blank line that ends the header.
-    End,
-    /// `Content-Length: n`.
-    Length(usize),
-    /// Any other `Name: value`.
-    Other,
-    /// A line `lsp-server` refuses: the session ends, nothing after it can
-    /// be framed.
-    Broken,
-}
-
 /// The first index at or after `i` where `s[i..i + 2]` is `": "`.
 pub open spec fn colon_space_from(s: Seq<u8>, i: nat) -> Option<nat>
     decreases s.len() - i,
@@ -153,13 +716,29 @@ pub open spec fn lower(b: u8) -> u8 {
 
 /// `content-length`, the name the reader looks for.
 pub open spec fn content_length_name() -> Seq<u8> {
-    seq![99u8, 111u8, 110u8, 116u8, 101u8, 110u8, 116u8, 45u8, 108u8, 101u8, 110u8, 103u8, 116u8, 104u8]
+    seq![
+        99u8,
+        111u8,
+        110u8,
+        116u8,
+        101u8,
+        110u8,
+        116u8,
+        45u8,
+        108u8,
+        101u8,
+        110u8,
+        103u8,
+        116u8,
+        104u8,
+    ]
 }
 
 /// Whether `name` is `Content-Length` in any letter case
 /// (`eq_ignore_ascii_case`).
 pub open spec fn is_content_length(name: Seq<u8>) -> bool {
-    name.len() == 14 && forall|i: int| 0 <= i < 14 ==> lower(#[trigger] name[i]) == content_length_name()[i]
+    name.len() == 14 && forall|i: int|
+        0 <= i < 14 ==> lower(#[trigger] name[i]) == content_length_name()[i]
 }
 
 /// Whether `b` is an ASCII digit.
@@ -228,18 +807,6 @@ pub open spec fn line_kind(line: Seq<u8>, utf8: bool) -> Header {
             }
         }
     }
-}
-
-/// Where reading a frame from `input` ends.
-#[cfg(verus_keep_ghost)]
-pub enum Scan {
-    /// A whole frame: its header and `Content-Length` body, ending at `end`.
-    Frame { start: nat, end: nat },
-    /// A header `lsp-server` refuses, or the end of input in the header:
-    /// what was read so far, `input[..end]`, is returned.
-    Stopped { end: nat },
-    /// A body the input ends before: the session ends with `UnexpectedEof`.
-    ShortBody,
 }
 
 #[verifier::decreases_by]
@@ -322,103 +889,6 @@ pub open spec fn scan(input: Seq<u8>) -> Scan {
     scan_from(input, 0, None)
 }
 
-// ---------------------------------------------------------------------------
-// The kernel.
-
-/// Whether `s[..hi]` is `": "`-free before `i`, found at the first match.
-fn find_colon_space(s: &[u8], hi: usize) -> (r: Option<usize>)
-    requires
-        hi <= s.len(),
-    ensures
-        match colon_space(s@.take(hi as int)) {
-            Some(i) => r == Some(i as usize) && i + 2 <= hi,
-            None => r is None,
-        },
-{
-    let mut i: usize = 0;
-    while hi > 0 && i < hi - 1
-        invariant
-            hi <= s.len(),
-            i <= hi,
-            colon_space(s@.take(hi as int)) == colon_space_from(s@.take(hi as int), i as nat),
-        decreases hi - i,
-    {
-        if s[i] == 58 && s[i + 1] == 32 {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
-}
-
-/// The byte `i` of `content-length`.
-fn content_length_byte(i: usize) -> (b: u8)
-    requires
-        i < 14,
-    ensures
-        b == content_length_name()[i as int],
-{
-    match i {
-        0 => 99,
-        1 => 111,
-        2 => 110,
-        3 => 116,
-        4 => 101,
-        5 => 110,
-        6 => 116,
-        7 => 45,
-        8 => 108,
-        9 => 101,
-        10 => 110,
-        11 => 103,
-        12 => 116,
-        _ => 104,
-    }
-}
-
-/// `s[..hi]` is `Content-Length` in any letter case.
-#[expect(clippy::manual_range_contains, reason = "Verus reasons about comparisons, not `RangeInclusive::contains`")]
-fn is_content_length_prefix(s: &[u8], hi: usize) -> (r: bool)
-    requires
-        hi <= s.len(),
-    ensures
-        r == is_content_length(s@.take(hi as int)),
-{
-    if hi != 14 {
-        return false;
-    }
-    let mut i: usize = 0;
-    while i < 14
-        invariant
-            hi == 14,
-            hi <= s.len(),
-            i <= 14,
-            forall|j: int| 0 <= j < i ==> lower(#[trigger] s@[j]) == content_length_name()[j],
-        decreases 14 - i,
-    {
-        let b = s[i];
-        let lowered = if b >= 65 && b <= 90 {
-            b + 32
-        } else {
-            b
-        };
-        if lowered != content_length_byte(i) {
-            assert(!is_content_length(s@.take(hi as int))) by {
-                assert(s@.take(hi as int)[i as int] == s@[i as int]);
-            }
-            return false;
-        }
-        i += 1;
-    }
-    assert(is_content_length(s@.take(hi as int))) by {
-        assert forall|j: int| 0 <= j < 14 implies lower(#[trigger] s@.take(hi as int)[j])
-            == content_length_name()[j] by {
-            assert(s@.take(hi as int)[j] == s@[j]);
-        }
-    }
-    true
-}
-
 /// No digits, or a byte that is none, or a number past `usize::MAX`: not a
 /// `usize`.
 proof fn lemma_parse_usize_none(value: Seq<u8>, digits: Seq<u8>)
@@ -428,102 +898,6 @@ proof fn lemma_parse_usize_none(value: Seq<u8>, digits: Seq<u8>)
     ensures
         parse_usize(value) is None,
 {
-}
-
-/// `s[lo..hi].parse::<usize>()`.
-#[expect(clippy::manual_range_contains, reason = "Verus reasons about comparisons, not `RangeInclusive::contains`")]
-fn parse_usize_range(s: &[u8], lo: usize, hi: usize) -> (r: Option<usize>)
-    requires
-        lo <= hi <= s.len(),
-    ensures
-        r == parse_usize(s@.subrange(lo as int, hi as int)),
-{
-    let ghost value = s@.subrange(lo as int, hi as int);
-    let mut start = lo;
-    if lo < hi && s[lo] == 43 {
-        start = lo + 1;
-    }
-    proof {
-        assert(value.len() == hi - lo);
-        assert(lo < hi ==> value[0] == s@[lo as int]);
-    }
-    let ghost digits = unsigned(value);
-    assert(digits =~= s@.subrange(start as int, hi as int));
-    if start == hi {
-        return None;
-    }
-    let mut acc: usize = 0;
-    let mut i = start;
-    while i < hi
-        invariant
-            start <= i <= hi,
-            hi <= s.len(),
-            lo <= start,
-            value == s@.subrange(lo as int, hi as int),
-            digits == unsigned(value),
-            digits =~= s@.subrange(start as int, hi as int),
-            all_digits(s@.subrange(start as int, i as int)),
-            acc as nat == digits_val(s@.subrange(start as int, i as int)),
-        decreases hi - i,
-    {
-        let b = s[i];
-        if b < 48 || b > 57 {
-            proof {
-                assert(!is_digit(s@[i as int]));
-                assert(digits[i as int - start as int] == s@[i as int]);
-                assert(!all_digits(digits));
-                lemma_parse_usize_none(value, digits);
-            }
-            return None;
-        }
-        let d = (b - 48) as usize;
-        if acc > (usize::MAX - d) / 10 {
-            // `acc * 10 + d` exceeds `usize::MAX`: every longer run of digits
-            // does too, since a digit never lowers the value.
-            proof {
-                if all_digits(digits) {
-                    let run = s@.subrange(start as int, i as int + 1);
-                    assert(run.drop_last() =~= s@.subrange(start as int, i as int));
-                    assert(run.last() == s@[i as int]);
-                    assert(digits_val(run) == acc as nat * 10 + d as nat);
-                    assert(acc as nat * 10 + d as nat > usize::MAX as nat) by (nonlinear_arith)
-                        requires
-                            acc > (usize::MAX - d) / 10,
-                            d <= 9,
-                    ;
-                    assert(digits.take((i + 1 - start) as int) =~= run);
-                    lemma_digits_val_monotonic(digits, (i + 1 - start) as nat);
-                    assert(digits_val(digits) > usize::MAX as nat);
-                }
-                lemma_parse_usize_none(value, digits);
-            }
-            return None;
-        }
-        proof {
-            assert(s@.subrange(start as int, i as int + 1).drop_last()
-                =~= s@.subrange(start as int, i as int));
-            assert(s@.subrange(start as int, i as int + 1).last() == s@[i as int]);
-            assert forall|j: int| 0 <= j < s@.subrange(start as int, i as int + 1).len() implies is_digit(
-                #[trigger] s@.subrange(start as int, i as int + 1)[j],
-            ) by {
-                if j < i - start {
-                    assert(s@.subrange(start as int, i as int)[j] == s@.subrange(
-                        start as int,
-                        i as int + 1,
-                    )[j]);
-                }
-            }
-            assert(acc * 10 + d <= usize::MAX) by (nonlinear_arith)
-                requires
-                    acc <= (usize::MAX - d) / 10,
-                    d <= 9,
-            ;
-        }
-        acc = acc * 10 + d;
-        i += 1;
-    }
-    assert(s@.subrange(start as int, hi as int) =~= digits);
-    Some(acc)
 }
 
 /// A longer run of digits is never a smaller number.
@@ -549,7 +923,6 @@ proof fn lemma_digits_val_monotonic(s: Seq<u8>, n: nat)
 
 // ---------------------------------------------------------------------------
 // The stream, and reading a frame from it.
-
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
 #[verifier::external_body]
@@ -562,292 +935,28 @@ impl View for Input<'_> {
     uninterp spec fn view(&self) -> Seq<u8>;
 }
 
-impl Input<'_> {
-    /// Appends the next line to `buf`: `BufRead::read_until(b'\n', buf)`,
-    /// which takes bytes through the first newline or to the end of input.
-    #[verifier::external_body]
-    pub fn read_line(&mut self, buf: &mut Vec<u8>) -> (r: io::Result<usize>)
-        ensures
-            r is Ok ==> ({
-                let n = r->Ok_0 as nat;
-                &&& n == line_len(old(self)@)
-                &&& final(buf)@ == old(buf)@ + old(self)@.take(n as int)
-                &&& final(self)@ == old(self)@.skip(n as int)
-            }),
-    {
-        self.reader.read_until(b'\n', buf)
-    }
-
-    /// Appends at most `max` of the next bytes to `buf`, and consumes exactly
-    /// those: one `Read::read` straight into `buf`'s spare room (at most
-    /// [`CHUNK`] bytes at a time), which `BufRead` consumes as it returns
-    /// them. Zero only at the end of input.
-    #[verifier::external_body]
-    pub fn read_chunk(&mut self, buf: &mut Vec<u8>, max: usize) -> (r: io::Result<usize>)
-        ensures
-            r is Ok ==> ({
-                let n = r->Ok_0 as nat;
-                &&& n <= max
-                &&& n <= old(self)@.len()
-                &&& final(buf)@ == old(buf)@ + old(self)@.take(n as int)
-                &&& final(self)@ == old(self)@.skip(n as int)
-                &&& (max > 0 && n == 0) ==> old(self)@.len() == 0
-            }),
-    {
-        let start = buf.len();
-        buf.resize(start + max.min(CHUNK), 0);
-        loop {
-            match self.reader.read(&mut buf[start..]) {
-                Ok(n) => {
-                    buf.truncate(start + n);
-                    return Ok(n);
-                }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-                Err(err) => {
-                    buf.truncate(start);
-                    return Err(err);
-                }
-            }
-        }
-    }
-}
-
-/// The most one read of a body asks for: 64 KiB.
-pub const CHUNK: usize = 65_536;
-
-/// What `from_utf8` says of `bytes`. Trusted: std's validity is the
-/// Unicode standard's, which `vstd::utf8::valid_utf8` defines.
-#[verifier::external_body]
-fn utf8_valid(bytes: &[u8]) -> (r: bool)
-    ensures
-        r == valid_utf8(bytes@),
-{
-    std::str::from_utf8(bytes).is_ok()
-}
-
-/// The error a body the stream ends before gives: what `read_exact`
-/// reports, which `lsp-server` returned here.
-#[verifier::external_body]
-fn short_body() -> (e: io::Error) {
-    io::Error::new(io::ErrorKind::UnexpectedEof, "failed to fill whole buffer")
-}
-
-/// What a header line is to the reader: `line` as `read_until` returned it.
-pub fn header_line(line: &[u8]) -> (h: Header)
-    ensures
-        h == line_kind(line@, valid_utf8(line@)),
-{
-    let utf8 = utf8_valid(line);
-    let n = line.len();
-    if !utf8 || n < 2 || line[n - 2] != 13 || line[n - 1] != 10 {
-        return Header::Broken;
-    }
-    // `content` is `line[..n - 2]`.
-    let content = n - 2;
-    if content == 0 {
-        return Header::End;
-    }
-    let Some(colon) = find_colon_space(line, content) else {
-        return Header::Broken;
-    };
-    if !is_content_length_prefix(line, colon) {
-        assert(!is_content_length(line@.take(content as int).take(colon as int))) by {
-            assert(line@.take(content as int).take(colon as int) =~= line@.take(colon as int));
-        }
-        return Header::Other;
-    }
-    assert(line@.take(content as int).take(colon as int) =~= line@.take(colon as int));
-    assert(line@.take(content as int).skip(colon as int + 2) =~= line@.subrange(
-        colon as int + 2,
-        content as int,
-    ));
-    match parse_usize_range(line, colon + 2, content) {
-        Some(length) => Header::Length(length),
-        None => Header::Broken,
-    }
-}
-
-/// The bytes a `Content-Length` of `size` reserves up front: the length,
-/// but never more than `RESERVE`.
-pub fn body_reserve(size: usize) -> (r: usize)
-    ensures
-        r <= RESERVE,
-        r <= size,
-        r == size || r == RESERVE,
-{
-    if size < RESERVE {
-        size
-    } else {
-        RESERVE
-    }
-}
-
-/// Reads the next frame's bytes from `input`, header and body, for
-/// `lsp-server` to parse from memory (`protocol::read_raw_frame`).
-///
-/// On `Ok`, the bytes are exactly the prefix `scan` names, with where the
-/// body starts for a whole frame, and `input` is left at the byte after it.
-/// A body `input` ends before is an `Err`. Memory is asked for once up front,
-/// `body_reserve` bytes once the header is read, and otherwise for the bytes
-/// read (room for at most `CHUNK` a read, kept to what arrived).
-#[expect(
-    clippy::too_many_lines,
-    clippy::question_mark,
-    reason = "one loop and its proof; Verus does not support `?`"
-)]
-pub fn read_raw(input: &mut Input) -> (r: io::Result<(Vec<u8>, Option<usize>)>)
-    ensures
-        r is Ok ==> match scan(old(input)@) {
-            Scan::Frame { start, end } => {
-                &&& 0 < start <= end <= old(input)@.len()
-                &&& r->Ok_0.0@ == old(input)@.take(end as int)
-                &&& r->Ok_0.1 matches Some(at) && at as nat == start
-                &&& final(input)@ == old(input)@.skip(end as int)
-            },
-            Scan::Stopped { end } => {
-                &&& r->Ok_0.0@ == old(input)@.take(end as int)
-                &&& r->Ok_0.1 is None
-                &&& final(input)@ == old(input)@.skip(end as int)
-            },
-            Scan::ShortBody => false,
-        },
-        scan(old(input)@) is ShortBody ==> r is Err,
-{
-    let ghost whole = input@;
-    let mut raw: Vec<u8> = Vec::new();
-    let mut size: Option<usize> = None;
-    loop
-        invariant
-            whole == old(input)@,
-            raw@ == whole.take(raw@.len() as int),
-            raw@.len() <= whole.len(),
-            input@ == whole.skip(raw@.len() as int),
-            scan(whole) == scan_from(whole, raw@.len() as nat, size),
-        decreases whole.len() - raw@.len(),
-    {
-        let mut line: Vec<u8> = Vec::new();
-        let ghost before = input@;
-        let n = match input.read_line(&mut line) {
-            Ok(n) => n,
-            Err(err) => return Err(err),
-        };
-        proof {
-            lemma_line_len(before);
-        }
-        let ghost at: nat = raw@.len();
-        if n == 0 {
-            proof {
-                assert(before.len() == 0);
-                assert(whole.skip(at as int).len() == 0);
-                assert(at == whole.len());
-                assert(scan_from(whole, at as nat, size) == Scan::Stopped { end: at as nat });
-                assert(scan(whole) == Scan::Stopped { end: at as nat });
-                assert(whole.take(at as int) =~= whole);
-                assert(whole.skip(at as int) =~= input@);
-            }
-            return Ok((raw, None));
-        }
-        raw.extend_from_slice(&line);
-        let kind = header_line(&line);
-        proof {
-            assert(line@ == before.take(n as int));
-            assert(before == whole.skip(at as int));
-            assert(raw@ == whole.take((at + n) as int)) by {
-                assert(whole.take(at as int) + whole.skip(at as int).take(n as int) =~= whole.take(
-                    (at + n) as int,
-                ));
-            }
-            assert(input@ == whole.skip((at + n) as int)) by {
-                assert(whole.skip(at as int).skip(n as int) =~= whole.skip((at + n) as int));
-            }
-            assert(kind == line_kind(line@, valid_utf8(line@)));
-            assert(n as nat == line_len(whole.skip(at as int)));
-            assert(kind == line_kind(
-                whole.skip(at as int).take(line_len(whole.skip(at as int)) as int),
-                valid_utf8(whole.skip(at as int).take(line_len(whole.skip(at as int)) as int)),
-            ));
-            lemma_scan_step(whole, at as nat, size, kind);
-        }
-        match kind {
-            Header::Broken => {
-                proof {
-                    assert(scan(whole) == Scan::Stopped { end: (at + n) as nat });
-                }
-                return Ok((raw, None));
-            },
-            Header::Other => {},
-            Header::Length(length) => {
-                size = Some(length);
-            },
-            Header::End => {
-                let Some(length) = size else {
-                    proof {
-                        assert(scan(whole) == Scan::Stopped { end: (at + n) as nat });
-                    }
-                    return Ok((raw, None));
-                };
-                let start = raw.len();
-                let reserve = body_reserve(length);
-                raw.reserve(reserve);
-                let mut got: usize = 0;
-                while got < length
-                    invariant
-                        whole == old(input)@,
-                        got <= length,
-                        raw@.len() <= whole.len(),
-                        raw@.len() == at + n + got,
-                        start == at + n,
-                        raw@ == whole.take(raw@.len() as int),
-                        input@ == whole.skip(raw@.len() as int),
-                        size == Some(length),
-                        scan(whole) == if whole.len() - (at + n) >= length {
-                            Scan::Frame { start: (at + n) as nat, end: (at + n + length) as nat }
-                        } else {
-                            Scan::ShortBody
-                        },
-                    decreases length - got,
-                {
-                    let ghost before = input@;
-                    let chunk = match input.read_chunk(&mut raw, length - got) {
-                        Ok(chunk) => chunk,
-                        Err(err) => return Err(err),
-                    };
-                    if chunk == 0 {
-                        proof {
-                            assert(before.len() == 0);
-                            assert(whole.len() == at + n + got);
-                        }
-                        return Err(short_body());
-                    }
-                    proof {
-                        assert(before == whole.skip((at + n + got) as int));
-                        assert(raw@ == whole.take((at + n + got + chunk) as int)) by {
-                            assert(whole.take((at + n + got) as int) + whole.skip((at + n + got) as int).take(
-                                chunk as int,
-                            ) =~= whole.take((at + n + got + chunk) as int));
-                        }
-                        assert(input@ == whole.skip((at + n + got + chunk) as int)) by {
-                            assert(whole.skip((at + n + got) as int).skip(chunk as int)
-                                =~= whole.skip((at + n + got + chunk) as int));
-                        }
-                    }
-                    got += chunk;
-                }
-                proof {
-                    assert(whole.len() - (at + n) >= length);
-                }
-                return Ok((raw, Some(start)));
-            },
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Writing and reading agree.
-
 /// `Content-Length: `, how `lsp-server` begins every frame it writes.
 pub open spec fn length_prefix() -> Seq<u8> {
-    seq![67u8, 111u8, 110u8, 116u8, 101u8, 110u8, 116u8, 45u8, 76u8, 101u8, 110u8, 103u8, 116u8, 104u8, 58u8, 32u8]
+    seq![
+        67u8,
+        111u8,
+        110u8,
+        116u8,
+        101u8,
+        110u8,
+        116u8,
+        45u8,
+        76u8,
+        101u8,
+        110u8,
+        103u8,
+        116u8,
+        104u8,
+        58u8,
+        32u8,
+    ]
 }
 
 /// `\r\n`.
@@ -917,7 +1026,8 @@ proof fn lemma_ascii_valid_utf8(bytes: Seq<u8>)
         assert(vstd::utf8::is_leading_byte_width_1(bytes[0]));
         assert(vstd::utf8::valid_first_scalar(bytes));
         assert(vstd::utf8::pop_first_scalar(bytes) =~= bytes.skip(1));
-        assert forall|i: int| 0 <= i < bytes.skip(1).len() implies #[trigger] bytes.skip(1)[i] < 128 by {
+        assert forall|i: int| 0 <= i < bytes.skip(1).len() implies #[trigger] bytes.skip(1)[i]
+            < 128 by {
             assert(bytes.skip(1)[i] == bytes[i + 1]);
         }
         lemma_ascii_valid_utf8(bytes.skip(1));
@@ -1135,15 +1245,16 @@ pub proof fn lemma_frames_round_trip(bodies: Seq<Seq<u8>>)
             assert(bodies.skip(1)[i] == bodies[i + 1]);
         }
         lemma_frames_round_trip(bodies.skip(1));
-        assert(read_frames(frames_of(bodies), bodies.len())
-            =~= seq![bodies[0]] + read_frames(rest, (bodies.len() - 1) as nat));
+        assert(read_frames(frames_of(bodies), bodies.len()) =~= seq![bodies[0]] + read_frames(
+            rest,
+            (bodies.len() - 1) as nat,
+        ));
         assert(bodies =~= seq![bodies[0]] + bodies.skip(1));
     }
 }
 
 // ---------------------------------------------------------------------------
 // The bodies of frames written back to back.
-
 /// The byte sequences of `bodies`.
 pub open spec fn views(bodies: Seq<Vec<u8>>) -> Seq<Seq<u8>> {
     bodies.map_values(|body: Vec<u8>| body@)
@@ -1237,85 +1348,6 @@ pub proof fn lemma_bodies_round_trip(bodies: Seq<Seq<u8>>, found: Seq<Seq<u8>>)
         lemma_read_frames_prefix(x, m + 1, n);
     } else if m > n {
         lemma_read_frames_prefix(x, n + 1, m);
-    }
-}
-
-/// The bodies of the frames `input` holds, one after the other, until one
-/// is not a whole frame; and whether the stream ended them without an error.
-/// Without one, they are all the frames (`all_frames`): `frames_of(bodies)`
-/// gives `bodies` back (`lemma_bodies_round_trip`).
-#[expect(clippy::manual_let_else, reason = "the error arm carries its proof")]
-pub fn read_bodies(input: &mut Input) -> (r: (Vec<Vec<u8>>, bool))
-    ensures
-        read_frames(old(input)@, r.0@.len()) == views(r.0@),
-        r.1 ==> all_frames(old(input)@, views(r.0@)),
-{
-    let ghost whole = input@;
-    let mut bodies: Vec<Vec<u8>> = Vec::new();
-    let ghost mut at: int = 0;
-    loop
-        invariant
-            whole == old(input)@,
-            0 <= at <= whole.len(),
-            input@ == whole.skip(at),
-            forall|m: nat|
-                #[trigger] read_frames(whole, bodies@.len() + m) == views(bodies@) + read_frames(
-                    whole.skip(at),
-                    m,
-                ),
-        decreases whole.len() - at,
-    {
-        let ghost before = input@;
-        let (mut raw, start) = match read_raw(input) {
-            Ok(read) => read,
-            Err(_) => {
-                proof {
-                    assert(read_frames(whole.skip(at), 0) == Seq::<Seq<u8>>::empty());
-                    assert(read_frames(whole, bodies@.len() + 0) =~= views(bodies@));
-                }
-                return (bodies, false);
-            },
-        };
-        let Some(start) = start else {
-            proof {
-                assert(read_frames(whole.skip(at), 0) == Seq::<Seq<u8>>::empty());
-                assert(read_frames(whole.skip(at), 1) == Seq::<Seq<u8>>::empty());
-                assert(read_frames(whole, bodies@.len() + 0) =~= views(bodies@));
-                assert(read_frames(whole, bodies@.len() + 1) =~= views(bodies@));
-            }
-            return (bodies, true);
-        };
-        let ghost end: int = raw@.len() as int;
-        let body = raw.split_off(start);
-        proof {
-            let (s, e) = match scan(before) {
-                Scan::Frame { start, end } => (start, end),
-                _ => (0nat, 0nat),
-            };
-            assert(scan(before) == Scan::Frame { start: s, end: e });
-            assert(start == s && end == e);
-            assert(before.take(e as int).subrange(s as int, e as int) =~= before.subrange(
-                s as int,
-                e as int,
-            ));
-            assert(body@ =~= before.subrange(s as int, e as int));
-            assert(before.skip(end) =~= whole.skip(at + end));
-            assert forall|m: nat| #[trigger] read_frames(whole, bodies@.len() + 1 + m)
-                == views(bodies@.push(body)) + read_frames(whole.skip(at + end), m) by {
-                assert(read_frames(before, m + 1) == seq![body@] + read_frames(
-                    before.skip(end),
-                    m,
-                ));
-                assert(read_frames(whole, bodies@.len() + (m + 1)) == views(bodies@)
-                    + read_frames(before, m + 1));
-                assert(views(bodies@.push(body)) =~= views(bodies@).push(body@));
-                assert(bodies@.len() + 1 + m == bodies@.len() + (m + 1));
-            }
-        }
-        bodies.push(body);
-        proof {
-            at = at + end;
-        };
     }
 }
 

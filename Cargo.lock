@@ -3795,6 +3795,7 @@ dependencies = [
  "logos",
  "opentide-core",
  "opentide-dataset",
+ "opentide-ecs",
  "opentide-highlight",
  "opentide-parse",
  "opentide-spec",
@@ -3813,6 +3814,7 @@ dependencies = [
  "opentide-core",
  "opentide-dataset",
  "opentide-highlight",
+ "opentide-ocsf",
  "opentide-parse",
  "opentide-spec",
  "rowan",
@@ -4125,6 +4127,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "opentide-ocsf"
+version = "1.4.1"
+dependencies = [
+ "opentide-core",
+ "opentide-dataset",
+ "serde",
+ "serde_json",
+ "strsim",
+]
+
+[[package]]
 name = "opentide-parse"
 version = "1.4.1"
 dependencies = [
@@ -4149,7 +4162,9 @@ dependencies = [
  "rowan",
  "serde",
  "serde_json",
+ "strsim",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -4205,6 +4220,7 @@ dependencies = [
  "rowan",
  "serde",
  "toml",
+ "vstd",
 ]
 
 [[package]]
@@ -7252,9 +7268,13 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "clap",
+ "proc-macro2",
+ "quote",
  "serde",
  "serde_json",
+ "syn 3.0.10",
  "toml",
+ "verus_syn",
 ]
 
 [[package]]

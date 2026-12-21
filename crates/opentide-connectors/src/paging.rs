@@ -30,10 +30,9 @@ use url::Url;
 use vstd::hash_set::HashSetWithView;
 use vstd::prelude::*;
 
-verus! {
-
 /// Why [`Followed::follow`] refuses a link: the kernel's [`LinkError`],
 /// past reading the link as a URL.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// The link leaves the first page's origin.
@@ -46,39 +45,18 @@ pub enum Refusal {
 
 /// The links of one listing so far: the pages taken, at most a bound fixed
 /// with the first page, and every link followed, the first page's included.
+#[verus_verify]
 pub struct Followed {
     seen: HashSetWithView<String>,
     pages: usize,
     limit: usize,
 }
 
+#[verus_verify]
 impl Followed {
-    /// The links followed, the first page's included.
-    pub closed spec fn seen(self) -> Set<Seq<char>> {
-        self.seen@
-    }
-
-    /// The pages taken, the first included.
-    pub closed spec fn pages(self) -> nat {
-        self.pages as nat
-    }
-
-    /// The most pages the listing takes, fixed with its first.
-    pub closed spec fn limit(self) -> nat {
-        self.limit as nat
-    }
-
-    /// At least the first page, at most `limit`, and a usable set: what
-    /// `new` makes and every `follow` keeps (the step mutates the set in
-    /// place, which a type invariant would refuse).
-    pub closed spec fn wf(self) -> bool {
-        &&& 1 <= self.pages <= self.limit
-        &&& self.seen.well_formed()
-    }
-
     /// A listing whose first page is `first`, of at most `limit` pages (one
     /// when 0).
-    pub fn new(first: String, limit: usize) -> (r: Self)
+    #[verus_spec(r =>
         ensures
             r.wf(),
             r.seen() == Set::<Seq<char>>::empty().insert(first@),
@@ -88,20 +66,23 @@ impl Followed {
             } else {
                 limit as nat
             },
-    {
-        proof {
+    )]
+    pub fn new(first: String, limit: usize) -> Self {
+        proof! {
             reveal(vstd::laws_eq::obeys_view_eq);
         }
         let mut seen = HashSetWithView::new();
         seen.insert(first);
-        Self { seen, pages: 1, limit: if limit == 0 { 1 } else { limit } }
+        Self {
+            seen,
+            pages: 1,
+            limit: if limit == 0 { 1 } else { limit },
+        }
     }
 
     /// The pages taken.
-    pub fn pages_taken(&self) -> (r: usize)
-        ensures
-            r == self.pages(),
-    {
+    #[verus_spec(r => ensures r == self.pages())]
+    pub fn pages_taken(&self) -> usize {
         self.pages
     }
 
@@ -109,7 +90,7 @@ impl Followed {
     /// (`same_origin`), was never followed, and the listing has a page
     /// left: the page counted and the link recorded. Else nothing changes,
     /// and the refusal says why, in that order.
-    pub fn follow(&mut self, same_origin: bool, next: String) -> (r: Result<(), Refusal>)
+    #[verus_spec(r =>
         requires
             old(self).wf(),
         ensures
@@ -128,7 +109,8 @@ impl Followed {
             (r == Err::<(), Refusal>(Refusal::TooManyPages)) == (same_origin && !old(
                 self,
             ).seen().contains(next@) && old(self).pages() >= old(self).limit()),
-    {
+    )]
+    pub fn follow(&mut self, same_origin: bool, next: String) -> Result<(), Refusal> {
         if !same_origin {
             return Err(Refusal::OtherOrigin);
         }
@@ -146,47 +128,31 @@ impl Followed {
 
 /// A listing's page budget, fixed before its first request: at most
 /// `limit` pages are taken, whatever the server answers.
+#[verus_verify]
 pub struct Pages {
     taken: usize,
     limit: usize,
 }
 
+#[verus_verify]
 impl Pages {
-    /// The pages taken.
-    pub closed spec fn taken(self) -> nat {
-        self.taken as nat
-    }
-
-    /// The most pages taken.
-    pub closed spec fn limit(self) -> nat {
-        self.limit as nat
-    }
-
-    /// Never more than the limit.
-    #[verifier::type_invariant]
-    spec fn within(self) -> bool {
-        self.taken <= self.limit
-    }
-
     /// No page taken yet, of at most `limit`.
-    pub fn new(limit: usize) -> (r: Self)
-        ensures
-            r.taken() == 0,
-            r.limit() == limit,
-    {
+    #[verus_spec(r => ensures r.taken() == 0, r.limit() == limit)]
+    pub fn new(limit: usize) -> Self {
         Self { taken: 0, limit }
     }
 
     /// Takes the next page when one is left: whether it was.
-    pub fn take(&mut self) -> (r: bool)
+    #[verus_spec(r =>
         ensures
             r == (old(self).taken() < old(self).limit()),
             r ==> final(self).taken() == old(self).taken() + 1,
             !r ==> final(self).taken() == old(self).taken(),
             final(self).limit() == old(self).limit(),
             final(self).taken() <= final(self).limit(),
-    {
-        proof {
+    )]
+    pub fn take(&mut self) -> bool {
+        proof! {
             use_type_invariant(&*self);
         }
         if self.taken < self.limit {
@@ -198,50 +164,40 @@ impl Pages {
     }
 
     /// The number of the page taken last (1 for the first).
-    pub fn page(&self) -> (r: usize)
-        ensures
-            r == self.taken(),
-    {
+    #[verus_spec(r => ensures r == self.taken())]
+    pub fn page(&self) -> usize {
         self.taken
     }
 }
 
 /// The ids a listing already held.
+#[verus_verify]
 pub struct Seen {
     ids: HashSetWithView<String>,
 }
 
+#[verus_verify]
 impl Seen {
-    /// The ids held.
-    pub closed spec fn ids(self) -> Set<Seq<char>> {
-        self.ids@
-    }
-
-    /// The set is usable.
-    #[verifier::type_invariant]
-    spec fn usable(self) -> bool {
-        self.ids.well_formed()
-    }
-
     /// No id yet.
-    pub fn new() -> (r: Self)
-        ensures
-            r.ids() == Set::<Seq<char>>::empty(),
-    {
-        proof {
+    #[verus_spec(r => ensures r.ids() == Set::<Seq<char>>::empty())]
+    pub fn new() -> Self {
+        proof! {
             reveal(vstd::laws_eq::obeys_view_eq);
         }
-        Self { ids: HashSetWithView::new() }
+        Self {
+            ids: HashSetWithView::new(),
+        }
     }
 
     /// Whether `id` is new, and the ids with it held from now on: an id is
     /// new once.
-    pub fn first_time(self, id: String) -> (r: (Self, bool))
+    #[verus_spec(r =>
         ensures
             r.1 == !self.ids().contains(id@),
             r.0.ids() == self.ids().insert(id@),
-    {
-        proof {
+    )]
+    pub fn first_time(self, id: String) -> (Self, bool) {
+        proof! {
             use_type_invariant(&self);
         }
         let mut ids = self.ids;
@@ -252,79 +208,63 @@ impl Seen {
 
 /// Items held once each by their id, in the order first offered: what a
 /// listing that a server may repeat collects.
+#[verus_verify]
 pub struct Unique<T> {
     seen: Seen,
     items: Vec<T>,
     /// The id of each item, in order.
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(dead_code, reason = "ghost: the proofs read it, a normal build erases them")
-    )]
+    #[cfg(verus_keep_ghost_body)]
     ids: Ghost<Seq<Seq<char>>>,
 }
 
+#[verus_verify]
 impl<T> Unique<T> {
-    /// The items held.
-    pub closed spec fn items(self) -> Seq<T> {
-        self.items@
-    }
-
-    /// The id of each item held, in order: no two the same.
-    pub closed spec fn ids(self) -> Seq<Seq<char>> {
-        self.ids@
-    }
-
-    /// One id per item, none twice, and the set of them is what `seen`
-    /// holds.
-    #[verifier::type_invariant]
-    spec fn once_each(self) -> bool {
-        &&& self.items@.len() == self.ids@.len()
-        &&& self.ids@.no_duplicates()
-        &&& self.seen.ids() == self.ids@.to_set()
-    }
-
     /// No item yet.
-    pub fn new() -> (r: Self)
-        ensures
-            r.items() == Seq::<T>::empty(),
-            r.ids() == Seq::<Seq<char>>::empty(),
-    {
-        proof {
+    #[verus_spec(r => ensures r.items() == Seq::<T>::empty(), r.ids() == Seq::<Seq<char>>::empty())]
+    pub fn new() -> Self {
+        proof! {
             Seq::<Seq<char>>::empty().to_set_ensures();
             assert(Seq::<Seq<char>>::empty().to_set() =~= Set::<Seq<char>>::empty());
         }
-        Self { seen: Seen::new(), items: Vec::new(), ids: Ghost(Seq::empty()) }
+        proof_with! { ids: Ghost(Seq::empty()) }
+        Self {
+            seen: Seen::new(),
+            items: Vec::new(),
+        }
     }
 
     /// `item`, whose id is `id`, held at the end when no item held has
     /// that id, else dropped: whether it was held.
-    pub fn keep(self, id: String, item: T) -> (r: (Self, bool))
+    #[verus_spec(r =>
         ensures
             r.1 == !self.ids().contains(id@),
             r.1 ==> r.0.items() == self.items().push(item) && r.0.ids() == self.ids().push(id@),
             !r.1 ==> r.0.items() == self.items() && r.0.ids() == self.ids(),
             r.0.ids().no_duplicates(),
             r.0.items().len() == r.0.ids().len(),
-    {
-        proof {
+    )]
+    pub fn keep(self, id: String, item: T) -> (Self, bool) {
+        proof! {
             use_type_invariant(&self);
         }
-        let ghost before = self.ids@;
+        proof_decl! { let ghost before = self.ids@; }
         let seen = self.seen;
         let mut items = self.items;
-        proof {
+        proof! {
             before.to_set_ensures();
         }
         let (seen, fresh) = seen.first_time(id);
         if fresh {
             items.push(item);
         }
-        let ghost after = if fresh {
-            before.push(id@)
-        } else {
-            before
-        };
-        proof {
+        proof_decl! {
+            let ghost after = if fresh {
+                before.push(id@)
+            } else {
+                before
+            };
+        }
+        proof! {
             after.to_set_ensures();
             if fresh {
                 assert forall|a: Seq<char>| after.contains(a) <==> (before.contains(a) || a
@@ -358,30 +298,42 @@ impl<T> Unique<T> {
                 assert(before.to_set().insert(id@) =~= before.to_set());
             }
         }
-        let r = Unique { seen, items, ids: Ghost(after) };
+        proof_with! { ids: Ghost(after) }
+        let r = Unique { seen, items };
         (r, fresh)
     }
 
     /// The items held, each once by its id, in the order first offered.
-    pub fn into_items(self) -> (r: Vec<T>)
-        ensures
-            r@ == self.items(),
-    {
+    #[verus_spec(r => ensures r@ == self.items())]
+    pub fn into_items(self) -> Vec<T> {
         self.items
     }
 }
 
 /// How many more rows a listing that wants `wanted` asks for when it holds
 /// `held`: never below zero.
-pub fn rows_left(wanted: usize, held: usize) -> (r: usize)
+#[verus_spec(r =>
     ensures
         r == if held < wanted {
             wanted - held
         } else {
             0
         },
-{
+)]
+pub fn rows_left(wanted: usize, held: usize) -> usize {
     wanted.saturating_sub(held)
+}
+
+#[verus_verify]
+impl Rows {
+    /// The rows still wanted: what the next page asks for.
+    #[verus_spec(r => ensures r == self.wanted() - self.held())]
+    pub fn left(&self) -> usize {
+        proof! {
+            use_type_invariant(self);
+        }
+        rows_left(self.wanted, self.held)
+    }
 }
 
 /// A listing that wants `wanted` rows, read a page at a time (Carbon
@@ -390,16 +342,179 @@ pub fn rows_left(wanted: usize, held: usize) -> (r: usize)
 /// one that brought rows while fewer than `wanted` are held, so it reads at
 /// most `wanted` pages (one when `wanted` is 0), whatever the server
 /// answers.
+#[verus_verify]
 pub struct Rows {
     wanted: usize,
     held: usize,
     done: bool,
     /// The pages it said to read after the first.
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(dead_code, reason = "ghost: the proofs read it, a normal build erases them")
-    )]
+    #[cfg(verus_keep_ghost_body)]
     reads: Ghost<nat>,
+}
+
+#[verus_verify]
+impl Rows {
+    /// No page read yet, of a listing that wants `wanted` rows.
+    #[verus_spec(r =>
+        ensures
+            r.wanted() == wanted,
+            r.held() == 0,
+            r.reads() == 0,
+            !r.done(),
+    )]
+    pub fn new(wanted: usize) -> Self {
+        proof_with! { reads: Ghost(0) }
+        Self {
+            wanted,
+            held: 0,
+            done: false,
+        }
+    }
+
+    /// A page read that offers `offered` rows, whether the server named
+    /// another (`next`), and whether the page is the one read before it
+    /// (`repeated`: a server that ignores the offset asked for answers its
+    /// first page again): how many of its rows to keep, and whether to read
+    /// on.
+    ///
+    /// A repeated page, or one read after the listing stopped, keeps no row
+    /// and stops it; any other keeps what is still wanted of it. The listing
+    /// reads on only when it has not stopped, the page is not a repeat,
+    /// kept rows, and fewer than `wanted` are held with them; else it stops.
+    /// At most `wanted` pages are read in all (`reads() + 1`, where
+    /// `reads()` is 0 or below `wanted`).
+    #[verus_spec(r =>
+        ensures
+            r.0 == if old(self).done() || repeated {
+                0
+            } else if offered < old(self).wanted() - old(self).held() {
+                offered as int
+            } else {
+                old(self).wanted() - old(self).held()
+            },
+            final(self).held() == old(self).held() + r.0,
+            final(self).held() <= final(self).wanted(),
+            r.1 == (!old(self).done() && !repeated && next && r.0 > 0 && final(self).held()
+                < final(self).wanted()),
+            final(self).wanted() == old(self).wanted(),
+            r.1 ==> final(self).reads() == old(self).reads() + 1,
+            !r.1 ==> final(self).reads() == old(self).reads() && final(self).done(),
+            final(self).reads() == 0 || final(self).reads() < final(self).wanted(),
+    )]
+    pub fn page(&mut self, offered: usize, next: bool, repeated: bool) -> (usize, bool) {
+        proof! {
+            use_type_invariant(&*self);
+        }
+        let left = self.wanted - self.held;
+        let kept = if self.done || repeated {
+            0
+        } else if offered < left {
+            offered
+        } else {
+            left
+        };
+        let held = self.held + kept;
+        let more = !self.done && !repeated && next && kept > 0 && held < self.wanted;
+        proof_decl! {
+            let ghost reads = if more {
+                self.reads@ + 1
+            } else {
+                self.reads@
+            };
+        }
+        // One assignment: the counts move together.
+        proof_with! { reads: Ghost(reads) }
+        let call_1 = Self {
+            wanted: self.wanted,
+            held,
+            done: !more,
+        };
+        *self = call_1;
+        proof! {
+            use_type_invariant(&*self);
+        }
+        (kept, more)
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+impl Followed {
+    /// The links followed, the first page's included.
+    pub closed spec fn seen(self) -> Set<Seq<char>> {
+        self.seen@
+    }
+
+    /// The pages taken, the first included.
+    pub closed spec fn pages(self) -> nat {
+        self.pages as nat
+    }
+
+    /// The most pages the listing takes, fixed with its first.
+    pub closed spec fn limit(self) -> nat {
+        self.limit as nat
+    }
+
+    /// At least the first page, at most `limit`, and a usable set: what
+    /// `new` makes and every `follow` keeps (the step mutates the set in
+    /// place, which a type invariant would refuse).
+    pub closed spec fn wf(self) -> bool {
+        &&& 1 <= self.pages <= self.limit
+        &&& self.seen.well_formed()
+    }
+}
+
+impl Pages {
+    /// The pages taken.
+    pub closed spec fn taken(self) -> nat {
+        self.taken as nat
+    }
+
+    /// The most pages taken.
+    pub closed spec fn limit(self) -> nat {
+        self.limit as nat
+    }
+
+    /// Never more than the limit.
+    #[verifier::type_invariant]
+    spec fn within(self) -> bool {
+        self.taken <= self.limit
+    }
+}
+
+impl Seen {
+    /// The ids held.
+    pub closed spec fn ids(self) -> Set<Seq<char>> {
+        self.ids@
+    }
+
+    /// The set is usable.
+    #[verifier::type_invariant]
+    spec fn usable(self) -> bool {
+        self.ids.well_formed()
+    }
+}
+
+impl<T> Unique<T> {
+    /// The items held.
+    pub closed spec fn items(self) -> Seq<T> {
+        self.items@
+    }
+
+    /// The id of each item held, in order: no two the same.
+    pub closed spec fn ids(self) -> Seq<Seq<char>> {
+        self.ids@
+    }
+
+    /// One id per item, none twice, and the set of them is what `seen`
+    /// holds.
+    #[verifier::type_invariant]
+    spec fn once_each(self) -> bool {
+        &&& self.items@.len() == self.ids@.len()
+        &&& self.ids@.no_duplicates()
+        &&& self.seen.ids() == self.ids@.to_set()
+    }
 }
 
 impl Rows {
@@ -432,84 +547,6 @@ impl Rows {
         &&& self.reads@ <= self.held
         &&& self.held <= self.wanted
         &&& (self.reads@ == 0 || self.reads@ < self.wanted)
-    }
-
-    /// No page read yet, of a listing that wants `wanted` rows.
-    pub fn new(wanted: usize) -> (r: Self)
-        ensures
-            r.wanted() == wanted,
-            r.held() == 0,
-            r.reads() == 0,
-            !r.done(),
-    {
-        Self { wanted, held: 0, done: false, reads: Ghost(0) }
-    }
-
-    /// The rows still wanted: what the next page asks for.
-    pub fn left(&self) -> (r: usize)
-        ensures
-            r == self.wanted() - self.held(),
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        rows_left(self.wanted, self.held)
-    }
-
-    /// A page read that offers `offered` rows, whether the server named
-    /// another (`next`), and whether the page is the one read before it
-    /// (`repeated`: a server that ignores the offset asked for answers its
-    /// first page again): how many of its rows to keep, and whether to read
-    /// on.
-    ///
-    /// A repeated page, or one read after the listing stopped, keeps no row
-    /// and stops it; any other keeps what is still wanted of it. The listing
-    /// reads on only when it has not stopped, the page is not a repeat,
-    /// kept rows, and fewer than `wanted` are held with them; else it stops.
-    /// At most `wanted` pages are read in all (`reads() + 1`, where
-    /// `reads()` is 0 or below `wanted`).
-    pub fn page(&mut self, offered: usize, next: bool, repeated: bool) -> (r: (usize, bool))
-        ensures
-            r.0 == if old(self).done() || repeated {
-                0
-            } else if offered < old(self).wanted() - old(self).held() {
-                offered as int
-            } else {
-                old(self).wanted() - old(self).held()
-            },
-            final(self).held() == old(self).held() + r.0,
-            final(self).held() <= final(self).wanted(),
-            r.1 == (!old(self).done() && !repeated && next && r.0 > 0 && final(self).held()
-                < final(self).wanted()),
-            final(self).wanted() == old(self).wanted(),
-            r.1 ==> final(self).reads() == old(self).reads() + 1,
-            !r.1 ==> final(self).reads() == old(self).reads() && final(self).done(),
-            final(self).reads() == 0 || final(self).reads() < final(self).wanted(),
-    {
-        proof {
-            use_type_invariant(&*self);
-        }
-        let left = self.wanted - self.held;
-        let kept = if self.done || repeated {
-            0
-        } else if offered < left {
-            offered
-        } else {
-            left
-        };
-        let held = self.held + kept;
-        let more = !self.done && !repeated && next && kept > 0 && held < self.wanted;
-        let ghost reads = if more {
-            self.reads@ + 1
-        } else {
-            self.reads@
-        };
-        // One assignment: the counts move together.
-        *self = Self { wanted: self.wanted, held, done: !more, reads: Ghost(reads) };
-        proof {
-            use_type_invariant(&*self);
-        }
-        (kept, more)
     }
 }
 

@@ -12,6 +12,7 @@
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 #![expect(
     missing_docs,
     reason = "imported from language-server with public items undocumented: crates/AGENTS.md, Lints"
@@ -52,7 +53,7 @@ pub mod syntax;
 pub use assist::{completions, hover, signature_help};
 pub use catalog::Catalog;
 pub use catalog_model::{FunctionRow, ParamRow, PipeRow};
-pub use ecs::ecs_diagnostics;
+pub use ecs::{ecs_diagnostics, ecs_diagnostics_for};
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;

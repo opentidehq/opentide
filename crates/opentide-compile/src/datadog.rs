@@ -28,7 +28,6 @@ use opentide_schema::objects::platform::datadog::{
     DatadogMethod, DatadogQuery, DatadogStep, anomaly_learning_hours, bucket_seconds, days,
     default_query_name, tag_problem, window_seconds,
 };
-use opentide_schema::std_specs::string_with_capacity;
 use opentide_schema::vocab::technique;
 use opentide_workspace::FileSystem;
 use opentide_workspace::state::shard::Shard;
@@ -783,6 +782,60 @@ fn travel_options(
     Ok(Json::Object(travel))
 }
 
+/// Markdown text with Datadog's template braces kept literal: a `{{` in a
+/// description is not read as a template variable (RFC §7.3). A space goes
+/// between every two equal braces in a row, so a longer run (`{{{`, which
+/// one replace left as `{ {{`) holds no `{{` or `}}` either (#2597). Proved:
+/// the result is the text with spaces inserted and no `{{` or `}}`, whatever
+/// the text; take the spaces that were added away and the text is back.
+#[verus_spec(r =>
+    ensures
+        r@ == escape_spec(text@),
+        spaces_inserted(text@, r@),
+        no_doubled_brace(r@),
+)]
+pub fn escape_template(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    let mut previous: Option<char> = None;
+    proof_decl! { let ghost mut read: Seq<char> = Seq::empty(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            read == iter.history(),
+            escaped@ == escape_spec(read),
+            previous == if read.len() > 0 {
+                Some(read.last())
+            } else {
+                None::<char>
+            },
+    ))]
+    for c in text.chars() {
+        proof! {
+            let next = read.push(c);
+            assert(next.drop_last() =~= read);
+            assert(next.last() == c);
+            if read.len() > 0 {
+                assert(next[read.len() - 1] == read.last());
+            }
+            read = next;
+        }
+        let doubled = match previous {
+            Some(p) => p == c,
+            None => false,
+        };
+        if (c == '{' || c == '}') && doubled {
+            escaped.push(' ');
+        }
+        escaped.push(c);
+        previous = Some(c);
+    }
+    proof! {
+        assert(read =~= text@);
+        lemma_escape(text@);
+    }
+    escaped
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// A template brace: Datadog reads a doubled one as a variable.
@@ -827,7 +880,8 @@ pub open spec fn spaces_inserted(text: Seq<char>, shown: Seq<char>) -> bool
 
 /// No two equal braces in a row: no `{{`, no `}}`.
 pub open spec fn no_doubled_brace(text: Seq<char>) -> bool {
-    forall|i: int| 0 <= i < text.len() - 1 ==> !(brace(#[trigger] text[i]) && text[i] == text[i + 1])
+    forall|i: int|
+        0 <= i < text.len() - 1 ==> !(brace(#[trigger] text[i]) && text[i] == text[i + 1])
 }
 
 /// What `escape_spec` is: spaces inserted into the text, no doubled brace,
@@ -860,7 +914,8 @@ proof fn lemma_escape(text: Seq<char>)
                 #[trigger] spaced.push(c)[i],
             ) && spaced.push(c)[i] == spaced.push(c)[i + 1]) by {
                 if i < before.len() - 1 {
-                    assert(spaced.push(c)[i] == before[i] && spaced.push(c)[i + 1] == before[i + 1]);
+                    assert(spaced.push(c)[i] == before[i] && spaced.push(c)[i + 1] == before[i
+                        + 1]);
                 }
             }
         } else {
@@ -875,57 +930,6 @@ proof fn lemma_escape(text: Seq<char>)
             }
         }
     }
-}
-
-/// Markdown text with Datadog's template braces kept literal: a `{{` in a
-/// description is not read as a template variable (RFC §7.3). A space goes
-/// between every two equal braces in a row, so a longer run (`{{{`, which
-/// one replace left as `{ {{`) holds no `{{` or `}}` either (#2597). Proved:
-/// the result is the text with spaces inserted and no `{{` or `}}`, whatever
-/// the text; take the spaces that were added away and the text is back.
-pub fn escape_template(text: &str) -> (r: String)
-    ensures
-        r@ == escape_spec(text@),
-        spaces_inserted(text@, r@),
-        no_doubled_brace(r@),
-{
-    let mut escaped = string_with_capacity(text.len());
-    let mut previous: Option<char> = None;
-    let ghost mut read: Seq<char> = Seq::empty();
-    for c in iter: text.chars()
-        invariant
-            read == iter.history(),
-            escaped@ == escape_spec(read),
-            previous == if read.len() > 0 {
-                Some(read.last())
-            } else {
-                None::<char>
-            },
-    {
-        proof {
-            let next = read.push(c);
-            assert(next.drop_last() =~= read);
-            assert(next.last() == c);
-            if read.len() > 0 {
-                assert(next[read.len() - 1] == read.last());
-            }
-            read = next;
-        }
-        let doubled = match previous {
-            Some(p) => p == c,
-            None => false,
-        };
-        if (c == '{' || c == '}') && doubled {
-            escaped.push(' ');
-        }
-        escaped.push(c);
-        previous = Some(c);
-    }
-    proof {
-        assert(read =~= text@);
-        lemma_escape(text@);
-    }
-    escaped
 }
 
 } // verus!

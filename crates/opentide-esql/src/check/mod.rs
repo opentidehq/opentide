@@ -278,8 +278,6 @@ pub(crate) fn string_value(raw: &str) -> Option<String> {
     body_value(raw.strip_prefix('"')?.strip_suffix('"')?)
 }
 
-verus! {
-
 /// Where the character the `\` at byte `i` of `t` escapes ends: past its last
 /// byte, read from its lead byte; `t`'s length when byte `i` is not a `\` before
 /// the last byte.
@@ -287,21 +285,22 @@ verus! {
 /// Proved (#2670): on a char boundary of `t` and inside it, past the escaped
 /// character's first byte, so a span that ends there never splits a
 /// character (`opentide_spec::lemma_char_end`).
-pub(crate) fn escaped_end(t: &str, i: usize) -> (r: usize)
+#[verus_spec(r =>
     ensures
         r <= t.spec_bytes().len(),
         vstd::utf8::is_char_boundary(t.spec_bytes(), r as int),
         i + 1 < t.spec_bytes().len() && t.spec_bytes()[i as int] == 92u8 ==> i + 1 < r,
-{
+)]
+pub(crate) fn escaped_end(t: &str, i: usize) -> usize {
     let b = t.as_bytes();
-    proof {
+    proof! {
         vstd::utf8::encode_utf8_valid_utf8(t@);
         vstd::utf8::is_char_boundary_start_end_of_seq(b@);
     }
     if i >= b.len() || i + 1 >= b.len() || b[i] != b'\\' {
         return b.len();
     }
-    proof {
+    proof! {
         // A `\` is no continuation byte: it starts a one-byte character.
         vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(b@, i as int);
         opentide_spec::lemma_char_end(b@, i as int);
@@ -319,6 +318,220 @@ pub(crate) fn escaped_end(t: &str, i: usize) -> (r: usize)
     };
     i + 1 + width
 }
+
+/// Whether `\` may escape `b`.
+#[verus_spec(r => ensures r == escapable(b))]
+fn is_escapable(b: u8) -> bool {
+    b == b't' || b == b'n' || b == b'r' || b == b'"' || b == b'\\'
+}
+
+/// What an escape of `b` stands for.
+#[verus_spec(r => ensures r == unescaped(b))]
+fn unescape(b: u8) -> u8 {
+    if b == b't' {
+        b'\t'
+    } else if b == b'n' {
+        b'\n'
+    } else if b == b'r' {
+        b'\r'
+    } else {
+        b
+    }
+}
+
+/// Where the first invalid escape of a `"…"` token is.
+///
+/// Proved (#2670): [`first_bad`] from byte 1.
+#[verus_spec(r =>
+    ensures
+        r matches Some(i) ==> first_bad(t@, 1) == Some(i as int),
+        r is None ==> first_bad(t@, 1) is None,
+)]
+pub(crate) fn bad_escape(t: &[u8]) -> Option<usize> {
+    let len = t.len();
+    let mut i = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == t@.len(),
+            1 <= i,
+            first_bad(t@, 1) == first_bad(t@, i as int),
+        decreases len - i,
+    ))]
+    while i < len && len - i > 1 {
+        if t[i] == b'\\' {
+            if !is_escapable(t[i + 1]) {
+                return Some(i);
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// The value of a `"…"` string's body: `None` at an invalid escape.
+///
+/// Proved (#2670): the bytes of [`strict`], and `None` exactly when it is.
+#[verus_spec(r =>
+    ensures
+        r is None <==> strict(body.spec_bytes()) is None,
+        r matches Some(s) ==> strict(body.spec_bytes()) == Some(encode_utf8(s@)),
+)]
+pub(crate) fn body_value(body: &str) -> Option<String> {
+    let bytes = body.as_bytes();
+    let len = bytes.len();
+    let mut out: Vec<u8> = Vec::with_capacity(len);
+    let mut i = 0;
+    proof! {
+        assert(bytes@.skip(0) =~= bytes@);
+        if let Some(r) = strict(bytes@) {
+            assert(out@ + r =~= r);
+        }
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == bytes@.len(),
+            bytes@ == body.spec_bytes(),
+            0 <= i <= len,
+            strict(bytes@) == after(out@, strict(bytes@.skip(i as int))),
+        decreases len - i,
+    ))]
+    while i < len {
+        proof_decl! { let ghost s = bytes@.skip(i as int); }
+        proof_decl! { let ghost was = out@; }
+        proof! {
+            assert(s[0] == bytes@[i as int]);
+        }
+        if bytes[i] == b'\\' {
+            if i + 1 < len && is_escapable(bytes[i + 1]) {
+                proof! {
+                    assert(s[1] == bytes@[i + 1]);
+                    assert(s.skip(2) =~= bytes@.skip(i + 2));
+                }
+                out.push(unescape(bytes[i + 1]));
+                i += 2;
+                proof! {
+                    if let Some(r) = strict(bytes@.skip(i as int)) {
+                        assert(was + (seq![unescaped(s[1])] + r) =~= out@ + r);
+                    }
+                };
+            } else {
+                proof! {
+                    if i + 1 < len {
+                        assert(s[1] == bytes@[i + 1]);
+                    }
+                }
+                return None;
+            }
+        } else {
+            proof! {
+                assert(s.skip(1) =~= bytes@.skip(i + 1));
+            }
+            out.push(bytes[i]);
+            i += 1;
+            proof! {
+                if let Some(r) = strict(bytes@.skip(i as int)) {
+                    assert(was + (seq![s[0]] + r) =~= out@ + r);
+                }
+            };
+        }
+    }
+    proof! {
+        assert(bytes@.skip(len as int) =~= Seq::<u8>::empty());
+        assert(out@ + Seq::<u8>::empty() =~= out@);
+        encode_utf8_valid_utf8(body@);
+        lemma_strict_valid(bytes@);
+        decode_utf8_encode_utf8(out@);
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The quick fix of a `"…"` token: each `\` that starts no valid escape
+/// doubled.
+///
+/// Proved (#2670): the bytes of [`doubled`].
+#[expect(
+    clippy::manual_unwrap_or_default,
+    reason = "Verus has no specification of `Option::unwrap_or_default`"
+)]
+#[verus_spec(r => ensures encode_utf8(r@) == doubled(t.spec_bytes()))]
+pub(crate) fn doubled_escapes(t: &str) -> String {
+    let bytes = t.as_bytes();
+    let len = bytes.len();
+    let mut out: Vec<u8> = Vec::with_capacity(len);
+    let mut i = 0;
+    proof! {
+        assert(bytes@.skip(0) =~= bytes@);
+        assert(out@ + doubled(bytes@) =~= doubled(bytes@));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == bytes@.len(),
+            bytes@ == t.spec_bytes(),
+            0 <= i <= len,
+            doubled(bytes@) == out@ + doubled(bytes@.skip(i as int)),
+        decreases len - i,
+    ))]
+    while i < len {
+        proof_decl! { let ghost s = bytes@.skip(i as int); }
+        proof_decl! { let ghost was = out@; }
+        proof! {
+            assert(s[0] == bytes@[i as int]);
+        }
+        if bytes[i] == b'\\' {
+            if i + 1 < len && is_escapable(bytes[i + 1]) {
+                proof! {
+                    assert(s[1] == bytes@[i + 1]);
+                    assert(s.skip(2) =~= bytes@.skip(i + 2));
+                }
+                out.push(b'\\');
+                out.push(bytes[i + 1]);
+                i += 2;
+                proof! {
+                    assert(was + (seq![92u8, s[1]] + doubled(bytes@.skip(i as int))) =~= out@
+                        + doubled(bytes@.skip(i as int)));
+                };
+            } else {
+                proof! {
+                    assert(s.skip(1) =~= bytes@.skip(i + 1));
+                }
+                out.push(b'\\');
+                out.push(b'\\');
+                i += 1;
+                proof! {
+                    assert(was + (seq![92u8, 92u8] + doubled(bytes@.skip(i as int))) =~= out@
+                        + doubled(bytes@.skip(i as int)));
+                };
+            }
+        } else {
+            proof! {
+                assert(s.skip(1) =~= bytes@.skip(i + 1));
+            }
+            out.push(bytes[i]);
+            i += 1;
+            proof! {
+                assert(was + (seq![s[0]] + doubled(bytes@.skip(i as int))) =~= out@ + doubled(
+                    bytes@.skip(i as int),
+                ));
+            };
+        }
+    }
+    proof! {
+        assert(bytes@.skip(len as int) =~= Seq::<u8>::empty());
+        assert(out@ + Seq::<u8>::empty() =~= out@);
+        encode_utf8_valid_utf8(t@);
+        lemma_doubled_valid(bytes@);
+        decode_utf8_encode_utf8(out@);
+    }
+    match String::from_utf8(out).ok() {
+        Some(fixed) => fixed,
+        None => String::new(),
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The bytes `\` may escape in a `"…"` ES|QL string: `t`, `n`, `r`, `"`
 /// and `\`.
@@ -779,229 +992,6 @@ proof fn lemma_doubled_valid(s: Seq<u8>)
             lemma_doubled_valid(s.skip(w));
             valid_utf8_concat(s.take(w), doubled(s.skip(w)));
         }
-    }
-}
-
-/// `String::from_utf8`, as the standard library documents it: the string
-/// `bytes` encode when they are UTF-8, else `None`.
-#[verifier::external_body]
-fn utf8(bytes: Vec<u8>) -> (r: Option<String>)
-    ensures
-        r is Some <==> valid_utf8(bytes@),
-        r matches Some(s) ==> s@ == decode_utf8(bytes@),
-{
-    String::from_utf8(bytes).ok()
-}
-
-/// Whether `\` may escape `b`.
-fn is_escapable(b: u8) -> (r: bool)
-    ensures
-        r == escapable(b),
-{
-    b == b't' || b == b'n' || b == b'r' || b == b'"' || b == b'\\'
-}
-
-/// What an escape of `b` stands for.
-fn unescape(b: u8) -> (r: u8)
-    ensures
-        r == unescaped(b),
-{
-    if b == b't' {
-        b'\t'
-    } else if b == b'n' {
-        b'\n'
-    } else if b == b'r' {
-        b'\r'
-    } else {
-        b
-    }
-}
-
-/// Where the first invalid escape of a `"…"` token is.
-///
-/// Proved (#2670): [`first_bad`] from byte 1.
-pub(crate) fn bad_escape(t: &[u8]) -> (r: Option<usize>)
-    ensures
-        r matches Some(i) ==> first_bad(t@, 1) == Some(i as int),
-        r is None ==> first_bad(t@, 1) is None,
-{
-    let len = t.len();
-    let mut i = 1;
-    while i < len && len - i > 1
-        invariant
-            len == t@.len(),
-            1 <= i,
-            first_bad(t@, 1) == first_bad(t@, i as int),
-        decreases len - i,
-    {
-        if t[i] == b'\\' {
-            if !is_escapable(t[i + 1]) {
-                return Some(i);
-            }
-            i += 2;
-        } else {
-            i += 1;
-        }
-    }
-    None
-}
-
-/// The value of a `"…"` string's body: `None` at an invalid escape.
-///
-/// Proved (#2670): the bytes of [`strict`], and `None` exactly when it is.
-pub(crate) fn body_value(body: &str) -> (r: Option<String>)
-    ensures
-        r is None <==> strict(body.spec_bytes()) is None,
-        r matches Some(s) ==> strict(body.spec_bytes()) == Some(encode_utf8(s@)),
-{
-    let bytes = body.as_bytes();
-    let len = bytes.len();
-    let mut out: Vec<u8> = Vec::with_capacity(len);
-    let mut i = 0;
-    proof {
-        assert(bytes@.skip(0) =~= bytes@);
-        if let Some(r) = strict(bytes@) {
-            assert(out@ + r =~= r);
-        }
-    }
-    while i < len
-        invariant
-            len == bytes@.len(),
-            bytes@ == body.spec_bytes(),
-            0 <= i <= len,
-            strict(bytes@) == after(out@, strict(bytes@.skip(i as int))),
-        decreases len - i,
-    {
-        let ghost s = bytes@.skip(i as int);
-        let ghost was = out@;
-        proof {
-            assert(s[0] == bytes@[i as int]);
-        }
-        if bytes[i] == b'\\' {
-            if i + 1 < len && is_escapable(bytes[i + 1]) {
-                proof {
-                    assert(s[1] == bytes@[i + 1]);
-                    assert(s.skip(2) =~= bytes@.skip(i + 2));
-                }
-                out.push(unescape(bytes[i + 1]));
-                i += 2;
-                proof {
-                    if let Some(r) = strict(bytes@.skip(i as int)) {
-                        assert(was + (seq![unescaped(s[1])] + r) =~= out@ + r);
-                    }
-                };
-            } else {
-                proof {
-                    if i + 1 < len {
-                        assert(s[1] == bytes@[i + 1]);
-                    }
-                }
-                return None;
-            }
-        } else {
-            proof {
-                assert(s.skip(1) =~= bytes@.skip(i + 1));
-            }
-            out.push(bytes[i]);
-            i += 1;
-            proof {
-                if let Some(r) = strict(bytes@.skip(i as int)) {
-                    assert(was + (seq![s[0]] + r) =~= out@ + r);
-                }
-            };
-        }
-    }
-    proof {
-        assert(bytes@.skip(len as int) =~= Seq::<u8>::empty());
-        assert(out@ + Seq::<u8>::empty() =~= out@);
-        encode_utf8_valid_utf8(body@);
-        lemma_strict_valid(bytes@);
-        decode_utf8_encode_utf8(out@);
-    }
-    utf8(out)
-}
-
-/// The quick fix of a `"…"` token: each `\` that starts no valid escape
-/// doubled.
-///
-/// Proved (#2670): the bytes of [`doubled`].
-#[expect(
-    clippy::manual_unwrap_or_default,
-    reason = "Verus has no specification of `Option::unwrap_or_default`"
-)]
-pub(crate) fn doubled_escapes(t: &str) -> (r: String)
-    ensures
-        encode_utf8(r@) == doubled(t.spec_bytes()),
-{
-    let bytes = t.as_bytes();
-    let len = bytes.len();
-    let mut out: Vec<u8> = Vec::with_capacity(len);
-    let mut i = 0;
-    proof {
-        assert(bytes@.skip(0) =~= bytes@);
-        assert(out@ + doubled(bytes@) =~= doubled(bytes@));
-    }
-    while i < len
-        invariant
-            len == bytes@.len(),
-            bytes@ == t.spec_bytes(),
-            0 <= i <= len,
-            doubled(bytes@) == out@ + doubled(bytes@.skip(i as int)),
-        decreases len - i,
-    {
-        let ghost s = bytes@.skip(i as int);
-        let ghost was = out@;
-        proof {
-            assert(s[0] == bytes@[i as int]);
-        }
-        if bytes[i] == b'\\' {
-            if i + 1 < len && is_escapable(bytes[i + 1]) {
-                proof {
-                    assert(s[1] == bytes@[i + 1]);
-                    assert(s.skip(2) =~= bytes@.skip(i + 2));
-                }
-                out.push(b'\\');
-                out.push(bytes[i + 1]);
-                i += 2;
-                proof {
-                    assert(was + (seq![92u8, s[1]] + doubled(bytes@.skip(i as int))) =~= out@
-                        + doubled(bytes@.skip(i as int)));
-                };
-            } else {
-                proof {
-                    assert(s.skip(1) =~= bytes@.skip(i + 1));
-                }
-                out.push(b'\\');
-                out.push(b'\\');
-                i += 1;
-                proof {
-                    assert(was + (seq![92u8, 92u8] + doubled(bytes@.skip(i as int))) =~= out@
-                        + doubled(bytes@.skip(i as int)));
-                };
-            }
-        } else {
-            proof {
-                assert(s.skip(1) =~= bytes@.skip(i + 1));
-            }
-            out.push(bytes[i]);
-            i += 1;
-            proof {
-                assert(was + (seq![s[0]] + doubled(bytes@.skip(i as int))) =~= out@ + doubled(
-                    bytes@.skip(i as int),
-                ));
-            };
-        }
-    }
-    proof {
-        assert(bytes@.skip(len as int) =~= Seq::<u8>::empty());
-        assert(out@ + Seq::<u8>::empty() =~= out@);
-        encode_utf8_valid_utf8(t@);
-        lemma_doubled_valid(bytes@);
-        decode_utf8_encode_utf8(out@);
-    }
-    match utf8(out) {
-        Some(fixed) => fixed,
-        None => String::new(),
     }
 }
 

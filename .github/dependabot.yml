@@ -96,6 +96,7 @@ updates:
     directories:
       - "/scripts/engine/oracles/datadog"
       - "/publishing/placeholders/crates/opentide"
+      - "/xtask/verusdoc"
     target-branch: "development"
     schedule:
       interval: "weekly"

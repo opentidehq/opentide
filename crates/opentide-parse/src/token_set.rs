@@ -14,6 +14,211 @@ use rowan::SyntaxKind;
 use std::fmt;
 use vstd::prelude::*;
 
+/// 64-bit words in a [`TokenSet`].
+#[verus_verify]
+const WORDS: usize = 8;
+
+/// A kind a [`TokenSet`] can hold: one below [`TokenSet::CAPACITY`]. A
+/// language numbers its token kinds first, so every token kind is one; its
+/// node kinds may go past the capacity. Only [`TokenKind::new`] makes one, so
+/// a set never meets a kind it cannot hold.
+#[verus_verify]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TokenKind(u16);
+
+#[verus_verify]
+impl TokenKind {
+    /// `kind`, when a set can hold it: `None` for a kind at or past
+    /// [`TokenSet::CAPACITY`].
+    #[must_use]
+    #[verus_spec(r => ensures (kind.0 < 512) == (r is Some), r is Some ==> r->Some_0@ == kind.0)]
+    pub const fn new(kind: SyntaxKind) -> Option<Self> {
+        if kind.0 < TokenSet::CAPACITY {
+            Some(Self(kind.0))
+        } else {
+            None
+        }
+    }
+
+    /// The kind as rowan numbers it.
+    #[must_use]
+    #[verus_spec(r => ensures r.0 == self@)]
+    pub const fn kind(self) -> SyntaxKind {
+        SyntaxKind(self.0)
+    }
+}
+
+/// A set of token kinds: what the parser looked for at a failure, and the
+/// recovery sets a grammar stops at. It holds [`TokenKind`]s: kinds below
+/// [`TokenSet::CAPACITY`].
+#[verus_verify]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct TokenSet([u64; WORDS]);
+
+#[verus_verify]
+impl TokenSet {
+    /// The number of kinds a set can hold: kinds `0..CAPACITY`.
+    pub const CAPACITY: u16 = 512;
+
+    /// No kind.
+    #[verus_spec(r => ensures r@ == ISet::<u16>::empty())]
+    const fn empty() -> Self {
+        let r = Self([0, 0, 0, 0, 0, 0, 0, 0]);
+        proof! {
+            lemma_zero_iff_no_bit(0);
+            assert(r@ =~= ISet::<u16>::empty());
+        }
+        r
+    }
+
+    /// The set of `kinds`, when a set can hold every one of them: `None`
+    /// when one is at or past [`TokenSet::CAPACITY`]. For a set written in
+    /// the source, [`token_set!`](crate::token_set) checks that at build time.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            (forall|i: int| 0 <= i < kinds@.len() ==> #[trigger] kinds@[i].0 < 512) == (r is Some),
+            r is Some ==> forall|k: u16| #[trigger]
+                r->Some_0@.contains(k) <==> exists|i: int|
+                    0 <= i < kinds@.len() && #[trigger] kinds@[i].0 == k,
+    )]
+    pub const fn of(kinds: &[SyntaxKind]) -> Option<Self> {
+        let mut set = Self::empty();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                0 <= i <= kinds@.len(),
+                forall|j: int| 0 <= j < i ==> #[trigger] kinds@[j].0 < 512,
+                forall|k: u16| #[trigger]
+                    set@.contains(k) <==> exists|j: int| 0 <= j < i && #[trigger] kinds@[j].0 == k,
+            decreases kinds@.len() - i,
+        ))]
+        while i < kinds.len() {
+            let Some(kind) = TokenKind::new(kinds[i]) else {
+                return None;
+            };
+            proof_decl! { let ghost before = set; }
+            set = set.with(kind);
+            proof! {
+                assert forall|k: u16| #[trigger]
+                    set@.contains(k) <==> exists|j: int|
+                        0 <= j < i + 1 && #[trigger] kinds@[j].0 == k by {
+                    if before@.contains(k) {
+                        let j = choose|j: int| 0 <= j < i && #[trigger] kinds@[j].0 == k;
+                        assert(0 <= j < i + 1 && kinds@[j].0 == k);
+                    }
+                    if k == kinds@[i as int].0 {
+                        assert(0 <= i < i + 1 && kinds@[i as int].0 == k);
+                    }
+                }
+            }
+            i += 1;
+        }
+        Some(set)
+    }
+
+    /// This set and `kind`.
+    #[must_use]
+    #[verus_spec(r => ensures r@ == self@.insert(kind@))]
+    pub const fn with(self, kind: TokenKind) -> Self {
+        proof! {
+            use_type_invariant(kind);
+        }
+        let mut words = self.0;
+        let w = (kind.0 / 64) as usize;
+        let k = (kind.0 % 64) as u64;
+        words[w] = words[w] | (1u64 << k);
+        let r = Self(words);
+        proof! {
+            assert forall|j: u16| #[trigger] r@.contains(j) == self@.insert(kind@).contains(j) by {
+                if j < 512 && j / 64 == kind.0 / 64 {
+                    lemma_set_bit(self.0[w as int], k, (j % 64) as u64);
+                }
+            }
+            assert(r@ =~= self@.insert(kind@));
+        }
+        r
+    }
+
+    /// Both sets.
+    #[must_use]
+    #[verus_spec(r => ensures r@ == self@.union(other@))]
+    pub const fn union(self, other: Self) -> Self {
+        let mut words = self.0;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                0 <= i <= WORDS,
+                forall|n: int| 0 <= n < i ==> #[trigger] words[n] == self.0[n] | other.0[n],
+                forall|n: int| i <= n < WORDS ==> #[trigger] words[n] == self.0[n],
+            decreases WORDS - i,
+        ))]
+        while i < WORDS {
+            words[i] |= other.0[i];
+            i += 1;
+        }
+        let r = Self(words);
+        proof! {
+            assert forall|j: u16| #[trigger] r@.contains(j) == self@.union(other@).contains(j) by {
+                if j < 512 {
+                    lemma_or_bit(self.0[(j / 64) as int], other.0[(j / 64) as int], (j % 64) as u64);
+                }
+            }
+            assert(r@ =~= self@.union(other@));
+        }
+        r
+    }
+
+    /// Whether `kind` is in the set; never for a kind the set cannot hold.
+    #[verus_spec(r => ensures r == self@.contains(kind.0))]
+    pub const fn contains(self, kind: SyntaxKind) -> bool {
+        if kind.0 < Self::CAPACITY {
+            let k = (kind.0 % 64) as u64;
+            proof! {
+                lemma_test_bit(self.0[(kind.0 / 64) as int], k);
+            }
+            self.0[(kind.0 / 64) as usize] & (1u64 << k) != 0
+        } else {
+            false
+        }
+    }
+
+    /// Whether the set is empty.
+    #[verus_spec(r => ensures r == (self@ == ISet::<u16>::empty()))]
+    pub const fn is_empty(self) -> bool {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                0 <= i <= WORDS,
+                forall|n: int| 0 <= n < i ==> #[trigger] self.0[n] == 0,
+            decreases WORDS - i,
+        ))]
+        while i < WORDS {
+            if self.0[i] != 0 {
+                proof! {
+                    lemma_zero_iff_no_bit(self.0[i as int]);
+                    let b = choose|b: u64| b < 64 && #[trigger] bit(self.0[i as int], b);
+                    let k = (i * 64 + b) as u16;
+                    assert(k / 64 == i && k % 64 == b);
+                    assert(self@.contains(k));
+                }
+                return false;
+            }
+            i += 1;
+        }
+        proof! {
+            assert forall|k: u16| !#[trigger] self@.contains(k) by {
+                if k < 512 {
+                    lemma_zero_iff_no_bit(self.0[(k / 64) as int]);
+                }
+            }
+            assert(self@ =~= ISet::<u16>::empty());
+        }
+        true
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 // rowan's `SyntaxKind(pub u16)`: a plain number, read through its field.
@@ -21,9 +226,6 @@ verus! {
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
 pub struct ExSyntaxKind(SyntaxKind);
-
-/// 64-bit words in a [`TokenSet`].
-const WORDS: usize = 8;
 
 /// Whether bit `i` of `w` is set.
 pub open spec fn bit(w: u64, i: u64) -> bool {
@@ -111,13 +313,6 @@ proof fn lemma_zero_iff_no_bit(w: u64)
     }
 }
 
-/// A kind a [`TokenSet`] can hold: one below [`TokenSet::CAPACITY`]. A
-/// language numbers its token kinds first, so every token kind is one; its
-/// node kinds may go past the capacity. Only [`TokenKind::new`] makes one, so
-/// a set never meets a kind it cannot hold.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct TokenKind(u16);
-
 impl TokenKind {
     /// The kind's number.
     pub closed spec fn view(self) -> u16 {
@@ -129,209 +324,13 @@ impl TokenKind {
     spec fn fits(self) -> bool {
         self.0 < 512
     }
-
-    /// `kind`, when a set can hold it: `None` for a kind at or past
-    /// [`TokenSet::CAPACITY`].
-    #[must_use]
-    pub const fn new(kind: SyntaxKind) -> (r: Option<Self>)
-        ensures
-            (kind.0 < 512) == (r is Some),
-            r is Some ==> r->Some_0@ == kind.0,
-    {
-        if kind.0 < TokenSet::CAPACITY {
-            Some(Self(kind.0))
-        } else {
-            None
-        }
-    }
-
-    /// The kind as rowan numbers it.
-    #[must_use]
-    pub const fn kind(self) -> (r: SyntaxKind)
-        ensures
-            r.0 == self@,
-    {
-        SyntaxKind(self.0)
-    }
 }
 
-/// A set of token kinds: what the parser looked for at a failure, and the
-/// recovery sets a grammar stops at. It holds [`TokenKind`]s: kinds below
-/// [`TokenSet::CAPACITY`].
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct TokenSet([u64; WORDS]);
-
 impl TokenSet {
-    /// The number of kinds a set can hold: kinds `0..CAPACITY`.
-    pub const CAPACITY: u16 = 512;
-
     /// The kinds the set holds: kind `k` is bit `k % 64` of word `k / 64`,
     /// for `k` below [`TokenSet::CAPACITY`].
     pub closed spec fn view(self) -> ISet<u16> {
         ISet::new(|k: u16| k < 512 && bit(self.0[(k / 64) as int], (k % 64) as u64))
-    }
-
-    /// No kind.
-    const fn empty() -> (r: Self)
-        ensures
-            r@ == ISet::<u16>::empty(),
-    {
-        let r = Self([0, 0, 0, 0, 0, 0, 0, 0]);
-        proof {
-            lemma_zero_iff_no_bit(0);
-            assert(r@ =~= ISet::<u16>::empty());
-        }
-        r
-    }
-
-    /// The set of `kinds`, when a set can hold every one of them: `None`
-    /// when one is at or past [`TokenSet::CAPACITY`]. For a set written in
-    /// the source, [`token_set!`](crate::token_set) checks that at build time.
-    #[must_use]
-    pub const fn of(kinds: &[SyntaxKind]) -> (r: Option<Self>)
-        ensures
-            (forall|i: int| 0 <= i < kinds@.len() ==> #[trigger] kinds@[i].0 < 512) == (r is Some),
-            r is Some ==> forall|k: u16| #[trigger]
-                r->Some_0@.contains(k) <==> exists|i: int|
-                    0 <= i < kinds@.len() && #[trigger] kinds@[i].0 == k,
-    {
-        let mut set = Self::empty();
-        let mut i = 0;
-        while i < kinds.len()
-            invariant
-                0 <= i <= kinds@.len(),
-                forall|j: int| 0 <= j < i ==> #[trigger] kinds@[j].0 < 512,
-                forall|k: u16| #[trigger]
-                    set@.contains(k) <==> exists|j: int| 0 <= j < i && #[trigger] kinds@[j].0 == k,
-            decreases kinds@.len() - i,
-        {
-            let Some(kind) = TokenKind::new(kinds[i]) else {
-                return None;
-            };
-            let ghost before = set;
-            set = set.with(kind);
-            proof {
-                assert forall|k: u16| #[trigger]
-                    set@.contains(k) <==> exists|j: int|
-                        0 <= j < i + 1 && #[trigger] kinds@[j].0 == k by {
-                    if before@.contains(k) {
-                        let j = choose|j: int| 0 <= j < i && #[trigger] kinds@[j].0 == k;
-                        assert(0 <= j < i + 1 && kinds@[j].0 == k);
-                    }
-                    if k == kinds@[i as int].0 {
-                        assert(0 <= i < i + 1 && kinds@[i as int].0 == k);
-                    }
-                }
-            }
-            i += 1;
-        }
-        Some(set)
-    }
-
-    /// This set and `kind`.
-    #[must_use]
-    pub const fn with(self, kind: TokenKind) -> (r: Self)
-        ensures
-            r@ == self@.insert(kind@),
-    {
-        proof {
-            use_type_invariant(kind);
-        }
-        let mut words = self.0;
-        let w = (kind.0 / 64) as usize;
-        let k = (kind.0 % 64) as u64;
-        words[w] = words[w] | (1u64 << k);
-        let r = Self(words);
-        proof {
-            assert forall|j: u16| #[trigger] r@.contains(j) == self@.insert(kind@).contains(j) by {
-                if j < 512 && j / 64 == kind.0 / 64 {
-                    lemma_set_bit(self.0[w as int], k, (j % 64) as u64);
-                }
-            }
-            assert(r@ =~= self@.insert(kind@));
-        }
-        r
-    }
-
-    /// Both sets.
-    #[must_use]
-    pub const fn union(self, other: Self) -> (r: Self)
-        ensures
-            r@ == self@.union(other@),
-    {
-        let mut words = self.0;
-        let mut i = 0;
-        while i < WORDS
-            invariant
-                0 <= i <= WORDS,
-                forall|n: int| 0 <= n < i ==> #[trigger] words[n] == self.0[n] | other.0[n],
-                forall|n: int| i <= n < WORDS ==> #[trigger] words[n] == self.0[n],
-            decreases WORDS - i,
-        {
-            words[i] |= other.0[i];
-            i += 1;
-        }
-        let r = Self(words);
-        proof {
-            assert forall|j: u16| #[trigger] r@.contains(j) == self@.union(other@).contains(j) by {
-                if j < 512 {
-                    lemma_or_bit(self.0[(j / 64) as int], other.0[(j / 64) as int], (j % 64) as u64);
-                }
-            }
-            assert(r@ =~= self@.union(other@));
-        }
-        r
-    }
-
-    /// Whether `kind` is in the set; never for a kind the set cannot hold.
-    pub const fn contains(self, kind: SyntaxKind) -> (r: bool)
-        ensures
-            r == self@.contains(kind.0),
-    {
-        if kind.0 < Self::CAPACITY {
-            let k = (kind.0 % 64) as u64;
-            proof {
-                lemma_test_bit(self.0[(kind.0 / 64) as int], k);
-            }
-            self.0[(kind.0 / 64) as usize] & (1u64 << k) != 0
-        } else {
-            false
-        }
-    }
-
-    /// Whether the set is empty.
-    pub const fn is_empty(self) -> (r: bool)
-        ensures
-            r == (self@ == ISet::<u16>::empty()),
-    {
-        let mut i = 0;
-        while i < WORDS
-            invariant
-                0 <= i <= WORDS,
-                forall|n: int| 0 <= n < i ==> #[trigger] self.0[n] == 0,
-            decreases WORDS - i,
-        {
-            if self.0[i] != 0 {
-                proof {
-                    lemma_zero_iff_no_bit(self.0[i as int]);
-                    let b = choose|b: u64| b < 64 && #[trigger] bit(self.0[i as int], b);
-                    let k = (i * 64 + b) as u16;
-                    assert(k / 64 == i && k % 64 == b);
-                    assert(self@.contains(k));
-                }
-                return false;
-            }
-            i += 1;
-        }
-        proof {
-            assert forall|k: u16| !#[trigger] self@.contains(k) by {
-                if k < 512 {
-                    lemma_zero_iff_no_bit(self.0[(k / 64) as int]);
-                }
-            }
-            assert(self@ =~= ISet::<u16>::empty());
-        }
-        true
     }
 }
 
