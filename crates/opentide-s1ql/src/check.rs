@@ -1216,3 +1216,19 @@ fn count_visit() {
 pub(crate) fn visits() -> usize {
     VISITS.get()
 }
+
+#[cfg(test)]
+mod numeric_tests {
+    use super::numeric;
+
+    /// A string compares as a number only when it is digits with a dot (and a sign): what `f64`
+    /// reads beyond that (`1e5`, `.5`, `inf`, `+1`) stays text.
+    #[test]
+    fn a_string_is_a_number_only_when_it_is_digits_and_a_dot() {
+        assert_eq!(numeric("42").map(f64::to_bits), Some(42f64.to_bits()));
+        assert_eq!(numeric("-1.5").map(f64::to_bits), Some((-1.5f64).to_bits()));
+        for text in ["1e5", ".5", "-.5", "inf", "NaN", "+1", "", "-"] {
+            assert_eq!(numeric(text), None, "{text:?}");
+        }
+    }
+}
