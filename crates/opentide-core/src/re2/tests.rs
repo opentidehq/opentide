@@ -191,13 +191,6 @@ fn a_stray_close_is_an_item_of_one() {
 }
 
 #[test]
-fn a_dialect_that_does_not_refuse_leaves_the_product_alone() {
-    assert!(yaral("(a{500}){3}").is_ok());
-    assert!(yaral("(a{1001}){3}").is_ok());
-    assert!(yaral("(a{500}){3}){3}").is_ok());
-}
-
-#[test]
 fn the_nesting_depth_is_still_refused() {
     assert_eq!(exabeam(&"(".repeat(1001)), Err(Refusal::TooDeep));
     assert!(exabeam(&"(".repeat(1000)).is_ok());
@@ -375,8 +368,8 @@ fn yaral_accepts_what_is_not_a_repetition_of_a_repetition() {
         "a*b*",
         "(a*)*",
         "a*|b*",
-        "a{1001}",
-        "a{1,2000}",
+        "a{1000}",
+        "a{1,1000}",
         "a{2}b{3}",
         r"a*\**",
         "a*[*]",
@@ -392,10 +385,94 @@ fn yaral_writes_a_brace_that_starts_no_repetition_as_a_literal() {
 }
 
 #[test]
-fn yaral_has_no_count_limit_and_exabeam_does() {
-    assert_eq!(yaral("a{1001}").as_deref(), Ok("a{1001}"));
-    assert_eq!(exabeam("a{1001}"), Err(Refusal::RepetitionTooLarge));
+fn yaral_has_re2s_count_limit() {
+    assert_eq!(yaral("a{1000}").as_deref(), Ok("a{1000}"));
+    assert_eq!(yaral("a{1001}"), TOO_LARGE);
+    assert_eq!(yaral("a{2,1001}"), TOO_LARGE);
+    assert_eq!(yaral("a{1001,}"), TOO_LARGE);
+    assert_eq!(yaral("a{1,2000}"), TOO_LARGE);
+    assert_eq!(yaral("a{1000,}").as_deref(), Ok("a{1000,}"));
+    assert_eq!(exabeam("a{1001}"), TOO_LARGE);
     assert_eq!(exabeam("a{1000}").as_deref(), Ok("a{1000}"));
+    // A count too large for a `u32` is refused, not a panic.
+    assert_eq!(yaral("a{99999999999}"), TOO_LARGE);
+}
+
+#[test]
+fn yaral_multiplies_nested_counts() {
+    for (pattern, ok) in [
+        ("(a{500}){2}", true),
+        ("(a{500}){3}", false),
+        ("((a{10}){10}){10}", true),
+        ("((a{10}){10}){11}", false),
+        ("(a{500}|b){3}", false),
+        ("(a{500}|b){2}", true),
+        (r"\(a{500}\){3}", true),
+        ("(?:a{500}){3}", false),
+        ("(?i)a{500}", true),
+        ("(?i:a{500}){3}", false),
+        ("(?i:a{500}){2}", true),
+        ("(?P<n>a{500}){3}", false),
+        ("a{500}b{3}", true),
+        ("a{500}{{3}", true),
+        ("a{500}[x]{3}", true),
+        ("(a{500})(b{3})", true),
+        // A stray `)` is an item of one, as in Exabeam.
+        ("a{500}){3}", true),
+        ("a{500}){1001}", false),
+    ] {
+        assert_eq!(yaral(pattern).is_ok(), ok, "{pattern}");
+        if !ok {
+            assert_eq!(yaral(pattern), TOO_LARGE, "{pattern}");
+        }
+    }
+    assert_eq!(yaral("(a{500}){2}").as_deref(), Ok("(a{500}){2}"));
+    assert_eq!(yaral(r"\(a{500}\){3}").as_deref(), Ok(r"\(a{500}\){3}"));
+    assert_eq!(yaral("a{500}{{3}").as_deref(), Ok(r"a{500}\{{3}"));
+}
+
+/// A class hides its parentheses and its counts from the product, as RE2's class does; the `]`
+/// that closes it ends the hiding, even where the output's crude class ended earlier.
+#[test]
+fn yaral_reads_no_group_and_no_count_inside_a_class() {
+    // `[(]` opens nothing: the `)` is stray, and what follows counts 1 alone.
+    assert_eq!(yaral("[(]a{500}){3}").as_deref(), Ok("[(]a{500}){3}"));
+    assert_eq!(yaral("[(]a{500}){1001}"), TOO_LARGE);
+    assert_eq!(yaral("([)]a{500}){3}"), TOO_LARGE);
+    assert_eq!(yaral("([)]a{500}){2}").as_deref(), Ok("([)]a{500}){2}"));
+    // A count inside a class is a character.
+    assert_eq!(yaral("[a{1001}]").as_deref(), Ok("[a{1001}]"));
+    assert_eq!(yaral("[]{1001}]").as_deref(), Ok("[]{1001}]"));
+    assert_eq!(yaral("[]a{500}{3}]").as_deref(), Ok("[]a{500}{3}]"));
+    assert_eq!(yaral("([]a{500})]{3}").as_deref(), Ok("([]a{500})]{3}"));
+    // The class is an item of one: a count before it is not nested in what follows.
+    assert_eq!(yaral("a{500}[x]{3}").as_deref(), Ok("a{500}[x]{3}"));
+    assert_eq!(yaral("a{500}]{3}").as_deref(), Ok("a{500}]{3}"));
+    assert_eq!(yaral("a{1001}]"), TOO_LARGE);
+}
+
+#[test]
+fn the_counts_switch_alone_decides_the_limit_and_the_product() {
+    let lax = Dialect {
+        counts: false,
+        ..Dialect::YARAL
+    };
+    assert_eq!(with("a{1001}", lax).as_deref(), Ok("a{1001}"));
+    assert_eq!(with("(a{500}){3}", lax).as_deref(), Ok("(a{500}){3}"));
+    // The depth and the group names are not YARA-L's to refuse, with the switch or without.
+    assert!(yaral(&"(".repeat(2000)).is_ok());
+    assert!(yaral("(?<n>a)(?<n>b)").is_ok());
+    assert!(yaral("(?=a)").is_ok());
+    assert!(yaral(r"\1").is_ok());
+    let no_product = Dialect {
+        counts: false,
+        ..Dialect::EXABEAM
+    };
+    assert_eq!(with("(a{500}){3}", no_product).as_deref(), Ok("(a{500}){3}"));
+    assert_eq!(
+        with(&"(".repeat(1001), no_product),
+        Err(Refusal::TooDeep)
+    );
 }
 
 #[test]

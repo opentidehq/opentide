@@ -653,7 +653,8 @@ pub(crate) fn closest<'a>(
 /// An RE2 pattern as Rust's `regex-syntax` reads it, by `d`'s reading: a `{` that does not
 /// start a repetition is a literal in RE2 and must be escaped here
 /// (`opentide_core::re2::rewrite`, proved: it steps a character at a time); or why RE2
-/// refuses it (`Dialect::YARAL` refuses a repetition of a repetition only).
+/// refuses it (`Dialect::YARAL` refuses a repetition of a repetition and a count over 1000, alone
+/// or nested, only).
 ///
 /// The characters go through one buffer per thread, so a pattern costs the
 /// output's allocation alone, as the byte rewrite before the proof did.
@@ -671,12 +672,15 @@ fn rewritten(pattern: &str, d: Dialect) -> Result<String, Refusal> {
     Ok(out)
 }
 
-/// What the kernel's refusal says, as Exabeam says it. `Dialect::YARAL` refuses only these two;
+/// What the kernel's refusal says, as Exabeam says it. `Dialect::YARAL` refuses only these three;
 /// the others (which it never reads) get the general message.
 fn refusal_message(refusal: Refusal) -> String {
     match refusal {
         Refusal::BadRepetition(operator) => format!("bad repetition operator: {operator}"),
         Refusal::PossessiveQuantifier => "possessive quantifiers are not RE2".to_owned(),
+        Refusal::RepetitionTooLarge => {
+            format!("bad repetition operator: counts are at most {}", re2::MAX_REPEAT)
+        }
         _ => "invalid regular expression".to_owned(),
     }
 }
@@ -772,11 +776,12 @@ mod tests {
     }
 
     /// The reader YARA-L had before #4148: the braces of `\p{..}` and `\x{..}` not read, a
-    /// repetition of a repetition not refused. The kernel under those two switches off is the
-    /// byte rewrite still.
+    /// repetition of a repetition and a count over 1000 not refused. The kernel under those
+    /// three switches off is the byte rewrite still.
     const LEGACY: Dialect = Dialect {
         braced: false,
         stacked: false,
+        counts: false,
         ..Dialect::YARAL
     };
 
@@ -1034,7 +1039,7 @@ mod tests {
             r"a*]*",
             r"a*b*",
             r"(a*)*",
-            r"a{1001}",
+            r"a{1000}",
             r"a+?b",
             // A `]` the rewrite takes to close a class, in a class RE2 reads on: these are valid RE2.
             r"[]+*]",
@@ -1054,6 +1059,8 @@ mod tests {
             ("a{2}*", "bad repetition operator: *"),
             ("a???", "bad repetition operator: ?"),
             ("a*??", "bad repetition operator: ?"),
+            ("a{1001}", "bad repetition operator: counts are at most 1000"),
+            ("(a{500}){3}", "bad repetition operator: counts are at most 1000"),
         ] {
             assert_eq!(regex_problem(bad).as_deref(), Some(message), "{bad}");
         }

@@ -13,7 +13,7 @@
 //!
 //! | | Exabeam | YARA-L |
 //! |---|---|---|
-//! | refusals before `regex-syntax` reads it (trailing backslash, back-references, a class name RE2 lacks, `a**`, `a*+`, a count over 1000 or a product of nested counts over 1000 (`(a{500}){3}`), look-arounds, atomic groups, group names, depth over 1000, flags outside `imsU`) | yes ([`Refusal`]) | only `a**`, `a*+`, `a{2}{3}` ([`Refusal::BadRepetition`], [`Refusal::PossessiveQuantifier`]), not inside RE2's class (`[]a**]`; found by RE2's class grammar, for the refusals only); the rest (`\1`, …) is left to `regex-syntax` |
+//! | refusals before `regex-syntax` reads it (trailing backslash, back-references, a class name RE2 lacks, `a**`, `a*+`, a count over 1000 or a product of nested counts over 1000 (`(a{500}){3}`), look-arounds, atomic groups, group names, depth over 1000, flags outside `imsU`) | yes ([`Refusal`]) | only `a**`, `a*+`, `a{2}{3}` ([`Refusal::BadRepetition`], [`Refusal::PossessiveQuantifier`]), and a count over 1000 or a product of nested counts over 1000 (`counts`), not inside RE2's class (`[]a**]`; found by RE2's class grammar, for the refusals only); the rest (`\1`, …) is left to `regex-syntax` |
 //! | hex digits of `\x{..}` | upper case | lower case |
 //! | `\Q..\E` | each character as `\x{..}` | each character, after a backslash when `regex-syntax` escapes it |
 //! | `\p{..}`, `\P{..}`, `\x{..}` | the braces belong to the escape | the braces belong to the escape; without its `}`, `\p` and then a `{` that starts no repetition, which `regex-syntax` refuses |
@@ -76,6 +76,9 @@ pub struct Dialect {
     /// Refuse a repetition of a repetition (`a**`, `a*+`, `a{2}{3}`), as RE2 does; a lazy `?`
     /// after a repetition belongs to it.
     pub stacked: bool,
+    /// Refuse a count over [`MAX_REPEAT`] and counts nested so that their product is over it
+    /// (`a{1001}`, `(a{500}){3}`), as RE2 does; a group is any `(` outside a class.
+    pub counts: bool,
 }
 
 #[verus_verify]
@@ -92,11 +95,12 @@ impl Dialect {
         class_machine: true,
         close_hex: true,
         stacked: true,
+        counts: true,
     };
 
-    /// YARA-L's regular expressions: the braces of `\p{..}` and `\x{..}` belong to the escape and
-    /// a repetition of a repetition is refused, as in Exabeam; every other refusal is left to
-    /// `regex-syntax`.
+    /// YARA-L's regular expressions: the braces of `\p{..}` and `\x{..}` belong to the escape, a
+    /// repetition of a repetition is refused, and so are a count over 1000 and a product of nested
+    /// counts over 1000, as in Exabeam; every other refusal is left to `regex-syntax`.
     pub const YARAL: Dialect = Dialect {
         refuse: false,
         upper_hex: false,
@@ -108,6 +112,7 @@ impl Dialect {
         class_machine: false,
         close_hex: false,
         stacked: true,
+        counts: true,
     };
 }
 
@@ -1158,7 +1163,8 @@ fn operator(
 /// a dialect that refuses a repetition of a repetition) written as it is, or a literal `{` written
 /// `\{`. The index after what it read, and whether it was a repetition. A dialect that refuses
 /// also keeps the product of the counts nested around the last item (`last`) and the largest in
-/// the group (`widest`), and refuses a product over [`MAX_REPEAT`].
+/// the group (`widest`), and refuses a product over [`MAX_REPEAT`]. `hidden`: the `{` is inside
+/// RE2's class (a dialect that reads no classes), so it repeats nothing and is not counted.
 #[verus_spec(r =>
     requires
         i < chars@.len(),
@@ -1175,6 +1181,7 @@ fn counted(
     chars: &[char],
     i: usize,
     repeated: bool,
+    hidden: bool,
     d: Dialect,
     last: &mut u32,
     widest: &mut u32,
@@ -1194,10 +1201,10 @@ fn counted(
         *last = 1;
         return Ok((i + 1, false));
     };
-    if d.stacked && repeated {
+    if d.stacked && repeated && !hidden {
         return Err(Refusal::BadRepetition('{'));
     }
-    if d.refuse {
+    if d.counts && !hidden {
         let too_high = match high {
             Some(h) => h > MAX_REPEAT,
             None => false,
@@ -1404,6 +1411,7 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
             in_class = false;
             i = plain(chars, i, d, out);
             repeated = false;
+            last = 1;
         } else if d.stacked && i >= class_end && (c == '*' || c == '+' || c == '?') {
             i = operator(chars, i, d, repeated, out)?;
             repeated = true;
@@ -1411,27 +1419,37 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
             let was = depth;
             i = group(chars, i, d, &mut names, &mut depth, out)?;
             repeated = false;
-            if depth > was {
+            if depth > was && d.counts {
                 // A group opened; `(?i)` sets flags and opens none.
                 open_group(&mut last, &mut widest, &mut stack);
             }
         } else if c == '{' && !in_class {
             // Inside RE2's class a count is a character: it repeats nothing.
             let hidden = i < class_end;
-            let (next, found) = counted(chars, i, repeated, d, &mut last, &mut widest, out)?;
+            let (next, found) =
+                counted(chars, i, repeated, hidden, d, &mut last, &mut widest, out)?;
             i = next;
             repeated = found && d.stacked && !hidden;
         } else {
-            if d.refuse {
+            // Inside RE2's class (a dialect that reads no classes) a parenthesis is a character.
+            if i >= class_end {
                 if c == '(' {
-                    if depth >= MAX_DEPTH {
-                        return Err(Refusal::TooDeep);
+                    if d.refuse {
+                        if depth >= MAX_DEPTH {
+                            return Err(Refusal::TooDeep);
+                        }
+                        depth += 1;
                     }
-                    depth += 1;
-                    open_group(&mut last, &mut widest, &mut stack);
+                    if d.counts {
+                        open_group(&mut last, &mut widest, &mut stack);
+                    }
                 } else if c == ')' {
-                    depth = if depth > 0 { depth - 1 } else { 0 };
-                    close_group(&mut last, &mut widest, &mut stack);
+                    if d.refuse {
+                        depth = if depth > 0 { depth - 1 } else { 0 };
+                    }
+                    if d.counts {
+                        close_group(&mut last, &mut widest, &mut stack);
+                    }
                 } else {
                     last = 1;
                 }
