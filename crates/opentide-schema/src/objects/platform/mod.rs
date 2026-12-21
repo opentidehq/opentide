@@ -1020,24 +1020,31 @@ pub fn walk_within<N: Children>(root: N, budget: usize) -> (r: (bool, Ghost<nat>
     let mut remaining = budget;
     let mut stack = Vec::new();
     stack.push(root);
+    let mut within = false;
     let ghost mut pops: nat = 0;
     loop
-        invariant
+        invariant_except_break
             pops + remaining == budget,
+            !within,
+        ensures
+            pops <= budget + 1,
+            within ==> pops <= budget,
         decreases remaining,
     {
         let Some(node) = stack.pop() else {
-            return (true, Ghost(pops));
+            within = true;
+            break;
         };
         proof {
             pops = pops + 1;
         }
         if remaining == 0 {
-            return (false, Ghost(pops));
+            break;
         }
         remaining -= 1;
         node.push_children(&mut stack);
     }
+    (within, Ghost(pops))
 }
 
 } // verus!
