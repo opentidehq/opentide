@@ -1,0 +1,3 @@
+- **HarfangLab: `opentide query` no longer runs a filter the tenant ignores** ([#4216](https://github.com/opentidehq/opentide/issues/4216)). HarfangLab answers unfiltered rows for a filter it does not know, a misspelled one included.
+  - A filter missing from the `filters` list of the tenant's answer fails the tenant, naming each such filter; when the answer lists no filters, the rows come with a warning naming the filters that could not be confirmed
+  - A `binary` search reads the window on `first_seen` and orders by it: a binary record has no event date, so the window filtered nothing

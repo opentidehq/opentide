@@ -53,7 +53,7 @@ Each tenant runs independently: one that refuses the query or cannot be reached 
 | SentinelOne | PowerQuery `dv/events/pq`, polled with `pq-ping` | PowerQuery | `fromDate`/`toDate` | appends `\| limit N+1` |
 | Carbon Black | process search | Lucene | `time_range` | `rows` |
 | CrowdStrike | Next-Gen SIEM query job, stopped on timeout | CQL | `start`/`end` | appends `\| head(limit=N+1)` |
-| HarfangLab | telemetry API | a source and `field=value` filters (below) | `@event_create_date` | `limit` |
+| HarfangLab | telemetry API | a source and `field=value` filters (below) | `@event_create_date`; `first_seen` for `binary` | `limit` |
 | Elastic | ES\|QL `_query`, EQL `_eql/search`, Lucene `_search` | `--language` | `@timestamp` range filter | `LIMIT`, `size` |
 | Elastic `kuery` | detection rule preview | KQL | the rule's look-back | the rule's `max_signals` |
 | Graylog | `POST /api/search/messages`, newest first; `--index` names stream aliases | Lucene (Graylog dialect) | `timerange`, absolute | `limit` |
@@ -73,7 +73,11 @@ dns requested_name=example.org
 network 'commandline__icontains=invoke-webrequest'
 ```
 
-Sources: `processes`, `binary`, `network`, `eventlog`, `dns`, `windows_authentications`, `linux_authentications`, `macos_authentications`. A HarfangLab rule is a Sigma or YARA rule the agents evaluate, so `--rule` refuses it: pass a telemetry query instead.
+Sources: `processes`, `binary`, `network`, `eventlog`, `dns`, `windows_authentications`, `linux_authentications`, `macos_authentications`. The window is read on `@event_create_date`, and the rows come newest first by it; a binary record has no event date, so `binary` reads the window on `first_seen` and orders by it (`first_seen__gte`, `first_seen__lte`, `ordering=-first_seen`). The window's two bounds, `ordering`, `limit` and `offset` are set from `--since`, `--from`, `--to` and `--limit`, and a query that gives one is refused.
+
+HarfangLab ignores a filter it does not know, a misspelled one included, and answers rows it did not filter. So every filter is checked by name against the `filters` list the tenant's answer gives: a filter the list lacks fails the tenant (exit `1`), naming each such filter, with the list in the detail. When the answer lists no filters, the rows are kept and the result carries a warning naming the filters that could not be confirmed. The `filters` list and the `first_seen` parameters are read as HarfangLab 6.3 is understood to answer, and have not yet been confirmed on a tenant.
+
+A HarfangLab rule is a Sigma or YARA rule the agents evaluate, so `--rule` refuses it: pass a telemetry query instead.
 
 **CrowdStrike.** The API client needs the `NGSIEM: Read` scope (deploy's correlation-rule scope is not enough). The repository is `search-all` unless `--index` names another, such as `investigate_view`.
 

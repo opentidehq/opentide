@@ -330,6 +330,15 @@ fn telemetry_searches_read_their_rows(run: Run<'_>) {
     );
     assert!(first.truncated, "count says 5 matched");
     assert_eq!(first.language.as_deref(), Some("telemetry"));
+    // The recorded answer lists no filters: none of the four is confirmed (#4216).
+    assert_eq!(
+        first.warnings,
+        [
+            "HarfangLab did not list the processes telemetry's filters on hl: process_name, \
+             commandline__icontains, image_name, parent_name could not be confirmed, and \
+             HarfangLab answers rows unfiltered by a filter it does not know"
+        ]
+    );
     let second = run(query(
         "dns requested_name=example.org",
         10,
@@ -608,4 +617,214 @@ fn a_yara_file_is_created_updated_and_deleted_under_the_rules_uuid() {
         received();
     }
     assert_eq!(body()["id"], RULE_ID);
+}
+
+/// A HarfangLab tenant served by *server*, and what a telemetry query *text* answers there.
+fn telemetry_at(
+    server: &wiremock::MockServer,
+    text: &str,
+) -> Result<opentide_connectors::connector::QueryOutcome, ConnectorError> {
+    let env = opentide_connectors::Environment::from_pairs([TOKEN]);
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{}/\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\n",
+        server.uri()
+    ))
+    .unwrap();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        "harfanglab",
+        "hl",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &harfanglab::http_defaults(),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let registry = registry();
+    let runner = registry.get("harfanglab").unwrap().query_runner().unwrap();
+    let request = query(text, 10, DEFAULT_QUERY_TIMEOUT);
+    block_on(async { runner.run(cx, &request).await }).unwrap()
+}
+
+/// A stand-in tenant whose every telemetry search answers *body*.
+fn answering(runtime: &tokio::runtime::Runtime, body: &str) -> wiremock::MockServer {
+    let server = runtime.block_on(wiremock::MockServer::start());
+    runtime.block_on(
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(body))
+            .mount(&server),
+    );
+    server
+}
+
+/// #4216: a binary record has no event date, so a binary search reads its window on
+/// `first_seen` and is ordered by it; every other source keeps `@event_create_date`.
+#[test]
+fn a_binary_search_reads_its_window_on_first_seen() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = answering(
+        &runtime,
+        r#"{"count":1,"results":[{"sha256":"ab"}],"filters":["sha256","first_seen__gte",
+            "first_seen__lte","ordering","limit","offset"]}"#,
+    );
+    let outcome = telemetry_at(&server, "binary sha256=ab").unwrap();
+    assert_eq!(outcome.rows.len(), 1);
+    assert_eq!(outcome.warnings, Vec::<String>::new());
+    telemetry_at(&server, "processes").unwrap();
+    let received = runtime.block_on(server.received_requests()).unwrap();
+    let queries: Vec<(&str, Vec<(String, String)>)> = received
+        .iter()
+        .map(|request| {
+            (
+                request.url.path(),
+                request.url.query_pairs().into_owned().collect(),
+            )
+        })
+        .collect();
+    let pairs = |words: &[(&str, &str)]| -> Vec<(String, String)> {
+        words
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    };
+    assert_eq!(
+        queries,
+        [
+            (
+                "/api/data/telemetry/Binary/",
+                pairs(&[
+                    ("sha256", "ab"),
+                    ("first_seen__gte", "2026-10-26T08:00:00.000Z"),
+                    ("first_seen__lte", "2026-10-27T08:00:00.250Z"),
+                    ("ordering", "-first_seen"),
+                    ("limit", "11"),
+                    ("offset", "0"),
+                ])
+            ),
+            (
+                "/api/data/telemetry/Processes/",
+                pairs(&[
+                    ("@event_create_date__gte", "2026-10-26T08:00:00.000Z"),
+                    ("@event_create_date__lte", "2026-10-27T08:00:00.250Z"),
+                    ("ordering", "-@event_create_date"),
+                    ("limit", "11"),
+                    ("offset", "0"),
+                ])
+            ),
+        ]
+    );
+}
+
+/// #4216: HarfangLab ignores a filter it does not know and answers unfiltered rows, so a filter
+/// the answer's `filters` lacks is refused by name; one it lists is applied; with no list, the
+/// rows come with a warning naming every filter.
+#[test]
+fn a_filter_the_answer_does_not_list_is_refused_by_name() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listed = answering(
+        &runtime,
+        r#"{"count":1,"results":[{"process_name":"a"}],"filters":["process_name","hostname"]}"#,
+    );
+    let error = telemetry_at(&listed, "processes process_name=a hostnam=b typo=c").unwrap_err();
+    assert_eq!(
+        refusal(&error),
+        (
+            "HarfangLab's processes telemetry on hl does not take the filters hostnam, typo: it \
+             would answer rows the filter does not select"
+                .to_owned(),
+            Some("the filters it takes: process_name, hostname".to_owned())
+        )
+    );
+    let one = telemetry_at(&listed, "processes typo=c").unwrap_err();
+    assert_eq!(
+        refusal(&one).0,
+        "HarfangLab's processes telemetry on hl does not take the filter typo: it would answer \
+         rows the filter does not select"
+    );
+    let applied = telemetry_at(&listed, "processes process_name=a hostname=b").unwrap();
+    assert_eq!(applied.rows.len(), 1);
+    assert_eq!(applied.warnings, Vec::<String>::new());
+
+    let unlisted = answering(
+        &runtime,
+        r#"{"count":1,"results":[{"x":1}],"filters":"all"}"#,
+    );
+    let warned = telemetry_at(&unlisted, "dns requested_name=x").unwrap();
+    assert_eq!(warned.rows.len(), 1);
+    assert_eq!(
+        warned.warnings,
+        [
+            "HarfangLab did not list the dns telemetry's filters on hl: requested_name could not \
+             be confirmed, and HarfangLab answers rows unfiltered by a filter it does not know"
+        ]
+    );
+    // No filter given: nothing to confirm.
+    assert_eq!(
+        telemetry_at(&unlisted, "dns").unwrap().warnings,
+        Vec::<String>::new()
+    );
+}
+
+/// A filter the runner sets itself, given to [`harfanglab::Client::telemetry`] directly, is
+/// refused before any request, never dropped (#4216).
+#[test]
+fn a_reserved_filter_given_directly_is_refused_not_dropped() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = answering(&runtime, r#"{"results":[]}"#);
+    let env = opentide_connectors::Environment::from_pairs([TOKEN]);
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{}/\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\n",
+        server.uri()
+    ))
+    .unwrap();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        "harfanglab",
+        "hl",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &harfanglab::http_defaults(),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = CancellationToken::new();
+    let client = harfanglab::Client::new(TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    });
+    let request = query("binary", 10, DEFAULT_QUERY_TIMEOUT);
+    for (source, field) in [
+        ("binary", "first_seen__gte"),
+        ("binary", "limit"),
+        ("processes", "@event_create_date__lte"),
+        ("processes", "ordering"),
+    ] {
+        let filters = vec![(field.to_owned(), "x".to_owned())];
+        let error = block_on(async { client.telemetry(source, &filters, &request).await })
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            refusal(&error),
+            (
+                format!("{field} is set from --since, --from, --to and --limit"),
+                None
+            ),
+            "{source}"
+        );
+    }
+    assert!(
+        runtime
+            .block_on(server.received_requests())
+            .unwrap()
+            .is_empty()
+    );
 }
