@@ -391,13 +391,7 @@ pub(crate) struct Scanned {
         all_placed(chars, final(events)@),
         final(work)@ == old(work)@ + 2,
 )]
-fn emit(
-    events: &mut Vec<Event>,
-    found: Found,
-    from: usize,
-    to: usize,
-    offs: &[usize],
-) {
+fn emit(events: &mut Vec<Event>, found: Found, from: usize, to: usize, offs: &[usize]) {
     proof! { *work = Ghost(work@ + 2); }
     proof! {
         lemma_prefix_monotonic(chars, from as int, to as int);
@@ -406,7 +400,13 @@ fn emit(
     }
     let at = offs[from];
     let len = offs[to] - at;
-    events.push(Event { found, from, to, at, len });
+    events.push(Event {
+        found,
+        from,
+        to,
+        at,
+        len,
+    });
     proof! {
         assert forall|e: int| 0 <= e < events@.len() implies placed(
             chars,
@@ -416,8 +416,7 @@ fn emit(
                 assert(events@[e] == old(events)@[e]);
             }
         }
-    }
-    ;
+    };
 }
 
 /// Counts the three reads of a step: the character and the tests of the branches.
@@ -452,8 +451,7 @@ fn mask(masked: &mut Vec<char>, k: usize) {
                 assert(masked@[j] == old(masked)@[j]);
             }
         }
-    }
-    ;
+    };
 }
 
 /// Whether `chars[a..b]` is a number of a numeric interval: digits, after one
@@ -531,7 +529,10 @@ fn numeric_interval(chars: &[char], lo: usize, hi: usize) -> bool {
 }
 
 /// A `\` at `i` with a character after it; the position after the escape.
-#[expect(clippy::manual_range_contains, reason = "Verus reads comparisons, not `RangeInclusive::contains`")]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads comparisons, not `RangeInclusive::contains`"
+)]
 #[verus_spec(r =>
     with
         Tracked(work): Tracked<&mut Ghost<int>>
@@ -619,11 +620,7 @@ fn class(
             k += 1;
         }
     }
-    if k < n {
-        k + 1
-    } else {
-        n
-    }
+    if k < n { k + 1 } else { n }
 }
 
 /// A `"…"` quoted literal at `i`; the position after it (the end,
@@ -640,12 +637,7 @@ fn class(
         i < r <= chars@.len(),
         final(work)@ <= old(work)@ + 2 * (r - i) + 3,
 )]
-fn quoted(
-    chars: &[char],
-    offs: &[usize],
-    events: &mut Vec<Event>,
-    i: usize,
-) -> usize {
+fn quoted(chars: &[char], offs: &[usize], events: &mut Vec<Event>, i: usize) -> usize {
     let n = chars.len();
     let mut k = i + 1;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -751,12 +743,7 @@ fn group(
         // no other `<` is in: `scan_body` counts them apart, with `reads`.
         final(work)@ <= old(work)@ + 4 * (r.1 - i) + 8,
 )]
-fn angle(
-    chars: &[char],
-    offs: &[usize],
-    events: &mut Vec<Event>,
-    i: usize,
-) -> (usize, usize) {
+fn angle(chars: &[char], offs: &[usize], events: &mut Vec<Event>, i: usize) -> (usize, usize) {
     let n = chars.len();
     let mut j = i + 1;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -789,7 +776,10 @@ fn angle(
 /// the next character, `[...]` is a class (its first member may be `]`),
 /// `"..."` a quoted literal, `<n-m>` a numeric interval. `chars` are the
 /// body's characters.
-#[expect(clippy::too_many_lines, reason = "the loop's invariants are the proof (#2647, #2711)")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the loop's invariants are the proof (#2647, #2711)"
+)]
 #[verus_spec(r =>
     requires
         chars@ == body@,
@@ -809,9 +799,15 @@ pub(crate) fn scan_body(body: &str, chars: &[char]) -> Scanned {
     // The body's length in bytes, a `usize`: no offset overflows.
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(unused_variables, reason = "ghost: the proof reads it, a build does not")
+        expect(
+            unused_variables,
+            reason = "ghost: the proof reads it, a build does not"
+        )
     )]
-    #[expect(clippy::needless_as_bytes, reason = "the slice's length is bounded in the proof")]
+    #[expect(
+        clippy::needless_as_bytes,
+        reason = "the slice's length is bounded in the proof"
+    )]
     let total = body.as_bytes().len();
     proof! {
         lemma_encode_utf8_len(chars@);
@@ -938,7 +934,11 @@ pub(crate) fn scan_body(body: &str, chars: &[char]) -> Scanned {
     }
     proof_decl! { let ghost total = work@ + interval_work@; }
     proof_with! { work: Ghost(total) }
-    Scanned { events, masked, reads }
+    Scanned {
+        events,
+        masked,
+        reads,
+    }
 }
 
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.

@@ -21,6 +21,8 @@
 
 use crate::catalog::template_variables;
 #[cfg(verus_keep_ghost)]
+use opentide_parse::_VERUS_VERIFIED_quoted_body;
+#[cfg(verus_keep_ghost)]
 use opentide_parse::lemma_quoted;
 use opentide_parse::{ByteSet, Escape, QuoteRule, quoted_body};
 #[cfg(verus_keep_ghost)]
@@ -149,12 +151,7 @@ fn is_digit(b: u8) -> bool {
     ensures
         lexed(final(out)@, bytes, end as int),
 )]
-fn push(
-    out: &mut Vec<TemplateToken>,
-    start: usize,
-    end: usize,
-    class: TemplateClass,
-) {
+fn push(out: &mut Vec<TemplateToken>, start: usize, end: usize, class: TemplateClass) {
     if start < end {
         proof_decl! { let ghost before = out@; }
         out.push(TemplateToken { start, end, class });
@@ -174,8 +171,7 @@ fn push(
                     assert(out@[k + 1] == before[k + 1]);
                 }
             }
-        }
-        ;
+        };
     }
 }
 
@@ -237,8 +233,12 @@ fn find_raw_close(bytes: &[u8], from: usize) -> Option<usize> {
         #[cfg(test)]
         note_read();
         proof! { *reads = Ghost(reads@ + 5); }
-        if bytes[i] == b'{' && bytes[i + 1] == b'{' && bytes[i + 2] == b'{' && bytes[i + 3] == b'{'
-            && bytes[i + 4] == b'/' {
+        if bytes[i] == b'{'
+            && bytes[i + 1] == b'{'
+            && bytes[i + 2] == b'{'
+            && bytes[i + 3] == b'{'
+            && bytes[i + 4] == b'/'
+        {
             return Some(i);
         }
         i += 1;
@@ -259,9 +259,7 @@ fn find_raw_close(bytes: &[u8], from: usize) -> Option<usize> {
             None => dist(from as int, to as int),
         }) + 1,
 )]
-fn find_byte(bytes: &[u8], from: usize, to: usize, byte: u8) -> Option<
-    usize,
-> {
+fn find_byte(bytes: &[u8], from: usize, to: usize, byte: u8) -> Option<usize> {
     let mut i = from;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -399,7 +397,10 @@ fn char_end(bytes: &[u8], at: usize) -> usize {
 
 /// Whether the character at char boundary `at` is white space. Reads the character: at most
 /// four bytes.
-#[expect(clippy::string_slice, reason = "`at` is a char boundary: the precondition")]
+#[expect(
+    clippy::string_slice,
+    reason = "`at` is a char boundary: the precondition"
+)]
 #[verus_spec(r =>
     with
         Tracked(reads): Tracked<&mut Ghost<int>>
@@ -423,7 +424,10 @@ fn is_space(text: &str, at: usize) -> bool {
 
 /// Whether the character at char boundary `at` continues a word: variable and attribute
 /// characters. Reads the character: at most four bytes.
-#[expect(clippy::string_slice, reason = "`at` is a char boundary: the precondition")]
+#[expect(
+    clippy::string_slice,
+    reason = "`at` is a char boundary: the precondition"
+)]
 #[verus_spec(r =>
     with
         Tracked(reads): Tracked<&mut Ghost<int>>
@@ -440,8 +444,16 @@ fn is_word(text: &str, at: usize) -> bool {
         is_char_boundary_start_end_of_seq(text.spec_bytes());
     }
     match text[at..].chars().next() {
-        Some(c) => c.is_alphanumeric() || c == '_' || c == '.' || c == '-' || c == '@' || c == '#'
-            || c == '^' || c == '/',
+        Some(c) => {
+            c.is_alphanumeric()
+                || c == '_'
+                || c == '.'
+                || c == '-'
+                || c == '@'
+                || c == '#'
+                || c == '^'
+                || c == '/'
+        }
         None => false,
     }
 }
@@ -591,7 +603,7 @@ fn string_end(bytes: &[u8], at: usize, to: usize, quote: u8) -> usize {
                 lemma_ascii_char(bytes@, end as int - 1);
             }
             end
-        },
+        }
         Err(_) => to,
     }
 }
@@ -655,7 +667,10 @@ fn is_number(bytes: &[u8], from: usize, to: usize) -> bool {
 )]
 fn is_else(bytes: &[u8], from: usize, to: usize) -> bool {
     proof! { *reads = Ghost(reads@ + 4); }
-    to - from == 4 && bytes[from] == b'e' && bytes[from + 1] == b'l' && bytes[from + 2] == b's'
+    to - from == 4
+        && bytes[from] == b'e'
+        && bytes[from + 1] == b'l'
+        && bytes[from + 2] == b's'
         && bytes[from + 3] == b'e'
 }
 
@@ -667,13 +682,22 @@ fn is_else(bytes: &[u8], from: usize, to: usize) -> bool {
 ///
 /// Proved (#2711): the scan reads at most `40 * len + 10` bytes (`tokens_counted`).
 #[must_use]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::let_and_return,
+        reason = "the binding takes the ghost result, which a build erases"
+    )
+)]
 #[verus_spec(out =>
     ensures
         forall|k: int| 0 <= k < out@.len() ==> in_text(#[trigger] out@[k], text.spec_bytes()),
         sorted_disjoint(spans(out@)),
 )]
 pub fn tokens(text: &str) -> Vec<TemplateToken> {
-    tokens_counted(text)
+    proof_with! { => Ghost(_reads) }
+    let out = tokens_counted(text);
+    out
 }
 
 /// [`tokens`] and the bytes its scans read (a ghost count): at most `40 * len + 10`. Each scan
@@ -682,7 +706,10 @@ pub fn tokens(text: &str) -> Vec<TemplateToken> {
 /// search for the line's end serves every tag on the line (`line`); and a search for a `{{{{/`
 /// that finds none is not made again (`raw`): none starts at or after where it began, so none
 /// starts at or after a later tag.
-#[expect(clippy::too_many_lines, reason = "the loop invariant is the proof (#2645, #2711)")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the loop invariant is the proof (#2645, #2711)"
+)]
 // The loop's invariants, with the accounting, need more than the default resource limit.
 #[verus_verify(rlimit(200))]
 #[verus_spec(r =>
@@ -766,7 +793,7 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
                     assert(main@ <= main_before_open + 2 * (len - at) + 2);
                 }
                 break;
-            },
+            }
         };
         proof! {
             lemma_ascii_char(b, open as int);
@@ -818,8 +845,7 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
             proof_decl! { let ghost was_searched = searched; }
             proof_with! { Tracked(&mut line) }
             let call_1 = find_byte(bytes, body_start, bytes.len(), b'\n');
-            newline =
-            match call_1 {
+            newline = match call_1 {
                 Some(n) => n,
                 None => bytes.len(),
             };
@@ -831,8 +857,7 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
                 } else {
                     0
                 } + (newline - body_start) + 1);
-            }
-            ;
+            };
         }
         let line_end = newline;
         proof! {
@@ -892,15 +917,14 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
                             // The search moved `at` on by what it read.
                             proof! { main = Ghost(main@ + scan@); }
                             at = n;
-                        },
+                        }
                         None => {
                             dead = true;
                             proof! {
                                 dead_from = searched_from;
                                 raw_reads = scan@;
-                            }
-                            ;
-                        },
+                            };
+                        }
                     }
                     proof! { scan = Ghost(0); }
                 }
@@ -924,7 +948,10 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
 
 /// The tokens of the tag body `text[start..end]`, and the bytes its scans read: at most 23 for
 /// each byte of the body and nine more.
-#[expect(clippy::too_many_lines, reason = "the classes in the order the lexer tries them")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the classes in the order the lexer tries them"
+)]
 #[verus_spec(
     with
         Tracked(reads): Tracked<&mut Ghost<int>>
@@ -937,13 +964,7 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
         lexed(final(out)@, text.spec_bytes(), end as int),
         final(reads)@ <= old(reads)@ + 23 * (end - start) + 9,
 )]
-fn tag_body(
-    text: &str,
-    start: usize,
-    end: usize,
-    raw: bool,
-    out: &mut Vec<TemplateToken>,
-) {
+fn tag_body(text: &str, start: usize, end: usize, raw: bool, out: &mut Vec<TemplateToken>) {
     let bytes = text.as_bytes();
     proof_decl! { let ghost b = bytes@; }
     proof! {
@@ -996,7 +1017,7 @@ fn tag_body(
                         lemma_ascii_char(b, n as int);
                     }
                     n + 1
-                },
+                }
                 None => end,
             };
             proof_with! { Tracked(reads) }
@@ -1006,11 +1027,7 @@ fn tag_body(
             let next = char_end(bytes, at);
             proof_with! { Tracked(reads) }
             let word = word_end(text, at, end);
-            if word < next {
-                next
-            } else {
-                word
-            }
+            if word < next { next } else { word }
         };
         proof! {
             if lead < 0x80 {
@@ -1093,7 +1110,7 @@ fn tag_body(
                                         lemma_ascii_char(b, n as int);
                                     }
                                     n + 1
-                                },
+                                }
                                 None => stop,
                             }
                         } else {
@@ -1105,7 +1122,7 @@ fn tag_body(
                                         lemma_ascii_char(b, n as int);
                                     }
                                     n
-                                },
+                                }
                                 None => stop,
                             }
                         };

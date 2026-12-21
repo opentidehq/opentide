@@ -376,7 +376,10 @@ impl Memo {
     #[verus_spec(r => ensures r.work() == no_work(), forall|b: Seq<u8>| #[trigger] r.wf(b, 0))]
     pub fn new() -> Self {
         proof_with! { reads: Ghost(0) }
-        let r = Memo { double: Skip::new(), single: Skip::new() };
+        let r = Memo {
+            double: Skip::new(),
+            single: Skip::new(),
+        };
         proof! {
             assert forall|b: Seq<u8>| #[trigger] r.wf(b, 0) by {
                 assert(r.double.wf(b, DOUBLE));
@@ -391,6 +394,10 @@ impl Memo {
 /// `.part` groups (a `.` and a letter, then letters, digits and `_`), then
 /// the `(` of a transformer. Paid for: it reads each part's bytes about
 /// twice, and the name three times to ask whether it is a transformer's.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the memo")
+)]
 #[verus_spec(end =>
     requires
         start < at <= text.spec_bytes().len(),
@@ -849,12 +856,7 @@ fn all_ascii(b: &[u8], from: usize, to: usize) -> bool {
     ensures
         tiles_between(spans_of(final(out)@), b, 0, end as int),
 )]
-fn push_new(
-    out: &mut Vec<Lexeme>,
-    kind: Cut,
-    pos: usize,
-    end: usize,
-) {
+fn push_new(out: &mut Vec<Lexeme>, kind: Cut, pos: usize, end: usize) {
     proof_decl! { let ghost before = spans_of(out@); }
     push_lexeme(out, cut_kind(kind), pos, end);
     proof! {
@@ -962,10 +964,9 @@ fn split_glued(source: &str, lexemes: &[Lexeme]) -> Vec<Lexeme> {
             }
             lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, k as int);
         }
-        let touching = out.len() > 0 && span(&out[out.len() - 1]).1 == start && kind_is(
-            &out[out.len() - 1],
-            Asked::Glues,
-        );
+        let touching = out.len() > 0
+            && span(&out[out.len() - 1]).1 == start
+            && kind_is(&out[out.len() - 1], Asked::Glues);
         let mut taken = 1;
         let mut glued = kind_is(&l, Asked::TransformerName) && touching;
         if glued {
@@ -1015,7 +1016,9 @@ fn split_glued(source: &str, lexemes: &[Lexeme]) -> Vec<Lexeme> {
                 push_new(&mut out, Cut::Identifier, start, cut);
                 operand = false;
                 // `inval(`: the operator and a transformer.
-                let paren = k + 1 < n && kind_is(&l, Asked::Identifier) && kind_is(&lexemes[k + 1], Asked::LParen)
+                let paren = k + 1 < n
+                    && kind_is(&l, Asked::Identifier)
+                    && kind_is(&lexemes[k + 1], Asked::LParen)
                     && span(&lexemes[k + 1]).0 == end;
                 proof_decl! { let ghost next_end: int = if k + 1 < n { lexeme_span(lexemes@[k as int + 1]).1 } else { 0 }; }
                 proof! {
@@ -1141,7 +1144,6 @@ verus! {
 // token's start and the lexer's `extras`, and bump by what they return. The
 // delimiters are ASCII, which never occurs inside a longer character, so a
 // byte at a time reads what a character at a time did.
-
 /// The bytes a callback's scan may read for each byte of its token: a word's
 /// parts read each byte about twice, and its transformer check three times.
 pub open spec fn work_k() -> int {
@@ -1336,7 +1338,6 @@ struct ExToken(Token);
 // its own, and the lexer's lexemes of it tile it. Which kind a lexeme has
 // and which word is a transformer only choose between cuts that each tile:
 // the proof holds whatever they answer.
-
 /// The spans of `ls`, in order.
 pub open spec fn spans_of(ls: Seq<Lexeme>) -> Seq<(int, int)> {
     ls.map_values(|l: Lexeme| lexeme_span(l))
@@ -1536,7 +1537,7 @@ mod tests {
         for source in &all {
             let lexemes = driven(source);
             assert_eq!(
-                split_glued_transformers(source, lexemes.clone(), &mut Ghost::assume_new()),
+                split_glued_transformers(source, lexemes.clone()),
                 split_glued_transformers_as_before(source, lexemes),
                 "{source:?}"
             );
@@ -1798,9 +1799,8 @@ mod tests {
         names.extend(["", "x", "in", "exists", "LEN", "Val"].map(str::to_owned));
         for name in &names {
             let text = format!(" {name} ");
-            let mut read = Ghost::assume_new();
             assert_eq!(
-                transformer(text.as_bytes(), 1, 1 + name.len(), &mut read),
+                transformer(text.as_bytes(), 1, 1 + name.len()),
                 TRANSFORMERS.contains(&name.as_str()),
                 "{name:?}"
             );

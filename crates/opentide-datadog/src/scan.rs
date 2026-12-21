@@ -17,6 +17,8 @@
 //!
 //! [`lemma_total`] bounds a whole lex: the callbacks read at most `len` bytes.
 
+#[cfg(verus_keep_ghost)]
+use opentide_parse::_VERUS_VERIFIED_quoted_body;
 use opentide_parse::{ByteSet, Escape, QuoteRule, quoted_body};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{lemma_quoted, quoted_ref};
@@ -77,6 +79,13 @@ fn phrase_rule() -> QuoteRule {
 /// The end of the rest of a word from `m`, and the bytes read: one for each
 /// byte taken and the stop byte. The end is a char boundary: a stop byte is
 /// ASCII.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    allow(
+        unused_braces,
+        reason = "`proof_with!` needs the block round a returned value; a build erases the macro"
+    )
+)]
 #[verus_spec(r =>
     with
         -> r_ghost: Ghost<int>
@@ -110,7 +119,11 @@ pub fn word_end(text: &str, m: usize) -> usize {
             proof! {
                 lemma_ascii_char(b@, i as int);
             }
-            return { proof_decl! { let ghost ghost_out = (i - m + 1) as int; } proof_with! { |= Ghost(ghost_out) } i };
+            return {
+                proof_decl! { let ghost ghost_out = (i - m + 1) as int; }
+                proof_with! { |= Ghost(ghost_out) }
+                i
+            };
         }
         i += 1;
     }
@@ -121,6 +134,13 @@ pub fn word_end(text: &str, m: usize) -> usize {
 
 /// The end of the character after a backslash (`m` is the offset after it),
 /// none at the end of the text, and the bytes read: its first byte.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    allow(
+        unused_braces,
+        reason = "`proof_with!` needs the block round a returned value; a build erases the macro"
+    )
+)]
 #[verus_spec(r =>
     with
         -> r_ghost: Ghost<int>
@@ -138,7 +158,10 @@ pub fn word_end(text: &str, m: usize) -> usize {
 pub fn escape_end(text: &str, m: usize) -> Option<usize> {
     let b = text.as_bytes();
     if m >= b.len() {
-        return { proof_with! { |= Ghost(0) } None };
+        return {
+            proof_with! { |= Ghost(0) }
+            None
+        };
     }
     proof! {
         encode_utf8_valid_utf8(text@);
@@ -192,10 +215,15 @@ pub fn phrase_end(text: &str, m: usize) -> (bool, usize) {
             proof! {
                 lemma_ascii_char(b@, end as int - 1);
             }
-            proof_with! { |= reads }
+            proof_decl! { let ghost reads_out = reads@; }
+            proof_with! { |= Ghost(reads_out) }
             (true, end)
-        },
-        Err(_) => { proof_with! { |= reads } (false, b.len()) },
+        }
+        Err(_) => {
+            proof_decl! { let ghost reads_out = reads@; }
+            proof_with! { |= Ghost(reads_out) }
+            (false, b.len())
+        }
     }
 }
 

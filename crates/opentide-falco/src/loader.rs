@@ -455,10 +455,7 @@ fn read_back(item: &str) -> Option<(String, bool)> {
         } else {
             crate::lexer::SINGLE
         };
-        let close =
-            opentide_parse::quoted_body(b, 1, rule, &mut vstd::prelude::Ghost::assume_new())
-                .ok()?
-                - 1;
+        let close = opentide_parse::quoted_body(b, 1, rule).ok()? - 1;
         let value = (close == b.len() - 1).then(|| expr::unescape_str(b).ok())??;
         return Some((String::from_utf8_lossy(&value).into_owned(), false));
     }
@@ -1050,12 +1047,22 @@ impl Offsets {
             i += 1;
         }
         proof_with! { source: Ghost(len as nat) }
-        Offsets { text: text.to_owned(), map, map_end }
+        Offsets {
+            text: text.to_owned(),
+            map,
+            map_end,
+        }
     }
-
 
     /// The first occurrence of `name` at or after `next`, the `from`th
     /// character, and its character index.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(
+            clippy::manual_map,
+            reason = "the arms hold proofs, which a build erases"
+        )
+    )]
     #[verus_spec(r =>
         with
             Ghost(from): Ghost<int>,
@@ -1096,7 +1103,7 @@ impl Offsets {
                 }
                 proof_with! { |= Ghost(0) }
                 None
-            },
+            }
             Some(found) => {
                 proof! {
                     lemma_match_boundary(t, n, found as int);
@@ -1118,7 +1125,7 @@ impl Offsets {
                 }
                 proof_with! { |= Ghost(k) }
                 Some(found)
-            },
+            }
         }
     }
 
@@ -1243,12 +1250,7 @@ impl Offsets {
             }),
             final(self).source() == old(self).source(),
     )]
-    fn replace(
-        &mut self,
-        found: usize,
-        name_len: usize,
-        sub: &str,
-    ) -> usize {
+    fn replace(&mut self, found: usize, name_len: usize, sub: &str) -> usize {
         proof! {
             use_type_invariant(&*self);
         }
@@ -1278,11 +1280,7 @@ impl Offsets {
         proof! {
             lemma_resume(t, sc, ec, sub@);
         }
-        let after = if s > 0 {
-            s + sub_len + 2
-        } else {
-            sub_len + 1
-        };
+        let after = if s > 0 { s + sub_len + 2 } else { sub_len + 1 };
         let raw = if s > 0 || after >= new_len {
             after
         } else {
@@ -1298,6 +1296,13 @@ impl Offsets {
     /// Falco's `resolve_list` (`rule_loader_compiler.cpp`): every occurrence
     /// of `name` between delimiters becomes `items`, quoted, comma-joined.
     #[expect(clippy::too_many_lines, reason = "most of it is its proof")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(
+            clippy::needless_late_init,
+            reason = "each branch proves its value in a ghost block, which a build erases"
+        )
+    )]
     #[verus_spec(
         ensures
             final(self).view() == resolve(old(self).view(), name@, substitute(texts(items@))),
@@ -1435,12 +1440,7 @@ impl Offsets {
             &&& en <= ec <= t.len()
         }),
 )]
-fn edges(
-    b: &[u8],
-    found: usize,
-    e: usize,
-    empty: bool,
-) -> (usize, usize) {
+fn edges(b: &[u8], found: usize, e: usize, empty: bool) -> (usize, usize) {
     let len = b.len();
     proof_with! { Ghost(t), Ghost(k) }
     let mut s = left_edge(b, found);

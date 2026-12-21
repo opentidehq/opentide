@@ -81,6 +81,10 @@ pub use input::{
 pub use memo::{LastParse, MEMO_MAX};
 pub use parser::{CompletedMarker, ErrorKind, Event, Marker, Parser, TREE_BUDGET};
 pub use quote::{ByteSet, Escape, QuoteRule, Skip, quote_end, quoted_body};
+// The verified twin `#[verus_spec]` writes for a function with ghost parameters: a caller in
+// another crate names it through `proof_with!` in a proof run alone.
+#[cfg(verus_keep_ghost)]
+pub use quote::_VERUS_VERIFIED_quoted_body;
 #[cfg(verus_keep_ghost)]
 pub use quote::{
     bit, closed, closes_at, end_or, fails, lemma_closes_from, lemma_fails_from, lemma_quoted, opt,

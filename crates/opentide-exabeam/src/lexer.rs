@@ -1011,7 +1011,7 @@ pub(crate) fn string_end(text: &str, at: usize) -> Option<usize> {
         Some(b'\'') => SINGLE,
         _ => return None,
     };
-    quoted_body(b, at + 1, rule, &mut Ghost::assume_new()).ok()
+    quoted_body(b, at + 1, rule).ok()
 }
 
 pub(crate) fn is_word_char(c: char) -> bool {

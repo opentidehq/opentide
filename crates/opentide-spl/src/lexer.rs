@@ -2107,19 +2107,18 @@ pub fn lex(source: &str) -> Vec<Lexeme> {
         },
         paid(2, old(memo).work(), final(memo).work(), start as int, start as int + 1),
 )]
-fn quote_end(s: &str, start: usize, quote: u8, in_search: bool, memo: &mut Skip) -> (
-    Option<usize>,
-    usize,
-) {
+fn quote_end(
+    s: &str,
+    start: usize,
+    quote: u8,
+    in_search: bool,
+    memo: &mut Skip,
+) -> (Option<usize>, usize) {
     proof! {
         lemma_rule(quote);
         lemma_spl_kernel(s.spec_bytes(), quote, start as int + 1);
     }
-    let rule = if quote == b'"' {
-        DOUBLE
-    } else {
-        SINGLE
-    };
+    let rule = if quote == b'"' { DOUBLE } else { SINGLE };
     let before = memo.spans();
     let r = opentide_parse::quote_end(s, start, rule, memo);
     let read = memo.spans() - before;
@@ -2133,7 +2132,7 @@ fn quote_end(s: &str, start: usize, quote: u8, in_search: bool, memo: &mut Skip)
                 return (None, read);
             }
             (Some(end), read)
-        },
+        }
         None => (None, read),
     }
 }
@@ -2176,10 +2175,7 @@ impl NoCompound {
     )]
     fn new() -> Self {
         proof_with! { reads: Ghost(0), front: Ghost(0), hit: Ghost(0), fail_at: Ghost(-1), fail_end: Ghost(0), scans: Ghost(0) }
-        let r = NoCompound {
-            lo: 0,
-            hi: 0,
-        };
+        let r = NoCompound { lo: 0, hi: 0 };
         proof! {
             assert forall|b: Seq<u8>| #[trigger] compound_ok(r, b) by {
                 reveal(none_from);
@@ -2344,7 +2340,6 @@ fn compound_at(s: &str, pos: usize, memo: &mut NoCompound) -> (Option<usize>, us
         }) + 4,
 )]
 fn search_at(s: &str, pos: usize) -> Option<(Search, usize)> {
-    let _ = reads;
     let mut lexer = Search::lexer(s.get(pos..).unwrap_or(""));
     match lexer.next() {
         Some(Ok(token)) => Some((token, lexer.span().end)),
@@ -2376,7 +2371,6 @@ fn search_at(s: &str, pos: usize) -> Option<(Search, usize)> {
         }) + 4,
 )]
 fn expr_at(s: &str, pos: usize) -> Option<(K, usize)> {
-    let _ = reads;
     let mut lexer = Expr::lexer(s.get(pos..).unwrap_or(""));
     match lexer.next() {
         Some(Ok(token)) => Some((expr_kind(token), lexer.span().end)),
@@ -2388,7 +2382,10 @@ fn expr_at(s: &str, pos: usize) -> Option<(K, usize)> {
 /// It reads one byte per byte of the run, and the byte that ends it (`reads`): the count is
 /// exact (`==` in the loop's invariant), which is what makes a caller's bound real, since the
 /// callers' own `ensures` are `<=` and would not catch a read that went uncounted.
-#[expect(clippy::manual_range_contains, reason = "Verus specifies no `RangeInclusive::contains`")]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus specifies no `RangeInclusive::contains`"
+)]
 #[expect(
     clippy::many_single_char_names,
     reason = "byte-scan names, as the reference scans it is held to"
@@ -2539,9 +2536,7 @@ fn run_memo_at(s: &str, q: usize, class: u8, memo: &mut RunMemo) -> usize {
         }) + trip_cost(old(memo).triple, final(memo).triple, s.spec_bytes().len() as int) + (
         final(memo).gap_hi - old(memo).gap_hi),
 )]
-fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo) -> Option<
-    (bool, usize),
-> {
+fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo) -> Option<(bool, usize)> {
     let b = s.as_bytes();
     let n = b.len();
     let mut run = pos;
@@ -2717,12 +2712,7 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo) -> Option<
         final(part).lo <= final(part).hi ==> final(part).lo <= end,
         final(reads)@ <= old(reads)@ + 5 * (end - pos) + 4 + (final(part).hi - old(part).hi),
 )]
-fn term_text_end(
-    s: &str,
-    pos: usize,
-    cap: usize,
-    part: &mut PartMemo,
-) -> usize {
+fn term_text_end(s: &str, pos: usize, cap: usize, part: &mut PartMemo) -> usize {
     let b = s.as_bytes();
     let n = b.len();
     let mut i = pos;
@@ -2850,9 +2840,7 @@ fn term_text_end(
         final(memo).hi <= s.spec_bytes().len(),
         final(reads)@ <= old(reads)@ + (final(memo).hi - old(memo).hi) + 1,
 )]
-fn callword_end(s: &str, pos: usize, memo: &mut RunMemo) -> Option<
-    usize,
-> {
+fn callword_end(s: &str, pos: usize, memo: &mut RunMemo) -> Option<usize> {
     let b = s.as_bytes();
     let n = b.len();
     proof_with! { Tracked(reads) }
@@ -2968,10 +2956,7 @@ fn ident_end(s: &str, pos: usize) -> Option<usize> {
             Err(e) => e - pos,
         }) + 2 + (final(probe).hi - old(probe).hi),
 )]
-fn template_end(s: &str, pos: usize, probe: &mut RunMemo) -> Result<
-    usize,
-    usize,
-> {
+fn template_end(s: &str, pos: usize, probe: &mut RunMemo) -> Result<usize, usize> {
     let b = s.as_bytes();
     let n = b.len();
     proof_with! { Tracked(reads) }
@@ -3046,11 +3031,7 @@ fn template_end(s: &str, pos: usize, probe: &mut RunMemo) -> Result<
         }
         break;
     }
-    if seen {
-        Ok(i)
-    } else {
-        Err(stop)
-    }
+    if seen { Ok(i) } else { Err(stop) }
 }
 
 /// The template at `pos` of `s` (`template_end`), unless the memo knows there
@@ -3093,12 +3074,7 @@ fn template_end(s: &str, pos: usize, probe: &mut RunMemo) -> Result<
             probe,
         ).hi) + 2,
 )]
-fn template_at(
-    s: &str,
-    pos: usize,
-    memo: &mut NoTemplate,
-    probe: &mut RunMemo,
-) -> Option<usize> {
+fn template_at(s: &str, pos: usize, memo: &mut NoTemplate, probe: &mut RunMemo) -> Option<usize> {
     if memo.lo <= pos && pos <= memo.hi {
         proof! {
             reveal(no_template);
@@ -3118,7 +3094,7 @@ fn template_at(
             memo.lo = end;
             memo.hi = end;
             Some(end)
-        },
+        }
         Err(stop) => {
             proof! {
                 reveal(no_template);
@@ -3133,7 +3109,7 @@ fn template_at(
             memo.lo = pos;
             memo.hi = stop;
             None
-        },
+        }
     }
 }
 
@@ -3160,9 +3136,7 @@ fn template_at(
         final(memo).hi <= s.spec_bytes().len(),
         final(reads)@ <= old(reads)@ + (final(memo).hi - old(memo).hi) + 1,
 )]
-fn prefix_field_end(s: &str, pos: usize, memo: &mut RunMemo) -> Option<
-    usize,
-> {
+fn prefix_field_end(s: &str, pos: usize, memo: &mut RunMemo) -> Option<usize> {
     let b = s.as_bytes();
     proof_with! { Tracked(reads) }
     let name = run_memo_at(s, pos, 2, memo);
@@ -3212,9 +3186,7 @@ fn prefix_field_end(s: &str, pos: usize, memo: &mut RunMemo) -> Option<
             None => 0int,
         }) + 4,
 )]
-fn dynamic_end(s: &str, pos: usize, memo: &mut DynMemo) -> Option<
-    usize,
-> {
+fn dynamic_end(s: &str, pos: usize, memo: &mut DynMemo) -> Option<usize> {
     let b = s.as_bytes();
     let n = b.len();
     proof! {
@@ -3312,9 +3284,7 @@ fn dynamic_end(s: &str, pos: usize, memo: &mut DynMemo) -> Option<
         old(memo).fend <= final(memo).fend,
         final(reads)@ <= old(reads)@ + (final(memo).fend - old(memo).fend) + 3,
 )]
-fn token_name_end(s: &str, pos: usize, memo: &mut NameMemo) -> Option<
-    usize,
-> {
+fn token_name_end(s: &str, pos: usize, memo: &mut NameMemo) -> Option<usize> {
     let b = s.as_bytes();
     let n = b.len();
     proof! {
@@ -3480,10 +3450,6 @@ fn seek(s: &str, c: &mut Cursor, kind: u8, p: usize, end: usize) -> usize {
 /// ends where it does, and the cursors find the next `'`, `+`, `*` and byte
 /// that is no letter without reading again what they read, so a run of words
 /// cut inside it is read once.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one scan of a word, with the proof of its memo's reads"
-)]
 #[verus_verify(rlimit(100))]
 #[verus_spec(r =>
     with
@@ -3505,10 +3471,7 @@ fn seek(s: &str, c: &mut Cursor, kind: u8, p: usize, end: usize) -> usize {
         final(run).lo <= pos,
         final(done)@ <= 14 * final(run).lo,
 )]
-fn word_token(s: &str, pos: usize, ctx: Ctx, run: &mut WordRun) -> (
-    K,
-    usize,
-) {
+fn word_token(s: &str, pos: usize, ctx: Ctx, run: &mut WordRun) -> (K, usize) {
     let b = s.as_bytes();
     let n = b.len();
     proof_decl! { let ghost bs = b@; }
@@ -3542,8 +3505,7 @@ fn word_token(s: &str, pos: usize, ctx: Ctx, run: &mut WordRun) -> (
             star: unknown(),
             other: unknown(),
         };
-        *run =
-        call_1;
+        *run = call_1;
     }
     proof! {
         lemma_word_end(bs, run.lo as int);
@@ -3580,11 +3542,7 @@ fn word_token(s: &str, pos: usize, ctx: Ctx, run: &mut WordRun) -> (
             }
             if quote < end {
                 // At the `'`, or past it when it comes first.
-                let head = if quote == pos {
-                    pos + 1
-                } else {
-                    quote
-                };
+                let head = if quote == pos { pos + 1 } else { quote };
                 proof! {
                     lemma_after_ascii(s, quote as int);
                 }
@@ -3612,14 +3570,7 @@ fn word_token(s: &str, pos: usize, ctx: Ctx, run: &mut WordRun) -> (
         proof! {
             lemma_after_ascii(s, pos as int);
         }
-        return (
-            if b[pos] == b'+' {
-                K::PLUS
-            } else {
-                K::MINUS
-            },
-            1,
-        );
+        return (if b[pos] == b'+' { K::PLUS } else { K::MINUS }, 1);
     }
     (word_kind_at(s, pos, end, false), end - pos)
 }
@@ -3710,7 +3661,10 @@ impl Names {
     #[verus_spec(r => ensures forall|b: Seq<u8>| #[trigger] names_ok(r, b, 0))]
     fn new() -> Self {
         proof_with! { dynr: Ghost(0), tnr: Ghost(0) }
-        let r = Names { dm: DynMemo::new(), tm: NameMemo::new() };
+        let r = Names {
+            dm: DynMemo::new(),
+            tm: NameMemo::new(),
+        };
         proof! {
             assert forall|b: Seq<u8>| #[trigger] names_ok(r, b, 0) by {
                 reveal(dyn_memo_ok);
@@ -3755,9 +3709,7 @@ impl Names {
         }) + 4,
         final(names).tnr@ <= old(names).tnr@ + (final(names).tm.fend - old(names).tm.fend) + 3,
 )]
-fn expr_found(s: &str, pos: usize, names: &mut Names) -> Option<
-    (K, usize),
-> {
+fn expr_found(s: &str, pos: usize, names: &mut Names) -> Option<(K, usize)> {
     proof_with! { Tracked(&mut names.dynr) }
     let call_1 = dynamic_end(s, pos, &mut names.dm);
     if let Some(end) = call_1 {
@@ -3793,10 +3745,13 @@ fn expr_found(s: &str, pos: usize, names: &mut Names) -> Option<
         ticks_same(*old(scans), *final(scans)),
         final(scans).logos@ <= old(scans).logos@ + r.1 + 4,
 )]
-fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans, names: &mut Names) -> (
-    K,
-    usize,
-) {
+fn expr_token(
+    s: &str,
+    pos: usize,
+    first_char: usize,
+    scans: &mut Scans,
+    names: &mut Names,
+) -> (K, usize) {
     proof! {
         lemma_step(s, pos as int);
     }
@@ -3811,25 +3766,19 @@ fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans, names: 
     match call_1 {
         Some((kind, len)) => {
             proof_with! { Tracked(&mut scans.runs) }
-            let call_2 = template_at(
-                s,
-                pos,
-                &mut scans.no_template,
-                &mut scans.probe,
-            );
+            let call_2 = template_at(s, pos, &mut scans.no_template, &mut scans.probe);
             if let Some(t) = call_2 {
                 if t - pos >= len {
                     return (K::TEMPLATE_NAME, t - pos);
                 }
             }
             (kind, len)
-        },
+        }
         None => (K::ERROR_TOKEN, first_char),
     }
 }
 
 /// A token in a search or a list.
-#[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
 // The proof of the whole search dispatch, with the memos of every scan it calls, takes more than
 // the default budget (the word state made it longer); `opentide-core`'s `mask.rs` does the same.
 #[verus_verify(rlimit(100))]
@@ -3847,10 +3796,7 @@ fn expr_token(s: &str, pos: usize, first_char: usize, scans: &mut Scans, names: 
         ticks_same(*old(scans), *final(scans)),
         final(scans).logos@ <= old(scans).logos@ + r.1 + 4,
 )]
-fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Scans) -> (
-    K,
-    usize,
-) {
+fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Scans) -> (K, usize) {
     let b = s.as_bytes();
     let n = b.len();
     proof! {
@@ -3929,10 +3875,6 @@ fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Sc
 /// wins. The bytes the text takes are counted in `raw`: at most five to a byte
 /// of it, four more, and, for a quoted part that does not close, the growth of the
 /// part memo's end.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the scans' memos and counts it moves, borrowed one by one so that the others stay known"
-)]
 #[verus_spec(r =>
     with
         Tracked(runs): Tracked<&mut Ghost<int>>,
@@ -3998,17 +3940,12 @@ fn raw_branch(
     clear_raw(modes);
     // `CASE((x)`: a lone `(` or `[` is the token, not the text.
     let lone = len == 1 && (b[pos] == b'(' || b[pos] == b'[' || (b[pos] == b']' && nested(modes)));
-    if len > 0 && !lone {
-        Some(len)
-    } else {
-        None
-    }
+    if len > 0 && !lone { Some(len) } else { None }
 }
 
 /// The next token at `pos`: its kind and length. Every token is at least one
 /// byte long and ends on a char boundary inside the source, whatever the stage
 /// tracker says, and the scans' memos stay true.
-#[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
 #[verus_spec(r =>
     requires
         pos < s.spec_bytes().len(),
@@ -4059,14 +3996,7 @@ fn next_token(
                 _ => 0,
             };
             proof_with! { Tracked(&mut scans.runs), Tracked(&mut scans.raw) }
-            let call_1 = raw_branch(
-                s,
-                pos,
-                macro_len,
-                modes,
-                &mut scans.call,
-                &mut scans.part,
-            );
+            let call_1 = raw_branch(s, pos, macro_len, modes, &mut scans.call, &mut scans.part);
             if let Some(len) = call_1 {
                 return (K::TERM_TEXT_TOKEN, len);
             }
@@ -4075,14 +4005,7 @@ fn next_token(
     }
     if raw_due(modes) && !is_white_space_at(b, pos) {
         proof_with! { Tracked(&mut scans.runs), Tracked(&mut scans.raw) }
-        let call_2 = raw_branch(
-            s,
-            pos,
-            0,
-            modes,
-            &mut scans.call,
-            &mut scans.part,
-        );
+        let call_2 = raw_branch(s, pos, 0, modes, &mut scans.call, &mut scans.part);
         if let Some(len) = call_2 {
             return (K::TERM_TEXT_TOKEN, len);
         }
@@ -6544,80 +6467,57 @@ mod tests {
                     let rest = source.split_at(at).1;
                     let tick = scan_tick(rest).map(|(t, l)| (t == Tick::Comment, l));
                     assert_eq!(
-                        scan_tick_at(&source, at, &mut TickMemo::new(), &mut Ghost::assume_new())
-                            .map(|(c, e)| (c, e - at)),
+                        scan_tick_at(&source, at, &mut TickMemo::new()).map(|(c, e)| (c, e - at)),
                         tick,
                         "{source:?} at {at}"
                     );
                     assert_eq!(
-                        scan_tick_at(&source, at, &mut kept_tick, &mut Ghost::assume_new())
-                            .map(|(c, e)| (c, e - at)),
+                        scan_tick_at(&source, at, &mut kept_tick).map(|(c, e)| (c, e - at)),
                         tick,
                         "{source:?} at {at}, with the memo"
                     );
                     for cap in [0, 1, 2, usize::MAX] {
                         assert_eq!(
-                            term_text_end(
-                                &source,
-                                at,
-                                cap,
-                                &mut PartMemo::new(),
-                                &mut Ghost::assume_new()
-                            ) - at,
+                            term_text_end(&source, at, cap, &mut PartMemo::new()) - at,
                             term_text_len_up_to(rest, cap),
                             "{source:?} at {at}, cap {cap}"
                         );
                     }
                     assert_eq!(
-                        callword_end(&source, at, &mut RunMemo::new(), &mut Ghost::assume_new())
-                            .map(|e| e - at),
+                        callword_end(&source, at, &mut RunMemo::new()).map(|e| e - at),
                         callword_len(rest),
                         "{source:?} at {at}"
                     );
                     assert_eq!(
-                        callword_end(&source, at, &mut kept_call, &mut Ghost::assume_new())
-                            .map(|e| e - at),
+                        callword_end(&source, at, &mut kept_call).map(|e| e - at),
                         callword_len(rest),
                         "{source:?} at {at}, with the memo"
                     );
                     assert_eq!(
-                        ident_end(&source, at, &mut Ghost::assume_new()).map(|e| e - at),
+                        ident_end(&source, at).map(|e| e - at),
                         ident_len(rest),
                         "{source:?} at {at}"
                     );
                     assert_eq!(
-                        template_end(&source, at, &mut RunMemo::new(), &mut Ghost::assume_new())
+                        template_end(&source, at, &mut RunMemo::new())
                             .ok()
                             .map(|e| e - at),
                         template_len(rest),
                         "{source:?} at {at}"
                     );
                     assert_eq!(
-                        template_at(
-                            &source,
-                            at,
-                            &mut kept_template,
-                            &mut kept_probe,
-                            &mut Ghost::assume_new()
-                        )
-                        .map(|e| e - at),
+                        template_at(&source, at, &mut kept_template, &mut kept_probe)
+                            .map(|e| e - at),
                         template_len(rest),
                         "{source:?} at {at}, with the memo"
                     );
                     assert_eq!(
-                        prefix_field_end(
-                            &source,
-                            at,
-                            &mut RunMemo::new(),
-                            &mut Ghost::assume_new()
-                        )
-                        .map(|e| e - at),
+                        prefix_field_end(&source, at, &mut RunMemo::new()).map(|e| e - at),
                         prefix_field_len(rest),
                         "{source:?} at {at}"
                     );
                     assert_eq!(
-                        prefix_field_end(&source, at, &mut kept_prefix, &mut Ghost::assume_new())
-                            .map(|e| e - at),
+                        prefix_field_end(&source, at, &mut kept_prefix).map(|e| e - at),
                         prefix_field_len(rest),
                         "{source:?} at {at}, with the memo"
                     );
@@ -6662,10 +6562,10 @@ mod tests {
                         let reference = search_lexed(token, slice, end, ctx);
                         let proved = |run: &mut WordRun| {
                             if word_stops(source.as_bytes(), at) {
-                                search_at(&source, at, &mut Ghost::assume_new())
+                                search_at(&source, at)
                                     .map(|(t, l)| (search_kind_at(t, &source, at, at + l), l))
                             } else {
-                                Some(word_token(&source, at, flat, run, &mut Ghost::assume_new()))
+                                Some(word_token(&source, at, flat, run))
                             }
                         };
                         assert_eq!(
@@ -6699,14 +6599,7 @@ mod tests {
                 let (mut template, mut probe) = (NoTemplate::new(), RunMemo::new());
                 for (at, _) in source.char_indices() {
                     assert_eq!(
-                        template_at(
-                            &source,
-                            at,
-                            &mut template,
-                            &mut probe,
-                            &mut Ghost::assume_new()
-                        )
-                        .map(|e| e - at),
+                        template_at(&source, at, &mut template, &mut probe).map(|e| e - at),
                         template_len(source.split_at(at).1),
                         "{source:?} at {at}"
                     );
@@ -6730,9 +6623,8 @@ mod tests {
                 for (at, _) in source.match_indices('`') {
                     let reference =
                         scan_tick(source.split_at(at).1).map(|(t, l)| (t == Tick::Comment, l));
-                    let alone =
-                        scan_tick_at(&source, at, &mut TickMemo::new(), &mut Ghost::assume_new());
-                    let with_memo = scan_tick_at(&source, at, &mut kept, &mut Ghost::assume_new());
+                    let alone = scan_tick_at(&source, at, &mut TickMemo::new());
+                    let with_memo = scan_tick_at(&source, at, &mut kept);
                     assert_eq!(
                         alone.map(|(c, e)| (c, e - at)),
                         reference,
@@ -7178,7 +7070,7 @@ mod tests {
             let mut part = PartMemo::new();
             for (at, _) in source.char_indices() {
                 assert_eq!(
-                    term_text_end(source, at, usize::MAX, &mut part, &mut Ghost::assume_new()) - at,
+                    term_text_end(source, at, usize::MAX, &mut part) - at,
                     term_text_len_up_to(source.split_at(at).1, usize::MAX),
                     "{source:?} at {at}, with the memo"
                 );
@@ -7341,12 +7233,11 @@ mod tests {
     /// absence.
     fn check_expr_found_against_before(source: &str) {
         let mut names = Names::new();
-        let mut logos = Ghost::assume_new();
         for pos in 0..source.len() {
             if !source.is_char_boundary(pos) {
                 continue;
             }
-            let found = expr_found(source, pos, &mut names, &mut logos);
+            let found = expr_found(source, pos, &mut names);
             assert_eq!(found, expr_before(source, pos), "{source:?} at {pos}");
         }
     }

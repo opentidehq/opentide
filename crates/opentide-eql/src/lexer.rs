@@ -638,7 +638,13 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> Op
                             end as int
                         };
                     }
-                    scans::count_reads((if end < len && b[end] != b'"' { end + 1 } else { end }) - start);
+                    scans::count_reads(
+                        (if end < len && b[end] != b'"' {
+                            end + 1
+                        } else {
+                            end
+                        }) - start,
+                    );
                     proof_decl! { let ghost grown = triple.bytes_read@ + (stop - start); }
                     proof! { triple.bytes_read = Ghost(grown); }
                     proof! { triple.front = Ghost(stop); }
@@ -649,7 +655,7 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> Op
                         assert(memo.wf(bs, DOUBLE));
                     }
                     return Some(end);
-                },
+                }
                 Err(line) => {
                     proof! {
                         lemma_line_end(bs, start + 3);
@@ -680,7 +686,7 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> Op
                     proof! { triple.gate = Ghost(line as int); }
                     triple.lo = start;
                     triple.hi = line;
-                },
+                }
             }
         }
     }
@@ -834,11 +840,7 @@ fn fallback_end(bytes: &[u8], start: usize) -> (Option<usize>, bool) {
             fb_bound(bytes@.len() as int, start as int, r.0)
         }),
 )]
-fn comment_scan(
-    bytes: &[u8],
-    start: usize,
-    fuel: &mut usize,
-) -> (Option<usize>, bool) {
+fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize) -> (Option<usize>, bool) {
     // The fuel spent: one unit per state per character.
     proof_decl! { let ghost mut spent: nat = 0; }
     proof_decl! { let ghost rd0 = rd@; }
@@ -993,11 +995,11 @@ fn comment_scan(
                     if depth == u32::MAX {
                         // Deeper than a path can count: the grammar's reading.
                         proof! {
-                assert(rd0 <= rd@);
-            }
-            proof_with! { Tracked(rd) }
-            let call_2 = fallback_end(bytes, start);
-            return call_2;
+                            assert(rd0 <= rd@);
+                        }
+                        proof_with! { Tracked(rd) }
+                        let call_2 = fallback_end(bytes, start);
+                        return call_2;
                     }
                     push((depth + 1, NORMAL), &mut next);
                     proof! {
@@ -1050,7 +1052,6 @@ verus! {
 // `quoted_ref`. logos's callbacks `double_quote` and `single_quote` are the
 // edge: they hand the scans the source, the quote's offset and the lexer's
 // `extras`, and extend the token by what the scans return.
-
 /// An end the scans return, as an `int`.
 pub open spec fn opt(r: Option<usize>) -> Option<int> {
     match r {
@@ -1485,11 +1486,13 @@ pub open spec fn ends(end: Option<usize>) -> Option<int> {
 /// [`push`] is `push_reading` of the paths: a path's reading is the path.
 proof fn lemma_push_reading(next: Seq<(u32, u8)>, state: (u32, u8))
     ensures
-        readings(if next.contains(state) {
-            next
-        } else {
-            next.push(state)
-        }) == push_reading(readings(next), reading(state)),
+        readings(
+            if next.contains(state) {
+                next
+            } else {
+                next.push(state)
+            },
+        ) == push_reading(readings(next), reading(state)),
 {
     assert(readings(next.push(state)) =~= readings(next).push(reading(state)));
     if readings(next).contains(reading(state)) {

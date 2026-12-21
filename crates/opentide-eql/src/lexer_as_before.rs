@@ -716,7 +716,7 @@ fn quote_end(s: &str, start: usize, quote: u8, memo: &mut Skip) -> Option<usize>
             proof! { memo.front = Ghost(end as int); }
             proof! { memo.last = Ghost(end as int); }
             Some(end)
-        },
+        }
         Err(failed) => {
             proof! {
                 lemma_fails_record(b@, quote, start as int, failed as int);
@@ -735,7 +735,7 @@ fn quote_end(s: &str, start: usize, quote: u8, memo: &mut Skip) -> Option<usize>
             memo.lo = start;
             memo.hi = failed;
             None
-        },
+        }
     }
 }
 
@@ -804,7 +804,7 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> Op
                     proof! { triple.gate = Ghost(end as int); }
                     proof! { memo.last = Ghost(end as int); }
                     return Some(end);
-                },
+                }
                 Err(line) => {
                     proof! {
                         lemma_line_end(bs, start + 3);
@@ -834,7 +834,7 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> Op
                     proof! { triple.gate = Ghost(line as int); }
                     triple.lo = start;
                     triple.hi = line;
-                },
+                }
             }
         }
     }
@@ -912,10 +912,7 @@ pub fn es_comment_end(bytes: &[u8], start: usize, fuel: &mut usize) -> (Option<u
         r.1 ==> comment_end(bytes@, start as int) == ends(r.0),
         final(steps)@ + *final(fuel) <= old(steps)@ + *old(fuel),
 )]
-fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize) -> (
-    Option<usize>,
-    bool,
-) {
+fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize) -> (Option<usize>, bool) {
     // The fuel spent: one unit per state per character.
     proof_decl! { let ghost mut spent: nat = 0; }
     let mut states: Vec<(u32, u8)> = Vec::new();
@@ -1027,15 +1024,13 @@ fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize) -> (
                     push((depth, STAR), &mut next);
                     proof! {
                         lemma_push_reading(was, (depth, STAR));
-                    }
-                    ;
+                    };
                 }
                 if c == b'/' {
                     push((depth, SLASH), &mut next);
                     proof! {
                         lemma_push_reading(was, (depth, SLASH));
-                    }
-                    ;
+                    };
                 }
                 proof_decl! { let ghost half = next@; }
                 push((depth, NORMAL), &mut next);
@@ -1063,8 +1058,7 @@ fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize) -> (
                     push((depth + 1, NORMAL), &mut next);
                     proof! {
                         lemma_push_reading(was, ((depth + 1) as u32, NORMAL));
-                    }
-                    ;
+                    };
                 }
                 k += 1;
             }
@@ -1074,8 +1068,7 @@ fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize) -> (
                     lemma_contains_push(taken, states@[k - 1], (1u32, NORMAL));
                     lemma_contains_push(taken, states@[k - 1], (1u32, STAR));
                 }
-            }
-            ;
+            };
         }
         if next.len() > MAX_STATES {
             // Pathological input: the grammar's reading.

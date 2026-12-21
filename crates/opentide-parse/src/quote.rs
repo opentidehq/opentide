@@ -194,10 +194,7 @@ impl Skip {
             1int
         },
 )]
-pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule) -> Result<
-    usize,
-    usize,
-> {
+pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule) -> Result<usize, usize> {
     let (backslash, prev, doubled) = match rule.escape {
         Escape::Backslash => (true, false, false),
         Escape::Prev => (false, true, false),
@@ -374,11 +371,7 @@ impl Skip {
             final(self).work() == old(self).work(),
             final(self).span_count() == old(self).span_count(),
     )]
-    pub fn decline(
-        &mut self,
-        start: usize,
-        end: usize,
-    ) {
+    pub fn decline(&mut self, start: usize, end: usize) {
         proof! {
             lemma_quoted(b, rule, start as int + 1);
             lemma_closes_record(b, rule, start as int, end as int);
@@ -493,7 +486,7 @@ pub fn quote_end(text: &str, start: usize, rule: QuoteRule, memo: &mut Skip) -> 
             proof! { memo.front = Ghost(end as int); }
             proof! { memo.last = Ghost(end as int); }
             Some(end)
-        },
+        }
         Err(failed) => {
             if doubled {
                 // Nothing recorded of where it failed: the lexer goes on at
@@ -507,11 +500,7 @@ pub fn quote_end(text: &str, start: usize, rule: QuoteRule, memo: &mut Skip) -> 
             proof! {
                 lemma_fails_record(b@, rule, start as int, failed as int);
             }
-            let read = if failed < len {
-                failed + 1
-            } else {
-                len
-            };
+            let read = if failed < len { failed + 1 } else { len };
             proof! { memo.reads = Ghost(memo.reads@ + scanned@); }
             memo.spans += read - (start + 1);
             proof! { memo.front = Ghost(read as int); }
@@ -519,7 +508,7 @@ pub fn quote_end(text: &str, start: usize, rule: QuoteRule, memo: &mut Skip) -> 
             memo.lo = start;
             memo.hi = failed;
             None
-        },
+        }
     }
 }
 
@@ -1034,7 +1023,7 @@ mod tests {
         match got {
             Some(end) => end,
             None if rule.escape == Escape::Doubled => {
-                quoted_body(text.as_bytes(), start + 1, rule, &mut Ghost::assume_new()).unwrap_err()
+                quoted_body(text.as_bytes(), start + 1, rule).unwrap_err()
             }
             None => start + 1,
         }
@@ -1108,7 +1097,7 @@ mod tests {
         for rule in rules() {
             for text in small_strings(&alphabet, 5) {
                 for from in (0..=text.len()).filter(|i| text.is_char_boundary(*i)) {
-                    let byte = quoted_body(text.as_bytes(), from, rule, &mut Ghost::assume_new());
+                    let byte = quoted_body(text.as_bytes(), from, rule);
                     assert_eq!(
                         byte.ok(),
                         plain(&text, from, rule),
@@ -1153,8 +1142,7 @@ mod tests {
                     let got = quote_end(&text, start, rule, &mut memo);
                     assert_eq!(
                         got,
-                        quoted_body(text.as_bytes(), start + 1, rule, &mut Ghost::assume_new())
-                            .ok(),
+                        quoted_body(text.as_bytes(), start + 1, rule).ok(),
                         "{rule:?} {text:?} from {start}"
                     );
                     last = resume(&text, start, rule, got);
@@ -1179,12 +1167,12 @@ mod tests {
                     continue;
                 }
                 let got = quote_end(&text, start, rule, &mut memo);
-                let want = quoted_body(text.as_bytes(), start + 1, rule, &mut Ghost::assume_new());
+                let want = quoted_body(text.as_bytes(), start + 1, rule);
                 assert_eq!(got, want.ok(), "{text:?} from {start}");
                 // Decline every string followed by a letter, as a word continues it.
                 last = match got {
                     Some(end) if text.as_bytes().get(end) == Some(&b'a') => {
-                        memo.decline(Ghost::assume_new(), Ghost::assume_new(), start, end);
+                        memo.decline(start, end);
                         start + 1
                     }
                     Some(end) => end,

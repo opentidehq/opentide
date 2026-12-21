@@ -1442,10 +1442,7 @@ impl NoClose {
         ),
         old(memo).work().reads <= final(memo).work().reads,
 )]
-pub(crate) fn quote_scan(bytes: &[u8], start: usize, memo: &mut NoClose) -> Result<
-    usize,
-    usize,
-> {
+pub(crate) fn quote_scan(bytes: &[u8], start: usize, memo: &mut NoClose) -> Result<usize, usize> {
     let stop = memo.stop;
     if start >= stop {
         return Err(stop);
@@ -1495,7 +1492,10 @@ pub(crate) fn quote_scan(bytes: &[u8], start: usize, memo: &mut NoClose) -> Resu
             proof! {
                 lemma_fails_at(w@, rule, start as int + 1, failed as int);
             }
-            let miss = Miss { lo: start, hi: failed };
+            let miss = Miss {
+                lo: start,
+                hi: failed,
+            };
             proof! {
                 assert forall|k: int|
                     miss.lo <= k < miss.hi && #[trigger] bytes@[k]
@@ -1513,7 +1513,7 @@ pub(crate) fn quote_scan(bytes: &[u8], start: usize, memo: &mut NoClose) -> Resu
                 memo.single = miss;
             }
             Err(failed)
-        },
+        }
     }
 }
 

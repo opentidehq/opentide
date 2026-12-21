@@ -977,7 +977,7 @@ pub fn parse_platform_config(platform: &str, node: Node<'_>) -> Result<PlatformC
 /// costs more than reading it may. The walk is [`walk_within`]'s: it returns
 /// after at most `BUDGET + 1` nodes, whatever the tree of aliases.
 pub(crate) fn within_budget(node: Node<'_>) -> bool {
-    walk_within(node, crate::from_node::BUDGET).0
+    walk_within(node, crate::from_node::BUDGET)
 }
 
 /// A node's children are its items, or its entries' keys and values.

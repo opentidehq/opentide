@@ -15,6 +15,8 @@
 
 use crate::syntax::SyntaxKind as K;
 use logos::Logos;
+#[cfg(verus_keep_ghost)]
+use opentide_parse::_VERUS_VERIFIED_quoted_body;
 use opentide_parse::{ByteSet, Escape, Lexeme, QuoteRule, push_lexeme, quoted_body};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{
@@ -989,11 +991,11 @@ fn string_body_end(b: &[u8], from: usize) -> Option<usize> {
         Ok(end) => {
             count_reads(end - from);
             Some(end)
-        },
+        }
         Err(_) => {
             count_reads(b.len() - from);
             None
-        },
+        }
     }
 }
 
@@ -1053,8 +1055,7 @@ fn string_end(s: &str, i: usize, memo: &mut Memo) -> Option<usize> {
         proof! {
             encode_utf8_valid_utf8(s@);
             lemma_ascii_char(b@, end->Some_0 - 1);
-        }
-        ;
+        };
     }
     end
 }
@@ -1148,9 +1149,7 @@ fn star_slash_at(b: &[u8], from: usize) -> Option<usize> {
             memo,
         ).block && final(reads)@ <= old(reads)@ + 2 * (b@.len() - body),
 )]
-fn block_comment_end(b: &[u8], body: usize, memo: &mut Memo) -> Option<
-    usize,
-> {
+fn block_comment_end(b: &[u8], body: usize, memo: &mut Memo) -> Option<usize> {
     let open = body - 2;
     if open >= memo.block {
         proof! {
@@ -1168,6 +1167,13 @@ fn block_comment_end(b: &[u8], body: usize, memo: &mut Memo) -> Option<
 
 /// The end of a line comment at `i` (`true`), or of a terminated block comment (`false`; they
 /// do not nest).
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::manual_map,
+        reason = "the arms hold proofs, which a build erases"
+    )
+)]
 #[verus_spec(r =>
     with
         Tracked(reads): Tracked<&mut Ghost<int>>
@@ -1191,9 +1197,7 @@ fn block_comment_end(b: &[u8], body: usize, memo: &mut Memo) -> Option<
         final(memo).block != old(memo).block ==> final(memo).block == i && i < old(memo).block && i
             < s.spec_bytes().len() && final(reads)@ <= old(reads)@ + 2 * (s.spec_bytes().len() - i),
 )]
-fn comment_at(s: &str, i: usize, memo: &mut Memo) -> Option<
-    (bool, usize),
-> {
+fn comment_at(s: &str, i: usize, memo: &mut Memo) -> Option<(bool, usize)> {
     let b = s.as_bytes();
     let len = b.len();
     if i >= len || len - i < 2 {
@@ -1233,7 +1237,7 @@ fn comment_at(s: &str, i: usize, memo: &mut Memo) -> Option<
                 lemma_ascii_char(b@, e - 1);
             }
             Some((false, e))
-        },
+        }
         None => None,
     }
 }
@@ -1521,6 +1525,13 @@ fn regex_body_end(s: &str, i: usize, memo: &mut Memo) -> Option<usize> {
 /// lead byte is past U+00BF.
 ///
 /// It reads the byte at `i`, and the one after a `0xC2`: two bytes.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::bool_to_int_with_if,
+        reason = "each branch holds a proof, which a build erases"
+    )
+)]
 #[verus_spec(r =>
     with
         Tracked(reads): Tracked<&mut Ghost<int>>
@@ -1696,11 +1707,7 @@ fn byte_at(s: &str, i: usize) -> u8 {
     proof_with! { Tracked(reads) }
     add_reads(1);
     let b = s.as_bytes();
-    if i < b.len() {
-        b[i]
-    } else {
-        0
-    }
+    if i < b.len() { b[i] } else { 0 }
 }
 
 /// `(\[[0-9]*\][FIELD_CHAR]*)*` after a word or a tag: `a[0].b[]`; `tail`.
@@ -1877,11 +1884,7 @@ fn tag_end(s: &str, i: usize) -> Option<usize> {
 fn digits(s: &str, from: usize) -> Option<usize> {
     proof_with! { Tracked(reads) }
     let end = skip_while(s, from, Keep::Digit);
-    if end > from {
-        Some(end)
-    } else {
-        None
-    }
+    if end > from { Some(end) } else { None }
 }
 
 /// The end of a `number` at `i`: `-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?`.
@@ -1988,11 +1991,7 @@ fn expr_pattern_end(s: &str, i: usize) -> Option<usize> {
         }
         proof_with! { Tracked(reads) }
         let end = skip_while(s, i + 1, Keep::FieldPattern);
-        if end > i + 1 {
-            Some(end)
-        } else {
-            None
-        }
+        if end > i + 1 { Some(end) } else { None }
     } else {
         None
     }
@@ -2029,11 +2028,7 @@ fn text_is(s: &str, start: usize, end: usize, word: &str, fold: bool) -> bool {
         proof_with! { Tracked(reads) }
         add_reads(1);
         let got = bytes[start + at];
-        let got = if fold {
-            lower(got)
-        } else {
-            got
-        };
+        let got = if fold { lower(got) } else { got };
         if got != want[at] {
             return false;
         }
@@ -2065,7 +2060,10 @@ struct ScanRun {
 }
 
 /// Reads the run of scan characters `scan` classifies, from `start`.
-#[expect(clippy::too_many_lines, reason = "one loop, with the invariants its proof needs")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop, with the invariants its proof needs"
+)]
 #[verus_spec(r =>
     with
         Tracked(reads): Tracked<&mut Ghost<int>>
@@ -2190,8 +2188,7 @@ fn scan_word(s: &str, start: usize, flags: Flags) -> ScanRun {
                 before_assign = true;
                 break;
             }
-            shape =
-            if matches!(shape, Shape::Ident1) {
+            shape = if matches!(shape, Shape::Ident1) {
                 Shape::Colon
             } else {
                 Shape::Other
@@ -2209,8 +2206,7 @@ fn scan_word(s: &str, start: usize, flags: Flags) -> ScanRun {
                 if !want_pattern {
                     seg = i as int;
                 }
-            }
-            ;
+            };
         } else {
             proof_with! { Tracked(reads) }
             let field = field_width(s, i);
@@ -2227,8 +2223,7 @@ fn scan_word(s: &str, start: usize, flags: Flags) -> ScanRun {
                     break;
                 }
             } else if matches!(shape, Shape::Colon) {
-                shape =
-                if is_alpha(c) {
+                shape = if is_alpha(c) {
                     Shape::Ident2
                 } else {
                     Shape::Other
@@ -2237,11 +2232,7 @@ fn scan_word(s: &str, start: usize, flags: Flags) -> ScanRun {
             if is_pattern_only(c) {
                 has_pattern_char = true;
             }
-            let folded = if c < 0x80 {
-                lower(c)
-            } else {
-                0
-            };
+            let folded = if c < 0x80 { lower(c) } else { 0 };
             if length == 0 {
                 word.0 = folded;
             } else if length == 1 {
@@ -2288,6 +2279,20 @@ fn scan_word(s: &str, start: usize, flags: Flags) -> ScanRun {
 /// tag, pattern and word in an expression, else a tag or a word. Also where
 /// the index tail of the tag or word ends (`.1`, ghost; `-1` when none was
 /// read): what it read past a `[` no `]` closes is `tlook` of it.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    allow(
+        unused_braces,
+        reason = "`proof_with!` needs the block round a returned value; a build erases the macro"
+    )
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::manual_map,
+        reason = "the arms hold proofs, which a build erases"
+    )
+)]
 #[verus_spec(r =>
     with
         Tracked(reads): Tracked<&mut Ghost<int>>,
@@ -2322,8 +2327,16 @@ fn atom_scan(s: &str, start: usize, mode: Mode) -> Option<(K, usize)> {
         proof_with! { Tracked(reads) }
         let call_1 = number_end(s, start);
         return match call_1 {
-            Some(end) => { proof_decl! { let ghost ghost_out = -1; } proof_with! { |= Ghost(ghost_out) } Some((K::NUMBER_TOKEN, end)) },
-            None => { proof_decl! { let ghost ghost_out = -1; } proof_with! { |= Ghost(ghost_out) } None },
+            Some(end) => {
+                proof_decl! { let ghost ghost_out = -1; }
+                proof_with! { |= Ghost(ghost_out) }
+                Some((K::NUMBER_TOKEN, end))
+            }
+            None => {
+                proof_decl! { let ghost ghost_out = -1; }
+                proof_with! { |= Ghost(ghost_out) }
+                None
+            }
         };
     }
     if matches!(mode, Mode::Operand { .. }) {
@@ -2343,8 +2356,7 @@ fn atom_scan(s: &str, start: usize, mode: Mode) -> Option<(K, usize)> {
             found = longer(found, K::TAG_TOKEN, end);
             proof! {
                 tl = end as int;
-            }
-            ;
+            };
         }
         proof_decl! { let ghost o2 = reads@; }
         proof_with! { Tracked(reads) }
@@ -2359,8 +2371,7 @@ fn atom_scan(s: &str, start: usize, mode: Mode) -> Option<(K, usize)> {
             found = longer(found, K::WORD, end);
             proof! {
                 tl = end as int;
-            }
-            ;
+            };
         }
         proof! {
             // A tag starts with `#`, a word never does.
@@ -2368,18 +2379,33 @@ fn atom_scan(s: &str, start: usize, mode: Mode) -> Option<(K, usize)> {
                 assert(word is None);
             }
         }
-        return { proof_with! { |= Ghost(tl) } found };
+        return {
+            proof_with! { |= Ghost(tl) }
+            found
+        };
     }
     proof_with! { Tracked(reads) }
     let call_4 = tag_end(s, start);
     if let Some(end) = call_4 {
-        return { proof_decl! { let ghost ghost_out = end as int; } proof_with! { |= Ghost(ghost_out) } Some((K::TAG_TOKEN, end)) };
+        return {
+            proof_decl! { let ghost ghost_out = end as int; }
+            proof_with! { |= Ghost(ghost_out) }
+            Some((K::TAG_TOKEN, end))
+        };
     }
     proof_with! { Tracked(reads) }
     let call_5 = word_end(s, start);
     match call_5 {
-        Some(end) => { proof_decl! { let ghost ghost_out = end as int; } proof_with! { |= Ghost(ghost_out) } Some((K::WORD, end)) },
-        None => { proof_decl! { let ghost ghost_out = -1; } proof_with! { |= Ghost(ghost_out) } None },
+        Some(end) => {
+            proof_decl! { let ghost ghost_out = end as int; }
+            proof_with! { |= Ghost(ghost_out) }
+            Some((K::WORD, end))
+        }
+        None => {
+            proof_decl! { let ghost ghost_out = -1; }
+            proof_with! { |= Ghost(ghost_out) }
+            None
+        }
     }
 }
 
@@ -2437,6 +2463,17 @@ fn word_beats(s: &str, from: usize, flags: usize) -> bool {
 /// `scanner.c`: the tokens a regular expression cannot read because they depend on what
 /// follows. Returns the token (`WORD` is the field of an assignment), its end, and the
 /// characters the scan read.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    allow(
+        unused_braces,
+        reason = "`proof_with!` needs the block round a returned value; a build erases the macro"
+    )
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one dispatch over the token kinds, with the proof of what each reads"
+)]
 #[verus_spec(r =>
     with
         Tracked(reads): Tracked<&mut Ghost<int>>,
@@ -2492,7 +2529,10 @@ fn scan(s: &str, start: usize, flags: Flags) -> Option<(K, usize)> {
     let want_function = flags.function || flags.free;
     let want_assign = flags.assign;
     if !want_function && !want_pattern && !want_assign || start >= text_len(s) {
-        return { proof_with! { |= Ghost(0) } None };
+        return {
+            proof_with! { |= Ghost(0) }
+            None
+        };
     }
     proof_with! { Tracked(reads) }
     let first = byte_at(s, start);
@@ -2501,16 +2541,25 @@ fn scan(s: &str, start: usize, flags: Flags) -> Option<(K, usize)> {
     let field = call_1 > 0;
     if want_pattern {
         if first == b'/' || !(field || is_pattern_only(first) || first == b':') {
-            return { proof_with! { |= Ghost(0) } None };
+            return {
+                proof_with! { |= Ghost(0) }
+                None
+            };
         }
     } else if !(is_alpha(first) || want_assign && first != b'#' && field) {
-        return { proof_with! { |= Ghost(0) } None };
+        return {
+            proof_with! { |= Ghost(0) }
+            None
+        };
     }
     proof_with! { Tracked(reads) }
     let run = scan_word(s, start, flags);
-    let read = run.read;
+    proof_decl! { let ghost read = run.read@; }
     if run.length == 0 {
-        return { proof_with! { |= read } None };
+        return {
+            proof_with! { |= Ghost(read) }
+            None
+        };
     }
     let i = run.i;
     let end = run.end;
@@ -2535,29 +2584,45 @@ fn scan(s: &str, start: usize, flags: Flags) -> Option<(K, usize)> {
             }
         }
         if before_assign {
-            return { proof_with! { |= read } Some((K::ASSIGN_FIELD_TOKEN, end)) };
+            return {
+                proof_with! { |= Ghost(read) }
+                Some((K::ASSIGN_FIELD_TOKEN, end))
+            };
         }
     }
-    if want_function && !before_assign && matches!(run.shape, Shape::Ident1 | Shape::Ident2)
-        && after_word == b'(' {
+    if want_function
+        && !before_assign
+        && matches!(run.shape, Shape::Ident1 | Shape::Ident2)
+        && after_word == b'('
+    {
         let (w0, w1, w2) = run.word;
-        let keyword = (run.length == 3 && (w0 == b'a' && w1 == b'n' && w2 == b'd' || w0 == b'n'
-            && w1 == b'o' && w2 == b't')) || (run.length == 2 && w0 == b'o' && w1 == b'r');
+        let keyword = (run.length == 3
+            && (w0 == b'a' && w1 == b'n' && w2 == b'd' || w0 == b'n' && w1 == b'o' && w2 == b't'))
+            || (run.length == 2 && w0 == b'o' && w1 == b'r');
         if !keyword {
-            return { proof_with! { |= read } Some((K::FUNCTION_NAME_TOKEN, end)) };
+            return {
+                proof_with! { |= Ghost(read) }
+                Some((K::FUNCTION_NAME_TOKEN, end))
+            };
         }
     }
     if !want_pattern {
-        return { proof_with! { |= read } None };
+        return {
+            proof_with! { |= Ghost(read) }
+            None
+        };
     }
     if run.last == b'/' && run.before_last == b'/' {
-        return { proof_with! { |= read } Some((K::PATTERN_ERROR, end)) };
+        return {
+            proof_with! { |= Ghost(read) }
+            Some((K::PATTERN_ERROR, end))
+        };
     }
     if run.has_pattern_char {
-        proof_with! { |= read }
+        proof_with! { |= Ghost(read) }
         Some((K::PATTERN, end))
     } else {
-        proof_with! { |= read }
+        proof_with! { |= Ghost(read) }
         None
     }
 }
@@ -2580,7 +2645,12 @@ fn lex_driver(source: &str) -> Driver {
         out: Vec::new(),
         stack: Vec::new(),
         mode: Mode::Step,
-        prev: Prev { kind: K::EOF, end: 0, is_match: false, saved_name: false },
+        prev: Prev {
+            kind: K::EOF,
+            end: 0,
+            is_match: false,
+            saved_name: false,
+        },
         was_field: false,
         calls_ok: true,
         field_calls: false,
@@ -2722,7 +2792,10 @@ impl Driver {
     /// Emits a lexeme from `self.pos` to `end`.
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(unused_variables, reason = "ghost: the proof reads `s`, a build erases it")
+        expect(
+            unused_variables,
+            reason = "ghost: the proof reads `s`, a build erases it"
+        )
     )]
     #[verus_spec(
         requires
@@ -2782,7 +2855,12 @@ impl Driver {
             let m = text_is(s, self.pos, end, "match", false);
             is_match = m;
         }
-        self.prev = Prev { kind, end, is_match, saved_name: false };
+        self.prev = Prev {
+            kind,
+            end,
+            is_match,
+            saved_name: false,
+        };
         self.emit_to(s, kind, end);
         self.was_field = false;
     }
@@ -2804,8 +2882,14 @@ impl Driver {
         } else {
             0
         };
-        (c == b'=' || c == b'!') && d == b'=' || c == b'<' || c == b'>' || c == b'+' || c == b'-'
-            || c == b'*' || c == b'/' || c == b'%'
+        (c == b'=' || c == b'!') && d == b'='
+            || c == b'<'
+            || c == b'>'
+            || c == b'+'
+            || c == b'-'
+            || c == b'*'
+            || c == b'/'
+            || c == b'%'
     }
 
     /// An assignment's value ends where no operator follows it; whether one
@@ -2829,7 +2913,7 @@ impl Driver {
                     self.mode = open.ret;
                     // An assignment is a step: a call step may follow.
                     self.calls_ok = true;
-                },
+                }
                 None => break,
             }
         }
@@ -2911,8 +2995,7 @@ impl Driver {
             assert(t1.reads@ - t0.reads@ <= 3 * read + 9 + 3 * (self.f_sp@ - t2.f_sp@));
             assert(self.fronts(s) == t2.fronts(s) + 3 * (self.f_sp@ - t2.f_sp@));
             assert(t1.fronts(s) == t0.fronts(s));
-        }
-        ;
+        };
     }
 
     /// The fixed token at `start`, the position, where no atom starts; or one
@@ -2956,7 +3039,7 @@ impl Driver {
                             lemma_ascii_at(s, start + 1);
                         }
                         (K::LT_EQ, start + 2)
-                    },
+                    }
                     K::FAT_ARROW if !stepwise => (K::EQ, start + 1),
                     K::EQ_EQ if !after => (K::EQ, start + 1),
                     _ => (kind, end),
@@ -2966,9 +3049,8 @@ impl Driver {
                 proof! {
                     lemma_spent_of(l0, l1, s, 0, 3);
                     lemma_spent_chain(l0, l1, *self, s, 0, 3, 6, 7, 6);
-                }
-                ;
-            },
+                };
+            }
             None => {
                 // One character no token takes.
                 proof_with! { Tracked(&mut self.reads) }
@@ -2989,9 +3071,8 @@ impl Driver {
                 self.push(s, K::ERROR_TOKEN, start + width);
                 proof! {
                     lemma_spent_of(l0, *self, s, 1, 4);
-                }
-                ;
-            },
+                };
+            }
         }
     }
 
@@ -3002,7 +3083,10 @@ impl Driver {
     // move, and the solver needs that many case splits in one query.
     // Its own solver: a proof this long is near its limit in a shared one.
     #[verus_verify(spinoff_prover, rlimit(30))]
-    #[expect(clippy::too_many_lines, reason = "the token's scans, and the proof of their reads")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the token's scans, and the proof of their reads"
+    )]
     #[verus_spec(r =>
         requires
             old(self).wf(s),
@@ -3087,7 +3171,7 @@ impl Driver {
                         lemma_spent_chain(a0, a1, *self, s, 0, 2, 0, 12, 0);
                     }
                     return false;
-                },
+                }
             }
         };
         proof_decl! { let ghost a2 = *self; }
@@ -3255,14 +3339,12 @@ impl Driver {
             }
             proof! {
                 reveal(Driver::fronts);
-            }
-            ;
+            };
         } else {
             self.memo = memo;
             proof! {
                 reveal(Driver::fronts);
-            }
-            ;
+            };
         }
         self.after_atom();
         self.calls_ok = false;
@@ -3292,11 +3374,7 @@ impl Driver {
             final(self).f_sp@ == old(self).f_sp@,
             final(self).spent(old(self), s, 1, 12),
     )]
-    fn regex_flags(
-        &mut self,
-        s: &str,
-        from: usize,
-    ) {
+    fn regex_flags(&mut self, s: &str, from: usize) {
         proof_decl! { let ghost g0 = *self; }
         proof_with! { Tracked(&mut self.reads) }
         let flags = skip_while(s, from, Keep::Alpha);
@@ -3402,8 +3480,7 @@ impl Driver {
                 assert(self.f_rsp@ - g0.f_rsp@ >= gsp(b, p) - run_end(b, p));
             }
             assert(self.memo == g0.memo);
-        }
-        ;
+        };
     }
 
     /// `?name` or `?"quoted name"`, after the `?` (`[FIELD_CHAR\-]+`).
@@ -3448,7 +3525,7 @@ impl Driver {
                 } else {
                     None
                 }
-            },
+            }
         };
         proof_decl! { let ghost q2 = self.reads@; }
         proof! {
@@ -3498,7 +3575,7 @@ impl Driver {
                 proof_with! { Tracked(&mut self.reads) }
                 let name_end = skip_while(s, start, Keep::FieldPattern);
                 (K::SAVED_QUERY_NAME_TOKEN, name_end)
-            },
+            }
         };
         proof_decl! { let ghost m1 = self.memo; }
         proof_decl! { let ghost q2 = self.reads@; }
@@ -4847,7 +4924,7 @@ mod tests {
     /// The end of a line comment at `i`, or of a terminated block comment,
     /// by the proved kernel (`comment_at`).
     fn comment_end(s: &str, i: usize, memo: &mut Memo) -> Option<(K, usize)> {
-        let (line, end) = comment_at(s, i, memo, &mut Ghost::assume_new())?;
+        let (line, end) = comment_at(s, i, memo)?;
         Some((
             if line {
                 K::LINE_COMMENT
@@ -4899,7 +4976,7 @@ mod tests {
                 }
                 match next() % 4 {
                     0 => assert_eq!(
-                        string_end(&source, i, &mut memo, &mut Ghost::assume_new()),
+                        string_end(&source, i, &mut memo),
                         string_end_as_before(&source, i, &mut old),
                         "{source:?} {i}"
                     ),
@@ -4909,12 +4986,12 @@ mod tests {
                         "{source:?} {i}"
                     ),
                     2 if source.as_bytes().get(i) == Some(&b'[') => assert_eq!(
-                        class_end(source.as_bytes(), i, &mut memo, &mut Ghost::assume_new()),
+                        class_end(source.as_bytes(), i, &mut memo),
                         class_end_as_before(&source, i, &mut old),
                         "{source:?} {i}"
                     ),
                     _ => assert_eq!(
-                        regex_body_end(&source, i, &mut memo, &mut Ghost::assume_new()),
+                        regex_body_end(&source, i, &mut memo),
                         regex_body_end_as_before(&source, i, &mut old),
                         "{source:?} {i}"
                     ),
@@ -4922,12 +4999,12 @@ mod tests {
                 // Without the memo, the same answers.
                 let (mut fresh, mut fresh_old) = (Memo::NONE, OldMemo::NONE);
                 assert_eq!(
-                    string_end(&source, i, &mut fresh, &mut Ghost::assume_new()),
+                    string_end(&source, i, &mut fresh),
                     string_end_as_before(&source, i, &mut fresh_old)
                 );
                 let (mut fresh, mut fresh_old) = (Memo::NONE, OldMemo::NONE);
                 assert_eq!(
-                    regex_body_end(&source, i, &mut fresh, &mut Ghost::assume_new()),
+                    regex_body_end(&source, i, &mut fresh),
                     regex_body_end_as_before(&source, i, &mut fresh_old)
                 );
             }
@@ -5144,13 +5221,13 @@ mod tests {
             let (mut cmemo, mut cold) = (Memo::NONE, OldMemo::NONE);
             for i in (0..=source.len()).filter(|&i| source.is_char_boundary(i)) {
                 assert_eq!(
-                    regex_body_end(source, i, &mut memo, &mut Ghost::assume_new()),
+                    regex_body_end(source, i, &mut memo),
                     regex_body_end_as_before(source, i, &mut old),
                     "{source:?} {i}"
                 );
                 if source.as_bytes().get(i) == Some(&b'[') {
                     assert_eq!(
-                        class_end(source.as_bytes(), i, &mut cmemo, &mut Ghost::assume_new()),
+                        class_end(source.as_bytes(), i, &mut cmemo),
                         class_end_as_before(source, i, &mut cold),
                         "{source:?} {i}"
                     );

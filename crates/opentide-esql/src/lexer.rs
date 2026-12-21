@@ -20,6 +20,7 @@ use opentide_parse::{ByteSet, Escape, Lexeme, QuoteRule, Skip, push_lexeme, quot
 use opentide_parse::{
     lemma_tiles_push, lexeme_span, quoted_ref as kernel_quoted_ref, tiled, tiles,
 };
+#[cfg(verus_keep_ghost)]
 use opentide_spec::Work;
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{
@@ -884,10 +885,7 @@ fn first_close(bytes: &[u8], from: usize) -> Option<usize> {
         },
         final(reads)@ <= old(reads)@ + 2 * rest@.len(),
 )]
-fn block_comment(rest: &[u8], budget: &mut usize) -> (
-    Option<usize>,
-    bool,
-) {
+fn block_comment(rest: &[u8], budget: &mut usize) -> (Option<usize>, bool) {
     proof_decl! { let tracked mut steps: Ghost<nat> = Ghost(0); }
     proof_with! { Tracked(&mut steps), Tracked(reads) }
     comment_scan(rest, budget)
@@ -921,10 +919,7 @@ fn block_comment(rest: &[u8], budget: &mut usize) -> (
         },
         final(reads)@ <= old(reads)@ + 2 * rest@.len(),
 )]
-fn comment_scan(
-    rest: &[u8],
-    budget: &mut usize,
-) -> (Option<usize>, bool) {
+fn comment_scan(rest: &[u8], budget: &mut usize) -> (Option<usize>, bool) {
     // The budget spent: one unit per reading per byte.
     proof_decl! { let ghost mut spent: nat = 0; }
     let mut readings: Vec<(u16, Half)> = Vec::new();
@@ -1054,45 +1049,40 @@ fn comment_scan(
                             exact = push(&mut next, (depth - 1, Half::None)) && exact;
                             proof! {
                                 lemma_push_reading(was, ((depth - 1) as u16, Half::None));
-                            }
-                            ;
+                            };
                         }
                     }
-                },
+                }
                 Half::Slash => {
                     if c == b'*' {
                         if depth < u16::MAX {
                             exact = push(&mut next, (depth + 1, Half::None)) && exact;
                             proof! {
                                 lemma_push_reading(was, ((depth + 1) as u16, Half::None));
-                            }
-                            ;
+                            };
                         } else {
                             exact = false;
                         }
                     }
-                },
+                }
                 Half::None => {
                     if c == b'*' {
                         exact = push(&mut next, (depth, Half::Star)) && exact;
                         proof! {
                             lemma_push_reading(was, (depth, Half::Star));
-                        }
-                        ;
+                        };
                     } else if c == b'/' {
                         exact = push(&mut next, (depth, Half::Slash)) && exact;
                         proof! {
                             lemma_push_reading(was, (depth, Half::Slash));
-                        }
-                        ;
+                        };
                     }
                     proof_decl! { let ghost before = next@; }
                     exact = push(&mut next, (depth, Half::None)) && exact;
                     proof! {
                         lemma_push_reading(before, (depth, Half::None));
-                    }
-                    ;
-                },
+                    };
+                }
             }
             if !closed {
                 k += 1;
@@ -1120,7 +1110,7 @@ fn comment_scan(
             proof_with! { Tracked(reads) }
             let first = first_close(rest, 2);
             (first, exact && first.is_none())
-        },
+        }
     }
 }
 
@@ -1196,10 +1186,7 @@ impl Triple {
         },
         final(triple).reads@ == old(triple).reads@ + r.1,
 )]
-fn triple_scan(s: &str, start: usize, triple: &mut Triple) -> (
-    Option<usize>,
-    usize,
-) {
+fn triple_scan(s: &str, start: usize, triple: &mut Triple) -> (Option<usize>, usize) {
     let b = s.as_bytes();
     let len = b.len();
     proof_decl! { let ghost bs = b@; }
@@ -1236,7 +1223,7 @@ fn triple_scan(s: &str, start: usize, triple: &mut Triple) -> (
             proof! { triple.front = Ghost(stop as int); }
             proof! { triple.gate = Ghost(end as int); }
             (Some(end), stop - start)
-        },
+        }
         Err(line) => {
             proof! {
                 lemma_line_stop(bs, start + 3);
@@ -1252,18 +1239,14 @@ fn triple_scan(s: &str, start: usize, triple: &mut Triple) -> (
                     lemma_triple_none_from(bs, start + 3, k + 3);
                 }
             }
-            let stop = if line < len {
-                line + 1
-            } else {
-                line
-            };
+            let stop = if line < len { line + 1 } else { line };
             proof! { triple.reads = Ghost(triple.reads@ + (stop - start)); }
             proof! { triple.front = Ghost(stop as int); }
             proof! { triple.gate = Ghost(line as int); }
             triple.lo = start;
             triple.hi = line;
             (None, stop - start)
-        },
+        }
     }
 }
 
@@ -1314,12 +1297,7 @@ fn triple_scan(s: &str, start: usize, triple: &mut Triple) -> (
         0 <= final(calls)@ <= final(memo).last(),
         final(memo).work().reads <= 2 * final(calls)@ + final(memo).work().front,
 )]
-fn string_at(
-    s: &str,
-    start: usize,
-    memo: &mut Skip,
-    triple: &mut Triple,
-) -> Option<usize> {
+fn string_at(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> Option<usize> {
     let b = s.as_bytes();
     let len = b.len();
     proof_decl! { let ghost bs = b@; }
@@ -1380,9 +1358,12 @@ fn string_at(
 fn tok_at(s: &str, pos: usize) -> Option<(K, bool, bool, usize)> {
     let mut lexer = Tok::lexer(s.get(pos..).unwrap_or(""));
     match lexer.next() {
-        Some(Ok(tok)) => Some(
-            (tok.kind(), matches!(tok, Tok::Word | Tok::Star), tok == Tok::Star, lexer.span().end),
-        ),
+        Some(Ok(tok)) => Some((
+            tok.kind(),
+            matches!(tok, Tok::Word | Tok::Star),
+            tok == Tok::Star,
+            lexer.span().end,
+        )),
         _ => None,
     }
 }
@@ -1567,9 +1548,7 @@ fn source_text_at(s: &str, pos: usize) -> usize {
             None => 0,
         }) + 12,
 )]
-fn quoted_identifier_at(s: &str, pos: usize, last: usize) -> Option<
-    usize,
-> {
+fn quoted_identifier_at(s: &str, pos: usize, last: usize) -> Option<usize> {
     let b = s.as_bytes();
     let n = b.len();
     proof_decl! { let ghost bytes = s.spec_bytes(); }
@@ -1802,11 +1781,11 @@ fn block_at(s: &str, pos: usize, scans: &mut Scans) -> Option<usize> {
                 lemma_ascii_char(b@, pos + len - 1);
             }
             Some(len)
-        },
+        }
         None => {
             scans.no_block_close = true;
             None
-        },
+        }
     }
 }
 
@@ -1883,12 +1862,7 @@ fn token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (K, usize) {
     if b[pos] == b'"' {
         // The scan is `string_at`, proved; a string it finds ends where it says.
         proof_with! { Tracked(&mut scans.str_calls) }
-        let end = string_at(
-            s,
-            pos,
-            &mut scans.string_miss,
-            &mut scans.triple_miss,
-        );
+        let end = string_at(s, pos, &mut scans.string_miss, &mut scans.triple_miss);
         if let Some(end) = end {
             proof! {
                 lemma_local_step(w0, scans.local@, pos as int, end as int, n as int);
@@ -1910,7 +1884,6 @@ fn token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (K, usize) {
 /// The token at `pos` of `s` in `mode` that is no white space, comment or
 /// string: the mode's text, a quoted identifier or an expression token. It
 /// reads at most twelve bytes per byte of the token and 28 more.
-#[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
 #[verus_spec(r =>
     requires
         pos < s.spec_bytes().len(),
@@ -1935,27 +1908,27 @@ fn text_token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (K, usize) 
             proof_with! { Tracked(&mut taken) }
             let end = take_text(s, pos, b"[]()/|\"", true);
             (K::COMMAND_WORD, end)
-        },
+        }
         Mode::Source => {
             proof_with! { Tracked(&mut taken) }
             let end = source_text_at(s, pos);
             (K::SOURCE_TEXT, end)
-        },
+        }
         Mode::Policy => {
             proof_with! { Tracked(&mut taken) }
             let end = take_text(s, pos, b" \t\r\n\\/?\"<>|,#:()", false);
             (K::POLICY_PART, end)
-        },
+        }
         Mode::Unknown => {
             proof_with! { Tracked(&mut taken) }
             let end = take_text(s, pos, b"|\"", true);
             (K::UNKNOWN_WORD, end)
-        },
+        }
         Mode::Promql => {
             proof_with! { Tracked(&mut taken) }
             let end = take_text(s, pos, b"|()\"", true);
             (K::PROMQL_WORD, end)
-        },
+        }
         Mode::Expr | Mode::Names | Mode::JoinKw => (K::ERROR_TOKEN, pos),
     };
     if end > pos {
@@ -2018,9 +1991,13 @@ fn expression_token(s: &str, pos: usize, names: bool) -> (K, usize) {
                         reads@ <= old(reads)@ + len + 4 + (end - pos - len),
                     decreases n - end,
                 ))]
-                while end < n && (b[end] == b'_' || b[end] == b'*' || (b'0' <= b[end] && b[end]
-                    <= b'9') || (b'a' <= b[end] && b[end] <= b'z') || (b'A' <= b[end] && b[end]
-                    <= b'Z')) {
+                while end < n
+                    && (b[end] == b'_'
+                        || b[end] == b'*'
+                        || (b'0' <= b[end] && b[end] <= b'9')
+                        || (b'a' <= b[end] && b[end] <= b'z')
+                        || (b'A' <= b[end] && b[end] <= b'Z'))
+                {
                     proof! {
                         lemma_ascii_char(b@, end as int);
                     }
@@ -2028,19 +2005,15 @@ fn expression_token(s: &str, pos: usize, names: bool) -> (K, usize) {
                     end += 1;
                 }
             }
-            let kind = if names && star {
-                K::WORD
-            } else {
-                kind
-            };
+            let kind = if names && star { K::WORD } else { kind };
             (kind, end - pos)
-        },
+        }
         None => {
             proof! {
                 lemma_step(s, pos as int);
             }
             (K::ERROR_TOKEN, lead_width_of(b[pos]))
-        },
+        }
     }
 }
 
@@ -2541,19 +2514,19 @@ mod tests {
                 for (at, c) in source.char_indices() {
                     let rest = source.split_at(at).1;
                     assert_eq!(
-                        take_spaces(&source, at, &mut Ghost::assume_new()) - at,
+                        take_spaces(&source, at) - at,
                         take(rest, char::is_whitespace),
                         "{source:?} at {at}"
                     );
                     for (k, (stop, ws, ok)) in modes.iter().enumerate() {
                         assert_eq!(
-                            take_text(&source, at, stop, *ws, &mut Ghost::assume_new()) - at,
+                            take_text(&source, at, stop, *ws) - at,
                             take(rest, ok),
                             "{source:?} at {at}, mode {k}"
                         );
                     }
                     assert_eq!(
-                        source_text_at(&source, at, &mut Ghost::assume_new()) - at,
+                        source_text_at(&source, at) - at,
                         source_text(rest),
                         "{source:?} at {at}"
                     );
@@ -2562,8 +2535,7 @@ mod tests {
                             quoted_identifier_at(
                                 &source,
                                 at,
-                                source.rfind('`').map_or(0, |last| last + 1),
-                                &mut Ghost::assume_new()
+                                source.rfind('`').map_or(0, |last| last + 1)
                             )
                             .map(|e| e - at),
                             quoted_identifier(rest),
@@ -2628,20 +2600,8 @@ mod tests {
                     let reference = string(crate::cut(&source, at, source.len()))
                         .ok()
                         .map(|l| at + l);
-                    let alone = string_at(
-                        &source,
-                        at,
-                        &mut Skip::new(),
-                        &mut Triple::new(),
-                        &mut Ghost::assume_new(),
-                    );
-                    let with_memo = string_at(
-                        &source,
-                        at,
-                        &mut kept,
-                        &mut kept_triple,
-                        &mut Ghost::assume_new(),
-                    );
+                    let alone = string_at(&source, at, &mut Skip::new(), &mut Triple::new());
+                    let with_memo = string_at(&source, at, &mut kept, &mut kept_triple);
                     assert_eq!(alone, reference, "{source:?} at {at}");
                     assert_eq!(with_memo, reference, "{source:?} at {at}, with the memo");
                 }
@@ -2665,13 +2625,7 @@ mod tests {
             assert_eq!(end, source.len(), "{pairs}");
             let (mut memo, mut triple) = (Skip::new(), Triple::new());
             for (at, _) in source.match_indices('"') {
-                let end = string_at(
-                    &source,
-                    at,
-                    &mut memo,
-                    &mut triple,
-                    &mut Ghost::assume_new(),
-                );
+                let end = string_at(&source, at, &mut memo, &mut triple);
                 assert_eq!(end, None, "{pairs} at {at}");
             }
             assert!(
@@ -2722,27 +2676,14 @@ mod tests {
     #[test]
     fn a_comment_s_end_says_whether_it_is_elasticsearch_s() {
         let text = b"/* a /* b */ c */";
-        assert_eq!(
-            block_comment(text, &mut 1_000, &mut Ghost::assume_new()),
-            (Some(text.len()), true)
-        );
-        assert_eq!(
-            block_comment(text, &mut 0, &mut Ghost::assume_new()),
-            (Some(12), false)
-        );
+        assert_eq!(block_comment(text, &mut 1_000), (Some(text.len()), true));
+        assert_eq!(block_comment(text, &mut 0), (Some(12), false));
         let deep = format!("/* {}*/", "x/* ".repeat(32));
         assert_eq!(
-            block_comment(
-                deep.as_bytes(),
-                &mut { usize::MAX },
-                &mut Ghost::assume_new()
-            ),
+            block_comment(deep.as_bytes(), &mut { usize::MAX }),
             (Some(deep.len()), false)
         );
-        assert_eq!(
-            block_comment(b"/* a", &mut 1_000, &mut Ghost::assume_new()),
-            (None, true)
-        );
+        assert_eq!(block_comment(b"/* a", &mut 1_000), (None, true));
     }
 
     #[test]

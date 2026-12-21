@@ -1045,18 +1045,19 @@ pub fn host_end(map: &[usize], escapes: &[ByteSpan], inner: usize) -> Option<usi
                 ==> r.end as int == ee(escapes@, map@[inner.end - 1])
         },
 )]
-pub fn remap(map: &[usize], escapes: &[ByteSpan], host_span: ByteSpan, inner: ByteSpan) -> ByteSpan {
+pub fn remap(
+    map: &[usize],
+    escapes: &[ByteSpan],
+    host_span: ByteSpan,
+    inner: ByteSpan,
+) -> ByteSpan {
     let n = map.len();
     if n == 0 {
         let s = host_span.start;
         let e = host_span.end;
         return ByteSpan {
             start: s,
-            end: if e < s {
-                s
-            } else {
-                e
-            },
+            end: if e < s { s } else { e },
         };
     }
     let after_last = host_escape_end(escapes, map[n - 1]);
@@ -1065,21 +1066,13 @@ pub fn remap(map: &[usize], escapes: &[ByteSpan], host_span: ByteSpan, inner: By
     } else {
         after_last
     };
-    let last_in = if inner.end == 0 {
-        0
-    } else {
-        inner.end - 1
-    };
+    let last_in = if inner.end == 0 { 0 } else { inner.end - 1 };
     let end = if last_in < n {
         host_escape_end(escapes, map[last_in])
     } else {
         after_last
     };
-    let end = if end < start {
-        start
-    } else {
-        end
-    };
+    let end = if end < start { start } else { end };
     proof! {
         if map_wf(map@, escapes@, host_span) {
             let last = (n - 1) as int;

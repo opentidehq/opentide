@@ -19,6 +19,8 @@
 //! the edge (docs/internal/proofs.md).
 
 #[cfg(verus_keep_ghost)]
+use super::{_VERUS_VERIFIED_comment_scan, _VERUS_VERIFIED_find_block_end};
+#[cfg(verus_keep_ghost)]
 use super::{DOUBLE, SINGLE, line_break, triple_ok};
 use super::{Memo, comment_scan, find_block_end};
 #[cfg(verus_keep_ghost)]
@@ -141,17 +143,17 @@ fn exponent_end(b: &[u8], i: usize) -> usize {
     }
     proof_with! { Tracked(rd) }
     let end = digits_end(b, sign);
-    if end > sign {
-        end
-    } else {
-        i
-    }
+    if end > sign { end } else { i }
 }
 
 // ---- Numbers -------------------------------------------------------------------------------
 /// The end of the number that starts at the digit at `start`: `[0-9]+`,
 /// `[0-9]+\.[0-9]*(exp)?` and `[0-9]+exp`. Paid: it reads at most three bytes more than the
 /// number is long.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the memo")
+)]
 #[verus_spec(end =>
     requires
         memo_wf(*old(memo), s.spec_bytes()),
@@ -198,6 +200,10 @@ pub(super) fn number_end(s: &str, start: usize, memo: &mut Memo) -> usize {
 
 /// The end of the token a `.` at `start` starts: `start + 1` for the delimiter, or the number
 /// `\.[0-9]+(exp)?`. Paid.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the memo")
+)]
 #[verus_spec(end =>
     requires
         memo_wf(*old(memo), s.spec_bytes()),
@@ -495,6 +501,10 @@ fn find_open(b: &[u8], from: usize, to: usize) -> bool {
 /// backslash, else to the end of the line, and a scan that reads past its token ends at the
 /// last quote of its kind on the line, so no `?` after it starts before where it stopped
 /// (`q_ok`): the bytes past the token are read once by the scans of one quote.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the memo")
+)]
 #[verus_spec(r =>
     requires
         memo_wf(*old(memo), s.spec_bytes()),
@@ -603,20 +613,16 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> Option<usi
         }
         lemma_mono(before, bs, end);
     }
-    count_reads(
-        (if i < len {
-            i + 1
-        } else {
-            len
-        }) - (start + 2),
-    );
+    count_reads((if i < len { i + 1 } else { len }) - (start + 2));
     proof_decl! { let ghost reads = ex - (start as int + 2); }
     proof_decl! { let ghost grown = memo.scan_reads@ + reads; }
     proof! { memo.scan_reads = Ghost(grown); }
-    if quote == b'"' {
-        proof! { memo.qd = Ghost(ex); }
-    } else {
-        proof! { memo.qs = Ghost(ex); }
+    proof! {
+        if quote == b'"' {
+            memo.qd = Ghost(ex);
+        } else {
+            memo.qs = Ghost(ex);
+        }
     }
     proof! { memo.last = Ghost(end); }
     r
@@ -736,8 +742,7 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> Option<
                 if let Some(re) = run {
                     assert(forall|k: int| re <= k < i ==> (#[trigger] b@[k]) != 0x60u8);
                 }
-            }
-            ;
+            };
         }
     }
     if let Some(e) = found {
@@ -787,6 +792,10 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> Option<
 /// the byte after them, and a scan that reads past its token holds no `[` in what it read, so no
 /// `[` after it starts before where it stopped (`bracket_ok`): the bytes past the token are
 /// read once.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the memo")
+)]
 #[verus_spec(r =>
     requires
         memo_wf(*old(memo), s.spec_bytes()),
@@ -885,10 +894,6 @@ pub(super) fn bracket_end(s: &str, start: usize, memo: &mut Memo) -> Option<usiz
 /// every later `/*` is not scanned (`no_block_end`); a comment's reads are the first `*/`'s
 /// search, the search for an inner `/*`, and the simulation's, which spends the source's fuel
 /// (`spent`).
-#[cfg_attr(
-    not(verus_keep_ghost),
-    expect(unused_assignments, reason = "ghost: only the proof reads the count")
-)]
 #[verus_spec(r =>
     requires
         memo_wf(*old(memo), s.spec_bytes()),
@@ -1033,8 +1038,7 @@ pub(super) open spec fn is_ws(c: u8) -> bool {
 /// with no `*/` after it, once; the fuel spent).
 pub(super) open spec fn work(m: Memo, n: int) -> Work {
     Work {
-        reads: m.double.work().reads + m.triple.bytes_read@ + m.single.work().reads
-            + m.scan_reads@,
+        reads: m.double.work().reads + m.triple.bytes_read@ + m.single.work().reads + m.scan_reads@,
         front: m.double.work().front + m.triple.front@ + m.single.work().front + m.qd@ + m.qs@ + 2
             * (if m.tail is Some {
             n

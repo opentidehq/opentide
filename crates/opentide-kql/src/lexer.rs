@@ -14,9 +14,12 @@
 use crate::syntax::{SyntaxKind as K, word_kind};
 use crate::syntax_util::slice;
 use logos::Logos;
+#[cfg(verus_keep_ghost)]
+use opentide_parse::_VERUS_VERIFIED_quoted_body;
 use opentide_parse::{ByteSet, Escape, Lexeme, QuoteRule, push_lexeme, quoted_body};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{lemma_quoted, lexeme_span, quoted_ref as kernel_quoted_ref, tiled};
+#[cfg(verus_keep_ghost)]
 use opentide_spec::Work;
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{
@@ -526,6 +529,10 @@ pub enum Made {
 /// A closing quote is ASCII, so the end, which is after it or at the end of
 /// `s`, is a char boundary (`Lexer::bump` refuses any other); one pass, a byte
 /// or an escaped pair at a time, reading no byte past the end it returns.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the memo")
+)]
 #[verus_spec(r =>
     requires
         quote < 0x80u8,
@@ -575,11 +582,11 @@ fn quoted_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (usize, bool) {
             }
             count_scan_reads(end - at);
             (end, true)
-        },
+        }
         Err(_) => {
             count_scan_reads(len - at);
             (len, false)
-        },
+        }
     };
     proof! {
         lemma_paid_by_token(w0, Work { reads: w0.reads + read@, front: w0.front }, at - 1, at as int, r.0 as int);
@@ -596,6 +603,10 @@ fn quoted_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (usize, bool) {
 /// quote not doubled, after it, or the end. The end is after an ASCII quote
 /// or the end, so a char boundary; one pass, reading at most one byte past
 /// the end it returns, the one after the closing quote.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the memo")
+)]
 #[verus_spec(r =>
     requires
         quote < 0x80u8,
@@ -676,6 +687,10 @@ fn verbatim_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (usize, bool)
 /// three `fence` in a row, or the end. The end is after an ASCII fence
 /// character or the end, so a char boundary; one pass, reading no byte past
 /// the end it returns.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the memo")
+)]
 #[verus_spec(r =>
     requires
         fence < 0x80u8,
@@ -751,6 +766,10 @@ fn fenced_end(s: &str, at: usize, fence: u8, memo: &mut Memo) -> (usize, bool) {
 /// every `char`), or the end. Each white-space
 /// character starts with a lead byte, so the end is `at` or a char boundary;
 /// each probe reads at most three bytes, for a character of one or more.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the memo")
+)]
 #[verus_spec(r =>
     requires
         0 < at <= s.spec_bytes().len(),
@@ -993,12 +1012,7 @@ fn push_tiled(out: &mut Vec<Lexeme>, l: Lexeme) {
     ensures
         tiles_between(spans_of(final(out)@), b, 0, end as int),
 )]
-fn push_new(
-    out: &mut Vec<Lexeme>,
-    kind: rowan::SyntaxKind,
-    pos: usize,
-    end: usize,
-) {
+fn push_new(out: &mut Vec<Lexeme>, kind: rowan::SyntaxKind, pos: usize, end: usize) {
     proof_decl! { let ghost before = spans_of(out@); }
     push_lexeme(out, kind, pos, end);
     proof! {
@@ -1092,7 +1106,11 @@ fn split_word(
             }
             break;
         }
-        let kind = made_kind(if b[cut] == b'.' { Made::Dot } else { Made::Minus });
+        let kind = made_kind(if b[cut] == b'.' {
+            Made::Dot
+        } else {
+            Made::Minus
+        });
         count_fix_reads(1);
         proof! {
             read = read + 1;
@@ -1111,7 +1129,10 @@ fn split_word(
 /// each byte of it (the ghost count it returns): each lexeme is read by the
 /// question asked of the lexeme before it (`opens_name` reads the string
 /// after a `[`), by `splits`, and by `split_word`.
-#[expect(clippy::too_many_lines, reason = "most of its lines are the proof's ghost steps")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "most of its lines are the proof's ghost steps"
+)]
 // Its own prover and 4x the default budget: the read count's nonlinear
 // invariant (`4 * pos` plus the lexeme ahead) is re-proved on each of the
 // three paths (trivia, quoted name, word) over the tiling's sequence facts,
@@ -1228,8 +1249,11 @@ fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> Vec<Lex
                         read = read + more;
                     }
                     previous = Some(last);
-                } else if is_number(&l) && end - start >= 3 && b[end - 1] == b'.' && b[end - 2]
-                    == b'.' {
+                } else if is_number(&l)
+                    && end - start >= 3
+                    && b[end - 1] == b'.'
+                    && b[end - 2] == b'.'
+                {
                     // `1..3`: the number the lexer read with the range's `..`
                     // (#3464), cut in two. Its last two bytes read again.
                     count_fix_reads(2);
@@ -1603,6 +1627,8 @@ pub open spec fn spans_of(ls: Seq<Lexeme>) -> Seq<(int, int)> {
 /// `fix_spans`' proof is sensitive to what else its module declares.
 mod driver {
     #[cfg(verus_keep_ghost)]
+    use super::_VERUS_VERIFIED_fix_spans;
+    #[cfg(verus_keep_ghost)]
     use super::fix_k;
     use super::{Token, fix_spans, kind_of};
     #[cfg(verus_keep_ghost)]
@@ -1686,11 +1712,7 @@ mod driver {
             tiled(r@, source.spec_bytes()),
             old(reads)@ <= final(reads)@ <= old(reads)@ + fix_k() * source.spec_bytes().len(),
     )]
-    pub(super) fn fix_up(
-        source: &str,
-        lexemes: Vec<Lexeme>,
-        index_at: &[TextSize],
-    ) -> Vec<Lexeme> {
+    pub(super) fn fix_up(source: &str, lexemes: Vec<Lexeme>, index_at: &[TextSize]) -> Vec<Lexeme> {
         proof_with! { => Ghost(read) }
         let out = fix_spans(source, &lexemes, index_at);
         proof! {
@@ -1883,7 +1905,7 @@ pub(crate) mod tests {
             let every: Vec<TextSize> = lexemes.iter().map(|l| l.range.start()).collect();
             for index_at in [&[][..], &every[..]] {
                 assert_eq!(
-                    fix_up(source, lexemes.clone(), index_at, &mut Ghost::assume_new()),
+                    fix_up(source, lexemes.clone(), index_at),
                     fix_up_as_before(source, lexemes.clone(), index_at),
                     "{source:?} {index_at:?}"
                 );
