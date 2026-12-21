@@ -442,15 +442,26 @@ fn plan_of(
         |rules: &Path, folder: &str| dry_run::git_scope(&root, cx.cwd, &env, rules, folder);
     let is_set = |name: &str| cx.env.get(name).is_some();
     let outcome = dry_run::run(v.workspace, v.owned, &request, &changed, &is_set);
-    if outcome.usage.is_some() || outcome.exit_code != 0 {
-        return Err(outcome
+    if let Some(error) = plan_failure(&outcome) {
+        return Err(error);
+    }
+    Ok(drift::expectations(&outcome.payload))
+}
+
+/// Why the dry run behind the plan failed, if it did: a usage failure or any
+/// exit but 0, in the dry run's own message.
+fn plan_failure(outcome: &dry_run::Outcome) -> Option<String> {
+    if outcome.usage.is_none() && outcome.exit_code == 0 {
+        return None;
+    }
+    Some(
+        outcome
             .payload
             .get("message")
             .and_then(Json::as_str)
             .unwrap_or("the plan could not be made")
-            .to_owned());
-    }
-    Ok(drift::expectations(&outcome.payload))
+            .to_owned(),
+    )
 }
 
 /// Verifies every rule of *results* the run wrote, filling in each row's
@@ -583,10 +594,7 @@ fn begin_runs<'r>(tenants: &Tenants<'_>, rows: impl Iterator<Item = &'r Row>) {
 fn pass(tenants: &mut Tenants<'_>, rows: &mut [Row], only: Option<&HashSet<usize>>) {
     let mut by_tenant: IndexMap<(String, String), Vec<usize>> = IndexMap::new();
     for (position, row) in rows.iter().enumerate() {
-        if row.verdict.is_none()
-            && row.expected.is_some()
-            && only.is_none_or(|only| only.contains(&position))
-        {
+        if to_read(row, position, only) {
             by_tenant
                 .entry((row.platform.clone(), row.tenant.clone()))
                 .or_default()
@@ -626,6 +634,14 @@ fn pass(tenants: &mut Tenants<'_>, rows: &mut [Row], only: Option<&HashSet<usize
             }
         }
     }
+}
+
+/// Whether *row*, at *position*, is read by a pass: it has no verdict yet, an
+/// expectation to read against, and is in *only* when that is given.
+fn to_read(row: &Row, position: usize, only: Option<&HashSet<usize>>) -> bool {
+    row.verdict.is_none()
+        && row.expected.is_some()
+        && only.is_none_or(|only| only.contains(&position))
 }
 
 /// The window: the rules still rejected are read again together, after each
@@ -947,4 +963,119 @@ pub(super) fn summary(summary: &mut Object, counts: Counts) {
         return;
     }
     summary.insert("verification".into(), counts.to_json());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outcome(exit_code: i32, usage: bool, message: Option<&str>) -> dry_run::Outcome {
+        let mut payload = Object::new();
+        if let Some(message) = message {
+            payload.insert("message".into(), message.into());
+        }
+        dry_run::Outcome {
+            payload,
+            exit_code,
+            summary: None,
+            outcome_kind: None,
+            outcome_line: None,
+            usage: usage.then_some(dry_run::Usage {
+                code: dry_run::UsageCode::InvalidValue,
+                argument: None,
+                suggestion: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_plan_fails_on_a_usage_failure_or_any_exit_but_zero() {
+        assert_eq!(plan_failure(&outcome(0, false, Some("fine"))), None);
+        assert_eq!(
+            plan_failure(&outcome(1, false, Some("no workspace"))),
+            Some("no workspace".to_owned())
+        );
+        assert_eq!(
+            plan_failure(&outcome(0, true, Some("bad option"))),
+            Some("bad option".to_owned())
+        );
+        assert_eq!(
+            plan_failure(&outcome(2, true, None)),
+            Some("the plan could not be made".to_owned())
+        );
+    }
+
+    fn row(verdict: Option<Verdict>, expected: bool) -> Row {
+        Row {
+            at: 0,
+            platform: "splunk".into(),
+            tenant: "t".into(),
+            expected: expected.then(|| Expected {
+                platform: "splunk".into(),
+                tenant: "t".into(),
+                uuid: "u".into(),
+                name: "n".into(),
+                status: String::new(),
+                action: "create".into(),
+                body: Json::Null,
+                compiled: None,
+                kind: drift::RULE,
+                key: None,
+                policies: None,
+            }),
+            verdict,
+            rejected: None,
+        }
+    }
+
+    #[test]
+    fn a_pass_reads_an_open_row_with_an_expectation_in_only() {
+        let only: HashSet<usize> = [3].into();
+        assert!(to_read(&row(None, true), 0, None));
+        assert!(to_read(&row(None, true), 3, Some(&only)));
+        assert!(!to_read(&row(None, true), 2, Some(&only)));
+        // A verdict is final, whatever else holds.
+        assert!(!to_read(
+            &row(Some(Verdict::Verified), true),
+            3,
+            Some(&only)
+        ));
+        assert!(!to_read(&row(Some(Verdict::Verified), true), 0, None));
+        // With no expectation there is nothing to read against.
+        assert!(!to_read(&row(None, false), 3, Some(&only)));
+        assert!(!to_read(&row(None, false), 0, None));
+    }
+
+    #[test]
+    fn the_list_names_five_then_counts_the_rest() {
+        let names = |n: usize| (1..=n).map(|i| format!("r{i}")).collect::<Vec<_>>();
+        assert_eq!(listed(&names(0)), "");
+        assert_eq!(listed(&names(5)), "r1, r2, r3, r4, r5");
+        assert_eq!(listed(&names(6)), "r1, r2, r3, r4, r5 and 1 more");
+        assert_eq!(listed(&names(8)), "r1, r2, r3, r4, r5 and 3 more");
+    }
+
+    #[test]
+    fn a_real_wait_is_true_unless_ctrl_c_ends_it() {
+        let pace = Pace::default();
+        assert!(pace.wait(Duration::ZERO, &|| false));
+        assert!(!pace.wait(Duration::ZERO, &|| true));
+        // Ctrl-C after the wait has run out: still `false`.
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let late = || calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0;
+        assert!(!pace.wait(Duration::from_millis(1), &late));
+    }
+
+    #[test]
+    fn a_wait_a_caller_makes_is_true_unless_ctrl_c_ended_it() {
+        let waited = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&waited);
+        let pace = Pace::new(move |wait| sink.lock().unwrap().push(wait));
+        assert!(pace.wait(Duration::from_secs(3), &|| false));
+        assert!(!pace.wait(Duration::from_secs(5), &|| true));
+        assert_eq!(
+            *waited.lock().unwrap(),
+            [Duration::from_secs(3), Duration::from_secs(5)]
+        );
+    }
 }
