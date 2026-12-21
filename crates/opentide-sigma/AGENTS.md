@@ -128,9 +128,8 @@ fault twins, is held by `opentide-analysis`'s `tests/external_sigma.rs`.
   450,000 random patterns; `cidr` values are read with `std::net`.
 - Under `HarfangLab`, a `re` value is parsed by `regex-syntax` with its defaults (what
   `regex::Regex::new` parses with: nesting 250, octal off), never by `re2.rs` (#4202: the tenant
-  is Rust's `regex`; a test counts RE2's reads). An inline flag group draws no advice there, and a
-  flag modifier (`re|i`, which the tenant refuses) is `sigma_modifier_unsupported` naming the
-  group to write (#4203).
+  is Rust's `regex`; a test counts RE2's reads). An inline flag group draws no advice there: the tenant
+  takes `(?i)` and refuses `re|i` (#4203).
 - Pattern selectors (`1 of a*`) over the sorted identifier names are a range, not a scan; a
   pattern with a wildcard inside spends a budget (`MATCH_BUDGET`) and, past it, gives up without a
   report, so a hostile condition cannot make the check quadratic.

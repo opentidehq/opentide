@@ -272,7 +272,7 @@ fn field(ctx: &Ctx, ls: &Logsource, entry: &ast::MappingEntry, sink: &mut Sink) 
             sink.warning(
                 codes::SIGMA_MODIFIER_UNSUPPORTED,
                 *span,
-                unsupported(written, name),
+                format!("HarfangLab's Sigma engine does not list the modifier `{written}`"),
             );
         }
     }
@@ -280,17 +280,6 @@ fn field(ctx: &Ctx, ls: &Logsource, entry: &ast::MappingEntry, sink: &mut Sink) 
         combinations(ctx, &mods, &vals, sink);
     }
     unknown_field(ctx, ls, &key, sink);
-}
-
-/// The warning for a modifier HarfangLab's engine does not list. A flag of `re` is written in the
-/// pattern instead: the tenant refuses `re|i` and takes `(?i)` (#4203).
-fn unsupported(written: &str, name: &str) -> String {
-    match name {
-        "i" | "m" | "s" => format!(
-            "HarfangLab's Sigma engine does not list the modifier `{written}`: write the flag in the pattern, `(?{name})`"
-        ),
-        _ => format!("HarfangLab's Sigma engine does not list the modifier `{written}`"),
-    }
 }
 
 /// A field name outside the log source's fields.
@@ -513,8 +502,8 @@ const MAX_REGEX: usize = 64 * 1024;
 /// standard dialect that is RE2 (`re2`, which reads it as RE2 does and hands `regex` the
 /// normalised pattern to build), and an inline flag group and a lazy quantifier load but are not
 /// in the appendix's list. HarfangLab's engine is the `regex` crate's (#4202): its syntax is
-/// `regex-syntax`'s, RE2's reader is never asked, and an inline flag group is how a flag is
-/// written there, since the tenant refuses the `i`, `m` and `s` modifiers (#4203).
+/// `regex-syntax`'s, RE2's reader is never asked, and an inline flag group draws no advice: the
+/// tenant takes `(?i)` and refuses `re|i` (#4203).
 fn regex(dialect: Dialect, value: &Scalar, sink: &mut Sink) {
     let pattern = value.text.as_str();
     if pattern.len() > MAX_REGEX {
@@ -903,49 +892,6 @@ mod tests {
                 "{dialect:?}"
             );
         }
-    }
-
-    /// #4203: the tenant refuses `re|i` and takes `(?i)`: under HarfangLab a flag modifier is a
-    /// warning that says where the flag goes; another unlisted modifier keeps the plain warning.
-    #[test]
-    fn harfanglab_warns_on_a_flag_modifier_with_its_inline_group() {
-        let unsupported = |modifiers: &str, at: &str, message: &str| {
-            assert_eq!(
-                regex_rule(Dialect::HarfangLab, modifiers, "whoami"),
-                [(
-                    codes::SIGMA_MODIFIER_UNSUPPORTED,
-                    Severity::Warning,
-                    message.to_owned(),
-                    at.to_owned(),
-                )],
-                "{modifiers}"
-            );
-        };
-        let flag = |written: &str, name: &str| {
-            format!(
-                "HarfangLab's Sigma engine does not list the modifier `{written}`: write the flag in the pattern, `(?{name})`"
-            )
-        };
-        unsupported("re|i", "i", &flag("i", "i"));
-        unsupported("re|m", "m", &flag("m", "m"));
-        unsupported("re|s", "s", &flag("s", "s"));
-        unsupported("re|ignorecase", "ignorecase", &flag("ignorecase", "i"));
-        unsupported("re|multiline", "multiline", &flag("multiline", "m"));
-        unsupported("re|dotall", "dotall", &flag("dotall", "s"));
-        unsupported(
-            "neq",
-            "neq",
-            "HarfangLab's Sigma engine does not list the modifier `neq`",
-        );
-        // The standard dialect takes the flag modifiers.
-        for modifiers in ["re|i", "re|m", "re|s"] {
-            assert_eq!(
-                regex_rule(Dialect::Standard, modifiers, "whoami"),
-                [],
-                "{modifiers}"
-            );
-        }
-        assert_eq!(regex_rule(Dialect::HarfangLab, "re", "(?i)whoami"), []);
     }
 
     #[test]
