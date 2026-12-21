@@ -2479,7 +2479,7 @@ const KQL_TYPES: &[&str] = &[
 
 /// The column types each system takes in a log source's `columns`, in the
 /// order a `columns` error lists the systems.
-pub const COLUMN_TYPES: [(&str, &[&str]); 4] = [
+pub const COLUMN_TYPES: &[(&str, &[&str])] = &[
     ("sentinel", KQL_TYPES),
     ("splunk", &["string", "number", "boolean"]),
     (
@@ -2512,6 +2512,25 @@ pub const COLUMN_TYPES: [(&str, &[&str]); 4] = [
         ],
     ),
     ("microsoft_defender", KQL_TYPES),
+    // The field types of Graylog's OpenSearch index mapping and of the
+    // Graylog Schema's catalogue (#4143).
+    (
+        "graylog",
+        &[
+            "boolean",
+            "byte",
+            "date",
+            "double",
+            "float",
+            "geo_point",
+            "integer",
+            "ip",
+            "keyword",
+            "long",
+            "short",
+            "text",
+        ],
+    ),
 ];
 
 /// A `custom_details` value.
