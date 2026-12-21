@@ -1002,17 +1002,20 @@ fn glob_scan(pattern: &str, text: &str, steps: &mut Ghost<nat>) -> (r: bool)
             let piece = vstd::slice::slice_subrange(p, start, i);
             // A text that does not start with the first piece fails before
             // the list is allocated, as the split did.
-            if texts.is_empty() && !has_at(t, 0, piece, steps) {
-                proof {
-                    assert(piece@ =~= p@.take(i as int));
-                    assert(glob_tokens(p@) =~= glob_tokens(p@.take(i as int)) + glob_tokens(
-                        p@.skip(i as int),
-                    ));
-                    assert(lit(piece@) == glob_tokens(p@.take(i as int)));
-                    assert(glob_tokens(p@) == lit(piece@) + glob_tokens(p@.skip(i as int)));
-                    lemma_lit_prefix(piece@, glob_tokens(p@.skip(i as int)), t@);
+            if texts.is_empty() {
+                let found = has_at(t, 0, piece, steps);
+                if !found {
+                    proof {
+                        assert(piece@ =~= p@.take(i as int));
+                        assert(glob_tokens(p@) =~= glob_tokens(p@.take(i as int)) + glob_tokens(
+                            p@.skip(i as int),
+                        ));
+                        assert(lit(piece@) == glob_tokens(p@.take(i as int)));
+                        assert(glob_tokens(p@) == lit(piece@) + glob_tokens(p@.skip(i as int)));
+                        lemma_lit_prefix(piece@, glob_tokens(p@.skip(i as int)), t@);
+                    }
+                    return false;
                 }
-                return false;
             }
             texts.push(piece);
             proof {
@@ -1049,7 +1052,11 @@ fn glob_scan(pattern: &str, text: &str, steps: &mut Ghost<nat>) -> (r: bool)
                 assert(t@.skip(p@.len() as int) =~= Seq::<u8>::empty());
             }
         }
-        return t.len() == p.len() && has_at(t, 0, p, steps);
+        if t.len() != p.len() {
+            return false;
+        }
+        let found = has_at(t, 0, p, steps);
+        return found;
     }
     let piece = vstd::slice::slice_subrange(p, start, p.len());
     let ghost before = texts@;
