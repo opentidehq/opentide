@@ -10,6 +10,12 @@
 //! that does not commit them would lose it. The refusals are [`StateError`]s
 //! with their codes; a warning the plan raises is data in [`Planning`], for
 //! the caller to log.
+//!
+//! A platform that adopts by marker ([`Settings::adopting`], #4228) is
+//! planned [`Planned::Adopt`] for a rule with no id there, whatever the
+//! strategy: its deployer looks the rule up on the tenant by its opentide
+//! marker before it writes anything, so a create cannot leave a second
+//! remote rule behind, and a run that keeps no id may create.
 
 use std::path::Path;
 
@@ -43,6 +49,13 @@ pub enum Planned {
     Update(String),
     /// The rule is removed, under this id.
     Delete(String),
+    /// The rule has no id here, on a platform that adopts by marker: the
+    /// deployer looks it up on the tenant first. One rule carrying the
+    /// marker is adopted (updated, disabled or deleted as the strategy says,
+    /// its id recorded as a create's); none is created, or, for a
+    /// disablement or a deletion, warned about (`external_id_missing`);
+    /// several fail the rule (`<platform>_rule_duplicated`).
+    Adopt,
 }
 
 /// A plan and what it raised.
@@ -70,6 +83,13 @@ pub struct Settings<'a> {
     pub env: Env<'a>,
     /// The environment, as git reads it.
     pub os_env: OsEnv<'a>,
+    /// Whether a platform adopts by marker: the registry's
+    /// `adopts_by_marker` for a built-in one
+    /// ([`opentide_schema::platforms::adopts_by_marker`]), `false` for a
+    /// plugin. Such a platform's rule without an id is planned
+    /// [`Planned::Adopt`], and the refusal of a create whose id nobody would
+    /// commit ([`Settings::unpersisted`]) does not apply to it.
+    pub adopting: &'a dyn Fn(&str) -> bool,
 }
 
 impl std::fmt::Debug for Settings<'_> {
@@ -96,10 +116,12 @@ impl Settings<'_> {
         }
     }
 
-    /// A create in CI whose id nobody would commit.
+    /// A create in CI whose id nobody would commit. Never on a platform that
+    /// adopts by marker ([`Settings::adopting`]): its next run finds the rule
+    /// this one creates, so no second remote rule is left behind.
     #[must_use]
     pub fn unpersisted(&self, uuid: &str, platform: &str, tenant: &str) -> Option<StateError> {
-        if self.persist {
+        if self.persist || (self.adopting)(platform) {
             return None;
         }
         let ci = git::ci(self.env);
@@ -143,6 +165,9 @@ impl Settings<'_> {
     /// The shard cannot be read; or the rule has no id and the strategy needs
     /// one (`external_id_missing`, a warning); or a create would return an id
     /// nothing keeps (`deployment_state_ignored`, `deployment_state_unpersisted`).
+    /// A platform that adopts by marker is planned [`Planned::Adopt`] instead
+    /// of `external_id_missing` and `deployment_state_unpersisted`; git
+    /// ignoring the shards still refuses its create.
     pub fn plan(
         &self,
         fs: &dyn FileSystem,
@@ -162,10 +187,20 @@ impl Settings<'_> {
                 ignored: git::state_ignore(self.root, self.os_env),
             });
         }
-        if matches!(
+        let removes = matches!(
             strategy,
             StatusStrategy::Deletion | StatusStrategy::Disablement
-        ) {
+        );
+        let adopts = (self.adopting)(platform);
+        if removes && adopts {
+            // Nothing recorded: the deployer finds the rule by its marker,
+            // or warns that nothing is there to remove.
+            return Ok(Planning {
+                action: Planned::Adopt,
+                ignored: None,
+            });
+        }
+        if removes {
             return Err(StateError {
                 code: "external_id_missing",
                 message: format!(
@@ -192,7 +227,11 @@ impl Settings<'_> {
             return Err(error);
         }
         Ok(Planning {
-            action: Planned::Create,
+            action: if adopts {
+                Planned::Adopt
+            } else {
+                Planned::Create
+            },
             ignored: None,
         })
     }
@@ -232,7 +271,12 @@ mod tests {
             persist: false,
             env,
             os_env: &none_os,
+            adopting: &never,
         }
+    }
+
+    fn never(_: &str) -> bool {
+        false
     }
 
     #[test]

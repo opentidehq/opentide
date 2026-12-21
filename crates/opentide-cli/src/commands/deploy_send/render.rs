@@ -148,6 +148,11 @@ pub(super) enum RowText {
 /// rule, and the deploy created it again (#3455).
 pub(super) const RECREATED: &str = "recreated: missing on tenant";
 
+/// Why a rule with no recorded id reads as an update (or a disable, or a
+/// delete): one rule on the tenant carried its opentide marker, and the deploy
+/// adopted it, its id recorded as a create's (#4228).
+pub(super) const ADOPTED: &str = "adopted: found on tenant by its opentide marker";
+
 /// The default: what Bitdefender's and Sysdig's senders did.
 const BASE: Rendering = Rendering {
     said_is_not_warned: false,
@@ -364,6 +369,7 @@ impl Sender<'_, '_> {
         match outcome {
             RuleOutcome::Done { done, applied, .. } => {
                 self.log_done(at, &mut result, &done);
+                let adopted = self.log_adopted(at, &done);
                 // The tenant already held the rule as requested: nothing
                 // was written (#1711); an `upsert` reads as what the tenant
                 // did (#1662, OT-3).
@@ -396,8 +402,39 @@ impl Sender<'_, '_> {
                     }
                     _ => {}
                 }
+                // A rule found on the tenant by its marker (#4228): what was
+                // applied to it, not the planned create.
+                if adopted {
+                    result.adopted = true;
+                    result.note(ADOPTED);
+                    let applied_verb = match applied {
+                        Applied::Created => Some("create"),
+                        Applied::Updated => Some("update"),
+                        Applied::Disabled => Some("disable"),
+                        Applied::Deleted => Some("delete"),
+                        Applied::Unchanged | Applied::Gone => None,
+                    };
+                    if let Some(verb) = applied_verb {
+                        result.action = Some(verb.to_owned());
+                    }
+                }
                 result.changed = changed_of(&done);
                 self.render_effect(&mut result, (platform, at.tenant), effect, &no_id);
+                log.finished(result);
+                Ok(false)
+            }
+            // A disable or a delete that found nothing carrying the rule's
+            // marker (#4228): the warning a rule with no id raises, as
+            // planning raised it before the platform adopted.
+            RuleOutcome::RuleFailed { error, .. }
+                if error.failure.code == opentide_connectors::deploy::adopt::MISSING =>
+            {
+                let missing = StateError {
+                    code: opentide_connectors::deploy::adopt::MISSING,
+                    message: error.failure.message,
+                };
+                self.report_failure(&missing, &at.rule.uuid, platform, at.tenant);
+                result.skip(&missing.message);
                 log.finished(result);
                 Ok(false)
             }
@@ -432,6 +469,32 @@ impl Sender<'_, '_> {
                 Ok(true)
             }
         }
+    }
+
+    /// The adoption *done* reports (`<platform>_rule_adopted`, #4228), logged
+    /// at info with the id adopted where the platform does not log its events
+    /// itself: `true` when the rule was adopted.
+    fn log_adopted(&self, at: &At<'_>, done: &DeployOutcome) -> bool {
+        let name = format!("{}_rule_adopted", at.platform);
+        let Some(event) = done.events.iter().find(|event| event.name == name) else {
+            return false;
+        };
+        if !rendering_of(at.platform).log_events {
+            let rule_id = event
+                .fields
+                .iter()
+                .find(|(key, _)| key == "rule_id")
+                .map(|(_, value)| value.as_str());
+            tracing::info!(
+                uuid = at.rule.uuid.as_str(),
+                platform = at.platform,
+                tenant = at.tenant.trim(),
+                rule_id,
+                "{}",
+                event.name
+            );
+        }
+        true
     }
 
     /// What a deploy did, failed or not: its warnings, then its events.
