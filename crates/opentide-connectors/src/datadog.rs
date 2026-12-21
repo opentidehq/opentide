@@ -3444,4 +3444,31 @@ mod tests {
             None
         );
     }
+
+    /// A tenant that refused the credentials is an authentication failure;
+    /// any other failure of the tenant (no site) is a refusal, with its status.
+    #[test]
+    fn only_a_refused_credential_is_an_authentication_failure() {
+        let tenant = |code, message: &str| {
+            Failure::Tenant(TenantError {
+                code,
+                message: message.to_owned(),
+            })
+        };
+        let refused = connector_error(
+            tenant(UNAUTHORIZED, "tenant eu refused x: HTTP 401"),
+            "eu",
+            "run the search",
+        );
+        assert!(
+            matches!(&refused, ConnectorError::Authentication { tenant, status: Some(401), .. } if tenant == "eu"),
+            "{refused:?}"
+        );
+        let no_site = connector_error(tenant(SITE, "tenant eu: no site"), "eu", "run the search");
+        assert!(
+            matches!(&no_site, ConnectorError::Refused { tenant, status: None, message, .. }
+                if tenant == "eu" && message == "datadog_site: tenant eu: no site"),
+            "{no_site:?}"
+        );
+    }
 }

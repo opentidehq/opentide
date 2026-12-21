@@ -2016,3 +2016,53 @@ mod finding_tests {
         assert_eq!(expressible(&unknown), [Json::Bool(false)]);
     }
 }
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    fn json(text: &str) -> Json {
+        serde_json::from_str(text).expect("the test's JSON")
+    }
+
+    /// A rule is on the platforms a run names, or on any when it names none.
+    #[test]
+    fn a_rule_is_on_the_platforms_named_or_on_any_when_none_is() {
+        let rule = |platform: &str| Expected {
+            platform: platform.into(),
+            tenant: "prod".into(),
+            uuid: "00000000-0000-4000-8000-000000000001".into(),
+            name: "Rule one".into(),
+            status: "PRODUCTION".into(),
+            action: "update".into(),
+            body: Json::Null,
+            compiled: None,
+            kind: RULE,
+            key: None,
+            policies: None,
+        };
+        let named = ["sentinel".to_owned(), "splunk".to_owned()];
+        assert!(on_platforms(&named, &rule("splunk")));
+        assert!(!on_platforms(&named, &rule("sysdig")));
+        assert!(on_platforms(&[], &rule("sysdig")));
+    }
+
+    /// An item's body for a tenant: its `bodies` entry, else its
+    /// `api_request`; the `body` of a request that names its method or path,
+    /// and an entry that names neither whole, its own `body` member included.
+    #[test]
+    fn a_body_is_the_requests_body_only_when_the_entry_is_a_request() {
+        let item = json(
+            r#"{"bodies": {"eu": {"method": "PUT", "body": {"q": "eu"}},
+                           "us": {"path": "/rules/1", "body": {"q": "us"}}},
+                "api_request": {"body": {"q": "plain"}, "name": "x"}}"#,
+        );
+        assert_eq!(body_for(&item, "eu"), json(r#"{"q": "eu"}"#));
+        assert_eq!(body_for(&item, "us"), json(r#"{"q": "us"}"#));
+        assert_eq!(
+            body_for(&item, "dr"),
+            json(r#"{"body": {"q": "plain"}, "name": "x"}"#)
+        );
+        assert_eq!(body_for(&json("{}"), "eu"), Json::Null);
+    }
+}
