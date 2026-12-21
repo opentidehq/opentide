@@ -3,7 +3,7 @@
 //! it reads a tree.
 
 use crate::Profile;
-use opentide_core::re2::{self, Dialect};
+use opentide_core::re2::{self, Dialect, Refusal};
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{decimal, digit_value, is_digit};
 use vstd::prelude::*;
@@ -650,13 +650,14 @@ pub(crate) fn closest<'a>(
     opentide_core::suggest::closest_within(name, candidates, 2)
 }
 
-/// An RE2 pattern as Rust's `regex-syntax` reads it: a `{` that does not
+/// An RE2 pattern as Rust's `regex-syntax` reads it, by `d`'s reading: a `{` that does not
 /// start a repetition is a literal in RE2 and must be escaped here
-/// (`opentide_core::re2::rewrite`, proved: it steps a character at a time).
+/// (`opentide_core::re2::rewrite`, proved: it steps a character at a time); or why RE2
+/// refuses it (`Dialect::YARAL` refuses a repetition of a repetition only).
 ///
 /// The characters go through one buffer per thread, so a pattern costs the
 /// output's allocation alone, as the byte rewrite before the proof did.
-fn as_rust_pattern(pattern: &str) -> String {
+fn rewritten(pattern: &str, d: Dialect) -> Result<String, Refusal> {
     thread_local! {
         static CHARS: std::cell::RefCell<Vec<char>> = const { std::cell::RefCell::new(Vec::new()) };
     }
@@ -665,15 +666,28 @@ fn as_rust_pattern(pattern: &str) -> String {
         let mut chars = chars.borrow_mut();
         chars.clear();
         chars.extend(pattern.chars());
-        // `Dialect::YARAL` refuses nothing: whatever `regex-syntax` refuses it says after.
-        let _ = re2::rewrite(&chars, Dialect::YARAL, &mut out);
-    });
-    out
+        re2::rewrite(&chars, d, &mut out)
+    })?;
+    Ok(out)
 }
 
-/// Why RE2 refuses `pattern`, if it does.
+/// What the kernel's refusal says, as Exabeam says it. `Dialect::YARAL` refuses only these two;
+/// the others (which it never reads) get the general message.
+fn refusal_message(refusal: Refusal) -> String {
+    match refusal {
+        Refusal::BadRepetition(operator) => format!("bad repetition operator: {operator}"),
+        Refusal::PossessiveQuantifier => "possessive quantifiers are not RE2".to_owned(),
+        _ => "invalid regular expression".to_owned(),
+    }
+}
+
+/// Why RE2 refuses `pattern`, if it does: the kernel's refusal of a repetition of a
+/// repetition, else whatever `regex-syntax` refuses of the rewrite.
 pub(crate) fn regex_problem(pattern: &str) -> Option<String> {
-    let rust = as_rust_pattern(pattern);
+    let rust = match rewritten(pattern, Dialect::YARAL) {
+        Ok(rust) => rust,
+        Err(refusal) => return Some(refusal_message(refusal)),
+    };
     regex_syntax::ParserBuilder::new()
         .build()
         .parse(&rust)
@@ -750,6 +764,24 @@ mod tests {
         }
         assert!(leading_wildcard("(?i).*é"));
         assert!(!leading_wildcard("(?é).*"));
+    }
+
+    /// YARA-L's reading, which cannot refuse a pattern of the corpora below.
+    fn as_rust_pattern(pattern: &str) -> String {
+        rewritten(pattern, Dialect::YARAL).unwrap_or_else(|r| panic!("{pattern:?}: {r:?}"))
+    }
+
+    /// The reader YARA-L had before #4148: the braces of `\p{..}` and `\x{..}` not read, a
+    /// repetition of a repetition not refused. The kernel under those two switches off is the
+    /// byte rewrite still.
+    const LEGACY: Dialect = Dialect {
+        braced: false,
+        stacked: false,
+        ..Dialect::YARAL
+    };
+
+    fn legacy_pattern(pattern: &str) -> String {
+        rewritten(pattern, LEGACY).unwrap_or_else(|r| panic!("{pattern:?}: {r:?}"))
     }
 
     /// The rewrite as it was before the proof (#2647): bytes, `cut` and
@@ -948,18 +980,82 @@ mod tests {
                 .map(|_| alphabet[usize::try_from(next() % 50).unwrap_or(0) % alphabet.len()])
                 .collect();
             let before = as_rust_pattern_as_before(&pattern);
-            assert_eq!(as_rust_pattern(&pattern), before, "{pattern:?}");
+            assert_eq!(legacy_pattern(&pattern), before, "{pattern:?}");
             let problem_before = regex_syntax::ParserBuilder::new()
                 .build()
                 .parse(&before)
                 .err()
                 .is_some();
-            assert_eq!(
-                regex_problem(&pattern).is_some(),
-                problem_before,
-                "{pattern:?}"
-            );
+            // The two intended differences (#4148): the braces of `\p{..}` and `\x{..}`, and a
+            // repetition of a repetition. Where the current reading differs from the old
+            // one, it is one of them; everywhere else the two agree.
+            match rewritten(&pattern, Dialect::YARAL) {
+                Err(_) => assert!(
+                    pattern.contains(['*', '+', '?', '}']),
+                    "{pattern:?} refused without a repetition"
+                ),
+                Ok(now) => {
+                    if !(pattern.contains("\\p{") || pattern.contains("\\x{")) {
+                        assert_eq!(now, before, "{pattern:?}");
+                    }
+                }
+            }
+            if let Some(problem) = regex_problem(&pattern) {
+                let refused_before = problem_before
+                    || problem.starts_with("bad repetition operator")
+                    || problem.starts_with("possessive");
+                assert!(
+                    refused_before || pattern.contains("\\p{") || pattern.contains("\\x{"),
+                    "{pattern:?}: {problem}"
+                );
+            } else if problem_before {
+                assert!(
+                    pattern.contains("\\p{") || pattern.contains("\\x{"),
+                    "{pattern:?} accepted now, refused before"
+                );
+            }
         }
+    }
+
+    /// What #4148 changed: `\p{..}`, `\P{..}` and `\x{..}` read their braces, a repetition of a
+    /// repetition is refused (as RE2 does), and nothing else moved.
+    #[test]
+    fn braces_are_read_and_a_repetition_of_a_repetition_is_refused() {
+        for ok in [
+            r"\p{L}",
+            r"\P{Greek}",
+            r"\x{263a}",
+            r"[\p{L}]",
+            r"a\p{L}+",
+            r"a*?",
+            r"a{2}?",
+            r"a??",
+            r"[a**]",
+            r"a*]*",
+            r"a*b*",
+            r"(a*)*",
+            r"a{1001}",
+            r"a+?b",
+        ] {
+            assert_eq!(regex_problem(ok), None, "{ok}");
+        }
+        assert_eq!(as_rust_pattern(r"\p{L}"), r"\p{L}");
+        assert_eq!(as_rust_pattern(r"\x{263a}"), r"\x{263a}");
+        for (bad, message) in [
+            ("a**", "bad repetition operator: *"),
+            ("a*+", "possessive quantifiers are not RE2"),
+            ("a++", "possessive quantifiers are not RE2"),
+            ("a{2}{3}", "bad repetition operator: {"),
+            ("a*{2}", "bad repetition operator: {"),
+            ("a{2}*", "bad repetition operator: *"),
+            ("a???", "bad repetition operator: ?"),
+            ("a*??", "bad repetition operator: ?"),
+        ] {
+            assert_eq!(regex_problem(bad).as_deref(), Some(message), "{bad}");
+        }
+        // A missing brace is still `regex-syntax`'s to refuse.
+        assert!(regex_problem(r"\p{L").is_some());
+        assert_eq!(as_rust_pattern(r"\p{L"), r"\p\{L");
     }
 
     #[test]

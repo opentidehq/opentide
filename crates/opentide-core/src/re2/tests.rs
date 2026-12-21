@@ -267,3 +267,133 @@ fn the_exabeam_reader_refuses_a_product_exactly_when_sigmas_does() {
     assert!(small > 1_000, "{small}");
     assert!(large > 1_000, "{large}");
 }
+
+fn with(pattern: &str, d: Dialect) -> Result<String, Refusal> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut out = String::new();
+    rewrite(&chars, d, &mut out).map(|()| out)
+}
+
+#[test]
+fn yaral_reads_the_braces_of_an_escape() {
+    for (pattern, written) in [
+        (r"\p{L}", r"\p{L}"),
+        (r"\P{Greek}", r"\P{Greek}"),
+        (r"\x{263a}", r"\x{263a}"),
+        (r"[\p{L}]", r"[\p{L}]"),
+        (r"a\p{L}{2}", r"a\p{L}{2}"),
+        // Without its `}`: not refused here, written as before for `regex-syntax` to refuse.
+        (r"\p{L", r"\p\{L"),
+        (r"\x{", r"\x\{"),
+        (r"\P{", r"\P\{"),
+        // Not an escape with braces.
+        (r"\p", r"\p"),
+        (r"\pL{2}", r"\pL{2}"),
+    ] {
+        assert_eq!(yaral(pattern).as_deref(), Ok(written), "{pattern}");
+    }
+}
+
+#[test]
+fn exabeam_still_refuses_an_escape_without_its_brace() {
+    assert_eq!(exabeam(r"\p{L"), Err(Refusal::MissingBrace));
+    assert_eq!(exabeam(r"\x{"), Err(Refusal::MissingBrace));
+    assert_eq!(exabeam(r"\P{"), Err(Refusal::MissingBrace));
+    assert_eq!(exabeam(r"\p{L}").as_deref(), Ok(r"\p{L}"));
+}
+
+#[test]
+fn yaral_refuses_a_repetition_of_a_repetition() {
+    for (pattern, refusal) in [
+        ("a**", Refusal::BadRepetition('*')),
+        ("a*+", Refusal::PossessiveQuantifier),
+        ("a++", Refusal::PossessiveQuantifier),
+        ("a+*", Refusal::BadRepetition('*')),
+        ("a{2}{3}", Refusal::BadRepetition('{')),
+        ("a{2}*", Refusal::BadRepetition('*')),
+        ("a{2}+", Refusal::PossessiveQuantifier),
+        ("a*{2}", Refusal::BadRepetition('{')),
+        ("a???", Refusal::BadRepetition('?')),
+        ("a*??", Refusal::BadRepetition('?')),
+        ("a{2}??", Refusal::BadRepetition('?')),
+        ("a{2}?{3}", Refusal::BadRepetition('{')),
+        ("(a)**", Refusal::BadRepetition('*')),
+        ("ab**", Refusal::BadRepetition('*')),
+    ] {
+        assert_eq!(yaral(pattern), Err(refusal), "{pattern}");
+        assert_eq!(exabeam(pattern), Err(refusal), "{pattern}");
+    }
+}
+
+#[test]
+fn yaral_accepts_what_is_not_a_repetition_of_a_repetition() {
+    for pattern in [
+        "a*?",
+        "a+?",
+        "a{2}?",
+        "a{2,3}?",
+        "a??",
+        "[a**]",
+        "[*+?]",
+        "a*]*",
+        "a*b*",
+        "(a*)*",
+        "a*|b*",
+        "a{1001}",
+        "a{1,2000}",
+        "a{2}b{3}",
+        r"a*\**",
+        "a*[*]",
+    ] {
+        assert_eq!(yaral(pattern).as_deref(), Ok(pattern), "{pattern}");
+    }
+}
+
+#[test]
+fn yaral_writes_a_brace_that_starts_no_repetition_as_a_literal() {
+    assert_eq!(yaral("a{").as_deref(), Ok(r"a\{"));
+    assert_eq!(yaral("a*{").as_deref(), Ok(r"a*\{"));
+}
+
+#[test]
+fn yaral_has_no_count_limit_and_exabeam_does() {
+    assert_eq!(yaral("a{1001}").as_deref(), Ok("a{1001}"));
+    assert_eq!(exabeam("a{1001}"), Err(Refusal::RepetitionTooLarge));
+    assert_eq!(exabeam("a{1000}").as_deref(), Ok("a{1000}"));
+}
+
+#[test]
+fn the_stacked_switch_alone_decides_a_repetition_of_a_repetition() {
+    let lax = Dialect {
+        stacked: false,
+        ..Dialect::YARAL
+    };
+    assert_eq!(with("a**", lax).as_deref(), Ok("a**"));
+    assert_eq!(with("a{2}{3}", lax).as_deref(), Ok("a{2}{3}"));
+    assert_eq!(with("a*+", lax).as_deref(), Ok("a*+"));
+    // A lazy `?` after a count is not consumed either: it is a plain character.
+    assert_eq!(with("a{2}?", lax).as_deref(), Ok("a{2}?"));
+    let unbraced = Dialect {
+        braced: false,
+        ..Dialect::YARAL
+    };
+    assert_eq!(with(r"\p{L}", unbraced).as_deref(), Ok(r"\p\{L}"));
+    assert_eq!(with(r"\x{263a}", unbraced).as_deref(), Ok(r"\x\{263a}"));
+}
+
+#[test]
+fn exabeam_output_is_unchanged() {
+    for (pattern, written) in [
+        (r"\p{L}", r"\p{L}"),
+        (r"[\p{L}]", r"[\p{L}]"),
+        ("a*?", "a*?"),
+        ("a{2}?", "a{2}?"),
+        ("a*]*", r"a*\x{5D}*"),
+        ("[a**]", "[a**]"),
+        (r"\x{263a}", r"\x{263a}"),
+        ("a{", r"a\{"),
+        (r"\.", r"\x{2E}"),
+    ] {
+        assert_eq!(exabeam(pattern).as_deref(), Ok(written), "{pattern}");
+    }
+}
