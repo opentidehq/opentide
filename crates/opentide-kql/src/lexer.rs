@@ -1252,7 +1252,7 @@ pub open spec fn spans_of(ls: Seq<Lexeme>) -> Seq<(int, int)> {
 
 /// Pushes `l` onto `out`, whose spans tile `b[0..pos]`, when `l` spans
 /// `pos..end`.
-fn push(out: &mut Vec<Lexeme>, l: Lexeme, Ghost(b): Ghost<Seq<u8>>, Ghost(pos): Ghost<int>)
+fn push_tiled(out: &mut Vec<Lexeme>, l: Lexeme, Ghost(b): Ghost<Seq<u8>>, Ghost(pos): Ghost<int>)
     requires
         tiles_between(spans_of(old(out)@), b, 0, pos),
         lexeme_span(l).0 == pos,
@@ -1322,13 +1322,17 @@ fn split_word(
     // once more, and each piece once more for its kind (`piece_kind`).
     let ghost mut read: int = 0;
     loop
+        invariant_except_break
+            tiles_between(spans_of(out@), b@, 0, from as int),
+            0 <= read <= 2 * (from - start),
         invariant
             b@ == source.spec_bytes(),
             vstd::utf8::valid_utf8(b@),
             start <= from <= end <= b@.len(),
             is_char_boundary(b@, end as int),
-            tiles_between(spans_of(out@), b@, 0, from as int),
-            0 <= read <= 2 * (from - start),
+        ensures
+            tiles_between(spans_of(out@), b@, 0, end as int),
+            0 <= read <= split_k() * (end - start),
         decreases end - from,
     {
         let mut cut = from;
@@ -1367,7 +1371,7 @@ fn split_word(
                         split_k() == 2,
                 ;
             }
-            return (last, Ghost(read));
+            break;
         }
         let kind = made_kind(if b[cut] == b'.' { Made::Dot } else { Made::Minus });
         count_fix_reads(1);
@@ -1378,6 +1382,7 @@ fn split_word(
         last = kind;
         from = cut + 1;
     }
+    (last, Ghost(read))
 }
 
 /// [`fix_up`] over the lexemes' spans: when `lexemes` tile `source`, so do
@@ -1448,7 +1453,7 @@ fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> (r: (Ve
         assert(read0 <= owed0);
         let mut taken: usize = 1;
         if is_trivia(&l) {
-            push(&mut out, l, Ghost(bs), Ghost(pos));
+            push_tiled(&mut out, l, Ghost(bs), Ghost(pos));
         } else {
             let name = if n - i > 2 {
                 proof {
@@ -1509,7 +1514,7 @@ fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> (r: (Ve
                     push_new(&mut out, made_kind(Made::DotDot), end - 2, end, Ghost(bs));
                     previous = Some(made_kind(Made::DotDot));
                 } else {
-                    push(&mut out, l, Ghost(bs), Ghost(pos));
+                    push_tiled(&mut out, l, Ghost(bs), Ghost(pos));
                     previous = Some(kind_of_lexeme(&l));
                 }
             }
