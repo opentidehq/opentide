@@ -984,6 +984,166 @@ fn profiles() {
     assert_eq!(codes(&big, &raw()), []);
 }
 
+/// The text each `yara_engine_version` warning of `source` covers, each
+/// asserted a warning. The engine warnings alone: `string` is also
+/// `yara_module_unconfirmed` until it is confirmed (#4221).
+fn engine_warnings(source: &str, ctx: &Context) -> Vec<String> {
+    analyze_with(source, ctx)
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.code == "yara_engine_version")
+        .map(|d| {
+            assert_eq!(d.severity, W);
+            source
+                .lines()
+                .nth(d.range.start.line as usize)
+                .map(|l| {
+                    l.chars()
+                        .skip(d.range.start.character as usize)
+                        .take((d.range.end.character - d.range.start.character) as usize)
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// A HarfangLab rule of `imports`, `strings` and `condition`.
+fn engine_rule(imports: &str, strings: &str, condition: &str) -> String {
+    format!("{imports} rule a {{ meta: context = \"file\" {strings} condition: {condition} }}")
+}
+
+/// HarfangLab's agents run YARA 4.5, 4.3 or 4.2 (#4214): what YARA added
+/// after 4.2 is the warning `yara_engine_version` there, and nowhere else.
+#[test]
+fn harfanglab_flags_what_yara_added_after_4_2() {
+    let hl = Context::for_profile(Dialect::Harfanglab);
+    let bd = Context::for_profile(Dialect::Bitdefender);
+    let flagged: &[(&str, &str, &str, &str)] = &[
+        // YARA 4.3's syntax (docs/writingrules.rst, 4.2.0 against 4.3.0).
+        ("", "strings: $h = { F4 23 ~00 62 }", "$h", "~00"),
+        ("", "strings: $h = { F4 23 ~?0 62 }", "$h", "~?0"),
+        (
+            "",
+            "strings: $a1 = \"ab\" $a2 = \"cd\"",
+            "any of ($a*) at 0",
+            "any of ($a*) at 0",
+        ),
+        (
+            "",
+            "strings: $a = \"ab\"",
+            "any of them at 0",
+            "any of them at 0",
+        ),
+        (
+            "import \"pe\"",
+            "",
+            "for any s in (\"a\", \"b\") : ( pe.imphash() == s )",
+            "\"a\", \"b\"",
+        ),
+        // YARA 4.3's module and members (docs/modules/*.rst `versionadded`).
+        ("import \"string\"", "", "true", "import \"string\""),
+        (
+            "import \"math\"",
+            "",
+            "math.to_string(1) == \"1\"",
+            "to_string",
+        ),
+        (
+            "import \"pe\"",
+            "",
+            "pe.import_rva(\"a\", \"b\") > 0",
+            "import_rva",
+        ),
+        (
+            "import \"pe\"",
+            "",
+            "pe.delayed_import_rva(\"a\", 1) > 0",
+            "delayed_import_rva",
+        ),
+        (
+            "import \"pe\"",
+            "",
+            "for any i in pe.import_details : ( for any f in i.functions : ( f.rva > 0 ) )",
+            "rva",
+        ),
+        (
+            "import \"pe\"",
+            "",
+            "for any i in pe.delayed_import_details : ( for any f in i.functions : ( f.rva > 0 ) )",
+            "rva",
+        ),
+        // YARA 4.5's: a `$_` string the condition does not use.
+        ("", "strings: $_x = \"abcd\"", "true", "$_x"),
+    ];
+    for (imports, strings, condition, at) in flagged {
+        let source = engine_rule(imports, strings, condition);
+        assert_eq!(engine_warnings(&source, &hl), [*at], "{source}");
+        assert_eq!(
+            engine_warnings(&source, &bd),
+            Vec::<String>::new(),
+            "{source}"
+        );
+        assert_eq!(
+            engine_warnings(&source, &raw()),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+    let message: Vec<String> = analyze_with(
+        &engine_rule("", "strings: $h = { 4D 5A 90 ~00 }", "$h"),
+        &hl,
+    )
+    .diagnostics
+    .into_iter()
+    .map(|d| d.message)
+    .collect();
+    assert_eq!(
+        message,
+        [
+            "The not operator `~` in a hex string needs YARA 4.3: HarfangLab agents run YARA 4.5, 4.3, 4.2, and those on 4.2 do not load the rule"
+        ]
+    );
+}
+
+/// What YARA 4.2 already has is no `yara_engine_version` on HarfangLab (#4214).
+#[test]
+fn harfanglab_takes_what_yara_4_2_has() {
+    let hl = Context::for_profile(Dialect::Harfanglab);
+    let clean: &[(&str, &str, &str)] = &[
+        ("", "strings: $h = { F4 23 ?? 62 [2-4] ( 90 | 91 ) }", "$h"),
+        ("", "strings: $a = \"ab\"", "$a at 0"),
+        (
+            "",
+            "strings: $a1 = \"ab\" $a2 = \"cd\"",
+            "any of ($a*) in (0..10)",
+        ),
+        ("", "strings: $a1 = \"ab\" $a2 = \"cd\"", "none of them"),
+        ("", "", "for any i in (1, 2, 3) : ( i == 2 )"),
+        (
+            "import \"pe\"",
+            "",
+            "pe.imports(\"a\", \"b\") and pe.number_of_delayed_imports > 0",
+        ),
+        (
+            "import \"pe\"",
+            "",
+            "for any i in pe.import_details : ( i.library_name == \"x\" )",
+        ),
+        (
+            "import \"math\"",
+            "",
+            "math.abs(-1) == 1 and math.count(0, 0, 4) < 2",
+        ),
+        ("", "strings: $_x = \"abcd\"", "$_x"),
+        ("", "strings: $_x = \"abcd\" $b = \"efgh\"", "any of them"),
+    ];
+    for (imports, strings, condition) in clean {
+        let source = engine_rule(imports, strings, condition);
+        assert_eq!(codes(&source, &hl), [], "{source}");
+    }
+}
+
 /// YARA-X is the language (#1225): its syntax is taken where the context
 /// allows it, and what it refuses is an error with the code of the problem.
 #[test]

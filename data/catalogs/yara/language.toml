@@ -34,6 +34,10 @@ recommended_meta = ["context"]
 # harfanglab-1.0 "YARA profile": the values a meta `context` joins with
 # commas (`file.pe,memory`); deploy writes the block's contexts that way.
 context_values = ["file", "memory", "file.pe", "file.elf", "file.macho"]
+# The libyara versions HarfangLab's agents run (HarfangLab 6.3.25's
+# documentation): 4.5 on agent 3.7 or later, else 4.3 or 4.2 (#4214).
+# What YARA added after the oldest is `yara_engine_version`.
+engines = ["4.5", "4.3", "4.2"]
 
 [profile.bitdefender]
 # Whether the platform is known to accept YARA-X-only syntax (`with`, digit

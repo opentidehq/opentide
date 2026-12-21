@@ -319,6 +319,33 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What YARA added in `since` (`(4, 3)`): the warning
+    /// `yara_engine_version` when the profile's oldest engine predates it.
+    fn engine_feature(&mut self, feature: &str, since: (u32, u32), at: (usize, usize)) {
+        let Some(profile) = self.ctx.profile else {
+            return;
+        };
+        let data = &self.catalog.profiles[profile.key()];
+        let Some(oldest) = data.oldest_engine() else {
+            return;
+        };
+        if predates(oldest, since) {
+            self.warn(
+                codes::YARA_ENGINE_VERSION,
+                format!(
+                    "{feature} needs YARA {}.{}: {} agents run YARA {}, and those on {}.{} do not load the rule",
+                    since.0,
+                    since.1,
+                    profile.display(),
+                    data.engines.join(", "),
+                    oldest.0,
+                    oldest.1
+                ),
+                at,
+            );
+        }
+    }
+
     fn text(&self, at: (usize, usize)) -> &'a str {
         self.source.get(at.0..at.1).unwrap_or("")
     }
@@ -366,6 +393,9 @@ impl<'a> Checker<'a> {
                 continue;
             }
             self.import_at.push((name.to_string(), at.0));
+            if let Some(since) = module_since(name) {
+                self.engine_feature(&format!("The `{name}` module"), since, at);
+            }
             if let Some(p) = profile
                 && !p.confirmed_modules.iter().any(|m| m == name)
             {
@@ -503,6 +533,16 @@ impl<'a> Checker<'a> {
             .iter()
             .any(|f| f.code == codes::YARA_UNDEFINED_STRING);
         if !self.rule.uses_them && !undefined {
+            let underscored: Vec<(usize, usize)> = self
+                .rule
+                .patterns
+                .iter()
+                .filter(|p| !p.referenced && p.name.starts_with("$_"))
+                .map(|p| p.span)
+                .collect();
+            for at in underscored {
+                self.engine_feature("A `$_` string the condition does not use", (4, 5), at);
+            }
             let unreferenced: Vec<(String, (usize, usize))> = self
                 .rule
                 .patterns
@@ -844,7 +884,14 @@ impl<'a> Checker<'a> {
                     "invalid not operator (~) in hex string: `~??` matches nothing".to_string(),
                     span(&b.span()),
                 ),
-                HexToken::Byte(_) | HexToken::NotByte(_) => {}
+                HexToken::NotByte(b) => {
+                    self.engine_feature(
+                        "The not operator `~` in a hex string",
+                        (4, 3),
+                        span(&b.span()),
+                    );
+                }
+                HexToken::Byte(_) => {}
             }
         }
     }
@@ -1476,6 +1523,13 @@ impl<'a> Checker<'a> {
             self.yara_x_only("A percentage with `at` or `in`", self.written(e));
         }
         self.quantifier(&of.quantifier, size);
+        if let (OfItems::PatternSet(_), Some(MatchAnchor::At(_))) = (&of.items, &of.anchor) {
+            self.engine_feature(
+                "A set of strings at an offset (`… of (…) at …`)",
+                (4, 3),
+                span(&of.span()),
+            );
+        }
         if let Some(MatchAnchor::At(a)) = &of.anchor {
             let many = match &of.quantifier {
                 Quantifier::All { .. } => size.is_some_and(|s| s > 1),
@@ -1528,6 +1582,16 @@ impl<'a> Checker<'a> {
                     if ty == Ty::Unknown {
                         ty = t;
                     }
+                }
+                // Text strings to iterate over are YARA 4.3's.
+                if ty == Ty::Str
+                    && let (Some(first), Some(last)) = (items.first(), items.last())
+                {
+                    self.engine_feature(
+                        "A `for … in` loop over text strings",
+                        (4, 3),
+                        self.written_between(first, last),
+                    );
                 }
                 // YARA-X types `pe.is_dll()` as boolean: it refuses
                 // one among integers (E003); all booleans bind one.
@@ -1897,6 +1961,9 @@ impl<'a> Checker<'a> {
             );
             return Ty::Unknown;
         };
+        if let Some(since) = member_since(&module, &child) {
+            self.engine_feature(&format!("`{shown}`"), since, at);
+        }
         // YARA-X's module booleans compare with `==` like an integer but are
         // refused in arithmetic, an ordering and `!=` (checked against the
         // 1.23.0 wheel): an integer the checker tags as YARA-X's boolean.
@@ -2088,6 +2155,42 @@ impl<'a> Checker<'a> {
 /// Where `e` starts as written: yara-x-parser spans a method call
 /// (`pe.is_dll()`) from its name, and an expression whose left operand is
 /// one (`pe.is_dll() == 1`) from there too.
+/// The modules YARA added after 4.2 (`versionadded` in YARA's
+/// docs/modules/*.rst, 4.5.0): `string`, 4.3.
+const MODULES_SINCE: &[(&str, (u32, u32))] = &[("string", (4, 3))];
+
+/// The module members YARA added after 4.2, as `module.path` (`versionadded`
+/// in YARA's docs/modules/*.rst, 4.5.0). `pe.is_signed` and the members 4.3
+/// added to `pe.signatures[i]` are not here: HarfangLab documents them absent
+/// (#4213); nor is 4.3's `pe.rich_signature.version_data`, which YARA-X lacks
+/// (`yara_unknown_module_member` everywhere).
+pub(crate) const MEMBERS_SINCE: &[(&str, (u32, u32))] = &[
+    ("math.to_string", (4, 3)),
+    ("pe.import_details[].functions[].rva", (4, 3)),
+    ("pe.delayed_import_details[].functions[].rva", (4, 3)),
+    ("pe.import_rva", (4, 3)),
+    ("pe.delayed_import_rva", (4, 3)),
+];
+
+/// Whether an engine of version `oldest` predates `since`, so lacks what it added.
+fn predates(oldest: (u32, u32), since: (u32, u32)) -> bool {
+    oldest < since
+}
+
+fn module_since(module: &str) -> Option<(u32, u32)> {
+    MODULES_SINCE
+        .iter()
+        .find(|(name, _)| *name == module)
+        .map(|(_, since)| *since)
+}
+
+fn member_since(module: &str, path: &str) -> Option<(u32, u32)> {
+    MEMBERS_SINCE
+        .iter()
+        .find(|(name, _)| name.strip_prefix(module).and_then(|p| p.strip_prefix('.')) == Some(path))
+        .map(|(_, since)| *since)
+}
+
 fn start_of(e: &Expr) -> usize {
     let own = e.span().start();
     let left = match e {
@@ -3329,6 +3432,39 @@ mod tests {
                 .all(|d| d.severity != opentide_core::Severity::Error),
             "{diagnostics:?}"
         );
+    }
+
+    #[test]
+    fn engine_versions_compare_as_numbers() {
+        assert!(predates((4, 2), (4, 3)));
+        assert!(predates((4, 3), (4, 5)));
+        assert!(predates((3, 11), (4, 3)));
+        assert!(!predates((4, 3), (4, 3)));
+        assert!(!predates((4, 5), (4, 3)));
+        assert!(!predates((5, 0), (4, 5)));
+    }
+
+    /// The tables of what YARA added after 4.2 name modules and members the
+    /// catalogue has, each with the version that added it.
+    #[test]
+    fn what_yara_added_after_4_2_is_catalogued() {
+        let catalog = Catalog::cached();
+        assert_eq!(MODULES_SINCE, [("string", (4, 3))]);
+        for (module, _) in MODULES_SINCE {
+            assert!(catalog.known_modules.contains(*module), "{module}");
+        }
+        for (member, since) in MEMBERS_SINCE {
+            let (module, path) = member.split_once('.').expect("module.path");
+            assert!(catalog.member(module, path).is_some(), "{member}");
+            assert_eq!(member_since(module, path), Some(*since), "{member}");
+        }
+        assert_eq!(MEMBERS_SINCE.len(), 5);
+        assert_eq!(member_since("pe", "import_rva"), Some((4, 3)));
+        assert_eq!(member_since("pe", "imphash"), None);
+        assert_eq!(member_since("math", "pe.import_rva"), None);
+        assert_eq!(member_since("pex", "import_rva"), None);
+        assert_eq!(module_since("string"), Some((4, 3)));
+        assert_eq!(module_since("pe"), None);
     }
 
     #[test]

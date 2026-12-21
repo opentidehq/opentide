@@ -2641,6 +2641,10 @@ exit: 0
       "meaning": "The YARA signature has no rule, or only private or global rules."
     },
     {
+      "code": "yara_engine_version",
+      "meaning": "This YARA uses a feature newer than the YARA engine the platform's oldest agents run: those agents do not load the rule."
+    },
+    {
       "code": "yara_entrypoint_deprecated",
       "meaning": "entrypoint is deprecated in libyara and refused by YARA-X (yara_undefined_identifier); use pe.entry_point or elf.entry_point."
     },
@@ -2865,13 +2869,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "713 diagnostic codes",
+  "message": "714 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 713
+    "codes": 714
   }
 }
 

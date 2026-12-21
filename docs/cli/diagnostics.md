@@ -670,6 +670,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`yara_duplicate_string`](#yara_duplicate_string) | Two strings of one YARA rule have the same identifier. |
 | [`yara_duplicate_tag`](#yara_duplicate_tag) | A YARA rule repeats a tag. |
 | [`yara_empty_signature`](#yara_empty_signature) | The YARA signature has no rule, or only private or global rules. |
+| [`yara_engine_version`](#yara_engine_version) | This YARA uses a feature newer than the YARA engine the platform's oldest agents run: those agents do not load the rule. |
 | [`yara_entrypoint_deprecated`](#yara_entrypoint_deprecated) | entrypoint is deprecated in libyara and refused by YARA-X (yara_undefined_identifier); use pe.entry_point or elf.entry_point. |
 | [`yara_hex_string`](#yara_hex_string) | A YARA hex string is invalid: an odd number of nibbles, a bad jump, or unbalanced alternatives. |
 | [`yara_include`](#yara_include) | A YARA signature uses an include directive, which no platform resolves: each API takes one text with no file system behind it. |
@@ -12371,6 +12372,22 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ```text
 opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [YARA rule reference](https://virustotal.github.io/yara-x/) describes the syntax and the commands the engine checks against.
+
+## yara_engine_version
+
+This YARA uses a feature newer than the YARA engine the platform's oldest agents run: those agents do not load the rule.
+
+Reported by the analysis engine in a YARA rule query, at the place in the query, always as a warning: the platform takes the rule, so `opentide validate` does not fail on it, and `opentide lint` (its `queries` check) and an editor running `opentide lsp start` show it.
+
+### Example
+
+```text
+opentide lint --check queries
 ```
 
 ### How to fix

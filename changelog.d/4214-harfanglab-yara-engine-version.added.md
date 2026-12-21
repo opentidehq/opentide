@@ -1,0 +1,3 @@
+- **HarfangLab: `opentide lint` warns on YARA syntax older agents do not load** ([#4214](https://github.com/opentidehq/opentide/issues/4214)). HarfangLab's agents run YARA 4.5 (agent 3.7 or later), 4.3 or 4.2. The new warning `yara_engine_version` flags what YARA added after 4.2, which an agent on YARA 4.2 does not load. `opentide validate` does not fail on it.
+  - From YARA 4.3: the not operator `~` in a hex string, a set of strings `at` an offset (`any of ($a*) at 0`), a `for … in` loop over text strings, the `string` module, `math.to_string`, `pe.import_rva`, `pe.delayed_import_rva` and the `rva` of an import's functions
+  - From YARA 4.5: a `$_` string the condition does not use

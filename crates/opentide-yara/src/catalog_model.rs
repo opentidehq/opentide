@@ -71,4 +71,8 @@ pub struct ProfileData {
     pub recommended_meta: Vec<String>,
     #[serde(default)]
     pub context_values: Vec<String>,
+    /// The libyara versions the platform's agents run, as `major.minor`
+    /// (`["4.5", "4.3", "4.2"]`). Empty: not recorded, no engine check.
+    #[serde(default)]
+    pub engines: Vec<String>,
 }

@@ -4575,6 +4575,8 @@ pub mod codes {
             => "A YARA condition is invariant, unsatisfiable or not boolean, or compares an integer with a boolean.";
         YARA_MODULE_UNCONFIRMED = "yara_module_unconfirmed"
             => "The YARA module is known but not confirmed on the platform's agents.";
+        YARA_ENGINE_VERSION = "yara_engine_version"
+            => "This YARA uses a feature newer than the YARA engine the platform's oldest agents run: those agents do not load the rule.";
         YARA_META_MISSING = "yara_meta_missing"
             => "A non-private YARA rule lacks a meta key the platform profile recommends.";
 

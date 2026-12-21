@@ -834,6 +834,7 @@ mod tests {
     #[test]
     fn a_warning_only_yara_code_is_not_described_as_an_error() {
         for code in [
+            "yara_engine_version",
             "yara_module_unconfirmed",
             "yara_slow_pattern",
             "yara_suspicious_expression",

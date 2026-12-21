@@ -71,6 +71,33 @@ impl Catalog {
     }
 }
 
+impl ProfileData {
+    /// The oldest engine of [`ProfileData::engines`], as `(major, minor)`; `None`
+    /// when none is recorded or one does not read as `major.minor`.
+    #[must_use]
+    pub fn oldest_engine(&self) -> Option<(u32, u32)> {
+        let mut oldest = None;
+        for engine in &self.engines {
+            let version = engine_version(engine)?;
+            if oldest.is_none_or(|o| version < o) {
+                oldest = Some(version);
+            }
+        }
+        oldest
+    }
+}
+
+/// `"4.3"` as `(4, 3)`; anything else is `None`.
+#[must_use]
+pub fn engine_version(text: &str) -> Option<(u32, u32)> {
+    let (major, minor) = text.split_once('.')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(major) || !digits(minor) {
+        return None;
+    }
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
 /// `sections[].name` -> `sections[]`; `imphash` -> `""`.
 pub fn parent_of(path: &str) -> &str {
     path.rsplit_once('.').map_or("", |(parent, _)| parent)
@@ -181,6 +208,46 @@ mod tests {
         for name in ["harfanglab", "bitdefender"] {
             assert_eq!(c.profiles[name].yara_x_syntax, crate::YaraXSyntax::Refused);
         }
+    }
+
+    /// HarfangLab records its agents' engines (#4214); Bitdefender none.
+    #[test]
+    fn engines_by_profile() {
+        let c = Catalog::cached();
+        assert_eq!(c.profiles["harfanglab"].engines, ["4.5", "4.3", "4.2"]);
+        assert_eq!(c.profiles["harfanglab"].oldest_engine(), Some((4, 2)));
+        assert!(c.profiles["bitdefender"].engines.is_empty());
+        assert_eq!(c.profiles["bitdefender"].oldest_engine(), None);
+    }
+
+    #[test]
+    fn engine_versions_read_as_major_minor() {
+        assert_eq!(engine_version("4.3"), Some((4, 3)));
+        assert_eq!(engine_version("4.10"), Some((4, 10)));
+        assert_eq!(engine_version("10.0"), Some((10, 0)));
+        for bad in ["4", "4.", ".3", "4.3.1", "4.x", "+4.3", "4.-3", "", " 4.3"] {
+            assert_eq!(engine_version(bad), None, "{bad:?}");
+        }
+        let profile = |engines: &[&str]| ProfileData {
+            yara_x_syntax: crate::YaraXSyntax::Refused,
+            ascii_only: false,
+            max_characters: None,
+            confirmed_modules: Vec::new(),
+            recommended_meta: Vec::new(),
+            context_values: Vec::new(),
+            engines: engines.iter().map(|e| (*e).to_string()).collect(),
+        };
+        assert_eq!(
+            profile(&["4.5", "4.3", "4.2"]).oldest_engine(),
+            Some((4, 2))
+        );
+        assert_eq!(profile(&["4.2", "4.5"]).oldest_engine(), Some((4, 2)));
+        // Numbers, not text: 4.9 is older than 4.10.
+        assert_eq!(profile(&["4.10", "4.9"]).oldest_engine(), Some((4, 9)));
+        assert_eq!(profile(&["4.5"]).oldest_engine(), Some((4, 5)));
+        assert_eq!(profile(&[]).oldest_engine(), None);
+        // One that does not read is no engine check, not a guess.
+        assert_eq!(profile(&["4.5", "four"]).oldest_engine(), None);
     }
 
     /// The checker lets a YARA-X boolean through an argument where a YARA-X
