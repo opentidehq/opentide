@@ -184,7 +184,7 @@ fn the_nesting_depth_is_still_refused() {
     assert!(exabeam(&format!("{}a{{2}}{}", "(".repeat(900), ")".repeat(900))).is_ok());
 }
 
-/// Sigma's reader, which proves the same bound, as the oracle: the host knows no script.
+/// Sigma's reader, which proves the same bound, as the reference: the host knows no script.
 struct NoScripts;
 
 impl Scripts for NoScripts {
@@ -254,14 +254,14 @@ fn the_exabeam_reader_refuses_a_product_exactly_when_sigmas_does() {
         if pattern.matches("(?P<n>").count() > 1 {
             continue;
         }
-        let (oracle, kernel) = (strict(&pattern), exabeam(&pattern));
-        match (oracle, &kernel) {
+        let (sigma, kernel) = (strict(&pattern), exabeam(&pattern));
+        match (sigma, &kernel) {
             (Ok(()), Ok(_)) => small += 1,
             (Err(true), Err(Refusal::RepetitionTooLarge)) => large += 1,
             // Another fault (a repetition of a repetition, a count with no argument): the two
             // readers meet it in their own order, which is not what is held here.
             (Err(false), _) => {}
-            (oracle, kernel) => panic!("{pattern:?}: Sigma {oracle:?}, Exabeam {kernel:?}"),
+            (sigma, kernel) => panic!("{pattern:?}: Sigma {sigma:?}, Exabeam {kernel:?}"),
         }
     }
     assert!(small > 1_000, "{small}");
