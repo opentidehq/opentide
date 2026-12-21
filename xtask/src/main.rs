@@ -144,6 +144,32 @@ enum Cmd {
     /// Exit status: 0 every crate and module is answered, 1 one is not, 2 it
     /// could not run.
     VerifyScope(xtask_verus::ScopeArgs),
+    /// Format what stays in `verus!` with the pinned verusfmt (#4122)
+    ///
+    /// verusfmt formats the `verus!` blocks only (`--verus-only`: `cargo fmt`
+    /// owns the code outside them). It runs on the files of xtask/verus.toml's
+    /// `[verusfmt] files`, which CI holds to it, or on the FILES named (those
+    /// without a `verus!` block are skipped), or on every file with one
+    /// (`--all`). A migrated file joins the list. The formatter must be on PATH
+    /// at the pinned version: `export PATH="$(scripts/verusfmt-install.sh):$PATH"`.
+    ///
+    /// Exit status: 0 formatted (nothing to change under `--check`), 1 a file
+    /// needs formatting or the list is wrong, 2 usage error or the formatter
+    /// could not run.
+    Verusfmt(xtask_verus::FmtArgs),
+    /// Build the verified crates' rustdoc with each contract shown (#4122)
+    ///
+    /// `cargo doc` of the crates xtask/verus.toml lists (or `-p` some), in Verus's
+    /// ghost mode with `VERUSDOC=1` so that `requires` and `ensures` reach the
+    /// docs, on the Rust release Verus runs on, then Verus's `verusdoc`
+    /// post-processor. The result is `target/verusdoc/doc` (`$CARGO_TARGET_DIR`).
+    /// The release must be on PATH (`scripts/verus-install.sh`), and so must
+    /// `verusdoc`, which the release does not ship: `export
+    /// PATH="$(scripts/verusdoc-install.sh):$PATH"`.
+    ///
+    /// Exit status: 0 documented, 1 the build failed, 2 usage error or a tool
+    /// is missing.
+    Verusdoc(xtask_verus::DocArgs),
     /// Moves the exec code of a `verus!` block out, into plain Rust with
     /// `#[verus_spec]` attributes (#4116).
     ///
@@ -262,6 +288,8 @@ fn main() -> ExitCode {
         Cmd::FuzzFloors(args) => verdict("fuzz-floors", xtask::fuzz_floors::run(&args)),
         Cmd::Verify(args) => verdict("verify", xtask_verus::run(&args)),
         Cmd::VerifyScope(args) => verdict("verify-scope", xtask_verus::scope::run(&args)),
+        Cmd::Verusdoc(args) => verdict("verusdoc", xtask_verus::doc::run(&args)),
+        Cmd::Verusfmt(args) => verdict("verusfmt", xtask_verus::fmt::run(&args)),
         Cmd::VerusMigrate(args) => verdict("verus-migrate", xtask_verus::migrate::run(&args)),
     }
 }

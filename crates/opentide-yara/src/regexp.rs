@@ -9,14 +9,10 @@
 
 use vstd::prelude::*;
 
-verus! {
-
 /// The value of hex digit `b`: `None` for any byte but `0`-`9`, `a`-`f` and
 /// `A`-`F`.
-fn hex_digit(b: u8) -> (r: Option<u8>)
-    ensures
-        r == opentide_spec::hex_digit(b),
-{
+#[verus_spec(r => ensures r == opentide_spec::hex_digit(b))]
+fn hex_digit(b: u8) -> Option<u8> {
     match b {
         b'0'..=b'9' => Some(b - b'0'),
         b'a'..=b'f' => Some(b - b'a' + 10),
@@ -29,14 +25,15 @@ fn hex_digit(b: u8) -> (r: Option<u8>)
 /// bytes there as hex digits, `16·h1 + h2`; `None` unless both are there and
 /// both are hex digits. `u8::from_str_radix` also takes a sign, and read
 /// `\x+F` as 15 (#2592).
-fn hex_escape(src: &[u8], pos: usize) -> (r: Option<u8>)
+#[verus_spec(r =>
     ensures
         r == (if pos + 2 <= src@.len() {
             opentide_spec::hex_pair(src@[pos as int], src@[pos + 1])
         } else {
             None
         }),
-{
+)]
+fn hex_escape(src: &[u8], pos: usize) -> Option<u8> {
     if pos >= src.len() || src.len() - pos < 2 {
         return None;
     }
@@ -46,25 +43,79 @@ fn hex_escape(src: &[u8], pos: usize) -> (r: Option<u8>)
     }
 }
 
+/// [`body_byte`], at run time.
+#[verus_spec(r => ensures r == body_byte(c))]
+fn is_body_byte(c: u8) -> bool {
+    matches!(
+        c,
+        b'0'..=b'9'
+            | b','
+            | b' '
+            | b'-'
+            | b'a'
+            | b'd'
+            | b'e'
+            | b'f'
+            | b'h'
+            | b'l'
+            | b'n'
+            | b'r'
+            | b's'
+            | b't'
+    )
+}
+
+/// The `}` of the brace body that starts at `from` (just after a `{`), as
+/// `brace_ref`, and the bytes the scan read: the body bytes and the byte it
+/// stopped at. A body byte is never a `{`, so the scans from two `{` read
+/// disjoint runs, and a text's brace scans read each byte a bounded number
+/// of times (#2948). Before, a scan read to the next `}` whatever came
+/// first, so `{{{{…` read the rest of the text from every `{`. A body that
+/// holds another byte is one neither reading takes, so the answers are the
+/// same.
+#[verus_spec(r =>
+    requires
+        from <= b@.len(),
+    ensures
+        opt(r.0) == brace_ref(b@, from as int),
+        r.0 matches Some(c) ==> from <= c < b@.len() && b@[c as int] == 0x7Du8 && r.1 == c - from
+            + 1,
+        r.1 <= b@.len() - from + 1,
+        forall|k: int| from <= k < from + r.1 - 1 ==> #[trigger] body_byte(b@[k]),
+)]
+fn brace_close(b: &[u8], from: usize) -> (Option<usize>, usize) {
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= b@.len(),
+            brace_ref(b@, i as int) == brace_ref(b@, from as int),
+            forall|k: int| from <= k < i ==> #[trigger] body_byte(b@[k]),
+        decreases b@.len() - i,
+    ))]
+    while i < b.len() {
+        let c = b[i];
+        if c == b'}' {
+            return (Some(i), i - from + 1);
+        }
+        if !is_body_byte(c) {
+            return (None, i - from + 1);
+        }
+        i += 1;
+    }
+    (None, i - from)
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
 /// Whether `c` can stand in the body of a `{…}` that either reading of a
 /// brace takes (#2948): a digit, `,` and a space (a repetition's bounds, with
 /// YARA-X's blanks), or a letter or `-` of `start`, `end`, `start-half` and
 /// `end-half` (YARA-X's `\b{…}`). A `{` is none.
 pub open spec fn body_byte(c: u8) -> bool {
-    (0x30u8 <= c && c <= 0x39u8) || c == 0x2Cu8 || c == 0x20u8 || c == 0x2Du8 || c == 0x61u8
-        || c == 0x64u8 || c == 0x65u8 || c == 0x66u8 || c == 0x68u8 || c == 0x6Cu8 || c == 0x6Eu8
-        || c == 0x72u8 || c == 0x73u8 || c == 0x74u8
-}
-
-/// [`body_byte`], at run time.
-fn is_body_byte(c: u8) -> (r: bool)
-    ensures
-        r == body_byte(c),
-{
-    matches!(
-        c,
-        b'0'..=b'9' | b',' | b' ' | b'-' | b'a' | b'd' | b'e' | b'f' | b'h' | b'l' | b'n' | b'r' | b's' | b't'
-    )
+    (0x30u8 <= c && c <= 0x39u8) || c == 0x2Cu8 || c == 0x20u8 || c == 0x2Du8 || c == 0x61u8 || c
+        == 0x64u8 || c == 0x65u8 || c == 0x66u8 || c == 0x68u8 || c == 0x6Cu8 || c == 0x6Eu8 || c
+        == 0x72u8 || c == 0x73u8 || c == 0x74u8
 }
 
 /// The `}` that closes a brace body from `i`: the first `}` at or after `i`
@@ -90,44 +141,6 @@ pub open spec fn opt(r: Option<usize>) -> Option<int> {
         Some(e) => Some(e as int),
         None => None,
     }
-}
-
-/// The `}` of the brace body that starts at `from` (just after a `{`), as
-/// `brace_ref`, and the bytes the scan read: the body bytes and the byte it
-/// stopped at. A body byte is never a `{`, so the scans from two `{` read
-/// disjoint runs, and a text's brace scans read each byte a bounded number
-/// of times (#2948). Before, a scan read to the next `}` whatever came
-/// first, so `{{{{…` read the rest of the text from every `{`. A body that
-/// holds another byte is one neither reading takes, so the answers are the
-/// same.
-fn brace_close(b: &[u8], from: usize) -> (r: (Option<usize>, usize))
-    requires
-        from <= b@.len(),
-    ensures
-        opt(r.0) == brace_ref(b@, from as int),
-        r.0 matches Some(c) ==> from <= c < b@.len() && b@[c as int] == 0x7Du8 && r.1 == c - from
-            + 1,
-        r.1 <= b@.len() - from + 1,
-        forall|k: int| from <= k < from + r.1 - 1 ==> #[trigger] body_byte(b@[k]),
-{
-    let mut i = from;
-    while i < b.len()
-        invariant
-            from <= i <= b@.len(),
-            brace_ref(b@, i as int) == brace_ref(b@, from as int),
-            forall|k: int| from <= k < i ==> #[trigger] body_byte(b@[k]),
-        decreases b@.len() - i,
-    {
-        let c = b[i];
-        if c == b'}' {
-            return (Some(i), i - from + 1);
-        }
-        if !is_body_byte(c) {
-            return (None, i - from + 1);
-        }
-        i += 1;
-    }
-    (None, i - from)
 }
 
 /// Two brace scans read disjoint runs (#2948): a scan from `from` reads only

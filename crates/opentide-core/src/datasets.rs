@@ -287,22 +287,24 @@ impl DeclaredDatasets {
     }
 }
 
-verus! {
-
 /// The leftmost occurrence of `needle` in `haystack`: memchr's substring
 /// search, linear in both lengths (`memchr::memmem::find`'s documented
 /// bound). Trusted, not proved: docs/internal/proofs.md.
-#[verifier::external_body]
-pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> (r: Option<usize>)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
     ensures
         match r {
             Some(k) => occurs_at(haystack@, needle@, k as int) && forall|j: int|
                 0 <= j < k ==> !#[trigger] occurs_at(haystack@, needle@, j),
             None => forall|j: int| !#[trigger] occurs_at(haystack@, needle@, j),
         },
-{
+)]
+pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     memchr::memmem::find(haystack, needle)
 }
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The reference match of a glob: `p` is a pattern token by token, `None` a
 /// star that matches any run of bytes (none too) and `Some(b)` the byte `b`
@@ -322,7 +324,14 @@ pub open spec fn wild(p: Seq<Option<u8>>, t: Seq<u8>) -> bool
 /// The tokens of a pattern written as text: `*` is a star, any other byte
 /// is itself.
 pub open spec fn glob_tokens(p: Seq<u8>) -> Seq<Option<u8>> {
-    p.map_values(|b: u8| if b == 42u8 { None::<u8> } else { Some(b) })
+    p.map_values(
+        |b: u8|
+            if b == 42u8 {
+                None::<u8>
+            } else {
+                Some(b)
+            },
+    )
 }
 
 /// The tokens of `s` read literally.
@@ -354,8 +363,7 @@ pub open spec fn views(texts: Seq<&[u8]>) -> Seq<Seq<u8>> {
 
 /// Whether `needle` is in `haystack` at `k`.
 pub open spec fn occurs_at(haystack: Seq<u8>, needle: Seq<u8>, k: int) -> bool {
-    0 <= k && k + needle.len() <= haystack.len() && haystack.subrange(k, k + needle.len())
-        == needle
+    0 <= k && k + needle.len() <= haystack.len() && haystack.subrange(k, k + needle.len()) == needle
 }
 
 /// Literal bytes first: `t` starts with them and the rest matches what
@@ -380,10 +388,15 @@ proof fn lemma_lit_prefix(s: Seq<u8>, q: Seq<Option<u8>>, t: Seq<u8>)
             }
             if occurs_at(t, s, 0) {
                 assert(t[0] == t.subrange(0, s.len() as int)[0]);
-                assert(t.skip(1).subrange(0, s.len() - 1) =~= t.subrange(0, s.len() as int).skip(1));
+                assert(t.skip(1).subrange(0, s.len() - 1) =~= t.subrange(0, s.len() as int).skip(
+                    1,
+                ));
             }
             if t[0] == s[0] && occurs_at(t.skip(1), s.skip(1), 0) {
-                assert(t.subrange(0, s.len() as int) =~= seq![t[0]] + t.skip(1).subrange(0, s.len() - 1));
+                assert(t.subrange(0, s.len() as int) =~= seq![t[0]] + t.skip(1).subrange(
+                    0,
+                    s.len() - 1,
+                ));
                 assert(s =~= seq![s[0]] + s.skip(1));
             }
         }
@@ -452,9 +465,7 @@ proof fn lemma_leftmost(s: Seq<u8>, q: Seq<Option<u8>>, u: Seq<u8>, k: int)
         lemma_lit_prefix(s, q, u.skip(j));
         lemma_occurs_skip(u, s, j);
         let j2 = lemma_star_elim(q2, u.skip(j).skip(s.len() as int));
-        assert(u.skip(j).skip(s.len() as int).skip(j2) =~= u.skip(k + s.len()).skip(
-            j + j2 - k,
-        ));
+        assert(u.skip(j).skip(s.len() as int).skip(j2) =~= u.skip(k + s.len()).skip(j + j2 - k));
         lemma_star_intro(q2, u.skip(k + s.len()), j + j2 - k);
     }
     if wild(q, u.skip(k + s.len())) {
@@ -804,7 +815,11 @@ fn glob_scan(pattern: &str, text: &str, steps: &mut Ghost<nat>) -> (r: bool)
             assert(p@.take(i + 1).drop_last() =~= p@.take(i as int));
             assert(p@.take(i + 1) =~= p@.take(i as int).push(p@[i as int]));
             assert(glob_tokens(p@.take(i + 1)) =~= glob_tokens(p@.take(i as int)).push(
-                if p@[i as int] == 42u8 { None::<u8> } else { Some(p@[i as int]) },
+                if p@[i as int] == 42u8 {
+                    None::<u8>
+                } else {
+                    Some(p@[i as int])
+                },
             ));
         }
         if p[i] == b'*' {
@@ -841,13 +856,15 @@ fn glob_scan(pattern: &str, text: &str, steps: &mut Ghost<nat>) -> (r: bool)
             start = i + 1;
         } else {
             proof {
-                assert(p@.subrange(start as int, i + 1) =~= p@.subrange(start as int, i as int).push(
-                    p@[i as int],
-                ));
+                assert(p@.subrange(start as int, i + 1) =~= p@.subrange(
+                    start as int,
+                    i as int,
+                ).push(p@[i as int]));
                 assert(lit(p@.subrange(start as int, i + 1)) =~= lit(
                     p@.subrange(start as int, i as int),
                 ).push(Some(p@[i as int])));
-            };
+            }
+            ;
         }
         i += 1;
     }

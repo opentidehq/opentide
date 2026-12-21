@@ -17,7 +17,8 @@
 //!    erased, so what is compiled is what shipped before. Read as the same,
 //!    because they change what the compiler says and not what it builds:
 //!    doc comments and `expect`/`allow` attributes; the empty blocks a normal
-//!    build leaves where a proof block stood (and a `;` after a loop); and the
+//!    build leaves where a proof block stood (and a `;` after a loop, and a
+//!    `;` alone where a `proof! { .. }` statement stood); and the
 //!    braces `rustfmt` puts round a closure's or a match arm's body. Anything
 //!    else, an attribute included, is a difference.
 
@@ -42,9 +43,9 @@ pub struct Counts {
     pub errors: u64,
 }
 
-/// The one `verification results:: N verified, M errors` line of a run's
-/// output. Several lines (a crate proved twice) or none is an error: a count
-/// is only compared when it is unambiguous.
+/// The `verification results:: N verified, M errors` lines of a run's output,
+/// added up: a package with a library and a binary prints one per target. No
+/// line is an error: a count is only compared when there is one.
 pub fn parse_results(output: &str) -> Result<Counts> {
     let mut found = Vec::new();
     for line in output.lines() {
@@ -63,14 +64,13 @@ pub fn parse_results(output: &str) -> Result<Counts> {
             errors: errors.parse()?,
         });
     }
-    match found[..] {
-        [one] => Ok(one),
-        [] => bail!("no `verification results::` line in the output"),
-        _ => bail!(
-            "{} `verification results::` lines in the output",
-            found.len()
-        ),
+    if found.is_empty() {
+        bail!("no `verification results::` line in the output");
     }
+    Ok(Counts {
+        verified: found.iter().map(|c| c.verified).sum(),
+        errors: found.iter().map(|c| c.errors).sum(),
+    })
 }
 
 /// What disagrees between the proof counts of two trees; empty when none.
@@ -200,20 +200,12 @@ impl verus_syn::visit_mut::VisitMut for DropEmptyBlocks {
     fn visit_arm_mut(&mut self, arm: &mut verus_syn::Arm) {
         verus_syn::visit_mut::visit_arm_mut(self, arm);
         unbraced(&mut arm.body);
+        // `rustfmt` drops the comma after an arm whose body is a block.
+        arm.comma = None;
     }
 
     fn visit_block_mut(&mut self, block: &mut verus_syn::Block) {
         verus_syn::visit_mut::visit_block_mut(self, block);
-        // A `while` or `for` is `()` with its `;` or without it.
-        for stmt in &mut block.stmts {
-            if let verus_syn::Stmt::Expr(
-                verus_syn::Expr::While(_) | verus_syn::Expr::ForLoop(_),
-                semi,
-            ) = stmt
-            {
-                *semi = None;
-            }
-        }
         block.stmts.retain(|stmt| {
             !matches!(
                 stmt,
@@ -221,8 +213,58 @@ impl verus_syn::visit_mut::VisitMut for DropEmptyBlocks {
                     if inner.label.is_none()
                         && inner.attrs.is_empty()
                         && inner.block.stmts.is_empty()
+            ) && !matches!(
+                // A `;` alone: where a `proof! { .. }` statement stood.
+                stmt,
+                verus_syn::Stmt::Expr(verus_syn::Expr::Verbatim(tokens), Some(_))
+                    if tokens.is_empty()
             )
         });
+        // A `while` or `for` is `()` with its `;` or without it, and so is an
+        // `if` without an `else`; a block-like statement that something
+        // follows has its `;` for nothing.
+        let last = block.stmts.len().saturating_sub(1);
+        for (at, stmt) in block.stmts.iter_mut().enumerate() {
+            let verus_syn::Stmt::Expr(expr, semi) = stmt else {
+                continue;
+            };
+            let unit_anyway = match expr {
+                verus_syn::Expr::While(_) | verus_syn::Expr::ForLoop(_) => true,
+                verus_syn::Expr::If(_) => is_unit_valued(expr),
+                _ => false,
+            };
+            let block_like = matches!(
+                expr,
+                verus_syn::Expr::If(_)
+                    | verus_syn::Expr::Match(_)
+                    | verus_syn::Expr::Loop(_)
+                    | verus_syn::Expr::While(_)
+                    | verus_syn::Expr::ForLoop(_)
+            );
+            if unit_anyway || (block_like && at != last) {
+                *semi = None;
+            }
+        }
+    }
+}
+
+/// Whether an `if` chain is `()` whichever branch runs: no final `else`, or
+/// every branch a block that ends in a statement.
+fn is_unit_valued(expr: &verus_syn::Expr) -> bool {
+    let unit_block = |block: &verus_syn::Block| match block.stmts.last() {
+        Some(verus_syn::Stmt::Expr(tail, None)) => is_unit_valued(tail),
+        _ => true,
+    };
+    match expr {
+        verus_syn::Expr::If(branch) => {
+            unit_block(&branch.then_branch)
+                && branch
+                    .else_branch
+                    .as_ref()
+                    .is_none_or(|(_, other)| is_unit_valued(other))
+        }
+        verus_syn::Expr::Block(block) => unit_block(&block.block),
+        _ => false,
     }
 }
 
@@ -259,7 +301,9 @@ pub fn items_of(expanded: &str) -> Result<BTreeMap<String, usize>> {
                         );
                         *out.entry(key).or_default() += 1;
                     }
-                    if block.items.is_empty() {
+                    // An inherent impl of nothing (the ghost items it held are
+                    // erased) defines nothing.
+                    if block.items.is_empty() && block.trait_.is_some() {
                         *out.entry(format!("{path}impl {header} => ")).or_default() += 1;
                     }
                 }
@@ -428,7 +472,22 @@ fn expand(tree: &Path, target: &Path, krate: &str) -> Result<String> {
                 .join("\n")
         );
     }
-    String::from_utf8(output.stdout).context("the expansion is not UTF-8")
+    // What `verus_syn` cannot read in rustc's expansion of std and clap
+    // macros, the same text in both trees, is rewritten to what it can:
+    // `pin!`'s `super let`, clap's `(&&&&&&auto)`.
+    Ok(callsite_lines_erased(
+        &String::from_utf8(output.stdout).context("the expansion is not UTF-8")?,
+    )
+    .replace("super let ", "let ")
+    // clap's autoref specialisation, `(&&&&&&auto)`: `verus_syn` reads
+    // `&&&` as Verus's leading conjunction.
+    .replace("(&&&&&&auto)", "(&auto)")
+    // A variable named `tracked` or `ghost` (`let tracked = ..`), which
+    // `verus_syn` reads as Verus's `let tracked x`.
+    .replace("let tracked =", "let tracked_ =")
+    .replace("let tracked:", "let tracked_:")
+    .replace("let ghost =", "let ghost_ =")
+    .replace("let ghost:", "let ghost_:"))
 }
 
 /// Extracts `rev` of the repository at `root` into a new directory under
@@ -555,4 +614,56 @@ fn compare_trees(plan: &Plan<'_>, tree: &Path, sha: &str) -> Result<bool> {
         );
     }
     Ok(problems.is_empty())
+}
+
+/// `text` with the line a `tracing` event is on taken out of its metadata
+/// (`"event path.rs:477"` and the `Some(477u32)` after it): a move shifts
+/// the line, and nothing else of the event.
+pub fn callsite_lines_erased(text: &str) -> String {
+    const EVENT: &str = "Metadata::new(\"event ";
+    const LINE: &str = "Option::Some(";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(EVENT) {
+        let (head, tail) = rest.split_at(at + EVENT.len());
+        out.push_str(head);
+        let Some(quote) = tail.find('"') else {
+            rest = tail;
+            break;
+        };
+        let name = &tail[..quote];
+        let Some(colon) = name.rfind(':').filter(|colon| {
+            name[colon + 1..].bytes().all(|b| b.is_ascii_digit()) && colon + 1 < name.len()
+        }) else {
+            rest = tail;
+            continue;
+        };
+        out.push_str(&name[..=colon]);
+        out.push('0');
+        let after = &tail[quote..];
+        // The `Some(<line>u32)` that follows the file's `Some("path")`.
+        let mut cursor = after;
+        let mut written = String::new();
+        let mut skipped = 0;
+        while let Some(found) = cursor.find(LINE) {
+            let value = &cursor[found + LINE.len()..];
+            let digits = value.bytes().take_while(u8::is_ascii_digit).count();
+            written.push_str(&cursor[..found + LINE.len()]);
+            if digits > 0 && value[digits..].starts_with("u32)") {
+                written.push('0');
+                cursor = &value[digits..];
+                skipped = 1;
+                break;
+            }
+            cursor = value;
+        }
+        if skipped == 0 {
+            written.clear();
+            cursor = after;
+        }
+        out.push_str(&written);
+        rest = cursor;
+    }
+    out.push_str(rest);
+    out
 }

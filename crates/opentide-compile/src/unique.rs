@@ -9,6 +9,57 @@
 
 use vstd::prelude::*;
 
+/// Whether `list` holds a string of `text`.
+#[verus_spec(r => ensures r == texts(list@).contains(text@))]
+pub fn contains_text(list: &[String], text: &String) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= list@.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] list@[j])@ != text@,
+        decreases list.len() - i,
+    ))]
+    while i < list.len() {
+        if list[i] == *text {
+            proof! {
+                assert(texts(list@)[i as int] == text@);
+            }
+            return true;
+        }
+        i += 1;
+    }
+    proof! {
+        assert forall|j: int| 0 <= j < list@.len() implies texts(list@)[j] != text@ by {
+            assert(texts(list@)[j] == list@[j]@);
+        }
+    }
+    false
+}
+
+/// `item` added to the end of `list` unless it is there already.
+#[verus_spec(
+    ensures
+        texts(final(list)@) == if texts(old(list)@).contains(item@) {
+            texts(old(list)@)
+        } else {
+            texts(old(list)@).push(item@)
+        },
+        final(list)@.len() <= old(list)@.len() + 1,
+        forall|i: int| 0 <= i < old(list)@.len() ==> final(list)@[i] == old(list)@[i],
+        final(list)@.len() > old(list)@.len() ==> final(list)@.last() == item,
+)]
+pub fn push_unique(list: &mut Vec<String>, item: String) {
+    let present = contains_text(list, &item);
+    if !present {
+        proof_decl! { let ghost old_list = list@; }
+        list.push(item);
+        proof! {
+            assert(texts(list@) =~= texts(old_list).push(item@));
+        }
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// The characters of each string of `list`.
@@ -111,60 +162,6 @@ pub proof fn lemma_first_seen_members(source: Seq<Seq<char>>, x: Seq<char>)
             lemma_first_seen_members(init, last);
         } else {
             lemma_contains_push(before, last, x);
-        }
-    }
-}
-
-/// Whether `list` holds a string of `text`.
-pub fn contains_text(list: &[String], text: &String) -> (r: bool)
-    ensures
-        r == texts(list@).contains(text@),
-{
-    let mut i = 0;
-    while i < list.len()
-        invariant
-            0 <= i <= list@.len(),
-            forall|j: int| 0 <= j < i ==> (#[trigger] list@[j])@ != text@,
-        decreases list.len() - i,
-    {
-        if list[i] == *text {
-            proof {
-                assert(texts(list@)[i as int] == text@);
-            }
-            return true;
-        }
-        i += 1;
-    }
-    proof {
-        assert forall|j: int| 0 <= j < list@.len() implies texts(list@)[j] != text@ by {
-            assert(texts(list@)[j] == list@[j]@);
-        }
-    }
-    false
-}
-
-/// `item` added to the end of `list` unless it is there already.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus expands a proof block ending a branch to a statement without its semicolon"
-)]
-pub fn push_unique(list: &mut Vec<String>, item: String)
-    ensures
-        texts(final(list)@) == if texts(old(list)@).contains(item@) {
-            texts(old(list)@)
-        } else {
-            texts(old(list)@).push(item@)
-        },
-        final(list)@.len() <= old(list)@.len() + 1,
-        forall|i: int| 0 <= i < old(list)@.len() ==> final(list)@[i] == old(list)@[i],
-        final(list)@.len() > old(list)@.len() ==> final(list)@.last() == item,
-{
-    let present = contains_text(list, &item);
-    if !present {
-        let ghost old_list = list@;
-        list.push(item);
-        proof {
-            assert(texts(list@) =~= texts(old_list).push(item@));
         }
     }
 }

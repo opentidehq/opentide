@@ -21,12 +21,16 @@
 //! printed slowest first and, with `--budget`, held to its budget.
 
 pub mod compare;
+pub mod doc;
+pub mod fmt;
 pub mod migrate;
 pub mod pin;
 pub mod scope;
 pub mod timings;
 pub mod unsafe_gate;
 
+pub use doc::DocArgs;
+pub use fmt::FmtArgs;
 pub use pin::{Pin, check, opted_in, select};
 pub use scope::ScopeArgs;
 

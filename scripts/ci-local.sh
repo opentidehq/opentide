@@ -29,7 +29,7 @@ Usage: scripts/ci-local.sh [OPTIONS]
 Run local checks that mirror GitHub CI. Faster than waiting on remote runners.
 
 Options:
-  --quick       Lint + type-check + package build (ruff, ty, cargo fmt and clippy,
+  --quick       Lint + type-check + package build (ruff, ty, cargo fmt, verusfmt and clippy,
                 cargo xtask check-layers, check-toml-values, verify-scope and check-languages, engine checks, docs structure, uv build)
   --test        Lint + cargo test + unit pytest (excludes cli_e2e/cli_smoke) — default
   --full        Lint + cargo test + unit pytest + coverage gate + CLI E2E +
@@ -184,6 +184,13 @@ uv run ty check src/opentide
 
 echo "==> Cargo workspace: rustfmt, clippy, crate layers, deploy cassettes"
 cargo fmt --all --check
+# What stays in `verus!` (the files xtask/verus.toml's [verusfmt] lists), by the pinned verusfmt
+# (scripts/verusfmt-install.sh); skipped, and said, when it cannot be installed.
+if verusfmt_bin="$(bash scripts/verusfmt-install.sh 2>/dev/null)"; then
+  PATH="$verusfmt_bin:$PATH" cargo xtask verusfmt --check
+else
+  skip "verusfmt: scripts/verusfmt-install.sh could not install the pinned release (CI's engine-lint runs it)"
+fi
 cargo clippy --workspace --all-targets --locked --quiet -- -D warnings
 cargo xtask check-layers
 cargo xtask check-toml-values

@@ -18,29 +18,21 @@
 
 use vstd::prelude::*;
 
-verus! {
-
-/// `bytes` is one framed message: it ends in a newline, and holds no other.
-pub open spec fn is_one_line(bytes: Seq<u8>) -> bool {
-    &&& bytes.len() > 0
-    &&& bytes.last() == 10u8
-    &&& forall|k: int| 0 <= k < bytes.len() - 1 ==> #[trigger] bytes[k] != 10u8
-}
-
 /// `line` ends in a newline: the one it came with, or one added.
 ///
 /// Given what `read_until` returns (no newline before the last byte), the
 /// result is one framed message; nothing but a final newline is ever added.
-pub fn terminate(line: &mut Vec<u8>)
+#[verus_spec(
     ensures
         (forall|k: int| 0 <= k < old(line)@.len() - 1 ==> #[trigger] old(line)@[k] != 10u8)
             ==> is_one_line(final(line)@),
         final(line)@ == old(line)@ || final(line)@ == old(line)@.push(10u8),
-{
+)]
+pub fn terminate(line: &mut Vec<u8>) {
     let n = line.len();
     if n == 0 || line[n - 1] != 10 {
         line.push(10);
-        proof {
+        proof! {
             if forall|k: int| 0 <= k < old(line)@.len() - 1 ==> #[trigger] old(line)@[k] != 10u8 {
                 assert forall|k: int| 0 <= k < line@.len() - 1 implies line@[k] != 10u8 by {
                     assert(line@[k] == old(line)@[k]);
@@ -51,6 +43,16 @@ pub fn terminate(line: &mut Vec<u8>)
             }
         };
     }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// `bytes` is one framed message: it ends in a newline, and holds no other.
+pub open spec fn is_one_line(bytes: Seq<u8>) -> bool {
+    &&& bytes.len() > 0
+    &&& bytes.last() == 10u8
+    &&& forall|k: int| 0 <= k < bytes.len() - 1 ==> #[trigger] bytes[k] != 10u8
 }
 
 } // verus!

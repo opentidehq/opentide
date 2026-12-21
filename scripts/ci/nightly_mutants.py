@@ -22,6 +22,8 @@ survivor nobody has reported yet. Nothing here runs on a pull request.
             The `--exclude-re` arguments that keep the proved functions out of
             the night's mutants, one a line (below, "Proved code"); the plan
             and every shard pass them, so the plan counts what the shards run.
+            With `--select`, the `--re` arguments that keep only them in: the
+            spec-gap night (below).
     report  Reads the shards' `mutants.out` folders, drops the survivors whose
             code the Linux test build does not compile (behind a `cfg` for
             another platform or a feature off by default, or in a module
@@ -32,6 +34,14 @@ survivor nobody has reported yet. Nothing here runs on a pull request.
             `state.json`, the next night's base, the files to carry and each
             package's cost per mutant (the plan's, updated with the night's
             measurements), when every shard reported.
+
+The spec-gap night (`plan --kind spec`, `report --kind spec`, #4122) is the same
+machinery on the other side of that line: cargo-mutants on the proved functions only,
+with `cargo xtask verify -p <crate>` ahead of the tests (scripts/ci/mutants-spec-cargo.sh),
+so that a mutant the proof rejects is caught and one that still verifies AND passes the
+package's tests is a spec gap: the contract says too little about the code. It has its
+own base (`spec-gaps-state`), shards and report, and files issues labelled `mutants`
+titled "Spec gap", with their own hidden marker.
 
 Survivors never fail the nightly: only an error of this script or of a shard
 does, and the nightly's report then files it as any other failure.
@@ -62,7 +72,7 @@ from typing import Any
 #: The artifact the report leaves for the next night: the commit it tested, and
 #: the files whose mutants the time box did not reach, with the base they were
 #: diffed from (they are diffed from it again).
-STATE_ARTIFACT = "mutants-state"
+STATE_ARTIFACT = "mutants-state"  # TESTS.state_artifact
 STATE_FILE = "state.json"
 STATE_SCHEMA = 2
 #: The plan's record of the base each carried file was diffed from.
@@ -71,6 +81,33 @@ BASES_FILE = "bases.json"
 CARRY_DAYS = 7
 #: The label of every issue this files; its hidden keys are the ones already reported.
 LABEL = "mutants"
+
+
+@dataclass(frozen=True)
+class Kind:
+    """One of the nightly's two mutation runs: what its base, its shards' artifacts and its
+    issues are called."""
+
+    #: `plan --kind` and `report --kind`.
+    name: str
+    #: The artifact holding its next night's base.
+    state_artifact: str
+    #: Its shards' artifacts are `<prefix>-<index>`.
+    shard_prefix: str
+    #: The hidden marker of its issues: `<!-- NAME: key key -->`.
+    marker: str
+
+    @property
+    def pattern(self) -> re.Pattern[str]:
+        """The marker as `known_keys` reads it."""
+        return re.compile(rf"<!-- {re.escape(self.marker)}: ([0-9a-f ]+) -->")
+
+
+#: The tests' night: the unproved code, killed by the package's tests.
+TESTS = Kind("tests", "mutants-state", "mutants-shard", "mutants-keys")
+#: The spec-gap night: the proved code, killed by the proof or by the tests.
+SPEC = Kind("spec", "spec-gaps-state", "spec-shard", "spec-gap-keys")
+KINDS = {kind.name: kind for kind in (TESTS, SPEC)}
 #: The time a shard's mutants are planned to take, in seconds: nightly.yml's
 #: 100-minute box (MUTANTS_MINUTES), less 15 minutes for the build and the
 #: baseline (an `opentide-cli` shard's took 10), less 15% for the estimate's error.
@@ -582,7 +619,9 @@ def is_gated(
 # --- Plan ------------------------------------------------------------------------
 
 
-def last_state(run_gh: Run, repo: str, branch: str, destination: Path) -> dict[str, Any] | None:
+def last_state(
+    run_gh: Run, repo: str, branch: str, destination: Path, artifact: str = STATE_ARTIFACT
+) -> dict[str, Any] | None:
     """The base branch's last reported night (its `state.json`), or None when it left none.
 
     An artifact that is listed but cannot be read is an error, not a missing
@@ -590,7 +629,7 @@ def last_state(run_gh: Run, repo: str, branch: str, destination: Path) -> dict[s
     """
     listed = run_gh(
         "api",
-        f"repos/{repo}/actions/artifacts?name={STATE_ARTIFACT}&per_page=30",
+        f"repos/{repo}/actions/artifacts?name={artifact}&per_page=30",
         "--jq",
         ".artifacts | map({id, expired, run: .workflow_run.id, "
         "branch: .workflow_run.head_branch, created: .created_at}) | .[] | @json",
@@ -603,13 +642,11 @@ def last_state(run_gh: Run, repo: str, branch: str, destination: Path) -> dict[s
     target = destination / str(newest["run"])
     run_gh(
         "run", "download", str(newest["run"]), "--repo", repo,
-        "--name", STATE_ARTIFACT, "--dir", str(target),
+        "--name", artifact, "--dir", str(target),
     )  # fmt: skip
     state = json.loads((target / STATE_FILE).read_text(encoding="utf-8"))
     if state.get("schema") != STATE_SCHEMA or not re.fullmatch(r"[0-9a-f]{40}", state["sha"]):
-        raise ValueError(
-            f"{STATE_ARTIFACT} of run {newest['run']}: not a schema {STATE_SCHEMA} state"
-        )
+        raise ValueError(f"{artifact} of run {newest['run']}: not a schema {STATE_SCHEMA} state")
     return state
 
 
@@ -836,6 +873,39 @@ def exclusion_args(root: Path = ROOT) -> list[str]:
     return [arg for pattern in proved_exclusions(root) for arg in ("--exclude-re", pattern)]
 
 
+def selection_args(root: Path = ROOT) -> list[str]:
+    """cargo-mutants' arguments that keep only the proved functions in (the spec-gap night).
+
+    The same patterns as `exclusion_args`, passed as `--re`: cargo-mutants keeps a mutant
+    whose name matches any of them. Empty when nothing is proved, and an empty selection
+    selects every mutant, so a caller must not run cargo-mutants on it.
+    """
+    return [arg for pattern in proved_exclusions(root) for arg in ("--re", pattern)]
+
+
+#: The seconds a spec-gap mutant is planned to take when its crate's proof budget is unknown:
+#: `cargo xtask verify -p <crate>` (tests/bench/verus.toml) plus the crate's tests.
+SPEC_DEFAULT_PROOF_SECONDS = 60.0
+
+
+def spec_seeds(root: Path = ROOT) -> dict[str, float]:
+    """Each verified crate's seconds per spec-gap mutant: its proof budget (the time of
+    `cargo xtask verify -p <crate>` on CI's runner, tests/bench/verus.toml) and what a
+    mutant of the tests' night costs it, since the tests run when the proof holds."""
+    budgets: dict[str, Any] = {}
+    path = root / "tests" / "bench" / "verus.toml"
+    if path.is_file():
+        budgets = tomllib.loads(path.read_text(encoding="utf-8")).get("budget", {})
+    return {
+        name: round(
+            float(budgets.get(name, SPEC_DEFAULT_PROOF_SECONDS))
+            + SEED_SECONDS.get(name, DEFAULT_SECONDS),
+            1,
+        )
+        for name in verified_crates(root)
+    }
+
+
 # --- Shards by cost ----------------------------------------------------------------
 
 
@@ -859,9 +929,11 @@ class ShardPlan:
         return [*argv, "--shard", f"{self.part}/{self.parts}"] if self.parts > 1 else argv
 
 
-def costs_from(measured: Mapping[str, Any]) -> dict[str, dict[str, float]]:
+def costs_from(
+    measured: Mapping[str, Any], seeds: Mapping[str, float] = SEED_SECONDS
+) -> dict[str, dict[str, float]]:
     """Each package's seconds per mutant: the seeds, overridden by what nights measured."""
-    costs = {name: {"seconds": s, "mutants": 0.0} for name, s in SEED_SECONDS.items()}
+    costs = {name: {"seconds": s, "mutants": 0.0} for name, s in seeds.items()}
     for name, cost in measured.items():
         costs[name] = {"seconds": float(cost["seconds"]), "mutants": float(cost["mutants"])}
     return costs
@@ -984,6 +1056,7 @@ def plan(
     root: Path = ROOT,
 ) -> int:
     out: Path = args.out
+    kind = KINDS[getattr(args, "kind", TESTS.name)]
     out.mkdir(parents=True, exist_ok=True)
     head = git("git", "rev-parse", "HEAD").strip()
     state = None
@@ -993,6 +1066,7 @@ def plan(
             os.environ["GITHUB_REPOSITORY"],
             os.environ.get("BASE_BRANCH", "development"),
             out / "state",
+            kind.state_artifact,
         )
     base, reason = choose_base(state["sha"] if state else None, head, git)
     carried, dropped = carried_files((state or {}).get("pending", {}), head, git)
@@ -1000,18 +1074,22 @@ def plan(
         carried = {}
     count = 0
     counts: dict[str, int] = {}
-    costs = costs_from((state or {}).get("costs", {}))
+    seeds = SEED_SECONDS if kind is TESTS else spec_seeds(root)
+    costs = costs_from((state or {}).get("costs", {}), seeds)
+    # The tests' night mutates all but the proved functions; the spec-gap night only those,
+    # and with none proved an empty `--re` would select everything: it lists nothing.
+    selection = exclusion_args(root) if kind is TESTS else selection_args(root)
     (out / BASES_FILE).write_text(json.dumps(carried, indent=2) + "\n", encoding="utf-8")
     if base is not None:
         diff = night_diff(base, head, carried, git)
         (out / "mutants.diff").write_text(diff, encoding="utf-8")
-        if diff.strip():
+        if diff.strip() and (selection or kind is TESTS):
             listed = cargo(
                 "cargo",
                 "mutants",
                 "--list",
                 "--json",
-                *exclusion_args(root),
+                *selection,
                 "--in-diff",
                 str(out / "mutants.diff"),
             )
@@ -1063,8 +1141,9 @@ def plan(
             "\n| Shard | Packages | Part | Mutants | Estimate (min) |\n|---|---|---|---|---|\n"
             + table
         )
+    heading = "Mutants plan" if kind is TESTS else "Spec-gap mutants plan"
     summarise(
-        f"## Mutants plan\n\nBase {window} ({reason}).{carry} {count} mutants in the changed "
+        f"## {heading}\n\nBase {window} ({reason}).{carry} {count} mutants in the changed "
         f"Rust lines, {len(shards)} shard(s) planned by each package's cost per mutant, "
         f"{round(SHARD_SECONDS / 60)} minutes each at most.{over}\n{table}"
     )
@@ -1269,6 +1348,52 @@ def render_issue(
     return title, body + tail
 
 
+def _spec_title(group: Group, count: int) -> str:
+    plural = "s" if count != 1 else ""
+    where = f"{group.reference}'s code" if group.reference.startswith("#") else group.reference
+    verb = "verify" if plural else "verifies"
+    return f"Spec gap: {count} mutant{plural} of proved code in {where} {verb} and pass the tests"
+
+
+def _spec_intro(group: Group, count: int, context: Mapping[str, str]) -> str:
+    plural = "s" if count != 1 else ""
+    origin = group.reference
+    if group.title:
+        origin += f" ({_code_span(group.title)})"
+    return (
+        f"The nightly's spec-gap run ([run]({context['run_url']}), {context['window']}) changed "
+        f"{count} proved function{plural} that {origin} wrote and found each change below "
+        "still verified (`cargo xtask verify -p <crate>` passes) and still passed every test of "
+        "its package: the contract does not say what the code does."
+    )
+
+
+#: What an issue of the spec-gap night says besides its table.
+SPEC_WORDING = Wording(
+    title=_spec_title,
+    intro=_spec_intro,
+    advice=(
+        "For each one, either strengthen the contract so that the mutant no longer verifies (an "
+        "`ensures` that states the result, a `requires` the change would break, a loop "
+        "`invariant` that pins the state), or add the test that fails on it, or, if it cannot "
+        "change behaviour (an equivalent mutant), say so here with the reason; an `exclude_re` in "
+        "`.cargo/mutants.toml` keeps a recurring one out. The `verus` skill "
+        "(`.agents/skills/verus/SKILL.md`) is how a contract is written, the `mutants` skill "
+        "(section on spec gaps) the working loop, and `docs/internal/test-strength.md` the method."
+    ),
+    reproduce=lambda group: (
+        "# the proof first, then the package's tests, as the night runs them\n"
+        'export OPENTIDE_REAL_CARGO="$(command -v cargo)"\n'
+        'export CARGO="$PWD/scripts/ci/mutants-spec-cargo.sh"\n'
+        "cargo-mutants mutants --in-place "
+        + " ".join(f"-p {p}" for p in sorted({m.package for m in group.mutants}))
+        + " "
+        + " ".join(f"-f {f}" for f in sorted({m.file for m in group.mutants}))
+    ),
+    marker=SPEC.marker,
+)
+
+
 def ensure_label(
     run_gh: Run,
     repo: str,
@@ -1379,8 +1504,11 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     run_url = f"{server}/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '0')}"
     root: Path = args.root
+    kind = KINDS[getattr(args, "kind", TESTS.name)]
     base, head = args.base, args.head
-    shards = [read_shard(args.shards / f"mutants-shard-{i}", i) for i in range(args.shard_count)]
+    shards = [
+        read_shard(args.shards / f"{kind.shard_prefix}-{i}", i) for i in range(args.shard_count)
+    ]
     missing = [s.index for s in shards if not s.reported]
     listed = [m for s in shards for m in s.listed]
     outcomes = {name: o for s in shards for name, o in s.outcomes.items()}
@@ -1397,8 +1525,9 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
                  "costs": measured_costs(planned, shards), "run": run_url}  # fmt: skip
         (args.state_dir / STATE_FILE).write_text(json.dumps(state, indent=2) + "\n", "utf-8")
     window = f"{base[:12]}..{head[:12]}"
+    title = "Mutants" if kind is TESTS else "Spec-gap mutants"
     lines = [
-        f"## Mutants {window}\n",
+        f"## {title} {window}\n",
         f"{len(listed)} mutants listed in {args.shard_count} shard(s): "
         + ", ".join(f"{counts[o]} {o}" for o in OUTCOMES)
         + f", {len(unreached)} not reached in the time box"
@@ -1430,10 +1559,15 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
         gated = [m for m in survivors if is_gated(m, root, features, cache)]
         survivors = [m for m in survivors if m not in gated]
         all_keys = file_keys(survivors, root, cargo) if survivors else {}
-        known = known_keys(run_gh, repo) if args.file_issues or args.known else set()
+        known = (
+            known_keys(run_gh, repo, marker=kind.pattern)
+            if args.file_issues or args.known
+            else set()
+        )
         new = [m for m in survivors if all_keys[m.name] not in known]
+        survived = "survived" if kind is TESTS else "verified and passed the tests"
         lines.append(
-            f"\n{len(survivors) + len(gated)} survived: {len(gated)} in code the Linux "
+            f"\n{len(survivors) + len(gated)} {survived}: {len(gated)} in code the Linux "
             f"test build leaves out (a `cfg`), {len(survivors) - len(new)} already "
             f"reported, {len(new)} new."
         )
@@ -1452,7 +1586,9 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
                 ensure_label(run_gh, repo)
             lines.append("")
             for group in groups:
-                title, body = render_issue(group, all_keys, context)
+                title, body = render_issue(
+                    group, all_keys, context, wording=None if kind is TESTS else SPEC_WORDING
+                )
                 if args.file_issues:
                     url = file_issue(run_gh, repo, title, body)
                     lines.append(f"- [{title}]({url})")
@@ -1476,10 +1612,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     planning = commands.add_parser("plan", help="the base, the diff and the shards")
     planning.add_argument("--out", type=Path, default=Path("mutants-plan"))
     planning.add_argument("--no-state", action="store_true", help="ignore the last night's state")
+    planning.add_argument("--kind", choices=sorted(KINDS), default=TESTS.name,
+                          help="the night: the tests' (default) or the spec gaps")  # fmt: skip
     excluding = commands.add_parser(
         "exclude-args", help="the arguments that keep proved functions out, one a line"
     )
     excluding.add_argument("--root", type=Path, default=ROOT)
+    excluding.add_argument(
+        "--select", action="store_true", help="`--re` arguments that keep only the proved ones in"
+    )
     arguing = commands.add_parser("shard-args", help="one shard's arguments, one a line")
     arguing.add_argument("--plan", type=Path, default=Path("mutants-plan"))
     arguing.add_argument("--shard", type=int, required=True)
@@ -1493,6 +1634,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     reporting.add_argument("--root", type=Path, default=Path())
     reporting.add_argument("--state-dir", type=Path, default=Path("mutants-state"))
     reporting.add_argument("--metadata", type=Path, help="`cargo metadata --no-deps` output")
+    reporting.add_argument("--kind", choices=sorted(KINDS), default=TESTS.name,
+                           help="the night: the tests' (default) or the spec gaps")  # fmt: skip
     reporting.add_argument("--file-issues", action="store_true")
     reporting.add_argument("--known", action="store_true", help="read the known keys anyway")
     reporting.add_argument("--dry-run-dir", type=Path, help="write the issues here, unfiled")
@@ -1502,7 +1645,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "shard-args":
         return shard_args(args)
     if args.command == "exclude-args":
-        print("".join(f"{arg}\n" for arg in exclusion_args(args.root)), end="")
+        chosen = selection_args(args.root) if args.select else exclusion_args(args.root)
+        print("".join(f"{arg}\n" for arg in chosen), end="")
         return 0
     return report(args)
 

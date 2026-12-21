@@ -633,39 +633,19 @@ pub fn recurrence_time_ok(text: &str) -> bool {
     patterns().0.is_match(text)
 }
 
-verus! {
-
-/// Whether `b` is a unit letter of an Exabeam duration: `m`, `h`, `d` or
-/// `w` ([`UNITS`]).
-pub open spec fn is_unit(b: u8) -> bool {
-    b == b'm' || b == b'h' || b == b'd' || b == b'w'
-}
-
-/// `value` as a positive count and one unit of `units`, nothing else: the
-/// count saturated at `u64::MAX`, and the unit.
-pub open spec fn duration_of(value: Seq<u8>, units: Seq<u8>) -> Option<(u64, u8)> {
-    if value.len() > 0 && is_unit(value.last()) && units.contains(value.last())
-        && positive_digits(value.drop_last()) {
-        Some((saturated(decimal(value.drop_last()) as int), value.last()))
-    } else {
-        None
-    }
-}
-
 /// Whether `bytes` hold `b`.
-fn has_byte(bytes: &[u8], b: u8) -> (r: bool)
-    ensures
-        r == bytes@.contains(b),
-{
+#[verus_spec(r => ensures r == bytes@.contains(b))]
+fn has_byte(bytes: &[u8], b: u8) -> bool {
     let mut i = 0;
-    while i < bytes.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             0 <= i <= bytes.len(),
             forall|j: int| 0 <= j < i ==> #[trigger] bytes@[j] != b,
         decreases bytes.len() - i,
-    {
+    ))]
+    while i < bytes.len() {
         if bytes[i] == b {
-            assert(bytes@[i as int] == b);
+            proof! { assert(bytes@[i as int] == b); }
             return true;
         }
         i += 1;
@@ -674,10 +654,8 @@ fn has_byte(bytes: &[u8], b: u8) -> (r: bool)
 }
 
 /// [`duration`] over bytes: `duration_of(value, units)`.
-fn duration_bytes(value: &[u8], units: &[u8]) -> (r: Option<(u64, u8)>)
-    ensures
-        r == duration_of(value@, units@),
-{
+#[verus_spec(r => ensures r == duration_of(value@, units@))]
+fn duration_bytes(value: &[u8], units: &[u8]) -> Option<(u64, u8)> {
     if value.is_empty() {
         return None;
     }
@@ -687,7 +665,7 @@ fn duration_bytes(value: &[u8], units: &[u8]) -> (r: Option<(u64, u8)>)
         return None;
     }
     let digits = &value[..last];
-    assert(digits@ == value@.drop_last());
+    proof! { assert(digits@ == value@.drop_last()); }
     let (count, _) = positive_count(digits)?;
     Some((count, unit))
 }
@@ -695,13 +673,14 @@ fn duration_bytes(value: &[u8], units: &[u8]) -> (r: Option<(u64, u8)>)
 /// `(number, unit letter)` of a duration whose unit is in `units`
 /// (`duration`): a positive whole number and one unit, no space (`30m`,
 /// `4h`, `1d`, `2w`). A number too large for 64 bits is `u64::MAX`.
-pub fn duration(value: &str, units: &str) -> (r: Option<(u64, char)>)
+#[verus_spec(r =>
     ensures
         (r is Some) == (duration_of(value.spec_bytes(), units.spec_bytes()) is Some),
         r is Some ==> r->Some_0.0 == duration_of(value.spec_bytes(), units.spec_bytes())->Some_0.0
             && r->Some_0.1 as u32 == duration_of(value.spec_bytes(), units.spec_bytes())->Some_0.1
             as u32,
-{
+)]
+pub fn duration(value: &str, units: &str) -> Option<(u64, char)> {
     let (count, unit) = duration_bytes(value.as_bytes(), units.as_bytes())?;
     let letter = if unit == b'm' {
         'm'
@@ -716,6 +695,7 @@ pub fn duration(value: &str, units: &str) -> (r: Option<(u64, char)>)
 }
 
 /// The units of a delay: minutes and hours.
+#[verus_verify]
 #[expect(
     clippy::byte_char_slices,
     reason = "Verus reads the bytes of an array literal, not of a byte string"
@@ -723,34 +703,19 @@ pub fn duration(value: &str, units: &str) -> (r: Option<(u64, char)>)
 const DELAY_UNITS: [u8; 2] = [b'm', b'h'];
 
 /// The units of a window: minutes, hours and days.
+#[verus_verify]
 #[expect(
     clippy::byte_char_slices,
     reason = "Verus reads the bytes of an array literal, not of a byte string"
 )]
 const WINDOW_UNITS: [u8; 3] = [b'm', b'h', b'd'];
 
-/// `value` as `<n>m` or `<n>h` (`n` a positive count), in minutes: the true
-/// value, or `u64::MAX` past it.
-pub open spec fn delay_of(value: Seq<u8>) -> Option<u64> {
-    if value.len() == 0 {
-        None
-    } else if value.last() == b'm' {
-        scaled(value.drop_last(), 1)
-    } else if value.last() == b'h' {
-        scaled(value.drop_last(), 60)
-    } else {
-        None
-    }
-}
-
 /// `delay` in minutes, or `None` when it is not a duration in `m` or `h`
 /// (`delay_minutes`).
-pub fn delay_minutes(value: &str) -> (r: Option<u64>)
-    ensures
-        r == delay_of(value.spec_bytes()),
-{
+#[verus_spec(r => ensures r == delay_of(value.spec_bytes()))]
+pub fn delay_minutes(value: &str) -> Option<u64> {
     let (number, unit) = duration_bytes(value.as_bytes(), &DELAY_UNITS)?;
-    proof {
+    proof! {
         lemma_scale(decimal(value.spec_bytes().drop_last()), 60);
         lemma_scale(decimal(value.spec_bytes().drop_last()), 1);
     }
@@ -761,27 +726,9 @@ pub fn delay_minutes(value: &str) -> (r: Option<u64>)
     })
 }
 
-/// `value` as `<n>m`, `<n>h` or `<n>d` (`n` a positive count), in minutes:
-/// the true value, or `u64::MAX` past it.
-pub open spec fn window_of(value: Seq<u8>) -> Option<u64> {
-    if value.len() == 0 {
-        None
-    } else if value.last() == b'm' {
-        scaled(value.drop_last(), 1)
-    } else if value.last() == b'h' {
-        scaled(value.drop_last(), 60)
-    } else if value.last() == b'd' {
-        scaled(value.drop_last(), 1440)
-    } else {
-        None
-    }
-}
-
 /// A window in minutes: a duration in `m`, `h` or `d`.
-fn window_minutes(value: &str) -> (r: Option<u64>)
-    ensures
-        r == window_of(value.spec_bytes()),
-{
+#[verus_spec(r => ensures r == window_of(value.spec_bytes()))]
+fn window_minutes(value: &str) -> Option<u64> {
     let (number, unit) = duration_bytes(value.as_bytes(), &WINDOW_UNITS)?;
     let factor: u64 = if unit == b'h' {
         60
@@ -790,13 +737,11 @@ fn window_minutes(value: &str) -> (r: Option<u64>)
     } else {
         1
     };
-    proof {
+    proof! {
         lemma_scale(decimal(value.spec_bytes().drop_last()), factor);
     }
     Some(number.saturating_mul(factor))
 }
-
-} // verus!
 
 /// A node's duration ([`duration`]), when it is a string.
 fn node_duration(node: Option<Node<'_>>, units: &str) -> Option<(u64, char)> {
@@ -1565,11 +1510,96 @@ pub fn ordered_minutes(sequences: crate::tree::Items<'_>) -> Option<u64> {
     Some(ordered(&windows))
 }
 
-verus! {
-
 /// Exabeam waits a minute before it evaluates the next ordered sequence, and
 /// an any-match sequence evaluates events for one minute.
+#[verus_verify]
 const STEP_MINUTES: u64 = 1;
+
+/// The minutes ordered sequences with these windows need
+/// (`ordered_minutes`): the sum of the windows and one minute between
+/// consecutive sequences, saturating at `u64::MAX`.
+#[verus_spec(r => ensures r == saturated(needed(windows@)))]
+fn ordered(windows: &[Option<u64>]) -> u64 {
+    let steps = (windows.len() as u64).saturating_sub(1);
+    let mut total = STEP_MINUTES * steps;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= windows.len(),
+            steps == (if windows.len() > 0 {
+                windows.len() - 1
+            } else {
+                0
+            }),
+            total == saturated(STEP_MINUTES * steps + sum(windows@.take(i as int))),
+        decreases windows.len() - i,
+    ))]
+    while i < windows.len() {
+        let minutes = match windows[i] {
+            Some(minutes) => minutes,
+            None => STEP_MINUTES,
+        };
+        proof! {
+            assert(windows@.take(i + 1).drop_last() == windows@.take(i as int));
+            lemma_sum_nonnegative(windows@.take(i as int));
+            lemma_add(STEP_MINUTES * steps + sum(windows@.take(i as int)), minutes);
+        }
+        total = total.saturating_add(minutes);
+        i += 1;
+    }
+    proof! { assert(windows@.take(windows.len() as int) == windows@); }
+    total
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// Whether `b` is a unit letter of an Exabeam duration: `m`, `h`, `d` or
+/// `w` ([`UNITS`]).
+pub open spec fn is_unit(b: u8) -> bool {
+    b == b'm' || b == b'h' || b == b'd' || b == b'w'
+}
+
+/// `value` as a positive count and one unit of `units`, nothing else: the
+/// count saturated at `u64::MAX`, and the unit.
+pub open spec fn duration_of(value: Seq<u8>, units: Seq<u8>) -> Option<(u64, u8)> {
+    if value.len() > 0 && is_unit(value.last()) && units.contains(value.last())
+        && positive_digits(value.drop_last()) {
+        Some((saturated(decimal(value.drop_last()) as int), value.last()))
+    } else {
+        None
+    }
+}
+
+/// `value` as `<n>m` or `<n>h` (`n` a positive count), in minutes: the true
+/// value, or `u64::MAX` past it.
+pub open spec fn delay_of(value: Seq<u8>) -> Option<u64> {
+    if value.len() == 0 {
+        None
+    } else if value.last() == b'm' {
+        scaled(value.drop_last(), 1)
+    } else if value.last() == b'h' {
+        scaled(value.drop_last(), 60)
+    } else {
+        None
+    }
+}
+
+/// `value` as `<n>m`, `<n>h` or `<n>d` (`n` a positive count), in minutes:
+/// the true value, or `u64::MAX` past it.
+pub open spec fn window_of(value: Seq<u8>) -> Option<u64> {
+    if value.len() == 0 {
+        None
+    } else if value.last() == b'm' {
+        scaled(value.drop_last(), 1)
+    } else if value.last() == b'h' {
+        scaled(value.drop_last(), 60)
+    } else if value.last() == b'd' {
+        scaled(value.drop_last(), 1440)
+    } else {
+        None
+    }
+}
 
 /// A sequence's window in minutes: its `threshold.within`, or one minute for
 /// an any-match sequence (`None`).
@@ -1673,43 +1703,6 @@ proof fn lemma_monotone_in_the_steps(windows: Seq<Option<u64>>, w: Option<u64>)
     assert(windows.push(w).drop_last() == windows);
     lemma_sum_nonnegative(windows);
     lemma_saturated_monotone(needed(windows), needed(windows.push(w)));
-}
-
-/// The minutes ordered sequences with these windows need
-/// (`ordered_minutes`): the sum of the windows and one minute between
-/// consecutive sequences, saturating at `u64::MAX`.
-fn ordered(windows: &[Option<u64>]) -> (r: u64)
-    ensures
-        r == saturated(needed(windows@)),
-{
-    let steps = (windows.len() as u64).saturating_sub(1);
-    let mut total = STEP_MINUTES * steps;
-    let mut i = 0;
-    while i < windows.len()
-        invariant
-            0 <= i <= windows.len(),
-            steps == (if windows.len() > 0 {
-                windows.len() - 1
-            } else {
-                0
-            }),
-            total == saturated(STEP_MINUTES * steps + sum(windows@.take(i as int))),
-        decreases windows.len() - i,
-    {
-        let minutes = match windows[i] {
-            Some(minutes) => minutes,
-            None => STEP_MINUTES,
-        };
-        proof {
-            assert(windows@.take(i + 1).drop_last() == windows@.take(i as int));
-            lemma_sum_nonnegative(windows@.take(i as int));
-            lemma_add(STEP_MINUTES * steps + sum(windows@.take(i as int)), minutes);
-        }
-        total = total.saturating_add(minutes);
-        i += 1;
-    }
-    assert(windows@.take(windows.len() as int) == windows@);
-    total
 }
 
 } // verus!

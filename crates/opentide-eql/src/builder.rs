@@ -86,8 +86,6 @@ pub(crate) fn check_string(node: &ast::String, source: &str, out: &mut Vec<Diagn
     }
 }
 
-verus! {
-
 /// Where the character the `\` at byte `i` of `t` escapes ends: past its last
 /// byte, read from its lead byte; `t`'s length when byte `i` is not a `\` before
 /// the last byte.
@@ -95,21 +93,22 @@ verus! {
 /// Proved (#2670): on a char boundary of `t` and inside it, past the escaped
 /// character's first byte, so a span that ends there never splits a
 /// character (`opentide_spec::lemma_char_end`).
-pub(crate) fn escaped_end(t: &str, i: usize) -> (r: usize)
+#[verus_spec(r =>
     ensures
         r <= t.spec_bytes().len(),
         vstd::utf8::is_char_boundary(t.spec_bytes(), r as int),
         i + 1 < t.spec_bytes().len() && t.spec_bytes()[i as int] == 92u8 ==> i + 1 < r,
-{
+)]
+pub(crate) fn escaped_end(t: &str, i: usize) -> usize {
     let b = t.as_bytes();
-    proof {
+    proof! {
         vstd::utf8::encode_utf8_valid_utf8(t@);
         vstd::utf8::is_char_boundary_start_end_of_seq(b@);
     }
     if i >= b.len() || i + 1 >= b.len() || b[i] != b'\\' {
         return b.len();
     }
-    proof {
+    proof! {
         // A `\` is no continuation byte: it starts a one-byte character.
         vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(b@, i as int);
         opentide_spec::lemma_char_end(b@, i as int);
@@ -127,6 +126,388 @@ pub(crate) fn escaped_end(t: &str, i: usize) -> (r: usize)
     };
     i + 1 + width
 }
+
+/// An invalid escape in an EQL string.
+#[verus_verify]
+pub(crate) enum BadEscape {
+    /// A `\` (at this byte) that starts no escape the lexer takes.
+    Escape(usize),
+    /// A `\u{h}` (its `\` and its `}`) whose `h` names no Unicode character.
+    NotAChar(usize, usize),
+}
+
+/// Whether `\` escapes `b` alone.
+#[verus_spec(r => ensures r == simple(b))]
+fn is_simple(b: u8) -> bool {
+    b == b'b'
+        || b == b't'
+        || b == b'n'
+        || b == b'f'
+        || b == b'r'
+        || b == b'"'
+        || b == b'\''
+        || b == b'\\'
+}
+
+/// A hex digit's value, or `None`.
+#[verus_spec(r =>
+    ensures
+        r is Some <==> is_hex(b),
+        r matches Some(digit) ==> digit as nat == hex_digit(b) && digit < 16,
+)]
+fn hex(b: u8) -> Option<u32> {
+    match b {
+        b'0'..=b'9' => Some(u32::from(b - b'0')),
+        b'A'..=b'F' => Some(u32::from(b - b'A') + 10),
+        b'a'..=b'f' => Some(u32::from(b - b'a') + 10),
+        _ => None,
+    }
+}
+
+/// The `}` of the `\u{h}` escape whose `\` is at byte `at` of `token`, and
+/// the character it stands for; `None` when it does not have that form or
+/// `h` names no Unicode character.
+///
+/// Proved (#2670): `Some` exactly for the escapes `first_bad` accepts, with
+/// the character whose value is `h` read as hex: the decoder and the check
+/// read one escape alike.
+#[verus_spec(r =>
+    ensures
+        r is Some <==> (at + 1 < token@.len() && digits_ok(token@, at as int) && is_char_value(
+            hex_value(token@.subrange(at + 3, brace(token@, at + 3)->Some_0)),
+        )),
+        r matches Some((close, c)) ==> brace(token@, at + 3) == Some(close as int) && c as u32
+            as nat == hex_value(token@.subrange(at + 3, close as int)),
+)]
+pub(crate) fn unicode_escape(token: &[u8], at: usize) -> Option<(usize, char)> {
+    if at >= token.len() || token.len() - at < 2 {
+        return None;
+    }
+    match unicode_digits(token, at) {
+        Some((close, value)) => match value {
+            0..=0xD7FF | 0xE000..=0x0010_FFFF => {
+                Some((close, char::from_u32(value).unwrap_or('\u{FFFD}')))
+            }
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+/// The `}` and the value of the `\u{h}` escape whose `\` is at `at`; `None`
+/// when it does not have that form.
+#[expect(
+    clippy::question_mark,
+    reason = "the proof block sits in the else branch of the `let`"
+)]
+#[verus_spec(r =>
+    requires
+        at + 1 < token@.len(),
+    ensures
+        r is Some <==> digits_ok(token@, at as int),
+        r matches Some((close, value)) ==> brace(token@, at + 3) == Some(close as int) && value
+            as nat == hex_value(token@.subrange(at + 3, close as int)),
+)]
+fn unicode_digits(token: &[u8], at: usize) -> Option<(usize, u32)> {
+    let len = token.len();
+    if at + 2 >= len || token[at + 2] != b'{' {
+        return None;
+    }
+    let start = at + 3;
+    let mut close = start;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == token@.len(),
+            start <= close <= len,
+            brace(token@, start as int) == brace(token@, close as int),
+        decreases len - close,
+    ))]
+    while close < len && token[close] != b'}' {
+        close += 1;
+    }
+    if close >= len {
+        proof! {
+            assert(brace(token@, close as int) is None);
+        }
+        return None;
+    }
+    proof! {
+        assert(brace(token@, close as int) == Some(close as int));
+    }
+    if close - start < 2 || close - start > 8 {
+        return None;
+    }
+    let mut value: u32 = 0;
+    let mut pos = start;
+    proof! {
+        assert(token@.subrange(start as int, start as int) =~= Seq::<u8>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == token@.len(),
+            start == at + 3,
+            start <= pos <= close < len,
+            close - start <= 8,
+            brace(token@, start as int) == Some(close as int),
+            forall|m: int| start <= m < pos ==> #[trigger] is_hex(token@[m]),
+            value as nat == hex_value(token@.subrange(start as int, pos as int)),
+            value < pow16((pos - start) as nat),
+        decreases close - pos,
+    ))]
+    while pos < close {
+        let Some(digit) = hex(token[pos]) else {
+            proof! {
+                assert(!is_hex(token@[pos as int]));
+            }
+            return None;
+        };
+        proof! {
+            assert(token@.subrange(start as int, pos + 1).drop_last() =~= token@.subrange(
+                start as int,
+                pos as int,
+            ));
+            assert(pow16((pos + 1 - start) as nat) == 16 * pow16((pos - start) as nat));
+            lemma_pow16_bound((pos - start) as nat);
+        }
+        value = value * 16 + digit;
+        pos += 1;
+    }
+    Some((close, value))
+}
+
+/// Where the first invalid escape of a `"…"` EQL token is, and which.
+///
+/// Proved (#2670): [`first_bad`] from byte 1, the one reading that both
+/// [`check_string`] and `regex::string_value` take.
+#[verus_spec(r =>
+    ensures
+        match r {
+            None => first_bad(t@, 1) is None,
+            Some(BadEscape::Escape(i)) => first_bad(t@, 1) == Some((i as int, None::<int>)),
+            Some(BadEscape::NotAChar(i, c)) => first_bad(t@, 1) == Some((i as int, Some(c as int))),
+        },
+)]
+pub(crate) fn bad_escape(t: &[u8]) -> Option<BadEscape> {
+    let len = t.len();
+    let mut i = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == t@.len(),
+            1 <= i,
+            first_bad(t@, 1) == first_bad(t@, i as int),
+        decreases len - i,
+    ))]
+    while i < len && len - i > 1 {
+        if t[i] == b'\\' {
+            let next = t[i + 1];
+            if is_simple(next) {
+                i += 2;
+            } else if next == b'u' {
+                match unicode_digits(t, i) {
+                    Some((c, v)) => {
+                        if v < 0xD800 || matches!(v, 0xE000..=0x0010_FFFF) {
+                            i += 2;
+                        } else {
+                            return Some(BadEscape::NotAChar(i, c));
+                        }
+                    }
+                    None => {
+                        return Some(BadEscape::Escape(i));
+                    }
+                }
+            } else {
+                return Some(BadEscape::Escape(i));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// `raw`'s bytes from `from` to `to`, for a `from` on a char boundary and an
+/// ASCII byte at `to`: `str::split_at` twice, at two char boundaries.
+#[verus_spec(r =>
+    requires
+        from <= to < raw.spec_bytes().len(),
+        vstd::utf8::is_char_boundary(raw.spec_bytes(), from as int),
+        raw.spec_bytes()[to as int] < 0x80u8,
+    ensures
+        r.spec_bytes() == raw.spec_bytes().subrange(from as int, to as int),
+)]
+fn plain_run(raw: &str, from: usize, to: usize) -> &str {
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(raw@);
+        vstd::utf8::valid_utf8_split(raw.spec_bytes(), from as int);
+    }
+    let tail = raw.split_at(from).1;
+    proof! {
+        let ghost b = raw.spec_bytes();
+        assert(tail.spec_bytes()[(to - from) as int] == b[to as int]);
+        vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(
+            tail.spec_bytes(),
+            (to - from) as int,
+        );
+    }
+    let r = tail.split_at(to - from).0;
+    proof! {
+        assert(r.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
+    }
+    r
+}
+
+/// The character a `\` before `b` stands for.
+#[verus_spec(c => requires simple(b), ensures c as u32 == named(b) as u32)]
+fn named_char(b: u8) -> char {
+    match b {
+        b'b' => '\u{8}',
+        b't' => '\t',
+        b'n' => '\n',
+        b'f' => '\u{c}',
+        b'r' => '\r',
+        b'"' => '"',
+        b'\'' => '\'',
+        _ => '\\',
+    }
+}
+
+/// The value of a `"…"` EQL token (its quotes included), each escape
+/// decoded as Elasticsearch's lexer reads it; `None` for any other text.
+///
+/// Proved (#2927): no panic; `Some` exactly when the token is quoted and
+/// `value_from` from byte 1 is, with its bytes. By `lemma_value_check` that
+/// is exactly when `first_bad` finds no invalid escape and no escape takes
+/// the closing quote (`lands`; not proved here: the lexer's guarantee that
+/// every token it closes lands): the value and the check's finding come
+/// from one reading. Plain text between escapes
+/// is copied as the token's own bytes, in one `push_str` per run.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the proof blocks between the steps are most of it (#2927)"
+)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(s) ==> quoted(raw.spec_bytes()) && value_from(raw.spec_bytes(), 1) == Some(
+            vstd::utf8::encode_utf8(s@),
+        ),
+        r is None ==> !quoted(raw.spec_bytes()) || value_from(raw.spec_bytes(), 1) is None,
+)]
+pub(crate) fn quoted_value(raw: &str) -> Option<String> {
+    let t = raw.as_bytes();
+    let len = t.len();
+    if len < 2 || t[0] != b'"' || t[len - 1] != b'"' {
+        return None;
+    }
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(raw@);
+        opentide_spec::lemma_ascii_char(t@, 0);
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
+        assert(t@.subrange(1, 1) =~= Seq::<u8>::empty());
+    }
+    let mut out = String::with_capacity(len);
+    let mut i: usize = 1;
+    let mut run: usize = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t@ == raw.spec_bytes(),
+            len == t@.len(),
+            quoted(t@),
+            vstd::utf8::valid_utf8(t@),
+            1 <= run <= i <= len,
+            vstd::utf8::is_char_boundary(t@, run as int),
+            value_from(t@, 1) == after(
+                vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i as int),
+                value_from(t@, i as int),
+            ),
+        decreases len - i,
+    ))]
+    while i < len - 1 {
+        proof_decl! { let ghost before = out@; }
+        if t[i] == b'\\' {
+            let plain = plain_run(raw, run, i);
+            out.push_str(plain);
+            proof! {
+                vstd::utf8::encode_utf8_concat(before, plain@);
+                assert(out@ == before + plain@);
+                assert(plain.spec_bytes() == t@.subrange(run as int, i as int));
+            }
+            proof_decl! { let ghost flushed = out@; }
+            let next = t[i + 1];
+            if is_simple(next) {
+                let c = named_char(next);
+                out.push(c);
+                proof! {
+                    vstd::utf8::encode_utf8_push(flushed, c);
+                    opentide_spec::lemma_encode_scalar(c);
+                    assert(vstd::utf8::encode_scalar(c as u32) =~= seq![named(next)]);
+                    opentide_spec::lemma_ascii_char(t@, i + 1);
+                    assert(t@.subrange(i + 2, i + 2) =~= Seq::<u8>::empty());
+                    assert(vstd::utf8::encode_utf8(out@) + Seq::<u8>::empty() =~= vstd::utf8::encode_utf8(out@));
+                    lemma_after_after(
+                        vstd::utf8::encode_utf8(flushed),
+                        seq![named(next)],
+                        value_from(t@, i + 2),
+                    );
+                }
+                i += 2;
+            } else if next == b'u' {
+                match unicode_escape(t, i) {
+                    Some((close, c)) => {
+                        out.push(c);
+                        proof! {
+                            lemma_brace(t@, i + 3);
+                            vstd::utf8::encode_utf8_push(flushed, c);
+                            opentide_spec::lemma_ascii_char(t@, close as int);
+                            assert(t@.subrange(close + 1, close + 1) =~= Seq::<u8>::empty());
+                            assert(vstd::utf8::encode_utf8(out@) + Seq::<u8>::empty() =~= vstd::utf8::encode_utf8(out@));
+                            lemma_after_after(
+                                vstd::utf8::encode_utf8(flushed),
+                                vstd::utf8::encode_scalar(c as u32),
+                                value_from(t@, close + 1),
+                            );
+                        }
+                        i = close + 1;
+                    }
+                    None => {
+                        return None;
+                    }
+                }
+            } else {
+                return None;
+            }
+            run = i;
+        } else {
+            proof! {
+                lemma_after_after(
+                    vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i as int),
+                    seq![t@[i as int]],
+                    value_from(t@, i + 1),
+                );
+                assert(vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i + 1) =~= (
+                vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i as int)) + seq![
+                    t@[i as int],
+                ]);
+            }
+            i += 1;
+        }
+    }
+    if i != len - 1 {
+        return None;
+    }
+    proof_decl! { let ghost before = out@; }
+    let plain = plain_run(raw, run, len - 1);
+    out.push_str(plain);
+    proof! {
+        vstd::utf8::encode_utf8_concat(before, plain@);
+        assert(plain.spec_bytes() == t@.subrange(run as int, len - 1));
+        assert(vstd::utf8::encode_utf8(before) + t@.subrange(run as int, len - 1) + Seq::<u8>::empty()
+            =~= vstd::utf8::encode_utf8(out@));
+    }
+    Some(out)
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The bytes `\` escapes alone in a `"…"` EQL string: `b t n f r " ' \`.
 pub(crate) open spec fn simple(b: u8) -> bool {
@@ -221,142 +602,6 @@ pub(crate) open spec fn first_bad(t: Seq<u8>, i: int) -> Option<(int, Option<int
     }
 }
 
-/// An invalid escape in an EQL string.
-pub(crate) enum BadEscape {
-    /// A `\` (at this byte) that starts no escape the lexer takes.
-    Escape(usize),
-    /// A `\u{h}` (its `\` and its `}`) whose `h` names no Unicode character.
-    NotAChar(usize, usize),
-}
-
-/// Whether `\` escapes `b` alone.
-fn is_simple(b: u8) -> (r: bool)
-    ensures
-        r == simple(b),
-{
-    b == b'b' || b == b't' || b == b'n' || b == b'f' || b == b'r' || b == b'"' || b == b'\''
-        || b == b'\\'
-}
-
-/// A hex digit's value, or `None`.
-fn hex(b: u8) -> (r: Option<u32>)
-    ensures
-        r is Some <==> is_hex(b),
-        r matches Some(digit) ==> digit as nat == hex_digit(b) && digit < 16,
-{
-    match b {
-        b'0'..=b'9' => Some(u32::from(b - b'0')),
-        b'A'..=b'F' => Some(u32::from(b - b'A') + 10),
-        b'a'..=b'f' => Some(u32::from(b - b'a') + 10),
-        _ => None,
-    }
-}
-
-/// The `}` of the `\u{h}` escape whose `\` is at byte `at` of `token`, and
-/// the character it stands for; `None` when it does not have that form or
-/// `h` names no Unicode character.
-///
-/// Proved (#2670): `Some` exactly for the escapes `first_bad` accepts, with
-/// the character whose value is `h` read as hex: the decoder and the check
-/// read one escape alike.
-pub(crate) fn unicode_escape(token: &[u8], at: usize) -> (r: Option<(usize, char)>)
-    ensures
-        r is Some <==> (at + 1 < token@.len() && digits_ok(token@, at as int) && is_char_value(
-            hex_value(token@.subrange(at + 3, brace(token@, at + 3)->Some_0)),
-        )),
-        r matches Some((close, c)) ==> brace(token@, at + 3) == Some(close as int) && c as u32
-            as nat == hex_value(token@.subrange(at + 3, close as int)),
-{
-    if at >= token.len() || token.len() - at < 2 {
-        return None;
-    }
-    match unicode_digits(token, at) {
-        Some((close, value)) => {
-            match value {
-                0..=0xD7FF | 0xE000..=0x0010_FFFF => {
-                    Some((close, char::from_u32(value).unwrap_or('\u{FFFD}')))
-                },
-                _ => None,
-            }
-        },
-        None => None,
-    }
-}
-
-/// The `}` and the value of the `\u{h}` escape whose `\` is at `at`; `None`
-/// when it does not have that form.
-fn unicode_digits(token: &[u8], at: usize) -> (r: Option<(usize, u32)>)
-    requires
-        at + 1 < token@.len(),
-    ensures
-        r is Some <==> digits_ok(token@, at as int),
-        r matches Some((close, value)) ==> brace(token@, at + 3) == Some(close as int) && value
-            as nat == hex_value(token@.subrange(at + 3, close as int)),
-{
-    let len = token.len();
-    if at + 2 >= len || token[at + 2] != b'{' {
-        return None;
-    }
-    let start = at + 3;
-    let mut close = start;
-    while close < len && token[close] != b'}'
-        invariant
-            len == token@.len(),
-            start <= close <= len,
-            brace(token@, start as int) == brace(token@, close as int),
-        decreases len - close,
-    {
-        close += 1;
-    }
-    if close >= len {
-        proof {
-            assert(brace(token@, close as int) is None);
-        }
-        return None;
-    }
-    proof {
-        assert(brace(token@, close as int) == Some(close as int));
-    }
-    if close - start < 2 || close - start > 8 {
-        return None;
-    }
-    let mut value: u32 = 0;
-    let mut pos = start;
-    proof {
-        assert(token@.subrange(start as int, start as int) =~= Seq::<u8>::empty());
-    }
-    while pos < close
-        invariant
-            len == token@.len(),
-            start == at + 3,
-            start <= pos <= close < len,
-            close - start <= 8,
-            brace(token@, start as int) == Some(close as int),
-            forall|m: int| start <= m < pos ==> #[trigger] is_hex(token@[m]),
-            value as nat == hex_value(token@.subrange(start as int, pos as int)),
-            value < pow16((pos - start) as nat),
-        decreases close - pos,
-    {
-        let Some(digit) = hex(token[pos]) else {
-            proof {
-                assert(!is_hex(token@[pos as int]));
-            }
-            return None;
-        };
-        proof {
-            assert(token@.subrange(start as int, pos + 1).drop_last() =~= token@.subrange(
-                start as int,
-                pos as int,
-            ));
-            assert(pow16((pos + 1 - start) as nat) == 16 * pow16((pos - start) as nat));
-            lemma_pow16_bound((pos - start) as nat);
-        }
-        value = value * 16 + digit;
-        pos += 1;
-    }
-    Some((close, value))
-}
-
 /// `16` to at most seven is at most `16^7`.
 proof fn lemma_pow16_bound(n: nat)
     requires
@@ -375,54 +620,6 @@ proof fn lemma_pow16_bound(n: nat)
     } else if n == 6 {
     } else {
     }
-}
-
-/// Where the first invalid escape of a `"…"` EQL token is, and which.
-///
-/// Proved (#2670): [`first_bad`] from byte 1, the one reading that both
-/// [`check_string`] and `regex::string_value` take.
-pub(crate) fn bad_escape(t: &[u8]) -> (r: Option<BadEscape>)
-    ensures
-        match r {
-            None => first_bad(t@, 1) is None,
-            Some(BadEscape::Escape(i)) => first_bad(t@, 1) == Some((i as int, None::<int>)),
-            Some(BadEscape::NotAChar(i, c)) => first_bad(t@, 1) == Some((i as int, Some(c as int))),
-        },
-{
-    let len = t.len();
-    let mut i = 1;
-    while i < len && len - i > 1
-        invariant
-            len == t@.len(),
-            1 <= i,
-            first_bad(t@, 1) == first_bad(t@, i as int),
-        decreases len - i,
-    {
-        if t[i] == b'\\' {
-            let next = t[i + 1];
-            if is_simple(next) {
-                i += 2;
-            } else if next == b'u' {
-                match unicode_digits(t, i) {
-                    Some((c, v)) => {
-                        if v < 0xD800 || matches!(v, 0xE000..=0x0010_FFFF) {
-                            i += 2;
-                        } else {
-                            return Some(BadEscape::NotAChar(i, c));
-                        }
-                    },
-                    None => {
-                        return Some(BadEscape::Escape(i));
-                    },
-                }
-            } else {
-                return Some(BadEscape::Escape(i));
-            }
-        } else {
-            i += 1;
-        }
-    }
-    None
 }
 
 /// The byte a `\` before `b` stands for in a `"…"` EQL string, for the `b`
@@ -527,36 +724,6 @@ proof fn lands_decreases(t: Seq<u8>, i: int) {
     lemma_brace(t, i + 3);
 }
 
-/// `raw`'s bytes from `from` to `to`, for a `from` on a char boundary and an
-/// ASCII byte at `to`: `str::split_at` twice, at two char boundaries.
-fn plain_run(raw: &str, from: usize, to: usize) -> (r: &str)
-    requires
-        from <= to < raw.spec_bytes().len(),
-        vstd::utf8::is_char_boundary(raw.spec_bytes(), from as int),
-        raw.spec_bytes()[to as int] < 0x80u8,
-    ensures
-        r.spec_bytes() == raw.spec_bytes().subrange(from as int, to as int),
-{
-    proof {
-        vstd::utf8::encode_utf8_valid_utf8(raw@);
-        vstd::utf8::valid_utf8_split(raw.spec_bytes(), from as int);
-    }
-    let tail = raw.split_at(from).1;
-    proof {
-        let ghost b = raw.spec_bytes();
-        assert(tail.spec_bytes()[(to - from) as int] == b[to as int]);
-        vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(
-            tail.spec_bytes(),
-            (to - from) as int,
-        );
-    }
-    let r = tail.split_at(to - from).0;
-    proof {
-        assert(r.spec_bytes() =~= raw.spec_bytes().subrange(from as int, to as int));
-    }
-    r
-}
-
 /// No `\` from `a` to `b`: `first_bad` reads on from `b`.
 proof fn lemma_first_bad_skip(t: Seq<u8>, a: int, b: int)
     requires
@@ -615,155 +782,6 @@ proof fn lemma_after_after(a: Seq<u8>, b: Seq<u8>, o: Option<Seq<u8>>)
 /// Whether `t` is a `"…"` token: two bytes at least, a `"` at each end.
 pub(crate) open spec fn quoted(t: Seq<u8>) -> bool {
     t.len() >= 2 && t[0] == 34u8 && t[t.len() - 1] == 34u8
-}
-
-/// The character a `\` before `b` stands for.
-fn named_char(b: u8) -> (c: char)
-    requires
-        simple(b),
-    ensures
-        c as u32 == named(b) as u32,
-{
-    match b {
-        b'b' => '\u{8}',
-        b't' => '\t',
-        b'n' => '\n',
-        b'f' => '\u{c}',
-        b'r' => '\r',
-        b'"' => '"',
-        b'\'' => '\'',
-        _ => '\\',
-    }
-}
-
-/// The value of a `"…"` EQL token (its quotes included), each escape
-/// decoded as Elasticsearch's lexer reads it; `None` for any other text.
-///
-/// Proved (#2927): no panic; `Some` exactly when the token is quoted and
-/// `value_from` from byte 1 is, with its bytes. By `lemma_value_check` that
-/// is exactly when `first_bad` finds no invalid escape and no escape takes
-/// the closing quote (`lands`; not proved here: the lexer's guarantee that
-/// every token it closes lands): the value and the check's finding come
-/// from one reading. Plain text between escapes
-/// is copied as the token's own bytes, in one `push_str` per run.
-#[expect(clippy::too_many_lines, reason = "the proof blocks between the steps are most of it (#2927)")]
-pub(crate) fn quoted_value(raw: &str) -> (r: Option<String>)
-    ensures
-        r matches Some(s) ==> quoted(raw.spec_bytes()) && value_from(raw.spec_bytes(), 1) == Some(
-            vstd::utf8::encode_utf8(s@),
-        ),
-        r is None ==> !quoted(raw.spec_bytes()) || value_from(raw.spec_bytes(), 1) is None,
-{
-    let t = raw.as_bytes();
-    let len = t.len();
-    if len < 2 || t[0] != b'"' || t[len - 1] != b'"' {
-        return None;
-    }
-    proof {
-        vstd::utf8::encode_utf8_valid_utf8(raw@);
-        opentide_spec::lemma_ascii_char(t@, 0);
-        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()) =~= Seq::<u8>::empty());
-        assert(t@.subrange(1, 1) =~= Seq::<u8>::empty());
-    }
-    let mut out = String::with_capacity(len);
-    let mut i: usize = 1;
-    let mut run: usize = 1;
-    while i < len - 1
-        invariant
-            t@ == raw.spec_bytes(),
-            len == t@.len(),
-            quoted(t@),
-            vstd::utf8::valid_utf8(t@),
-            1 <= run <= i <= len,
-            vstd::utf8::is_char_boundary(t@, run as int),
-            value_from(t@, 1) == after(
-                vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i as int),
-                value_from(t@, i as int),
-            ),
-        decreases len - i,
-    {
-        let ghost before = out@;
-        if t[i] == b'\\' {
-            let plain = plain_run(raw, run, i);
-            out.push_str(plain);
-            proof {
-                vstd::utf8::encode_utf8_concat(before, plain@);
-                assert(out@ == before + plain@);
-                assert(plain.spec_bytes() == t@.subrange(run as int, i as int));
-            }
-            let ghost flushed = out@;
-            let next = t[i + 1];
-            if is_simple(next) {
-                let c = named_char(next);
-                out.push(c);
-                proof {
-                    vstd::utf8::encode_utf8_push(flushed, c);
-                    opentide_spec::lemma_encode_scalar(c);
-                    assert(vstd::utf8::encode_scalar(c as u32) =~= seq![named(next)]);
-                    opentide_spec::lemma_ascii_char(t@, i + 1);
-                    assert(t@.subrange(i + 2, i + 2) =~= Seq::<u8>::empty());
-                    assert(vstd::utf8::encode_utf8(out@) + Seq::<u8>::empty() =~= vstd::utf8::encode_utf8(out@));
-                    lemma_after_after(
-                        vstd::utf8::encode_utf8(flushed),
-                        seq![named(next)],
-                        value_from(t@, i + 2),
-                    );
-                }
-                i += 2;
-            } else if next == b'u' {
-                match unicode_escape(t, i) {
-                    Some((close, c)) => {
-                        out.push(c);
-                        proof {
-                            lemma_brace(t@, i + 3);
-                            vstd::utf8::encode_utf8_push(flushed, c);
-                            opentide_spec::lemma_ascii_char(t@, close as int);
-                            assert(t@.subrange(close + 1, close + 1) =~= Seq::<u8>::empty());
-                            assert(vstd::utf8::encode_utf8(out@) + Seq::<u8>::empty() =~= vstd::utf8::encode_utf8(out@));
-                            lemma_after_after(
-                                vstd::utf8::encode_utf8(flushed),
-                                vstd::utf8::encode_scalar(c as u32),
-                                value_from(t@, close + 1),
-                            );
-                        }
-                        i = close + 1;
-                    },
-                    None => {
-                        return None;
-                    },
-                }
-            } else {
-                return None;
-            }
-            run = i;
-        } else {
-            proof {
-                lemma_after_after(
-                    vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i as int),
-                    seq![t@[i as int]],
-                    value_from(t@, i + 1),
-                );
-                assert(vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i + 1) =~= (
-                vstd::utf8::encode_utf8(out@) + t@.subrange(run as int, i as int)) + seq![
-                    t@[i as int],
-                ]);
-            }
-            i += 1;
-        }
-    }
-    if i != len - 1 {
-        return None;
-    }
-    let ghost before = out@;
-    let plain = plain_run(raw, run, len - 1);
-    out.push_str(plain);
-    proof {
-        vstd::utf8::encode_utf8_concat(before, plain@);
-        assert(plain.spec_bytes() == t@.subrange(run as int, len - 1));
-        assert(vstd::utf8::encode_utf8(before) + t@.subrange(run as int, len - 1) + Seq::<u8>::empty()
-            =~= vstd::utf8::encode_utf8(out@));
-    }
-    Some(out)
 }
 
 /// The escapes of a `"…"` EQL string that a backslash and one character

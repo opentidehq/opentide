@@ -26,14 +26,11 @@ use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 use vstd::prelude::*;
 
-verus! {
-
 /// The parser's input: `source`'s lexemes, which tile it (`lex`'s `ensures`).
+#[verus_verify]
 fn input(source: &str, grammar: Grammar) -> Input<'_> {
     Input::new(source, lex(source), grammar)
 }
-
-} // verus!
 
 /// Nesting deeper than this is one error. libsinsp's own limit is 100
 /// frames of its descent ([`LIBSINSP_MAX_DEPTH`], a [`Refusal`]); the floor

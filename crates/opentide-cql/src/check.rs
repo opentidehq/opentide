@@ -23,25 +23,6 @@ use vstd::string::StringSliceAdditionalSpecFns;
 /// Regex flags CQL accepts (`d` dot-all, `g`, `i`, `m`, `F` regex engine v2).
 pub const REGEX_FLAGS: &str = "dgimF";
 
-verus! {
-
-/// The bytes a `\` takes in a string without a warning: the escapes
-/// CrowdStrike documents, `\"`, `\\`, `\n` (the grammar subset), `\t` and
-/// `\uXXXX` (createEvents()), and `\xHH`, which the stripAnsiCodes() example
-/// relies on (`"\x1b[93;41mColor"` becomes `Color`); and a line break, which
-/// a backslash may end a line of a string that spans lines with.
-pub(crate) open spec fn escape_ok(c: u8) -> bool {
-    c == 0x22u8 || c == 0x5cu8 || c == 0x6eu8 || c == 0x74u8 || c == 0x75u8 || c == 0x78u8
-        || c == 0x0au8 || c == 0x0du8
-}
-
-/// The escape `string` warns about at byte `i` of a string's text: a `\`
-/// that starts an escape (`opentide_spec::starts_escape`, the escapes read
-/// as pairs from the start), with a byte after it that `escape_ok` refuses.
-pub(crate) open spec fn bad_escape_at(b: Seq<u8>, i: int) -> bool {
-    starts_escape(b, i) && i + 1 < b.len() && !escape_ok(b[i + 1])
-}
-
 /// Every escape `string` warns about in a string's text `raw`, in order: the
 /// `\`'s byte and the end of the character after it.
 ///
@@ -52,10 +33,10 @@ pub(crate) open spec fn bad_escape_at(b: Seq<u8>, i: int) -> bool {
 /// character; every such `i` is there, each once. One pass; no index is out
 /// of bounds.
 #[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus expands a proof block to a statement"
+    clippy::needless_else,
+    reason = "the proof block in the empty branch is the proof of that branch"
 )]
-pub(crate) fn bad_escapes(raw: &str) -> (r: Vec<(usize, usize)>)
+#[verus_spec(r =>
     ensures
         forall|k: int|
             0 <= k < r@.len() ==> {
@@ -72,16 +53,17 @@ pub(crate) fn bad_escapes(raw: &str) -> (r: Vec<(usize, usize)>)
         forall|j: int|
             bad_escape_at(raw.spec_bytes(), j) ==> exists|k: int|
                 0 <= k < r@.len() && (#[trigger] r@[k]).0 == j,
-{
+)]
+pub(crate) fn bad_escapes(raw: &str) -> Vec<(usize, usize)> {
     let b = raw.as_bytes();
-    proof {
+    proof! {
         vstd::utf8::encode_utf8_valid_utf8(raw@);
     }
     let mut r: Vec<(usize, usize)> = Vec::new();
     let mut i: usize = 0;
     // Whether byte `i` is escaped: an odd run of backslashes before it.
     let mut odd = false;
-    while i < b.len()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             b@ == raw.spec_bytes(),
             vstd::utf8::valid_utf8(b@),
@@ -104,10 +86,11 @@ pub(crate) fn bad_escapes(raw: &str) -> (r: Vec<(usize, usize)>)
                 0 <= j < i && bad_escape_at(b@, j) ==> exists|k: int|
                     0 <= k < r@.len() && (#[trigger] r@[k]).0 == j,
         decreases b@.len() - i,
-    {
+    ))]
+    while i < b.len() {
         let slash = b[i] == b'\\';
         if slash && !odd && b.len() - i >= 2 && !is_escape_ok(b[i + 1]) {
-            proof {
+            proof! {
                 opentide_spec::lemma_ascii_char(b@, i as int);
                 opentide_spec::lemma_char_end(b@, i + 1);
             }
@@ -121,9 +104,9 @@ pub(crate) fn bad_escapes(raw: &str) -> (r: Vec<(usize, usize)>)
             } else {
                 4
             };
-            let ghost prev = r@;
+            proof_decl! { let ghost prev = r@; }
             r.push((i, i + 1 + width));
-            proof {
+            proof! {
                 assert(r@[prev.len() as int] == (i, (i + 1 + width) as usize));
                 assert forall|j: int| 0 <= j <= i && bad_escape_at(b@, j) implies exists|k: int|
                     0 <= k < r@.len() && (#[trigger] r@[k]).0 == j by {
@@ -136,11 +119,11 @@ pub(crate) fn bad_escapes(raw: &str) -> (r: Vec<(usize, usize)>)
                 }
             }
         } else {
-            proof {
+            proof! {
                 assert(!bad_escape_at(b@, i as int));
             }
         }
-        proof {
+        proof! {
             assert(slash ==> backslashes_before(b@, i + 1) == backslashes_before(b@, i as int) + 1);
             assert(!slash ==> backslashes_before(b@, i + 1) == 0);
         }
@@ -151,12 +134,36 @@ pub(crate) fn bad_escapes(raw: &str) -> (r: Vec<(usize, usize)>)
 }
 
 /// `escape_ok`, as code.
-fn is_escape_ok(c: u8) -> (r: bool)
-    ensures
-        r == escape_ok(c),
-{
-    c == b'"' || c == b'\\' || c == b'n' || c == b't' || c == b'u' || c == b'x' || c == b'\n'
+#[verus_spec(r => ensures r == escape_ok(c))]
+fn is_escape_ok(c: u8) -> bool {
+    c == b'"'
+        || c == b'\\'
+        || c == b'n'
+        || c == b't'
+        || c == b'u'
+        || c == b'x'
+        || c == b'\n'
         || c == b'\r'
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// The bytes a `\` takes in a string without a warning: the escapes
+/// CrowdStrike documents, `\"`, `\\`, `\n` (the grammar subset), `\t` and
+/// `\uXXXX` (createEvents()), and `\xHH`, which the stripAnsiCodes() example
+/// relies on (`"\x1b[93;41mColor"` becomes `Color`); and a line break, which
+/// a backslash may end a line of a string that spans lines with.
+pub(crate) open spec fn escape_ok(c: u8) -> bool {
+    c == 0x22u8 || c == 0x5cu8 || c == 0x6eu8 || c == 0x74u8 || c == 0x75u8 || c == 0x78u8
+        || c == 0x0au8 || c == 0x0du8
+}
+
+/// The escape `string` warns about at byte `i` of a string's text: a `\`
+/// that starts an escape (`opentide_spec::starts_escape`, the escapes read
+/// as pairs from the start), with a byte after it that `escape_ok` refuses.
+pub(crate) open spec fn bad_escape_at(b: Seq<u8>, i: int) -> bool {
+    starts_escape(b, i) && i + 1 < b.len() && !escape_ok(b[i + 1])
 }
 
 } // verus!

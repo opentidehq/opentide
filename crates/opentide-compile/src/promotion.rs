@@ -208,6 +208,330 @@ fn plain_end(source: &str, start: usize, end: usize) -> usize {
     start + source.get(start..end).unwrap_or_default().trim_end().len()
 }
 
+/// Where the value written from `start` starts (`value_start`): past a tag
+/// and the blanks after it.
+#[verus_spec(r => ensures r == value_start(s@, start as int), start <= r)]
+fn value_start_at(s: &[u8], start: usize) -> usize {
+    if start < s.len() && s[start] == b'!' {
+        let mut i = start;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                start <= i <= s@.len(),
+                tag_len(s@, start as int) == (i - start) + tag_len(s@, i as int),
+            decreases s@.len() - i,
+        ))]
+        while i < s.len() && !(s[i] == b' ' || s[i] == b'\t' || s[i] == b'\r' || s[i] == b'\n') {
+            i += 1;
+        }
+        let mut j = i;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= j <= s@.len(),
+                blanks_len(s@, i as int) == (j - i) + blanks_len(s@, j as int),
+            decreases s@.len() - j,
+        ))]
+        while j < s.len() && (s[j] == b' ' || s[j] == b'\t') {
+            j += 1;
+        }
+        j
+    } else {
+        start
+    }
+}
+
+/// Whether the node written from `start` is an anchor or an alias
+/// (`anchored_at`): a `&` or a `*` once a tag is passed (#2620).
+#[verus_spec(r => ensures r == anchored_at(s@, start as int))]
+pub fn anchored(s: &[u8], start: usize) -> bool {
+    let at = value_start_at(s, start);
+    at < s.len() && (s[at] == b'&' || s[at] == b'*')
+}
+
+/// `scalar_end` over the source's bytes, `plain` the parser's end without
+/// trailing blanks.
+///
+/// Proved (#2620): it is `scalar_end_spec`, the reference scan, so the
+/// replacement covers the whole scalar, tag and quotes included: a quoted
+/// one up to its closing quote (the byte before the end), which is the
+/// first that closes it, and nothing past it. A byte scan finds what the
+/// character scan found: no byte of a multi-byte character is a quote, a
+/// backslash, a blank or `!`.
+#[verus_spec(r =>
+    ensures
+        r == scalar_end_spec(s@, start as int, end as int, plain as int),
+        (r != end && r != plain) ==> start < r <= s@.len() && (s@[r - 1] == 0x22 || s@[r - 1] == 0x27),
+)]
+pub fn scalar_end_at(s: &[u8], start: usize, end: usize, plain: usize) -> usize {
+    let at = value_start_at(s, start);
+    if at < s.len() && s[at] == b'"' {
+        proof! {
+            lemma_double_close(s@, at + 1);
+        }
+        let mut i = at + 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                at < i <= s@.len(),
+                start <= at,
+                at == value_start(s@, start as int),
+                s@[at as int] == 0x22,
+                double_close(s@, at + 1) == double_close(s@, i as int),
+            decreases s@.len() + 1 - i,
+        ))]
+        while i < s.len() {
+            if s[i] == b'\\' {
+                if i + 1 < s.len() {
+                    i += 2;
+                } else {
+                    proof! { assert(double_close(s@, i as int + 2) is None); }
+                    proof! { assert(double_close(s@, s@.len() as int) is None); }
+                    i = s.len();
+                }
+            } else if s[i] == b'"' {
+                proof! { assert(double_close(s@, i as int) == Some(i as int + 1)); }
+                return i + 1;
+            } else {
+                i += 1;
+            }
+        }
+        end
+    } else if at < s.len() && s[at] == b'\'' {
+        proof! {
+            lemma_single_close(s@, at + 1);
+        }
+        let mut i = at + 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                at < i <= s@.len(),
+                start <= at,
+                at == value_start(s@, start as int),
+                s@[at as int] == 0x27,
+                s@[at as int] != 0x22,
+                single_close(s@, at + 1) == single_close(s@, i as int),
+            decreases s@.len() + 1 - i,
+        ))]
+        while i < s.len() {
+            if s[i] == b'\'' {
+                if i + 1 < s.len() && s[i + 1] == b'\'' {
+                    i += 2;
+                } else {
+                    proof! { assert(single_close(s@, i as int) == Some(i as int + 1)); }
+                    return i + 1;
+                }
+            } else {
+                i += 1;
+            }
+        }
+        end
+    } else {
+        plain
+    }
+}
+
+/// `s` with each of `spans` replaced by `insert` (`promote_block_statuses`);
+/// `None` when the spans are not in order or overlap.
+///
+/// Proved (#2620), over the shared specs of `opentide-spec`: `Some` exactly
+/// for spans sorted and disjoint (`sorted_disjoint`) whose last ends within
+/// `s` (`spans_within`), and then it is `spliced`: each span replaced by
+/// `insert` with `splice`, every other byte kept, in order. None can panic.
+#[verus_spec(r =>
+    ensures
+        r is Some <==> spans_within(spans@, s@.len() as int),
+        r matches Some(out) ==> out@ == spliced(s@, spans@, insert@),
+)]
+pub fn splice_spans(s: &[u8], spans: &[(usize, usize)], insert: &[u8]) -> Option<Vec<u8>> {
+    let r = splice_in_order(s, spans, insert);
+    proof! {
+        lemma_in_order_sorted_disjoint(spans@, s@.len() as int);
+        if r is Some {
+            lemma_rebuilt_spliced(s@, spans@, insert@);
+        }
+    }
+    r
+}
+
+/// `splice_spans` as one pass: `Some` exactly for spans `in_order` within
+/// `s`, and then `rebuilt`, every byte outside the spans kept, in order, and
+/// each span replaced by `insert`.
+#[verus_spec(r =>
+    ensures
+        r is Some <==> in_order(spans@, s@.len() as int, 0),
+        r matches Some(out) ==> out@ == rebuilt(s@, spans@, insert@, 0),
+)]
+fn splice_in_order(s: &[u8], spans: &[(usize, usize)], insert: &[u8]) -> Option<Vec<u8>> {
+    // The text's length: a status's replacement is about as long as it.
+    let mut out: Vec<u8> = Vec::with_capacity(s.len());
+    let mut from: usize = 0;
+    let mut i = 0;
+    proof! { assert(spans@.skip(0) =~= spans@); }
+    proof! { assert(out@ + rebuilt(s@, spans@, insert@, 0) =~= rebuilt(s@, spans@, insert@, 0)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= spans@.len(),
+            from <= s@.len(),
+            in_order(spans@, s@.len() as int, 0) == in_order(spans@.skip(i as int), s@.len() as int, from as int),
+            in_order(spans@.skip(i as int), s@.len() as int, from as int) ==> rebuilt(s@, spans@, insert@, 0)
+                == out@ + rebuilt(s@, spans@.skip(i as int), insert@, from as int),
+        decreases spans@.len() - i,
+    ))]
+    while i < spans.len() {
+        let (start, end) = spans[i];
+        proof_decl! { let ghost rest = spans@.skip(i as int); }
+        proof! { assert(rest[0] == spans@[i as int]); }
+        proof! { assert(rest.skip(1) =~= spans@.skip(i + 1)); }
+        if !(from <= start && start <= end && end <= s.len()) {
+            return None;
+        }
+        proof_decl! { let ghost before = out@; }
+        let mut k = from;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                from <= k <= start,
+                start <= s@.len(),
+                out@ == before + s@.subrange(from as int, k as int),
+            decreases start - k,
+        ))]
+        while k < start {
+            out.push(s[k]);
+            k += 1;
+            proof! { assert(out@ =~= before + s@.subrange(from as int, k as int)); }
+        }
+        let mut m = 0;
+        proof_decl! { let ghost middle = out@; }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                0 <= m <= insert@.len(),
+                out@ == middle + insert@.subrange(0, m as int),
+            decreases insert@.len() - m,
+        ))]
+        while m < insert.len() {
+            out.push(insert[m]);
+            m += 1;
+            proof! { assert(out@ =~= middle + insert@.subrange(0, m as int)); }
+        }
+        proof! { assert(insert@.subrange(0, insert@.len() as int) =~= insert@); }
+        proof! { assert(out@ =~= before + (s@.subrange(from as int, start as int) + insert@)); }
+        from = end;
+        i += 1;
+    }
+    proof! { assert(spans@.skip(i as int).len() == 0); }
+    proof_decl! { let ghost before = out@; }
+    let mut k = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= k <= s@.len(),
+            out@ == before + s@.subrange(from as int, k as int),
+        decreases s@.len() - k,
+    ))]
+    while k < s.len() {
+        out.push(s[k]);
+        k += 1;
+        proof! { assert(out@ =~= before + s@.subrange(from as int, k as int)); }
+    }
+    Some(out)
+}
+
+/// What the scan reads of one field of a platform block (the YAML node
+/// tree is out of Verus's reach; reading it is trusted, see
+/// docs/internal/proofs.md): its value's bytes and whether it is a status
+/// to promote, met before as the same node.
+#[verus_verify]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusFacts {
+    /// Where the value's node starts.
+    pub start: usize,
+    /// Where the parser's node ends.
+    pub node_end: usize,
+    /// That end without trailing blanks.
+    pub plain: usize,
+    /// Whether the field is a `status` to promote.
+    pub promoted: bool,
+    /// Whether a status promoted before is this same node (an alias).
+    pub repeated: bool,
+}
+
+/// Why a platform block's statuses are not rewritten.
+#[verus_verify]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The block uses a merge key (`<<`).
+    Merge,
+    /// A status to promote is an anchor or an alias.
+    AnchorOrAlias,
+}
+
+/// The spans to rewrite in one platform block whose fields are `facts`
+/// (`merge` when it uses a merge key).
+///
+/// Proved (#2620): `Err(Merge)` exactly when the block uses a merge key;
+/// else `Err(AnchorOrAlias)` exactly when a status to promote is an alias
+/// or an anchor (past its tag: `!!str &a STAGING`); else the spans are
+/// exactly the promoted statuses', in order, each to the end of its scalar
+/// (`promoted_spans`). An anchor, an alias or a merge key is never
+/// rewritten.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(spans) => !merge && admitted(src@, facts@) && spans@ == promoted_spans(src@, facts@),
+            Err(Refusal::Merge) => merge,
+            Err(Refusal::AnchorOrAlias) => !merge && !admitted(src@, facts@),
+        },
+)]
+pub fn plan_spans(
+    src: &[u8],
+    facts: &[StatusFacts],
+    merge: bool,
+) -> Result<Vec<(usize, usize)>, Refusal> {
+    if merge {
+        return Err(Refusal::Merge);
+    }
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= facts@.len(),
+            !merge,
+            spans@ == promoted_spans(src@, facts@.take(i as int)),
+            admitted(src@, facts@.take(i as int)),
+        decreases facts@.len() - i,
+    ))]
+    while i < facts.len() {
+        let fact = facts[i];
+        proof_decl! { let ghost before = facts@.take(i as int); }
+        proof_decl! { let ghost after = facts@.take(i + 1); }
+        proof! { assert(after.drop_last() =~= before); }
+        proof! { assert(after.last() == fact); }
+        if fact.promoted {
+            if fact.repeated || anchored(src, fact.start) {
+                proof! {
+                    assert(!admitted(src@, facts@)) by {
+                        assert(facts@[i as int] == fact);
+                    }
+                }
+                return Err(Refusal::AnchorOrAlias);
+            }
+            let end = if fact.node_end < fact.start {
+                fact.start
+            } else {
+                fact.node_end
+            };
+            spans.push((fact.start, scalar_end_at(src, fact.start, end, fact.plain)));
+        }
+        proof! {
+            assert forall|j: int| 0 <= j < after.len() && (#[trigger] after[j]).promoted implies !after[j].repeated
+                && !anchored_at(src@, after[j].start as int) by {
+                if j < i {
+                    assert(after[j] == before[j]);
+                }
+            }
+        }
+        i += 1;
+    }
+    proof! { assert(facts@.take(facts@.len() as int) =~= facts@); }
+    Ok(spans)
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// Whether `b` ends a tag: a blank or a line break.
@@ -289,48 +613,6 @@ pub open spec fn anchored_at(s: Seq<u8>, start: int) -> bool {
     0 <= at < s.len() && (s[at] == 0x26 || s[at] == 0x2a)
 }
 
-/// Where the value written from `start` starts (`value_start`): past a tag
-/// and the blanks after it.
-fn value_start_at(s: &[u8], start: usize) -> (r: usize)
-    ensures
-        r == value_start(s@, start as int),
-        start <= r,
-{
-    if start < s.len() && s[start] == b'!' {
-        let mut i = start;
-        while i < s.len() && !(s[i] == b' ' || s[i] == b'\t' || s[i] == b'\r' || s[i] == b'\n')
-            invariant
-                start <= i <= s@.len(),
-                tag_len(s@, start as int) == (i - start) + tag_len(s@, i as int),
-            decreases s@.len() - i,
-        {
-            i += 1;
-        }
-        let mut j = i;
-        while j < s.len() && (s[j] == b' ' || s[j] == b'\t')
-            invariant
-                i <= j <= s@.len(),
-                blanks_len(s@, i as int) == (j - i) + blanks_len(s@, j as int),
-            decreases s@.len() - j,
-        {
-            j += 1;
-        }
-        j
-    } else {
-        start
-    }
-}
-
-/// Whether the node written from `start` is an anchor or an alias
-/// (`anchored_at`): a `&` or a `*` once a tag is passed (#2620).
-pub fn anchored(s: &[u8], start: usize) -> (r: bool)
-    ensures
-        r == anchored_at(s@, start as int),
-{
-    let at = value_start_at(s, start);
-    at < s.len() && (s[at] == b'&' || s[at] == b'*')
-}
-
 /// Where the scalar written from `start` ends (`scalar_end`): past its tag,
 /// a double-quoted one after its closing `"`, a single-quoted one after its
 /// closing `'`, either `end` when it never closes; a plain one at `plain`
@@ -384,93 +666,23 @@ proof fn lemma_single_close(s: Seq<u8>, i: int)
     }
 }
 
-/// `scalar_end` over the source's bytes, `plain` the parser's end without
-/// trailing blanks.
-///
-/// Proved (#2620): it is `scalar_end_spec`, the reference scan, so the
-/// replacement covers the whole scalar, tag and quotes included: a quoted
-/// one up to its closing quote (the byte before the end), which is the
-/// first that closes it, and nothing past it. A byte scan finds what the
-/// character scan found: no byte of a multi-byte character is a quote, a
-/// backslash, a blank or `!`.
-pub fn scalar_end_at(s: &[u8], start: usize, end: usize, plain: usize) -> (r: usize)
-    ensures
-        r == scalar_end_spec(s@, start as int, end as int, plain as int),
-        (r != end && r != plain) ==> start < r <= s@.len() && (s@[r - 1] == 0x22 || s@[r - 1] == 0x27),
-{
-    let at = value_start_at(s, start);
-    if at < s.len() && s[at] == b'"' {
-        proof {
-            lemma_double_close(s@, at + 1);
-        }
-        let mut i = at + 1;
-        while i < s.len()
-            invariant
-                at < i <= s@.len(),
-                start <= at,
-                at == value_start(s@, start as int),
-                s@[at as int] == 0x22,
-                double_close(s@, at + 1) == double_close(s@, i as int),
-            decreases s@.len() + 1 - i,
-        {
-            if s[i] == b'\\' {
-                if i + 1 < s.len() {
-                    i += 2;
-                } else {
-                    assert(double_close(s@, i as int + 2) is None);
-                    assert(double_close(s@, s@.len() as int) is None);
-                    i = s.len();
-                }
-            } else if s[i] == b'"' {
-                assert(double_close(s@, i as int) == Some(i as int + 1));
-                return i + 1;
-            } else {
-                i += 1;
-            }
-        }
-        end
-    } else if at < s.len() && s[at] == b'\'' {
-        proof {
-            lemma_single_close(s@, at + 1);
-        }
-        let mut i = at + 1;
-        while i < s.len()
-            invariant
-                at < i <= s@.len(),
-                start <= at,
-                at == value_start(s@, start as int),
-                s@[at as int] == 0x27,
-                s@[at as int] != 0x22,
-                single_close(s@, at + 1) == single_close(s@, i as int),
-            decreases s@.len() + 1 - i,
-        {
-            if s[i] == b'\'' {
-                if i + 1 < s.len() && s[i + 1] == b'\'' {
-                    i += 2;
-                } else {
-                    assert(single_close(s@, i as int) == Some(i as int + 1));
-                    return i + 1;
-                }
-            } else {
-                i += 1;
-            }
-        }
-        end
-    } else {
-        plain
-    }
-}
-
 /// `s` with each span `[start, end)` of `spans` (in order, from `from`)
 /// replaced by `insert`, and every other byte as it was: the gaps between
 /// the spans, in order.
-pub open spec fn rebuilt(s: Seq<u8>, spans: Seq<(usize, usize)>, insert: Seq<u8>, from: int) -> Seq<u8>
+pub open spec fn rebuilt(s: Seq<u8>, spans: Seq<(usize, usize)>, insert: Seq<u8>, from: int) -> Seq<
+    u8,
+>
     decreases spans.len(),
 {
     if spans.len() == 0 {
         s.subrange(from, s.len() as int)
     } else {
-        s.subrange(from, spans[0].0 as int) + insert + rebuilt(s, spans.skip(1), insert, spans[0].1 as int)
+        s.subrange(from, spans[0].0 as int) + insert + rebuilt(
+            s,
+            spans.skip(1),
+            insert,
+            spans[0].1 as int,
+        )
     }
 }
 
@@ -539,12 +751,14 @@ proof fn lemma_in_order_neighbours(spans: Seq<(usize, usize)>, len: int, from: i
         }
         if in_order(spans, len, from) {
             assert(chained(rest, len, next));
-            assert forall|i: int| 0 <= i < spans.len() implies #[trigger] spans[i].0 <= spans[i].1 by {
+            assert forall|i: int| 0 <= i < spans.len() implies #[trigger] spans[i].0
+                <= spans[i].1 by {
                 if i > 0 {
                     assert(rest[i - 1] == spans[i]);
                 }
             }
-            assert forall|i: int| 0 <= i < spans.len() - 1 implies #[trigger] spans[i].1 <= spans[i + 1].0 by {
+            assert forall|i: int| 0 <= i < spans.len() - 1 implies #[trigger] spans[i].1 <= spans[i
+                + 1].0 by {
                 if i > 0 {
                     assert(rest[i - 1] == spans[i]);
                     assert(rest[i] == spans[i + 1]);
@@ -555,7 +769,8 @@ proof fn lemma_in_order_neighbours(spans: Seq<(usize, usize)>, len: int, from: i
             assert forall|i: int| 0 <= i < rest.len() implies #[trigger] rest[i].0 <= rest[i].1 by {
                 assert(rest[i] == spans[i + 1]);
             }
-            assert forall|i: int| 0 <= i < rest.len() - 1 implies #[trigger] rest[i].1 <= rest[i + 1].0 by {
+            assert forall|i: int| 0 <= i < rest.len() - 1 implies #[trigger] rest[i].1 <= rest[i
+                + 1].0 by {
                 assert(rest[i] == spans[i + 1]);
                 assert(rest[i + 1] == spans[i + 2]);
             }
@@ -653,7 +868,10 @@ proof fn lemma_rebuilt_last(s: Seq<u8>, spans: Seq<(usize, usize)>, insert: Seq<
         assert(spans[0] == last);
         assert(spans.skip(1).len() == 0);
         assert(spans.drop_last().len() == 0);
-        assert(rebuilt(s, spans.skip(1), insert, last.1 as int) == s.subrange(last.1 as int, s.len() as int));
+        assert(rebuilt(s, spans.skip(1), insert, last.1 as int) == s.subrange(
+            last.1 as int,
+            s.len() as int,
+        ));
         assert(rebuilt(t, spans.drop_last(), insert, from) == t.subrange(from, t.len() as int));
         assert(t.subrange(from, t.len() as int) =~= s.subrange(from, last.0 as int) + insert
             + s.subrange(last.1 as int, s.len() as int));
@@ -669,18 +887,10 @@ proof fn lemma_rebuilt_last(s: Seq<u8>, spans: Seq<(usize, usize)>, insert: Seq<
         assert(first.0 <= last.0);
         assert(t.subrange(from, first.0 as int) =~= s.subrange(from, first.0 as int));
         assert(init.len() > 0);
-        assert(rebuilt(t, init, insert, from) == t.subrange(from, first.0 as int) + insert + rebuilt(
-            t,
-            init.skip(1),
-            insert,
-            first.1 as int,
-        ));
-        assert(rebuilt(s, spans, insert, from) == s.subrange(from, first.0 as int) + insert + rebuilt(
-            s,
-            rest,
-            insert,
-            first.1 as int,
-        ));
+        assert(rebuilt(t, init, insert, from) == t.subrange(from, first.0 as int) + insert
+            + rebuilt(t, init.skip(1), insert, first.1 as int));
+        assert(rebuilt(s, spans, insert, from) == s.subrange(from, first.0 as int) + insert
+            + rebuilt(s, rest, insert, first.1 as int));
     }
 }
 
@@ -710,7 +920,8 @@ pub proof fn lemma_in_order_sorted_disjoint(spans: Seq<(usize, usize)>, len: int
         assert forall|i: int| 0 <= i < spans.len() implies #[trigger] spans[i].0 <= spans[i].1 by {
             assert(n[i].0 <= n[i].1);
         }
-        assert forall|i: int| 0 <= i < spans.len() - 1 implies #[trigger] spans[i].1 <= spans[i + 1].0 by {
+        assert forall|i: int| 0 <= i < spans.len() - 1 implies #[trigger] spans[i].1 <= spans[i
+            + 1].0 by {
             assert(n[i].1 <= n[i + 1].0);
         }
     }
@@ -738,131 +949,6 @@ pub proof fn lemma_rebuilt_spliced(s: Seq<u8>, spans: Seq<(usize, usize)>, inser
         lemma_in_order_longer(spans.drop_last(), last.0 as int, t.len() as int, 0);
         lemma_rebuilt_spliced(t, spans.drop_last(), insert);
     }
-}
-
-/// `s` with each of `spans` replaced by `insert` (`promote_block_statuses`);
-/// `None` when the spans are not in order or overlap.
-///
-/// Proved (#2620), over the shared specs of `opentide-spec`: `Some` exactly
-/// for spans sorted and disjoint (`sorted_disjoint`) whose last ends within
-/// `s` (`spans_within`), and then it is `spliced`: each span replaced by
-/// `insert` with `splice`, every other byte kept, in order. None can panic.
-pub fn splice_spans(s: &[u8], spans: &[(usize, usize)], insert: &[u8]) -> (r: Option<Vec<u8>>)
-    ensures
-        r is Some <==> spans_within(spans@, s@.len() as int),
-        r matches Some(out) ==> out@ == spliced(s@, spans@, insert@),
-{
-    let r = splice_in_order(s, spans, insert);
-    proof {
-        lemma_in_order_sorted_disjoint(spans@, s@.len() as int);
-        if r is Some {
-            lemma_rebuilt_spliced(s@, spans@, insert@);
-        }
-    }
-    r
-}
-
-/// `splice_spans` as one pass: `Some` exactly for spans `in_order` within
-/// `s`, and then `rebuilt`, every byte outside the spans kept, in order, and
-/// each span replaced by `insert`.
-fn splice_in_order(s: &[u8], spans: &[(usize, usize)], insert: &[u8]) -> (r: Option<Vec<u8>>)
-    ensures
-        r is Some <==> in_order(spans@, s@.len() as int, 0),
-        r matches Some(out) ==> out@ == rebuilt(s@, spans@, insert@, 0),
-{
-    // The text's length: a status's replacement is about as long as it.
-    let mut out: Vec<u8> = Vec::with_capacity(s.len());
-    let mut from: usize = 0;
-    let mut i = 0;
-    assert(spans@.skip(0) =~= spans@);
-    assert(out@ + rebuilt(s@, spans@, insert@, 0) =~= rebuilt(s@, spans@, insert@, 0));
-    while i < spans.len()
-        invariant
-            0 <= i <= spans@.len(),
-            from <= s@.len(),
-            in_order(spans@, s@.len() as int, 0) == in_order(spans@.skip(i as int), s@.len() as int, from as int),
-            in_order(spans@.skip(i as int), s@.len() as int, from as int) ==> rebuilt(s@, spans@, insert@, 0)
-                == out@ + rebuilt(s@, spans@.skip(i as int), insert@, from as int),
-        decreases spans@.len() - i,
-    {
-        let (start, end) = spans[i];
-        let ghost rest = spans@.skip(i as int);
-        assert(rest[0] == spans@[i as int]);
-        assert(rest.skip(1) =~= spans@.skip(i + 1));
-        if !(from <= start && start <= end && end <= s.len()) {
-            return None;
-        }
-        let ghost before = out@;
-        let mut k = from;
-        while k < start
-            invariant
-                from <= k <= start,
-                start <= s@.len(),
-                out@ == before + s@.subrange(from as int, k as int),
-            decreases start - k,
-        {
-            out.push(s[k]);
-            k += 1;
-            assert(out@ =~= before + s@.subrange(from as int, k as int));
-        }
-        let mut m = 0;
-        let ghost middle = out@;
-        while m < insert.len()
-            invariant
-                0 <= m <= insert@.len(),
-                out@ == middle + insert@.subrange(0, m as int),
-            decreases insert@.len() - m,
-        {
-            out.push(insert[m]);
-            m += 1;
-            assert(out@ =~= middle + insert@.subrange(0, m as int));
-        }
-        assert(insert@.subrange(0, insert@.len() as int) =~= insert@);
-        assert(out@ =~= before + (s@.subrange(from as int, start as int) + insert@));
-        from = end;
-        i += 1;
-    }
-    assert(spans@.skip(i as int).len() == 0);
-    let ghost before = out@;
-    let mut k = from;
-    while k < s.len()
-        invariant
-            from <= k <= s@.len(),
-            out@ == before + s@.subrange(from as int, k as int),
-        decreases s@.len() - k,
-    {
-        out.push(s[k]);
-        k += 1;
-        assert(out@ =~= before + s@.subrange(from as int, k as int));
-    }
-    Some(out)
-}
-
-/// What the scan reads of one field of a platform block (the YAML node
-/// tree is out of Verus's reach; reading it is trusted, see
-/// docs/internal/proofs.md): its value's bytes and whether it is a status
-/// to promote, met before as the same node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StatusFacts {
-    /// Where the value's node starts.
-    pub start: usize,
-    /// Where the parser's node ends.
-    pub node_end: usize,
-    /// That end without trailing blanks.
-    pub plain: usize,
-    /// Whether the field is a `status` to promote.
-    pub promoted: bool,
-    /// Whether a status promoted before is this same node (an alias).
-    pub repeated: bool,
-}
-
-/// Why a platform block's statuses are not rewritten.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Refusal {
-    /// The block uses a merge key (`<<`).
-    Merge,
-    /// A status to promote is an anchor or an alias.
-    AnchorOrAlias,
 }
 
 /// The bytes a promoted status's rewrite replaces: from its start to the
@@ -893,71 +979,8 @@ pub open spec fn promoted_spans(src: Seq<u8>, facts: Seq<StatusFacts>) -> Seq<(u
 /// an anchor (`anchored_at`, past a tag).
 pub open spec fn admitted(src: Seq<u8>, facts: Seq<StatusFacts>) -> bool {
     forall|i: int|
-        0 <= i < facts.len() && (#[trigger] facts[i]).promoted ==> !facts[i].repeated && !anchored_at(
-            src,
-            facts[i].start as int,
-        )
-}
-
-/// The spans to rewrite in one platform block whose fields are `facts`
-/// (`merge` when it uses a merge key).
-///
-/// Proved (#2620): `Err(Merge)` exactly when the block uses a merge key;
-/// else `Err(AnchorOrAlias)` exactly when a status to promote is an alias
-/// or an anchor (past its tag: `!!str &a STAGING`); else the spans are
-/// exactly the promoted statuses', in order, each to the end of its scalar
-/// (`promoted_spans`). An anchor, an alias or a merge key is never
-/// rewritten.
-pub fn plan_spans(src: &[u8], facts: &[StatusFacts], merge: bool) -> (r: Result<Vec<(usize, usize)>, Refusal>)
-    ensures
-        match r {
-            Ok(spans) => !merge && admitted(src@, facts@) && spans@ == promoted_spans(src@, facts@),
-            Err(Refusal::Merge) => merge,
-            Err(Refusal::AnchorOrAlias) => !merge && !admitted(src@, facts@),
-        },
-{
-    if merge {
-        return Err(Refusal::Merge);
-    }
-    let mut spans: Vec<(usize, usize)> = Vec::new();
-    let mut i = 0;
-    while i < facts.len()
-        invariant
-            0 <= i <= facts@.len(),
-            !merge,
-            spans@ == promoted_spans(src@, facts@.take(i as int)),
-            admitted(src@, facts@.take(i as int)),
-        decreases facts@.len() - i,
-    {
-        let fact = facts[i];
-        let ghost before = facts@.take(i as int);
-        let ghost after = facts@.take(i + 1);
-        assert(after.drop_last() =~= before);
-        assert(after.last() == fact);
-        if fact.promoted {
-            if fact.repeated || anchored(src, fact.start) {
-                assert(!admitted(src@, facts@)) by {
-                    assert(facts@[i as int] == fact);
-                }
-                return Err(Refusal::AnchorOrAlias);
-            }
-            let end = if fact.node_end < fact.start {
-                fact.start
-            } else {
-                fact.node_end
-            };
-            spans.push((fact.start, scalar_end_at(src, fact.start, end, fact.plain)));
-        }
-        assert forall|j: int| 0 <= j < after.len() && (#[trigger] after[j]).promoted implies !after[j].repeated
-            && !anchored_at(src@, after[j].start as int) by {
-            if j < i {
-                assert(after[j] == before[j]);
-            }
-        }
-        i += 1;
-    }
-    assert(facts@.take(facts@.len() as int) =~= facts@);
-    Ok(spans)
+        0 <= i < facts.len() && (#[trigger] facts[i]).promoted ==> !facts[i].repeated
+            && !anchored_at(src, facts[i].start as int)
 }
 
 } // verus!

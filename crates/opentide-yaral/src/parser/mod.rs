@@ -17,14 +17,11 @@ use crate::syntax::SyntaxKind as K;
 use opentide_parse::{CompletedMarker, Grammar, Input, Marker, Parse, Parser, TokenSet, build};
 use vstd::prelude::*;
 
-verus! {
-
 /// The parser's input: `source`'s lexemes, which tile it (`lex`'s `ensures`).
+#[verus_verify]
 fn input(source: &str, grammar: Grammar) -> Input<'_> {
     Input::new(source, lex(source), grammar)
 }
-
-} // verus!
 
 /// The deepest nesting of expressions the parser takes: a thousand
 /// parentheses (the floor of `deep_queries`) and the statement around them.

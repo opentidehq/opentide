@@ -18,20 +18,8 @@ use std::path::{Path, PathBuf};
 use opentide_compile::json::{Json, Object};
 use vstd::prelude::*;
 
-verus! {
-
-// ---- The kernel: the ledger's lines, as a `Vec` of slots ----
-//
-// A slot is a line the ledger keeps: a record under its key (`Keyed`), or one
-// it cannot look up (`Plain`: a line that is not a JSON object, or a record
-// without a full key). The kernel is generic in what a slot holds, so the
-// proofs read the keys and nothing of JSON; the ledger below fills it with
-// `Line`.
-
-/// A key's three parts, as the specs read them: object, integration, target.
-pub type KeyView = (Seq<char>, Seq<char>, Seq<char>);
-
 /// A record's key: the object's uuid, the integration and the target.
+#[verus_verify]
 #[derive(Clone, Debug)]
 pub(crate) struct Key {
     /// The object's uuid.
@@ -42,29 +30,401 @@ pub(crate) struct Key {
     pub(crate) target: String,
 }
 
+#[verus_verify]
 impl Key {
-    /// The three parts.
-    pub(crate) open spec fn view(self) -> KeyView {
-        (self.object_uuid@, self.integration@, self.target@)
-    }
-
     /// Whether the two keys are the same key.
-    pub(crate) fn same(&self, other: &Key) -> (r: bool)
-        ensures
-            r == (self@ == other@),
-    {
-        self.object_uuid == other.object_uuid && self.integration == other.integration
+    #[verus_spec(r => ensures r == (self@ == other@))]
+    pub(crate) fn same(&self, other: &Key) -> bool {
+        self.object_uuid == other.object_uuid
+            && self.integration == other.integration
             && self.target == other.target
     }
 }
 
 /// One line of the ledger.
+#[verus_verify]
 #[derive(Clone, Debug)]
 pub(crate) enum Slot<V> {
     /// A record, under its key.
     Keyed(Key, V),
     /// Anything else, kept where it is.
     Plain(V),
+}
+
+/// Whether some slot of `slots` is under `key`.
+#[verus_spec(r => ensures r == holds(slots@, key@))]
+fn holds_key<V>(slots: &[Slot<V>], key: &Key) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= slots.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] slots@[j].key() != Some(key@),
+        decreases slots.len() - i,
+    ))]
+    while i < slots.len() {
+        let same = match &slots[i] {
+            Slot::Keyed(other, _) => other.same(key),
+            Slot::Plain(_) => false,
+        };
+        if same {
+            proof! {
+                assert(slots@[i as int].key() == Some(key@));
+            }
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The slots of `entries` with only the last one of each key, plain slots
+/// all kept, in order (`collapse`). Idempotent, and no lookup changes.
+#[verus_spec(out =>
+    ensures
+        out@ == collapsed(entries@),
+        collapsed(out@) == out@,
+        forall|k: KeyView| latest(out@, k) == latest(entries@, k),
+)]
+pub(crate) fn collapse_slots<V>(entries: Vec<Slot<V>>) -> Vec<Slot<V>> {
+    proof_decl! { let ghost original = entries@; }
+    let mut entries = entries;
+    // The reverse of `collapsed` of the slots popped so far.
+    let mut reversed: Vec<Slot<V>> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            entries.len() <= original.len(),
+            entries@ == original.take(entries.len() as int),
+            reversed@.reverse() == collapsed(original.skip(entries.len() as int)),
+            forall|k: KeyView|
+                #[trigger] holds(reversed@, k) == holds(original.skip(entries.len() as int), k),
+        decreases entries.len(),
+    ))]
+    while !entries.is_empty() {
+        proof_decl! { let ghost before = entries@; }
+        proof_decl! { let ghost m = entries.len() as int; }
+        let Some(last) = entries.pop() else {
+            proof! {
+                assert(false);
+            }
+            return Vec::new();
+        };
+        proof_decl! { let ghost suffix = original.skip(m); }
+        proof! {
+            lemma_pop_suffix(original, before, m, last);
+            assert(entries@ =~= original.take(m - 1));
+        }
+        let dropped = match &last {
+            Slot::Keyed(key, _) => holds_key(reversed.as_slice(), key),
+            Slot::Plain(_) => false,
+        };
+        proof! {
+            // The slot in front of the suffix: `collapsed` keeps it unless a
+            // later slot has its key.
+            assert(original.skip(m - 1)[0] == last);
+            assert(original.skip(m - 1).skip(1) =~= suffix);
+            assert forall|k: KeyView|
+                #[trigger] holds(original.skip(m - 1), k) == (last.key() == Some(k)
+                    || holds(suffix, k)) by {
+                lemma_holds_head(original.skip(m - 1), k);
+            }
+            if dropped {
+                assert(collapsed(original.skip(m - 1)) == collapsed(suffix));
+                let k0 = last.key()->Some_0;
+                assert(holds(suffix, k0));
+            } else {
+                assert(collapsed(original.skip(m - 1)) == seq![last] + collapsed(suffix));
+                assert(reversed@.push(last).reverse() =~= seq![last] + reversed@.reverse());
+                assert forall|k: KeyView|
+                    holds(reversed@.push(last), k) == holds(original.skip(m - 1), k) by {
+                    lemma_push_holds(reversed@, last, k);
+                }
+            }
+        }
+        if !dropped {
+            reversed.push(last);
+        }
+    }
+    reversed.as_mut_slice().reverse();
+    proof! {
+        assert(original.skip(0) =~= original);
+        lemma_collapsed_distinct(original);
+        lemma_collapsed_of_distinct(collapsed(original));
+        assert forall|k: KeyView| #[trigger] latest(reversed@, k) == latest(original, k) by {
+            lemma_collapsed_latest(original, k);
+        }
+    }
+    reversed
+}
+
+/// Takes the slots under `key` out of `entries`, in place; whether there were any.
+#[verus_spec(found =>
+    ensures
+        final(entries)@ == without(old(entries)@, key@),
+        found == holds(old(entries)@, key@),
+)]
+fn remove_key<V>(entries: &mut Vec<Slot<V>>, key: &Key) -> bool {
+    proof_decl! { let ghost original = entries@; }
+    let mut found = false;
+    // The reverse of `without` of the slots popped so far.
+    let mut reversed: Vec<Slot<V>> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            entries.len() <= original.len(),
+            entries@ == original.take(entries.len() as int),
+            reversed@.reverse() == without(original.skip(entries.len() as int), key@),
+            found == holds(original.skip(entries.len() as int), key@),
+        decreases entries.len(),
+    ))]
+    while !entries.is_empty() {
+        proof_decl! { let ghost before = entries@; }
+        proof_decl! { let ghost m = entries.len() as int; }
+        let Some(last) = entries.pop() else {
+            proof! {
+                assert(false);
+            }
+            return false;
+        };
+        proof_decl! { let ghost suffix = original.skip(m); }
+        proof! {
+            lemma_pop_suffix(original, before, m, last);
+            assert(entries@ =~= original.take(m - 1));
+            lemma_holds_cons(last, suffix, key@);
+            assert(original.skip(m - 1)[0] == last);
+            assert(original.skip(m - 1).skip(1) =~= suffix);
+        }
+        let matches = match &last {
+            Slot::Keyed(other, _) => other.same(key),
+            Slot::Plain(_) => false,
+        };
+        if matches {
+            found = true;
+            proof! {
+                assert(without(original.skip(m - 1), key@) == without(suffix, key@));
+            };
+        } else {
+            proof! {
+                assert(without(original.skip(m - 1), key@) == seq![last] + without(suffix, key@));
+                assert(reversed@.push(last).reverse() =~= seq![last] + reversed@.reverse());
+            }
+            reversed.push(last);
+        }
+    }
+    reversed.as_mut_slice().reverse();
+    proof! {
+        assert(original.skip(0) =~= original);
+    }
+    *entries = reversed;
+    found
+}
+
+/// The last slot under `key` (`get`).
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(slot) => latest(entries@, key@) == Some(*slot),
+            None => latest(entries@, key@) is None,
+        },
+)]
+pub(crate) fn latest_slot<'a, V>(entries: &'a [Slot<V>], key: &Key) -> Option<&'a Slot<V>> {
+    let mut i = entries.len();
+    proof! {
+        assert(entries@.skip(entries.len() as int) =~= Seq::<Slot<V>>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= entries.len(),
+            !holds(entries@.skip(i as int), key@),
+        decreases i,
+    ))]
+    while i > 0 {
+        i -= 1;
+        proof! {
+            lemma_holds_head(entries@.skip(i as int), key@);
+            assert(entries@.skip(i as int).skip(1) =~= entries@.skip(i as int + 1));
+        }
+        let same = match &entries[i] {
+            Slot::Keyed(other, _) => other.same(key),
+            Slot::Plain(_) => false,
+        };
+        if same {
+            proof! {
+                assert(entries@[i as int].key() == Some(key@));
+                lemma_latest_at(entries@, key@, i as int);
+            }
+            return Some(&entries[i]);
+        }
+    }
+    proof! {
+        assert(entries@.skip(0) =~= entries@);
+        lemma_latest_holds(entries@, key@);
+    }
+    None
+}
+
+/// Replaces every slot under `key` with `value` as the last slot (`put`).
+#[verus_spec(
+    ensures
+        final(entries)@ == without(old(entries)@, key@).push(Slot::Keyed(key, value)),
+        latest(final(entries)@, key@) == Some(Slot::Keyed(key, value)),
+        forall|k: KeyView| k != key@ ==> latest(final(entries)@, k) == latest(old(entries)@, k),
+)]
+pub(crate) fn put_slot<V>(entries: &mut Vec<Slot<V>>, key: Key, value: V) {
+    proof_decl! { let ghost original = entries@; }
+    remove_key(entries, &key);
+    proof_decl! { let ghost removed = entries@; }
+    entries.push(Slot::Keyed(key, value));
+    proof! {
+        let last = Slot::Keyed(key, value);
+        assert(entries@ == removed.push(last));
+        assert(removed.push(last).skip(removed.len() as int + 1) =~= Seq::<Slot<V>>::empty());
+        assert(removed.push(last)[removed.len() as int] == last);
+        lemma_latest_at(removed.push(last), key@, removed.len() as int);
+        assert forall|k: KeyView| k != key@ implies #[trigger] latest(entries@, k) == latest(original, k) by {
+            lemma_without_latest(original, key@, k);
+            lemma_latest_push(removed, last, k);
+        }
+    };
+}
+
+/// Removes the slots under `key`; whether there were any (`discard`).
+#[verus_spec(found =>
+    ensures
+        final(entries)@ == without(old(entries)@, key@),
+        found == holds(old(entries)@, key@),
+        latest(final(entries)@, key@) is None,
+        forall|k: KeyView| k != key@ ==> latest(final(entries)@, k) == latest(old(entries)@, k),
+)]
+pub(crate) fn discard_slot<V>(entries: &mut Vec<Slot<V>>, key: &Key) -> bool {
+    proof_decl! { let ghost original = entries@; }
+    let found = remove_key(entries, key);
+    proof! {
+        lemma_without_latest(original, key@, key@);
+        assert forall|k: KeyView| k != key@ implies #[trigger] latest(entries@, k) == latest(original, k) by {
+            lemma_without_latest(original, key@, k);
+        }
+    }
+    found
+}
+
+/// The lines of the bytes `b` as `load` reads them (`lines_spec`), each
+/// without its line feed and its trailing carriage returns.
+#[verus_spec(out => ensures viewed(out@) == lines_spec(b@, Seq::empty()), lines_ok(viewed(out@)))]
+pub(crate) fn split_lines(b: &[u8]) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut cur: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    proof! {
+        lemma_lines_ok_of_lines(b@, Seq::empty());
+        assert(b@.skip(0) =~= b@);
+        assert(viewed(out@) =~= Seq::<Seq<u8>>::empty());
+        assert(Seq::<Seq<u8>>::empty() + lines_spec(b@, cur@) =~= lines_spec(b@, cur@));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= b.len(),
+            lines_spec(b@, Seq::empty()) == viewed(out@) + lines_spec(b@.skip(i as int), cur@),
+        decreases b.len() - i,
+    ))]
+    while i < b.len() {
+        let byte = b[i];
+        proof! {
+            assert(b@.skip(i as int)[0] == byte);
+            assert(b@.skip(i as int).skip(1) =~= b@.skip(i as int + 1));
+        }
+        if byte == 10 {
+            trim_carriage_returns(&mut cur);
+            proof_decl! { let ghost line = cur@; }
+            proof_decl! { let ghost previous = out@; }
+            out.push(cur);
+            cur = Vec::new();
+            proof! {
+                lemma_viewed_push(previous, out@.last());
+                assert(viewed(out@) == viewed(previous).push(line));
+            };
+        } else {
+            cur.push(byte);
+        }
+        i += 1;
+    }
+    trim_carriage_returns(&mut cur);
+    proof_decl! { let ghost line = cur@; }
+    proof_decl! { let ghost previous = out@; }
+    out.push(cur);
+    proof! {
+        assert(b@.skip(b.len() as int) =~= Seq::<u8>::empty());
+        lemma_viewed_push(previous, out@.last());
+        assert(viewed(out@) == viewed(previous).push(line));
+    }
+    out
+}
+
+/// Drops the carriage returns that end `line`.
+#[verus_spec(ensures final(line)@ == trim_cr(old(line)@))]
+fn trim_carriage_returns(line: &mut Vec<u8>) {
+    proof_decl! { let ghost original = line@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            trim_cr(line@) == trim_cr(original),
+        decreases line.len(),
+    ))]
+    while !line.is_empty() && line[line.len() - 1] == 13 {
+        line.pop();
+    }
+}
+
+/// What `save` writes for `ls`: each line, then a line feed (`text_spec`).
+#[verus_spec(out => ensures out@ == text_spec(viewed(ls@)))]
+pub(crate) fn join_lines(ls: &[Vec<u8>]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    proof! {
+        assert(viewed(ls@).skip(0) =~= viewed(ls@));
+        assert(out@ + text_spec(viewed(ls@)) =~= text_spec(viewed(ls@)));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= ls.len(),
+            text_spec(viewed(ls@)) == out@ + text_spec(viewed(ls@).skip(i as int)),
+        decreases ls.len() - i,
+    ))]
+    while i < ls.len() {
+        proof_decl! { let ghost view = viewed(ls@); }
+        proof_decl! { let ghost previous = out@; }
+        out.extend_from_slice(&ls[i]);
+        out.push(10);
+        proof! {
+            let rest = view.skip(i as int);
+            assert(rest[0] == view[i as int]);
+            assert(rest.skip(1) =~= view.skip(i as int + 1));
+            assert(text_spec(rest) =~= rest[0] + seq![10u8] + text_spec(rest.skip(1)));
+            assert(out@ =~= previous + rest[0] + seq![10u8]);
+        }
+        i += 1;
+    }
+    proof! {
+        assert(viewed(ls@).skip(ls.len() as int) =~= Seq::<Seq<u8>>::empty());
+    }
+    out
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+// ---- The kernel: the ledger's lines, as a `Vec` of slots ----
+//
+// A slot is a line the ledger keeps: a record under its key (`Keyed`), or one
+// it cannot look up (`Plain`: a line that is not a JSON object, or a record
+// without a full key). The kernel is generic in what a slot holds, so the
+// proofs read the keys and nothing of JSON; the ledger below fills it with
+// `Line`.
+/// A key's three parts, as the specs read them: object, integration, target.
+pub type KeyView = (Seq<char>, Seq<char>, Seq<char>);
+
+impl Key {
+    /// The three parts.
+    pub(crate) open spec fn view(self) -> KeyView {
+        (self.object_uuid@, self.integration@, self.target@)
+    }
 }
 
 impl<V> Slot<V> {
@@ -212,7 +572,8 @@ proof fn lemma_collapsed_distinct<V>(s: Seq<Slot<V>>)
                     let k0 = s[0].key()->Some_0;
                     lemma_collapsed_holds(rest, k0);
                     assert forall|i: int, j: int|
-                        0 <= i < j < c.len() && #[trigger] c[i].key() is Some implies #[trigger] c[j].key()
+                        0 <= i < j < c.len()
+                            && #[trigger] c[i].key() is Some implies #[trigger] c[j].key()
                         != c[i].key() by {
                         if i == 0 {
                             assert(c[j] == t[j - 1]);
@@ -225,7 +586,8 @@ proof fn lemma_collapsed_distinct<V>(s: Seq<Slot<V>>)
                     }
                 } else {
                     assert forall|i: int, j: int|
-                        0 <= i < j < c.len() && #[trigger] c[i].key() is Some implies #[trigger] c[j].key()
+                        0 <= i < j < c.len()
+                            && #[trigger] c[i].key() is Some implies #[trigger] c[j].key()
                         != c[i].key() by {
                         assert(i > 0);
                         assert(c[i] == t[i - 1] && c[j] == t[j - 1]);
@@ -248,7 +610,8 @@ proof fn lemma_collapsed_of_distinct<V>(s: Seq<Slot<V>>)
         let rest = s.skip(1);
         assert(distinct_keys(rest)) by {
             assert forall|i: int, j: int|
-                0 <= i < j < rest.len() && #[trigger] rest[i].key() is Some implies #[trigger] rest[j].key()
+                0 <= i < j < rest.len()
+                    && #[trigger] rest[i].key() is Some implies #[trigger] rest[j].key()
                 != rest[i].key() by {
                 assert(rest[i] == s[i + 1] && rest[j] == s[j + 1]);
             }
@@ -375,33 +738,6 @@ proof fn lemma_without_latest<V>(s: Seq<Slot<V>>, k: KeyView, k2: KeyView)
     }
 }
 
-/// Whether some slot of `slots` is under `key`.
-fn holds_key<V>(slots: &[Slot<V>], key: &Key) -> (r: bool)
-    ensures
-        r == holds(slots@, key@),
-{
-    let mut i = 0;
-    while i < slots.len()
-        invariant
-            0 <= i <= slots.len(),
-            forall|j: int| 0 <= j < i ==> #[trigger] slots@[j].key() != Some(key@),
-        decreases slots.len() - i,
-    {
-        let same = match &slots[i] {
-            Slot::Keyed(other, _) => other.same(key),
-            Slot::Plain(_) => false,
-        };
-        if same {
-            proof {
-                assert(slots@[i as int].key() == Some(key@));
-            }
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
 /// Pops `entries`'s last slot: the slot, and what it adds to `original`'s
 /// suffix.
 proof fn lemma_pop_suffix<V>(original: Seq<Slot<V>>, before: Seq<Slot<V>>, m: int, last: Slot<V>)
@@ -418,234 +754,12 @@ proof fn lemma_pop_suffix<V>(original: Seq<Slot<V>>, before: Seq<Slot<V>>, m: in
     assert(original.skip(m - 1) =~= seq![last] + original.skip(m));
 }
 
-/// The slots of `entries` with only the last one of each key, plain slots
-/// all kept, in order (`collapse`). Idempotent, and no lookup changes.
-pub(crate) fn collapse_slots<V>(entries: Vec<Slot<V>>) -> (out: Vec<Slot<V>>)
-    ensures
-        out@ == collapsed(entries@),
-        collapsed(out@) == out@,
-        forall|k: KeyView| latest(out@, k) == latest(entries@, k),
-{
-    let ghost original = entries@;
-    let mut entries = entries;
-    // The reverse of `collapsed` of the slots popped so far.
-    let mut reversed: Vec<Slot<V>> = Vec::new();
-    while !entries.is_empty()
-        invariant
-            entries.len() <= original.len(),
-            entries@ == original.take(entries.len() as int),
-            reversed@.reverse() == collapsed(original.skip(entries.len() as int)),
-            forall|k: KeyView|
-                #[trigger] holds(reversed@, k) == holds(original.skip(entries.len() as int), k),
-        decreases entries.len(),
-    {
-        let ghost before = entries@;
-        let ghost m = entries.len() as int;
-        let Some(last) = entries.pop() else {
-            proof {
-                assert(false);
-            }
-            return Vec::new();
-        };
-        let ghost suffix = original.skip(m);
-        proof {
-            lemma_pop_suffix(original, before, m, last);
-            assert(entries@ =~= original.take(m - 1));
-        }
-        let dropped = match &last {
-            Slot::Keyed(key, _) => holds_key(reversed.as_slice(), key),
-            Slot::Plain(_) => false,
-        };
-        proof {
-            // The slot in front of the suffix: `collapsed` keeps it unless a
-            // later slot has its key.
-            assert(original.skip(m - 1)[0] == last);
-            assert(original.skip(m - 1).skip(1) =~= suffix);
-            assert forall|k: KeyView|
-                #[trigger] holds(original.skip(m - 1), k) == (last.key() == Some(k)
-                    || holds(suffix, k)) by {
-                lemma_holds_head(original.skip(m - 1), k);
-            }
-            if dropped {
-                assert(collapsed(original.skip(m - 1)) == collapsed(suffix));
-                let k0 = last.key()->Some_0;
-                assert(holds(suffix, k0));
-            } else {
-                assert(collapsed(original.skip(m - 1)) == seq![last] + collapsed(suffix));
-                assert(reversed@.push(last).reverse() =~= seq![last] + reversed@.reverse());
-                assert forall|k: KeyView|
-                    holds(reversed@.push(last), k) == holds(original.skip(m - 1), k) by {
-                    lemma_push_holds(reversed@, last, k);
-                }
-            }
-        }
-        if !dropped {
-            reversed.push(last);
-        }
-    }
-    reversed.as_mut_slice().reverse();
-    proof {
-        assert(original.skip(0) =~= original);
-        lemma_collapsed_distinct(original);
-        lemma_collapsed_of_distinct(collapsed(original));
-        assert forall|k: KeyView| #[trigger] latest(reversed@, k) == latest(original, k) by {
-            lemma_collapsed_latest(original, k);
-        }
-    }
-    reversed
-}
-
-/// Takes the slots under `key` out of `entries`, in place; whether there were any.
-fn remove_key<V>(entries: &mut Vec<Slot<V>>, key: &Key) -> (found: bool)
-    ensures
-        final(entries)@ == without(old(entries)@, key@),
-        found == holds(old(entries)@, key@),
-{
-    let ghost original = entries@;
-    let mut found = false;
-    // The reverse of `without` of the slots popped so far.
-    let mut reversed: Vec<Slot<V>> = Vec::new();
-    while !entries.is_empty()
-        invariant
-            entries.len() <= original.len(),
-            entries@ == original.take(entries.len() as int),
-            reversed@.reverse() == without(original.skip(entries.len() as int), key@),
-            found == holds(original.skip(entries.len() as int), key@),
-        decreases entries.len(),
-    {
-        let ghost before = entries@;
-        let ghost m = entries.len() as int;
-        let Some(last) = entries.pop() else {
-            proof {
-                assert(false);
-            }
-            return false;
-        };
-        let ghost suffix = original.skip(m);
-        proof {
-            lemma_pop_suffix(original, before, m, last);
-            assert(entries@ =~= original.take(m - 1));
-            lemma_holds_cons(last, suffix, key@);
-            assert(original.skip(m - 1)[0] == last);
-            assert(original.skip(m - 1).skip(1) =~= suffix);
-        }
-        let matches = match &last {
-            Slot::Keyed(other, _) => other.same(key),
-            Slot::Plain(_) => false,
-        };
-        if matches {
-            found = true;
-            proof {
-                assert(without(original.skip(m - 1), key@) == without(suffix, key@));
-            };
-        } else {
-            proof {
-                assert(without(original.skip(m - 1), key@) == seq![last] + without(suffix, key@));
-                assert(reversed@.push(last).reverse() =~= seq![last] + reversed@.reverse());
-            }
-            reversed.push(last);
-        }
-    }
-    reversed.as_mut_slice().reverse();
-    proof {
-        assert(original.skip(0) =~= original);
-    }
-    *entries = reversed;
-    found
-}
-
-/// The last slot under `key` (`get`).
-pub(crate) fn latest_slot<'a, V>(entries: &'a [Slot<V>], key: &Key) -> (r: Option<&'a Slot<V>>)
-    ensures
-        match r {
-            Some(slot) => latest(entries@, key@) == Some(*slot),
-            None => latest(entries@, key@) is None,
-        },
-{
-    let mut i = entries.len();
-    proof {
-        assert(entries@.skip(entries.len() as int) =~= Seq::<Slot<V>>::empty());
-    }
-    while i > 0
-        invariant
-            0 <= i <= entries.len(),
-            !holds(entries@.skip(i as int), key@),
-        decreases i,
-    {
-        i -= 1;
-        proof {
-            lemma_holds_head(entries@.skip(i as int), key@);
-            assert(entries@.skip(i as int).skip(1) =~= entries@.skip(i as int + 1));
-        }
-        let same = match &entries[i] {
-            Slot::Keyed(other, _) => other.same(key),
-            Slot::Plain(_) => false,
-        };
-        if same {
-            proof {
-                assert(entries@[i as int].key() == Some(key@));
-                lemma_latest_at(entries@, key@, i as int);
-            }
-            return Some(&entries[i]);
-        }
-    }
-    proof {
-        assert(entries@.skip(0) =~= entries@);
-        lemma_latest_holds(entries@, key@);
-    }
-    None
-}
-
-/// Replaces every slot under `key` with `value` as the last slot (`put`).
-pub(crate) fn put_slot<V>(entries: &mut Vec<Slot<V>>, key: Key, value: V)
-    ensures
-        final(entries)@ == without(old(entries)@, key@).push(Slot::Keyed(key, value)),
-        latest(final(entries)@, key@) == Some(Slot::Keyed(key, value)),
-        forall|k: KeyView| k != key@ ==> latest(final(entries)@, k) == latest(old(entries)@, k),
-{
-    let ghost original = entries@;
-    remove_key(entries, &key);
-    let ghost removed = entries@;
-    entries.push(Slot::Keyed(key, value));
-    proof {
-        let last = Slot::Keyed(key, value);
-        assert(entries@ == removed.push(last));
-        assert(removed.push(last).skip(removed.len() as int + 1) =~= Seq::<Slot<V>>::empty());
-        assert(removed.push(last)[removed.len() as int] == last);
-        lemma_latest_at(removed.push(last), key@, removed.len() as int);
-        assert forall|k: KeyView| k != key@ implies #[trigger] latest(entries@, k) == latest(original, k) by {
-            lemma_without_latest(original, key@, k);
-            lemma_latest_push(removed, last, k);
-        }
-    };
-}
-
-/// Removes the slots under `key`; whether there were any (`discard`).
-pub(crate) fn discard_slot<V>(entries: &mut Vec<Slot<V>>, key: &Key) -> (found: bool)
-    ensures
-        final(entries)@ == without(old(entries)@, key@),
-        found == holds(old(entries)@, key@),
-        latest(final(entries)@, key@) is None,
-        forall|k: KeyView| k != key@ ==> latest(final(entries)@, k) == latest(old(entries)@, k),
-{
-    let ghost original = entries@;
-    let found = remove_key(entries, key);
-    proof {
-        lemma_without_latest(original, key@, key@);
-        assert forall|k: KeyView| k != key@ implies #[trigger] latest(entries@, k) == latest(original, k) by {
-            lemma_without_latest(original, key@, k);
-        }
-    }
-    found
-}
-
 // ---- The file: the lines of a ledger, as bytes ----
 //
 // `save` writes each line followed by a line feed; `load` splits what it
 // reads at line feeds and drops the carriage returns that end a line (a file
 // edited on Windows). A line is bytes, so one that is not UTF-8 is kept as it
 // is. What the lines mean (a JSON object or not) is the glue's, below.
-
 /// `s` without the carriage returns that end it.
 pub(crate) open spec fn trim_cr(s: Seq<u8>) -> Seq<u8>
     decreases s.len(),
@@ -718,7 +832,8 @@ proof fn lemma_trim_cr(s: Seq<u8>)
 {
     if s.len() > 0 && s.last() == 13u8 {
         lemma_trim_cr(s.drop_last());
-        assert forall|i: int| 0 <= i < trim_cr(s).len() implies #[trigger] trim_cr(s)[i] == s[i] by {
+        assert forall|i: int| 0 <= i < trim_cr(s).len() implies #[trigger] trim_cr(s)[i]
+            == s[i] by {
             assert(s.drop_last()[i] == s[i]);
         }
     }
@@ -813,111 +928,6 @@ pub(crate) proof fn lemma_load_save(ls: Seq<Seq<u8>>)
         assert(tail.skip(1) =~= text_spec(rest));
         assert(ls.push(Seq::empty()) =~= seq![first] + rest.push(Seq::empty()));
     }
-}
-
-/// The lines of the bytes `b` as `load` reads them (`lines_spec`), each
-/// without its line feed and its trailing carriage returns.
-pub(crate) fn split_lines(b: &[u8]) -> (out: Vec<Vec<u8>>)
-    ensures
-        viewed(out@) == lines_spec(b@, Seq::empty()),
-        lines_ok(viewed(out@)),
-{
-    let mut out: Vec<Vec<u8>> = Vec::new();
-    let mut cur: Vec<u8> = Vec::new();
-    let mut i: usize = 0;
-    proof {
-        lemma_lines_ok_of_lines(b@, Seq::empty());
-        assert(b@.skip(0) =~= b@);
-        assert(viewed(out@) =~= Seq::<Seq<u8>>::empty());
-        assert(Seq::<Seq<u8>>::empty() + lines_spec(b@, cur@) =~= lines_spec(b@, cur@));
-    }
-    while i < b.len()
-        invariant
-            0 <= i <= b.len(),
-            lines_spec(b@, Seq::empty()) == viewed(out@) + lines_spec(b@.skip(i as int), cur@),
-        decreases b.len() - i,
-    {
-        let byte = b[i];
-        proof {
-            assert(b@.skip(i as int)[0] == byte);
-            assert(b@.skip(i as int).skip(1) =~= b@.skip(i as int + 1));
-        }
-        if byte == 10 {
-            trim_carriage_returns(&mut cur);
-            let ghost line = cur@;
-            let ghost previous = out@;
-            out.push(cur);
-            cur = Vec::new();
-            proof {
-                lemma_viewed_push(previous, out@.last());
-                assert(viewed(out@) == viewed(previous).push(line));
-            };
-        } else {
-            cur.push(byte);
-        }
-        i += 1;
-    }
-    trim_carriage_returns(&mut cur);
-    let ghost line = cur@;
-    let ghost previous = out@;
-    out.push(cur);
-    proof {
-        assert(b@.skip(b.len() as int) =~= Seq::<u8>::empty());
-        lemma_viewed_push(previous, out@.last());
-        assert(viewed(out@) == viewed(previous).push(line));
-    }
-    out
-}
-
-/// Drops the carriage returns that end `line`.
-fn trim_carriage_returns(line: &mut Vec<u8>)
-    ensures
-        final(line)@ == trim_cr(old(line)@),
-{
-    let ghost original = line@;
-    while !line.is_empty() && line[line.len() - 1] == 13
-        invariant
-            trim_cr(line@) == trim_cr(original),
-        decreases line.len(),
-    {
-        line.pop();
-    }
-}
-
-/// What `save` writes for `ls`: each line, then a line feed (`text_spec`).
-pub(crate) fn join_lines(ls: &[Vec<u8>]) -> (out: Vec<u8>)
-    ensures
-        out@ == text_spec(viewed(ls@)),
-{
-    let mut out: Vec<u8> = Vec::new();
-    let mut i: usize = 0;
-    proof {
-        assert(viewed(ls@).skip(0) =~= viewed(ls@));
-        assert(out@ + text_spec(viewed(ls@)) =~= text_spec(viewed(ls@)));
-    }
-    while i < ls.len()
-        invariant
-            0 <= i <= ls.len(),
-            text_spec(viewed(ls@)) == out@ + text_spec(viewed(ls@).skip(i as int)),
-        decreases ls.len() - i,
-    {
-        let ghost view = viewed(ls@);
-        let ghost previous = out@;
-        out.extend_from_slice(&ls[i]);
-        out.push(10);
-        proof {
-            let rest = view.skip(i as int);
-            assert(rest[0] == view[i as int]);
-            assert(rest.skip(1) =~= view.skip(i as int + 1));
-            assert(text_spec(rest) =~= rest[0] + seq![10u8] + text_spec(rest.skip(1)));
-            assert(out@ =~= previous + rest[0] + seq![10u8]);
-        }
-        i += 1;
-    }
-    proof {
-        assert(viewed(ls@).skip(ls.len() as int) =~= Seq::<Seq<u8>>::empty());
-    }
-    out
 }
 
 } // verus!

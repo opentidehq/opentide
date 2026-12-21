@@ -58,6 +58,374 @@ use vstd::{
 use super::close_end;
 use super::closing_cut;
 
+// ---- the writer's code ----
+
+/// The width of the UTF-8 character whose lead byte is `b`.
+#[verus_spec(r => ensures r == lead_width(b))]
+fn lead_len(b: u8) -> usize {
+    if b < 0x80 {
+        1
+    } else if b < 0xe0 {
+        2
+    } else if b < 0xf0 {
+        3
+    } else {
+        4
+    }
+}
+
+/// Whether the character at bytes `a..b` of `text` is a word character.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus has no specification of RangeInclusive::contains"
+)]
+#[verus_spec(r =>
+    requires
+        valid_utf8(text.spec_bytes()),
+        a < b <= text.spec_bytes().len(),
+        b - a == lead_width(text.spec_bytes()[a as int]),
+    ensures
+        r == is_word(text.spec_bytes().subrange(a as int, b as int)),
+)]
+fn word_at(text: &str, a: usize, b: usize) -> bool {
+    let bytes = text.as_bytes();
+    if b - a == 1 {
+        let c = bytes[a];
+        proof! { assert(c < 0x80u8); }
+        proof! { assert(text.spec_bytes().subrange(a as int, b as int) =~= seq![c]); }
+        (0x30 <= c && c <= 0x39) || (0x41 <= c && c <= 0x5a) || (0x61 <= c && c <= 0x7a)
+    } else {
+        false
+    }
+}
+
+/// Whether a line break stands in `bytes[a..b]`.
+#[verus_spec(r =>
+    requires
+        a <= b <= bytes.len(),
+    ensures
+        r == has_break(bytes@.subrange(a as int, b as int)),
+)]
+fn break_in(bytes: &[u8], a: usize, b: usize) -> bool {
+    let mut i = a;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            a <= i <= b <= bytes.len(),
+            no_break(bytes@.subrange(a as int, i as int)),
+        decreases b - i,
+    ))]
+    while i < b {
+        let c = bytes[i];
+        if c == b'\n' || c == b'\r' {
+            proof! { assert(bytes@.subrange(a as int, b as int)[i - a] == c); }
+            return true;
+        }
+        proof! {
+            let nxt = bytes@.subrange(a as int, (i + 1) as int);
+            let cur = bytes@.subrange(a as int, i as int);
+            assert forall|k: int| 0 <= k < nxt.len() implies nxt[k] != 10u8 && nxt[k] != 13u8 by {
+                if k < cur.len() {
+                    assert(cur[k] == nxt[k]);
+                } else {
+                    assert(nxt[k] == c);
+                }
+            }
+        }
+        i += 1;
+    }
+    proof! { assert(bytes@.subrange(a as int, b as int) == bytes@.subrange(a as int, i as int)); }
+    false
+}
+
+/// Whether the character after the byte at `i` is a word character.
+#[verus_spec(r =>
+    requires
+        valid_utf8(text.spec_bytes()),
+        i < text.spec_bytes().len(),
+        text.spec_bytes()[i as int] < 0x80u8,
+    ensures
+        r == word_after(text.spec_bytes().skip(i as int), 1),
+)]
+fn next_is_word(text: &str, i: usize) -> bool {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    if i + 1 >= len {
+        return false;
+    }
+    proof_decl! { let ghost x = text.spec_bytes(); }
+    proof_decl! { let ghost xs = x.skip(i as int); }
+    proof_decl! { let ghost y = x.skip(i as int + 1); }
+    proof! {
+        lemma_ascii_char(x, i as int);
+        lemma_boundary_valid(x, i as int + 1);
+        lemma_char_bytes(y);
+        assert(y[0] == x[i as int + 1]);
+    }
+    let w = lead_len(bytes[i + 1]);
+    proof! {
+        assert(w == lead_width(y[0]));
+        assert(i + 1 + w <= len);
+        assert(xs[1] == y[0]);
+        assert(xs.subrange(1, 1 + w as int) =~= x.subrange(i as int + 1, i as int + 1 + w as int));
+        assert forall|j: int| 1 < j < 1 + w implies !lead_byte(#[trigger] xs[j]) by {
+            assert(xs[j] == y[j - 1]);
+        }
+    }
+    word_at(text, i + 1, i + 1 + w)
+}
+
+/// Writes the backtick run at `i`, and the span it opens on one line (the
+/// writer's step for a backtick): `step_piece`, ending at `step_len`.
+#[expect(
+    clippy::too_many_lines,
+    clippy::many_single_char_names,
+    reason = "one proof-carrying function: the loop invariants and the ghost `proof` blocks (Verus has no `proof {}` statement with a `;`) are its length"
+)]
+#[verus_spec(r =>
+    with
+        Ghost(prev): Ghost<bool>
+    requires
+        valid_utf8(text.spec_bytes()),
+        i < text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), i as int),
+        text.spec_bytes()[i as int] == 96u8,
+    ensures
+        final(out)@ == old(out)@ + step_piece(prev, text.spec_bytes().skip(i as int)),
+        r as int == i + step_len(prev, text.spec_bytes().skip(i as int)),
+        r <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), r as int),
+)]
+fn write_ticks(text: &str, i: usize, out: &mut Vec<u8>) -> usize {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    proof_decl! { let ghost x = text.spec_bytes(); }
+    proof_decl! { let ghost xs = x.skip(i as int); }
+    proof! {
+        lemma_boundary_valid(x, i as int);
+        lemma_bt_run(xs);
+        assert(xs[0] == x[i as int]);
+    }
+    let mut j = i;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            bytes@ == x,
+            len == x.len(),
+            i <= j <= len,
+            forall|m: int| i <= m < j ==> x[m] == 96u8,
+        decreases len - j,
+    ))]
+    while j < len && bytes[j] == b'`' {
+        j += 1;
+    }
+    let n = j - i;
+    proof! {
+        assert(n >= 1);
+        assert forall|m: int| 0 <= m < n implies xs[m] == 96u8 by {
+            assert(xs[m] == x[i as int + m]);
+        }
+        if j < len {
+            assert(xs[n as int] == x[j as int]);
+        }
+        lemma_bt_run_is(xs, n as int);
+        lemma_ascii_char(x, j as int - 1);
+        is_char_boundary_start_end_of_seq(x);
+    }
+    let tail = cut(text, j, len);
+    proof! {
+        assert(tail.spec_bytes() =~= xs.skip(n as int));
+        lemma_close_shift(xs, n as int, 0, 0, n as int);
+        assert(kind(prev, xs) == 0);
+    }
+    proof_decl! { let ghost old_out = out@; }
+    match closing_cut(tail, n) {
+        Some(c) => {
+            let e = j + c;
+            proof! {
+                assert(close_end(xs, n as int, 0, n as int) == Some(n as int + c as int));
+                lemma_close_some(xs, n as int, 0, n as int);
+                assert(x[e as int - 1] == 96u8) by {
+                    assert(tail.spec_bytes()[c as int - 1] == 96u8);
+                    assert(tail.spec_bytes()[c as int - 1] == x[j as int + c as int - 1]);
+                }
+                lemma_ascii_char(x, e as int - 1);
+                assert(x.subrange(j as int, e as int) =~= xs.subrange(n as int, n as int + c as int));
+            }
+            let broke = break_in(bytes, j, e);
+            if broke {
+                let mut m: usize = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        m <= n,
+                        out@ == old_out + esc_run(m as nat),
+                    decreases n - m,
+                ))]
+                while m < n {
+                    proof! {
+                        lemma_esc_run_push(m as nat);
+                    }
+                    out.push(b'\\');
+                    out.push(b'`');
+                    m += 1;
+                    proof! {
+                        assert(out@ =~= old_out + esc_run(m as nat));
+                    }
+                }
+                j
+            } else {
+                let piece = cut(text, i, e);
+                out.extend_from_slice(piece.as_bytes());
+                proof! {
+                    assert(piece.spec_bytes() =~= xs.take(n as int + c as int));
+                }
+                e
+            }
+        }
+        None => {
+            let escaped = n == 1 && break_in(bytes, j, len);
+            if escaped {
+                out.push(b'\\');
+                out.push(b'`');
+                proof! {
+                    lemma_esc_run_push(0);
+                    assert(esc_run(0) == seq![]);
+                    assert(out@ =~= old_out + esc_run(1));
+                    assert(x.subrange(j as int, len as int) =~= xs.skip(1));
+                }
+            } else {
+                let piece = cut(text, i, j);
+                out.extend_from_slice(piece.as_bytes());
+                proof! {
+                    assert(piece.spec_bytes() =~= xs.take(n as int));
+                }
+            }
+            j
+        }
+    }
+}
+
+/// Writes a character whose first byte is `b`, copied: `step_piece`.
+#[verus_spec(r =>
+    with
+        Ghost(prev): Ghost<bool>
+    requires
+        valid_utf8(text.spec_bytes()),
+        i < text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), i as int),
+        kind(prev, text.spec_bytes().skip(i as int)) == 2,
+    ensures
+        final(out)@ == old(out)@ + step_piece(prev, text.spec_bytes().skip(i as int)),
+        r.0 as int == i + step_len(prev, text.spec_bytes().skip(i as int)),
+        r.0 <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), r.0 as int),
+        r.1 == step_prev(prev, text.spec_bytes().skip(i as int)),
+)]
+fn write_char(text: &str, i: usize, out: &mut Vec<u8>) -> (usize, bool) {
+    let bytes = text.as_bytes();
+    proof_decl! { let ghost x = text.spec_bytes(); }
+    proof_decl! { let ghost xs = x.skip(i as int); }
+    proof! {
+        lemma_boundary_valid(x, i as int);
+        lemma_char_end(x, i as int);
+        lemma_char_bytes(xs);
+        assert(xs[0] == x[i as int]);
+    }
+    let w = lead_len(bytes[i]);
+    let piece = cut(text, i, i + w);
+    out.extend_from_slice(piece.as_bytes());
+    let word = word_at(text, i, i + w);
+    proof! {
+        assert(xs.take(w as int) =~= x.subrange(i as int, i as int + w as int));
+        assert(piece.spec_bytes() =~= xs.take(w as int));
+    }
+    (i + w, word)
+}
+
+/// What `markdown_text` writes, as bytes. Proved: each of the three facts
+/// below, whatever the text.
+#[verus_spec(out =>
+    ensures
+        out@ == md(false, text.spec_bytes()),
+        unesc(out@) == text.spec_bytes(),
+        lines_ok(out@),
+        nothing_bare(false, out@),
+)]
+pub(crate) fn markdown_bytes(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    proof_decl! { let ghost x = text.spec_bytes(); }
+    proof! {
+        encode_utf8_valid_utf8(text@);
+        is_char_boundary_start_end_of_seq(x);
+        lemma_md(false, x);
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(len);
+    let mut i: usize = 0;
+    let mut prev = false;
+    proof! { assert(x.skip(0) =~= x); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            bytes@ == x,
+            x == text.spec_bytes(),
+            valid_utf8(x),
+            len == x.len(),
+            i <= len,
+            is_char_boundary(x, i as int),
+            out@ + md(prev, x.skip(i as int)) == md(false, x),
+        decreases len - i,
+    ))]
+    while i < len {
+        proof_decl! { let ghost xs = x.skip(i as int); }
+        proof! {
+            lemma_boundary_valid(x, i as int);
+            lemma_unfold(prev, xs);
+            lemma_step(prev, xs);
+            assert(xs[0] == x[i as int]);
+        }
+        let b = bytes[i];
+        proof_decl! { let ghost old_out = out@; }
+        let (next, next_prev) = if b == b'`' {
+            proof_with! { Ghost(prev) }
+            let call_1 = write_ticks(text, i, &mut out);
+            (call_1, false)
+        } else if b == b'\\'
+            || b == b'['
+            || b == b']'
+            || b == b'<'
+            || b == b'>'
+            || b == b'*'
+            || b == b'~'
+            || (b == b'_' && !(prev && next_is_word(text, i)))
+        {
+            out.push(b'\\');
+            out.push(b);
+            proof! {
+                lemma_ascii_char(x, i as int);
+            }
+            (i + 1, false)
+        } else {
+            proof_with! { Ghost(prev) }
+            write_char(text, i, &mut out)
+        };
+        proof! {
+            let k = step_len(prev, xs);
+            assert(next as int == i + k);
+            assert(next_prev == step_prev(prev, xs));
+            assert(out@ == old_out + step_piece(prev, xs));
+            assert(xs.skip(k) =~= x.skip(next as int));
+        }
+        i = next;
+        prev = next_prev;
+    }
+    proof! {
+        assert(md(prev, x.skip(len as int)) == Seq::<u8>::empty()) by {
+            assert(x.skip(len as int) =~= Seq::<u8>::empty());
+        }
+    }
+    proof! { assert(out@ + Seq::<u8>::empty() =~= out@); }
+    out
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// A run of exactly `n` backticks starts at `a`.
@@ -103,7 +471,8 @@ pub(crate) proof fn lemma_close_none(s: Seq<u8>, i: int, run: int, n: int)
         forall|k: int| i - run <= k < i ==> s[k] == 96u8,
         i - run == 0 || s[i - run - 1] != 96u8,
     ensures
-        (close_end(s, i, run, n) is None) == !(exists|a: int| a >= i - run && #[trigger] exact_run(s, a, n)),
+        (close_end(s, i, run, n) is None) == !(exists|a: int|
+            a >= i - run && #[trigger] exact_run(s, a, n)),
     decreases s.len() - i,
 {
     if i >= s.len() {
@@ -113,8 +482,12 @@ pub(crate) proof fn lemma_close_none(s: Seq<u8>, i: int, run: int, n: int)
             assert forall|a: int| a >= i - run implies !exact_run(s, a, n) by {
                 if exact_run(s, a, n) {
                     assert(a + n <= i);
-                    if a + n < i { assert(s[a + n] == 96u8); }
-                    if a > i - run { assert(s[a - 1] == 96u8); }
+                    if a + n < i {
+                        assert(s[a + n] == 96u8);
+                    }
+                    if a > i - run {
+                        assert(s[a - 1] == 96u8);
+                    }
                 }
             }
         }
@@ -126,11 +499,16 @@ pub(crate) proof fn lemma_close_none(s: Seq<u8>, i: int, run: int, n: int)
         lemma_close_none(s, i + 1, 0, n);
         assert forall|a: int| a >= i - run && exact_run(s, a, n) implies a >= i + 1 by {
             if a < i + 1 {
-                if a == i { assert(s[a] == 96u8); }
-                else {
+                if a == i {
+                    assert(s[a] == 96u8);
+                } else {
                     assert(a + n <= s.len());
-                    if a > i - run { assert(s[a - 1] == 96u8); }
-                    if a + n < i { assert(s[a + n] == 96u8); }
+                    if a > i - run {
+                        assert(s[a - 1] == 96u8);
+                    }
+                    if a + n < i {
+                        assert(s[a + n] == 96u8);
+                    }
                     assert(a + n <= i);
                     assert(a == i - run);
                     assert(a + n == i);
@@ -139,7 +517,6 @@ pub(crate) proof fn lemma_close_none(s: Seq<u8>, i: int, run: int, n: int)
         }
     }
 }
-
 
 pub(crate) open spec fn shift_opt(o: Option<int>, d: int) -> Option<int> {
     match o {
@@ -213,9 +590,7 @@ pub(crate) proof fn lemma_close_agree(u1: Seq<u8>, u2: Seq<u8>, k: int, r: int, 
     }
 }
 
-
 // ---- the reading ----
-
 /// ASCII punctuation: what a backslash escapes (CommonMark 2.4).
 pub(crate) open spec fn is_punct(b: u8) -> bool {
     (33u8 <= b <= 47u8) || (58u8 <= b <= 64u8) || (91u8 <= b <= 96u8) || (123u8 <= b <= 126u8)
@@ -253,7 +628,9 @@ pub(crate) proof fn lemma_bt_run(s: Seq<u8>)
     if s.len() > 0 && s[0] == 96u8 {
         lemma_bt_run(s.skip(1));
         assert forall|k: int| 0 <= k < bt_run(s) implies s[k] == 96u8 by {
-            if k > 0 { assert(s.skip(1)[k - 1] == s[k]); }
+            if k > 0 {
+                assert(s.skip(1)[k - 1] == s[k]);
+            }
         }
         if bt_run(s) < s.len() {
             assert(s.skip(1)[bt_run(s) - 1] == s[bt_run(s)]);
@@ -366,9 +743,7 @@ pub(crate) open spec fn lines_ok(s: Seq<u8>) -> bool
     }
 }
 
-
 // ---- tokens ----
-
 /// A byte that is neither a backslash nor a backtick is a token of its own.
 proof fn lemma_plain_byte(s: Seq<u8>)
     requires
@@ -453,12 +828,21 @@ pub(crate) open spec fn esc_run(n: nat) -> Seq<u8>
 proof fn lemma_esc_run_shape(n: nat)
     ensures
         esc_run(n).len() == 2 * n,
-        forall|k: int| 0 <= k < 2 * n ==> esc_run(n)[k] == if k % 2 == 0 { 92u8 } else { 96u8 },
+        forall|k: int|
+            0 <= k < 2 * n ==> esc_run(n)[k] == if k % 2 == 0 {
+                92u8
+            } else {
+                96u8
+            },
     decreases n,
 {
     if n > 0 {
         lemma_esc_run_shape((n - 1) as nat);
-        assert forall|k: int| 0 <= k < 2 * n implies esc_run(n)[k] == if k % 2 == 0 { 92u8 } else { 96u8 } by {
+        assert forall|k: int| 0 <= k < 2 * n implies esc_run(n)[k] == if k % 2 == 0 {
+            92u8
+        } else {
+            96u8
+        } by {
             if k >= 2 {
                 assert(esc_run(n)[k] == esc_run((n - 1) as nat)[k - 2]);
             }
@@ -487,7 +871,9 @@ proof fn lemma_esc_run(n: nat, t: Seq<u8>)
         lemma_esc_pair(s);
         assert(s.skip(2) =~= esc_run(m) + t);
         lemma_esc_run(m, t);
-        assert(esc_run(m).len() == 2 * m) by { lemma_esc_run_shape(m); }
+        assert(esc_run(m).len() == 2 * m) by {
+            lemma_esc_run_shape(m);
+        }
         assert(unesc(s) =~= ticks(n) + unesc(t));
     }
 }
@@ -530,9 +916,7 @@ proof fn lemma_code_span(s: Seq<u8>, e: int)
     lemma_tok_len(s);
 }
 
-
 // ---- words ----
-
 /// Whether a character, as its UTF-8 bytes, is a word character: an ASCII
 /// letter or digit, and no other character. CommonMark's flanking rule (6.2)
 /// is about punctuation and white space, so a `_` between two characters it
@@ -551,8 +935,10 @@ pub(crate) open spec fn lead_byte(b: u8) -> bool {
 /// at `a`, continuation bytes up to `p`, and the bytes between a word.
 pub(crate) open spec fn word_before(s: Seq<u8>, p: int) -> bool {
     exists|a: int|
-        0 <= a < p <= s.len() && #[trigger] lead_byte(s[a]) && a + lead_width(s[a]) == p
-            && (forall|j: int| a < j < p ==> !lead_byte(#[trigger] s[j])) && is_word(s.subrange(a, p))
+        0 <= a < p <= s.len() && #[trigger] lead_byte(s[a]) && a + lead_width(s[a]) == p && (forall|
+            j: int,
+        |
+            a < j < p ==> !lead_byte(#[trigger] s[j])) && is_word(s.subrange(a, p))
 }
 
 /// The character that starts at `p` of `s` is a word character.
@@ -583,7 +969,6 @@ pub(crate) open spec fn nothing_bare(prev: bool, s: Seq<u8>) -> bool {
 }
 
 // ---- the writer ----
-
 pub(crate) open spec fn has_break(s: Seq<u8>) -> bool {
     !no_break(s)
 }
@@ -698,9 +1083,7 @@ pub(crate) open spec fn md(prev: bool, x: Seq<u8>) -> Seq<u8>
     }
 }
 
-
 // ---- the writer's steps ----
-
 pub(crate) proof fn lemma_bt_run_is(s: Seq<u8>, n: int)
     requires
         0 <= n <= s.len(),
@@ -764,7 +1147,8 @@ proof fn lemma_step(prev: bool, x: Seq<u8>)
         vstd::utf8::valid_utf8(x.skip(step_len(prev, x))),
         step_piece(prev, x).len() >= 1,
         step_piece(prev, x).last() == 96u8 ==> x[step_len(prev, x) - 1] == 96u8,
-        x[step_len(prev, x) - 1] == 96u8 ==> step_len(prev, x) == x.len() || x[step_len(prev, x)] != 96u8,
+        x[step_len(prev, x) - 1] == 96u8 ==> step_len(prev, x) == x.len() || x[step_len(prev, x)]
+            != 96u8,
         x[0] != 96u8 ==> step_piece(prev, x)[0] != 96u8,
 {
     lemma_step_len(prev, x);
@@ -863,7 +1247,6 @@ proof fn lemma_exact_concat(a: Seq<u8>, b: Seq<u8>, i: int, n: int)
     }
 }
 
-
 /// The rest of a text after a step has no run of exactly `n` backticks if
 /// the text has none, and no line break if the text has none.
 proof fn lemma_rest_runs(prev: bool, x: Seq<u8>, n: int)
@@ -928,7 +1311,8 @@ proof fn lemma_piece_runs(prev: bool, x: Seq<u8>, n: int, a: int)
                     lemma_close_some(x, n0, 0, n0);
                     if has_break(x.subrange(n0, e)) {
                         let j = choose|j: int|
-                            0 <= j < e - n0 && (x.subrange(n0, e)[j] == 10u8 || x.subrange(n0, e)[j] == 13u8);
+                            0 <= j < e - n0 && (x.subrange(n0, e)[j] == 10u8 || x.subrange(n0, e)[j]
+                                == 13u8);
                         assert(x[n0 + j] == x.subrange(n0, e)[j]);
                         lemma_esc_run_shape(n0 as nat);
                         assert(n >= 2);
@@ -947,7 +1331,8 @@ proof fn lemma_piece_runs(prev: bool, x: Seq<u8>, n: int, a: int)
                 None => {
                     if tick_escaped(x) {
                         let j = choose|j: int|
-                            0 <= j < x.skip(1).len() && (x.skip(1)[j] == 10u8 || x.skip(1)[j] == 13u8);
+                            0 <= j < x.skip(1).len() && (x.skip(1)[j] == 10u8 || x.skip(1)[j]
+                                == 13u8);
                         assert(x[1 + j] == x.skip(1)[j]);
                         lemma_esc_run_shape(1);
                         assert(n >= 2);
@@ -1040,12 +1425,22 @@ proof fn lemma_shift(prev: bool, prev2: bool, a: Seq<u8>, t2: Seq<u8>, p: int)
     let q = p - a.len();
     assert(s[p] == t2[q]);
     if !is_marker(s[p]) {
-        if (if q == 0 { prev2 } else { word_before(t2, q) }) && word_after(t2, q + 1) {
-            let before = if q == 0 { prev2 } else { word_before(t2, q) };
+        if (if q == 0 {
+            prev2
+        } else {
+            word_before(t2, q)
+        }) && word_after(t2, q + 1) {
+            let before = if q == 0 {
+                prev2
+            } else {
+                word_before(t2, q)
+            };
             assert(word_after(s, p + 1)) by {
                 let lw = lead_width(t2[q + 1]);
                 assert(s[p + 1] == t2[q + 1]);
-                assert forall|j: int| p + 1 < j < p + 1 + lw implies !lead_byte(#[trigger] s[j]) by {
+                assert forall|j: int| p + 1 < j < p + 1 + lw implies !lead_byte(
+                    #[trigger] s[j],
+                ) by {
                     assert(s[j] == t2[j - a.len()]);
                 }
                 assert(s.subrange(p + 1, p + 1 + lw) =~= t2.subrange(q + 1, q + 1 + lw));
@@ -1054,8 +1449,10 @@ proof fn lemma_shift(prev: bool, prev2: bool, a: Seq<u8>, t2: Seq<u8>, p: int)
                 if q == 0 {
                 } else {
                     let w = choose|w: int|
-                        0 <= w < q <= t2.len() && #[trigger] lead_byte(t2[w]) && w + lead_width(t2[w]) == q
-                            && (forall|j: int| w < j < q ==> !lead_byte(#[trigger] t2[j])) && is_word(t2.subrange(w, q));
+                        0 <= w < q <= t2.len() && #[trigger] lead_byte(t2[w]) && w + lead_width(
+                            t2[w],
+                        ) == q && (forall|j: int| w < j < q ==> !lead_byte(#[trigger] t2[j]))
+                            && is_word(t2.subrange(w, q));
                     let aw = w + a.len();
                     assert(s[aw] == t2[w]);
                     assert forall|j: int| aw < j < p implies !lead_byte(#[trigger] s[j]) by {
@@ -1090,12 +1487,11 @@ proof fn lemma_word_copied(prev: bool, y: Seq<u8>)
         assert(y[0] >= 0x80u8);
     }
     assert(y.len() > 0);
-    assert(md(prev, y) == step_piece(prev, y) + md(step_prev(prev, y), y.skip(step_len(prev, y)))) by {
+    assert(md(prev, y) == step_piece(prev, y) + md(step_prev(prev, y), y.skip(step_len(prev, y))))
+        by {
         lemma_step_len(prev, y);
     }
 }
-
-
 
 /// The proved facts about what is written for a text.
 pub(crate) open spec fn md_ok(prev: bool, x: Seq<u8>) -> bool {
@@ -1149,7 +1545,10 @@ proof fn lemma_md_copy(prev: bool, x: Seq<u8>)
     lemma_plain_bytes(p, t);
     assert(x =~= x.take(k) + xr);
     assert(unesc(s) =~= x);
-    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(s, q) by {
+    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(
+        s,
+        q,
+    ) by {
         if q < k {
             assert(s[q] == x[q]);
             if q >= 1 {
@@ -1172,7 +1571,9 @@ proof fn lemma_md_copy(prev: bool, x: Seq<u8>)
                         let lw = lead_width(xr[0]);
                         assert(s[1] == xr[0]);
                         assert(t.take(lw) == xr.take(lw));
-                        assert forall|j: int| 1 < j < 1 + lw implies !lead_byte(#[trigger] s[j]) by {
+                        assert forall|j: int| 1 < j < 1 + lw implies !lead_byte(
+                            #[trigger] s[j],
+                        ) by {
                             assert(s[j] == t[j - 1]);
                             assert(t[j - 1] == xr[j - 1]);
                         }
@@ -1223,7 +1624,10 @@ proof fn lemma_md_escape(prev: bool, x: Seq<u8>)
     assert(s.skip(2) =~= t);
     assert(x =~= seq![x[0]] + xr);
     assert(unesc(s) =~= x);
-    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(s, q) by {
+    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(
+        s,
+        q,
+    ) by {
         if q >= 2 {
             lemma_shift(prev, prev2, p, t, q);
         }
@@ -1265,7 +1669,10 @@ proof fn lemma_md_ticks_escaped(prev: bool, x: Seq<u8>)
     lemma_esc_run(n as nat, t);
     lemma_esc_run_shape(n as nat);
     assert(unesc(s) =~= x);
-    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(s, q) by {
+    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(
+        s,
+        q,
+    ) by {
         if q >= 2 * n {
             lemma_shift(prev, prev2, p, t, q);
         }
@@ -1326,7 +1733,10 @@ proof fn lemma_md_kept(prev: bool, x: Seq<u8>)
             }
         }
     }
-    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(s, q) by {
+    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(
+        s,
+        q,
+    ) by {
         if q >= e {
             lemma_shift(prev, prev2, p, t, q);
         }
@@ -1378,7 +1788,10 @@ proof fn lemma_md_raw(prev: bool, x: Seq<u8>)
     lemma_raw_run(s, n);
     assert(s.take(n) =~= x.take(n));
     assert(unesc(s) =~= x);
-    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(s, q) by {
+    assert forall|q: int| 0 <= q < s.len() && #[trigger] marker_bare(prev, s, q) implies !plain_at(
+        s,
+        q,
+    ) by {
         if q >= n {
             lemma_shift(prev, prev2, p, t, q);
         }
@@ -1419,83 +1832,6 @@ pub(crate) proof fn lemma_md(prev: bool, x: Seq<u8>)
     }
 }
 
-
-// ---- the writer's code ----
-
-/// The width of the UTF-8 character whose lead byte is `b`.
-fn lead_len(b: u8) -> (r: usize)
-    ensures
-        r == lead_width(b),
-{
-    if b < 0x80 {
-        1
-    } else if b < 0xe0 {
-        2
-    } else if b < 0xf0 {
-        3
-    } else {
-        4
-    }
-}
-
-/// Whether the character at bytes `a..b` of `text` is a word character.
-#[expect(clippy::manual_range_contains, reason = "Verus has no specification of RangeInclusive::contains")]
-fn word_at(text: &str, a: usize, b: usize) -> (r: bool)
-    requires
-        valid_utf8(text.spec_bytes()),
-        a < b <= text.spec_bytes().len(),
-        b - a == lead_width(text.spec_bytes()[a as int]),
-    ensures
-        r == is_word(text.spec_bytes().subrange(a as int, b as int)),
-{
-    let bytes = text.as_bytes();
-    if b - a == 1 {
-        let c = bytes[a];
-        assert(c < 0x80u8);
-        assert(text.spec_bytes().subrange(a as int, b as int) =~= seq![c]);
-        (0x30 <= c && c <= 0x39) || (0x41 <= c && c <= 0x5a) || (0x61 <= c && c <= 0x7a)
-    } else {
-        false
-    }
-}
-
-/// Whether a line break stands in `bytes[a..b]`.
-fn break_in(bytes: &[u8], a: usize, b: usize) -> (r: bool)
-    requires
-        a <= b <= bytes.len(),
-    ensures
-        r == has_break(bytes@.subrange(a as int, b as int)),
-{
-    let mut i = a;
-    while i < b
-        invariant
-            a <= i <= b <= bytes.len(),
-            no_break(bytes@.subrange(a as int, i as int)),
-        decreases b - i,
-    {
-        let c = bytes[i];
-        if c == b'\n' || c == b'\r' {
-            assert(bytes@.subrange(a as int, b as int)[i - a] == c);
-            return true;
-        }
-        proof {
-            let nxt = bytes@.subrange(a as int, (i + 1) as int);
-            let cur = bytes@.subrange(a as int, i as int);
-            assert forall|k: int| 0 <= k < nxt.len() implies nxt[k] != 10u8 && nxt[k] != 13u8 by {
-                if k < cur.len() {
-                    assert(cur[k] == nxt[k]);
-                } else {
-                    assert(nxt[k] == c);
-                }
-            }
-        }
-        i += 1;
-    }
-    assert(bytes@.subrange(a as int, b as int) == bytes@.subrange(a as int, i as int));
-    false
-}
-
-
 proof fn lemma_esc_run_push(m: nat)
     ensures
         esc_run(m + 1) == esc_run(m) + seq![92u8, 96u8],
@@ -1503,280 +1839,12 @@ proof fn lemma_esc_run_push(m: nat)
 {
     if m > 0 {
         lemma_esc_run_push((m - 1) as nat);
-        assert(esc_run(m + 1) =~= seq![92u8, 96u8] + esc_run(m) ) by {}
+        assert(esc_run(m + 1) =~= seq![92u8, 96u8] + esc_run(m)) by {}
         assert(esc_run(m + 1) =~= esc_run(m) + seq![92u8, 96u8]);
     } else {
         assert(esc_run(0) == seq![]);
         assert(esc_run(1) =~= seq![92u8, 96u8]);
     }
 }
-
-/// Whether the character after the byte at `i` is a word character.
-fn next_is_word(text: &str, i: usize) -> (r: bool)
-    requires
-        valid_utf8(text.spec_bytes()),
-        i < text.spec_bytes().len(),
-        text.spec_bytes()[i as int] < 0x80u8,
-    ensures
-        r == word_after(text.spec_bytes().skip(i as int), 1),
-{
-    let bytes = text.as_bytes();
-    let len = bytes.len();
-    if i + 1 >= len {
-        return false;
-    }
-    let ghost x = text.spec_bytes();
-    let ghost xs = x.skip(i as int);
-    let ghost y = x.skip(i as int + 1);
-    proof {
-        lemma_ascii_char(x, i as int);
-        lemma_boundary_valid(x, i as int + 1);
-        lemma_char_bytes(y);
-        assert(y[0] == x[i as int + 1]);
-    }
-    let w = lead_len(bytes[i + 1]);
-    proof {
-        assert(w == lead_width(y[0]));
-        assert(i + 1 + w <= len);
-        assert(xs[1] == y[0]);
-        assert(xs.subrange(1, 1 + w as int) =~= x.subrange(i as int + 1, i as int + 1 + w as int));
-        assert forall|j: int| 1 < j < 1 + w implies !lead_byte(#[trigger] xs[j]) by {
-            assert(xs[j] == y[j - 1]);
-        }
-    }
-    word_at(text, i + 1, i + 1 + w)
-}
-
-/// Writes the backtick run at `i`, and the span it opens on one line (the
-/// writer's step for a backtick): `step_piece`, ending at `step_len`.
-#[expect(
-    clippy::too_many_lines,
-    clippy::many_single_char_names,
-    clippy::semicolon_if_nothing_returned,
-    reason = "one proof-carrying function: the loop invariants and the ghost `proof` blocks (Verus has no `proof {}` statement with a `;`) are its length"
-)]
-fn write_ticks(text: &str, i: usize, Ghost(prev): Ghost<bool>, out: &mut Vec<u8>) -> (r: usize)
-    requires
-        valid_utf8(text.spec_bytes()),
-        i < text.spec_bytes().len(),
-        is_char_boundary(text.spec_bytes(), i as int),
-        text.spec_bytes()[i as int] == 96u8,
-    ensures
-        final(out)@ == old(out)@ + step_piece(prev, text.spec_bytes().skip(i as int)),
-        r as int == i + step_len(prev, text.spec_bytes().skip(i as int)),
-        r <= text.spec_bytes().len(),
-        is_char_boundary(text.spec_bytes(), r as int),
-{
-    let bytes = text.as_bytes();
-    let len = bytes.len();
-    let ghost x = text.spec_bytes();
-    let ghost xs = x.skip(i as int);
-    proof {
-        lemma_boundary_valid(x, i as int);
-        lemma_bt_run(xs);
-        assert(xs[0] == x[i as int]);
-    }
-    let mut j = i;
-    while j < len && bytes[j] == b'`'
-        invariant
-            bytes@ == x,
-            len == x.len(),
-            i <= j <= len,
-            forall|m: int| i <= m < j ==> x[m] == 96u8,
-        decreases len - j,
-    {
-        j += 1;
-    }
-    let n = j - i;
-    proof {
-        assert(n >= 1);
-        assert forall|m: int| 0 <= m < n implies xs[m] == 96u8 by {
-            assert(xs[m] == x[i as int + m]);
-        }
-        if j < len {
-            assert(xs[n as int] == x[j as int]);
-        }
-        lemma_bt_run_is(xs, n as int);
-        lemma_ascii_char(x, j as int - 1);
-        is_char_boundary_start_end_of_seq(x);
-    }
-    let tail = cut(text, j, len);
-    proof {
-        assert(tail.spec_bytes() =~= xs.skip(n as int));
-        lemma_close_shift(xs, n as int, 0, 0, n as int);
-        assert(kind(prev, xs) == 0);
-    }
-    let ghost old_out = out@;
-    match closing_cut(tail, n) {
-        Some(c) => {
-            let e = j + c;
-            proof {
-                assert(close_end(xs, n as int, 0, n as int) == Some(n as int + c as int));
-                lemma_close_some(xs, n as int, 0, n as int);
-                assert(x[e as int - 1] == 96u8) by {
-                    assert(tail.spec_bytes()[c as int - 1] == 96u8);
-                    assert(tail.spec_bytes()[c as int - 1] == x[j as int + c as int - 1]);
-                }
-                lemma_ascii_char(x, e as int - 1);
-                assert(x.subrange(j as int, e as int) =~= xs.subrange(n as int, n as int + c as int));
-            }
-            let broke = break_in(bytes, j, e);
-            if broke {
-                let mut m: usize = 0;
-                while m < n
-                    invariant
-                        m <= n,
-                        out@ == old_out + esc_run(m as nat),
-                    decreases n - m,
-                {
-                    proof {
-                        lemma_esc_run_push(m as nat);
-                    }
-                    out.push(b'\\');
-                    out.push(b'`');
-                    m += 1;
-                    proof {
-                        assert(out@ =~= old_out + esc_run(m as nat));
-                    }
-                }
-                j
-            } else {
-                let piece = cut(text, i, e);
-                out.extend_from_slice(piece.as_bytes());
-                proof {
-                    assert(piece.spec_bytes() =~= xs.take(n as int + c as int));
-                }
-                e
-            }
-        },
-        None => {
-            let escaped = n == 1 && break_in(bytes, j, len);
-            if escaped {
-                out.push(b'\\');
-                out.push(b'`');
-                proof {
-                    lemma_esc_run_push(0);
-                    assert(esc_run(0) == seq![]);
-                    assert(out@ =~= old_out + esc_run(1));
-                    assert(x.subrange(j as int, len as int) =~= xs.skip(1));
-                }
-            } else {
-                let piece = cut(text, i, j);
-                out.extend_from_slice(piece.as_bytes());
-                proof {
-                    assert(piece.spec_bytes() =~= xs.take(n as int));
-                }
-            }
-            j
-        },
-    }
-}
-
-/// Writes a character whose first byte is `b`, copied: `step_piece`.
-fn write_char(text: &str, i: usize, Ghost(prev): Ghost<bool>, out: &mut Vec<u8>) -> (r: (usize, bool))
-    requires
-        valid_utf8(text.spec_bytes()),
-        i < text.spec_bytes().len(),
-        is_char_boundary(text.spec_bytes(), i as int),
-        kind(prev, text.spec_bytes().skip(i as int)) == 2,
-    ensures
-        final(out)@ == old(out)@ + step_piece(prev, text.spec_bytes().skip(i as int)),
-        r.0 as int == i + step_len(prev, text.spec_bytes().skip(i as int)),
-        r.0 <= text.spec_bytes().len(),
-        is_char_boundary(text.spec_bytes(), r.0 as int),
-        r.1 == step_prev(prev, text.spec_bytes().skip(i as int)),
-{
-    let bytes = text.as_bytes();
-    let ghost x = text.spec_bytes();
-    let ghost xs = x.skip(i as int);
-    proof {
-        lemma_boundary_valid(x, i as int);
-        lemma_char_end(x, i as int);
-        lemma_char_bytes(xs);
-        assert(xs[0] == x[i as int]);
-    }
-    let w = lead_len(bytes[i]);
-    let piece = cut(text, i, i + w);
-    out.extend_from_slice(piece.as_bytes());
-    let word = word_at(text, i, i + w);
-    proof {
-        assert(xs.take(w as int) =~= x.subrange(i as int, i as int + w as int));
-        assert(piece.spec_bytes() =~= xs.take(w as int));
-    }
-    (i + w, word)
-}
-
-/// What `markdown_text` writes, as bytes. Proved: each of the three facts
-/// below, whatever the text.
-pub(crate) fn markdown_bytes(text: &str) -> (out: Vec<u8>)
-    ensures
-        out@ == md(false, text.spec_bytes()),
-        unesc(out@) == text.spec_bytes(),
-        lines_ok(out@),
-        nothing_bare(false, out@),
-{
-    let bytes = text.as_bytes();
-    let len = bytes.len();
-    let ghost x = text.spec_bytes();
-    proof {
-        encode_utf8_valid_utf8(text@);
-        is_char_boundary_start_end_of_seq(x);
-        lemma_md(false, x);
-    }
-    let mut out: Vec<u8> = Vec::with_capacity(len);
-    let mut i: usize = 0;
-    let mut prev = false;
-    assert(x.skip(0) =~= x);
-    while i < len
-        invariant
-            bytes@ == x,
-            x == text.spec_bytes(),
-            valid_utf8(x),
-            len == x.len(),
-            i <= len,
-            is_char_boundary(x, i as int),
-            out@ + md(prev, x.skip(i as int)) == md(false, x),
-        decreases len - i,
-    {
-        let ghost xs = x.skip(i as int);
-        proof {
-            lemma_boundary_valid(x, i as int);
-            lemma_unfold(prev, xs);
-            lemma_step(prev, xs);
-            assert(xs[0] == x[i as int]);
-        }
-        let b = bytes[i];
-        let ghost old_out = out@;
-        let (next, next_prev) = if b == b'`' {
-            (write_ticks(text, i, Ghost(prev), &mut out), false)
-        } else if b == b'\\' || b == b'[' || b == b']' || b == b'<' || b == b'>' || b == b'*' || b == b'~'
-            || (b == b'_' && !(prev && next_is_word(text, i)))
-        {
-            out.push(b'\\');
-            out.push(b);
-            proof {
-                lemma_ascii_char(x, i as int);
-            }
-            (i + 1, false)
-        } else {
-            write_char(text, i, Ghost(prev), &mut out)
-        };
-        proof {
-            let k = step_len(prev, xs);
-            assert(next as int == i + k);
-            assert(next_prev == step_prev(prev, xs));
-            assert(out@ == old_out + step_piece(prev, xs));
-            assert(xs.skip(k) =~= x.skip(next as int));
-        }
-        i = next;
-        prev = next_prev;
-    }
-    assert(md(prev, x.skip(len as int)) == Seq::<u8>::empty()) by {
-        assert(x.skip(len as int) =~= Seq::<u8>::empty());
-    }
-    assert(out@ + Seq::<u8>::empty() =~= out@);
-    out
-}
-
 
 } // verus!

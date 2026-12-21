@@ -46,93 +46,24 @@ use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::{encode_utf8, encode_utf8_concat, encode_utf8_push};
 
-verus! {
-
 // opentide-core's `ByteSpan`: two public offsets, read through its fields. Declared once,
 // in opentide-core (`ExByteSpan`; Verus refuses a second declaration in a crate
 // that depends on it). Trusted: docs/internal/proofs.md.
 
 /// The largest position a map holds.
+#[verus_verify]
 pub const MAX_POS: usize = usize::MAX / 4;
 
 /// `at`, or [`MAX_POS`] when it is past it.
-fn clamp_pos(at: usize) -> (r: usize)
-    ensures
-        r <= MAX_POS,
-        at <= MAX_POS ==> r == at,
-        at > MAX_POS ==> r == MAX_POS,
-{
+#[verus_spec(r => ensures r <= MAX_POS, at <= MAX_POS ==> r == at, at > MAX_POS ==> r == MAX_POS)]
+fn clamp_pos(at: usize) -> usize {
     if at > MAX_POS { MAX_POS } else { at }
-}
-
-/// `map` is a scalar's map: for the scalar `[span.start, span.end)`, the
-/// text's byte `i` comes from the source byte `map[i]`, and the source text
-/// of each escape the scalar decodes is `escapes[j]`.
-pub open spec fn map_wf(map: Seq<usize>, escapes: Seq<ByteSpan>, span: ByteSpan) -> bool {
-    &&& map_ok(map, span)
-    &&& esc_in(escapes, span)
-}
-
-/// The bytes of a scalar `span`: it is a span, every mapped byte is inside
-/// it, and a later byte never maps before an earlier one.
-pub open spec fn map_ok(map: Seq<usize>, span: ByteSpan) -> bool {
-    // the scalar is a span
-    &&& span.start <= span.end
-    // every mapped byte is inside the scalar
-    &&& forall|i: int| 0 <= i < map.len() ==> span.start <= #[trigger] map[i] < span.end
-    // monotone: a later byte never maps before an earlier one
-    &&& forall|i: int, j: int|
-        0 <= i <= j < map.len() ==> #[trigger] map[i] <= #[trigger] map[j]
-}
-
-/// The escapes of a scalar `span`: each is a span inside it, and they are
-/// sorted by start and disjoint.
-pub open spec fn esc_in(escapes: Seq<ByteSpan>, span: ByteSpan) -> bool {
-    // each escape is a span inside the scalar
-    &&& forall|i: int|
-        0 <= i < escapes.len() ==> span.start <= (#[trigger] escapes[i]).start
-            <= escapes[i].end <= span.end
-    // escapes: sorted by start and disjoint
-    &&& forall|i: int, j: int|
-        0 <= i < j < escapes.len() ==> (#[trigger] escapes[i]).end <= (#[trigger] escapes[j]).start
-}
-
-/// The source byte right after what produced the text byte read from `at`,
-/// as a map of well formed escapes says it: the end of the escape `at` is in,
-/// else the one byte `at` is.
-pub open spec fn escape_end_spec(escapes: Seq<ByteSpan>, at: int) -> int {
-    if exists|i: int| 0 <= i < escapes.len() && (#[trigger] escapes[i]).start <= at && at
-        < escapes[i].end {
-        escapes[choose|i: int|
-            0 <= i < escapes.len() && (#[trigger] escapes[i]).start <= at && at
-                < escapes[i].end].end as int
-    } else {
-        at + 1
-    }
-}
-
-/// Escapes in order and each a span: what `escape_end` reads.
-pub open spec fn esc_ok(escapes: Seq<ByteSpan>) -> bool {
-    &&& escapes_sorted(escapes)
-    &&& forall|i: int| 0 <= i < escapes.len() ==> (#[trigger] escapes[i]).start <= escapes[i].end
-}
-
-/// What `escape_end` returns, on escapes in order: `escape_end_spec`, or
-/// `at` itself at the largest position.
-pub open spec fn ee(escapes: Seq<ByteSpan>, at: usize) -> int {
-    if at < usize::MAX { escape_end_spec(escapes, at as int) } else { at as int }
-}
-
-/// Escapes in order: each starts where or after the one before it ends.
-pub open spec fn escapes_sorted(escapes: Seq<ByteSpan>) -> bool {
-    forall|i: int, j: int|
-        0 <= i < j < escapes.len() ==> (#[trigger] escapes[i]).end <= (#[trigger] escapes[j]).start
 }
 
 /// The first escape of `escapes` whose start is after `at`, or their
 /// number: the escapes before it start at or before `at`. A binary search;
 /// on escapes that are not in order, any index.
-fn escapes_up_to(escapes: &[ByteSpan], at: usize) -> (r: usize)
+#[verus_spec(r =>
     ensures
         r <= escapes@.len(),
         escapes_sorted(escapes@) && (forall|i: int|
@@ -140,10 +71,11 @@ fn escapes_up_to(escapes: &[ByteSpan], at: usize) -> (r: usize)
             &&& forall|i: int| 0 <= i < r ==> (#[trigger] escapes@[i]).start <= at
             &&& forall|i: int| r <= i < escapes@.len() ==> (#[trigger] escapes@[i]).start > at
         },
-{
+)]
+fn escapes_up_to(escapes: &[ByteSpan], at: usize) -> usize {
     let mut lo: usize = 0;
     let mut hi: usize = escapes.len();
-    while lo < hi
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             lo <= hi <= escapes@.len(),
             escapes_sorted(escapes@) && (forall|i: int|
@@ -153,10 +85,11 @@ fn escapes_up_to(escapes: &[ByteSpan], at: usize) -> (r: usize)
                 &&& forall|i: int| hi <= i < escapes@.len() ==> (#[trigger] escapes@[i]).start > at
             },
         decreases hi - lo,
-    {
+    ))]
+    while lo < hi {
         let mid = lo + (hi - lo) / 2;
         if escapes[mid].start <= at {
-            proof {
+            proof! {
                 if escapes_sorted(escapes@) && (forall|i: int|
                     0 <= i < escapes@.len() ==> (#[trigger] escapes@[i]).start
                         <= escapes@[i].end) {
@@ -171,7 +104,7 @@ fn escapes_up_to(escapes: &[ByteSpan], at: usize) -> (r: usize)
             }
             lo = mid + 1;
         } else {
-            proof {
+            proof! {
                 if escapes_sorted(escapes@) && (forall|i: int|
                     0 <= i < escapes@.len() ==> (#[trigger] escapes@[i]).start
                         <= escapes@[i].end) {
@@ -196,18 +129,19 @@ fn escapes_up_to(escapes: &[ByteSpan], at: usize) -> (r: usize)
 ///
 /// Proved: it is never before `at`, and past it unless `at` is the largest
 /// position; on well formed escapes it is `escape_end_spec`.
-pub fn escape_end(escapes: &[ByteSpan], at: usize) -> (r: usize)
+#[verus_spec(r =>
     ensures
         r >= at,
         at < usize::MAX ==> r > at,
         esc_ok(escapes@) ==> r as int == ee(escapes@, at),
-{
+)]
+pub fn escape_end(escapes: &[ByteSpan], at: usize) -> usize {
     let before = escapes_up_to(escapes, at);
     let past = if at == usize::MAX { at } else { at + 1 };
     if before > 0 {
         let end = escapes[before - 1].end;
         if at < end {
-            proof {
+            proof! {
                 // The escape before the partition point covers `at`; none other does.
                 if escapes_sorted(escapes@) && (forall|i: int|
                     0 <= i < escapes@.len() ==> (#[trigger] escapes@[i]).start
@@ -232,7 +166,7 @@ pub fn escape_end(escapes: &[ByteSpan], at: usize) -> (r: usize)
             return end;
         }
     }
-    proof {
+    proof! {
         if escapes_sorted(escapes@) && (forall|i: int|
             0 <= i < escapes@.len() ==> (#[trigger] escapes@[i]).start <= escapes@[i].end) {
             // No escape covers `at`: those before the partition point end at or before it,
@@ -262,22 +196,6 @@ pub fn escape_end(escapes: &[ByteSpan], at: usize) -> (r: usize)
     past
 }
 
-/// `at + step`, or `top` when that is past it.
-pub open spec fn bump(at: usize, step: usize, top: usize) -> usize {
-    if at + step > top { top } else { (at + step) as usize }
-}
-
-/// `at`, or `top` when it is past it.
-pub open spec fn below(at: usize, top: usize) -> usize {
-    if at > top { top } else { at }
-}
-
-/// The text's byte `k` of a push maps `min(k, cap)` bytes past where the
-/// push starts.
-pub open spec fn step_spec(k: int, cap: usize) -> usize {
-    if k < cap { k as usize } else { cap }
-}
-
 /// Appends `n` entries to `map`, a map of a scalar `[start, end)` that ends
 /// at `limit` at the latest: entry `k` is `at + min(k, cap)`, kept below
 /// `limit`, `at` first moved up to the last entry if it is before it.
@@ -285,15 +203,7 @@ pub open spec fn step_spec(k: int, cap: usize) -> usize {
 /// never past `limit`. A move is counted ([`note_repair`]).
 ///
 /// Proved: the map is well formed again, whatever `at` is.
-fn extend_map(
-    map: Vec<usize>,
-    start: usize,
-    end: usize,
-    limit: usize,
-    at_in: usize,
-    n: usize,
-    cap: usize,
-) -> (r: (Vec<usize>, usize))
+#[verus_spec(r =>
     requires
         map_ok(map@, ByteSpan { start, end }),
         start < limit,
@@ -308,14 +218,23 @@ fn extend_map(
                 at_in,
                 (limit - 1) as usize,
             ),
-{
-    let ghost old_map = map@;
-    let ghost old_end = end;
+)]
+fn extend_map(
+    map: Vec<usize>,
+    start: usize,
+    end: usize,
+    limit: usize,
+    at_in: usize,
+    n: usize,
+    cap: usize,
+) -> (Vec<usize>, usize) {
+    proof_decl! { let ghost old_map = map@; }
+    proof_decl! { let ghost old_end = end; }
     let mut map = map;
     let count = map.len();
     let top = limit - 1;
     let floor = if count == 0 { start } else { map[count - 1] };
-    proof {
+    proof! {
         if old_map.len() > 0 {
             assert(old_map[old_map.len() - 1] < end);
         }
@@ -329,7 +248,7 @@ fn extend_map(
     let mut end = end;
     map.reserve(n);
     let mut k: usize = 0;
-    while k < n
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             k <= n,
             map@.len() == old_map.len() + k,
@@ -349,7 +268,8 @@ fn extend_map(
                     top,
                 ) && map@[i] < end,
         decreases n - k,
-    {
+    ))]
+    while k < n {
         let step = if k < cap { k } else { cap };
         let v = if step > top - at {
             // past the scalar's limit: kept at its last byte
@@ -364,7 +284,7 @@ fn extend_map(
         }
         k += 1;
     }
-    proof {
+    proof! {
         assert forall|i: int| 0 <= i < map@.len() implies start <= #[trigger] map@[i] < end by {
             if i < old_map.len() {
                 assert(map@[i] == old_map[i]);
@@ -413,6 +333,7 @@ fn extend_map(
 /// Each push takes the buffer and gives it back: the type invariant is
 /// checked where the buffer is made, so a push is one function from a
 /// well formed buffer to a well formed buffer.
+#[verus_verify]
 #[derive(Debug)]
 pub struct ScalarBuf {
     text: String,
@@ -421,6 +342,757 @@ pub struct ScalarBuf {
     start: usize,
     end: usize,
     limit: usize,
+}
+
+#[verus_verify]
+impl ScalarBuf {
+    /// An empty buffer for the scalar that starts at source byte `start` (at
+    /// most [`MAX_POS`]) and ends before `limit` (at most `MAX_POS + 1`, and
+    /// at least a byte after `start`): a decoder's `at + tail.len()`, the
+    /// end of the source it reads.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.map_view().len() == 0,
+            r.escapes_view().len() == 0,
+            r.text_len() == 0,
+            r.span_view().start == clamp_spec(start),
+            r.span_view().end == r.span_view().start,
+            r.span_view().start < r.limit_view() <= MAX_POS + 1,
+            clamp_spec(start) < limit <= MAX_POS + 1 ==> r.limit_view() == limit,
+    )]
+    pub fn new(start: usize, limit: usize) -> Self {
+        if start > MAX_POS {
+            note_repair();
+        }
+        let start = clamp_pos(start);
+        let limit = if limit > MAX_POS + 1 {
+            MAX_POS + 1
+        } else if limit <= start {
+            start + 1
+        } else {
+            limit
+        };
+        let r = Self {
+            text: String::new(),
+            map: Vec::new(),
+            escapes: Vec::new(),
+            start,
+            end: start,
+            limit,
+        };
+        proof! {
+            assert(encode_utf8(r.text@) =~= Seq::<u8>::empty());
+        }
+        r
+    }
+
+    /// The decoded text.
+    #[must_use]
+    #[verus_spec(r => ensures r@ == self.text_view())]
+    pub fn text(&self) -> &str {
+        self.text.as_str()
+    }
+
+    /// The decoded text, by value.
+    #[must_use]
+    pub fn into_text(self) -> String {
+        self.text
+    }
+
+    /// The text, its map and its escapes, by value: one map entry per byte
+    /// of the text.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.0@ == self.text_view(),
+            r.1@ == self.map_view(),
+            r.2@ == self.escapes_view(),
+            r.1@.len() == encode_utf8(r.0@).len(),
+    )]
+    pub fn into_parts(self) -> (String, Vec<usize>, Vec<ByteSpan>) {
+        proof! {
+            use_type_invariant(&self);
+        }
+        (self.text, self.map, self.escapes)
+    }
+
+    /// The source byte of each byte of the text.
+    #[must_use]
+    #[verus_spec(r => ensures r@ == self.map_view())]
+    pub fn map(&self) -> &[usize] {
+        self.map.as_slice()
+    }
+
+    /// The source text of each escape the text decodes, in source order.
+    #[must_use]
+    #[verus_spec(r => ensures r@ == self.escapes_view())]
+    pub fn escapes(&self) -> &[ByteSpan] {
+        self.escapes.as_slice()
+    }
+
+    /// Where the scalar ends in the source: never before a byte it maps,
+    /// never past its limit.
+    #[must_use]
+    #[verus_spec(r => ensures r == self.span_view().end, r <= self.limit_view())]
+    pub fn end(&self) -> usize {
+        proof! {
+            use_type_invariant(self);
+        }
+        self.end
+    }
+
+    /// Where the scalar ends at the latest (the tests read it; the decoders
+    /// need it only in the proofs).
+    #[cfg(test)]
+    #[must_use]
+    #[verus_spec(r => ensures r == self.limit_view())]
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// The character `c`, from source byte `at`: each of its bytes maps onto
+    /// one byte from `at`, the next after the last.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.text_len() == self.text_len() + encode_scalar_len(c),
+            r.span_view().start == self.span_view().start,
+            r.limit_view() == self.limit_view(),
+    )]
+    pub fn push(self, c: char, at: usize) -> Self {
+        proof! {
+            use_type_invariant(&self);
+        }
+        proof_decl! { let ghost before = self.text@; }
+        let n = c.len_utf8();
+        let mut text = self.text;
+        let map = self.map;
+        let escapes = self.escapes;
+        let start = self.start;
+        let end = self.end;
+        let limit = self.limit;
+        text.push(c);
+        proof! {
+            encode_utf8_push(before, c);
+        }
+        let (map, end) = extend_map(map, start, end, limit, at, n, usize::MAX);
+        Self {
+            text,
+            map,
+            escapes,
+            start,
+            end,
+            limit,
+        }
+    }
+
+    /// The text `s`, from source byte `at`: byte `k` maps onto `at + k`.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.text_len() == self.text_len() + encode_utf8(s@).len(),
+            r.span_view().start == self.span_view().start,
+            r.limit_view() == self.limit_view(),
+    )]
+    pub fn push_str(self, s: &str, at: usize) -> Self {
+        proof! {
+            use_type_invariant(&self);
+        }
+        proof_decl! { let ghost before = self.text@; }
+        #[expect(
+            clippy::needless_as_bytes,
+            reason = "`s.len()` has no exact spec in vstd, the slice's does"
+        )]
+        let n = s.as_bytes().len();
+        let mut text = self.text;
+        let map = self.map;
+        let escapes = self.escapes;
+        let start = self.start;
+        let end = self.end;
+        let limit = self.limit;
+        text.push_str(s);
+        proof! {
+            encode_utf8_concat(before, s@);
+            assert(s.spec_bytes() == encode_utf8(s@));
+            assert(text@ == before + s@);
+        }
+        let (map, end) = extend_map(map, start, end, limit, at, n, usize::MAX);
+        Self {
+            text,
+            map,
+            escapes,
+            start,
+            end,
+            limit,
+        }
+    }
+
+    /// The character `c`, decoded from the escape of `len` bytes at `at`:
+    /// each byte of `c` maps onto the escape, the bytes past its end onto
+    /// its last byte (`\L` decodes to three bytes from two), so no byte
+    /// maps onto the next character. The escape's span is kept in
+    /// `escapes`, after the one before it ends and before the limit.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.text_len() == self.text_len() + encode_scalar_len(c),
+            r.span_view().start == self.span_view().start,
+            r.limit_view() == self.limit_view(),
+    )]
+    pub fn push_escape(self, c: char, at: usize, len: usize) -> Self {
+        proof! {
+            use_type_invariant(&self);
+        }
+        proof_decl! { let ghost before = self.text@; }
+        let n = c.len_utf8();
+        let mut text = self.text;
+        let map = self.map;
+        let escapes = self.escapes;
+        let start = self.start;
+        let end = self.end;
+        let limit = self.limit;
+        text.push(c);
+        proof! {
+            encode_utf8_push(before, c);
+        }
+        let cap = if len == 0 { 0 } else { len - 1 };
+        // Where the escape may start: not before the one before it ends.
+        let seen = escapes.len();
+        let esc_floor = if seen == 0 {
+            start
+        } else {
+            escapes[seen - 1].end
+        };
+        if at < esc_floor {
+            // an escape that would overlap the one before it: moved after it
+            note_repair();
+        }
+        let at = if at < esc_floor { esc_floor } else { at };
+        let old_len = map.len();
+        proof_decl! { let ghost old_end = end; }
+        let (map, end) = extend_map(map, start, end, limit, at, n, cap);
+        // The escape starts where its first byte mapped.
+        let from = if n > 0 { map[old_len] } else { limit - 1 };
+        let from_at = if from < esc_floor { esc_floor } else { from };
+        let to = if len > limit - from {
+            // an escape past the scalar's limit: cut at it
+            note_repair();
+            limit
+        } else {
+            from + len
+        };
+        let to = if to < from_at { from_at } else { to };
+        let mut escapes = escapes;
+        proof_decl! { let ghost old_escapes = escapes@; }
+        proof! {
+            if seen > 0 {
+                assert(old_escapes[seen - 1].end <= old_end);
+            }
+            assert(esc_floor <= limit);
+        }
+        escapes.push(ByteSpan {
+            start: from_at,
+            end: to,
+        });
+        let end = if end < to { to } else { end };
+        proof! {
+            assert(from < limit);
+            let last = escapes@.len() - 1;
+            assert(escapes@[last] == ByteSpan { start: from_at, end: to });
+            assert forall|i: int| 0 <= i < escapes@.len() implies start <= (#[trigger] escapes@[i]).start
+                <= escapes@[i].end <= end by {
+                if i < last {
+                    assert(escapes@[i] == old_escapes[i]);
+                    assert(old_end <= end);
+                }
+            }
+            assert forall|i: int, j: int|
+                0 <= i < j < escapes@.len() implies (#[trigger] escapes@[i]).end
+                <= (#[trigger] escapes@[j]).start by {
+                if j == last {
+                    assert(escapes@[i] == old_escapes[i]);
+                    if old_escapes.len() > 0 {
+                        let l = old_escapes.len() - 1;
+                        assert(old_escapes[l].start <= old_escapes[l].end);
+                        if i < l {
+                            assert(old_escapes[i].end <= old_escapes[l].start);
+                        }
+                        assert(esc_floor == old_escapes[l].end);
+                    }
+                } else {
+                    assert(escapes@[i] == old_escapes[i]);
+                    assert(escapes@[j] == old_escapes[j]);
+                }
+            }
+            assert forall|i: int| 0 <= i < map@.len() implies start <= #[trigger] map@[i] < end by {
+            }
+        }
+        Self {
+            text,
+            map,
+            escapes,
+            start,
+            end,
+            limit,
+        }
+    }
+
+    /// Removes the last character of the text with its map entries: the
+    /// character and the buffer, `None` for empty text.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.0 is None ==> r.1.text_len() == 0 && self.text_len() == 0,
+            r.0 matches Some(c) ==> r.1.text_len() + encode_scalar_len(c) == self.text_len(),
+            r.1.span_view() == self.span_view(),
+            r.1.limit_view() == self.limit_view(),
+    )]
+    pub fn pop(self) -> (Option<char>, Self) {
+        proof! {
+            use_type_invariant(&self);
+        }
+        proof_decl! { let ghost before = self.text@; }
+        let mut text = self.text;
+        let map = self.map;
+        let escapes = self.escapes;
+        let start = self.start;
+        let end = self.end;
+        let limit = self.limit;
+        let popped = text.pop();
+        match popped {
+            None => (
+                None,
+                Self {
+                    text,
+                    map,
+                    escapes,
+                    start,
+                    end,
+                    limit,
+                },
+            ),
+            Some(c) => {
+                let n = c.len_utf8();
+                proof! {
+                    assert(before =~= before.drop_last().push(before.last()));
+                    encode_utf8_push(before.drop_last(), before.last());
+                }
+                proof_decl! { let ghost old_map = map@; }
+                let mut map = map;
+                let mut k = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        k <= n,
+                        n <= old_map.len(),
+                        map@.len() + k == old_map.len(),
+                        forall|i: int| 0 <= i < map@.len() ==> #[trigger] map@[i] == old_map[i],
+                    decreases n - k,
+                ))]
+                while k < n {
+                    let _ = map.pop();
+                    k += 1;
+                }
+                proof! {
+                    assert forall|i: int, j: int| 0 <= i <= j < map@.len() implies #[trigger] map@[i]
+                        <= #[trigger] map@[j] by {
+                        assert(old_map[i] <= old_map[j]);
+                    }
+                    assert forall|i: int| 0 <= i < map@.len() implies start <= #[trigger] map@[i]
+                        < end by {
+                        assert(map@[i] == old_map[i]);
+                    }
+                }
+                (
+                    Some(c),
+                    Self {
+                        text,
+                        map,
+                        escapes,
+                        start,
+                        end,
+                        limit,
+                    },
+                )
+            }
+        }
+    }
+
+    /// The scalar ends no earlier than source byte `end`, and at its limit
+    /// at the latest: an `end` past it is cut there (a repair).
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.span_view().start == self.span_view().start,
+            r.limit_view() == self.limit_view(),
+            r.map_view() == self.map_view(),
+            r.escapes_view() == self.escapes_view(),
+            r.text_len() == self.text_len(),
+            r.span_view().end >= self.span_view().end,
+            end <= self.limit_view() ==> r.span_view().end >= end,
+            r.span_view().end <= r.limit_view(),
+    )]
+    pub fn finish(self, end: usize) -> Self {
+        proof! {
+            use_type_invariant(&self);
+        }
+        let limit = self.limit;
+        let to = if end > limit {
+            note_repair();
+            limit
+        } else {
+            end
+        };
+        let text = self.text;
+        let map = self.map;
+        let escapes = self.escapes;
+        let start = self.start;
+        let old_end = self.end;
+        let end = if old_end < to { to } else { old_end };
+        Self {
+            text,
+            map,
+            escapes,
+            start,
+            end,
+            limit,
+        }
+    }
+}
+
+/// A query cut out of a scalar: the map of its text, the source text of the
+/// escapes it holds, and its span.
+#[verus_verify]
+pub struct QueryMap {
+    /// The source byte of each byte of the query's text.
+    pub map: Vec<usize>,
+    /// The escapes inside the query's span.
+    pub escapes: Vec<ByteSpan>,
+    /// From the query's first byte to where the scalar ends, at least after
+    /// its last.
+    pub span: ByteSpan,
+}
+
+/// The query inside `buf`'s text once `lead` bytes at its start and `trail`
+/// bytes at its end (the line breaks around it) are cut off: its map, its
+/// span (from its first byte, to the scalar's end or after its last byte)
+/// and the escapes that end inside that span, each from the span's start
+/// on. `None` when nothing is left.
+///
+/// Proved: the map is the scalar's from `lead` to `len - trail`, and map,
+/// escapes and span are well formed (`map_wf`), inside the scalar's limit.
+/// No escape that matters to the query is dropped: at every byte of the
+/// query, `escape_end` of the query's escapes is `escape_end` of the
+/// scalar's (the escapes dropped end at or before the query's first byte:
+/// a leading line break written as `\n`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "two loops, each with the proof that it keeps the map well formed"
+)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(q) ==> {
+            &&& q.map@.len() > 0
+            &&& lead < buf.map_view().len() && trail < buf.map_view().len() - lead
+            &&& q.map@ == buf.map_view().subrange(lead as int, buf.map_view().len() - trail)
+            &&& map_wf(q.map@, q.escapes@, q.span)
+            &&& q.span.start == q.map@[0]
+            &&& q.span.end <= buf.limit_view()
+            &&& forall|i: int|
+                0 <= i < q.map@.len() ==> ee(q.escapes@, #[trigger] q.map@[i]) == ee(
+                    buf.escapes_view(),
+                    q.map@[i],
+                )
+        },
+)]
+pub fn query_map(buf: &ScalarBuf, lead: usize, trail: usize) -> Option<QueryMap> {
+    proof! {
+        use_type_invariant(buf);
+    }
+    let all = buf.map();
+    let n = all.len();
+    if lead >= n || trail >= n - lead {
+        return None;
+    }
+    let to = n - trail;
+    let mut map: Vec<usize> = Vec::with_capacity(to - lead);
+    let mut i = lead;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            lead <= i <= to <= n,
+            n == all@.len(),
+            map@ == all@.subrange(lead as int, i as int),
+        decreases to - i,
+    ))]
+    while i < to {
+        map.push(all[i]);
+        i += 1;
+        proof! {
+            assert(map@ =~= all@.subrange(lead as int, i as int));
+        };
+    }
+    let first = map[0];
+    let last = map[map.len() - 1];
+    proof! {
+        assert(map@[0] == all@[lead as int]);
+        assert(map@[map@.len() - 1] == all@[to - 1]);
+        assert(last < buf.span_view().end);
+    }
+    let scalar_end = buf.end();
+    let mut end = if last < usize::MAX { last + 1 } else { last };
+    if end < scalar_end {
+        end = scalar_end;
+    }
+    let span = ByteSpan { start: first, end };
+    let all_escapes = buf.escapes();
+    let mut escapes: Vec<ByteSpan> = Vec::new();
+    let mut j = 0;
+    proof_decl! { let ghost mut src = Seq::<int>::empty(); }
+    proof_decl! { let ghost mut dst = Seq::<int>::empty(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            j <= all_escapes@.len(),
+            all_escapes@ == buf.escapes_view(),
+            map_wf(buf.map_view(), buf.escapes_view(), buf.span_view()),
+            buf.span_view().end <= end,
+            span == (ByteSpan { start: first, end }),
+            forall|a: int|
+                0 <= a < escapes@.len() ==> span.start <= (#[trigger] escapes@[a]).start
+                    <= escapes@[a].end <= span.end,
+            kept_from(escapes@, all_escapes@, src, j as int, first),
+            keeps_all(escapes@, all_escapes@, dst, j as int, first),
+            escapes_sorted(escapes@),
+        decreases all_escapes.len() - j,
+    ))]
+    while j < all_escapes.len() {
+        let e_start = all_escapes[j].start;
+        let e_end = all_escapes[j].end;
+        proof! {
+            assert(all_escapes@[j as int].start <= all_escapes@[j as int].end);
+            assert(all_escapes@[j as int].end <= buf.span_view().end);
+        }
+        proof_decl! { let ghost old_kept = escapes@; }
+        if e_end > first {
+            let from = if e_start < first { first } else { e_start };
+            proof! {
+                // sorted with every escape kept before it: it starts where they end or later
+                assert forall|a: int| 0 <= a < old_kept.len() implies (#[trigger] old_kept[a]).end
+                    <= from by {
+                    assert(all_escapes@[src[a]].end <= all_escapes@[j as int].start);
+                }
+            }
+            escapes.push(ByteSpan {
+                start: from,
+                end: e_end,
+            });
+            proof! {
+                let last = old_kept.len() as int;
+                let old_src = src;
+                let old_dst = dst;
+                src = src.push(j as int);
+                dst = dst.push(last);
+                assert(escapes@[last] == clip(all_escapes@[j as int], first));
+                assert forall|a: int| 0 <= a < escapes@.len() implies span.start
+                    <= (#[trigger] escapes@[a]).start <= escapes@[a].end <= span.end by {
+                    if a < last {
+                        assert(escapes@[a] == old_kept[a]);
+                    }
+                }
+                assert forall|a: int| 0 <= a < escapes@.len() implies 0 <= #[trigger] src[a] < j + 1
+                    && all_escapes@[src[a]].end > first && escapes@[a] == clip(
+                    all_escapes@[src[a]],
+                    first,
+                ) by {
+                    if a < last {
+                        assert(src[a] == old_src[a]);
+                        assert(escapes@[a] == old_kept[a]);
+                    }
+                }
+                assert forall|b: int|
+                    0 <= b < j + 1 && all_escapes@[b].end > first implies 0 <= #[trigger] dst[b]
+                    < escapes@.len() && escapes@[dst[b]] == clip(all_escapes@[b], first) by {
+                    if b < j {
+                        assert(dst[b] == old_dst[b]);
+                        assert(escapes@[old_dst[b]] == old_kept[old_dst[b]]);
+                    }
+                }
+                assert forall|a: int, b: int| 0 <= a < b < escapes@.len() implies (
+                #[trigger] escapes@[a]).end <= (#[trigger] escapes@[b]).start by {
+                    assert(escapes@[a] == old_kept[a]);
+                    if b != last {
+                        assert(escapes@[b] == old_kept[b]);
+                    }
+                }
+            };
+        } else {
+            proof! {
+                let old_dst = dst;
+                dst = dst.push(-1);
+                assert forall|b: int|
+                    0 <= b < j + 1 && all_escapes@[b].end > first implies 0 <= #[trigger] dst[b]
+                    < escapes@.len() && escapes@[dst[b]] == clip(all_escapes@[b], first) by {
+                    assert(b < j);
+                    assert(dst[b] == old_dst[b]);
+                }
+            };
+        }
+        j += 1;
+    }
+    proof! {
+        let bm = buf.map_view();
+        assert forall|i: int| 0 <= i < map@.len() implies ee(escapes@, #[trigger] map@[i]) == ee(
+            buf.escapes_view(),
+            map@[i],
+        ) by {
+            assert(map@[i] == bm[lead + i]);
+            assert(bm[lead as int] <= bm[lead + i]);
+            assert(bm[lead + i] < buf.span_view().end);
+            lemma_kept_ee(all_escapes@, escapes@, src, dst, first, map@[i]);
+        }
+    }
+    Some(QueryMap { map, escapes, span })
+}
+
+/// `text`'s bytes from `from` to `to`, as a `String`: `None` when the range
+/// is not inside the text or does not fall on character boundaries.
+/// Trusted (docs/internal/proofs.md): `str::get` with a byte range returns
+/// exactly those bytes, as `str` documents.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(s) ==> from <= to <= encode_utf8(text@).len() && encode_utf8(s@)
+            == encode_utf8(text@).subrange(from as int, to as int),
+)]
+fn byte_range(text: &str, from: usize, to: usize) -> Option<String> {
+    text.get(from..to).map(str::to_owned)
+}
+
+/// The query inside `buf`'s text once `lead` bytes at its start and `trail`
+/// at its end are cut off: its text and its [`query_map`]. `None` when
+/// nothing is left (or, never for a decoder's cut, the cut is not on
+/// character boundaries).
+///
+/// Proved: the text is the scalar's bytes from `lead` to `len - trail`, the
+/// same range as the map, so it has one map entry per byte: an
+/// `InjectedQuery`'s `inner` and `host_map` are made here, together.
+#[verus_spec(r =>
+    ensures
+        r matches Some(p) ==> {
+            &&& encode_utf8(p.0@).len() == p.1.map@.len()
+            &&& encode_utf8(p.0@) == encode_utf8(buf.text_view()).subrange(
+                lead as int,
+                buf.map_view().len() - trail,
+            )
+        },
+)]
+pub fn query_text(buf: &ScalarBuf, lead: usize, trail: usize) -> Option<(String, QueryMap)> {
+    proof! {
+        use_type_invariant(buf);
+    }
+    let q = query_map(buf, lead, trail)?;
+    let n = buf.map().len();
+    let text = byte_range(buf.text(), lead, n - trail)?;
+    Some((text, q))
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// `map` is a scalar's map: for the scalar `[span.start, span.end)`, the
+/// text's byte `i` comes from the source byte `map[i]`, and the source text
+/// of each escape the scalar decodes is `escapes[j]`.
+pub open spec fn map_wf(map: Seq<usize>, escapes: Seq<ByteSpan>, span: ByteSpan) -> bool {
+    &&& map_ok(map, span)
+    &&& esc_in(escapes, span)
+}
+
+/// The bytes of a scalar `span`: it is a span, every mapped byte is inside
+/// it, and a later byte never maps before an earlier one.
+pub open spec fn map_ok(map: Seq<usize>, span: ByteSpan) -> bool {
+    // the scalar is a span
+    &&& span.start <= span.end
+    // every mapped byte is inside the scalar
+    &&& forall|i: int|
+        0 <= i < map.len() ==> span.start <= #[trigger] map[i]
+            < span.end
+    // monotone: a later byte never maps before an earlier one
+    &&& forall|i: int, j: int| 0 <= i <= j < map.len() ==> #[trigger] map[i] <= #[trigger] map[j]
+}
+
+/// The escapes of a scalar `span`: each is a span inside it, and they are
+/// sorted by start and disjoint.
+pub open spec fn esc_in(escapes: Seq<ByteSpan>, span: ByteSpan) -> bool {
+    // each escape is a span inside the scalar
+    &&& forall|i: int|
+        0 <= i < escapes.len() ==> span.start <= (#[trigger] escapes[i]).start <= escapes[i].end
+            <= span.end
+    // escapes: sorted by start and disjoint
+    &&& forall|i: int, j: int|
+        0 <= i < j < escapes.len() ==> (#[trigger] escapes[i]).end <= (#[trigger] escapes[j]).start
+}
+
+/// The source byte right after what produced the text byte read from `at`,
+/// as a map of well formed escapes says it: the end of the escape `at` is in,
+/// else the one byte `at` is.
+pub open spec fn escape_end_spec(escapes: Seq<ByteSpan>, at: int) -> int {
+    if exists|i: int|
+        0 <= i < escapes.len() && (#[trigger] escapes[i]).start <= at && at < escapes[i].end {
+        escapes[choose|i: int|
+            0 <= i < escapes.len() && (#[trigger] escapes[i]).start <= at && at
+                < escapes[i].end].end as int
+    } else {
+        at + 1
+    }
+}
+
+/// Escapes in order and each a span: what `escape_end` reads.
+pub open spec fn esc_ok(escapes: Seq<ByteSpan>) -> bool {
+    &&& escapes_sorted(escapes)
+    &&& forall|i: int| 0 <= i < escapes.len() ==> (#[trigger] escapes[i]).start <= escapes[i].end
+}
+
+/// What `escape_end` returns, on escapes in order: `escape_end_spec`, or
+/// `at` itself at the largest position.
+pub open spec fn ee(escapes: Seq<ByteSpan>, at: usize) -> int {
+    if at < usize::MAX {
+        escape_end_spec(escapes, at as int)
+    } else {
+        at as int
+    }
+}
+
+/// Escapes in order: each starts where or after the one before it ends.
+pub open spec fn escapes_sorted(escapes: Seq<ByteSpan>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < escapes.len() ==> (#[trigger] escapes[i]).end <= (#[trigger] escapes[j]).start
+}
+
+/// `at + step`, or `top` when that is past it.
+pub open spec fn bump(at: usize, step: usize, top: usize) -> usize {
+    if at + step > top {
+        top
+    } else {
+        (at + step) as usize
+    }
+}
+
+/// `at`, or `top` when it is past it.
+pub open spec fn below(at: usize, top: usize) -> usize {
+    if at > top {
+        top
+    } else {
+        at
+    }
+}
+
+/// The text's byte `k` of a push maps `min(k, cap)` bytes past where the
+/// push starts.
+pub open spec fn step_spec(k: int, cap: usize) -> usize {
+    if k < cap {
+        k as usize
+    } else {
+        cap
+    }
 }
 
 impl ScalarBuf {
@@ -463,367 +1135,6 @@ impl ScalarBuf {
     /// The escapes the text decodes.
     pub closed spec fn escapes_view(self) -> Seq<ByteSpan> {
         self.escapes@
-    }
-
-    /// An empty buffer for the scalar that starts at source byte `start` (at
-    /// most [`MAX_POS`]) and ends before `limit` (at most `MAX_POS + 1`, and
-    /// at least a byte after `start`): a decoder's `at + tail.len()`, the
-    /// end of the source it reads.
-    #[must_use]
-    pub fn new(start: usize, limit: usize) -> (r: Self)
-        ensures
-            r.map_view().len() == 0,
-            r.escapes_view().len() == 0,
-            r.text_len() == 0,
-            r.span_view().start == clamp_spec(start),
-            r.span_view().end == r.span_view().start,
-            r.span_view().start < r.limit_view() <= MAX_POS + 1,
-            clamp_spec(start) < limit <= MAX_POS + 1 ==> r.limit_view() == limit,
-    {
-        if start > MAX_POS {
-            note_repair();
-        }
-        let start = clamp_pos(start);
-        let limit = if limit > MAX_POS + 1 {
-            MAX_POS + 1
-        } else if limit <= start {
-            start + 1
-        } else {
-            limit
-        };
-        let r = Self {
-            text: String::new(),
-            map: Vec::new(),
-            escapes: Vec::new(),
-            start,
-            end: start,
-            limit,
-        };
-        proof {
-            assert(encode_utf8(r.text@) =~= Seq::<u8>::empty());
-        }
-        r
-    }
-
-    /// The decoded text.
-    #[must_use]
-    pub fn text(&self) -> (r: &str)
-        ensures
-            r@ == self.text_view(),
-    {
-        self.text.as_str()
-    }
-
-    /// The decoded text, by value.
-    #[must_use]
-    pub fn into_text(self) -> String {
-        self.text
-    }
-
-    /// The text, its map and its escapes, by value: one map entry per byte
-    /// of the text.
-    #[must_use]
-    pub fn into_parts(self) -> (r: (String, Vec<usize>, Vec<ByteSpan>))
-        ensures
-            r.0@ == self.text_view(),
-            r.1@ == self.map_view(),
-            r.2@ == self.escapes_view(),
-            r.1@.len() == encode_utf8(r.0@).len(),
-    {
-        proof {
-            use_type_invariant(&self);
-        }
-        (self.text, self.map, self.escapes)
-    }
-
-    /// The source byte of each byte of the text.
-    #[must_use]
-    pub fn map(&self) -> (r: &[usize])
-        ensures
-            r@ == self.map_view(),
-    {
-        self.map.as_slice()
-    }
-
-    /// The source text of each escape the text decodes, in source order.
-    #[must_use]
-    pub fn escapes(&self) -> (r: &[ByteSpan])
-        ensures
-            r@ == self.escapes_view(),
-    {
-        self.escapes.as_slice()
-    }
-
-    /// Where the scalar ends in the source: never before a byte it maps,
-    /// never past its limit.
-    #[must_use]
-    pub fn end(&self) -> (r: usize)
-        ensures
-            r == self.span_view().end,
-            r <= self.limit_view(),
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        self.end
-    }
-
-    /// Where the scalar ends at the latest (the tests read it; the decoders
-    /// need it only in the proofs).
-    #[cfg(test)]
-    #[must_use]
-    pub fn limit(&self) -> (r: usize)
-        ensures
-            r == self.limit_view(),
-    {
-        self.limit
-    }
-
-    /// The character `c`, from source byte `at`: each of its bytes maps onto
-    /// one byte from `at`, the next after the last.
-    #[must_use]
-    pub fn push(self, c: char, at: usize) -> (r: Self)
-        ensures
-            r.text_len() == self.text_len() + encode_scalar_len(c),
-            r.span_view().start == self.span_view().start,
-            r.limit_view() == self.limit_view(),
-    {
-        proof {
-            use_type_invariant(&self);
-        }
-        let ghost before = self.text@;
-        let n = c.len_utf8();
-        let mut text = self.text;
-        let map = self.map;
-        let escapes = self.escapes;
-        let start = self.start;
-        let end = self.end;
-        let limit = self.limit;
-        text.push(c);
-        proof {
-            encode_utf8_push(before, c);
-        }
-        let (map, end) = extend_map(map, start, end, limit, at, n, usize::MAX);
-        Self { text, map, escapes, start, end, limit }
-    }
-
-    /// The text `s`, from source byte `at`: byte `k` maps onto `at + k`.
-    #[must_use]
-    pub fn push_str(self, s: &str, at: usize) -> (r: Self)
-        ensures
-            r.text_len() == self.text_len() + encode_utf8(s@).len(),
-            r.span_view().start == self.span_view().start,
-            r.limit_view() == self.limit_view(),
-    {
-        proof {
-            use_type_invariant(&self);
-        }
-        let ghost before = self.text@;
-        #[expect(
-            clippy::needless_as_bytes,
-            reason = "`s.len()` has no exact spec in vstd, the slice's does"
-        )]
-        let n = s.as_bytes().len();
-        let mut text = self.text;
-        let map = self.map;
-        let escapes = self.escapes;
-        let start = self.start;
-        let end = self.end;
-        let limit = self.limit;
-        text.push_str(s);
-        proof {
-            encode_utf8_concat(before, s@);
-            assert(s.spec_bytes() == encode_utf8(s@));
-            assert(text@ == before + s@);
-        }
-        let (map, end) = extend_map(map, start, end, limit, at, n, usize::MAX);
-        Self { text, map, escapes, start, end, limit }
-    }
-
-    /// The character `c`, decoded from the escape of `len` bytes at `at`:
-    /// each byte of `c` maps onto the escape, the bytes past its end onto
-    /// its last byte (`\L` decodes to three bytes from two), so no byte
-    /// maps onto the next character. The escape's span is kept in
-    /// `escapes`, after the one before it ends and before the limit.
-    #[must_use]
-    pub fn push_escape(self, c: char, at: usize, len: usize) -> (r: Self)
-        ensures
-            r.text_len() == self.text_len() + encode_scalar_len(c),
-            r.span_view().start == self.span_view().start,
-            r.limit_view() == self.limit_view(),
-    {
-        proof {
-            use_type_invariant(&self);
-        }
-        let ghost before = self.text@;
-        let n = c.len_utf8();
-        let mut text = self.text;
-        let map = self.map;
-        let escapes = self.escapes;
-        let start = self.start;
-        let end = self.end;
-        let limit = self.limit;
-        text.push(c);
-        proof {
-            encode_utf8_push(before, c);
-        }
-        let cap = if len == 0 { 0 } else { len - 1 };
-        // Where the escape may start: not before the one before it ends.
-        let seen = escapes.len();
-        let esc_floor = if seen == 0 { start } else { escapes[seen - 1].end };
-        if at < esc_floor {
-            // an escape that would overlap the one before it: moved after it
-            note_repair();
-        }
-        let at = if at < esc_floor { esc_floor } else { at };
-        let old_len = map.len();
-        let ghost old_end = end;
-        let (map, end) = extend_map(map, start, end, limit, at, n, cap);
-        // The escape starts where its first byte mapped.
-        let from = if n > 0 { map[old_len] } else { limit - 1 };
-        let from_at = if from < esc_floor { esc_floor } else { from };
-        let to = if len > limit - from {
-            // an escape past the scalar's limit: cut at it
-            note_repair();
-            limit
-        } else {
-            from + len
-        };
-        let to = if to < from_at { from_at } else { to };
-        let mut escapes = escapes;
-        let ghost old_escapes = escapes@;
-        proof {
-            if seen > 0 {
-                assert(old_escapes[seen - 1].end <= old_end);
-            }
-            assert(esc_floor <= limit);
-        }
-        escapes.push(ByteSpan { start: from_at, end: to });
-        let end = if end < to { to } else { end };
-        proof {
-            assert(from < limit);
-            let last = escapes@.len() - 1;
-            assert(escapes@[last] == ByteSpan { start: from_at, end: to });
-            assert forall|i: int| 0 <= i < escapes@.len() implies start <= (#[trigger] escapes@[i]).start
-                <= escapes@[i].end <= end by {
-                if i < last {
-                    assert(escapes@[i] == old_escapes[i]);
-                    assert(old_end <= end);
-                }
-            }
-            assert forall|i: int, j: int|
-                0 <= i < j < escapes@.len() implies (#[trigger] escapes@[i]).end
-                <= (#[trigger] escapes@[j]).start by {
-                if j == last {
-                    assert(escapes@[i] == old_escapes[i]);
-                    if old_escapes.len() > 0 {
-                        let l = old_escapes.len() - 1;
-                        assert(old_escapes[l].start <= old_escapes[l].end);
-                        if i < l {
-                            assert(old_escapes[i].end <= old_escapes[l].start);
-                        }
-                        assert(esc_floor == old_escapes[l].end);
-                    }
-                } else {
-                    assert(escapes@[i] == old_escapes[i]);
-                    assert(escapes@[j] == old_escapes[j]);
-                }
-            }
-            assert forall|i: int| 0 <= i < map@.len() implies start <= #[trigger] map@[i] < end by {
-            }
-        }
-        Self { text, map, escapes, start, end, limit }
-    }
-
-    /// Removes the last character of the text with its map entries: the
-    /// character and the buffer, `None` for empty text.
-    #[must_use]
-    pub fn pop(self) -> (r: (Option<char>, Self))
-        ensures
-            r.0 is None ==> r.1.text_len() == 0 && self.text_len() == 0,
-            r.0 matches Some(c) ==> r.1.text_len() + encode_scalar_len(c) == self.text_len(),
-            r.1.span_view() == self.span_view(),
-            r.1.limit_view() == self.limit_view(),
-    {
-        proof {
-            use_type_invariant(&self);
-        }
-        let ghost before = self.text@;
-        let mut text = self.text;
-        let map = self.map;
-        let escapes = self.escapes;
-        let start = self.start;
-        let end = self.end;
-        let limit = self.limit;
-        let popped = text.pop();
-        match popped {
-            None => (None, Self { text, map, escapes, start, end, limit }),
-            Some(c) => {
-                let n = c.len_utf8();
-                proof {
-                    assert(before =~= before.drop_last().push(before.last()));
-                    encode_utf8_push(before.drop_last(), before.last());
-                }
-                let ghost old_map = map@;
-                let mut map = map;
-                let mut k = 0;
-                while k < n
-                    invariant
-                        k <= n,
-                        n <= old_map.len(),
-                        map@.len() + k == old_map.len(),
-                        forall|i: int| 0 <= i < map@.len() ==> #[trigger] map@[i] == old_map[i],
-                    decreases n - k,
-                {
-                    let _ = map.pop();
-                    k += 1;
-                }
-                proof {
-                    assert forall|i: int, j: int| 0 <= i <= j < map@.len() implies #[trigger] map@[i]
-                        <= #[trigger] map@[j] by {
-                        assert(old_map[i] <= old_map[j]);
-                    }
-                    assert forall|i: int| 0 <= i < map@.len() implies start <= #[trigger] map@[i]
-                        < end by {
-                        assert(map@[i] == old_map[i]);
-                    }
-                }
-                (Some(c), Self { text, map, escapes, start, end, limit })
-            },
-        }
-    }
-
-    /// The scalar ends no earlier than source byte `end`, and at its limit
-    /// at the latest: an `end` past it is cut there (a repair).
-    #[must_use]
-    pub fn finish(self, end: usize) -> (r: Self)
-        ensures
-            r.span_view().start == self.span_view().start,
-            r.limit_view() == self.limit_view(),
-            r.map_view() == self.map_view(),
-            r.escapes_view() == self.escapes_view(),
-            r.text_len() == self.text_len(),
-            r.span_view().end >= self.span_view().end,
-            end <= self.limit_view() ==> r.span_view().end >= end,
-            r.span_view().end <= r.limit_view(),
-    {
-        proof {
-            use_type_invariant(&self);
-        }
-        let limit = self.limit;
-        let to = if end > limit {
-            note_repair();
-            limit
-        } else {
-            end
-        };
-        let text = self.text;
-        let map = self.map;
-        let escapes = self.escapes;
-        let start = self.start;
-        let old_end = self.end;
-        let end = if old_end < to { to } else { old_end };
-        Self { text, map, escapes, start, end, limit }
     }
 }
 
@@ -884,8 +1195,8 @@ pub fn remap(map: &[usize], escapes: &[ByteSpan], host_span: ByteSpan, inner: By
     ensures
         r.start <= r.end,
         map@.len() == 0 ==> r.start == host_span.start,
-        map@.len() > 0 && inner.start >= map@.len() ==> r.start >= map@[map@.len() - 1]
-            && (map@[map@.len() - 1] < usize::MAX ==> r.start > map@[map@.len() - 1]),
+        map@.len() > 0 && inner.start >= map@.len() ==> r.start >= map@[map@.len() - 1] && (
+        map@[map@.len() - 1] < usize::MAX ==> r.start > map@[map@.len() - 1]),
         inner.start < map@.len() ==> r.start == map@[inner.start as int],
         map_wf(map@, escapes@, host_span) ==> {
             &&& host_span.start <= r.start <= r.end <= host_span.end
@@ -893,21 +1204,44 @@ pub fn remap(map: &[usize], escapes: &[ByteSpan], host_span: ByteSpan, inner: By
                 escapes@,
                 map@[map@.len() - 1],
             )
-            &&& map@.len() > 0 && 0 < inner.end <= map@.len() && inner.start < inner.end ==> r.end
-                as int == ee(escapes@, map@[inner.end - 1])
+            &&& map@.len() > 0 && 0 < inner.end <= map@.len() && inner.start < inner.end
+                ==> r.end as int == ee(escapes@, map@[inner.end - 1])
         },
 {
     let n = map.len();
     if n == 0 {
         let s = host_span.start;
         let e = host_span.end;
-        return ByteSpan { start: s, end: if e < s { s } else { e } };
+        return ByteSpan {
+            start: s,
+            end: if e < s {
+                s
+            } else {
+                e
+            },
+        };
     }
     let after_last = escape_end(escapes, map[n - 1]);
-    let start = if inner.start < n { map[inner.start] } else { after_last };
-    let last_in = if inner.end == 0 { 0 } else { inner.end - 1 };
-    let end = if last_in < n { escape_end(escapes, map[last_in]) } else { after_last };
-    let end = if end < start { start } else { end };
+    let start = if inner.start < n {
+        map[inner.start]
+    } else {
+        after_last
+    };
+    let last_in = if inner.end == 0 {
+        0
+    } else {
+        inner.end - 1
+    };
+    let end = if last_in < n {
+        escape_end(escapes, map[last_in])
+    } else {
+        after_last
+    };
+    let end = if end < start {
+        start
+    } else {
+        end
+    };
     proof {
         if map_wf(map@, escapes@, host_span) {
             let last = (n - 1) as int;
@@ -929,21 +1263,16 @@ pub fn remap(map: &[usize], escapes: &[ByteSpan], host_span: ByteSpan, inner: By
     ByteSpan { start, end }
 }
 
-/// A query cut out of a scalar: the map of its text, the source text of the
-/// escapes it holds, and its span.
-pub struct QueryMap {
-    /// The source byte of each byte of the query's text.
-    pub map: Vec<usize>,
-    /// The escapes inside the query's span.
-    pub escapes: Vec<ByteSpan>,
-    /// From the query's first byte to where the scalar ends, at least after
-    /// its last.
-    pub span: ByteSpan,
-}
-
 /// `e` from `first` on: its start moved up to `first` when it is before it.
 pub open spec fn clip(e: ByteSpan, first: usize) -> ByteSpan {
-    ByteSpan { start: if e.start < first { first } else { e.start }, end: e.end }
+    ByteSpan {
+        start: if e.start < first {
+            first
+        } else {
+            e.start
+        },
+        end: e.end,
+    }
 }
 
 /// Each of `kept` is `clip` of one of the first `upto` of `all` that ends
@@ -957,8 +1286,8 @@ pub open spec fn kept_from(
 ) -> bool {
     &&& src.len() == kept.len()
     &&& forall|a: int|
-        0 <= a < kept.len() ==> 0 <= #[trigger] src[a] < upto && all[src[a]].end > first
-            && kept[a] == clip(all[src[a]], first)
+        0 <= a < kept.len() ==> 0 <= #[trigger] src[a] < upto && all[src[a]].end > first && kept[a]
+            == clip(all[src[a]], first)
 }
 
 /// Each of the first `upto` of `all` that ends after `first` is kept:
@@ -1023,236 +1352,28 @@ proof fn lemma_kept_ee(
 {
     let pi = p as int;
     if held(all, pi) {
-        let cb = choose|b: int| 0 <= b < all.len() && (#[trigger] all[b]).start <= pi && pi < all[b].end;
+        let cb = choose|b: int|
+            0 <= b < all.len() && (#[trigger] all[b]).start <= pi && pi < all[b].end;
         lemma_held_unique(all, pi, cb);
         let a = dst[cb];
         assert(kept[a] == clip(all[cb], first));
         lemma_held_unique(kept, pi, a);
     } else if held(kept, pi) {
-        let ca = choose|i: int| 0 <= i < kept.len() && (#[trigger] kept[i]).start <= pi && pi < kept[i].end;
+        let ca = choose|i: int|
+            0 <= i < kept.len() && (#[trigger] kept[i]).start <= pi && pi < kept[i].end;
         let b2 = src[ca];
         assert(all[b2].start <= pi && pi < all[b2].end);
         assert(held(all, pi));
     }
 }
 
-/// The query inside `buf`'s text once `lead` bytes at its start and `trail`
-/// bytes at its end (the line breaks around it) are cut off: its map, its
-/// span (from its first byte, to the scalar's end or after its last byte)
-/// and the escapes that end inside that span, each from the span's start
-/// on. `None` when nothing is left.
-///
-/// Proved: the map is the scalar's from `lead` to `len - trail`, and map,
-/// escapes and span are well formed (`map_wf`), inside the scalar's limit.
-/// No escape that matters to the query is dropped: at every byte of the
-/// query, `escape_end` of the query's escapes is `escape_end` of the
-/// scalar's (the escapes dropped end at or before the query's first byte:
-/// a leading line break written as `\n`).
-#[expect(
-    clippy::too_many_lines,
-    reason = "two loops, each with the proof that it keeps the map well formed"
-)]
-pub fn query_map(buf: &ScalarBuf, lead: usize, trail: usize) -> (r: Option<QueryMap>)
-    ensures
-        r matches Some(q) ==> {
-            &&& q.map@.len() > 0
-            &&& lead < buf.map_view().len() && trail < buf.map_view().len() - lead
-            &&& q.map@ == buf.map_view().subrange(lead as int, buf.map_view().len() - trail)
-            &&& map_wf(q.map@, q.escapes@, q.span)
-            &&& q.span.start == q.map@[0]
-            &&& q.span.end <= buf.limit_view()
-            &&& forall|i: int|
-                0 <= i < q.map@.len() ==> ee(q.escapes@, #[trigger] q.map@[i]) == ee(
-                    buf.escapes_view(),
-                    q.map@[i],
-                )
-        },
-{
-    proof {
-        use_type_invariant(buf);
-    }
-    let all = buf.map();
-    let n = all.len();
-    if lead >= n || trail >= n - lead {
-        return None;
-    }
-    let to = n - trail;
-    let mut map: Vec<usize> = Vec::with_capacity(to - lead);
-    let mut i = lead;
-    while i < to
-        invariant
-            lead <= i <= to <= n,
-            n == all@.len(),
-            map@ == all@.subrange(lead as int, i as int),
-        decreases to - i,
-    {
-        map.push(all[i]);
-        i += 1;
-        proof {
-            assert(map@ =~= all@.subrange(lead as int, i as int));
-        };
-    }
-    let first = map[0];
-    let last = map[map.len() - 1];
-    proof {
-        assert(map@[0] == all@[lead as int]);
-        assert(map@[map@.len() - 1] == all@[to - 1]);
-        assert(last < buf.span_view().end);
-    }
-    let scalar_end = buf.end();
-    let mut end = if last < usize::MAX { last + 1 } else { last };
-    if end < scalar_end {
-        end = scalar_end;
-    }
-    let span = ByteSpan { start: first, end };
-    let all_escapes = buf.escapes();
-    let mut escapes: Vec<ByteSpan> = Vec::new();
-    let mut j = 0;
-    let ghost mut src = Seq::<int>::empty();
-    let ghost mut dst = Seq::<int>::empty();
-    while j < all_escapes.len()
-        invariant
-            j <= all_escapes@.len(),
-            all_escapes@ == buf.escapes_view(),
-            map_wf(buf.map_view(), buf.escapes_view(), buf.span_view()),
-            buf.span_view().end <= end,
-            span == (ByteSpan { start: first, end }),
-            forall|a: int|
-                0 <= a < escapes@.len() ==> span.start <= (#[trigger] escapes@[a]).start
-                    <= escapes@[a].end <= span.end,
-            kept_from(escapes@, all_escapes@, src, j as int, first),
-            keeps_all(escapes@, all_escapes@, dst, j as int, first),
-            escapes_sorted(escapes@),
-        decreases all_escapes.len() - j,
-    {
-        let e_start = all_escapes[j].start;
-        let e_end = all_escapes[j].end;
-        proof {
-            assert(all_escapes@[j as int].start <= all_escapes@[j as int].end);
-            assert(all_escapes@[j as int].end <= buf.span_view().end);
-        }
-        let ghost old_kept = escapes@;
-        if e_end > first {
-            let from = if e_start < first { first } else { e_start };
-            proof {
-                // sorted with every escape kept before it: it starts where they end or later
-                assert forall|a: int| 0 <= a < old_kept.len() implies (#[trigger] old_kept[a]).end
-                    <= from by {
-                    assert(all_escapes@[src[a]].end <= all_escapes@[j as int].start);
-                }
-            }
-            escapes.push(ByteSpan { start: from, end: e_end });
-            proof {
-                let last = old_kept.len() as int;
-                let old_src = src;
-                let old_dst = dst;
-                src = src.push(j as int);
-                dst = dst.push(last);
-                assert(escapes@[last] == clip(all_escapes@[j as int], first));
-                assert forall|a: int| 0 <= a < escapes@.len() implies span.start
-                    <= (#[trigger] escapes@[a]).start <= escapes@[a].end <= span.end by {
-                    if a < last {
-                        assert(escapes@[a] == old_kept[a]);
-                    }
-                }
-                assert forall|a: int| 0 <= a < escapes@.len() implies 0 <= #[trigger] src[a] < j + 1
-                    && all_escapes@[src[a]].end > first && escapes@[a] == clip(
-                    all_escapes@[src[a]],
-                    first,
-                ) by {
-                    if a < last {
-                        assert(src[a] == old_src[a]);
-                        assert(escapes@[a] == old_kept[a]);
-                    }
-                }
-                assert forall|b: int|
-                    0 <= b < j + 1 && all_escapes@[b].end > first implies 0 <= #[trigger] dst[b]
-                    < escapes@.len() && escapes@[dst[b]] == clip(all_escapes@[b], first) by {
-                    if b < j {
-                        assert(dst[b] == old_dst[b]);
-                        assert(escapes@[old_dst[b]] == old_kept[old_dst[b]]);
-                    }
-                }
-                assert forall|a: int, b: int| 0 <= a < b < escapes@.len() implies (
-                #[trigger] escapes@[a]).end <= (#[trigger] escapes@[b]).start by {
-                    assert(escapes@[a] == old_kept[a]);
-                    if b != last {
-                        assert(escapes@[b] == old_kept[b]);
-                    }
-                }
-            };
-        } else {
-            proof {
-                let old_dst = dst;
-                dst = dst.push(-1);
-                assert forall|b: int|
-                    0 <= b < j + 1 && all_escapes@[b].end > first implies 0 <= #[trigger] dst[b]
-                    < escapes@.len() && escapes@[dst[b]] == clip(all_escapes@[b], first) by {
-                    assert(b < j);
-                    assert(dst[b] == old_dst[b]);
-                }
-            };
-        }
-        j += 1;
-    }
-    proof {
-        let bm = buf.map_view();
-        assert forall|i: int| 0 <= i < map@.len() implies ee(escapes@, #[trigger] map@[i]) == ee(
-            buf.escapes_view(),
-            map@[i],
-        ) by {
-            assert(map@[i] == bm[lead + i]);
-            assert(bm[lead as int] <= bm[lead + i]);
-            assert(bm[lead + i] < buf.span_view().end);
-            lemma_kept_ee(all_escapes@, escapes@, src, dst, first, map@[i]);
-        }
-    }
-    Some(QueryMap { map, escapes, span })
-}
-
-/// `text`'s bytes from `from` to `to`, as a `String`: `None` when the range
-/// is not inside the text or does not fall on character boundaries.
-/// Trusted (docs/internal/proofs.md): `str::get` with a byte range returns
-/// exactly those bytes, as `str` documents.
-#[verifier::external_body]
-fn byte_range(text: &str, from: usize, to: usize) -> (r: Option<String>)
-    ensures
-        r matches Some(s) ==> from <= to <= encode_utf8(text@).len() && encode_utf8(s@)
-            == encode_utf8(text@).subrange(from as int, to as int),
-{
-    text.get(from..to).map(str::to_owned)
-}
-
-/// The query inside `buf`'s text once `lead` bytes at its start and `trail`
-/// at its end are cut off: its text and its [`query_map`]. `None` when
-/// nothing is left (or, never for a decoder's cut, the cut is not on
-/// character boundaries).
-///
-/// Proved: the text is the scalar's bytes from `lead` to `len - trail`, the
-/// same range as the map, so it has one map entry per byte: an
-/// `InjectedQuery`'s `inner` and `host_map` are made here, together.
-pub fn query_text(buf: &ScalarBuf, lead: usize, trail: usize) -> (r: Option<(String, QueryMap)>)
-    ensures
-        r matches Some(p) ==> {
-            &&& encode_utf8(p.0@).len() == p.1.map@.len()
-            &&& encode_utf8(p.0@) == encode_utf8(buf.text_view()).subrange(
-                lead as int,
-                buf.map_view().len() - trail,
-            )
-        },
-{
-    proof {
-        use_type_invariant(buf);
-    }
-    let q = query_map(buf, lead, trail)?;
-    let n = buf.map().len();
-    let text = byte_range(buf.text(), lead, n - trail)?;
-    Some((text, q))
-}
-
 /// `clamp_pos`, in a contract.
 pub open spec fn clamp_spec(at: usize) -> usize {
-    if at > MAX_POS { MAX_POS } else { at }
+    if at > MAX_POS {
+        MAX_POS
+    } else {
+        at
+    }
 }
 
 /// The UTF-8 length of `c`.

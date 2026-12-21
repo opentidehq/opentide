@@ -1166,6 +1166,32 @@ fn order_in_scope(source: &str, tokens: &mut Vec<HighlightToken>) {
     }
 }
 
+/// The LSP encoding of semantic tokens, one token at a time, in the order
+/// a client reads them.
+#[verus_verify]
+pub(crate) struct Encoder {
+    data: Vec<u32>,
+    prev_line: u32,
+    prev_char: u32,
+    /// The start of each token pushed.
+    #[cfg(verus_keep_ghost_body)]
+    starts: Ghost<Seq<(int, int)>>,
+}
+
+#[verus_verify]
+impl Encoder {
+    /// No token yet, with room for `capacity` `u32`.
+    #[verus_spec(r => ensures r.inv(), r.starts() == Seq::<(int, int)>::empty())]
+    pub(crate) fn new(capacity: usize) -> Self {
+        proof_with! { starts: Ghost(Seq::empty()) }
+        Self {
+            data: Vec::with_capacity(capacity),
+            prev_line: 0,
+            prev_char: 0,
+        }
+    }
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -1213,17 +1239,6 @@ pub open spec fn sorted_starts(starts: Seq<(int, int)>) -> bool {
     forall|i: int| 0 < i < starts.len() ==> at_or_after(#[trigger] starts[i], starts[i - 1])
 }
 
-/// The LSP encoding of semantic tokens, one token at a time, in the order
-/// a client reads them.
-#[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: only the proofs read it"))]
-pub(crate) struct Encoder {
-    data: Vec<u32>,
-    prev_line: u32,
-    prev_char: u32,
-    /// The start of each token pushed.
-    starts: Ghost<Seq<(int, int)>>,
-}
-
 impl Encoder {
     /// The starts of the tokens pushed, in order.
     pub closed spec fn starts(&self) -> Seq<(int, int)> {
@@ -1248,22 +1263,7 @@ impl Encoder {
         }
         &&& sorted_starts(starts) ==> decode_starts(self.data@) == starts
     }
-
-    /// No token yet, with room for `capacity` `u32`.
-    pub(crate) fn new(capacity: usize) -> (r: Self)
-        ensures
-            r.inv(),
-            r.starts() == Seq::<(int, int)>::empty(),
-    {
-        Self {
-            data: Vec::with_capacity(capacity),
-            prev_line: 0,
-            prev_char: 0,
-            starts: Ghost(Seq::empty()),
-        }
-    }
 }
-
 
 /// The starts of `tokens`, in order.
 pub open spec fn tok_starts(tokens: Seq<HighlightToken>) -> Seq<(int, int)> {
@@ -1358,10 +1358,10 @@ fn order_tokens(tokens: &mut Vec<HighlightToken>)
     ensures
         final(tokens)@.to_multiset() == old(tokens)@.to_multiset(),
         forall|i: int, j: int|
-            0 <= i < j < final(tokens)@.len() ==> (#[trigger] final(tokens)@[i]).span.start
-                <= (#[trigger] final(tokens)@[j]).span.start,
-        forall|text: Seq<char>|
-            #[trigger] all_placed(text, old(tokens)@) ==> sorted_starts(tok_starts(final(tokens)@)),
+            0 <= i < j < final(tokens)@.len() ==> (#[trigger] final(tokens)@[i]).span.start <= (
+            #[trigger] final(tokens)@[j]).span.start,
+        forall|text: Seq<char>| #[trigger]
+            all_placed(text, old(tokens)@) ==> sorted_starts(tok_starts(final(tokens)@)),
 {
     broadcast use vstd::laws_cmp::group_laws_cmp;
     broadcast use vstd::seq_lib::to_multiset_contains;
@@ -1373,8 +1373,8 @@ fn order_tokens(tokens: &mut Vec<HighlightToken>)
         { (t.span.start as u128) * 4294967296 + t.token_type as u128 };
     tokens.as_mut_slice().sort_by_key(key);
     proof {
-        assert forall|i: int, j: int| 0 <= i < j < tokens@.len() implies (#[trigger] tokens@[i]).span.start
-            <= (#[trigger] tokens@[j]).span.start by {
+        assert forall|i: int, j: int| 0 <= i < j < tokens@.len() implies (
+        #[trigger] tokens@[i]).span.start <= (#[trigger] tokens@[j]).span.start by {
             let (x, y) = (tokens@[i], tokens@[j]);
             assert(key.ensures((&x,), sort_key(x.span.start, x.token_type)));
             assert(key.ensures((&y,), sort_key(y.span.start, y.token_type)));

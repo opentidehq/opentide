@@ -718,6 +718,301 @@ pub(crate) fn collect_bare_list_operands(
 // before expansion (`Offsets::wf`); `original` returns a span inside it.
 // Searching for a name is `str::find` (`find_from`, trusted). A normal build
 // erases the specs and proofs.
+/// `out` with `item` quoted after it.
+#[expect(
+    clippy::while_let_loop,
+    reason = "the loop carries its invariant, and the proof block sits in the else branch"
+)]
+#[verus_spec(ensures final(out)@ == old(out)@ + quote(item@))]
+fn push_quoted(out: &mut String, item: &str) {
+    proof_decl! { let ghost all = item@; }
+    let opens = match item.chars().next() {
+        Some(c) => c == '"' || c == '\'',
+        None => false,
+    };
+    let mut space = false;
+    if !opens {
+        let mut it = item.chars();
+        proof_decl! { let ghost mut k: int = 0; }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                0 <= k <= all.len(),
+                !all.take(k).contains(' '),
+            invariant_except_break
+                it.obeys_prophetic_iter_laws(),
+                it.remaining() == all.subrange(k, all.len() as int),
+                !space,
+            ensures
+                space == all.contains(' '),
+            decreases it.remaining().len(),
+        ))]
+        loop {
+            let Some(c) = it.next() else {
+                proof! {
+                    assert(all.take(k) =~= all);
+                }
+                break;
+            };
+            proof! {
+                assert(c == all[k]);
+            }
+            if c == ' ' {
+                space = true;
+                break;
+            }
+            proof! {
+                assert forall|i: int| 0 <= i < k + 1 implies #[trigger] all.take(k + 1)[i] != ' ' by {
+                    if i < k {
+                        assert(all.take(k)[i] == all.take(k + 1)[i]);
+                    }
+                }
+                k = k + 1;
+            }
+        }
+    }
+    if space {
+        out.push('"');
+        out.push_str(item);
+        out.push('"');
+        proof! {
+            assert(final(out)@ =~= old(out)@ + quote(item@));
+        }
+    } else {
+        out.push_str(item);
+    }
+}
+
+/// Falco's substitute for a list's name: its items quoted and joined with
+/// `", "`.
+#[verus_spec(r => ensures r@ == substitute(texts(items@)))]
+fn substitute_exec(items: &[String]) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= items@.len(),
+            out@ == substitute(texts(items@.take(i as int))),
+        decreases items@.len() - i,
+    ))]
+    while i < items.len() {
+        proof! {
+            assert(texts(items@.take(i + 1)).drop_last() =~= texts(items@.take(i as int)));
+        }
+        if i > 0 {
+            out.push(',');
+            out.push(' ');
+        }
+        push_quoted(&mut out, items[i].as_str());
+        proof! {
+            assert(texts(items@.take(i + 1)).last() == items@[i as int]@);
+            if i == 0 {
+                assert(out@ =~= quote(items@[0]@));
+            } else {
+                assert(out@ =~= substitute(texts(items@.take(i as int))) + seq![',', ' '] + quote(items@[i as int]@));
+            }
+        }
+        i += 1;
+    }
+    proof! {
+        assert(items@.take(items@.len() as int) =~= items@);
+    }
+    out
+}
+
+/* The expansion. */
+
+/// The first occurrence of `name` in `text` at or after the boundary
+/// `from`: `str::find`, which has no Verus specification.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    requires
+        is_char_boundary(encode_utf8(text@), from as int),
+    ensures
+        match r {
+            Some(i) => from <= i && bytes_at(encode_utf8(text@), encode_utf8(name@), i as int)
+                && forall|p: int|
+                from <= p < i ==> !#[trigger] bytes_at(encode_utf8(text@), encode_utf8(name@), p),
+            None => forall|p: int|
+                from <= p ==> !#[trigger] bytes_at(encode_utf8(text@), encode_utf8(name@), p),
+        },
+)]
+fn find_from(text: &str, from: usize, name: &str) -> Option<usize> {
+    text.get(from..)
+        .and_then(|rest| rest.find(name))
+        .map(|i| i + from)
+}
+
+/// The bytes of `s`.
+#[verus_spec(r => ensures r@ == encode_utf8(s@))]
+fn bytes(s: &str) -> &[u8] {
+    s.as_bytes()
+}
+
+/// The length of `s` in bytes (`str::len`, which Verus does not bound).
+#[verus_spec(r => ensures r == encode_utf8(s@).len())]
+fn byte_len(s: &str) -> usize {
+    let b = s.as_bytes();
+    b.len()
+}
+
+/// `str::ceil_char_boundary`: the first boundary at or after `raw`, the
+/// end past it.
+#[verus_spec(q => ensures ceiled(encode_utf8(text@), raw as int, q as int))]
+fn ceil_boundary(text: &str, raw: usize) -> usize {
+    let len = byte_len(text);
+    proof! {
+        encode_utf8_valid_utf8(text@);
+        is_char_boundary_start_end_of_seq(encode_utf8(text@));
+    }
+    if raw >= len {
+        return len;
+    }
+    let mut q = raw;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            raw <= q <= len,
+            len == encode_utf8(text@).len(),
+            is_char_boundary(encode_utf8(text@), len as int),
+            forall|p: int| raw <= p < q ==> !#[trigger] is_char_boundary(encode_utf8(text@), p),
+        decreases len - q,
+    ))]
+    while !text.is_char_boundary(q) {
+        q += 1;
+    }
+    q
+}
+
+/// A blank byte.
+#[verus_spec(r => ensures r == blank_code(b))]
+fn blank_byte(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | b'\r')
+}
+
+/// A delimiter byte.
+#[verus_spec(r =>
+    ensures
+        r == (b == 32 || b == 9 || b == 10 || b == 13 || b == 40 || b == 41 || b == 44 || b == 61),
+)]
+fn delimiter_byte(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b'(' | b')' | b',' | b'=')
+}
+
+#[verus_verify]
+impl Offsets {
+    /// The text.
+    #[verus_spec(r => ensures r@ == self.view())]
+    fn text(&self) -> &str {
+        self.text.as_str()
+    }
+
+    /// The span of the original text a span of this one stands for.
+    #[verus_spec(r => ensures r.0 <= r.1 <= self.source())]
+    fn original(&self, start: usize, end: usize) -> (usize, usize) {
+        proof! {
+            use_type_invariant(self);
+        }
+        let len = self.map.len();
+        let first = if start < len {
+            self.map[start]
+        } else if len > 0 {
+            self.map[len - 1] + 1
+        } else {
+            0
+        };
+        let last = if end > start && end <= len {
+            self.map_end[end - 1]
+        } else {
+            first
+        };
+        (first, if last > first { last } else { first })
+    }
+
+    /// The maps with `s..stop` (the name at `found..e`) replaced by a
+    /// leading blank where `s > 0` and `inserted` bytes, which stand for
+    /// the name.
+    #[verus_spec(r =>
+        requires
+            s <= found < e <= stop <= encode_utf8(self.view()).len(),
+            inserted > 0,
+            s + (if s > 0 { 1int } else { 0 }) + inserted + (encode_utf8(self.view()).len() - stop)
+                <= usize::MAX,
+        ensures
+            mapped(
+                r.0@,
+                r.1@,
+                encode_utf8(self.view()).len() - (stop - s) + (if s > 0 { 1int } else { 0 })
+                    + inserted,
+                self.source() as int,
+            ),
+    )]
+    fn spliced_maps(
+        &self,
+        s: usize,
+        found: usize,
+        e: usize,
+        stop: usize,
+        inserted: usize,
+    ) -> (Vec<usize>, Vec<usize>) {
+        proof! {
+            use_type_invariant(self);
+        }
+        let origin0 = self.map[found];
+        let origin1 = self.map_end[e - 1];
+        let mut map = Vec::new();
+        let mut map_end = Vec::new();
+        proof_decl! { let ghost lead = if s > 0 { seq![origin0] } else { Seq::<usize>::empty() }; }
+        proof_decl! {
+            let ghost lead_end = if s > 0 {
+                seq![if origin0 > self.map_end@[s - 1] { origin0 } else { self.map_end@[s - 1] }]
+            } else {
+                Seq::<usize>::empty()
+            };
+        }
+        map.extend_from_slice(&self.map[..s]);
+        map_end.extend_from_slice(&self.map_end[..s]);
+        proof! { assert(map@ =~= self.map@.take(s as int)); }
+        proof! { assert(map_end@ =~= self.map_end@.take(s as int)); }
+        if s > 0 {
+            map.push(origin0);
+            let before = self.map_end[s - 1];
+            map_end.push(if origin0 > before { origin0 } else { before });
+        }
+        proof! { assert(map@ =~= self.map@.take(s as int) + lead); }
+        proof! { assert(map_end@ =~= self.map_end@.take(s as int) + lead_end); }
+        let at = map.len();
+        map.resize(at + inserted, origin0);
+        map_end.resize(at + inserted, origin1);
+        proof! { assert(map@ =~= self.map@.take(s as int) + lead + Seq::new(inserted as nat, |_i: int| origin0)); }
+        proof! { assert(map_end@ =~= self.map_end@.take(s as int) + lead_end + Seq::new(inserted as nat, |_i: int| origin1)); }
+        map.extend_from_slice(&self.map[stop..]);
+        map_end.extend_from_slice(&self.map_end[stop..]);
+        proof! {
+            lemma_spliced(
+                self.map@,
+                self.map_end@,
+                encode_utf8(self.text@).len() as int,
+                self.source@ as int,
+                s as int,
+                found as int,
+                e as int,
+                stop as int,
+                inserted as int,
+            );
+            assert(map@ =~= spliced(self.map@, s as int, stop as int, lead, inserted as int, origin0));
+            assert(map_end@ =~= spliced(
+                self.map_end@,
+                s as int,
+                stop as int,
+                lead_end,
+                inserted as int,
+                origin1,
+            ));
+        }
+        (map, map_end)
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /* The reference: core's `falco::resolve_list`, over characters. */
@@ -914,109 +1209,6 @@ pub(crate) open spec fn substitute(items: Seq<Seq<char>>) -> Seq<char>
 /// The items' texts.
 pub(crate) open spec fn texts(items: Seq<String>) -> Seq<Seq<char>> {
     items.map_values(|item: String| item@)
-}
-
-/// `out` with `item` quoted after it.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "a block ends in its proof, which a normal build erases"
-)]
-fn push_quoted(out: &mut String, item: &str)
-    ensures
-        final(out)@ == old(out)@ + quote(item@),
-{
-    let ghost all = item@;
-    let opens = match item.chars().next() {
-        Some(c) => c == '"' || c == '\'',
-        None => false,
-    };
-    let mut space = false;
-    if !opens {
-        let mut it = item.chars();
-        let ghost mut k: int = 0;
-        loop
-            invariant_except_break
-                it.obeys_prophetic_iter_laws(),
-                it.remaining() == all.subrange(k, all.len() as int),
-                !space,
-            invariant
-                0 <= k <= all.len(),
-                !all.take(k).contains(' '),
-            ensures
-                space == all.contains(' '),
-            decreases it.remaining().len(),
-        {
-            let Some(c) = it.next() else {
-                proof {
-                    assert(all.take(k) =~= all);
-                }
-                break;
-            };
-            proof {
-                assert(c == all[k]);
-            }
-            if c == ' ' {
-                space = true;
-                break;
-            }
-            proof {
-                assert forall|i: int| 0 <= i < k + 1 implies #[trigger] all.take(k + 1)[i] != ' ' by {
-                    if i < k {
-                        assert(all.take(k)[i] == all.take(k + 1)[i]);
-                    }
-                }
-                k = k + 1;
-            }
-        }
-    }
-    if space {
-        out.push('"');
-        out.push_str(item);
-        out.push('"');
-        proof {
-            assert(final(out)@ =~= old(out)@ + quote(item@));
-        }
-    } else {
-        out.push_str(item);
-    }
-}
-
-/// Falco's substitute for a list's name: its items quoted and joined with
-/// `", "`.
-fn substitute_exec(items: &[String]) -> (r: String)
-    ensures
-        r@ == substitute(texts(items@)),
-{
-    let mut out = String::new();
-    let mut i = 0;
-    while i < items.len()
-        invariant
-            0 <= i <= items@.len(),
-            out@ == substitute(texts(items@.take(i as int))),
-        decreases items@.len() - i,
-    {
-        proof {
-            assert(texts(items@.take(i + 1)).drop_last() =~= texts(items@.take(i as int)));
-        }
-        if i > 0 {
-            out.push(',');
-            out.push(' ');
-        }
-        push_quoted(&mut out, items[i].as_str());
-        proof {
-            assert(texts(items@.take(i + 1)).last() == items@[i as int]@);
-            if i == 0 {
-                assert(out@ =~= quote(items@[0]@));
-            } else {
-                assert(out@ =~= substitute(texts(items@.take(i as int))) + seq![',', ' '] + quote(items@[i as int]@));
-            }
-        }
-        i += 1;
-    }
-    proof {
-        assert(items@.take(items@.len() as int) =~= items@);
-    }
-    out
 }
 
 /* Byte offsets and the reference's character indices. */
@@ -1240,90 +1432,9 @@ proof fn lemma_spliced(
     }
 }
 
-/* The expansion. */
-
-/// The first occurrence of `name` in `text` at or after the boundary
-/// `from`: `str::find`, which has no Verus specification.
-#[verifier::external_body]
-fn find_from(text: &str, from: usize, name: &str) -> (r: Option<usize>)
-    requires
-        is_char_boundary(encode_utf8(text@), from as int),
-    ensures
-        match r {
-            Some(i) => from <= i && bytes_at(encode_utf8(text@), encode_utf8(name@), i as int)
-                && forall|p: int|
-                from <= p < i ==> !#[trigger] bytes_at(encode_utf8(text@), encode_utf8(name@), p),
-            None => forall|p: int|
-                from <= p ==> !#[trigger] bytes_at(encode_utf8(text@), encode_utf8(name@), p),
-        },
-{
-    text.get(from..).and_then(|rest| rest.find(name)).map(|i| i + from)
-}
-
-/// The bytes of `s`.
-fn bytes(s: &str) -> (r: &[u8])
-    ensures
-        r@ == encode_utf8(s@),
-{
-    s.as_bytes()
-}
-
-/// The length of `s` in bytes (`str::len`, which Verus does not bound).
-fn byte_len(s: &str) -> (r: usize)
-    ensures
-        r == encode_utf8(s@).len(),
-{
-    let b = s.as_bytes();
-    b.len()
-}
-
-/// `str::ceil_char_boundary`: the first boundary at or after `raw`, the
-/// end past it.
-fn ceil_boundary(text: &str, raw: usize) -> (q: usize)
-    ensures
-        ceiled(encode_utf8(text@), raw as int, q as int),
-{
-    let len = byte_len(text);
-    proof {
-        encode_utf8_valid_utf8(text@);
-        is_char_boundary_start_end_of_seq(encode_utf8(text@));
-    }
-    if raw >= len {
-        return len;
-    }
-    let mut q = raw;
-    while !text.is_char_boundary(q)
-        invariant
-            raw <= q <= len,
-            len == encode_utf8(text@).len(),
-            is_char_boundary(encode_utf8(text@), len as int),
-            forall|p: int| raw <= p < q ==> !#[trigger] is_char_boundary(encode_utf8(text@), p),
-        decreases len - q,
-    {
-        q += 1;
-    }
-    q
-}
-
 /// A blank's code.
 pub(crate) open spec fn blank_code(b: u8) -> bool {
     b == 32 || b == 9 || b == 10 || b == 13
-}
-
-/// A blank byte.
-fn blank_byte(b: u8) -> (r: bool)
-    ensures
-        r == blank_code(b),
-{
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r')
-}
-
-/// A delimiter byte.
-fn delimiter_byte(b: u8) -> (r: bool)
-    ensures
-        r == (b == 32 || b == 9 || b == 10 || b == 13 || b == 40 || b == 41 || b == 44 || b == 61),
-{
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b'(' | b')' | b',' | b'=')
 }
 
 /// Text after Falco's list expansion, with every byte's offset in the text
@@ -1358,14 +1469,6 @@ impl Offsets {
         self.source@
     }
 
-    /// The text.
-    fn text(&self) -> (r: &str)
-        ensures
-            r@ == self.view(),
-    {
-        self.text.as_str()
-    }
-
     /// `text` before any expansion: every byte its own.
     fn new(text: &str) -> (r: Self)
         ensures
@@ -1392,30 +1495,6 @@ impl Offsets {
             i += 1;
         }
         Offsets { text: text.to_owned(), map, map_end, source: Ghost(len as nat) }
-    }
-
-    /// The span of the original text a span of this one stands for.
-    fn original(&self, start: usize, end: usize) -> (r: (usize, usize))
-        ensures
-            r.0 <= r.1 <= self.source(),
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        let len = self.map.len();
-        let first = if start < len {
-            self.map[start]
-        } else if len > 0 {
-            self.map[len - 1] + 1
-        } else {
-            0
-        };
-        let last = if end > start && end <= len {
-            self.map_end[end - 1]
-        } else {
-            first
-        };
-        (first, if last > first { last } else { first })
     }
 
 
@@ -1512,83 +1591,6 @@ impl Offsets {
             assert(t.take(0) =~= Seq::<char>::empty());
         }
         (found == 0 || delimiter_byte(b[found - 1])) && (e >= len || delimiter_byte(b[e]))
-    }
-
-    /// The maps with `s..stop` (the name at `found..e`) replaced by a
-    /// leading blank where `s > 0` and `inserted` bytes, which stand for
-    /// the name.
-    fn spliced_maps(&self, s: usize, found: usize, e: usize, stop: usize, inserted: usize) -> (r: (
-        Vec<usize>,
-        Vec<usize>,
-    ))
-        requires
-            s <= found < e <= stop <= encode_utf8(self.view()).len(),
-            inserted > 0,
-            s + (if s > 0 { 1int } else { 0 }) + inserted + (encode_utf8(self.view()).len() - stop)
-                <= usize::MAX,
-        ensures
-            mapped(
-                r.0@,
-                r.1@,
-                encode_utf8(self.view()).len() - (stop - s) + (if s > 0 { 1int } else { 0 })
-                    + inserted,
-                self.source() as int,
-            ),
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        let origin0 = self.map[found];
-        let origin1 = self.map_end[e - 1];
-        let mut map = Vec::new();
-        let mut map_end = Vec::new();
-        let ghost lead = if s > 0 { seq![origin0] } else { Seq::<usize>::empty() };
-        let ghost lead_end = if s > 0 {
-            seq![if origin0 > self.map_end@[s - 1] { origin0 } else { self.map_end@[s - 1] }]
-        } else {
-            Seq::<usize>::empty()
-        };
-        map.extend_from_slice(&self.map[..s]);
-        map_end.extend_from_slice(&self.map_end[..s]);
-        assert(map@ =~= self.map@.take(s as int));
-        assert(map_end@ =~= self.map_end@.take(s as int));
-        if s > 0 {
-            map.push(origin0);
-            let before = self.map_end[s - 1];
-            map_end.push(if origin0 > before { origin0 } else { before });
-        }
-        assert(map@ =~= self.map@.take(s as int) + lead);
-        assert(map_end@ =~= self.map_end@.take(s as int) + lead_end);
-        let at = map.len();
-        map.resize(at + inserted, origin0);
-        map_end.resize(at + inserted, origin1);
-        assert(map@ =~= self.map@.take(s as int) + lead + Seq::new(inserted as nat, |_i: int| origin0));
-        assert(map_end@ =~= self.map_end@.take(s as int) + lead_end + Seq::new(inserted as nat, |_i: int| origin1));
-        map.extend_from_slice(&self.map[stop..]);
-        map_end.extend_from_slice(&self.map_end[stop..]);
-        proof {
-            lemma_spliced(
-                self.map@,
-                self.map_end@,
-                encode_utf8(self.text@).len() as int,
-                self.source@ as int,
-                s as int,
-                found as int,
-                e as int,
-                stop as int,
-                inserted as int,
-            );
-            assert(map@ =~= spliced(self.map@, s as int, stop as int, lead, inserted as int, origin0));
-            assert(map_end@ =~= spliced(
-                self.map_end@,
-                s as int,
-                stop as int,
-                lead_end,
-                inserted as int,
-                origin1,
-            ));
-        }
-        (map, map_end)
     }
 
     /// The text with characters `sc..ec`, bytes `s..stop`, replaced by

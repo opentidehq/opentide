@@ -2289,21 +2289,25 @@ fn walk(
 #[cfg(test)]
 mod tests;
 
-verus! {
-
 /// How deep an expansion may nest: a call nested deeper is
 /// `splunk_macro_depth`.
+#[verus_verify]
 pub const DEPTH_LIMIT: usize = 16;
 
 /// How many calls the expansion of one search may expand, counting those a
 /// stop undoes: past it, the outermost call being expanded stops with
 /// `splunk_macro_depth`. Keeps a fan-out (each macro calling the next many
 /// times) from growing exponentially within [`DEPTH_LIMIT`].
+#[verus_verify]
 pub const CALL_LIMIT: usize = 10_000;
 
 /// How many bytes the expansion of one search may add to it: past it, the
 /// outermost call being expanded stops with `splunk_macro_depth`.
+#[verus_verify]
 pub const SIZE_LIMIT: usize = 1 << 20;
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The first byte a scan covers.
 pub open spec fn scan_start(s: Scanned) -> int {
@@ -2343,7 +2347,8 @@ pub open spec fn scan_ok(bytes: Seq<u8>, s: Scanned) -> bool {
 /// of the one before.
 pub open spec fn scans_ok(bytes: Seq<u8>, v: Seq<Scanned>) -> bool {
     &&& forall|i: int| 0 <= i < v.len() ==> #[trigger] scan_ok(bytes, v[i])
-    &&& forall|i: int| 0 <= i && i + 1 < v.len() ==> scan_end(#[trigger] v[i]) <= scan_start(v[i + 1])
+    &&& forall|i: int|
+        0 <= i && i + 1 < v.len() ==> scan_end(#[trigger] v[i]) <= scan_start(v[i + 1])
 }
 
 /// Every scan ends at or before `at`.
@@ -2669,7 +2674,13 @@ proof fn lemma_pieces_extend(
     ensures
         pieces_in(ps2, from, lo, hi2, at, depth),
 {
-    assert forall|i: int| from <= i < ps2.len() implies piece_in(#[trigger] ps2[i], lo, hi2, at, depth) by {
+    assert forall|i: int| from <= i < ps2.len() implies piece_in(
+        #[trigger] ps2[i],
+        lo,
+        hi2,
+        at,
+        depth,
+    ) by {
         if i < ps1.len() {
             assert(ps2[i] == ps1[i]);
         }
@@ -2852,7 +2863,14 @@ proof fn lemma_step_shift(ps: Seq<Piece>, ps2: Seq<Piece>, len: int, len2: int, 
     lemma_shift_inner(ps.push(p), ps2.skip(l + 1));
 }
 
-proof fn lemma_step_bounded(ps: Seq<Piece>, ps2: Seq<Piece>, len: int, len2: int, s: usize, e: usize)
+proof fn lemma_step_bounded(
+    ps: Seq<Piece>,
+    ps2: Seq<Piece>,
+    len: int,
+    len2: int,
+    s: usize,
+    e: usize,
+)
     requires
         expansion_step(ps, ps2, len, len2, s, e),
         pieces_bounded(ps, len, s as int),
@@ -2872,7 +2890,14 @@ proof fn lemma_step_bounded(ps: Seq<Piece>, ps2: Seq<Piece>, len: int, len2: int
     }
 }
 
-proof fn lemma_step_aligned(ps: Seq<Piece>, ps2: Seq<Piece>, len: int, len2: int, s: usize, e: usize)
+proof fn lemma_step_aligned(
+    ps: Seq<Piece>,
+    ps2: Seq<Piece>,
+    len: int,
+    len2: int,
+    s: usize,
+    e: usize,
+)
     requires
         expansion_step(ps, ps2, len, len2, s, e),
         pieces_aligned(ps),
@@ -2882,8 +2907,8 @@ proof fn lemma_step_aligned(ps: Seq<Piece>, ps2: Seq<Piece>, len: int, len2: int
 {
     lemma_step_prefix(ps, ps2, len, len2, s, e);
     assert forall|i: int|
-        0 <= i < ps2.len() && is_outer(#[trigger] ps2[i]) implies ps2[i].range.start == ps2[i].call.start
-        + shift_of(ps2.take(i)) by {
+        0 <= i < ps2.len() && is_outer(#[trigger] ps2[i]) implies ps2[i].range.start
+        == ps2[i].call.start + shift_of(ps2.take(i)) by {
         if i < ps.len() {
             assert(ps2[i] == ps[i]);
         } else if i > ps.len() {
@@ -2892,7 +2917,14 @@ proof fn lemma_step_aligned(ps: Seq<Piece>, ps2: Seq<Piece>, len: int, len2: int
     }
 }
 
-proof fn lemma_step_ordered(ps: Seq<Piece>, ps2: Seq<Piece>, len: int, len2: int, s: usize, e: usize)
+proof fn lemma_step_ordered(
+    ps: Seq<Piece>,
+    ps2: Seq<Piece>,
+    len: int,
+    len2: int,
+    s: usize,
+    e: usize,
+)
     requires
         expansion_step(ps, ps2, len, len2, s, e),
         pieces_ordered(ps),
@@ -2904,7 +2936,8 @@ proof fn lemma_step_ordered(ps: Seq<Piece>, ps2: Seq<Piece>, len: int, len2: int
     assert forall|i: int, j: int|
         0 <= i < j < ps2.len() && is_outer(#[trigger] ps2[i]) && is_outer(
             #[trigger] ps2[j],
-        ) implies ps2[i].range.end <= ps2[j].range.start && ps2[i].call.end <= ps2[j].call.start by {
+        ) implies ps2[i].range.end <= ps2[j].range.start && ps2[i].call.end
+        <= ps2[j].call.start by {
         if j > ps.len() {
             assert(false);
         } else {
@@ -3015,16 +3048,20 @@ proof fn lemma_shift_upto(ps: Seq<Piece>, k: int, at: int)
         assert(ps.last() == ps[l]);
         if k == ps.len() {
             assert(ps.take(k) =~= ps);
-            assert forall|j: int| 0 <= j < l && is_outer(#[trigger] rest[j]) implies rest[j].range.end <= at by {
+            assert forall|j: int|
+                0 <= j < l && is_outer(#[trigger] rest[j]) implies rest[j].range.end <= at by {
                 assert(rest[j] == ps[j]);
             }
             lemma_shift_upto(rest, l, at);
             assert(rest.take(l) =~= rest);
         } else {
-            assert forall|j: int| 0 <= j < k && is_outer(#[trigger] rest[j]) implies rest[j].range.end <= at by {
+            assert forall|j: int|
+                0 <= j < k && is_outer(#[trigger] rest[j]) implies rest[j].range.end <= at by {
                 assert(rest[j] == ps[j]);
             }
-            assert forall|j: int| k <= j < rest.len() && is_outer(#[trigger] rest[j]) implies rest[j].range.end > at by {
+            assert forall|j: int|
+                k <= j < rest.len() && is_outer(#[trigger] rest[j]) implies rest[j].range.end
+                > at by {
                 assert(rest[j] == ps[j]);
             }
             lemma_shift_upto(rest, k, at);
@@ -3035,7 +3072,15 @@ proof fn lemma_shift_upto(ps: Seq<Piece>, k: int, at: int)
 
 /// The walk of `source_offset` is at the outermost piece `i`, which starts
 /// after `at`: what it returns is `at` less the growth before it.
-proof fn lemma_walk_before(ps: Seq<Piece>, len: int, n: int, i: int, at: int, ain: usize, aout: usize)
+proof fn lemma_walk_before(
+    ps: Seq<Piece>,
+    len: int,
+    n: int,
+    i: int,
+    at: int,
+    ain: usize,
+    aout: usize,
+)
     requires
         0 <= i < ps.len(),
         n <= usize::MAX && map_wf(ps, len, n),
@@ -3050,13 +3095,17 @@ proof fn lemma_walk_before(ps: Seq<Piece>, len: int, n: int, i: int, at: int, ai
         forall|k: int| 0 <= k < ps.len() && is_outer(#[trigger] ps[k]) ==> !held(ps[k], at),
 {
     assert(ps[i].range.start == ps[i].call.start + shift_of(ps.take(i)));
-    assert forall|j: int| i <= j < ps.len() && is_outer(#[trigger] ps[j]) implies ps[j].range.end > at by {
+    assert forall|j: int| i <= j < ps.len() && is_outer(#[trigger] ps[j]) implies ps[j].range.end
+        > at by {
         if j > i {
             assert(ps[i].range.end <= ps[j].range.start);
         }
     }
     lemma_shift_upto(ps, i, at);
-    assert forall|k: int| 0 <= k < ps.len() && is_outer(#[trigger] ps[k]) implies !held(ps[k], at) by {
+    assert forall|k: int| 0 <= k < ps.len() && is_outer(#[trigger] ps[k]) implies !held(
+        ps[k],
+        at,
+    ) by {
         if k > i {
             assert(ps[i].range.end <= ps[k].range.start);
         }
@@ -3136,8 +3185,8 @@ proof fn lemma_piece_in_outer(ps: Seq<Piece>, len: int, n: int, i: int, at: int)
         held(ps[i], at),
     ensures
         exists|k: int|
-            0 <= k < ps.len() && is_outer(#[trigger] ps[k]) && held(ps[k], at)
-                && ps[k].call == ps[i].call,
+            0 <= k < ps.len() && is_outer(#[trigger] ps[k]) && held(ps[k], at) && ps[k].call
+                == ps[i].call,
 {
     if is_outer(ps[i]) {
         assert(is_outer(ps[i]) && held(ps[i], at) && ps[i].call == ps[i].call);
@@ -3163,7 +3212,8 @@ pub open spec fn is_cycle(edges: Seq<Vec<usize>>, c: Seq<usize>) -> bool {
 
 /// The nodes `path` visits one after the other, each linked to the next.
 pub open spec fn path_linked(edges: Seq<Vec<usize>>, path: Seq<usize>) -> bool {
-    forall|k: int| 0 <= k < path.len() - 1 ==> has_edge(edges, path[k] as int, #[trigger] path[k + 1])
+    forall|k: int|
+        0 <= k < path.len() - 1 ==> has_edge(edges, path[k] as int, #[trigger] path[k + 1])
 }
 
 /// A node is grey (`1`) when the path is on it.
@@ -3197,8 +3247,8 @@ proof fn lemma_whites(before: Seq<u8>, after: Seq<u8>)
         reached_stays(before, after),
     ensures
         whites(after) <= whites(before),
-        (exists|k: int| 0 <= k < before.len() && before[k] == 0 && after[k] != 0)
-            ==> whites(after) < whites(before),
+        (exists|k: int| 0 <= k < before.len() && before[k] == 0 && after[k] != 0) ==> whites(after)
+            < whites(before),
     decreases before.len(),
 {
     if before.len() > 0 {
@@ -3224,6 +3274,5 @@ proof fn lemma_reached_trans(s1: Seq<u8>, s2: Seq<u8>, s3: Seq<u8>)
         reached_stays(s1, s3),
 {
 }
-
 
 } // verus!

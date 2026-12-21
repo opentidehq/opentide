@@ -18,9 +18,8 @@ use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::{encode_utf8_valid_utf8, is_char_boundary, is_char_boundary_start_end_of_seq};
 
-verus! {
-
 /// What [`Tiling::token`] recorded.
+#[verus_verify]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Recorded {
     /// The token, as given.
@@ -39,88 +38,71 @@ pub(crate) enum Recorded {
 
 /// The lexemes recorded so far, and the end of the last (`covered`): they
 /// tile a text up to `covered` (`wf`). [`Tiling`] pairs them with the text.
+#[verus_verify]
 struct Tiles {
     lexemes: Vec<Lexeme>,
     covered: usize,
     blank: rowan::SyntaxKind,
     error: rowan::SyntaxKind,
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(dead_code, reason = "ghost: only the proofs read the spans")
-    )]
+    #[cfg(verus_keep_ghost_body)]
     spans: Ghost<Seq<(int, int)>>,
 }
 
 /// The length of `s` in bytes.
-#[expect(clippy::needless_as_bytes, reason = "Verus bounds a slice's length, not a str's")]
-fn text_len(s: &str) -> (r: usize)
-    ensures
-        r == s.spec_bytes().len(),
-{
+#[expect(
+    clippy::needless_as_bytes,
+    reason = "Verus bounds a slice's length, not a str's"
+)]
+#[verus_spec(r => ensures r == s.spec_bytes().len())]
+fn text_len(s: &str) -> usize {
     s.as_bytes().len()
 }
 
 /// The first char boundary at or after `at`, within `s`.
-fn boundary_from(s: &str, at: usize) -> (r: usize)
+#[verus_spec(r =>
     requires
         at <= s.spec_bytes().len(),
     ensures
         at <= r <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), r as int),
-{
+)]
+fn boundary_from(s: &str, at: usize) -> usize {
     let n = text_len(s);
-    proof {
+    proof! {
         encode_utf8_valid_utf8(s@);
         is_char_boundary_start_end_of_seq(s.spec_bytes());
     }
     let mut r = at;
-    while r < n && !s.is_char_boundary(r)
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             n == s.spec_bytes().len(),
             at <= r <= n,
             is_char_boundary(s.spec_bytes(), n as int),
         decreases n - r,
-    {
+    ))]
+    while r < n && !s.is_char_boundary(r) {
         r += 1;
     }
     r
 }
 
+#[verus_verify]
 impl Tiles {
-    /// The lexemes tile `b` up to `covered`, which is inside it.
-    closed spec fn wf(self, b: Seq<u8>) -> bool {
-        &&& self.covered <= b.len()
-        &&& self.lexemes@.len() == self.spans@.len()
-        &&& forall|k: int|
-            0 <= k < self.spans@.len() ==> lexeme_span(#[trigger] self.lexemes@[k])
-                == self.spans@[k]
-        &&& tiles(self.spans@, b, self.covered as int)
-    }
-
-    /// How far the lexemes cover the text.
-    closed spec fn end(self) -> int {
-        self.covered as int
-    }
-
-    /// The span of the last lexeme recorded.
-    closed spec fn last_span(self) -> (int, int) {
-        self.spans@.last()
-    }
-
     /// No lexeme yet; trivia is of kind `blank`, an error lexeme of `error`.
-    fn new(blank: rowan::SyntaxKind, error: rowan::SyntaxKind) -> (r: Self)
-        ensures
-            forall|b: Seq<u8>| r.wf(b),
-            r.end() == 0,
-    {
-        Tiles { lexemes: Vec::new(), covered: 0, blank, error, spans: Ghost(Seq::empty()) }
+    #[verus_spec(r => ensures forall|b: Seq<u8>| r.wf(b), r.end() == 0)]
+    fn new(blank: rowan::SyntaxKind, error: rowan::SyntaxKind) -> Self {
+        proof_with! { spans: Ghost(Seq::empty()) }
+        Tiles {
+            lexemes: Vec::new(),
+            covered: 0,
+            blank,
+            error,
+        }
     }
 
     /// The end of the last lexeme recorded.
-    fn covered(&self) -> (r: usize)
-        ensures
-            r == self.end(),
-    {
+    #[verus_spec(r => ensures r == self.end())]
+    fn covered(&self) -> usize {
         self.covered
     }
 
@@ -128,9 +110,12 @@ impl Tiles {
     /// boundary past it.
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(unused_variables, reason = "ghost: the proof reads `text`, a build erases it")
+        expect(
+            unused_variables,
+            reason = "ghost: the proof reads `text`, a build erases it"
+        )
     )]
-    fn record(&mut self, text: &str, kind: rowan::SyntaxKind, end: usize)
+    #[verus_spec(
         requires
             old(self).wf(text.spec_bytes()),
             old(self).covered < end <= text.spec_bytes().len(),
@@ -141,11 +126,12 @@ impl Tiles {
             final(self).last_span() == (old(self).end(), end as int),
             final(self).blank == old(self).blank,
             final(self).error == old(self).error,
-    {
-        let ghost b = text.spec_bytes();
-        let ghost before = self.lexemes@;
+    )]
+    fn record(&mut self, text: &str, kind: rowan::SyntaxKind, end: usize) {
+        proof_decl! { let ghost b = text.spec_bytes(); }
+        proof_decl! { let ghost before = self.lexemes@; }
         push_lexeme(&mut self.lexemes, kind, self.covered, end);
-        proof {
+        proof! {
             lemma_tiles_push(self.spans@, b, self.covered as int, end as int);
             let spans = self.spans@.push((self.covered as int, end as int));
             assert forall|k: int| 0 <= k < spans.len() implies lexeme_span(
@@ -163,14 +149,15 @@ impl Tiles {
     /// The text from the covered end to `to` as one trivia lexeme (the
     /// blanks between tokens). Nothing when `to` is not past the covered end,
     /// or is past the text or not on a char boundary.
-    fn gap(&mut self, text: &str, to: usize)
+    #[verus_spec(
         requires
             old(self).wf(text.spec_bytes()),
         ensures
             final(self).wf(text.spec_bytes()),
             old(self).end() <= final(self).end(),
             final(self).end() == to || final(self).end() == old(self).end(),
-    {
+    )]
+    fn gap(&mut self, text: &str, to: usize) {
         if to > self.covered && to <= text_len(text) && text.is_char_boundary(to) {
             let blank = self.blank;
             self.record(text, blank, to);
@@ -185,7 +172,7 @@ impl Tiles {
     /// never an overlap. Empty, ending at or before the covered end, or
     /// starting at or past the end of the text, nothing, and the covered end
     /// stays.
-    fn token(&mut self, text: &str, kind: rowan::SyntaxKind, start: usize, end: usize) -> (r: Recorded)
+    #[verus_spec(r =>
         requires
             old(self).wf(text.spec_bytes()),
         ensures
@@ -198,7 +185,8 @@ impl Tiles {
                 end as int,
             ),
             r == Recorded::Nothing ==> final(self).end() == old(self).end(),
-    {
+    )]
+    fn token(&mut self, text: &str, kind: rowan::SyntaxKind, start: usize, end: usize) -> Recorded {
         let len = text_len(text);
         // The grammar's own tokens: from the covered end or past it, ending on a char boundary
         // inside the text. Their end is its own boundary, so no scan for one (#3225's cost).
@@ -231,15 +219,11 @@ impl Tiles {
     }
 
     /// The lexemes, the rest of the text a trivia lexeme: they tile it.
-    fn finish(self, text: &str) -> (r: Vec<Lexeme>)
-        requires
-            self.wf(text.spec_bytes()),
-        ensures
-            tiled(r@, text.spec_bytes()),
-    {
+    #[verus_spec(r => requires self.wf(text.spec_bytes()), ensures tiled(r@, text.spec_bytes()))]
+    fn finish(self, text: &str) -> Vec<Lexeme> {
         let mut t = self;
         let len = text_len(text);
-        proof {
+        proof! {
             encode_utf8_valid_utf8(text@);
             is_char_boundary_start_end_of_seq(text.spec_bytes());
         }
@@ -247,7 +231,7 @@ impl Tiles {
             let blank = t.blank;
             t.record(text, blank, len);
         }
-        proof {
+        proof! {
             assert(t.lexemes@.map_values(|l: Lexeme| lexeme_span(l)) =~= t.spans@);
         }
         t.lexemes
@@ -257,11 +241,140 @@ impl Tiles {
 /// The lexemes recorded over a text, with the text: they tile it up to the
 /// covered end, the type invariant, so every method keeps it and none has a
 /// precondition.
+#[verus_verify]
 pub(crate) struct Tiling<'a> {
     text: &'a str,
     tiles: Tiles,
 }
 
+#[verus_verify]
+impl<'a> Tiling<'a> {
+    /// No lexeme of `text` yet; trivia is of kind `blank`, an error lexeme of
+    /// `error`.
+    #[verus_spec(r => ensures r.end() == 0)]
+    pub(crate) fn new(text: &'a str, blank: rowan::SyntaxKind, error: rowan::SyntaxKind) -> Self {
+        Tiling {
+            text,
+            tiles: Tiles::new(blank, error),
+        }
+    }
+
+    /// The end of the last lexeme recorded.
+    #[verus_spec(r => ensures r == self.end())]
+    pub(crate) fn covered(&self) -> usize {
+        self.tiles.covered()
+    }
+
+    /// The text and the tiles, `self` left an empty tiling of the text: a
+    /// method changes the tiles of its own and puts the tiling back whole,
+    /// so the type invariant is checked there (Verus takes no `&mut` of a
+    /// field of a type with an invariant from a function that may unwind,
+    /// and pushing to a `Vec` may).
+    #[inline]
+    #[verus_spec(r =>
+        ensures
+            r.1.wf(r.0.spec_bytes()),
+            r.0.spec_bytes() == old(self).bytes(),
+            r.1.end() == old(self).end(),
+    )]
+    fn take(&mut self) -> (&'a str, Tiles) {
+        let mut t = Tiling {
+            text: self.text,
+            tiles: Tiles::new(self.tiles.blank, self.tiles.error),
+        };
+        core::mem::swap(self, &mut t);
+        proof! {
+            use_type_invariant(&t);
+        }
+        (t.text, t.tiles)
+    }
+
+    /// The text from the covered end to `to` as one trivia lexeme (the
+    /// blanks between tokens). Nothing when `to` is not past the covered end,
+    /// or is past the text or not on a char boundary.
+    #[inline]
+    #[verus_spec(
+        ensures
+            old(self).end() <= final(self).end(),
+            final(self).end() == to || final(self).end() == old(self).end(),
+    )]
+    pub(crate) fn gap(&mut self, to: usize) {
+        let (text, mut tiles) = self.take();
+        tiles.gap(text, to);
+        *self = Tiling { text, tiles };
+    }
+
+    /// A token of `kind` over `start..end`, after the blanks before it
+    /// (`Tiles::token`): recorded as given only from the covered end or past
+    /// it; one that starts before it is never recorded as itself.
+    #[inline]
+    #[verus_spec(r =>
+        ensures
+            old(self).end() <= final(self).end(),
+            r == Recorded::Token ==> final(self).end() == end,
+            start < old(self).end() ==> r != Recorded::Token,
+            r == Recorded::Token ==> old(self).end() <= start && final(self).last_span() == (
+                start as int,
+                end as int,
+            ),
+            r == Recorded::Nothing ==> final(self).end() == old(self).end(),
+    )]
+    pub(crate) fn token(&mut self, kind: rowan::SyntaxKind, start: usize, end: usize) -> Recorded {
+        let (text, mut tiles) = self.take();
+        let r = tiles.token(text, kind, start, end);
+        *self = Tiling { text, tiles };
+        r
+    }
+
+    /// The lexemes, the rest of the text a trivia lexeme: they tile it.
+    #[verus_spec(r => ensures tiled(r@, self.bytes()))]
+    pub(crate) fn finish(self) -> Vec<Lexeme> {
+        proof! {
+            use_type_invariant(&self);
+        }
+        self.tiles.finish(self.text)
+    }
+}
+
+/// The parser's input: the text and the lexemes `tiling` recorded over it,
+/// the rest of the text a trivia lexeme. `Input::new`'s `tiled` is proved
+/// here, from the tiling's type invariant alone.
+#[verus_verify]
+pub(crate) fn input(tiling: Tiling<'_>, grammar: Grammar) -> Input<'_> {
+    let text = tiling.text;
+    let lexemes = tiling.finish();
+    Input::new(text, lexemes, grammar)
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+impl Tiles {
+    /// The lexemes tile `b` up to `covered`, which is inside it.
+    closed spec fn wf(self, b: Seq<u8>) -> bool {
+        &&& self.covered <= b.len()
+        &&& self.lexemes@.len() == self.spans@.len()
+        &&& forall|k: int|
+            0 <= k < self.spans@.len() ==> lexeme_span(#[trigger] self.lexemes@[k])
+                == self.spans@[k]
+        &&& tiles(self.spans@, b, self.covered as int)
+    }
+
+    /// How far the lexemes cover the text.
+    closed spec fn end(self) -> int {
+        self.covered as int
+    }
+
+    /// The span of the last lexeme recorded.
+    closed spec fn last_span(self) -> (int, int) {
+        self.spans@.last()
+    }
+}
+
+#[expect(
+    clippy::elidable_lifetime_names,
+    reason = "the type invariant of Verus matches the impl's generics"
+)]
 impl<'a> Tiling<'a> {
     #[verifier::type_invariant]
     spec fn inv(self) -> bool {
@@ -282,100 +395,6 @@ impl<'a> Tiling<'a> {
     pub(crate) closed spec fn bytes(self) -> Seq<u8> {
         self.text.spec_bytes()
     }
-
-    /// No lexeme of `text` yet; trivia is of kind `blank`, an error lexeme of
-    /// `error`.
-    pub(crate) fn new(text: &'a str, blank: rowan::SyntaxKind, error: rowan::SyntaxKind) -> (r:
-        Self)
-        ensures
-            r.end() == 0,
-    {
-        Tiling { text, tiles: Tiles::new(blank, error) }
-    }
-
-    /// The end of the last lexeme recorded.
-    pub(crate) fn covered(&self) -> (r: usize)
-        ensures
-            r == self.end(),
-    {
-        self.tiles.covered()
-    }
-
-    /// The text and the tiles, `self` left an empty tiling of the text: a
-    /// method changes the tiles of its own and puts the tiling back whole,
-    /// so the type invariant is checked there (Verus takes no `&mut` of a
-    /// field of a type with an invariant from a function that may unwind,
-    /// and pushing to a `Vec` may).
-    #[inline]
-    fn take(&mut self) -> (r: (&'a str, Tiles))
-        ensures
-            r.1.wf(r.0.spec_bytes()),
-            r.0.spec_bytes() == old(self).bytes(),
-            r.1.end() == old(self).end(),
-    {
-        let mut t = Tiling { text: self.text, tiles: Tiles::new(self.tiles.blank, self.tiles.error) };
-        core::mem::swap(self, &mut t);
-        proof {
-            use_type_invariant(&t);
-        }
-        (t.text, t.tiles)
-    }
-
-    /// The text from the covered end to `to` as one trivia lexeme (the
-    /// blanks between tokens). Nothing when `to` is not past the covered end,
-    /// or is past the text or not on a char boundary.
-    #[inline]
-    pub(crate) fn gap(&mut self, to: usize)
-        ensures
-            old(self).end() <= final(self).end(),
-            final(self).end() == to || final(self).end() == old(self).end(),
-    {
-        let (text, mut tiles) = self.take();
-        tiles.gap(text, to);
-        *self = Tiling { text, tiles };
-    }
-
-    /// A token of `kind` over `start..end`, after the blanks before it
-    /// (`Tiles::token`): recorded as given only from the covered end or past
-    /// it; one that starts before it is never recorded as itself.
-    #[inline]
-    pub(crate) fn token(&mut self, kind: rowan::SyntaxKind, start: usize, end: usize) -> (r:
-        Recorded)
-        ensures
-            old(self).end() <= final(self).end(),
-            r == Recorded::Token ==> final(self).end() == end,
-            start < old(self).end() ==> r != Recorded::Token,
-            r == Recorded::Token ==> old(self).end() <= start && final(self).last_span() == (
-                start as int,
-                end as int,
-            ),
-            r == Recorded::Nothing ==> final(self).end() == old(self).end(),
-    {
-        let (text, mut tiles) = self.take();
-        let r = tiles.token(text, kind, start, end);
-        *self = Tiling { text, tiles };
-        r
-    }
-
-    /// The lexemes, the rest of the text a trivia lexeme: they tile it.
-    pub(crate) fn finish(self) -> (r: Vec<Lexeme>)
-        ensures
-            tiled(r@, self.bytes()),
-    {
-        proof {
-            use_type_invariant(&self);
-        }
-        self.tiles.finish(self.text)
-    }
-}
-
-/// The parser's input: the text and the lexemes `tiling` recorded over it,
-/// the rest of the text a trivia lexeme. `Input::new`'s `tiled` is proved
-/// here, from the tiling's type invariant alone.
-pub(crate) fn input(tiling: Tiling<'_>, grammar: Grammar) -> Input<'_> {
-    let text = tiling.text;
-    let lexemes = tiling.finish();
-    Input::new(text, lexemes, grammar)
 }
 
 } // verus!

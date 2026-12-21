@@ -12,6 +12,295 @@ use std::path::{Component, Path};
 
 use vstd::prelude::*;
 
+/// Whether `b` separates components (`is_sep`).
+#[verus_spec(r => ensures r == is_sep(windows, verbatim, b))]
+fn is_sep_byte(windows: bool, verbatim: bool, b: u8) -> bool {
+    if !windows {
+        b == 47u8
+    } else if verbatim {
+        b == 92u8
+    } else {
+        b == 47u8 || b == 92u8
+    }
+}
+
+/// The tag of the component `p[lo..hi]` is as a segment, `None` when it is
+/// none (`segment`).
+#[verus_spec(r =>
+    requires
+        lo <= hi <= p.len(),
+    ensures
+        r is None <==> segment(verbatim, p@.subrange(lo as int, hi as int)).len() == 0,
+        r is Some ==> segment(verbatim, p@.subrange(lo as int, hi as int)).len() == 1
+            && segment(verbatim, p@.subrange(lo as int, hi as int))[0] == (
+            r->Some_0 as int,
+            p@.subrange(lo as int, hi as int),
+        ),
+)]
+fn segment_tag(p: &[u8], lo: usize, hi: usize, verbatim: bool) -> Option<u8> {
+    proof_decl! { let ghost seg = p@.subrange(lo as int, hi as int); }
+    if hi == lo {
+        return None;
+    }
+    if hi - lo == 1 && p[lo] == 46u8 {
+        proof! {
+            assert(seg =~= dot());
+        }
+        return if verbatim { Some(2) } else { None };
+    }
+    if hi - lo == 2 && p[lo] == 46u8 && p[lo + 1] == 46u8 {
+        proof! {
+            assert(seg =~= dot_dot());
+        }
+        return Some(3);
+    }
+    proof! {
+        assert(seg != dot()) by {
+            if seg == dot() {
+                assert(seg.len() == 1 && seg[0] == p@[lo as int]);
+            }
+        }
+        assert(seg != dot_dot()) by {
+            if seg == dot_dot() {
+                assert(seg.len() == 2 && seg[0] == p@[lo as int] && seg[1] == p@[lo + 1]);
+            }
+        }
+    }
+    Some(4)
+}
+
+/// Where the last component of the path `p` is, when it is a name
+/// (`Path::file_name`, from the bytes): `pre` is the length of its prefix,
+/// `verbatim` whether that prefix is verbatim. Read from the end: only the
+/// last segments are looked at.
+#[verus_spec(r =>
+    requires
+        pre <= p.len(),
+    ensures
+        r is Some <==> file_name(windows, pre as int, verbatim, p@) is Some,
+        r is Some ==> r->Some_0.0 <= r->Some_0.1 <= p.len() && file_name(
+            windows,
+            pre as int,
+            verbatim,
+            p@,
+        ) == Some(p@.subrange(r->Some_0.0 as int, r->Some_0.1 as int)),
+)]
+pub(crate) fn name_range(
+    p: &[u8],
+    windows: bool,
+    pre: usize,
+    verbatim: bool,
+) -> Option<(usize, usize)> {
+    proof_decl! { let ghost rest = p@.skip(pre as int); }
+    proof_decl! { let ghost whole = body(windows, verbatim, rest); }
+    proof_decl! { let ghost cs = components(windows, pre as int, verbatim, p@); }
+    proof! {
+        lemma_head_has_no_name(windows, pre as int, verbatim, p@);
+        assert(p@.subrange(pre as int, p.len() as int) =~= rest);
+        assert(p@.subrange(p.len() as int, p.len() as int) =~= Seq::<u8>::empty());
+    }
+    let mut i: usize = p.len();
+    let mut e: usize = p.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            pre <= i <= e <= p.len(),
+            rest == p@.skip(pre as int),
+            whole == body(windows, verbatim, rest),
+            cs == components(windows, pre as int, verbatim, p@),
+            whole == body_with(
+                windows,
+                verbatim,
+                p@.subrange(pre as int, i as int),
+                p@.subrange(i as int, e as int),
+            ),
+        decreases i,
+    ))]
+    while i > pre {
+        proof_decl! { let ghost before = p@.subrange(pre as int, i as int); }
+        proof! {
+            assert(before.drop_last() =~= p@.subrange(pre as int, i - 1));
+            assert(before.last() == p@[i - 1]);
+            assert(seq![p@[i - 1]] + p@.subrange(i as int, e as int) =~= p@.subrange(
+                i - 1,
+                e as int,
+            ));
+        }
+        if is_sep_byte(windows, verbatim, p[i - 1]) {
+            let tag = segment_tag(p, i, e, verbatim);
+            proof_decl! { let ghost seg = p@.subrange(i as int, e as int); }
+            proof_decl! {
+                let ghost left = body_with(
+                    windows,
+                    verbatim,
+                    p@.subrange(pre as int, i - 1),
+                    Seq::empty(),
+                );
+            }
+            proof! {
+                assert(whole == left + segment(verbatim, seg));
+            }
+            if let Some(tag) = tag {
+                proof! {
+                    assert(whole.last() == (tag as int, seg));
+                    assert(cs.last() == whole.last());
+                }
+                return if tag == 4 { Some((i, e)) } else { None };
+            }
+            proof! {
+                assert(whole =~= left);
+                assert(p@.subrange(i - 1, i - 1) =~= Seq::<u8>::empty());
+            }
+            e = i - 1;
+        }
+        i -= 1;
+    }
+    proof! {
+        assert(p@.subrange(pre as int, i as int) =~= Seq::<u8>::empty());
+        assert(whole == segment(verbatim, p@.subrange(i as int, e as int)));
+    }
+    let tag = segment_tag(p, i, e, verbatim);
+    match tag {
+        Some(tag) => {
+            proof! {
+                assert(cs.last() == whole.last());
+            }
+            if tag == 4 { Some((i, e)) } else { None }
+        }
+        None => {
+            proof! {
+                assert(whole.len() == 0);
+                assert(cs =~= head(windows, pre as int, verbatim, p@));
+            }
+            None
+        }
+    }
+}
+
+/// Whether `a` and `b` are the same bytes, compared from the end: paths that
+/// differ share their start (the workspace's folder) and differ at the end.
+#[verus_spec(r => ensures r == (a@ == b@))]
+fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = a.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= a.len(),
+            a.len() == b.len(),
+            forall|j: int| i <= j < a.len() ==> a@[j] == b@[j],
+        decreases i,
+    ))]
+    while i > 0 {
+        if a[i - 1] != b[i - 1] {
+            return false;
+        }
+        i -= 1;
+    }
+    proof! {
+        assert(a@ =~= b@);
+    }
+    true
+}
+
+/// Whether `s` ends with `suffix`.
+#[verus_spec(r => ensures r == ends_with(s@, suffix@))]
+fn ends_with_bytes(s: &[u8], suffix: &[u8]) -> bool {
+    if s.len() < suffix.len() {
+        return false;
+    }
+    let off = s.len() - suffix.len();
+    // From the end, as `bytes_eq`.
+    let mut i: usize = suffix.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= suffix.len(),
+            off + suffix.len() == s.len(),
+            forall|j: int| i <= j < suffix.len() ==> s@[off as int + j] == suffix@[j],
+        decreases i,
+    ))]
+    while i > 0 {
+        if s[off + i - 1] != suffix[i - 1] {
+            proof! {
+                assert(s@.skip(off as int)[i - 1] != suffix@[i - 1]);
+            }
+            return false;
+        }
+        i -= 1;
+    }
+    proof! {
+        assert(s@.skip(off as int) =~= suffix@);
+    }
+    true
+}
+
+/// What the text of two paths says of their equality, when it says
+/// anything: `Some(true)` when the text is the same, `Some(false)` when the
+/// other path's text ends plainly and not with this one's last component,
+/// `None` when they are to be compared component by component.
+///
+/// `name` is the path's last component (`name_range`); `_pre` and
+/// `_verbatim` are its prefix, as std parses it, and `_windows` the
+/// platform (docs/internal/proofs.md): the contract's, not read at run time.
+/// The answer holds whatever `other`'s prefix is.
+#[verus_spec(r =>
+    requires
+        _pre <= path.len(),
+        name is Some ==> file_name(_windows, _pre as int, _verbatim, path@) == Some(name->Some_0@),
+    ensures
+        r == Some(true) ==> path@ == other@,
+        r == Some(false) ==> forall|q: int, other_verbatim: bool|
+            0 <= q <= other@.len() ==> #[trigger] components(_windows, q, other_verbatim, other@)
+                != components(_windows, _pre as int, _verbatim, path@),
+)]
+pub(crate) fn fast_answer(
+    path: &[u8],
+    name: Option<&[u8]>,
+    other: &[u8],
+    _windows: bool,
+    _pre: usize,
+    _verbatim: bool,
+) -> Option<bool> {
+    if bytes_eq(path, other) {
+        return Some(true);
+    }
+    if let Some(name) = name {
+        // Equal paths have the same last component, and the text of a
+        // path ends with it unless it ends in a separator or a `.`
+        // (`a/b`, `a/b/` and `a/b/.` are one path): those are compared
+        // in full.
+        let plain_end = other.is_empty()
+            || !(other[other.len() - 1] == 47u8
+                || other[other.len() - 1] == 92u8
+                || other[other.len() - 1] == 46u8);
+        if plain_end && !ends_with_bytes(other, name) {
+            proof! {
+                assert forall|q: int, other_verbatim: bool|
+                    0 <= q <= other@.len() implies #[trigger] components(
+                    _windows,
+                    q,
+                    other_verbatim,
+                    other@,
+                ) != components(_windows, _pre as int, _verbatim, path@) by {
+                    lemma_name_must_end_the_text(
+                        _windows,
+                        _pre as int,
+                        _verbatim,
+                        path@,
+                        name@,
+                        q,
+                        other_verbatim,
+                        other@,
+                    );
+                }
+            }
+            return Some(false);
+        }
+    }
+    None
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 // The spec: what `Path`'s equality compares, as the text of a path, on both
@@ -26,7 +315,6 @@ verus! {
 // prefix. A segment is no component when it is empty, or `.` outside a
 // verbatim path; `.` (verbatim) and `..` are components of their own; any
 // other is a name. A component is a tag and its bytes.
-
 /// The tag of a prefix component.
 pub open spec fn prefix_tag() -> int {
     0
@@ -93,7 +381,9 @@ pub open spec fn segment(verbatim: bool, seg: Seq<u8>) -> Seq<(int, Seq<u8>)> {
 
 /// The body components of `p` and then of the segment `seg`, which no
 /// separator parts from the end of `p`: read from the end, byte by byte.
-pub open spec fn body_with(windows: bool, verbatim: bool, p: Seq<u8>, seg: Seq<u8>) -> Seq<(int, Seq<u8>)>
+pub open spec fn body_with(windows: bool, verbatim: bool, p: Seq<u8>, seg: Seq<u8>) -> Seq<
+    (int, Seq<u8>),
+>
     decreases p.len(),
 {
     if p.len() == 0 {
@@ -136,14 +426,14 @@ pub open spec fn head(windows: bool, pre: int, verbatim: bool, p: Seq<u8>) -> Se
 }
 
 /// The components of the path whose text is `p`.
-pub open spec fn components(windows: bool, pre: int, verbatim: bool, p: Seq<u8>) -> Seq<(int, Seq<u8>)> {
+pub open spec fn components(windows: bool, pre: int, verbatim: bool, p: Seq<u8>) -> Seq<
+    (int, Seq<u8>),
+> {
     head(windows, pre, verbatim, p) + body(windows, verbatim, p.skip(pre))
 }
 
 /// The path's last component, when it is a name (`Path::file_name`).
-pub open spec fn file_name(windows: bool, pre: int, verbatim: bool, p: Seq<u8>) -> Option<
-    Seq<u8>,
-> {
+pub open spec fn file_name(windows: bool, pre: int, verbatim: bool, p: Seq<u8>) -> Option<Seq<u8>> {
     let cs = components(windows, pre, verbatim, p);
     if cs.len() > 0 && cs.last().0 == normal_tag() {
         Some(cs.last().1)
@@ -277,299 +567,6 @@ proof fn lemma_name_must_end_the_text(
             assert(co.last() == h[h.len() - 1]);
         }
     }
-}
-
-/// Whether `b` separates components (`is_sep`).
-fn is_sep_byte(windows: bool, verbatim: bool, b: u8) -> (r: bool)
-    ensures
-        r == is_sep(windows, verbatim, b),
-{
-    if !windows {
-        b == 47u8
-    } else if verbatim {
-        b == 92u8
-    } else {
-        b == 47u8 || b == 92u8
-    }
-}
-
-/// The tag of the component `p[lo..hi]` is as a segment, `None` when it is
-/// none (`segment`).
-fn segment_tag(p: &[u8], lo: usize, hi: usize, verbatim: bool) -> (r: Option<u8>)
-    requires
-        lo <= hi <= p.len(),
-    ensures
-        r is None <==> segment(verbatim, p@.subrange(lo as int, hi as int)).len() == 0,
-        r is Some ==> segment(verbatim, p@.subrange(lo as int, hi as int)).len() == 1
-            && segment(verbatim, p@.subrange(lo as int, hi as int))[0] == (
-            r->Some_0 as int,
-            p@.subrange(lo as int, hi as int),
-        ),
-{
-    let ghost seg = p@.subrange(lo as int, hi as int);
-    if hi == lo {
-        return None;
-    }
-    if hi - lo == 1 && p[lo] == 46u8 {
-        proof {
-            assert(seg =~= dot());
-        }
-        return if verbatim {
-            Some(2)
-        } else {
-            None
-        };
-    }
-    if hi - lo == 2 && p[lo] == 46u8 && p[lo + 1] == 46u8 {
-        proof {
-            assert(seg =~= dot_dot());
-        }
-        return Some(3);
-    }
-    proof {
-        assert(seg != dot()) by {
-            if seg == dot() {
-                assert(seg.len() == 1 && seg[0] == p@[lo as int]);
-            }
-        }
-        assert(seg != dot_dot()) by {
-            if seg == dot_dot() {
-                assert(seg.len() == 2 && seg[0] == p@[lo as int] && seg[1] == p@[lo + 1]);
-            }
-        }
-    }
-    Some(4)
-}
-
-/// Where the last component of the path `p` is, when it is a name
-/// (`Path::file_name`, from the bytes): `pre` is the length of its prefix,
-/// `verbatim` whether that prefix is verbatim. Read from the end: only the
-/// last segments are looked at.
-pub(crate) fn name_range(p: &[u8], windows: bool, pre: usize, verbatim: bool) -> (r: Option<
-    (usize, usize),
->)
-    requires
-        pre <= p.len(),
-    ensures
-        r is Some <==> file_name(windows, pre as int, verbatim, p@) is Some,
-        r is Some ==> r->Some_0.0 <= r->Some_0.1 <= p.len() && file_name(
-            windows,
-            pre as int,
-            verbatim,
-            p@,
-        ) == Some(p@.subrange(r->Some_0.0 as int, r->Some_0.1 as int)),
-{
-    let ghost rest = p@.skip(pre as int);
-    let ghost whole = body(windows, verbatim, rest);
-    let ghost cs = components(windows, pre as int, verbatim, p@);
-    proof {
-        lemma_head_has_no_name(windows, pre as int, verbatim, p@);
-        assert(p@.subrange(pre as int, p.len() as int) =~= rest);
-        assert(p@.subrange(p.len() as int, p.len() as int) =~= Seq::<u8>::empty());
-    }
-    let mut i: usize = p.len();
-    let mut e: usize = p.len();
-    while i > pre
-        invariant
-            pre <= i <= e <= p.len(),
-            rest == p@.skip(pre as int),
-            whole == body(windows, verbatim, rest),
-            cs == components(windows, pre as int, verbatim, p@),
-            whole == body_with(
-                windows,
-                verbatim,
-                p@.subrange(pre as int, i as int),
-                p@.subrange(i as int, e as int),
-            ),
-        decreases i,
-    {
-        let ghost before = p@.subrange(pre as int, i as int);
-        proof {
-            assert(before.drop_last() =~= p@.subrange(pre as int, i - 1));
-            assert(before.last() == p@[i - 1]);
-            assert(seq![p@[i - 1]] + p@.subrange(i as int, e as int) =~= p@.subrange(
-                i - 1,
-                e as int,
-            ));
-        }
-        if is_sep_byte(windows, verbatim, p[i - 1]) {
-            let tag = segment_tag(p, i, e, verbatim);
-            let ghost seg = p@.subrange(i as int, e as int);
-            let ghost left = body_with(
-                windows,
-                verbatim,
-                p@.subrange(pre as int, i - 1),
-                Seq::empty(),
-            );
-            proof {
-                assert(whole == left + segment(verbatim, seg));
-            }
-            if let Some(tag) = tag {
-                proof {
-                    assert(whole.last() == (tag as int, seg));
-                    assert(cs.last() == whole.last());
-                }
-                return if tag == 4 {
-                    Some((i, e))
-                } else {
-                    None
-                };
-            }
-            proof {
-                assert(whole =~= left);
-                assert(p@.subrange(i - 1, i - 1) =~= Seq::<u8>::empty());
-            }
-            e = i - 1;
-        }
-        i -= 1;
-    }
-    proof {
-        assert(p@.subrange(pre as int, i as int) =~= Seq::<u8>::empty());
-        assert(whole == segment(verbatim, p@.subrange(i as int, e as int)));
-    }
-    let tag = segment_tag(p, i, e, verbatim);
-    match tag {
-        Some(tag) => {
-            proof {
-                assert(cs.last() == whole.last());
-            }
-            if tag == 4 {
-                Some((i, e))
-            } else {
-                None
-            }
-        },
-        None => {
-            proof {
-                assert(whole.len() == 0);
-                assert(cs =~= head(windows, pre as int, verbatim, p@));
-            }
-            None
-        },
-    }
-}
-
-/// Whether `a` and `b` are the same bytes, compared from the end: paths that
-/// differ share their start (the workspace's folder) and differ at the end.
-fn bytes_eq(a: &[u8], b: &[u8]) -> (r: bool)
-    ensures
-        r == (a@ == b@),
-{
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i: usize = a.len();
-    while i > 0
-        invariant
-            i <= a.len(),
-            a.len() == b.len(),
-            forall|j: int| i <= j < a.len() ==> a@[j] == b@[j],
-        decreases i,
-    {
-        if a[i - 1] != b[i - 1] {
-            return false;
-        }
-        i -= 1;
-    }
-    proof {
-        assert(a@ =~= b@);
-    }
-    true
-}
-
-/// Whether `s` ends with `suffix`.
-fn ends_with_bytes(s: &[u8], suffix: &[u8]) -> (r: bool)
-    ensures
-        r == ends_with(s@, suffix@),
-{
-    if s.len() < suffix.len() {
-        return false;
-    }
-    let off = s.len() - suffix.len();
-    // From the end, as `bytes_eq`.
-    let mut i: usize = suffix.len();
-    while i > 0
-        invariant
-            i <= suffix.len(),
-            off + suffix.len() == s.len(),
-            forall|j: int| i <= j < suffix.len() ==> s@[off as int + j] == suffix@[j],
-        decreases i,
-    {
-        if s[off + i - 1] != suffix[i - 1] {
-            proof {
-                assert(s@.skip(off as int)[i - 1] != suffix@[i - 1]);
-            }
-            return false;
-        }
-        i -= 1;
-    }
-    proof {
-        assert(s@.skip(off as int) =~= suffix@);
-    }
-    true
-}
-
-/// What the text of two paths says of their equality, when it says
-/// anything: `Some(true)` when the text is the same, `Some(false)` when the
-/// other path's text ends plainly and not with this one's last component,
-/// `None` when they are to be compared component by component.
-///
-/// `name` is the path's last component (`name_range`); `_pre` and
-/// `_verbatim` are its prefix, as std parses it, and `_windows` the
-/// platform (docs/internal/proofs.md): the contract's, not read at run time.
-/// The answer holds whatever `other`'s prefix is.
-pub(crate) fn fast_answer(
-    path: &[u8],
-    name: Option<&[u8]>,
-    other: &[u8],
-    _windows: bool,
-    _pre: usize,
-    _verbatim: bool,
-) -> (r: Option<bool>)
-    requires
-        _pre <= path.len(),
-        name is Some ==> file_name(_windows, _pre as int, _verbatim, path@) == Some(name->Some_0@),
-    ensures
-        r == Some(true) ==> path@ == other@,
-        r == Some(false) ==> forall|q: int, other_verbatim: bool|
-            0 <= q <= other@.len() ==> #[trigger] components(_windows, q, other_verbatim, other@)
-                != components(_windows, _pre as int, _verbatim, path@),
-{
-    if bytes_eq(path, other) {
-        return Some(true);
-    }
-    if let Some(name) = name {
-        // Equal paths have the same last component, and the text of a
-        // path ends with it unless it ends in a separator or a `.`
-        // (`a/b`, `a/b/` and `a/b/.` are one path): those are compared
-        // in full.
-        let plain_end = other.is_empty() || !(other[other.len() - 1] == 47u8 || other[other.len()
-            - 1] == 92u8 || other[other.len() - 1] == 46u8);
-        if plain_end && !ends_with_bytes(other, name) {
-            proof {
-                assert forall|q: int, other_verbatim: bool|
-                    0 <= q <= other@.len() implies #[trigger] components(
-                    _windows,
-                    q,
-                    other_verbatim,
-                    other@,
-                ) != components(_windows, _pre as int, _verbatim, path@) by {
-                    lemma_name_must_end_the_text(
-                        _windows,
-                        _pre as int,
-                        _verbatim,
-                        path@,
-                        name@,
-                        q,
-                        other_verbatim,
-                        other@,
-                    );
-                }
-            }
-            return Some(false);
-        }
-    }
-    None
 }
 
 } // verus!

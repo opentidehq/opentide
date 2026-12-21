@@ -12,6 +12,74 @@ use vstd::prelude::*;
 /// The strategies a run deploys, in [`DEPLOYABLE`] order.
 pub type RunStrategies = Vec<StatusStrategy>;
 
+/// Whether a run with `run` acts on a rule whose status maps to `rule`
+/// (`deploys`): a rule of the run's own strategy, or `UNIVERSAL`, when the
+/// run is one that deploys ([`DEPLOYABLE`]); else a `RETIRING` rule, when the
+/// run is `RELEASE`.
+///
+/// Proved (#2618): it is `deploys_spec`, the table of what each run acts on:
+/// `PREVIEW` deploys `PREVIEW` and `UNIVERSAL`; `RELEASE` deploys `RELEASE`
+/// and `UNIVERSAL` and retires `DISABLEMENT` and `DELETION`; nothing deploys
+/// `INERT`.
+#[verus_spec(r => ensures r == deploys_spec(rule, run))]
+pub fn deploys(rule: StatusStrategy, run: StatusStrategy) -> bool {
+    proof! {
+        lemma_pair_holds(StatusStrategy::Preview, StatusStrategy::Release, run);
+        lemma_pair_holds(StatusStrategy::Disablement, StatusStrategy::Deletion, rule);
+    }
+    if same(rule, run) || same(rule, StatusStrategy::Universal) {
+        return contains(DEPLOYABLE.as_slice(), run);
+    }
+    same(run, StatusStrategy::Release) && contains(RETIRING.as_slice(), rule)
+}
+
+/// Whether `a` and `b` are the same strategy.
+#[verus_spec(r => ensures r == (a == b))]
+pub fn same(a: StatusStrategy, b: StatusStrategy) -> bool {
+    matches!(
+        (a, b),
+        (StatusStrategy::Inert, StatusStrategy::Inert)
+            | (StatusStrategy::Release, StatusStrategy::Release)
+            | (StatusStrategy::Preview, StatusStrategy::Preview)
+            | (StatusStrategy::Disablement, StatusStrategy::Disablement)
+            | (StatusStrategy::Deletion, StatusStrategy::Deletion)
+            | (StatusStrategy::Universal, StatusStrategy::Universal)
+    )
+}
+
+/// Whether `list` holds `strategy` (`holds`).
+#[verus_spec(r => ensures r == holds(list@, strategy))]
+pub fn contains(list: &[StatusStrategy], strategy: StatusStrategy) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= list.len(),
+            forall|j: int| 0 <= j < i ==> list@[j] != strategy,
+        decreases list.len() - i,
+    ))]
+    while i < list.len() {
+        if same(list[i], strategy) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a strategy is one a `RELEASE` run retires: `DISABLEMENT` or
+/// `DELETION`.
+#[verus_spec(r =>
+    ensures
+        r == (strategy == StatusStrategy::Disablement || strategy == StatusStrategy::Deletion),
+)]
+pub fn retiring(strategy: StatusStrategy) -> bool {
+    matches!(
+        strategy,
+        StatusStrategy::Disablement | StatusStrategy::Deletion
+    )
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// opentide-schema's `StatusStrategy`: a plain enum of six variants, read by
@@ -70,77 +138,9 @@ proof fn lemma_pair_holds(a: StatusStrategy, b: StatusStrategy, strategy: Status
     }
 }
 
-/// Whether a run with `run` acts on a rule whose status maps to `rule`
-/// (`deploys`): a rule of the run's own strategy, or `UNIVERSAL`, when the
-/// run is one that deploys ([`DEPLOYABLE`]); else a `RETIRING` rule, when the
-/// run is `RELEASE`.
-///
-/// Proved (#2618): it is `deploys_spec`, the table of what each run acts on:
-/// `PREVIEW` deploys `PREVIEW` and `UNIVERSAL`; `RELEASE` deploys `RELEASE`
-/// and `UNIVERSAL` and retires `DISABLEMENT` and `DELETION`; nothing deploys
-/// `INERT`.
-pub fn deploys(rule: StatusStrategy, run: StatusStrategy) -> (r: bool)
-    ensures
-        r == deploys_spec(rule, run),
-{
-    proof {
-        lemma_pair_holds(StatusStrategy::Preview, StatusStrategy::Release, run);
-        lemma_pair_holds(StatusStrategy::Disablement, StatusStrategy::Deletion, rule);
-    }
-    if same(rule, run) || same(rule, StatusStrategy::Universal) {
-        return contains(DEPLOYABLE.as_slice(), run);
-    }
-    same(run, StatusStrategy::Release) && contains(RETIRING.as_slice(), rule)
-}
-
-/// Whether `a` and `b` are the same strategy.
-pub fn same(a: StatusStrategy, b: StatusStrategy) -> (r: bool)
-    ensures
-        r == (a == b),
-{
-    matches!(
-        (a, b),
-        (StatusStrategy::Inert, StatusStrategy::Inert)
-            | (StatusStrategy::Release, StatusStrategy::Release)
-            | (StatusStrategy::Preview, StatusStrategy::Preview)
-            | (StatusStrategy::Disablement, StatusStrategy::Disablement)
-            | (StatusStrategy::Deletion, StatusStrategy::Deletion)
-            | (StatusStrategy::Universal, StatusStrategy::Universal)
-    )
-}
-
 /// Whether `list` holds `strategy`.
 pub open spec fn holds(list: Seq<StatusStrategy>, strategy: StatusStrategy) -> bool {
     exists|i: int| 0 <= i < list.len() && list[i] == strategy
-}
-
-/// Whether `list` holds `strategy` (`holds`).
-pub fn contains(list: &[StatusStrategy], strategy: StatusStrategy) -> (r: bool)
-    ensures
-        r == holds(list@, strategy),
-{
-    let mut i = 0;
-    while i < list.len()
-        invariant
-            0 <= i <= list.len(),
-            forall|j: int| 0 <= j < i ==> list@[j] != strategy,
-        decreases list.len() - i,
-    {
-        if same(list[i], strategy) {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-/// Whether a strategy is one a `RELEASE` run retires: `DISABLEMENT` or
-/// `DELETION`.
-pub fn retiring(strategy: StatusStrategy) -> (r: bool)
-    ensures
-        r == (strategy == StatusStrategy::Disablement || strategy == StatusStrategy::Deletion),
-{
-    matches!(strategy, StatusStrategy::Disablement | StatusStrategy::Deletion)
 }
 
 } // verus!

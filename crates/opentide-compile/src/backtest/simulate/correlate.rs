@@ -163,6 +163,255 @@ impl<'a> SubQueries<'a> {
     }
 }
 
+/// Whether the match at `old` has left the window (`left_window`).
+#[expect(
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "Verus reasons about `as`; each cast is proved to keep its value"
+)]
+#[verus_spec(b =>
+    requires
+        MIN_NANOS <= old <= MAX_NANOS,
+        MIN_NANOS <= now <= MAX_NANOS,
+    ensures
+        b == left_window(old as int, now as int, within as int),
+)]
+fn has_left(old: i128, now: i128, within: u128) -> bool {
+    if within > (MAX_NANOS - old) as u128 {
+        false
+    } else {
+        now >= old + within as i128
+    }
+}
+
+/// What one entity has matched that is still in view.
+#[verus_verify]
+struct Entity {
+    /// The matches in view, oldest first, each as its time in nanoseconds
+    /// since the epoch and its slot.
+    recent: VecDeque<(i128, usize)>,
+    /// How many of them each slot has.
+    counts: Vec<usize>,
+}
+
+#[verus_verify]
+impl Entity {
+    #[verus_spec(entity => ensures entity.well_formed(), entity.counts@.len() == places)]
+    fn new(places: usize) -> Self {
+        let entity = Self {
+            recent: VecDeque::new(),
+            counts: vec![0; places],
+        };
+        proof! {
+            assert(entity.recent@ =~= Seq::<(i128, usize)>::empty());
+        }
+        entity
+    }
+
+    /// Drops the matches that are `within` or more before `now`. A window that
+    /// overflows the clock never ends. Proved: what is left is a suffix of
+    /// what was in view, and none of it has left the window (the matches are
+    /// in order of time); the counts follow, none underflowing.
+    #[expect(clippy::len_zero, reason = "vstd specifies `len`, not `is_empty`")]
+    #[verus_spec(
+        requires
+            old(self).well_formed(),
+            MIN_NANOS <= now <= MAX_NANOS,
+        ensures
+            final(self).well_formed(),
+            final(self).counts@.len() == old(self).counts@.len(),
+            forall|k: int|
+                0 <= k < final(self).recent@.len() ==> !left_window(
+                    (#[trigger] final(self).recent@[k]).0 as int,
+                    now as int,
+                    within as int,
+                ),
+            exists|n: int|
+                0 <= n <= old(self).recent@.len() && final(self).recent@ =~= old(
+                    self,
+                ).recent@.skip(n) && forall|k: int|
+                    0 <= k < n ==> left_window(
+                        (#[trigger] old(self).recent@[k]).0 as int,
+                        now as int,
+                        within as int,
+                    ),
+    )]
+    fn expire(&mut self, now: i128, within: u128) {
+        proof_decl! { let ghost orig = self.recent@; }
+        proof_decl! { let ghost mut dropped = 0int; }
+        let mut stopped = false;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                consistent(self.recent@, self.counts@),
+                0 <= dropped <= orig.len(),
+                self.recent@ =~= orig.skip(dropped),
+                forall|k: int|
+                    0 <= k < dropped ==> left_window(
+                        (#[trigger] orig[k]).0 as int,
+                        now as int,
+                        within as int,
+                    ),
+                MIN_NANOS <= now <= MAX_NANOS,
+                self.counts@.len() == old(self).counts@.len(),
+                stopped ==> self.recent@.len() > 0 && !left_window(
+                    self.recent@[0].0 as int,
+                    now as int,
+                    within as int,
+                ),
+            decreases self.recent@.len() + if stopped { 0int } else { 1int },
+        ))]
+        while !stopped && self.recent.len() > 0 {
+            let (old, slot) = self.recent[0];
+            if has_left(old, now, within) {
+                proof! {
+                    assert(self.recent@[0] == orig[dropped]);
+                    lemma_slot_count_without_first(self.recent@, slot as int);
+                    lemma_slot_count_at_most_len(self.recent@.skip(1), slot as int);
+                    assert(self.recent@[0].1 == slot);
+                    assert(self.counts@[slot as int] == slot_count(self.recent@, slot as int));
+                }
+                proof_decl! { let ghost before = self.recent@; }
+                self.recent.pop_front();
+                let count = self.counts[slot];
+                self.counts.set(slot, count - 1);
+                proof! {
+                    let ghost gone = dropped;
+                    dropped = dropped + 1;
+                    assert(self.recent@ =~= orig.skip(dropped));
+                    assert(left_window(orig[gone].0 as int, now as int, within as int));
+                    assert forall|s: int| 0 <= s < self.counts@.len() implies #[trigger] self.counts@[s]
+                        == slot_count(self.recent@, s) by {
+                        lemma_slot_count_without_first(before, s);
+                    }
+                    assert forall|k: int| 0 <= k < self.recent@.len() implies (
+                    #[trigger] self.recent@[k]).1 < self.counts@.len() && MIN_NANOS <= self.recent@[k].0
+                        <= MAX_NANOS by {
+                        assert(self.recent@[k] == before[k + 1]);
+                    }
+                    assert(in_order(self.recent@)) by {
+                        assert forall|a: int, b: int| 0 <= a < b < self.recent@.len() implies (
+                        #[trigger] self.recent@[a]).0 <= (#[trigger] self.recent@[b]).0 by {
+                            assert(self.recent@[a] == before[a + 1]);
+                            assert(self.recent@[b] == before[b + 1]);
+                        }
+                    }
+                };
+            } else {
+                proof! {
+                    assert(self.recent@[0].0 == old);
+                };
+                stopped = true;
+            }
+        }
+        proof! {
+            // Out of the loop either nothing is left, or the first match
+            // has not left the window, and the rest are no earlier.
+            assert forall|k: int| 0 <= k < self.recent@.len() implies !left_window(
+                (#[trigger] self.recent@[k]).0 as int,
+                now as int,
+                within as int,
+            ) by {
+                if k > 0 {
+                    assert(self.recent@[0].0 <= self.recent@[k].0);
+                }
+            }
+            assert(0 <= dropped <= orig.len());
+        };
+    }
+
+    /// Adds a match at `at` of `slot`, no earlier than those in view. Proved:
+    /// the slot's count is one more, no other changes, and none overflows.
+    #[verus_spec(
+        requires
+            old(self).well_formed(),
+            slot < old(self).counts@.len(),
+            MIN_NANOS <= at <= MAX_NANOS,
+            old(self).recent@.len() == 0 || old(self).recent@.last().0 <= at,
+        ensures
+            final(self).well_formed(),
+            final(self).recent@ =~= old(self).recent@.push((at, slot)),
+            final(self).counts@.len() == old(self).counts@.len(),
+            final(self).counts@[slot as int] == old(self).counts@[slot as int] + 1,
+            forall|s: int|
+                0 <= s < old(self).counts@.len() && s != slot as int ==> final(self).counts@[s]
+                    == old(self).counts@[s],
+    )]
+    fn push(&mut self, at: i128, slot: usize) {
+        proof! {
+            lemma_slot_count_at_most_len(self.recent@, slot as int);
+        }
+        proof_decl! { let ghost before = self.recent@; }
+        self.recent.push_back((at, slot));
+        let _in_view = self.recent.len();
+        let count = self.counts[slot];
+        proof! {
+            // A count never passes the matches in view, which fit a `usize`.
+            assert(count as int == slot_count(before, slot as int));
+            assert(count < _in_view);
+        }
+        self.counts.set(slot, count + 1);
+        proof! {
+            assert(self.recent@.drop_last() =~= before);
+            assert forall|s: int| 0 <= s < self.counts@.len() implies #[trigger] self.counts@[s]
+                == slot_count(self.recent@, s) by {}
+            assert forall|k: int| 0 <= k < self.recent@.len() implies (
+            #[trigger] self.recent@[k]).1 < self.counts@.len() && MIN_NANOS <= self.recent@[k].0
+                <= MAX_NANOS by {
+                if k < before.len() {
+                    assert(self.recent@[k] == before[k]);
+                }
+            }
+            assert(in_order(self.recent@)) by {
+                assert forall|a: int, b: int| 0 <= a < b < self.recent@.len() implies (
+                #[trigger] self.recent@[a]).0 <= (#[trigger] self.recent@[b]).0 by {
+                    if b < before.len() {
+                        assert(self.recent@[a] == before[a]);
+                        assert(self.recent@[b] == before[b]);
+                    } else {
+                        assert(self.recent@[b] == (at, slot));
+                        if a < before.len() {
+                            assert(self.recent@[a] == before[a]);
+                            assert(before[a].0 <= before.last().0);
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    /// Forgets every match.
+    #[verus_spec(
+        requires
+            old(self).well_formed(),
+        ensures
+            final(self).well_formed(),
+            final(self).recent@.len() == 0,
+            final(self).counts@.len() == old(self).counts@.len(),
+            forall|s: int| 0 <= s < final(self).counts@.len() ==> final(self).counts@[s] == 0,
+    )]
+    fn clear(&mut self) {
+        self.recent.clear();
+        let mut slot = 0usize;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.recent@ =~= Seq::<(i128, usize)>::empty(),
+                slot <= self.counts@.len(),
+                self.counts@.len() == old(self).counts@.len(),
+                forall|s: int| 0 <= s < slot ==> #[trigger] self.counts@[s] == 0,
+            decreases self.counts@.len() - slot,
+        ))]
+        while slot < self.counts.len() {
+            self.counts.set(slot, 0);
+            slot += 1;
+        }
+        proof! {
+            assert forall|s: int| 0 <= s < self.counts@.len() implies #[trigger] self.counts@[s]
+                == slot_count(self.recent@, s) by {}
+        };
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// How many of the matches in view (`recent`: each a time in nanoseconds and
@@ -183,8 +432,8 @@ spec fn slot_count(recent: Seq<(i128, usize)>, slot: int) -> nat
 
 /// The matches in view are in order of time.
 spec fn in_order(recent: Seq<(i128, usize)>) -> bool {
-    forall|a: int, b: int| 0 <= a < b < recent.len() ==> (#[trigger] recent[a]).0 <= (
-    #[trigger] recent[b]).0
+    forall|a: int, b: int|
+        0 <= a < b < recent.len() ==> (#[trigger] recent[a]).0 <= (#[trigger] recent[b]).0
 }
 
 /// What an entity holds at rest: every match is of a slot below the number of
@@ -192,8 +441,8 @@ spec fn in_order(recent: Seq<(i128, usize)>) -> bool {
 /// slot's count is the number of matches in view of it.
 spec fn consistent(recent: Seq<(i128, usize)>, counts: Seq<usize>) -> bool {
     &&& forall|k: int|
-        0 <= k < recent.len() ==> (#[trigger] recent[k]).1 < counts.len() && MIN_NANOS <= recent[k].0
-            <= MAX_NANOS
+        0 <= k < recent.len() ==> (#[trigger] recent[k]).1 < counts.len() && MIN_NANOS
+            <= recent[k].0 <= MAX_NANOS
     &&& in_order(recent)
     &&& forall|s: int| 0 <= s < counts.len() ==> #[trigger] counts[s] == slot_count(recent, s)
 }
@@ -240,249 +489,11 @@ proof fn lemma_slot_count_without_first(recent: Seq<(i128, usize)>, slot: int)
     }
 }
 
-/// Whether the match at `old` has left the window (`left_window`).
-#[expect(
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    reason = "Verus reasons about `as`; each cast is proved to keep its value"
-)]
-fn has_left(old: i128, now: i128, within: u128) -> (b: bool)
-    requires
-        MIN_NANOS <= old <= MAX_NANOS,
-        MIN_NANOS <= now <= MAX_NANOS,
-    ensures
-        b == left_window(old as int, now as int, within as int),
-{
-    if within > (MAX_NANOS - old) as u128 {
-        false
-    } else {
-        now >= old + within as i128
-    }
-}
-
-/// What one entity has matched that is still in view.
-struct Entity {
-    /// The matches in view, oldest first, each as its time in nanoseconds
-    /// since the epoch and its slot.
-    recent: VecDeque<(i128, usize)>,
-    /// How many of them each slot has.
-    counts: Vec<usize>,
-}
-
 impl Entity {
     /// What every method keeps and expects (a contract on each, not a type
     /// invariant: `VecDeque`'s own `pop_front` may unwind).
     spec fn well_formed(&self) -> bool {
         consistent(self.recent@, self.counts@)
-    }
-
-    fn new(places: usize) -> (entity: Self)
-        ensures
-            entity.well_formed(),
-            entity.counts@.len() == places,
-    {
-        let entity = Self { recent: VecDeque::new(), counts: vec![0;places] };
-        proof {
-            assert(entity.recent@ =~= Seq::<(i128, usize)>::empty());
-        }
-        entity
-    }
-
-    /// Drops the matches that are `within` or more before `now`. A window that
-    /// overflows the clock never ends. Proved: what is left is a suffix of
-    /// what was in view, and none of it has left the window (the matches are
-    /// in order of time); the counts follow, none underflowing.
-    #[expect(clippy::len_zero, reason = "vstd specifies `len`, not `is_empty`")]
-    fn expire(&mut self, now: i128, within: u128)
-        requires
-            old(self).well_formed(),
-            MIN_NANOS <= now <= MAX_NANOS,
-        ensures
-            final(self).well_formed(),
-            final(self).counts@.len() == old(self).counts@.len(),
-            forall|k: int|
-                0 <= k < final(self).recent@.len() ==> !left_window(
-                    (#[trigger] final(self).recent@[k]).0 as int,
-                    now as int,
-                    within as int,
-                ),
-            exists|n: int|
-                0 <= n <= old(self).recent@.len() && final(self).recent@ =~= old(
-                    self,
-                ).recent@.skip(n) && forall|k: int|
-                    0 <= k < n ==> left_window(
-                        (#[trigger] old(self).recent@[k]).0 as int,
-                        now as int,
-                        within as int,
-                    ),
-    {
-        let ghost orig = self.recent@;
-        let ghost mut dropped = 0int;
-        let mut stopped = false;
-        while !stopped && self.recent.len() > 0
-            invariant
-                consistent(self.recent@, self.counts@),
-                0 <= dropped <= orig.len(),
-                self.recent@ =~= orig.skip(dropped),
-                forall|k: int|
-                    0 <= k < dropped ==> left_window(
-                        (#[trigger] orig[k]).0 as int,
-                        now as int,
-                        within as int,
-                    ),
-                MIN_NANOS <= now <= MAX_NANOS,
-                self.counts@.len() == old(self).counts@.len(),
-                stopped ==> self.recent@.len() > 0 && !left_window(
-                    self.recent@[0].0 as int,
-                    now as int,
-                    within as int,
-                ),
-            decreases self.recent@.len() + if stopped { 0int } else { 1int },
-        {
-            let (old, slot) = self.recent[0];
-            if has_left(old, now, within) {
-            proof {
-                assert(self.recent@[0] == orig[dropped]);
-                lemma_slot_count_without_first(self.recent@, slot as int);
-                lemma_slot_count_at_most_len(self.recent@.skip(1), slot as int);
-                assert(self.recent@[0].1 == slot);
-                assert(self.counts@[slot as int] == slot_count(self.recent@, slot as int));
-            }
-            let ghost before = self.recent@;
-            self.recent.pop_front();
-            let count = self.counts[slot];
-            self.counts.set(slot, count - 1);
-            proof {
-                let ghost gone = dropped;
-                dropped = dropped + 1;
-                assert(self.recent@ =~= orig.skip(dropped));
-                assert(left_window(orig[gone].0 as int, now as int, within as int));
-                assert forall|s: int| 0 <= s < self.counts@.len() implies #[trigger] self.counts@[s]
-                    == slot_count(self.recent@, s) by {
-                    lemma_slot_count_without_first(before, s);
-                }
-                assert forall|k: int| 0 <= k < self.recent@.len() implies (
-                #[trigger] self.recent@[k]).1 < self.counts@.len() && MIN_NANOS <= self.recent@[k].0
-                    <= MAX_NANOS by {
-                    assert(self.recent@[k] == before[k + 1]);
-                }
-                assert(in_order(self.recent@)) by {
-                    assert forall|a: int, b: int| 0 <= a < b < self.recent@.len() implies (
-                    #[trigger] self.recent@[a]).0 <= (#[trigger] self.recent@[b]).0 by {
-                        assert(self.recent@[a] == before[a + 1]);
-                        assert(self.recent@[b] == before[b + 1]);
-                    }
-                }
-            };
-            } else {
-                proof {
-                    assert(self.recent@[0].0 == old);
-                };
-                stopped = true;
-            }
-        }
-        proof {
-            // Out of the loop either nothing is left, or the first match
-            // has not left the window, and the rest are no earlier.
-            assert forall|k: int| 0 <= k < self.recent@.len() implies !left_window(
-                (#[trigger] self.recent@[k]).0 as int,
-                now as int,
-                within as int,
-            ) by {
-                if k > 0 {
-                    assert(self.recent@[0].0 <= self.recent@[k].0);
-                }
-            }
-            assert(0 <= dropped <= orig.len());
-        };
-    }
-
-    /// Adds a match at `at` of `slot`, no earlier than those in view. Proved:
-    /// the slot's count is one more, no other changes, and none overflows.
-    fn push(&mut self, at: i128, slot: usize)
-        requires
-            old(self).well_formed(),
-            slot < old(self).counts@.len(),
-            MIN_NANOS <= at <= MAX_NANOS,
-            old(self).recent@.len() == 0 || old(self).recent@.last().0 <= at,
-        ensures
-            final(self).well_formed(),
-            final(self).recent@ =~= old(self).recent@.push((at, slot)),
-            final(self).counts@.len() == old(self).counts@.len(),
-            final(self).counts@[slot as int] == old(self).counts@[slot as int] + 1,
-            forall|s: int|
-                0 <= s < old(self).counts@.len() && s != slot as int ==> final(self).counts@[s]
-                    == old(self).counts@[s],
-    {
-        proof {
-            lemma_slot_count_at_most_len(self.recent@, slot as int);
-        }
-        let ghost before = self.recent@;
-        self.recent.push_back((at, slot));
-        let _in_view = self.recent.len();
-        let count = self.counts[slot];
-        proof {
-            // A count never passes the matches in view, which fit a `usize`.
-            assert(count as int == slot_count(before, slot as int));
-            assert(count < _in_view);
-        }
-        self.counts.set(slot, count + 1);
-        proof {
-            assert(self.recent@.drop_last() =~= before);
-            assert forall|s: int| 0 <= s < self.counts@.len() implies #[trigger] self.counts@[s]
-                == slot_count(self.recent@, s) by {}
-            assert forall|k: int| 0 <= k < self.recent@.len() implies (
-            #[trigger] self.recent@[k]).1 < self.counts@.len() && MIN_NANOS <= self.recent@[k].0
-                <= MAX_NANOS by {
-                if k < before.len() {
-                    assert(self.recent@[k] == before[k]);
-                }
-            }
-            assert(in_order(self.recent@)) by {
-                assert forall|a: int, b: int| 0 <= a < b < self.recent@.len() implies (
-                #[trigger] self.recent@[a]).0 <= (#[trigger] self.recent@[b]).0 by {
-                    if b < before.len() {
-                        assert(self.recent@[a] == before[a]);
-                        assert(self.recent@[b] == before[b]);
-                    } else {
-                        assert(self.recent@[b] == (at, slot));
-                        if a < before.len() {
-                            assert(self.recent@[a] == before[a]);
-                            assert(before[a].0 <= before.last().0);
-                        }
-                    }
-                }
-            }
-        };
-    }
-
-    /// Forgets every match.
-    fn clear(&mut self)
-        requires
-            old(self).well_formed(),
-        ensures
-            final(self).well_formed(),
-            final(self).recent@.len() == 0,
-            final(self).counts@.len() == old(self).counts@.len(),
-            forall|s: int| 0 <= s < final(self).counts@.len() ==> final(self).counts@[s] == 0,
-    {
-        self.recent.clear();
-        let mut slot = 0usize;
-        while slot < self.counts.len()
-            invariant
-                self.recent@ =~= Seq::<(i128, usize)>::empty(),
-                slot <= self.counts@.len(),
-                self.counts@.len() == old(self).counts@.len(),
-                forall|s: int| 0 <= s < slot ==> #[trigger] self.counts@[s] == 0,
-            decreases self.counts@.len() - slot,
-        {
-            self.counts.set(slot, 0);
-            slot += 1;
-        }
-        proof {
-            assert forall|s: int| 0 <= s < self.counts@.len() implies #[trigger] self.counts@[s]
-                == slot_count(self.recent@, s) by {}
-        };
     }
 }
 

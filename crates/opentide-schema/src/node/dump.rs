@@ -21,6 +21,150 @@ pub fn to_yaml<T: Serialize>(value: &T) -> Result<String, DumpError> {
     serde_saphyr::to_string(value).map_err(|error| DumpError(error.to_string()))
 }
 
+/// The entries of `yaml_escapes`.
+#[verus_verify]
+const YAML_NAMED: [(char, char); 14] = [
+    ('"', '"'),
+    ('\\', '\\'),
+    ('\0', '0'),
+    ('\u{7}', 'a'),
+    ('\u{8}', 'b'),
+    ('\t', 't'),
+    ('\n', 'n'),
+    ('\u{b}', 'v'),
+    ('\u{c}', 'f'),
+    ('\r', 'r'),
+    ('\u{1b}', 'e'),
+    ('\u{85}', 'N'),
+    ('\u{2028}', 'L'),
+    ('\u{2029}', 'P'),
+];
+
+/// YAML's escape table: a backslash, then one of [`YAML_NAMED`]'s codes.
+///
+/// Proved: the table is `yaml_named` after `\`, and well formed.
+#[verus_spec(t => ensures t.escape == '\\', t.named@ == yaml_named(), well_formed(t))]
+pub fn yaml_escapes() -> Escapes {
+    let t = Escapes {
+        escape: '\\',
+        named: &YAML_NAMED,
+    };
+    proof! {
+        assert(t.named@ =~= yaml_named());
+        lemma_yaml_code('\\');
+    }
+    t
+}
+
+/// The digit of `d`, upper case.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the digit is below 16, which the contract requires"
+)]
+#[verus_spec(r => requires d < 16, ensures r == hex_char(d as nat))]
+fn hex(d: u32) -> char {
+    if d < 10 {
+        (b'0' + d as u8) as char
+    } else {
+        (b'A' + (d - 10) as u8) as char
+    }
+}
+
+/// `ch` as the writer puts it, at the end of `out`.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads the comparisons as written"
+)]
+#[verus_spec(
+    requires
+        table.escape == '\\',
+        table.named@ == yaml_named(),
+    ensures
+        final(out)@ == old(out)@ + yaml_escape(ch),
+)]
+fn push_escape(table: &Escapes, out: &mut String, ch: char) {
+    proof_decl! { let ghost start = out@; }
+    proof! {
+        lemma_yaml_code(ch);
+    }
+    if let Some(k) = escape::code(table, ch) {
+        out.push('\\');
+        out.push(k);
+    } else if ch <= '\u{1f}' || ('\u{7f}' <= ch && ch <= '\u{9f}') {
+        let v = ch as u32;
+        out.push('\\');
+        out.push('x');
+        out.push(hex(v / 16));
+        out.push(hex(v % 16));
+    } else if ch == '\u{feff}' || ch == '\u{fffe}' || ch == '\u{ffff}' {
+        let v = ch as u32;
+        out.push('\\');
+        out.push('u');
+        out.push(hex(v / 4096));
+        out.push(hex(v / 256 % 16));
+        out.push(hex(v / 16 % 16));
+        out.push(hex(v % 16));
+    } else {
+        out.push(ch);
+    }
+    proof! {
+        assert(out@ =~= start + yaml_escape(ch));
+    }
+}
+
+/// `text` as a YAML double-quoted scalar, which [`super::load`] reads back as
+/// `text`: `"` and `\\` escaped, every character YAML does not allow as is
+/// (control characters, line separators, the byte-order mark) written as
+/// an escape, and everything else as it is, in UTF-8. Proved against
+/// `yaml_read`, a decoder for YAML 1.2's double-quoted scalars: the output is
+/// `"`, the body, `"`; read from after the first `"` it gives `text`'s code
+/// points and ends at the last character; every character of it is
+/// `c-printable`.
+#[verus_spec(r =>
+    ensures
+        r@ == seq!['"'] + yaml_body(text@) + seq!['"'],
+        yaml_read(r@.skip(1)) == Some((points(text@), (r@.len() - 1) as nat)),
+        forall|i: int| 0 <= i < r@.len() ==> printable(#[trigger] r@[i]),
+)]
+pub fn double_quoted(text: &str) -> String {
+    let table = yaml_escapes();
+    let mut out = String::with_capacity(text.len().saturating_add(2));
+    out.push('"');
+    proof_decl! { let ghost mut read: Seq<char> = Seq::empty(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            read == iter.history(),
+            out@ == seq!['"'] + yaml_body(read),
+            table.escape == '\\',
+            table.named@ == yaml_named(),
+    ))]
+    for ch in text.chars() {
+        proof! {
+            lemma_yaml_body_push(read, ch);
+            assert(seq!['"'] + (yaml_body(read) + yaml_escape(ch)) =~= (seq!['"'] + yaml_body(read))
+                + yaml_escape(ch));
+            read = read.push(ch);
+        }
+        push_escape(&table, &mut out, ch);
+    }
+    out.push('"');
+    proof! {
+        assert(read =~= text@);
+        let body = yaml_body(text@);
+        assert(out@ =~= seq!['"'] + body + seq!['"']);
+        lemma_yaml_read_body(table, text@, Seq::empty());
+        assert((body + seq!['"'] + Seq::<char>::empty()) =~= out@.skip(1));
+        lemma_yaml_body_printable(text@);
+        assert forall|j: int| 0 <= j < out@.len() implies printable(#[trigger] out@[j]) by {
+            if j > 0 && j < out@.len() - 1 {
+                assert(out@[j] == body[j - 1]);
+            }
+        }
+    }
+    out
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// The hexadecimal digit for `d`, upper case: `0`-`9`, `A`-`F`.
@@ -153,7 +297,10 @@ pub open spec fn yaml_read(text: Seq<char>) -> Option<(Seq<u32>, nat)>
             if text.len() < 2 + n {
                 None
             } else {
-                match (hex_read(text.subrange(2, (2 + n) as int)), yaml_read(text.skip((2 + n) as int))) {
+                match (
+                    hex_read(text.subrange(2, (2 + n) as int)),
+                    yaml_read(text.skip((2 + n) as int)),
+                ) {
                     (Some(v), Some((rest, used))) => if scalar(v) {
                         Some((seq![v as u32] + rest, used + 2 + n))
                     } else {
@@ -180,12 +327,7 @@ pub open spec fn yaml_escape(c: char) -> Seq<char> {
     if code_of(yaml_named(), c) is Some {
         seq!['\\', code_of(yaml_named(), c)->Some_0]
     } else if c <= '\u{1f}' || ('\u{7f}' <= c <= '\u{9f}') {
-        seq![
-            '\\',
-            'x',
-            hex_char((c as u32 / 16) as nat),
-            hex_char((c as u32 % 16) as nat),
-        ]
+        seq!['\\', 'x', hex_char((c as u32 / 16) as nat), hex_char((c as u32 % 16) as nat)]
     } else if c == '\u{feff}' || c == '\u{fffe}' || c == '\u{ffff}' {
         seq![
             '\\',
@@ -232,41 +374,6 @@ pub open spec fn yaml_named() -> Seq<(char, char)> {
         ('\u{2028}', 'L'),
         ('\u{2029}', 'P'),
     ]
-}
-
-/// The entries of `yaml_escapes`.
-const YAML_NAMED: [(char, char); 14] = [
-    ('"', '"'),
-    ('\\', '\\'),
-    ('\0', '0'),
-    ('\u{7}', 'a'),
-    ('\u{8}', 'b'),
-    ('\t', 't'),
-    ('\n', 'n'),
-    ('\u{b}', 'v'),
-    ('\u{c}', 'f'),
-    ('\r', 'r'),
-    ('\u{1b}', 'e'),
-    ('\u{85}', 'N'),
-    ('\u{2028}', 'L'),
-    ('\u{2029}', 'P'),
-];
-
-/// YAML's escape table: a backslash, then one of [`YAML_NAMED`]'s codes.
-///
-/// Proved: the table is `yaml_named` after `\`, and well formed.
-pub fn yaml_escapes() -> (t: Escapes)
-    ensures
-        t.escape == '\\',
-        t.named@ == yaml_named(),
-        well_formed(t),
-{
-    let t = Escapes { escape: '\\', named: &YAML_NAMED };
-    proof {
-        assert(t.named@ =~= yaml_named());
-        lemma_yaml_code('\\');
-    }
-    t
 }
 
 /// The code the writer's specification gives `c`'s escape, when it is a
@@ -415,8 +522,8 @@ pub proof fn lemma_yaml_named_agrees(k: char)
 
 /// A character YAML 1.2 prints as it is (`c-printable`, 5.1).
 pub open spec fn printable(c: char) -> bool {
-    c == '\t' || c == '\n' || c == '\r' || ('\u{20}' <= c <= '\u{7e}') || c == '\u{85}' || (
-    '\u{a0}' <= c <= '\u{d7ff}') || ('\u{e000}' <= c <= '\u{fffd}') || c >= '\u{10000}'
+    c == '\t' || c == '\n' || c == '\r' || ('\u{20}' <= c <= '\u{7e}') || c == '\u{85}' || ('\u{a0}'
+        <= c <= '\u{d7ff}') || ('\u{e000}' <= c <= '\u{fffd}') || c >= '\u{10000}'
 }
 
 /// A digit written reads back as its value.
@@ -482,12 +589,9 @@ proof fn lemma_hex4(v: u32)
             d0 == v % 16,
             v < 65536,
     ;
-    assert(((d3 * 16 + d2) * 16 + d1) * 16 + d0 == d3 * 4096 + d2 * 256 + d1 * 16 + d0) by (nonlinear_arith);
+    assert(((d3 * 16 + d2) * 16 + d1) * 16 + d0 == d3 * 4096 + d2 * 256 + d1 * 16 + d0)
+        by (nonlinear_arith);
 }
-
-} // verus!
-
-verus! {
 
 /// One character more: its escape follows the body so far.
 proof fn lemma_yaml_body_push(text: Seq<char>, c: char)
@@ -517,14 +621,22 @@ pub open spec fn points(text: Seq<char>) -> Seq<u32> {
 
 /// What one character's escape reads back as, at the front of any text that
 /// goes on as `after`: the character, and the escape's length.
-proof fn lemma_yaml_read_escape(table: Escapes, c: char, after: Seq<char>, rest: Seq<u32>, used: nat)
+proof fn lemma_yaml_read_escape(
+    table: Escapes,
+    c: char,
+    after: Seq<char>,
+    rest: Seq<u32>,
+    used: nat,
+)
     requires
         table.escape == '\\',
         table.named@ == yaml_named(),
         well_formed(table),
         yaml_read(after) == Some((rest, used)),
     ensures
-        yaml_read(yaml_escape(c) + after) == Some((seq![c as u32] + rest, used + yaml_escape(c).len())),
+        yaml_read(yaml_escape(c) + after) == Some(
+            (seq![c as u32] + rest, used + yaml_escape(c).len()),
+        ),
 {
     reveal_with_fuel(yaml_read, 2);
     let e = yaml_escape(c);
@@ -549,7 +661,10 @@ proof fn lemma_yaml_read_escape(table: Escapes, c: char, after: Seq<char>, rest:
         assert(text[1] == 'x');
         assert(short_escape('x') is None);
         assert(escape_digits('x') == Some(2nat));
-        assert(text.subrange(2, 4) =~= seq![hex_char((c as u32 / 16) as nat), hex_char((c as u32 % 16) as nat)]);
+        assert(text.subrange(2, 4) =~= seq![
+            hex_char((c as u32 / 16) as nat),
+            hex_char((c as u32 % 16) as nat),
+        ]);
         assert(text.skip(4) =~= after);
         lemma_hex2(c as u32);
         assert(scalar(c as u32 as nat));
@@ -650,116 +765,6 @@ proof fn lemma_yaml_body_printable(text: Seq<char>)
             }
         }
     }
-}
-
-/// The digit of `d`, upper case.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the digit is below 16, which the contract requires"
-)]
-fn hex(d: u32) -> (r: char)
-    requires
-        d < 16,
-    ensures
-        r == hex_char(d as nat),
-{
-    if d < 10 {
-        (b'0' + d as u8) as char
-    } else {
-        (b'A' + (d - 10) as u8) as char
-    }
-}
-
-/// `ch` as the writer puts it, at the end of `out`.
-#[expect(
-    clippy::manual_range_contains,
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus reads the comparisons as written, and expands the proof block to a statement"
-)]
-fn push_escape(table: &Escapes, out: &mut String, ch: char)
-    requires
-        table.escape == '\\',
-        table.named@ == yaml_named(),
-    ensures
-        final(out)@ == old(out)@ + yaml_escape(ch),
-{
-    let ghost start = out@;
-    proof {
-        lemma_yaml_code(ch);
-    }
-    if let Some(k) = escape::code(table, ch) {
-        out.push('\\');
-        out.push(k);
-    } else if ch <= '\u{1f}' || ('\u{7f}' <= ch && ch <= '\u{9f}') {
-        let v = ch as u32;
-        out.push('\\');
-        out.push('x');
-        out.push(hex(v / 16));
-        out.push(hex(v % 16));
-    } else if ch == '\u{feff}' || ch == '\u{fffe}' || ch == '\u{ffff}' {
-        let v = ch as u32;
-        out.push('\\');
-        out.push('u');
-        out.push(hex(v / 4096));
-        out.push(hex(v / 256 % 16));
-        out.push(hex(v / 16 % 16));
-        out.push(hex(v % 16));
-    } else {
-        out.push(ch);
-    }
-    proof {
-        assert(out@ =~= start + yaml_escape(ch));
-    }
-}
-
-/// `text` as a YAML double-quoted scalar, which [`super::load`] reads back as
-/// `text`: `"` and `\\` escaped, every character YAML does not allow as is
-/// (control characters, line separators, the byte-order mark) written as
-/// an escape, and everything else as it is, in UTF-8. Proved against
-/// `yaml_read`, a decoder for YAML 1.2's double-quoted scalars: the output is
-/// `"`, the body, `"`; read from after the first `"` it gives `text`'s code
-/// points and ends at the last character; every character of it is
-/// `c-printable`.
-pub fn double_quoted(text: &str) -> (r: String)
-    ensures
-        r@ == seq!['"'] + yaml_body(text@) + seq!['"'],
-        yaml_read(r@.skip(1)) == Some((points(text@), (r@.len() - 1) as nat)),
-        forall|i: int| 0 <= i < r@.len() ==> printable(#[trigger] r@[i]),
-{
-    let table = yaml_escapes();
-    let mut out = String::with_capacity(text.len().saturating_add(2));
-    out.push('"');
-    let ghost mut read: Seq<char> = Seq::empty();
-    for ch in iter: text.chars()
-        invariant
-            read == iter.history(),
-            out@ == seq!['"'] + yaml_body(read),
-            table.escape == '\\',
-            table.named@ == yaml_named(),
-    {
-        proof {
-            lemma_yaml_body_push(read, ch);
-            assert(seq!['"'] + (yaml_body(read) + yaml_escape(ch)) =~= (seq!['"'] + yaml_body(read))
-                + yaml_escape(ch));
-            read = read.push(ch);
-        }
-        push_escape(&table, &mut out, ch);
-    }
-    out.push('"');
-    proof {
-        assert(read =~= text@);
-        let body = yaml_body(text@);
-        assert(out@ =~= seq!['"'] + body + seq!['"']);
-        lemma_yaml_read_body(table, text@, Seq::empty());
-        assert((body + seq!['"'] + Seq::<char>::empty()) =~= out@.skip(1));
-        lemma_yaml_body_printable(text@);
-        assert forall|j: int| 0 <= j < out@.len() implies printable(#[trigger] out@[j]) by {
-            if j > 0 && j < out@.len() - 1 {
-                assert(out@[j] == body[j - 1]);
-            }
-        }
-    }
-    out
 }
 
 } // verus!

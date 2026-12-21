@@ -184,9 +184,8 @@ fn leaf_capture(leaf: &SyntaxNode) -> Option<&'static str> {
     })
 }
 
-verus! {
-
 /// What `EqlParser`'s pre-scan makes of a visible token.
+#[verus_verify]
 #[derive(Clone, Copy)]
 pub(crate) enum DepthToken {
     /// `(` outside a leaf: one level deeper.
@@ -200,6 +199,258 @@ pub(crate) enum DepthToken {
     /// Any other token: the run ends.
     Other,
 }
+
+/// Whether `source` has no more `(`, `n`, `-` and `+` bytes than the limit: one pass over the
+/// bytes, no tree.
+#[verus_spec(r => ensures r == (candidates(source@) <= MAX_EXPRESSION_DEPTH))]
+fn within_bound(source: &[u8]) -> bool {
+    let mut n: usize = 0;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= source@.len(),
+            n == candidates(source@.take(i as int)),
+            n <= i,
+        decreases source@.len() - i,
+    ))]
+    while i < source.len() {
+        proof! {
+            assert(source@.take(i + 1).drop_last() =~= source@.take(i as int));
+        }
+        let b = source[i];
+        if b == b'(' || b == b'n' || b == b'-' || b == b'+' {
+            n += 1;
+        }
+        i += 1;
+    }
+    proof! {
+        assert(source@.take(source@.len() as int) =~= source@);
+    }
+    n <= 250
+}
+
+#[verus_verify]
+impl DepthScan {
+    /// Whether the scan still reads tokens: a caller skips building a settled scan's input.
+    #[verus_spec(r => ensures r == !(self.settled() || self.stopped()))]
+    pub(crate) fn reading(&self) -> bool {
+        !(self.idle || self.broken)
+    }
+
+    /// Whether a token failed the scan's checks (out of order, empty, past the source, or an
+    /// opener or prefix that does not start with one): the scan then stops, and
+    /// [`DepthScan::finish`] reports nothing.
+    #[verus_spec(r => ensures r == self.stopped())]
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.broken
+    }
+
+    /// The span of the first token where depth plus run passes the limit, or `None` when none
+    /// does (or a token failed the checks).
+    ///
+    /// Proved (#2669): the first token of those read whose prefix's fold passes the limit; and
+    /// when `source` has no more `(`, `n`, `-` and `+` bytes than the limit, `None`, for the
+    /// tokens read are in order, apart and inside it, each `(` and prefix holding one of those
+    /// bytes (`lemma_bound_cuts_nothing`): the conditions are the scan's own checks.
+    #[verus_spec(r =>
+        requires
+            self.holds(source@),
+        ensures
+            self.settled() || self.stopped() ==> r is None,
+            !self.stopped() ==> match r {
+                Some((s, e)) => exists|k: int|
+                    0 <= k < self.tokens().len() && self.token_spans()[k] == (s as nat, e as nat) && exceeds(
+                        self.tokens(),
+                        k,
+                    ) && forall|j: int| 0 <= j < k ==> !#[trigger] exceeds(self.tokens(), j),
+                None => forall|j: int| 0 <= j < self.tokens().len() ==> !#[trigger] exceeds(
+                    self.tokens(),
+                    j,
+                ),
+            },
+            !self.stopped() && candidates(source@) <= MAX_EXPRESSION_DEPTH ==> r is None,
+    )]
+    pub(crate) fn finish(&self, source: &[u8]) -> Option<(usize, usize)> {
+        // `holds` keeps the tokens inside the source: the second test never cuts.
+        if self.idle || self.broken || self.end > source.len() {
+            return None;
+        }
+        proof! {
+            let (seen, spans) = (self.seen@, self.spans@);
+            if candidates(source@) <= MAX_EXPRESSION_DEPTH {
+                assert forall|i: int|
+                    0 <= i < seen.len() && (seen[i] is Open || seen[i] is Prefix) implies exists|
+                    j: int,
+                | spans[i].0 <= j < spans[i].1 && #[trigger] candidate(source@[j]) by {
+                    assert(spans[i].0 < spans[i].1);
+                    assert(candidate(source@[spans[i].0 as int]));
+                }
+                assert forall|i: int| 0 <= i < spans.len() implies #[trigger] spans[i].1
+                    <= source@.len() by {}
+                lemma_bound_cuts_nothing(source@, seen, spans);
+            }
+            if let Some((s, e)) = self.found {
+                let k = choose|k: int|
+                    0 <= k < seen.len() && spans[k] == (s as nat, e as nat) && exceeds(seen, k)
+                        && forall|j: int| 0 <= j < k ==> !#[trigger] exceeds(seen, j);
+                assert(self.tokens() == seen && self.token_spans() == spans);
+                assert(0 <= k < self.tokens().len() && self.token_spans()[k] == (s as nat, e as nat)
+                    && exceeds(self.tokens(), k));
+            }
+        }
+        self.found
+    }
+}
+
+/// The pre-scan, fed one visible token at a time by the analysis's one walk (ADR 0014 §5a): no
+/// walk of its own, and nothing allocated.
+///
+/// Each token is checked as it comes: after the one before it, not empty, inside the source, and
+/// a `(` or prefix starting with `(`, `n`, `-` or `+`. Those are the conditions of
+/// [`lemma_bound_cuts_nothing`], so they are proved of every token the scan reads, not assumed
+/// of the lexer and rowan. A token that fails them stops the scan, and it reports nothing; the
+/// tree's tokens never do (`the_scan_reads_every_token`).
+#[verus_verify]
+pub(crate) struct DepthScan {
+    /// The depth after the tokens read.
+    depth: i64,
+    /// The run of prefixes after the tokens read.
+    chain: i64,
+    /// The tokens read.
+    read: usize,
+    /// Where the last token read ends.
+    end: usize,
+    /// The first token past the limit, once found: the scan reads no more.
+    found: Option<(usize, usize)>,
+    /// A token failed the checks: the scan reads no more and reports nothing.
+    broken: bool,
+    /// The source has no more `(`, `n`, `-` and `+` bytes than the limit: no token can pass it,
+    /// so the scan reads nothing (the cheap bound, ADR 0014 §4).
+    idle: bool,
+    /// The classes of the tokens read.
+    #[cfg(verus_keep_ghost_body)]
+    seen: Ghost<Seq<DepthToken>>,
+    /// The spans of the tokens read.
+    #[cfg(verus_keep_ghost_body)]
+    spans: Ghost<Seq<(nat, nat)>>,
+}
+
+#[verus_verify]
+impl DepthScan {
+    /// No token read yet, over `source`: settled when `source` has no more `(`, `n`, `-` and
+    /// `+` bytes than the limit.
+    #[verus_spec(r =>
+        ensures
+            r.holds(source@),
+            r.settled() == (candidates(source@) <= MAX_EXPRESSION_DEPTH),
+    )]
+    pub(crate) fn new(source: &[u8]) -> Self {
+        let idle = within_bound(source);
+        proof_with! { seen: Ghost(Seq::empty()), spans: Ghost(Seq::empty()) }
+        let r = DepthScan {
+            depth: 0,
+            chain: 0,
+            read: 0,
+            end: 0,
+            found: None,
+            broken: false,
+            idle,
+        };
+        proof! {
+            assert(scanned(Seq::<DepthToken>::empty()) == (0int, 0int));
+        }
+        r
+    }
+
+    /// Reads the next visible token: its class, and its span `[start, end)` in `source`.
+    #[verus_spec(requires old(self).holds(source@), ensures final(self).holds(source@))]
+    pub(crate) fn feed(&mut self, source: &[u8], class: DepthToken, start: usize, end: usize) {
+        if self.idle || self.broken || self.found.is_some() {
+            return;
+        }
+        let candidate_ok = match class {
+            DepthToken::Open | DepthToken::Prefix => {
+                start < source.len() && {
+                    let b = source[start];
+                    b == b'(' || b == b'n' || b == b'-' || b == b'+'
+                }
+            }
+            _ => true,
+        };
+        if !(self.end <= start
+            && start < end
+            && end <= source.len()
+            && candidate_ok
+            && (source.len() as u64) < (i64::MAX as u64))
+        {
+            self.broken = true;
+            return;
+        }
+        proof_decl! { let ghost seen0 = self.seen@; }
+        proof_decl! { let ghost spans0 = self.spans@; }
+        match class {
+            DepthToken::Open => self.depth += 1,
+            DepthToken::Close => self.depth -= 1,
+            DepthToken::Prefix => self.chain += 1,
+            DepthToken::Comment => {}
+            DepthToken::Other => self.chain = 0,
+        }
+        proof! { self.seen = Ghost(seen0.push(class)); }
+        proof! { self.spans = Ghost(spans0.push((start as nat, end as nat))); }
+        self.read += 1;
+        self.end = end;
+        proof! {
+            let seen = self.seen@;
+            let spans = self.spans@;
+            assert(seen.drop_last() =~= seen0);
+            assert(seen.take(seen.len() as int) =~= seen);
+            assert forall|j: int| 0 <= j < seen0.len() implies #[trigger] exceeds(seen, j)
+                == exceeds(seen0, j) by {
+                assert(seen.take(j + 1) =~= seen0.take(j + 1));
+            }
+            assert forall|i: int, k: int| 0 <= i < k < spans.len() implies #[trigger] spans[i].1
+                <= #[trigger] spans[k].0 by {
+                if k < spans0.len() {
+                    assert(spans[i] == spans0[i] && spans[k] == spans0[k]);
+                } else {
+                    assert(spans[i] == spans0[i]);
+                    if i < spans0.len() - 1 {
+                        assert(spans0[i].1 <= spans0[spans0.len() - 1].0);
+                    }
+                }
+            }
+            assert forall|i: int| 0 <= i < spans.len() implies #[trigger] spans[i].0
+                <= spans[i].1 by {
+                if i < spans0.len() {
+                    assert(spans[i] == spans0[i]);
+                }
+            }
+            assert forall|i: int|
+                0 <= i < seen.len() && (seen[i] is Open || seen[i] is Prefix) implies candidate(
+                source@[(#[trigger] spans[i]).0 as int],
+            ) by {
+                if i < seen0.len() {
+                    assert(seen[i] == seen0[i] && spans[i] == spans0[i]);
+                }
+            }
+            if exceeds(seen, seen0.len() as int) {
+            } else {
+                assert(!exceeds(seen, seen0.len() as int));
+            }
+        }
+        if self.depth + self.chain > MAX_EXPRESSION_DEPTH {
+            self.found = Some((start, end));
+            proof! {
+                let k = self.read - 1;
+                assert(self.spans@[k as int] == (start as nat, end as nat));
+                assert(exceeds(self.seen@, k as int));
+            };
+        }
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// `(depth, run)` after the tokens `ts`, from `(0, 0)`: the scan, as a left fold.
 pub(crate) open spec fn scanned(ts: Seq<DepthToken>) -> (int, int)
@@ -391,66 +642,6 @@ proof fn lemma_bound_cuts_nothing(source: Seq<u8>, ts: Seq<DepthToken>, spans: S
     }
 }
 
-/// Whether `source` has no more `(`, `n`, `-` and `+` bytes than the limit: one pass over the
-/// bytes, no tree.
-fn within_bound(source: &[u8]) -> (r: bool)
-    ensures
-        r == (candidates(source@) <= MAX_EXPRESSION_DEPTH),
-{
-    let mut n: usize = 0;
-    let mut i = 0;
-    while i < source.len()
-        invariant
-            0 <= i <= source@.len(),
-            n == candidates(source@.take(i as int)),
-            n <= i,
-        decreases source@.len() - i,
-    {
-        proof {
-            assert(source@.take(i + 1).drop_last() =~= source@.take(i as int));
-        }
-        let b = source[i];
-        if b == b'(' || b == b'n' || b == b'-' || b == b'+' {
-            n += 1;
-        }
-        i += 1;
-    }
-    proof {
-        assert(source@.take(source@.len() as int) =~= source@);
-    }
-    n <= 250
-}
-
-/// The pre-scan, fed one visible token at a time by the analysis's one walk (ADR 0014 §5a): no
-/// walk of its own, and nothing allocated.
-///
-/// Each token is checked as it comes: after the one before it, not empty, inside the source, and
-/// a `(` or prefix starting with `(`, `n`, `-` or `+`. Those are the conditions of
-/// [`lemma_bound_cuts_nothing`], so they are proved of every token the scan reads, not assumed
-/// of the lexer and rowan. A token that fails them stops the scan, and it reports nothing; the
-/// tree's tokens never do (`the_scan_reads_every_token`).
-pub(crate) struct DepthScan {
-    /// The depth after the tokens read.
-    depth: i64,
-    /// The run of prefixes after the tokens read.
-    chain: i64,
-    /// The tokens read.
-    read: usize,
-    /// Where the last token read ends.
-    end: usize,
-    /// The first token past the limit, once found: the scan reads no more.
-    found: Option<(usize, usize)>,
-    /// A token failed the checks: the scan reads no more and reports nothing.
-    broken: bool,
-    /// The source has no more `(`, `n`, `-` and `+` bytes than the limit: no token can pass it,
-    /// so the scan reads nothing (the cheap bound, ADR 0014 §4).
-    idle: bool,
-    /// The classes of the tokens read.
-    seen: Ghost<Seq<DepthToken>>,
-    /// The spans of the tokens read.
-    spans: Ghost<Seq<(nat, nat)>>,
-}
-
 impl DepthScan {
     /// The tokens read meet [`lemma_bound_cuts_nothing`]'s conditions inside `source`, and the
     /// scan's state is the fold of their classes, with the first one past the limit.
@@ -502,188 +693,6 @@ impl DepthScan {
     /// Whether the cheap bound settled the scan before any token.
     pub(crate) closed spec fn settled(self) -> bool {
         self.idle
-    }
-
-    /// No token read yet, over `source`: settled when `source` has no more `(`, `n`, `-` and
-    /// `+` bytes than the limit.
-    pub(crate) fn new(source: &[u8]) -> (r: Self)
-        ensures
-            r.holds(source@),
-            r.settled() == (candidates(source@) <= MAX_EXPRESSION_DEPTH),
-    {
-        let idle = within_bound(source);
-        let r = DepthScan {
-            depth: 0,
-            chain: 0,
-            read: 0,
-            end: 0,
-            found: None,
-            broken: false,
-            idle,
-            seen: Ghost(Seq::empty()),
-            spans: Ghost(Seq::empty()),
-        };
-        proof {
-            assert(scanned(Seq::<DepthToken>::empty()) == (0int, 0int));
-        }
-        r
-    }
-
-    /// Whether the scan still reads tokens: a caller skips building a settled scan's input.
-    pub(crate) fn reading(&self) -> (r: bool)
-        ensures
-            r == !(self.settled() || self.stopped()),
-    {
-        !(self.idle || self.broken)
-    }
-
-    /// Whether a token failed the scan's checks (out of order, empty, past the source, or an
-    /// opener or prefix that does not start with one): the scan then stops, and
-    /// [`DepthScan::finish`] reports nothing.
-    pub(crate) fn is_stopped(&self) -> (r: bool)
-        ensures
-            r == self.stopped(),
-    {
-        self.broken
-    }
-
-    /// Reads the next visible token: its class, and its span `[start, end)` in `source`.
-    pub(crate) fn feed(&mut self, source: &[u8], class: DepthToken, start: usize, end: usize)
-        requires
-            old(self).holds(source@),
-        ensures
-            final(self).holds(source@),
-    {
-        if self.idle || self.broken || self.found.is_some() {
-            return;
-        }
-        let candidate_ok = match class {
-            DepthToken::Open | DepthToken::Prefix => start < source.len() && {
-                let b = source[start];
-                b == b'(' || b == b'n' || b == b'-' || b == b'+'
-            },
-            _ => true,
-        };
-        if !(self.end <= start && start < end && end <= source.len() && candidate_ok
-            && (source.len() as u64) < (i64::MAX as u64)) {
-            self.broken = true;
-            return;
-        }
-        let ghost seen0 = self.seen@;
-        let ghost spans0 = self.spans@;
-        match class {
-            DepthToken::Open => self.depth += 1,
-            DepthToken::Close => self.depth -= 1,
-            DepthToken::Prefix => self.chain += 1,
-            DepthToken::Comment => {},
-            DepthToken::Other => self.chain = 0,
-        }
-        self.seen = Ghost(seen0.push(class));
-        self.spans = Ghost(spans0.push((start as nat, end as nat)));
-        self.read += 1;
-        self.end = end;
-        proof {
-            let seen = self.seen@;
-            let spans = self.spans@;
-            assert(seen.drop_last() =~= seen0);
-            assert(seen.take(seen.len() as int) =~= seen);
-            assert forall|j: int| 0 <= j < seen0.len() implies #[trigger] exceeds(seen, j)
-                == exceeds(seen0, j) by {
-                assert(seen.take(j + 1) =~= seen0.take(j + 1));
-            }
-            assert forall|i: int, k: int| 0 <= i < k < spans.len() implies #[trigger] spans[i].1
-                <= #[trigger] spans[k].0 by {
-                if k < spans0.len() {
-                    assert(spans[i] == spans0[i] && spans[k] == spans0[k]);
-                } else {
-                    assert(spans[i] == spans0[i]);
-                    if i < spans0.len() - 1 {
-                        assert(spans0[i].1 <= spans0[spans0.len() - 1].0);
-                    }
-                }
-            }
-            assert forall|i: int| 0 <= i < spans.len() implies #[trigger] spans[i].0
-                <= spans[i].1 by {
-                if i < spans0.len() {
-                    assert(spans[i] == spans0[i]);
-                }
-            }
-            assert forall|i: int|
-                0 <= i < seen.len() && (seen[i] is Open || seen[i] is Prefix) implies candidate(
-                source@[(#[trigger] spans[i]).0 as int],
-            ) by {
-                if i < seen0.len() {
-                    assert(seen[i] == seen0[i] && spans[i] == spans0[i]);
-                }
-            }
-            if exceeds(seen, seen0.len() as int) {
-            } else {
-                assert(!exceeds(seen, seen0.len() as int));
-            }
-        }
-        if self.depth + self.chain > MAX_EXPRESSION_DEPTH {
-            self.found = Some((start, end));
-            proof {
-                let k = self.read - 1;
-                assert(self.spans@[k as int] == (start as nat, end as nat));
-                assert(exceeds(self.seen@, k as int));
-            };
-        }
-    }
-
-    /// The span of the first token where depth plus run passes the limit, or `None` when none
-    /// does (or a token failed the checks).
-    ///
-    /// Proved (#2669): the first token of those read whose prefix's fold passes the limit; and
-    /// when `source` has no more `(`, `n`, `-` and `+` bytes than the limit, `None`, for the
-    /// tokens read are in order, apart and inside it, each `(` and prefix holding one of those
-    /// bytes (`lemma_bound_cuts_nothing`): the conditions are the scan's own checks.
-    pub(crate) fn finish(&self, source: &[u8]) -> (r: Option<(usize, usize)>)
-        requires
-            self.holds(source@),
-        ensures
-            self.settled() || self.stopped() ==> r is None,
-            !self.stopped() ==> match r {
-                Some((s, e)) => exists|k: int|
-                    0 <= k < self.tokens().len() && self.token_spans()[k] == (s as nat, e as nat) && exceeds(
-                        self.tokens(),
-                        k,
-                    ) && forall|j: int| 0 <= j < k ==> !#[trigger] exceeds(self.tokens(), j),
-                None => forall|j: int| 0 <= j < self.tokens().len() ==> !#[trigger] exceeds(
-                    self.tokens(),
-                    j,
-                ),
-            },
-            !self.stopped() && candidates(source@) <= MAX_EXPRESSION_DEPTH ==> r is None,
-    {
-        // `holds` keeps the tokens inside the source: the second test never cuts.
-        if self.idle || self.broken || self.end > source.len() {
-            return None;
-        }
-        proof {
-            let (seen, spans) = (self.seen@, self.spans@);
-            if candidates(source@) <= MAX_EXPRESSION_DEPTH {
-                assert forall|i: int|
-                    0 <= i < seen.len() && (seen[i] is Open || seen[i] is Prefix) implies exists|
-                    j: int,
-                | spans[i].0 <= j < spans[i].1 && #[trigger] candidate(source@[j]) by {
-                    assert(spans[i].0 < spans[i].1);
-                    assert(candidate(source@[spans[i].0 as int]));
-                }
-                assert forall|i: int| 0 <= i < spans.len() implies #[trigger] spans[i].1
-                    <= source@.len() by {}
-                lemma_bound_cuts_nothing(source@, seen, spans);
-            }
-            if let Some((s, e)) = self.found {
-                let k = choose|k: int|
-                    0 <= k < seen.len() && spans[k] == (s as nat, e as nat) && exceeds(seen, k)
-                        && forall|j: int| 0 <= j < k ==> !#[trigger] exceeds(seen, j);
-                assert(self.tokens() == seen && self.token_spans() == spans);
-                assert(0 <= k < self.tokens().len() && self.token_spans()[k] == (s as nat, e as nat)
-                    && exceeds(self.tokens(), k));
-            }
-        }
-        self.found
     }
 }
 

@@ -9,17 +9,80 @@
 
 use vstd::prelude::*;
 
-verus! {
-
 /// The fuel guard's state: look-ups left before the parser stops, what
 /// progress refills, and whether it has stopped. Stopped is for good: it is
 /// empty, and progress no longer refills it.
+#[verus_verify]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Fuel {
     left: u32,
     full: u32,
     stalled: bool,
 }
+
+#[verus_verify]
+impl Fuel {
+    /// A full guard of `full` look-ups.
+    #[verus_spec(r => ensures r.left() == full, r.full() == full, !r.is_stalled())]
+    pub(crate) fn new(full: u32) -> Self {
+        Self {
+            left: full,
+            full,
+            stalled: false,
+        }
+    }
+
+    /// One look-up: `true` and one unit burnt, or none left and stopped
+    /// (from then on every look-up is `false`).
+    #[verus_spec(r => ensures r == spec_look(self))]
+    pub(crate) fn look(self) -> (Self, bool) {
+        proof! {
+            use_type_invariant(self);
+        }
+        if self.left == 0 {
+            (
+                Self {
+                    stalled: true,
+                    ..self
+                },
+                false,
+            )
+        } else {
+            (
+                Self {
+                    left: self.left - 1,
+                    ..self
+                },
+                true,
+            )
+        }
+    }
+
+    /// A token consumed: refilled, unless stopped.
+    #[verus_spec(r => ensures r == spec_progress(self))]
+    pub(crate) fn progress(self) -> Self {
+        proof! {
+            use_type_invariant(self);
+        }
+        if self.stalled {
+            self
+        } else {
+            Self {
+                left: self.full,
+                ..self
+            }
+        }
+    }
+
+    /// Whether the guard has fired.
+    #[verus_spec(r => ensures r == self.is_stalled())]
+    pub(crate) fn stalled(self) -> bool {
+        self.stalled
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// What a parser does with its fuel: a look-up, or a token consumed.
 #[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = "ghost: only the proofs read it"))]
@@ -62,55 +125,6 @@ impl Fuel {
     spec fn wf(self) -> bool {
         sound(self)
     }
-
-    /// A full guard of `full` look-ups.
-    pub(crate) fn new(full: u32) -> (r: Self)
-        ensures
-            r.left() == full,
-            r.full() == full,
-            !r.is_stalled(),
-    {
-        Self { left: full, full, stalled: false }
-    }
-
-    /// One look-up: `true` and one unit burnt, or none left and stopped
-    /// (from then on every look-up is `false`).
-    pub(crate) fn look(self) -> (r: (Self, bool))
-        ensures
-            r == spec_look(self),
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        if self.left == 0 {
-            (Self { stalled: true, ..self }, false)
-        } else {
-            (Self { left: self.left - 1, ..self }, true)
-        }
-    }
-
-    /// A token consumed: refilled, unless stopped.
-    pub(crate) fn progress(self) -> (r: Self)
-        ensures
-            r == spec_progress(self),
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        if self.stalled {
-            self
-        } else {
-            Self { left: self.full, ..self }
-        }
-    }
-
-    /// Whether the guard has fired.
-    pub(crate) fn stalled(self) -> (r: bool)
-        ensures
-            r == self.is_stalled(),
-    {
-        self.stalled
-    }
 }
 
 /// Stopped means empty, and never more than a refill is left: every `Fuel`
@@ -145,7 +159,15 @@ pub(crate) open spec fn burn(b: Burn, u: FuelUse) -> Burn {
     match u {
         FuelUse::Look => {
             let (fuel, found) = spec_look(b.fuel);
-            Burn { fuel, looks: if found { b.looks + 1 } else { b.looks }, ..b }
+            Burn {
+                fuel,
+                looks: if found {
+                    b.looks + 1
+                } else {
+                    b.looks
+                },
+                ..b
+            }
         },
         FuelUse::Progress => if b.tokens == 0 || b.fuel.is_stalled() {
             b

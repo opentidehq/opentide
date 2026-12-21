@@ -70,13 +70,13 @@ impl<'s> Lexer<'s> {
 
     /// The end of the whitespace run at the position.
     fn ws_end(&self) -> usize {
-        ws_end(self.source, self.pos).0
+        ws_end(self.source, self.pos)
     }
 
     /// The end of a term-like run starting here, and whether it holds an
     /// unescaped `*` or `?`. `None` when no character starts one.
     fn run(&self) -> Option<(usize, bool)> {
-        let (end, wild, _) = term_end(self.source, self.pos, true, false);
+        let (end, wild) = term_end(self.source, self.pos, true, false);
         (end > self.pos).then_some((end, wild))
     }
 
@@ -122,7 +122,7 @@ impl<'s> Lexer<'s> {
 
     /// `^` and its number.
     fn boost(&mut self) -> Option<usize> {
-        boost_end(self.source, self.pos).0
+        boost_end(self.source, self.pos)
     }
 
     /// `~` and the term characters after it.
@@ -152,7 +152,7 @@ impl<'s> Lexer<'s> {
             }
             return;
         }
-        self.push(K::RangeTerm, range_end(self.source, self.pos).0);
+        self.push(K::RangeTerm, range_end(self.source, self.pos));
         self.mode = if self.mode == Mode::Lower {
             Mode::To
         } else {
@@ -166,7 +166,7 @@ impl<'s> Lexer<'s> {
         // there starts the bound (`RANGE_GOOP` takes anything but a space,
         // `]` and `}`).
         if matches!(self.mode, Mode::Lower | Mode::Upper) && c == ' ' {
-            return self.push(K::Whitespace, sp_end(self.source, self.pos).0);
+            return self.push(K::Whitespace, sp_end(self.source, self.pos));
         }
         if is_ws(c) && !matches!(self.mode, Mode::Lower | Mode::Upper) {
             self.push(K::Whitespace, self.ws_end());
@@ -235,22 +235,15 @@ impl<'s> Lexer<'s> {
     }
 }
 
-verus! {
-
-// The lexer, opaque to the proofs: its steps are read through `TokenStream`.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-#[verifier::external_body]
-struct ExLexer<'s>(Lexer<'s>);
-
 /// The lexer of `source`, at its start. Trusted, with `Lexer`'s `TokenStream`
 /// (docs/internal/proofs.md): its text is the source and it starts at 0.
-#[verifier::external_body]
-fn lexer(source: &str) -> (r: Lexer<'_>)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
     ensures
         opentide_parse::stream_text(r) == source.spec_bytes(),
         opentide_parse::stream_at(r) == 0,
-{
+)]
+fn lexer(source: &str) -> Lexer<'_> {
     Lexer {
         source,
         pos: 0,
@@ -266,10 +259,8 @@ fn lexer(source: &str) -> (r: Lexer<'_>)
 /// Lexes `source`; the lexemes tile it (`tiled`, #2944): the loop is
 /// `opentide_parse::lex_tokens`, proved (#2711), with this lexer as its token
 /// stream.
-pub(crate) fn lex(source: &str) -> (r: Vec<Lexeme>)
-    ensures
-        opentide_parse::tiled(r@, source.spec_bytes()),
-{
+#[verus_spec(r => ensures opentide_parse::tiled(r@, source.spec_bytes()))]
+pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
     let mut lexer = lexer(source);
     opentide_parse::lex_tokens(source, &mut lexer)
 }
@@ -279,9 +270,10 @@ pub(crate) fn lex(source: &str) -> (r: Vec<Lexeme>)
 /// where it started, inside the text, on a char boundary, is not one, so what
 /// the promise says holds by this check, whatever the steps do; it is an error
 /// token, which `lex_tokens` makes one character and resumes after.
+#[verus_verify]
 impl opentide_parse::TokenStream for Lexer<'_> {
-    #[verifier::external_body]
-    fn next_token(&mut self) -> (r: Option<(bool, usize)>) {
+    #[verus_verify(external_body)]
+    fn next_token(&mut self) -> Option<(bool, usize)> {
         if self.pos >= self.source.len() {
             return None;
         }
@@ -302,20 +294,29 @@ impl opentide_parse::TokenStream for Lexer<'_> {
         }
     }
 
-    #[verifier::external_body]
+    #[verus_verify(external_body)]
     fn resume(&mut self, at: usize) {
         self.pos = at;
         self.mode = Mode::Normal;
     }
 
-    #[verifier::external_body]
-    fn kind(&mut self, _start: usize, _end: usize) -> (r: rowan::SyntaxKind) {
+    #[verus_verify(external_body)]
+    fn kind(&mut self, _start: usize, _end: usize) -> rowan::SyntaxKind {
         self.pending
             .take()
             .map_or(K::ErrorToken, |(kind, _)| kind)
             .raw()
     }
 }
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+// The lexer, opaque to the proofs: its steps are read through `TokenStream`.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExLexer<'s>(Lexer<'s>);
 
 } // verus!
 

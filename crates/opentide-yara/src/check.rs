@@ -2211,15 +2211,8 @@ fn unescaped_len(literal: &str) -> usize {
     escaped_len(inner.as_bytes())
 }
 
-verus! {
-
-/// YARA's named escapes in a text string: `\"`, `\\`, `\t`, `\n`, `\r`
-/// (`\xHH` is YARA's own, outside the table).
-pub(crate) open spec fn yara_named() -> Seq<(char, char)> {
-    seq![('"', '"'), ('\\', '\\'), ('\t', 't'), ('\n', 'n'), ('\r', 'r')]
-}
-
 /// The entries of [`yara_escapes`].
+#[verus_verify]
 const YARA_NAMED: [(char, char); 5] = [
     ('"', '"'),
     ('\\', '\\'),
@@ -2234,20 +2227,371 @@ const YARA_NAMED: [(char, char); 5] = [
 /// uses it yet; `lemma_yara_len_agrees` holds `escaped_len` to it.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the table escaped_len is proved against (#2927); no YARA writer yet")
+    expect(
+        dead_code,
+        reason = "the table escaped_len is proved against (#2927); no YARA writer yet"
+    )
 )]
-pub(crate) fn yara_escapes() -> (t: opentide_core::escape::Escapes)
+#[verus_spec(t =>
     ensures
         t.escape == '\\',
         t.named@ == yara_named(),
         opentide_core::escape::well_formed(t),
-{
-    let t = opentide_core::escape::Escapes { escape: '\\', named: &YARA_NAMED };
-    proof {
+)]
+pub(crate) fn yara_escapes() -> opentide_core::escape::Escapes {
+    let t = opentide_core::escape::Escapes {
+        escape: '\\',
+        named: &YARA_NAMED,
+    };
+    proof! {
         assert(t.named@ =~= yara_named());
         reveal_with_fuel(opentide_core::escape::code_of, 3);
     }
     t
+}
+
+/// [`unescaped_len`] of a literal's body: its byte length once its escapes
+/// are read.
+///
+/// Proved (#2927): no panic or overflow, and the count is `len_from` of the
+/// body from its start; on a body with nothing bare under YARA's table it is
+/// the byte length of the table's reading (`lemma_yara_len_agrees`).
+#[verus_spec(r => ensures r as nat == len_from(bytes@, 0))]
+fn escaped_len(bytes: &[u8]) -> usize {
+    let len = bytes.len();
+    let mut i: usize = 0;
+    let mut n: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == bytes@.len(),
+            n <= i,
+            len_from(bytes@, 0) == n + len_from(bytes@, i as int),
+        decreases len - i,
+    ))]
+    while i < len {
+        let step: usize = if bytes[i] == b'\\' && i + 1 < len && bytes[i + 1] == b'x' {
+            4
+        } else if bytes[i] == b'\\' {
+            2
+        } else {
+            1
+        };
+        if step >= len - i {
+            proof! {
+                assert(len_from(bytes@, i + step as int) == 0);
+            }
+            n += 1;
+            i = len;
+        } else {
+            n += 1;
+            i += step;
+        }
+    }
+    proof! {
+        assert(len_from(bytes@, i as int) == 0);
+    }
+    n
+}
+
+// Constant folding and the comparisons it decides, proved with Verus
+// (#2641): each operator over `i128`, exact or refused, and what a
+// comparison of `filesize` with a constant says for every file size. The
+// AST match stays in `Folds::compute` and `constant_comparison`. A normal
+// build erases the specs and proofs.
+/// An n-ary arithmetic operator YARA-X folds.
+#[verus_verify]
+#[derive(Clone, Copy)]
+enum Arith {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+}
+
+/// `a op b` in `i128`: the exact result when it fits, `None` otherwise or
+/// for a division by zero.
+#[verus_spec(r =>
+    requires
+        a != i128::MIN,
+    ensures
+        match apply(op, a as int, b as int) {
+            Some(v) => if i128::MIN <= v <= i128::MAX {
+                r == Some(v as i128)
+            } else {
+                r is None
+            },
+            None => r is None,
+        },
+)]
+fn apply_exec(op: Arith, a: i128, b: i128) -> Option<i128> {
+    match op {
+        Arith::Add => a.checked_add(b),
+        Arith::Sub => a.checked_sub(b),
+        Arith::Mul => a.checked_mul(b),
+        Arith::Div => {
+            let r = a.checked_div(b);
+            proof! {
+                if b != 0 {
+                    lemma_rust_div_bound(a as int, b as int);
+                }
+            }
+            r
+        }
+        Arith::Rem => {
+            let r = a.checked_rem(b);
+            proof! {
+                if b != 0 {
+                    lemma_rust_rem_bound(a as int, b as int);
+                }
+            }
+            r
+        }
+    }
+}
+
+/// `first op rest[0] op rest[1] ...` as YARA-X folds it, every partial
+/// result held to `[lo, hi]`: the exact fold when each one fits (`fits`), and
+/// `None` ("integer overflow", or no value for a division) as soon as one
+/// does not.
+#[verus_spec(r =>
+    requires
+        i128::MIN < lo <= hi,
+    ensures
+        (r is Some) == fits(op, first as int, rest@, lo as int, hi as int),
+        r is Some ==> left_fold(op, first as int, rest@) == Some(r->Some_0 as int),
+)]
+fn fold(op: Arith, first: i128, rest: &[i128], lo: i128, hi: i128) -> Option<i128> {
+    proof! {
+        assert(rest@.take(0) =~= Seq::<i128>::empty());
+    }
+    if first < lo || first > hi {
+        proof! {
+            assert(left_fold(op, first as int, rest@.take(0)) == Some(first as int));
+        }
+        return None;
+    }
+    let mut acc = first;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i128::MIN < lo <= hi,
+            0 <= i <= rest@.len(),
+            lo <= acc <= hi,
+            left_fold(op, first as int, rest@.take(i as int)) == Some(acc as int),
+            forall|k: int|
+                0 <= k <= i ==> match #[trigger] left_fold(op, first as int, rest@.take(k)) {
+                    Some(v) => lo <= v <= hi,
+                    None => false,
+                },
+        decreases rest@.len() - i,
+    ))]
+    while i < rest.len() {
+        let v = rest[i];
+        proof! {
+            assert(rest@.take(i + 1).drop_last() =~= rest@.take(i as int));
+            assert(rest@.take(i + 1).last() == v);
+        }
+        match apply_exec(op, acc, v) {
+            Some(n) if lo <= n && n <= hi => {
+                acc = n;
+            }
+            _ => {
+                proof! {
+                    assert(!fits(op, first as int, rest@, lo as int, hi as int)) by {
+                        let k = i + 1;
+                        match left_fold(op, first as int, rest@.take(k)) {
+                            Some(x) => assert(!(lo <= x <= hi)),
+                            None => {},
+                        }
+                    }
+                }
+                return None;
+            }
+        }
+        i += 1;
+    }
+    proof! {
+        assert(rest@.take(rest@.len() as int) =~= rest@);
+    }
+    Some(acc)
+}
+
+/// A shift's direction.
+#[verus_verify]
+#[derive(Clone, Copy)]
+enum Shift {
+    Left,
+    Right,
+}
+
+/// `a << s` or `a >> s` as YARA-X shifts an `i64`: `None` for a negative
+/// shift (an error); a shift of 64 or more gives 0, or -1 for a negative
+/// `>>`.
+#[verus_spec(r =>
+    ensures
+        s < 0 <==> r is None,
+        s >= 64 ==> r == Some(if dir is Right && a < 0 { -1i64 } else { 0i64 }),
+        0 <= s < 64 ==> r == Some(if dir is Left { a << s } else { a >> s }),
+)]
+fn shift(dir: Shift, a: i64, s: i64) -> Option<i64> {
+    if s < 0 {
+        None
+    } else if s >= 64 {
+        Some(if matches!(dir, Shift::Right) && a < 0 {
+            -1
+        } else {
+            0
+        })
+    } else {
+        Some(match dir {
+            Shift::Left => a << s,
+            Shift::Right => a >> s,
+        })
+    }
+}
+
+/// `-v`, when it lies in `[lo, hi]`.
+#[verus_spec(r =>
+    requires
+        i128::MIN < lo,
+    ensures
+        r == (if lo <= -v <= hi { Some((-v) as i128) } else { None }),
+)]
+fn negate(v: i128, lo: i128, hi: i128) -> Option<i128> {
+    if v == i128::MIN {
+        return None;
+    }
+    let n = -v;
+    if lo <= n && n <= hi { Some(n) } else { None }
+}
+
+/// `i64::MIN`, `i64::MAX` and `u64::MAX` as `i128`.
+#[verus_verify]
+const I64_MIN: i128 = -0x8000_0000_0000_0000;
+#[verus_verify]
+const I64_MAX: i128 = 0x7FFF_FFFF_FFFF_FFFF;
+#[verus_verify]
+const U64_MAX: i128 = 0xFFFF_FFFF_FFFF_FFFF;
+
+/// `v` as YARA-X's `i64`: `None` outside its range.
+#[expect(clippy::cast_possible_truncation, reason = "in `i64`'s range: proved")]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus has no spec of `RangeInclusive::contains`"
+)]
+#[verus_spec(r => ensures r == (if i64::MIN <= v <= i64::MAX { Some(v as i64) } else { None }))]
+fn as_i64(v: i128) -> Option<i64> {
+    if v < I64_MIN || v > I64_MAX {
+        None
+    } else {
+        Some(v as i64)
+    }
+}
+
+/// `v` as YARA-X stores it: an `i64`, or above `i64::MAX` and up to
+/// `u64::MAX` the `i64` of the same bits (`v - 2^64`); `None` otherwise.
+#[expect(clippy::cast_possible_truncation, reason = "in `i64`'s range: proved")]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus has no spec of `RangeInclusive::contains`"
+)]
+#[verus_spec(r =>
+    ensures
+        r == (if i64::MIN <= v <= i64::MAX {
+            Some(v as i64)
+        } else if i64::MAX < v <= u64::MAX {
+            Some((v - 0x1_0000_0000_0000_0000) as i64)
+        } else {
+            None
+        }),
+)]
+fn as_bits(v: i128) -> Option<i64> {
+    if v < I64_MIN || v > U64_MAX {
+        None
+    } else if v <= I64_MAX {
+        Some(v as i64)
+    } else {
+        Some((v - 0x1_0000_0000_0000_0000) as i64)
+    }
+}
+
+/// A comparison operator.
+#[verus_verify]
+#[derive(Clone, Copy)]
+enum Cmp {
+    Eq,
+    Ne,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+}
+
+#[verus_verify]
+impl Cmp {
+    /// `a op b`.
+    #[verus_spec(r => ensures r == holds(self, a as int, b as int))]
+    fn eval(self, a: i64, b: i64) -> bool {
+        match self {
+            Cmp::Eq => a == b,
+            Cmp::Ne => a != b,
+            Cmp::Lt => a < b,
+            Cmp::Gt => a > b,
+            Cmp::Le => a <= b,
+            Cmp::Ge => a >= b,
+        }
+    }
+
+    /// `b op a` as `a op' b`.
+    #[verus_spec(r =>
+        ensures
+            forall|a: int, b: int| #[trigger] holds(r, a, b) == holds(self, b, a),
+    )]
+    fn swapped(self) -> Self {
+        match self {
+            Cmp::Lt => Cmp::Gt,
+            Cmp::Gt => Cmp::Lt,
+            Cmp::Le => Cmp::Ge,
+            Cmp::Ge => Cmp::Le,
+            other => other,
+        }
+    }
+}
+
+/// `filesize op c` for every file size (never negative): `Some(b)` when it
+/// is `b` whatever the file, `None` when it depends on the file.
+#[verus_spec(r => ensures decides(op, 0, c as int, r))]
+fn filesize_decides(op: Cmp, c: i64) -> Option<bool> {
+    let r = match op {
+        Cmp::Lt if c <= 0 => Some(false),
+        Cmp::Le if c < 0 => Some(false),
+        Cmp::Eq if c < 0 => Some(false),
+        Cmp::Gt if c < 0 => Some(true),
+        Cmp::Ge if c <= 0 => Some(true),
+        Cmp::Ne if c < 0 => Some(true),
+        _ => None,
+    };
+    proof! {
+        let c = c as int;
+        if r is None {
+            match op {
+                Cmp::Lt | Cmp::Ge => assert(holds(op, 0, c) != holds(op, c, c)),
+                Cmp::Le | Cmp::Eq | Cmp::Ne => assert(holds(op, c, c) != holds(op, c + 1, c)),
+                Cmp::Gt => assert(holds(op, 0, c) != holds(op, c + 1, c)),
+            }
+        }
+    }
+    r
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// YARA's named escapes in a text string: `\"`, `\\`, `\t`, `\n`, `\r`
+/// (`\xHH` is YARA's own, outside the table).
+pub(crate) open spec fn yara_named() -> Seq<(char, char)> {
+    seq![('"', '"'), ('\\', '\\'), ('\t', 't'), ('\n', 'n'), ('\r', 'r')]
 }
 
 /// How many bytes the text string body `t` holds from byte `i` once its
@@ -2268,50 +2612,6 @@ pub(crate) open spec fn len_from(t: Seq<u8>, i: int) -> nat
     }
 }
 
-/// [`unescaped_len`] of a literal's body: its byte length once its escapes
-/// are read.
-///
-/// Proved (#2927): no panic or overflow, and the count is `len_from` of the
-/// body from its start; on a body with nothing bare under YARA's table it is
-/// the byte length of the table's reading (`lemma_yara_len_agrees`).
-fn escaped_len(bytes: &[u8]) -> (r: usize)
-    ensures
-        r as nat == len_from(bytes@, 0),
-{
-    let len = bytes.len();
-    let mut i: usize = 0;
-    let mut n: usize = 0;
-    while i < len
-        invariant
-            len == bytes@.len(),
-            n <= i,
-            len_from(bytes@, 0) == n + len_from(bytes@, i as int),
-        decreases len - i,
-    {
-        let step: usize = if bytes[i] == b'\\' && i + 1 < len && bytes[i + 1] == b'x' {
-            4
-        } else if bytes[i] == b'\\' {
-            2
-        } else {
-            1
-        };
-        if step >= len - i {
-            proof {
-                assert(len_from(bytes@, i + step as int) == 0);
-            }
-            n += 1;
-            i = len;
-        } else {
-            n += 1;
-            i += step;
-        }
-    }
-    proof {
-        assert(len_from(bytes@, i as int) == 0);
-    }
-    n
-}
-
 /// Bytes from `a` to `b` with no backslash among them count one each.
 proof fn lemma_len_plain(t: Seq<u8>, a: int, b: int)
     requires
@@ -2330,8 +2630,8 @@ proof fn lemma_len_plain(t: Seq<u8>, a: int, b: int)
 /// it names is ASCII: one byte, written with two.
 proof fn lemma_yara_named_by(k: char)
     ensures
-        opentide_core::escape::named_by(yara_named(), k) matches Some(c) ==> (k as u32) < 0x80
-            && k != 'x' && (c as u32) < 0x80,
+        opentide_core::escape::named_by(yara_named(), k) matches Some(c) ==> (k as u32) < 0x80 && k
+            != 'x' && (c as u32) < 0x80,
 {
     reveal_with_fuel(opentide_core::escape::named_by, 6);
     let n = yara_named();
@@ -2444,15 +2744,6 @@ pub(crate) proof fn lemma_yara_len_agrees(
     }
 }
 
-} // verus!
-
-// Constant folding and the comparisons it decides, proved with Verus
-// (#2641): each operator over `i128`, exact or refused, and what a
-// comparison of `filesize` with a constant says for every file size. The
-// AST match stays in `Folds::compute` and `constant_comparison`. A normal
-// build erases the specs and proofs.
-verus! {
-
 /// `|a|`.
 spec fn abs(a: int) -> int {
     if a < 0 {
@@ -2460,16 +2751,6 @@ spec fn abs(a: int) -> int {
     } else {
         a
     }
-}
-
-/// An n-ary arithmetic operator YARA-X folds.
-#[derive(Clone, Copy)]
-enum Arith {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Rem,
 }
 
 /// `a op b` exactly, over the integers; `None` for a division or a
@@ -2517,46 +2798,6 @@ spec fn fits(op: Arith, first: int, rest: Seq<i128>, lo: int, hi: int) -> bool {
         }
 }
 
-/// `a op b` in `i128`: the exact result when it fits, `None` otherwise or
-/// for a division by zero.
-fn apply_exec(op: Arith, a: i128, b: i128) -> (r: Option<i128>)
-    requires
-        a != i128::MIN,
-    ensures
-        match apply(op, a as int, b as int) {
-            Some(v) => if i128::MIN <= v <= i128::MAX {
-                r == Some(v as i128)
-            } else {
-                r is None
-            },
-            None => r is None,
-        },
-{
-    match op {
-        Arith::Add => a.checked_add(b),
-        Arith::Sub => a.checked_sub(b),
-        Arith::Mul => a.checked_mul(b),
-        Arith::Div => {
-            let r = a.checked_div(b);
-            proof {
-                if b != 0 {
-                    lemma_rust_div_bound(a as int, b as int);
-                }
-            }
-            r
-        },
-        Arith::Rem => {
-            let r = a.checked_rem(b);
-            proof {
-                if b != 0 {
-                    lemma_rust_rem_bound(a as int, b as int);
-                }
-            }
-            r
-        },
-    }
-}
-
 /// A truncated quotient is no further from zero than the dividend.
 proof fn lemma_rust_div_bound(a: int, b: int)
     requires
@@ -2595,176 +2836,6 @@ proof fn lemma_rust_rem_bound(a: int, b: int)
     ;
 }
 
-/// `first op rest[0] op rest[1] ...` as YARA-X folds it, every partial
-/// result held to `[lo, hi]`: the exact fold when each one fits (`fits`), and
-/// `None` ("integer overflow", or no value for a division) as soon as one
-/// does not.
-fn fold(op: Arith, first: i128, rest: &[i128], lo: i128, hi: i128) -> (r: Option<i128>)
-    requires
-        i128::MIN < lo <= hi,
-    ensures
-        (r is Some) == fits(op, first as int, rest@, lo as int, hi as int),
-        r is Some ==> left_fold(op, first as int, rest@) == Some(r->Some_0 as int),
-{
-    proof {
-        assert(rest@.take(0) =~= Seq::<i128>::empty());
-    }
-    if first < lo || first > hi {
-        proof {
-            assert(left_fold(op, first as int, rest@.take(0)) == Some(first as int));
-        }
-        return None;
-    }
-    let mut acc = first;
-    let mut i = 0;
-    while i < rest.len()
-        invariant
-            i128::MIN < lo <= hi,
-            0 <= i <= rest@.len(),
-            lo <= acc <= hi,
-            left_fold(op, first as int, rest@.take(i as int)) == Some(acc as int),
-            forall|k: int|
-                0 <= k <= i ==> match #[trigger] left_fold(op, first as int, rest@.take(k)) {
-                    Some(v) => lo <= v <= hi,
-                    None => false,
-                },
-        decreases rest@.len() - i,
-    {
-        let v = rest[i];
-        proof {
-            assert(rest@.take(i + 1).drop_last() =~= rest@.take(i as int));
-            assert(rest@.take(i + 1).last() == v);
-        }
-        match apply_exec(op, acc, v) {
-            Some(n) if lo <= n && n <= hi => {
-                acc = n;
-            },
-            _ => {
-                proof {
-                    assert(!fits(op, first as int, rest@, lo as int, hi as int)) by {
-                        let k = i + 1;
-                        match left_fold(op, first as int, rest@.take(k)) {
-                            Some(x) => assert(!(lo <= x <= hi)),
-                            None => {},
-                        }
-                    }
-                }
-                return None;
-            },
-        }
-        i += 1;
-    }
-    proof {
-        assert(rest@.take(rest@.len() as int) =~= rest@);
-    }
-    Some(acc)
-}
-
-/// A shift's direction.
-#[derive(Clone, Copy)]
-enum Shift {
-    Left,
-    Right,
-}
-
-/// `a << s` or `a >> s` as YARA-X shifts an `i64`: `None` for a negative
-/// shift (an error); a shift of 64 or more gives 0, or -1 for a negative
-/// `>>`.
-fn shift(dir: Shift, a: i64, s: i64) -> (r: Option<i64>)
-    ensures
-        s < 0 <==> r is None,
-        s >= 64 ==> r == Some(if dir is Right && a < 0 { -1i64 } else { 0i64 }),
-        0 <= s < 64 ==> r == Some(if dir is Left { a << s } else { a >> s }),
-{
-    if s < 0 {
-        None
-    } else if s >= 64 {
-        Some(if matches!(dir, Shift::Right) && a < 0 { -1 } else { 0 })
-    } else {
-        Some(match dir {
-            Shift::Left => a << s,
-            Shift::Right => a >> s,
-        })
-    }
-}
-
-/// `-v`, when it lies in `[lo, hi]`.
-fn negate(v: i128, lo: i128, hi: i128) -> (r: Option<i128>)
-    requires
-        i128::MIN < lo,
-    ensures
-        r == (if lo <= -v <= hi { Some((-v) as i128) } else { None }),
-{
-    if v == i128::MIN {
-        return None;
-    }
-    let n = -v;
-    if lo <= n && n <= hi {
-        Some(n)
-    } else {
-        None
-    }
-}
-
-/// `i64::MIN`, `i64::MAX` and `u64::MAX` as `i128`.
-const I64_MIN: i128 = -0x8000_0000_0000_0000;
-const I64_MAX: i128 = 0x7FFF_FFFF_FFFF_FFFF;
-const U64_MAX: i128 = 0xFFFF_FFFF_FFFF_FFFF;
-
-/// `v` as YARA-X's `i64`: `None` outside its range.
-#[expect(clippy::cast_possible_truncation, reason = "in `i64`'s range: proved")]
-#[expect(
-    clippy::manual_range_contains,
-    reason = "Verus has no spec of `RangeInclusive::contains`"
-)]
-fn as_i64(v: i128) -> (r: Option<i64>)
-    ensures
-        r == (if i64::MIN <= v <= i64::MAX { Some(v as i64) } else { None }),
-{
-    if v < I64_MIN || v > I64_MAX {
-        None
-    } else {
-        Some(v as i64)
-    }
-}
-
-/// `v` as YARA-X stores it: an `i64`, or above `i64::MAX` and up to
-/// `u64::MAX` the `i64` of the same bits (`v - 2^64`); `None` otherwise.
-#[expect(clippy::cast_possible_truncation, reason = "in `i64`'s range: proved")]
-#[expect(
-    clippy::manual_range_contains,
-    reason = "Verus has no spec of `RangeInclusive::contains`"
-)]
-fn as_bits(v: i128) -> (r: Option<i64>)
-    ensures
-        r == (if i64::MIN <= v <= i64::MAX {
-            Some(v as i64)
-        } else if i64::MAX < v <= u64::MAX {
-            Some((v - 0x1_0000_0000_0000_0000) as i64)
-        } else {
-            None
-        }),
-{
-    if v < I64_MIN || v > U64_MAX {
-        None
-    } else if v <= I64_MAX {
-        Some(v as i64)
-    } else {
-        Some((v - 0x1_0000_0000_0000_0000) as i64)
-    }
-}
-
-/// A comparison operator.
-#[derive(Clone, Copy)]
-enum Cmp {
-    Eq,
-    Ne,
-    Lt,
-    Gt,
-    Le,
-    Ge,
-}
-
 /// `a op b`, over the integers.
 spec fn holds(op: Cmp, a: int, b: int) -> bool {
     match op {
@@ -2786,65 +2857,6 @@ spec fn decides(op: Cmp, min: int, c: int, r: Option<bool>) -> bool {
         None => exists|x: int, y: int|
             x >= min && y >= min && #[trigger] holds(op, x, c) != #[trigger] holds(op, y, c),
     }
-}
-
-impl Cmp {
-    /// `a op b`.
-    fn eval(self, a: i64, b: i64) -> (r: bool)
-        ensures
-            r == holds(self, a as int, b as int),
-    {
-        match self {
-            Cmp::Eq => a == b,
-            Cmp::Ne => a != b,
-            Cmp::Lt => a < b,
-            Cmp::Gt => a > b,
-            Cmp::Le => a <= b,
-            Cmp::Ge => a >= b,
-        }
-    }
-
-    /// `b op a` as `a op' b`.
-    fn swapped(self) -> (r: Self)
-        ensures
-            forall|a: int, b: int| #[trigger] holds(r, a, b) == holds(self, b, a),
-    {
-        match self {
-            Cmp::Lt => Cmp::Gt,
-            Cmp::Gt => Cmp::Lt,
-            Cmp::Le => Cmp::Ge,
-            Cmp::Ge => Cmp::Le,
-            other => other,
-        }
-    }
-}
-
-/// `filesize op c` for every file size (never negative): `Some(b)` when it
-/// is `b` whatever the file, `None` when it depends on the file.
-fn filesize_decides(op: Cmp, c: i64) -> (r: Option<bool>)
-    ensures
-        decides(op, 0, c as int, r),
-{
-    let r = match op {
-        Cmp::Lt if c <= 0 => Some(false),
-        Cmp::Le if c < 0 => Some(false),
-        Cmp::Eq if c < 0 => Some(false),
-        Cmp::Gt if c < 0 => Some(true),
-        Cmp::Ge if c <= 0 => Some(true),
-        Cmp::Ne if c < 0 => Some(true),
-        _ => None,
-    };
-    proof {
-        let c = c as int;
-        if r is None {
-            match op {
-                Cmp::Lt | Cmp::Ge => assert(holds(op, 0, c) != holds(op, c, c)),
-                Cmp::Le | Cmp::Eq | Cmp::Ne => assert(holds(op, c, c) != holds(op, c + 1, c)),
-                Cmp::Gt => assert(holds(op, 0, c) != holds(op, c + 1, c)),
-            }
-        }
-    }
-    r
 }
 
 } // verus!

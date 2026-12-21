@@ -49,6 +49,129 @@ use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::{encode_utf8_valid_utf8, is_char_boundary};
 
+/// A set of ASCII bytes: byte `c` is bit `c` of the `u128`, so a line feed
+/// alone is `ByteSet(0x400)` ([`ByteSet::none`] and [`ByteSet::with`] build
+/// one a byte at a time).
+#[verus_verify]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ByteSet(pub u128);
+
+#[verus_verify]
+impl ByteSet {
+    /// No byte.
+    #[must_use]
+    #[inline]
+    #[verus_spec(r => ensures r@ == ISet::<u8>::empty())]
+    pub const fn none() -> Self {
+        let r = Self(0);
+        proof! {
+            assert forall|c: u8| !r@.contains(c) by {
+                let i = c as u128;
+                assert((0u128 >> i) & 1u128 == 0u128) by (bit_vector);
+            }
+            assert(r@ =~= ISet::<u8>::empty());
+        }
+        r
+    }
+
+    /// This set and the ASCII byte `c`.
+    #[must_use]
+    #[inline]
+    #[verus_spec(r => requires c < 128, ensures r@ == self@.insert(c))]
+    pub const fn with(self, c: u8) -> Self {
+        let r = Self(self.0 | (1u128 << c));
+        proof! {
+            assert forall|d: u8| #[trigger] r@.contains(d) == self@.insert(c).contains(d) by {
+                if d < 128 {
+                    lemma_set_bit(self.0, c as u128, d as u128);
+                }
+            }
+            assert(r@ =~= self@.insert(c));
+        }
+        r
+    }
+
+    /// Whether the set holds `c`.
+    #[must_use]
+    #[inline]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "each cast keeps one 64-bit half of the set, on purpose"
+    )]
+    #[verus_spec(r => ensures r == self@.contains(c))]
+    pub const fn contains(self, c: u8) -> bool {
+        if c >= 128 {
+            return false;
+        }
+        // The word that holds bit `c`, then one 64-bit shift: a 128-bit
+        // shift by a variable costs several instructions a byte.
+        let word = if c < 64 {
+            self.0 as u64
+        } else {
+            (self.0 >> 64u32) as u64
+        };
+        let r = (word >> (c % 64)) & 1 == 1;
+        proof! {
+            lemma_word_bit(self.0, c);
+        }
+        r
+    }
+}
+
+/// What a backslash does inside a quoted string.
+#[verus_verify]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Escape {
+    /// A `\` takes the byte after it, unless the rule's `unescaped` holds that
+    /// byte or the text ends after the `\`: then the string is unclosed, at
+    /// the `\`. A multi-byte character's other bytes are never a delimiter, a
+    /// stop or a `\`, so a byte at a time reads what a character at a time
+    /// does.
+    Backslash,
+    /// libsinsp's (Falco): a `\` takes nothing; a delimiter right after a
+    /// `\` does not close, every other one does, so `"\\"` stays open.
+    Prev,
+    /// YAML's single quote: a `\` is a byte of the body, and a delimiter right
+    /// followed by another is one escaped delimiter (`'it''s'` is `it's`); the
+    /// first delimiter that is not the first of such a pair closes, so `'C:\'`
+    /// is a whole string. An unclosed scan fails where it stopped, and says
+    /// nothing of the delimiters inside it (`'a''b` fails from its first
+    /// delimiter and closes from its third), so the memo records no failure
+    /// and the lexer goes on where the scan stopped, never after the opening
+    /// delimiter (`resume_at`).
+    Doubled,
+}
+
+/// How a language reads a quoted string's body: the delimiter that closes
+/// it, what a backslash does, the bytes that leave it unclosed where they
+/// stand (`stops`), and the bytes a backslash cannot take (`unescaped`).
+#[verus_verify]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuoteRule {
+    /// The closing delimiter, the opening one too: ASCII, not `\`.
+    pub delim: u8,
+    /// What a backslash does.
+    pub escape: Escape,
+    /// The bytes that end the body unclosed, where they stand.
+    pub stops: ByteSet,
+    /// The bytes a [`Escape::Backslash`] cannot take: before one, the string
+    /// is unclosed at the `\`.
+    pub unescaped: ByteSet,
+}
+
+#[verus_verify]
+impl Skip {
+    /// The bytes the scans through this memo spanned after their opening
+    /// delimiter, at run time: what the tests hold to the text's length (the
+    /// proof counts every byte the scans read, `work()`). It only grows.
+    #[must_use]
+    #[verus_spec(r => ensures r == self.span_count())]
+    pub fn spans(&self) -> usize {
+        self.spans
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// Whether bit `i` of `w` is set.
@@ -64,8 +187,8 @@ proof fn lemma_set_bit(w: u128, k: u128, i: u128)
     ensures
         bit(w | (1u128 << k), i) == (bit(w, i) || i == k),
 {
-    assert(((w | (1u128 << k)) >> i) & 1u128 == 1u128 <==> (((w >> i) & 1u128 == 1u128) || i
-        == k)) by (bit_vector)
+    assert(((w | (1u128 << k)) >> i) & 1u128 == 1u128 <==> (((w >> i) & 1u128 == 1u128) || i == k))
+        by (bit_vector)
         requires
             k < 128,
             i < 128,
@@ -93,123 +216,11 @@ proof fn lemma_word_bit(x: u128, c: u8)
     }
 }
 
-/// A set of ASCII bytes: byte `c` is bit `c` of the `u128`, so a line feed
-/// alone is `ByteSet(0x400)` ([`ByteSet::none`] and [`ByteSet::with`] build
-/// one a byte at a time).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ByteSet(pub u128);
-
 impl ByteSet {
     /// The bytes the set holds.
     pub open spec fn view(self) -> ISet<u8> {
         ISet::new(|c: u8| c < 128 && bit(self.0, c as u128))
     }
-
-    /// No byte.
-    #[must_use]
-    #[inline]
-    pub const fn none() -> (r: Self)
-        ensures
-            r@ == ISet::<u8>::empty(),
-    {
-        let r = Self(0);
-        proof {
-            assert forall|c: u8| !r@.contains(c) by {
-                let i = c as u128;
-                assert((0u128 >> i) & 1u128 == 0u128) by (bit_vector);
-            }
-            assert(r@ =~= ISet::<u8>::empty());
-        }
-        r
-    }
-
-    /// This set and the ASCII byte `c`.
-    #[must_use]
-    #[inline]
-    pub const fn with(self, c: u8) -> (r: Self)
-        requires
-            c < 128,
-        ensures
-            r@ == self@.insert(c),
-    {
-        let r = Self(self.0 | (1u128 << c));
-        proof {
-            assert forall|d: u8| #[trigger] r@.contains(d) == self@.insert(c).contains(d) by {
-                if d < 128 {
-                    lemma_set_bit(self.0, c as u128, d as u128);
-                }
-            }
-            assert(r@ =~= self@.insert(c));
-        }
-        r
-    }
-
-    /// Whether the set holds `c`.
-    #[must_use]
-    #[inline]
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "each cast keeps one 64-bit half of the set, on purpose"
-    )]
-    pub const fn contains(self, c: u8) -> (r: bool)
-        ensures
-            r == self@.contains(c),
-    {
-        if c >= 128 {
-            return false;
-        }
-        // The word that holds bit `c`, then one 64-bit shift: a 128-bit
-        // shift by a variable costs several instructions a byte.
-        let word = if c < 64 {
-            self.0 as u64
-        } else {
-            (self.0 >> 64u32) as u64
-        };
-        let r = (word >> (c % 64)) & 1 == 1;
-        proof {
-            lemma_word_bit(self.0, c);
-        }
-        r
-    }
-}
-
-/// What a backslash does inside a quoted string.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Escape {
-    /// A `\` takes the byte after it, unless the rule's `unescaped` holds that
-    /// byte or the text ends after the `\`: then the string is unclosed, at
-    /// the `\`. A multi-byte character's other bytes are never a delimiter, a
-    /// stop or a `\`, so a byte at a time reads what a character at a time
-    /// does.
-    Backslash,
-    /// libsinsp's (Falco): a `\` takes nothing; a delimiter right after a
-    /// `\` does not close, every other one does, so `"\\"` stays open.
-    Prev,
-    /// YAML's single quote: a `\` is a byte of the body, and a delimiter right
-    /// followed by another is one escaped delimiter (`'it''s'` is `it's`); the
-    /// first delimiter that is not the first of such a pair closes, so `'C:\'`
-    /// is a whole string. An unclosed scan fails where it stopped, and says
-    /// nothing of the delimiters inside it (`'a''b` fails from its first
-    /// delimiter and closes from its third), so the memo records no failure
-    /// and the lexer goes on where the scan stopped, never after the opening
-    /// delimiter (`resume_at`).
-    Doubled,
-}
-
-/// How a language reads a quoted string's body: the delimiter that closes
-/// it, what a backslash does, the bytes that leave it unclosed where they
-/// stand (`stops`), and the bytes a backslash cannot take (`unescaped`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct QuoteRule {
-    /// The closing delimiter, the opening one too: ASCII, not `\`.
-    pub delim: u8,
-    /// What a backslash does.
-    pub escape: Escape,
-    /// The bytes that end the body unclosed, where they stand.
-    pub stops: ByteSet,
-    /// The bytes a [`Escape::Backslash`] cannot take: before one, the string
-    /// is unclosed at the `\`.
-    pub unescaped: ByteSet,
 }
 
 impl QuoteRule {
@@ -304,8 +315,8 @@ pub proof fn lemma_quoted(b: Seq<u8>, rule: QuoteRule, i: int)
         } else if !rule.stops@.contains(b[i]) && rule.escape is Doubled && b[i] == rule.delim && i
             + 1 < b.len() && b[i + 1] == rule.delim {
             lemma_quoted(b, rule, i + 2);
-        } else if !rule.stops@.contains(b[i]) && !(b[i] == rule.delim && !(rule.escape is Prev
-            && i > 0 && b[i - 1] == 0x5Cu8)) {
+        } else if !rule.stops@.contains(b[i]) && !(b[i] == rule.delim && !(rule.escape is Prev && i
+            > 0 && b[i - 1] == 0x5Cu8)) {
             lemma_quoted(b, rule, i + 1);
         }
     }
@@ -330,7 +341,8 @@ pub proof fn lemma_fails_from(b: Seq<u8>, rule: QuoteRule, i: int, f: int)
         if rule.escape is Backslash && b[i] == 0x5Cu8 {
             if i + 1 < b.len() && !rule.unescaped@.contains(b[i + 1]) {
                 lemma_fails_from(b, rule, i + 2, f);
-                assert forall|k: int| i <= k < f && #[trigger] b[k] == rule.delim implies quoted_ref(
+                assert forall|k: int|
+                    i <= k < f && #[trigger] b[k] == rule.delim implies quoted_ref(
                     b,
                     rule,
                     k + 1,
@@ -386,8 +398,8 @@ pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule, reads: &mut Ghost<int
     ensures
         res(r) == quoted_ref(b@, rule, from as int),
         old(reads)@ <= final(reads)@ <= old(reads)@ + (end_or(res(r)) - from) + 2,
-        final(reads)@ <= old(reads)@ + (reach(b@.len() as int, res(r)) - from) + if rule.escape
-            is Backslash {
+        final(reads)@ <= old(reads)@ + (reach(b@.len() as int, res(r)) - from)
+            + if rule.escape is Backslash {
             0int
         } else {
             1int
@@ -484,11 +496,8 @@ pub open spec fn fails(b: Seq<u8>, rule: QuoteRule, lo: int, hi: int) -> bool {
 #[verifier::opaque]
 pub open spec fn closes_at(b: Seq<u8>, rule: QuoteRule, lo: int, hi: int, end: int) -> bool {
     forall|k: int|
-        lo <= k < hi && k < b.len() && #[trigger] b[k] == rule.delim ==> quoted_ref(
-            b,
-            rule,
-            k + 1,
-        ) == Ok::<int, int>(end)
+        lo <= k < hi && k < b.len() && #[trigger] b[k] == rule.delim ==> quoted_ref(b, rule, k + 1)
+            == Ok::<int, int>(end)
 }
 
 /// A scan that fails from after the delimiter at `start`, at `f`, fails from
@@ -538,7 +547,8 @@ pub proof fn lemma_closes_from(b: Seq<u8>, rule: QuoteRule, i: int, e: int)
         if rule.escape is Backslash && b[i] == 0x5Cu8 {
             if i + 1 < b.len() && !rule.unescaped@.contains(b[i + 1]) {
                 lemma_closes_from(b, rule, i + 2, e);
-                assert forall|k: int| i <= k < e - 1 && #[trigger] b[k] == rule.delim implies quoted_ref(
+                assert forall|k: int|
+                    i <= k < e - 1 && #[trigger] b[k] == rule.delim implies quoted_ref(
                     b,
                     rule,
                     k + 1,
@@ -548,8 +558,8 @@ pub proof fn lemma_closes_from(b: Seq<u8>, rule: QuoteRule, i: int, e: int)
                     }
                 }
             }
-        } else if !rule.stops@.contains(b[i]) && !(b[i] == rule.delim && !(rule.escape is Prev
-            && i > 0 && b[i - 1] == 0x5Cu8)) {
+        } else if !rule.stops@.contains(b[i]) && !(b[i] == rule.delim && !(rule.escape is Prev && i
+            > 0 && b[i - 1] == 0x5Cu8)) {
             lemma_closes_from(b, rule, i + 1, e);
         }
     }
@@ -687,17 +697,6 @@ impl Skip {
         self.spans as int
     }
 
-    /// The bytes the scans through this memo spanned after their opening
-    /// delimiter, at run time: what the tests hold to the text's length (the
-    /// proof counts every byte the scans read, `work()`). It only grows.
-    #[must_use]
-    pub fn spans(&self) -> (r: usize)
-        ensures
-            r == self.span_count(),
-    {
-        self.spans
-    }
-
     /// The lexer moved on to `end` without a scan of this memo (a token of
     /// its own, such as a triple-quoted string): the memo stays true, and
     /// nothing is read.
@@ -818,8 +817,8 @@ pub fn quote_end(text: &str, start: usize, rule: QuoteRule, memo: &mut Skip) -> 
     ensures
         final(memo).wf(text.spec_bytes(), rule),
         opt(r) == closed(quoted_ref(text.spec_bytes(), rule, start as int + 1)),
-        r matches Some(e) ==> start + 1 < e <= text.spec_bytes().len() && text.spec_bytes()[e
-            - 1] == rule.delim && is_char_boundary(text.spec_bytes(), e as int),
+        r matches Some(e) ==> start + 1 < e <= text.spec_bytes().len() && text.spec_bytes()[e - 1]
+            == rule.delim && is_char_boundary(text.spec_bytes(), e as int),
         r matches Some(e) ==> final(memo).declinable(start as int, e as int),
         final(memo).last() == resume_at(text.spec_bytes(), rule, start as int, r),
         !(rule.escape is Doubled) ==> final(memo).last() == scan_end(start as int, r),

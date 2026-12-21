@@ -35,7 +35,6 @@ use vstd::utf8::{decode_utf8, valid_utf8};
 verus! {
 
 // ---- Characters ----
-
 /// A Unicode scalar value: not a surrogate, at most `10FFFF`.
 pub open spec fn is_char_value(v: nat) -> bool {
     v < 0xD800 || (0xE000 <= v <= 0x10FFFF)
@@ -51,10 +50,10 @@ pub assume_specification[ char::from_u32 ](v: u32) -> (r: Option<char>)
 
 /// `char::is_alphanumeric` (Unicode's Alphabetic and Numeric) returns, and
 /// nothing is claimed of the answer: the proofs that call it hold for either.
-pub assume_specification[ char::is_alphanumeric ](c: char) -> bool;
+pub assume_specification[ char::is_alphanumeric ](c: char) -> bool
+;
 
 // ---- Text ----
-
 /// `s` without its leading white space (Unicode's `White_Space`).
 pub open spec fn trim_start(s: Seq<char>) -> Seq<char>
     decreases s.len(),
@@ -111,7 +110,10 @@ pub assume_specification[ core::str::from_utf8 ](v: &[u8]) -> (r: Result<&str, s
 
 /// `String::from_utf8` accepts exactly the bytes that are UTF-8, and the
 /// string it gives is the characters they encode.
-pub assume_specification[ String::from_utf8 ](v: Vec<u8>) -> (r: Result<String, std::string::FromUtf8Error>)
+pub assume_specification[ String::from_utf8 ](v: Vec<u8>) -> (r: Result<
+    String,
+    std::string::FromUtf8Error,
+>)
     ensures
         r is Ok <==> valid_utf8(v@),
         r matches Ok(s) ==> s@ == decode_utf8(v@),
@@ -143,7 +145,6 @@ pub assume_specification<T, A: Allocator>[ Vec::<T, A>::shrink_to_fit ](v: &mut 
 ;
 
 // ---- Order ----
-
 /// `m` against `n` as integers.
 pub open spec fn compare(m: int, n: int) -> Ordering {
     if m < n {
@@ -198,7 +199,6 @@ pub assume_specification<'a>[ Chars::<'a>::as_str ](chars: &Chars<'a>) -> (r: &'
 ;
 
 // ---- Numbers and values ----
-
 /// `f64::is_finite` is `is_finite_spec`, which `vstd` defines from the bits.
 pub assume_specification[ f64::is_finite ](x: f64) -> (r: bool)
     ensures

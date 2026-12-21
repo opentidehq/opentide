@@ -526,10 +526,143 @@ impl BitdefenderConfig {
 // check `bitdefender_name_duplicate` compares.
 // ---------------------------------------------------------------------------
 
-verus! {
-
 /// The longest GravityZone rule name.
+#[verus_verify]
 pub const NAME_LIMIT: usize = 128;
+
+/// GravityZone refuses `< > ' "` and leading whitespace: replace and strip
+/// them (`normalise`). The text is exactly `normalise_spec`: none of the
+/// four, and no whitespace first.
+#[verus_spec(r =>
+    ensures
+        r@ == normalise_spec(text@),
+        forall|i: int| 0 <= i < r@.len() ==> !refused(#[trigger] r@[i]),
+        r@.len() == 0 || !is_white_space(r@[0]),
+)]
+pub fn normalise(text: &str) -> String {
+    let mut out = String::new();
+    proof_decl! { let ghost mut read: Seq<char> = Seq::empty(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            read == iter.history(),
+            out@ == normalise_spec(read),
+    ))]
+    for c in text.chars() {
+        let m = if c == '<' {
+            '\u{2039}'
+        } else if c == '>' {
+            '\u{203A}'
+        } else if c == '\'' {
+            '\u{2019}'
+        } else if c == '"' {
+            '\u{201D}'
+        } else {
+            c
+        };
+        proof! {
+            lemma_replacement(c);
+            assert(replaced(read.push(c)) =~= replaced(read).push(m));
+            lemma_trimmed_start_push(replaced(read), m);
+            read = read.push(c);
+        }
+        if !(out.is_empty() && m.is_whitespace()) {
+            out.push(m);
+        }
+    }
+    proof! {
+        assert(read =~= text@);
+        let all = replaced(text@);
+        lemma_trimmed_start(all);
+        assert forall|i: int| 0 <= i < out@.len() implies !refused(#[trigger] out@[i]) by {
+            assert(all.contains(out@[i]));
+            let j = choose|j: int| 0 <= j < all.len() && all[j] == out@[i];
+            lemma_replacement(text@[j]);
+        }
+    }
+    out
+}
+
+/// The first `limit` characters of `text`, counted in code points.
+#[verus_spec(r => ensures r@ == cut_spec(text@, limit as int))]
+pub fn cut(text: &str, limit: usize) -> String {
+    let mut out = String::new();
+    let mut n: usize = 0;
+    let mut chars = text.chars();
+    let mut done = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= limit,
+            n <= text@.len(),
+            out@ =~= text@.take(n as int),
+            vstd::std_specs::iter::IteratorSpec::remaining(&chars) == text@.skip(n as int),
+            done ==> n == text@.len(),
+        decreases text@.len() - n + if done {
+            0int
+        } else {
+            1int
+        },
+    ))]
+    while n < limit && !done {
+        match chars.next() {
+            Some(c) => {
+                proof! {
+                    assert(text@.skip(n as int)[0] == text@[n as int]);
+                    assert(text@.skip(n as int).drop_first() =~= text@.skip(n as int + 1));
+                    assert(text@.take(n as int + 1) =~= text@.take(n as int).push(c));
+                }
+                out.push(c);
+                n += 1;
+            }
+            None => {
+                done = true;
+            }
+        }
+    }
+    proof! {
+        if done || n == text@.len() {
+            assert(text@.take(n as int) =~= text@);
+        }
+    }
+    out
+}
+
+/// The block's `name`, else the rule's, normalised, cut at 128 characters
+/// (`gravityzone_name`). The name holds none of `< > ' "`, no whitespace
+/// first, and at most [`NAME_LIMIT`] characters.
+#[verus_spec(r =>
+    ensures
+        r@ == cut_spec(
+            normalise_spec(chosen_name(rule_name@, text_of(block_name))),
+            NAME_LIMIT as int,
+        ),
+        r@.len() <= NAME_LIMIT,
+        forall|i: int| 0 <= i < r@.len() ==> !refused(#[trigger] r@[i]),
+        r@.len() == 0 || !is_white_space(r@[0]),
+)]
+pub fn gravityzone_name(rule_name: &str, block_name: Option<&str>) -> String {
+    let name = match block_name {
+        Some(name) if !name.is_empty() => name,
+        _ => rule_name,
+    };
+    let normalised = normalise(name);
+    let cut_name = cut(&normalised, NAME_LIMIT);
+    proof! {
+        assert forall|i: int| 0 <= i < cut_name@.len() implies cut_name@[i] == normalised@[i] by {
+            if normalised@.len() > NAME_LIMIT {
+                assert(cut_name@ == normalised@.take(NAME_LIMIT as int));
+            }
+        }
+        assert forall|i: int| 0 <= i < cut_name@.len() implies !refused(
+            #[trigger] cut_name@[i],
+        ) by {
+            assert(cut_name@[i] == normalised@[i]);
+        }
+    }
+    cut_name
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// What GravityZone refuses in names, descriptions and tags: `<` `>` `'` `"`.
 pub open spec fn refused(c: char) -> bool {
@@ -659,135 +792,6 @@ proof fn lemma_trimmed_start_push(text: Seq<char>, c: char)
         assert(trimmed_start(text.push(c)) == text.push(c));
         assert(trimmed_start(text) == text);
     }
-}
-
-/// GravityZone refuses `< > ' "` and leading whitespace: replace and strip
-/// them (`normalise`). The text is exactly `normalise_spec`: none of the
-/// four, and no whitespace first.
-pub fn normalise(text: &str) -> (r: String)
-    ensures
-        r@ == normalise_spec(text@),
-        forall|i: int| 0 <= i < r@.len() ==> !refused(#[trigger] r@[i]),
-        r@.len() == 0 || !is_white_space(r@[0]),
-{
-    let mut out = String::new();
-    let ghost mut read: Seq<char> = Seq::empty();
-    for c in iter: text.chars()
-        invariant
-            read == iter.history(),
-            out@ == normalise_spec(read),
-    {
-        let m = if c == '<' {
-            '\u{2039}'
-        } else if c == '>' {
-            '\u{203A}'
-        } else if c == '\'' {
-            '\u{2019}'
-        } else if c == '"' {
-            '\u{201D}'
-        } else {
-            c
-        };
-        proof {
-            lemma_replacement(c);
-            assert(replaced(read.push(c)) =~= replaced(read).push(m));
-            lemma_trimmed_start_push(replaced(read), m);
-            read = read.push(c);
-        }
-        if !(out.is_empty() && m.is_whitespace()) {
-            out.push(m);
-        }
-    }
-    proof {
-        assert(read =~= text@);
-        let all = replaced(text@);
-        lemma_trimmed_start(all);
-        assert forall|i: int| 0 <= i < out@.len() implies !refused(#[trigger] out@[i]) by {
-            assert(all.contains(out@[i]));
-            let j = choose|j: int| 0 <= j < all.len() && all[j] == out@[i];
-            lemma_replacement(text@[j]);
-        }
-    }
-    out
-}
-
-/// The first `limit` characters of `text`, counted in code points.
-pub fn cut(text: &str, limit: usize) -> (r: String)
-    ensures
-        r@ == cut_spec(text@, limit as int),
-{
-    let mut out = String::new();
-    let mut n: usize = 0;
-    let mut chars = text.chars();
-    let mut done = false;
-    while n < limit && !done
-        invariant
-            n <= limit,
-            n <= text@.len(),
-            out@ =~= text@.take(n as int),
-            vstd::std_specs::iter::IteratorSpec::remaining(&chars) == text@.skip(n as int),
-            done ==> n == text@.len(),
-        decreases text@.len() - n + if done {
-            0int
-        } else {
-            1int
-        },
-    {
-        match chars.next() {
-            Some(c) => {
-                proof {
-                    assert(text@.skip(n as int)[0] == text@[n as int]);
-                    assert(text@.skip(n as int).drop_first() =~= text@.skip(n as int + 1));
-                    assert(text@.take(n as int + 1) =~= text@.take(n as int).push(c));
-                }
-                out.push(c);
-                n += 1;
-            },
-            None => {
-                done = true;
-            },
-        }
-    }
-    proof {
-        if done || n == text@.len() {
-            assert(text@.take(n as int) =~= text@);
-        }
-    }
-    out
-}
-
-/// The block's `name`, else the rule's, normalised, cut at 128 characters
-/// (`gravityzone_name`). The name holds none of `< > ' "`, no whitespace
-/// first, and at most [`NAME_LIMIT`] characters.
-pub fn gravityzone_name(rule_name: &str, block_name: Option<&str>) -> (r: String)
-    ensures
-        r@ == cut_spec(
-            normalise_spec(chosen_name(rule_name@, text_of(block_name))),
-            NAME_LIMIT as int,
-        ),
-        r@.len() <= NAME_LIMIT,
-        forall|i: int| 0 <= i < r@.len() ==> !refused(#[trigger] r@[i]),
-        r@.len() == 0 || !is_white_space(r@[0]),
-{
-    let name = match block_name {
-        Some(name) if !name.is_empty() => name,
-        _ => rule_name,
-    };
-    let normalised = normalise(name);
-    let cut_name = cut(&normalised, NAME_LIMIT);
-    proof {
-        assert forall|i: int| 0 <= i < cut_name@.len() implies cut_name@[i] == normalised@[i] by {
-            if normalised@.len() > NAME_LIMIT {
-                assert(cut_name@ == normalised@.take(NAME_LIMIT as int));
-            }
-        }
-        assert forall|i: int| 0 <= i < cut_name@.len() implies !refused(
-            #[trigger] cut_name@[i],
-        ) by {
-            assert(cut_name@[i] == normalised@[i]);
-        }
-    }
-    cut_name
 }
 
 } // verus!

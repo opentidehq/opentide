@@ -234,7 +234,10 @@ exec code moves in the migration of the epic (#4114), not by hand in an unrelate
   naming it again is an error.
 - **Proof code:** `proof! { ... }` for a proof block and for an `assert` in exec code,
   `proof_decl! { let ghost x = ...; }` for a ghost local, `#[verus_spec(with Ghost(x))]` for a ghost
-  argument (not on a trait).
+  argument (not on a trait). A call with ghost arguments is a statement or the right side of a
+  `let` (`proof_with! { Ghost(x) }` goes before it), so bind it first when it sits in a `match` or
+  `if` condition (`let n = f(x); match n { .. }`); one after a `&&` cannot be hoisted and keeps
+  its function in `verus!`.
 - **`dual_spec`** (`#[verus_verify(dual_spec(kind_byte), open)]`) makes one function its own spec
   twin, so a lookup table such as `Kind::byte` is written once. Use it for lookup tables and nowhere
   else; it is a macro-level hack for free functions, and it still needs `ensures r == twin(..)`, as
@@ -283,6 +286,8 @@ inside `verus!` is not; see [`mutants`](../mutants/SKILL.md).
 | `export PATH="$(scripts/verus-install.sh):$PATH"` | install the pinned release, as Verus's `INSTALL.md` says: its prebuilt zip (checked against the pinned SHA-256) and the Rust release it runs on, cached under `~/.cache/opentide-verus/` |
 | `cargo xtask verify` | every crate `xtask/verus.toml` lists, in one `cargo verus focus` run, with each crate's proving time; `-p <crate>` for one or more (their verified dependencies are compiled, not proved again: name a changed dependency too), `--budget tests/bench/verus.toml` to hold the times to their budgets, `--check` for the pin alone |
 | `cargo xtask verify-scope` | the scope gate: every crate verified or classified, every module proved or classified (section 1); and an `allow`/`expect` of `unsafe_code` anywhere but `std_specs.rs`, in `src/`, `tests/`, `benches/`, `examples/` or `build.rs` (ADR 0021); no Verus needed, reads manifests and sources; `--update-baseline` only removes baseline entries with no use left |
+| `export PATH="$(scripts/verusfmt-install.sh):$PATH"`, `cargo xtask verusfmt [--check] [FILES]` | format what stays in `verus!` with the pinned verusfmt (`xtask/verus.toml`'s `[verusfmt]`, version and SHA-256; `--verus-only`, `cargo fmt` owns the rest). By default the files of `[verusfmt] files`, which CI's `engine-lint` holds to it; `FILES` or `--all` for any file with a `verus!` block. **A migrated file joins the list**, formatted in the same commit (the migration's own diff stays the move; run `verus-migrate`, `cargo fmt`, `cargo xtask verusfmt <file>`, then add the file). A `verus!` block verusfmt cannot parse leaves its file off the list, with the construct named in the issue |
+| `export PATH="$(scripts/verus-install.sh):$(scripts/verusdoc-install.sh):$PATH"`, `cargo xtask verusdoc [-p <crate>]` | the verified crates' rustdoc with every `requires` and `ensures` shown, in `target/verusdoc/doc` (the nightly's `verusdoc` artifact): read a contract there rather than in a table of prose (`docs/internal/proofs.md` says what each module proves in a line). `scripts/verusdoc-install.sh` builds Verus's `verusdoc` post-processor, which the release does not ship, from the pinned commit's `source/verusdoc`, checked against a SHA-256 |
 | `cargo verus verify -p <crate> -- --expand-errors` | while writing a proof: which conjunct failed (run with `RUSTUP_TOOLCHAIN` set to the pin's `rust`) |
 | `cargo verus focus --locked -p <crate> --target-dir <dir> -- --verify-only-module <m> --verify-function <f>` | a proof loop of about a minute instead of the crate's three (run with `RUSTUP_TOOLCHAIN` set) |
 | `cargo build`, `cargo nextest run` | unchanged: ghost code is erased, the workspace's `rust-toolchain.toml` builds |
@@ -351,8 +356,24 @@ changes, under `PR gate`, and on every push and the nightly.
 - [ ] No new `admit`, `assume`, `external_body` or `assume_specification` outside the trusted list;
       an `assume_specification` is in `opentide-spec`'s `std_specs.rs` and nowhere else.
 - [ ] A loosened `ensures` or a strengthened `requires` is called out in the PR body: it is an API change.
+- [ ] The file is formatted by `cargo fmt` and, when it holds a `verus!` block, by `cargo xtask
+      verusfmt` (a file of `[verusfmt] files`; a newly migrated one joins it).
 - [ ] Lints still hold on what `verus!` expands to (`deny(unsafe_code)`, `clippy::pedantic`,
       `missing_docs`).
+
+### Spec gaps: is the contract enough?
+
+A proof says the code meets its contract, never that the contract says enough. The nightly's
+spec-gap run mutates the proved functions (`#[verus_spec]`, `#[verus_verify]`; not inside
+`verus!`) and runs `cargo xtask verify -p <crate>` and then the package's tests on each mutant: one
+that **verifies and passes the tests** is filed as an issue titled "Spec gap" (label `mutants`,
+[`mutants`](../mutants/SKILL.md), section 5). Answer it by strengthening the contract (the
+result's value in `ensures`, a loop `invariant` that pins the state, a `requires` the change
+breaks) until the mutant no longer verifies, or with the test that fails on it, or show it is
+equivalent. Writing the contract, ask what mutants of the body would still verify: a result left
+unconstrained, a loop whose invariant says nothing about the output, a branch no `ensures` mentions.
+Method and cost: [`docs/internal/test-strength.md`](../../../docs/internal/test-strength.md), "The
+proved code: spec gaps".
 
 ## 5. A proof issue
 
@@ -366,4 +387,5 @@ Title `Verus: prove <what> (<crate>)`, labels `rust`, `area:verification`, `type
 - [`review-checklist`](../review-checklist/SKILL.md): the scope question on every Rust change
 - [`rust`](../rust/SKILL.md), [`rust-engine`](../rust-engine/SKILL.md): the workspace loop and the engine's rules
 - [`docs/internal/test-strength.md`](../../../docs/internal/test-strength.md): mutation testing; in a
-  proved module a surviving mutant either breaks a proof or is provably equivalent
+  proved module a mutant either breaks a proof (caught) or is a spec gap, the nightly's "Spec gap"
+  issues, or is provably equivalent

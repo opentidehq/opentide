@@ -11,15 +11,12 @@ use opentide_parse::{
 };
 use vstd::prelude::*;
 
-verus! {
-
 /// The parser's input: `source`'s lexemes, which tile it (`lex`'s `ensures`,
 /// #2944).
+#[verus_verify]
 fn input(source: &str, grammar: Grammar) -> Input<'_> {
     Input::new(source, lex(source), grammar)
 }
-
-} // verus!
 
 /// Nesting (`(`) deeper than this is one error. The tree-sitter engine took
 /// 10 000 levels; the floor every language keeps is `deep_queries`'

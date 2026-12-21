@@ -41,7 +41,6 @@ use super::{SKIP, joins_first, name_at, next_ok, none_before, own_group, placed}
 verus! {
 
 // TOML table's); `m` merges two values of one key.
-
 /// The first entry of `x` whose key is `k`, `-1` when none is.
 pub(crate) open spec fn index_of<V>(x: Seq<(Seq<u8>, V)>, k: Seq<u8>) -> int
     decreases x.len(),
@@ -63,9 +62,11 @@ pub(crate) open spec fn index_of<V>(x: Seq<(Seq<u8>, V)>, k: Seq<u8>) -> int
 /// The documented merge of one entry onto a table, pairwise: a key the table
 /// has (its first entry with it) keeps its place and merges its value with
 /// the entry's (`m`); a new key is added after the others.
-pub(crate) open spec fn merge_one<V>(x: Seq<(Seq<u8>, V)>, e: (Seq<u8>, V), m: spec_fn(V, V) -> V) -> Seq<
-    (Seq<u8>, V),
-> {
+pub(crate) open spec fn merge_one<V>(
+    x: Seq<(Seq<u8>, V)>,
+    e: (Seq<u8>, V),
+    m: spec_fn(V, V) -> V,
+) -> Seq<(Seq<u8>, V)> {
     let p = index_of(x, e.0);
     if p >= 0 {
         x.update(p, (e.0, m(x[p].1, e.1)))
@@ -76,9 +77,11 @@ pub(crate) open spec fn merge_one<V>(x: Seq<(Seq<u8>, V)>, e: (Seq<u8>, V), m: s
 
 /// The entries `es` merged onto `base` one by one, pairwise: the layers
 /// after the base, folded left.
-pub(crate) open spec fn fold_flat<V>(base: Seq<(Seq<u8>, V)>, es: Seq<(Seq<u8>, V)>, m: spec_fn(V, V) -> V) -> Seq<
-    (Seq<u8>, V),
->
+pub(crate) open spec fn fold_flat<V>(
+    base: Seq<(Seq<u8>, V)>,
+    es: Seq<(Seq<u8>, V)>,
+    m: spec_fn(V, V) -> V,
+) -> Seq<(Seq<u8>, V)>
     decreases es.len(),
 {
     if es.len() == 0 {
@@ -100,7 +103,12 @@ pub(crate) open spec fn fold_values<V>(vs: Seq<V>, m: spec_fn(V, V) -> V) -> V
 }
 
 /// The values of the first `n` entries of `all` in group `g`, in order.
-pub(crate) open spec fn vals<V>(all: Seq<(Seq<u8>, V)>, group_of: Seq<usize>, g: int, n: nat) -> Seq<V>
+pub(crate) open spec fn vals<V>(
+    all: Seq<(Seq<u8>, V)>,
+    group_of: Seq<usize>,
+    g: int,
+    n: nat,
+) -> Seq<V>
     decreases n,
 {
     if n == 0 {
@@ -126,10 +134,7 @@ pub(crate) open spec fn plan_table<V>(
     n: nat,
     m: spec_fn(V, V) -> V,
 ) -> Seq<(Seq<u8>, V)> {
-    Seq::new(
-        c as nat,
-        |g: int| (all[lead[g] as int].0, fold_values(vals(all, group_of, g, n), m)),
-    )
+    Seq::new(c as nat, |g: int| (all[lead[g] as int].0, fold_values(vals(all, group_of, g, n), m)))
 }
 
 /// What `group_keys` proves of its groups, for entries whose keys are all
@@ -173,8 +178,8 @@ proof fn lemma_index_first<V>(x: Seq<(Seq<u8>, V)>, k: Seq<u8>, p: int)
         }
         lemma_index_first(x.drop_last(), k, p);
     } else {
-        assert forall|q: int| 0 <= q < x.drop_last().len() implies (
-        #[trigger] x.drop_last()[q]).0 != k by {
+        assert forall|q: int| 0 <= q < x.drop_last().len() implies (#[trigger] x.drop_last()[q]).0
+            != k by {
             assert(x.drop_last()[q] == x[q]);
         }
         lemma_index_none(x.drop_last(), k);
@@ -190,8 +195,8 @@ proof fn lemma_index_none<V>(x: Seq<(Seq<u8>, V)>, k: Seq<u8>)
     decreases x.len(),
 {
     if x.len() > 0 {
-        assert forall|q: int| 0 <= q < x.drop_last().len() implies (
-        #[trigger] x.drop_last()[q]).0 != k by {
+        assert forall|q: int| 0 <= q < x.drop_last().len() implies (#[trigger] x.drop_last()[q]).0
+            != k by {
             assert(x.drop_last()[q] == x[q]);
         }
         lemma_index_none(x.drop_last(), k);
@@ -304,8 +309,14 @@ proof fn lemma_plan_prefix<V>(
         }
         assert(c == base_len);
         assert(all.subrange(base_len, n as int) =~= Seq::<(Seq<u8>, V)>::empty());
-        assert forall|g: int| 0 <= g < c implies #[trigger] plan_table(all, group_of, lead, c, n, m)[g]
-            == base[g] by {
+        assert forall|g: int| 0 <= g < c implies #[trigger] plan_table(
+            all,
+            group_of,
+            lead,
+            c,
+            n,
+            m,
+        )[g] == base[g] by {
             assert(group_of[g] == g && lead[g] == g);
             assert forall|j: int| 0 <= j < n implies #[trigger] group_of[j] == j by {}
             lemma_vals_base(all, group_of, g, n);
@@ -327,7 +338,11 @@ proof fn lemma_plan_prefix<V>(
         assert(es.drop_last() =~= all.subrange(base_len, j));
         assert(es.last() == e);
         let new_group = lead[h] == j;
-        let c2 = if new_group { c - 1 } else { c };
+        let c2 = if new_group {
+            c - 1
+        } else {
+            c
+        };
         if new_group {
             // the group `j` opens is the last of the `c`
             assert(h == c - 1) by {
@@ -442,7 +457,8 @@ pub(crate) proof fn lemma_group_keys_plan<V>(
         forall|g: int, h: int| 0 <= g < h < count ==> #[trigger] lead[g] < #[trigger] lead[h],
         forall|g: int| 0 <= g < count ==> group_of[#[trigger] lead[g] as int] == g,
         forall|j: int| 0 <= j < names.len() ==> #[trigger] placed(group_of, lead, count as int, j),
-        forall|j: int| 0 <= j < names.len() && j < base_len ==> #[trigger] own_group(group_of, lead, j),
+        forall|j: int|
+            0 <= j < names.len() && j < base_len ==> #[trigger] own_group(group_of, lead, j),
         forall|j: int|
             base_len <= j < names.len() && name_at(names, j) is Some ==> #[trigger] joins_first(
                 names,
@@ -457,19 +473,22 @@ pub(crate) proof fn lemma_group_keys_plan<V>(
     assert forall|j: int| 0 <= j < base_len implies #[trigger] group_of[j] == j && lead[j] == j by {
         assert(own_group(group_of, lead, j));
     }
-    assert forall|j: int| 0 <= j < all.len() implies #[trigger] group_of[j] < count && lead[group_of[j] as int]
-        <= j by {
+    assert forall|j: int| 0 <= j < all.len() implies #[trigger] group_of[j] < count
+        && lead[group_of[j] as int] <= j by {
         assert(placed(group_of, lead, count as int, j));
         if j >= base_len {
             assert(joins_first(names, group_of, lead, count as int, j));
         }
     }
-    assert forall|j: int| base_len <= j < all.len() implies all[lead[#[trigger] group_of[j] as int] as int].0
-        == all[j].0 && forall|g: int| 0 <= g < group_of[j] ==> all[#[trigger] lead[g] as int].0 != all[j].0 by {
+    assert forall|j: int|
+        base_len <= j < all.len() implies all[lead[#[trigger] group_of[j] as int] as int].0
+        == all[j].0 && forall|g: int|
+        0 <= g < group_of[j] ==> all[#[trigger] lead[g] as int].0 != all[j].0 by {
         assert(joins_first(names, group_of, lead, count as int, j));
         let l = lead[group_of[j] as int] as int;
         assert(name_at(names, l) == Some(all[l].0));
-        assert forall|g: int| 0 <= g < group_of[j] implies all[#[trigger] lead[g] as int].0 != all[j].0 by {
+        assert forall|g: int| 0 <= g < group_of[j] implies all[#[trigger] lead[g] as int].0
+            != all[j].0 by {
             assert(none_before(names, lead, group_of[j] as int, j));
             assert(name_at(names, lead[g] as int) == Some(all[lead[g] as int].0));
         }
@@ -515,7 +534,11 @@ pub(crate) proof fn lemma_run_is_the_fold<V>(
 }
 
 /// Values whose last is not a table merge pairwise to that last value.
-pub(crate) proof fn lemma_last_not_table<V>(vs: Seq<V>, m: spec_fn(V, V) -> V, is_table: spec_fn(V) -> bool)
+pub(crate) proof fn lemma_last_not_table<V>(
+    vs: Seq<V>,
+    m: spec_fn(V, V) -> V,
+    is_table: spec_fn(V) -> bool,
+)
     requires
         replaces(m, is_table),
         vs.len() > 0,
@@ -610,7 +633,6 @@ pub(crate) proof fn lemma_tables_fold<V>(
         assert(ts.skip(1).last() == last);
     }
 }
-
 
 /// The entries of group `g` among `[j, n)`, in order.
 pub(crate) open spec fn members_in(group_of: Seq<usize>, g: int, j: int, n: int) -> Seq<int>

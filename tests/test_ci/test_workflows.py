@@ -32,6 +32,7 @@ WRITES = {
     ("ci.yml", "python"): {"checks", "code-quality"},  # test report, coverage upload
     ("nightly.yml", "report"): {"issues"},  # the nightly-failure issue
     ("nightly.yml", "mutants-report"): {"issues"},
+    ("nightly.yml", "spec-gaps-report"): {"issues"},  # the spec-gap night's issues (#4122)
     # The cap on engine-fuzz.yml's jobs: only its `report` uses it.
     ("nightly.yml", "fuzz"): {"issues"},
     # Likewise for platform-e2e.yml, whose `report` files the one tracking issue.

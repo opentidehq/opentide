@@ -19,15 +19,229 @@
 use vstd::prelude::*;
 use vstd::string::StringExecFns;
 
-verus! {
-
 /// A table of percent escapes: each character escaped, and its code.
+#[verus_verify]
 #[derive(Clone, Copy)]
 pub struct Percent {
     /// The characters escaped, each with the code written for it; the first
     /// entry for a character is the one written.
     pub named: &'static [(char, &'static str)],
 }
+
+/// The code of `ch` in `table`, the first entry for it.
+#[verus_spec(r =>
+    ensures
+        r is None == (code_of(table.named@, ch) is None),
+        r matches Some(k) ==> code_of(table.named@, ch) == Some(k@),
+)]
+fn code(table: &Percent, ch: char) -> Option<&'static str> {
+    let named = table.named;
+    let mut at: usize = 0;
+    proof! {
+        assert(named@.skip(0) =~= named@);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            named@ == table.named@,
+            0 <= at <= named@.len(),
+            code_of(named@, ch) == code_of(named@.skip(at as int), ch),
+        decreases named@.len() - at,
+    ))]
+    while at < named.len() {
+        let (entry, entry_code) = named[at];
+        proof! {
+            assert(named@.skip(at as int)[0] == named@[at as int]);
+            assert(named@.skip(at as int).skip(1) =~= named@.skip(at as int + 1));
+        }
+        if entry == ch {
+            return Some(entry_code);
+        }
+        at += 1;
+    }
+    proof! {
+        assert(named@.skip(at as int) =~= Seq::<(char, &'static str)>::empty());
+    }
+    None
+}
+
+/// `text` escaped by `table`.
+///
+/// Proved: `written`, which `read` gives back as `text`, and `safe`.
+#[verus_spec(r =>
+    requires
+        well_formed(*table),
+    ensures
+        r@ == written(*table, text@),
+        read(*table, r@) == Some(text@),
+        safe(*table, r@),
+)]
+pub fn write(table: &Percent, text: &str) -> String {
+    let mut out = String::new();
+    proof_decl! { let ghost mut done: Seq<char> = Seq::empty(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            done == iter.history(),
+            out@ == written(*table, done),
+    ))]
+    for c in text.chars() {
+        proof! {
+            lemma_written_push(*table, done, c);
+            done = done.push(c);
+        }
+        match code(table, c) {
+            Some(k) => out.append(k),
+            None => out.push(c),
+        }
+    }
+    proof! {
+        assert(done =~= text@);
+        lemma_read_written(*table, text@);
+    }
+    out
+}
+
+/// GitHub's message escapes: `%25`, `%0D`, `%0A`.
+#[verus_verify]
+const GITHUB_DATA: [(char, &str); 3] = [('%', "%25"), ('\r', "%0D"), ('\n', "%0A")];
+
+/// GitHub's property escapes: the message's, and `%3A`, `%2C`.
+#[verus_verify]
+const GITHUB_PROPERTY: [(char, &str); 5] = [
+    ('%', "%25"),
+    ('\r', "%0D"),
+    ('\n', "%0A"),
+    (':', "%3A"),
+    (',', "%2C"),
+];
+
+/// Azure's message escapes: `%AZP25`, `%0D`, `%0A`.
+#[verus_verify]
+const AZURE_DATA: [(char, &str); 3] = [('%', "%AZP25"), ('\r', "%0D"), ('\n', "%0A")];
+
+/// Azure's property escapes: the message's, and `%3B`, `%5D`.
+#[verus_verify]
+const AZURE_PROPERTY: [(char, &str); 5] = [
+    ('%', "%AZP25"),
+    ('\r', "%0D"),
+    ('\n', "%0A"),
+    (';', "%3B"),
+    (']', "%5D"),
+];
+
+/// GitHub's message table (`@actions/core`'s `escapeData`).
+///
+/// Proved well formed, and to escape `%`, CR and LF.
+#[verus_spec(t => ensures well_formed(t), must(t, '%') && must(t, '\r') && must(t, '\n'))]
+pub fn github_data() -> Percent {
+    let t = Percent {
+        named: &GITHUB_DATA,
+    };
+    proof! {
+        reveal_strlit("%25");
+        reveal_strlit("%0D");
+        reveal_strlit("%0A");
+        let n = t.named@;
+        assert(n =~= seq![('%', "%25"), ('\r', "%0D"), ('\n', "%0A")]);
+        assert forall|c: char| #[trigger] must(t, c) == (c == '%' || c == '\r' || c == '\n') by {
+            lemma_must_upto5(t, c);
+        }
+        lemma_well_formed(t);
+    }
+    t
+}
+
+/// GitHub's property table (`escapeProperty`).
+///
+/// Proved well formed, and to escape `%`, CR, LF, `:` and `,`.
+#[verus_spec(t =>
+    ensures
+        well_formed(t),
+        must(t, '%') && must(t, '\r') && must(t, '\n') && must(t, ':') && must(t, ','),
+)]
+pub fn github_property() -> Percent {
+    let t = Percent {
+        named: &GITHUB_PROPERTY,
+    };
+    proof! {
+        reveal_strlit("%25");
+        reveal_strlit("%0D");
+        reveal_strlit("%0A");
+        reveal_strlit("%3A");
+        reveal_strlit("%2C");
+        let n = t.named@;
+        assert(n =~= seq![
+            ('%', "%25"),
+            ('\r', "%0D"),
+            ('\n', "%0A"),
+            (':', "%3A"),
+            (',', "%2C"),
+        ]);
+        assert forall|c: char| #[trigger]
+            must(t, c) == (c == '%' || c == '\r' || c == '\n' || c == ':' || c == ',') by {
+            lemma_must_upto5(t, c);
+        }
+        lemma_well_formed(t);
+    }
+    t
+}
+
+/// Azure's message table (`azure-pipelines-task-lib`'s data escapes).
+///
+/// Proved well formed, and to escape `%`, CR and LF.
+#[verus_spec(t => ensures well_formed(t), must(t, '%') && must(t, '\r') && must(t, '\n'))]
+pub fn azure_data() -> Percent {
+    let t = Percent { named: &AZURE_DATA };
+    proof! {
+        reveal_strlit("%AZP25");
+        reveal_strlit("%0D");
+        reveal_strlit("%0A");
+        let n = t.named@;
+        assert(n =~= seq![('%', "%AZP25"), ('\r', "%0D"), ('\n', "%0A")]);
+        assert forall|c: char| #[trigger] must(t, c) == (c == '%' || c == '\r' || c == '\n') by {
+            lemma_must_upto5(t, c);
+        }
+        lemma_well_formed(t);
+    }
+    t
+}
+
+/// Azure's property table (the data escapes, and `;` and `]`).
+///
+/// Proved well formed, and to escape `%`, CR, LF, `;` and `]`.
+#[verus_spec(t =>
+    ensures
+        well_formed(t),
+        must(t, '%') && must(t, '\r') && must(t, '\n') && must(t, ';') && must(t, ']'),
+)]
+pub fn azure_property() -> Percent {
+    let t = Percent {
+        named: &AZURE_PROPERTY,
+    };
+    proof! {
+        reveal_strlit("%AZP25");
+        reveal_strlit("%0D");
+        reveal_strlit("%0A");
+        reveal_strlit("%3B");
+        reveal_strlit("%5D");
+        let n = t.named@;
+        assert(n =~= seq![
+            ('%', "%AZP25"),
+            ('\r', "%0D"),
+            ('\n', "%0A"),
+            (';', "%3B"),
+            (']', "%5D"),
+        ]);
+        assert forall|c: char| #[trigger]
+            must(t, c) == (c == '%' || c == '\r' || c == '\n' || c == ';' || c == ']') by {
+            lemma_must_upto5(t, c);
+        }
+        lemma_well_formed(t);
+    }
+    t
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The code of `c`: the first entry for it, `None` when it has none.
 pub open spec fn code_of(named: Seq<(char, &'static str)>, c: char) -> Option<Seq<char>>
@@ -166,8 +380,9 @@ proof fn lemma_code_of_index(named: Seq<(char, &'static str)>, c: char)
         lemma_code_of_index(named.skip(1), c);
         if code_of(named.skip(1), c) is Some {
             let i = choose|i: int|
-                0 <= i < named.skip(1).len() && (#[trigger] named.skip(1)[i]).0 == c
-                    && named.skip(1)[i].1@ == code_of(named.skip(1), c)->Some_0;
+                0 <= i < named.skip(1).len() && (#[trigger] named.skip(1)[i]).0 == c && named.skip(
+                    1,
+                )[i].1@ == code_of(named.skip(1), c)->Some_0;
             assert(named[i + 1] == named.skip(1)[i]);
         }
     }
@@ -216,9 +431,9 @@ proof fn lemma_match_at_index(named: Seq<(char, &'static str)>, r: Seq<char>, i:
         assert forall|a: int, b: int|
             #![trigger rest[a], rest[b]]
             0 <= a < rest.len() && 0 <= b < rest.len() && a != b implies !prefix(
-                rest[a].1@,
-                rest[b].1@,
-            ) by {
+            rest[a].1@,
+            rest[b].1@,
+        ) by {
             assert(rest[a] == named[a + 1]);
             assert(rest[b] == named[b + 1]);
         }
@@ -307,98 +522,6 @@ proof fn lemma_written_push(t: Percent, s: Seq<char>, c: char)
     }
 }
 
-/// The code of `ch` in `table`, the first entry for it.
-fn code(table: &Percent, ch: char) -> (r: Option<&'static str>)
-    ensures
-        r is None == (code_of(table.named@, ch) is None),
-        r matches Some(k) ==> code_of(table.named@, ch) == Some(k@),
-{
-    let named = table.named;
-    let mut at: usize = 0;
-    proof {
-        assert(named@.skip(0) =~= named@);
-    }
-    while at < named.len()
-        invariant
-            named@ == table.named@,
-            0 <= at <= named@.len(),
-            code_of(named@, ch) == code_of(named@.skip(at as int), ch),
-        decreases named@.len() - at,
-    {
-        let (entry, entry_code) = named[at];
-        proof {
-            assert(named@.skip(at as int)[0] == named@[at as int]);
-            assert(named@.skip(at as int).skip(1) =~= named@.skip(at as int + 1));
-        }
-        if entry == ch {
-            return Some(entry_code);
-        }
-        at += 1;
-    }
-    proof {
-        assert(named@.skip(at as int) =~= Seq::<(char, &'static str)>::empty());
-    }
-    None
-}
-
-/// `text` escaped by `table`.
-///
-/// Proved: `written`, which `read` gives back as `text`, and `safe`.
-pub fn write(table: &Percent, text: &str) -> (r: String)
-    requires
-        well_formed(*table),
-    ensures
-        r@ == written(*table, text@),
-        read(*table, r@) == Some(text@),
-        safe(*table, r@),
-{
-    let mut out = String::new();
-    let ghost mut done: Seq<char> = Seq::empty();
-    for c in iter: text.chars()
-        invariant
-            done == iter.history(),
-            out@ == written(*table, done),
-    {
-        proof {
-            lemma_written_push(*table, done, c);
-            done = done.push(c);
-        }
-        match code(table, c) {
-            Some(k) => out.append(k),
-            None => out.push(c),
-        }
-    }
-    proof {
-        assert(done =~= text@);
-        lemma_read_written(*table, text@);
-    }
-    out
-}
-
-/// GitHub's message escapes: `%25`, `%0D`, `%0A`.
-const GITHUB_DATA: [(char, &str); 3] = [('%', "%25"), ('\r', "%0D"), ('\n', "%0A")];
-
-/// GitHub's property escapes: the message's, and `%3A`, `%2C`.
-const GITHUB_PROPERTY: [(char, &str); 5] = [
-    ('%', "%25"),
-    ('\r', "%0D"),
-    ('\n', "%0A"),
-    (':', "%3A"),
-    (',', "%2C"),
-];
-
-/// Azure's message escapes: `%AZP25`, `%0D`, `%0A`.
-const AZURE_DATA: [(char, &str); 3] = [('%', "%AZP25"), ('\r', "%0D"), ('\n', "%0A")];
-
-/// Azure's property escapes: the message's, and `%3B`, `%5D`.
-const AZURE_PROPERTY: [(char, &str); 5] = [
-    ('%', "%AZP25"),
-    ('\r', "%0D"),
-    ('\n', "%0A"),
-    (';', "%3B"),
-    (']', "%5D"),
-];
-
 /// `must` written out: the characters of the table's entries.
 proof fn lemma_must_of(t: Percent, c: char)
     ensures
@@ -470,9 +593,9 @@ proof fn lemma_well_formed(t: Percent)
     assert forall|i: int, j: int|
         #![trigger n[i], n[j]]
         0 <= i < n.len() && 0 <= j < n.len() && i != j implies n[i].0 != n[j].0 && !prefix(
-            n[i].1@,
-            n[j].1@,
-        ) by {
+        n[i].1@,
+        n[j].1@,
+    ) by {
         let k: int = if n[i].1@[1] != n[j].1@[1] {
             1
         } else {
@@ -488,8 +611,8 @@ proof fn lemma_must_upto5(t: Percent, c: char)
         1 <= t.named@.len() <= 5,
     ensures
         must(t, c) == ((c == t.named@[0].0) || (t.named@.len() > 1 && c == t.named@[1].0) || (
-        t.named@.len() > 2 && c == t.named@[2].0) || (t.named@.len() > 3 && c == t.named@[3].0)
-            || (t.named@.len() > 4 && c == t.named@[4].0)),
+        t.named@.len() > 2 && c == t.named@[2].0) || (t.named@.len() > 3 && c == t.named@[3].0) || (
+        t.named@.len() > 4 && c == t.named@[4].0)),
 {
     let n = t.named@;
     lemma_must_of(t, c);
@@ -508,116 +631,6 @@ proof fn lemma_must_upto5(t: Percent, c: char)
     if n.len() > 4 && c == n[4].0 {
         assert(n[4].0 == c);
     }
-}
-
-/// GitHub's message table (`@actions/core`'s `escapeData`).
-///
-/// Proved well formed, and to escape `%`, CR and LF.
-pub fn github_data() -> (t: Percent)
-    ensures
-        well_formed(t),
-        must(t, '%') && must(t, '\r') && must(t, '\n'),
-{
-    let t = Percent { named: &GITHUB_DATA };
-    proof {
-        reveal_strlit("%25");
-        reveal_strlit("%0D");
-        reveal_strlit("%0A");
-        let n = t.named@;
-        assert(n =~= seq![('%', "%25"), ('\r', "%0D"), ('\n', "%0A")]);
-        assert forall|c: char| #[trigger] must(t, c) == (c == '%' || c == '\r' || c == '\n') by {
-            lemma_must_upto5(t, c);
-        }
-        lemma_well_formed(t);
-    }
-    t
-}
-
-/// GitHub's property table (`escapeProperty`).
-///
-/// Proved well formed, and to escape `%`, CR, LF, `:` and `,`.
-pub fn github_property() -> (t: Percent)
-    ensures
-        well_formed(t),
-        must(t, '%') && must(t, '\r') && must(t, '\n') && must(t, ':') && must(t, ','),
-{
-    let t = Percent { named: &GITHUB_PROPERTY };
-    proof {
-        reveal_strlit("%25");
-        reveal_strlit("%0D");
-        reveal_strlit("%0A");
-        reveal_strlit("%3A");
-        reveal_strlit("%2C");
-        let n = t.named@;
-        assert(n =~= seq![
-            ('%', "%25"),
-            ('\r', "%0D"),
-            ('\n', "%0A"),
-            (':', "%3A"),
-            (',', "%2C"),
-        ]);
-        assert forall|c: char| #[trigger]
-            must(t, c) == (c == '%' || c == '\r' || c == '\n' || c == ':' || c == ',') by {
-            lemma_must_upto5(t, c);
-        }
-        lemma_well_formed(t);
-    }
-    t
-}
-
-/// Azure's message table (`azure-pipelines-task-lib`'s data escapes).
-///
-/// Proved well formed, and to escape `%`, CR and LF.
-pub fn azure_data() -> (t: Percent)
-    ensures
-        well_formed(t),
-        must(t, '%') && must(t, '\r') && must(t, '\n'),
-{
-    let t = Percent { named: &AZURE_DATA };
-    proof {
-        reveal_strlit("%AZP25");
-        reveal_strlit("%0D");
-        reveal_strlit("%0A");
-        let n = t.named@;
-        assert(n =~= seq![('%', "%AZP25"), ('\r', "%0D"), ('\n', "%0A")]);
-        assert forall|c: char| #[trigger] must(t, c) == (c == '%' || c == '\r' || c == '\n') by {
-            lemma_must_upto5(t, c);
-        }
-        lemma_well_formed(t);
-    }
-    t
-}
-
-/// Azure's property table (the data escapes, and `;` and `]`).
-///
-/// Proved well formed, and to escape `%`, CR, LF, `;` and `]`.
-pub fn azure_property() -> (t: Percent)
-    ensures
-        well_formed(t),
-        must(t, '%') && must(t, '\r') && must(t, '\n') && must(t, ';') && must(t, ']'),
-{
-    let t = Percent { named: &AZURE_PROPERTY };
-    proof {
-        reveal_strlit("%AZP25");
-        reveal_strlit("%0D");
-        reveal_strlit("%0A");
-        reveal_strlit("%3B");
-        reveal_strlit("%5D");
-        let n = t.named@;
-        assert(n =~= seq![
-            ('%', "%AZP25"),
-            ('\r', "%0D"),
-            ('\n', "%0A"),
-            (';', "%3B"),
-            (']', "%5D"),
-        ]);
-        assert forall|c: char| #[trigger]
-            must(t, c) == (c == '%' || c == '\r' || c == '\n' || c == ';' || c == ']') by {
-            lemma_must_upto5(t, c);
-        }
-        lemma_well_formed(t);
-    }
-    t
 }
 
 } // verus!

@@ -293,6 +293,43 @@ jobs:
         if: needs.changes.outputs.rust == 'true'
         run: cargo fmt --all --check
 
+      # What stays in `verus!` after a migration (spec and proof functions,
+      # lemmas) is Verus syntax that rustfmt skips: verusfmt formats it,
+      # pinned like Verus (xtask/verus.toml's `[verusfmt]`, installed by
+      # scripts/verusfmt-install.sh, checked against the pinned SHA-256 and
+      # kept by actions/cache under the pin). CI holds only the files that
+      # list names, which a migrated file joins (#4122); the check runs the
+      # driver package xtask-verus alone, never xtask and the workspace.
+      - name: The pinned verusfmt
+        id: verusfmt-pin
+        if: needs.changes.outputs.rust == 'true'
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import tomllib
+          pin = tomllib.load(open("xtask/verus.toml", "rb"))["verusfmt"]
+          print(f"key=verusfmt-{pin['version']}-{pin['sha256'][:16]}")
+          PY
+      - name: Restore verusfmt
+        id: verusfmt-cache
+        if: needs.changes.outputs.rust == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/verusfmt
+          key: ${{ steps.verusfmt-pin.outputs.key }}
+      # Downloads the release only when the cache missed.
+      - name: Install verusfmt
+        if: needs.changes.outputs.rust == 'true'
+        run: scripts/verusfmt-install.sh "${RUNNER_TEMP}/verusfmt" >> "$GITHUB_PATH"
+      - name: Keep verusfmt
+        if: needs.changes.outputs.rust == 'true' && steps.verusfmt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/verusfmt
+          key: ${{ steps.verusfmt-pin.outputs.key }}
+      - name: verusfmt (the files in xtask/verus.toml)
+        if: needs.changes.outputs.rust == 'true'
+        run: cargo run --locked --quiet --package xtask-verus --bin verusfmt -- --check
+
       - name: clippy
         if: needs.changes.outputs.rust == 'true'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -2109,6 +2146,10 @@ jobs:
       # there (#3161). Seconds, in the job that already runs.
       - name: cargo deny (Datadog oracle, advisories)
         run: cargo deny --config deny.toml --manifest-path scripts/engine/oracles/datadog/Cargo.toml --locked check advisories
+      # Verus's `verusdoc` post-processor, built from the pinned source with this
+      # lock (`cargo xtask verusdoc`, never shipped): advisories and yanked versions.
+      - name: cargo deny (verusdoc, advisories)
+        run: cargo deny --config xtask/verusdoc/deny.toml --manifest-path xtask/verusdoc/Cargo.toml --locked check advisories
 
   # ---------------------------------------------------------------------------
   # The one required check.

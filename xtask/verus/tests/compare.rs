@@ -1,7 +1,9 @@
 //! `cargo xtask verify --compare`'s reading of a run and its comparisons (#4116).
 
 use std::collections::BTreeMap;
-use xtask_verus::compare::{Counts, disagreements, item_differences, items_of, parse_results};
+use xtask_verus::compare::{
+    Counts, callsite_lines_erased, disagreements, item_differences, items_of, parse_results,
+};
 
 fn counts(verified: u64, errors: u64) -> Counts {
     Counts { verified, errors }
@@ -19,13 +21,15 @@ fn a_results_line_is_read_among_the_cargo_output() {
 }
 
 #[test]
-fn a_count_is_only_read_when_it_is_unambiguous() {
+fn the_lines_of_every_target_are_added_and_a_missing_one_is_an_error() {
     assert!(parse_results("nothing here\n").is_err());
-    assert!(
+    // A package with a library and a binary prints a line for each target.
+    assert_eq!(
         parse_results(
-            "verification results:: 1 verified, 0 errors\nverification results:: 2 verified, 0 errors\n"
+            "verification results:: 1 verified, 0 errors\nverification results:: 2 verified, 1 errors\n"
         )
-        .is_err()
+        .unwrap(),
+        counts(3, 1)
     );
     assert!(parse_results("verification results:: many verified, 0 errors\n").is_err());
     assert!(parse_results("verification results:: 1 checked, 0 errors\n").is_err());
@@ -180,4 +184,72 @@ fn braces_rustfmt_puts_round_a_closure_or_an_arm_body_are_not_differences() {
     )
     .unwrap();
     assert!(!item_differences(&work, &after).is_empty());
+}
+
+#[test]
+fn a_semicolon_where_a_proof_statement_stood_and_an_empty_inherent_impl_are_not_differences() {
+    let before = items_of("struct S;\nimpl S { fn g(&self) -> u8 { let x = 1; x } }\n").unwrap();
+    let after = items_of("struct S;\nimpl S { fn g(&self) -> u8 { let x = 1; ; x } }\nimpl S {}\n")
+        .unwrap();
+    assert!(item_differences(&before, &after).is_empty());
+    // An empty trait impl is a statement about the type: it is kept.
+    let marker = items_of("struct S;\nimpl Copy for S {}\n").unwrap();
+    let none = items_of("struct S;\n").unwrap();
+    assert!(!item_differences(&none, &marker).is_empty());
+}
+
+#[test]
+fn a_semicolon_after_a_block_like_statement_is_not_a_difference() {
+    let before = items_of(
+        "fn f(a: u8) -> u8 { if a > 1 { g(); } else { h(); } let b = a; match b { 1 => { if a > 2 { g(); } } _ => {} } b }\n",
+    )
+    .unwrap();
+    let after = items_of(
+        "fn f(a: u8) -> u8 { if a > 1 { g(); } else { h(); } ; let b = a; match b { 1 => { if a > 2 { g(); } ; } _ => {} } b }\n",
+    )
+    .unwrap();
+    assert!(item_differences(&before, &after).is_empty());
+    // The value of a block ending in an `if`/`else` is not hidden by it.
+    let tail = items_of("fn f(a: u8) -> u8 { if a > 1 { 1 } else { 2 } }\n").unwrap();
+    let dropped = items_of("fn f(a: u8) -> u8 { if a > 1 { 1 } else { 2 }; }\n").unwrap();
+    assert!(!item_differences(&tail, &dropped).is_empty());
+}
+
+#[test]
+fn a_lone_semicolon_after_a_block_like_statement_is_dropped_before_the_statement_is_judged_last() {
+    // `h();` stood where a proof block did, after the `match`: the `match` is
+    // then last in the block, as it is in the other expansion.
+    let before = items_of("fn f(a: u8) { match a { 1 => { g(); } _ => {} } ; }\n").unwrap();
+    let after = items_of("fn f(a: u8) { match a { 1 => { g(); } _ => {} } ; ; }\n").unwrap();
+    assert!(item_differences(&before, &after).is_empty());
+}
+
+#[test]
+fn an_arm_comma_after_a_block_and_a_unit_valued_tail_if_are_not_differences() {
+    let braced = items_of("fn f(a: u8) { match a { 1 => { g(); } _ => {} } }\n").unwrap();
+    let comma = items_of("fn f(a: u8) { match a { 1 => { g(); }, _ => {}, } }\n").unwrap();
+    assert!(item_differences(&braced, &comma).is_empty());
+    // An `if` whose branches end in statements is `()`, with or without `;`.
+    let tail = items_of("fn f(a: u8) { if a > 1 { g(); } else { h(); } }\n").unwrap();
+    let semi = items_of("fn f(a: u8) { if a > 1 { g(); } else { h(); }; }\n").unwrap();
+    assert!(item_differences(&tail, &semi).is_empty());
+}
+
+#[test]
+fn the_line_of_a_tracing_event_is_not_part_of_what_a_move_must_keep() {
+    let event = |line: u32| {
+        format!(
+            "::tracing_core::metadata::Metadata::new(\"event crates/a/src/plan.rs:{line}\",\n    \"a::plan\", ::tracing::Level::ERROR,\n    ::tracing_core::__macro_support::Option::Some(\"crates/a/src/plan.rs\"),\n    ::tracing_core::__macro_support::Option::Some({line}u32),\n    ::tracing_core::__macro_support::Option::Some(\"a::plan\"),\n    Option::Some(7u32))"
+        )
+    };
+    assert_eq!(
+        callsite_lines_erased(&event(477)),
+        callsite_lines_erased(&event(1253))
+    );
+    // Anything else in the event is still compared.
+    assert_ne!(
+        callsite_lines_erased(&event(477)),
+        callsite_lines_erased(&event(477).replace("ERROR", "WARN"))
+    );
+    assert_eq!(callsite_lines_erased("let x = 1;"), "let x = 1;");
 }

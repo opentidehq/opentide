@@ -30,11 +30,10 @@
 
 use vstd::prelude::*;
 
-verus! {
-
 /// A language's escapes: the character that starts one, and the named
 /// escapes as `(character, code)`, the character written as `escape` then
 /// `code`.
+#[verus_verify]
 #[derive(Clone, Copy)]
 pub struct Escapes {
     /// The character every escape starts with (`\`).
@@ -43,6 +42,108 @@ pub struct Escapes {
     /// table has one entry per character and per code.
     pub named: &'static [(char, char)],
 }
+
+/// The code of `ch` in `table`: the first entry for it, `None` when it has
+/// none.
+#[verus_spec(r => ensures r == code_of(table.named@, ch))]
+pub fn code(table: &Escapes, ch: char) -> Option<char> {
+    let named = table.named;
+    let mut at: usize = 0;
+    proof! {
+        assert(named@.skip(0) =~= named@);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            named@ == table.named@,
+            0 <= at <= named@.len(),
+            code_of(named@, ch) == code_of(named@.skip(at as int), ch),
+        decreases named@.len() - at,
+    ))]
+    while at < named.len() {
+        let (entry, entry_code) = named[at];
+        proof! {
+            assert(named@.skip(at as int)[0] == named@[at as int]);
+            assert(named@.skip(at as int).skip(1) =~= named@.skip(at as int + 1));
+        }
+        if entry == ch {
+            return Some(entry_code);
+        }
+        at += 1;
+    }
+    proof! {
+        assert(named@.skip(at as int) =~= Seq::<(char, char)>::empty());
+    }
+    None
+}
+
+/// `s` escaped by `t`, appended to `out`.
+///
+/// Proved: `out` gains exactly `written(t, s)`, which `read` gives back
+/// as `s` and in which nothing is bare (`lemma_read_written`).
+#[verus_spec(
+    requires
+        well_formed(*t),
+    ensures
+        final(out)@ == old(out)@ + written(*t, s@),
+        read(*t, written(*t, s@)) == Some(s@),
+        no_bare(*t, written(*t, s@)),
+)]
+pub fn write_into(t: &Escapes, s: &str, out: &mut String) {
+    proof_decl! { let ghost start = out@; }
+    proof_decl! { let ghost mut done: Seq<char> = Seq::empty(); }
+    proof! {
+        assert(start + written(*t, done) =~= start);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            done == iter.history(),
+            out@ == start + written(*t, done),
+    ))]
+    for c in s.chars() {
+        proof! {
+            lemma_written_push(*t, done, c);
+            assert(start + (written(*t, done) + escaped(*t, c)) =~= (start + written(*t, done))
+                + escaped(*t, c));
+            done = done.push(c);
+        }
+        match code(t, c) {
+            Some(k) => {
+                out.push(t.escape);
+                out.push(k);
+            }
+            None => out.push(c),
+        }
+    }
+    proof! {
+        assert(done =~= s@);
+        lemma_read_written(*t, s@);
+    };
+}
+
+/// `s` escaped by `t`: each character with a code written as the escape
+/// character and its code, every other character as it is.
+///
+/// Proved: `read(t, write(t, s)) == s`, and no character `t` escapes is left
+/// bare, for every well-formed table and every text.
+#[verus_spec(r =>
+    requires
+        well_formed(*t),
+    ensures
+        r@ == written(*t, s@),
+        read(*t, r@) == Some(s@),
+        no_bare(*t, r@),
+)]
+pub fn write(t: &Escapes, s: &str) -> String {
+    let mut out = String::new();
+    write_into(t, s, &mut out);
+    proof! {
+        assert(out@ =~= written(*t, s@));
+    }
+    out
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The code of `c`: its entry in `named` (the first, for a table that is not
 /// well formed), `None` when it has none (it is written as it is).
@@ -155,7 +256,9 @@ pub open spec fn no_bare(t: Escapes, r: Seq<char>) -> bool
 pub proof fn lemma_code_of_index(named: Seq<(char, char)>, c: char)
     ensures
         code_of(named, c) is Some ==> exists|i: int|
-            0 <= i < named.len() && (#[trigger] named[i]).0 == c && code_of(named, c) == Some(named[i].1),
+            0 <= i < named.len() && (#[trigger] named[i]).0 == c && code_of(named, c) == Some(
+                named[i].1,
+            ),
         code_of(named, c) is None ==> forall|i: int|
             0 <= i < named.len() ==> (#[trigger] named[i]).0 != c,
     decreases named.len(),
@@ -262,8 +365,9 @@ pub proof fn lemma_named_by_index_of(named: Seq<(char, char)>, k: char)
         lemma_named_by_index_of(named.skip(1), k);
         if named_by(named.skip(1), k) is Some {
             let i = choose|i: int|
-                0 <= i < named.skip(1).len() && (#[trigger] named.skip(1)[i]).1 == k
-                    && named.skip(1)[i].0 == named_by(named.skip(1), k)->Some_0;
+                0 <= i < named.skip(1).len() && (#[trigger] named.skip(1)[i]).1 == k && named.skip(
+                    1,
+                )[i].0 == named_by(named.skip(1), k)->Some_0;
             assert(named[i + 1] == named.skip(1)[i]);
         }
     }
@@ -392,103 +496,6 @@ proof fn lemma_code_of_none_of_not_must(t: Escapes, c: char)
     ensures
         code_of(t.named@, c) is None,
 {
-}
-
-/// The code of `ch` in `table`: the first entry for it, `None` when it has
-/// none.
-pub fn code(table: &Escapes, ch: char) -> (r: Option<char>)
-    ensures
-        r == code_of(table.named@, ch),
-{
-    let named = table.named;
-    let mut at: usize = 0;
-    proof {
-        assert(named@.skip(0) =~= named@);
-    }
-    while at < named.len()
-        invariant
-            named@ == table.named@,
-            0 <= at <= named@.len(),
-            code_of(named@, ch) == code_of(named@.skip(at as int), ch),
-        decreases named@.len() - at,
-    {
-        let (entry, entry_code) = named[at];
-        proof {
-            assert(named@.skip(at as int)[0] == named@[at as int]);
-            assert(named@.skip(at as int).skip(1) =~= named@.skip(at as int + 1));
-        }
-        if entry == ch {
-            return Some(entry_code);
-        }
-        at += 1;
-    }
-    proof {
-        assert(named@.skip(at as int) =~= Seq::<(char, char)>::empty());
-    }
-    None
-}
-
-/// `s` escaped by `t`, appended to `out`.
-///
-/// Proved: `out` gains exactly `written(t, s)`, which `read` gives back
-/// as `s` and in which nothing is bare (`lemma_read_written`).
-pub fn write_into(t: &Escapes, s: &str, out: &mut String)
-    requires
-        well_formed(*t),
-    ensures
-        final(out)@ == old(out)@ + written(*t, s@),
-        read(*t, written(*t, s@)) == Some(s@),
-        no_bare(*t, written(*t, s@)),
-{
-    let ghost start = out@;
-    let ghost mut done: Seq<char> = Seq::empty();
-    proof {
-        assert(start + written(*t, done) =~= start);
-    }
-    for c in iter: s.chars()
-        invariant
-            done == iter.history(),
-            out@ == start + written(*t, done),
-    {
-        proof {
-            lemma_written_push(*t, done, c);
-            assert(start + (written(*t, done) + escaped(*t, c)) =~= (start + written(*t, done))
-                + escaped(*t, c));
-            done = done.push(c);
-        }
-        match code(t, c) {
-            Some(k) => {
-                out.push(t.escape);
-                out.push(k);
-            },
-            None => out.push(c),
-        }
-    }
-    proof {
-        assert(done =~= s@);
-        lemma_read_written(*t, s@);
-    };
-}
-
-/// `s` escaped by `t`: each character with a code written as the escape
-/// character and its code, every other character as it is.
-///
-/// Proved: `read(t, write(t, s)) == s`, and no character `t` escapes is left
-/// bare, for every well-formed table and every text.
-pub fn write(t: &Escapes, s: &str) -> (r: String)
-    requires
-        well_formed(*t),
-    ensures
-        r@ == written(*t, s@),
-        read(*t, r@) == Some(s@),
-        no_bare(*t, r@),
-{
-    let mut out = String::new();
-    write_into(t, s, &mut out);
-    proof {
-        assert(out@ =~= written(*t, s@));
-    }
-    out
 }
 
 } // verus!

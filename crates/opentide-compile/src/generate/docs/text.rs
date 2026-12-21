@@ -102,6 +102,234 @@ pub fn code_span(text: &str) -> String {
     format!("{fence}{padding}{text}{padding}{fence}")
 }
 
+/// The byte just after the first maximal run of exactly `length` backticks in
+/// `text` (CommonMark's closing fence of a code span opened by a run of
+/// `length`); `None` when no run has that length.
+///
+/// Proved (#2923): the result is `close_end` from the start, in one pass; it
+/// is a char boundary of `text` (a backtick stands before it), the `length`
+/// bytes before it are backticks, and a backtick does not follow them. The
+/// scan reads each byte once.
+#[verus_spec(r =>
+    ensures
+        r matches Some(e) ==> {
+            &&& close_end(text.spec_bytes(), 0, 0, length as int) == Some(e as int)
+            &&& e <= text.spec_bytes().len()
+            &&& vstd::utf8::is_char_boundary(text.spec_bytes(), e as int)
+            &&& e >= length
+            &&& forall|k: int|
+                e - length <= k < e ==> text.spec_bytes()[k] == 96u8
+            &&& e == text.spec_bytes().len() || text.spec_bytes()[e as int] != 96u8
+        },
+        r is None ==> close_end(text.spec_bytes(), 0, 0, length as int) is None,
+)]
+pub(crate) fn closing_cut(text: &str, length: usize) -> Option<usize> {
+    let t = text.as_bytes();
+    let len = t.len();
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(text@);
+    }
+    let mut i: usize = 0;
+    let mut run: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t@ == text.spec_bytes(),
+            len == t@.len(),
+            vstd::utf8::valid_utf8(t@),
+            i <= len,
+            run <= i,
+            close_end(t@, 0, 0, length as int) == close_end(t@, i as int, run as int, length as int),
+            forall|k: int| i - run <= k < i ==> t@[k] == 96u8,
+        decreases len - i,
+    ))]
+    while i < len {
+        if t[i] == b'`' {
+            run += 1;
+        } else {
+            if run == length && length > 0 {
+                proof! {
+                    opentide_spec::lemma_ascii_char(t@, i as int - 1);
+                }
+                return Some(i);
+            }
+            run = 0;
+        }
+        i += 1;
+    }
+    if run == length && length > 0 {
+        proof! {
+            opentide_spec::lemma_ascii_char(t@, len as int - 1);
+        }
+        return Some(len);
+    }
+    None
+}
+
+/// The length of a code span's fence for `text`: one backtick longer than
+/// its longest run, in one pass (#2922).
+///
+/// Proved: longer than every run of backticks in `text`, and exactly one
+/// longer than one of them (so no longer than it needs to be). `requires`
+/// holds for every Rust string: it has fewer characters than bytes, and at
+/// most `isize::MAX` bytes.
+#[verus_spec(r =>
+    requires
+        text@.len() < usize::MAX,
+    ensures
+        forall|i: int| 0 <= i <= text@.len() ==> run_before(text@, i) < r,
+        exists|i: int| 0 <= i <= text@.len() && run_before(text@, i) + 1 == r,
+)]
+pub(crate) fn fence_len(text: &str) -> usize {
+    let mut longest: usize = 0;
+    let mut run: usize = 0;
+    proof_decl! { let ghost mut read: Seq<char> = Seq::empty(); }
+    proof_decl! { let ghost mut at: int = 0; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            read == iter.history(),
+            read.len() <= text@.len(),
+            text@.len() < usize::MAX,
+            run == run_before(read, read.len() as int),
+            run <= read.len(),
+            longest <= read.len(),
+            forall|i: int| 0 <= i <= read.len() ==> #[trigger] run_before(read, i) <= longest,
+            0 <= at <= read.len(),
+            run_before(read, at) == longest,
+    ))]
+    for c in text.chars() {
+        proof_decl! { let ghost before = read; }
+        proof! {
+            assert forall|i: int| 0 <= i <= before.len() implies #[trigger] run_before(
+                before.push(c),
+                i,
+            ) == run_before(before, i) by {
+                lemma_run_of_push(before, c, i, '`');
+            }
+            read = before.push(c);
+            assert(read[before.len() as int] == c);
+        }
+        if c == '`' {
+            run += 1;
+        } else {
+            run = 0;
+        }
+        proof! {
+            // The run before the new end is the one before it, one longer
+            // after a backtick and none after anything else.
+            lemma_run_of_end(before, c, '`');
+            assert(run == run_before(read, read.len() as int));
+        }
+        if run > longest {
+            longest = run;
+            proof! {
+                at = read.len() as int;
+            };
+        }
+        proof! {
+            assert forall|i: int| 0 <= i <= read.len() implies #[trigger] run_before(read, i)
+                <= longest by {
+                if i < read.len() {
+                    assert(run_before(read, i) == run_before(before, i));
+                }
+            }
+        };
+    }
+    proof! {
+        assert(read =~= text@);
+    }
+    longest + 1
+}
+
+/// Every `|` not already escaped, escaped: a `|` after an odd run of
+/// backslashes is escaped already; after an even run (`\\|`) the
+/// backslashes escape each other, and the `|` would end the cell.
+///
+/// Proved: the result is `text` with a `\` added before each `|` that
+/// follows an even run of backslashes (`pipes_escaped`), and no `|` of it
+/// follows an even run (`pipes_safe`). `requires` holds for every Rust
+/// string, as for [`fence_len`].
+#[expect(
+    clippy::manual_is_multiple_of,
+    reason = "Verus has no specification of `is_multiple_of`"
+)]
+#[verus_spec(r =>
+    requires
+        text@.len() < usize::MAX,
+    ensures
+        r@ == pipes_escaped(text@),
+        pipes_safe(r@),
+)]
+pub(crate) fn escape_pipes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut backslashes = 0usize;
+    proof_decl! { let ghost mut read: Seq<char> = Seq::empty(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            read == iter.history(),
+            read.len() <= text@.len(),
+            text@.len() < usize::MAX,
+            out@ == pipes_escaped(read),
+            backslashes == run_of(read, read.len() as int, '\\'),
+            backslashes == run_of(out@, out@.len() as int, '\\'),
+            backslashes <= read.len(),
+            pipes_safe(out@),
+    ))]
+    for c in text.chars() {
+        proof_decl! { let ghost before = read; }
+        proof_decl! { let ghost old_out = out@; }
+        proof! {
+            read = before.push(c);
+            assert(read.drop_last() =~= before);
+            assert(read.last() == c);
+        }
+        if c == '|' && backslashes % 2 == 0 {
+            out.push('\\');
+            proof! {
+                lemma_run_of_end(old_out, '\\', '\\');
+            };
+        }
+        proof_decl! { let ghost mid = out@; }
+        out.push(c);
+        proof! {
+            // The run before the new `|` (or any character) is the run `mid`
+            // ends with; every earlier index keeps its run.
+            lemma_run_of_end(mid, c, '\\');
+            lemma_run_of_end(before, c, '\\');
+            assert(out@ == mid.push(c));
+            assert forall|i: int| 0 <= i < mid.len() && #[trigger] mid[i] == '|' implies run_of(
+                mid,
+                i,
+                '\\',
+            ) % 2 == 1 by {
+                if mid.len() > old_out.len() {
+                    assert(mid == old_out.push('\\'));
+                    assert(mid[i] == old_out[i]);
+                    lemma_run_of_push(old_out, '\\', i, '\\');
+                }
+            }
+            assert forall|i: int| 0 <= i < out@.len() && #[trigger] out@[i] == '|' implies run_of(
+                out@,
+                i,
+                '\\',
+            ) % 2 == 1 by {
+                if i < mid.len() {
+                    assert(out@[i] == mid[i]);
+                    lemma_run_of_push(mid, c, i, '\\');
+                } else {
+                    lemma_run_of_push(mid, c, i, '\\');
+                }
+            }
+            reveal_with_fuel(pipes_escaped, 2);
+        }
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+    }
+    proof! {
+        assert(read =~= text@);
+    }
+    out
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// Where a code span closes, read byte by byte: `run` is the number of
@@ -125,67 +353,6 @@ pub(crate) open spec fn close_end(s: Seq<u8>, i: int, run: int, n: int) -> Optio
     } else {
         close_end(s, i + 1, 0, n)
     }
-}
-
-/// The byte just after the first maximal run of exactly `length` backticks in
-/// `text` (CommonMark's closing fence of a code span opened by a run of
-/// `length`); `None` when no run has that length.
-///
-/// Proved (#2923): the result is `close_end` from the start, in one pass; it
-/// is a char boundary of `text` (a backtick stands before it), the `length`
-/// bytes before it are backticks, and a backtick does not follow them. The
-/// scan reads each byte once.
-pub(crate) fn closing_cut(text: &str, length: usize) -> (r: Option<usize>)
-    ensures
-        r matches Some(e) ==> {
-            &&& close_end(text.spec_bytes(), 0, 0, length as int) == Some(e as int)
-            &&& e <= text.spec_bytes().len()
-            &&& vstd::utf8::is_char_boundary(text.spec_bytes(), e as int)
-            &&& e >= length
-            &&& forall|k: int|
-                e - length <= k < e ==> text.spec_bytes()[k] == 96u8
-            &&& e == text.spec_bytes().len() || text.spec_bytes()[e as int] != 96u8
-        },
-        r is None ==> close_end(text.spec_bytes(), 0, 0, length as int) is None,
-{
-    let t = text.as_bytes();
-    let len = t.len();
-    proof {
-        vstd::utf8::encode_utf8_valid_utf8(text@);
-    }
-    let mut i: usize = 0;
-    let mut run: usize = 0;
-    while i < len
-        invariant
-            t@ == text.spec_bytes(),
-            len == t@.len(),
-            vstd::utf8::valid_utf8(t@),
-            i <= len,
-            run <= i,
-            close_end(t@, 0, 0, length as int) == close_end(t@, i as int, run as int, length as int),
-            forall|k: int| i - run <= k < i ==> t@[k] == 96u8,
-        decreases len - i,
-    {
-        if t[i] == b'`' {
-            run += 1;
-        } else {
-            if run == length && length > 0 {
-                proof {
-                    opentide_spec::lemma_ascii_char(t@, i as int - 1);
-                }
-                return Some(i);
-            }
-            run = 0;
-        }
-        i += 1;
-    }
-    if run == length && length > 0 {
-        proof {
-            opentide_spec::lemma_ascii_char(t@, len as int - 1);
-        }
-        return Some(len);
-    }
-    None
 }
 
 /// The length of the run of `c` just before index `i` of `s`: none before
@@ -236,79 +403,6 @@ proof fn lemma_run_of_end(s: Seq<char>, d: char, c: char)
     assert(s.push(d)[s.len() as int] == d);
 }
 
-/// The length of a code span's fence for `text`: one backtick longer than
-/// its longest run, in one pass (#2922).
-///
-/// Proved: longer than every run of backticks in `text`, and exactly one
-/// longer than one of them (so no longer than it needs to be). `requires`
-/// holds for every Rust string: it has fewer characters than bytes, and at
-/// most `isize::MAX` bytes.
-pub(crate) fn fence_len(text: &str) -> (r: usize)
-    requires
-        text@.len() < usize::MAX,
-    ensures
-        forall|i: int| 0 <= i <= text@.len() ==> run_before(text@, i) < r,
-        exists|i: int| 0 <= i <= text@.len() && run_before(text@, i) + 1 == r,
-{
-    let mut longest: usize = 0;
-    let mut run: usize = 0;
-    let ghost mut read: Seq<char> = Seq::empty();
-    let ghost mut at: int = 0;
-    for c in iter: text.chars()
-        invariant
-            read == iter.history(),
-            read.len() <= text@.len(),
-            text@.len() < usize::MAX,
-            run == run_before(read, read.len() as int),
-            run <= read.len(),
-            longest <= read.len(),
-            forall|i: int| 0 <= i <= read.len() ==> #[trigger] run_before(read, i) <= longest,
-            0 <= at <= read.len(),
-            run_before(read, at) == longest,
-    {
-        let ghost before = read;
-        proof {
-            assert forall|i: int| 0 <= i <= before.len() implies #[trigger] run_before(
-                before.push(c),
-                i,
-            ) == run_before(before, i) by {
-                lemma_run_of_push(before, c, i, '`');
-            }
-            read = before.push(c);
-            assert(read[before.len() as int] == c);
-        }
-        if c == '`' {
-            run += 1;
-        } else {
-            run = 0;
-        }
-        proof {
-            // The run before the new end is the one before it, one longer
-            // after a backtick and none after anything else.
-            lemma_run_of_end(before, c, '`');
-            assert(run == run_before(read, read.len() as int));
-        }
-        if run > longest {
-            longest = run;
-            proof {
-                at = read.len() as int;
-            };
-        }
-        proof {
-            assert forall|i: int| 0 <= i <= read.len() implies #[trigger] run_before(read, i)
-                <= longest by {
-                if i < read.len() {
-                    assert(run_before(read, i) == run_before(before, i));
-                }
-            }
-        };
-    }
-    proof {
-        assert(read =~= text@);
-    }
-    longest + 1
-}
-
 /// `text` with `|` escaped where it would end a table cell: a `\` added
 /// before each `|` that follows an even run of backslashes (none counts), as
 /// [`escape_pipes`] writes it.
@@ -333,97 +427,6 @@ pub open spec fn pipes_escaped(text: Seq<char>) -> Seq<char>
 /// `|` ends a table cell.
 pub open spec fn pipes_safe(s: Seq<char>) -> bool {
     forall|i: int| 0 <= i < s.len() && #[trigger] s[i] == '|' ==> run_of(s, i, '\\') % 2 == 1
-}
-
-/// Every `|` not already escaped, escaped: a `|` after an odd run of
-/// backslashes is escaped already; after an even run (`\\|`) the
-/// backslashes escape each other, and the `|` would end the cell.
-///
-/// Proved: the result is `text` with a `\` added before each `|` that
-/// follows an even run of backslashes (`pipes_escaped`), and no `|` of it
-/// follows an even run (`pipes_safe`). `requires` holds for every Rust
-/// string, as for [`fence_len`].
-#[expect(
-    clippy::manual_is_multiple_of,
-    reason = "Verus has no specification of `is_multiple_of`"
-)]
-pub(crate) fn escape_pipes(text: &str) -> (r: String)
-    requires
-        text@.len() < usize::MAX,
-    ensures
-        r@ == pipes_escaped(text@),
-        pipes_safe(r@),
-{
-    let mut out = String::with_capacity(text.len());
-    let mut backslashes = 0usize;
-    let ghost mut read: Seq<char> = Seq::empty();
-    for c in iter: text.chars()
-        invariant
-            read == iter.history(),
-            read.len() <= text@.len(),
-            text@.len() < usize::MAX,
-            out@ == pipes_escaped(read),
-            backslashes == run_of(read, read.len() as int, '\\'),
-            backslashes == run_of(out@, out@.len() as int, '\\'),
-            backslashes <= read.len(),
-            pipes_safe(out@),
-    {
-        let ghost before = read;
-        let ghost old_out = out@;
-        proof {
-            read = before.push(c);
-            assert(read.drop_last() =~= before);
-            assert(read.last() == c);
-        }
-        if c == '|' && backslashes % 2 == 0 {
-            out.push('\\');
-            proof {
-                lemma_run_of_end(old_out, '\\', '\\');
-            };
-        }
-        let ghost mid = out@;
-        out.push(c);
-        proof {
-            // The run before the new `|` (or any character) is the run `mid`
-            // ends with; every earlier index keeps its run.
-            lemma_run_of_end(mid, c, '\\');
-            lemma_run_of_end(before, c, '\\');
-            assert(out@ == mid.push(c));
-            assert forall|i: int| 0 <= i < mid.len() && #[trigger] mid[i] == '|' implies run_of(
-                mid,
-                i,
-                '\\',
-            ) % 2 == 1 by {
-                if mid.len() > old_out.len() {
-                    assert(mid == old_out.push('\\'));
-                    assert(mid[i] == old_out[i]);
-                    lemma_run_of_push(old_out, '\\', i, '\\');
-                }
-            }
-            assert forall|i: int| 0 <= i < out@.len() && #[trigger] out@[i] == '|' implies run_of(
-                out@,
-                i,
-                '\\',
-            ) % 2 == 1 by {
-                if i < mid.len() {
-                    assert(out@[i] == mid[i]);
-                    lemma_run_of_push(mid, c, i, '\\');
-                } else {
-                    lemma_run_of_push(mid, c, i, '\\');
-                }
-            }
-            reveal_with_fuel(pipes_escaped, 2);
-        }
-        backslashes = if c == '\\' {
-            backslashes + 1
-        } else {
-            0
-        };
-    }
-    proof {
-        assert(read =~= text@);
-    }
-    out
 }
 
 } // verus!

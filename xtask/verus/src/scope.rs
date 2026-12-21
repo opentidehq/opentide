@@ -554,6 +554,15 @@ z3 = "4.16.0"
 vstd = "0.0.0-1"
 verus_builtin = "0.0.0-0"
 
+[verusfmt]
+repository = "https://github.com/verus-lang/verusfmt"
+version = "0.1.0"
+sha256 = "00"
+files = []
+
+[verusdoc]
+sha256 = "00"
+
 [crates]
 verified = ["a"]
 unverified = [

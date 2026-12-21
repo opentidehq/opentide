@@ -14,6 +14,10 @@ pub enum Kind {
     Keep,
     /// `#[verifier::name(args)]`, which `#[verus_verify(name(args))]` says.
     Verify(String),
+    /// `#[verifier::name(args)]` that `#[verus_verify(..)]` has no argument
+    /// for: `#[cfg_attr(verus_keep_ghost, verifier::name(args))]` says it, and
+    /// a normal build never sees it.
+    Cfg(String),
     /// A `#[verifier::..]` or `#[verus::..]` attribute the tool cannot write
     /// outside `verus!`.
     Blocked(String),
@@ -26,7 +30,18 @@ pub fn classify(source: &Source<'_>, attr: &Attribute) -> Kind {
     match names.first().map(String::as_str) {
         Some("doc") if names.len() == 1 => Kind::Doc,
         Some("verifier") if names.len() == 2 => match names[1].as_str() {
-            "external_body" | "spinoff_prover" => Kind::Verify(names[1].clone()),
+            "external_body" | "external" | "external_derive" | "ext_equal" | "spinoff_prover" => {
+                Kind::Verify(names[1].clone())
+            }
+            "reject_recursive_types"
+            | "reject_recursive_types_in_ground_variants"
+            | "accept_recursive_types" => match &attr.meta {
+                Meta::List(list) => {
+                    let args = list.tokens.to_string().replace(' ', "");
+                    Kind::Verify(format!("{}({args})", names[1]))
+                }
+                _ => Kind::Verify(names[1].clone()),
+            },
             "rlimit" => match &attr.meta {
                 Meta::List(list) => {
                     let args = list.tokens.to_string().replace(' ', "");
@@ -34,7 +49,21 @@ pub fn classify(source: &Source<'_>, attr: &Attribute) -> Kind {
                 }
                 _ => Kind::Blocked("#[verifier::rlimit] without an argument".into()),
             },
-            other => Kind::Blocked(format!("#[verifier::{other}]")),
+            other => match &attr.meta {
+                Meta::Path(_) | Meta::List(_) => {
+                    let text = source.slice(&source.range(attr).unwrap_or(0..0));
+                    match text
+                        .strip_prefix("#[")
+                        .and_then(|rest| rest.strip_suffix(']'))
+                    {
+                        Some(inner) if !text.contains("//") => {
+                            Kind::Cfg(format!("#[cfg_attr(verus_keep_ghost, {})]", inner.trim()))
+                        }
+                        _ => Kind::Blocked(format!("#[verifier::{other}]")),
+                    }
+                }
+                Meta::NameValue(_) => Kind::Blocked(format!("#[verifier::{other}]")),
+            },
         },
         Some("verifier" | "verus") => {
             Kind::Blocked(source.slice(&source.range(attr).unwrap_or(0..0)).into())
@@ -92,4 +121,94 @@ fn compact(region: &str) -> Option<String> {
     }
     let joined = lines.join(" ");
     Some(joined.strip_suffix(',').unwrap_or(&joined).to_string())
+}
+
+/// Whether a `verus_verify` argument says the item is not verified
+/// (`external`, `external_body`).
+pub fn is_external(arg: &str) -> bool {
+    arg == "external" || arg == "external_body"
+}
+
+/// Whether an argument only shapes how a verified item is checked, and is
+/// compatible with both kinds (the recursive-type modifiers).
+pub fn is_modifier(arg: &str) -> bool {
+    arg.starts_with("reject_recursive_types") || arg.starts_with("accept_recursive_types")
+}
+
+/// The clauses of a loop contract in the order `#[verus_spec(..)]` reads
+/// them: `invariant` (once), `invariant_except_break`, `ensures`,
+/// `decreases`. `verus!` also takes `invariant_except_break` first and
+/// `invariant` twice, so those are merged and moved; a contract already in
+/// order is returned as it is.
+pub fn loop_clauses_in_order(region: &str) -> String {
+    const WORDS: [&str; 4] = [
+        "invariant",
+        "invariant_except_break",
+        "ensures",
+        "decreases",
+    ];
+    let lines: Vec<&str> = region.lines().collect();
+    let Some(first) = lines.iter().find(|l| !l.trim().is_empty()) else {
+        return region.to_string();
+    };
+    let indent = first.len() - first.trim_start().len();
+    let keyword = |line: &str| -> Option<usize> {
+        if line.len() - line.trim_start().len() != indent {
+            return None;
+        }
+        let word = line
+            .trim_start()
+            .split(|c: char| c.is_whitespace())
+            .next()?;
+        WORDS.iter().position(|w| *w == word)
+    };
+    let mut clauses: Vec<(usize, Vec<&str>)> = Vec::new();
+    for line in &lines {
+        match keyword(line) {
+            Some(word) => clauses.push((word, vec![line])),
+            None => match clauses.last_mut() {
+                Some((_, body)) => body.push(line),
+                None => return region.to_string(),
+            },
+        }
+    }
+    let ordered = clauses.windows(2).all(|pair| pair[0].0 < pair[1].0);
+    if ordered {
+        return region.to_string();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for (word, keyword_text) in WORDS.iter().enumerate() {
+        let mut first_of_kind = true;
+        for (_, body) in clauses.iter().filter(|(w, _)| *w == word) {
+            let mut body: Vec<String> = body.iter().map(|l| (*l).to_string()).collect();
+            if first_of_kind {
+                first_of_kind = false;
+            } else if let Some(head) = body.first_mut() {
+                // The keyword is already written: this clause continues it.
+                let rest = head.trim_start()[keyword_text.len()..]
+                    .trim_start()
+                    .to_string();
+                if rest.is_empty() {
+                    body.remove(0);
+                } else {
+                    *head = format!("{}{rest}", " ".repeat(indent + 4));
+                }
+            }
+            // The previous clause's last line ends in a comma before this one.
+            if let Some(last) = out.last_mut()
+                && !last.trim_end().ends_with(',')
+                && !last.trim_start().starts_with("//")
+                && !last.trim().is_empty()
+                && !WORDS.iter().any(|w| last.trim() == *w)
+            {
+                last.push(',');
+            }
+            out.extend(body);
+        }
+    }
+    let mut text = out.join("\n");
+    if region.ends_with('\n') {
+        text.push('\n');
+    }
+    text
 }

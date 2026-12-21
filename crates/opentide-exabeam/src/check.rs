@@ -287,10 +287,314 @@ fn is_time_field(field: &str) -> bool {
     TIME_FIELDS.contains(&field.to_lowercase().as_str())
 }
 
-verus! {
-
 /// Epoch milliseconds above this compare as this (the reference checker's cap).
+#[verus_verify]
 pub(crate) const EPOCH_MS_CAP: i128 = 100_000_000_000_000_000_000_000_000_000_000_000_000;
+
+/// Whether bytes `from..to` of `b` are all ASCII digits, inside `b`.
+#[verus_spec(r => requires from <= to, ensures r == digits_in(b@, from as int, to as int))]
+fn all_digits(b: &[u8], from: usize, to: usize) -> bool {
+    if to > b.len() {
+        return false;
+    }
+    let mut j = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= j <= to <= b@.len(),
+            forall|k: int| from <= k < j ==> is_digit(#[trigger] b@[k]),
+        decreases to - j,
+    ))]
+    while j < to {
+        if b[j] < b'0' || b[j] > b'9' {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// Where the run of ASCII digits from byte `i` of `b` ends.
+#[verus_spec(r =>
+    requires
+        i <= b@.len(),
+    ensures
+        r == run_end(b@, i as int),
+        i <= r <= b@.len(),
+        forall|k: int| i <= k < r ==> is_digit(#[trigger] b@[k]),
+)]
+fn run_end_at(b: &[u8], i: usize) -> usize {
+    let mut j = i;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= j <= b@.len(),
+            run_end(b@, j as int) == run_end(b@, i as int),
+            forall|k: int| i <= k < j ==> is_digit(#[trigger] b@[k]),
+        decreases b@.len() - j,
+    ))]
+    while j < b.len() && b[j] >= b'0' && b[j] <= b'9' {
+        j += 1;
+    }
+    j
+}
+
+/// The number the 1 to 4 digits at bytes `from..to` of `b` write.
+#[verus_spec(r =>
+    requires
+        from <= to,
+        to - from <= 4,
+        digits_in(b@, from as int, to as int),
+    ensures
+        r == number(b@, from as int, to as int),
+        0 <= r < 10_000,
+        to - from <= 2 ==> r < 100,
+)]
+fn number_at(b: &[u8], from: usize, to: usize) -> u32 {
+    let mut v: u32 = 0;
+    let mut j = from;
+    proof! {
+        assert(b@.subrange(from as int, from as int) =~= Seq::<u8>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= j <= to <= b@.len(),
+            to - from <= 4,
+            digits_in(b@, from as int, to as int),
+            v == decimal(b@.subrange(from as int, j as int)),
+        decreases to - j,
+    ))]
+    while j < to {
+        proof! {
+            let s = b@.subrange(from as int, j as int);
+            lemma_decimal_bound(s);
+            assert(b@.subrange(from as int, j + 1) =~= s.push(b@[j as int]));
+            opentide_spec::lemma_decimal_push(s, b@[j as int]);
+        }
+        v = v * 10 + u32::from(b[j] - b'0');
+        j += 1;
+    }
+    proof! {
+        lemma_decimal_bound(b@.subrange(from as int, to as int));
+    }
+    v
+}
+
+/// The shape check of [`is_datetime`], over the bytes.
+#[verus_spec(r => ensures r == datetime_shape(b@))]
+fn datetime_shape_of(b: &[u8]) -> bool {
+    if b.len() < 19
+        || !all_digits(b, 0, 4)
+        || b[4] != b'-'
+        || !all_digits(b, 5, 7)
+        || b[7] != b'-'
+        || !all_digits(b, 8, 10)
+        || b[10] != b'T'
+        || !all_digits(b, 11, 13)
+        || b[13] != b':'
+        || !all_digits(b, 14, 16)
+        || b[16] != b':'
+        || !all_digits(b, 17, 19)
+    {
+        return false;
+    }
+    let mut i = 19;
+    if i < b.len() && b[i] == b'.' {
+        let j = run_end_at(b, 20);
+        if j == 20 || j - 20 > 3 {
+            return false;
+        }
+        i = j;
+    }
+    if i == b.len() {
+        true
+    } else if b[i] == b'Z' {
+        i + 1 == b.len()
+    } else if b[i] == b'+' || b[i] == b'-' {
+        b.len() == i + 6
+            && all_digits(b, i + 1, i + 3)
+            && b[i + 3] == b':'
+            && all_digits(b, i + 4, i + 6)
+    } else {
+        false
+    }
+}
+
+/// `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` as the whole text.
+///
+/// Proved (#2646): `datetime_shape` of the text's bytes.
+#[verus_spec(r => ensures r == datetime_shape(text.spec_bytes()))]
+fn is_datetime(text: &str) -> bool {
+    datetime_shape_of(text.as_bytes())
+}
+
+/// Epoch milliseconds on a time field: ten or more ASCII digits, read as a
+/// number capped as the reference checker caps them; `None` for any other
+/// text.
+///
+/// Proved (#2646): the digits' exact value, capped at [`EPOCH_MS_CAP`]; no
+/// step overflows.
+#[verus_spec(r =>
+    ensures
+        r is Some <==> text.spec_bytes().len() >= 10 && digits_in(
+            text.spec_bytes(),
+            0,
+            text.spec_bytes().len() as int,
+        ),
+        r matches Some(v) ==> v == capped(decimal(text.spec_bytes())),
+)]
+fn epoch_ms(text: &str) -> Option<i128> {
+    let b = text.as_bytes();
+    if b.len() < 10 {
+        return None;
+    }
+    let mut value: i128 = 0;
+    let mut i = 0;
+    proof! {
+        assert(b@.take(0) =~= Seq::<u8>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b@ == text.spec_bytes(),
+            i <= b@.len(),
+            b@.len() >= 10,
+            forall|k: int| 0 <= k < i ==> is_digit(#[trigger] b@[k]),
+            value == capped(decimal(b@.take(i as int))),
+        decreases b@.len() - i,
+    ))]
+    while i < b.len() {
+        if b[i] < b'0' || b[i] > b'9' {
+            proof! {
+                assert(!is_digit(b@[i as int]));
+            }
+            return None;
+        }
+        proof! {
+            assert(b@.take(i + 1) =~= b@.take(i as int).push(b@[i as int]));
+            opentide_spec::lemma_decimal_push(b@.take(i as int), b@[i as int]);
+        }
+        let digit = i128::from(b[i] - b'0');
+        value = if value > EPOCH_MS_CAP / 10 || value * 10 + digit > EPOCH_MS_CAP {
+            EPOCH_MS_CAP
+        } else {
+            value * 10 + digit
+        };
+        i += 1;
+    }
+    proof! {
+        assert(b@.take(b@.len() as int) =~= b@);
+    }
+    Some(value)
+}
+
+/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's
+/// `days_from_civil`), as the reference checker computes it, for the
+/// fields a datetime writes: four digits of year, two of month and day.
+///
+/// Proved (#2646): `hinnant`, with every division of a non-negative number
+/// (the year is shifted by one era, 400 years); for a month 1 to 12 it is
+/// `civil_days`, the plain count of days since 1970.
+#[verus_spec(r =>
+    requires
+        y < 10_000,
+        m < 100,
+        d < 100,
+    ensures
+        r == hinnant(y as int, m as int, d as int),
+        1 <= m <= 12 ==> r == civil_days(y as int, m as int, d as int),
+        -800_000 <= r <= 4_000_000,
+)]
+fn days_from_civil(y: u32, m: u32, d: u32) -> i64 {
+    // One era later, so the year is never negative (`y - 1` of year 0).
+    let shifted = if m <= 2 { y + 399 } else { y + 400 };
+    let era = shifted / 400;
+    let yoe = shifted % 400;
+    let month = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * month + 2) / 5 + d;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    proof! {
+        let yy = if m <= 2 {
+            y - 1
+        } else {
+            y as int
+        };
+        assert(era == yy / 400 + 1);
+        assert(yoe == yy - (yy / 400) * 400);
+        if 1 <= m <= 12 {
+            lemma_hinnant_civil(y as int, m as int, d as int);
+        }
+    }
+    i64::from(era) * 146_097 + i64::from(doe) - 146_097 - 1 - 719_468
+}
+
+/// A `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` datetime as epoch milliseconds
+/// (no zone is UTC), or `None` when `text` is not one.
+///
+/// Proved (#2646): `Some` exactly for a `datetime_shape` (which guards every
+/// index read), and then `datetime_value`: for a month 1 to 12, the UTC
+/// instant with the days counted plainly and the zone taken off once:
+/// strictly increasing in a real reading within a zone
+/// (`lemma_datetime_increasing`). No step overflows.
+#[verus_spec(r =>
+    ensures
+        r is Some <==> datetime_shape(text.spec_bytes()),
+        r matches Some(ms) ==> ms == datetime_value(text.spec_bytes()),
+        r matches Some(ms) ==> 1 <= number(text.spec_bytes(), 5, 7) <= 12 ==> ms == utc_ms(
+            (
+                number(text.spec_bytes(), 0, 4),
+                number(text.spec_bytes(), 5, 7),
+                number(text.spec_bytes(), 8, 10),
+                number(text.spec_bytes(), 11, 13),
+                number(text.spec_bytes(), 14, 16),
+                number(text.spec_bytes(), 17, 19),
+                millis(text.spec_bytes()),
+            ),
+        ) - offset_minutes(text.spec_bytes()) * 60_000,
+)]
+fn datetime_ms(text: &str) -> Option<i128> {
+    if !is_datetime(text) {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let (year, month, day) = (
+        number_at(bytes, 0, 4),
+        number_at(bytes, 5, 7),
+        number_at(bytes, 8, 10),
+    );
+    let hh = i64::from(number_at(bytes, 11, 13));
+    let mi = i64::from(number_at(bytes, 14, 16));
+    let ss = i64::from(number_at(bytes, 17, 19));
+    let mut zone = 19;
+    let mut millis: i64 = 0;
+    if zone < bytes.len() && bytes[zone] == b'.' {
+        let end = run_end_at(bytes, 20);
+        let scale = if end - 20 == 1 {
+            100
+        } else if end - 20 == 2 {
+            10
+        } else {
+            1
+        };
+        millis = i64::from(number_at(bytes, 20, end)) * scale;
+        zone = end;
+    }
+    let offset: i64 = if zone < bytes.len() && (bytes[zone] == b'+' || bytes[zone] == b'-') {
+        let minutes = i64::from(number_at(bytes, zone + 1, zone + 3)) * 60
+            + i64::from(number_at(bytes, zone + 4, zone + 6));
+        if bytes[zone] == b'-' {
+            -minutes
+        } else {
+            minutes
+        }
+    } else {
+        0
+    };
+    let days = days_from_civil(year, month, day);
+    Some(i128::from(
+        ((((days * 24 + hh) * 60 + mi - offset) * 60) + ss) * 1000 + millis,
+    ))
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// `n`, or [`EPOCH_MS_CAP`] above it.
 pub(crate) open spec fn capped(n: nat) -> int {
@@ -550,12 +854,7 @@ proof fn lemma_div_step(y: int, d: int)
         ;
         vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(y + d - 1, d, q, d - 1);
     } else {
-        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
-            y + d - 1,
-            d,
-            q + 1,
-            r - 1,
-        );
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(y + d - 1, d, q + 1, r - 1);
     }
 }
 
@@ -778,305 +1077,6 @@ proof fn lemma_decimal_bound(s: Seq<u8>)
     if s.len() > 0 {
         lemma_decimal_bound(s.drop_last());
     }
-}
-
-/// Whether bytes `from..to` of `b` are all ASCII digits, inside `b`.
-fn all_digits(b: &[u8], from: usize, to: usize) -> (r: bool)
-    requires
-        from <= to,
-    ensures
-        r == digits_in(b@, from as int, to as int),
-{
-    if to > b.len() {
-        return false;
-    }
-    let mut j = from;
-    while j < to
-        invariant
-            from <= j <= to <= b@.len(),
-            forall|k: int| from <= k < j ==> is_digit(#[trigger] b@[k]),
-        decreases to - j,
-    {
-        if b[j] < b'0' || b[j] > b'9' {
-            return false;
-        }
-        j += 1;
-    }
-    true
-}
-
-/// Where the run of ASCII digits from byte `i` of `b` ends.
-fn run_end_at(b: &[u8], i: usize) -> (r: usize)
-    requires
-        i <= b@.len(),
-    ensures
-        r == run_end(b@, i as int),
-        i <= r <= b@.len(),
-        forall|k: int| i <= k < r ==> is_digit(#[trigger] b@[k]),
-{
-    let mut j = i;
-    while j < b.len() && b[j] >= b'0' && b[j] <= b'9'
-        invariant
-            i <= j <= b@.len(),
-            run_end(b@, j as int) == run_end(b@, i as int),
-            forall|k: int| i <= k < j ==> is_digit(#[trigger] b@[k]),
-        decreases b@.len() - j,
-    {
-        j += 1;
-    }
-    j
-}
-
-/// The number the 1 to 4 digits at bytes `from..to` of `b` write.
-fn number_at(b: &[u8], from: usize, to: usize) -> (r: u32)
-    requires
-        from <= to,
-        to - from <= 4,
-        digits_in(b@, from as int, to as int),
-    ensures
-        r == number(b@, from as int, to as int),
-        0 <= r < 10_000,
-        to - from <= 2 ==> r < 100,
-{
-    let mut v: u32 = 0;
-    let mut j = from;
-    proof {
-        assert(b@.subrange(from as int, from as int) =~= Seq::<u8>::empty());
-    }
-    while j < to
-        invariant
-            from <= j <= to <= b@.len(),
-            to - from <= 4,
-            digits_in(b@, from as int, to as int),
-            v == decimal(b@.subrange(from as int, j as int)),
-        decreases to - j,
-    {
-        proof {
-            let s = b@.subrange(from as int, j as int);
-            lemma_decimal_bound(s);
-            assert(b@.subrange(from as int, j + 1) =~= s.push(b@[j as int]));
-            opentide_spec::lemma_decimal_push(s, b@[j as int]);
-        }
-        v = v * 10 + u32::from(b[j] - b'0');
-        j += 1;
-    }
-    proof {
-        lemma_decimal_bound(b@.subrange(from as int, to as int));
-    }
-    v
-}
-
-/// The shape check of [`is_datetime`], over the bytes.
-fn datetime_shape_of(b: &[u8]) -> (r: bool)
-    ensures
-        r == datetime_shape(b@),
-{
-    if b.len() < 19 || !all_digits(b, 0, 4) || b[4] != b'-' || !all_digits(b, 5, 7) || b[7]
-        != b'-' || !all_digits(b, 8, 10) || b[10] != b'T' || !all_digits(b, 11, 13) || b[13]
-        != b':' || !all_digits(b, 14, 16) || b[16] != b':' || !all_digits(b, 17, 19) {
-        return false;
-    }
-    let mut i = 19;
-    if i < b.len() && b[i] == b'.' {
-        let j = run_end_at(b, 20);
-        if j == 20 || j - 20 > 3 {
-            return false;
-        }
-        i = j;
-    }
-    if i == b.len() {
-        true
-    } else if b[i] == b'Z' {
-        i + 1 == b.len()
-    } else if b[i] == b'+' || b[i] == b'-' {
-        b.len() == i + 6 && all_digits(b, i + 1, i + 3) && b[i + 3] == b':' && all_digits(
-            b,
-            i + 4,
-            i + 6,
-        )
-    } else {
-        false
-    }
-}
-
-/// `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` as the whole text.
-///
-/// Proved (#2646): `datetime_shape` of the text's bytes.
-fn is_datetime(text: &str) -> (r: bool)
-    ensures
-        r == datetime_shape(text.spec_bytes()),
-{
-    datetime_shape_of(text.as_bytes())
-}
-
-/// Epoch milliseconds on a time field: ten or more ASCII digits, read as a
-/// number capped as the reference checker caps them; `None` for any other
-/// text.
-///
-/// Proved (#2646): the digits' exact value, capped at [`EPOCH_MS_CAP`]; no
-/// step overflows.
-fn epoch_ms(text: &str) -> (r: Option<i128>)
-    ensures
-        r is Some <==> text.spec_bytes().len() >= 10 && digits_in(
-            text.spec_bytes(),
-            0,
-            text.spec_bytes().len() as int,
-        ),
-        r matches Some(v) ==> v == capped(decimal(text.spec_bytes())),
-{
-    let b = text.as_bytes();
-    if b.len() < 10 {
-        return None;
-    }
-    let mut value: i128 = 0;
-    let mut i = 0;
-    proof {
-        assert(b@.take(0) =~= Seq::<u8>::empty());
-    }
-    while i < b.len()
-        invariant
-            b@ == text.spec_bytes(),
-            i <= b@.len(),
-            b@.len() >= 10,
-            forall|k: int| 0 <= k < i ==> is_digit(#[trigger] b@[k]),
-            value == capped(decimal(b@.take(i as int))),
-        decreases b@.len() - i,
-    {
-        if b[i] < b'0' || b[i] > b'9' {
-            proof {
-                assert(!is_digit(b@[i as int]));
-            }
-            return None;
-        }
-        proof {
-            assert(b@.take(i + 1) =~= b@.take(i as int).push(b@[i as int]));
-            opentide_spec::lemma_decimal_push(b@.take(i as int), b@[i as int]);
-        }
-        let digit = i128::from(b[i] - b'0');
-        value = if value > EPOCH_MS_CAP / 10 || value * 10 + digit > EPOCH_MS_CAP {
-            EPOCH_MS_CAP
-        } else {
-            value * 10 + digit
-        };
-        i += 1;
-    }
-    proof {
-        assert(b@.take(b@.len() as int) =~= b@);
-    }
-    Some(value)
-}
-
-/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's
-/// `days_from_civil`), as the reference checker computes it, for the
-/// fields a datetime writes: four digits of year, two of month and day.
-///
-/// Proved (#2646): `hinnant`, with every division of a non-negative number
-/// (the year is shifted by one era, 400 years); for a month 1 to 12 it is
-/// `civil_days`, the plain count of days since 1970.
-fn days_from_civil(y: u32, m: u32, d: u32) -> (r: i64)
-    requires
-        y < 10_000,
-        m < 100,
-        d < 100,
-    ensures
-        r == hinnant(y as int, m as int, d as int),
-        1 <= m <= 12 ==> r == civil_days(y as int, m as int, d as int),
-        -800_000 <= r <= 4_000_000,
-{
-    // One era later, so the year is never negative (`y - 1` of year 0).
-    let shifted = if m <= 2 {
-        y + 399
-    } else {
-        y + 400
-    };
-    let era = shifted / 400;
-    let yoe = shifted % 400;
-    let month = if m > 2 {
-        m - 3
-    } else {
-        m + 9
-    };
-    let doy = (153 * month + 2) / 5 + d;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    proof {
-        let yy = if m <= 2 {
-            y - 1
-        } else {
-            y as int
-        };
-        assert(era == yy / 400 + 1);
-        assert(yoe == yy - (yy / 400) * 400);
-        if 1 <= m <= 12 {
-            lemma_hinnant_civil(y as int, m as int, d as int);
-        }
-    }
-    i64::from(era) * 146_097 + i64::from(doe) - 146_097 - 1 - 719_468
-}
-
-/// A `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` datetime as epoch milliseconds
-/// (no zone is UTC), or `None` when `text` is not one.
-///
-/// Proved (#2646): `Some` exactly for a `datetime_shape` (which guards every
-/// index read), and then `datetime_value`: for a month 1 to 12, the UTC
-/// instant with the days counted plainly and the zone taken off once:
-/// strictly increasing in a real reading within a zone
-/// (`lemma_datetime_increasing`). No step overflows.
-fn datetime_ms(text: &str) -> (r: Option<i128>)
-    ensures
-        r is Some <==> datetime_shape(text.spec_bytes()),
-        r matches Some(ms) ==> ms == datetime_value(text.spec_bytes()),
-        r matches Some(ms) ==> 1 <= number(text.spec_bytes(), 5, 7) <= 12 ==> ms == utc_ms(
-            (
-                number(text.spec_bytes(), 0, 4),
-                number(text.spec_bytes(), 5, 7),
-                number(text.spec_bytes(), 8, 10),
-                number(text.spec_bytes(), 11, 13),
-                number(text.spec_bytes(), 14, 16),
-                number(text.spec_bytes(), 17, 19),
-                millis(text.spec_bytes()),
-            ),
-        ) - offset_minutes(text.spec_bytes()) * 60_000,
-{
-    if !is_datetime(text) {
-        return None;
-    }
-    let bytes = text.as_bytes();
-    let (year, month, day) = (
-        number_at(bytes, 0, 4),
-        number_at(bytes, 5, 7),
-        number_at(bytes, 8, 10),
-    );
-    let hh = i64::from(number_at(bytes, 11, 13));
-    let mi = i64::from(number_at(bytes, 14, 16));
-    let ss = i64::from(number_at(bytes, 17, 19));
-    let mut zone = 19;
-    let mut millis: i64 = 0;
-    if zone < bytes.len() && bytes[zone] == b'.' {
-        let end = run_end_at(bytes, 20);
-        let scale = if end - 20 == 1 {
-            100
-        } else if end - 20 == 2 {
-            10
-        } else {
-            1
-        };
-        millis = i64::from(number_at(bytes, 20, end)) * scale;
-        zone = end;
-    }
-    let offset: i64 = if zone < bytes.len() && (bytes[zone] == b'+' || bytes[zone] == b'-') {
-        let minutes = i64::from(number_at(bytes, zone + 1, zone + 3)) * 60 + i64::from(
-            number_at(bytes, zone + 4, zone + 6),
-        );
-        if bytes[zone] == b'-' {
-            -minutes
-        } else {
-            minutes
-        }
-    } else {
-        0
-    };
-    let days = days_from_civil(year, month, day);
-    Some(i128::from(((((days * 24 + hh) * 60 + mi - offset) * 60) + ss) * 1000 + millis))
 }
 
 } // verus!

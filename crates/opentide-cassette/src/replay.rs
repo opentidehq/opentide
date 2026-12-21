@@ -1099,7 +1099,6 @@ verus! {
 // Position `p` of the cassette's cycle is interaction `p % len`. The replay follows every
 // alignment at once: the set of interactions the requests so far can have landed on, at most
 // `len` of them, so a request is never tied to one guess about an optional interaction.
-
 /// The cassette's interactions, opaque: the proof reads them only through the adapters.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
@@ -1126,10 +1125,10 @@ pub uninterp spec fn same_spec(
 pub uninterp spec fn optional_spec(interactions: Seq<Interaction>, k: int) -> bool;
 
 /// `same_spec` of a recording and the requests sent, as the relation the alignment reads.
-pub open spec fn same_of(
-    interactions: Seq<Interaction>,
-    actual: Seq<cassette::Request>,
-) -> spec_fn(int, int) -> bool {
+pub open spec fn same_of(interactions: Seq<Interaction>, actual: Seq<cassette::Request>) -> spec_fn(
+    int,
+    int,
+) -> bool {
     |i: int, k: int| same_spec(interactions, actual, i, k)
 }
 
@@ -1300,7 +1299,8 @@ pub open spec fn source(last: Seq<bool>, fresh: bool, k: int) -> bool {
 
 /// The next request, which is the interactions `row` flags, can land on interaction `c`.
 pub open spec fn hit(opt: Seq<bool>, row: Seq<bool>, last: Seq<bool>, fresh: bool, c: int) -> bool {
-    exists|k: int| 0 <= k < opt.len() && #[trigger] source(last, fresh, k) && lands_from(opt, row, k, c)
+    exists|k: int|
+        0 <= k < opt.len() && #[trigger] source(last, fresh, k) && lands_from(opt, row, k, c)
 }
 
 /// `last` and `fresh` are what requests `0..i` can have landed on: nothing (`fresh`, no request
@@ -1516,8 +1516,8 @@ proof fn lemma_source(
         0 <= k < len,
         state(len, same, optional, i, last, fresh),
     ensures
-        source(last, fresh, k) == exists|s: int|
-            #[trigger] starts(len, same, optional, i, s) && s % len == k,
+        source(last, fresh, k) == exists|s: int| #[trigger]
+            starts(len, same, optional, i, s) && s % len == k,
 {
     if i == 0 {
         if k == 0 {
@@ -1578,7 +1578,8 @@ proof fn lemma_step(
         let pos: Seq<int> = if i == 0 {
             Seq::empty()
         } else {
-            choose|pos: Seq<int>| #[trigger] landed(len, same, optional, i, pos) && pos[i - 1] == s - 1
+            choose|pos: Seq<int>| #[trigger]
+                landed(len, same, optional, i, pos) && pos[i - 1] == s - 1
         };
         assert(landed(len, same, optional, i, pos));
         assert(start_of(pos, i) == s);
@@ -1598,8 +1599,8 @@ proof fn lemma_step(
     }
     if class_landed(len, same, optional, i + 1, c) {
         let q = choose|q: int| #[trigger] landed_at(len, same, optional, i + 1, q) && q % len == c;
-        let pos = choose|pos: Seq<int>|
-            #[trigger] landed(len, same, optional, i + 1, pos) && pos[i] == q;
+        let pos = choose|pos: Seq<int>| #[trigger]
+            landed(len, same, optional, i + 1, pos) && pos[i] == q;
         let s = start_of(pos, i);
         lemma_take(len, same, optional, i + 1, pos, i);
         lemma_start_nonneg(len, same, optional, i + 1, pos, i);
@@ -1637,7 +1638,9 @@ proof fn lemma_final(len: int, optional: spec_fn(int) -> bool, s: int)
         0 < len,
         0 < s,
     ensures
-        (forall|p: int| s <= p < pass_end(len, s) ==> #[trigger] optional(p % len)) == (forall|j: int|
+        (forall|p: int| s <= p < pass_end(len, s) ==> #[trigger] optional(p % len)) == (forall|
+            j: int,
+        |
             due(len, false, s % len) <= j < len ==> #[trigger] optional(j)),
 {
     let x = s - 1;
@@ -1679,7 +1682,9 @@ proof fn lemma_final(len: int, optional: spec_fn(int) -> bool, s: int)
         assert(s % len == 0);
     }
     if forall|p: int| s <= p < pass_end(len, s) ==> #[trigger] optional(p % len) {
-        assert forall|j: int| due(len, false, s % len) <= j < len implies #[trigger] optional(j) by {
+        assert forall|j: int| due(len, false, s % len) <= j < len implies #[trigger] optional(
+            j,
+        ) by {
             let p = len * a + j;
             assert((len * a + j) % len == j);
             assert(p % len == j);
@@ -1751,20 +1756,24 @@ proof fn lemma_accepts(
         let pos: Seq<int> = if n == 0 {
             Seq::empty()
         } else {
-            choose|pos: Seq<int>| #[trigger] landed(len, same, optional, n, pos) && pos[n - 1] == s - 1
+            choose|pos: Seq<int>| #[trigger]
+                landed(len, same, optional, n, pos) && pos[n - 1] == s - 1
         };
         assert(landed(len, same, optional, n, pos));
         assert(start_of(pos, n) == s);
         if n == 0 {
-            assert forall|p: int| s <= p < pass_end(len, s) implies #[trigger] optional(p % len) by {
+            assert forall|p: int| s <= p < pass_end(len, s) implies #[trigger] optional(
+                p % len,
+            ) by {
                 lemma_small_mod(p as nat, len as nat);
                 assert(opt[p]);
             }
         } else {
             lemma_start_nonneg(len, same, optional, n, pos, n - 1);
             lemma_final(len, optional, s);
-            assert forall|j: int|
-                due(len, false, s % len) <= j < len implies #[trigger] optional(j) by {
+            assert forall|j: int| due(len, false, s % len) <= j < len implies #[trigger] optional(
+                j,
+            ) by {
                 assert(opt[j]);
             }
         }

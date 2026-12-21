@@ -283,7 +283,6 @@ pub open spec fn kind_of(byte: u8) -> Option<Kind> {
 #[verifier::external_type_specification]
 pub struct ExDatasetError(DatasetError);
 
-
 /// The four bytes `b`, little endian.
 pub open spec fn le32(b0: u8, b1: u8, b2: u8, b3: u8) -> u32 {
     (b0 as int + 256 * b1 as int + 65536 * b2 as int + 16_777_216 * b3 as int) as u32

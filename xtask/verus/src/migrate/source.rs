@@ -83,7 +83,10 @@ impl<'a> Source<'a> {
     }
 
     fn note(&self, span: Span, found: &mut Option<Range<usize>>) {
-        if let Some(range) = self.span(span) {
+        // A synthesized token's span is empty at the start of the file.
+        if let Some(range) = self.span(span)
+            && !range.is_empty()
+        {
             *found = Some(match found.take() {
                 Some(old) => old.start.min(range.start)..old.end.max(range.end),
                 None => range,
@@ -122,6 +125,47 @@ impl<'a> Source<'a> {
             .chars()
             .all(|c| c == ' ' || c == '\t')
     }
+}
+
+/// The edits that take some items out of a comma-separated list (the
+/// parameters of a signature, the arguments of a call, the fields of a
+/// literal): `items` are the ranges of all the list's items, `remove` says
+/// which go, `open_end` and `close_start` bound the list's interior. `None`
+/// when a comment would go with them.
+pub fn remove_list_items(
+    src: &Source<'_>,
+    items: &[Range<usize>],
+    remove: &[bool],
+    open_end: usize,
+    close_start: usize,
+) -> Option<Vec<Edit>> {
+    let count = items.len();
+    let keep_from = (0..count)
+        .rev()
+        .find(|&at| !remove[at])
+        .map_or(0, |at| at + 1);
+    let mut edits = Vec::new();
+    let mut gone: Vec<Range<usize>> = Vec::new();
+    for at in 0..keep_from {
+        if remove[at] {
+            gone.push(items[at].start..items[at + 1].start);
+        }
+    }
+    if keep_from < count {
+        if keep_from == 0 {
+            gone.push(open_end..close_start);
+        } else {
+            gone.push(items[keep_from - 1].end..items[count - 1].end);
+        }
+    }
+    for range in gone {
+        let text = src.slice(&range);
+        if text.contains("//") || text.contains("/*") {
+            return None;
+        }
+        edits.push(Edit::replace(range, ""));
+    }
+    Some(edits)
 }
 
 /// One rewrite: the bytes of `range` become `text`.

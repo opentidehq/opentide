@@ -9,6 +9,56 @@
 
 use vstd::prelude::*;
 
+/// A positive count (one ASCII digit or more, the first not `0`): its value
+/// saturated at `u64::MAX`, and whether it fits in a `u64`. `None` for any
+/// other bytes.
+#[verus_spec(r =>
+    ensures
+        r == (if positive_digits(digits@) {
+            Some((saturated(decimal(digits@) as int), decimal(digits@) <= u64::MAX))
+        } else {
+            None
+        }),
+)]
+pub fn positive_count(digits: &[u8]) -> Option<(u64, bool)> {
+    if digits.is_empty() || digits[0] == b'0' {
+        return None;
+    }
+    let mut value: u64 = 0;
+    let mut fits = true;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 < digits.len(),
+            digits@[0] != 0x30,
+            0 <= i <= digits.len(),
+            forall|j: int| 0 <= j < i ==> is_digit(#[trigger] digits@[j]),
+            value == saturated(decimal(digits@.take(i as int)) as int),
+            fits == (decimal(digits@.take(i as int)) <= u64::MAX),
+        decreases digits.len() - i,
+    ))]
+    while i < digits.len() {
+        let b = digits[i];
+        let d = match b {
+            b'0'..=b'9' => u64::from(b - b'0'),
+            _ => {
+                proof! { assert(!is_digit(digits@[i as int])); }
+                return None;
+            }
+        };
+        proof! {
+            assert(digits@.take(i + 1).drop_last() == digits@.take(i as int));
+            lemma_digit(decimal(digits@.take(i as int)), d, value, fits);
+        }
+        fits = fits && value <= (u64::MAX - d) / 10;
+        value = value.saturating_mul(10).saturating_add(d);
+        i += 1;
+    }
+    proof! { assert(digits@.take(digits.len() as int) == digits@); }
+    Some((value, fits))
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// Whether `b` is an ASCII digit.
@@ -86,53 +136,6 @@ pub proof fn lemma_scale(n: nat, factor: u64)
                 factor >= 1,
         ;
     }
-}
-
-/// A positive count (one ASCII digit or more, the first not `0`): its value
-/// saturated at `u64::MAX`, and whether it fits in a `u64`. `None` for any
-/// other bytes.
-pub fn positive_count(digits: &[u8]) -> (r: Option<(u64, bool)>)
-    ensures
-        r == (if positive_digits(digits@) {
-            Some((saturated(decimal(digits@) as int), decimal(digits@) <= u64::MAX))
-        } else {
-            None
-        }),
-{
-    if digits.is_empty() || digits[0] == b'0' {
-        return None;
-    }
-    let mut value: u64 = 0;
-    let mut fits = true;
-    let mut i = 0;
-    while i < digits.len()
-        invariant
-            0 < digits.len(),
-            digits@[0] != 0x30,
-            0 <= i <= digits.len(),
-            forall|j: int| 0 <= j < i ==> is_digit(#[trigger] digits@[j]),
-            value == saturated(decimal(digits@.take(i as int)) as int),
-            fits == (decimal(digits@.take(i as int)) <= u64::MAX),
-        decreases digits.len() - i,
-    {
-        let b = digits[i];
-        let d = match b {
-            b'0'..=b'9' => u64::from(b - b'0'),
-            _ => {
-                assert(!is_digit(digits@[i as int]));
-                return None;
-            },
-        };
-        proof {
-            assert(digits@.take(i + 1).drop_last() == digits@.take(i as int));
-            lemma_digit(decimal(digits@.take(i as int)), d, value, fits);
-        }
-        fits = fits && value <= (u64::MAX - d) / 10;
-        value = value.saturating_mul(10).saturating_add(d);
-        i += 1;
-    }
-    assert(digits@.take(digits.len() as int) == digits@);
-    Some((value, fits))
 }
 
 } // verus!

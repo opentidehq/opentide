@@ -87,10 +87,615 @@ use super::html::{copy_range, tags_bytes};
 use super::markdown::{bt_run, exact_run, lemma_bt_run, lemma_close_none, lemma_close_some};
 use vstd::prelude::*;
 
+/// The end of the line that starts at `a`, line feed included.
+#[verus_spec(r =>
+    requires
+        a < bytes.len(),
+    ensures
+        r as int == line_end(bytes@, a as int),
+        a < r <= bytes.len(),
+)]
+fn line_end_pos(bytes: &[u8], a: usize) -> usize {
+    let len = bytes.len();
+    let mut k = a;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            a <= k <= len == bytes@.len(),
+            nl_from(bytes@, a as int) == nl_from(bytes@, k as int),
+        decreases len - k,
+    ))]
+    while k < len && bytes[k] != 10 {
+        k += 1;
+    }
+    proof! {
+        lemma_nl_from(bytes@, a as int);
+    }
+    if k < len { k + 1 } else { len }
+}
+
+/// The number of bytes `c` that `bytes[i..e]` starts with.
+#[verus_spec(r =>
+    requires
+        i <= e <= bytes.len(),
+    ensures
+        r as int == lrun(bytes@, c, i as int, e as int),
+        i + r <= e,
+)]
+fn run_len(bytes: &[u8], c: u8, i: usize, e: usize) -> usize {
+    let mut k = i;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= k <= e <= bytes.len(),
+            lrun(bytes@, c, i as int, e as int) == (k - i) + lrun(bytes@, c, k as int, e as int),
+        decreases e - k,
+    ))]
+    while k < e && bytes[k] == c {
+        k += 1;
+    }
+    k - i
+}
+
+/// A byte `x` stands in `bytes[i..e]`.
+#[verus_spec(r =>
+    requires
+        i <= e <= bytes.len(),
+    ensures
+        r == has_byte(bytes@, x, i as int, e as int),
+)]
+fn find_byte(bytes: &[u8], x: u8, i: usize, e: usize) -> bool {
+    let mut k = i;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= k <= e <= bytes.len(),
+            !has_byte(bytes@, x, i as int, k as int),
+        decreases e - k,
+    ))]
+    while k < e {
+        if bytes[k] == x {
+            return true;
+        }
+        proof! {
+            assert forall|j: int| i <= j < k + 1 implies #[trigger] bytes@[j] != x by {
+                if j < k {
+                    assert(!has_byte(bytes@, x, i as int, k as int));
+                }
+            }
+        }
+        k += 1;
+    }
+    false
+}
+
+/// Spaces and tabs, then only line feeds and carriage returns, make up
+/// `bytes[i..e]` ([`close_tail`]).
+#[verus_spec(r =>
+    requires
+        i <= e <= bytes.len(),
+    ensures
+        r == close_tail(bytes@, i as int, e as int),
+)]
+fn tail_ok(bytes: &[u8], i: usize, e: usize) -> bool {
+    let mut k = i;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= k <= e <= bytes.len(),
+            close_tail(bytes@, i as int, e as int) == close_tail(bytes@, k as int, e as int),
+        decreases e - k,
+    ))]
+    while k < e && (bytes[k] == 32 || bytes[k] == 9) {
+        k += 1;
+    }
+    proof_decl! { let ghost start = k; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start <= k <= e <= bytes.len(),
+            all_nl(bytes@, start as int, k as int),
+            close_tail(bytes@, i as int, e as int) == close_tail(bytes@, start as int, e as int),
+            start == e || !(bytes@[start as int] == 32u8 || bytes@[start as int] == 9u8),
+        decreases e - k,
+    ))]
+    while k < e && (bytes[k] == 10 || bytes[k] == 13) {
+        proof! {
+            assert forall|j: int| start <= j < k + 1 implies #[trigger] bytes@[j] == 10u8
+                || bytes@[j] == 13u8 by {
+                if j < k {
+                    assert(all_nl(bytes@, start as int, k as int));
+                }
+            }
+        }
+        k += 1;
+    }
+    k == e
+}
+
+/// The fence character and the length of its run when the line `bytes[a..b]`
+/// opens a fenced code block ([`fence_open`]).
+#[verus_spec(r =>
+    requires
+        a <= b <= bytes.len(),
+    ensures
+        fence_open(bytes@, a as int, b as int) == match r {
+            Some((c, n)) => Some((c, n as int)),
+            None => None::<(u8, int)>,
+        },
+)]
+pub(crate) fn fence_marker(bytes: &[u8], a: usize, b: usize) -> Option<(u8, usize)> {
+    if b > a && (bytes[a] == b'`' || bytes[a] == b'~') {
+        let c = bytes[a];
+        let r = run_len(bytes, c, a, b);
+        if r >= 3 && !(c == b'`' && find_byte(bytes, b'`', a + r, b)) {
+            Some((c, r))
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// Whether the line `bytes[a..b]` closes the fence of `n` bytes `c`
+/// ([`fence_close`]).
+#[expect(
+    clippy::many_single_char_names,
+    reason = "the positions of a line: start, end, bytes"
+)]
+#[verus_spec(r =>
+    requires
+        a <= b <= bytes.len(),
+    ensures
+        r == fence_close(bytes@, a as int, b as int, c, n as int),
+)]
+pub(crate) fn fence_closes(bytes: &[u8], a: usize, b: usize, c: u8, n: usize) -> bool {
+    let sp = run_len(bytes, 32, a, b);
+    if sp > 3 {
+        return false;
+    }
+    let k = run_len(bytes, c, a + sp, b);
+    k >= n && tail_ok(bytes, a + sp + k, b)
+}
+
+/// The number of ASCII digits `bytes[i..e]` starts with.
+#[verus_spec(r =>
+    requires
+        i <= e <= bytes.len(),
+    ensures
+        r as int == ldig(bytes@, i as int, e as int),
+        i + r <= e,
+)]
+fn digit_len(bytes: &[u8], i: usize, e: usize) -> usize {
+    let mut k = i;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= k <= e <= bytes.len(),
+            ldig(bytes@, i as int, e as int) == (k - i) + ldig(bytes@, k as int, e as int),
+        decreases e - k,
+    ))]
+    while k < e && 48 <= bytes[k] && bytes[k] <= 57 {
+        k += 1;
+    }
+    k - i
+}
+
+/// Whether a renderer could read the line `bytes[a..b]` as opening a fence
+/// with no footnote label ([`lf0`]).
+#[expect(
+    clippy::many_single_char_names,
+    reason = "the positions of a line: start, end, bytes"
+)]
+#[verus_spec(r => requires a <= b <= bytes.len(), ensures r == lf0(bytes@, a as int, b as int))]
+fn looks_like_fence_plain(bytes: &[u8], a: usize, b: usize) -> bool {
+    let mut j = a;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            a <= j <= b <= bytes.len(),
+            lf0(bytes@, a as int, b as int) == lf0(bytes@, j as int, b as int),
+        decreases b - j,
+    ))]
+    while j < b {
+        let c = bytes[j];
+        if c == 32 || c == 9 || c == 62 || c == 45 || c == 42 || c == 43 {
+            j += 1;
+            continue;
+        }
+        let d = digit_len(bytes, j, b);
+        if d > 0 && j + d < b && (bytes[j + d] == 46 || bytes[j + d] == 41) {
+            j = j + d + 1;
+            continue;
+        }
+        return b - j >= 3
+            && bytes[j] == bytes[j + 1]
+            && bytes[j + 1] == bytes[j + 2]
+            && (c == 96 || c == 126);
+    }
+    false
+}
+
+/// Whether some `]:` of `bytes[i..e]` is followed by what a renderer could read
+/// as opening a fence ([`fscan`]).
+#[verus_spec(r => requires i <= e <= bytes.len(), ensures r == fscan(bytes@, i as int, e as int))]
+fn footnote_scan(bytes: &[u8], i: usize, e: usize) -> bool {
+    let mut k = i;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= k <= e <= bytes.len(),
+            fscan(bytes@, i as int, e as int) == fscan(bytes@, k as int, e as int),
+        decreases e - k,
+    ))]
+    while k < e {
+        if bytes[k] == 93
+            && k + 1 < e
+            && bytes[k + 1] == 58
+            && looks_like_fence_plain(bytes, k + 2, e)
+        {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// Whether a renderer could read the line `bytes[a..b]` as opening a fence
+/// from where a footnote label opens on it ([`lf_in`]).
+#[expect(
+    clippy::many_single_char_names,
+    reason = "the positions of a line: start, end, bytes"
+)]
+#[verus_spec(r => requires a <= b <= bytes.len(), ensures r == lf_in(bytes@, a as int, b as int))]
+fn looks_like_fence_in(bytes: &[u8], a: usize, b: usize) -> bool {
+    let mut j = a;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            a <= j <= b <= bytes.len(),
+            lf_in(bytes@, a as int, b as int) == lf_in(bytes@, j as int, b as int),
+        decreases b - j,
+    ))]
+    while j < b {
+        let c = bytes[j];
+        if c == 32 || c == 9 || c == 62 || c == 45 || c == 42 || c == 43 {
+            j += 1;
+            continue;
+        }
+        if c == 91 && j + 1 < b && bytes[j + 1] == 94 {
+            return footnote_scan(bytes, j + 2, b);
+        }
+        let d = digit_len(bytes, j, b);
+        if d > 0 && j + d < b && (bytes[j + d] == 46 || bytes[j + d] == 41) {
+            j = j + d + 1;
+            continue;
+        }
+        return b - j >= 3
+            && bytes[j] == bytes[j + 1]
+            && bytes[j + 1] == bytes[j + 2]
+            && (c == 96 || c == 126);
+    }
+    false
+}
+
+/// Whether a renderer could read the line `bytes[a..b]` as opening a fence
+/// ([`lf`]).
+#[verus_spec(r => requires a <= b <= bytes.len(), ensures r == lf(bytes@, a as int, b as int))]
+pub(crate) fn looks_like_fence(bytes: &[u8], a: usize, b: usize) -> bool {
+    looks_like_fence_in(bytes, a, b) || footnote_scan(bytes, a, b)
+}
+
+/// A backslash stands just before a backtick in `bytes[i..e]`.
+#[verus_spec(r =>
+    requires
+        i <= e <= bytes.len(),
+    ensures
+        r == has_bstick(bytes@, i as int, e as int),
+)]
+fn find_bstick(bytes: &[u8], i: usize, e: usize) -> bool {
+    let mut k = i;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= k <= e <= bytes.len(),
+            !has_bstick(bytes@, i as int, k as int + 1),
+        decreases e - k,
+    ))]
+    while e - k > 1 {
+        if bytes[k] == 92 && bytes[k + 1] == 96 {
+            return true;
+        }
+        proof! {
+            assert forall|j: int| i <= j && j + 1 < k + 2 implies !(#[trigger] bytes@[j] == 92u8
+                && bytes@[j + 1] == 96u8) by {
+                if j + 1 < k + 1 {
+                    assert(!has_bstick(bytes@, i as int, k as int + 1));
+                }
+            }
+        }
+        k += 1;
+    }
+    false
+}
+
+/// The lengths of the maximal backtick runs of `bytes`.
+#[verus_spec(r => ensures ints(r@) == bruns(bytes@, 0, bytes@.len() as int))]
+fn backtick_runs(bytes: &[u8]) -> Vec<usize> {
+    let len = bytes.len();
+    let mut runs: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= len == bytes@.len(),
+            ints(runs@) + bruns(bytes@, i as int, len as int)
+                == bruns(bytes@, 0, len as int),
+        decreases len - i,
+    ))]
+    while i < len {
+        proof_decl! { let ghost old_runs = ints(runs@); }
+        if bytes[i] == b'`' {
+            let r = run_len(bytes, b'`', i, len);
+            proof! {
+                lemma_lrun(bytes@, 96u8, i as int, len as int);
+            }
+            runs.push(r);
+            proof! {
+                assert(ints(runs@) =~= old_runs.push(r as int));
+                assert(old_runs.push(r as int) + bruns(bytes@, (i + r) as int, len as int) =~= old_runs + (seq![r as int] + bruns(bytes@, (i + r) as int, len as int)));
+            }
+            i += r;
+        } else {
+            i += 1;
+        }
+    }
+    proof! {
+        assert(bruns(bytes@, len as int, len as int) == Seq::<int>::empty());
+        assert(ints(runs@) + Seq::<int>::empty() =~= ints(runs@));
+    }
+    runs
+}
+
+/// A length stands among the open runs.
+#[verus_spec(b => ensures b == open_has(ints(open@), r as int))]
+fn contains_run(open: &[usize], r: usize) -> bool {
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= open.len(),
+            forall|j: int| 0 <= j < k ==> (#[trigger] open@[j]) != r,
+        decreases open.len() - k,
+    ))]
+    while k < open.len() {
+        if open[k] == r {
+            proof! {
+                assert(ints(open@)[k as int] == r as int);
+            }
+            return true;
+        }
+        k += 1;
+    }
+    proof! {
+        assert forall|j: int| 0 <= j < ints(open@).len() implies #[trigger] ints(open@)[j] != r as int by {
+            assert(open@[j] != r);
+        }
+    }
+    false
+}
+
+/// Some run of the line is open.
+#[verus_spec(b => ensures b == any_open(ints(runs@), ints(open@)))]
+fn any_run_open(runs: &[usize], open: &[usize]) -> bool {
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= runs.len(),
+            forall|j: int| 0 <= j < k ==> !open_has(
+                ints(open@),
+                #[trigger] ints(runs@)[j],
+            ),
+        decreases runs.len() - k,
+    ))]
+    while k < runs.len() {
+        if contains_run(open, runs[k]) {
+            proof! {
+                assert(ints(runs@)[k as int] == runs@[k as int] as int);
+            }
+            return true;
+        }
+        proof! {
+            assert forall|j: int| 0 <= j < k + 1 implies !open_has(
+                ints(open@),
+                #[trigger] ints(runs@)[j],
+            ) by {
+                if j == k {
+                    assert(ints(runs@)[j] == runs@[j] as int);
+                }
+            }
+        }
+        k += 1;
+    }
+    false
+}
+
+/// Appends `src` to `out`.
+#[verus_spec(ensures final(out)@ == old(out)@ + src@)]
+fn push_all(out: &mut Vec<u8>, src: &[u8]) {
+    proof_decl! { let ghost start = out@; }
+    let mut m = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            m <= src.len(),
+            out@ == start + src@.subrange(0, m as int),
+        decreases src.len() - m,
+    ))]
+    while m < src.len() {
+        out.push(src[m]);
+        proof! {
+            assert(src@.subrange(0, (m + 1) as int) =~= src@.subrange(0, m as int).push(src[m as int]));
+        }
+        m += 1;
+    }
+    proof! { assert(src@.subrange(0, src.len() as int) =~= src@); }
+}
+
+/// Appends each of `more` to `open`.
+#[verus_spec(ensures ints(final(open)@) == ints(old(open)@) + ints(more@))]
+fn push_runs(open: &mut Vec<usize>, more: &[usize]) {
+    proof_decl! { let ghost start = ints(open@); }
+    let mut m = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            m <= more.len(),
+            ints(open@) == start + ints(more@).subrange(0, m as int),
+        decreases more.len() - m,
+    ))]
+    while m < more.len() {
+        proof_decl! { let ghost before = ints(open@); }
+        open.push(more[m]);
+        proof! {
+            let mm = ints(more@);
+            assert(ints(open@) =~= before.push(more@[m as int] as int));
+            assert(mm[m as int] == more@[m as int] as int);
+            assert(mm.subrange(0, (m + 1) as int) =~= mm.subrange(0, m as int).push(mm[m as int]));
+            assert(ints(open@) =~= start + mm.subrange(0, (m + 1) as int));
+        }
+        m += 1;
+    }
+    proof! { assert(ints(more@).subrange(0, more.len() as int) =~= ints(more@)); }
+}
+
+/// Appends each run of `runs` and one shorter to `open`.
+#[verus_spec(ensures ints(final(open)@) == ints(old(open)@) + dbl(ints(runs@)))]
+fn push_doubled(open: &mut Vec<usize>, runs: &[usize]) {
+    proof_decl! { let ghost start = ints(open@); }
+    let mut m = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            m <= runs.len(),
+            ints(open@) == start + dbl(ints(runs@).subrange(0, m as int)),
+        decreases runs.len() - m,
+    ))]
+    while m < runs.len() {
+        let r = runs[m];
+        proof_decl! { let ghost before = ints(open@); }
+        open.push(r);
+        let r1 = if r > 0 { r - 1 } else { 0 };
+        open.push(r1);
+        proof! {
+            let mm = ints(runs@);
+            let t = mm.subrange(0, (m + 1) as int);
+            assert(t.drop_last() =~= mm.subrange(0, m as int));
+            assert(mm[m as int] == r as int);
+            assert(t[t.len() - 1] == r as int);
+            assert(ints(open@) =~= before.push(r as int).push(r1 as int));
+            assert(dbl(t) == dbl(mm.subrange(0, m as int)) + seq![r as int, r1 as int]);
+            assert(before.push(r as int).push(r1 as int) =~= before + seq![r as int, r1 as int]);
+            assert(ints(open@) =~= start + dbl(t));
+        }
+        m += 1;
+    }
+    proof! { assert(ints(runs@).subrange(0, runs.len() as int) =~= ints(runs@)); }
+}
+
+/// `escape_html`'s work on a document's bytes (no lone carriage return): what
+/// it writes. Proved: the bytes are `eh` of the document, and every line
+/// outside a fence reads with no tag-opening `<` (`blk_free`).
+#[verus_spec(r =>
+    ensures
+        r@ == eh(bytes@, 0, None, false, Seq::empty()),
+        blk_free(bytes@, 0, None, false, Seq::empty()),
+        bfo(r@, None, false),
+        lt_free(true, edt(bytes@, 0, None, false, Seq::empty())),
+)]
+pub(crate) fn escape_blocks(bytes: &[u8]) -> Vec<u8> {
+    let len = bytes.len();
+    proof! {
+        lemma_blk_free(bytes@, 0, None, false, Seq::empty());
+        lemma_bfo(bytes@, 0, None, false, Seq::empty());
+        lemma_edt(bytes@, 0, None, false, Seq::empty());
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(len);
+    let mut open: Vec<usize> = Vec::new();
+    proof! {
+        assert(ints(open@) =~= Seq::<int>::empty());
+    }
+    let mut in_fence = false;
+    let mut fence_c: u8 = 0;
+    let mut fence_n: usize = 0;
+    let mut doubt = false;
+    let mut a: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == bytes@.len(),
+            a <= len,
+            out@ + eh(
+                bytes@,
+                a as int,
+                if in_fence {
+                    Some((fence_c, fence_n as int))
+                } else {
+                    None
+                },
+                doubt,
+                ints(open@),
+            ) == eh(bytes@, 0, None, false, Seq::empty()),
+        decreases len - a,
+    ))]
+    while a < len {
+        proof_decl! {
+            let ghost fence = if in_fence {
+                Some((fence_c, fence_n as int))
+            } else {
+                None::<(u8, int)>
+            };
+        }
+        proof_decl! { let ghost ospec = ints(open@); }
+        proof_decl! { let ghost old_out = out@; }
+        let b = line_end_pos(bytes, a);
+        proof_decl! { let ghost bi = b as int; }
+        proof! {
+            lemma_line_end(bytes@, a as int);
+        }
+        if in_fence {
+            copy_range(bytes, a, b, &mut out);
+            if fence_closes(bytes, a, b, fence_c, fence_n) {
+                in_fence = false;
+            }
+        } else {
+            let marker = if doubt {
+                None
+            } else {
+                fence_marker(bytes, a, b)
+            };
+            if let Some((c, n)) = marker {
+                copy_range(bytes, a, b, &mut out);
+                in_fence = true;
+                fence_c = c;
+                fence_n = n;
+            } else {
+                let looks = looks_like_fence(bytes, a, b);
+                doubt = doubt || looks;
+                let line = vstd::slice::slice_subrange(bytes, a, b);
+                let runs = backtick_runs(line);
+                let doubtful_line = find_byte(line, b'|', 0, line.len())
+                    || find_bstick(line, 0, line.len())
+                    || any_run_open(runs.as_slice(), open.as_slice());
+                let (bytes_out, unp) = tags_bytes(line, !doubtful_line);
+                push_all(&mut out, bytes_out.as_slice());
+                if doubtful_line {
+                    push_doubled(&mut open, runs.as_slice());
+                }
+                push_runs(&mut open, unp.as_slice());
+                proof! {
+                    assert(line@ =~= bytes@.subrange(a as int, bi));
+                }
+            }
+        }
+        proof! {
+            assert(out@ =~= old_out + bytes@.subrange(a as int, bi)
+                || out@ =~= old_out + esc_out(bytes@.subrange(a as int, bi), ospec));
+        }
+        a = b;
+    }
+    out
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 // ---- lines ----
-
 /// The index of the first line feed at or after `i`, or the length.
 pub(crate) open spec fn nl_from(s: Seq<u8>, i: int) -> int
     decreases s.len() - i,
@@ -138,7 +743,6 @@ pub(crate) proof fn lemma_line_end(s: Seq<u8>, a: int)
 }
 
 // ---- the fence rules ----
-
 /// The number of bytes `c` that `s[i..e]` starts with.
 pub(crate) open spec fn lrun(s: Seq<u8>, c: u8, i: int, e: int) -> int
     decreases e - i,
@@ -225,11 +829,11 @@ pub(crate) open spec fn lf0(s: Seq<u8>, j: int, e: int) -> bool
 {
     if j >= e {
         false
-    } else if s[j] == 32u8 || s[j] == 9u8 || s[j] == 62u8 || s[j] == 45u8 || s[j] == 42u8
-        || s[j] == 43u8 {
+    } else if s[j] == 32u8 || s[j] == 9u8 || s[j] == 62u8 || s[j] == 45u8 || s[j] == 42u8 || s[j]
+        == 43u8 {
         lf0(s, j + 1, e)
-    } else if ldig(s, j, e) > 0 && j + ldig(s, j, e) < e && (s[j + ldig(s, j, e)] == 46u8
-        || s[j + ldig(s, j, e)] == 41u8) {
+    } else if ldig(s, j, e) > 0 && j + ldig(s, j, e) < e && (s[j + ldig(s, j, e)] == 46u8 || s[j
+        + ldig(s, j, e)] == 41u8) {
         lf0(s, j + ldig(s, j, e) + 1, e)
     } else {
         starts3(s, j, e)
@@ -267,13 +871,13 @@ pub(crate) open spec fn lf_in(s: Seq<u8>, j: int, e: int) -> bool
 {
     if j >= e {
         false
-    } else if s[j] == 32u8 || s[j] == 9u8 || s[j] == 62u8 || s[j] == 45u8 || s[j] == 42u8
-        || s[j] == 43u8 {
+    } else if s[j] == 32u8 || s[j] == 9u8 || s[j] == 62u8 || s[j] == 45u8 || s[j] == 42u8 || s[j]
+        == 43u8 {
         lf_in(s, j + 1, e)
     } else if s[j] == 91u8 && j + 1 < e && s[j + 1] == 94u8 {
         fscan(s, j + 2, e)
-    } else if ldig(s, j, e) > 0 && j + ldig(s, j, e) < e && (s[j + ldig(s, j, e)] == 46u8
-        || s[j + ldig(s, j, e)] == 41u8) {
+    } else if ldig(s, j, e) > 0 && j + ldig(s, j, e) < e && (s[j + ldig(s, j, e)] == 46u8 || s[j
+        + ldig(s, j, e)] == 41u8) {
         lf_in(s, j + ldig(s, j, e) + 1, e)
     } else {
         starts3(s, j, e)
@@ -324,8 +928,8 @@ pub(crate) proof fn lemma_lf_cand(s: Seq<u8>, x: int, e: int)
         lf0(s, x, e) || exists|k: int| x <= k < e && #[trigger] cand(s, k, e),
     decreases e - x,
 {
-    if x < e && (s[x] == 32u8 || s[x] == 9u8 || s[x] == 62u8 || s[x] == 45u8 || s[x] == 42u8
-        || s[x] == 43u8) {
+    if x < e && (s[x] == 32u8 || s[x] == 9u8 || s[x] == 62u8 || s[x] == 45u8 || s[x] == 42u8 || s[x]
+        == 43u8) {
         lemma_lf_cand(s, x + 1, e);
     } else if x < e && s[x] == 91u8 && x + 1 < e && s[x + 1] == 94u8 {
         lemma_fscan_cand(s, x + 2, e);
@@ -349,7 +953,6 @@ pub(crate) proof fn lemma_ldig(s: Seq<u8>, i: int, e: int)
 }
 
 // ---- the lines outside a fence ----
-
 /// The lengths of the maximal backtick runs of `s[i..e]`.
 pub(crate) open spec fn bruns(s: Seq<u8>, i: int, e: int) -> Seq<int>
     decreases e - i,
@@ -409,7 +1012,14 @@ pub(crate) open spec fn dbl(runs: Seq<int>) -> Seq<int>
         Seq::empty()
     } else {
         let r = runs[runs.len() - 1];
-        dbl(runs.drop_last()) + seq![r, if r > 0 { r - 1 } else { 0int }]
+        dbl(runs.drop_last()) + seq![
+            r,
+            if r > 0 {
+                r - 1
+            } else {
+                0int
+            },
+        ]
     }
 }
 
@@ -440,28 +1050,15 @@ pub(crate) open spec fn esc_open(line: Seq<u8>, open: Seq<int>) -> Seq<int> {
 }
 
 // ---- the document ----
-
 #[verifier::decreases_by]
-proof fn eh_dec(
-    s: Seq<u8>,
-    a: int,
-    fence: Option<(u8, int)>,
-    doubt: bool,
-    open: Seq<int>,
-) {
+proof fn eh_dec(s: Seq<u8>, a: int, fence: Option<(u8, int)>, doubt: bool, open: Seq<int>) {
     if a >= 0 && a < s.len() {
         lemma_line_end(s, a);
     }
 }
 
 #[verifier::decreases_by]
-proof fn blk_dec(
-    s: Seq<u8>,
-    a: int,
-    fence: Option<(u8, int)>,
-    doubt: bool,
-    open: Seq<int>,
-) {
+proof fn blk_dec(s: Seq<u8>, a: int, fence: Option<(u8, int)>, doubt: bool, open: Seq<int>) {
     if a >= 0 && a < s.len() {
         lemma_line_end(s, a);
     }
@@ -563,13 +1160,7 @@ pub(crate) open spec fn blk_free(
 
 /// Any document, from any state, has every line outside a fence free of
 /// tag-opening `<`: the per-line proof (`html::lemma_et_free`) at each line.
-proof fn lemma_blk_free(
-    s: Seq<u8>,
-    a: int,
-    fence: Option<(u8, int)>,
-    doubt: bool,
-    open: Seq<int>,
-)
+proof fn lemma_blk_free(s: Seq<u8>, a: int, fence: Option<(u8, int)>, doubt: bool, open: Seq<int>)
     ensures
         blk_free(s, a, fence, doubt, open),
     decreases s.len() - a,
@@ -580,10 +1171,24 @@ proof fn lemma_blk_free(
         let line = s.subrange(a, b);
         match fence {
             Some((c, n)) => {
-                lemma_blk_free(s, b, if fence_close(s, a, b, c, n) { None } else { fence }, doubt, open);
+                lemma_blk_free(
+                    s,
+                    b,
+                    if fence_close(s, a, b, c, n) {
+                        None
+                    } else {
+                        fence
+                    },
+                    doubt,
+                    open,
+                );
             },
             None => {
-                let m = if doubt { None } else { fence_open(s, a, b) };
+                let m = if doubt {
+                    None
+                } else {
+                    fence_open(s, a, b)
+                };
                 if m is Some {
                     lemma_blk_free(s, b, m, doubt, open);
                 } else {
@@ -596,7 +1201,6 @@ proof fn lemma_blk_free(
 }
 
 // ---- the output, read as a document ----
-
 /// `l[i..e]` is written as `o[j..f]`: each byte is copied, or a `<` is written
 /// `&lt;`.
 pub(crate) open spec fn simb(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int) -> bool
@@ -676,15 +1280,7 @@ proof fn lemma_sim_adv(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int, r
 }
 
 /// `k` copied bytes in front of a writing of the rest are a writing.
-proof fn lemma_sim_copy_then(
-    l: Seq<u8>,
-    i: int,
-    e: int,
-    o: Seq<u8>,
-    j: int,
-    f: int,
-    k: int,
-)
+proof fn lemma_sim_copy_then(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int, k: int)
     requires
         wf(l, i, e, o, j, f),
         0 <= k,
@@ -846,15 +1442,7 @@ proof fn lemma_sim_et(spans: bool, x: Seq<u8>, i: int)
                 k,
                 big.len() as int,
             );
-            lemma_sim_copy_then(
-                x,
-                i,
-                x.len() as int,
-                big,
-                0,
-                big.len() as int,
-                k,
-            );
+            lemma_sim_copy_then(x, i, x.len() as int, big, 0, big.len() as int, k);
         }
     }
 }
@@ -972,7 +1560,8 @@ proof fn lemma_ldig_digits(s: Seq<u8>, i: int, e: int)
 {
     if i < e && 48u8 <= s[i] <= 57u8 {
         lemma_ldig_digits(s, i + 1, e);
-        assert forall|t: int| 0 <= t < ldig(s, i, e) implies 48u8 <= #[trigger] s[i + t] <= 57u8 by {
+        assert forall|t: int| 0 <= t < ldig(s, i, e) implies 48u8 <= #[trigger] s[i + t]
+            <= 57u8 by {
             if t > 0 {
                 assert(48u8 <= s[i + 1 + (t - 1)] <= 57u8);
             }
@@ -1064,14 +1653,7 @@ proof fn lemma_sim_num(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
         simb(l, i, e, o, j, f),
     ensures
         num_mark(l, i, e) == num_mark(o, j, f),
-        num_mark(l, i, e) ==> simb(
-            l,
-            i + ldig(l, i, e) + 1,
-            e,
-            o,
-            j + ldig(l, i, e) + 1,
-            f,
-        ),
+        num_mark(l, i, e) ==> simb(l, i + ldig(l, i, e) + 1, e, o, j + ldig(l, i, e) + 1, f),
 {
     lemma_sim_ldig(l, i, e, o, j, f);
     let d = ldig(l, i, e);
@@ -1172,7 +1754,11 @@ proof fn lemma_sim_fscan(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int)
         } else {
             assert(o[j + 1] == 108u8 && o[j + 2] == 116u8 && o[j + 3] == 59u8);
             lemma_sim_fscan(l, i + 1, e, o, j + 4, f);
-            assert(!cand(o, j, f) && !cand(o, j + 1, f) && !cand(o, j + 2, f) && !cand(o, j + 3, f));
+            assert(!cand(o, j, f) && !cand(o, j + 1, f) && !cand(o, j + 2, f) && !cand(
+                o,
+                j + 3,
+                f,
+            ));
             assert(fscan(o, j + 3, f) == fscan(o, j + 4, f));
             assert(fscan(o, j + 2, f) == fscan(o, j + 3, f));
             assert(fscan(o, j + 1, f) == fscan(o, j + 2, f));
@@ -1285,7 +1871,6 @@ proof fn lemma_sim_close(l: Seq<u8>, i: int, e: int, o: Seq<u8>, j: int, f: int,
 }
 
 // ---- the lines of the output ----
-
 proof fn lemma_line_end_props(s: Seq<u8>, a: int)
     requires
         0 <= a < s.len(),
@@ -1388,13 +1973,7 @@ pub(crate) open spec fn fence_ok(fence: Option<(u8, int)>) -> bool {
 /// outside a fence free of tag-opening `<`, and finds the fences the writer
 /// found: the lines are the writer's lines, the fences close where it closed
 /// them.
-proof fn lemma_bfo(
-    s: Seq<u8>,
-    a: int,
-    fence: Option<(u8, int)>,
-    doubt: bool,
-    open: Seq<int>,
-)
+proof fn lemma_bfo(s: Seq<u8>, a: int, fence: Option<(u8, int)>, doubt: bool, open: Seq<int>)
     requires
         fence_ok(fence),
     ensures
@@ -1408,13 +1987,18 @@ proof fn lemma_bfo(
         let line = s.subrange(a, b);
         match fence {
             Some((c, n)) => {
-                let fence2 = if fence_close(s, a, b, c, n) { None } else { fence };
+                let fence2 = if fence_close(s, a, b, c, n) {
+                    None
+                } else {
+                    fence
+                };
                 lemma_bfo(s, b, fence2, doubt, open);
                 let rest = eh(s, b, fence2, doubt, open);
                 if b == s.len() {
                     assert(rest == Seq::<u8>::empty());
                 }
-                assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k] != 10u8 by {
+                assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k]
+                    != 10u8 by {
                     assert(line[k] == s[a + k]);
                 }
                 assert(line[line.len() - 1] == s[b - 1]);
@@ -1424,14 +2008,19 @@ proof fn lemma_bfo(
                 lemma_sim_close(s, a, b, o, 0, line.len() as int, c, n);
             },
             None => {
-                let m = if doubt { None } else { fence_open(s, a, b) };
+                let m = if doubt {
+                    None
+                } else {
+                    fence_open(s, a, b)
+                };
                 if m is Some {
                     lemma_bfo(s, b, m, doubt, open);
                     let rest = eh(s, b, m, doubt, open);
                     if b == s.len() {
                         assert(rest == Seq::<u8>::empty());
                     }
-                    assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k] != 10u8 by {
+                    assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k]
+                        != 10u8 by {
                         assert(line[k] == s[a + k]);
                     }
                     assert(line[line.len() - 1] == s[b - 1]);
@@ -1450,7 +2039,8 @@ proof fn lemma_bfo(
                     // the line is a writing of itself, and what is written has its shape
                     lemma_sim_et(spans, line, 0);
                     assert(line.skip(0) =~= line);
-                    assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k] != 10u8 by {
+                    assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k]
+                        != 10u8 by {
                         assert(line[k] == s[a + k]);
                     }
                     lemma_sim_nl(line, 0, line.len() as int, p, 0, p.len() as int);
@@ -1463,7 +2053,8 @@ proof fn lemma_bfo(
                     lemma_le_piece(p, rest);
                     lemma_et_free(spans, line);
                     let o = p + rest;
-                    assert forall|t: int| 0 <= t < line.len() implies #[trigger] line[0 + t] == s[a + t] by {}
+                    assert forall|t: int| 0 <= t < line.len() implies #[trigger] line[0 + t] == s[a
+                        + t] by {}
                     lemma_sim_cong(
                         line,
                         0,
@@ -1487,7 +2078,6 @@ proof fn lemma_bfo(
 }
 
 // ---- the document, read as one inline text ----
-
 /// The text a renderer reads inline: what `escape_html` writes for every line
 /// outside a fence, one after the other (`eh` with the fenced lines left out).
 /// Read as CommonMark reads inline text (`html::lt_free(true, ..)`: a backslash
@@ -1545,13 +2135,7 @@ pub(crate) open spec fn edt(
 }
 
 #[verifier::decreases_by]
-proof fn edt_dec(
-    s: Seq<u8>,
-    a: int,
-    fence: Option<(u8, int)>,
-    doubt: bool,
-    open: Seq<int>,
-) {
+proof fn edt_dec(s: Seq<u8>, a: int, fence: Option<(u8, int)>, doubt: bool, open: Seq<int>) {
     if a >= 0 && a < s.len() {
         lemma_line_end(s, a);
     }
@@ -1594,7 +2178,14 @@ proof fn lemma_dbl_has(runs: Seq<int>, r: int)
     let pre = dbl(runs.drop_last());
     let k = choose|k: int| 0 <= k < runs.len() && #[trigger] runs[k] == r;
     if k == m {
-        assert(dbl(runs) == pre + seq![q, if q > 0 { q - 1 } else { 0int }]);
+        assert(dbl(runs) == pre + seq![
+            q,
+            if q > 0 {
+                q - 1
+            } else {
+                0int
+            },
+        ]);
         assert(dbl(runs)[pre.len() as int] == r);
         if r > 0 {
             assert(dbl(runs)[pre.len() as int + 1] == r - 1);
@@ -1602,9 +2193,31 @@ proof fn lemma_dbl_has(runs: Seq<int>, r: int)
     } else {
         assert(runs.drop_last()[k] == r);
         lemma_dbl_has(runs.drop_last(), r);
-        lemma_has_cat(pre, seq![q, if q > 0 { q - 1 } else { 0int }], r);
+        lemma_has_cat(
+            pre,
+            seq![
+                q,
+                if q > 0 {
+                    q - 1
+                } else {
+                    0int
+                },
+            ],
+            r,
+        );
         if r > 0 {
-            lemma_has_cat(pre, seq![q, if q > 0 { q - 1 } else { 0int }], r - 1);
+            lemma_has_cat(
+                pre,
+                seq![
+                    q,
+                    if q > 0 {
+                        q - 1
+                    } else {
+                        0int
+                    },
+                ],
+                r - 1,
+            );
         }
     }
 }
@@ -1646,8 +2259,7 @@ proof fn lemma_bruns_has(y: Seq<u8>, i: int, a: int)
 /// A position a token can start at inside a run of backticks: at the start of
 /// the run, or just after its first backtick when a backslash stands before it.
 pub(crate) open spec fn elig(y: Seq<u8>, k: int) -> bool {
-    0 <= k < y.len() && y[k] == 96u8 && (k == 0 || y[k - 1] != 96u8 || (k >= 2 && y[k - 2]
-        == 92u8))
+    0 <= k < y.len() && y[k] == 96u8 && (k == 0 || y[k - 1] != 96u8 || (k >= 2 && y[k - 2] == 92u8))
 }
 
 /// The run read at such a position has the length of a maximal run, or one
@@ -1867,11 +2479,7 @@ proof fn lemma_line_doc(line: Seq<u8>, op: Seq<int>, rest: Seq<u8>)
     assert forall|n: int| open_has(op, n) implies open_has(op2, n) by {
         if dbt {
             lemma_has_cat(op, dbl(bruns(line, 0, line.len() as int)), n);
-            lemma_has_cat(
-                op + dbl(bruns(line, 0, line.len() as int)),
-                unpaired(false, line),
-                n,
-            );
+            lemma_has_cat(op + dbl(bruns(line, 0, line.len() as int)), unpaired(false, line), n);
         } else {
             lemma_has_cat(op, unpaired(true, line), n);
         }
@@ -1905,8 +2513,12 @@ proof fn lemma_line_doc(line: Seq<u8>, op: Seq<int>, rest: Seq<u8>)
                     assert(none_at(x, 0, n) == none_at(line, 0, n));
                     if close_end(line, 0, 0, n) is Some {
                         lemma_close_in_bruns(line, n);
-                        let j = choose|j: int| 0 <= j < bruns(line, 0, line.len() as int).len()
-                            && #[trigger] bruns(line, 0, line.len() as int)[j] == n;
+                        let j = choose|j: int|
+                            0 <= j < bruns(line, 0, line.len() as int).len() && #[trigger] bruns(
+                                line,
+                                0,
+                                line.len() as int,
+                            )[j] == n;
                         assert(open_has(op, bruns(line, 0, line.len() as int)[j]));
                         assert(any_open(bruns(line, 0, line.len() as int), op));
                     }
@@ -1956,13 +2568,7 @@ proof fn lemma_line_doc(line: Seq<u8>, op: Seq<int>, rest: Seq<u8>)
 
 /// The document `escape_html` writes, read as one inline text, has no
 /// tag-opening `<` outside a code span, from any state.
-proof fn lemma_edt(
-    s: Seq<u8>,
-    a: int,
-    fence: Option<(u8, int)>,
-    doubt: bool,
-    open: Seq<int>,
-)
+proof fn lemma_edt(s: Seq<u8>, a: int, fence: Option<(u8, int)>, doubt: bool, open: Seq<int>)
     ensures
         doc_ok(edt(s, a, fence, doubt, open), open),
     decreases s.len() - a,
@@ -1974,10 +2580,24 @@ proof fn lemma_edt(
         let line = s.subrange(a, b);
         match fence {
             Some((c, n)) => {
-                lemma_edt(s, b, if fence_close(s, a, b, c, n) { None } else { fence }, doubt, open);
+                lemma_edt(
+                    s,
+                    b,
+                    if fence_close(s, a, b, c, n) {
+                        None
+                    } else {
+                        fence
+                    },
+                    doubt,
+                    open,
+                );
             },
             None => {
-                let m = if doubt { None } else { fence_open(s, a, b) };
+                let m = if doubt {
+                    None
+                } else {
+                    fence_open(s, a, b)
+                };
                 if m is Some {
                     lemma_edt(s, b, m, doubt, open);
                 } else {
@@ -1988,7 +2608,8 @@ proof fn lemma_edt(
                     if b == s.len() {
                         assert(rest == Seq::<u8>::empty());
                     }
-                    assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k] != 10u8 by {
+                    assert forall|k: int| 0 <= k < line.len() - 1 implies #[trigger] line[k]
+                        != 10u8 by {
                         assert(line[k] == s[a + k]);
                     }
                     assert(line[line.len() - 1] == s[b - 1]);
@@ -2000,606 +2621,9 @@ proof fn lemma_edt(
 }
 
 // ---- the code ----
-
 /// The lengths a vector of `usize` holds, as integers.
 pub(crate) open spec fn ints(v: Seq<usize>) -> Seq<int> {
     v.map_values(|x: usize| x as int)
-}
-
-
-/// The end of the line that starts at `a`, line feed included.
-fn line_end_pos(bytes: &[u8], a: usize) -> (r: usize)
-    requires
-        a < bytes.len(),
-    ensures
-        r as int == line_end(bytes@, a as int),
-        a < r <= bytes.len(),
-{
-    let len = bytes.len();
-    let mut k = a;
-    while k < len && bytes[k] != 10
-        invariant
-            a <= k <= len == bytes@.len(),
-            nl_from(bytes@, a as int) == nl_from(bytes@, k as int),
-        decreases len - k,
-    {
-        k += 1;
-    }
-    proof {
-        lemma_nl_from(bytes@, a as int);
-    }
-    if k < len {
-        k + 1
-    } else {
-        len
-    }
-}
-
-/// The number of bytes `c` that `bytes[i..e]` starts with.
-fn run_len(bytes: &[u8], c: u8, i: usize, e: usize) -> (r: usize)
-    requires
-        i <= e <= bytes.len(),
-    ensures
-        r as int == lrun(bytes@, c, i as int, e as int),
-        i + r <= e,
-{
-    let mut k = i;
-    while k < e && bytes[k] == c
-        invariant
-            i <= k <= e <= bytes.len(),
-            lrun(bytes@, c, i as int, e as int) == (k - i) + lrun(bytes@, c, k as int, e as int),
-        decreases e - k,
-    {
-        k += 1;
-    }
-    k - i
-}
-
-/// A byte `x` stands in `bytes[i..e]`.
-fn find_byte(bytes: &[u8], x: u8, i: usize, e: usize) -> (r: bool)
-    requires
-        i <= e <= bytes.len(),
-    ensures
-        r == has_byte(bytes@, x, i as int, e as int),
-{
-    let mut k = i;
-    while k < e
-        invariant
-            i <= k <= e <= bytes.len(),
-            !has_byte(bytes@, x, i as int, k as int),
-        decreases e - k,
-    {
-        if bytes[k] == x {
-            return true;
-        }
-        proof {
-            assert forall|j: int| i <= j < k + 1 implies #[trigger] bytes@[j] != x by {
-                if j < k {
-                    assert(!has_byte(bytes@, x, i as int, k as int));
-                }
-            }
-        }
-        k += 1;
-    }
-    false
-}
-
-/// Spaces and tabs, then only line feeds and carriage returns, make up
-/// `bytes[i..e]` ([`close_tail`]).
-fn tail_ok(bytes: &[u8], i: usize, e: usize) -> (r: bool)
-    requires
-        i <= e <= bytes.len(),
-    ensures
-        r == close_tail(bytes@, i as int, e as int),
-{
-    let mut k = i;
-    while k < e && (bytes[k] == 32 || bytes[k] == 9)
-        invariant
-            i <= k <= e <= bytes.len(),
-            close_tail(bytes@, i as int, e as int) == close_tail(bytes@, k as int, e as int),
-        decreases e - k,
-    {
-        k += 1;
-    }
-    let ghost start = k;
-    while k < e && (bytes[k] == 10 || bytes[k] == 13)
-        invariant
-            start <= k <= e <= bytes.len(),
-            all_nl(bytes@, start as int, k as int),
-            close_tail(bytes@, i as int, e as int) == close_tail(bytes@, start as int, e as int),
-            start == e || !(bytes@[start as int] == 32u8 || bytes@[start as int] == 9u8),
-        decreases e - k,
-    {
-        proof {
-            assert forall|j: int| start <= j < k + 1 implies #[trigger] bytes@[j] == 10u8
-                || bytes@[j] == 13u8 by {
-                if j < k {
-                    assert(all_nl(bytes@, start as int, k as int));
-                }
-            }
-        }
-        k += 1;
-    }
-    k == e
-}
-
-/// The fence character and the length of its run when the line `bytes[a..b]`
-/// opens a fenced code block ([`fence_open`]).
-pub(crate) fn fence_marker(bytes: &[u8], a: usize, b: usize) -> (r: Option<(u8, usize)>)
-    requires
-        a <= b <= bytes.len(),
-    ensures
-        fence_open(bytes@, a as int, b as int) == match r {
-            Some((c, n)) => Some((c, n as int)),
-            None => None::<(u8, int)>,
-        },
-{
-    if b > a && (bytes[a] == b'`' || bytes[a] == b'~') {
-        let c = bytes[a];
-        let r = run_len(bytes, c, a, b);
-        if r >= 3 && !(c == b'`' && find_byte(bytes, b'`', a + r, b)) {
-            Some((c, r))
-        } else {
-            None
-        }
-    } else {
-        None
-    }
-}
-
-/// Whether the line `bytes[a..b]` closes the fence of `n` bytes `c`
-/// ([`fence_close`]).
-#[expect(clippy::many_single_char_names, reason = "the positions of a line: start, end, bytes")]
-pub(crate) fn fence_closes(bytes: &[u8], a: usize, b: usize, c: u8, n: usize) -> (r: bool)
-    requires
-        a <= b <= bytes.len(),
-    ensures
-        r == fence_close(bytes@, a as int, b as int, c, n as int),
-{
-    let sp = run_len(bytes, 32, a, b);
-    if sp > 3 {
-        return false;
-    }
-    let k = run_len(bytes, c, a + sp, b);
-    k >= n && tail_ok(bytes, a + sp + k, b)
-}
-
-/// The number of ASCII digits `bytes[i..e]` starts with.
-fn digit_len(bytes: &[u8], i: usize, e: usize) -> (r: usize)
-    requires
-        i <= e <= bytes.len(),
-    ensures
-        r as int == ldig(bytes@, i as int, e as int),
-        i + r <= e,
-{
-    let mut k = i;
-    while k < e && 48 <= bytes[k] && bytes[k] <= 57
-        invariant
-            i <= k <= e <= bytes.len(),
-            ldig(bytes@, i as int, e as int) == (k - i) + ldig(bytes@, k as int, e as int),
-        decreases e - k,
-    {
-        k += 1;
-    }
-    k - i
-}
-
-/// Whether a renderer could read the line `bytes[a..b]` as opening a fence
-/// with no footnote label ([`lf0`]).
-#[expect(clippy::many_single_char_names, reason = "the positions of a line: start, end, bytes")]
-fn looks_like_fence_plain(bytes: &[u8], a: usize, b: usize) -> (r: bool)
-    requires
-        a <= b <= bytes.len(),
-    ensures
-        r == lf0(bytes@, a as int, b as int),
-{
-    let mut j = a;
-    while j < b
-        invariant
-            a <= j <= b <= bytes.len(),
-            lf0(bytes@, a as int, b as int) == lf0(bytes@, j as int, b as int),
-        decreases b - j,
-    {
-        let c = bytes[j];
-        if c == 32 || c == 9 || c == 62 || c == 45 || c == 42 || c == 43 {
-            j += 1;
-            continue ;
-        }
-        let d = digit_len(bytes, j, b);
-        if d > 0 && j + d < b && (bytes[j + d] == 46 || bytes[j + d] == 41) {
-            j = j + d + 1;
-            continue ;
-        }
-        return b - j >= 3 && bytes[j] == bytes[j + 1] && bytes[j + 1] == bytes[j + 2] && (c == 96
-            || c == 126);
-    }
-    false
-}
-
-/// Whether some `]:` of `bytes[i..e]` is followed by what a renderer could read
-/// as opening a fence ([`fscan`]).
-fn footnote_scan(bytes: &[u8], i: usize, e: usize) -> (r: bool)
-    requires
-        i <= e <= bytes.len(),
-    ensures
-        r == fscan(bytes@, i as int, e as int),
-{
-    let mut k = i;
-    while k < e
-        invariant
-            i <= k <= e <= bytes.len(),
-            fscan(bytes@, i as int, e as int) == fscan(bytes@, k as int, e as int),
-        decreases e - k,
-    {
-        if bytes[k] == 93 && k + 1 < e && bytes[k + 1] == 58 && looks_like_fence_plain(
-            bytes,
-            k + 2,
-            e,
-        ) {
-            return true;
-        }
-        k += 1;
-    }
-    false
-}
-
-/// Whether a renderer could read the line `bytes[a..b]` as opening a fence
-/// from where a footnote label opens on it ([`lf_in`]).
-#[expect(clippy::many_single_char_names, reason = "the positions of a line: start, end, bytes")]
-fn looks_like_fence_in(bytes: &[u8], a: usize, b: usize) -> (r: bool)
-    requires
-        a <= b <= bytes.len(),
-    ensures
-        r == lf_in(bytes@, a as int, b as int),
-{
-    let mut j = a;
-    while j < b
-        invariant
-            a <= j <= b <= bytes.len(),
-            lf_in(bytes@, a as int, b as int) == lf_in(bytes@, j as int, b as int),
-        decreases b - j,
-    {
-        let c = bytes[j];
-        if c == 32 || c == 9 || c == 62 || c == 45 || c == 42 || c == 43 {
-            j += 1;
-            continue ;
-        }
-        if c == 91 && j + 1 < b && bytes[j + 1] == 94 {
-            return footnote_scan(bytes, j + 2, b);
-        }
-        let d = digit_len(bytes, j, b);
-        if d > 0 && j + d < b && (bytes[j + d] == 46 || bytes[j + d] == 41) {
-            j = j + d + 1;
-            continue ;
-        }
-        return b - j >= 3 && bytes[j] == bytes[j + 1] && bytes[j + 1] == bytes[j + 2] && (c == 96
-            || c == 126);
-    }
-    false
-}
-
-/// Whether a renderer could read the line `bytes[a..b]` as opening a fence
-/// ([`lf`]).
-pub(crate) fn looks_like_fence(bytes: &[u8], a: usize, b: usize) -> (r: bool)
-    requires
-        a <= b <= bytes.len(),
-    ensures
-        r == lf(bytes@, a as int, b as int),
-{
-    looks_like_fence_in(bytes, a, b) || footnote_scan(bytes, a, b)
-}
-
-/// A backslash stands just before a backtick in `bytes[i..e]`.
-fn find_bstick(bytes: &[u8], i: usize, e: usize) -> (r: bool)
-    requires
-        i <= e <= bytes.len(),
-    ensures
-        r == has_bstick(bytes@, i as int, e as int),
-{
-    let mut k = i;
-    while e - k > 1
-        invariant
-            i <= k <= e <= bytes.len(),
-            !has_bstick(bytes@, i as int, k as int + 1),
-        decreases e - k,
-    {
-        if bytes[k] == 92 && bytes[k + 1] == 96 {
-            return true;
-        }
-        proof {
-            assert forall|j: int| i <= j && j + 1 < k + 2 implies !(#[trigger] bytes@[j] == 92u8
-                && bytes@[j + 1] == 96u8) by {
-                if j + 1 < k + 1 {
-                    assert(!has_bstick(bytes@, i as int, k as int + 1));
-                }
-            }
-        }
-        k += 1;
-    }
-    false
-}
-
-/// The lengths of the maximal backtick runs of `bytes`.
-fn backtick_runs(bytes: &[u8]) -> (r: Vec<usize>)
-    ensures
-        ints(r@) == bruns(bytes@, 0, bytes@.len() as int),
-{
-    let len = bytes.len();
-    let mut runs: Vec<usize> = Vec::new();
-    let mut i: usize = 0;
-    while i < len
-        invariant
-            i <= len == bytes@.len(),
-            ints(runs@) + bruns(bytes@, i as int, len as int)
-                == bruns(bytes@, 0, len as int),
-        decreases len - i,
-    {
-        let ghost old_runs = ints(runs@);
-        if bytes[i] == b'`' {
-            let r = run_len(bytes, b'`', i, len);
-            proof {
-                lemma_lrun(bytes@, 96u8, i as int, len as int);
-            }
-            runs.push(r);
-            proof {
-                assert(ints(runs@) =~= old_runs.push(r as int));
-                assert(old_runs.push(r as int) + bruns(bytes@, (i + r) as int, len as int) =~= old_runs + (seq![r as int] + bruns(bytes@, (i + r) as int, len as int)));
-            }
-            i += r;
-        } else {
-            i += 1;
-        }
-    }
-    proof {
-        assert(bruns(bytes@, len as int, len as int) == Seq::<int>::empty());
-        assert(ints(runs@) + Seq::<int>::empty() =~= ints(runs@));
-    }
-    runs
-}
-
-/// A length stands among the open runs.
-fn contains_run(open: &[usize], r: usize) -> (b: bool)
-    ensures
-        b == open_has(ints(open@), r as int),
-{
-    let mut k = 0;
-    while k < open.len()
-        invariant
-            k <= open.len(),
-            forall|j: int| 0 <= j < k ==> (#[trigger] open@[j]) != r,
-        decreases open.len() - k,
-    {
-        if open[k] == r {
-            proof {
-                assert(ints(open@)[k as int] == r as int);
-            }
-            return true;
-        }
-        k += 1;
-    }
-    proof {
-        assert forall|j: int| 0 <= j < ints(open@).len() implies #[trigger] ints(open@)[j] != r as int by {
-            assert(open@[j] != r);
-        }
-    }
-    false
-}
-
-/// Some run of the line is open.
-fn any_run_open(runs: &[usize], open: &[usize]) -> (b: bool)
-    ensures
-        b == any_open(ints(runs@), ints(open@)),
-{
-    let mut k = 0;
-    while k < runs.len()
-        invariant
-            k <= runs.len(),
-            forall|j: int| 0 <= j < k ==> !open_has(
-                ints(open@),
-                #[trigger] ints(runs@)[j],
-            ),
-        decreases runs.len() - k,
-    {
-        if contains_run(open, runs[k]) {
-            proof {
-                assert(ints(runs@)[k as int] == runs@[k as int] as int);
-            }
-            return true;
-        }
-        proof {
-            assert forall|j: int| 0 <= j < k + 1 implies !open_has(
-                ints(open@),
-                #[trigger] ints(runs@)[j],
-            ) by {
-                if j == k {
-                    assert(ints(runs@)[j] == runs@[j] as int);
-                }
-            }
-        }
-        k += 1;
-    }
-    false
-}
-
-/// Appends `src` to `out`.
-fn push_all(out: &mut Vec<u8>, src: &[u8])
-    ensures
-        final(out)@ == old(out)@ + src@,
-{
-    let ghost start = out@;
-    let mut m = 0;
-    while m < src.len()
-        invariant
-            m <= src.len(),
-            out@ == start + src@.subrange(0, m as int),
-        decreases src.len() - m,
-{
-        out.push(src[m]);
-        proof {
-            assert(src@.subrange(0, (m + 1) as int) =~= src@.subrange(0, m as int).push(src[m as int]));
-        }
-        m += 1;
-    }
-    assert(src@.subrange(0, src.len() as int) =~= src@);
-}
-
-/// Appends each of `more` to `open`.
-fn push_runs(open: &mut Vec<usize>, more: &[usize])
-    ensures
-        ints(final(open)@) == ints(old(open)@) + ints(more@),
-{
-    let ghost start = ints(open@);
-    let mut m = 0;
-    while m < more.len()
-        invariant
-            m <= more.len(),
-            ints(open@) == start + ints(more@).subrange(0, m as int),
-        decreases more.len() - m,
-    {
-        let ghost before = ints(open@);
-        open.push(more[m]);
-        proof {
-            let mm = ints(more@);
-            assert(ints(open@) =~= before.push(more@[m as int] as int));
-            assert(mm[m as int] == more@[m as int] as int);
-            assert(mm.subrange(0, (m + 1) as int) =~= mm.subrange(0, m as int).push(mm[m as int]));
-            assert(ints(open@) =~= start + mm.subrange(0, (m + 1) as int));
-        }
-        m += 1;
-    }
-    assert(ints(more@).subrange(0, more.len() as int) =~= ints(more@));
-}
-
-/// Appends each run of `runs` and one shorter to `open`.
-fn push_doubled(open: &mut Vec<usize>, runs: &[usize])
-    ensures
-        ints(final(open)@) == ints(old(open)@) + dbl(ints(runs@)),
-{
-    let ghost start = ints(open@);
-    let mut m = 0;
-    while m < runs.len()
-        invariant
-            m <= runs.len(),
-            ints(open@) == start + dbl(ints(runs@).subrange(0, m as int)),
-        decreases runs.len() - m,
-    {
-        let r = runs[m];
-        let ghost before = ints(open@);
-        open.push(r);
-        let r1 = if r > 0 { r - 1 } else { 0 };
-        open.push(r1);
-        proof {
-            let mm = ints(runs@);
-            let t = mm.subrange(0, (m + 1) as int);
-            assert(t.drop_last() =~= mm.subrange(0, m as int));
-            assert(mm[m as int] == r as int);
-            assert(t[t.len() - 1] == r as int);
-            assert(ints(open@) =~= before.push(r as int).push(r1 as int));
-            assert(dbl(t) == dbl(mm.subrange(0, m as int)) + seq![r as int, r1 as int]);
-            assert(before.push(r as int).push(r1 as int) =~= before + seq![r as int, r1 as int]);
-            assert(ints(open@) =~= start + dbl(t));
-        }
-        m += 1;
-    }
-    assert(ints(runs@).subrange(0, runs.len() as int) =~= ints(runs@));
-}
-
-/// `escape_html`'s work on a document's bytes (no lone carriage return): what
-/// it writes. Proved: the bytes are `eh` of the document, and every line
-/// outside a fence reads with no tag-opening `<` (`blk_free`).
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "one proof-carrying function: the loop invariants and the ghost `proof` blocks are its length"
-)]
-pub(crate) fn escape_blocks(bytes: &[u8]) -> (r: Vec<u8>)
-    ensures
-        r@ == eh(bytes@, 0, None, false, Seq::empty()),
-        blk_free(bytes@, 0, None, false, Seq::empty()),
-        bfo(r@, None, false),
-        lt_free(true, edt(bytes@, 0, None, false, Seq::empty())),
-{
-    let len = bytes.len();
-    proof {
-        lemma_blk_free(bytes@, 0, None, false, Seq::empty());
-        lemma_bfo(bytes@, 0, None, false, Seq::empty());
-        lemma_edt(bytes@, 0, None, false, Seq::empty());
-    }
-    let mut out: Vec<u8> = Vec::with_capacity(len);
-    let mut open: Vec<usize> = Vec::new();
-    proof {
-        assert(ints(open@) =~= Seq::<int>::empty());
-    }
-    let mut in_fence = false;
-    let mut fence_c: u8 = 0;
-    let mut fence_n: usize = 0;
-    let mut doubt = false;
-    let mut a: usize = 0;
-    while a < len
-        invariant
-            len == bytes@.len(),
-            a <= len,
-            out@ + eh(
-                bytes@,
-                a as int,
-                if in_fence {
-                    Some((fence_c, fence_n as int))
-                } else {
-                    None
-                },
-                doubt,
-                ints(open@),
-            ) == eh(bytes@, 0, None, false, Seq::empty()),
-        decreases len - a,
-    {
-        let ghost fence = if in_fence {
-            Some((fence_c, fence_n as int))
-        } else {
-            None::<(u8, int)>
-        };
-        let ghost ospec = ints(open@);
-        let ghost old_out = out@;
-        let b = line_end_pos(bytes, a);
-        let ghost bi = b as int;
-        proof {
-            lemma_line_end(bytes@, a as int);
-        }
-        if in_fence {
-            copy_range(bytes, a, b, &mut out);
-            if fence_closes(bytes, a, b, fence_c, fence_n) {
-                in_fence = false;
-            }
-        } else {
-            let marker = if doubt { None } else { fence_marker(bytes, a, b) };
-            if let Some((c, n)) = marker {
-                copy_range(bytes, a, b, &mut out);
-                in_fence = true;
-                fence_c = c;
-                fence_n = n;
-            } else {
-                let looks = looks_like_fence(bytes, a, b);
-                doubt = doubt || looks;
-                let line = vstd::slice::slice_subrange(bytes, a, b);
-                let runs = backtick_runs(line);
-                let doubtful_line = find_byte(line, b'|', 0, line.len())
-                    || find_bstick(line, 0, line.len()) || any_run_open(runs.as_slice(), open.as_slice());
-                let (bytes_out, unp) = tags_bytes(line, !doubtful_line);
-                push_all(&mut out, bytes_out.as_slice());
-                if doubtful_line {
-                    push_doubled(&mut open, runs.as_slice());
-                }
-                push_runs(&mut open, unp.as_slice());
-                proof {
-                    assert(line@ =~= bytes@.subrange(a as int, bi));
-                }
-            }
-        }
-        proof {
-            assert(out@ =~= old_out + bytes@.subrange(a as int, bi)
-                || out@ =~= old_out + esc_out(bytes@.subrange(a as int, bi), ospec));
-        }
-        a = b;
-    }
-    out
 }
 
 } // verus!

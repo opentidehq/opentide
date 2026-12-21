@@ -1421,8 +1421,7 @@ pub open spec fn rewritten_by(
 /// is kept, as itself, escaped, or as its code point, but for the syntax that names no
 /// character of its own (an octal escape, a `\Q` run's `\Q` and `\E`, a named group's opening).
 pub open spec fn rewrites(m: Option<Dialect>, pattern: Seq<char>, out: Seq<char>) -> bool {
-    exists|ps: Seq<Seq<char>>, os: Seq<Seq<char>>|
-        #[trigger] rewritten_by(m, ps, os, pattern, out)
+    exists|ps: Seq<Seq<char>>, os: Seq<Seq<char>>| #[trigger] rewritten_by(m, ps, os, pattern, out)
 }
 
 /// What a step of the rewrite needs of the pattern before `i` and the output: the one is the
@@ -1506,8 +1505,8 @@ pub proof fn lemma_rewrites_step(
     ensures
         rewrites(m, pattern + piece, out + o),
 {
-    let (ps, os) = choose|ps: Seq<Seq<char>>, os: Seq<Seq<char>>|
-        #[trigger] rewritten_by(m, ps, os, pattern, out);
+    let (ps, os) = choose|ps: Seq<Seq<char>>, os: Seq<Seq<char>>| #[trigger]
+        rewritten_by(m, ps, os, pattern, out);
     let (ps2, os2) = (ps.push(piece), os.push(o));
     assert(ps2.drop_last() =~= ps);
     assert(os2.drop_last() =~= os);

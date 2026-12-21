@@ -614,10 +614,9 @@ fn settled<T>(mut look: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     look()
 }
 
-verus! {
-
 /// What a path component is, as `normalise` folds it (`Component`, without
 /// the text of a name).
+#[verus_verify]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// A Windows prefix (`C:`): the start of the path, never folded away.
@@ -631,6 +630,113 @@ pub(crate) enum Kind {
     /// A file or folder name.
     Normal,
 }
+
+/// The components `normalise` keeps, as indexes into its components.
+///
+/// A `.` is dropped and a `..` drops the last name kept, and nothing else.
+#[verus_spec(r =>
+    ensures
+        r.len() == kept(kinds@, kinds.len() as int).len(),
+        forall|j: int|
+            0 <= j < r.len() ==> #[trigger] r@[j] as int == kept(kinds@, kinds.len() as int)[j],
+        // No `.` and no `..`, each index once and in order.
+        forall|j: int|
+            0 <= j < r.len() ==> #[trigger] r@[j] < kinds.len() && kinds@[r@[j] as int] != Kind::Cur
+                && kinds@[r@[j] as int] != Kind::Parent,
+        forall|j: int, k: int| 0 <= j < k < r.len() ==> #[trigger] r@[j] < #[trigger] r@[k],
+)]
+pub(crate) fn kept_components(kinds: &[Kind]) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= kinds.len(),
+            out.len() == kept(kinds@, i as int).len(),
+            forall|j: int|
+                0 <= j < out.len() ==> #[trigger] out@[j] as int == kept(kinds@, i as int)[j],
+            forall|j: int| 0 <= j < out.len() ==> #[trigger] out@[j] < i,
+        decreases kinds.len() - i,
+    ))]
+    while i < kinds.len() {
+        proof_decl! { let ghost before = kept(kinds@, i as int); }
+        proof_decl! { let ghost old_out = out@; }
+        let kind = kinds[i];
+        proof! {
+            assert(kept(kinds@, i as int + 1) == match kinds@[i as int] {
+                Kind::Cur => before,
+                Kind::Parent => if before.len() > 0 && kinds@[before.last()] == Kind::Normal {
+                    before.drop_last()
+                } else {
+                    before
+                },
+                _ => before.push(i as int),
+            });
+        }
+        match kind {
+            Kind::Cur => {}
+            Kind::Parent => {
+                if out.is_empty() {
+                    proof! {
+                        assert(before.len() == 0);
+                    };
+                } else {
+                    let top = out[out.len() - 1];
+                    proof! {
+                        assert(top as int == before[before.len() - 1]);
+                        assert(before.last() == before[before.len() - 1]);
+                    }
+                    let top_is_name = matches!(kinds[top], Kind::Normal);
+                    if top_is_name {
+                        out.pop();
+                        proof! {
+                            assert(out@ =~= old_out.drop_last());
+                            assert(before.drop_last().len() == out.len());
+                        };
+                    } else {
+                        proof! {
+                            assert(!(before.len() > 0 && kinds@[before.last()] == Kind::Normal));
+                        };
+                    }
+                }
+            }
+            _ => {
+                out.push(i);
+                proof! {
+                    assert(out@ =~= old_out.push(i));
+                };
+            }
+        }
+        proof! {
+            let after = kept(kinds@, i as int + 1);
+            assert(after.len() == out.len());
+            assert forall|j: int| 0 <= j < out.len() implies #[trigger] out@[j] as int
+                == after[j] by {
+                match kinds@[i as int] {
+                    Kind::Cur => {},
+                    Kind::Parent => {
+                        if before.len() > 0 && kinds@[before.last()] == Kind::Normal {
+                            assert(after =~= before.drop_last());
+                            assert(out@[j] == old_out[j]);
+                        }
+                    },
+                    _ => {
+                        if j < old_out.len() {
+                            assert(out@[j] == old_out[j]);
+                        }
+                    },
+                }
+            }
+        }
+        i += 1;
+    }
+    proof! {
+        lemma_kept_shape(kinds@, kinds.len() as int);
+    }
+    out
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The components kept of the first `n` of `kinds`, as indexes: a `.` is
 /// dropped, a `..` drops the last kept name (and nothing else: not a root or
@@ -661,9 +767,10 @@ proof fn lemma_kept_shape(kinds: Seq<Kind>, n: int)
         0 <= n <= kinds.len(),
     ensures
         forall|j: int|
-            0 <= j < kept(kinds, n).len() ==> 0 <= #[trigger] kept(kinds, n)[j] < n
-                && kinds[kept(kinds, n)[j]] != Kind::Cur
-                && kinds[kept(kinds, n)[j]] != Kind::Parent,
+            0 <= j < kept(kinds, n).len() ==> 0 <= #[trigger] kept(kinds, n)[j] < n && kinds[kept(
+                kinds,
+                n,
+            )[j]] != Kind::Cur && kinds[kept(kinds, n)[j]] != Kind::Parent,
         forall|j: int, k: int|
             0 <= j < k < kept(kinds, n).len() ==> #[trigger] kept(kinds, n)[j] < #[trigger] kept(
                 kinds,
@@ -689,108 +796,6 @@ proof fn lemma_kept_all(kinds: Seq<Kind>, n: int)
         lemma_kept_all(kinds, n - 1);
         assert(kept(kinds, n) =~= Seq::new(n as nat, |i: int| i));
     }
-}
-
-/// The components `normalise` keeps, as indexes into its components.
-///
-/// A `.` is dropped and a `..` drops the last name kept, and nothing else.
-pub(crate) fn kept_components(kinds: &[Kind]) -> (r: Vec<usize>)
-    ensures
-        r.len() == kept(kinds@, kinds.len() as int).len(),
-        forall|j: int|
-            0 <= j < r.len() ==> #[trigger] r@[j] as int == kept(kinds@, kinds.len() as int)[j],
-        // No `.` and no `..`, each index once and in order.
-        forall|j: int|
-            0 <= j < r.len() ==> #[trigger] r@[j] < kinds.len() && kinds@[r@[j] as int] != Kind::Cur
-                && kinds@[r@[j] as int] != Kind::Parent,
-        forall|j: int, k: int| 0 <= j < k < r.len() ==> #[trigger] r@[j] < #[trigger] r@[k],
-{
-    let mut out: Vec<usize> = Vec::new();
-    let mut i: usize = 0;
-    while i < kinds.len()
-        invariant
-            i <= kinds.len(),
-            out.len() == kept(kinds@, i as int).len(),
-            forall|j: int|
-                0 <= j < out.len() ==> #[trigger] out@[j] as int == kept(kinds@, i as int)[j],
-            forall|j: int| 0 <= j < out.len() ==> #[trigger] out@[j] < i,
-        decreases kinds.len() - i,
-    {
-        let ghost before = kept(kinds@, i as int);
-        let ghost old_out = out@;
-        let kind = kinds[i];
-        proof {
-            assert(kept(kinds@, i as int + 1) == match kinds@[i as int] {
-                Kind::Cur => before,
-                Kind::Parent => if before.len() > 0 && kinds@[before.last()] == Kind::Normal {
-                    before.drop_last()
-                } else {
-                    before
-                },
-                _ => before.push(i as int),
-            });
-        }
-        match kind {
-            Kind::Cur => {},
-            Kind::Parent => {
-                if out.is_empty() {
-                    proof {
-                        assert(before.len() == 0);
-                    };
-                } else {
-                    let top = out[out.len() - 1];
-                    proof {
-                        assert(top as int == before[before.len() - 1]);
-                        assert(before.last() == before[before.len() - 1]);
-                    }
-                    let top_is_name = matches!(kinds[top], Kind::Normal);
-                    if top_is_name {
-                        out.pop();
-                        proof {
-                            assert(out@ =~= old_out.drop_last());
-                            assert(before.drop_last().len() == out.len());
-                        };
-                    } else {
-                        proof {
-                            assert(!(before.len() > 0 && kinds@[before.last()] == Kind::Normal));
-                        };
-                    }
-                }
-            },
-            _ => {
-                out.push(i);
-                proof {
-                    assert(out@ =~= old_out.push(i));
-                };
-            },
-        }
-        proof {
-            let after = kept(kinds@, i as int + 1);
-            assert(after.len() == out.len());
-            assert forall|j: int| 0 <= j < out.len() implies #[trigger] out@[j] as int
-                == after[j] by {
-                match kinds@[i as int] {
-                    Kind::Cur => {},
-                    Kind::Parent => {
-                        if before.len() > 0 && kinds@[before.last()] == Kind::Normal {
-                            assert(after =~= before.drop_last());
-                            assert(out@[j] == old_out[j]);
-                        }
-                    },
-                    _ => {
-                        if j < old_out.len() {
-                            assert(out@[j] == old_out[j]);
-                        }
-                    },
-                }
-            }
-        }
-        i += 1;
-    }
-    proof {
-        lemma_kept_shape(kinds@, kinds.len() as int);
-    }
-    out
 }
 
 /// What `normalise` leaves has no `.` and no `..`, and normalising it again
