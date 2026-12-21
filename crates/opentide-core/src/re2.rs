@@ -13,7 +13,7 @@
 //!
 //! | | Exabeam | YARA-L |
 //! |---|---|---|
-//! | refusals before `regex-syntax` reads it (trailing backslash, back-references, a class name RE2 lacks, `a**`, `a*+`, a count over 1000 or a product of nested counts over 1000 (`(a{500}){3}`), look-arounds, atomic groups, group names, depth over 1000, flags outside `imsU`) | yes ([`Refusal`]) | only `a**`, `a*+`, `a{2}{3}` ([`Refusal::BadRepetition`], [`Refusal::PossessiveQuantifier`]); the rest (`\1`, a count over 1000, …) is left to `regex-syntax` |
+//! | refusals before `regex-syntax` reads it (trailing backslash, back-references, a class name RE2 lacks, `a**`, `a*+`, a count over 1000 or a product of nested counts over 1000 (`(a{500}){3}`), look-arounds, atomic groups, group names, depth over 1000, flags outside `imsU`) | yes ([`Refusal`]) | only `a**`, `a*+`, `a{2}{3}` ([`Refusal::BadRepetition`], [`Refusal::PossessiveQuantifier`]), and none after a `]`, which may be a literal of a class it does not read (`[]a**]`); the rest (`\1`, a count over 1000, …) is left to `regex-syntax` |
 //! | hex digits of `\x{..}` | upper case | lower case |
 //! | `\Q..\E` | each character as `\x{..}` | each character, after a backslash when `regex-syntax` escapes it |
 //! | `\p{..}`, `\P{..}`, `\x{..}` | the braces belong to the escape | the braces belong to the escape; without its `}`, `\p` and then a `{` that starts no repetition, which `regex-syntax` refuses |
@@ -1267,6 +1267,10 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
     let mut in_class = false;
     // The last item was a repetition operator (`*`, `+`, `?`, `{n,m}`).
     let mut repeated = false;
+    // A dialect that reads no classes is past a `]` it took to close one: that `]` may be a
+    // literal of a class still open (`[]a**]`, `[[:alpha:]+*]`), so from there on nothing is
+    // taken for a repetition of a repetition (`regex-syntax` reads the rest, as before #4148).
+    let mut loose = false;
     let mut depth = 0u32;
     let mut names: Vec<(usize, usize)> = Vec::new();
     // For a dialect that refuses: the product of the counts nested around the last item, the
@@ -1315,7 +1319,8 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
             in_class = false;
             i = plain(chars, i, d, out);
             repeated = false;
-        } else if d.stacked && !in_class && (c == '*' || c == '+' || c == '?') {
+            loose = true;
+        } else if d.stacked && !in_class && !loose && (c == '*' || c == '+' || c == '?') {
             i = operator(chars, i, d, repeated, out)?;
             repeated = true;
         } else if d.refuse && c == '(' && i + 1 < len && chars[i + 1] == '?' {
@@ -1329,7 +1334,7 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
         } else if c == '{' && !in_class {
             let (next, found) = counted(chars, i, repeated, d, &mut last, &mut widest, out)?;
             i = next;
-            repeated = found && d.stacked;
+            repeated = found && d.stacked && !loose;
         } else {
             if d.refuse {
                 if c == '(' {

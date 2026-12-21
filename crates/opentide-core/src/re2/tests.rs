@@ -397,3 +397,36 @@ fn exabeam_output_is_unchanged() {
         assert_eq!(exabeam(pattern).as_deref(), Ok(written), "{pattern}");
     }
 }
+
+/// YARA-L reads no classes: a `]` it takes to close one may be a literal of a class still open,
+/// so after it no operator is refused as a repetition of a repetition; Exabeam reads the class
+/// and agrees on the valid ones.
+#[test]
+fn yaral_refuses_no_repetition_after_a_bracket_it_cannot_place() {
+    for pattern in [
+        "[]+*]",
+        "[^]*+]",
+        "[]a**]",
+        "[[:alpha:]+*]",
+        "[[:alpha:]]**",
+        "[]{2}{3}]",
+        "[]*{2}+]",
+        "[]{2}?*]",
+        "a]**",
+        "[a]b**",
+        r"[a]\.*+",
+        "[a**",
+    ] {
+        assert_eq!(yaral(pattern).as_deref(), Ok(pattern), "{pattern}");
+    }
+    for pattern in ["[]+*]", "[^]*+]", "[]a**]", "[[:alpha:]+*]"] {
+        assert!(exabeam(pattern).is_ok(), "{pattern}");
+    }
+    // Before any `]`, a class's operators are its own and what follows one is checked.
+    for (pattern, refusal) in [
+        ("a**[b]", Refusal::BadRepetition('*')),
+        ("x{2}{3}[*]", Refusal::BadRepetition('{')),
+    ] {
+        assert_eq!(yaral(pattern), Err(refusal), "{pattern}");
+    }
+}

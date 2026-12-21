@@ -1036,6 +1036,10 @@ mod tests {
             r"(a*)*",
             r"a{1001}",
             r"a+?b",
+            // A `]` the rewrite cannot place: these classes are valid RE2.
+            r"[]+*]",
+            r"[^]*+]",
+            r"[[:alpha:]+*]",
         ] {
             assert_eq!(regex_problem(ok), None, "{ok}");
         }
