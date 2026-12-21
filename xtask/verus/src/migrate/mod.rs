@@ -741,33 +741,11 @@ pub fn run(args: &MigrateArgs) -> Result<bool> {
     for (file, text, migrated) in &results {
         let name = file.display();
         let changed = migrated.changed(text);
-        println!(
-            "{name}: {} item(s) moved out of verus!, {} stay{}",
-            migrated.moved,
-            migrated.findings.len(),
-            if changed { "" } else { " (unchanged)" }
+        print!(
+            "{}",
+            report(&name.to_string(), migrated, changed, args.verbose)
         );
-        for finding in &migrated.findings {
-            if finding.by_design && !args.verbose {
-                continue;
-            }
-            all_moved &= finding.by_design;
-            println!(
-                "  {name}:{}: {}: {} [{}]",
-                finding.line,
-                finding.what,
-                finding.why,
-                if finding.by_design {
-                    "ghost"
-                } else {
-                    "NOT CONVERTED"
-                }
-            );
-        }
-        let ghost = migrated.findings.iter().filter(|f| f.by_design).count();
-        if ghost > 0 && !args.verbose {
-            println!("  {ghost} ghost item(s) stay in the contract block (--verbose lists them)");
-        }
+        all_moved &= migrated.findings.iter().all(|f| f.by_design);
         if changed && !args.dry_run {
             std::fs::write(file, &migrated.text).with_context(|| format!("write {name}"))?;
         }
@@ -776,4 +754,86 @@ pub fn run(args: &MigrateArgs) -> Result<bool> {
         println!("{}: wrote `{HYGIENE}`", root.display());
     }
     Ok(all_moved)
+}
+
+/// What `run` prints for one file: its counts, then each item that stays
+/// (the ghost ones only with `verbose`, otherwise their number).
+fn report(name: &str, migrated: &Migrated, changed: bool, verbose: bool) -> String {
+    use std::fmt::Write as _;
+    let mut out = format!(
+        "{name}: {} item(s) moved out of verus!, {} stay{}\n",
+        migrated.moved,
+        migrated.findings.len(),
+        if changed { "" } else { " (unchanged)" }
+    );
+    for finding in &migrated.findings {
+        if finding.by_design && !verbose {
+            continue;
+        }
+        let _ = writeln!(
+            out,
+            "  {name}:{}: {}: {} [{}]",
+            finding.line,
+            finding.what,
+            finding.why,
+            if finding.by_design {
+                "ghost"
+            } else {
+                "NOT CONVERTED"
+            }
+        );
+    }
+    let ghost = migrated.findings.iter().filter(|f| f.by_design).count();
+    if ghost > 0 && !verbose {
+        let _ = writeln!(
+            out,
+            "  {ghost} ghost item(s) stay in the contract block (--verbose lists them)"
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Finding, Migrated, report};
+
+    fn finding(line: usize, what: &str, by_design: bool) -> Finding {
+        Finding {
+            line,
+            what: what.into(),
+            why: "why".into(),
+            by_design,
+        }
+    }
+
+    fn migrated(findings: Vec<Finding>) -> Migrated {
+        Migrated {
+            text: String::new(),
+            findings,
+            moved: 2,
+            loops: false,
+        }
+    }
+
+    #[test]
+    fn a_report_lists_the_ghost_items_only_when_verbose() {
+        let both = migrated(vec![finding(3, "fn g", true), finding(7, "fn h", false)]);
+        assert_eq!(
+            report("a.rs", &both, true, false),
+            "a.rs: 2 item(s) moved out of verus!, 2 stay\n  a.rs:7: fn h: why [NOT CONVERTED]\n  1 ghost item(s) stay in the contract block (--verbose lists them)\n"
+        );
+        assert_eq!(
+            report("a.rs", &both, false, true),
+            "a.rs: 2 item(s) moved out of verus!, 2 stay (unchanged)\n  a.rs:3: fn g: why [ghost]\n  a.rs:7: fn h: why [NOT CONVERTED]\n"
+        );
+    }
+
+    #[test]
+    fn a_report_with_no_ghost_item_counts_none() {
+        let plain = migrated(vec![finding(7, "fn h", false)]);
+        let expected =
+            "a.rs: 2 item(s) moved out of verus!, 1 stay\n  a.rs:7: fn h: why [NOT CONVERTED]\n";
+        assert_eq!(report("a.rs", &plain, true, false), expected);
+        assert_eq!(report("a.rs", &plain, true, true), expected);
+    }
 }

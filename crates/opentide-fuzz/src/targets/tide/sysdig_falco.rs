@@ -29,7 +29,15 @@
 //!   list) for a tenant the entry is for, hovered over that name, says the
 //!   text Sysdig joins for it: the base's condition and the appends' with a
 //!   space, the base's items and the appends' with `, `, under the heading
-//!   and the file the hover names.
+//!   and the file the hover names; completion at that name, where the file
+//!   has a base of it, offers it as the workspace's definition of its kind
+//!   (#4167);
+//! - generated, the same with the tenants' snapshots and state files in the
+//!   workspace (#4167): a name a tenant's snapshot joins, with no base in the
+//!   file there, is the snapshot's text, then the file's appends unless the
+//!   tenant's state records an append of the name; with no tenant
+//!   configured and no snapshot, a rule with no `tenants` key (every tenant)
+//!   is hovered too, and is given every base's text, then every append's.
 
 use std::path::Path;
 
@@ -37,11 +45,11 @@ use arbitrary::Unstructured;
 use opentide_analysis::sysdig_falco::{diagnostics, highlight_tokens};
 use opentide_analysis::toml_string;
 use opentide_core::sysdig::{Definition, DefinitionKind, Tenants};
-use opentide_workspace::MemoryFs;
 use opentide_workspace::catalogs::sysdig as catalog;
 use opentide_workspace::sysdig_falco::{
     self as reader, Body, Entry, Kind, Read, Span, State, StateEntry,
 };
+use opentide_workspace::{FileSystem, MemoryFs};
 use serde_json::{Value, json};
 
 use super::objects::{self, Mode};
@@ -63,7 +71,7 @@ pub fn run(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
             let text = text(u);
             let tenants: Vec<String> = RAW_TENANTS.iter().map(|t| (*t).to_owned()).collect();
             let read = check(text, &tenants, None);
-            editor(text, &read, &[]);
+            editor(text, &read, &[], None);
         }
         Mode::Generated => generated(u),
     }
@@ -72,7 +80,7 @@ pub fn run(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
 
 fn generated(u: &mut Unstructured<'_>) {
     let mut draw = Draw::new(u);
-    let (files, names) = generate::sysdig::snapshot(&mut draw);
+    let (mut files, names) = generate::sysdig::snapshot(&mut draw);
     let drawn = generate::sysdig_falco::file(&mut draw);
     let fs = MemoryFs::new();
     for (path, body) in &files {
@@ -86,7 +94,18 @@ fn generated(u: &mut Unstructured<'_>) {
     let snapshots = catalog::tenant_names(&fs, Path::new(ROOT), |_, _| {});
     let read = check(&drawn.text, &drawn.tenants, Some(&snapshots));
     as_written(&drawn, &read);
-    editor(&drawn.text, &read, &files);
+    // The editor's workspace holds the state files too: which appends deploy
+    // wrote decides the text of a name a snapshot joins.
+    for tenant in &names.tenants {
+        let path = reader::state_path(Path::new(""), tenant);
+        if let Ok(body) = fs.read(&Path::new(ROOT).join(&path)) {
+            files.push((
+                path.display().to_string(),
+                String::from_utf8_lossy(&body).into_owned(),
+            ));
+        }
+    }
+    editor(&drawn.text, &read, &files, Some(&snapshots));
 }
 
 /// The entries of `drawn` as `tenant`'s state file records them, saved and
@@ -353,7 +372,7 @@ fn as_written(drawn: &generate::sysdig_falco::File, read: &Read) {
 /// The editor on the file, open at its place in a scratch workspace that
 /// holds `files` (the snapshots): hover over each name, completion in each
 /// `tenants` array, a diagnostic pull.
-fn editor(text: &str, read: &Read, files: &[(String, String)]) {
+fn editor(text: &str, read: &Read, files: &[(String, String)], snapshots: Option<&Tenants>) {
     let Ok(scratch) = tempfile::tempdir() else {
         return;
     };
@@ -407,7 +426,7 @@ fn editor(text: &str, read: &Read, files: &[(String, String)]) {
     );
     ask(&mut session, "shutdown", Value::Null);
     notify(&mut session, "exit", Value::Null, text);
-    rule_hovers(text);
+    rule_hovers(text, files, snapshots);
 }
 
 /// The most names a file's hovers are asked of.
@@ -501,36 +520,17 @@ fn is_plain_tenant(tenant: &str) -> bool {
         && tenant.parse::<f64>().is_err()
 }
 
-/// The text Sysdig joins for `name` on `tenant` from the entries `definitions`
-/// holds for it (sysdig-falco 1.0, Resolution): the base's, then the appends'
-/// in file order, a macro's conditions with a space and a list's items with
-/// `, `. `None` when the name is not one base's on the tenant, or has no
-/// text.
-fn joined(
-    definitions: &[Definition],
-    kind: DefinitionKind,
-    name: &str,
-    tenant: &str,
-) -> Option<String> {
-    let of = |append: bool| -> Vec<&Definition> {
-        definitions
-            .iter()
-            .filter(|d| d.name == name && d.append == append && d.deploys_to(tenant))
-            .collect()
-    };
-    let [base] = of(false)[..] else {
-        return None;
-    };
-    let pieces = |d: &Definition| -> Vec<String> {
-        match kind {
-            DefinitionKind::Macro => vec![d.condition.clone()],
-            DefinitionKind::List => d.items.clone(),
-        }
-    };
-    let parts: Vec<String> = std::iter::once(base)
-        .chain(of(true))
-        .flat_map(pieces)
-        .collect();
+/// The pieces Sysdig joins for one entry: a macro's condition, a list's items.
+fn pieces(kind: DefinitionKind, d: &Definition) -> Vec<String> {
+    match kind {
+        DefinitionKind::Macro => vec![d.condition.clone()],
+        DefinitionKind::List => d.items.clone(),
+    }
+}
+
+/// `parts` joined as Sysdig joins them: a macro's conditions with a space, a
+/// list's items with `, `. `None` when that is no text.
+fn join(kind: DefinitionKind, parts: &[String]) -> Option<String> {
     let text = match kind {
         DefinitionKind::Macro => parts.join(" "),
         DefinitionKind::List => parts.join(", "),
@@ -538,11 +538,89 @@ fn joined(
     (!text.is_empty()).then_some(text)
 }
 
+/// The text Sysdig joins for `name` on `tenant` (sysdig-falco 1.0,
+/// Resolution), from the entries `definitions` holds for it and the tenant's
+/// snapshot in `snapshots`:
+///
+/// - one base of the file on the tenant: its pieces, then the file's appends
+///   on the tenant, in file order;
+/// - no base of the file on the tenant, and a snapshot of the tenant that
+///   holds the name as one joined text (no entries of its own): that text,
+///   then the file's appends on the tenant unless the tenant's state file
+///   records an append of the name (deploy wrote them, and the joined text
+///   holds them).
+///
+/// `None` otherwise (two bases, a base only a bundled default gives, a
+/// snapshot's own entries), or when the name has no text there.
+fn text_on(
+    definitions: &[Definition],
+    snapshots: &Tenants,
+    kind: DefinitionKind,
+    name: &str,
+    tenant: &str,
+) -> Option<String> {
+    let of = |append: bool| -> Vec<&Definition> {
+        definitions
+            .iter()
+            .filter(|d| d.kind == kind && d.name == name && d.append == append)
+            .filter(|d| d.deploys_to(tenant))
+            .collect()
+    };
+    let snapshot = snapshots.get(tenant);
+    // A snapshot's own entries add its appends the state does not record.
+    let entries = snapshot.is_some_and(|names| match kind {
+        DefinitionKind::Macro => names.macro_entries.contains_key(name),
+        DefinitionKind::List => names.list_entries.contains_key(name),
+    });
+    if entries {
+        return None;
+    }
+    let appends = of(true).into_iter().flat_map(|d| pieces(kind, d));
+    let parts: Vec<String> = match of(false)[..] {
+        [base] => pieces(kind, base).into_iter().chain(appends).collect(),
+        [] => {
+            let names = snapshot?;
+            let held = match kind {
+                DefinitionKind::Macro => names.macros.get(name).map(|c| vec![c.clone()]),
+                DefinitionKind::List => names.lists.get(name).cloned(),
+            }?;
+            let recorded = names
+                .recorded
+                .iter()
+                .any(|r| r.kind == kind && r.name == name && r.append);
+            if recorded {
+                held
+            } else {
+                held.into_iter().chain(appends).collect()
+            }
+        }
+        _ => return None,
+    };
+    join(kind, &parts)
+}
+
+/// The text Sysdig joins for `name` where the rule's tenants are not known
+/// (no `tenants` key, none configured, no snapshot) and the file has a base
+/// of it: every base of the file, then every append, in file order.
+fn text_everywhere(definitions: &[Definition], kind: DefinitionKind, name: &str) -> Option<String> {
+    let of = |append: bool| {
+        definitions
+            .iter()
+            .filter(move |d| d.kind == kind && d.name == name && d.append == append)
+    };
+    let parts: Vec<String> = of(false)
+        .chain(of(true))
+        .flat_map(|d| pieces(kind, d))
+        .collect();
+    join(kind, &parts)
+}
+
 /// One hover: a rule of `tenants` that uses the macro or list `name`, and
 /// what the entries give it there.
 struct Question<'a> {
     kind: DefinitionKind,
     name: &'a str,
+    /// The rule's `tenants`; empty: the rule has no `tenants` key.
     tenants: Vec<&'a str>,
     /// The text Sysdig joins for the name on every tenant of the rule; `None`
     /// when no base defines it on any of them.
@@ -552,9 +630,14 @@ struct Question<'a> {
 /// The names a hover is asked of, the first [`HOVERED_NAMES`] the rule's
 /// condition can use as a word, each once for the tenants (a flow sequence
 /// holds as they are) that have one text of it, and once for a configured
-/// tenant none of its bases is for, where no bundled default defines it
-/// either.
-fn questions<'a>(definitions: &'a [Definition], configured: &'a [String]) -> Vec<Question<'a>> {
+/// tenant none of its bases is for, where no snapshot and no bundled default
+/// defines it either. With no tenant configured and no snapshot, each is
+/// also asked in a rule with no `tenants` key, which reaches every tenant.
+fn questions<'a>(
+    definitions: &'a [Definition],
+    configured: &'a [String],
+    snapshots: &Tenants,
+) -> Vec<Question<'a>> {
     let catalog = opentide_falco::Catalog::cached();
     let mut asked: Vec<Question<'a>> = Vec::new();
     let mut names = 0;
@@ -581,7 +664,7 @@ fn questions<'a>(definitions: &'a [Definition], configured: &'a [String]) -> Vec
         }
         let texts: Vec<(&str, Option<String>)> = tenants
             .iter()
-            .map(|t| (*t, joined(definitions, kind, name, t)))
+            .map(|t| (*t, text_on(definitions, snapshots, kind, name, t)))
             .collect();
         if let Some((_, Some(first))) = texts.iter().find(|(_, text)| text.is_some()) {
             let same: Vec<&str> = texts
@@ -600,6 +683,12 @@ fn questions<'a>(definitions: &'a [Definition], configured: &'a [String]) -> Vec
             DefinitionKind::Macro => catalog.macros.contains_key(name),
             DefinitionKind::List => catalog.lists.contains_key(name),
         };
+        let in_snapshot = |tenant: &str| {
+            snapshots.get(tenant).is_some_and(|names| match kind {
+                DefinitionKind::Macro => names.macros.contains_key(name),
+                DefinitionKind::List => names.lists.contains_key(name),
+            })
+        };
         // A name with no base at all is unknown, not a definition that is
         // missing on a tenant.
         let has_base = definitions
@@ -608,6 +697,7 @@ fn questions<'a>(definitions: &'a [Definition], configured: &'a [String]) -> Vec
         let lacking = configured.iter().find(|t| {
             has_base
                 && is_plain_tenant(t)
+                && !in_snapshot(t)
                 && !definitions
                     .iter()
                     .any(|d| d.kind == kind && d.name == name && !d.append && d.deploys_to(t))
@@ -622,6 +712,20 @@ fn questions<'a>(definitions: &'a [Definition], configured: &'a [String]) -> Vec
                 text: None,
             });
         }
+        // No tenant known: every base, then every append. (With no base in
+        // the file, the bundled default would be the base.)
+        if configured.is_empty()
+            && snapshots.is_empty()
+            && has_base
+            && let Some(text) = text_everywhere(definitions, kind, name)
+        {
+            asked.push(Question {
+                kind,
+                name,
+                tenants: Vec::new(),
+                text: Some(text),
+            });
+        }
     }
     asked
 }
@@ -629,16 +733,21 @@ fn questions<'a>(definitions: &'a [Definition], configured: &'a [String]) -> Vec
 /// The hover over a name of `sysdig.toml` in a Sysdig rule (#3604): for each
 /// of the first macros and lists the file defines, the editor on a rule that
 /// uses the name says the entries' text as Sysdig joins it, where it is
-/// defined, and for a tenant with no base that it is not defined there. The
-/// workspace is the file alone: no snapshot adds an entry of the name.
-fn rule_hovers(text: &str) {
+/// defined, and for a tenant with no base that it is not defined there; and
+/// where the file has a base of it and it is defined, completion at the name
+/// offers it as the workspace's definition (#4167). The workspace is the file
+/// and `files` (the tenants' snapshots and state files, which `snapshots` is
+/// the reading of).
+fn rule_hovers(text: &str, files: &[(String, String)], snapshots: Option<&Tenants>) {
     let fs = MemoryFs::new();
     fs.write(Path::new(ROOT).join(reader::FILE), text);
     let Ok(workspace) = opentide_workspace::catalogs::falco::workspace(&fs, Path::new(ROOT)) else {
         return;
     };
+    let none = Tenants::new();
+    let snapshots = snapshots.unwrap_or(&none);
     let definitions: Vec<Definition> = workspace.definitions.to_vec();
-    let asked = questions(&definitions, &workspace.tenants);
+    let asked = questions(&definitions, &workspace.tenants, snapshots);
     if asked.is_empty() {
         return;
     }
@@ -646,6 +755,9 @@ fn rule_hovers(text: &str) {
         return;
     };
     let base = scratch.path();
+    for (path, body) in files {
+        write(&base.join(path), body);
+    }
     write(&base.join(reader::FILE), text);
     let root = opentide_lsp::uri::path_to_uri(&base.display().to_string());
     let mut session = opentide_lsp::MessageSession::new();
@@ -657,12 +769,8 @@ fn rule_hovers(text: &str) {
     let mut opened: Vec<(String, String)> = Vec::new();
     for (n, question) in asked.iter().enumerate() {
         let name = question.name;
-        let (what, used) = match question.kind {
-            DefinitionKind::Macro => ("macro", format!("{name} and proc.tty != 0")),
-            DefinitionKind::List => ("list", format!("proc.name in ({name})")),
-        };
+        let (what, used, rule) = rule_of(question);
         let tenants = question.tenants.join(", ");
-        let rule = format!("{RULE_HEAD}    tenants: [{tenants}]\n    condition: {used}\n");
         let path = base.join(format!("objects/rules/hover-{n}.yaml"));
         write(&path, &rule);
         let uri = opentide_lsp::uri::path_to_uri(&path.display().to_string());
@@ -685,36 +793,29 @@ fn rule_hovers(text: &str) {
         let Some(at) = rule.find(&format!("{used}\n")) else {
             continue;
         };
-        let at = at + used.find(name).unwrap_or(0) + 1;
-        let message = json!({ "jsonrpc": "2.0", "id": 100 + n, "method": "textDocument/hover", "params": {
-            "textDocument": { "uri": uri }, "position": position(&rule, at),
-        } });
-        let replies = session.handle(&message.to_string());
-        answered(&rule, &replies);
-        let hover = replies
-            .iter()
-            .filter_map(|reply| serde_json::from_str::<Value>(reply).ok())
-            .find(|reply| reply["id"] == json!(100 + n))
-            .and_then(|reply| {
-                reply["result"]["contents"]["value"]
-                    .as_str()
-                    .map(str::to_owned)
-            });
-        let head = format!("**`{name}`** ({what}, workspace definition)\n\n");
-        let expected = match (&question.text, question.kind) {
-            (Some(text), DefinitionKind::Macro) => format!(
-                "{head}```falco\n{text}\n```\n\nDefined in `{}`.",
-                reader::FILE
-            ),
-            (Some(text), DefinitionKind::List) => {
-                format!("{head}`{text}`\n\nDefined in `{}`.", reader::FILE)
-            }
-            (None, _) => format!(
-                "{head}Defined in `{}`.\n\nIt is not defined for {}: Sysdig has no `{name}` there.",
-                reader::FILE,
-                opentide_falco::tenants_shown(&question.tenants)
-            ),
+        // The name's place in the condition: a list's name may also be a
+        // part of `proc.name`.
+        let at = at
+            + match question.kind {
+                DefinitionKind::Macro => 0,
+                DefinitionKind::List => "proc.name in (".len(),
+            };
+        let mut ask = |id: usize, method: &str, offset: usize| -> Value {
+            let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": {
+                "textDocument": { "uri": uri }, "position": position(&rule, offset),
+            } });
+            let replies = session.handle(&message.to_string());
+            answered(&rule, &replies);
+            replies
+                .iter()
+                .filter_map(|reply| serde_json::from_str::<Value>(reply).ok())
+                .find(|reply| reply["id"] == json!(id))
+                .map_or(Value::Null, |reply| reply["result"].clone())
         };
+        let hover = ask(100 + 2 * n, "textDocument/hover", at + 1)["contents"]["value"]
+            .as_str()
+            .map(str::to_owned);
+        let expected = expected_hover(question, what);
         if hover.as_deref() != Some(expected.as_str()) {
             known::fail(
                 "sysdig_falco_workspace_hover",
@@ -724,7 +825,87 @@ fn rule_hovers(text: &str) {
                 ),
             );
         }
+        // A name the file only appends to is no definition of the workspace
+        // (an append alone defines nothing): completion offers the
+        // snapshot's.
+        let based = definitions
+            .iter()
+            .any(|d| d.kind == question.kind && d.name == name && !d.append);
+        if question.text.is_none() || !based {
+            continue;
+        }
+        let completed = ask(101 + 2 * n, "textDocument/completion", at + name.len());
+        if let Some(fault) = completion_fault(&completed, name, what) {
+            known::fail(
+                "sysdig_falco_workspace_completion",
+                &format!(
+                    "completion at {what} {name:?} for {tenants:?} in a rule over {text:?}: {fault}"
+                ),
+            );
+        }
     }
+}
+
+/// The rule `question` is asked in: what its name is (macro or list), the
+/// condition that uses it, and the rule object's text.
+fn rule_of(question: &Question<'_>) -> (&'static str, String, String) {
+    let name = question.name;
+    let (what, used) = match question.kind {
+        DefinitionKind::Macro => ("macro", format!("{name} and proc.tty != 0")),
+        DefinitionKind::List => ("list", format!("proc.name in ({name})")),
+    };
+    let rule = if question.tenants.is_empty() {
+        format!("{RULE_HEAD}    condition: {used}\n")
+    } else {
+        let tenants = question.tenants.join(", ");
+        format!("{RULE_HEAD}    tenants: [{tenants}]\n    condition: {used}\n")
+    };
+    (what, used, rule)
+}
+
+/// What the hover over `question`'s name, a `what` (macro or list), says: its
+/// text as a hover shows it, or, for a tenant with no base, that it is not
+/// defined there.
+fn expected_hover(question: &Question<'_>, what: &str) -> String {
+    let name = question.name;
+    let head = format!("**`{name}`** ({what}, workspace definition)\n\n");
+    match (&question.text, question.kind) {
+        (Some(text), DefinitionKind::Macro) => format!(
+            "{head}```falco\n{text}\n```\n\nDefined in `{}`.",
+            reader::FILE
+        ),
+        (Some(text), DefinitionKind::List) => {
+            format!("{head}`{text}`\n\nDefined in `{}`.", reader::FILE)
+        }
+        (None, _) => format!(
+            "{head}Defined in `{}`.\n\nIt is not defined for {}: Sysdig has no `{name}` there.",
+            reader::FILE,
+            opentide_falco::tenants_shown(&question.tenants)
+        ),
+    }
+}
+
+/// What a completion answer at the end of the workspace's `name`, a `what`
+/// (macro or list) defined on the rule's tenants, says wrong: the name not
+/// offered as the workspace's definition of its kind, or offered as the
+/// other kind's.
+fn completion_fault(result: &Value, name: &str, what: &str) -> Option<String> {
+    let items = result["items"].as_array().or_else(|| result.as_array());
+    let details: Vec<&str> = items
+        .into_iter()
+        .flatten()
+        .filter(|item| item["label"] == json!(name))
+        .filter_map(|item| item["detail"].as_str())
+        .collect();
+    let own = format!("{what} (workspace definition)");
+    let other = if what == "macro" { "list" } else { "macro" };
+    if !details.contains(&own.as_str()) {
+        return Some(format!("no item `{own}` among {details:?}"));
+    }
+    let other = format!("{other} (workspace definition)");
+    details
+        .contains(&other.as_str())
+        .then(|| format!("an item `{other}` among {details:?}"))
 }
 
 fn write(path: &Path, body: &str) {
@@ -846,5 +1027,177 @@ mod tests {
             &mut out,
         );
         assert_eq!(out.len(), 3);
+    }
+
+    fn entry(
+        kind: DefinitionKind,
+        name: &str,
+        append: bool,
+        body: &[&str],
+        on: &[&str],
+    ) -> Definition {
+        let strings = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let (condition, items) = match kind {
+            DefinitionKind::Macro => (body.join(" "), Vec::new()),
+            DefinitionKind::List => (String::new(), strings(body)),
+        };
+        Definition {
+            kind,
+            name: name.to_owned(),
+            append,
+            condition,
+            items,
+            tenants: strings(on),
+            path: reader::FILE.to_owned(),
+        }
+    }
+
+    /// A snapshot of `tenant` that joins the list `shells` and the macro
+    /// `spawned`, and whose state records an append of each name in
+    /// `recorded`.
+    fn snapshot(tenant: &str, recorded: &[(DefinitionKind, &str)]) -> Tenants {
+        let mut names = opentide_core::sysdig::TenantNames::default();
+        names
+            .lists
+            .insert("shells".into(), vec!["sh".into(), "bash".into()]);
+        names
+            .macros
+            .insert("spawned".into(), "evt.type = execve".into());
+        names.recorded = recorded
+            .iter()
+            .map(|(kind, name)| opentide_core::sysdig::RecordedEntry {
+                kind: *kind,
+                name: (*name).to_owned(),
+                append: true,
+                id: 7,
+            })
+            .collect();
+        Tenants::from([(tenant.to_owned(), std::sync::Arc::new(names))])
+    }
+
+    #[test]
+    fn a_base_of_the_file_on_the_tenant_comes_before_its_appends() {
+        use DefinitionKind::{List, Macro};
+        let definitions = [
+            entry(List, "shells", true, &["zsh"], &["eu3"]),
+            entry(List, "shells", false, &["ash"], &["eu3", "us2"]),
+            entry(List, "shells", true, &["nu"], &["us2"]),
+            entry(Macro, "spawned", false, &["a"], &["eu3"]),
+            entry(Macro, "spawned", true, &["or b"], &["eu3"]),
+        ];
+        let none = Tenants::new();
+        let on = |kind, name, tenant| text_on(&definitions, &none, kind, name, tenant);
+        assert_eq!(on(List, "shells", "eu3").as_deref(), Some("ash, zsh"));
+        assert_eq!(on(List, "shells", "us2").as_deref(), Some("ash, nu"));
+        assert_eq!(on(Macro, "spawned", "eu3").as_deref(), Some("a or b"));
+        // No base on the tenant and no snapshot: not worked out.
+        assert_eq!(on(Macro, "spawned", "us2"), None);
+        assert_eq!(on(List, "other", "eu3"), None);
+        // A snapshot changes nothing where the file has the base.
+        let held = snapshot("eu3", &[]);
+        assert_eq!(
+            text_on(&definitions, &held, List, "shells", "eu3").as_deref(),
+            Some("ash, zsh")
+        );
+    }
+
+    #[test]
+    fn a_name_a_snapshot_joins_takes_the_appends_its_state_does_not_record() {
+        use DefinitionKind::{List, Macro};
+        let definitions = [
+            entry(List, "shells", true, &["nu"], &["eu3"]),
+            entry(List, "shells", true, &["zsh"], &["eu3"]),
+            entry(Macro, "spawned", true, &["or b"], &["eu3"]),
+        ];
+        let fresh = snapshot("eu3", &[]);
+        assert_eq!(
+            text_on(&definitions, &fresh, List, "shells", "eu3").as_deref(),
+            Some("sh, bash, nu, zsh")
+        );
+        assert_eq!(
+            text_on(&definitions, &fresh, Macro, "spawned", "eu3").as_deref(),
+            Some("evt.type = execve or b")
+        );
+        // Deploy wrote the list's appends: the joined text holds them.
+        let deployed = snapshot("eu3", &[(List, "shells")]);
+        assert_eq!(
+            text_on(&definitions, &deployed, List, "shells", "eu3").as_deref(),
+            Some("sh, bash")
+        );
+        assert_eq!(
+            text_on(&definitions, &deployed, Macro, "spawned", "eu3").as_deref(),
+            Some("evt.type = execve or b")
+        );
+        // Another tenant's snapshot, or a name it does not join: not worked out.
+        assert_eq!(text_on(&definitions, &fresh, List, "shells", "us2"), None);
+        assert_eq!(text_on(&definitions, &fresh, List, "other", "eu3"), None);
+    }
+
+    #[test]
+    fn a_snapshot_with_entries_of_its_own_is_not_worked_out() {
+        use DefinitionKind::List;
+        let definitions = [entry(List, "shells", false, &["ash"], &["eu3"])];
+        let mut held = snapshot("eu3", &[]);
+        if let Some(names) = held.get_mut("eu3").and_then(std::sync::Arc::get_mut) {
+            names.list_entries.insert("shells".into(), Vec::new());
+        }
+        assert_eq!(text_on(&definitions, &held, List, "shells", "eu3"), None);
+    }
+
+    #[test]
+    fn every_tenant_takes_every_base_then_every_append() {
+        use DefinitionKind::{List, Macro};
+        let definitions = [
+            entry(List, "shells", true, &["nu"], &["us2"]),
+            entry(List, "shells", false, &["ash"], &["eu3"]),
+            entry(List, "shells", false, &["sh"], &["us2"]),
+            entry(Macro, "spawned", false, &[""], &["eu3"]),
+        ];
+        assert_eq!(
+            text_everywhere(&definitions, List, "shells").as_deref(),
+            Some("ash, sh, nu")
+        );
+        assert_eq!(text_everywhere(&definitions, Macro, "spawned"), None);
+        assert_eq!(text_everywhere(&definitions, Macro, "shells"), None);
+    }
+
+    #[test]
+    fn completion_must_offer_the_workspace_name_of_its_own_kind() {
+        let item = |detail: &str| json!({ "label": "shells", "detail": detail });
+        let right = json!({ "items": [item("list (workspace definition)")] });
+        assert_eq!(completion_fault(&right, "shells", "list"), None);
+        assert_eq!(
+            completion_fault(
+                &json!([item("list (workspace definition)")]),
+                "shells",
+                "list"
+            ),
+            None
+        );
+        for wrong in [
+            json!({ "items": [] }),
+            Value::Null,
+            json!({ "items": [item("list (snapshot of tenant `eu3`)")] }),
+            json!({ "items": [{ "label": "other", "detail": "list (workspace definition)" }] }),
+        ] {
+            let fault = completion_fault(&wrong, "shells", "list");
+            assert!(
+                fault
+                    .as_deref()
+                    .is_some_and(|f| f.starts_with("no item `list")),
+                "{wrong}: {fault:?}"
+            );
+        }
+        let both = json!({ "items": [
+            item("list (workspace definition)"),
+            item("macro (workspace definition)"),
+        ] });
+        assert_eq!(
+            completion_fault(&both, "shells", "list").as_deref(),
+            Some(
+                "an item `macro (workspace definition)` among [\"list (workspace definition)\", \"macro (workspace definition)\"]"
+            )
+        );
+        assert!(completion_fault(&both, "shells", "macro").is_some());
     }
 }

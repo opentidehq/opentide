@@ -847,3 +847,245 @@ pub(crate) fn is_reserved(kind: Document, name: &str) -> bool {
         Document::Correlation => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{Dialect, findings};
+    use opentide_core::codes;
+
+    /// The findings of `source`: each its code, message and the text it is at.
+    fn found(source: &str) -> Vec<(&'static str, String, &str)> {
+        findings(source, Dialect::Standard)
+            .into_iter()
+            .map(|f| {
+                let at = source.get(f.span.start..f.span.end).unwrap_or("<no text>");
+                (f.code, f.message, at)
+            })
+            .collect()
+    }
+
+    const RULE: &str = "title: t\nlogsource:\n  category: process_creation\ndetection:\n  selection:\n    a: b\n  condition: selection\n";
+
+    /// The findings of `code` in `source`, each its message and the text it is at.
+    fn coded<'s>(source: &'s str, code: &str) -> Vec<(String, &'s str)> {
+        found(source)
+            .into_iter()
+            .filter(|(c, _, _)| *c == code)
+            .map(|(_, message, at)| (message, at))
+            .collect()
+    }
+
+    /// The type findings of the rule with `extra` as its last line.
+    fn typed(extra: &str) -> Vec<(String, String)> {
+        let source = format!("{RULE}{extra}\n");
+        coded(&source, codes::SIGMA_ATTRIBUTE_TYPE)
+            .into_iter()
+            .map(|(m, at)| (m, at.to_owned()))
+            .collect()
+    }
+
+    fn one(message: &str, at: &str) -> Vec<(String, String)> {
+        vec![(message.to_owned(), at.to_owned())]
+    }
+
+    #[test]
+    fn a_string_attribute_names_what_it_got_at_the_value() {
+        assert_eq!(
+            typed("author: [a]"),
+            one("`author` must be a string, not a list", "[a]")
+        );
+        assert_eq!(
+            typed("author: {a: b}"),
+            one("`author` must be a string, not a mapping", "{a: b}")
+        );
+        assert_eq!(
+            typed("license: 1.5"),
+            one("`license` must be a string, not a number", "1.5")
+        );
+        assert_eq!(
+            typed("license: 2023-01-01"),
+            one("`license` must be a string, not a date", "2023-01-01")
+        );
+        assert_eq!(
+            typed("license: yes"),
+            one("`license` must be a string, not a boolean", "yes")
+        );
+        // Null is an unset attribute, and an alias has no known type.
+        assert_eq!(typed("author: null"), []);
+        assert_eq!(typed("author: ~"), []);
+        assert_eq!(typed("author: *x"), []);
+        assert_eq!(typed("author: a"), []);
+    }
+
+    #[test]
+    fn an_empty_title_is_reported_at_its_key() {
+        for title in ["title: ~", "title:", "title: null"] {
+            let source = format!(
+                "{title}\nlogsource:\n  product: windows\ndetection:\n  s:\n    a: b\n  condition: s\n"
+            );
+            assert_eq!(
+                coded(&source, codes::SIGMA_ATTRIBUTE_TYPE),
+                [("`title` must be a string, not empty".to_owned(), "title")],
+                "{title}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_list_attribute_takes_a_list_or_null() {
+        assert_eq!(
+            typed("references: 5"),
+            one(
+                "`references` must be a list of strings, not an integer",
+                "5"
+            )
+        );
+        assert_eq!(
+            typed("references: [1]"),
+            one("`references` is a list of strings, not of an integer", "1")
+        );
+        assert_eq!(typed("references: null"), []);
+        assert_eq!(typed("references: [a]"), []);
+    }
+
+    #[test]
+    fn a_date_is_a_calendar_date() {
+        assert_eq!(
+            typed("date: 5"),
+            one("`date` must be a date, YYYY-MM-DD, not an integer", "5")
+        );
+        assert_eq!(typed("date: null"), []);
+        // A string must be YYYY-MM-DD, each part as long as it is, the day one that exists.
+        for text in [
+            "2023-01-1",
+            "2023-02-30",
+            "2023-1-031",
+            "2023x01-31",
+            "2023-01x31",
+        ] {
+            assert_eq!(
+                typed(&format!("date: '{text}'")),
+                one(
+                    &format!("`date` must be a date, YYYY-MM-DD, not `{text}`"),
+                    &format!("'{text}'")
+                ),
+                "{text}"
+            );
+        }
+        assert_eq!(typed("date: '2023-01-31'"), []);
+        assert_eq!(
+            typed("date: '2023/1/31'"),
+            one(
+                "`date` is `2023/1/31`: the specification's form is YYYY-MM-DD",
+                "'2023/1/31'"
+            )
+        );
+        // YAML's own date.
+        assert_eq!(typed("date: 2024-02-29"), []);
+        assert_eq!(typed("date: 2000-02-29"), []);
+        for text in ["1900-02-29", "2023-02-29"] {
+            assert_eq!(
+                typed(&format!("date: {text}")),
+                one(&format!("`date` is not a calendar date: `{text}`"), text),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_leap_year_is_one_of_four_but_not_of_a_hundred_unless_of_four_hundred() {
+        for (date, valid) in [
+            ("2024-02-29", true),
+            ("2023-02-29", false),
+            ("2023-02-28", true),
+            ("1900-02-29", false),
+            ("2000-02-29", true),
+            ("2023-04-31", false),
+            ("2023-13-01", false),
+            ("2023-01-00", false),
+        ] {
+            assert_eq!(super::valid_calendar_date(date), valid, "{date}");
+        }
+    }
+
+    #[test]
+    fn related_is_a_list() {
+        assert_eq!(
+            typed("related: 5"),
+            one("`related` must be a list, not an integer", "5")
+        );
+        assert_eq!(typed("related: null"), []);
+    }
+
+    #[test]
+    fn a_missing_attribute_names_the_kind_of_document() {
+        for (source, message) in [
+            (
+                "title: c\n",
+                "the rule has no `logsource`, which the specification requires",
+            ),
+            (
+                "title: f\nfilter:\n  rules: [a]\n  condition: x\n",
+                "the filter has no `logsource`, which the specification requires",
+            ),
+            (
+                "correlation:\n  type: event_count\n  rules: [r]\n  timespan: 5m\n  group-by: [a]\n  condition:\n    gte: 1\n",
+                "the correlation rule has no `title`, which the specification requires",
+            ),
+        ] {
+            let missing = coded(source, codes::SIGMA_MISSING_ATTRIBUTE);
+            assert_eq!(
+                missing.first().map(|(m, _)| m.as_str()),
+                Some(message),
+                "{source:?}"
+            );
+        }
+    }
+
+    const CORRELATION: &str = "title: c\ncorrelation:\n  type: event_count\n  rules: [r]\n  timespan: 5m\n  group-by: [a]\n";
+
+    #[test]
+    fn a_correlation_condition_is_one_comparison_with_a_number() {
+        let typed = |condition: &str| {
+            let source = format!("{CORRELATION}  condition:{condition}\n");
+            coded(&source, codes::SIGMA_ATTRIBUTE_TYPE)
+                .into_iter()
+                .map(|(m, at)| (m, at.to_owned()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            typed("\n    gte: x"),
+            one("`gte` compares with a number, not a string", "x")
+        );
+        assert_eq!(
+            typed(" 5"),
+            one(
+                "the correlation `condition` is a mapping of one comparison, such as `gte: 10`, not an integer",
+                "5"
+            )
+        );
+        assert_eq!(typed("\n    gte: 1"), []);
+    }
+
+    #[test]
+    fn generate_is_a_boolean() {
+        let typed = |value: &str| {
+            let source = format!("{CORRELATION}  condition:\n    gte: 1\n  generate: {value}\n");
+            coded(&source, codes::SIGMA_ATTRIBUTE_TYPE)
+                .into_iter()
+                .map(|(m, at)| (m, at.to_owned()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            typed("5"),
+            one("`generate` must be true or false, not an integer", "5")
+        );
+        assert_eq!(
+            typed("x"),
+            one("`generate` must be true or false, not a string", "x")
+        );
+        assert_eq!(typed("true"), []);
+        assert_eq!(typed("off"), []);
+        assert_eq!(typed("null"), []);
+    }
+}

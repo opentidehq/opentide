@@ -950,3 +950,53 @@ fn the_gate_replaces_lexemes_that_do_not_tile_and_counts_it() {
     assert_eq!(only.kind, K::ERROR_TOKEN.raw());
     assert_eq!(usize::from(only.range.end()), source.len());
 }
+
+#[test]
+fn the_engine_highlights_and_hovers_as_the_crate_does() {
+    use opentide_highlight::{HighlightSpec, QueryEngine, Setting};
+    let engine = crate::Engine;
+    let spec = HighlightSpec::shared().expect("the shared highlight spec");
+    let tokens = engine.highlight(RULE);
+    assert_eq!(tokens, crate::highlight(spec, RULE));
+    let first = tokens.first().expect("a token");
+    assert_eq!((first.span.start, first.span.end), (0, 5));
+    assert_eq!(first.capture, "property");
+    let at = RULE.find("logsource").expect("the key") + 1;
+    let hovered = engine.hover(RULE, at, &Setting::default());
+    assert_eq!(hovered, crate::hover(RULE, at, Dialect::Standard));
+    assert!(hovered.is_some_and(|text| text.contains("logsource")));
+}
+
+#[test]
+fn a_filter_without_rules_is_reported() {
+    let source = "title: f\nlogsource:\n  product: windows\nfilter:\n  condition: x\n";
+    let missing: Vec<String> = crate::findings(source, Dialect::Standard)
+        .into_iter()
+        .filter(|f| f.code == codes::SIGMA_MISSING_ATTRIBUTE)
+        .map(|f| f.message)
+        .collect();
+    assert_eq!(missing, ["the filter has no `filter.rules`"]);
+}
+
+#[test]
+fn a_document_that_is_no_mapping_is_reported_at_its_value() {
+    for source in ["- a\n", "a\n"] {
+        let found: Vec<(&str, String, &str)> = crate::findings(source, Dialect::Standard)
+            .into_iter()
+            .map(|f| {
+                let at = source.get(f.span.start..f.span.end).unwrap_or("<no text>");
+                (f.code, f.message, at)
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                "a Sigma document is a mapping of attributes (title, logsource, detection, ...)"
+                    .to_owned(),
+                source.trim_end()
+            )],
+            "{source:?}"
+        );
+    }
+}
