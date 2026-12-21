@@ -890,11 +890,19 @@ fn chain(
     while is_word(p, 0, word) {
         p.bump_as(keyword);
         if operand(p).is_none() {
-            p.error(&format!("expected a condition after `{word}`"));
+            missing_operand(p, word);
             break;
         }
     }
     Some(p.complete(m, node_kind))
+}
+
+/// The error of a `word` with no operand after it. Out of line: `chain` is on the stack once per
+/// operator at every level of nesting, and the formatting would otherwise widen each frame
+/// (on the 1 MB stack of the browser module, and Windows' larger debug frames: #4123).
+#[inline(never)]
+fn missing_operand(p: &mut P<'_>, word: &str) {
+    p.error(&format!("expected a condition after `{word}`"));
 }
 
 fn not_expr(p: &mut P<'_>) -> Option<CompletedMarker> {
@@ -917,21 +925,26 @@ fn atom(p: &mut P<'_>) -> Option<CompletedMarker> {
     match p.k(0) {
         K::L_PAREN => paren(p),
         K::NAME if is_word(p, 0, "and") || is_word(p, 0, "or") => None,
-        K::NAME => {
-            // A run of digits reads as a quantifier so that `2 of x` is one error, at the number,
-            // and not two operands in a row.
-            let quantifier = is_word(p, 0, "all")
-                || is_word(p, 0, "any")
-                || model::word(p.text(0)).bytes().all(|c| c.is_ascii_digit());
-            if quantifier && is_word(p, 1, "of") {
-                return Some(of_expr(p));
-            }
-            let m = p.start();
-            p.bump();
-            Some(p.complete(m, K::NAME_REF))
-        }
+        K::NAME => Some(name_or_quantifier(p)),
         _ => None,
     }
+}
+
+/// A name, or the quantifier of an `of` expression. Out of line, so that `atom`, on the stack at
+/// every level of nesting, keeps a small frame (#4123).
+#[inline(never)]
+fn name_or_quantifier(p: &mut P<'_>) -> CompletedMarker {
+    // A run of digits reads as a quantifier so that `2 of x` is one error, at the number,
+    // and not two operands in a row.
+    let quantifier = is_word(p, 0, "all")
+        || is_word(p, 0, "any")
+        || model::word(p.text(0)).bytes().all(|c| c.is_ascii_digit());
+    if quantifier && is_word(p, 1, "of") {
+        return of_expr(p);
+    }
+    let m = p.start();
+    p.bump();
+    p.complete(m, K::NAME_REF)
 }
 
 fn paren(p: &mut P<'_>) -> Option<CompletedMarker> {

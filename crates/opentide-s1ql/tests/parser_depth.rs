@@ -14,13 +14,23 @@ use opentide_parse::TREE_BUDGET;
 use opentide_s1ql::{Context, analyze_with, debug_errors, debug_roundtrip};
 
 /// Runs `f` on a thread with a 1 MB stack, as the browser module has.
+fn on_small_stack(f: impl FnOnce() + Send + 'static) {
+    on_stack(1 << 20, f);
+}
+
+/// The stack the deepest nesting must fit in on this platform: three quarters of the browser
+/// module's 1 MB. A debug build's frames are larger on Windows than here, so a parse that needs
+/// most of 1 MB here overflows it there (#4123): the room left is what Windows' frames take.
+const HEADROOM_STACK: usize = 768 << 10;
+
+/// Runs `f` on a thread with a stack of `bytes`.
 #[expect(
     clippy::expect_used,
     reason = "a test helper outside #[test] functions: a panic fails the test"
 )]
-fn on_small_stack(f: impl FnOnce() + Send + 'static) {
+fn on_stack(bytes: usize, f: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
-        .stack_size(1 << 20)
+        .stack_size(bytes)
         .spawn(f)
         .expect("a thread")
         .join()
@@ -393,6 +403,36 @@ fn a_huge_valid_query_parses() {
         ] {
             let (text, errors) = debug_roundtrip(&source);
             assert!(text == source && errors == 0, "{errors} errors");
+        }
+    });
+}
+
+/// The deepest shapes, at the nesting floor and past the limit, fit in three quarters of the
+/// browser module's stack here, so that a debug build on Windows, whose frames are larger, keeps
+/// them within 1 MB (#4123: `lower(` nested a thousand times took 809 KiB here and overflowed
+/// there).
+#[test]
+fn the_deepest_shapes_leave_room_for_larger_frames() {
+    on_stack(HEADROOM_STACK, || {
+        for source in [
+            format!("{}a = 1{}", "(".repeat(FLOOR), ")".repeat(FLOOR)),
+            format!("{}a{}", "lower(".repeat(FLOOR), ")".repeat(FLOOR)),
+            format!("{}q = 1{}", "a = b * (".repeat(FLOOR), ")".repeat(FLOOR)),
+            format!("{}a{}", "a ? ".repeat(FLOOR - 1), " : b".repeat(FLOOR - 1)),
+        ] {
+            let head: String = source.chars().take(24).collect();
+            let errors = debug_errors(&source);
+            assert!(errors.is_empty(), "{head}: {}", brief(&errors));
+            lossless(&source);
+        }
+        for source in [
+            "(".repeat(1_100),
+            "lower(".repeat(1_100),
+            "any(a, ".repeat(1_100),
+        ] {
+            lossless(&source);
+            assert!(error_diagnostics(&source) <= 1, "{}", &source[..8]);
+            assert!(!debug_errors(&source).is_empty(), "{}", &source[..8]);
         }
     });
 }

@@ -130,18 +130,23 @@ pub fn packages(metadata_json: &str, root: &Path) -> Result<Vec<Package>> {
             .parent()
             .and_then(|dir| dir.strip_prefix(root).ok())
             .with_context(|| format!("{}'s manifest is outside {}", raw.name, root.display()))?;
-        let src = dir.join("src");
         packages.push(Package {
             name: raw.name,
-            src: src
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("/"),
+            src: src_of(dir),
         });
     }
     packages.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(packages)
+}
+
+/// The `src` folder of a package in `dir` (relative to the workspace root), with `/` between its
+/// components on every platform, as the baseline and the reports write paths.
+fn src_of(dir: &Path) -> String {
+    dir.join("src")
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// What is wrong with the crate table: a package with no answer, an entry
@@ -879,15 +884,12 @@ baseline = [
                 else {
                     continue;
                 };
-                let src = manifest
-                    .parent()
-                    .unwrap()
-                    .strip_prefix(root)
-                    .unwrap()
-                    .join("src");
+                // `/` between the components, as `packages` writes them: Windows' `\\` read no
+                // baseline entry (#4123).
+                let src = src_of(manifest.parent().unwrap().strip_prefix(root).unwrap());
                 packages.push(Package {
                     name: name.to_owned(),
-                    src: src.to_str().unwrap().to_owned(),
+                    src,
                 });
             }
         }

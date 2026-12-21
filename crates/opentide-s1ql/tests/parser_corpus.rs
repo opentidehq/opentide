@@ -17,14 +17,15 @@ mod queries;
 
 const CORPUS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../testdata/corpus/s1ql");
 
-/// `(name, query)` of each corpus fixture: its first line is its `prod:` tag, not the query.
+/// `(file name, query)` of each corpus fixture: its first line is its `prod:` tag, not the query.
+/// The file's name alone, never its path, whose separator is `\\` on Windows (#4123).
 fn fixtures() -> Vec<(String, String)> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(CORPUS).expect("the corpus") {
-        let path = entry.expect("an entry").path();
-        let text = std::fs::read_to_string(&path).expect("a file");
+        let entry = entry.expect("an entry");
+        let text = std::fs::read_to_string(entry.path()).expect("a file");
         let query = text.lines().skip(1).collect::<Vec<_>>().join("\n");
-        out.push((path.display().to_string(), query));
+        out.push((entry.file_name().to_string_lossy().into_owned(), query));
     }
     out.sort();
     out
@@ -114,10 +115,8 @@ const UNLOCATED: &[(&str, &str)] = &[
 /// gate of `opentide-analysis` reads.
 #[test]
 fn an_invalid_fixture_fails_inside_its_production() {
-    for (name, query) in fixtures() {
-        let Some((_, file)) = name.rsplit_once('/') else {
-            continue;
-        };
+    for (file, query) in fixtures() {
+        let file = file.as_str();
         let Some(production) = file.strip_suffix("__invalid.s1ql") else {
             continue;
         };

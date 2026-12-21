@@ -243,8 +243,16 @@ fn expr(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
     if kind(p, 0) != K::QUESTION {
         return Some(cond);
     }
+    Some(ternary(p, stack, cond))
+}
+
+/// `? expr : expr` after the condition `cond`. Out of line, so that `expr`, on the machine's
+/// stack at every level of nesting, keeps a small frame (#4123: a debug build on Windows
+/// overflowed a 1 MB stack at the nesting floor).
+#[inline(never)]
+fn ternary(p: &mut Parser<'_>, stack: &mut Stack, cond: CompletedMarker) -> CompletedMarker {
     if !p.enter() {
-        return Some(cond);
+        return cond;
     }
     let m = cond.precede(p);
     p.bump();
@@ -264,7 +272,7 @@ fn expr(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
         fail(p, EXPECTED_COLON);
     }
     p.exit();
-    Some(m.complete(p, K::TERNARY_EXPR.raw()))
+    m.complete(p, K::TERNARY_EXPR.raw())
 }
 
 /// The level of the operator the parser is at, or of the term that follows an operand (the
@@ -710,7 +718,18 @@ fn call(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
     p.bump();
     arguments(p, stack);
     p.exit();
-    let mut done = m.complete(p, K::CALL.raw());
+    let done = m.complete(p, K::CALL.raw());
+    Some(method_chain(p, stack, done))
+}
+
+/// The method calls chained after the call `done`. Out of line, so that `call`, on the machine's
+/// stack at every level of a nested call, keeps a small frame (#4123).
+#[inline(never)]
+fn method_chain(
+    p: &mut Parser<'_>,
+    stack: &mut Stack,
+    mut done: CompletedMarker,
+) -> CompletedMarker {
     // Each link of a chain is a level: a chain past the limit is one error, not a deep tree.
     let mut links = 0u32;
     while kind(p, 0) == K::IDENT
@@ -731,7 +750,7 @@ fn call(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
     for _ in 0..links {
         p.exit();
     }
-    Some(done)
+    done
 }
 
 /// `( [ expr { , expr } ] )`, at the `(`.

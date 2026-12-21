@@ -16,8 +16,18 @@ use opentide_sigma::{debug_errors, debug_roundtrip, syntax_diagnostics};
 
 /// Runs `f` on a thread with a 1 MB stack, as the browser module has.
 fn on_small_stack(f: impl FnOnce() + Send + 'static) {
+    on_stack(1 << 20, f);
+}
+
+/// The stack the deepest nesting must fit in on this platform: three quarters of the browser
+/// module's 1 MB. A debug build's frames are larger on Windows than here, so a parse that needs
+/// most of 1 MB here overflows it there (#4123): the room left is what Windows' frames take.
+const HEADROOM_STACK: usize = 768 << 10;
+
+/// Runs `f` on a thread with a stack of `bytes`.
+fn on_stack(bytes: usize, f: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
-        .stack_size(1 << 20)
+        .stack_size(bytes)
         .spawn(f)
         .expect("a thread")
         .join()
@@ -247,6 +257,30 @@ fn a_huge_valid_document_parses() {
             let (text, errors) = debug_roundtrip(&source);
             assert!(text == source, "the tree lost bytes");
             assert_eq!(errors, 0, "{:?}", debug_errors(&source).first());
+        }
+    });
+}
+
+/// The deepest conditions, at the nesting floor and past the limit, fit in three quarters of the
+/// browser module's stack here, so that a debug build on Windows, whose frames are larger, keeps
+/// them within 1 MB (#4123: `(` nested past the limit took 977 KiB here and overflowed there).
+#[test]
+fn the_deepest_conditions_leave_room_for_larger_frames() {
+    on_stack(HEADROOM_STACK, || {
+        for text in [
+            format!("{}a{}", "(".repeat(1_000), ")".repeat(1_000)),
+            format!("{}a{}", "(a and ".repeat(1_000), ")".repeat(1_000)),
+            // `not` and the group are a level each.
+            format!("{}a{}", "not (".repeat(500), ")".repeat(500)),
+        ] {
+            assert_eq!(lossless(&condition(&text)), 0, "{}", &text[..8]);
+        }
+        for text in [
+            "(".repeat(MILLION),
+            "(a and ".repeat(MILLION / 7),
+            "(a or ".repeat(MILLION / 6),
+        ] {
+            assert_eq!(lossless(&condition(&text)), 1, "{}", &text[..8]);
         }
     });
 }
