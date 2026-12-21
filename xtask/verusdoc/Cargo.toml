@@ -5,6 +5,14 @@ edition = "2018"
 publish = false
 description = "Verus's rustdoc post-processor (source/verusdoc of the pinned release), built by scripts/verusdoc-install.sh"
 
+# The source is not in the repository: scripts/verusdoc-install.sh fetches the
+# pinned commit's main.rs (SHA-256 checked) beside a copy of this manifest. The
+# target is named, so that `cargo metadata` (cargo deny's CI step) reads this
+# manifest without it.
+[[bin]]
+name = "verusdoc"
+path = "src/main.rs"
+
 # Not a member of the opentide workspace: its own lock file, its own target.
 [workspace]
 
