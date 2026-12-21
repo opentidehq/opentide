@@ -138,6 +138,990 @@ fn is_digit(b: u8) -> bool {
     matches!(b, b'0'..=b'9')
 }
 
+/// Appends the token `start..end` when it is not empty.
+#[verus_spec(
+    with
+        Ghost(bytes): Ghost<Seq<u8>>
+    requires
+        lexed(old(out)@, bytes, start as int),
+        start <= end,
+        start < end ==> in_text(TemplateToken { start, end, class }, bytes),
+    ensures
+        lexed(final(out)@, bytes, end as int),
+)]
+fn push(
+    out: &mut Vec<TemplateToken>,
+    start: usize,
+    end: usize,
+    class: TemplateClass,
+) {
+    if start < end {
+        proof_decl! { let ghost before = out@; }
+        out.push(TemplateToken { start, end, class });
+        proof! {
+            assert forall|k: int| 0 <= k < out@.len() implies in_text(
+                #[trigger] out@[k],
+                bytes,
+            ) by {
+                if k < before.len() {
+                    assert(out@[k] == before[k]);
+                }
+            }
+            assert forall|k: int| 0 <= k < out@.len() - 1 implies #[trigger] out@[k].end <= out@[k
+                + 1].start by {
+                assert(out@[k] == before[k]);
+                if k + 1 < before.len() {
+                    assert(out@[k + 1] == before[k + 1]);
+                }
+            }
+        }
+        ;
+    }
+}
+
+/// The first `{{` at or after `from`. Reads two bytes for each position it tries.
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    ensures
+        r matches Some(i) ==> from <= i && i + 1 < bytes@.len() && bytes@[i as int] == 123u8
+            && bytes@[i + 1] == 123u8,
+        final(reads)@ <= old(reads)@ + 2 * (match r {
+            Some(i) => i - from,
+            None => dist(from as int, bytes@.len() as int),
+        }) + 2,
+)]
+fn find_open(bytes: &[u8], from: usize) -> Option<usize> {
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i,
+            i <= bytes@.len() || i == from,
+            reads@ <= old(reads)@ + 2 * (i - from),
+        decreases bytes@.len() - i,
+    ))]
+    while i < bytes.len() && bytes.len() - i >= 2 {
+        proof! { *reads = Ghost(reads@ + 2); }
+        if bytes[i] == b'{' && bytes[i + 1] == b'{' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The first `{{{{/` at or after `from`; none when no `{{{{/` starts at or after `from`. Reads
+/// five bytes for each position it tries.
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    ensures
+        r matches Some(i) ==> from <= i && raw_close_at(bytes@, i as int),
+        r is None ==> forall|j: int| from <= j ==> !raw_close_at(bytes@, j),
+        final(reads)@ <= old(reads)@ + 5 * (match r {
+            Some(i) => i - from,
+            None => dist(from as int, bytes@.len() as int),
+        }) + 5,
+)]
+fn find_raw_close(bytes: &[u8], from: usize) -> Option<usize> {
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i,
+            i <= bytes@.len() || i == from,
+            forall|j: int| from <= j < i ==> !raw_close_at(bytes@, j),
+            reads@ <= old(reads)@ + 5 * (i - from),
+        decreases bytes@.len() - i,
+    ))]
+    while i < bytes.len() && bytes.len() - i >= 5 {
+        #[cfg(test)]
+        note_read();
+        proof! { *reads = Ghost(reads@ + 5); }
+        if bytes[i] == b'{' && bytes[i + 1] == b'{' && bytes[i + 2] == b'{' && bytes[i + 3] == b'{'
+            && bytes[i + 4] == b'/' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The first `byte` in `from..to`. Reads one byte for each position it tries.
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        to <= bytes@.len(),
+    ensures
+        r matches Some(i) ==> from <= i < to && bytes@[i as int] == byte,
+        final(reads)@ <= old(reads)@ + (match r {
+            Some(i) => i - from,
+            None => dist(from as int, to as int),
+        }) + 1,
+)]
+fn find_byte(bytes: &[u8], from: usize, to: usize, byte: u8) -> Option<
+    usize,
+> {
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i,
+            i <= to || i == from,
+            to <= bytes@.len(),
+            reads@ <= old(reads)@ + (i - from),
+        decreases to - i,
+    ))]
+    while i < to {
+        #[cfg(test)]
+        note_read();
+        proof! { *reads = Ghost(reads@ + 1); }
+        if bytes[i] == byte {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The first run of `width` closing braces inside `from..to`. Reads at most four bytes for each
+/// position it tries.
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        to <= bytes@.len(),
+        1 <= width <= 4,
+    ensures
+        r matches Some(i) ==> from <= i && i + width <= to && forall|k: int|
+            i <= k < i + width ==> bytes@[k] == 125u8,
+        final(reads)@ <= old(reads)@ + 4 * (match r {
+            Some(i) => i - from,
+            None => dist(from as int, to as int),
+        }) + 4,
+)]
+fn find_close(bytes: &[u8], from: usize, to: usize, width: usize) -> Option<usize> {
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i,
+            i <= to || i == from,
+            to <= bytes@.len(),
+            1 <= width <= 4,
+            reads@ <= old(reads)@ + 4 * (i - from),
+        decreases to - i,
+    ))]
+    while i < to && to - i >= width {
+        proof_decl! { let ghost before = reads@; }
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                0 <= k <= width,
+                i + width <= to <= bytes@.len(),
+                forall|m: int| i <= m < i + k ==> bytes@[m] == 125u8,
+                reads@ == before + k,
+            decreases width - k,
+        ))]
+        while k < width && bytes[i + k] == b'}' {
+            proof! { *reads = Ghost(reads@ + 1); }
+            k += 1;
+        }
+        // The read that stopped the run, when there is one.
+        proof! {
+            *reads =
+            Ghost(
+                reads@ + if k < width {
+                    1int
+                } else {
+                    0int
+                },
+            );
+        }
+        if k == width {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The run of backslashes that ends at byte `open`. Reads one byte for each, and the one that
+/// ends the run.
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        open <= bytes@.len(),
+    ensures
+        r == backslashes(bytes@, open as int),
+        final(reads)@ <= old(reads)@ + r + 1,
+)]
+fn backslash_run(bytes: &[u8], open: usize) -> usize {
+    let mut i = open;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= open <= bytes@.len(),
+            backslashes(bytes@, open as int) == (open - i) + backslashes(bytes@, i as int),
+            reads@ <= old(reads)@ + (open - i),
+        decreases i,
+    ))]
+    while i > 0 && bytes[i - 1] == b'\\' {
+        proof! { *reads = Ghost(reads@ + 1); }
+        i -= 1;
+    }
+    proof! { *reads = Ghost(reads@ + 1); }
+    open - i
+}
+
+/// Where the character at char boundary `at` ends. Reads its first byte.
+#[verus_spec(r =>
+    with
+        Ghost(to): Ghost<int>,
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        valid_utf8(bytes@),
+        at < to <= bytes@.len(),
+        is_char_boundary(bytes@, at as int),
+        is_char_boundary(bytes@, to),
+    ensures
+        at < r <= to,
+        r == at + lead_width(bytes@[at as int]),
+        is_char_boundary(bytes@, r as int),
+        final(reads)@ == old(reads)@ + 1,
+)]
+fn char_end(bytes: &[u8], at: usize) -> usize {
+    proof! {
+        lemma_char_end(bytes@, at as int);
+        lemma_char_within(bytes@, at as int, to);
+    }
+    proof! { *reads = Ghost(reads@ + 1); }
+    at + width(bytes[at])
+}
+
+/// Whether the character at char boundary `at` is white space. Reads the character: at most
+/// four bytes.
+#[expect(clippy::string_slice, reason = "`at` is a char boundary: the precondition")]
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        at <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), at as int),
+    ensures
+        final(reads)@ == old(reads)@ + 4,
+)]
+fn is_space(text: &str, at: usize) -> bool {
+    proof! { *reads = Ghost(reads@ + 4); }
+    proof! {
+        encode_utf8_valid_utf8(text@);
+        is_char_boundary_start_end_of_seq(text.spec_bytes());
+    }
+    match text[at..].chars().next() {
+        Some(c) => c.is_whitespace(),
+        None => false,
+    }
+}
+
+/// Whether the character at char boundary `at` continues a word: variable and attribute
+/// characters. Reads the character: at most four bytes.
+#[expect(clippy::string_slice, reason = "`at` is a char boundary: the precondition")]
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        at <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), at as int),
+    ensures
+        final(reads)@ == old(reads)@ + 4,
+)]
+fn is_word(text: &str, at: usize) -> bool {
+    proof! { *reads = Ghost(reads@ + 4); }
+    proof! {
+        encode_utf8_valid_utf8(text@);
+        is_char_boundary_start_end_of_seq(text.spec_bytes());
+    }
+    match text[at..].chars().next() {
+        Some(c) => c.is_alphanumeric() || c == '_' || c == '.' || c == '-' || c == '@' || c == '#'
+            || c == '^' || c == '/',
+        None => false,
+    }
+}
+
+/// `from` past the white space of `from..to`. Reads at most five bytes for each character it
+/// passes, and four for the one that stops it.
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        from <= to <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), from as int),
+        is_char_boundary(text.spec_bytes(), to as int),
+    ensures
+        from <= r <= to,
+        is_char_boundary(text.spec_bytes(), r as int),
+        final(reads)@ <= old(reads)@ + 5 * (r - from) + 4,
+)]
+fn skip_space(text: &str, from: usize, to: usize) -> usize {
+    let bytes = text.as_bytes();
+    proof! {
+        encode_utf8_valid_utf8(text@);
+    }
+    let mut k = from;
+    let mut more = false;
+    if k < to {
+        proof_with! { Tracked(reads) }
+        let hit = is_space(text, k);
+        more = hit;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            bytes@ == text.spec_bytes(),
+            valid_utf8(bytes@),
+            from <= k <= to <= bytes@.len(),
+            is_char_boundary(bytes@, k as int),
+            is_char_boundary(bytes@, to as int),
+            more ==> k < to,
+            reads@ <= old(reads)@ + 5 * (k - from) + 4,
+        decreases to - k,
+    ))]
+    while more {
+        proof_with! { Ghost(to as int), Tracked(reads) }
+        let call_1 = char_end(bytes, k);
+        k = call_1;
+        more = false;
+        if k < to {
+            proof_with! { Tracked(reads) }
+            let hit = is_space(text, k);
+            more = hit;
+        }
+    }
+    k
+}
+
+/// The end of the word that starts at `from`, inside `from..to`: variable and attribute
+/// characters. Reads at most five bytes for each character it passes, and four for the one that
+/// stops it.
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        from <= to <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), from as int),
+        is_char_boundary(text.spec_bytes(), to as int),
+    ensures
+        from <= r <= to,
+        is_char_boundary(text.spec_bytes(), r as int),
+        final(reads)@ <= old(reads)@ + 5 * (r - from) + 4,
+)]
+fn word_end(text: &str, from: usize, to: usize) -> usize {
+    let bytes = text.as_bytes();
+    proof! {
+        encode_utf8_valid_utf8(text@);
+    }
+    let mut k = from;
+    let mut more = false;
+    if k < to {
+        proof_with! { Tracked(reads) }
+        let hit = is_word(text, k);
+        more = hit;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            bytes@ == text.spec_bytes(),
+            valid_utf8(bytes@),
+            from <= k <= to <= bytes@.len(),
+            is_char_boundary(bytes@, k as int),
+            is_char_boundary(bytes@, to as int),
+            more ==> k < to,
+            reads@ <= old(reads)@ + 5 * (k - from) + 4,
+        decreases to - k,
+    ))]
+    while more {
+        proof_with! { Ghost(to as int), Tracked(reads) }
+        let call_1 = char_end(bytes, k);
+        k = call_1;
+        more = false;
+        if k < to {
+            proof_with! { Tracked(reads) }
+            let hit = is_word(text, k);
+            more = hit;
+        }
+    }
+    k
+}
+
+/// The end of the string quoted with `quote` (`"` or `'`) at `at`, inside `at..to`, quotes
+/// included; an unclosed one runs to `to`. A backslash escapes the next character. The scan is
+/// the toolkit's (`opentide_parse::quoted_body`, #2919) over the slice up to `to`, with no memo:
+/// an unclosed string takes the rest of the tag, so it is read once. A backslash's byte at a
+/// time reads what its character at a time did: a longer character's other bytes are never a
+/// quote or `\`.
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        valid_utf8(bytes@),
+        at < to <= bytes@.len(),
+        bytes@[at as int] < 0x80u8,
+        quote == 0x22u8 || quote == 0x27u8,
+        is_char_boundary(bytes@, at as int),
+        is_char_boundary(bytes@, to as int),
+    ensures
+        at < r <= to,
+        is_char_boundary(bytes@, r as int),
+        final(reads)@ <= old(reads)@ + 2 * (r - at),
+)]
+fn string_end(bytes: &[u8], at: usize, to: usize, quote: u8) -> usize {
+    let body = vstd::slice::slice_subrange(bytes, 0, to);
+    let rule = QuoteRule {
+        delim: quote,
+        escape: Escape::Backslash,
+        stops: ByteSet::none(),
+        unescaped: ByteSet::none(),
+    };
+    proof! {
+        assert(!rule.stops@.contains(rule.delim));
+        lemma_quoted(body@, rule, at as int + 1);
+    }
+    proof_with! { Tracked(reads) }
+    let call_1 = quoted_body(body, at + 1, rule);
+    match call_1 {
+        Ok(end) => {
+            proof! {
+                assert(bytes@[end - 1] == body@[end - 1]);
+                lemma_ascii_char(bytes@, end as int - 1);
+            }
+            end
+        },
+        Err(_) => to,
+    }
+}
+
+/// Whether a `"` follows `from` in `from..to`, past white space. Reads the white space and one
+/// byte more.
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        from <= to <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), from as int),
+        is_char_boundary(text.spec_bytes(), to as int),
+    ensures
+        final(reads)@ <= old(reads)@ + 5 * (to - from) + 5,
+)]
+fn quoted_follows(text: &str, from: usize, to: usize) -> bool {
+    proof_with! { Tracked(reads) }
+    let next = skip_space(text, from, to);
+    proof! { *reads = Ghost(reads@ + 1); }
+    next < to && text.as_bytes()[next] == b'"'
+}
+
+/// Whether `bytes[from..to]` is digits and dots. Reads one byte for each.
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        to <= bytes@.len(),
+    ensures
+        final(reads)@ <= old(reads)@ + dist(from as int, to as int),
+)]
+fn is_number(bytes: &[u8], from: usize, to: usize) -> bool {
+    let mut k = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= k,
+            k <= to || k == from,
+            to <= bytes@.len(),
+            reads@ <= old(reads)@ + (k - from),
+        decreases to - k,
+    ))]
+    while k < to {
+        proof! { *reads = Ghost(reads@ + 1); }
+        if !matches!(bytes[k], b'0'..=b'9' | b'.') {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Whether `bytes[from..to]` is `else`. Reads at most four bytes.
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        from <= to <= bytes@.len(),
+    ensures
+        final(reads)@ <= old(reads)@ + 4,
+)]
+fn is_else(bytes: &[u8], from: usize, to: usize) -> bool {
+    proof! { *reads = Ghost(reads@ + 4); }
+    to - from == 4 && bytes[from] == b'e' && bytes[from + 1] == b'l' && bytes[from + 2] == b's'
+        && bytes[from + 3] == b'e'
+}
+
+/// The tokens of `text`, in order.
+///
+/// Proved (#2645): the scan ends on any text; the tokens are sorted, disjoint, non-empty, and
+/// start and end on char boundaries inside the text; a brace token that opens a tag starts at
+/// a `{{` after an even run of backslashes, so `\{{` opens no tag.
+///
+/// Proved (#2711): the scan reads at most `40 * len + 10` bytes (`tokens_counted`).
+#[must_use]
+#[verus_spec(out =>
+    ensures
+        forall|k: int| 0 <= k < out@.len() ==> in_text(#[trigger] out@[k], text.spec_bytes()),
+        sorted_disjoint(spans(out@)),
+)]
+pub fn tokens(text: &str) -> Vec<TemplateToken> {
+    tokens_counted(text)
+}
+
+/// [`tokens`] and the bytes its scans read (a ghost count): at most `40 * len + 10`. Each scan
+/// reads forward from where the last tag ended (`main`, at most 32 for each byte it passes);
+/// the backslashes before an opener lie between the last opener's braces and it (`run`); one
+/// search for the line's end serves every tag on the line (`line`); and a search for a `{{{{/`
+/// that finds none is not made again (`raw`): none starts at or after where it began, so none
+/// starts at or after a later tag.
+#[expect(clippy::too_many_lines, reason = "the loop invariant is the proof (#2645, #2711)")]
+// The loop's invariants, with the accounting, need more than the default resource limit.
+#[verus_verify(rlimit(200))]
+#[verus_spec(r =>
+    with
+        -> r_ghost: Ghost<int>
+    ensures
+        forall|k: int| 0 <= k < r@.len() ==> in_text(#[trigger] r@[k], text.spec_bytes()),
+        sorted_disjoint(spans(r@)),
+        r_ghost@ <= 40 * (text.spec_bytes().len() as int) + 10,
+)]
+fn tokens_counted(text: &str) -> Vec<TemplateToken> {
+    let bytes = text.as_bytes();
+    proof_decl! { let ghost b = bytes@; }
+    proof! {
+        encode_utf8_valid_utf8(text@);
+        is_char_boundary_start_end_of_seq(b);
+    }
+    let len = bytes.len();
+    let mut out = Vec::new();
+    let mut at = 0;
+    // A line break, or the end, found for an earlier tag (`searched`).
+    let mut newline = len;
+    let mut searched = false;
+    // No `{{{{/` starts at or after `dead_from`, once a search found none (`dead`).
+    let mut dead = false;
+    proof_decl! { let ghost mut dead_from: int = 0; }
+    // The bytes read: by the scans that move on, by the backslash runs, by the line searches,
+    // and by the one search for a `{{{{/` that finds none.
+    proof_decl! { let tracked mut main: Ghost<int> = Ghost(0); }
+    proof_decl! { let tracked mut run: Ghost<int> = Ghost(0); }
+    proof_decl! { let tracked mut line: Ghost<int> = Ghost(0); }
+    proof_decl! { let ghost mut raw_reads: int = 0; }
+    // Past the last opener's braces: no backslash run reaches back past it.
+    proof_decl! { let ghost mut lo: int = 0; }
+    proof_decl! { let tracked mut scan: Ghost<int> = Ghost(0); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b == bytes@,
+            b == text.spec_bytes(),
+            len == b.len(),
+            newline <= len,
+            newline < len ==> b[newline as int] == 0x0Au8,
+            valid_utf8(b),
+            at <= b.len(),
+            is_char_boundary(b, at as int),
+            is_char_boundary(b, b.len() as int),
+            lexed(out@, b, at as int),
+            0 <= lo <= at,
+            lo == 0 || b[lo - 1] != 92u8,
+            run@ <= lo,
+            line@ <= if searched {
+                newline + 1
+            } else {
+                0
+            },
+            dead ==> (dead_from <= at && forall|j: int| dead_from <= j ==> !raw_close_at(b, j)),
+            raw_reads <= if dead {
+                5 * len + 5
+            } else {
+                0
+            },
+            scan@ == 0,
+        invariant_except_break
+            main@ <= 32 * at,
+        ensures
+            main@ <= 32 * len + 2,
+        decreases b.len() - at,
+    ))]
+    loop {
+        proof_decl! { let ghost main_before_open = main@; }
+        proof_with! { Tracked(&mut main) }
+        let found = find_open(bytes, at);
+        #[expect(clippy::manual_let_else, reason = "Verus reads no `let ... else`")]
+        let open = match found {
+            Some(open) => open,
+            None => {
+                proof! {
+                    // The scan for the next `{{` ran to the end: it is paid for by the bytes it
+                    // passed.
+                    assert(dist(at as int, len as int) <= len - at);
+                    assert(main@ <= main_before_open + 2 * (len - at) + 2);
+                }
+                break;
+            },
+        };
+        proof! {
+            lemma_ascii_char(b, open as int);
+            lemma_ascii_char(b, open + 1);
+            assert(at <= open);
+            lemma_run_within(b, open as int, lo);
+        }
+        // `\{{x}}` renders as written: an odd run of backslashes escapes the braces.
+        proof_with! { Tracked(&mut run) }
+        let slashes = backslash_run(bytes, open);
+        if slashes % 2 == 1 {
+            proof! {
+                // `find_open` read `2 * (open - at) + 2` bytes, and `at` moves to `open + 2`.
+                lo = open as int + 2;
+            }
+            at = open + 2;
+            continue;
+        }
+        // `{{{{` opens a raw tag, `{{{` an unescaped variable; any other run is a tag whose first
+        // two braces are the open.
+
+        let mut width = 2;
+        proof_decl! { let ghost mut width_reads: int = 0; }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                len == b.len(),
+                2 <= width <= 4,
+                open + width <= b.len(),
+                bytes@ == b,
+                valid_utf8(b),
+                is_char_boundary(b, (open + width) as int),
+                width_reads <= width - 2,
+            decreases 4 - width,
+        ))]
+        while width < 4 && open + width < len && bytes[open + width] == b'{' {
+            proof! {
+                lemma_ascii_char(b, (open + width) as int);
+                width_reads = width_reads + 1;
+            }
+            width += 1;
+        }
+        let raw = width == 4;
+        let body_start = open + width;
+        // The first line break at or after `body_start`: the one found for an earlier tag, if
+        // it is not behind, as no line break lies between that tag and it (one search per
+        // line, not per tag: a long line of tags was quadratic).
+        if !(searched && body_start <= newline) {
+            proof_decl! { let ghost old_newline = newline; }
+            proof_decl! { let ghost was_searched = searched; }
+            proof_with! { Tracked(&mut line) }
+            let call_1 = find_byte(bytes, body_start, bytes.len(), b'\n');
+            newline =
+            match call_1 {
+                Some(n) => n,
+                None => bytes.len(),
+            };
+            searched = true;
+            proof! {
+                // The search began behind the last one's end, so it reads only past it.
+                assert(line@ <= if was_searched {
+                    old_newline + 1
+                } else {
+                    0
+                } + (newline - body_start) + 1);
+            }
+            ;
+        }
+        let line_end = newline;
+        proof! {
+            if line_end < b.len() {
+                lemma_ascii_char(b, line_end as int);
+            }
+        }
+        proof_with! { Tracked(&mut main) }
+        let call_2 = find_close(bytes, body_start, line_end, width);
+        let (body_end, closed) = match call_2 {
+            Some(n) => (n, true),
+            None => (line_end, false),
+        };
+        proof! {
+            if closed {
+                lemma_ascii_char(b, body_end as int);
+                assert(b[body_end as int] == 125u8);
+                lemma_ascii_char(b, (body_end + width - 1) as int);
+            }
+        }
+        proof_with! { Ghost(b) }
+        push(&mut out, open, body_start, TemplateClass::Brace);
+        if body_start < body_end && bytes[body_start] == b'!' {
+            proof_with! { Ghost(b) }
+            push(&mut out, body_start, body_end, TemplateClass::Comment);
+        } else {
+            proof_with! { Tracked(&mut main) }
+            tag_body(text, body_start, body_end, raw, &mut out);
+        }
+        at = body_end;
+        if closed {
+            proof_with! { Ghost(b) }
+            push(&mut out, body_end, body_end + width, TemplateClass::Brace);
+            at = body_end + width;
+        }
+        proof! {
+            lo = open as int + 2;
+        }
+        if raw && closed {
+            // The text up to the matching `{{{{/` is not a template.
+            proof_with! { Tracked(&mut main) }
+            let first = skip_space(text, body_start, body_end);
+            let is_closing = first < body_end && bytes[first] == b'/';
+            if !is_closing {
+                if dead {
+                    // No `{{{{/` starts at or after where an earlier search began, so none
+                    // starts at or after `at`: the search would find none.
+                } else {
+                    proof_decl! { let ghost searched_from = at as int; }
+                    proof_with! { Tracked(&mut scan) }
+                    let call_3 = find_raw_close(bytes, at);
+                    match call_3 {
+                        Some(n) => {
+                            proof! {
+                                lemma_ascii_char(b, n as int);
+                            }
+                            // The search moved `at` on by what it read.
+                            proof! { main = Ghost(main@ + scan@); }
+                            at = n;
+                        },
+                        None => {
+                            dead = true;
+                            proof! {
+                                dead_from = searched_from;
+                                raw_reads = scan@;
+                            }
+                            ;
+                        },
+                    }
+                    proof! { scan = Ghost(0); }
+                }
+            }
+        }
+    }
+    proof! {
+        let s = spans(out@);
+        assert forall|k: int| 0 <= k < s.len() implies #[trigger] s[k].0 <= s[k].1 by {
+            assert(in_text(out@[k], b));
+        }
+        assert forall|k: int| 0 <= k < s.len() - 1 implies #[trigger] s[k].1 <= s[k + 1].0 by {
+            assert(out@[k].end <= out@[k + 1].start);
+        }
+        lemma_sorted_disjoint_from_neighbours(s);
+    }
+    proof_decl! { let ghost total = main@ + run@ + line@ + raw_reads; }
+    proof_with! { |= Ghost(total) }
+    out
+}
+
+/// The tokens of the tag body `text[start..end]`, and the bytes its scans read: at most 23 for
+/// each byte of the body and nine more.
+#[expect(clippy::too_many_lines, reason = "the classes in the order the lexer tries them")]
+#[verus_spec(
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        start <= end <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), start as int),
+        is_char_boundary(text.spec_bytes(), end as int),
+        lexed(old(out)@, text.spec_bytes(), start as int),
+    ensures
+        lexed(final(out)@, text.spec_bytes(), end as int),
+        final(reads)@ <= old(reads)@ + 23 * (end - start) + 9,
+)]
+fn tag_body(
+    text: &str,
+    start: usize,
+    end: usize,
+    raw: bool,
+    out: &mut Vec<TemplateToken>,
+) {
+    let bytes = text.as_bytes();
+    proof_decl! { let ghost b = bytes@; }
+    proof! {
+        encode_utf8_valid_utf8(text@);
+    }
+    let mut at = start;
+    let mut first = true;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b == bytes@,
+            b == text.spec_bytes(),
+            valid_utf8(b),
+            start <= at <= end <= b.len(),
+            is_char_boundary(b, at as int),
+            is_char_boundary(b, end as int),
+            lexed(out@, b, at as int),
+            // Each token costs at most 18 for each byte; the first word costs more, once.
+            reads@ <= old(reads)@ + 18 * (at - start) + if first {
+                0
+            } else {
+                5 * (end - start) + 9
+            },
+        decreases end - at,
+    ))]
+    while at < end {
+        proof_decl! { let ghost before = reads@; }
+        let lead = bytes[at];
+        proof! { *reads = Ghost(reads@ + 1); }
+        proof_with! { Tracked(reads) }
+        let call_1 = is_space(text, at);
+        if call_1 {
+            proof_with! { Ghost(end as int), Tracked(reads) }
+            let call_2 = char_end(bytes, at);
+            at = call_2;
+            continue;
+        }
+        let quoted = lead == b'"' || lead == b'\'';
+        let stop = if quoted {
+            proof_with! { Tracked(reads) }
+            string_end(bytes, at, end, lead)
+        } else if lead == b'[' {
+            proof! {
+                lemma_ascii_char(b, at as int);
+            }
+            proof_with! { Tracked(reads) }
+            let call_3 = find_byte(bytes, at, end, b']');
+            let close = match call_3 {
+                Some(n) => {
+                    proof! {
+                        lemma_ascii_char(b, n as int);
+                    }
+                    n + 1
+                },
+                None => end,
+            };
+            proof_with! { Tracked(reads) }
+            word_end(text, close, end)
+        } else {
+            proof_with! { Ghost(end as int), Tracked(reads) }
+            let next = char_end(bytes, at);
+            proof_with! { Tracked(reads) }
+            let word = word_end(text, at, end);
+            if word < next {
+                next
+            } else {
+                word
+            }
+        };
+        proof! {
+            if lead < 0x80 {
+                lemma_ascii_char(b, at as int);
+            }
+        }
+        // The reads so far: the white space test, the lead, and the token's scan.
+        proof_decl! { let ghost scanned = reads@; }
+        proof! { assert(at < stop); }
+        proof! { assert(scanned <= before + 1 + 4 + 6 * (stop - at) + 4); }
+        // The reads of what class it is: for each branch, at most `stop - at` more bytes, and
+        // the first word's checks once.
+        if quoted {
+            proof_with! { Ghost(b) }
+            push(out, at, stop, TemplateClass::String);
+        } else if lead == b'@' {
+            proof_with! { Ghost(b) }
+            push(out, at, stop, TemplateClass::Property);
+        } else if (lead == b'#' || lead == b'^' || lead == b'/') && first {
+            if is_conditional(text, at + 1, stop) {
+                proof_with! { Ghost(b) }
+                push(out, at, stop, TemplateClass::Keyword);
+            } else if lead == b'/' && is_helper(text, at + 1, stop) {
+                // `{{{{/raw}}}}`.
+                proof_with! { Ghost(b) }
+                push(out, at, stop, TemplateClass::Function);
+            } else {
+                proof_with! { Ghost(b) }
+                push(out, at, stop, TemplateClass::Unknown);
+            }
+        } else {
+            let mut number = false;
+            if is_digit(lead) {
+                proof_with! { Tracked(reads) }
+                let n = is_number(bytes, at, stop);
+                number = n;
+            }
+            if number {
+                proof_with! { Ghost(b) }
+                push(out, at, stop, TemplateClass::Number);
+            } else if first && is_helper(text, at, stop) {
+                proof_with! { Ghost(b) }
+                push(out, at, stop, TemplateClass::Function);
+            } else {
+                let mut keyword = false;
+                if first {
+                    let mut named = raw;
+                    if !named {
+                        proof_with! { Tracked(reads) }
+                        let e = is_else(bytes, at, stop);
+                        named = e;
+                    }
+                    if named && is_conditional(text, at, stop) {
+                        keyword = true;
+                    }
+                }
+                if keyword {
+                    // A raw tag names its conditional without the sigil: `{{{{is_match "a" "b"}}}}`.
+                    proof_with! { Ghost(b) }
+                    push(out, at, stop, TemplateClass::Keyword);
+                } else {
+                    let mut quoted_args = false;
+                    if first {
+                        proof_with! { Tracked(reads) }
+                        let q = quoted_follows(text, stop, end);
+                        quoted_args = q;
+                    }
+                    if quoted_args {
+                        // A word with quoted arguments is a helper or a conditional, never a variable.
+                        proof_with! { Ghost(b) }
+                        push(out, at, stop, TemplateClass::Unknown);
+                    } else {
+                        // `service.name`, `[dot.key].name`: the key is the variable, the rest its property.
+                        let split = if lead == b'[' {
+                            proof_with! { Tracked(reads) }
+                            let call_4 = find_byte(bytes, at, stop, b']');
+                            match call_4 {
+                                Some(n) => {
+                                    proof! {
+                                        lemma_ascii_char(b, n as int);
+                                    }
+                                    n + 1
+                                },
+                                None => stop,
+                            }
+                        } else {
+                            proof_with! { Tracked(reads) }
+                            let call_5 = find_byte(bytes, at, stop, b'.');
+                            match call_5 {
+                                Some(n) => {
+                                    proof! {
+                                        lemma_ascii_char(b, n as int);
+                                    }
+                                    n
+                                },
+                                None => stop,
+                            }
+                        };
+                        proof_with! { Ghost(b) }
+                        push(out, at, split, TemplateClass::Variable);
+                        proof_with! { Ghost(b) }
+                        push(out, split, stop, TemplateClass::Property);
+                    }
+                }
+            }
+        }
+        first = false;
+        at = stop;
+    }
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -183,45 +1167,6 @@ pub open spec fn lexed(tokens: Seq<TemplateToken>, bytes: Seq<u8>, at: int) -> b
     &&& tokens.len() > 0 ==> tokens.last().end <= at
 }
 
-/// Appends the token `start..end` when it is not empty.
-fn push(
-    out: &mut Vec<TemplateToken>,
-    start: usize,
-    end: usize,
-    class: TemplateClass,
-    Ghost(bytes): Ghost<Seq<u8>>,
-)
-    requires
-        lexed(old(out)@, bytes, start as int),
-        start <= end,
-        start < end ==> in_text(TemplateToken { start, end, class }, bytes),
-    ensures
-        lexed(final(out)@, bytes, end as int),
-{
-    if start < end {
-        let ghost before = out@;
-        out.push(TemplateToken { start, end, class });
-        proof {
-            assert forall|k: int| 0 <= k < out@.len() implies in_text(
-                #[trigger] out@[k],
-                bytes,
-            ) by {
-                if k < before.len() {
-                    assert(out@[k] == before[k]);
-                }
-            }
-            assert forall|k: int| 0 <= k < out@.len() - 1 implies #[trigger] out@[k].end <= out@[k
-                + 1].start by {
-                assert(out@[k] == before[k]);
-                if k + 1 < before.len() {
-                    assert(out@[k + 1] == before[k + 1]);
-                }
-            }
-        }
-        ;
-    }
-}
-
 /// The distance from `from` to `to`, 0 when `from` is past it.
 pub open spec fn dist(from: int, to: int) -> int {
     if to > from {
@@ -229,33 +1174,6 @@ pub open spec fn dist(from: int, to: int) -> int {
     } else {
         0
     }
-}
-
-/// The first `{{` at or after `from`. Reads two bytes for each position it tries.
-fn find_open(bytes: &[u8], from: usize, reads: &mut Ghost<int>) -> (r: Option<usize>)
-    ensures
-        r matches Some(i) ==> from <= i && i + 1 < bytes@.len() && bytes@[i as int] == 123u8
-            && bytes@[i + 1] == 123u8,
-        final(reads)@ <= old(reads)@ + 2 * (match r {
-            Some(i) => i - from,
-            None => dist(from as int, bytes@.len() as int),
-        }) + 2,
-{
-    let mut i = from;
-    while i < bytes.len() && bytes.len() - i >= 2
-        invariant
-            from <= i,
-            i <= bytes@.len() || i == from,
-            reads@ <= old(reads)@ + 2 * (i - from),
-        decreases bytes@.len() - i,
-    {
-        *reads = Ghost(reads@ + 2);
-        if bytes[i] == b'{' && bytes[i + 1] == b'{' {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
 }
 
 /// A `{{{{/` starts at `i`.
@@ -267,395 +1185,6 @@ pub open spec fn raw_close_at(bytes: Seq<u8>, i: int) -> bool {
     &&& bytes[i + 2] == 123u8
     &&& bytes[i + 3] == 123u8
     &&& bytes[i + 4] == 47u8
-}
-
-/// The first `{{{{/` at or after `from`; none when no `{{{{/` starts at or after `from`. Reads
-/// five bytes for each position it tries.
-fn find_raw_close(bytes: &[u8], from: usize, reads: &mut Ghost<int>) -> (r: Option<usize>)
-    ensures
-        r matches Some(i) ==> from <= i && raw_close_at(bytes@, i as int),
-        r is None ==> forall|j: int| from <= j ==> !raw_close_at(bytes@, j),
-        final(reads)@ <= old(reads)@ + 5 * (match r {
-            Some(i) => i - from,
-            None => dist(from as int, bytes@.len() as int),
-        }) + 5,
-{
-    let mut i = from;
-    while i < bytes.len() && bytes.len() - i >= 5
-        invariant
-            from <= i,
-            i <= bytes@.len() || i == from,
-            forall|j: int| from <= j < i ==> !raw_close_at(bytes@, j),
-            reads@ <= old(reads)@ + 5 * (i - from),
-        decreases bytes@.len() - i,
-    {
-        #[cfg(test)]
-        note_read();
-        *reads = Ghost(reads@ + 5);
-        if bytes[i] == b'{' && bytes[i + 1] == b'{' && bytes[i + 2] == b'{' && bytes[i + 3] == b'{'
-            && bytes[i + 4] == b'/' {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
-}
-
-/// The first `byte` in `from..to`. Reads one byte for each position it tries.
-fn find_byte(bytes: &[u8], from: usize, to: usize, byte: u8, reads: &mut Ghost<int>) -> (r: Option<
-    usize,
->)
-    requires
-        to <= bytes@.len(),
-    ensures
-        r matches Some(i) ==> from <= i < to && bytes@[i as int] == byte,
-        final(reads)@ <= old(reads)@ + (match r {
-            Some(i) => i - from,
-            None => dist(from as int, to as int),
-        }) + 1,
-{
-    let mut i = from;
-    while i < to
-        invariant
-            from <= i,
-            i <= to || i == from,
-            to <= bytes@.len(),
-            reads@ <= old(reads)@ + (i - from),
-        decreases to - i,
-    {
-        #[cfg(test)]
-        note_read();
-        *reads = Ghost(reads@ + 1);
-        if bytes[i] == byte {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
-}
-
-/// The first run of `width` closing braces inside `from..to`. Reads at most four bytes for each
-/// position it tries.
-fn find_close(bytes: &[u8], from: usize, to: usize, width: usize, reads: &mut Ghost<int>) -> (r:
-    Option<usize>)
-    requires
-        to <= bytes@.len(),
-        1 <= width <= 4,
-    ensures
-        r matches Some(i) ==> from <= i && i + width <= to && forall|k: int|
-            i <= k < i + width ==> bytes@[k] == 125u8,
-        final(reads)@ <= old(reads)@ + 4 * (match r {
-            Some(i) => i - from,
-            None => dist(from as int, to as int),
-        }) + 4,
-{
-    let mut i = from;
-    while i < to && to - i >= width
-        invariant
-            from <= i,
-            i <= to || i == from,
-            to <= bytes@.len(),
-            1 <= width <= 4,
-            reads@ <= old(reads)@ + 4 * (i - from),
-        decreases to - i,
-    {
-        let ghost before = reads@;
-        let mut k = 0;
-        while k < width && bytes[i + k] == b'}'
-            invariant
-                0 <= k <= width,
-                i + width <= to <= bytes@.len(),
-                forall|m: int| i <= m < i + k ==> bytes@[m] == 125u8,
-                reads@ == before + k,
-            decreases width - k,
-        {
-            *reads = Ghost(reads@ + 1);
-            k += 1;
-        }
-        // The read that stopped the run, when there is one.
-        *reads =
-        Ghost(
-            reads@ + if k < width {
-                1int
-            } else {
-                0int
-            },
-        );
-        if k == width {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
-}
-
-/// The run of backslashes that ends at byte `open`. Reads one byte for each, and the one that
-/// ends the run.
-fn backslash_run(bytes: &[u8], open: usize, reads: &mut Ghost<int>) -> (r: usize)
-    requires
-        open <= bytes@.len(),
-    ensures
-        r == backslashes(bytes@, open as int),
-        final(reads)@ <= old(reads)@ + r + 1,
-{
-    let mut i = open;
-    while i > 0 && bytes[i - 1] == b'\\'
-        invariant
-            i <= open <= bytes@.len(),
-            backslashes(bytes@, open as int) == (open - i) + backslashes(bytes@, i as int),
-            reads@ <= old(reads)@ + (open - i),
-        decreases i,
-    {
-        *reads = Ghost(reads@ + 1);
-        i -= 1;
-    }
-    *reads = Ghost(reads@ + 1);
-    open - i
-}
-
-/// Where the character at char boundary `at` ends. Reads its first byte.
-fn char_end(bytes: &[u8], at: usize, Ghost(to): Ghost<int>, reads: &mut Ghost<int>) -> (r: usize)
-    requires
-        valid_utf8(bytes@),
-        at < to <= bytes@.len(),
-        is_char_boundary(bytes@, at as int),
-        is_char_boundary(bytes@, to),
-    ensures
-        at < r <= to,
-        r == at + lead_width(bytes@[at as int]),
-        is_char_boundary(bytes@, r as int),
-        final(reads)@ == old(reads)@ + 1,
-{
-    proof {
-        lemma_char_end(bytes@, at as int);
-        lemma_char_within(bytes@, at as int, to);
-    }
-    *reads = Ghost(reads@ + 1);
-    at + width(bytes[at])
-}
-
-/// Whether the character at char boundary `at` is white space. Reads the character: at most
-/// four bytes.
-#[expect(clippy::string_slice, reason = "`at` is a char boundary: the precondition")]
-fn is_space(text: &str, at: usize, reads: &mut Ghost<int>) -> (r: bool)
-    requires
-        at <= text.spec_bytes().len(),
-        is_char_boundary(text.spec_bytes(), at as int),
-    ensures
-        final(reads)@ == old(reads)@ + 4,
-{
-    *reads = Ghost(reads@ + 4);
-    proof {
-        encode_utf8_valid_utf8(text@);
-        is_char_boundary_start_end_of_seq(text.spec_bytes());
-    }
-    match text[at..].chars().next() {
-        Some(c) => c.is_whitespace(),
-        None => false,
-    }
-}
-
-/// Whether the character at char boundary `at` continues a word: variable and attribute
-/// characters. Reads the character: at most four bytes.
-#[expect(clippy::string_slice, reason = "`at` is a char boundary: the precondition")]
-fn is_word(text: &str, at: usize, reads: &mut Ghost<int>) -> (r: bool)
-    requires
-        at <= text.spec_bytes().len(),
-        is_char_boundary(text.spec_bytes(), at as int),
-    ensures
-        final(reads)@ == old(reads)@ + 4,
-{
-    *reads = Ghost(reads@ + 4);
-    proof {
-        encode_utf8_valid_utf8(text@);
-        is_char_boundary_start_end_of_seq(text.spec_bytes());
-    }
-    match text[at..].chars().next() {
-        Some(c) => c.is_alphanumeric() || c == '_' || c == '.' || c == '-' || c == '@' || c == '#'
-            || c == '^' || c == '/',
-        None => false,
-    }
-}
-
-/// `from` past the white space of `from..to`. Reads at most five bytes for each character it
-/// passes, and four for the one that stops it.
-fn skip_space(text: &str, from: usize, to: usize, reads: &mut Ghost<int>) -> (r: usize)
-    requires
-        from <= to <= text.spec_bytes().len(),
-        is_char_boundary(text.spec_bytes(), from as int),
-        is_char_boundary(text.spec_bytes(), to as int),
-    ensures
-        from <= r <= to,
-        is_char_boundary(text.spec_bytes(), r as int),
-        final(reads)@ <= old(reads)@ + 5 * (r - from) + 4,
-{
-    let bytes = text.as_bytes();
-    proof {
-        encode_utf8_valid_utf8(text@);
-    }
-    let mut k = from;
-    let mut more = false;
-    if k < to {
-        let hit = is_space(text, k, reads);
-        more = hit;
-    }
-    while more
-        invariant
-            bytes@ == text.spec_bytes(),
-            valid_utf8(bytes@),
-            from <= k <= to <= bytes@.len(),
-            is_char_boundary(bytes@, k as int),
-            is_char_boundary(bytes@, to as int),
-            more ==> k < to,
-            reads@ <= old(reads)@ + 5 * (k - from) + 4,
-        decreases to - k,
-    {
-        k = char_end(bytes, k, Ghost(to as int), reads);
-        more = false;
-        if k < to {
-            let hit = is_space(text, k, reads);
-            more = hit;
-        }
-    }
-    k
-}
-
-/// The end of the word that starts at `from`, inside `from..to`: variable and attribute
-/// characters. Reads at most five bytes for each character it passes, and four for the one that
-/// stops it.
-fn word_end(text: &str, from: usize, to: usize, reads: &mut Ghost<int>) -> (r: usize)
-    requires
-        from <= to <= text.spec_bytes().len(),
-        is_char_boundary(text.spec_bytes(), from as int),
-        is_char_boundary(text.spec_bytes(), to as int),
-    ensures
-        from <= r <= to,
-        is_char_boundary(text.spec_bytes(), r as int),
-        final(reads)@ <= old(reads)@ + 5 * (r - from) + 4,
-{
-    let bytes = text.as_bytes();
-    proof {
-        encode_utf8_valid_utf8(text@);
-    }
-    let mut k = from;
-    let mut more = false;
-    if k < to {
-        let hit = is_word(text, k, reads);
-        more = hit;
-    }
-    while more
-        invariant
-            bytes@ == text.spec_bytes(),
-            valid_utf8(bytes@),
-            from <= k <= to <= bytes@.len(),
-            is_char_boundary(bytes@, k as int),
-            is_char_boundary(bytes@, to as int),
-            more ==> k < to,
-            reads@ <= old(reads)@ + 5 * (k - from) + 4,
-        decreases to - k,
-    {
-        k = char_end(bytes, k, Ghost(to as int), reads);
-        more = false;
-        if k < to {
-            let hit = is_word(text, k, reads);
-            more = hit;
-        }
-    }
-    k
-}
-
-/// The end of the string quoted with `quote` (`"` or `'`) at `at`, inside `at..to`, quotes
-/// included; an unclosed one runs to `to`. A backslash escapes the next character. The scan is
-/// the toolkit's (`opentide_parse::quoted_body`, #2919) over the slice up to `to`, with no memo:
-/// an unclosed string takes the rest of the tag, so it is read once. A backslash's byte at a
-/// time reads what its character at a time did: a longer character's other bytes are never a
-/// quote or `\`.
-fn string_end(bytes: &[u8], at: usize, to: usize, quote: u8, reads: &mut Ghost<int>) -> (r: usize)
-    requires
-        valid_utf8(bytes@),
-        at < to <= bytes@.len(),
-        bytes@[at as int] < 0x80u8,
-        quote == 0x22u8 || quote == 0x27u8,
-        is_char_boundary(bytes@, at as int),
-        is_char_boundary(bytes@, to as int),
-    ensures
-        at < r <= to,
-        is_char_boundary(bytes@, r as int),
-        final(reads)@ <= old(reads)@ + 2 * (r - at),
-{
-    let body = vstd::slice::slice_subrange(bytes, 0, to);
-    let rule = QuoteRule {
-        delim: quote,
-        escape: Escape::Backslash,
-        stops: ByteSet::none(),
-        unescaped: ByteSet::none(),
-    };
-    proof {
-        assert(!rule.stops@.contains(rule.delim));
-        lemma_quoted(body@, rule, at as int + 1);
-    }
-    match quoted_body(body, at + 1, rule, reads) {
-        Ok(end) => {
-            proof {
-                assert(bytes@[end - 1] == body@[end - 1]);
-                lemma_ascii_char(bytes@, end as int - 1);
-            }
-            end
-        },
-        Err(_) => to,
-    }
-}
-
-/// Whether a `"` follows `from` in `from..to`, past white space. Reads the white space and one
-/// byte more.
-fn quoted_follows(text: &str, from: usize, to: usize, reads: &mut Ghost<int>) -> (r: bool)
-    requires
-        from <= to <= text.spec_bytes().len(),
-        is_char_boundary(text.spec_bytes(), from as int),
-        is_char_boundary(text.spec_bytes(), to as int),
-    ensures
-        final(reads)@ <= old(reads)@ + 5 * (to - from) + 5,
-{
-    let next = skip_space(text, from, to, reads);
-    *reads = Ghost(reads@ + 1);
-    next < to && text.as_bytes()[next] == b'"'
-}
-
-/// Whether `bytes[from..to]` is digits and dots. Reads one byte for each.
-fn is_number(bytes: &[u8], from: usize, to: usize, reads: &mut Ghost<int>) -> (r: bool)
-    requires
-        to <= bytes@.len(),
-    ensures
-        final(reads)@ <= old(reads)@ + dist(from as int, to as int),
-{
-    let mut k = from;
-    while k < to
-        invariant
-            from <= k,
-            k <= to || k == from,
-            to <= bytes@.len(),
-            reads@ <= old(reads)@ + (k - from),
-        decreases to - k,
-    {
-        *reads = Ghost(reads@ + 1);
-        if !matches!(bytes[k], b'0'..=b'9' | b'.') {
-            return false;
-        }
-        k += 1;
-    }
-    true
-}
-
-/// Whether `bytes[from..to]` is `else`. Reads at most four bytes.
-fn is_else(bytes: &[u8], from: usize, to: usize, reads: &mut Ghost<int>) -> (r: bool)
-    requires
-        from <= to <= bytes@.len(),
-    ensures
-        final(reads)@ <= old(reads)@ + 4,
-{
-    *reads = Ghost(reads@ + 4);
-    to - from == 4 && bytes[from] == b'e' && bytes[from + 1] == b'l' && bytes[from + 2] == b's'
-        && bytes[from + 3] == b'e'
 }
 
 /// The run of backslashes that ends at byte `i` is at most `i - lo` when no backslash ends at
@@ -670,418 +1199,6 @@ proof fn lemma_run_within(bytes: Seq<u8>, i: int, lo: int)
 {
     if i > lo && i > 0 && i <= bytes.len() && bytes[i - 1] == 92u8 {
         lemma_run_within(bytes, i - 1, lo);
-    }
-}
-
-/// The tokens of `text`, in order.
-///
-/// Proved (#2645): the scan ends on any text; the tokens are sorted, disjoint, non-empty, and
-/// start and end on char boundaries inside the text; a brace token that opens a tag starts at
-/// a `{{` after an even run of backslashes, so `\{{` opens no tag.
-///
-/// Proved (#2711): the scan reads at most `40 * len + 10` bytes (`tokens_counted`).
-#[must_use]
-pub fn tokens(text: &str) -> (out: Vec<TemplateToken>)
-    ensures
-        forall|k: int| 0 <= k < out@.len() ==> in_text(#[trigger] out@[k], text.spec_bytes()),
-        sorted_disjoint(spans(out@)),
-{
-    tokens_counted(text).0
-}
-
-/// [`tokens`] and the bytes its scans read (a ghost count): at most `40 * len + 10`. Each scan
-/// reads forward from where the last tag ended (`main`, at most 32 for each byte it passes);
-/// the backslashes before an opener lie between the last opener's braces and it (`run`); one
-/// search for the line's end serves every tag on the line (`line`); and a search for a `{{{{/`
-/// that finds none is not made again (`raw`): none starts at or after where it began, so none
-/// starts at or after a later tag.
-#[expect(clippy::too_many_lines, reason = "the loop invariant is the proof (#2645, #2711)")]
-// The loop's invariants, with the accounting, need more than the default resource limit.
-#[verifier::rlimit(200)]
-fn tokens_counted(text: &str) -> (r: (Vec<TemplateToken>, Ghost<int>))
-    ensures
-        forall|k: int| 0 <= k < r.0@.len() ==> in_text(#[trigger] r.0@[k], text.spec_bytes()),
-        sorted_disjoint(spans(r.0@)),
-        r.1@ <= 40 * (text.spec_bytes().len() as int) + 10,
-{
-    let bytes = text.as_bytes();
-    let ghost b = bytes@;
-    proof {
-        encode_utf8_valid_utf8(text@);
-        is_char_boundary_start_end_of_seq(b);
-    }
-    let len = bytes.len();
-    let mut out = Vec::new();
-    let mut at = 0;
-    // A line break, or the end, found for an earlier tag (`searched`).
-    let mut newline = len;
-    let mut searched = false;
-    // No `{{{{/` starts at or after `dead_from`, once a search found none (`dead`).
-    let mut dead = false;
-    let ghost mut dead_from: int = 0;
-    // The bytes read: by the scans that move on, by the backslash runs, by the line searches,
-    // and by the one search for a `{{{{/` that finds none.
-    let mut main: Ghost<int> = Ghost(0);
-    let mut run: Ghost<int> = Ghost(0);
-    let mut line: Ghost<int> = Ghost(0);
-    let ghost mut raw_reads: int = 0;
-    // Past the last opener's braces: no backslash run reaches back past it.
-    let ghost mut lo: int = 0;
-    let mut scan: Ghost<int> = Ghost(0);
-    loop
-        invariant_except_break
-            main@ <= 32 * at,
-        invariant
-            b == bytes@,
-            b == text.spec_bytes(),
-            len == b.len(),
-            newline <= len,
-            newline < len ==> b[newline as int] == 0x0Au8,
-            valid_utf8(b),
-            at <= b.len(),
-            is_char_boundary(b, at as int),
-            is_char_boundary(b, b.len() as int),
-            lexed(out@, b, at as int),
-            0 <= lo <= at,
-            lo == 0 || b[lo - 1] != 92u8,
-            run@ <= lo,
-            line@ <= if searched {
-                newline + 1
-            } else {
-                0
-            },
-            dead ==> (dead_from <= at && forall|j: int| dead_from <= j ==> !raw_close_at(b, j)),
-            raw_reads <= if dead {
-                5 * len + 5
-            } else {
-                0
-            },
-            scan@ == 0,
-        ensures
-            main@ <= 32 * len + 2,
-        decreases b.len() - at,
-    {
-        let ghost main_before_open = main@;
-        let found = find_open(bytes, at, &mut main);
-        #[expect(clippy::manual_let_else, reason = "Verus reads no `let ... else`")]
-        let open = match found {
-            Some(open) => open,
-            None => {
-                proof {
-                    // The scan for the next `{{` ran to the end: it is paid for by the bytes it
-                    // passed.
-                    assert(dist(at as int, len as int) <= len - at);
-                    assert(main@ <= main_before_open + 2 * (len - at) + 2);
-                }
-                break;
-            },
-        };
-        proof {
-            lemma_ascii_char(b, open as int);
-            lemma_ascii_char(b, open + 1);
-            assert(at <= open);
-            lemma_run_within(b, open as int, lo);
-        }
-        // `\{{x}}` renders as written: an odd run of backslashes escapes the braces.
-        let slashes = backslash_run(bytes, open, &mut run);
-        if slashes % 2 == 1 {
-            proof {
-                // `find_open` read `2 * (open - at) + 2` bytes, and `at` moves to `open + 2`.
-                lo = open as int + 2;
-            }
-            at = open + 2;
-            continue;
-        }
-        // `{{{{` opens a raw tag, `{{{` an unescaped variable; any other run is a tag whose first
-        // two braces are the open.
-
-        let mut width = 2;
-        let ghost mut width_reads: int = 0;
-        while width < 4 && open + width < len && bytes[open + width] == b'{'
-            invariant
-                len == b.len(),
-                2 <= width <= 4,
-                open + width <= b.len(),
-                bytes@ == b,
-                valid_utf8(b),
-                is_char_boundary(b, (open + width) as int),
-                width_reads <= width - 2,
-            decreases 4 - width,
-        {
-            proof {
-                lemma_ascii_char(b, (open + width) as int);
-                width_reads = width_reads + 1;
-            }
-            width += 1;
-        }
-        let raw = width == 4;
-        let body_start = open + width;
-        // The first line break at or after `body_start`: the one found for an earlier tag, if
-        // it is not behind, as no line break lies between that tag and it (one search per
-        // line, not per tag: a long line of tags was quadratic).
-        if !(searched && body_start <= newline) {
-            let ghost old_newline = newline;
-            let ghost was_searched = searched;
-            newline =
-            match find_byte(bytes, body_start, bytes.len(), b'\n', &mut line) {
-                Some(n) => n,
-                None => bytes.len(),
-            };
-            searched = true;
-            proof {
-                // The search began behind the last one's end, so it reads only past it.
-                assert(line@ <= if was_searched {
-                    old_newline + 1
-                } else {
-                    0
-                } + (newline - body_start) + 1);
-            }
-            ;
-        }
-        let line_end = newline;
-        proof {
-            if line_end < b.len() {
-                lemma_ascii_char(b, line_end as int);
-            }
-        }
-        let (body_end, closed) = match find_close(bytes, body_start, line_end, width, &mut main) {
-            Some(n) => (n, true),
-            None => (line_end, false),
-        };
-        proof {
-            if closed {
-                lemma_ascii_char(b, body_end as int);
-                assert(b[body_end as int] == 125u8);
-                lemma_ascii_char(b, (body_end + width - 1) as int);
-            }
-        }
-        push(&mut out, open, body_start, TemplateClass::Brace, Ghost(b));
-        if body_start < body_end && bytes[body_start] == b'!' {
-            push(&mut out, body_start, body_end, TemplateClass::Comment, Ghost(b));
-        } else {
-            tag_body(text, body_start, body_end, raw, &mut out, &mut main);
-        }
-        at = body_end;
-        if closed {
-            push(&mut out, body_end, body_end + width, TemplateClass::Brace, Ghost(b));
-            at = body_end + width;
-        }
-        proof {
-            lo = open as int + 2;
-        }
-        if raw && closed {
-            // The text up to the matching `{{{{/` is not a template.
-            let first = skip_space(text, body_start, body_end, &mut main);
-            let is_closing = first < body_end && bytes[first] == b'/';
-            if !is_closing {
-                if dead {
-                    // No `{{{{/` starts at or after where an earlier search began, so none
-                    // starts at or after `at`: the search would find none.
-                } else {
-                    let ghost searched_from = at as int;
-                    match find_raw_close(bytes, at, &mut scan) {
-                        Some(n) => {
-                            proof {
-                                lemma_ascii_char(b, n as int);
-                            }
-                            // The search moved `at` on by what it read.
-                            main = Ghost(main@ + scan@);
-                            at = n;
-                        },
-                        None => {
-                            dead = true;
-                            proof {
-                                dead_from = searched_from;
-                                raw_reads = scan@;
-                            }
-                            ;
-                        },
-                    }
-                    scan = Ghost(0);
-                }
-            }
-        }
-    }
-    proof {
-        let s = spans(out@);
-        assert forall|k: int| 0 <= k < s.len() implies #[trigger] s[k].0 <= s[k].1 by {
-            assert(in_text(out@[k], b));
-        }
-        assert forall|k: int| 0 <= k < s.len() - 1 implies #[trigger] s[k].1 <= s[k + 1].0 by {
-            assert(out@[k].end <= out@[k + 1].start);
-        }
-        lemma_sorted_disjoint_from_neighbours(s);
-    }
-    let ghost total = main@ + run@ + line@ + raw_reads;
-    (out, Ghost(total))
-}
-
-/// The tokens of the tag body `text[start..end]`, and the bytes its scans read: at most 23 for
-/// each byte of the body and nine more.
-#[expect(clippy::too_many_lines, reason = "the classes in the order the lexer tries them")]
-fn tag_body(
-    text: &str,
-    start: usize,
-    end: usize,
-    raw: bool,
-    out: &mut Vec<TemplateToken>,
-    reads: &mut Ghost<int>,
-)
-    requires
-        start <= end <= text.spec_bytes().len(),
-        is_char_boundary(text.spec_bytes(), start as int),
-        is_char_boundary(text.spec_bytes(), end as int),
-        lexed(old(out)@, text.spec_bytes(), start as int),
-    ensures
-        lexed(final(out)@, text.spec_bytes(), end as int),
-        final(reads)@ <= old(reads)@ + 23 * (end - start) + 9,
-{
-    let bytes = text.as_bytes();
-    let ghost b = bytes@;
-    proof {
-        encode_utf8_valid_utf8(text@);
-    }
-    let mut at = start;
-    let mut first = true;
-    while at < end
-        invariant
-            b == bytes@,
-            b == text.spec_bytes(),
-            valid_utf8(b),
-            start <= at <= end <= b.len(),
-            is_char_boundary(b, at as int),
-            is_char_boundary(b, end as int),
-            lexed(out@, b, at as int),
-            // Each token costs at most 18 for each byte; the first word costs more, once.
-            reads@ <= old(reads)@ + 18 * (at - start) + if first {
-                0
-            } else {
-                5 * (end - start) + 9
-            },
-        decreases end - at,
-    {
-        let ghost before = reads@;
-        let lead = bytes[at];
-        *reads = Ghost(reads@ + 1);
-        if is_space(text, at, reads) {
-            at = char_end(bytes, at, Ghost(end as int), reads);
-            continue;
-        }
-        let quoted = lead == b'"' || lead == b'\'';
-        let stop = if quoted {
-            string_end(bytes, at, end, lead, reads)
-        } else if lead == b'[' {
-            proof {
-                lemma_ascii_char(b, at as int);
-            }
-            let close = match find_byte(bytes, at, end, b']', reads) {
-                Some(n) => {
-                    proof {
-                        lemma_ascii_char(b, n as int);
-                    }
-                    n + 1
-                },
-                None => end,
-            };
-            word_end(text, close, end, reads)
-        } else {
-            let next = char_end(bytes, at, Ghost(end as int), reads);
-            let word = word_end(text, at, end, reads);
-            if word < next {
-                next
-            } else {
-                word
-            }
-        };
-        proof {
-            if lead < 0x80 {
-                lemma_ascii_char(b, at as int);
-            }
-        }
-        // The reads so far: the white space test, the lead, and the token's scan.
-        let ghost scanned = reads@;
-        assert(at < stop);
-        assert(scanned <= before + 1 + 4 + 6 * (stop - at) + 4);
-        // The reads of what class it is: for each branch, at most `stop - at` more bytes, and
-        // the first word's checks once.
-        if quoted {
-            push(out, at, stop, TemplateClass::String, Ghost(b));
-        } else if lead == b'@' {
-            push(out, at, stop, TemplateClass::Property, Ghost(b));
-        } else if (lead == b'#' || lead == b'^' || lead == b'/') && first {
-            if is_conditional(text, at + 1, stop) {
-                push(out, at, stop, TemplateClass::Keyword, Ghost(b));
-            } else if lead == b'/' && is_helper(text, at + 1, stop) {
-                // `{{{{/raw}}}}`.
-                push(out, at, stop, TemplateClass::Function, Ghost(b));
-            } else {
-                push(out, at, stop, TemplateClass::Unknown, Ghost(b));
-            }
-        } else {
-            let mut number = false;
-            if is_digit(lead) {
-                let n = is_number(bytes, at, stop, reads);
-                number = n;
-            }
-            if number {
-                push(out, at, stop, TemplateClass::Number, Ghost(b));
-            } else if first && is_helper(text, at, stop) {
-                push(out, at, stop, TemplateClass::Function, Ghost(b));
-            } else {
-                let mut keyword = false;
-                if first {
-                    let mut named = raw;
-                    if !named {
-                        let e = is_else(bytes, at, stop, reads);
-                        named = e;
-                    }
-                    if named && is_conditional(text, at, stop) {
-                        keyword = true;
-                    }
-                }
-                if keyword {
-                    // A raw tag names its conditional without the sigil: `{{{{is_match "a" "b"}}}}`.
-                    push(out, at, stop, TemplateClass::Keyword, Ghost(b));
-                } else {
-                    let mut quoted_args = false;
-                    if first {
-                        let q = quoted_follows(text, stop, end, reads);
-                        quoted_args = q;
-                    }
-                    if quoted_args {
-                        // A word with quoted arguments is a helper or a conditional, never a variable.
-                        push(out, at, stop, TemplateClass::Unknown, Ghost(b));
-                    } else {
-                        // `service.name`, `[dot.key].name`: the key is the variable, the rest its property.
-                        let split = if lead == b'[' {
-                            match find_byte(bytes, at, stop, b']', reads) {
-                                Some(n) => {
-                                    proof {
-                                        lemma_ascii_char(b, n as int);
-                                    }
-                                    n + 1
-                                },
-                                None => stop,
-                            }
-                        } else {
-                            match find_byte(bytes, at, stop, b'.', reads) {
-                                Some(n) => {
-                                    proof {
-                                        lemma_ascii_char(b, n as int);
-                                    }
-                                    n
-                                },
-                                None => stop,
-                            }
-                        };
-                        push(out, at, split, TemplateClass::Variable, Ghost(b));
-                        push(out, split, stop, TemplateClass::Property, Ghost(b));
-                    }
-                }
-            }
-        }
-        first = false;
-        at = stop;
     }
 }
 

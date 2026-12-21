@@ -74,6 +74,131 @@ fn phrase_rule() -> QuoteRule {
     }
 }
 
+/// The end of the rest of a word from `m`, and the bytes read: one for each
+/// byte taken and the stop byte. The end is a char boundary: a stop byte is
+/// ASCII.
+#[verus_spec(r =>
+    with
+        -> r_ghost: Ghost<int>
+    requires
+        m <= text.spec_bytes().len(),
+    ensures
+        m <= r <= text.spec_bytes().len(),
+        r as int == word_ref(text.spec_bytes(), m as int),
+        r_ghost@ <= r - m + 1,
+        is_char_boundary(text.spec_bytes(), r as int),
+)]
+pub fn word_end(text: &str, m: usize) -> usize {
+    let b = text.as_bytes();
+    let len = b.len();
+    proof! {
+        encode_utf8_valid_utf8(text@);
+        is_char_boundary_start_end_of_seq(text.spec_bytes());
+    }
+    let mut i = m;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            m <= i <= len,
+            len == b@.len(),
+            b@ == text.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            word_ref(b@, i as int) == word_ref(b@, m as int),
+        decreases len - i,
+    ))]
+    while i < len {
+        if stops(b[i]) {
+            proof! {
+                lemma_ascii_char(b@, i as int);
+            }
+            return { proof_decl! { let ghost ghost_out = (i - m + 1) as int; } proof_with! { |= Ghost(ghost_out) } i };
+        }
+        i += 1;
+    }
+    proof_decl! { let ghost ghost_out = (i - m) as int; }
+    proof_with! { |= Ghost(ghost_out) }
+    i
+}
+
+/// The end of the character after a backslash (`m` is the offset after it),
+/// none at the end of the text, and the bytes read: its first byte.
+#[verus_spec(r =>
+    with
+        -> r_ghost: Ghost<int>
+    requires
+        m <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), m as int),
+    ensures
+        r is None <==> m == text.spec_bytes().len(),
+        r matches Some(e) ==> m < e <= text.spec_bytes().len() && is_char_boundary(
+            text.spec_bytes(),
+            e as int,
+        ),
+        r_ghost@ <= 1,
+)]
+pub fn escape_end(text: &str, m: usize) -> Option<usize> {
+    let b = text.as_bytes();
+    if m >= b.len() {
+        return { proof_with! { |= Ghost(0) } None };
+    }
+    proof! {
+        encode_utf8_valid_utf8(text@);
+        lemma_char_end(b@, m as int);
+    }
+    let lead = b[m];
+    let width: usize = if lead < 0x80 {
+        1
+    } else if lead < 0xe0 {
+        2
+    } else if lead < 0xf0 {
+        3
+    } else {
+        4
+    };
+    proof_with! { |= Ghost(1) }
+    Some(m + width)
+}
+
+/// The end of a phrase after its opening quote at `m - 1`: `Some` after the
+/// closing quote; with none, the end of the text. The scan is the toolkit's
+/// (`opentide_parse::quoted_body`, #2919), with no memo: an unclosed phrase
+/// takes the rest, so it is read once. The bytes read: at most one for each
+/// byte taken, counted in the kernel's loop.
+#[verus_spec(r =>
+    with
+        -> r_ghost: Ghost<int>
+    requires
+        m <= text.spec_bytes().len(),
+    ensures
+        (r.0, r.1 as int) == phrase_ref(text.spec_bytes(), m as int),
+        m <= r.1 <= text.spec_bytes().len(),
+        r_ghost@ <= r.1 - m,
+        is_char_boundary(text.spec_bytes(), r.1 as int),
+)]
+pub fn phrase_end(text: &str, m: usize) -> (bool, usize) {
+    let b = text.as_bytes();
+    let rule = phrase_rule();
+    proof_decl! { let tracked mut reads = Ghost(0int); }
+    proof! {
+        encode_utf8_valid_utf8(text@);
+        is_char_boundary_start_end_of_seq(text.spec_bytes());
+        lemma_phrase_kernel(b@, rule, m as int);
+        assert(!rule.stops@.contains(rule.delim));
+        lemma_quoted(b@, rule, m as int);
+    }
+    proof_with! { Tracked(&mut reads) }
+    let call_1 = quoted_body(b, m, rule);
+    match call_1 {
+        Ok(end) => {
+            proof! {
+                lemma_ascii_char(b@, end as int - 1);
+            }
+            proof_with! { |= reads }
+            (true, end)
+        },
+        Err(_) => { proof_with! { |= reads } (false, b.len()) },
+    }
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -120,80 +245,6 @@ pub open spec fn phrase_ref(b: Seq<u8>, i: int) -> (bool, int)
     }
 }
 
-/// The end of the rest of a word from `m`, and the bytes read: one for each
-/// byte taken and the stop byte. The end is a char boundary: a stop byte is
-/// ASCII.
-pub fn word_end(text: &str, m: usize) -> (r: (usize, Ghost<int>))
-    requires
-        m <= text.spec_bytes().len(),
-    ensures
-        m <= r.0 <= text.spec_bytes().len(),
-        r.0 as int == word_ref(text.spec_bytes(), m as int),
-        r.1@ <= r.0 - m + 1,
-        is_char_boundary(text.spec_bytes(), r.0 as int),
-{
-    let b = text.as_bytes();
-    let len = b.len();
-    proof {
-        encode_utf8_valid_utf8(text@);
-        is_char_boundary_start_end_of_seq(text.spec_bytes());
-    }
-    let mut i = m;
-    while i < len
-        invariant
-            m <= i <= len,
-            len == b@.len(),
-            b@ == text.spec_bytes(),
-            vstd::utf8::valid_utf8(b@),
-            word_ref(b@, i as int) == word_ref(b@, m as int),
-        decreases len - i,
-    {
-        if stops(b[i]) {
-            proof {
-                lemma_ascii_char(b@, i as int);
-            }
-            return (i, Ghost((i - m + 1) as int));
-        }
-        i += 1;
-    }
-    (i, Ghost((i - m) as int))
-}
-
-/// The end of the character after a backslash (`m` is the offset after it),
-/// none at the end of the text, and the bytes read: its first byte.
-pub fn escape_end(text: &str, m: usize) -> (r: (Option<usize>, Ghost<int>))
-    requires
-        m <= text.spec_bytes().len(),
-        is_char_boundary(text.spec_bytes(), m as int),
-    ensures
-        r.0 is None <==> m == text.spec_bytes().len(),
-        r.0 matches Some(e) ==> m < e <= text.spec_bytes().len() && is_char_boundary(
-            text.spec_bytes(),
-            e as int,
-        ),
-        r.1@ <= 1,
-{
-    let b = text.as_bytes();
-    if m >= b.len() {
-        return (None, Ghost(0));
-    }
-    proof {
-        encode_utf8_valid_utf8(text@);
-        lemma_char_end(b@, m as int);
-    }
-    let lead = b[m];
-    let width: usize = if lead < 0x80 {
-        1
-    } else if lead < 0xe0 {
-        2
-    } else if lead < 0xf0 {
-        3
-    } else {
-        4
-    };
-    (Some(m + width), Ghost(1))
-}
-
 /// The kernel's scan under a phrase's rule is `phrase_ref`: it closes after
 /// the same quote, and a phrase it leaves unclosed runs to the end.
 proof fn lemma_phrase_kernel(b: Seq<u8>, rule: QuoteRule, i: int)
@@ -221,41 +272,6 @@ proof fn lemma_phrase_kernel(b: Seq<u8>, rule: QuoteRule, i: int)
         } else if b[i] != 0x22u8 {
             lemma_phrase_kernel(b, rule, i + 1);
         }
-    }
-}
-
-/// The end of a phrase after its opening quote at `m - 1`: `Some` after the
-/// closing quote; with none, the end of the text. The scan is the toolkit's
-/// (`opentide_parse::quoted_body`, #2919), with no memo: an unclosed phrase
-/// takes the rest, so it is read once. The bytes read: at most one for each
-/// byte taken, counted in the kernel's loop.
-pub fn phrase_end(text: &str, m: usize) -> (r: (bool, usize, Ghost<int>))
-    requires
-        m <= text.spec_bytes().len(),
-    ensures
-        (r.0, r.1 as int) == phrase_ref(text.spec_bytes(), m as int),
-        m <= r.1 <= text.spec_bytes().len(),
-        r.2@ <= r.1 - m,
-        is_char_boundary(text.spec_bytes(), r.1 as int),
-{
-    let b = text.as_bytes();
-    let rule = phrase_rule();
-    let mut reads = Ghost(0int);
-    proof {
-        encode_utf8_valid_utf8(text@);
-        is_char_boundary_start_end_of_seq(text.spec_bytes());
-        lemma_phrase_kernel(b@, rule, m as int);
-        assert(!rule.stops@.contains(rule.delim));
-        lemma_quoted(b@, rule, m as int);
-    }
-    match quoted_body(b, m, rule, &mut reads) {
-        Ok(end) => {
-            proof {
-                lemma_ascii_char(b@, end as int - 1);
-            }
-            (true, end, reads)
-        },
-        Err(_) => (false, b.len(), reads),
     }
 }
 

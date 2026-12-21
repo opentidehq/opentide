@@ -996,33 +996,26 @@ impl Children for Node<'_> {
     }
 }
 
-verus! {
-
-/// A node of a tree a walk reads, a shared subtree (an alias) counted at
-/// each use.
-pub trait Children: Sized {
-    /// Pushes the node's children onto `stack`. Nothing is assumed of what
-    /// it pushes: the walk's bound holds whatever the tree is.
-    fn push_children(&self, stack: &mut Vec<Self>);
-}
-
 /// Whether the tree under `root` has at most `budget` nodes, each node
 /// counted at each use, and the nodes the walk took off its stack (ghost).
 ///
 /// Proved with Verus (#2625): the walk returns after at most `budget + 1`
 /// pops, whatever the tree (`decreases remaining`), and `true` only after at
 /// most `budget`.
-pub fn walk_within<N: Children>(root: N, budget: usize) -> (r: (bool, Ghost<nat>))
+#[verus_spec(r =>
+    with
+        -> r_ghost: Ghost<nat>
     ensures
-        r.1@ <= budget + 1,
-        r.0 ==> r.1@ <= budget,
-{
+        r_ghost@ <= budget + 1,
+        r ==> r_ghost@ <= budget,
+)]
+pub fn walk_within<N: Children>(root: N, budget: usize) -> bool {
     let mut remaining = budget;
     let mut stack = Vec::new();
     stack.push(root);
     let mut within = false;
-    let ghost mut pops: nat = 0;
-    loop
+    proof_decl! { let ghost mut pops: nat = 0; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant_except_break
             pops + remaining == budget,
             !within,
@@ -1030,12 +1023,13 @@ pub fn walk_within<N: Children>(root: N, budget: usize) -> (r: (bool, Ghost<nat>
             pops <= budget + 1,
             within ==> pops <= budget,
         decreases remaining,
-    {
+    ))]
+    loop {
         let Some(node) = stack.pop() else {
             within = true;
             break;
         };
-        proof {
+        proof! {
             pops = pops + 1;
         }
         if remaining == 0 {
@@ -1044,7 +1038,19 @@ pub fn walk_within<N: Children>(root: N, budget: usize) -> (r: (bool, Ghost<nat>
         remaining -= 1;
         node.push_children(&mut stack);
     }
-    (within, Ghost(pops))
+    proof_with! { |= Ghost(pops) }
+    within
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// A node of a tree a walk reads, a shared subtree (an alias) counted at
+/// each use.
+pub trait Children: Sized {
+    /// Pushes the node's children onto `stack`. Nothing is assumed of what
+    /// it pushes: the walk's bound holds whatever the tree is.
+    fn push_children(&self, stack: &mut Vec<Self>);
 }
 
 } // verus!
