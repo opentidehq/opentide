@@ -1033,6 +1033,7 @@ fn harfanglab_documented_contexts_and_modules() {
         );
     }
     assert_eq!(unconfirmed, catalog.known_modules.len() - confirmed.len());
+}
 
 /// HarfangLab's agents define the string external variable `filepath`, which
 /// its stock rules use (#4212); no other profile, and no raw file, does.
