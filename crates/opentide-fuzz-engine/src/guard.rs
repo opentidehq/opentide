@@ -4,8 +4,8 @@
 //! LibAFL's in-process handler saves the input that was running and ends the process
 //! (status 55), whatever failed. This module adds what it does not say:
 //!
-//! - a **panic hook** that writes the panic's message and location to `<sha>.json` beside
-//!   the input about to be saved (the name LibAFL gives the input, so the two sit side by
+//! - a **panic hook** that saves the input and writes the panic's message and location to
+//!   `<sha>.json` beside it (the name LibAFL gives the input, so the two sit side by
 //!   side), as a [`Failure`];
 //! - a **monitor thread** that polls every 25 ms for a run past its time (see below) and
 //!   for a resident set over the cap (4 GB, read from `/proc/self/status` as libFuzzer's
@@ -331,7 +331,13 @@ fn replace(path: &Path, bytes: &[u8]) {
     }
 }
 
-/// Records a failure of a run on `bytes`.
+/// Records a failure of a run on `bytes`: the input, when it goes beside its signature, and then
+/// the signature.
+///
+/// The input comes first. The process may be killed before the second (a run past its memory cap
+/// goes on while the disk takes the two files): an input with no signature is probed for one, a
+/// signature with no input is a crash lost (#4347). LibAFL saves a panic's input again, under a
+/// second name; `collect` keeps one.
 fn record(
     config: &Config,
     bytes: &[u8],
@@ -340,21 +346,17 @@ fn record(
     location: Option<&str>,
     origin: Option<&str>,
 ) {
+    if let Sink::Beside(dir) = &config.sink {
+        replace(&dir.join(name_of(bytes)), bytes);
+    }
     let signature = Failure::new(kind, message, location, origin, &config.target, bytes);
     write(config, &signature);
 }
 
 /// Ends the process after a limit was hit, the way the in-process handler would: the input is
 /// saved beside its signature and the status is 55. A probe has no folder to save to, and aborts.
-///
-/// The input comes first. The run goes on while the disk takes the two files, so a process whose
-/// memory is past the cap may be killed before the second: an input with no signature is probed
-/// for one, a signature with no input is a crash lost (#4347).
 fn finish(config: &Config, kind: Kind, message: &str) -> ! {
     let bytes = lock().clone();
-    if let Sink::Beside(dir) = &config.sink {
-        replace(&dir.join(name_of(&bytes)), &bytes);
-    }
     record(config, &bytes, kind, message, None, None);
     if matches!(config.sink, Sink::Beside(_)) {
         std::process::exit(55);
@@ -554,6 +556,45 @@ pub fn read(path: &Path) -> Option<Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #4347: a write that did not get as far as its rename leaves nothing that lists as a crash.
+    #[test]
+    fn a_write_cut_off_before_its_rename_leaves_a_hidden_file_only() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let target = dir.path().join("abc.json");
+        // A folder at the target: the rename fails, as if it never came.
+        std::fs::create_dir(&target).expect("a folder in the way");
+        replace(&target, b"{}");
+        let mut left: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("the folder")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, [".abc.json.partial", "abc.json"]);
+        assert!(
+            crate::crashes::inputs(dir.path())
+                .expect("reads")
+                .is_empty()
+        );
+    }
+
+    /// The input is saved with its signature, whatever failed: a panic's does not wait for LibAFL.
+    #[test]
+    fn a_recorded_failure_is_an_input_and_its_signature() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let config = Config {
+            target: "t".to_string(),
+            sink: Sink::Beside(dir.path().to_path_buf()),
+            rss_limit_mb: 0,
+            timeout: EXEC_TIMEOUT,
+        };
+        record(&config, b"input", Kind::Panic, "boom", None, None);
+        let input = dir.path().join(name_of(b"input"));
+        assert_eq!(std::fs::read(&input).expect("the input"), b"input");
+        let sidecar = sidecar_of(&input).and_then(|path| read(&path));
+        assert_eq!(sidecar.expect("its signature").message, "boom");
+    }
 
     #[test]
     fn numbers_and_strings_do_not_split_a_bug() {

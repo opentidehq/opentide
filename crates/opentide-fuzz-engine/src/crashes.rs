@@ -38,8 +38,7 @@ pub fn inputs(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// Whether `path` is an input's signature: `<name>.json` with `<name>` next to it, or one that
-/// names `<name>` as its input. The second has lost its input, or not got it yet: the panic hook
-/// writes the signature before LibAFL saves the input, and the process may be killed in between.
+/// names `<name>` as its input. The second has lost its input: the disk refused it.
 #[must_use]
 pub fn is_sidecar(path: &Path) -> bool {
     path.extension()
@@ -114,6 +113,7 @@ pub fn collect(
         ..Collected::default()
     };
     if found.is_empty() {
+        empty(from);
         return Ok(outcome);
     }
     std::fs::create_dir_all(to).with_context(|| to.display().to_string())?;
@@ -143,12 +143,17 @@ pub fn collect(
         )?;
         have.insert(signature.signature, (kept_path, bytes.len()));
     }
-    for entry in std::fs::read_dir(from)?.flatten() {
+    empty(from);
+    Ok(outcome)
+}
+
+/// Removes the files of `dir`, if there is one.
+fn empty(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if entry.path().is_file() {
             let _ = std::fs::remove_file(entry.path());
         }
     }
-    Ok(outcome)
 }
 
 #[cfg(test)]
@@ -188,7 +193,9 @@ mod tests {
         assert_eq!(inputs(&from).expect("reads"), Vec::<PathBuf>::new());
         let outcome = collect(&from, &to, "t", &never).expect("collects");
         assert_eq!(outcome, Collected::default());
-        // A crash saved whole beside them is still kept, alone.
+        let left = std::fs::read_dir(&from).expect("the folder").count();
+        assert_eq!(left, 0, "the worker's folder is emptied of them");
+        // A crash saved whole is still kept.
         save(&from, b"whole", Some("s"));
         let outcome = collect(&from, &to, "t", &never).expect("collects");
         assert_eq!(outcome.seen, 1);
