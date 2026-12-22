@@ -53,8 +53,6 @@ pub(crate) struct Memo {
     /// Where a search for a closing `"""` failed: from this start, and every later one, there is
     /// none.
     triple_none: Option<usize>,
-    /// Where a search for the closing quote of a raw string failed, for `'` and for `"`.
-    raw_none: [Option<usize>; 2],
 }
 
 impl Default for Memo {
@@ -63,7 +61,6 @@ impl Default for Memo {
             single: Skip::new(),
             double: Skip::new(),
             triple_none: None,
-            raw_none: [None; 2],
         }
     }
 }
@@ -382,31 +379,26 @@ fn triple(lex: &mut Lexer<'_>) -> bool {
     }
 }
 
-/// `r'…'` and `r"…"`: no escape; the next quote of its kind closes it.
-fn raw(lex: &mut Lexer<'_>, quote: char, slot: usize) -> bool {
-    let start = lex.span().start;
+/// `r'…'` and `r"…"`: no escape; the next quote of its kind closes it. A search that finds none
+/// is the last of its kind: every later `r'` holds a quote it would have found, so none follows
+/// to be scanned again, and no memo is kept.
+fn raw(lex: &mut Lexer<'_>, quote: char) -> bool {
     let from = lex.span().end;
-    if lex.extras.raw_none[slot].is_some_and(|none| start >= none) {
-        return false;
-    }
     match lex.source().get(from..).and_then(|rest| rest.find(quote)) {
         Some(i) => {
             lex.bump(i + 1);
             true
         }
-        None => {
-            lex.extras.raw_none[slot] = Some(start);
-            false
-        }
+        None => false,
     }
 }
 
 fn raw_single(lex: &mut Lexer<'_>) -> bool {
-    raw(lex, '\'', 0)
+    raw(lex, '\'')
 }
 
 fn raw_double(lex: &mut Lexer<'_>) -> bool {
-    raw(lex, '"', 1)
+    raw(lex, '"')
 }
 
 /// A backtick and the name it quotes, up to the next backtick on the line. One that closes

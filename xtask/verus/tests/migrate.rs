@@ -1256,6 +1256,59 @@ fn run_reads_a_name_in_the_crates_its_dep_list_names() {
     assert!(xtask_verus::migrate::run(&args("")).unwrap());
 }
 
+#[test]
+fn an_item_the_tool_does_not_write_stays_by_design_and_says_what_it_is() {
+    let migrated = run(concat!(
+        "trait Shape {\n    fn area(&self) -> u8;\n}\n\n",
+        "type Byte = u8;\n\n",
+        "macro_rules! m {\n    () => {};\n}\n\n",
+        "broadcast use vstd::seq::group_seq_axioms;\n\n",
+        "union U {\n    a: u8,\n    b: u16,\n}\n\n",
+        "spec const LIMIT: u8 = 1;\n\n",
+        "fn fine() -> u8 {\n    1\n}\n",
+    ));
+    let why: Vec<(&str, &str, bool)> = migrated
+        .findings
+        .iter()
+        .map(|f| (f.what.as_str(), f.why.as_str(), f.by_design))
+        .collect();
+    assert_eq!(
+        why,
+        [
+            (
+                "trait Shape",
+                "a trait stays whole (its specs are ghost)",
+                true
+            ),
+            ("type Byte", "a type alias stays with its users", true),
+            ("a macro", "a macro stays", true),
+            ("a broadcast use", "ghost", true),
+            ("union U", "a union is not written yet", true),
+            ("const LIMIT", "a spec const", true),
+        ]
+    );
+    assert_eq!(migrated.moved, 1);
+}
+
+#[test]
+fn a_proof_block_that_is_not_a_statement_keeps_its_function() {
+    let migrated =
+        run("fn f(x: u8) -> u8 {\n    let _ = proof {\n        assert(true);\n    };\n    x\n}\n");
+    assert_eq!(migrated.moved, 0);
+    assert!(
+        migrated
+            .findings
+            .iter()
+            .any(|f| f.what == "fn f" && f.why.contains("a `proof` block that is not a statement")),
+        "{:?}",
+        migrated
+            .findings
+            .iter()
+            .map(|f| (&f.what, &f.why))
+            .collect::<Vec<_>>()
+    );
+}
+
 /// Functions with ghost parameters a caller's statement can call, and a function with a ghost
 /// result.
 const CALLEES: &str = concat!(

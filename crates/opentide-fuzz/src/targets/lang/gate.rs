@@ -5,8 +5,9 @@
 //! The gate (`crates/opentide-analysis/tests/corpus_gate.rs`) decides from these
 //! whether a corpus fixture parses and in which production an invalid one fails;
 //! nothing else reads them, so the target's other checks would pass an answer of
-//! nothing. What the replay holds, for SPL, ES|QL, EQL and Kibana KQL:
+//! nothing. What the replay holds, for SPL, ES|QL, EQL, Kibana KQL and Exabeam:
 //!
+//! - `nodes`: the node kinds the grammar declares leave its error node out.
 //! - `root`: the kinds of a parse are not empty, and the first is the root, a kind
 //!   the grammar declares as a node (`debug_node_kinds`, `production_names`).
 //! - `errors`: the parse says it has an error exactly when it lists one.
@@ -109,6 +110,15 @@ pub fn read(language: LanguageId, text: &str) -> Option<Read> {
             parses: None,
             tree: None,
         },
+        LanguageId::Exabeam => Read {
+            nodes: opentide_exabeam::debug_node_kinds().into_iter().collect(),
+            error: "Error",
+            kinds: opentide_exabeam::debug_kinds(text),
+            within: opentide_exabeam::debug_error_kinds(text),
+            at_least: 0,
+            parses: None,
+            tree: None,
+        },
         LanguageId::Esql => {
             let (error, kinds) = opentide_esql::debug_kinds(text);
             Read {
@@ -134,6 +144,12 @@ pub fn read(language: LanguageId, text: &str) -> Option<Read> {
 /// What the reading of `text` says wrong, if it does (the module's header).
 #[must_use]
 pub fn fault(text: &str, read: &Read) -> Option<String> {
+    if read.nodes.contains(read.error) {
+        return Some(format!(
+            "nodes: the declared node kinds hold the error node `{}`",
+            read.error
+        ));
+    }
     let (has_error, kinds) = &read.kinds;
     let Some(root) = kinds.first() else {
         return Some("root: the parse has no kinds".to_owned());
@@ -204,7 +220,7 @@ pub fn exercise(language: LanguageId, text: &str) {
 mod tests {
     use super::*;
 
-    const LANGUAGES: [(LanguageId, &str, &str); 4] = [
+    const LANGUAGES: [(LanguageId, &str, &str); 5] = [
         (LanguageId::Kuery, "a: b and c: d", "a: (b"),
         (
             LanguageId::Eql,
@@ -216,6 +232,7 @@ mod tests {
             "index=a | stats count by b",
             "index=a | eval x=(",
         ),
+        (LanguageId::Exabeam, "a:b AND c:d", "a:(b"),
         (LanguageId::Esql, "FROM a | WHERE b > 1", "FROM a | WHERE ("),
     ];
 
@@ -253,6 +270,15 @@ mod tests {
                 "{language:?}"
             );
             assert!(says(&|r| r.nodes.clear(), broken).starts_with("root:"));
+            assert!(
+                says(
+                    &|r| {
+                        r.nodes.insert(r.error.to_owned());
+                    },
+                    broken
+                )
+                .starts_with("nodes:")
+            );
             assert!(
                 says(&|r| r.at_least = r.kinds.1.len() + 1, broken).starts_with("cover:"),
                 "{language:?}"

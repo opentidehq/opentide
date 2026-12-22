@@ -37,7 +37,9 @@
 //!   file there, is the snapshot's text, then the file's appends unless the
 //!   tenant's state records an append of the name; with no tenant
 //!   configured and no snapshot, a rule with no `tenants` key (every tenant)
-//!   is hovered too, and is given every base's text, then every append's.
+//!   is hovered too, and is given every base's text, then every append's;
+//!   and a name a tenant's snapshot alone defines is the snapshot's, under a
+//!   heading that names the tenant (#4294).
 
 use std::path::Path;
 
@@ -625,6 +627,9 @@ struct Question<'a> {
     /// The text Sysdig joins for the name on every tenant of the rule; `None`
     /// when no base defines it on any of them.
     text: Option<String>,
+    /// Whether the rule's tenant's snapshot alone defines the name: the file
+    /// has no entry of it.
+    snapshot: bool,
 }
 
 /// The names a hover is asked of, the first [`HOVERED_NAMES`] the rule's
@@ -636,7 +641,7 @@ struct Question<'a> {
 fn questions<'a>(
     definitions: &'a [Definition],
     configured: &'a [String],
-    snapshots: &Tenants,
+    snapshots: &'a Tenants,
 ) -> Vec<Question<'a>> {
     let catalog = opentide_falco::Catalog::cached();
     let mut asked: Vec<Question<'a>> = Vec::new();
@@ -677,6 +682,7 @@ fn questions<'a>(
                 name,
                 tenants: same,
                 text: Some(first.clone()),
+                snapshot: false,
             });
         }
         let in_catalog = match kind {
@@ -710,6 +716,7 @@ fn questions<'a>(
                 name,
                 tenants: vec![tenant.as_str()],
                 text: None,
+                snapshot: false,
             });
         }
         // No tenant known: every base, then every append. (With no base in
@@ -724,8 +731,51 @@ fn questions<'a>(
                 name,
                 tenants: Vec::new(),
                 text: Some(text),
+                snapshot: false,
             });
         }
+    }
+    asked.extend(snapshot_questions(definitions, snapshots));
+    asked
+}
+
+/// The first macro and the first list of a tenant's snapshot that the file
+/// `definitions` are of does not name, each asked in a rule of that tenant:
+/// the hover gives the snapshot's text. A text with a backtick is left out
+/// (the hover fences it apart), as is a name that is both.
+fn snapshot_questions<'a>(definitions: &[Definition], snapshots: &'a Tenants) -> Vec<Question<'a>> {
+    let mut asked = Vec::new();
+    for kind in [DefinitionKind::Macro, DefinitionKind::List] {
+        let first = snapshots.iter().find_map(|(tenant, names)| {
+            let texts: Vec<(&'a str, String)> = match kind {
+                DefinitionKind::Macro => names
+                    .macros
+                    .iter()
+                    .filter(|(name, _)| !names.lists.contains_key(*name))
+                    .map(|(name, condition)| (name.as_str(), condition.clone()))
+                    .collect(),
+                DefinitionKind::List => names
+                    .lists
+                    .iter()
+                    .filter(|(name, _)| !names.macros.contains_key(*name))
+                    .map(|(name, items)| (name.as_str(), items.join(", ")))
+                    .collect(),
+            };
+            let (name, text) = texts.into_iter().find(|(name, text)| {
+                is_plain_name(name)
+                    && !text.is_empty()
+                    && !text.contains('`')
+                    && definitions.iter().all(|d| d.name != *name)
+            })?;
+            is_plain_tenant(tenant).then(|| Question {
+                kind,
+                name,
+                tenants: vec![tenant.as_str()],
+                text: Some(text),
+                snapshot: true,
+            })
+        });
+        asked.extend(first);
     }
     asked
 }
@@ -868,6 +918,17 @@ fn rule_of(question: &Question<'_>) -> (&'static str, String, String) {
 /// defined there.
 fn expected_hover(question: &Question<'_>, what: &str) -> String {
     let name = question.name;
+    if question.snapshot {
+        let text = question.text.as_deref().unwrap_or_default();
+        let shown = match question.kind {
+            DefinitionKind::Macro => format!("```falco\n{text}\n```"),
+            DefinitionKind::List => format!("`{text}`"),
+        };
+        return format!(
+            "**`{name}`** ({what}, snapshot of {})\n\n{shown}",
+            opentide_falco::tenants_shown(&question.tenants)
+        );
+    }
     let head = format!("**`{name}`** ({what}, workspace definition)\n\n");
     match (&question.text, question.kind) {
         (Some(text), DefinitionKind::Macro) => format!(
@@ -1199,5 +1260,38 @@ mod tests {
             )
         );
         assert!(completion_fault(&both, "shells", "macro").is_some());
+    }
+
+    #[test]
+    fn a_name_only_a_snapshot_defines_is_asked_and_shown_as_the_snapshots() {
+        use DefinitionKind::{List, Macro};
+        let held = snapshot("eu3", &[]);
+        let configured = ["eu3".to_owned()];
+        let asked = questions(&[], &configured, &held);
+        let shown: Vec<(&str, String)> = asked
+            .iter()
+            .map(|q| (q.name, expected_hover(q, rule_of(q).0)))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (
+                    "spawned",
+                    "**`spawned`** (macro, snapshot of tenant `eu3`)\n\n\
+                     ```falco\nevt.type = execve\n```"
+                        .to_owned()
+                ),
+                (
+                    "shells",
+                    "**`shells`** (list, snapshot of tenant `eu3`)\n\n`sh, bash`".to_owned()
+                ),
+            ]
+        );
+        // A name the file has an entry of, of either kind, is the workspace's.
+        let named = [
+            entry(Macro, "shells", true, &["or b"], &["us2"]),
+            entry(List, "spawned", false, &["sh"], &["us2"]),
+        ];
+        assert!(snapshot_questions(&named, &held).is_empty());
     }
 }

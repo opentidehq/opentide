@@ -73,6 +73,15 @@ pub(crate) fn scanned() -> usize {
     SCANNED.get()
 }
 
+/// Whether an aggregation is a `count`: the word, read as YAML reads it (`\x63ount` is
+/// `count`), and its parenthesis.
+fn is_count(aggregation: &ast::Aggregation) -> bool {
+    aggregation.l_paren_token().is_some()
+        && aggregation
+            .function()
+            .is_some_and(|function| model::word(function.text()) == "count")
+}
+
 /// The condition checks of a detection rule or a filter.
 pub(crate) fn check(ctx: &Ctx, kind: Document, top: &[Top], doc: &Doc, sink: &mut Sink) {
     // Sigma 1's aggregation: parsed so the tree is whole, and nothing after the pipe is read.
@@ -82,6 +91,12 @@ pub(crate) fn check(ctx: &Ctx, kind: Document, top: &[Top], doc: &Doc, sink: &mu
             Dialect::Standard => (
                 Severity::Error,
                 "Sigma 2 removed it: use a correlation rule",
+            ),
+            // A HarfangLab tenant refuses `count()` (#4196); the other aggregations are not
+            // documented either way.
+            Dialect::HarfangLab if is_count(aggregation) => (
+                Severity::Error,
+                "Sigma 2 removed it, and HarfangLab refuses `count()`",
             ),
             Dialect::HarfangLab => (
                 Severity::Warning,

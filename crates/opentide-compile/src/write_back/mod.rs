@@ -763,7 +763,7 @@ fn settle(ws: &Workspace, out: &mut WriteBack) {
         let rendered = render(ws, &out.intents, &out.date, &skip);
         let mut failed = rendered.failed;
         if failed.is_empty() {
-            failed = check::round_trips(ws, &rendered.files, &out.intents, &skip);
+            failed = check::round_trips(ws, &rendered.files, &out.intents, &skip, &out.date);
         }
         if failed.is_empty() {
             out.files = rendered.files;
@@ -1111,10 +1111,10 @@ impl Planner<'_> {
                 "the comparison found the rule drifted and names no field",
             );
         }
-        let level_paths = if platform == "elastic" {
-            self.elastic_level(index, finding, (&file, &data, block))
-        } else {
-            Vec::new()
+        let level_paths = match platform {
+            "elastic" => self.elastic_level(index, finding, (&file, &data, block)),
+            "harfanglab" => self.harfanglab_response(index, finding, (&file, &data, block)),
+            _ => Vec::new(),
         };
         for path in finding
             .paths
@@ -1123,6 +1123,60 @@ impl Planner<'_> {
         {
             self.rule_field(index, finding, (&file, &data, block), path);
         }
+    }
+
+    /// HarfangLab's `global_state` and the agent flags that follow it: one edit of the block's
+    /// `action` writes all three, so a flag that differs with `global_state` is checked against
+    /// what the action compiles to, and is never written on its own. Returns the paths it handled
+    /// (written or refused); with no `global_state` among the differences it handles none, and a
+    /// flag that differs alone is refused as derived (`reverse::REFUSED`).
+    fn harfanglab_response(
+        &mut self,
+        index: usize,
+        finding: &Finding,
+        context: (&Path, &Json, Option<&Json>),
+    ) -> Vec<String> {
+        let differs = |name: &str| finding.paths.iter().any(|path| path == name);
+        if !differs("global_state") {
+            return Vec::new();
+        }
+        let flags: Vec<(&str, &'static [&'static str])> = reverse::HARFANGLAB_FLAGS
+            .iter()
+            .filter(|(name, _)| differs(name))
+            .copied()
+            .collect();
+        let mut handled = vec!["global_state".to_owned()];
+        handled.extend(flags.iter().map(|(name, _)| (*name).to_owned()));
+        let mut intent = match Self::field_intent(index, finding, context, "global_state") {
+            Ok(intent) => intent,
+            Err((code, reason)) => {
+                for name in &handled {
+                    self.refuse(index, Some(name), code, reason.clone());
+                }
+                return handled;
+            }
+        };
+        for (name, compiled) in flags {
+            let Some(held) = finding.held.get(name) else {
+                let reason = format!("the tenant holds no `{name}`");
+                for name in &handled {
+                    self.refuse(index, Some(name), "not_held", reason.clone());
+                }
+                return handled;
+            };
+            intent.checks.push(check::Check {
+                platform: finding.platform.clone(),
+                tenant: finding.tenant.clone(),
+                uuid: finding.uuid.clone().unwrap_or_default(),
+                field: "action",
+                compiled,
+                indexes: Vec::new(),
+                held: held.clone(),
+                canon: None,
+            });
+        }
+        self.out.intents.push(intent);
+        handled
     }
 
     /// Elastic's `severity` and `risk_score` of a block that sets no `risk`:
@@ -1809,20 +1863,26 @@ mod tests {
     /// code that is not in [`CODES`], or a word to name here.
     const NOT_CODES: &[&str] = &[
         "alert_severity",
+        "block_on_agent",
         "carbon_black_cloud",
+        "global_state",
         "google_secops",
+        "hl_status",
         "microsoft_defender",
         "only_block",
         "policy_id",
+        "quarantine_on_agent",
         "risk_score",
+        "rule_confidence_override",
+        "rule_level_override",
         "sentinel_one",
         "single_event",
+        "splunk_search_macro",
         "sub_queries",
         "sub_query",
         "sysdig_falco_definition",
         "sysdig_policy_membership",
         "sysdig_policy_name",
-        "splunk_search_macro",
     ];
 
     /// The string literals of Rust source, comments and char literals left
