@@ -73,6 +73,15 @@ pub struct ProfileData {
     pub recommended_meta: Vec<String>,
     #[serde(default)]
     pub context_values: Vec<String>,
+    /// The libyara versions the platform's agents run, as `major.minor`
+    /// (`["4.5", "4.3", "4.2"]`). Empty: not recorded, no engine check.
+    #[serde(default)]
+    pub engines: Vec<String>,
+    /// Which of the platform's agents run each engine of `engines`, by engine
+    /// (`"4.5" = "3.7 or later"`): what `yara_engine_version` names. An engine
+    /// missing here is named by its version alone.
+    #[serde(default)]
+    pub engine_agents: BTreeMap<String, String>,
     /// Members of confirmed modules the platform's agents lack, as `module.path`
     /// (`pe.signatures[].verified`): using one is `yara_unknown_module_member`.
     #[serde(default)]

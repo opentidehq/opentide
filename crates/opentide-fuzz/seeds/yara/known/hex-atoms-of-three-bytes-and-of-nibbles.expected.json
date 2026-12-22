@@ -1,0 +1,48 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  strings:\n    $three = { 00 20 ?? 61 }\n    $nibbles = { 4? 5? }\n  condition:\n    all of them\n}\n",
+    "diagnostics": [
+      {
+        "code": "yara_slow_pattern",
+        "severity": "warning",
+        "range": "3:4-3:12",
+        "message": "libyara: string `$nibbles` may slow down scanning (it has no distinctive 2- to 4-byte atom)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:9 keyword",
+      "1:9-1:10 punctuation.delimiter",
+      "2:4-2:10 variable",
+      "2:11-2:12 operator",
+      "2:13-2:14 punctuation.bracket",
+      "2:15-2:17 number",
+      "2:18-2:20 number",
+      "2:21-2:23 number",
+      "2:24-2:26 number",
+      "2:27-2:28 punctuation.bracket",
+      "3:4-3:12 variable",
+      "3:13-3:14 operator",
+      "3:15-3:16 punctuation.bracket",
+      "3:17-3:19 number",
+      "3:20-3:22 number",
+      "3:23-3:24 punctuation.bracket",
+      "4:2-4:11 keyword",
+      "4:11-4:12 punctuation.delimiter",
+      "5:4-5:7 keyword",
+      "5:8-5:10 keyword",
+      "5:11-5:15 keyword",
+      "6:0-6:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

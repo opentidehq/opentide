@@ -1,0 +1,37 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "groupBy(x, function=[n := count(), 404 := max(y)])",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:7 function.builtin",
+      "0:7-0:8 punctuation.bracket",
+      "0:8-0:9 property",
+      "0:9-0:10 punctuation.delimiter",
+      "0:11-0:19 variable",
+      "0:19-0:20 operator",
+      "0:20-0:21 punctuation.bracket",
+      "0:21-0:22 property",
+      "0:23-0:25 operator",
+      "0:26-0:31 function.builtin",
+      "0:31-0:32 punctuation.bracket",
+      "0:32-0:33 punctuation.bracket",
+      "0:33-0:34 punctuation.delimiter",
+      "0:35-0:38 property",
+      "0:39-0:41 operator",
+      "0:42-0:45 function.builtin",
+      "0:45-0:46 punctuation.bracket",
+      "0:46-0:47 property",
+      "0:47-0:48 punctuation.bracket",
+      "0:48-0:49 punctuation.bracket",
+      "0:49-0:50 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
