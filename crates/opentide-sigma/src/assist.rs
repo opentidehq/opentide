@@ -135,7 +135,7 @@ pub fn hover(source: &str, offset: usize, dialect: Dialect) -> Option<String> {
     let parent = token.parent()?;
     match (token.kind(), parent.kind()) {
         (K::FIELD_NAME, _) => hover_field(&ctx, &token),
-        (K::MODIFIER, _) => hover_modifier(&ctx, token.text()),
+        (K::MODIFIER, _) => hover_modifier(&ctx, &model::piece(&token)),
         (K::PLAIN | K::SQUOTED | K::DQUOTED | K::UNCLOSED_QUOTED, K::KEY) => {
             hover_key(&ctx, &token, &parent)
         }
@@ -159,7 +159,7 @@ fn document_of(token: &SyntaxToken) -> Option<(Document, Vec<Top>)> {
 
 fn hover_field(ctx: &Ctx, token: &SyntaxToken) -> Option<String> {
     let (kind, top) = document_of(token)?;
-    let name = token.text();
+    let name = &*model::piece(token);
     let source = logsource::selection(kind, &top).map(|named| {
         logsource::fields(
             ctx,
@@ -1133,6 +1133,21 @@ mod tests {
             Some(
                 "**`i`** · regular expression flag modifier\n\nRegular expression flag: case-insensitive matching.\n\nComes after: `re`."
             )
+        );
+    }
+
+    #[test]
+    fn an_escaped_field_and_modifier_are_described_by_what_they_spell() {
+        let rule = "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  sel:\n    \"\\x49mage|\\x65ndswith\": x\n  condition: sel\n";
+        assert_eq!(
+            hover_on(rule, "x49mage").as_deref(),
+            Some(
+                "**`Image`** · field of `windows process_creation`\n\nFull path of the process image."
+            )
+        );
+        assert_eq!(
+            hover_on(rule, "x65ndswith").as_deref(),
+            Some("**`endswith`** · generic modifier\n\nThe value is at the end of the field.")
         );
     }
 

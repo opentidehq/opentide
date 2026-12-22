@@ -18,12 +18,13 @@
 //!   ([`BARE_ITEM`]) and under one that holds spaces ([`ITEM`]), a syntax error
 //!   if it is written without its quotes.
 //! - `order`: under two block lists that name each other, the condition's first
-//!   and [`OTHER`], whose name sorts before any word and which holds
-//!   [`BARE_ITEM`] too, the expansion leaves [`OTHER`] and the item (#4294).
-//!   Each list is read in block order, and an item names a list only when that
-//!   list is loaded before it: read in name order, the second would give the
-//!   first's name back. And a word is written without quotes: [`OTHER`] written
-//!   in quotes would not be expanded after the first, and the item not there.
+//!   and [`OTHER`], whose name sorts before any word, the expansion leaves
+//!   [`OTHER`] (#4294): each list is read in block order, and an item names a
+//!   list only when that list is loaded before it. Read in name order, the
+//!   second would give the first's name back. Asked again with [`BARE_ITEM`]
+//!   in the second too, it leaves both: a word is written without quotes, and
+//!   [`OTHER`] in quotes would not be expanded after the first. (One item is
+//!   asked as well as two: only it still parses where the name is a value.)
 
 use opentide_analysis::HighlightToken;
 use opentide_falco::expr::Expr;
@@ -68,6 +69,11 @@ pub fn exercise(text: &str, tokens: &[HighlightToken]) {
             "falco_expansion",
             vec![BARE_ITEM],
             vec![list(&name, &[BARE_ITEM])],
+        ),
+        (
+            "falco_order",
+            vec![OTHER],
+            vec![list(&name, &[OTHER]), list(OTHER, &[&name])],
         ),
         (
             "falco_order",
