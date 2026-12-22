@@ -765,6 +765,83 @@ fn nested_block_comments_follow_elasticsearch() {
     assert!(codes_of("ROW a = 4 /* c */ / 2, b = 4/2 // end").is_empty());
 }
 
+/// #4329: Elasticsearch refuses these characters in an index name when it
+/// parses the query.
+#[test]
+fn an_index_name_has_no_character_elasticsearch_refuses() {
+    for (from, refused) in [
+        ("logs/a", '/'),
+        ("logs-*, logs/a", '/'),
+        ("-logs/a", '/'),
+        ("logs/a::data", '/'),
+        ("logs?", '?'),
+        ("logs<a", '<'),
+        ("logs>a", '>'),
+        ("<logs-{now/d}", '<'),
+        (r"logs\a", '\\'),
+        (r#""logs/a""#, '/'),
+        (r#""logs-*,logs/a""#, '/'),
+        (r#""logs a""#, ' '),
+        (r#""logs|a""#, '|'),
+        (r#""logs\\a""#, '\\'),
+        (r#""logs\"a""#, '"'),
+        (r#""""logs/a""""#, '/'),
+        (r#""<logs-{now/d}>,logs/a""#, '/'),
+    ] {
+        let source = format!("FROM {from} METADATA _id | LIMIT 1");
+        // `::data` has an availability note of its own.
+        let mut found = analyze(&source).diagnostics;
+        found.retain(|d| d.code == codes::ESQL_PARSE_ERROR);
+        assert_eq!(found.len(), 1, "{source}: {found:?}");
+        assert_eq!(found[0].severity, Severity::Error, "{source}");
+        assert!(
+            found[0]
+                .message
+                .starts_with(&format!("an index name cannot contain `{refused}`;")),
+            "{source}: {}",
+            found[0].message
+        );
+    }
+    let found = analyze("FROM logs-*, logs/a METADATA _id").diagnostics;
+    let range = found[0].range;
+    assert_eq!(
+        (range.start.character, range.end.character),
+        (13, 19),
+        "{range:?}"
+    );
+    assert!(codes_of("TS logs/a | LIMIT 1").contains(&codes::ESQL_PARSE_ERROR.to_string()));
+}
+
+/// #4329: what Elasticsearch takes in an index's place is no finding: date
+/// math, a remote cluster, a wildcard, an exclusion, a selector, and a quoted
+/// list of them with spaces around its names.
+#[test]
+fn an_index_name_elasticsearch_takes_is_no_finding() {
+    for from in [
+        "logs-*,-logs-a",
+        "<logs-{now/d}>",
+        "-<logs-{now/d}>",
+        r#""<logs-{now/d}>""#,
+        r#""<logs-{now/d{yyyy.MM.dd|+12:00}}>""#,
+        r#""<logs-{now/d{yyyy,MM}}>,logs""#,
+        "remote:logs-*",
+        "remote:<logs-{now/d}>",
+        r#""remote:<logs-{now/d}>""#,
+        r#""logs-*, winlogbeat-* ""#,
+        r#""logs-*,-logs-a""#,
+        r#""this=that", """this[that""""#,
+        r#""logs::data""#,
+        ".logs_a+b.c@d~e",
+    ] {
+        let source = format!("FROM {from} METADATA _id | LIMIT 1");
+        let found = codes_of(&source);
+        assert!(
+            !found.contains(&codes::ESQL_PARSE_ERROR.to_string()),
+            "{source}: {found:?}"
+        );
+    }
+}
+
 #[test]
 fn keywords_cannot_name_functions() {
     let c = codes_of("ROW a = 1 | EVAL b = in(a)");

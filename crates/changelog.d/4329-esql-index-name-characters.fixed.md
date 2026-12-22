@@ -1,0 +1,2 @@
+#### `opentide-esql`
+- **An index name with a character Elasticsearch refuses is an error** ([#4329](https://github.com/opentidehq/opentide/issues/4329)). `FROM logs/a` had no finding, while Elasticsearch refuses the query when it parses it. `esql_parse_error` now covers a `\`, `/`, `?`, `"`, `<`, `>`, `|` or space in a name `FROM` or `TS` reads, quoted lists included. Date math names (`<logs-{now/d}>`) and wildcards have no finding, and a name on a remote cluster (`cluster:logs`) is not checked.
