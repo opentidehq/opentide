@@ -296,8 +296,9 @@ pub fn adopted(codes: &Codes, id: &str, mut done: DeployOutcome) -> DeployOutcom
 }
 
 /// *done* after *gone*, the answer for the rule the request named: *gone*'s
-/// warnings and events first. A deletion's [`RULE_GONE`] is dropped: the
-/// rule *done* answers for was deleted, so the deletion deleted something.
+/// warnings and events first. *gone*'s [`RULE_GONE`], whatever the
+/// operation, is dropped: *done* answers for the copy the request acted on
+/// in its place, so the request did not find nothing to act on.
 ///
 /// [`RULE_GONE`]: crate::connector::RULE_GONE
 fn after(gone: DeployOutcome, mut done: DeployOutcome) -> DeployOutcome {

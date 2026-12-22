@@ -2834,3 +2834,102 @@ async fn a_rule_created_by_an_adoption_is_found_by_the_next_and_begin_lists_agai
         .unwrap();
     assert_eq!(unfiltered(stand.requests().await), 2);
 }
+
+/// The creates a stand-in received.
+async fn posts(stand: &Stand) -> usize {
+    stand
+        .writes()
+        .await
+        .iter()
+        .filter(|route| route.starts_with("POST "))
+        .count()
+}
+
+/// A rule this run created and then deleted by its id is taken out of the
+/// run's listing: a later adopting create makes a new rule rather than adopt
+/// the deleted one.
+#[tokio::test]
+async fn a_rule_deleted_by_its_id_is_not_adopted_later_in_the_run() {
+    let stand = Stand::start().await;
+    stand.listing(serde_json::json!([plain("a", "x")])).await;
+    stand.on("POST", RULES, created()).await;
+    stand
+        .on(
+            "DELETE",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(204),
+        )
+        .await;
+    let platform = stand.platform();
+    let first = platform
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(first.remote_id.as_deref(), Some(FIRST_ID));
+    let delete =
+        DeployRequest::new(FIRST_ID, Operation::Delete, Vec::new()).marked(RULE_UUID, Vec::new());
+    platform.deploy(stand.cx(), &delete).await.unwrap();
+    let third = platform
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(event_names(&third), ["exabeam_rule_created"]);
+    assert_eq!(posts(&stand).await, 2);
+}
+
+/// A rule this run created, then found gone by an update, is taken out of
+/// the run's listing: the update creates the rule again, and a later lookup
+/// of its marker finds that one alone, not the gone one beside it (which
+/// would read as two copies).
+#[tokio::test]
+async fn a_rule_found_gone_is_not_adopted_by_a_later_lookup() {
+    const NEXT_ID: &str = "7a1e2b3c-0000-4000-8000-000000000002";
+    let stand = Stand::start().await;
+    stand.listing(serde_json::json!([plain("a", "x")])).await;
+    for (at, id) in [FIRST_ID, NEXT_ID].into_iter().enumerate() {
+        Mock::given(method("POST"))
+            .and(path(RULES))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"id": id, "name": NAME})),
+            )
+            .up_to_n_times(1)
+            .with_priority(u8::try_from(at + 1).unwrap())
+            .mount(&stand.server)
+            .await;
+    }
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(404),
+        )
+        .await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{NEXT_ID}"),
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": NEXT_ID})),
+        )
+        .await;
+    let platform = stand.platform();
+    platform
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    let body = serde_json::to_vec(&as_json(&golden(
+        "rule-exabeam-threshold-1.0.create.api.json",
+    )))
+    .unwrap();
+    let update =
+        DeployRequest::new(FIRST_ID, Operation::Update, body).marked(RULE_UUID, Vec::new());
+    let updated = platform.deploy(stand.cx(), &update).await.unwrap();
+    assert_eq!(updated.remote_id.as_deref(), Some(NEXT_ID));
+    let third = platform
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(third.remote_id.as_deref(), Some(NEXT_ID));
+    assert_eq!(event_names(&third)[0], "exabeam_rule_adopted");
+    assert_eq!(posts(&stand).await, 2);
+}

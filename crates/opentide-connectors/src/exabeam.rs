@@ -1184,17 +1184,49 @@ impl Listings {
             .remove(&listing_key(session));
     }
 
-    /// [`add`](Self::add)s the rule a create recorded under *state*, from
-    /// *body*, when *creating*.
-    fn created(&self, session: &Session<'_>, creating: bool, state: &IdChange, body: &Json) {
-        if let (true, IdChange::Record(id)) = (creating, state) {
-            self.add(session, listed(id, body));
+    /// Keeps the tenant's listing in step with what deploying *target*
+    /// did: a rule recorded under *state* that is not *target* (a create,
+    /// the first or a retried one, or a rule gone created again) is
+    /// [`add`](Self::add)ed from *body*; *target* deleted or found gone
+    /// (*forgotten*) is [`remove`](Self::remove)d, so a later lookup of its
+    /// marker does not adopt a rule that is no longer there.
+    fn created(
+        &self,
+        session: &Session<'_>,
+        target: &str,
+        (state, forgotten): (&IdChange, bool),
+        body: &Json,
+    ) {
+        match state {
+            IdChange::Record(id) if id != target => self.add(session, listed(id, body)),
+            _ if forgotten || matches!(state, IdChange::Forget) => self.remove(session, target),
+            _ => {}
         }
+    }
+
+    /// The rule *id* taken out of the tenant's kept listing.
+    fn remove(&self, session: &Session<'_>, id: &str) {
+        self.replace(session, |rules| {
+            rules
+                .iter()
+                .filter(|rule| rule.get("id").map(Json::to_text).as_deref() != Some(id))
+                .cloned()
+                .collect()
+        });
     }
 
     /// The rule *created* this run, added to the tenant's kept listing, so a
     /// later lookup of its marker finds it rather than create a second.
     fn add(&self, session: &Session<'_>, created: Object) {
+        self.replace(session, |rules| {
+            let mut grown = Vec::clone(rules);
+            grown.push(created);
+            grown
+        });
+    }
+
+    /// The tenant's kept listing, when it has one, replaced by *change*'s.
+    fn replace(&self, session: &Session<'_>, change: impl FnOnce(&Vec<Object>) -> Vec<Object>) {
         let mut taken = self
             .taken
             .lock()
@@ -1205,9 +1237,8 @@ impl Listings {
         let Some(rules) = cell.get() else {
             return;
         };
-        let mut grown = Vec::clone(rules);
-        grown.push(created);
-        *cell = Arc::new(tokio::sync::OnceCell::new_with(Some(Arc::new(grown))));
+        let changed = change(rules);
+        *cell = Arc::new(tokio::sync::OnceCell::new_with(Some(Arc::new(changed))));
     }
 }
 
@@ -2395,6 +2426,10 @@ impl Deployer for Exabeam {
                         Target::Existing(id) => (Action::Update(id.clone()), id),
                     };
                     let creating = matches!(action, Action::Create);
+                    let target = match &action {
+                        Action::Create => String::new(),
+                        Action::Update(id) | Action::Delete(id) => id.clone(),
+                    };
                     let rule = RuleDeploy {
                         action,
                         body,
@@ -2405,8 +2440,12 @@ impl Deployer for Exabeam {
                         marked: request.adopt || request.uuid.is_some(),
                     };
                     let mut outcome = deploy_rule(session, &rule).await.map_err(tenant_failed)?;
-                    self.listings
-                        .created(session, creating, &outcome.state, &rule.body);
+                    self.listings.created(
+                        session,
+                        &target,
+                        (&outcome.state, outcome.gone),
+                        &rule.body,
+                    );
                     if creating && was_gone.load(std::sync::atomic::Ordering::Relaxed) {
                         outcome.warnings.insert(0, recreated());
                     }
