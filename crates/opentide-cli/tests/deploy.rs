@@ -140,10 +140,11 @@ fn a_dry_run_prints_the_plan_the_failing_rule_the_tally_and_the_note() {
          \n\
          sysdig · 1 tenant\n  \
            one\n    \
-             ✗ would fail  Rule b1  …0000000000b1  status STAGING\n    \
-             + create      Rule b2  …0000000000b2  status STAGING · by type at deploy 7\n\
+             ✗ would fail       Rule b1  …0000000000b1  status STAGING\n    \
+             + create or adopt  Rule b2  …0000000000b2  status STAGING · by type at deploy 7\n\
          \n\
-         Plan: 1 to create, 0 to update, 0 to disable, 0 to delete, 1 would fail\n\
+         Plan: 0 to create, 0 to update, 0 to disable, 0 to delete, 1 to create or adopt, \
+         1 would fail\n\
          dry run, nothing sent\n"
     );
     // The frame names the rule's file; the unset variable is a warning, not
@@ -179,7 +180,8 @@ fn quiet_keeps_the_frames_and_the_tally_and_drops_the_plan_and_the_note() {
     assert_eq!(ran.exit_code, 1);
     assert_eq!(
         ran.stdout,
-        "Plan: 1 to create, 0 to update, 0 to disable, 0 to delete, 1 would fail\n"
+        "Plan: 0 to create, 0 to update, 0 to disable, 0 to delete, 1 to create or adopt, \
+         1 would fail\n"
     );
     assert!(
         ran.stderr.starts_with("error[compile_failed]"),
