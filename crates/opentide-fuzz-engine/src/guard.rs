@@ -10,7 +10,7 @@
 //! - a **monitor thread** that polls every 25 ms for a run past its time (see below) and
 //!   for a resident set over the cap (4 GB, read from `/proc/self/status` as libFuzzer's
 //!   `-rss_limit_mb` does; not `RLIMIT_AS`, which counts the address space that thread stacks
-//!   reserve), writes the signature `timeout` or `out-of-memory`, saves the input itself and
+//!   reserve), saves the input itself, writes the signature `timeout` or `out-of-memory` and
 //!   ends the process with LibAFL's status (55). It cannot hand that to LibAFL's handler: the
 //!   handler expects to run on the thread that runs the target, and run from this one it dies
 //!   with a double crash and saves nothing.
@@ -309,35 +309,54 @@ fn write(config: &Config, signature: &Failure) {
     let Ok(text) = serde_json::to_string(signature) else {
         return;
     };
-    let partial = path.with_extension("partial");
-    if std::fs::write(&partial, text).is_ok() {
-        let _ = std::fs::rename(&partial, &path);
+    replace(&path, text.as_bytes());
+}
+
+/// The hidden file `path` is written under until it is whole. Hidden, because a process killed
+/// between making it and writing it leaves it behind, and what lists a crashes folder skips
+/// hidden files: a name in plain sight was collected as a crash of its own (#4347).
+pub(crate) fn partial_of(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default();
+    path.with_file_name(format!(".{name}.partial"))
+}
+
+/// Puts `bytes` at `path` whole or not at all.
+fn replace(path: &Path, bytes: &[u8]) {
+    let partial = partial_of(path);
+    if std::fs::write(&partial, bytes).is_ok() {
+        let _ = std::fs::rename(&partial, path);
     }
 }
 
-/// Records a failure of the run now going.
+/// Records a failure of a run on `bytes`.
 fn record(
     config: &Config,
+    bytes: &[u8],
     kind: Kind,
     message: &str,
     location: Option<&str>,
     origin: Option<&str>,
 ) {
-    let bytes = lock().clone();
-    let signature = Failure::new(kind, message, location, origin, &config.target, &bytes);
+    let signature = Failure::new(kind, message, location, origin, &config.target, bytes);
     write(config, &signature);
 }
 
 /// Ends the process after a limit was hit, the way the in-process handler would: the input is
 /// saved beside its signature and the status is 55. A probe has no folder to save to, and aborts.
-fn finish(config: &Config) -> ! {
+///
+/// The input comes first. The run goes on while the disk takes the two files, so a process whose
+/// memory is past the cap may be killed before the second: an input with no signature is probed
+/// for one, a signature with no input is a crash lost (#4347).
+fn finish(config: &Config, kind: Kind, message: &str) -> ! {
+    let bytes = lock().clone();
     if let Sink::Beside(dir) = &config.sink {
-        let bytes = lock().clone();
-        let path = dir.join(name_of(&bytes));
-        let partial = dir.join(format!(".{}.partial", name_of(&bytes)));
-        if std::fs::write(&partial, &bytes).is_ok() {
-            let _ = std::fs::rename(&partial, &path);
-        }
+        replace(&dir.join(name_of(&bytes)), &bytes);
+    }
+    record(config, &bytes, kind, message, None, None);
+    if matches!(config.sink, Sink::Beside(_)) {
         std::process::exit(55);
     }
     std::process::abort();
@@ -373,8 +392,10 @@ pub fn install(config: Config) -> std::io::Result<()> {
         {
             let backtrace = std::backtrace::Backtrace::force_capture().to_string();
             let origin = first_own_frame(&backtrace);
+            let bytes = lock().clone();
             record(
                 config,
+                &bytes,
                 Kind::Panic,
                 &message_of(info),
                 location_of(info).as_deref(),
@@ -512,10 +533,7 @@ fn monitor() {
         config,
         POLL,
         || spent_now().map(|spent| (spent, resident_kb())),
-        |kind, message| {
-            record(config, kind, &message, None, None);
-            finish(config);
-        },
+        |kind, message| finish(config, kind, &message),
     );
 }
 

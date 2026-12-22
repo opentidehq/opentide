@@ -37,12 +37,18 @@ pub fn inputs(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// Whether `path` is a signature beside an input: `<name>.json` with `<name>` next to it.
+/// Whether `path` is an input's signature: `<name>.json` with `<name>` next to it, or one that
+/// names `<name>` as its input. The second has lost its input, or not got it yet: the panic hook
+/// writes the signature before LibAFL saves the input, and the process may be killed in between.
 #[must_use]
 pub fn is_sidecar(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension == "json")
-        && path.with_extension("").is_file()
+        && (path.with_extension("").is_file()
+            || guard::read(path).is_some_and(|failure| {
+                path.file_stem()
+                    .is_some_and(|stem| stem == failure.input.as_str())
+            }))
 }
 
 /// What [`collect`] did.
@@ -168,6 +174,25 @@ mod tests {
 
     fn never(_: &Path) -> Option<Failure> {
         None
+    }
+
+    /// #4347: the signature of a run past the memory cap was half written when the process was
+    /// killed, and the empty file it left was kept as a second crash.
+    #[test]
+    fn what_a_killed_worker_left_of_a_signature_is_no_crash() {
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let (from, to) = (out.path().join("worker"), out.path().join("kept"));
+        let lone = save(&from, b"lost", Some("s"));
+        std::fs::remove_file(&lone).expect("the input that was never saved");
+        std::fs::write(guard::partial_of(&from.join("abc.json")), b"").expect("a cut-off write");
+        assert_eq!(inputs(&from).expect("reads"), Vec::<PathBuf>::new());
+        let outcome = collect(&from, &to, "t", &never).expect("collects");
+        assert_eq!(outcome, Collected::default());
+        // A crash saved whole beside them is still kept, alone.
+        save(&from, b"whole", Some("s"));
+        let outcome = collect(&from, &to, "t", &never).expect("collects");
+        assert_eq!(outcome.seen, 1);
+        assert_eq!(inputs(&to).expect("reads").len(), 1);
     }
 
     #[test]
