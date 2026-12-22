@@ -1445,6 +1445,10 @@ exit: 0
       "meaning": "A HarfangLab block sets both sigma and yara; a block is one kind."
     },
     {
+      "code": "harfanglab_write_unconfirmed",
+      "meaning": "`opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files."
+    },
+    {
       "code": "harfanglab_yara_context",
       "meaning": "A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses."
     },
@@ -1463,6 +1467,10 @@ exit: 0
     {
       "code": "harfanglab_yara_section_header",
       "meaning": "A decomposed HarfangLab YARA fragment contains a strings:, condition: or rule header, which deploy writes itself."
+    },
+    {
+      "code": "harfanglab_yara_unreadable",
+      "meaning": "`opentide doctor --live` found that a HarfangLab tenant's API token may not read YARA files."
     },
     {
       "code": "internal",
