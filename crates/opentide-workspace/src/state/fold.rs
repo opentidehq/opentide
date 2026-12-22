@@ -165,6 +165,38 @@ fn with_binding(
     list
 }
 
+/// *record* (as it was before [`fold`]) with each id *folded* displaced
+/// added to its `displaced`, its bindings as they were: what is saved before
+/// the shard, so that a shard written with the record's id never leaves the
+/// id it replaced listed nowhere when the record's final save then fails.
+/// The staging cleanup leaves an id the shard binds alone (`release_bound`
+/// takes it out again at the next fold), so the intermediate state is safe
+/// whichever later write fails. `None` when nothing was displaced.
+///
+/// # Errors
+///
+/// What `set_displaced` refuses: a tenant name that is blank or padded.
+pub fn with_displaced(
+    record: &DeploymentRecord,
+    folded: &Folded,
+) -> Result<Option<DeploymentRecord>, StateError> {
+    let mut staged = None;
+    for binding in &folded.bindings {
+        let Outcome::Displaced(former) = &binding.outcome else {
+            continue;
+        };
+        let next = staged.get_or_insert_with(|| record.clone());
+        let list = with_binding(
+            &next.displaced,
+            &binding.platform,
+            &binding.tenant,
+            former.clone(),
+        );
+        next.set_displaced(&binding.platform, &binding.tenant, list)?;
+    }
+    Ok(staged)
+}
+
 /// *held*'s list for the tenant without *id*: what the shard now binds is
 /// not retired with the record's `displaced` or `duplicates`.
 fn without_id(
@@ -222,6 +254,14 @@ fn write(
     Ok(())
 }
 
+/// The id the record's Sysdig binding on *tenant* replaces, if any.
+fn replaces<'r>(record: &'r DeploymentRecord, platform: &str, tenant: &str) -> Option<&'r str> {
+    if platform != sysdig::PLATFORM {
+        return None;
+    }
+    record.sysdig.get(tenant)?.get("replaces")?.as_str()
+}
+
 /// Step 2 for one binding a merged change holds, on a `RELEASE` tenant.
 fn into_shard(
     record: &mut DeploymentRecord,
@@ -240,6 +280,14 @@ fn into_shard(
                 Outcome::Moved
             }
             Some(former) if former == id => Outcome::Confirmed,
+            // A Sysdig replacement of the very rule the shard binds is
+            // production's to finish (sysdig 1.21): the shard takes the
+            // binding with its `replaces`, and the former rule is not
+            // displaced, so the staging cleanup never deletes it as well.
+            Some(former) if confirmed && replaces(record, platform, tenant) == Some(&former) => {
+                write(record, shard, platform, tenant, &id)?;
+                Outcome::Moved
+            }
             Some(former) if confirmed => {
                 let former = shard
                     .binding_json(platform, tenant, &former)
@@ -252,11 +300,18 @@ fn into_shard(
                 Outcome::Displaced(former)
             }
             Some(_) => {
-                let own = record
+                let mut own = record
                     .binding_json(platform, tenant, &id)
                     .map_err(|error| {
                         binding_error(&record.path, platform, tenant, &error.to_string())
                     })?;
+                // A duplicate is only deleted: a replacement it was making is
+                // not the cleanup's to finish (deployment-state 1.25).
+                if let Value::Object(object) = &mut own {
+                    for key in ["replaces", "replaces_name", "replaces_tuning"] {
+                        object.remove(key);
+                    }
+                }
                 let list = with_binding(&record.duplicates, platform, tenant, own.clone());
                 record.set_duplicates(platform, tenant, list)?;
                 Outcome::Duplicate(own)
@@ -371,6 +426,155 @@ pub fn fold(
     *record = next;
     *shard = next_shard;
     Ok(folded)
+}
+
+/// What `--change-states` says of each change: the file the generated CI
+/// job writes from the forge (`deploy`, `deploy retire-staging`). One
+/// object per forge (`github`, `gitlab`, `azure`), each mapping a change's
+/// number to `merged` (merged into the default branch), `open` or `closed`:
+///
+/// ```json
+/// {"github": {"41": "merged", "7": "closed"}, "gitlab": {"12": "open"}}
+/// ```
+///
+/// A change the file does not name is [`Merged::Unknown`]: the version
+/// fallback decides, and it never displaces.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChangeStates(std::collections::BTreeMap<(Forge, u64), Merged>);
+
+impl ChangeStates {
+    /// Reads the file's *text*. Anything but the shape above is refused,
+    /// with what is wrong and where: text that is not a JSON object, a forge
+    /// opentide does not know, a number that is not a whole number from 1
+    /// written in plain digits, or a state other than the three.
+    ///
+    /// # Errors
+    ///
+    /// The refusal, worded for the run's error.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let value: Unique =
+            serde_json::from_str(text).map_err(|error| format!("it is not JSON ({error})"))?;
+        let Value::Object(forges) = value.0 else {
+            return Err("it is not a JSON object of forges".to_owned());
+        };
+        let mut states = std::collections::BTreeMap::new();
+        for (name, changes) in forges {
+            let forge = Forge::parse(&name).ok_or_else(|| {
+                format!("`{name}` is not a forge (expected `github`, `gitlab` or `azure`)")
+            })?;
+            let Value::Object(changes) = changes else {
+                return Err(format!("`{name}` is not an object of change numbers"));
+            };
+            for (number, state) in changes {
+                let parsed = number
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|parsed| *parsed >= 1 && parsed.to_string() == number)
+                    .ok_or_else(|| {
+                        format!("`{name}.{number}` is not a change number (a whole number from 1)")
+                    })?;
+                let merged = match state.as_str() {
+                    Some("merged") => Merged::MergedIntoDefault,
+                    Some("open") => Merged::Open,
+                    Some("closed") => Merged::Closed,
+                    _ => {
+                        return Err(format!(
+                            "`{name}.{number}` is {state}, not `merged`, `open` or `closed`"
+                        ));
+                    }
+                };
+                states.insert((forge, parsed), merged);
+            }
+        }
+        Ok(Self(states))
+    }
+
+    /// What the file says of *change*: [`Merged::Unknown`] when it does not
+    /// name it.
+    #[must_use]
+    pub fn ask(&self, change: &Change) -> Merged {
+        self.0
+            .get(&(change.forge, change.number))
+            .copied()
+            .unwrap_or(Merged::Unknown)
+    }
+}
+
+/// A JSON value read with every object's keys unique: a key written twice
+/// is refused rather than read as its last value (`{"7": "open", "7":
+/// "merged"}` would otherwise say merged).
+struct Unique(Value);
+
+impl<'de> serde::Deserialize<'de> for Unique {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(UniqueVisitor).map(Unique)
+    }
+}
+
+/// [`Unique`]'s visitor: a value as `serde_json` reads it, each map's keys
+/// checked as they come.
+struct UniqueVisitor;
+
+impl<'de> serde::de::Visitor<'de> for UniqueVisitor {
+    type Value = Value;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a JSON value")
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Value, E> {
+        Ok(Value::Bool(value))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Value, E> {
+        Ok(Value::from(value))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Value, E> {
+        Ok(Value::from(value))
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Value, E> {
+        Ok(Value::from(value))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Value, E> {
+        Ok(Value::String(value.to_owned()))
+    }
+
+    fn visit_string<E>(self, value: String) -> Result<Value, E> {
+        Ok(Value::String(value))
+    }
+
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_none<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let mut items = Vec::new();
+        while let Some(Unique(item)) = seq.next_element()? {
+            items.push(item);
+        }
+        Ok(Value::Array(items))
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let mut object = serde_json::Map::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if object.contains_key(&key) {
+                return Err(serde::de::Error::custom(format_args!(
+                    "the key `{key}` is written twice"
+                )));
+            }
+            let Unique(value) = map.next_value()?;
+            object.insert(key, value);
+        }
+        Ok(Value::Object(object))
+    }
 }
 
 #[cfg(test)]

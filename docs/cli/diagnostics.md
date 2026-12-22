@@ -315,13 +315,16 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`google_secops_name_duplicate`](#google_secops_name_duplicate) | Two enabled Google SecOps blocks resolve to one YARA-L rule name. |
 | [`google_secops_request_failed`](#google_secops_request_failed) | A Chronicle API request for one Google SecOps rule failed. |
 | [`google_secops_risk_score_missing`](#google_secops_risk_score_missing) | A Google SecOps rule's `outcome` assigns no `$risk_score`. |
+| [`google_secops_rule_adopted`](#google_secops_rule_adopted) | A Google SecOps rule that carries the rule's opentide marker was found and adopted: its id is recorded. |
 | [`google_secops_rule_compilation_failed`](#google_secops_rule_compilation_failed) | Google reports that a deployed Google SecOps rule no longer compiles. |
 | [`google_secops_rule_conflict`](#google_secops_rule_conflict) | A Google SecOps rule changed between deploy's read and its update. |
+| [`google_secops_rule_duplicated`](#google_secops_rule_duplicated) | Several Google SecOps rules carry the rule's opentide marker, so deploy cannot tell which one is the rule. |
 | [`google_secops_rule_execution_limited`](#google_secops_rule_execution_limited) | Google reports that it limits or pauses a Google SecOps rule's runs. |
 | [`google_secops_rule_id_literal`](#google_secops_rule_id_literal) | A Google SecOps rule matches a producer rule by a literal `ru_…` id. |
+| [`google_secops_rule_lookup_failed`](#google_secops_rule_lookup_failed) | The instance's Google SecOps rules could not be listed to look the rule up by its opentide marker, so nothing was written. |
 | [`google_secops_rule_missing`](#google_secops_rule_missing) | The Google SecOps rule a binding names no longer exists, and the rule is being retired. |
 | [`google_secops_rule_name`](#google_secops_rule_name) | A Google SecOps block's `name` is not a YARA-L rule name. |
-| [`google_secops_rule_recreated`](#google_secops_rule_recreated) | The Google SecOps rule a binding names no longer exists, so deploy created it again. |
+| [`google_secops_rule_recreated`](#google_secops_rule_recreated) | The Google SecOps rule a binding names no longer exists, so it was created again. |
 | [`google_secops_run_frequency`](#google_secops_run_frequency) | A Google SecOps block's `run_frequency` is not one opentide deploys. |
 | [`google_secops_run_frequency_not_allowed`](#google_secops_run_frequency_not_allowed) | A Google SecOps block's `run_frequency` is not one Google allows for the rule. |
 | [`google_secops_schedule`](#google_secops_schedule) | A Google SecOps block's `schedule` cannot be sent with its run frequency, or holds a duration that is not one. |
@@ -373,15 +376,19 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`harfanglab_rule_adopted`](#harfanglab_rule_adopted) | A HarfangLab YARA file that carries the rule's marker was found and adopted: its id is recorded. |
 | [`harfanglab_rule_duplicated`](#harfanglab_rule_duplicated) | Several HarfangLab YARA files carry the rule's marker, so deploy cannot tell which one is the rule. |
 | [`harfanglab_rule_kind`](#harfanglab_rule_kind) | A HarfangLab block sets both sigma and yara; a block is one kind. |
+| [`harfanglab_rule_leftover`](#harfanglab_rule_leftover) | A HarfangLab tenant still holds a Sigma rule under the uuid of a YARA rule that opentide deploys there: a change of kind left the old rule live. |
 | [`harfanglab_rule_lookup_failed`](#harfanglab_rule_lookup_failed) | What the tenant holds of the rule's YARA file is not known, so nothing was written. |
+| [`harfanglab_rule_name_duplicate`](#harfanglab_rule_name_duplicate) | Two HarfangLab rules of one kind share a `name`. |
 | [`harfanglab_sigma_empty`](#harfanglab_sigma_empty) | A HarfangLab Sigma block's logsource.service is the empty string, which names no event log. |
-| [`harfanglab_sigma_name`](#harfanglab_sigma_name) | A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores. |
+| [`harfanglab_sigma_name`](#harfanglab_sigma_name) | A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule. |
 | [`harfanglab_source_id_deprecated`](#harfanglab_source_id_deprecated) | A HarfangLab tenant's `[tenants.setup]` still sets `source_id`, which `sigma_source_id` and `yara_source_id` replace. |
 | [`harfanglab_write_unconfirmed`](#harfanglab_write_unconfirmed) | `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files. |
 | [`harfanglab_yara_context`](#harfanglab_yara_context) | A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses. |
 | [`harfanglab_yara_form`](#harfanglab_yara_form) | A HarfangLab yara object sets signature together with decomposed keys (meta, strings, condition or imports). |
 | [`harfanglab_yara_import`](#harfanglab_yara_import) | A decomposed HarfangLab YARA imports entry is not a module the YARA language knows. |
+| [`harfanglab_yara_os`](#harfanglab_yara_os) | A decomposed HarfangLab YARA meta.os list is empty or names a system twice. |
 | [`harfanglab_yara_rule_name`](#harfanglab_yara_rule_name) | The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore. |
+| [`harfanglab_yara_score`](#harfanglab_yara_score) | A decomposed HarfangLab YARA meta.score number is outside 0 to 100. |
 | [`harfanglab_yara_section_header`](#harfanglab_yara_section_header) | A decomposed HarfangLab YARA fragment contains a strings:, condition: or rule header, which deploy writes itself. |
 | [`harfanglab_yara_unreadable`](#harfanglab_yara_unreadable) | `opentide doctor --live` found that a HarfangLab tenant's API token may not read YARA files. |
 | [`internal`](#internal) | opentide stopped on an exception it did not handle: a bug in opentide, not in your input. |
@@ -1535,7 +1542,7 @@ Keep one kind per rule. Split a Basic rule and a YARA rule into two opentide rul
 
 The tenant's GravityZone rules could not be listed to look the rule up by its opentide marker, so nothing was written.
 
-Severity: error. Reported by `opentide deploy` on a `bitdefender` block (bitdefender-1.0). Deploy lists the company's custom rules (`getCustomRulesList`) to find the one tagged `opentide:<uuid>` before it creates a rule with no recorded id, or creates again a recorded rule that is gone. The listing failed: GravityZone refused a page with a JSON-RPC error, a page could not be read (an item without an `id` or a `tags` list), or the listing passed 500 pages. Deploy never creates a rule it could not look up, so a copy is never doubled. A refused key stops the tenant instead (`bitdefender_tenant_unauthorized`), as does a tenant that does not answer (`bitdefender_tenant_unreachable`). The failure is kept for the run, so the tenant's other rules fail with it without listing again.
+Severity: error. Reported by `opentide deploy` on a `bitdefender` block (bitdefender-1.0). Deploy lists the company's custom rules (`getCustomRulesList`) to find the one tagged `opentide:<uuid>` before it creates a rule with no recorded id, or creates again a recorded rule that is gone. The listing failed: GravityZone refused a page with a JSON-RPC error, a page could not be read (an item without an `id` or a `tags` list), the listing passed 500 pages, or it ended short of the `total` GravityZone reports. An adoption whose rule id is not a UUID fails the same way: no marker can name it. Deploy never creates a rule it could not look up, so a copy is never doubled. A refused key stops the tenant instead (`bitdefender_tenant_unauthorized`), as does a tenant that does not answer (`bitdefender_tenant_unreachable`). A listing that failed is not kept: the tenant's next rule lists again.
 
 When GravityZone refused a create for its name, or a retried create may have landed, and the listing then fails, the rule keeps that failure (`bitdefender_name_conflict`, `bitdefender_create_unconfirmed`) and this code is a warning before it.
 
@@ -5999,7 +6006,7 @@ Find the rule in Google SecOps (Detection, Rules) by its name. Delete it, or rec
 
 A Google SecOps create got no answer or a server error, so the rule may exist without a binding.
 
-Severity: error. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). The `rules.create` request timed out, its connection was reset, or Google answered a 5xx (`503` included), which can come after the rule was written. Google may have created the rule, but its id never reached opentide, so nothing was recorded, and deploy does not send the create again: a second rule with the same name would follow.
+Severity: error. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). The `rules.create` request timed out, its connection was reset, or Google answered a 5xx (`503` included), which can come after the rule was written. Google may have created the rule, but its id never reached opentide, so nothing was recorded, and deploy does not send the create again: a second rule with the same name would follow. The next deploy of the rule lists the instance's rules first and adopts the one whose `meta:` holds the rule's `opentide_uuid` (`google_secops_rule_adopted`): the create that landed.
 
 ### Example
 
@@ -6155,6 +6162,31 @@ configurations:
 
 Add a `$risk_score` line to `outcome`, an integer from 0 to 100 (`$risk_score = 70`), or an aggregation in a rule with `match` (`$risk_score = max(70)`).
 
+## google_secops_rule_adopted
+
+A Google SecOps rule that carries the rule's opentide marker was found and adopted: its id is recorded.
+
+Severity: warning. Logged by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Its `--json` row has `adopted: true` when the rule had no recorded id. Deploy writes `opentide_uuid = "<uuid>"` into every rule's `meta:` section.
+
+Deploy looks the rule up by that marker, compared exactly, in two cases:
+
+- before it creates a rule that has no binding for the tenant in `.opentide/states/deployment/` (a pull request's staging job, whose state is never committed, among others);
+- when the recorded rule answers `404`.
+
+To look, it lists the instance's rules (`GET rules?view=FULL`, every page). A rule whose id is bound to another rule in deployment state never counts. Exactly one other rule held the marker. Deploy updated it (or disabled it, archived it or deleted it, as the status says) instead of creating another, and recorded its `ru_` id as a create's. The listing is read once per tenant per run.
+
+Every opentide release that deployed to Google SecOps (0.28.0 on) wrote the marker, so a copy an earlier run created without keeping its id is found too. A rule whose `opentide_uuid` was edited out in the console is not.
+
+### Example
+
+```text illustrative
+google_secops_rule_adopted: rule_id ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1
+```
+
+### How to fix
+
+Nothing to fix. Commit the updated deployment state wherever the run keeps it.
+
 ## google_secops_rule_compilation_failed
 
 Google reports that a deployed Google SecOps rule no longer compiles.
@@ -6186,6 +6218,22 @@ google_secops_rule_conflict: rule ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1 change
 ### How to fix
 
 Deploy again. When it keeps happening, find what else edits the rule in Google SecOps.
+
+## google_secops_rule_duplicated
+
+Several Google SecOps rules carry the rule's opentide marker, so deploy cannot tell which one is the rule.
+
+Severity: error. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Deploy looked the rule up by its `opentide_uuid` meta entry, either because the rule has no binding or because its recorded rule answered `404`. More than one of the instance's rules held it. Nothing was written. The error's `ids` field lists them.
+
+### Example
+
+```text illustrative
+google_secops_rule_duplicated: 2 Google SecOps rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000061: ru_…b1, ru_…b2. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In Google SecOps (Detection, Rules), archive or delete every rule the message names but one, or all of them. Then deploy again.
 
 ## google_secops_rule_execution_limited
 
@@ -6222,11 +6270,38 @@ configurations:
 
 Match the producer by its name, which opentide derives the same way on every instance: `$d.detection.detection.rule_name = "password_spray_then_success"`.
 
+## google_secops_rule_lookup_failed
+
+The instance's Google SecOps rules could not be listed to look the rule up by its opentide marker, so nothing was written.
+
+Severity: error. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0).
+
+Deploy lists the instance's rules (`GET rules?view=FULL`) to find the one whose `meta:` holds `opentide_uuid = "<uuid>"`. It does so before it creates a rule with no binding, and before it creates again a recorded rule that answered `404`. The listing failed, for one of these reasons:
+
+- Google refused a page;
+- a page could not be read (a rule with no `name`, a `name` that ends with a malformed `ru_` id, a rule with no `text`, or a `nextPageToken` that is not text); a rule whose id is not a `ru_` one is left out, not a failure;
+- a page token repeated;
+- the listing passed its page limit.
+
+An adoption whose rule id is not a UUID fails the same way: no marker can name it.
+
+Deploy never creates a rule it could not look up, so a copy is never doubled. Credentials the instance refuses, or an instance that cannot be reached, stop the tenant instead (`google_secops_tenant_unauthorized`, `google_secops_tenant_unreachable`). A listing that failed is not kept: the tenant's next rule lists again.
+
+### Example
+
+```text illustrative
+google_secops_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000000000061 by its opentide marker failed, so nothing was written: the rules of the instance could not be listed (GET rules: HTTP 500 INTERNAL: backend error)
+```
+
+### How to fix
+
+Run the deploy again. If it keeps failing, check that the credentials may list rules (`chronicle.rules.list`).
+
 ## google_secops_rule_missing
 
 The Google SecOps rule a binding names no longer exists, and the rule is being retired.
 
-Severity: warning. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Under `DISABLEMENT`, reading or updating the recorded rule answered 404. Under `DELETION`, its `DELETE`, or the archive's read and writes, answered `404` with `NOT_FOUND` in Google's error envelope, and the instance's rule list (`GET rules`, every page) answered without the rule; the rule's row is `skipped`, `already gone from the tenant`. Deploy created nothing and removed the binding. A project, location or instance that does not exist answers `NOT_FOUND` too, and its rule list fails: that is not this warning, nor a list that still names the rule, nor a `404` without Google's `NOT_FOUND` (a proxy's page, an endpoint that is not the Chronicle API). Each fails the rule and keeps the binding.
+Severity: warning. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Under `DELETION`, its `DELETE`, or the archive's read and writes, answered `404` with `NOT_FOUND` in Google's error envelope, and the instance's rule list (`GET rules`, every page) answered without the rule; the rule's row is `skipped`, `already gone from the tenant`. Deploy created nothing and removed the binding. Under `DISABLEMENT`, reading or updating the recorded rule answered 404: deploy creates nothing, removes the binding and raises this warning. `opentide deploy` then looks the rule up by its `opentide_uuid`: it disables the one rule found (`google_secops_rule_adopted`) and records its id, or, when none carries it, skips the rule with `external_id_missing`. A project, location or instance that does not exist answers `NOT_FOUND` too, and its rule list fails: that is not this warning, nor a list that still names the rule, nor a `404` without Google's `NOT_FOUND` (a proxy's page, an endpoint that is not the Chronicle API). Each fails the rule and keeps the binding.
 
 ### Example
 
@@ -6258,9 +6333,9 @@ Write the name with letters, digits and underscores (`password_spray`), or remov
 
 ## google_secops_rule_recreated
 
-The Google SecOps rule a binding names no longer exists, so deploy created it again.
+The Google SecOps rule a binding names no longer exists, so it was created again.
 
-Severity: warning. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Reading or updating the recorded rule answered 404. Deploy verified and created the rule again and replaced the binding with the new id. Detections of the old rule are not carried over.
+Severity: warning. Raised when reading or updating the recorded rule answers 404 (google-secops-1.0, Errors). `opentide deploy` first lists the instance's rules for one whose `meta:` holds the rule's `opentide_uuid`, leaving out the recorded id and ids bound to other rules. One found is adopted instead (`google_secops_rule_adopted`, not this warning). When none is, the rule is verified and created again, the binding is replaced with the new id, and this warning is raised. A request that names no rule UUID (the SDK's `deploy_rule`) creates it again without the lookup. Detections of the old rule are not carried over.
 
 ### Example
 
@@ -7163,6 +7238,22 @@ opentide validate
 
 Change the file where the frame points, then run `opentide validate` again.
 
+## harfanglab_rule_leftover
+
+A HarfangLab tenant still holds a Sigma rule under the uuid of a YARA rule that opentide deploys there: a change of kind left the old rule live.
+
+Severity: warning. Reported by `opentide deploy`, and as a finding note by `opentide drift` (harfanglab-1.0 1.20, drift 1.18). A Tide rule is one HarfangLab kind, Sigma or YARA, written at that kind's own endpoint. When a rule's `sigma` block is replaced by a `yara` block, deploy writes the YARA file and HarfangLab keeps the Sigma rule of the same uuid, and the same name, running beside it. After each YARA write that is not a delete, deploy reads `SigmaRule/<uuid>/` once. A Sigma rule of the tenant's Sigma source (`sigma_source_id`, or the deprecated `source_id` where that is not set) is this warning. A Sigma rule of another source, or of none, is logged at information level under the same name and does not raise the run's warnings. Any other answer reports nothing. The read never fails the rule, deletes or writes anything, or changes deployment state, and a dry run does not make it. `opentide drift` makes the same read for each YARA rule it expects on the tenant and adds the note to the rule's finding without changing its state. A YARA file left by a rule switched from YARA to Sigma is not looked for yet.
+
+### Example
+
+```text illustrative
+harfanglab_rule_leftover: HarfangLab tenant soc still holds the Sigma rule 00000000-0000-4000-8003-000000000018, of this YARA rule's uuid: a change of kind leaves the old rule live. Delete it on the tenant if the YARA file replaces it; opentide never deletes it
+```
+
+### How to fix
+
+If the YARA rule replaces the Sigma rule, delete the Sigma rule of that uuid in the HarfangLab console (Threat Intelligence, Sigma rules). If both should run, give them separate Tide rules: one uuid deploys one kind.
+
 ## harfanglab_rule_lookup_failed
 
 What the tenant holds of the rule's YARA file is not known, so nothing was written.
@@ -7185,6 +7276,35 @@ harfanglab_rule_lookup_failed: YARA file 42 answered 404, but the tenant lists i
 
 Set the tenant's `yara_source_id` to the source that holds its YARA files, or run the deploy again if the list failed. Check that the API token may read `/api/data/threat_intelligence/YaraFile/`.
 
+## harfanglab_rule_name_duplicate
+
+Two HarfangLab rules of one kind share a `name`.
+
+Severity: warning. Reported by `opentide validate` on the later rule's `name`, in index order (harfanglab-1.0); never fails a rule. Two rules whose `harfanglab` blocks are both `sigma`, or both `yara`, have the same `name`, compared exactly as written. HarfangLab lets two rules of one kind share a name, so both live on the tenant and nothing tells them apart. A Sigma rule and a YARA file of one name do not count. The check reads the whole workspace, so a run narrowed to one rule reports it when the earlier rule is outside the run.
+
+### Example
+
+```yaml
+# rules/a.yaml and rules/b.yaml, both:
+name: Command shell started
+configurations:
+  harfanglab:
+    sigma:
+      logsource:
+        category: process_creation
+        product: windows
+      selections:
+        - name: selection
+          field: Image
+          value: cmd.exe
+          modifiers: [endswith]
+      condition: selection
+```
+
+### How to fix
+
+Rename one of the two rules.
+
 ## harfanglab_sigma_empty
 
 A HarfangLab Sigma block's logsource.service is the empty string, which names no event log.
@@ -7203,7 +7323,7 @@ Change the file where the frame points, then run `opentide validate` again.
 
 ## harfanglab_sigma_name
 
-A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores.
+A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule.
 
 Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
 
@@ -7323,9 +7443,41 @@ opentide validate
 
 Change the file where the frame points, then run `opentide validate` again.
 
+## harfanglab_yara_os
+
+A decomposed HarfangLab YARA meta.os list is empty or names a system twice.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
 ## harfanglab_yara_rule_name
 
 The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_yara_score
+
+A decomposed HarfangLab YARA meta.score number is outside 0 to 100.
 
 Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
 

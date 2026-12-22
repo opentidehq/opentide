@@ -224,3 +224,68 @@ fn a_block_the_compile_cannot_read_still_fails_in_the_plan() {
     assert_eq!(failed, [SIGMA], "{plan}");
     let _ = std::fs::remove_dir_all(&ws);
 }
+
+/// The dry run of `ws` with the Sigma rule renamed `name`: its exit code and document.
+fn dry_run_named(ws: &Path, name: &str) -> (i32, Value) {
+    let path = ws.join("objects/rules/sigma.yaml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let renamed = text.replacen(
+        "name: Sigma undefined selection\n",
+        &format!("name: {name}\n"),
+        1,
+    );
+    assert_ne!(renamed, text);
+    std::fs::write(&path, renamed).unwrap();
+    json(
+        ws,
+        &["deploy", "--strategy", "PREVIEW", "--all", "--dry-run"],
+    )
+}
+
+#[test]
+fn a_sigma_name_the_tenant_refuses_fails_the_dry_run_at_name() {
+    // harfanglab-1.0 1.14 (RFC 0043 §9): a rule a new code refuses has no body; it fails the dry
+    // run as it fails the deploy, with its code and its field. Over 100 characters is refused.
+    let ws = workspace();
+    let (code, plan) = dry_run_named(&ws, &"n".repeat(101));
+    assert_eq!(code, 1, "{plan}");
+    let diagnostics = plan["diagnostics"].as_array().unwrap();
+    let ours: Vec<&Value> = diagnostics.iter().filter(|d| d["uuid"] == SIGMA).collect();
+    assert_eq!(ours.len(), 1, "{plan}");
+    let text = ours[0].to_string();
+    assert!(text.contains("harfanglab_sigma_name"), "{text}");
+    assert!(text.contains("compile_failed"), "{text}");
+    assert_eq!(
+        ours[0]["help"], "shorten the rule's `name` to at most 100 characters",
+        "{text}"
+    );
+    // The rule has no body: its change fails, its payload holds the refusal and no request, and
+    // the others are still planned.
+    let change = plan["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|change| change["uuid"] == SIGMA)
+        .unwrap();
+    assert_eq!(change["fails"], true, "{plan}");
+    let payload = plan["payloads"]["harfanglab"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|payload| payload["uuid"] == SIGMA)
+        .unwrap();
+    assert_eq!(payload["status"], "failed", "{payload}");
+    assert_eq!(payload["code"], "compile_failed", "{payload}");
+    assert!(payload["api_request"].is_null(), "{payload}");
+    assert!(payload.get("bodies").is_none(), "{payload}");
+    assert_eq!(plan["summary"]["fail"], 1, "{plan}");
+    assert_eq!(plan["summary"]["upsert"], 2, "{plan}");
+    let _ = std::fs::remove_dir_all(&ws);
+
+    // A name of exactly 100 characters, counted as characters, not bytes, is deployed.
+    let ws = workspace();
+    let (code, plan) = dry_run_named(&ws, &"é".repeat(100));
+    assert_eq!(code, 0, "{plan}");
+    assert_eq!(plan["summary"]["upsert"], 3, "{plan}");
+    let _ = std::fs::remove_dir_all(&ws);
+}
