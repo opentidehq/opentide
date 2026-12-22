@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0c9089259d5e3eddc56abf51de2ba2321cfc229056d09257fff0b353819c01eb # shrinks to (record, shard, release) = (DeploymentRecord { path: "/ws/.opentide/inflight/deployment/00000000-0000-4000-8003-000000000041.json", object_uuid: "00000000-0000-4000-8003-000000000041", platforms: {"sentinel_one": {"prod": "41"}}, sysdig: {}, changes: {"sentinel_one": {"prod": [Change { forge: GitHub, number: 7, url: "https://example.test/7", version: Some(1), recorded_at: "2026-12-21T10:00:00+00:00", merged: false }]}}, displaced: {}, duplicates: {}, extra: {}, exists: false }, Shard { path: "/ws/.opentide/states/deployment/00000000-0000-4000-8003-000000000041.json", object_uuid: "00000000-0000-4000-8003-000000000041", platforms: {"sentinel_one": {"prod": "41"}}, sysdig: {}, extra: {}, exists: false }, false)

@@ -16,6 +16,27 @@
 //! 4. A delete that fails keeps the binding, its list the closed changes,
 //!    and keeps a `displaced` or duplicate id where it was, for the next run;
 //!    a check that fails leaves the rule and removes the binding.
+//!
+//! What the plan holds to, whatever the record:
+//!
+//! - Only a `displaced` id is deleted without the marker check: every other
+//!   delete needs the rule's marker, or on a platform that keeps no id its
+//!   own check ([`Retirement::marker_required`]).
+//! - It never deletes the id the rule's shard binds on that platform and
+//!   tenant. A Sysdig binding that replaces the shard's rule is deleted,
+//!   since its id is the record's new rule, never the shard's.
+//! - On a tenant that accepts `RELEASE`, every derived address, a binding or
+//!   a duplicate alike, is checked against the fetched tip at cleanup time
+//!   (deployment-state 1.26): an address production took since the record
+//!   was written is left.
+//! - A tip, ownership index or record that cannot be read is an error for
+//!   the record (`staging_retire_failed`): nothing is planned, and the record
+//!   stays as it was for the next run. It is never read as "nobody owns it".
+//!
+//! **Limitation.** The tip shows what production deploys from now on, not
+//! what it left behind: a copy production deployed at an address the tip no
+//! longer derives (a rule set `INERT`, a file deleted without `--prune`) is
+//! not protected by the guard, as on any tenant that accepts both strategies.
 
 use serde_json::Value;
 
@@ -108,7 +129,11 @@ pub struct Plan {
     pub retirements: Vec<Retirement>,
 }
 
-/// What [`plan`] is told.
+/// An answer [`plan`] asks for, or why it cannot be given.
+pub type Answer = Result<bool, String>;
+
+/// What [`plan`] is told. The tip is asked only about a tenant that accepts
+/// `RELEASE`.
 pub struct Facts<'f> {
     /// Whether a change closed without merging (given with `--change`, or so
     /// reported by the forge); a change merged into another base counts.
@@ -118,13 +143,13 @@ pub struct Facts<'f> {
     /// Whether the tip deploys this record's rule on `(platform, tenant)`: it
     /// holds the rule with a block whose status a `RELEASE` run deploys
     /// there.
-    pub tip_deploys: &'f dyn Fn(&str, &str) -> bool,
+    pub tip_deploys: &'f dyn Fn(&str, &str) -> Answer,
     /// Whether the tip deploys the address `(platform, tenant, address)` on a
     /// platform that keeps no id, whichever rule derives it.
-    pub tip_derives: &'f dyn Fn(&str, &str, &str) -> bool,
+    pub tip_derives: &'f dyn Fn(&str, &str, &str) -> Answer,
     /// Whether a shard, or another record's binding, `displaced` or
     /// `duplicates`, binds `(platform, tenant, id)`.
-    pub owned_elsewhere: &'f dyn Fn(&str, &str, &str) -> bool,
+    pub owned_elsewhere: &'f dyn Fn(&str, &str, &str) -> Answer,
 }
 
 /// The id of a binding as the record holds it: a bare id, or a Sysdig
@@ -148,16 +173,16 @@ fn guarded(
     record: &DeploymentRecord,
     (platform, tenant, id): (&str, &str, &str),
     held: Held,
-) -> bool {
+) -> Answer {
     if !(facts.release_tenant)(platform, tenant) {
-        return false;
+        return Ok(false);
     }
     if !stores_ids(platform) {
         // A binding or a duplicate: these platforms hold no `displaced`.
         return (facts.tip_derives)(platform, tenant, id);
     }
     if held != Held::Binding {
-        return false;
+        return Ok(false);
     }
     if platform == sysdig::PLATFORM {
         let replaces = record
@@ -166,7 +191,7 @@ fn guarded(
             .and_then(|object| object.get("replaces"))
             .and_then(Value::as_str);
         if replaces.is_some() && replaces == shard.get(platform, tenant) {
-            return false;
+            return Ok(false);
         }
     }
     (facts.tip_deploys)(platform, tenant)
@@ -177,8 +202,9 @@ fn guarded(
 ///
 /// # Errors
 ///
-/// *record* is one [`DeploymentRecord::validate`] refuses, or *shard* is
-/// another rule's (`deployment_state_uuid_mismatch`).
+/// *record* is one [`DeploymentRecord::validate`] refuses, *shard* is
+/// another rule's (`deployment_state_uuid_mismatch`), or a fact *facts*
+/// cannot give (`staging_retire_failed`): the record is then kept whole.
 pub fn plan(
     record: &DeploymentRecord,
     shard: &Shard,
@@ -235,7 +261,7 @@ pub fn plan(
             let binding = record
                 .binding_json(platform, tenant, &id)
                 .unwrap_or_else(|_| Value::String(id.clone()));
-            let action = action(facts, shard, record, (platform, tenant, &id), Held::Binding);
+            let action = action(facts, shard, record, (platform, tenant, &id), Held::Binding)?;
             add(
                 Retirement {
                     platform: platform.clone(),
@@ -259,7 +285,7 @@ pub fn plan(
             for (tenant, list) in tenants {
                 for binding in list {
                     let id = id_of(binding).to_owned();
-                    let action = action(facts, shard, record, (platform, tenant, &id), held);
+                    let action = action(facts, shard, record, (platform, tenant, &id), held)?;
                     add(
                         Retirement {
                             platform: platform.clone(),
@@ -284,20 +310,38 @@ pub fn plan(
 }
 
 /// The ownership check, then the `RELEASE`-tenant guard.
+///
+/// # Errors
+///
+/// `staging_retire_failed`: who owns the id, or whether the tip deploys it,
+/// cannot be told.
 fn action(
     facts: &Facts<'_>,
     shard: &Shard,
     record: &DeploymentRecord,
     (platform, tenant, id): (&str, &str, &str),
     held: Held,
-) -> Action {
-    if shard.get(platform, tenant) == Some(id) || (facts.owned_elsewhere)(platform, tenant, id) {
-        Action::Leave(Left::OwnedElsewhere)
-    } else if guarded(facts, shard, record, (platform, tenant, id), held) {
-        Action::Leave(Left::Production)
-    } else {
-        Action::Delete
-    }
+) -> Result<Action, StateError> {
+    let unread = |why: String| {
+        StateError::new(
+            "staging_retire_failed",
+            format!(
+                "{} {platform} on {tenant}, {id}: {why}",
+                record.path.display()
+            ),
+        )
+    };
+    Ok(
+        if shard.get(platform, tenant) == Some(id)
+            || (facts.owned_elsewhere)(platform, tenant, id).map_err(unread)?
+        {
+            Action::Leave(Left::OwnedElsewhere)
+        } else if guarded(facts, shard, record, (platform, tenant, id), held).map_err(unread)? {
+            Action::Leave(Left::Production)
+        } else {
+            Action::Delete
+        },
+    )
 }
 
 /// The record *plan* leaves once each of its retirements came out as

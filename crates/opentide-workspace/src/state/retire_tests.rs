@@ -67,9 +67,9 @@ fn planned(record: &DeploymentRecord, shard: &Shard, given: &Given) -> Plan {
     let facts = Facts {
         closed: &|change| change.number == 7,
         release_tenant: &|_, _| given.release,
-        tip_deploys: &|_, _| given.tip_deploys,
-        tip_derives: &|_, _, _| given.tip_derives,
-        owned_elsewhere: &|_, _, _| given.owned_elsewhere,
+        tip_deploys: &|_, _| Ok(given.tip_deploys),
+        tip_derives: &|_, _, _| Ok(given.tip_derives),
+        owned_elsewhere: &|_, _, _| Ok(given.owned_elsewhere),
     };
     plan(record, shard, &facts).expect("plans")
 }
@@ -333,10 +333,179 @@ fn another_rules_shard_is_refused() {
     let facts = Facts {
         closed: &|_| true,
         release_tenant: &|_, _| false,
-        tip_deploys: &|_, _| false,
-        tip_derives: &|_, _, _| false,
-        owned_elsewhere: &|_, _, _| false,
+        tip_deploys: &|_, _| Ok(false),
+        tip_derives: &|_, _, _| Ok(false),
+        owned_elsewhere: &|_, _, _| Ok(false),
     };
     let error = plan(&record, &other, &facts).expect_err("refused");
     assert_eq!(error.code, "deployment_state_uuid_mismatch");
+}
+
+/// An unreadable tip or ownership index is an error for the record, never
+/// "nobody owns it": nothing is planned and the record stays whole. The tip
+/// is asked only about a tenant that accepts `RELEASE`: a `PREVIEW`-only
+/// tenant's binding is planned without it.
+#[test]
+fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
+    let unread: &dyn Fn(&str, &str) -> Answer = &|_, _| Err("origin/main not fetched".to_owned());
+    let unread3: &dyn Fn(&str, &str, &str) -> Answer = &|_, _, _| Err("unreadable".to_owned());
+    let none3: &dyn Fn(&str, &str, &str) -> Answer = &|_, _, _| Ok(false);
+    let none2: &dyn Fn(&str, &str) -> Answer = &|_, _| Ok(false);
+    let mut derived = bound("splunk", "Staged search", &[change(7)]);
+    derived
+        .set_duplicates("splunk", T, vec![json!("Old name")])
+        .expect("duplicates");
+    let cases: Vec<(&str, DeploymentRecord, Facts<'_>)> = vec![
+        (
+            "index",
+            bound(S1, "41", &[change(7)]),
+            Facts {
+                closed: &|_| true,
+                release_tenant: &|_, _| false,
+                tip_deploys: none2,
+                tip_derives: none3,
+                owned_elsewhere: unread3,
+            },
+        ),
+        (
+            "tip, state-backed",
+            bound(S1, "41", &[change(7)]),
+            Facts {
+                closed: &|_| true,
+                release_tenant: &|_, _| true,
+                tip_deploys: unread,
+                tip_derives: none3,
+                owned_elsewhere: none3,
+            },
+        ),
+        (
+            "tip, derived",
+            derived.clone(),
+            Facts {
+                closed: &|_| true,
+                release_tenant: &|_, _| true,
+                tip_deploys: none2,
+                tip_derives: unread3,
+                owned_elsewhere: none3,
+            },
+        ),
+    ];
+    for (what, record, facts) in &cases {
+        let error = plan(record, &shard(), facts).expect_err(what);
+        assert_eq!(error.code, "staging_retire_failed", "{what}");
+    }
+    let preview_only = Facts {
+        closed: &|_| true,
+        release_tenant: &|_, _| false,
+        tip_deploys: unread,
+        tip_derives: unread3,
+        owned_elsewhere: none3,
+    };
+    let plan = plan(&derived, &shard(), &preview_only).expect("the tip is not asked");
+    assert!(
+        plan.retirements
+            .iter()
+            .all(|retirement| retirement.action == Action::Delete)
+    );
+}
+
+mod properties {
+    //! The plan's invariants over generated records and shards.
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    const PLATFORMS: [&str; 3] = [S1, "splunk", sysdig::PLATFORM];
+    const IDS: [&str; 3] = ["41", "42", "43"];
+
+    /// A record and a shard over three platforms, two tenants and three ids.
+    fn record_and_shard() -> impl Strategy<Value = (DeploymentRecord, Shard, bool)> {
+        let binding = (0..3usize, 0..2usize, 0..3usize, any::<bool>(), 0..4usize);
+        (
+            prop::collection::vec(binding, 0..6),
+            prop::collection::vec((0..3usize, 0..2usize, 0..3usize), 0..4),
+            any::<bool>(),
+        )
+            .prop_map(|(bindings, held, release)| {
+                let tenant = |at: usize| ["lab", "prod"][at];
+                let mut shard = shard();
+                for (platform, at, id) in held {
+                    let (platform, id) = (PLATFORMS[platform], IDS[id]);
+                    if platform == sysdig::PLATFORM {
+                        let _ = shard.set_sysdig(tenant(at), &sysdig_binding(id, None));
+                    } else {
+                        let _ = shard.set(platform, tenant(at), &ExternalId::Text(id.to_owned()));
+                    }
+                }
+                let mut record = record();
+                for (platform, at, id, closed, extra) in bindings {
+                    let (platform, id) = (PLATFORMS[platform], IDS[id]);
+                    let number = if closed { 7 } else { 8 };
+                    match extra {
+                        0 if platform == sysdig::PLATFORM => {
+                            let replaces = shard.get(platform, tenant(at)).map(str::to_owned);
+                            let _ = record.bind_sysdig(
+                                tenant(at),
+                                &sysdig_binding(id, replaces.as_deref()),
+                                change(number),
+                            );
+                        }
+                        1 if platform != "splunk" => {
+                            let _ = record.set_displaced(platform, tenant(at), vec![json!(id)]);
+                        }
+                        2 => {
+                            let _ = record.set_duplicates(platform, tenant(at), vec![json!(id)]);
+                        }
+                        _ if platform == sysdig::PLATFORM => {
+                            let _ = record.bind_sysdig(
+                                tenant(at),
+                                &sysdig_binding(id, None),
+                                change(number),
+                            );
+                        }
+                        _ => {
+                            let _ = record.bind(
+                                platform,
+                                tenant(at),
+                                &ExternalId::Text(id.to_owned()),
+                                change(number),
+                            );
+                        }
+                    }
+                }
+                (record, shard, release)
+            })
+    }
+
+    proptest! {
+        /// Never the shard's id on its platform and tenant; never without
+        /// the marker check but for a `displaced` id; and a delete only once
+        /// per id.
+        #[test]
+        fn the_plan_never_deletes_what_the_shard_binds((record, shard, release) in record_and_shard()) {
+            prop_assume!(record.validate().is_ok());
+            let facts = Facts {
+                closed: &|change| change.number == 7,
+                release_tenant: &|_, _| release,
+                tip_deploys: &|_, _| Ok(false),
+                tip_derives: &|_, _, _| Ok(false),
+                owned_elsewhere: &|_, _, _| Ok(false),
+            };
+            let plan = plan(&record, &shard, &facts).expect("plans");
+            let mut seen = std::collections::HashSet::new();
+            for retirement in &plan.retirements {
+                let key = (&retirement.platform, &retirement.tenant, &retirement.id);
+                prop_assert!(seen.insert(key), "{retirement:?} twice");
+                prop_assert_eq!(retirement.marker_required, retirement.held != Held::Displaced);
+                if retirement.action == Action::Delete {
+                    prop_assert_ne!(
+                        shard.get(&retirement.platform, &retirement.tenant),
+                        Some(retirement.id.as_str()),
+                        "{:?}", retirement
+                    );
+                }
+            }
+        }
+    }
 }
