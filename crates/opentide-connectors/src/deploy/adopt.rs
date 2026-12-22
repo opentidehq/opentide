@@ -43,6 +43,7 @@ use super::outcome::IdChange;
 use crate::connector::Operation;
 use crate::connector::{
     DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
+    DeployWarning,
 };
 
 /// The code of a disable or a delete that found no rule carrying the marker:
@@ -135,7 +136,7 @@ pub fn resolve(
     match candidate(codes, request, None, found)? {
         Some(id) => Ok(Target::Existing(id)),
         None if request.operation == Operation::Create => Ok(Target::Create),
-        None => Err(missing(codes, request)),
+        None => Err(missing(codes, request, None)),
     }
 }
 
@@ -237,21 +238,29 @@ fn lookup_failed(codes: &Codes, message: String) -> DeployFailure {
     DeployFailure::new(codes.lookup_failed, message)
 }
 
-/// [`MISSING`] for *request*, a disable or a delete that found nothing.
-fn missing(codes: &Codes, request: &DeployRequest) -> DeployError {
+/// [`MISSING`] for *request*, a disable or a delete that found nothing:
+/// with no id recorded, or with *stale*, the recorded id the tenant answered
+/// gone (row 3b; only a disable: a delete of it is done).
+fn missing(codes: &Codes, request: &DeployRequest, stale: Option<&str>) -> DeployError {
+    let verb = if request.operation == Operation::Delete {
+        "delete"
+    } else {
+        "disable"
+    };
+    let recorded = match stale {
+        Some(id) => format!(
+            "its recorded {} rule {id} is gone from this tenant",
+            codes.product
+        ),
+        None => format!("it has no {} id recorded for this tenant", codes.product),
+    };
     DeployError::rule(DeployFailure::new(
         MISSING,
         format!(
-            "rule {} has no {} id recorded for this tenant, and no rule there carries its \
-             opentide marker, so there is nothing to {}. If a remote copy exists without the \
-             marker, it must be removed by hand.",
+            "rule {}: {recorded}, and no rule there carries its opentide marker, so there is \
+             nothing to {verb}. If a remote copy exists without the marker, it must be removed \
+             by hand.",
             uuid(request),
-            codes.product,
-            if request.operation == Operation::Delete {
-                "delete"
-            } else {
-                "disable"
-            }
         ),
     ))
 }
@@ -341,7 +350,19 @@ where
         None if request.operation == Operation::Update => {
             Ok(after(gone, created(apply(Target::Create).await?)?))
         }
-        None => Ok(gone),
+        // A deletion whose rule is gone and found nowhere else is done: the
+        // binding is forgotten.
+        None if request.operation == Operation::Delete => Ok(gone),
+        // A disablement has nothing to disable: [`MISSING`], the stale
+        // binding forgotten through the partial.
+        None => {
+            let error = missing(codes, request, Some(&request.rule_id));
+            let mut gone = gone;
+            gone.remote_id = None;
+            gone.warnings
+                .push(DeployWarning::new(MISSING, error.failure.message.clone()));
+            Err(error.with_partial(gone))
+        }
     }
 }
 

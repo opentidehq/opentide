@@ -575,6 +575,13 @@ impl<'a> Converter<'a> {
         let src = self.src;
         let range = &parts.item;
         let mut edits = Vec::new();
+        // `exec` is Verus's word for the mode plain Rust has without one.
+        if let FnMode::Exec(mode) = &sig.mode
+            && let Some(word) = src.span(mode.exec_token.span)
+        {
+            let after = src.text[word.end..].len() - src.text[word.end..].trim_start().len();
+            edits.push(Edit::replace(word.start..word.end + after, ""));
+        }
         let read = self.attributes(
             parts.attrs,
             &mut edits,
@@ -813,6 +820,12 @@ impl<'a> Converter<'a> {
             .iter()
             .any(|a| !matches!(attr::classify(src, a), Kind::Doc))
         {
+            if ghost_impl(block) {
+                // Spec functions and type invariants (a `*SpecImpl` under
+                // `cfg(verus_keep_ghost)`, a lifetime named for Verus): ghost
+                // by nature, with whatever attributes they carry.
+                return self.stay(range, what, ("an impl of ghost items alone".into(), true));
+            }
             self.stay_refs.merge(Refs::of_impl(block));
             return self.stay(range, what, ("an impl with attributes".into(), false));
         }
@@ -984,9 +997,48 @@ pub fn first_trivia(trivia: &str) -> String {
     out
 }
 
+/// Whether every item of `block` is a spec, proof or broadcast function:
+/// nothing in it runs, so it stays in `verus!` by design.
+pub fn ghost_impl(block: &ItemImpl) -> bool {
+    !block.items.is_empty()
+        && block.items.iter().all(|item| match item {
+            ImplItem::Fn(function) => ghost_fn(&function.sig),
+            _ => false,
+        })
+}
+
+/// Whether `item` holds nothing that runs: a spec, proof or broadcast
+/// function, a specification of a type declared elsewhere, a broadcast
+/// group or `use`, or an impl of such functions.
+pub fn ghost_item(item: &Item) -> bool {
+    match item {
+        Item::Fn(function) => ghost_fn(&function.sig),
+        Item::Struct(data) => {
+            !matches!(data.mode, verus_syn::DataMode::Default)
+                || data.attrs.iter().any(|a| {
+                    a.path()
+                        .segments
+                        .last()
+                        .is_some_and(|s| s.ident == "external_type_specification")
+                })
+        }
+        Item::Impl(block) => ghost_impl(block),
+        Item::BroadcastGroup(_) | Item::BroadcastUse(_) | Item::Use(_) => true,
+        _ => false,
+    }
+}
+
+/// A spec, proof or broadcast function, or a published one: never one
+/// written `exec`, which runs as a plain one does.
+fn ghost_fn(sig: &Signature) -> bool {
+    !matches!(sig.mode, FnMode::Default | FnMode::Exec(_))
+        || !matches!(sig.publish, Publish::Default)
+        || sig.broadcast.is_some()
+}
+
 /// An exec fn: not `spec`, `proof`, `broadcast` or published.
 fn require_exec(sig: &Signature) -> Result<(), Stay> {
-    if !matches!(sig.mode, FnMode::Default) {
+    if !matches!(sig.mode, FnMode::Default | FnMode::Exec(_)) {
         return ghost("a spec, proof or axiom fn");
     }
     if !matches!(sig.publish, Publish::Default) || sig.broadcast.is_some() {
