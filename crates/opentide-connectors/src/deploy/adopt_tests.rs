@@ -6,8 +6,10 @@ use std::cell::{Cell, RefCell};
 
 use super::*;
 use crate::ConnectorError;
-use crate::connector::{DeployScope, DeployWarning};
-use crate::deploy::outcome::{IdKind, Keeps, Plan, RemoteId, RuleOutcome, StateChange, settle};
+use crate::connector::{DeployScope, DeployWarning, RULE_GONE};
+use crate::deploy::outcome::{
+    Applied, IdKind, Keeps, Plan, RemoteId, RuleOutcome, StateChange, settle,
+};
 
 const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
 
@@ -476,6 +478,23 @@ fn a_recorded_rule_that_is_gone_is_replaced_by_the_one_that_carries_the_marker()
     let done = result.unwrap();
     assert_eq!(done.id_change, Some(IdChange::Forget));
     assert_eq!(done.events, [adopted_event("r-7")]);
+    // The recorded rule's own "no such rule" comes first, and the adopted
+    // copy was still deleted: not gone, a delete.
+    let recorded_gone = gone(Operation::Delete).with_events(vec![DeployEvent::new(RULE_GONE)]);
+    let deleted = DeployOutcome::with_id_change(IdChange::Forget, "r-7", Operation::Delete);
+    let (result, _, _) = run_all(
+        &recorded(Operation::Delete),
+        ids(&["r-7"]),
+        vec![Ok(Sent::Gone(recorded_gone)), Ok(Sent::Done(deleted))],
+    );
+    let done = result.unwrap();
+    assert_eq!(
+        done.events,
+        [DeployEvent::new(RULE_GONE), adopted_event("r-7")]
+    );
+    assert!(done.adopted());
+    assert!(!done.gone(), "the adopted copy was deleted");
+    assert_eq!(Applied::of(&done), Applied::Deleted);
 }
 
 #[test]
@@ -736,7 +755,33 @@ fn a_gone_rule_with_no_marker_is_never_a_success_with_nothing_done() {
     assert_eq!((looked, targets.len()), (0, 1));
     let error = result.unwrap_err();
     assert_eq!(error.failure.code, MISSING);
-    assert_eq!(error.partial.as_deref().unwrap().remote_id, None);
+    // No lookup was made, and the message says so.
+    let message = "rule old: its recorded Acme rule old is gone from this tenant, and the \
+                   request names no opentide marker to look one up by, so there is nothing to \
+                   disable. If a remote copy exists without the marker, it must be removed by \
+                   hand.";
+    assert_eq!(error.failure.message, message);
+    let partial = error.partial.as_deref().unwrap();
+    assert_eq!(partial.remote_id, None);
+    assert_eq!(
+        partial.warnings,
+        [
+            DeployWarning::new("acme_rule_gone", "it is gone"),
+            DeployWarning::new(MISSING, message),
+        ]
+    );
+    // Settled, the partial forgets the stale binding.
+    let plan = Plan {
+        stored: Some("old"),
+        ..text_plan()
+    };
+    match settle(Err(error), &plan) {
+        RuleOutcome::RuleFailed { state, error } => {
+            assert_eq!(state, StateChange::Forget);
+            assert_eq!(error.failure.code, MISSING);
+        }
+        other => panic!("{other:?}"),
+    }
 
     let (result, _, looked) = run_all(
         &unmarked(Operation::Delete),

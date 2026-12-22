@@ -1,0 +1,30 @@
+{
+  "changes": {
+    "splunk": {
+      "splunk-staging": [
+        {
+          "number": 44,
+          "platform": "github",
+          "recorded_at": "2026-12-22T09:00:00+00:00",
+          "url": "https://github.com/example/detections/pull/44",
+          "version": 3
+        }
+      ]
+    }
+  },
+  "duplicates": {
+    "splunk": {
+      "splunk-staging": [
+        "opentide old name",
+        "opentide first name"
+      ]
+    }
+  },
+  "object_uuid": "00000000-0000-4000-8003-000000000044",
+  "platforms": {
+    "splunk": {
+      "splunk-staging": "opentide new name"
+    }
+  },
+  "schema": "inflight.deployment::1.0"
+}

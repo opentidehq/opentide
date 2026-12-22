@@ -19,13 +19,14 @@ pub mod fold;
 pub mod inflight;
 pub mod lock;
 pub mod migrate;
+pub mod retire;
 pub mod shard;
 pub mod sysdig;
 mod write;
 
 pub use write::{
-    inflight_created, inflight_deleted, inflight_sysdig, inflight_used, record_created,
-    record_deleted, record_sysdig,
+    inflight_created, inflight_deleted, inflight_derived, inflight_sysdig, inflight_used,
+    record_created, record_deleted, record_sysdig,
 };
 
 /// The `schema` a shard declares.

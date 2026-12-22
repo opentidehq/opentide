@@ -13,6 +13,7 @@ use super::inflight::{Change, DeploymentRecord};
 use super::shard::{ExternalId, Shard, StateError};
 use super::sysdig::SysdigBinding;
 use crate::fs::WriteFs;
+use serde_json::Value;
 
 impl Shard {
     /// Writes the shard durably through *fs*, or removes the file when no
@@ -221,6 +222,71 @@ pub fn inflight_created(
                 "{platform} holds rule {} for {object_uuid} on tenant {:?}, but the inflight id \
                  record could not be written ({}). The remote rule was not removed; the next run \
                  of this change finds it by its marker.",
+                external_id.shown(),
+                tenant.trim(),
+                write_error_text(&error)
+            ),
+        )
+    })
+}
+
+/// [`inflight_created`] for a derived address (the six platforms that keep
+/// no id): the record binds the tenant to *address* and lists *change*. A
+/// different address the record held for the tenant (a Splunk rename, a
+/// `correlation_search` flip) moves to its `duplicates`, sorted, one per
+/// address, so the staging cleanup still finds that copy; *address* itself
+/// is never left there. The new address then carries only *change*: the
+/// changes that held the old one do not follow it (another open change
+/// binds its own address again on its next run). One write: the record is never saved with the old
+/// address in neither place. The address as stored.
+///
+/// # Errors
+///
+/// As [`inflight_created`].
+pub fn inflight_derived(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    object_uuid: &str,
+    platform: &str,
+    tenant: &str,
+    address: &str,
+    change: &Change,
+) -> Result<String, StateError> {
+    let external_id = ExternalId::Text(address.to_owned());
+    inflight_write(fs, workspace, object_uuid, |record| {
+        let former = record
+            .get(platform, tenant)
+            .filter(|held| *held != address)
+            .map(str::to_owned);
+        let held = record
+            .duplicates
+            .get(platform)
+            .and_then(|tenants| tenants.get(tenant.trim()))
+            .cloned()
+            .unwrap_or_default();
+        let mut list: Vec<Value> = held
+            .into_iter()
+            .filter(|item| item.as_str() != Some(address))
+            .collect();
+        if let Some(former) = former {
+            // The new address carries only this run's change (deployment-state
+            // 1.25): the changes that held the old one do not follow it.
+            record.unbind(platform, tenant);
+            let at =
+                list.partition_point(|item| item.as_str().unwrap_or_default() < former.as_str());
+            if list.get(at).and_then(Value::as_str) != Some(former.as_str()) {
+                list.insert(at, Value::String(former));
+            }
+        }
+        record.set_duplicates(platform, tenant, list)?;
+        record.bind(platform, tenant, &external_id, change.clone())
+    })
+    .map_err(|error| {
+        StateError::new(
+            "deployment_state_write_failed",
+            format!(
+                "{platform} holds rule {} for {object_uuid} on tenant {:?}, but the inflight id \
+                 record could not be written ({}). The remote rule was not removed.",
                 external_id.shown(),
                 tenant.trim(),
                 write_error_text(&error)
@@ -821,7 +887,8 @@ mod inflight_tests {
 
     use super::super::inflight::{Change, DeploymentRecord, Forge, record_dir};
     use super::super::shard::{ExternalId, Shard};
-    use super::{inflight_created, inflight_deleted};
+    use super::{inflight_created, inflight_deleted, inflight_derived};
+    use serde_json::{Value, json};
 
     const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
 
@@ -864,6 +931,51 @@ mod inflight_tests {
         assert!(
             !record_dir(ws).exists() || std::fs::read_dir(record_dir(ws)).unwrap().count() == 0
         );
+    }
+
+    /// A derived address that differs from the one the record held for the
+    /// tenant moves the old one to `duplicates` (sorted, once) in the same
+    /// write; binding an address listed there takes it out; the same address
+    /// again only lists the change.
+    #[test]
+    fn a_changed_derived_address_moves_the_old_one_to_duplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let at = |record: &DeploymentRecord| {
+            record
+                .duplicates
+                .get("splunk")
+                .and_then(|tenants| tenants.get("lab"))
+                .cloned()
+                .unwrap_or_default()
+        };
+        inflight_derived(&OsFs, ws, UUID, "splunk", "lab", "Rule - B", &change(41)).unwrap();
+        inflight_derived(&OsFs, ws, UUID, "splunk", "lab", "Rule - B", &change(7)).unwrap();
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.get("splunk", "lab"), Some("Rule - B"));
+        assert_eq!(at(&record), Vec::<Value>::new());
+        assert_eq!(record.changes_of("splunk", "lab"), [change(7), change(41)]);
+        // A rename: B is kept for the cleanup, C bound with this run's
+        // change only.
+        inflight_derived(&OsFs, ws, UUID, "splunk", "lab", "Rule - C", &change(41)).unwrap();
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.get("splunk", "lab"), Some("Rule - C"));
+        assert_eq!(at(&record), [json!("Rule - B")]);
+        assert_eq!(record.changes_of("splunk", "lab"), [change(41)]);
+        // A second rename lists A before B.
+        inflight_derived(&OsFs, ws, UUID, "splunk", "lab", "Rule - A", &change(41)).unwrap();
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.get("splunk", "lab"), Some("Rule - A"));
+        assert_eq!(at(&record), [json!("Rule - B"), json!("Rule - C")]);
+        // Back to B: it leaves `duplicates`, and A goes there.
+        inflight_derived(&OsFs, ws, UUID, "splunk", "lab", "Rule - B", &change(41)).unwrap();
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.get("splunk", "lab"), Some("Rule - B"));
+        assert_eq!(at(&record), [json!("Rule - A"), json!("Rule - C")]);
+        // Another tenant's list is its own.
+        inflight_derived(&OsFs, ws, UUID, "splunk", "prod", "Rule - Z", &change(41)).unwrap();
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(at(&record), [json!("Rule - A"), json!("Rule - C")]);
     }
 
     /// An id or change the record refuses is `deployment_state_write_failed`

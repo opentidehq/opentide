@@ -2174,9 +2174,24 @@ fn a_harfanglab_sigma_rule_is_not_written_back_from_its_yaml() {
     assert!(write_back.not_expressible[0].reason.contains("Sigma"));
 }
 
+/// The HarfangLab configuration with a tenant `prod` that has a source of each kind: a rule of a
+/// kind its tenant has no source for does not compile (#4207), so its write-back has no baseline.
+fn harfanglab_config() -> (&'static str, String) {
+    (
+        "/ws/.opentide/configurations/platforms/harfanglab.toml",
+        format!(
+            "{}\n[[tenants]]\nname = \"prod\"\n[tenants.setup]\nurl = \"https://hl.example/\"\nsigma_source_id = \"sig-1\"\nyara_source_id = \"yar-1\"\n",
+            text(
+                "tests/fixtures/tide_corpus/current/.opentide/configurations/platforms/harfanglab.toml"
+            )
+        ),
+    )
+}
+
 #[test]
 fn a_harfanglab_sigma_rule_takes_its_action_back_but_not_a_level_its_document_carries() {
-    let (ws, _) = workspace();
+    let (path, config) = harfanglab_config();
+    let (ws, _) = workspace_with(&[], &[(path, &config)]);
     // The action is the body's alone: written, with the flags it compiles to.
     let finding = rule(
         "harfanglab",
@@ -2243,13 +2258,14 @@ type Case<'a> = (&'a str, &'a str, &'a str, &'a [&'a str], Option<&'a str>);
 fn a_harfanglab_setting_is_written_back_although_the_content_carries_the_modified_date() {
     let yara = "/ws/objects/rules/harfanglab-yara-decomposed.yaml";
     let sigma = "/ws/objects/rules/rule-0007-harfanglab-deploy-only.yaml";
+    let (path, config) = harfanglab_config();
     let (ws, _) = workspace_with(
         &[(
             sigma,
             "    action: Alert\n",
             "    action: Alert\n    maturity: Experimental\n    confidence: Moderate\n",
         )],
-        &[(yara, HARFANGLAB_YARA)],
+        &[(yara, HARFANGLAB_YARA), (path, &config)],
     );
     let action =
         r#"{"global_state":"quarantine","block_on_agent":true,"quarantine_on_agent":true}"#;

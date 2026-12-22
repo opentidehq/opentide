@@ -172,7 +172,7 @@ exit: 0
             "body": {
               "comment": "Updated by opentide Crowdstrike Deployer - Author(s) : ",
               "customer_id": "<tenant:customer_id>",
-              "description": "Simulated CrowdStrike rule for CLI E2E corpus (deploy-only).\n",
+              "description": "Simulated CrowdStrike rule for CLI E2E corpus (deploy-only).\nopentide: 00000000-0000-4000-8003-000000000006",
               "name": "CrowdStrike Deploy Rule",
               "operation": {
                 "schedule": {
@@ -337,7 +337,7 @@ exit: 0
               "name": "HarfangLab Deploy Rule",
               "quarantine_on_agent": false,
               "rule_level_override": "high",
-              "source_id": "<tenant:source_id>"
+              "source_id": "<tenant:sigma_source_id>"
             },
             "method": "PUT",
             "url": "<tenant:url>/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8003-000000000007/"
@@ -348,7 +348,7 @@ exit: 0
           "reason": "this run deploys the rule to no harfanglab tenant: the requests are compiled for a tenant whose setup sets nothing, with no exclusion or modifier scoped to a tenant, and a value a tenant's setup gives is shown as <tenant:KEY>",
           "setup": [
             "url",
-            "source_id"
+            "sigma_source_id"
           ]
         },
         "uuid": "00000000-0000-4000-8003-000000000007"
@@ -547,7 +547,7 @@ exit: 0
                     "windowMinutes": 60
                   }
                 },
-                "description": "Simulated SentinelOne rule for CLI E2E corpus.\n",
+                "description": "Simulated SentinelOne rule for CLI E2E corpus.\nopentide: 00000000-0000-4000-8003-000000000004",
                 "expirationMode": "Permanent",
                 "name": "SentinelOne S1QL Rule",
                 "networkQuarantine": false,

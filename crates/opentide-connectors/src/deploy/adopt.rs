@@ -29,7 +29,8 @@
 //!   instead, and a delete reports the rule gone. A request that names no
 //!   marker ([`DeployRequest::uuid`]: an SDK caller's) is not looked up and
 //!   is decided as one none carries: a gone rule is never a success with
-//!   nothing done;
+//!   nothing done. Its disable is an `Err`, [`MISSING`], whose message says
+//!   no lookup was made, with the stale id forgotten through the partial;
 //! - an adopted rule has the request's operation applied to it (a create or
 //!   an update updates it, a disable disables it, a delete deletes it), its
 //!   id is recorded as a create's ([`IdChange::Record`]), and
@@ -253,7 +254,9 @@ fn lookup_failed(codes: &Codes, message: String) -> DeployFailure {
 
 /// [`MISSING`] for *request*, a disable or a delete that found nothing:
 /// with no id recorded, or with *stale*, the recorded id the tenant answered
-/// gone (row 3b; only a disable: a delete of it is done).
+/// gone (row 3b; only a disable: a delete of it is done). A request that
+/// names no marker was not looked up, and the message says so rather than
+/// that no rule carries it.
 fn missing(codes: &Codes, request: &DeployRequest, stale: Option<&str>) -> DeployError {
     let verb = if request.operation == Operation::Delete {
         "delete"
@@ -267,12 +270,16 @@ fn missing(codes: &Codes, request: &DeployRequest, stale: Option<&str>) -> Deplo
         ),
         None => format!("it has no {} id recorded for this tenant", codes.product),
     };
+    let found = if request.adopt || request.uuid.is_some() {
+        "no rule there carries its opentide marker"
+    } else {
+        "the request names no opentide marker to look one up by"
+    };
     DeployError::rule(DeployFailure::new(
         MISSING,
         format!(
-            "rule {}: {recorded}, and no rule there carries its opentide marker, so there is \
-             nothing to {verb}. If a remote copy exists without the marker, it must be removed \
-             by hand.",
+            "rule {}: {recorded}, and {found}, so there is nothing to {verb}. If a remote copy \
+             exists without the marker, it must be removed by hand.",
             uuid(request),
         ),
     ))

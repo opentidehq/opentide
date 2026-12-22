@@ -4,7 +4,7 @@
   "body": {
     "_scope": "DEFAULT",
     "title": "mshta remote script",
-    "description": "mshta.exe ran a script fetched from a URL.\n\nATT&CK: T1218.005, TA0005",
+    "description": "mshta.exe ran a script fetched from a URL.\n\nATT&CK: T1218.005, TA0005\n\nopentide: 00000000-0000-4000-8003-000000000061",
     "priority": 1,
     "alert": true,
     "config": {

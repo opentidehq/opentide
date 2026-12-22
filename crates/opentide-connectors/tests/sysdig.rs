@@ -9,6 +9,7 @@
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
 mod cassette_support;
+mod held_port;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1027,7 +1028,7 @@ fn sysdig_a_create_whose_connection_drops_after_sending_is_unconfirmed() {
 fn sysdig_a_create_that_never_left_is_the_tenant_unreachable() {
     use opentide_connectors::connector::{DeployRequest, DeployScope, Operation};
     use std::io::{BufRead, BufReader, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (listener, _held) = held_port::listener();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let served = std::thread::spawn(move || {
         // The policy listing, then the name check.
