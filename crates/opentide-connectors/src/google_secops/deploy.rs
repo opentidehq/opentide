@@ -19,6 +19,10 @@ use opentide_compile::google_secops::{RunState, protobuf_seconds, scope_id};
 use opentide_core::json::Object;
 use opentide_schema::objects::platform::google_secops::assemble::AssembledRule;
 
+use std::sync::Arc;
+
+use opentide_compile::marker::{self, Marked};
+
 use crate::connector::{CodedError, TenantContext};
 use crate::error::ConnectorError;
 
@@ -39,6 +43,10 @@ pub enum Action {
 
 /// One rule to deploy to one instance.
 #[derive(Clone, Debug, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about one rule's deploy, not a state machine"
+)]
 pub struct RuleDeploy {
     /// What to do.
     pub action: Action,
@@ -60,6 +68,11 @@ pub struct RuleDeploy {
     /// Why deployment state cannot take a rule created again, when it
     /// cannot: its code and message.
     pub recreate_refusal: Option<(&'static str, String)>,
+    /// The adoption seam deploys the rule ([`crate::deploy::adopt`]): a
+    /// recorded rule the instance no longer has is left
+    /// [`RuleOutcome::missing`] for the seam to look up by its marker, not
+    /// created again here.
+    pub adopting: bool,
 }
 
 /// What deployment state makes of a deploy: the one enum the by-id
@@ -99,6 +112,10 @@ pub struct RuleOutcome {
     /// The tenant already held the rule as this deploy would write it
     /// ([`unchanged`]), so nothing was written.
     pub unchanged: bool,
+    /// The rule addressed was found gone from the instance and nothing took
+    /// its place here ([`RuleDeploy::adopting`]): the adoption seam looks it
+    /// up by its marker (row 3b).
+    pub missing: bool,
 }
 
 impl RuleOutcome {
@@ -359,6 +376,7 @@ pub async fn deploy_rule(
         warnings: Vec::new(),
         failures: Vec::new(),
         unchanged: false,
+        missing: false,
     };
     let run = match &rule.action {
         Action::Delete(rule_id) => retire(&client, rule, rule_id, &mut outcome).await,
@@ -696,13 +714,97 @@ async fn settle(
 /// follows, [`crate::deploy::outcome::StateChange::of_partial`]).
 pub const RULE_MISSING: &str = "google_secops_rule_missing";
 
-/// The bound rule no longer exists: create it again, or forget it when
-/// retiring it.
+/// The event a rule adopted by its opentide marker is logged with.
+pub const RULE_ADOPTED: &str = "google_secops_rule_adopted";
+
+/// The failure of a rule several instance rules carry the marker of.
+pub const RULE_DUPLICATED: &str = "google_secops_rule_duplicated";
+
+/// The failure of a rule whose instance rules could not be listed to look
+/// it up by its marker: nothing is written, never a create.
+pub const RULE_LOOKUP_FAILED: &str = "google_secops_rule_lookup_failed";
+
+/// An instance's rules as [`Marked`], listed once per run
+/// ([`Client::list_marked`]), or why they could not be.
+pub type MarkedListing = Result<Arc<Vec<Marked>>, String>;
+
+/// Where a tenant's [`MarkedListing`] is kept for the run.
+pub type MarkedSlot = Arc<tokio::sync::Mutex<Option<MarkedListing>>>;
+
+/// Looks a rule up by its opentide marker (`opentide_uuid` in its
+/// `meta:`) among the instance's rules, listed once per run.
+#[derive(Debug)]
+pub struct Lookup<'s> {
+    /// The tenant's listing for the run.
+    pub slot: MarkedSlot,
+    /// The rule's UUID.
+    pub uuid: &'s str,
+    /// The ids bound to other rules
+    /// ([`crate::connector::DeployRequest::bound_elsewhere`]): never this
+    /// rule's, whatever marker they carry.
+    pub bound: &'s [String],
+}
+
+impl Lookup<'_> {
+    /// The ids of the instance's rules that carry the marker, but those
+    /// bound to other rules, in listing order; `Ok(Err(message))` when the
+    /// listing failed (kept for the run, so the tenant's other rules fail
+    /// without listing again). A
+    /// tenant's failure (refused credentials, an instance that cannot be
+    /// reached) is the `Err`, and is not kept.
+    ///
+    /// # Errors
+    ///
+    /// The tenant's [`CodedError`].
+    pub async fn ids(
+        &self,
+        client: &Client<'_>,
+    ) -> Result<Result<Vec<String>, String>, CodedError> {
+        let mut held = self.slot.lock().await;
+        let listing = match held.as_ref() {
+            Some(listing) => listing.clone(),
+            None => {
+                let listing = match client.list_marked().await {
+                    Ok(listing) => Ok(Arc::new(listing)),
+                    Err(Failure::Tenant(error)) => return Err(error),
+                    Err(Failure::Api(error)) => Err(error.to_string()),
+                };
+                *held = Some(listing.clone());
+                listing
+            }
+        };
+        Ok(match listing {
+            Ok(listing) => Ok(marker::ids_marked(&listing, self.uuid)
+                .into_iter()
+                .filter(|id| !self.bound.iter().any(|bound| bound == id))
+                .map(str::to_owned)
+                .collect()),
+            Err(reason) => Err(format!(
+                "the rules of the instance could not be listed ({reason})"
+            )),
+        })
+    }
+}
+
+/// The bound rule no longer exists: forgotten when retiring it, left
+/// [`RuleOutcome::missing`] for the adoption seam to look up, or else
+/// created again.
 async fn gone(
     client: &Client<'_>,
     rule: &RuleDeploy,
     outcome: &mut RuleOutcome,
 ) -> Result<(), CodedError> {
+    if rule.adopting {
+        outcome.missing = true;
+        if rule.retiring {
+            outcome.warn(
+                RULE_MISSING,
+                "the recorded rule no longer exists on the instance",
+            );
+            outcome.state = IdChange::Forget;
+        }
+        return Ok(());
+    }
     if rule.retiring {
         outcome.warn(
             RULE_MISSING,
@@ -736,6 +838,7 @@ fn rule_not_found(error: &ApiError) -> bool {
 /// [`confirm_gone`]): forgotten and said with [`RULE_MISSING`]. Nothing was
 /// deleted, so the DELETION is gone already ([`deletion_found_gone`], #3849).
 fn retired_gone(outcome: &mut RuleOutcome) {
+    outcome.missing = true;
     outcome.warn(
         RULE_MISSING,
         "the recorded rule no longer exists on the instance; its id is removed",

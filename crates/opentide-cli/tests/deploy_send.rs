@@ -5825,6 +5825,14 @@ fn mount_secops_create(
             ))
             .mount(server)
             .await;
+        // A rule with no recorded id is looked up by its marker first
+        // (#4228): the instance holds no rule.
+        wiremock::Mock::given(method("GET"))
+            .and(path(rules))
+            .respond_with(ok(serde_json::json!({})))
+            .expect(1)
+            .mount(server)
+            .await;
         wiremock::Mock::given(method("POST"))
             .and(path(verify))
             .respond_with(ok(serde_json::json!({
@@ -5849,6 +5857,157 @@ fn mount_secops_create(
             .mount(server)
             .await;
     });
+}
+
+/// A Google SecOps instance at *server* whose listing holds the rule *held*,
+/// marked with *staged*, and a rule without a marker; it creates *new*.
+/// Each call but the token's is kept in *calls* as `METHOD path`.
+fn mount_secops_adopting(
+    rt: &tokio::runtime::Runtime,
+    server: &wiremock::MockServer,
+    calls: &Arc<Mutex<Vec<String>>>,
+    staged: &'static str,
+    held_id: &'static str,
+    new_id: &'static str,
+) {
+    use wiremock::{Request, ResponseTemplate};
+    let seen = Arc::clone(calls);
+    let name = |id: &str| format!("{}/rules/{id}", &SECOPS_INSTANCE[4..]);
+    let marked = |uuid: &str| {
+        format!(
+            "rule staged {{\n  meta:\n    opentide_uuid = \"{uuid}\"\n  condition:\n    $e\n}}\n"
+        )
+    };
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(move |request: &Request| {
+                let call = format!("{} {}", request.method, request.url.path());
+                let rules = format!("{SECOPS_INSTANCE}/rules");
+                let held = format!("{rules}/{held_id}");
+                let path = request.url.path();
+                let body = match (request.method.as_str(), path) {
+                    ("POST", "/token") => {
+                        serde_json::json!({"access_token": "t", "expires_in": 3600})
+                    }
+                    ("GET", p) if p == rules => serde_json::json!({"rules": [
+                        {"name": name(held_id), "text": marked(staged)},
+                        {"name": name("ru_00000000-0000-4000-8096-0000000000a3"),
+                         "text": "rule hand_made {\n  condition:\n    $e\n}\n"},
+                    ]}),
+                    ("GET", p) if p == held => {
+                        serde_json::json!({"name": name(held_id), "text": marked(staged), "etag": "e"})
+                    }
+                    ("GET", p) if p.ends_with("/deployment") => serde_json::json!({}),
+                    ("POST", p) if p.ends_with(":verifyRuleText") => serde_json::json!({
+                        "success": true,
+                        "allowedRunFrequencies": ["LIVE", "HOURLY", "DAILY"]
+                    }),
+                    ("POST", p) if p == rules => serde_json::json!({"name": name(new_id)}),
+                    ("PATCH", _) => serde_json::json!({}),
+                    _ => panic!("unexpected {call}"),
+                };
+                if path != "/token" {
+                    seen.lock().unwrap().push(call);
+                }
+                ResponseTemplate::new(200).set_body_json(body)
+            })
+            .mount(server),
+    );
+}
+
+/// A PREVIEW run in a pull request's CI keeps no state, so a rule with no
+/// recorded id is looked up by its marker (`opentide_uuid` in its `meta:`)
+/// instead of refused as `deployment_state_unpersisted` (#4228): the rule a
+/// former run staged is adopted (updated by its id, `adopted: true`), another
+/// created.
+#[test]
+fn a_pull_request_preview_adopts_google_secops_rules_by_marker() {
+    const STAGED: &str = "00000000-0000-4000-8096-000000000001";
+    const FRESH: &str = "00000000-0000-4000-8096-000000000002";
+    const HELD: &str = "ru_00000000-0000-4000-8096-0000000000a1";
+    const NEW: &str = "ru_00000000-0000-4000-8096-0000000000a2";
+    let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    mount_secops_adopting(&rt, &server, &calls, STAGED, HELD, NEW);
+    let fixture = std::fs::read_to_string(
+        repo().join("tests/fixtures/google_secops/rule-google-secops-process-1.0.yaml"),
+    )
+    .unwrap();
+    let fixture_uuid = "00000000-0000-4000-8003-000000000061";
+    let uri = server.uri();
+    let setup = format!(
+        "ssl = false\nproject = \"p\"\nlocation = \"eu\"\ninstance = \"i\"\nendpoint = \"{uri}\"\n"
+    );
+    let ws = workspace(
+        "google_secops",
+        "lab",
+        &setup,
+        &[
+            ("a.yaml", fixture.replace(fixture_uuid, STAGED)),
+            ("b.yaml", fixture.replace(fixture_uuid, FRESH)),
+        ],
+    );
+    let adc = ws.path().join("adc.json");
+    std::fs::write(
+        &adc,
+        format!(
+            r#"{{"type": "authorized_user", "client_id": "c", "client_secret": "s",
+                "refresh_token": "r", "token_uri": "{uri}/token"}}"#
+        ),
+    )
+    .unwrap();
+    let env = Env::from_pairs([
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+        (
+            "GOOGLE_APPLICATION_CREDENTIALS".to_owned(),
+            adc.display().to_string(),
+        ),
+    ]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("google_secops".into()),
+        ..Args::default()
+    };
+    let registry = opentide_connectors::builtin_with(
+        &opentide_connectors::Environment::from_pairs(env.iter()),
+    );
+    let (sent, text) = deploy_with(ws.path(), &args, &env, &registry, 0);
+    assert_eq!(
+        rows(&sent),
+        vec![("deployed".to_owned(), None); 2],
+        "{text}"
+    );
+    assert!(!text.contains("deployment_state_unpersisted"), "{text}");
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let adopted: Vec<Option<&Json>> = results.iter().map(|row| row.get("adopted")).collect();
+    assert_eq!(adopted, [Some(&Json::Bool(true)), None], "{results:?}");
+    let calls = calls.lock().unwrap().clone();
+    let rules = format!("{SECOPS_INSTANCE}/rules");
+    // One listing for the tenant, first; the staged rule is read and written
+    // by its id, the other created; nothing else is created.
+    assert_eq!(calls[0], format!("GET {rules}"), "{calls:?}");
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| **call == format!("GET {rules}"))
+            .count(),
+        1,
+        "{calls:?}"
+    );
+    assert!(calls.contains(&format!("GET {rules}/{HELD}")), "{calls:?}");
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| **call == format!("POST {rules}"))
+            .count(),
+        1,
+        "{calls:?}"
+    );
 }
 
 /// What a Google SecOps deploy sends is, byte for byte, what the dry run

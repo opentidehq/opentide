@@ -250,6 +250,7 @@ fn a_create_verifies_then_creates_then_sets_the_run_state() {
             scope: None,
             delete: false,
             recreate_refusal: None,
+            adopting: false,
         };
         let outcome = deploy_rule(cx, &authorizer, &server.uri(), &instance, &rule)
             .await
@@ -303,6 +304,7 @@ fn a_5xx_create_is_never_resent() {
             scope: None,
             delete: false,
             recreate_refusal: None,
+            adopting: false,
         };
         let outcome = deploy_rule(cx, &authorizer, &server.uri(), &instance, &rule)
             .await
@@ -360,6 +362,7 @@ fn a_create_that_names_no_rule_id_says_what_it_answered() {
                 scope: None,
                 delete: false,
                 recreate_refusal: None,
+                adopting: false,
             };
             let outcome = deploy_rule(cx, &authorizer, &server.uri(), &instance, &rule)
                 .await
@@ -425,6 +428,7 @@ fn deletion_archives_the_rule() {
             scope: None,
             delete: false,
             recreate_refusal: None,
+            adopting: false,
         };
         let outcome = deploy_rule(cx, &authorizer, &server.uri(), &instance, &rule)
             .await

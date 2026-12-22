@@ -1209,6 +1209,10 @@ exit: 0
       "meaning": "A Google SecOps rule's `outcome` assigns no `$risk_score`."
     },
     {
+      "code": "google_secops_rule_adopted",
+      "meaning": "A Google SecOps rule that carries the rule's opentide marker was found and adopted: its id is recorded."
+    },
+    {
       "code": "google_secops_rule_compilation_failed",
       "meaning": "Google reports that a deployed Google SecOps rule no longer compiles."
     },
@@ -1217,12 +1221,20 @@ exit: 0
       "meaning": "A Google SecOps rule changed between deploy's read and its update."
     },
     {
+      "code": "google_secops_rule_duplicated",
+      "meaning": "Several Google SecOps rules carry the rule's opentide marker, so deploy cannot tell which one is the rule."
+    },
+    {
       "code": "google_secops_rule_execution_limited",
       "meaning": "Google reports that it limits or pauses a Google SecOps rule's runs."
     },
     {
       "code": "google_secops_rule_id_literal",
       "meaning": "A Google SecOps rule matches a producer rule by a literal `ru_…` id."
+    },
+    {
+      "code": "google_secops_rule_lookup_failed",
+      "meaning": "The instance's Google SecOps rules could not be listed to look the rule up by its opentide marker, so nothing was written."
     },
     {
       "code": "google_secops_rule_missing",
@@ -1234,7 +1246,7 @@ exit: 0
     },
     {
       "code": "google_secops_rule_recreated",
-      "meaning": "The Google SecOps rule a binding names no longer exists, so deploy created it again."
+      "meaning": "The Google SecOps rule a binding names no longer exists, so it was created again."
     },
     {
       "code": "google_secops_run_frequency",
@@ -2865,13 +2877,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "713 diagnostic codes",
+  "message": "716 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 713
+    "codes": 716
   }
 }
 

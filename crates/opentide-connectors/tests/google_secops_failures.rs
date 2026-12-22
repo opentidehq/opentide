@@ -146,6 +146,7 @@ fn rule(action: Action) -> RuleDeploy {
         scope: None,
         delete: false,
         recreate_refusal: None,
+        adopting: false,
     }
 }
 

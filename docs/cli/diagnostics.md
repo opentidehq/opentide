@@ -312,13 +312,16 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`google_secops_name_duplicate`](#google_secops_name_duplicate) | Two enabled Google SecOps blocks resolve to one YARA-L rule name. |
 | [`google_secops_request_failed`](#google_secops_request_failed) | A Chronicle API request for one Google SecOps rule failed. |
 | [`google_secops_risk_score_missing`](#google_secops_risk_score_missing) | A Google SecOps rule's `outcome` assigns no `$risk_score`. |
+| [`google_secops_rule_adopted`](#google_secops_rule_adopted) | A Google SecOps rule that carries the rule's opentide marker was found and adopted: its id is recorded. |
 | [`google_secops_rule_compilation_failed`](#google_secops_rule_compilation_failed) | Google reports that a deployed Google SecOps rule no longer compiles. |
 | [`google_secops_rule_conflict`](#google_secops_rule_conflict) | A Google SecOps rule changed between deploy's read and its update. |
+| [`google_secops_rule_duplicated`](#google_secops_rule_duplicated) | Several Google SecOps rules carry the rule's opentide marker, so deploy cannot tell which one is the rule. |
 | [`google_secops_rule_execution_limited`](#google_secops_rule_execution_limited) | Google reports that it limits or pauses a Google SecOps rule's runs. |
 | [`google_secops_rule_id_literal`](#google_secops_rule_id_literal) | A Google SecOps rule matches a producer rule by a literal `ru_…` id. |
+| [`google_secops_rule_lookup_failed`](#google_secops_rule_lookup_failed) | The instance's Google SecOps rules could not be listed to look the rule up by its opentide marker, so nothing was written. |
 | [`google_secops_rule_missing`](#google_secops_rule_missing) | The Google SecOps rule a binding names no longer exists, and the rule is being retired. |
 | [`google_secops_rule_name`](#google_secops_rule_name) | A Google SecOps block's `name` is not a YARA-L rule name. |
-| [`google_secops_rule_recreated`](#google_secops_rule_recreated) | The Google SecOps rule a binding names no longer exists, so deploy created it again. |
+| [`google_secops_rule_recreated`](#google_secops_rule_recreated) | The Google SecOps rule a binding names no longer exists, so it was created again. |
 | [`google_secops_run_frequency`](#google_secops_run_frequency) | A Google SecOps block's `run_frequency` is not one opentide deploys. |
 | [`google_secops_run_frequency_not_allowed`](#google_secops_run_frequency_not_allowed) | A Google SecOps block's `run_frequency` is not one Google allows for the rule. |
 | [`google_secops_schedule`](#google_secops_schedule) | A Google SecOps block's `schedule` cannot be sent with its run frequency, or holds a duration that is not one. |
@@ -5933,7 +5936,7 @@ Find the rule in Google SecOps (Detection, Rules) by its name. Delete it, or rec
 
 A Google SecOps create got no answer or a server error, so the rule may exist without a binding.
 
-Severity: error. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). The `rules.create` request timed out, its connection was reset, or Google answered a 5xx (`503` included), which can come after the rule was written. Google may have created the rule, but its id never reached opentide, so nothing was recorded, and deploy does not send the create again: a second rule with the same name would follow.
+Severity: error. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). The `rules.create` request timed out, its connection was reset, or Google answered a 5xx (`503` included), which can come after the rule was written. Google may have created the rule, but its id never reached opentide, so nothing was recorded, and deploy does not send the create again: a second rule with the same name would follow. The next deploy of the rule lists the instance's rules first and adopts the one whose `meta:` holds the rule's `opentide_uuid` (`google_secops_rule_adopted`): the create that landed.
 
 ### Example
 
@@ -6089,6 +6092,31 @@ configurations:
 
 Add a `$risk_score` line to `outcome`, an integer from 0 to 100 (`$risk_score = 70`), or an aggregation in a rule with `match` (`$risk_score = max(70)`).
 
+## google_secops_rule_adopted
+
+A Google SecOps rule that carries the rule's opentide marker was found and adopted: its id is recorded.
+
+Severity: warning. Logged by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Its `--json` row has `adopted: true` when the rule had no recorded id. Deploy writes `opentide_uuid = "<uuid>"` into every rule's `meta:` section.
+
+Deploy looks the rule up by that marker, compared exactly, in two cases:
+
+- before it creates a rule that has no binding for the tenant in `.opentide/states/deployment/` (a pull request's staging job, whose state is never committed, among others);
+- when the recorded rule answers `404`.
+
+To look, it lists the instance's rules (`GET rules?view=FULL`, every page). A rule whose id is bound to another rule in deployment state never counts. Exactly one other rule held the marker. Deploy updated it (or disabled it, archived it or deleted it, as the status says) instead of creating another, and recorded its `ru_` id as a create's. The listing is read once per tenant per run.
+
+Every opentide release that deployed to Google SecOps (0.28.0 on) wrote the marker, so a copy an earlier run created without keeping its id is found too. A rule whose `opentide_uuid` was edited out in the console is not.
+
+### Example
+
+```text illustrative
+google_secops_rule_adopted: rule_id ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1
+```
+
+### How to fix
+
+Nothing to fix. Commit the updated deployment state wherever the run keeps it.
+
 ## google_secops_rule_compilation_failed
 
 Google reports that a deployed Google SecOps rule no longer compiles.
@@ -6120,6 +6148,22 @@ google_secops_rule_conflict: rule ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1 change
 ### How to fix
 
 Deploy again. When it keeps happening, find what else edits the rule in Google SecOps.
+
+## google_secops_rule_duplicated
+
+Several Google SecOps rules carry the rule's opentide marker, so deploy cannot tell which one is the rule.
+
+Severity: error. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Deploy looked the rule up by its `opentide_uuid` meta entry, either because the rule has no binding or because its recorded rule answered `404`. More than one of the instance's rules held it. Nothing was written. The error's `ids` field lists them.
+
+### Example
+
+```text illustrative
+google_secops_rule_duplicated: 2 Google SecOps rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000061: ru_…b1, ru_…b2. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In Google SecOps (Detection, Rules), archive or delete every rule the message names but one, or all of them. Then deploy again.
 
 ## google_secops_rule_execution_limited
 
@@ -6156,15 +6200,41 @@ configurations:
 
 Match the producer by its name, which opentide derives the same way on every instance: `$d.detection.detection.rule_name = "password_spray_then_success"`.
 
-## google_secops_rule_missing
+## google_secops_rule_lookup_failed
 
-The Google SecOps rule a binding names no longer exists, and the rule is being retired.
+The instance's Google SecOps rules could not be listed to look the rule up by its opentide marker, so nothing was written.
 
-Severity: warning. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Under `DISABLEMENT`, reading or updating the recorded rule answered 404. Under `DELETION`, its `DELETE`, or the archive's read and writes, answered `404` with `NOT_FOUND` in Google's error envelope, and the instance's rule list (`GET rules`, every page) answered without the rule; the rule's row is `skipped`, `already gone from the tenant`. Deploy created nothing and removed the binding. A project, location or instance that does not exist answers `NOT_FOUND` too, and its rule list fails: that is not this warning, nor a list that still names the rule, nor a `404` without Google's `NOT_FOUND` (a proxy's page, an endpoint that is not the Chronicle API). Each fails the rule and keeps the binding.
+Severity: error. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0).
+
+Deploy lists the instance's rules (`GET rules?view=FULL`) to find the one whose `meta:` holds `opentide_uuid = "<uuid>"`. It does so before it creates a rule with no binding, and before it creates again a recorded rule that answered `404`. The listing failed, for one of these reasons:
+
+- Google refused a page;
+- a page could not be read (a rule whose `name` does not end with a `ru_` id, or that has no `text`);
+- a page token repeated;
+- the listing passed its page limit.
+
+Deploy never creates a rule it could not look up, so a copy is never doubled. Credentials the instance refuses, or an instance that cannot be reached, stop the tenant instead (`google_secops_tenant_unauthorized`, `google_secops_tenant_unreachable`). The failure is kept for the run, so the tenant's other rules fail with it and do not list again.
 
 ### Example
 
 ```text illustrative
+google_secops_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000000000061 by its opentide marker failed, so nothing was written: the rules of the instance could not be listed (GET rules: HTTP 500 INTERNAL: backend error)
+```
+
+### How to fix
+
+Run the deploy again. If it keeps failing, check that the credentials may list rules (`chronicle.rules.list`).
+
+## google_secops_rule_missing
+
+The Google SecOps rule a binding names no longer exists, and the rule is being retired.
+
+Severity: warning. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Under `DISABLEMENT`, reading or updating the recorded rule answered 404. Deploy then lists the instance's rules for another one whose `meta:` holds the rule's `opentide_uuid`, leaving out the recorded id and ids bound to other rules. When exactly one does, deploy disables it and records its id (`google_secops_rule_adopted`), and this warning comes before that adoption. Otherwise the binding is removed. Under `DELETION`, its `DELETE`, or the archive's read and writes, answered `404` with `NOT_FOUND` in Google's error envelope, and the instance's rule list (`GET rules`, every page) answered without the rule; the rule's row is `skipped`, `already gone from the tenant`. Deploy created nothing and removed the binding. A project, location or instance that does not exist answers `NOT_FOUND` too, and its rule list fails: that is not this warning, nor a list that still names the rule, nor a `404` without Google's `NOT_FOUND` (a proxy's page, an endpoint that is not the Chronicle API). Each fails the rule and keeps the binding.
+
+### Example
+
+```text illustrative
+google_secops_rule_missing: the recorded rule no longer exists on the instance
 google_secops_rule_missing: the recorded rule no longer exists on the instance; its id is removed
 ```
 
@@ -6192,9 +6262,11 @@ Write the name with letters, digits and underscores (`password_spray`), or remov
 
 ## google_secops_rule_recreated
 
-The Google SecOps rule a binding names no longer exists, so deploy created it again.
+The Google SecOps rule a binding names no longer exists, so it was created again.
 
-Severity: warning. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Reading or updating the recorded rule answered 404. Deploy verified and created the rule again and replaced the binding with the new id. Detections of the old rule are not carried over.
+Severity: warning. Raised by the Google SecOps connector when reading or updating the recorded rule answers 404 for a request that names no rule UUID (the SDK's `deploy_rule`, among others). The connector verifies and creates the rule again, and replaces the binding with the new id. Detections of the old rule are not carried over.
+
+`opentide deploy` does not raise this code. It first lists the instance's rules for one whose `meta:` holds the rule's `opentide_uuid`, and adopts it (`google_secops_rule_adopted`). Only when none does is the rule created again, and its row is then noted `recreated: missing on tenant`.
 
 ### Example
 

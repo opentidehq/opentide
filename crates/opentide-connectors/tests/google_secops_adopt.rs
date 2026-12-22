@@ -1,0 +1,658 @@
+//! A Google SecOps rule with no recorded id is looked up by its opentide
+//! marker (`opentide_uuid` in its text's `meta:`) before a create (#4233,
+//! RFC 0041), through the `Deployer`: none found creates it, one is adopted,
+//! several fail the rule, and a listing that fails writes nothing. A
+//! recorded rule the instance lost is looked up the same way before it is
+//! created again. The Chronicle API and the token endpoint are a wiremock
+//! server; no real credential is used.
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+use opentide_connectors::connector::{
+    DeployError, DeployOutcome, DeployRequest, DeployScope, Deployer, Operation, TenantContext,
+};
+use opentide_connectors::credentials::Mode;
+use opentide_connectors::google_secops::GoogleSecops;
+use opentide_connectors::{Environment, HttpClient, HttpSettings, Tenant};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate, Times};
+
+const RESOURCE: &str = "projects/acme/locations/eu/instances/i-1";
+const TOKEN: &str = "ya29.never-in-a-message";
+const UUID: &str = "00000000-0000-4000-8003-000000000061";
+const OTHER_UUID: &str = "00000000-0000-4000-8003-000000000062";
+/// The id deploy recorded, which the instance may have lost.
+const ID: &str = "ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1";
+/// The rule on the instance that carries the marker.
+const HELD: &str = "ru_00000000-0000-4000-8000-0000000000b1";
+/// A second rule that carries it.
+const TWIN: &str = "ru_00000000-0000-4000-8000-0000000000b2";
+/// The id a create answers.
+const NEW: &str = "ru_00000000-0000-4000-8000-0000000000c1";
+
+/// The rule's text, marked with `uuid`.
+fn text(uuid: &str) -> String {
+    format!(
+        "rule r {{\n  meta:\n    opentide_uuid = \"{uuid}\"\n  events:\n    \
+         $e.metadata.event_type = \"X\"\n  condition:\n    $e\n}}\n"
+    )
+}
+
+fn on(verb: &str, suffix: &str) -> MockBuilder {
+    Mock::given(method(verb)).and(path(format!("/v1/{RESOURCE}{suffix}")))
+}
+
+fn listing() -> MockBuilder {
+    on("GET", "/rules")
+        .and(query_param("view", "FULL"))
+        .and(query_param("pageSize", "1000"))
+}
+
+async fn serve(
+    api: &MockServer,
+    mock: MockBuilder,
+    reply: ResponseTemplate,
+    times: impl Into<Times>,
+) {
+    mock.respond_with(reply).expect(times).mount(api).await;
+}
+
+fn answer(status: u16, body: Value) -> ResponseTemplate {
+    ResponseTemplate::new(status).set_body_json(body)
+}
+
+fn ok() -> ResponseTemplate {
+    answer(200, json!({}))
+}
+
+fn not_found() -> ResponseTemplate {
+    answer(
+        404,
+        json!({"error": {"status": "NOT_FOUND", "message": "rule not found"}}),
+    )
+}
+
+/// A listing page of `rules` (`(id, text)`), the last.
+fn page(rules: &[(&str, String)]) -> ResponseTemplate {
+    let rules: Vec<Value> = rules
+        .iter()
+        .map(|(id, text)| json!({"name": format!("{RESOURCE}/rules/{id}"), "text": text}))
+        .collect();
+    answer(200, json!({"rules": rules}))
+}
+
+async fn server() -> MockServer {
+    let api = MockServer::start().await;
+    let token = answer(200, json!({"access_token": TOKEN, "expires_in": 3600}));
+    serve(
+        &api,
+        Mock::given(method("POST")).and(path("/token")),
+        token,
+        ..,
+    )
+    .await;
+    api
+}
+
+/// The requests the instance received, as `METHOD path`, the token's left out.
+async fn calls(api: &MockServer) -> Vec<String> {
+    let prefix = format!("/v1/{RESOURCE}");
+    api.received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() != "/token")
+        .map(|request| {
+            let path = request.url.path().strip_prefix(&prefix).unwrap_or("?");
+            format!("{} {path}", request.method)
+        })
+        .collect()
+}
+
+/// Runs `body` with the tenant at `api` (its `setup` extended by `extra`)
+/// and the connector.
+async fn with_tenant<T>(
+    api: &MockServer,
+    extra: &str,
+    body: impl AsyncFnOnce(TenantContext<'_>, &GoogleSecops) -> T,
+) -> T {
+    let directory = tempfile::tempdir().unwrap();
+    let adc = directory.path().join("adc.json");
+    let document = json!({"type": "authorized_user", "client_id": "c", "client_secret": "s",
+        "refresh_token": "r", "token_uri": format!("{}/token", api.uri())});
+    std::fs::write(&adc, document.to_string()).unwrap();
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "project = \"acme\"\nlocation = \"eu\"\ninstance = \"i-1\"\nendpoint = \"{}\"\n{extra}",
+        api.uri()
+    ))
+    .unwrap();
+    let env = Environment::from_pairs([("GOOGLE_APPLICATION_CREDENTIALS", adc.to_str().unwrap())]);
+    let settings = HttpSettings::default();
+    let tenant = Tenant::from_setup(
+        "google_secops",
+        "secops-eu",
+        &setup,
+        &env,
+        Mode::Required,
+        &settings,
+    )
+    .unwrap();
+    let http = HttpClient::new(&tenant.label, &settings, &env, None).unwrap();
+    let cancel = CancellationToken::new();
+    let connector = GoogleSecops::new(env);
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    body(cx, &connector).await
+}
+
+fn body(uuid: &str) -> Vec<u8> {
+    serde_json::to_vec(&json!({"text": text(uuid)})).unwrap()
+}
+
+/// `operation` on the rule of `UUID` with no recorded id: looked up first.
+fn adoption(operation: Operation) -> DeployRequest {
+    DeployRequest::new(UUID, operation, body(UUID)).adopting()
+}
+
+fn events(done: &DeployOutcome) -> Vec<(String, Vec<(String, String)>)> {
+    done.events
+        .iter()
+        .map(|event| (event.name.clone(), event.fields.clone()))
+        .collect()
+}
+
+fn named(name: &str, rule_id: &str) -> (String, Vec<(String, String)>) {
+    (
+        name.to_owned(),
+        vec![("rule_id".to_owned(), rule_id.to_owned())],
+    )
+}
+
+fn warnings(done: &DeployOutcome) -> Vec<(&str, &str)> {
+    done.warnings
+        .iter()
+        .map(|warning| (warning.code.as_str(), warning.message.as_str()))
+        .collect()
+}
+
+async fn deploy(api: &MockServer, request: &DeployRequest) -> Result<DeployOutcome, DeployError> {
+    with_tenant(api, "", async |cx, connector| {
+        connector.deploy(cx, request).await
+    })
+    .await
+}
+
+/// A create: verified, created as `NEW`, its run state set.
+async fn creates(api: &MockServer, times: u64) {
+    serve(
+        api,
+        on("POST", ":verifyRuleText"),
+        answer(200, json!({"success": true})),
+        times,
+    )
+    .await;
+    let created = answer(200, json!({"name": format!("{RESOURCE}/rules/{NEW}")}));
+    serve(api, on("POST", "/rules"), created, times).await;
+    serve(
+        api,
+        on("PATCH", &format!("/rules/{NEW}/deployment")),
+        ok(),
+        times,
+    )
+    .await;
+}
+
+/// `id` held with an older text, enabled: its update verifies and patches
+/// the text.
+async fn holds(api: &MockServer, id: &str) {
+    let held = json!({"text": "rule old {}", "etag": "e1"});
+    serve(
+        api,
+        on("GET", &format!("/rules/{id}")),
+        answer(200, held),
+        1,
+    )
+    .await;
+    let state = json!({"enabled": true, "alerting": true});
+    serve(
+        api,
+        on("GET", &format!("/rules/{id}/deployment")),
+        answer(200, state),
+        1,
+    )
+    .await;
+    serve(
+        api,
+        on("POST", ":verifyRuleText"),
+        answer(200, json!({"success": true})),
+        1,
+    )
+    .await;
+    serve(api, on("PATCH", &format!("/rules/{id}")), ok(), 1).await;
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Runtime::new().unwrap()
+}
+
+#[test]
+fn an_adoption_that_finds_no_marked_rule_creates_it() {
+    runtime().block_on(async {
+        let api = server().await;
+        // Another rule's marker, and none: not this rule.
+        let held = page(&[(HELD, text(OTHER_UUID)), (TWIN, "rule r {}".to_owned())]);
+        serve(&api, listing(), held, 1).await;
+        creates(&api, 1).await;
+        let done = deploy(&api, &adoption(Operation::Create)).await.unwrap();
+        assert_eq!(done.remote_id.as_deref(), Some(NEW));
+        assert_eq!(events(&done), [named("google_secops_rule_created", NEW)]);
+        assert_eq!(
+            calls(&api).await,
+            [
+                "GET /rules",
+                "POST :verifyRuleText",
+                "POST /rules",
+                format!("PATCH /rules/{NEW}/deployment").as_str()
+            ]
+        );
+        api.verify().await;
+    });
+}
+
+#[test]
+fn an_adoption_updates_the_one_marked_rule_and_records_its_id() {
+    runtime().block_on(async {
+        let api = server().await;
+        let held = page(&[(TWIN, text(OTHER_UUID)), (HELD, text(UUID))]);
+        serve(&api, listing(), held, 1).await;
+        holds(&api, HELD).await;
+        creates(&api, 0).await;
+        let done = deploy(&api, &adoption(Operation::Create)).await.unwrap();
+        assert_eq!(done.remote_id.as_deref(), Some(HELD));
+        assert_eq!(events(&done), [named("google_secops_rule_adopted", HELD)]);
+        assert_eq!(
+            calls(&api).await,
+            [
+                "GET /rules".to_owned(),
+                format!("GET /rules/{HELD}"),
+                format!("GET /rules/{HELD}/deployment"),
+                "POST :verifyRuleText".to_owned(),
+                format!("PATCH /rules/{HELD}"),
+            ]
+        );
+        api.verify().await;
+    });
+}
+
+#[test]
+fn an_adoption_that_disables_disables_the_one_marked_rule() {
+    runtime().block_on(async {
+        let api = server().await;
+        serve(&api, listing(), page(&[(HELD, text(UUID))]), 1).await;
+        let held = json!({"text": text(UUID), "etag": "e1"});
+        serve(
+            &api,
+            on("GET", &format!("/rules/{HELD}")),
+            answer(200, held),
+            1,
+        )
+        .await;
+        let state = json!({"enabled": true, "alerting": true});
+        let deployment = format!("/rules/{HELD}/deployment");
+        serve(&api, on("GET", &deployment), answer(200, state), 1).await;
+        serve(&api, on("PATCH", &deployment), ok(), 1).await;
+        let done = deploy(&api, &adoption(Operation::Disable)).await.unwrap();
+        assert_eq!(done.remote_id.as_deref(), Some(HELD));
+        assert_eq!(events(&done), [named("google_secops_rule_adopted", HELD)]);
+        api.verify().await;
+    });
+}
+
+#[test]
+fn an_adoption_that_deletes_deletes_the_one_marked_rule() {
+    runtime().block_on(async {
+        let api = server().await;
+        serve(&api, listing(), page(&[(HELD, text(UUID))]), 1).await;
+        serve(&api, on("DELETE", &format!("/rules/{HELD}")), ok(), 1).await;
+        let request = adoption(Operation::Delete);
+        let done = with_tenant(&api, "deletion = \"delete\"\n", async |cx, connector| {
+            connector.deploy(cx, &request).await
+        })
+        .await
+        .unwrap();
+        assert_eq!(done.remote_id, None);
+        assert_eq!(events(&done), [named("google_secops_rule_adopted", HELD)]);
+        assert_eq!(
+            calls(&api).await,
+            ["GET /rules".to_owned(), format!("DELETE /rules/{HELD}")]
+        );
+        api.verify().await;
+    });
+}
+
+#[test]
+fn several_marked_rules_fail_the_rule_and_nothing_is_written() {
+    for operation in [Operation::Create, Operation::Disable, Operation::Delete] {
+        runtime().block_on(async {
+            let api = server().await;
+            let held = page(&[
+                (HELD, text(UUID)),
+                (ID, text(OTHER_UUID)),
+                (TWIN, text(UUID)),
+            ]);
+            serve(&api, listing(), held, 1).await;
+            let error = deploy(&api, &adoption(operation)).await.unwrap_err();
+            assert_eq!(error.scope, DeployScope::Rule);
+            assert_eq!(error.failure.code, "google_secops_rule_duplicated");
+            assert_eq!(
+                error.failure.field("ids"),
+                Some(format!("{HELD},{TWIN}").as_str())
+            );
+            assert_eq!(calls(&api).await, ["GET /rules"], "{operation:?}");
+        });
+    }
+}
+
+#[test]
+fn a_disable_or_delete_that_finds_none_is_the_missing_id() {
+    for operation in [Operation::Disable, Operation::Delete] {
+        runtime().block_on(async {
+            let api = server().await;
+            serve(&api, listing(), page(&[(HELD, text(OTHER_UUID))]), 1).await;
+            let error = deploy(&api, &adoption(operation)).await.unwrap_err();
+            assert_eq!(error.failure.code, "external_id_missing", "{operation:?}");
+            assert_eq!(calls(&api).await, ["GET /rules"]);
+        });
+    }
+}
+
+#[test]
+fn a_listing_that_fails_fails_the_rule_and_the_next_rule_meets_the_same_failure() {
+    runtime().block_on(async {
+        let api = server().await;
+        let refused = answer(
+            500,
+            json!({"error": {"status": "INTERNAL", "message": "backend error"}}),
+        );
+        serve(&api, listing(), refused, 1).await;
+        creates(&api, 0).await;
+        let other = DeployRequest::new(OTHER_UUID, Operation::Create, body(OTHER_UUID)).adopting();
+        let (first, second) = with_tenant(&api, "", async |cx, connector| {
+            let first = connector.deploy(cx, &adoption(Operation::Create)).await;
+            let second = connector.deploy(cx, &other).await;
+            (first.unwrap_err(), second.unwrap_err())
+        })
+        .await;
+        for (error, uuid) in [(&first, UUID), (&second, OTHER_UUID)] {
+            assert_eq!(error.scope, DeployScope::Rule);
+            assert_eq!(error.failure.code, "google_secops_rule_lookup_failed");
+            assert_eq!(
+                error.failure.message,
+                format!(
+                    "the lookup of rule {uuid} by its opentide marker failed, so nothing was \
+                     written: the rules of the instance could not be listed (GET rules: HTTP 500 \
+                     INTERNAL: backend error)"
+                )
+            );
+            assert_eq!(error.failure.field("platform"), Some("google_secops"));
+            assert_eq!(error.failure.field("tenant"), Some("secops-eu"));
+        }
+        // Listed once: the failure is kept for the run.
+        assert_eq!(calls(&api).await, ["GET /rules"]);
+        api.verify().await;
+    });
+}
+
+#[test]
+fn a_listing_the_credentials_are_refused_for_stops_the_tenant_and_is_not_kept() {
+    runtime().block_on(async {
+        let api = server().await;
+        let refused = answer(
+            401,
+            json!({"error": {"status": "UNAUTHENTICATED", "message": "no"}}),
+        );
+        serve(&api, listing(), refused, 2).await;
+        let (first, second) = with_tenant(&api, "", async |cx, connector| {
+            let first = connector.deploy(cx, &adoption(Operation::Create)).await;
+            let second = connector.deploy(cx, &adoption(Operation::Create)).await;
+            (first.unwrap_err(), second.unwrap_err())
+        })
+        .await;
+        for error in [&first, &second] {
+            assert_eq!(error.scope, DeployScope::Tenant);
+            assert_ne!(error.failure.code, "google_secops_rule_lookup_failed");
+        }
+        api.verify().await;
+    });
+}
+
+#[test]
+fn a_run_lists_each_tenant_once_for_its_adoptions() {
+    runtime().block_on(async {
+        let api = server().await;
+        // Two runs of two adoptions each: two listings.
+        serve(&api, listing(), page(&[]), 2).await;
+        creates(&api, 4).await;
+        let other = DeployRequest::new(OTHER_UUID, Operation::Create, body(OTHER_UUID)).adopting();
+        for _ in 0..2 {
+            with_tenant(&api, "", async |cx, connector| {
+                connector
+                    .deploy(cx, &adoption(Operation::Create))
+                    .await
+                    .unwrap();
+                connector.deploy(cx, &other).await.unwrap();
+            })
+            .await;
+        }
+        let listed = calls(&api)
+            .await
+            .iter()
+            .filter(|call| *call == "GET /rules")
+            .count();
+        assert_eq!(listed, 2);
+        api.verify().await;
+    });
+}
+
+#[test]
+fn a_request_that_does_not_adopt_is_sent_without_a_lookup() {
+    runtime().block_on(async {
+        let api = server().await;
+        serve(&api, listing(), page(&[]), 0).await;
+        creates(&api, 1).await;
+        let create = DeployRequest::new(String::new(), Operation::Create, body(UUID));
+        let done = deploy(&api, &create).await.unwrap();
+        assert_eq!(done.remote_id.as_deref(), Some(NEW));
+        api.verify().await;
+        let api = server().await;
+        serve(&api, listing(), page(&[]), 0).await;
+        holds(&api, ID).await;
+        let update = DeployRequest::new(ID, Operation::Update, body(UUID));
+        let done = deploy(&api, &update).await.unwrap();
+        assert_eq!(done.remote_id.as_deref(), Some(ID));
+        assert!(done.events.is_empty(), "{done:?}");
+        api.verify().await;
+    });
+}
+
+/// The recorded rule `ID` answers `NOT_FOUND` to its read.
+async fn lost(api: &MockServer) {
+    serve(api, on("GET", &format!("/rules/{ID}")), not_found(), 1).await;
+    serve(
+        api,
+        on("GET", &format!("/rules/{ID}/deployment")),
+        not_found(),
+        ..,
+    )
+    .await;
+}
+
+/// An update of the recorded rule `ID`, naming the rule's UUID as
+/// `opentide deploy` does, so the seam looks a lost rule up (row 3b).
+fn marked_update(bound: &[&str]) -> DeployRequest {
+    DeployRequest::new(ID, Operation::Update, body(UUID))
+        .marked(UUID, bound.iter().map(|id| (*id).to_owned()).collect())
+}
+
+#[test]
+fn a_recorded_rule_the_instance_lost_adopts_the_rule_that_carries_its_marker() {
+    runtime().block_on(async {
+        let api = server().await;
+        lost(&api).await;
+        // The lost id itself, still listed, is not the rule found.
+        let held = page(&[(ID, text(UUID)), (HELD, text(UUID))]);
+        serve(&api, listing(), held, 1).await;
+        holds(&api, HELD).await;
+        creates(&api, 0).await;
+        let done = deploy(&api, &marked_update(&[])).await.unwrap();
+        assert_eq!(done.remote_id.as_deref(), Some(HELD));
+        assert_eq!(events(&done), [named("google_secops_rule_adopted", HELD)]);
+        assert_eq!(warnings(&done), []);
+        api.verify().await;
+    });
+}
+
+#[test]
+fn a_recorded_rule_the_instance_lost_with_none_marked_is_created_again() {
+    runtime().block_on(async {
+        let api = server().await;
+        lost(&api).await;
+        serve(&api, listing(), page(&[(ID, text(UUID))]), 1).await;
+        creates(&api, 1).await;
+        let done = deploy(&api, &marked_update(&[])).await.unwrap();
+        assert_eq!(done.remote_id.as_deref(), Some(NEW));
+        assert_eq!(events(&done), [named("google_secops_rule_created", NEW)]);
+        // The command line notes the row `recreated: missing on tenant`.
+        assert_eq!(warnings(&done), []);
+        api.verify().await;
+    });
+}
+
+#[test]
+fn a_recorded_rule_the_instance_lost_with_its_marked_rule_bound_elsewhere_is_created_again() {
+    runtime().block_on(async {
+        let api = server().await;
+        lost(&api).await;
+        serve(&api, listing(), page(&[(HELD, text(UUID))]), 1).await;
+        creates(&api, 1).await;
+        let done = deploy(&api, &marked_update(&[HELD])).await.unwrap();
+        assert_eq!(done.remote_id.as_deref(), Some(NEW));
+        assert_eq!(events(&done), [named("google_secops_rule_created", NEW)]);
+        api.verify().await;
+    });
+}
+
+#[test]
+fn a_recorded_rule_the_instance_lost_with_several_marked_fails_the_rule() {
+    runtime().block_on(async {
+        let api = server().await;
+        lost(&api).await;
+        let held = page(&[(HELD, text(UUID)), (TWIN, text(UUID))]);
+        serve(&api, listing(), held, 1).await;
+        creates(&api, 0).await;
+        let error = deploy(&api, &marked_update(&[])).await.unwrap_err();
+        assert_eq!(error.failure.code, "google_secops_rule_duplicated");
+        assert_eq!(
+            error.failure.message,
+            format!(
+                "2 Google SecOps rules on this tenant carry the opentide marker of rule \
+                 {UUID}: {HELD}, {TWIN}. Nothing was written. Delete all but one of them, or \
+                 all of them, and deploy again."
+            )
+        );
+        api.verify().await;
+    });
+}
+
+#[test]
+fn a_recorded_rule_the_instance_lost_with_a_failed_listing_fails_the_rule() {
+    runtime().block_on(async {
+        let api = server().await;
+        lost(&api).await;
+        let refused = answer(
+            500,
+            json!({"error": {"status": "INTERNAL", "message": "backend error"}}),
+        );
+        serve(&api, listing(), refused, 1).await;
+        creates(&api, 0).await;
+        let error = deploy(&api, &marked_update(&[])).await.unwrap_err();
+        assert_eq!(error.failure.code, "google_secops_rule_lookup_failed");
+        api.verify().await;
+    });
+}
+
+#[test]
+fn a_rule_adopted_in_place_of_a_lost_one_and_lost_too_fails_the_rule() {
+    runtime().block_on(async {
+        let api = server().await;
+        lost(&api).await;
+        serve(&api, listing(), page(&[(HELD, text(UUID))]), 1).await;
+        serve(&api, on("GET", &format!("/rules/{HELD}")), not_found(), 1).await;
+        serve(
+            &api,
+            on("GET", &format!("/rules/{HELD}/deployment")),
+            not_found(),
+            ..,
+        )
+        .await;
+        creates(&api, 0).await;
+        let error = deploy(&api, &marked_update(&[])).await.unwrap_err();
+        // Neither lost id is the rule's, and nothing is created.
+        assert_eq!(error.failure.code, "google_secops_rule_lookup_failed");
+        api.verify().await;
+    });
+}
+
+#[test]
+fn a_disabled_rule_the_instance_lost_with_none_marked_is_forgotten() {
+    runtime().block_on(async {
+        let api = server().await;
+        lost(&api).await;
+        serve(&api, listing(), page(&[]), 1).await;
+        creates(&api, 0).await;
+        let disable =
+            DeployRequest::new(ID, Operation::Disable, body(UUID)).marked(UUID, Vec::new());
+        let done = deploy(&api, &disable).await.unwrap();
+        // The binding is forgotten (`id_change` is the crate's own).
+        assert!(
+            format!("{done:?}").contains("id_change: Some(Forget)"),
+            "{done:?}"
+        );
+        assert_eq!(
+            warnings(&done),
+            [(
+                "google_secops_rule_missing",
+                "the recorded rule no longer exists on the instance"
+            )]
+        );
+        api.verify().await;
+    });
+}
+
+#[test]
+fn a_lost_rule_whose_text_carries_no_marker_is_created_again_without_a_lookup() {
+    runtime().block_on(async {
+        let api = server().await;
+        lost(&api).await;
+        serve(&api, listing(), page(&[]), 0).await;
+        creates(&api, 1).await;
+        let plain =
+            serde_json::to_vec(&json!({"text": "rule r {\n  condition:\n    $e\n}\n"})).unwrap();
+        // No UUID named (the SDK's request): created again here, as before.
+        let update = DeployRequest::new(ID, Operation::Update, plain);
+        let done = deploy(&api, &update).await.unwrap();
+        assert_eq!(done.remote_id.as_deref(), Some(NEW));
+        assert_eq!(
+            warnings(&done),
+            [(
+                "google_secops_rule_recreated",
+                "the recorded rule no longer exists on the instance; creating it again"
+            )]
+        );
+        api.verify().await;
+    });
+}
