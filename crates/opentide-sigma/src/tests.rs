@@ -326,7 +326,7 @@ fn harfanglab_accepts_its_version_modifier() {
     for (key, value) in [
         ("AgentVersion|gte|version", "'3.2.1'"),
         ("AgentVersion|version|lt", "3.2.1"),
-        ("AgentVersion|version", "'24.12'"),
+        ("AgentVersion|version|gt", "'24.12'"),
         ("AgentVersion|lte|version", "3"),
         // A float, which is not `sigma_comparison_decimal` beside `version`.
         ("AgentVersion|gte|version", "3.2"),

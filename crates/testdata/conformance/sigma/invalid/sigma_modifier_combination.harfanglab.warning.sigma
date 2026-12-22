@@ -1,0 +1,8 @@
+title: A value under version that is not a version
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+        AgentVersion|gte|version: latest
+    condition: selection

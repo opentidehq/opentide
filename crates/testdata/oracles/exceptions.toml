@@ -348,6 +348,12 @@ reason = "HarfangLab's tenant refuses a decimal with a comparison modifier (#422
 paths = ["crates/testdata/conformance/sigma/invalid/sigma_comparison_decimal.harfanglab.sigma"]
 
 [[sigma]]
+id = "sigma-harfanglab-misused-version"
+check = "pysigma_stricter"
+reason = "A value beside HarfangLab's `version` and a comparison that is not a version (`latest`) is a warning under the harfanglab dialect (sigma_modifier_combination, #4303) until HarfangLab documents what its tenant refuses; pySigma, which has no `version` modifier, refuses the rule (SigmaModifierError). Under the standard dialect both refuse it."
+paths = ["crates/testdata/conformance/sigma/invalid/sigma_modifier_combination.harfanglab.warning.sigma"]
+
+[[sigma]]
 id = "sigma-harfanglab-upper-case-keywords"
 check = "pysigma_stricter"
 reason = "HarfangLab's tenant reads an upper-case `AND` or `OR` between two operands as a keyword (#4206), so the harfanglab dialect reports nothing; pySigma, whose keywords are lower case, refuses the condition (SigmaConditionError). Under the standard dialect both refuse it."

@@ -455,6 +455,31 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
             "`all` joins two or more values: this field has one".to_owned(),
         );
     }
+    // HarfangLab's `version` compares: `lt`, `lte`, `gt` or `gte` goes with it, and nothing else
+    // does (#4303). Warnings until HarfangLab documents what its tenant refuses.
+    let version = (ctx.dialect == Dialect::HarfangLab)
+        .then(|| first("version"))
+        .flatten();
+    if let Some(at) = version {
+        if comparisons.is_empty() {
+            sink.warning(
+                code,
+                mods[at].1,
+                "`version` compares versions: put `lt`, `lte`, `gt` or `gte` with it".to_owned(),
+            );
+        }
+        for (name, span) in mods
+            .iter()
+            .filter(|(m, _)| !matches!(*m, "version" | "lt" | "lte" | "gt" | "gte"))
+        {
+            sink.warning(
+                code,
+                *span,
+                format!("`{name}` beside `version`, which compares versions: only `lt`, `lte`, `gt` or `gte` goes with it"),
+            );
+        }
+    }
+    let compares_versions = version.is_some() && !comparisons.is_empty();
     // The values.
     // HarfangLab's `version` compares version strings (`3.2.1`), not numbers (#4201).
     let numeric = any_of(&[
@@ -476,6 +501,18 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
                     "a comparison takes a number (unquoted), not {}",
                     s.ty.name()
                 ),
+            );
+        }
+        if compares_versions && !is_version(s) {
+            let what = if s.ty == Type::Str {
+                format!("`{}`", s.text)
+            } else {
+                s.ty.name().to_owned()
+            };
+            sink.warning(
+                code,
+                s.span,
+                format!("`version` compares versions, digits separated by dots such as `3.2.1`: {what} is not one"),
             );
         }
         // `3.2` beside `version` is a version, not a decimal.
@@ -515,6 +552,20 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
                 );
             }
         }
+    }
+}
+
+/// Whether a value beside HarfangLab's `version` is a version: a number (`3`, `3.2`) or a string
+/// of digits separated by dots (`3.2.1`). Whether the tenant takes a suffix (`3.2.1-rc1`) is not
+/// documented, so one is not a version here (#4303).
+fn is_version(value: &Scalar) -> bool {
+    match value.ty {
+        Type::Int | Type::Float => true,
+        Type::Str => value
+            .text
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())),
+        Type::Null | Type::Bool | Type::Timestamp | Type::Duration => false,
     }
 }
 
@@ -1023,6 +1074,102 @@ mod tests {
                     "{value}: {codes_found:?}"
                 );
             }
+        }
+    }
+
+    /// HarfangLab's `version` with a comparison and a version passes; without a comparison,
+    /// beside another modifier, or on a value that is not a version, it is a warning (#4303).
+    #[test]
+    fn harfanglab_warns_on_a_misused_version() {
+        let combination = |dialect: Dialect, chain: &str, value: &str| -> Vec<(Severity, String)> {
+            let source = format!(
+                "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    AgentVersion|{chain}: {value}\n  condition: selection\n"
+            );
+            findings(&source, dialect)
+                .into_iter()
+                .filter(|f| f.code == codes::SIGMA_MODIFIER_COMBINATION)
+                .map(|f| (f.severity, f.message))
+                .collect()
+        };
+        let warning = |message: &str| (Severity::Warning, message.to_owned());
+        // A comparison and a version: a number, or digits separated by dots.
+        for comparison in ["lt", "lte", "gt", "gte"] {
+            for chain in [
+                format!("{comparison}|version"),
+                format!("version|{comparison}"),
+            ] {
+                for value in [
+                    "3",
+                    "3.2",
+                    "3.2.1",
+                    "'3.2.1'",
+                    "\"10.0.19045\"",
+                    "[3, '4.1.2']",
+                ] {
+                    assert_eq!(
+                        combination(Dialect::HarfangLab, &chain, value),
+                        [],
+                        "{chain}: {value}"
+                    );
+                }
+            }
+        }
+        // A value that is not a version.
+        for (value, what) in [
+            ("latest", "`latest`"),
+            ("''", "``"),
+            ("3.2.1-rc1", "`3.2.1-rc1`"),
+            ("'3..2'", "`3..2`"),
+            ("'.3'", "`.3`"),
+            ("'3.'", "`3.`"),
+            ("'v3.2'", "`v3.2`"),
+            ("true", "a boolean"),
+            ("null", "null"),
+            ("2024-01-01", "a date"),
+        ] {
+            assert_eq!(
+                combination(Dialect::HarfangLab, "gte|version", value),
+                [warning(&format!(
+                    "`version` compares versions, digits separated by dots such as `3.2.1`: {what} is not one"
+                ))],
+                "{value}"
+            );
+        }
+        // `version` without a comparison, and beside a modifier that is not one; the value of
+        // such a key is not checked as a version.
+        let alone = "`version` compares versions: put `lt`, `lte`, `gt` or `gte` with it";
+        assert_eq!(
+            combination(Dialect::HarfangLab, "version", "3.2"),
+            [warning(alone)]
+        );
+        assert_eq!(
+            combination(Dialect::HarfangLab, "version", "latest"),
+            [warning(alone)]
+        );
+        for (chain, value, other) in [
+            ("contains|version", "'abc'", "contains"),
+            ("version|startswith", "'3.'", "startswith"),
+            ("re|version", "'3\\.2'", "re"),
+            ("exists|version", "true", "exists"),
+        ] {
+            assert_eq!(
+                combination(Dialect::HarfangLab, chain, value),
+                [
+                    warning(alone),
+                    warning(&format!(
+                        "`{other}` beside `version`, which compares versions: only `lt`, `lte`, `gt` or `gte` goes with it"
+                    )),
+                ],
+                "{chain}"
+            );
+        }
+        // The standard dialect has no `version`: it is an unknown modifier there, nothing more.
+        for chain in ["version", "gte|version", "contains|version"] {
+            assert_eq!(
+                combination(Dialect::Standard, chain, "latest"),
+                [],
+                "{chain}"
+            );
         }
     }
 
