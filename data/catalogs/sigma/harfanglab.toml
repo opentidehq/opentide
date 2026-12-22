@@ -3,8 +3,10 @@
 # coretide: EUPL-1.2 (HarfangLab's in-console documentation, transcribed); see NOTICE.
 
 # HarfangLab's closed catalogue: products, categories per product, fields per
-# (product, category) and the modifiers its engine accepts. Descriptions of fields and
-# modifiers are HarfangLab's (transcribed in coretide); summaries are written here.
+# (product, category), the field families many categories share and the modifiers its
+# engine accepts. Descriptions of fields and modifiers are HarfangLab's (transcribed in
+# coretide); summaries are written here. HarfangLab 6.3's additions come from
+# scripts/engine/harfanglab_sigma_6_3.toml, which says what each table means.
 
 [[products]]
 name = "windows"
@@ -25,276 +27,377 @@ common = []
 product = "windows"
 name = "process_creation"
 summary = "A process was created."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "network_connection"
 summary = "A network connection was opened."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "network_dpi"
 summary = "Network traffic seen by deep packet inspection."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "network_close"
 summary = "A network connection was closed."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "driver_load"
 summary = "A driver was loaded."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "library_event"
 summary = "A library was loaded into a process."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "remote_thread"
 summary = "A process created a thread in another process."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "injected_thread"
 summary = "A thread that runs injected code was detected."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "raw_device_access"
 summary = "A process opened a device for raw access."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "process_access"
 summary = "A process opened another process."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "process_duplicate_handle"
 summary = "A process duplicated a handle of another process."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "process_tampered"
 summary = "A process image was tampered with."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "etwti_ntallocatevirtualmemory"
 summary = "ETW Threat Intelligence: memory was allocated in a process."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "registry_event"
 summary = "A registry key or value was changed."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "named_pipe_creation"
 summary = "A named pipe was created."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "named_pipe_connection"
 summary = "A process connected to a named pipe."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "file_create"
 summary = "A file was created."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "file_read"
 summary = "A file was read."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "file_write"
 summary = "A file was written."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "file_rename"
 summary = "A file was renamed."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "file_remove"
 summary = "A file was removed."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "file_shadowcopy"
 summary = "A file was read from a volume shadow copy."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "file_download"
 summary = "A file was downloaded."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "powershell_event"
 summary = "A PowerShell script or command ran."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "url_request"
 summary = "A URL was requested."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "login_event"
 summary = "A user logged in."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "logout_event"
 summary = "A user logged out."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "dns_query"
 summary = "A DNS name was queried."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "user"
 summary = "A user account of the host."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "group"
 summary = "A user group of the host."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "amsi_scan"
 summary = "A buffer was scanned through AMSI."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "service"
 summary = "A Windows service."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "scheduled_task"
 summary = "A scheduled task."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "eventlog"
 summary = "A Windows event log record."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "win32k_getasynckeystate"
 summary = "A process called GetAsyncKeyState."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "win32k_registerrawinputdevices"
 summary = "A process registered a raw input device."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "windows"
 name = "win32k_setwindowshookex"
 summary = "A process installed a window hook."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
+
+[[categories]]
+product = "windows"
+name = "file_written_executable"
+summary = "An executable file was written."
+
+[[categories]]
+product = "windows"
+name = "file_written_pdf"
+summary = "A PDF file was written."
+
+[[categories]]
+product = "windows"
+name = "ldap_request"
+summary = "An LDAP request was made."
+
+[[categories]]
+product = "windows"
+name = "msi_installation"
+summary = "An MSI package was installed."
+
+[[categories]]
+product = "windows"
+name = "primary_token_change"
+summary = "The primary token of a process was changed."
+
+[[categories]]
+product = "windows"
+name = "volume_shadow_copy"
+summary = "A volume shadow copy operation."
+
+[[categories]]
+product = "windows"
+name = "wmi_event"
+summary = "A WMI event."
+
+[[categories]]
+product = "windows"
+name = "filesystem_event"
+summary = "A file system operation."
+documented = false
 
 [[categories]]
 product = "linux"
 name = "process_creation"
 summary = "A process was created."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "linux"
 name = "process_ptrace"
 summary = "A process used ptrace on another one."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "linux"
 name = "bpf_event"
 summary = "A BPF program was loaded or a BPF operation was made."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "linux"
 name = "library_event"
 summary = "A library was loaded into a process."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "linux"
 name = "filesystem_event"
 summary = "A file system operation."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "linux"
 name = "network_connection"
 summary = "A network connection was opened."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "linux"
 name = "network_listen"
 summary = "A process started listening on a port."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "linux"
 name = "network_rawsocket"
 summary = "A process opened a raw socket."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "linux"
 name = "login_event"
 summary = "A user logged in."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "linux"
 name = "logout_event"
 summary = "A user logged out."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "linux"
 name = "url_request"
 summary = "A URL was requested."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "linux"
 name = "dns_query"
 summary = "A DNS name was queried."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
+
+[[categories]]
+product = "linux"
+name = "driver_load"
+summary = "A driver was loaded."
 
 [[categories]]
 product = "macos"
 name = "process_creation"
 summary = "A process was created."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "macos"
 name = "library_event"
 summary = "A library was loaded into a process."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "macos"
 name = "filesystem_event"
 summary = "A file system operation."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "macos"
 name = "network_connection"
 summary = "A network connection was opened."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "macos"
 name = "login_event"
 summary = "A user logged in."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[categories]]
 product = "macos"
 name = "logout_event"
 summary = "A user logged out."
+field_sets = ["process", "process_parent", "process_grandparent", "session", "agent"]
 
 [[fields]]
 product = "windows"
@@ -523,6 +626,24 @@ product = "windows"
 category = "process_creation"
 name = "AuthentihashSha256"
 summary = "SHA256 of the authenticode-signed data of the process image"
+
+[[fields]]
+product = "windows"
+category = "process_creation"
+name = "Protection"
+summary = "Documented by HarfangLab 6.3; its description is not transcribed yet."
+
+[[fields]]
+product = "windows"
+category = "process_creation"
+name = "ServiceName"
+summary = "Documented by HarfangLab 6.3; its description is not transcribed yet."
+
+[[fields]]
+product = "windows"
+category = "process_creation"
+name = "SignatureDetails"
+summary = "Documented by HarfangLab 6.3; its description is not transcribed yet."
 
 [[fields]]
 product = "windows"
@@ -3880,6 +4001,18 @@ summary = "Name of the memfd used to execute the process filelessly"
 
 [[fields]]
 product = "linux"
+category = "process_creation"
+name = "Stdin"
+summary = "Documented by HarfangLab 6.3; its description is not transcribed yet."
+
+[[fields]]
+product = "linux"
+category = "process_creation"
+name = "Stdout"
+summary = "Documented by HarfangLab 6.3; its description is not transcribed yet."
+
+[[fields]]
+product = "linux"
 category = "process_ptrace"
 name = "SourceImage"
 summary = "Path of the process calling ptrace"
@@ -4735,6 +4868,31 @@ product = "macos"
 category = "logout_event"
 name = "SourceAddress"
 summary = "IP address of the machine from which the logout was performed"
+
+[[field_sets]]
+name = "process"
+summary = "The process an event comes from (`Process*`)."
+prefixes = ["Process"]
+
+[[field_sets]]
+name = "process_parent"
+summary = "The parent of the process an event comes from (`ProcessParent*`)."
+prefixes = ["ProcessParent"]
+
+[[field_sets]]
+name = "process_grandparent"
+summary = "The grandparent of the process an event comes from (`ProcessGrandparent*`)."
+prefixes = ["ProcessGrandparent"]
+
+[[field_sets]]
+name = "session"
+summary = "The logon session of an event (`Session*`)."
+prefixes = ["Session"]
+
+[[field_sets]]
+name = "agent"
+summary = "The HarfangLab agent that reported an event (`Agent*`)."
+prefixes = ["Agent"]
 
 [[modifiers]]
 name = "all"

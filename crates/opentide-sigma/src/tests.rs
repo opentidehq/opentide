@@ -248,6 +248,66 @@ fn a_dialect_sets_the_severity_of_an_unknown_field() {
     );
 }
 
+/// HarfangLab's field families are fields of a category that lists its own, a field 6.3 added
+/// is known, and a category 6.3 added judges no field (#4197, #4198, #4199).
+#[test]
+fn harfanglab_judges_fields_by_its_6_3_catalogue() {
+    let code = codes::SIGMA_UNKNOWN_FIELD;
+    let rule = |category: &str, field: &str| {
+        format!(
+            "title: t\nlogsource:\n  category: {category}\n  product: windows\ndetection:\n  selection:\n    {field}: x\n  condition: selection\n"
+        )
+    };
+    for field in [
+        "ProcessParentImage",
+        "ProcessGrandparentCommandLine",
+        "ProcessImage",
+        "SessionId",
+        "AgentVersion",
+        "SignatureDetails",
+    ] {
+        assert_eq!(
+            severity_of(&rule("process_creation", field), Dialect::HarfangLab, code),
+            None,
+            "{field}"
+        );
+    }
+    assert_eq!(
+        severity_of(
+            &rule("network_connection", "AgentHostname"),
+            Dialect::HarfangLab,
+            code
+        ),
+        None
+    );
+    // Outside a family and the category's list, a field is still reported.
+    assert_eq!(
+        severity_of(
+            &rule("process_creation", "ParentAgent"),
+            Dialect::HarfangLab,
+            code
+        ),
+        Some(Severity::Warning)
+    );
+    // The standard taxonomy knows no families.
+    assert_eq!(
+        severity_of(
+            &rule("process_creation", "AgentVersion"),
+            Dialect::Standard,
+            code
+        ),
+        Some(Severity::Hint)
+    );
+    // A category added from 6.3's documentation lists no field yet: none is judged, and the
+    // log source is known.
+    let added = rule("wmi_event", "Anything");
+    assert_eq!(severity_of(&added, Dialect::HarfangLab, code), None);
+    assert_eq!(
+        severity_of(&added, Dialect::HarfangLab, codes::SIGMA_UNKNOWN_LOGSOURCE),
+        None
+    );
+}
+
 /// A tag with no namespace is an error pySigma refuses, and a warning under HarfangLab, whose
 /// model takes free-form tags (`ransomware`).
 #[test]

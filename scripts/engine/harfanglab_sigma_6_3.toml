@@ -1,0 +1,136 @@
+# HarfangLab 6.3's additions to the Sigma catalogue, kept by hand.
+#
+# `scripts/engine/sync_sigma_catalog.py` merges this file into `data/catalogs/sigma/harfanglab.toml`
+# after coretide's catalogue (opentidehq/coretide is archived, so what HarfangLab added since is
+# kept here). Only facts with a source go here: HarfangLab 6.3.25's documentation or the Sigma rules
+# HarfangLab ships, as the issues of epic #4227 report them. Summaries are written for this
+# repository; a field whose description has not been transcribed says so.
+#
+# - `[[categories]]`: a (product, category) coretide lacks. `documented = false` marks a category
+#   HarfangLab's stock rules use but its documentation does not list (#4200). A category with no
+#   `[[fields]]` here is open: no field of a rule on it is judged.
+# - `[[fields]]`: a field of a (product, category), from coretide or from this file.
+# - `[[field_sets]]`: a family of fields shared by many categories (#4198). `prefixes` accepts every
+#   field whose name starts with one of them, until the members are listed as `[[set_fields]]`;
+#   `categories` names the (product, category) pairs it is attached to, as "product/category", or
+#   "*" for every category that lists its fields. Run the generator after editing.
+
+# --- #4197: event categories HarfangLab 6.3 documents ----------------------------------------
+# Still missing: the 11 ETW Threat Intelligence call categories (their names need the 6.3 docs).
+
+[[categories]]
+product = "windows"
+name = "file_written_executable"
+summary = "An executable file was written."
+
+[[categories]]
+product = "windows"
+name = "file_written_pdf"
+summary = "A PDF file was written."
+
+[[categories]]
+product = "windows"
+name = "ldap_request"
+summary = "An LDAP request was made."
+
+[[categories]]
+product = "windows"
+name = "msi_installation"
+summary = "An MSI package was installed."
+
+[[categories]]
+product = "windows"
+name = "primary_token_change"
+summary = "The primary token of a process was changed."
+
+[[categories]]
+product = "windows"
+name = "volume_shadow_copy"
+summary = "A volume shadow copy operation."
+
+[[categories]]
+product = "windows"
+name = "wmi_event"
+summary = "A WMI event."
+
+[[categories]]
+product = "linux"
+name = "driver_load"
+summary = "A driver was loaded."
+
+# --- #4200: categories HarfangLab's stock rules use, undocumented --------------------------------
+# Still missing: the other stock-rule categories (91 rules use 20), and the product of
+# `filesystem_create`.
+
+[[categories]]
+product = "windows"
+name = "filesystem_event"
+summary = "A file system operation."
+documented = false
+
+# --- #4199: documented fields coretide lacks ---------------------------------------------------
+# Still missing: the WSL fields of process creation and the rest of the 28.
+
+[[fields]]
+product = "windows"
+category = "process_creation"
+name = "Protection"
+summary = "Documented by HarfangLab 6.3; its description is not transcribed yet."
+
+[[fields]]
+product = "windows"
+category = "process_creation"
+name = "ServiceName"
+summary = "Documented by HarfangLab 6.3; its description is not transcribed yet."
+
+[[fields]]
+product = "windows"
+category = "process_creation"
+name = "SignatureDetails"
+summary = "Documented by HarfangLab 6.3; its description is not transcribed yet."
+
+[[fields]]
+product = "linux"
+category = "process_creation"
+name = "Stdin"
+summary = "Documented by HarfangLab 6.3; its description is not transcribed yet."
+
+[[fields]]
+product = "linux"
+category = "process_creation"
+name = "Stdout"
+summary = "Documented by HarfangLab 6.3; its description is not transcribed yet."
+
+# --- #4198: field families valid on most events ------------------------------------------------
+# Attached to every category that lists its fields until the 6.3 docs say which; their members
+# are not listed yet, so each accepts its prefix.
+
+[[field_sets]]
+name = "process"
+summary = "The process an event comes from (`Process*`)."
+prefixes = ["Process"]
+categories = ["*"]
+
+[[field_sets]]
+name = "process_parent"
+summary = "The parent of the process an event comes from (`ProcessParent*`)."
+prefixes = ["ProcessParent"]
+categories = ["*"]
+
+[[field_sets]]
+name = "process_grandparent"
+summary = "The grandparent of the process an event comes from (`ProcessGrandparent*`)."
+prefixes = ["ProcessGrandparent"]
+categories = ["*"]
+
+[[field_sets]]
+name = "session"
+summary = "The logon session of an event (`Session*`)."
+prefixes = ["Session"]
+categories = ["*"]
+
+[[field_sets]]
+name = "agent"
+summary = "The HarfangLab agent that reported an event (`Agent*`)."
+prefixes = ["Agent"]
+categories = ["*"]
