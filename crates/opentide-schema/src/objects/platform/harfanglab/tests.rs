@@ -106,3 +106,68 @@ fn garde_and_the_rule_name_check_hold_a_block_built_in_memory() {
     assert_eq!(super::rule_name("Condition", Some(&both)), None);
     assert_eq!(super::rule_name("Condition", None), None);
 }
+
+/// #4220: a selection's `value` takes `null` (a field that is empty or absent, however YAML
+/// spells it) and a list of strings, numbers and `null`; a boolean, a list or a mapping inside a
+/// list is refused.
+#[test]
+fn a_selection_value_takes_null_and_lists_of_numbers_and_null() {
+    use super::{Null, SelectionItem, SelectionValue};
+    let value_of = |value: &str| {
+        let selection = format!("  - name: s\n    field: EventID\n    value: {value}\n");
+        let (built, errors) = conversion_errors(&sigma_block(&selection, "s"));
+        (built.map(|block| block.selections[0].value.clone()), errors)
+    };
+    for spelling in ["null", "~", "Null", ""] {
+        let (value, errors) = value_of(spelling);
+        assert!(errors.is_empty(), "{spelling:?}: {errors:?}");
+        assert_eq!(value, Some(SelectionValue::Null(Null)), "{spelling:?}");
+    }
+    let (value, errors) = value_of("[4624, x, '7', 1.5, null, -3]");
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        value,
+        Some(SelectionValue::List(vec![
+            SelectionItem::Int(4624),
+            SelectionItem::Text("x".into()),
+            SelectionItem::Text("7".into()),
+            SelectionItem::Float(1.5),
+            SelectionItem::Null(Null),
+            SelectionItem::Int(-3),
+        ]))
+    );
+    // The scalars stay what they were.
+    assert_eq!(value_of("3").0, Some(SelectionValue::Int(3)));
+    assert_eq!(value_of("2.5").0, Some(SelectionValue::Float(2.5)));
+    assert_eq!(value_of("true").0, Some(SelectionValue::Bool(true)));
+    assert_eq!(value_of("x").0, Some(SelectionValue::Text("x".into())));
+    for refused in ["[true]", "[[a]]", "[{a: b}]", "{a: b}"] {
+        let (value, errors) = value_of(refused);
+        assert_eq!(value, None, "{refused}");
+        assert!(!errors.is_empty(), "{refused}");
+    }
+    // serde reads and writes the same values (a block built in memory, the SDK's dump).
+    let json = serde_json::json!(["a", 1, 1.5, null]);
+    let read: SelectionValue = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), json);
+    let null: SelectionValue = serde_json::from_value(serde_json::Value::Null).unwrap();
+    assert_eq!(null, SelectionValue::Null(Null));
+    assert_eq!(
+        serde_json::to_value(&null).unwrap(),
+        serde_json::Value::Null
+    );
+    assert!(serde_json::from_value::<Null>(serde_json::json!(0)).is_err());
+    assert!(serde_json::from_value::<SelectionValue>(serde_json::json!([true])).is_err());
+}
+
+/// The JSON Schema of a selection's value names `null` and the list's item types.
+#[test]
+fn the_selection_values_schema_names_null_and_the_list_items() {
+    let schema = schemars::schema_for!(super::SelectionValue);
+    let text = serde_json::to_string(&schema).unwrap();
+    assert!(text.contains(r#"{"type":"null"}"#), "{text}");
+    let item = serde_json::to_string(&schemars::schema_for!(super::SelectionItem)).unwrap();
+    for ty in ["string", "integer", "number", "null"] {
+        assert!(item.contains(&format!(r#""type":"{ty}""#)), "{ty}: {item}");
+    }
+}

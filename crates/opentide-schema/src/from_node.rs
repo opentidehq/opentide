@@ -882,6 +882,8 @@ pub enum Shape {
     Number,
     /// `true` or `false`.
     Boolean,
+    /// `null`.
+    Null,
     /// A list of the inner shape.
     List(Box<Shape>),
     /// A mapping (a model, or a `dict`).
@@ -899,6 +901,7 @@ impl Shape {
             Self::Integer => matches!(value, Value::Int(_)),
             Self::Number => matches!(value, Value::Int(_) | Value::Float(_)),
             Self::Boolean => matches!(value, Value::Bool(_)),
+            Self::Null => matches!(value, Value::Null),
             Self::List(_) => matches!(value, Value::Seq(_)),
             Self::Mapping => matches!(value, Value::Map(_)),
             Self::OneOf(shapes) => shapes.iter().any(|shape| shape.fits(value)),
@@ -914,6 +917,7 @@ impl Shape {
             Self::Integer => ("integer", "integers"),
             Self::Number => ("number", "numbers"),
             Self::Boolean => ("boolean", "booleans"),
+            Self::Null => ("null", "nulls"),
             Self::Mapping => ("mapping", "mappings"),
             Self::List(inner) => {
                 let list = if plural { "lists" } else { "list" };
@@ -1447,5 +1451,14 @@ mod tests {
         assert!(Shape::Number.fits(&Value::Int(1)));
         assert!(!Shape::String.fits(&Value::Int(1)));
         assert!(Shape::OneOf(vec![Shape::Boolean, Shape::Mapping]).fits(&Value::Bool(true)));
+        // #4220: `null` is a shape of its own, which nothing else is.
+        assert!(Shape::Null.fits(&Value::Null));
+        assert!(!Shape::Null.fits(&Value::Bool(false)));
+        assert!(!Shape::String.fits(&Value::Null));
+        assert_eq!(Shape::Null.noun(false), "null");
+        assert_eq!(
+            Shape::List(Box::new(Shape::Null)).noun(false),
+            "list of nulls"
+        );
     }
 }

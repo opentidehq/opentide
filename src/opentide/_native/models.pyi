@@ -7702,9 +7702,10 @@ class HarfangLabSigmaSelection:
         Selection name used by `condition`.
         """
     @property
-    def value(self, /) -> str | list[str] | bool | int | float:
+    def value(self, /) -> str | list[str | int | float | None] | bool | int | float | None:
         """
-        Match value. A list is a Sigma list.
+        Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers
+        and `null`.
         """
 
 @final

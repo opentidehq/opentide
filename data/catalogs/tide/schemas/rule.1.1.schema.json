@@ -4803,7 +4803,8 @@
         },
         "value": {
           "$ref": "#/$defs/SelectionValue",
-          "description": "Match value. A list is a Sigma list."
+          "description": "Match value: a string, a number, a boolean, null, or a Sigma list of strings, numbers and null.",
+          "markdownDescription": "Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers\nand `null`."
         }
       },
       "required": [
@@ -5610,6 +5611,23 @@
       "description": "A savedsearches.conf value in a Splunk block's advanced table: str | int | float | bool, or null. Splunk stores every value as text, so a list or a table has no meaning there.",
       "markdownDescription": "A `savedsearches.conf` value in a Splunk block's `advanced` table:\n`str | int | float | bool`, or `null`. Splunk stores every value as text,\nso a list or a table has no meaning there."
     },
+    "SelectionItem": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "format": "int64",
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "SelectionValue": {
       "anyOf": [
         {
@@ -5617,7 +5635,7 @@
         },
         {
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/SelectionItem"
           },
           "type": "array"
         },
@@ -5630,10 +5648,13 @@
         },
         {
           "type": "number"
+        },
+        {
+          "type": "null"
         }
       ],
-      "description": "A selection's match value: str | list[str] | bool | int | float.",
-      "markdownDescription": "A selection's match value: `str | list[str] | bool | int | float`."
+      "description": "A selection's match value: str | list[str | int | float | null] | bool | int | float | null.",
+      "markdownDescription": "A selection's match value: `str | list[str | int | float | null] | bool | int | float | null`."
     },
     "SentinelAlert": {
       "additionalProperties": false,

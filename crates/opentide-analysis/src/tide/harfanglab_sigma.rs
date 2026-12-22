@@ -82,10 +82,26 @@ impl Piece {
 enum Val {
     /// A string: plain or quoted as deploy writes one.
     Text(Piece),
-    /// A number or a boolean, written as it is.
+    /// A number, a boolean or `null`, written as it is.
     Raw(Piece),
-    /// A list of strings.
-    List(Vec<Piece>),
+    /// A list of strings, numbers and `null`s.
+    List(Vec<ListItem>),
+}
+
+/// An item of a selection's list.
+enum ListItem {
+    /// A string: plain or quoted as deploy writes one.
+    Text(Piece),
+    /// A number or `null`, written as it is.
+    Raw(Piece),
+}
+
+impl ListItem {
+    fn piece(&self) -> &Piece {
+        match self {
+            Self::Text(piece) | Self::Raw(piece) => piece,
+        }
+    }
 }
 
 /// One entry of `selections`.
@@ -216,6 +232,55 @@ impl Assembly<'_> {
             .collect()
     }
 
+    /// `null` as deploy writes it, for the value at `p`: on its scalar when the file writes one,
+    /// else on its key.
+    fn null_piece(&self, p: &[&str]) -> Piece {
+        self.spelled(p, "null".to_owned(), true).unwrap_or_else(|| {
+            let host = find(self.keys, p).map_or(self.host, |key| key.key_start);
+            Piece {
+                text: "null".to_owned(),
+                map: vec![host; 4],
+                path: path(p),
+                written: false,
+            }
+        })
+    }
+
+    /// The items of a selection's list `seq`, at `p`: a string as text, a number or `null` as
+    /// deploy writes it. `None` when an item is a list, a mapping or a boolean, which the model
+    /// refuses.
+    fn list_items(&self, p: &[&str], seq: opentide_core::tree::Items<'_>) -> Option<Vec<ListItem>> {
+        let pieces = self.list(p, true);
+        let mut out = Vec::new();
+        for (index, item) in seq.iter().enumerate() {
+            let index_text = index.to_string();
+            let read = || {
+                pieces
+                    .iter()
+                    .find(|piece| piece.path.last() == Some(&index_text))
+                    .cloned()
+            };
+            out.push(match item.value() {
+                Value::Str(_) | Value::Datetime(_) => ListItem::Text(read()?),
+                Value::Int(_) | Value::Float(_) => ListItem::Raw(read()?),
+                Value::Null => {
+                    // A list item has no key of its own: its `null` stands on the list's key.
+                    let host = find(self.keys, p).map_or(self.host, |key| key.key_start);
+                    let mut item_path = path(p);
+                    item_path.push(index_text);
+                    ListItem::Raw(Piece {
+                        text: "null".to_owned(),
+                        map: vec![host; 4],
+                        path: item_path,
+                        written: false,
+                    })
+                }
+                Value::Bool(_) | Value::Seq(_) | Value::Map(_) => return None,
+            });
+        }
+        Some(out)
+    }
+
     /// The entries of `selections`; `None` when the block is not one deploy reads.
     fn entries(&self) -> Option<Vec<Entry>> {
         let base = [BLOCK[0], BLOCK[1], BLOCK[2], "selections"];
@@ -252,13 +317,15 @@ impl Assembly<'_> {
             let field = self.scalar(&field_path, true)?;
             let value = match value_at(self.node(), &value_path)?.value() {
                 Value::Str(_) | Value::Datetime(_) => Val::Text(self.scalar(&value_path, true)?),
-                Value::Seq(_) => Val::List(self.list(&value_path, true)),
+                Value::Seq(seq) => Val::List(self.list_items(&value_path, seq)?),
                 value @ (Value::Int(_) | Value::Float(_)) => {
                     let text = number_text(value)?;
                     Val::Raw(self.spelled(&value_path, text, true)?)
                 }
                 Value::Bool(flag) => Val::Raw(self.spelled(&value_path, flag.to_string(), true)?),
-                Value::Null | Value::Map(_) => return None,
+                // Deploy writes `null` however the file spells it (`~`, `Null`, nothing).
+                Value::Null => Val::Raw(self.null_piece(&value_path)),
+                Value::Map(_) => return None,
             };
             let modifiers = match node.get("modifiers").map(Node::value) {
                 None | Some(Value::Null) => Vec::new(),
@@ -420,6 +487,28 @@ impl Assembly<'_> {
         }
     }
 
+    /// The items of a selection's list at `depth`, one `- item` line each: a string in deploy's
+    /// style, a number or `null` as it is.
+    fn value_dashes(&mut self, depth: usize, items: &[ListItem]) {
+        for item in items {
+            let piece = item.piece();
+            let here = self.ctx_of(std::slice::from_ref(piece));
+            self.generated(&format!("{}- ", INDENT.repeat(depth)), &here);
+            let block = match item {
+                ListItem::Text(piece) => {
+                    self.scalar_text(std::slice::from_ref(piece), false, depth)
+                }
+                ListItem::Raw(piece) => {
+                    self.push(piece);
+                    false
+                }
+            };
+            if !block {
+                self.generated("\n", &here);
+            }
+        }
+    }
+
     /// The field key `field|modifier|modifier`, as the key of a selection map at `depth`, and
     /// its value.
     fn field(&mut self, depth: usize, entry: &Entry) {
@@ -443,7 +532,7 @@ impl Assembly<'_> {
                     self.generated(" []\n", &ctx);
                 } else {
                     self.generated("\n", &ctx);
-                    self.dashes(depth + 1, items);
+                    self.value_dashes(depth + 1, items);
                 }
             }
             Val::Text(piece) => {

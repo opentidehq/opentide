@@ -44,7 +44,79 @@ pub struct HarfangLabSigmaLogSource {
     pub product: String,
 }
 
-/// A selection's match value: `str | list[str] | bool | int | float`.
+/// YAML `null`: in Sigma, a field that is empty or absent (#4220). It reads only `null` and
+/// writes `null`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Null;
+
+impl Serialize for Null {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_unit()
+    }
+}
+
+impl<'de> Deserialize<'de> for Null {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        <()>::deserialize(deserializer).map(|()| Self)
+    }
+}
+
+impl JsonSchema for Null {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Null".into()
+    }
+
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({"type": "null"})
+    }
+}
+
+impl FromNode for Null {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+        if matches!(node.value(), crate::tree::Value::Null) {
+            return Some(Self);
+        }
+        cx.error(
+            crate::error::ErrorKind::InvalidType(crate::error::ExpectedType::Variant),
+            "expected null",
+            node,
+        );
+        None
+    }
+
+    fn shape() -> crate::from_node::Shape {
+        crate::from_node::Shape::Null
+    }
+}
+
+/// An item of a selection's Sigma list: `str | int | float | null` (#4220).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, FromNode)]
+#[serde(untagged)]
+#[from_node(union)]
+#[schemars(description = "")]
+pub enum SelectionItem {
+    /// A string.
+    #[schemars(description = "")]
+    Text(String),
+    /// An integer.
+    #[schemars(description = "")]
+    Int(i64),
+    /// A number.
+    #[schemars(
+        description = "",
+        schema_with = "crate::objects::platform::number_schema"
+    )]
+    Float(f64),
+    /// `null`: the field is empty or absent.
+    #[schemars(description = "")]
+    Null(Null),
+}
+
+/// A selection's match value: `str | list[str | int | float | null] | bool | int | float | null`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, FromNode)]
 #[serde(untagged)]
 #[from_node(union)]
@@ -52,9 +124,9 @@ pub enum SelectionValue {
     /// A string.
     #[schemars(description = "")]
     Text(String),
-    /// A Sigma list.
+    /// A Sigma list: an OR of its items, or an AND with the `all` modifier.
     #[schemars(description = "")]
-    List(Vec<String>),
+    List(Vec<SelectionItem>),
     /// A boolean.
     #[schemars(description = "")]
     Bool(bool),
@@ -67,6 +139,9 @@ pub enum SelectionValue {
         schema_with = "crate::objects::platform::number_schema"
     )]
     Float(f64),
+    /// `null`: the field is empty or absent.
+    #[schemars(description = "")]
+    Null(Null),
 }
 
 /// A named selection (`HarfangLabSigmaSelection`).
@@ -81,7 +156,8 @@ pub struct HarfangLabSigmaSelection {
     pub name: String,
     /// Event field (`Image`, `CommandLine`).
     pub field: String,
-    /// Match value. A list is a Sigma list.
+    /// Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers
+    /// and `null`.
     pub value: SelectionValue,
     /// Sigma modifiers (`contains`, `endswith`). Empty when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]

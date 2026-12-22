@@ -7,7 +7,7 @@
 //! folding), and reads back to the same document.
 
 use opentide_schema::objects::platform::harfanglab::{
-    HarfangLabConfig, HarfangLabSigma, HarfangLabYara, SelectionValue,
+    HarfangLabConfig, HarfangLabSigma, HarfangLabYara, SelectionItem, SelectionValue,
 };
 use std::collections::HashMap;
 
@@ -119,12 +119,21 @@ fn common(block: &HarfangLabConfig, rule: &Rule) -> Common {
 fn selection_value(value: &SelectionValue) -> Json {
     match value {
         SelectionValue::Text(text) => text.as_str().into(),
-        SelectionValue::List(items) => {
-            Json::Array(items.iter().map(|item| item.as_str().into()).collect())
-        }
+        SelectionValue::List(items) => Json::Array(items.iter().map(selection_item).collect()),
         SelectionValue::Bool(flag) => Json::Bool(*flag),
         SelectionValue::Int(number) => Json::Int(*number),
         SelectionValue::Float(number) => Json::Float(*number),
+        SelectionValue::Null(_) => Json::Null,
+    }
+}
+
+/// An item of a selection's list as the Sigma rule writes it.
+fn selection_item(item: &SelectionItem) -> Json {
+    match item {
+        SelectionItem::Text(text) => text.as_str().into(),
+        SelectionItem::Int(number) => Json::Int(*number),
+        SelectionItem::Float(number) => Json::Float(*number),
+        SelectionItem::Null(_) => Json::Null,
     }
 }
 

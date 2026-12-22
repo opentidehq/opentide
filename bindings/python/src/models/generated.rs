@@ -55,7 +55,7 @@ plain! {
     schema::objects::platform::google_secops::RunFrequency => hint::STR,
     schema::objects::platform::google_secops::Severity => hint::STR,
     schema::objects::platform::graylog::StringOrList => type_hint_union!(hint::STR, hint::STRS),
-    schema::objects::platform::harfanglab::SelectionValue => type_hint_union!(hint::STR, hint::STRS, hint::BOOL, hint::INT, hint::FLOAT),
+    schema::objects::platform::harfanglab::SelectionValue => type_hint_union!(hint::STR, hint::SELECTION_ITEMS, hint::BOOL, hint::INT, hint::FLOAT, hint::NONE),
     schema::objects::platform::microsoft_defender::DefenderGrouping => hint::STR,
     schema::objects::platform::microsoft_defender::DefenderIsolationType => hint::STR,
     schema::objects::platform::sentinel::SentinelTechnique => hint::STR,
@@ -1331,7 +1331,7 @@ py_model! {
     fields {
         name: String = "Selection name used by `condition`.",
         field: String = "Event field (`Image`, `CommandLine`).",
-        value: schema::objects::platform::harfanglab::SelectionValue = "Match value. A list is a Sigma list.",
+        value: schema::objects::platform::harfanglab::SelectionValue = "Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers\nand `null`.",
         modifiers: Option<Vec<String>> = "Sigma modifiers (`contains`, `endswith`). Empty when omitted.",
     }
 }
