@@ -131,10 +131,18 @@ pub fn scalar_end(source: &str, start: usize, end: usize) -> usize {
 ///
 /// Proved (#4324): what lies before the text, from `start`, is a `|` or a `>`, the rest of its
 /// line, a line break and blanks; what lies after it, up to `end`, is blanks; the text starts and
-/// ends with a byte that is neither a blank nor a line break.
+/// ends with a byte that is neither a blank nor a line break. With `None`, there is no `|` or `>`
+/// at `start`, or nothing but blanks after its line.
 #[must_use]
 #[verus_spec(r =>
     ensures
+        r is None ==> {
+            let s = encode_utf8(source@);
+            ||| start >= end || start >= s.len()
+            ||| s[start as int] != 0x7c && s[start as int] != 0x3e
+            ||| forall|i: int, j: int| start <= i < j < end && j < s.len() && is_line_break(#[trigger] s[i])
+                ==> is_space(#[trigger] s[j])
+        },
         r matches Some((from, to)) ==> {
             let s = encode_utf8(source@);
             &&& start < from < to <= end

@@ -28,7 +28,7 @@ It applies only mechanical outcomes:
 
 A key defined under several stages (`Account` is both `Host::Account` and `Cloud::Account`) is reported with its candidates and left untouched: choose the stage by hand, then run the command again.
 
-Values are found by their path through the document, never by key name, so a Sentinel block's own `entities` key is never touched. Each value is replaced over the exact characters its scalar occupies, so comments, quoting, key order and line endings survive. Of a block scalar (`|`, `>`), only the text is replaced: its header, a comment there and its line breaks stay. Every rewritten file is parsed again and compared with the intended result; a file that does not match is left unchanged and reported.
+Values are found by their path through the document, never by key name, so a Sentinel block's own `entities` key is never touched. Each value is replaced over the exact characters its scalar occupies, so comments, quoting, key order and line endings survive. Of a block scalar (`|`, `>`), only the text is replaced: its header, a comment there and the line breaks around the text stay. Every rewritten file is parsed again and compared with the intended result; a file that does not match is left unchanged and reported.
 
 ### Flags
 

@@ -272,7 +272,8 @@ impl ScopeIndex {
 /// text alone).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scalar {
-    /// The value as YAML reads it.
+    /// The value as YAML reads it; of a block scalar, without the blanks and
+    /// line breaks around its text, which are outside the range.
     pub value: String,
     /// Where it starts, in bytes.
     pub start: usize,
@@ -281,19 +282,6 @@ pub struct Scalar {
     /// Whether it is a block scalar (`|`, `>`), whose header, indentation and
     /// last line breaks are around the range.
     pub block: bool,
-}
-
-impl Scalar {
-    /// The value once its text is `text`: the blanks and line breaks around a
-    /// block scalar's text are outside its range, and stay.
-    fn rewritten(&self, text: &str) -> String {
-        let old = self.value.trim();
-        if self.block && !old.is_empty() {
-            self.value.replacen(old, text, 1)
-        } else {
-            text.to_owned()
-        }
-    }
 }
 
 /// Every scalar at `path` in `document`, in document order. A sequence at
@@ -414,6 +402,9 @@ impl Scan<'_> {
                 // A string is its value; another scalar (`null`, `12`, an empty
                 // value) is the text it is written as.
                 let value = match value {
+                    Value::Str(text) if block.is_some() => {
+                        text.trim_matches([' ', '\t', '\r', '\n'])
+                    }
                     Value::Str(text) => text,
                     _ => text.trim(),
                 };
@@ -508,12 +499,9 @@ pub fn verify(original: &node::Document, updated: &str, plan: &Plan<'_>) -> Opti
     };
     for (path, mapping) in plan {
         let mut projected: BTreeMap<String, usize> = BTreeMap::new();
-        for scalar in scalars(original, path) {
-            let value = match mapping.get(&scalar.value) {
-                Some(text) => scalar.rewritten(text),
-                None => scalar.value,
-            };
-            *projected.entry(value).or_insert(0) += 1;
+        for (value, count) in counts(original, path) {
+            let value = mapping.get(&value).cloned().unwrap_or(value);
+            *projected.entry(value).or_insert(0) += count;
         }
         let actual = counts(&after, path);
         if projected != actual {
@@ -858,23 +846,21 @@ objective:
     /// its line breaks stay, wherever it is in the file (#4324).
     #[test]
     fn a_block_scalar_keeps_its_header_and_line_breaks() {
-        for (header, value) in [
-            ("|", "Process\n"),
-            ("| # keep", "Process\n"),
-            ("|- # keep", "Process"),
-            (">-", "Process"),
-            ("|+", "Process\n"),
-            ("|2- # keep", "Process"),
-            ("!!str # why\n  &a |- # keep", "Process"),
+        let mapping = BTreeMap::from([("Process".to_owned(), "Host::Process".to_owned())]);
+        let plan: Plan<'_> = vec![(&["e"], &mapping)];
+        for header in [
+            "|",
+            "| # keep",
+            "|- # keep",
+            ">-",
+            "|+",
+            "|2- # keep",
+            "!!str # why\n  &a |- # keep",
         ] {
             for rest in ["", "\n", "\nz: 1\n", "\n# after\nz: 1\n"] {
-                // Without a last line break there is none in the value.
-                let value = if rest.is_empty() { "Process" } else { value };
                 for eol in ["\n", "\r\n"] {
                     let text = format!("e: {header}\n  Process{rest}").replace('\n', eol);
                     let document = node::load(&text).unwrap();
-                    let mapping = BTreeMap::from([(value.to_owned(), "Host::Process".to_owned())]);
-                    let plan: Plan<'_> = vec![(&["e"], &mapping)];
                     let (updated, changes) = rewrite(&document, &plan);
                     assert_eq!(updated, text.replace("Process", "Host::Process"));
                     assert_eq!(changes, 1, "{text:?}");
@@ -884,14 +870,14 @@ objective:
         }
     }
 
-    /// Blank lines and spaces of a block's text are part of its value and stay; a text over
-    /// several lines becomes one; nothing is quoted inside a block.
+    /// Blank lines and spaces around a block's text are no part of the value found, and stay; a
+    /// text over several lines becomes one; nothing is quoted inside a block.
     #[test]
     fn a_block_scalar_is_rewritten_as_its_value_reads() {
         for (text, value, new, expected) in [
             (
                 "e: |\n\n  Process  \n\nz: 1\n",
-                "\nProcess  \n",
+                "Process",
                 "Host::Process",
                 "e: |\n\n  Host::Process  \n\nz: 1\n",
             ),
@@ -903,6 +889,8 @@ objective:
             ),
             ("e: |-\n  a\n", "a", "b: c", "e: |-\n  b: c\n"),
             ("e: |-\n  'a'\n", "'a'", "b", "e: |-\n  b\n"),
+            // A no-break space is text, not a blank of YAML's.
+            ("e: |\n  a\u{a0}\n", "a\u{a0}", "b", "e: |\n  b\n"),
             // The same value quoted: the whole scalar is the new value.
             (
                 "e: [\"Process\\n\"]\n",
