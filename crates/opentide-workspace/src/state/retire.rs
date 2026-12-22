@@ -116,10 +116,11 @@ pub struct Retirement {
     pub closed: Vec<Change>,
     /// What to do with it.
     pub action: Action,
-    /// The rule a Sysdig binding or entry replaces: retired just before it
-    /// (a [`Held::Replaced`] retirement), unless a shard or another record
-    /// holds it. While that retire is kept for the next run, so is this
-    /// entry ([`settle`]).
+    /// The rule a Sysdig binding or entry replaces: retired before it, as a
+    /// [`Held::Replaced`] retirement, or as the record's own `displaced` or
+    /// `duplicates` entry when it lists that id, unless a shard or another
+    /// record holds it. While that retire is kept for the next run, so is
+    /// this entry ([`settle`]).
     pub replaces: Option<String>,
 }
 
@@ -149,9 +150,9 @@ pub struct Plan {
     /// another change; a binding to retire keeps its closed changes until
     /// [`settle`] knows whether its delete succeeded.
     pub record: DeploymentRecord,
-    /// The ids to retire, the bindings first (in the record's order, each
-    /// after the rule its Sysdig `replaces` names), then `displaced`, then
-    /// `duplicates` (each after the rule it replaces, likewise); an id once.
+    /// The ids to retire, an id once: the bindings (in the record's order),
+    /// then `displaced`, then `duplicates`, but each after the retirement of
+    /// the rule its Sysdig `replaces` names, deepest first in a chain.
     /// The caller acts on them in this order and gives [`settle`] one
     /// outcome each, in the same order: a retirement with no outcome (the run
     /// stopped before it) counts as [`Outcome::Failed`].
@@ -196,6 +197,9 @@ fn id_of(binding: &Value) -> &str {
         .or_else(|| binding.get("id").and_then(Value::as_str))
         .unwrap_or_default()
 }
+
+/// A record's `displaced` or `duplicates`: platform to tenant to entries.
+type Section = indexmap::IndexMap<String, indexmap::IndexMap<String, Vec<Value>>>;
 
 /// The keys of a Sysdig binding that name the rule it replaces.
 const REPLACES: [&str; 3] = ["replaces", "replaces_name", "replaces_tuning"];
@@ -251,11 +255,14 @@ fn derived(record: &DeploymentRecord, platform: &str, id: &str) -> bool {
 /// Whether the `RELEASE`-tenant guard protects *id* on *platform*'s
 /// *tenant*: for a derived address, when the tip deploys that address there
 /// (for a binding and a duplicate alike); for an id the platform keeps, a
-/// record binding or the rule a Sysdig entry replaces, when the tip deploys
-/// the rule there (an empty shard does not prove the rule a staging copy:
-/// production's write-back may be lost or racing, and its copy carries the
-/// same marker), but for a Sysdig binding that replaces the shard's own
-/// rule, since production deploys the shard's id.
+/// record binding or the rule a Sysdig binding replaces ([`Held::Replaced`]
+/// for a binding), when the tip deploys the rule there (an empty shard does
+/// not prove the rule a staging copy: production's write-back may be lost
+/// or racing, and its copy carries the same marker), but for a Sysdig
+/// binding that replaces the shard's own rule, since production deploys the
+/// shard's id. A `displaced` or `duplicates` entry, and the rule it
+/// replaces, is not guarded: the entry is the ownership proof, and
+/// production deploys the shard's id, not this one (deployment-state 1.28).
 fn guarded(
     facts: &Facts<'_>,
     shard: &Shard,
@@ -357,9 +364,14 @@ pub fn plan(
             let binding = record
                 .binding_json(platform, tenant, &id)
                 .map_err(|error| unread(record, (platform, tenant, &id), error.to_string()))?;
-            if let Some(retirement) =
-                replaced_retirement(facts, shard, record, (platform, tenant), &binding, true)?
-            {
+            if let Some(retirement) = replaced_retirement(
+                facts,
+                shard,
+                record,
+                (platform, tenant),
+                &binding,
+                Held::Binding,
+            )? {
                 add(retirement, &mut retirements);
             }
             let action = action(facts, shard, record, (platform, tenant, &id), Held::Binding)?;
@@ -385,9 +397,43 @@ pub fn plan(
     }
     Ok(Plan {
         record: next,
-        retirements,
+        retirements: replaced_first(retirements),
         merged,
     })
+}
+
+/// *retirements* in their order, but each after the retirement of the rule
+/// it replaces on the same platform and tenant (deepest first in a chain); a
+/// cycle, which the record cannot prove, keeps the order it met.
+fn replaced_first(retirements: Vec<Retirement>) -> Vec<Retirement> {
+    fn visit(at: usize, retirements: &[Retirement], state: &mut [u8], order: &mut Vec<usize>) {
+        if state[at] != 0 {
+            return;
+        }
+        state[at] = 1;
+        let retirement = &retirements[at];
+        if let Some(first) = retirement.replaces.as_deref().and_then(|replaces| {
+            retirements.iter().position(|other| {
+                other.platform == retirement.platform
+                    && other.tenant == retirement.tenant
+                    && other.id == replaces
+            })
+        }) {
+            visit(first, retirements, state, order);
+        }
+        state[at] = 2;
+        order.push(at);
+    }
+    let mut state = vec![0_u8; retirements.len()];
+    let mut order = Vec::with_capacity(retirements.len());
+    for at in 0..retirements.len() {
+        visit(at, &retirements, &mut state, &mut order);
+    }
+    let mut slots: Vec<Option<Retirement>> = retirements.into_iter().map(Some).collect();
+    order
+        .into_iter()
+        .filter_map(|at| slots.get_mut(at).and_then(Option::take))
+        .collect()
 }
 
 /// The retirements of the record's `displaced` and `duplicates` entries, in
@@ -418,7 +464,7 @@ fn listed(
                         record,
                         (platform, tenant),
                         binding,
-                        marker_required,
+                        held,
                     )? {
                         out.push(retirement);
                     }
@@ -457,11 +503,13 @@ fn unread(
     )
 }
 
-/// The retirement of the rule the Sysdig *binding* (retired on *tenant*)
-/// replaces, when no shard, no other record and not the record's own
-/// binding holds it: deleted first, with the marker check when
-/// *marker_required* (the entry's own), unless the `RELEASE`-tenant guard
-/// leaves it (sysdig-1.1, "The inflight id record").
+/// The retirement of the rule the Sysdig *binding* (held as *source*,
+/// retired on *tenant*) replaces, when no shard, no other record and not
+/// the record's own binding holds it, and the record does not list it under
+/// `displaced` or `duplicates` (that entry retires it, with what it
+/// replaces in turn): deleted first, with the source's marker check (none
+/// for a `displaced` entry), and, for a binding's, unless the
+/// `RELEASE`-tenant guard leaves it (sysdig-1.1, "The inflight id record").
 ///
 /// # Errors
 ///
@@ -472,17 +520,33 @@ fn replaced_retirement(
     record: &DeploymentRecord,
     (platform, tenant): (&str, &str),
     binding: &Value,
-    marker_required: bool,
+    source: Held,
 ) -> Result<Option<Retirement>, StateError> {
     let Some((replaces, former)) = replaced(binding) else {
         return Ok(None);
+    };
+    let listed = |section: &Section| {
+        section
+            .get(platform)
+            .and_then(|tenants| tenants.get(tenant))
+            .is_some_and(|list| list.iter().any(|item| id_of(item) == replaces))
+    };
+    if listed(&record.displaced) || listed(&record.duplicates) {
+        return Ok(None);
+    }
+    // The guard covers the rule a binding replaces only: a listed entry is
+    // its own ownership proof.
+    let guard_as = if source == Held::Binding {
+        Held::Replaced
+    } else {
+        source
     };
     let action = action(
         facts,
         shard,
         record,
         (platform, tenant, &replaces),
-        Held::Replaced,
+        guard_as,
     )?;
     if action == Action::Leave(Left::OwnedElsewhere) {
         return Ok(None);
@@ -493,7 +557,7 @@ fn replaced_retirement(
         id: replaces,
         binding: former,
         held: Held::Replaced,
-        marker_required,
+        marker_required: source != Held::Displaced,
         closed: Vec::new(),
         action,
         replaces: None,
@@ -560,19 +624,11 @@ pub fn settle(plan: &Plan, outcomes: &[Outcome]) -> Result<DeploymentRecord, Sta
         Action::Delete => outcomes.get(at).copied().unwrap_or(Outcome::Failed),
     };
     let kept = |outcome: Outcome| matches!(outcome, Outcome::Failed | Outcome::Unavailable);
-    let kept_ids: std::collections::HashSet<(&str, &str, &str)> = plan
-        .retirements
-        .iter()
-        .enumerate()
-        .filter(|(at, retirement)| kept(outcome_of(*at, retirement)))
-        .map(|(_, retirement)| {
-            (
-                retirement.platform.as_str(),
-                retirement.tenant.as_str(),
-                retirement.id.as_str(),
-            )
-        })
-        .collect();
+    // In plan order, which puts the rule an entry replaces first: an entry
+    // is kept when its own retire is, or the retire of the rule it replaces
+    // was kept (down a whole chain).
+    let mut kept_ids: std::collections::HashSet<(&str, &str, &str)> =
+        std::collections::HashSet::new();
     let mut record = plan.record.clone();
     for (at, retirement) in plan.retirements.iter().enumerate() {
         let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
@@ -581,6 +637,7 @@ pub fn settle(plan: &Plan, outcomes: &[Outcome]) -> Result<DeploymentRecord, Sta
             .as_deref()
             .is_some_and(|replaces| kept_ids.contains(&(platform, tenant, replaces)));
         if kept(outcome_of(at, retirement)) || replacement_kept {
+            kept_ids.insert((platform, tenant, retirement.id.as_str()));
             continue;
         }
         if retirement.held == Held::Binding {
