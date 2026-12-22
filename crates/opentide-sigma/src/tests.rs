@@ -1435,3 +1435,156 @@ fn an_upper_case_keyword_is_highlighted_as_a_keyword() {
         );
     }
 }
+
+#[test]
+fn the_engine_reads_the_dialect_from_the_platform() {
+    use opentide_highlight::{QueryEngine, Setting};
+    let source = "title: t\nlogsource:\n  product: 12\n  category: process_creation\ndetection:\n  sel:\n    Image: x\n  condition: sel\n";
+    let codes = |diagnostics: &[opentide_core::Diagnostic]| {
+        diagnostics
+            .iter()
+            .map(|d| d.code.clone())
+            .collect::<Vec<_>>()
+    };
+    let setting = Setting {
+        platform: "harfanglab",
+        ..Setting::default()
+    };
+    let result = crate::Engine.analyze_for(source, &setting);
+    assert_eq!(
+        codes(&result.diagnostics),
+        ["sigma_unknown_logsource", "sigma_attribute_type"]
+    );
+    assert_eq!(
+        codes(&result.diagnostics),
+        codes(&crate::analyze(source, Dialect::HarfangLab).diagnostics)
+    );
+    assert!(!result.tokens.is_empty());
+}
+
+#[test]
+fn the_regex_check_takes_a_valid_pattern_and_names_an_invalid_ones_error() {
+    assert_eq!(crate::debug_regex("a+b"), None);
+    assert_eq!(crate::debug_regex("(a").as_deref(), Some("missing ): (a"));
+}
+
+#[test]
+fn a_log_source_name_that_is_not_a_string_selects_nothing() {
+    let source = "title: t\nlogsource:\n  product: null\n  category: process_creation\ndetection:\n  sel:\n    Image: x\n  condition: sel\n";
+    let at = source.find("Image").map_or(0, |i| i + 1);
+    assert_eq!(
+        crate::hover(source, at, Dialect::Standard).as_deref(),
+        Some("**`Image`** · field of `process_creation`\n\nFull path of the process image.")
+    );
+    assert!(crate::findings(source, Dialect::Standard).is_empty());
+}
+
+#[test]
+fn a_scalars_value_is_its_text_past_its_anchor_and_tag() {
+    for level in ["&x high", "!!str high", "&x !!str high"] {
+        let source = format!(
+            "title: t\nlogsource:\n  category: process_creation\ndetection:\n  sel:\n    Image: x\n  condition: sel\nlevel: {level}\n"
+        );
+        let found = crate::findings(&source, Dialect::Standard);
+        assert!(found.is_empty(), "{level}: {found:?}");
+    }
+}
+
+/// The documents after a broken one are checked, each by its own place in the file.
+#[test]
+fn the_document_after_a_broken_one_is_checked() {
+    let source = "title: a\n]\n---\ntitle: b\n";
+    let found: Vec<_> = crate::findings(source, Dialect::Standard)
+        .into_iter()
+        .map(|f| (f.code, f.message, f.span.start))
+        .collect();
+    let second = source.find("title: b").unwrap_or(0);
+    assert_eq!(
+        found,
+        [
+            (
+                codes::SIGMA_MISSING_ATTRIBUTE,
+                "the rule has no `logsource`, which the specification requires".to_owned(),
+                second
+            ),
+            (
+                codes::SIGMA_MISSING_ATTRIBUTE,
+                "the rule has no `detection`, which the specification requires".to_owned(),
+                second
+            ),
+        ]
+    );
+}
+
+/// A mapping in a field's value is no field of the search identifier: its key is not checked as
+/// one (the value's type is reported instead).
+#[test]
+fn a_field_key_inside_a_fields_value_is_no_field() {
+    let source = "title: t\nlogsource:\n  product: linux\ndetection:\n  selection:\n    a:\n      b|bogus: c\n  condition: selection\n";
+    let found = codes_of(source);
+    assert!(!found.contains(&codes::SIGMA_UNKNOWN_MODIFIER), "{found:?}");
+    assert!(found.contains(&codes::SIGMA_ATTRIBUTE_TYPE), "{found:?}");
+    // The same key as a field of the identifier is one.
+    let field = "title: t\nlogsource:\n  product: linux\ndetection:\n  selection:\n    b|bogus: c\n  condition: selection\n";
+    assert!(codes_of(field).contains(&codes::SIGMA_UNKNOWN_MODIFIER));
+}
+
+/// The names of a Sigma 1 aggregation are no references to search identifiers.
+#[test]
+fn an_aggregations_names_are_not_identifiers() {
+    let source = "title: t\nlogsource:\n  product: linux\ndetection:\n  selection:\n    a: b\n  condition: selection | count(foo) by bar > 3\n";
+    assert_eq!(codes_of(source), [codes::SIGMA_AGGREGATION]);
+    // `near` takes a condition: its names are still the aggregation's.
+    let source = "title: t\nlogsource:\n  product: linux\ndetection:\n  selection:\n    a: b\n  condition: selection | near unknown\n";
+    assert_eq!(codes_of(source), [codes::SIGMA_AGGREGATION]);
+}
+
+/// The pieces of `source`'s highlight from `from` on: each its text and capture.
+fn pieces(source: &str, from: &str) -> Vec<(String, &'static str)> {
+    let start = source.find(from).unwrap_or(0);
+    crate::highlight_captures(source)
+        .into_iter()
+        .filter(|(span, _)| span.start >= start)
+        .map(|(span, capture)| {
+            (
+                source.get(span.start..span.end).unwrap_or("?").to_owned(),
+                capture,
+            )
+        })
+        .collect()
+}
+
+/// A value of a field with the modifier `re` is a regular expression: its `*` is no wildcard.
+/// Any other modifier, or a field named `re`, leaves the wildcards.
+#[test]
+fn a_regular_expressions_star_is_no_wildcard() {
+    let owned = |v: &[(&str, &'static str)]| -> Vec<(String, &'static str)> {
+        v.iter().map(|(t, c)| ((*t).to_owned(), *c)).collect()
+    };
+    let source = "detection:\n  s:\n    a|re: 'a*b'\n";
+    assert_eq!(pieces(source, "'a"), owned(&[("'a*b'", "string")]));
+    let source = "detection:\n  s:\n    a|contains: 'a*b'\n";
+    assert_eq!(
+        pieces(source, "'a"),
+        owned(&[("'a", "string"), ("*", "operator"), ("b'", "string")])
+    );
+    let source = "detection:\n  s:\n    re: 'a*b'\n";
+    assert_eq!(
+        pieces(source, "'a"),
+        owned(&[("'a", "string"), ("*", "operator"), ("b'", "string")])
+    );
+}
+
+/// The pattern of an `of` selector has its wildcards highlighted as operators.
+#[test]
+fn a_selectors_wildcard_is_an_operator() {
+    let source = "detection:\n  condition: 1 of sel*x\n";
+    assert_eq!(
+        pieces(source, "sel"),
+        [
+            ("sel".to_owned(), "constant"),
+            ("*".to_owned(), "operator"),
+            ("x".to_owned(), "constant")
+        ]
+    );
+}
