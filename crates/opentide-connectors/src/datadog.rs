@@ -64,6 +64,7 @@ use crate::connector::{
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
     QueryRequest, QueryRunner, Row, TenantContext, columns_of, flatten,
 };
+use crate::deploy::adopt::Target;
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::{Clock, SystemClock};
@@ -159,8 +160,21 @@ pub const CREATE_UNCONFIRMED: &str = "datadog_create_unconfirmed";
 /// A create that got no answer, or a `5xx`, whose rule the listing found:
 /// its id is recorded.
 pub const CREATE_CONFIRMED: &str = "datadog_create_confirmed";
-/// More than one rule of the org holds the rule's `opentide_uuid` tag.
+/// More than one rule of the org holds the rule's `opentide_uuid` tag,
+/// found before a create (adoption) or after an unconfirmed one.
 pub const RULE_DUPLICATED: &str = "datadog_rule_duplicated";
+/// A rule with no recorded id found one custom rule holding its
+/// `opentide_uuid` tag, whose id is recorded (RFC 0041, datadog-1.0 1.6).
+pub const RULE_ADOPTED: &str = "datadog_rule_adopted";
+/// The listing that looks a rule up by its `opentide_uuid` tag failed: the
+/// rule fails, and nothing is created.
+pub const RULE_LOOKUP_FAILED: &str = "datadog_rule_lookup_failed";
+/// What adoption by marker raises on Datadog ([`crate::deploy::adopt`]).
+pub const ADOPTION: crate::deploy::adopt::Codes = crate::deploy::adopt::Codes {
+    product: "Datadog",
+    adopted: RULE_ADOPTED,
+    duplicated: RULE_DUPLICATED,
+};
 /// The rules of one tenant deployed at once (#3415): their requests go
 /// together, and each rule is reported in plan order.
 pub const RULES_AT_ONCE: usize = 4;
@@ -1723,14 +1737,80 @@ async fn gone(
         }
         return Ok(());
     }
-    outcome.warnings.push(Event::new(
+    let recreated = Event::new(
         RULE_RECREATED,
         format!("Datadog rule {rule_id} no longer exists on the tenant; creating it again"),
-    ));
+    );
     if let Some((code, message)) = &rule.recreate_refusal {
+        outcome.warnings.push(recreated);
         outcome.failure = Some(Event::new(code, message.clone()));
         return Ok(());
     }
+    if let Some(tag) = uuid_tag(&rule.body) {
+        // Looked up by its tag before it is created again (RFC 0041): a copy
+        // an earlier run made under another id is adopted, not doubled.
+        outcome.calls.push("GET rules");
+        let key = format!("{}\n{}", session.tenant(), session.base());
+        let listed = match listings.after(&key, 0, || session.list_rules()).await {
+            Ok(listed) => listed,
+            Err(failure) => {
+                outcome.failure = Some(lookup_failed_tag(failure, &tag)?);
+                return Ok(());
+            }
+        };
+        let found: Vec<String> = marked_ids(&listed, &tag)
+            .into_iter()
+            .filter(|id| id != rule_id)
+            .collect();
+        match found.as_slice() {
+            [] => {}
+            [adopted] => {
+                outcome.warnings.push(
+                    Event::new(
+                        RULE_ADOPTED,
+                        format!(
+                            "Datadog rule {rule_id} no longer exists, and the org holds one rule \
+                             tagged {tag}: Datadog rule {adopted}, which is updated and whose id \
+                             is recorded"
+                        ),
+                    )
+                    .with("rule_id", adopted.clone()),
+                );
+                // The rule adopted is never created again in its turn: if it
+                // is gone too, the rule fails.
+                let again = RuleDeploy {
+                    action: Action::Update(adopted.clone()),
+                    recreate_refusal: Some((
+                        REQUEST_FAILED,
+                        format!(
+                            "Datadog rule {adopted}, adopted by its tag {tag} after rule \
+                             {rule_id} was gone, is gone too: deploy again"
+                        ),
+                    )),
+                    ..rule.clone()
+                };
+                Box::pin(run(session, &again, outcome, listings)).await?;
+                if !matches!(outcome.state, IdChange::Record(_) | IdChange::Forget) {
+                    outcome.state = IdChange::Record(adopted.clone());
+                }
+                return Ok(());
+            }
+            many => {
+                outcome.failure = Some(Event::new(
+                    RULE_DUPLICATED,
+                    format!(
+                        "Datadog rule {rule_id} no longer exists, and the org holds {} rules \
+                         tagged {tag}: {}. Nothing was written. Delete all but one in Datadog \
+                         and deploy again",
+                        many.len(),
+                        many.join(", ")
+                    ),
+                ));
+                return Ok(());
+            }
+        }
+    }
+    outcome.warnings.push(recreated);
     create(session, rule, outcome, listings).await
 }
 
@@ -1850,6 +1930,77 @@ fn uuid_tag(body: &Json) -> Option<String> {
         .find(|tag| tag.len() > head.len() && tag.starts_with(&head))
 }
 
+/// The ids of the *listed* rules that hold the tag *tag* (`opentide_uuid:<uuid>`),
+/// in listing order: a tag held equal to it, trimmed and in any case. A tag
+/// that only starts with it (another UUID, a longer value) is no match.
+#[must_use]
+pub fn marked_ids(listed: &[Listed], tag: &str) -> Vec<String> {
+    let tag = tag.trim();
+    listed
+        .iter()
+        .filter(|listed| {
+            listed
+                .tags
+                .iter()
+                .any(|held| held.trim().eq_ignore_ascii_case(tag))
+        })
+        .map(|listed| listed.id.clone())
+        .collect()
+}
+
+/// The rule *uuid*'s `opentide_uuid:<uuid>` tag, as compile writes it.
+#[must_use]
+pub fn marker(uuid: &str) -> String {
+    format!(
+        "{}:{}",
+        opentide_compile::datadog::UUID_TAG,
+        uuid.trim().to_lowercase()
+    )
+}
+
+/// The ids of the org's custom rules that hold the rule *uuid*'s tag
+/// ([`marker`]), in listing order (RFC 0041, datadog-1.0 1.6, "Pull-request
+/// staging"). The listing is the run's, taken at most once per tenant
+/// ([`Listings`]): any listing of the run serves, since the rule was not
+/// created in it yet. A listing begun this way never settles an unconfirmed
+/// create, which needs one begun after it.
+///
+/// # Errors
+///
+/// The listing's failure.
+pub async fn rules_marked(
+    session: &Session<'_>,
+    listings: &Listings,
+    uuid: &str,
+) -> Result<Vec<String>, Failure> {
+    let key = format!("{}\n{}", session.tenant(), session.base());
+    let listed = listings.after(&key, 0, || session.list_rules()).await?;
+    Ok(marked_ids(&listed, &marker(uuid)))
+}
+
+/// The failure of a lookup by tag that did not list the org's rules: the
+/// rule's [`RULE_LOOKUP_FAILED`] for a refusal or a rate limit, else the
+/// failure itself (a refused key, no answer), which stops the tenant.
+fn lookup_failed(failure: Failure, uuid: &str) -> Result<Event, Failure> {
+    lookup_failed_tag(failure, &marker(uuid))
+}
+
+/// [`lookup_failed`], for the rule tagged *tag*.
+fn lookup_failed_tag(failure: Failure, tag: &str) -> Result<Event, Failure> {
+    let detail = match failure {
+        Failure::Api(error) => error.to_string(),
+        Failure::RateLimited(message) => message,
+        other => return Err(other),
+    };
+    Ok(Event::new(
+        RULE_LOOKUP_FAILED,
+        format!(
+            "listing the org's rules to find the rule tagged {tag} failed, so it is not known \
+             whether Datadog already holds it; nothing was created: {detail}"
+        ),
+    ))
+}
+
 /// Validation, then the create; the id Datadog answers is recorded. A create
 /// Datadog may have made without saying so is looked for in the org's
 /// listing (#3433, [`recover`]).
@@ -1919,16 +2070,7 @@ async fn recover(
             return Ok(());
         }
     };
-    let found: Vec<&str> = listed
-        .iter()
-        .filter(|listed| {
-            listed
-                .tags
-                .iter()
-                .any(|held| held.trim().eq_ignore_ascii_case(&tag))
-        })
-        .map(|listed| listed.id.as_str())
-        .collect();
+    let found = marked_ids(&listed, &tag);
     match found.as_slice() {
         [] => {
             outcome.calls.push("POST");
@@ -1950,7 +2092,7 @@ async fn recover(
                 )
                 .with("detail", unconfirmed.message),
             );
-            created(outcome, (*rule_id).to_owned());
+            created(outcome, rule_id.clone());
         }
         many => {
             outcome.failure = Some(Event::new(
@@ -2401,21 +2543,6 @@ impl Deployer for Datadog {
                     ))
                 })?
             };
-            let action = match request.operation {
-                Operation::Create => Action::Create,
-                Operation::Update | Operation::Disable => Action::Update(request.rule_id.clone()),
-                Operation::Delete => Action::Delete(request.rule_id.clone()),
-            };
-            let refusal = request
-                .recreate_refusal
-                .as_ref()
-                .filter(|refusal| !refusal.message.is_empty());
-            let rule = RuleDeploy {
-                action,
-                body,
-                disable: request.operation == Operation::Disable,
-                recreate_refusal: refusal.map(|refusal| (refusal.code, refusal.message.clone())),
-            };
             let tenant_failed = |failure: TenantFailure| {
                 let mut failed =
                     DeployError::tenant(located(DeployFailure::new(failure.code, failure.message)));
@@ -2427,52 +2554,98 @@ impl Deployer for Datadog {
                 Err(Failure::NoAnswer(error)) => return Err(DeployError::from(error)),
                 Err(failure) => return Err(tenant_failed(TenantFailure::of(failure))),
             };
-            let outcome = deploy_rule_with(&session, &rule, &self.listings)
-                .await
-                .map_err(tenant_failed)?;
-            let done = DeployOutcome::with_id_change(
-                outcome.state.clone(),
-                &request.rule_id,
-                request.operation,
-            )
-            .with_warnings(
-                outcome
-                    .warnings
-                    .into_iter()
-                    .map(|warning| DeployWarning::new(warning.code, warning.message))
-                    .collect(),
-            )
-            .with_events(
-                outcome
-                    .done
-                    .into_iter()
-                    .map(|(event, id)| {
-                        let mut event = DeployEvent::new(event).with_field("rule_id", id);
-                        if !outcome.changed.is_empty() {
-                            event = event.with_field("changed", outcome.changed.join(", "));
-                        }
-                        event
-                    })
-                    .collect(),
-            );
-            let Some(failure) = outcome.failure else {
-                return Ok(done);
+            let refusal = request
+                .recreate_refusal
+                .as_ref()
+                .filter(|refusal| !refusal.message.is_empty());
+            // A request that adopts names the rule by its uuid: it is looked
+            // up by its tag first (RFC 0041), in the run's listing.
+            let find = async {
+                match rules_marked(&session, &self.listings, &request.rule_id).await {
+                    Ok(ids) => Ok(ids),
+                    Err(failure) => match lookup_failed(failure, &request.rule_id) {
+                        Ok(event) => Err(DeployError::rule(located(DeployFailure::new(
+                            event.code,
+                            event.message,
+                        )))),
+                        Err(failure) => Err(tenant_failed(TenantFailure::of(failure))),
+                    },
+                }
             };
-            let refused = refusal.filter(|refusal| {
-                refusal.code == failure.code && refusal.message == failure.message
-            });
-            let mut failed = located(match refused {
-                Some(refusal) => refusal.clone(),
-                None => DeployFailure::new(failure.code, failure.message),
-            });
-            for (key, value) in failure.fields {
-                failed = failed.with_field(key, value);
-            }
-            let mut partial = done;
-            partial.remote_id = None;
-            Err(DeployError::rule(failed).with_partial(partial))
+            let apply = |target: Target| async {
+                let (action, rule_id) = match target {
+                    Target::Create => (Action::Create, request.rule_id.clone()),
+                    Target::Existing(id) if request.operation == Operation::Delete => {
+                        (Action::Delete(id.clone()), id)
+                    }
+                    Target::Existing(id) => (Action::Update(id.clone()), id),
+                };
+                let rule = RuleDeploy {
+                    action,
+                    body,
+                    disable: request.operation == Operation::Disable,
+                    recreate_refusal: refusal
+                        .map(|refusal| (refusal.code, refusal.message.clone())),
+                };
+                let outcome = deploy_rule_with(&session, &rule, &self.listings)
+                    .await
+                    .map_err(tenant_failed)?;
+                reported(outcome, &rule_id, request.operation, refusal, tenant)
+            };
+            crate::deploy::adopt::deploy(&ADOPTION, request, find, apply).await
         })
     }
+}
+
+/// What a rule's deploy to the rule *rule_id* (the id it was sent to, or
+/// the rule's uuid for a create) reports: its outcome, or its failure with
+/// what it did before. A failure that is the request's *refusal* is the
+/// refusal as it was given.
+fn reported(
+    outcome: RuleOutcome,
+    rule_id: &str,
+    operation: Operation,
+    refusal: Option<&DeployFailure>,
+    tenant: &str,
+) -> Result<DeployOutcome, DeployError> {
+    let done = DeployOutcome::with_id_change(outcome.state.clone(), rule_id, operation)
+        .with_warnings(
+            outcome
+                .warnings
+                .into_iter()
+                .map(|warning| DeployWarning::new(warning.code, warning.message))
+                .collect(),
+        )
+        .with_events(
+            outcome
+                .done
+                .into_iter()
+                .map(|(event, id)| {
+                    let mut event = DeployEvent::new(event).with_field("rule_id", id);
+                    if !outcome.changed.is_empty() {
+                        event = event.with_field("changed", outcome.changed.join(", "));
+                    }
+                    event
+                })
+                .collect(),
+        );
+    let Some(failure) = outcome.failure else {
+        return Ok(done);
+    };
+    let refused = refusal
+        .filter(|refusal| refusal.code == failure.code && refusal.message == failure.message);
+    let mut failed = match refused {
+        Some(refusal) => refusal.clone(),
+        None => DeployFailure::new(failure.code, failure.message),
+    }
+    .with_field("platform", PLATFORM)
+    .with_field("tenant", tenant);
+    for (key, value) in failure.fields {
+        failed = failed.with_field(key, value);
+    }
+    let mut partial = done;
+    partial.remote_id = None;
+    Err(DeployError::rule(failed).with_partial(partial))
 }
 
 impl LiveValidator for Datadog {
@@ -2844,6 +3017,44 @@ mod tests {
             ))
             .is_some()
         );
+    }
+
+    fn tagged(id: &str, tags: &[&str]) -> Listed {
+        Listed {
+            id: id.to_owned(),
+            tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_rule_is_marked_by_its_uuid_tag_alone() {
+        let tag = "opentide_uuid:0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+        let listed = [
+            tagged("a", &["env:prod"]),
+            tagged(
+                "b",
+                &[" OPENTIDE_UUID:0B4D0E4E-1C33-4F53-8A6B-4C5B6E7F8A9B "],
+            ),
+            // Another UUID that starts with ours, and a longer value.
+            tagged(
+                "c",
+                &["opentide_uuid:0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b0"],
+            ),
+            tagged(
+                "d",
+                &["opentide_uuid:0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b-2"],
+            ),
+            // The UUID in another tag's value.
+            tagged(
+                "e",
+                &["note:opentide_uuid:0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b"],
+            ),
+            tagged("f", &["x:1", tag]),
+        ];
+        assert_eq!(marked_ids(&listed, tag), ["b", "f"]);
+        assert_eq!(marked_ids(&listed, &format!("  {tag} ")), ["b", "f"]);
+        assert_eq!(marked_ids(&listed[..1], tag), Vec::<String>::new());
+        assert_eq!(marked_ids(&[], tag), Vec::<String>::new());
     }
 
     #[test]

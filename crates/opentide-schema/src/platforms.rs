@@ -705,7 +705,9 @@ pub exec const PLATFORMS: &[Platform]
             // rfc-datadog-cloud-siem.md §8.5, open question 4), so no pattern
             // refuses a real shard.
             external_id: ExternalId::Text { pattern: None },
-            adopts_by_marker: false,
+            // The `opentide_uuid:<uuid>` tag, found in the org's rule listing
+            // (datadog-1.0 1.6, "Pull-request staging").
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: true,
             live_check: true,

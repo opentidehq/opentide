@@ -3149,6 +3149,156 @@ fn datadog_records_a_created_rule_and_leaves_an_unchanged_one_alone() {
     );
 }
 
+/// #4228, contract item 7, through the command line: a pull request's
+/// staging run (`--strategy PREVIEW` under GitHub Actions on a
+/// `pull_request` event) on a tenant with no id recorded no longer fails
+/// `deployment_state_unpersisted`: it looks the rule up by its tag, creates
+/// it with the tag, and a rerun whose record was lost finds it by that tag,
+/// adopts it, and sends no second create.
+#[test]
+fn datadog_a_pull_request_run_creates_a_new_rule_and_a_rerun_adopts_it() {
+    use wiremock::matchers::{method, path, query_param};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, _) = datadog_stand(&server);
+    let env = Env::from_pairs([
+        ("DD_API_KEY".to_owned(), "api".to_owned()),
+        ("DD_APP_KEY".to_owned(), "app".to_owned()),
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+    ]);
+    let uuid = "00000000-0000-4000-8099-0000000000d7";
+    let tag = format!("opentide_uuid:{uuid}");
+    let block = DATADOG_BLOCK.replace("PRODUCTION", "STAGING");
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[("a.yaml", rule("Failed logins", uuid, "Failed logins.", &block))],
+    );
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("datadog".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    };
+    let listing = |rules: serde_json::Value| {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/security_monitoring/rules"))
+            .and(query_param("page[number]", "0"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"data": rules})),
+            )
+            .expect(1)
+    };
+    let created: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>> =
+        std::sync::Arc::default();
+    let kept = std::sync::Arc::clone(&created);
+    rt.block_on(async {
+        listing(serde_json::json!([])).mount(&server).await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules"))
+            .respond_with(move |request: &wiremock::Request| {
+                let sent: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                *kept.lock().unwrap() = Some(sent.clone());
+                let mut stored = sent;
+                stored["id"] = "dd-1".into();
+                stored["version"] = 1.into();
+                wiremock::ResponseTemplate::new(200).set_body_json(stored)
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+    let (sent, stderr) = deploy_with(
+        ws.path(),
+        &args,
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    assert!(!stderr.contains("deployment_state_unpersisted"), "{stderr}");
+    assert_eq!(rows(&sent), [("deployed".to_owned(), None)]);
+    assert_eq!(sent.result.exit, ExitCode::Success);
+    let sent_body = created.lock().unwrap().clone().unwrap();
+    assert!(
+        sent_body["tags"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::Value::from(tag.clone())),
+        "{sent_body}"
+    );
+    // The rerun: no id recorded anywhere (the inflight record lost), and
+    // the tenant holds the rule the first run made, tagged.
+    let shard = ws
+        .path()
+        .join(format!(".opentide/states/deployment/{uuid}.json"));
+    let _ = std::fs::remove_file(&shard);
+    let mut stored = sent_body;
+    stored["id"] = "dd-1".into();
+    stored["version"] = 1.into();
+    stored["isDefault"] = false.into();
+    rt.block_on(async {
+        server.reset().await;
+        listing(serde_json::json!([
+            {"id": "other", "tags": ["opentide_uuid:00000000-0000-4000-8099-0000000000d8"]},
+            {"id": "dd-1", "tags": [tag]},
+        ]))
+        .mount(&server)
+        .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/security_monitoring/rules/dd-1"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(stored))
+            .expect(1)
+            .mount(&server)
+            .await;
+        for verb in ["PUT", "POST", "DELETE"] {
+            wiremock::Mock::given(method(verb))
+                .respond_with(wiremock::ResponseTemplate::new(500))
+                .expect(0)
+                .mount(&server)
+                .await;
+        }
+    });
+    let (sent, _) = deploy_with(
+        ws.path(),
+        &args,
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert_eq!(
+        results[0].get("adopted").and_then(Json::as_bool),
+        Some(true),
+        "{results:?}"
+    );
+    assert_eq!(
+        results[0].get("action").and_then(Json::as_str),
+        Some("unchanged"),
+        "{results:?}"
+    );
+    assert_eq!(
+        results[0].get("external_id").and_then(Json::as_str),
+        Some("dd-1"),
+        "{results:?}"
+    );
+    assert_eq!(sent.result.exit, ExitCode::Success);
+}
+
 /// A Datadog block whose signals query names rule `named` (datadog-1.2).
 fn datadog_signals_block(named: &str) -> String {
     format!(
