@@ -79,7 +79,12 @@ const PLATFORM_EXTRA_KEYS: [(&str, &[&[&str]]); 9] = [
             &["condition", "single_event", "query"],
         ],
     ),
-    ("harfanglab", &[&["sigma"]]),
+    // A log source takes `category`, `service` or both, so the model requires
+    // neither alone.
+    (
+        "harfanglab",
+        &[&["sigma"], &["sigma", "logsource", "category"]],
+    ),
     ("sysdig", &[&["condition"]]),
     (
         "bitdefender",
