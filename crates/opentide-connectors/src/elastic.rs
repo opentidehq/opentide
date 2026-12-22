@@ -2327,7 +2327,7 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     sets: &[],
     trim_end: false,
     final_newlines: &[],
-    left_out_held: true,
+    kept: &[],
     // What an action or a response action carries (a webhook body, an email,
     // a command) is the tenant's; a report says only that it changed.
     secrets: &["actions[].params", "response_actions[].params"],

@@ -164,11 +164,11 @@ pub struct Profile {
     /// without them): compared without them, and only them. A path is a
     /// pattern ([`path::matches_text`]).
     pub final_newlines: &'static [&'static str],
-    /// Whether an owned member a deploy leaves out must hold its default on
-    /// the tenant (`true`, Datadog: a member left out is reset), or is the
-    /// tenant's to keep (`false`, HarfangLab: a deploy that leaves a member out
-    /// does not set it, #4208).
-    pub left_out_held: bool,
+    /// Owned members a deploy that leaves them out (or sends them `null`) does
+    /// not set, so that whatever the tenant holds there is no difference
+    /// (HarfangLab's overrides, #4208). Every other owned member left out must
+    /// hold its default on the tenant (Datadog: a member left out is reset).
+    pub kept: &'static [&'static str],
     /// Paths whose values a report never prints (a webhook URL, a token, a
     /// notification handle): a difference there says only that the value
     /// changed. A path is a pattern ([`path::covers`]): `[]` for any list index,
@@ -203,7 +203,7 @@ impl Default for Profile {
             sets: &[],
             trim_end: false,
             final_newlines: &[],
-            left_out_held: true,
+            kept: &[],
             secrets: &[],
         }
     }
@@ -461,10 +461,12 @@ pub fn diff(expected: &Json, observed: &Json, profile: &Profile) -> Vec<Differen
     match (expected.as_object(), observed.as_object()) {
         (Some(ours), Some(theirs)) => {
             let owned = |key: &str| profile.owned.is_none_or(|owned| owned.contains(&key));
-            // Where a deploy does not set what it leaves out, a member it
-            // sends `null` is left out too.
-            let sent = |value: &Json| profile.left_out_held || !value.is_null();
-            for (key, value) in ours.iter().filter(|(key, value)| owned(key) && sent(value)) {
+            // A kept member the deploy sends `null` is left out too: not set.
+            let sent = |key: &str, value: &Json| !(value.is_null() && profile.kept.contains(&key));
+            for (key, value) in ours
+                .iter()
+                .filter(|(key, value)| owned(key) && sent(key, value))
+            {
                 member(
                     profile,
                     &below_key(&[], key),
@@ -473,10 +475,13 @@ pub fn diff(expected: &Json, observed: &Json, profile: &Profile) -> Vec<Differen
                     &mut found,
                 );
             }
-            if let Some(owned) = profile.owned.filter(|_| profile.left_out_held) {
+            if let Some(owned) = profile.owned {
                 // An owned member the deploy leaves out must hold its
-                // default on the tenant.
-                for key in owned.iter().filter(|key| !ours.contains_key(**key)) {
+                // default on the tenant, unless the tenant keeps it.
+                for key in owned
+                    .iter()
+                    .filter(|key| !ours.contains_key(**key) && !profile.kept.contains(key))
+                {
                     if let Some(held) = theirs.get(*key) {
                         added(profile, &below_key(&[], key), held, &mut found);
                     }

@@ -5,9 +5,11 @@ copied into them; they are what the connector's own deploy code and the REST con
 HarfangLab API (Django REST framework) suggest a read returns. Treat them as a statement of what
 the read-back expects, not as evidence of what HarfangLab answers.
 
-Three verdicts rest on what a HarfangLab 6.3.25 dev tenant was observed to do, recorded in
-opentide issues ([#4208](https://github.com/opentidehq/opentide/issues/4208),
-[#4209](https://github.com/opentidehq/opentide/issues/4209)), and are stated by
+Three verdicts rest on what opentide issues report about HarfangLab 6.3.25
+([#4208](https://github.com/opentidehq/opentide/issues/4208),
+[#4209](https://github.com/opentidehq/opentide/issues/4209)), from the vendor's documentation and
+opentide's code run on tenant data, not from a recorded answer: they are **unconfirmed**. They are
+stated by
 [harfanglab-1.0](../../../specs/platforms/harfanglab-1.0.md#drift-read-back) 1.11: a Sigma `content`
 that lacks its final newline is `in_sync` (the tenant strips it); a YARA file's `enabled`, held on
 the tenant, is not compared; the YARA body sends `block_on_agent` and `quarantine_on_agent`, so a
@@ -37,7 +39,7 @@ A case below reads `changed` or `in_sync` on an assumption the spec states; it i
   (`sigma_content_with_a_trailing_space` stays `drifted`), and a Sigma `enabled` held as text
   (`sigma_enabled_held_as_text`): compared as held.
 - Whether the tenant strips the final newline of a YARA `content` too: both kinds are compared without it.
-- A `source_id` the tenant holds when the body leaves it out (`sigma_source_id_added_on_the_tenant`) or sends `null` (`yara_source_id_set_on_the_tenant`): `in_sync`, since a member the body does not set is never a difference.
+- A `source_id` the tenant holds when the body leaves it out (`sigma_source_id_added_on_the_tenant`) or sends `null` (`yara_source_id_set_on_the_tenant`): `drifted`. Only an override the body leaves out (`rule_confidence_override`, `rule_level_override`) is the tenant's to keep.
 - That a YaraFile answer carries `block_on_agent` and `quarantine_on_agent` under those names.
 
 The in-sync cases (`*_as_the_tenant_answers`, `*_held_null`, `yara_id_is_the_address_not_a_member`,

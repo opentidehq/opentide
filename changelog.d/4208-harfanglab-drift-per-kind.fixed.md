@@ -1,5 +1,4 @@
 - **HarfangLab drift compares each kind's own members** ([#4208](https://github.com/opentidehq/opentide/issues/4208), [#4209](https://github.com/opentidehq/opentide/issues/4209)). `opentide drift` and a deploy's verification no longer report a rule as changed for what the tenant does on its own.
   - a Sigma rule's or YARA file's `content` is compared without its final newlines, which the tenant drops
   - a YARA file's `enabled`, which the tenant manages, is never compared
-  - a member the deploy leaves out (an override the rule does not set) is never drift, whatever the tenant holds there
-  - deploy verification stops waiting for a rule the tenant holds the same, with the same differences, at two reads in a row: it is `unverified` at once instead of being read again for the rest of the 30-second window
+  - an override the rule does not set (`rule_confidence_override`, `rule_level_override`), which the deploy leaves out, is never drift, whatever the tenant holds there
