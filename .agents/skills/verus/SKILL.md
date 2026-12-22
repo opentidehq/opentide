@@ -248,8 +248,11 @@ exec code moves in the migration of the epic (#4114), not by hand in an unrelate
   `verus_exec_expr! { { hide(a); hide(b); } };` (`opentide-kql`'s `scope_walk`), with a comment
   saying why; after any other statement Verus refuses it.
 - **A closure with a contract,** passed straight to a call, takes it as an attribute on the closure:
-  `#[cfg_attr(verus_keep_ghost, verus_spec(k: T => ensures ..))] |t: &E| (t.2, t.0, t.1)`
-  (`opentide-lucene`'s `finish_state`). Bound by `let`, that attribute does not compile on stable
+  `#[cfg_attr(verus_keep_ghost, verus_spec(k => ensures ..))] |t: &E| -> T { .. }`
+  (`opentide-lucene`'s `finish_state`). **The result type stays on the closure**, never in the
+  attribute (`k: T =>`): a normal build does not see the attribute, would infer a type of its own,
+  and can compile other code than what was proved (`{ 1 << x.0 }` proved as `u64` becomes `i32`,
+  and sorts differently). Verus needs `-> T` here even where `verus!` did without. Bound by `let`, that attribute does not compile on stable
   (E0658), and no proof can name an inline closure: where the proof reads the key
   (`key.ensures(..)`, `key_le(key, ..)`), write a named `fn` with its `#[verus_spec]` contract
   beside the caller and pass it (`token_key`, `point_code`). The sort stays as it was.
@@ -259,7 +262,9 @@ exec code moves in the migration of the epic (#4114), not by hand in an unrelate
   tuple ending in `Ghost(..)` is returned by `with` instead (below).
 - **Trait methods with ghost parameters stay in `verus!`:** Verus refuses `#[verus_spec(with ..)]`
   on them, on the trait and on its impls. Moved code calls one in Verus syntax,
-  `verus_exec_expr!(objects.read(at, Tracked(&mut *log)))`. Wrap the single call, statement or
+  `verus_exec_expr!(objects.read(at, Tracked(&mut *log)))`, each ghost argument marked: a normal
+  build has no variable a bare ghost name would read. Do not give another function the name and
+  parameter count of such a method: the tool cannot tell their calls apart. Wrap the single call, statement or
   `Ghost(..)` value, never a larger block: what is inside is Verus syntax, which `rustfmt` leaves
   alone and `cargo mutants` does not read. A function that would take more of this than the
   `verus!` form reads worse, and stays there.

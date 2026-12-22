@@ -43,14 +43,17 @@ it writes is read again as plain Rust, and an item it cannot write safely stays 
 reported (a `Tracked` result, a trait method with ghost parameters or a ghost tuple result (Verus
 refuses `with` there, so the report lists it as staying), a call with ghost arguments that may not
 run (after `&&`) or follows an effect in its statement, a closure with a contract that is not a
-call's argument, a `hide` that does not start its body, statics, view `@` or quantifiers in exec
-code): the contract is never weakened to make an item move. An impl or a block that holds ghost items alone (spec functions, type
+call's argument or has no result type, a name and parameter count that a trait method with ghost
+parts shares with another function, a ghost argument of a trait method passed without `Ghost(..)`
+or `Tracked(..)`, a ghost value that exec code reads, a `hide` that does not start its body,
+statics, view `@` or quantifiers in exec code): the contract is never weakened to make an item
+move. An impl or a block that holds ghost items alone (spec functions, type
 invariants, an `external_type_specification`) stays by design, whatever attributes it carries.
 A call with ghost arguments that its statement evaluates first is taken out
 into a `let call_N = ..;` under `proof_with!` before it, to be given a name by hand. A leading
 `hide` goes in `verus_exec_expr!`, as do a call to a trait method that takes ghost parameters and
 the `Ghost(..)` values of a function that returns one; a closure argument's contract becomes an
-attribute on it; `external_body` beside `external_derive` or `rlimit` becomes two attributes. Run `cargo fmt` and `cargo xtask verusfmt` as a commit of their own afterwards (add the
+attribute on it, its result type staying on the closure; `external_body` beside `external_derive` or `rlimit` becomes two attributes. Run `cargo fmt` and `cargo xtask verusfmt` as a commit of their own afterwards (add the
 file to `[verusfmt] files`). Proved functions (`#[verus_spec]` in a listed crate) are left out of
 the nightly's mutation testing of the unit tests, read from the source
 (`scripts/ci/nightly_mutants.py exclude-args`): the proof is their check. A second nightly run
