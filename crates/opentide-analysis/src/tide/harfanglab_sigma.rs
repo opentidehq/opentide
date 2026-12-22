@@ -1050,4 +1050,39 @@ mod tests {
         let span = remap_span(&inj, kept[0].span);
         assert_eq!(&source[span.start..span.end], "*\\cmd.exe");
     }
+
+    /// The analysis of the block's query keeps the token of a value deploy quotes, on the
+    /// value's own text: its first byte is the quote deploy writes, so the token as the engine
+    /// gives it starts in no text of the block and would be dropped.
+    #[test]
+    fn the_analysis_keeps_a_quoted_values_token_on_the_blocks_text() {
+        let source = rule(&BASIC.replace("'\\whoami.exe'", "'a: b'"));
+        let queries = crate::tide::analyze_queries(&source, &[]);
+        let texts: Vec<&str> = queries
+            .iter()
+            .flat_map(|query| &query.tokens)
+            .map(|t| &source[t.span.start..t.span.end])
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "process_creation",
+                "windows",
+                "selection",
+                "Image",
+                "endswith",
+                "a: b",
+                "ParentImage",
+                "cmd.exe",
+                "filter",
+                "User",
+                "SYSTEM",
+                "selection",
+                "and",
+                "not",
+                "filter",
+                "admins"
+            ]
+        );
+    }
 }
