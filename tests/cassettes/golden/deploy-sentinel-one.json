@@ -6,8 +6,39 @@
     "-c",
     "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json deploy --platform sentinel_one --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"
   ],
-  "digest": "sha256:4df3cb0d79e09e0738fc697b928aa5cdc1a733f3c35ec7e443f7e8a37da81c97",
+  "digest": "sha256:2b87ca14ed6ca631cecbdfc4b9fd6bad36e0c47de7b85b9f8754fa19b35dd5f9",
   "interactions": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://s1.invalid/web/api/v2.1/cloud-detection/rules?accountIds=1001&isLegacy=false&limit=100",
+        "headers": [
+          [
+            "authorization",
+            "REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "s1-tenant"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"data\": [], \"pagination\": {\"totalItems\": 0, \"nextCursor\": null}}"
+      }
+    },
     {
       "request": {
         "method": "POST",
@@ -22,7 +53,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"data\":{\"expirationMode\":\"Permanent\",\"name\":\"SentinelOne create rule\",\"description\":\"A rule the sentinel stand-in tenant receives in a deploy that sends.\",\"queryType\":\"events\",\"severity\":\"High\",\"status\":\"Active\",\"networkQuarantine\":false,\"treatAsThreat\":\"Malicious\",\"queryLang\":\"2.0\",\"s1ql\":\"src.process.name = 'cmd.exe'\"},\"filter\":{\"accountIds\":[\"1001\"]}}"
+        "body": "{\"data\":{\"expirationMode\":\"Permanent\",\"name\":\"SentinelOne create rule\",\"description\":\"A rule the sentinel stand-in tenant receives in a deploy that sends.\\nopentide: 00000000-0000-4000-8047-000000000011\",\"queryType\":\"events\",\"severity\":\"High\",\"status\":\"Active\",\"networkQuarantine\":false,\"treatAsThreat\":\"Malicious\",\"queryLang\":\"2.0\",\"s1ql\":\"src.process.name = 'cmd.exe'\"},\"filter\":{\"accountIds\":[\"1001\"]}}"
       },
       "response": {
         "status": 200,
@@ -115,7 +146,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"data\":{\"expirationMode\":\"Permanent\",\"name\":\"SentinelOne update rule\",\"description\":\"A rule the sentinel stand-in tenant receives in a deploy that sends.\",\"queryType\":\"events\",\"severity\":\"High\",\"status\":\"Active\",\"networkQuarantine\":false,\"treatAsThreat\":\"Malicious\",\"queryLang\":\"2.0\",\"s1ql\":\"src.process.name = 'cmd.exe'\"},\"filter\":{\"accountIds\":[\"1001\"]}}"
+        "body": "{\"data\":{\"expirationMode\":\"Permanent\",\"name\":\"SentinelOne update rule\",\"description\":\"A rule the sentinel stand-in tenant receives in a deploy that sends.\\nopentide: 00000000-0000-4000-8047-000000000014\",\"queryType\":\"events\",\"severity\":\"High\",\"status\":\"Active\",\"networkQuarantine\":false,\"treatAsThreat\":\"Malicious\",\"queryLang\":\"2.0\",\"s1ql\":\"src.process.name = 'cmd.exe'\"},\"filter\":{\"accountIds\":[\"1001\"]}}"
       },
       "response": {
         "status": 404,
@@ -130,6 +161,37 @@
           ]
         ],
         "body": "{\"errors\": [{\"code\": 4040010, \"title\": \"Not Found\", \"detail\": \"Rule 1800000000000000014 not found\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://s1.invalid/web/api/v2.1/cloud-detection/rules",
+        "headers": [
+          [
+            "authorization",
+            "REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"data\":{\"expirationMode\":\"Permanent\",\"name\":\"SentinelOne update rule\",\"description\":\"A rule the sentinel stand-in tenant receives in a deploy that sends.\\nopentide: 00000000-0000-4000-8047-000000000014\",\"queryType\":\"events\",\"severity\":\"High\",\"status\":\"Active\",\"networkQuarantine\":false,\"treatAsThreat\":\"Malicious\",\"queryLang\":\"2.0\",\"s1ql\":\"src.process.name = 'cmd.exe'\"},\"filter\":{\"accountIds\":[\"1001\"]}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "s1-tenant"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"data\": {\"id\": \"1900000000000000002\", \"expirationMode\": \"Permanent\", \"name\": \"SentinelOne update rule\", \"description\": \"A rule the sentinel stand-in tenant receives in a deploy that sends.\\nopentide: 00000000-0000-4000-8047-000000000014\", \"queryType\": \"events\", \"severity\": \"High\", \"status\": \"Active\", \"networkQuarantine\": false, \"treatAsThreat\": \"Malicious\", \"queryLang\": \"2.0\", \"s1ql\": \"src.process.name = 'cmd.exe'\"}}"
       }
     }
   ]

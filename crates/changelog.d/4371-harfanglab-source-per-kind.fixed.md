@@ -1,0 +1,2 @@
+#### `opentide-workspace`
+- **The `configuration` check reports a HarfangLab tenant with no source of a kind a rule deploys** ([#4371](https://github.com/opentidehq/opentide/issues/4371); [harfanglab-1.0 1.22](https://github.com/opentidehq/specifications/blob/main/specs/platforms/harfanglab-1.0.md#tenant-setup)). The finding is `missing_field` at `tenants.<i>.setup.sigma_source_id` or `yara_source_id`, once per tenant and kind. It names the rules and carries the tenant as `context.tenant`. A tenant with no source at all stays the configuration's single finding.

@@ -4191,4 +4191,233 @@ configurations:
             opentide_workspace::catalogs::sysdig::policy_types(&*bare, Path::new(ROOT)).is_empty()
         );
     }
+
+    /// A workspace whose HarfangLab tenant `t` has the source keys `setup`, and whose rules are
+    /// `rules`: each a name, a status and its block's kind.
+    fn harfanglab_workspace(setup: &str, rules: &[(&str, &str, &str)]) -> Arc<MemoryFs> {
+        let fs = workspace();
+        fs.create_dir("/ws/.opentide/configurations/platforms");
+        fs.write(
+            "/ws/.opentide/configurations/platforms/harfanglab.toml",
+            format!(
+                "[platform]\nenabled = true\n\n[[tenants]]\nname = \"t\"\n[tenants.setup]\n\
+                 url = \"https://hl.example/\"\napi_token = \"$T\"\n{setup}"
+            ),
+        );
+        for (index, (name, status, kind)) in rules.iter().enumerate() {
+            let block = match *kind {
+                "sigma" => {
+                    "    sigma:\n      logsource:\n        category: process_creation\n      \
+                     selections:\n        - name: s\n          field: Image\n          \
+                     value: x.exe\n      condition: s\n"
+                }
+                "null-sigma" => {
+                    "    sigma:\n    yara:\n      signature: 'rule r { condition: true }'\n"
+                }
+                _ => "    yara:\n      signature: 'rule r { condition: true }'\n",
+            };
+            fs.write(
+                format!("/ws/objects/rules/r{index}.yaml"),
+                format!(
+                    "{}configurations:\n  harfanglab:\n    status: {status}\n{block}",
+                    rule(&format!("00000000-0000-4000-8000-{index:012}"), name)
+                ),
+            );
+        }
+        fs
+    }
+
+    /// The `missing_field` findings of the HarfangLab tenant's source keys: the field each is at
+    /// and its message.
+    fn source_findings(fs: &Arc<MemoryFs>) -> Vec<(String, String)> {
+        let validation = run(
+            fs,
+            &Options {
+                check: Some(Check::Configuration),
+                ..Options::default()
+            },
+        );
+        all(&validation)
+            .into_iter()
+            .filter(|d| d.code == "missing_field" && d.field_path.join(".").contains("source"))
+            .map(|d| {
+                assert_eq!(d.severity, Severity::Error, "{d:?}");
+                (d.field_path.join("."), d.message.clone())
+            })
+            .collect()
+    }
+
+    /// harfanglab-1.0 1.22 (#4371): a tenant with a source of one kind only, while a rule deploys
+    /// the other kind, is `missing_field` at that kind's key, naming the rules.
+    #[test]
+    fn a_tenant_without_the_source_of_a_kind_its_rules_deploy_is_an_error() {
+        let rules = [
+            ("Sigma one", "STAGING", "sigma"),
+            ("YARA one", "PRODUCTION", "yara"),
+            ("Sigma two", "DISABLED", "sigma"),
+        ];
+        let fs = harfanglab_workspace("yara_source_id = \"y\"\n", &rules);
+        let found = source_findings(&fs);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, "tenants.0.setup.sigma_source_id");
+        assert!(
+            found[0].1.contains("tenant `t` sets no Sigma source")
+                && found[0].1.contains("2 rules")
+                && found[0].1.contains("`Sigma one`, `Sigma two`")
+                && found[0].1.contains("Set `sigma_source_id`")
+                && !found[0].1.contains("YARA one"),
+            "{found:?}"
+        );
+        let finding = with_code(
+            &run(
+                &fs,
+                &Options {
+                    check: Some(Check::Configuration),
+                    ..Options::default()
+                },
+            ),
+            "missing_field",
+        )
+        .into_iter()
+        .find(|d| {
+            d.field_path
+                .last()
+                .is_some_and(|key| key == "sigma_source_id")
+        })
+        .cloned()
+        .unwrap();
+        assert_eq!(
+            finding.file_path.as_deref(),
+            Some(Path::new(
+                "/ws/.opentide/configurations/platforms/harfanglab.toml"
+            ))
+        );
+        assert_eq!(
+            finding.context.get("tenant"),
+            Some(&ContextValue::from("t"))
+        );
+
+        // The other way round: the YARA key, naming the one YARA rule.
+        let fs = harfanglab_workspace("sigma_source_id = \"s\"\n", &rules);
+        let found = source_findings(&fs);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, "tenants.0.setup.yara_source_id");
+        assert!(
+            found[0].1.contains("sets no YARA source")
+                && found[0]
+                    .1
+                    .contains("1 rule deploys to it as YARA: `YARA one`")
+                && found[0].1.contains("`YARA one`")
+                && found[0].1.contains("Set `yara_source_id`"),
+            "{found:?}"
+        );
+    }
+
+    /// What does not count (#4371): the kind's own key, the deprecated `source_id` (a blank one
+    /// is unset), a rule being deleted or inert, and a tenant with no source at all, which the
+    /// configuration reports once on its own.
+    #[test]
+    fn a_tenant_whose_rules_have_their_source_is_left_alone() {
+        let sigma = |status: &'static str| [("Sigma one", status, "sigma")];
+        for (setup, rules, expected) in [
+            ("sigma_source_id = \"s\"\n", sigma("STAGING"), 0),
+            (
+                "yara_source_id = \"y\"\nsource_id = \"x\"\n",
+                sigma("STAGING"),
+                0,
+            ),
+            (
+                "yara_source_id = \"y\"\nsource_id = \"  \"\n",
+                sigma("STAGING"),
+                1,
+            ),
+            (
+                "yara_source_id = \"y\"\nsigma_source_id = \" \"\n",
+                sigma("STAGING"),
+                1,
+            ),
+            ("yara_source_id = \"y\"\n", sigma("REMOVED"), 0),
+            ("yara_source_id = \"y\"\n", sigma("DESIGN"), 0),
+            ("yara_source_id = \"y\"\n", sigma("PRODUCTION"), 1),
+        ] {
+            let fs = harfanglab_workspace(setup, &rules);
+            let found = source_findings(&fs);
+            assert_eq!(found.len(), expected, "{setup} {rules:?}: {found:?}");
+            assert!(
+                found
+                    .iter()
+                    .all(|(at, _)| at == "tenants.0.setup.sigma_source_id"),
+                "{found:?}"
+            );
+        }
+        // No source at all: one finding, the configuration's, not one per kind.
+        let fs = harfanglab_workspace(
+            "",
+            &[
+                ("Sigma one", "STAGING", "sigma"),
+                ("YARA one", "STAGING", "yara"),
+            ],
+        );
+        let found = source_findings(&fs);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].1.contains("sets no source"), "{found:?}");
+        // A workspace with no HarfangLab rule reports nothing for a one-kind tenant.
+        let fs = harfanglab_workspace("yara_source_id = \"y\"\n", &[]);
+        assert!(source_findings(&fs).is_empty());
+    }
+
+    /// More than five rules: the first five are named, then how many more.
+    #[test]
+    fn a_long_list_of_rules_is_cut_after_five() {
+        let names: Vec<String> = (1..=7).map(|n| format!("Sigma {n}")).collect();
+        let rules: Vec<(&str, &str, &str)> = names
+            .iter()
+            .map(|name| (name.as_str(), "STAGING", "sigma"))
+            .collect();
+        let fs = harfanglab_workspace("yara_source_id = \"y\"\n", &rules);
+        let found = source_findings(&fs);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].1.contains("7 rules")
+                && found[0]
+                    .1
+                    .contains("`Sigma 1`, `Sigma 2`, `Sigma 3`, `Sigma 4`, `Sigma 5`, and 2 more.")
+                && !found[0].1.contains("Sigma 6"),
+            "{found:?}"
+        );
+    }
+
+    /// A `sigma` key with no value beside a `yara` block is a YARA rule, as compile reads it:
+    /// it needs the YARA source, never the Sigma one.
+    #[test]
+    fn a_null_sigma_key_beside_yara_is_a_yara_rule() {
+        let rules = [("Null sigma", "STAGING", "null-sigma")];
+        let fs = harfanglab_workspace("sigma_source_id = \"s\"\n", &rules);
+        let found = source_findings(&fs);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, "tenants.0.setup.yara_source_id");
+        assert!(found[0].1.contains("`Null sigma`"), "{found:?}");
+        let fs = harfanglab_workspace("yara_source_id = \"y\"\n", &rules);
+        assert!(source_findings(&fs).is_empty());
+    }
+
+    /// Each tenant is judged on its own setup, at its own index; a tenant that accepts only
+    /// `RELEASE` still counts for a `PREVIEW` rule, since its status changes over its life.
+    #[test]
+    fn each_tenant_is_judged_on_its_own_sources() {
+        let rules = [("Sigma one", "STAGING", "sigma")];
+        let fs = harfanglab_workspace(
+            "sigma_source_id = \"s\"\n\n[[tenants]]\nname = \"u\"\nstrategies = [\"RELEASE\"]\n\
+             [tenants.setup]\nurl = \"https://hl2.example/\"\napi_token = \"$T\"\n\
+             yara_source_id = \"y\"\n",
+            &rules,
+        );
+        let found = source_findings(&fs);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, "tenants.1.setup.sigma_source_id");
+        assert!(
+            found[0].1.contains("tenant `u` sets no Sigma source"),
+            "{found:?}"
+        );
+    }
 }

@@ -47,6 +47,7 @@ pub(super) fn fold_records(
     workspace: &Workspace,
     config: &opentide_compile::config::Config,
     ask: &dyn Fn(&Change) -> Merged,
+    production_derives: &dyn Fn(&str, &str, &str) -> bool,
 ) -> Folds {
     let root = workspace.root();
     let mut failed = BTreeMap::new();
@@ -67,7 +68,13 @@ pub(super) fn fold_records(
                 tenant,
             )
         };
-        match fold_one(&OsFs, root, &uuid, ask, &release_tenant, tip_version) {
+        match fold_one(
+            &OsFs,
+            root,
+            &uuid,
+            (ask, &release_tenant, production_derives),
+            tip_version,
+        ) {
             Ok(folded) => log(&uuid, &folded),
             Err(error) => {
                 tracing::error!(
@@ -185,6 +192,14 @@ fn record_uuids(root: &Path) -> Vec<String> {
     uuids
 }
 
+/// What [`fold_one`] asks: whether a change merged, whether a tenant
+/// accepts `RELEASE`, and whether production derives an address there.
+type Deciders<'d> = (
+    &'d dyn Fn(&Change) -> Merged,
+    &'d dyn Fn(&str, &str) -> bool,
+    &'d dyn Fn(&str, &str, &str) -> bool,
+);
+
 /// Folds the record of *uuid* and writes back what changed: on a
 /// displacement the record with the displaced id listed first
 /// ([`with_displaced`]), then the shard, then the record (deleted once it
@@ -193,8 +208,7 @@ fn fold_one(
     fs: &dyn WriteFs,
     root: &Path,
     uuid: &str,
-    ask: &dyn Fn(&Change) -> Merged,
-    release_tenant: &dyn Fn(&str, &str) -> bool,
+    (ask, release_tenant, production_derives): Deciders<'_>,
     tip_version: Option<u64>,
 ) -> Result<Folded, StateError> {
     let mut record = DeploymentRecord::load(fs, root, uuid)?;
@@ -202,7 +216,14 @@ fn fold_one(
     let original = record.clone();
     let record_before = record.render().ok();
     let shard_before = shard.render().ok();
-    let folded = fold(&mut record, &mut shard, ask, release_tenant, tip_version)?;
+    let folded = fold(
+        &mut record,
+        &mut shard,
+        ask,
+        release_tenant,
+        tip_version,
+        production_derives,
+    )?;
     let io = |path: &Path, error: std::io::Error| {
         StateError::new(
             "deployment_state_write_failed",
@@ -395,7 +416,14 @@ mod tests {
             from: 2,
             seen: Mutex::new(0),
         };
-        let failed = fold_one(&fs, dir.path(), UUID, &merged, &release, Some(1)).unwrap_err();
+        let failed = fold_one(
+            &fs,
+            dir.path(),
+            UUID,
+            (&merged, &release, &|_, _, _| true),
+            Some(1),
+        )
+        .unwrap_err();
         assert_eq!(failed.code, "deployment_state_write_failed");
         assert!(std::fs::read_to_string(&shard).unwrap().contains("\"200\""));
         assert_eq!(displaced(&record), serde_json::json!(["100"]));
@@ -407,13 +435,27 @@ mod tests {
             from: 1,
             seen: Mutex::new(0),
         };
-        fold_one(&fs, dir.path(), UUID, &merged, &release, Some(1)).unwrap_err();
+        fold_one(
+            &fs,
+            dir.path(),
+            UUID,
+            (&merged, &release, &|_, _, _| true),
+            Some(1),
+        )
+        .unwrap_err();
         assert!(std::fs::read_to_string(&shard).unwrap().contains("\"100\""));
         assert_eq!(displaced(&record), serde_json::json!(["100"]));
         // Every write goes through: the record lists 100 and binds nothing.
         let dir = tempfile::tempdir().unwrap();
         let (shard, record) = displacing(dir.path());
-        let folded = fold_one(&OsFs, dir.path(), UUID, &merged, &release, Some(1)).unwrap();
+        let folded = fold_one(
+            &OsFs,
+            dir.path(),
+            UUID,
+            (&merged, &release, &|_, _, _| true),
+            Some(1),
+        )
+        .unwrap();
         assert!(matches!(folded.bindings[0].outcome, Outcome::Displaced(_)));
         assert!(std::fs::read_to_string(&shard).unwrap().contains("\"200\""));
         assert_eq!(displaced(&record), serde_json::json!(["100"]));

@@ -1053,3 +1053,47 @@ fn a_retirement_on_a_tenant_with_no_yara_source_sends_no_delete() {
         );
     }
 }
+
+/// A rule deployed as YARA, then changed to `sigma`, keeps the file's binding: retiring it
+/// deletes both, the file by its id and the Sigma rule by its uuid.
+#[test]
+fn a_retired_sigma_rule_with_a_yara_binding_deletes_both() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = harfanglab_tenant(&rt, &[]);
+    let ws = workspace(
+        "harfanglab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nyara_source_id = \
+             \"yara-src\"\nsigma_source_id = \"sigma-src\"\n",
+            server.uri()
+        ),
+        &[(
+            "gone.yaml",
+            rule(
+                "Gone Sigma",
+                GONE,
+                "  harfanglab:\n    status: STAGING\n    sigma:\n      logsource:\n        \
+                 category: process_creation\n        product: windows\n      selections:\n        \
+                 - name: selection\n          field: Image\n          value: cmd.exe\n      \
+                 condition: selection\n",
+            ),
+        )],
+    );
+    deleted_in_last_commit(ws.path(), "gone.yaml");
+    record(ws.path(), "harfanglab", GONE, "41");
+    let (sent, text) = deploy(
+        ws.path(),
+        &release("harfanglab", true),
+        &opentide_connectors::builtin(),
+    );
+    assert_eq!(sent.result.status, Status::Completed, "{text}");
+    let mut got = received(&rt, &server);
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            format!("DELETE /api/data/threat_intelligence/SigmaRule/{GONE}/"),
+            format!("DELETE {YARA_FILES}41/"),
+        ]
+    );
+}
