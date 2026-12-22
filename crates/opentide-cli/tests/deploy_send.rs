@@ -4177,6 +4177,10 @@ fn bitdefender_records_created_rules_and_fails_one_whose_name_is_taken() {
             "createCustomRule" => {
                 serde_json::json!({"jsonrpc": "2.0", "id": id, "result": ids.lock().unwrap().pop()})
             }
+            // No rule carries a marker: each rule without an id is created.
+            "getCustomRulesList" => serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "result": {"items": [], "pagesCount": 1}
+            }),
             _ => serde_json::json!({
                 "jsonrpc": "2.0", "id": id, "error": {"code": -32002, "message": "Resource not found"}
             }),
@@ -4266,6 +4270,18 @@ fn bitdefender_forgets_a_lost_rule_to_disable_and_stops_a_tenant_refusing_the_ke
             .and(body_partial_json(serde_json::json!({"method": "updateCustomRule"})))
             .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(
                 r#"{"jsonrpc": "2.0", "id": "1", "error": {"code": -32002, "message": "Resource not found"}}"#,
+            ))
+            .mount(&server),
+    );
+    // No other rule carries the lost rule's marker.
+    rt.block_on(
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v1.0/jsonrpc/incidents"))
+            .and(body_partial_json(
+                serde_json::json!({"method": "getCustomRulesList"}),
+            ))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(
+                r#"{"jsonrpc": "2.0", "id": "1", "result": {"items": [], "pagesCount": 1}}"#,
             ))
             .mount(&server),
     );
@@ -4885,6 +4901,137 @@ fn bitdefender_counts_the_yara_rules_deployment_state_records() {
         ),
         "{rows:?}"
     );
+}
+
+/// A PREVIEW run in a pull request's CI keeps no state, so a rule with no
+/// recorded id is looked up by its marker tag (`opentide:<uuid>`) instead of
+/// refused as `deployment_state_unpersisted` (#4228): the rule a former run
+/// staged is adopted (updated by its id, `adopted: true`), another created.
+#[test]
+fn a_pull_request_preview_adopts_bitdefender_rules_by_marker() {
+    use wiremock::{Request, ResponseTemplate};
+    const STAGED: &str = "00000000-0000-4000-8095-000000000001";
+    const FRESH: &str = "00000000-0000-4000-8095-000000000002";
+    const HELD_ID: &str = "6372b7a3897aaa77ee021650";
+    const NEW_ID: &str = "6372b7a3897aaa77ee021651";
+    let calls: Arc<Mutex<Vec<(String, Json)>>> = Arc::default();
+    let seen = Arc::clone(&calls);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/api/v1.0/jsonrpc/incidents"))
+            .respond_with(move |request: &Request| {
+                let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                let method = body["method"].as_str().unwrap().to_owned();
+                let result = match method.as_str() {
+                    "getCustomRulesList" => serde_json::json!({
+                        "items": [
+                            {"id": HELD_ID, "name": "Staged", "tags": [format!("opentide:{STAGED}")]},
+                            {"id": "6372b7a3897aaa77ee021652", "name": "Hand-made", "tags": []},
+                        ],
+                        "pagesCount": 1,
+                    }),
+                    "updateCustomRule" => serde_json::json!(true),
+                    "createCustomRule" => serde_json::json!(NEW_ID),
+                    other => panic!("unexpected {other}"),
+                };
+                seen.lock()
+                    .unwrap()
+                    .push((method, Json::from(body["params"]["ruleId"].as_str().unwrap_or(""))));
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"jsonrpc": "2.0", "id": body["id"], "result": result}))
+            })
+            .mount(&server),
+    );
+    let block = bitdefender_block(false);
+    let ws = workspace(
+        "bitdefender",
+        "lab",
+        &format!(
+            "ssl = false\nurl = \"{}/api\"\napi_key = \"$GRAVITYZONE_API_KEY\"\n",
+            server.uri()
+        ),
+        &[
+            ("a.yaml", rule("Staged rule", STAGED, "Staged.", &block)),
+            ("b.yaml", rule("Fresh rule", FRESH, "Fresh.", &block)),
+        ],
+    );
+    let env = Env::from_pairs([
+        ("GITHUB_ACTIONS", "true"),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+        ("GRAVITYZONE_API_KEY", "key"),
+        ("NO_PROXY", "*"),
+    ]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("bitdefender".into()),
+        ..Args::default()
+    };
+    let (sent, text) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    assert_eq!(
+        rows(&sent),
+        vec![("deployed".to_owned(), None); 2],
+        "{text}"
+    );
+    assert!(!text.contains("deployment_state_unpersisted"), "{text}");
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let adopted: Vec<Option<&Json>> = results.iter().map(|row| row.get("adopted")).collect();
+    assert_eq!(adopted, [Some(&Json::Bool(true)), None], "{results:?}");
+    // One listing for the tenant, then the staged rule updated by its id and
+    // the other created.
+    assert_eq!(
+        calls.lock().unwrap().clone(),
+        [
+            ("getCustomRulesList".to_owned(), Json::from("")),
+            ("updateCustomRule".to_owned(), Json::from(HELD_ID)),
+            ("createCustomRule".to_owned(), Json::from("")),
+        ]
+    );
+}
+
+/// In a pull request's CI, a YARA rule with no recorded id is adopted or
+/// created: either way the tenant holds it, so it counts against
+/// GravityZone's 50 as a create does (#4228).
+#[test]
+fn a_pull_request_preview_counts_yara_adoptions_against_the_limit() {
+    let block = bitdefender_block(true);
+    let files: Vec<(String, String)> = (0..51)
+        .map(|i| {
+            let uuid = format!("00000000-0000-4000-8094-{i:012}");
+            (
+                format!("r{i}.yaml"),
+                rule("YARA rule", &uuid, "A YARA rule.", &block),
+            )
+        })
+        .collect();
+    let refs: Vec<(&str, String)> = files.iter().map(|(f, t)| (f.as_str(), t.clone())).collect();
+    let ws = workspace("bitdefender", "lab", BITDEFENDER_SETUP, &refs);
+    let env = Env::from_pairs([
+        ("GITHUB_ACTIONS", "true"),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+    ]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("bitdefender".into()),
+        ..Args::default()
+    };
+    let (sent, text) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    for (status, message) in rows_for(&sent, 51) {
+        assert_eq!(status, "failed", "{text}");
+        let message = message.unwrap();
+        assert!(
+            message.starts_with(
+                "the deploy would leave 51 YARA rules on tenant \"lab\" (0 recorded in \
+                 deployment state, 51 to create)"
+            ),
+            "{message}"
+        );
+    }
 }
 
 /// A Graylog rule block of `status` whose query is `query`.
@@ -5948,10 +6095,29 @@ fn a_bitdefender_deploy_sends_the_body_its_dry_run_shows() {
     rt.block_on(
         wiremock::Mock::given(method("POST"))
             .and(path(RPC))
+            .and(wiremock::matchers::body_partial_json(
+                serde_json::json!({"method": "createCustomRule"}),
+            ))
             .respond_with(|request: &wiremock::Request| {
                 let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
                 wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
                     "jsonrpc": "2.0", "id": body["id"], "result": "aaaaaaaaaaaaaaaaaaaaaaaa"
+                }))
+            })
+            .expect(1)
+            .mount(&server),
+    );
+    // The lookup by marker before the create: no rule carries it.
+    rt.block_on(
+        wiremock::Mock::given(method("POST"))
+            .and(path(RPC))
+            .and(wiremock::matchers::body_partial_json(
+                serde_json::json!({"method": "getCustomRulesList"}),
+            ))
+            .respond_with(|request: &wiremock::Request| {
+                let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "jsonrpc": "2.0", "id": body["id"], "result": {"items": [], "pagesCount": 1}
                 }))
             })
             .expect(1)
@@ -5988,7 +6154,10 @@ fn a_bitdefender_deploy_sends_the_body_its_dry_run_shows() {
     );
     rt.block_on(server.verify());
     assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
-    let posted = bodies_on(&rt, &server, &wiremock::http::Method::POST, RPC);
+    let posted: Vec<String> = bodies_on(&rt, &server, &wiremock::http::Method::POST, RPC)
+        .into_iter()
+        .filter(|body| body.contains("\"createCustomRule\""))
+        .collect();
     assert_eq!(posted.len(), 1, "{err}");
     let Json::Object(mut members) = Json::parse(&posted[0]).unwrap() else {
         panic!("not an object: {}", posted[0]);

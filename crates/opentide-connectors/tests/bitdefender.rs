@@ -131,6 +131,32 @@ impl Respond for Fake {
                 }
                 answer(200, &json!({"jsonrpc": "2.0", "id": id, "result": true}))
             }
+            // One page of every rule held, in id order, as the console
+            // lists them (`id`, `name`, `tags`).
+            "getCustomRulesList" => {
+                assert_eq!(
+                    (&params["page"], &params["perPage"]),
+                    (&json!(1), &json!(100))
+                );
+                let items: Vec<Value> = state
+                    .rules
+                    .iter()
+                    .map(|(rule_id, rule)| {
+                        json!({
+                            "id": rule_id,
+                            "name": rule["name"],
+                            "tags": rule.get("tags").cloned().unwrap_or_else(|| json!([])),
+                        })
+                    })
+                    .collect();
+                answer(
+                    200,
+                    &json!({"jsonrpc": "2.0", "id": id, "result": {
+                        "items": items, "page": 1, "pagesCount": 1, "perPage": 100,
+                        "total": items.len(),
+                    }}),
+                )
+            }
             other => panic!("unexpected method {other}"),
         }
     }
@@ -1151,12 +1177,18 @@ fn the_platform_deploys_from_create_params() {
         outcome.events,
         [DeployEvent::new(bitdefender::RULE_CREATED).with_field("rule_id", FIRST_ID)]
     );
-    // A rule failure keeps its own code.
+    // A rule failure keeps its own code: a rule of the name that carries no
+    // marker of this rule is not adopted (the tenant is listed to know).
+    run.state().rules.get_mut(FIRST_ID).unwrap()["tags"] = json!([]);
     let refused = block_on(deployer.deploy(cx, &request))
         .unwrap()
         .unwrap_err();
     assert_eq!(refused.scope, DeployScope::Rule);
     assert_eq!(refused.failure.code, bitdefender::NAME_CONFLICT);
+    assert_eq!(
+        run.methods(),
+        ["createCustomRule", "createCustomRule", "getCustomRulesList"]
+    );
     assert_eq!(refused.failure.field("tenant"), Some("gravityzone-eu"));
     // A delete takes no body.
     let deleted = block_on(deployer.deploy(cx, &DeployRequest::delete(FIRST_ID)))
@@ -1204,7 +1236,8 @@ fn the_platform_keeps_the_warnings_before_a_refusal_and_scopes_a_refused_key() {
     let error = block_on(bitdefender::Bitdefender::default().deploy(cx, &request))
         .unwrap()
         .unwrap_err();
-    assert_eq!(run.methods(), ["updateCustomRule"]);
+    // The tenant is listed for a rule carrying the marker first: none does.
+    assert_eq!(run.methods(), ["updateCustomRule", "getCustomRulesList"]);
     assert_eq!(error.failure.code, "deployment_state_ignored");
     let partial = error.partial.as_deref().unwrap();
     assert_eq!(partial.remote_id, None);
@@ -1267,4 +1300,452 @@ fn an_update_with_no_answer_counts_as_a_write_the_tenant_may_have_taken() {
         "{error}"
     );
     assert_eq!((http.requests_sent(), http.writes_taken()), (1, 1));
+}
+
+// --- adoption by marker (#4228) --------------------------------------------------------
+
+/// The fixture rule's UUID, which its `opentide:<uuid>` tag carries.
+const UUID: &str = "00000000-0000-4000-8003-000000000051";
+/// Another rule's UUID.
+const OTHER_UUID: &str = "00000000-0000-4000-8003-000000000052";
+/// The id of a rule on the tenant that carries a marker.
+const HELD_ID: &str = "6372b7a3897aaa77ee021650";
+/// The id of a second rule on the tenant that carries a marker.
+const TWIN_ID: &str = "6372b7a3897aaa77ee021651";
+
+/// The fixture rule's compiled create body, as `opentide deploy` sends it.
+fn create_body() -> Vec<u8> {
+    serde_json::to_vec(&golden("rule-bitdefender-detection-1.0.create.api.json")).unwrap()
+}
+
+impl Run {
+    /// A rule on the tenant under *rule_id*, named *name*, tagged *tags*.
+    fn hold(&self, rule_id: &str, name: &str, tags: &[String]) {
+        self.state()
+            .rules
+            .insert(rule_id.to_owned(), json!({"name": name, "tags": tags}));
+    }
+
+    /// *request* deployed by *platform* (whose listings last its life), on
+    /// the run's pacer.
+    fn send(
+        &self,
+        platform: &bitdefender::Bitdefender,
+        request: &opentide_connectors::connector::DeployRequest,
+    ) -> Result<
+        opentide_connectors::connector::DeployOutcome,
+        opentide_connectors::connector::DeployError,
+    > {
+        let (tenant, http) = self.tenant("", Duration::from_secs(5));
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        block_on(platform.deploy_with(cx, request, &self.pacer)).unwrap()
+    }
+}
+
+fn marker(uuid: &str) -> String {
+    format!("opentide:{uuid}")
+}
+
+/// An adoption of the fixture rule under *operation*.
+fn adoption(
+    operation: opentide_connectors::connector::Operation,
+) -> opentide_connectors::connector::DeployRequest {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    if operation == Operation::Delete {
+        DeployRequest::delete(UUID).adopting()
+    } else {
+        DeployRequest::new(UUID, operation, create_body()).adopting()
+    }
+}
+
+fn adopted_event(rule_id: &str) -> DeployEvent {
+    DeployEvent::new(bitdefender::RULE_ADOPTED).with_field("rule_id", rule_id)
+}
+
+#[test]
+fn an_adoption_that_finds_no_marked_rule_creates_it() {
+    use opentide_connectors::connector::Operation;
+    let run = Run::new();
+    // Rules that are not the fixture's: another rule's marker, a look-alike.
+    run.hold(TWIN_ID, "Other", &[marker(OTHER_UUID)]);
+    run.hold(
+        HELD_ID,
+        "Look-alike",
+        &[format!("opentide: {UUID}"), UUID.to_owned()],
+    );
+    let outcome = run
+        .send(
+            &bitdefender::Bitdefender::default(),
+            &adoption(Operation::Create),
+        )
+        .unwrap();
+    assert_eq!(run.methods(), ["getCustomRulesList", "createCustomRule"]);
+    assert_eq!(outcome.remote_id.as_deref(), Some(FIRST_ID));
+    assert_eq!(
+        outcome.events,
+        [DeployEvent::new(bitdefender::RULE_CREATED).with_field("rule_id", FIRST_ID)]
+    );
+}
+
+#[test]
+fn an_adoption_updates_the_one_marked_rule_and_records_its_id() {
+    use opentide_connectors::connector::Operation;
+    for (operation, status) in [(Operation::Create, 1), (Operation::Disable, 0)] {
+        let run = Run::new();
+        run.hold(
+            HELD_ID,
+            "Renamed on the console",
+            &[format!("  {}  ", marker(UUID))],
+        );
+        let mut request = adoption(operation);
+        if operation == Operation::Disable {
+            let mut body = golden("rule-bitdefender-detection-1.0.create.api.json");
+            body["params"]["settings"]["status"] = json!(0);
+            request.body = serde_json::to_vec(&body).unwrap();
+        }
+        let outcome = run
+            .send(&bitdefender::Bitdefender::default(), &request)
+            .unwrap();
+        assert_eq!(run.methods(), ["getCustomRulesList", "updateCustomRule"]);
+        let sent = run.state().calls[1]["params"].clone();
+        assert_eq!(sent["ruleId"], HELD_ID);
+        assert_eq!(sent["settings"]["status"], status, "{operation:?}");
+        assert_eq!(outcome.remote_id.as_deref(), Some(HELD_ID));
+        assert_eq!(outcome.events, [adopted_event(HELD_ID)]);
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+    }
+}
+
+#[test]
+fn an_adoption_deletes_the_one_marked_rule() {
+    use opentide_connectors::connector::Operation;
+    let run = Run::new();
+    run.hold(HELD_ID, "Staged", &[marker(UUID)]);
+    let outcome = run
+        .send(
+            &bitdefender::Bitdefender::default(),
+            &adoption(Operation::Delete),
+        )
+        .unwrap();
+    assert_eq!(run.methods(), ["getCustomRulesList", "deleteCustomRule"]);
+    assert_eq!(run.state().calls[1]["params"]["ruleId"], HELD_ID);
+    assert_eq!(outcome.remote_id, None);
+    assert_eq!(
+        outcome.events,
+        [
+            adopted_event(HELD_ID),
+            DeployEvent::new(bitdefender::RULE_DELETED)
+        ]
+    );
+    assert!(run.state().rules.is_empty());
+}
+
+#[test]
+fn several_marked_rules_fail_the_rule_and_nothing_is_written() {
+    use opentide_connectors::connector::Operation;
+    for operation in [Operation::Create, Operation::Disable, Operation::Delete] {
+        let run = Run::new();
+        run.hold(HELD_ID, "One", &[marker(UUID)]);
+        run.hold(TWIN_ID, "Two", &["x".to_owned(), marker(UUID)]);
+        let error = run
+            .send(&bitdefender::Bitdefender::default(), &adoption(operation))
+            .unwrap_err();
+        assert_eq!(run.methods(), ["getCustomRulesList"], "{operation:?}");
+        assert_eq!(error.scope, DeployScope::Rule);
+        assert_eq!(error.failure.code, bitdefender::RULE_DUPLICATED);
+        assert_eq!(
+            error.failure.field("ids"),
+            Some(format!("{HELD_ID},{TWIN_ID}").as_str())
+        );
+    }
+}
+
+#[test]
+fn a_disable_or_delete_that_finds_none_is_the_missing_id() {
+    use opentide_connectors::connector::Operation;
+    for operation in [Operation::Disable, Operation::Delete] {
+        let run = Run::new();
+        run.hold(TWIN_ID, "Other", &[marker(OTHER_UUID)]);
+        let error = run
+            .send(&bitdefender::Bitdefender::default(), &adoption(operation))
+            .unwrap_err();
+        assert_eq!(run.methods(), ["getCustomRulesList"], "{operation:?}");
+        assert_eq!(error.failure.code, "external_id_missing");
+    }
+}
+
+#[test]
+fn a_listing_that_fails_fails_the_rule_and_writes_nothing() {
+    use opentide_connectors::connector::Operation;
+    // A JSON-RPC refusal, then an answer that is not a listing: each is the
+    // rule's lookup failure, and the second rule meets the first's.
+    let refused = Run::new();
+    refused.script(|body| answer(200, &error(&body["id"], -32000, "Server error", None)));
+    let platform = bitdefender::Bitdefender::default();
+    let failed = refused
+        .send(&platform, &adoption(Operation::Create))
+        .unwrap_err();
+    assert_eq!(failed.scope, DeployScope::Rule);
+    assert_eq!(failed.failure.code, bitdefender::RULE_LOOKUP_FAILED);
+    assert!(
+        failed
+            .failure
+            .message
+            .starts_with("the GravityZone rules of tenant \"gravityzone-eu\" could not be listed to look up rule 00000000-0000-4000-8003-000000000051 by its opentide marker ("),
+        "{}",
+        failed.failure.message
+    );
+    assert!(failed.failure.message.ends_with("); nothing was written"));
+    assert_eq!(failed.failure.field("tenant"), Some("gravityzone-eu"));
+    let again = refused
+        .send(&platform, &adoption(Operation::Create))
+        .unwrap_err();
+    assert_eq!(again.failure.code, bitdefender::RULE_LOOKUP_FAILED);
+    assert_eq!(refused.methods(), ["getCustomRulesList"]);
+
+    let unreadable = Run::new();
+    unreadable.script(|body| {
+        answer(200, &json!({"jsonrpc": "2.0", "id": body["id"], "result": {"items": [{"id": HELD_ID, "name": "No tags"}], "pagesCount": 1}}))
+    });
+    let failed = unreadable
+        .send(
+            &bitdefender::Bitdefender::default(),
+            &adoption(Operation::Create),
+        )
+        .unwrap_err();
+    assert_eq!(failed.failure.code, bitdefender::RULE_LOOKUP_FAILED);
+    assert_eq!(unreadable.methods(), ["getCustomRulesList"]);
+}
+
+#[test]
+fn a_listing_the_key_is_refused_for_stops_the_tenant() {
+    use opentide_connectors::connector::Operation;
+    let run = Run::new();
+    run.script(|_| ResponseTemplate::new(401));
+    let error = run
+        .send(
+            &bitdefender::Bitdefender::default(),
+            &adoption(Operation::Create),
+        )
+        .unwrap_err();
+    assert_eq!(error.scope, DeployScope::Tenant);
+    assert_eq!(error.failure.code, bitdefender::TENANT_UNAUTHORIZED);
+    assert_eq!(run.methods(), ["getCustomRulesList"]);
+}
+
+#[test]
+fn a_run_lists_each_tenant_once_for_its_adoptions() {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    let run = Run::new();
+    run.hold(HELD_ID, "Staged", &[marker(UUID)]);
+    let platform = bitdefender::Bitdefender::default();
+    let first = run.send(&platform, &adoption(Operation::Create)).unwrap();
+    assert_eq!(first.remote_id.as_deref(), Some(HELD_ID));
+    let mut other = golden("rule-bitdefender-detection-1.0.create.api.json");
+    other["params"]["name"] = json!("Another rule");
+    other["params"]["tags"] = json!([marker(OTHER_UUID)]);
+    let other = DeployRequest::new(
+        OTHER_UUID,
+        Operation::Create,
+        serde_json::to_vec(&other).unwrap(),
+    )
+    .adopting();
+    let second = run.send(&platform, &other).unwrap();
+    assert_eq!(second.remote_id.as_deref(), Some(FIRST_ID));
+    assert_eq!(
+        run.methods(),
+        ["getCustomRulesList", "updateCustomRule", "createCustomRule"]
+    );
+    // Another platform, as another run has, lists again.
+    run.send(
+        &bitdefender::Bitdefender::default(),
+        &adoption(Operation::Create),
+    )
+    .unwrap();
+    assert_eq!(run.methods()[3], "getCustomRulesList");
+}
+
+#[test]
+fn a_create_refused_for_its_name_adopts_the_rule_that_carries_the_marker() {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    let name = "Office application spawns encoded PowerShell";
+    let platform = bitdefender::Bitdefender::default();
+    let run = Run::new();
+    // A listing the run already holds, from before the rule appeared, is
+    // read again.
+    run.send(&platform, &adoption(Operation::Create)).unwrap();
+    run.state().rules.clear();
+    run.hold(HELD_ID, name, &[marker(UUID)]);
+    let request = DeployRequest::new("", Operation::Create, create_body());
+    let outcome = run.send(&platform, &request).unwrap();
+    assert_eq!(
+        run.methods()[2..],
+        ["createCustomRule", "getCustomRulesList", "updateCustomRule"]
+    );
+    assert_eq!(outcome.remote_id.as_deref(), Some(HELD_ID));
+    assert_eq!(outcome.events, [adopted_event(HELD_ID)]);
+
+    // A rule of that name without the marker is not adopted.
+    let other = Run::new();
+    other.hold(HELD_ID, name, &[marker(OTHER_UUID)]);
+    let error = other
+        .send(&bitdefender::Bitdefender::default(), &request)
+        .unwrap_err();
+    assert_eq!(other.methods(), ["createCustomRule", "getCustomRulesList"]);
+    assert_eq!(error.failure.code, bitdefender::NAME_CONFLICT);
+    assert!(
+        error
+            .failure
+            .message
+            .contains("carries no opentide marker of this rule"),
+        "{}",
+        error.failure.message
+    );
+}
+
+#[test]
+fn a_retry_refused_for_its_name_adopts_the_first_create() {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    let run = Run::new();
+    // The first create lands but its answer is lost.
+    let fake = run.fake.clone();
+    run.script(move |body| {
+        fake.0
+            .lock()
+            .unwrap()
+            .rules
+            .insert(FIRST_ID.to_owned(), body["params"].clone());
+        ResponseTemplate::new(200).set_delay(Duration::from_secs(2))
+    });
+    let (tenant, http) = run.tenant("", Duration::from_millis(300));
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let request = DeployRequest::new("", Operation::Create, create_body());
+    let outcome =
+        block_on(bitdefender::Bitdefender::default().deploy_with(cx, &request, &run.pacer))
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        run.methods(),
+        [
+            "createCustomRule",
+            "createCustomRule",
+            "getCustomRulesList",
+            "updateCustomRule"
+        ]
+    );
+    assert_eq!(outcome.remote_id.as_deref(), Some(FIRST_ID));
+    assert_eq!(outcome.events, [adopted_event(FIRST_ID)]);
+    assert_eq!(
+        outcome
+            .warnings
+            .iter()
+            .map(|warning| warning.code.as_str())
+            .collect::<Vec<_>>(),
+        [bitdefender::CREATE_RETRIED]
+    );
+}
+
+#[test]
+fn a_recorded_rule_gone_adopts_the_rule_that_carries_the_marker() {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    let run = Run::new();
+    run.hold(HELD_ID, "Staged again", &[marker(UUID)]);
+    let request = DeployRequest::new(GONE, Operation::Update, create_body());
+    let outcome = run
+        .send(&bitdefender::Bitdefender::default(), &request)
+        .unwrap();
+    assert_eq!(
+        run.methods(),
+        ["updateCustomRule", "getCustomRulesList", "updateCustomRule"]
+    );
+    assert_eq!(run.state().calls[2]["params"]["ruleId"], HELD_ID);
+    assert_eq!(outcome.remote_id.as_deref(), Some(HELD_ID));
+    assert_eq!(outcome.events, [adopted_event(HELD_ID)]);
+    assert_eq!(
+        outcome
+            .warnings
+            .iter()
+            .map(|warning| (warning.code.as_str(), warning.message.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            "bitdefender_rule_missing",
+            "the recorded rule no longer exists on the tenant; rule 6372b7a3897aaa77ee021650 \
+             carries its opentide marker and is adopted"
+        )]
+    );
+}
+
+#[test]
+fn a_recorded_rule_gone_with_none_or_several_marked() {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    // None but the gone id itself, as a stale listing has it: created again.
+    let request = DeployRequest::new(GONE, Operation::Update, create_body());
+    let none = Run::new();
+    none.script(|body| answer(200, &error(&body["id"], -32002, "Resource not found", None)));
+    none.script(|body| {
+        answer(
+            200,
+            &json!({"jsonrpc": "2.0", "id": body["id"], "result": {
+                "items": [{"id": GONE, "name": "x", "tags": [format!("opentide:{UUID}")]}],
+                "pagesCount": 1,
+            }}),
+        )
+    });
+    let outcome = none
+        .send(&bitdefender::Bitdefender::default(), &request)
+        .unwrap();
+    assert_eq!(
+        none.methods(),
+        ["updateCustomRule", "getCustomRulesList", "createCustomRule"]
+    );
+    assert_eq!(outcome.remote_id.as_deref(), Some(FIRST_ID));
+    assert_eq!(
+        outcome.events,
+        [DeployEvent::new(bitdefender::RULE_CREATED).with_field("rule_id", FIRST_ID)]
+    );
+
+    let several = Run::new();
+    several.hold(HELD_ID, "One", &[marker(UUID)]);
+    several.hold(TWIN_ID, "Two", &[marker(UUID)]);
+    let failed = several
+        .send(&bitdefender::Bitdefender::default(), &request)
+        .unwrap_err();
+    assert_eq!(
+        several.methods(),
+        ["updateCustomRule", "getCustomRulesList"]
+    );
+    assert_eq!(failed.failure.code, bitdefender::RULE_DUPLICATED);
+    assert_eq!(
+        failed.failure.message,
+        "2 GravityZone rules on this tenant carry the opentide marker of rule \
+         00000000-0000-4000-8003-000000000051: 6372b7a3897aaa77ee021650, \
+         6372b7a3897aaa77ee021651. Nothing was written. Delete all but one of them, or all of \
+         them, and deploy again."
+    );
+    assert_eq!(
+        failed.failure.field("ids"),
+        Some(format!("{HELD_ID},{TWIN_ID}").as_str())
+    );
+
+    let failing = Run::new();
+    failing.script(|body| answer(200, &error(&body["id"], -32002, "Resource not found", None)));
+    failing.script(|body| answer(200, &error(&body["id"], -32000, "Server error", None)));
+    let failed = failing
+        .send(&bitdefender::Bitdefender::default(), &request)
+        .unwrap_err();
+    assert_eq!(
+        failing.methods(),
+        ["updateCustomRule", "getCustomRulesList"]
+    );
+    assert_eq!(failed.failure.code, bitdefender::RULE_LOOKUP_FAILED);
 }

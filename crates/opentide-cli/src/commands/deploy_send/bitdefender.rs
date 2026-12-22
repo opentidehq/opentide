@@ -137,6 +137,9 @@ impl Sender<'_, '_> {
     /// GravityZone's cap on YARA rules per company: when the YARA rules
     /// deployment state records on the tenant plus those the run creates pass
     /// the limit, each YARA create is refused before anything is sent.
+    /// An adoption by marker that does not delete counts as a create: it
+    /// adopts a rule deployment state does not record, or creates one, so
+    /// either way the tenant holds one YARA rule more than `recorded` says.
     /// Updates and deletes go on; a deletion makes no room in the same run,
     /// since the rules are sent in plan order. A recorded rule is counted by
     /// the kind its workspace block has now; one the workspace no longer
@@ -151,9 +154,19 @@ impl Sender<'_, '_> {
             PLATFORM, YARA_RULE_LIMIT_CODE, is_yara, yara_rule_limit,
         };
         let tenant = batch.tenant.name.as_str();
+        let may_create = |rule: &opentide_compile::Rule, action: &Planned| match action {
+            Planned::Create => is_yara(rule),
+            Planned::Adopt => {
+                is_yara(rule)
+                    && self
+                        .strategy_of(rule, PLATFORM)
+                        .is_ok_and(|strategy| strategy != StatusStrategy::Deletion)
+            }
+            Planned::Update(_) | Planned::Delete(_) => false,
+        };
         let created = planned
             .iter()
-            .filter(|(rule, action)| matches!(action, Planned::Create) && is_yara(rule))
+            .filter(|(rule, action)| may_create(rule, action))
             .count();
         if created == 0 {
             return planned;
@@ -173,15 +186,20 @@ impl Sender<'_, '_> {
             code: YARA_RULE_LIMIT_CODE,
             message,
         };
+        let refused: Vec<bool> = planned
+            .iter()
+            .map(|(rule, action)| may_create(rule, action))
+            .collect();
         planned
             .into_iter()
-            .filter(|(rule, action)| {
-                let refused = matches!(action, Planned::Create) && is_yara(rule);
-                if refused {
-                    self.report_failure(&error, &rule.uuid, PLATFORM, tenant);
-                    log.refused(PLATFORM, tenant, &rule.uuid, &rule.name, &error.message);
+            .zip(refused)
+            .filter_map(|((rule, action), refused)| {
+                if !refused {
+                    return Some((rule, action));
                 }
-                !refused
+                self.report_failure(&error, &rule.uuid, PLATFORM, tenant);
+                log.refused(PLATFORM, tenant, &rule.uuid, &rule.name, &error.message);
+                None
             })
             .collect()
     }
