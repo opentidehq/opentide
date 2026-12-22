@@ -85,6 +85,8 @@ struct Seen {
 /// [`adopt::deploy`] over scripted lookups.
 struct Fake {
     adopts: bool,
+    /// Whether it says it is a plugin (which never adopts).
+    plugin: bool,
     seen: Arc<Seen>,
 }
 
@@ -99,6 +101,10 @@ impl Platform for Fake {
 
     fn adopts_by_marker(&self) -> bool {
         self.adopts
+    }
+
+    fn is_plugin(&self) -> bool {
+        self.plugin
     }
 
     fn auditor(&self) -> Option<&dyn Auditor> {
@@ -184,6 +190,7 @@ fn fake(adopts: bool, answers: Vec<Result<Listing, DeployError>>) -> (Registry, 
     registry
         .register(Box::new(Fake {
             adopts,
+            plugin: false,
             seen: Arc::clone(&seen),
         }))
         .unwrap();
@@ -770,6 +777,36 @@ fn a_platform_that_does_not_adopt_keeps_its_refusal_and_never_looks_up() {
     }
 }
 
+/// A plugin that declares the lookup still never adopts: its pull-request
+/// create is refused before any vendor call, as a platform that does not
+/// adopt is.
+#[test]
+fn a_plugin_that_says_it_adopts_keeps_its_refusal_and_never_looks_up() {
+    let ws = workspace("STAGING", None);
+    let seen = Arc::new(Seen::default());
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Fake {
+            adopts: true,
+            plugin: true,
+            seen: Arc::clone(&seen),
+        }))
+        .unwrap();
+    let (sent, _, _) = deploy(ws.path(), "PREVIEW", &env_of(PLACES[0].1), &registry);
+    assert_eq!(seen.lookups.load(Ordering::SeqCst), 0);
+    assert_eq!(seen.calls.load(Ordering::SeqCst), 0);
+    let row = row(&sent);
+    assert_eq!(text(row, "status"), Some("failed"));
+    assert!(
+        text(row, "error")
+            .unwrap()
+            .contains("The create was refused before any vendor call."),
+        "{row:?}"
+    );
+    assert_eq!(row.get("adopted"), None);
+    assert_eq!(shard(ws.path()), "");
+}
+
 /// An adopted rule's id is kept: the next run updates it by that id.
 #[test]
 fn a_rerun_updates_the_adopted_rule_by_its_recorded_id_without_a_lookup() {
@@ -1068,4 +1105,57 @@ fn drift_fix_never_adopts_a_rule_with_no_recorded_id() {
     assert_eq!(seen.audits.load(Ordering::SeqCst), 0);
     assert_eq!(applied(&seen), []);
     assert_eq!(shard(ws.path()), "");
+}
+
+/// Drift reads nothing for a rule to disable or delete that has no recorded
+/// id, on a platform that adopts as on any other (#3477): the plan keeps its
+/// `disable` or `delete`, never `adopt`, so drift skips it.
+#[test]
+fn drift_skips_a_removal_with_no_recorded_id_on_an_adopting_platform() {
+    for status in ["DISABLED", "REMOVED"] {
+        let ws = workspace(status, None);
+        let (registry, seen) = fake(true, vec![ids(&[FOUND])]);
+        let report = drift_fix(ws.path(), &registry);
+        let data = &report.outcome.data;
+        assert_eq!(
+            data.get("findings"),
+            Some(&Json::Array(Vec::new())),
+            "{status}"
+        );
+        assert_eq!(
+            data.get("fixes"),
+            Some(&Json::Array(Vec::new())),
+            "{status}"
+        );
+        let summary = data.get("summary").unwrap();
+        assert_eq!(summary.get("objects"), Some(&Json::Int(0)), "{status}");
+        assert_eq!(summary.get("not_deployed"), Some(&Json::Int(0)), "{status}");
+        assert_eq!(seen.calls.load(Ordering::SeqCst), 0, "{status}");
+        assert_eq!(seen.lookups.load(Ordering::SeqCst), 0, "{status}");
+        assert_eq!(seen.audits.load(Ordering::SeqCst), 0, "{status}");
+    }
+}
+
+/// A deployment state file that cannot be read may bind the rule a lookup
+/// finds: the lookup fails rather than adopt it, and nothing is written.
+#[test]
+fn an_unreadable_shard_fails_the_lookup_rather_than_adopt() {
+    let ws = workspace("STAGING", None);
+    let other = "1b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+    let dir = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{other}.json")), "{ not json").unwrap();
+    let (registry, seen) = fake(true, vec![ids(&[FOUND])]);
+    let (sent, _, _) = deploy(ws.path(), "PREVIEW", &env_of(PLACES[0].1), &registry);
+    assert_eq!(seen.lookups.load(Ordering::SeqCst), 1);
+    assert_eq!(applied(&seen), []);
+    let row = row(&sent);
+    assert_eq!(text(row, "status"), Some("failed"), "{row:?}");
+    let error = text(row, "error").unwrap();
+    assert!(
+        error.contains(&format!("{other}.json that cannot be read as a shard")),
+        "{error}"
+    );
+    assert_eq!(row.get("adopted"), None);
+    assert!(!shard(ws.path()).contains(FOUND));
 }

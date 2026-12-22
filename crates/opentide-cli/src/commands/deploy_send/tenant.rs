@@ -5,7 +5,9 @@
 //! and renders how the rule ended.
 
 use opentide_connectors::connector::Deployer;
-use opentide_connectors::connector::{DeployError, DeployFailure, DeployOutcome, DeployRequest};
+use opentide_connectors::connector::{
+    DeployError, DeployFailure, DeployOutcome, DeployRequest, Operation,
+};
 use opentide_connectors::deploy::driver::{
     Driven, Flow, Prepare, Prepared, TenantHost, drive_tenant_at_once,
 };
@@ -111,7 +113,7 @@ struct Run<'r, 's, 'c, 'l, 'f, R> {
     adopts: bool,
     /// The tenant's ids each rule's shard binds, by the rule's UUID, when
     /// the platform adopts: a lookup by marker never adopts another rule's.
-    bound: Vec<(String, String)>,
+    bound: Bound,
 }
 
 impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
@@ -155,11 +157,16 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         let request = if self.adopts {
             let elsewhere = self
                 .bound
+                .ids
                 .iter()
                 .filter(|(bound, _)| bound != uuid)
                 .map(|(_, id)| id.clone())
                 .collect();
-            out.request.marked(uuid.clone(), elsewhere)
+            let request = out.request.marked(uuid.clone(), elsewhere);
+            match &self.bound.unknown {
+                Some(why) => request.bound_unknown(why.clone()),
+                None => request,
+            }
         } else {
             out.request
         };
@@ -184,19 +191,8 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         let adopts = self.adopts;
         self.sender
             .block(async { Ok(deployer.deploy(context, request).await) })
-            // State follows the operation asked for: a plugin sets the one it
-            // answers with, and may set another. A built-in deployer echoes it,
-            // but on a platform that adopts, where a create can update the
-            // rule it found and an update can create the one gone (#4228): a
-            // plugin never adopts.
-            .map(|answer| {
-                answer.map(|mut done| {
-                    if !adopts {
-                        done.operation = request.operation;
-                    }
-                    done
-                })
-            })
+            // State follows the operation asked for ([`echoed`]).
+            .map(|answer| answer.map(|done| echoed(adopts, request, done)))
             .unwrap_or_else(|error| {
                 let mut failed = DeployError::from(error);
                 if call_fails_tenant {
@@ -227,14 +223,7 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
             Ok(answers) => answers
                 .into_iter()
                 .zip(requests)
-                .map(|(answer, request)| {
-                    answer.map(|mut done| {
-                        if !adopts {
-                            done.operation = request.operation;
-                        }
-                        done
-                    })
-                })
+                .map(|(answer, request)| answer.map(|done| echoed(adopts, request, done)))
                 .collect(),
             // Interrupted, or the runtime failed: no request has an answer.
             Err(error) => requests
@@ -335,7 +324,7 @@ impl<'s, 'c> Sender<'s, 'c> {
         let bound = if adopts {
             bound_on(&root, platform, tenant)
         } else {
-            Vec::new()
+            Bound::default()
         };
         let mut run = Run {
             sender: self,
@@ -355,12 +344,15 @@ impl<'s, 'c> Sender<'s, 'c> {
 }
 
 /// The ids the shards under *root* bind on *platform*'s *tenant*, each with
-/// its rule's UUID, read once for the tenant: a shard that cannot be used
-/// binds none.
-fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> Vec<(String, String)> {
+/// its rule's UUID, read once for the tenant. A shard that cannot be used
+/// makes them not known to be whole: a lookup by marker then fails rather
+/// than adopt what that shard may bind. (The inflight records' bindings,
+/// `displaced` and `duplicates` join them in #4231.)
+fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> Bound {
     use opentide_workspace::state::shard::tenant_key;
     let tenant = tenant_key(tenant);
-    let mut bound: Vec<(String, String)> = opentide_workspace::state::bindings(&OsFs, root)
+    let (bindings, unusable) = opentide_workspace::state::bindings_whole(&OsFs, root);
+    let mut ids: Vec<(String, String)> = bindings
         .into_iter()
         .flat_map(|(uuid, bindings)| {
             bindings
@@ -371,8 +363,23 @@ fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> Vec<(String
                 .map(move |binding| (uuid.clone(), binding.rule_id))
         })
         .collect();
-    bound.sort();
-    bound
+    ids.sort();
+    let unknown = (!unusable.is_empty()).then(|| {
+        format!(
+            ".opentide/states/deployment/ holds {} that cannot be read as a shard",
+            unusable.join(", ")
+        )
+    });
+    Bound { ids, unknown }
+}
+
+/// The ids other rules bind on a tenant ([`bound_on`]).
+#[derive(Default)]
+struct Bound {
+    /// Each id with its rule's UUID.
+    ids: Vec<(String, String)>,
+    /// Why they are not known to be whole: shards that cannot be read.
+    unknown: Option<String>,
 }
 
 /// The error of a window's sends, once more for each of its requests: an
@@ -387,5 +394,90 @@ fn again(error: &opentide_connectors::ConnectorError) -> opentide_connectors::Co
             tenant: String::new(),
             message: other.text(),
         },
+    }
+}
+
+/// *done* with the operation *request* asked for: a plugin sets the one it
+/// answers with, and may set another. Kept as answered only where a deployer
+/// that adopts by marker (#4228) did something else on purpose: an adoption
+/// (a create that updated, disabled or deleted the rule it found), an
+/// adopted rule, or an update whose recorded rule was gone, created again
+/// (deployment-state 1.22, row 3b). A plugin never adopts.
+fn echoed(adopts: bool, request: &DeployRequest, mut done: DeployOutcome) -> DeployOutcome {
+    let on_purpose = adopts
+        && (request.adopt
+            || done
+                .events
+                .iter()
+                .any(|event| event.name.ends_with("_rule_adopted"))
+            || (request.operation == Operation::Update && done.operation == Operation::Create));
+    if !on_purpose {
+        done.operation = request.operation;
+    }
+    done
+}
+
+#[cfg(test)]
+mod tests {
+    use opentide_connectors::connector::{DeployEvent, DeployOutcome, DeployRequest, Operation};
+
+    use super::echoed;
+
+    fn asked(operation: Operation) -> DeployRequest {
+        DeployRequest::new("r-1", operation, Vec::new())
+    }
+
+    fn answered(operation: Operation) -> DeployOutcome {
+        DeployOutcome::new(Some("r-1".into()), operation)
+    }
+
+    /// The operation asked for is what state follows, unless a deployer that
+    /// adopts answered another on purpose.
+    #[test]
+    fn only_an_adoption_or_a_recreate_keeps_the_operation_answered() {
+        let echo = |adopts, request: &DeployRequest, done| echoed(adopts, request, done).operation;
+        // Not adopting: always the operation asked for.
+        assert_eq!(
+            echo(
+                false,
+                &asked(Operation::Update),
+                answered(Operation::Create)
+            ),
+            Operation::Update
+        );
+        // Adopting, a plain answer: still the operation asked for.
+        assert_eq!(
+            echo(
+                true,
+                &asked(Operation::Disable),
+                answered(Operation::Update)
+            ),
+            Operation::Disable
+        );
+        assert_eq!(
+            echo(true, &asked(Operation::Create), answered(Operation::Update)),
+            Operation::Create
+        );
+        // An adoption request.
+        assert_eq!(
+            echo(
+                true,
+                &asked(Operation::Create).adopting(),
+                answered(Operation::Update)
+            ),
+            Operation::Update
+        );
+        // An adopted rule (row 3b).
+        let mut adopted = answered(Operation::Update);
+        adopted.events = vec![DeployEvent::new("acme_rule_adopted")];
+        assert_eq!(
+            echo(true, &asked(Operation::Disable), adopted),
+            Operation::Update
+        );
+        // An update created again.
+        assert_eq!(
+            echo(true, &asked(Operation::Update), answered(Operation::Create)),
+            Operation::Create
+        );
     }
 }

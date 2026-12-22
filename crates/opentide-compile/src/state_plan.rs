@@ -205,6 +205,56 @@ impl Settings<'_> {
         })
     }
 
+    /// Row 3c's guard, shared by a status-driven deletion and a `--prune`
+    /// retirement: the [`SHARD_KEPT`] warning when a delete of the rule
+    /// *uuid*, which the shard at *path* binds to *id* on *tenant* of
+    /// *platform*, must not be sent: the tenant accepts `RELEASE`
+    /// (*release_tenant*) and this run cannot persist state. `None` when the
+    /// delete may go (a `PREVIEW`-only tenant, or a run that persists).
+    #[must_use]
+    pub fn shard_kept(
+        &self,
+        uuid: &str,
+        platform: &str,
+        tenant: &str,
+        id: &str,
+        path: &Path,
+        release_tenant: bool,
+    ) -> Option<StateError> {
+        if !release_tenant {
+            return None;
+        }
+        let place = self.cannot_persist()?;
+        Some(StateError {
+            code: SHARD_KEPT,
+            message: format!(
+                "rule {uuid} is bound to {platform} id {id} on tenant {:?} in {}, and \
+                 this {place} run cannot persist state, so it neither deletes the rule \
+                 nor removes its binding: nothing was sent. The production run \
+                 (--strategy RELEASE on the default branch) deletes it after merge.",
+                tenant.trim(),
+                path.display(),
+            ),
+        })
+    }
+
+    /// [`shard_kept`](Self::shard_kept) for a retirement of *uuid* on
+    /// *tenant*, read from the shard through *fs*: the binding there, if the
+    /// shard has one and the delete must be kept.
+    #[must_use]
+    pub fn retirement_kept(
+        &self,
+        fs: &dyn FileSystem,
+        uuid: &str,
+        platform: &str,
+        tenant: &str,
+        release_tenant: bool,
+    ) -> Option<StateError> {
+        let shard = Shard::load(fs, self.root, uuid).ok()?;
+        let id = shard.get(platform, tenant)?;
+        self.shard_kept(uuid, platform, tenant, id, &shard.path, release_tenant)
+    }
+
     /// Create, update or delete the rule *uuid* on *tenant* of *platform*,
     /// from the shard alone (read through *fs*); *release_tenant* says
     /// whether the tenant accepts `RELEASE` (row 3c).
@@ -235,20 +285,10 @@ impl Settings<'_> {
             // removes the binding. A PREVIEW-only tenant's binding is that
             // tenant's state: a pull request deletes through it.
             if strategy == StatusStrategy::Deletion
-                && release_tenant
-                && let Some(place) = self.cannot_persist()
+                && let Some(error) =
+                    self.shard_kept(uuid, platform, tenant, id, &shard.path, release_tenant)
             {
-                return Err(StateError {
-                    code: SHARD_KEPT,
-                    message: format!(
-                        "rule {uuid} is bound to {platform} id {id} on tenant {:?} in {}, and \
-                         this {place} run cannot persist state, so it neither deletes the rule \
-                         nor removes its binding: nothing was sent. The production run \
-                         (--strategy RELEASE on the default branch) deletes it after merge.",
-                        tenant.trim(),
-                        shard.path.display(),
-                    ),
-                });
+                return Err(error);
             }
             return Ok(Planning {
                 action: if strategy == StatusStrategy::Deletion {
@@ -269,7 +309,7 @@ impl Settings<'_> {
             // or warns that nothing is there to remove.
             return Ok(Planning {
                 action: Planned::Adopt,
-                ignored: None,
+                ignored: git::state_ignore(self.root, self.os_env),
             });
         }
         if removes {

@@ -159,6 +159,17 @@ fn candidate(
     found: Result<Listing, DeployError>,
 ) -> Result<Option<String>, DeployError> {
     let uuid = uuid(request);
+    if let Some(why) = &request.bound_unknown {
+        return Err(DeployError::rule(lookup_failed(
+            codes,
+            format!(
+                "the ids other rules bind on this tenant are not known ({why}), so a {} rule \
+                 carrying the opentide marker of rule {uuid} could be another rule's. Nothing \
+                 was written.",
+                codes.product
+            ),
+        )));
+    }
     let listed =
         match found {
             Ok(Listing::Complete(listed)) => listed,
@@ -333,9 +344,9 @@ where
         Sent::Done(done) => return Ok(done),
         Sent::Gone(gone) => gone,
     };
-    // Row 3b: the recorded rule is gone, so the rule has no binding. A
-    // request that names no marker (a retirement of a rule the workspace no
-    // longer has) is not looked up.
+    // Row 3b (deployment-state 1.22): the recorded rule is gone, so the rule
+    // has no binding. A request that names no marker (a retirement of a rule
+    // the workspace no longer has) is not looked up.
     if request.uuid.is_none() {
         return Ok(gone);
     }
@@ -366,10 +377,23 @@ where
     }
 }
 
-/// What a create answered: a rule gone is no answer to one.
+/// The code of a create its connector answered [`Sent::Gone`]: a rule gone
+/// is no answer to a create, so the connector broke its contract.
+pub const CREATE_GONE: &str = "deploy_create_answered_gone";
+
+/// What a create answered. [`Sent::Gone`] is no answer to one: the rule
+/// fails with [`CREATE_GONE`], the outcome kept as its partial, never read as
+/// a success.
 fn created(sent: Sent) -> Result<DeployOutcome, DeployError> {
     match sent {
-        Sent::Done(done) | Sent::Gone(done) => Ok(done),
+        Sent::Done(done) => Ok(done),
+        Sent::Gone(gone) => Err(DeployError::rule(DeployFailure::new(
+            CREATE_GONE,
+            "the connector answered a create with \"rule gone\", which only a request by \
+             id can be: nothing is known to have been created. This is a bug in the \
+             connector; deploy again, and report it if it persists.",
+        ))
+        .with_partial(gone)),
     }
 }
 
