@@ -9,7 +9,7 @@ When GravityZone refused a create for its name, or a retried create may have lan
 ## Example
 
 ```text
-bitdefender_rule_lookup_failed: the GravityZone rules of tenant "gravityzone-eu" could not be listed to look up rule 00000000-0000-4000-8003-000000000051 by its opentide marker (getCustomRulesList: error -32000: Server error); nothing was written
+bitdefender_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000000000051 by its opentide marker failed, so nothing was written: the GravityZone rules of tenant "gravityzone-eu" could not be listed (getCustomRulesList: error -32000: Server error)
 ```
 
 ## How to fix

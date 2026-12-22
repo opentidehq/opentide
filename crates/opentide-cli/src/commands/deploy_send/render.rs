@@ -369,7 +369,7 @@ impl Sender<'_, '_> {
         match outcome {
             RuleOutcome::Done { done, applied, .. } => {
                 self.log_done(at, &mut result, &done);
-                let adopted = self.log_adopted(at, &done);
+                let adopted = Self::log_adopted(at, &done);
                 // The tenant already held the rule as requested: nothing
                 // was written (#1711); an `upsert` reads as what the tenant
                 // did (#1662, OT-3).
@@ -395,7 +395,12 @@ impl Sender<'_, '_> {
                     // `datadog_rule_recreated`, #3415; Sysdig's, #3455): what
                     // was done, and why.
                     Applied::Created => {
-                        if done.operation != Operation::Create {
+                        // On a platform that adopts, the deployer answers the
+                        // create it made of a planned update (#4228).
+                        if done.operation != Operation::Create
+                            || log.planned_action(platform, Some(at.tenant), &at.rule.uuid)
+                                == Some("update")
+                        {
                             result.note(RECREATED);
                         }
                         result.action = Some("create".to_owned());
@@ -471,29 +476,29 @@ impl Sender<'_, '_> {
         }
     }
 
-    /// The adoption *done* reports (`<platform>_rule_adopted`, #4228), logged
-    /// at info with the id adopted where the platform does not log its events
-    /// itself: `true` when the rule was adopted.
-    fn log_adopted(&self, at: &At<'_>, done: &DeployOutcome) -> bool {
+    /// Whether *done* adopted a rule found on the tenant by its marker
+    /// (#4228), logged as `<platform>_rule_adopted` at `WARNING` with the
+    /// platform, tenant, id and rule UUID. As `external_id_recorded`, it does
+    /// not raise the run's warnings: the exit code stays what it was.
+    fn log_adopted(at: &At<'_>, done: &DeployOutcome) -> bool {
         let name = format!("{}_rule_adopted", at.platform);
         let Some(event) = done.events.iter().find(|event| event.name == name) else {
             return false;
         };
-        if !rendering_of(at.platform).log_events {
-            let rule_id = event
-                .fields
-                .iter()
-                .find(|(key, _)| key == "rule_id")
-                .map(|(_, value)| value.as_str());
-            tracing::info!(
-                uuid = at.rule.uuid.as_str(),
-                platform = at.platform,
-                tenant = at.tenant.trim(),
-                rule_id,
-                "{}",
-                event.name
-            );
-        }
+        let rule_id = event
+            .fields
+            .iter()
+            .find(|(key, _)| key == "rule_id")
+            .map(|(_, value)| value.as_str());
+        tracing::warn!(
+            code = event.name.as_str(),
+            uuid = at.rule.uuid.as_str(),
+            platform = at.platform,
+            tenant = at.tenant.trim(),
+            rule_id,
+            "{}",
+            event.name
+        );
         true
     }
 
@@ -553,7 +558,8 @@ impl Sender<'_, '_> {
         if !rendering.log_events {
             return;
         }
-        for event in &done.events {
+        let adopted = format!("{}_rule_adopted", at.platform);
+        for event in done.events.iter().filter(|event| event.name != adopted) {
             let field = |name: &str| {
                 event
                     .fields
@@ -584,6 +590,7 @@ impl Sender<'_, '_> {
         let rendering = rendering_of(at.platform);
         if let Some(done) = &error.partial {
             self.log_done(at, result, done);
+            Self::log_adopted(at, done);
         }
         if let Some(raise) = rendering.raiser {
             let text = raise(error, at).describe();

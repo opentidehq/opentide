@@ -50,8 +50,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`bitdefender_rule_duplicated`](#bitdefender_rule_duplicated) | Several GravityZone rules carry the rule's opentide marker, so deploy cannot tell which one is the rule. |
 | [`bitdefender_rule_kind`](#bitdefender_rule_kind) | A Bitdefender block sets both `detection` and `yara`, or neither. |
 | [`bitdefender_rule_lookup_failed`](#bitdefender_rule_lookup_failed) | The tenant's GravityZone rules could not be listed to look the rule up by its opentide marker, so nothing was written. |
-| [`bitdefender_rule_missing`](#bitdefender_rule_missing) | The recorded GravityZone rule is gone: another rule that carries its opentide marker was adopted, or, under `DISABLEMENT`, its id was removed. |
-| [`bitdefender_rule_recreated`](#bitdefender_rule_recreated) | The recorded GravityZone rule was gone, so deploy created it again. |
+| [`bitdefender_rule_missing`](#bitdefender_rule_missing) | The recorded GravityZone rule a disable was sent to is gone. |
+| [`bitdefender_rule_recreated`](#bitdefender_rule_recreated) | The recorded GravityZone rule was gone, so it was created again. |
 | [`bitdefender_severity`](#bitdefender_severity) | The block `severity` is not `Low`, `Medium` or `High`. |
 | [`bitdefender_severity_collapsed`](#bitdefender_severity_collapsed) | `response.alert_severity` is `Critical` or `Informational`, which GravityZone sends as `High` or `Low`. |
 | [`bitdefender_target`](#bitdefender_target) | The `detection.target` is not a GravityZone detection target. |
@@ -1464,7 +1464,7 @@ Read `error.data.details` in the message, fix the block it points at, and deploy
 
 A GravityZone rule that carries the rule's opentide marker was found and adopted: its id is recorded.
 
-Severity: note. Logged by `opentide deploy` on a `bitdefender` block (bitdefender-1.0); its `--json` row has `adopted: true` when the rule had no recorded id. Deploy tags each rule `opentide:<uuid>`. Before it creates a rule with no id for the tenant in `.opentide/states/deployment/` (a pull request's staging job, whose state is never committed, among others), it lists the company's custom rules (`getCustomRulesList`, every page) and looks for that tag, matched exactly after trimming. It does the same when GravityZone refuses a create for its name, and when the recorded rule is gone (`-32002`). Exactly one rule held it, so deploy updated it (or disabled or deleted it, as the status says) instead of creating another, and recorded its id as a create's. The listing is read once per tenant per run.
+Severity: warning. Logged by `opentide deploy` on a `bitdefender` block (bitdefender-1.0); its `--json` row has `adopted: true` when the rule had no recorded id. Deploy tags each rule `opentide:<uuid>`. Before it creates a rule with no id for the tenant in `.opentide/states/deployment/` (a pull request's staging job, whose state is never committed, among others), it lists the company's custom rules (`getCustomRulesList`, every page) and looks for that tag, matched exactly after trimming. It does the same when GravityZone refuses a create for its name, and when the recorded rule is gone (`-32002`). A rule whose id is bound to another rule in deployment state never counts. Exactly one rule held it, so deploy updated it (or disabled or deleted it, as the status says) instead of creating another, and recorded its id as a create's. The listing is read once per tenant per run.
 
 Every opentide release that deployed to Bitdefender (0.25.0 on) wrote the tag, so a copy an earlier run created without keeping its id is found too. A rule whose tag was removed in the console is not.
 
@@ -1531,7 +1531,7 @@ When GravityZone refused a create for its name, or a retried create may have lan
 ### Example
 
 ```text illustrative
-bitdefender_rule_lookup_failed: the GravityZone rules of tenant "gravityzone-eu" could not be listed to look up rule 00000000-0000-4000-8003-000000000051 by its opentide marker (getCustomRulesList: error -32000: Server error); nothing was written
+bitdefender_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000000000051 by its opentide marker failed, so nothing was written: the GravityZone rules of tenant "gravityzone-eu" could not be listed (getCustomRulesList: error -32000: Server error)
 ```
 
 ### How to fix
@@ -1540,26 +1540,27 @@ Run the deploy again. If it keeps failing, check that the API key may call `getC
 
 ## bitdefender_rule_missing
 
-The recorded GravityZone rule is gone: another rule that carries its opentide marker was adopted, or, under `DISABLEMENT`, its id was removed.
+The recorded GravityZone rule a disable was sent to is gone.
 
-Severity: warning. Reported by `opentide deploy` on a `bitdefender` block (bitdefender-1.0). `updateCustomRule` answered `-32002`. Deploy lists the company's custom rules for one tagged with the rule's opentide marker (`opentide:<uuid>`), other than the recorded id. When exactly one is, deploy updates it and records its id (`bitdefender_rule_adopted`). Otherwise, under `DISABLEMENT`, nothing exists to disable, so deploy creates nothing and forgets the binding; under any other status the rule is created again (`bitdefender_rule_recreated`).
+Severity: warning. Reported by `opentide deploy` under `DISABLEMENT` on a `bitdefender` block (bitdefender-1.0). `updateCustomRule` answered `-32002`. Deploy lists the company's custom rules for one tagged with the rule's opentide marker (`opentide:<uuid>`), leaving out the recorded id and ids bound to other rules. When exactly one is tagged, deploy disables it and records its id (`bitdefender_rule_adopted`), and this warning comes before that adoption. Otherwise nothing exists to disable: deploy creates nothing and forgets the binding.
 
 ### Example
 
 ```text illustrative
-bitdefender_rule_missing: the recorded rule no longer exists on the tenant; its id is removed
-bitdefender_rule_missing: the recorded rule no longer exists on the tenant; rule 6372b7a3897aaa77ee021650 carries its opentide marker and is adopted
+bitdefender_rule_missing: the recorded rule no longer exists on the tenant
 ```
 
 ### How to fix
 
-Commit the updated deployment state.
+Nothing to do: commit `.opentide/states/deployment/`. Delete rules through a `DELETION` status, not in the console.
 
 ## bitdefender_rule_recreated
 
-The recorded GravityZone rule was gone, so deploy created it again.
+The recorded GravityZone rule was gone, so it was created again.
 
-Severity: warning. Reported by `opentide deploy` on a `bitdefender` block (bitdefender-1.0). `updateCustomRule` answered `-32002` (resource not found): someone deleted the rule in the console. Deploy first lists the company's custom rules for another tagged with the rule's opentide marker (`opentide:<uuid>`), which it would adopt (`bitdefender_rule_missing`, `bitdefender_rule_adopted`); none is, so it creates the rule again and replaces the id in `.opentide/states/deployment/`.
+Severity: warning. Raised by the Bitdefender connector's own `deploy_rule` (the SDK) when `updateCustomRule` answers `-32002` (resource not found), meaning someone deleted the rule in the console. The connector creates the rule again and replaces the id.
+
+`opentide deploy` does not raise this code. It first looks the rule up by its opentide marker (`opentide:<uuid>`) and adopts the one rule that carries it (`bitdefender_rule_adopted`). Only when none does is the rule created again, and the row is then noted `recreated: missing on tenant`.
 
 ### Example
 

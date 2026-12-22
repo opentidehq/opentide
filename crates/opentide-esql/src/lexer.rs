@@ -20,6 +20,7 @@ use opentide_parse::{ByteSet, Escape, Lexeme, QuoteRule, Skip, push_lexeme, quot
 use opentide_parse::{
     lemma_tiles_push, lexeme_span, quoted_ref as kernel_quoted_ref, tiled, tiles,
 };
+#[cfg(verus_keep_ghost)]
 use opentide_spec::Work;
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{
@@ -802,18 +803,12 @@ pub fn lex(source: &str) -> Vec<Lexeme> {
     lex_reading(source)
 }
 
-// The contract: what the code above is proved against. Ghost only, erased from a normal build.
-verus! {
-
-/// Whether `bytes` holds a `*/` at `j`.
-pub open spec fn closes_at(bytes: Seq<u8>, j: int) -> bool {
-    0 <= j && j + 1 < bytes.len() && bytes[j] == 42u8 && bytes[j + 1] == 47u8
-}
-
 /// The end of the first `*/` at or after `from`. It reads at most one byte
 /// per offset it looks at, so at most `e` for `Some(e)` and the length of
 /// `bytes` for `None` (`reads`).
-fn first_close(bytes: &[u8], from: usize, reads: &mut Ghost<int>) -> (r: Option<usize>)
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
     requires
         from <= bytes@.len(),
     ensures
@@ -826,18 +821,20 @@ fn first_close(bytes: &[u8], from: usize, reads: &mut Ghost<int>) -> (r: Option<
             Some(e) => e as int,
             None => bytes@.len() as int,
         },
-{
+)]
+fn first_close(bytes: &[u8], from: usize) -> Option<usize> {
     let len = bytes.len();
     let mut i = from;
-    while i < len && len - i >= 2
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             len == bytes@.len(),
             from <= i <= len,
             forall|j: int| from <= j < i ==> !#[trigger] closes_at(bytes@, j),
             reads@ <= old(reads)@ + i,
         decreases bytes@.len() - i,
-    {
-        *reads = Ghost(reads@ + 1);
+    ))]
+    while i < len && len - i >= 2 {
+        proof! { *reads = Ghost(reads@ + 1); }
         if bytes[i] == b'*' && bytes[i + 1] == b'/' {
             return Some(i + 2);
         }
@@ -870,10 +867,9 @@ fn first_close(bytes: &[u8], from: usize, reads: &mut Ghost<int>) -> (r: Option<
 /// stepped over and one per offset `first_close` looked at: at most the
 /// budget it spent and the end it returns (the length of `rest` when it
 /// finds none), and at most twice the length of `rest`.
-fn block_comment(rest: &[u8], budget: &mut usize, reads: &mut Ghost<int>) -> (r: (
-    Option<usize>,
-    bool,
-))
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
     requires
         rest@.len() >= 2,
     ensures
@@ -888,9 +884,11 @@ fn block_comment(rest: &[u8], budget: &mut usize, reads: &mut Ghost<int>) -> (r:
             None => rest@.len() as int,
         },
         final(reads)@ <= old(reads)@ + 2 * rest@.len(),
-{
-    let mut steps: Ghost<nat> = Ghost(0);
-    comment_scan(rest, budget, &mut steps, reads)
+)]
+fn block_comment(rest: &[u8], budget: &mut usize) -> (Option<usize>, bool) {
+    proof_decl! { let tracked mut steps: Ghost<nat> = Ghost(0); }
+    proof_with! { Tracked(&mut steps), Tracked(reads) }
+    comment_scan(rest, budget)
 }
 
 /// [`block_comment`] with its work counted in `steps`: one per reading
@@ -902,12 +900,10 @@ fn block_comment(rest: &[u8], budget: &mut usize, reads: &mut Ghost<int>) -> (r:
     clippy::too_many_lines,
     reason = "the loop invariants and the steps between its lines are the proof (#2667)"
 )]
-fn comment_scan(
-    rest: &[u8],
-    budget: &mut usize,
-    steps: &mut Ghost<nat>,
-    reads: &mut Ghost<int>,
-) -> (r: (Option<usize>, bool))
+#[verus_spec(r =>
+    with
+        Tracked(steps): Tracked<&mut Ghost<nat>>,
+        Tracked(reads): Tracked<&mut Ghost<int>>
     requires
         rest@.len() >= 2,
     ensures
@@ -922,9 +918,10 @@ fn comment_scan(
             None => rest@.len() as int,
         },
         final(reads)@ <= old(reads)@ + 2 * rest@.len(),
-{
+)]
+fn comment_scan(rest: &[u8], budget: &mut usize) -> (Option<usize>, bool) {
     // The budget spent: one unit per reading per byte.
-    let ghost mut spent: nat = 0;
+    proof_decl! { let ghost mut spent: nat = 0; }
     let mut readings: Vec<(u16, Half)> = Vec::new();
     readings.push((1u16, Half::None));
     let mut next: Vec<(u16, Half)> = Vec::with_capacity(MAX_READINGS);
@@ -933,10 +930,10 @@ fn comment_scan(
     let mut exact = true;
     let len = rest.len();
     let mut i = 2;
-    proof {
+    proof! {
         assert(spec_readings(readings@) =~= seq![(1int, 0u8)]);
     }
-    while i < len && !readings.is_empty()
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             len == rest@.len(),
             2 <= i <= rest@.len(),
@@ -960,31 +957,34 @@ fn comment_scan(
                 None => true,
             },
         decreases rest@.len() - i,
-    {
+    ))]
+    while i < len && !readings.is_empty() {
         let c = rest[i];
         // The scanner reads on to the end of the text after a close, for a
         // longer comment: `/*` repeated would read quadratically. Past the
         // budget (a multiple of the source) the first close is the end.
         if *budget < readings.len() {
-            return match end {
-                Some(e) => (Some(e), false),
-                None => (first_close(rest, 2, reads), false),
-            };
+            if let Some(e) = end {
+                return (Some(e), false);
+            }
+            proof_with! { Tracked(reads) }
+            let close = first_close(rest, 2);
+            return (close, false);
         }
-        *reads = Ghost(reads@ + 1);
+        proof! { *reads = Ghost(reads@ + 1); }
         *budget -= readings.len();
-        proof {
+        proof! {
             spent = spent + readings@.len();
         }
         next.clear();
         let mut closed = false;
         let mut k = 0;
-        let ghost end_before = end;
-        let ghost base = steps@;
-        proof {
+        proof_decl! { let ghost end_before = end; }
+        proof_decl! { let ghost base = steps@; }
+        proof! {
             assert(spec_readings(next@) =~= Seq::<CommentReading>::empty());
         }
-        while !closed && k < readings.len()
+        #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 0 <= k <= readings@.len(),
                 readings@.len() <= MAX_READINGS,
@@ -1031,11 +1031,12 @@ fn comment_scan(
                     } else {
                         1int
                     },
-        {
-            *steps = Ghost(steps@ + 1);
+        ))]
+        while !closed && k < readings.len() {
+            proof! { *steps = Ghost(steps@ + 1); }
             let (depth, half) = readings[k];
-            let ghost was = next@;
-            proof {
+            proof_decl! { let ghost was = next@; }
+            proof! {
                 assert(spec_readings(readings@)[k as int] == reading(readings@[k as int]));
             }
             match half {
@@ -1046,53 +1047,48 @@ fn comment_scan(
                             closed = true;
                         } else {
                             exact = push(&mut next, (depth - 1, Half::None)) && exact;
-                            proof {
+                            proof! {
                                 lemma_push_reading(was, ((depth - 1) as u16, Half::None));
-                            }
-                            ;
+                            };
                         }
                     }
-                },
+                }
                 Half::Slash => {
                     if c == b'*' {
                         if depth < u16::MAX {
                             exact = push(&mut next, (depth + 1, Half::None)) && exact;
-                            proof {
+                            proof! {
                                 lemma_push_reading(was, ((depth + 1) as u16, Half::None));
-                            }
-                            ;
+                            };
                         } else {
                             exact = false;
                         }
                     }
-                },
+                }
                 Half::None => {
                     if c == b'*' {
                         exact = push(&mut next, (depth, Half::Star)) && exact;
-                        proof {
+                        proof! {
                             lemma_push_reading(was, (depth, Half::Star));
-                        }
-                        ;
+                        };
                     } else if c == b'/' {
                         exact = push(&mut next, (depth, Half::Slash)) && exact;
-                        proof {
+                        proof! {
                             lemma_push_reading(was, (depth, Half::Slash));
-                        }
-                        ;
+                        };
                     }
-                    let ghost before = next@;
+                    proof_decl! { let ghost before = next@; }
                     exact = push(&mut next, (depth, Half::None)) && exact;
-                    proof {
+                    proof! {
                         lemma_push_reading(before, (depth, Half::None));
-                    }
-                    ;
-                },
+                    };
+                }
             }
             if !closed {
                 k += 1;
             }
         }
-        proof {
+        proof! {
             if exact {
                 let (stepped, shut) = comment_step(spec_readings(readings@), c, 0, Seq::empty());
                 assert(stepped == spec_readings(next@) && shut == closed);
@@ -1111,10 +1107,922 @@ fn comment_scan(
     match end {
         Some(e) => (Some(e), exact),
         None => {
-            let first = first_close(rest, 2, reads);
+            proof_with! { Tracked(reads) }
+            let first = first_close(rest, 2);
             (first, exact && first.is_none())
-        },
+        }
     }
+}
+
+/// What the memo of the triple-quoted scans says of the source: from each
+/// `"""` in `lo..hi` the scan finds no close (`triple_fails`), `hi` being the
+/// end of the line a failed scan read. The ghosts count the bytes the scans
+/// read (`reads`), where the reading has got to (`front`), and `gate`, a byte
+/// that is no quote just before `front`: where the last scan stopped reading.
+#[verus_verify]
+#[derive(Clone, Copy)]
+struct Triple {
+    lo: usize,
+    hi: usize,
+    #[cfg(verus_keep_ghost_body)]
+    reads: Ghost<int>,
+    #[cfg(verus_keep_ghost_body)]
+    front: Ghost<int>,
+    #[cfg(verus_keep_ghost_body)]
+    gate: Ghost<int>,
+}
+
+#[verus_verify]
+impl Triple {
+    /// The memo that says nothing.
+    #[verus_spec(r =>
+        ensures
+            forall|b: Seq<u8>, last: int| 0 <= last ==> #[trigger] triple_ok(r, b, last),
+    )]
+    fn new() -> Self {
+        proof_with! { reads: Ghost(0), front: Ghost(0), gate: Ghost(0) }
+        let r = Triple { lo: 0, hi: 0 };
+        proof! {
+            assert forall|b: Seq<u8>, last: int| 0 <= last implies #[trigger] triple_ok(
+                r,
+                b,
+                last,
+            ) by {
+                reveal(triple_fails);
+            }
+        }
+        r
+    }
+}
+
+/// The triple-quoted scan at the `"""` at `start` of `s`, unless its memo
+/// skips it: the index after its closing quotes, or none, and the bytes it
+/// read. A scan that fails records the line it read (`triple_fails`), so a
+/// later `"""` on it is not scanned again; the memo stays true for every
+/// later token end.
+#[verus_spec(r =>
+    with
+        Tracked(last): Tracked<Ghost<int>>
+    requires
+        triple_ok(*old(triple), s.spec_bytes(), last@),
+        last@ <= start,
+        triple_at(s.spec_bytes(), start as int),
+    ensures
+        opt(r.0) == triple_ref(s.spec_bytes(), start + 3),
+        r.0 matches Some(e) ==> start < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ) && triple_ok(*final(triple), s.spec_bytes(), e as int),
+        r.0 is None ==> forall|l: int|
+            l >= last@ && l >= start + 1 ==> #[trigger] triple_ok(
+                *final(triple),
+                s.spec_bytes(),
+                l,
+            ),
+        r.1 == if old(triple).lo <= start < old(triple).hi {
+            0
+        } else {
+            triple_read(s.spec_bytes(), start as int)
+        },
+        final(triple).reads@ == old(triple).reads@ + r.1,
+)]
+fn triple_scan(s: &str, start: usize, triple: &mut Triple) -> (Option<usize>, usize) {
+    let b = s.as_bytes();
+    let len = b.len();
+    proof_decl! { let ghost bs = b@; }
+    proof! {
+        reveal(triple_fails);
+    }
+    if triple.lo <= start && start < triple.hi {
+        proof! {
+            assert forall|l: int| l >= last@ && l >= start + 1 implies #[trigger] triple_ok(
+                *triple,
+                bs,
+                l,
+            ) by {
+                lemma_triple_ok_last(*triple, bs, last@, l);
+            }
+        }
+        return (None, 0);
+    }
+    proof! {
+        triple_not_skipped(*triple, bs, start as int, last@);
+    }
+    match triple_body(b, start + 3) {
+        Ok(end) => {
+            proof! {
+                encode_utf8_valid_utf8(s@);
+                lemma_ascii_char(bs, end as int - 1);
+            }
+            let stop = if end < len && b[end] != b'"' {
+                end + 1
+            } else {
+                end
+            };
+            proof! { triple.reads = Ghost(triple.reads@ + (stop - start)); }
+            proof! { triple.front = Ghost(stop as int); }
+            proof! { triple.gate = Ghost(end as int); }
+            (Some(end), stop - start)
+        }
+        Err(line) => {
+            proof! {
+                lemma_line_stop(bs, start + 3);
+                assert forall|k: int|
+                    start <= k < line && #[trigger] triple_at(bs, k) implies triple_ref(
+                    bs,
+                    k + 3,
+                ) is None by {
+                    assert(!line_break(bs[k + 1]) && !line_break(bs[k + 2]));
+                    if k + 3 > line {
+                        assert(line == k + 1 || line == k + 2);
+                    }
+                    lemma_triple_none_from(bs, start + 3, k + 3);
+                }
+            }
+            let stop = if line < len { line + 1 } else { line };
+            proof! { triple.reads = Ghost(triple.reads@ + (stop - start)); }
+            proof! { triple.front = Ghost(stop as int); }
+            proof! { triple.gate = Ghost(line as int); }
+            triple.lo = start;
+            triple.hi = line;
+            (None, stop - start)
+        }
+    }
+}
+
+/// The scan of the string at the `"` at `start` of `s`: the index after its
+/// closing quote, or none. It is `string_ref` whatever the memos say of the
+/// source, and the memos stay true: the `"""` string first, through its own
+/// memo (`Triple`), which records the line a failed scan read; then the
+/// double-quoted reading, the toolkit's (`opentide_parse::quote_end` under
+/// [`RULE`], #2918), whose memo records where a reading failed. A `"""`
+/// string moves the double-quoted memo on past it (`Skip::pass`). The
+/// triple-quoted scans' reads never pass their `front`; the double-quoted
+/// readings are paid with two bytes a scan and what they move their memo's
+/// front (`calls`: the readings made, never more than where the last one's
+/// token ended). The driver calls it at increasing starts (`last() <= start`,
+/// which `token` proves, as it does the reads' bound). The end is after a `"`,
+/// which is ASCII, so a char boundary.
+#[verus_spec(r =>
+    with
+        Tracked(calls): Tracked<&mut Ghost<int>>
+    requires
+        old(memo).wf(s.spec_bytes(), RULE),
+        triple_ok(*old(triple), s.spec_bytes(), old(memo).last()),
+        start < s.spec_bytes().len(),
+        s.spec_bytes()[start as int] == 0x22u8,
+        old(memo).last() <= start,
+        0 <= old(calls)@ <= old(memo).last(),
+        old(memo).work().reads <= 2 * old(calls)@ + old(memo).work().front,
+    ensures
+        final(memo).wf(s.spec_bytes(), RULE),
+        triple_ok(*final(triple), s.spec_bytes(), final(memo).last()),
+        opt(r) == match string_ref(s.spec_bytes(), start as int) {
+            Ok(e) => Some(e),
+            Err(_) => None,
+        },
+        r matches Some(e) ==> start < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+        final(memo).last() == match r {
+            Some(e) => e as int,
+            None => start as int + 1,
+        },
+        final(triple).reads@ == old(triple).reads@ + tq_read(
+            *old(triple),
+            s.spec_bytes(),
+            start as int,
+        ),
+        0 <= final(calls)@ <= final(memo).last(),
+        final(memo).work().reads <= 2 * final(calls)@ + final(memo).work().front,
+)]
+fn string_at(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> Option<usize> {
+    let b = s.as_bytes();
+    let len = b.len();
+    proof_decl! { let ghost bs = b@; }
+    proof_decl! { let ghost last0 = memo.last(); }
+    proof! {
+        lemma_rule();
+        lemma_esql_kernel(bs, start as int + 1);
+        memo.lemma_wf(bs, RULE);
+    }
+    if len - start > 2 && b[start + 1] == b'"' && b[start + 2] == b'"' {
+        proof_with! { Tracked(Ghost(memo.last())) }
+        let (found, _) = triple_scan(s, start, triple);
+        if let Some(end) = found {
+            proof_with! { Ghost(end as int) }
+            memo.pass();
+            return Some(end);
+        }
+    }
+    proof_decl! { let ghost tri = *triple; }
+    let r = quote_end(s, start, RULE, memo);
+    proof! { *calls = Ghost(calls@ + 1); }
+    proof! {
+        if triple_ok(tri, bs, last0) {
+            lemma_triple_ok_last(tri, bs, last0, memo.last());
+        } else {
+            // A triple-quoted scan ran and found none: the memo holds past `start`.
+            assert(memo.last() >= start + 1);
+            assert(triple_ok(tri, bs, memo.last()));
+        }
+    }
+    r
+}
+
+/// The expression token at `pos` of `s`, logos's longest match (`Tok`): its
+/// kind, whether it is a word or a `*` (a name pattern goes on after one),
+/// whether it is a `*`, and its length. Trusted: logos is outside the proof;
+/// every token `Tok` matches is non-empty ASCII text (docs/internal/proofs.md).
+///
+/// Trusted too: logos reads at most four bytes past the token it returns,
+/// where a longer match failed and it fell back (`1e+x` reads `1`, `e`, `+`
+/// and `x` and returns `1`; the longest such overrun in `Tok`'s regexes is
+/// two bytes and the byte that ends it, the number regex's `1e+x`: three in
+/// all, and four is deliberate slack), and at most four for a character
+/// no token starts with (`reads`).
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    ensures
+        old(reads)@ <= final(reads)@,
+        r matches Some(t) ==> 0 < t.3 && pos + t.3 <= s.spec_bytes().len() && forall|j: int|
+            pos <= j < pos + t.3 ==> #[trigger] s.spec_bytes()[j] < 0x80u8,
+        final(reads)@ <= old(reads)@ + match r {
+            Some(t) => t.3 as int + 4,
+            None => 4,
+        },
+)]
+fn tok_at(s: &str, pos: usize) -> Option<(K, bool, bool, usize)> {
+    let mut lexer = Tok::lexer(s.get(pos..).unwrap_or(""));
+    match lexer.next() {
+        Some(Ok(tok)) => Some((
+            tok.kind(),
+            matches!(tok, Tok::Word | Tok::Star),
+            tok == Tok::Star,
+            lexer.span().end,
+        )),
+        _ => None,
+    }
+}
+
+/// Where the text from `pos` that a scan takes ends: every character but an
+/// ASCII byte of `stop` and, when `ws`, white space, each taken whole. The
+/// end is a char boundary. It reads at most four bytes per character taken,
+/// and four more where it stops (`reads`).
+#[verus_spec(end =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        pos <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+    ensures
+        old(reads)@ <= final(reads)@,
+        pos <= end <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), end as int),
+        final(reads)@ <= old(reads)@ + 4 * (end - pos) + 4,
+)]
+fn take_text(s: &str, pos: usize, stop: &[u8], ws: bool) -> usize {
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = pos;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            old(reads)@ <= reads@,
+            n == s.spec_bytes().len(),
+            b@ == s.spec_bytes(),
+            pos <= i <= n,
+            is_char_boundary(s.spec_bytes(), i as int),
+        invariant_except_break
+            old(reads)@ <= reads@,
+            reads@ <= old(reads)@ + 4 * (i - pos),
+        ensures
+            old(reads)@ <= reads@,
+            pos <= i <= n,
+            is_char_boundary(s.spec_bytes(), i as int),
+            reads@ <= old(reads)@ + 4 * (i - pos) + 4,
+        decreases n - i,
+    ))]
+    while i < n {
+        proof! { *reads = Ghost(reads@ + 4); }
+        let byte = b[i];
+        if (byte < 0x80 && in_set(stop, byte)) || (ws && is_white_space_at(b, i)) {
+            break;
+        }
+        proof! {
+            lemma_step(s, i as int);
+        }
+        i += lead_width_of(byte);
+    }
+    i
+}
+
+/// Where the white space from `pos` ends: every white-space character, each
+/// taken whole. The end is a char boundary. It reads at most three bytes per
+/// character taken, and three more where it stops (`reads`).
+#[verus_spec(end =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        pos <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+    ensures
+        old(reads)@ <= final(reads)@,
+        pos <= end <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), end as int),
+        final(reads)@ <= old(reads)@ + 3 * (end - pos) + 3,
+)]
+fn take_spaces(s: &str, pos: usize) -> usize {
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = pos;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            old(reads)@ <= reads@,
+            n == s.spec_bytes().len(),
+            b@ == s.spec_bytes(),
+            pos <= i <= n,
+            is_char_boundary(s.spec_bytes(), i as int),
+            reads@ <= old(reads)@ + 3 * (i - pos),
+        decreases n - i,
+    ))]
+    while i < n && is_white_space_at(b, i) {
+        proof! { *reads = Ghost(reads@ + 3); }
+        proof! {
+            lemma_step(s, i as int);
+        }
+        i += lead_width_of(b[i]);
+    }
+    proof! { *reads = Ghost(reads@ + 3); }
+    i
+}
+
+/// Where the index pattern from `pos` ends (`source_text`): plain characters,
+/// and a `/` that joins the plain character after it unless that is `*`. It
+/// reads at most twelve bytes per step it takes, and twelve more where it
+/// stops (`reads`).
+#[verus_spec(end =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        pos <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+    ensures
+        old(reads)@ <= final(reads)@,
+        pos <= end <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), end as int),
+        final(reads)@ <= old(reads)@ + 12 * (end - pos) + 12,
+)]
+fn source_text_at(s: &str, pos: usize) -> usize {
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = pos;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            old(reads)@ <= reads@,
+            n == s.spec_bytes().len(),
+            b@ == s.spec_bytes(),
+            pos <= i <= n,
+            is_char_boundary(s.spec_bytes(), i as int),
+        invariant_except_break
+            old(reads)@ <= reads@,
+            reads@ <= old(reads)@ + 12 * (i - pos),
+        ensures
+            old(reads)@ <= reads@,
+            pos <= i <= n,
+            is_char_boundary(s.spec_bytes(), i as int),
+            reads@ <= old(reads)@ + 12 * (i - pos) + 12,
+        decreases n - i,
+    ))]
+    while i < n {
+        proof! { *reads = Ghost(reads@ + 12); }
+        if plain_at(b, i) {
+            proof! {
+                lemma_step(s, i as int);
+            }
+            i += lead_width_of(b[i]);
+        } else if b[i] == b'/' && i + 1 < n && plain_at(b, i + 1) && b[i + 1] != b'*' {
+            proof! {
+                encode_utf8_valid_utf8(s@);
+                lemma_ascii_char(s.spec_bytes(), i as int);
+                lemma_step(s, i + 1);
+            }
+            i += 1 + lead_width_of(b[i + 1]);
+        } else {
+            break;
+        }
+    }
+    i
+}
+
+/// The end of the quoted identifier at the backtick at `pos`
+/// (`quoted_identifier`): one or more characters, a doubled backtick
+/// standing for one; the longest reading wins, so a backtick that could
+/// close it ends it.
+///
+/// `last` is one past the source's last backtick (`last_backtick`): from
+/// there on the reading meets no backtick, so it can end nothing, and the
+/// scan stops. Without it the reading would run on to the end of the text
+/// after its last backtick, again at the backtick that ends it, and so on.
+/// It reads at most two bytes per character it steps over, so at most
+/// `2 * (end - pos) + 12` bytes, and 12 when it finds no end (`reads`).
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        pos < s.spec_bytes().len(),
+        s.spec_bytes()[pos as int] == 0x60u8,
+        last <= s.spec_bytes().len(),
+        forall|k: int| last <= k < s.spec_bytes().len() ==> #[trigger] s.spec_bytes()[k] != 0x60u8,
+        last > 0 ==> s.spec_bytes()[last - 1] == 0x60u8,
+    ensures
+        old(reads)@ <= final(reads)@,
+        r matches Some(e) ==> pos < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+        final(reads)@ <= old(reads)@ + 2 * (match r {
+            Some(e) => e - pos,
+            None => 0,
+        }) + 12,
+)]
+fn quoted_identifier_at(s: &str, pos: usize, last: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    let n = b.len();
+    proof_decl! { let ghost bytes = s.spec_bytes(); }
+    proof! {
+        encode_utf8_valid_utf8(s@);
+        lemma_ascii_char(bytes, pos as int);
+        // The backtick at `pos` is before `last`.
+        assert(pos < last) by {
+            if pos >= last {
+                assert(bytes[pos as int] != 0x60u8);
+            }
+        }
+        lemma_ascii_char(bytes, last as int - 1);
+    }
+    let mut i = pos + 1;
+    let mut any = false;
+    let mut stopped = false;
+    let mut end: Option<usize> = None;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            old(reads)@ <= reads@,
+            n == bytes.len(),
+            bytes == s.spec_bytes(),
+            b@ == bytes,
+            valid_utf8(bytes),
+            last <= n,
+            pos < last,
+            bytes[last - 1] == 0x60u8,
+            is_char_boundary(bytes, last - 1),
+            forall|k: int| last <= k < n ==> #[trigger] bytes[k] != 0x60u8,
+            pos < i <= last + 3,
+            is_char_boundary(bytes, i as int),
+            end matches Some(e) ==> pos < e <= n && is_char_boundary(bytes, e as int),
+            !stopped ==> (end matches Some(e) ==> e < i && bytes[e as int] == 0x60u8 && (i <= e + 1
+                || i < last)),
+            !stopped && end is None && i > pos + 1 ==> forall|k: int|
+                pos + 3 <= k < i ==> #[trigger] bytes[k] != 0x60u8,
+            !stopped ==> (any == (i > pos + 1)),
+            !stopped ==> reads@ <= old(reads)@ + 2 * (i - pos - 1),
+            stopped ==> reads@ <= old(reads)@ + 2 * (match end {
+                Some(e) => e - pos,
+                None => 0,
+            }) + 2,
+        decreases
+                last - i + if stopped {
+                    0int
+                } else {
+                    1int
+                },
+    ))]
+    while !stopped && i < last {
+        proof! { *reads = Ghost(reads@ + 2); }
+        if b[i] == b'`' {
+            proof! {
+                lemma_ascii_char(bytes, i as int);
+            }
+            if any {
+                end = Some(i + 1);
+            }
+            if i + 1 < n && b[i + 1] == b'`' {
+                proof! {
+                    lemma_ascii_char(bytes, (i + 1) as int);
+                }
+                i += 2;
+            } else {
+                stopped = true;
+            }
+        } else {
+            proof! {
+                lemma_step(s, i as int);
+                // The character does not reach the last backtick.
+                assert(i != last - 1);
+                lemma_char_within(bytes, i as int, last as int - 1);
+                // Nor holds a backtick: a backtick is a character of its own.
+                assert forall|k: int| i < k < i + lead_width(bytes[i as int]) implies bytes[k]
+                    != 0x60u8 by {
+                    if k < n && bytes[k] == 0x60u8 {
+                        lemma_ascii_char(bytes, k);
+                        lemma_char_within(bytes, i as int, k);
+                    }
+                }
+                if end is None {
+                    assert forall|k: int|
+                        pos + 3 <= k < i + lead_width(bytes[i as int]) implies bytes[k]
+                        != 0x60u8 by {
+                        if k < i {
+                            assert(i > pos + 1);
+                        }
+                    }
+                }
+            }
+            i += lead_width_of(b[i]);
+        }
+        any = true;
+    }
+    end
+}
+
+/// What the scans remember between tokens: the string memos, whether a `/*`
+/// found no close (the plain-text reading closes at any `*/` after it, so
+/// none follows, and a later `/*` would not close either: without it, `/*`
+/// repeated is read quadratically), what the readings of block comments may
+/// still cost (reading steps), one past the source's last backtick, and, as
+/// ghosts, the bytes the scans have read: `local`, an `opentide_spec::Work`, by every scan but the
+/// strings' (their memos count their own, `Skip::reads` and `Triple::reads`)
+/// and the block comments' (`block`, with `calls`, the scans started, and
+/// `budget0`, the budget they started with).
+#[verus_verify]
+struct Scans {
+    string_miss: Skip,
+    /// The double-quoted readings `string_miss` has made (a ghost).
+    #[cfg(verus_keep_ghost_body)]
+    str_calls: Ghost<int>,
+    triple_miss: Triple,
+    no_block_close: bool,
+    budget: usize,
+    last_tick: usize,
+    #[cfg(verus_keep_ghost_body)]
+    local: Ghost<Work>,
+    #[cfg(verus_keep_ghost_body)]
+    block: Ghost<int>,
+    #[cfg(verus_keep_ghost_body)]
+    calls: Ghost<int>,
+    #[cfg(verus_keep_ghost_body)]
+    budget0: Ghost<int>,
+}
+
+#[verus_verify]
+impl Scans {
+    /// The scans of `s`, which remember nothing yet, and the last backtick
+    /// they stop short of.
+    #[verus_spec(r =>
+        ensures
+            scans_ok(r, s.spec_bytes(), 0),
+            work_ok(r, s.spec_bytes().len() as int, 0),
+    )]
+    fn new(s: &str) -> Self {
+        let b = s.as_bytes();
+        let len = b.len();
+        let mut last = len;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                len == b@.len(),
+                last <= len,
+                forall|k: int| last <= k < len ==> #[trigger] b@[k] != 0x60u8,
+            decreases last,
+        ))]
+        while last > 0 && b[last - 1] != b'`' {
+            last -= 1;
+        }
+        let budget = if len > (usize::MAX - 200_000) / 16 {
+            usize::MAX
+        } else {
+            len * 16 + 200_000
+        };
+        proof_with! { str_calls: Ghost(0), local: Ghost(Work { reads: len as int, front: len as int }), block: Ghost(0), calls: Ghost(0), budget0: Ghost(budget as int) }
+        let r = Scans {
+            string_miss: Skip::new(),
+            triple_miss: Triple::new(),
+            no_block_close: false,
+            budget,
+            last_tick: last,
+        };
+        proof! {
+            assert(r.string_miss.wf(b@, RULE));
+            assert(forall|b2: Seq<u8>, l: int|
+                0 <= l ==> #[trigger] triple_ok(r.triple_miss, b2, l));
+        }
+        r
+    }
+}
+
+/// The block comment at `pos`, where `/*` starts and no earlier one found no
+/// close: its length, or none when it never closes (then `no_block_close`).
+/// The bytes it reads are those of `block_comment`, and the scans started and
+/// the budget spent are counted for `work_ok`, which holds again at the end
+/// of the comment (at `pos` when there is none).
+#[verus_spec(r =>
+    requires
+        pos + 2 <= s.spec_bytes().len(),
+        s.spec_bytes()[pos as int] == 0x2Fu8,
+        s.spec_bytes()[pos as int + 1] == 0x2Au8,
+        !old(scans).no_block_close,
+        scans_ok(*old(scans), s.spec_bytes(), pos as int),
+        block_ok(*old(scans), s.spec_bytes().len() as int, pos as int),
+    ensures
+        r matches Some(len) ==> 4 <= len <= s.spec_bytes().len() - pos && is_char_boundary(
+            s.spec_bytes(),
+            pos + len,
+        ),
+        scans_ok(*final(scans), s.spec_bytes(), pos as int),
+        block_ok(
+            *final(scans),
+            s.spec_bytes().len() as int,
+            pos + match r {
+                Some(len) => len as int,
+                None => 0int,
+            },
+        ),
+        final(scans).local == old(scans).local,
+)]
+fn block_at(s: &str, pos: usize, scans: &mut Scans) -> Option<usize> {
+    let b = s.as_bytes();
+    let n = b.len();
+    proof! {
+        encode_utf8_valid_utf8(s@);
+    }
+    // Past the budget, the first `*/`'s end, as the grammar reads it.
+    let rest = slice_subrange(b, pos, n);
+    proof_decl! { let ghost before = *scans; }
+    proof_with! { Tracked(&mut scans.block) }
+    let (found, _) = block_comment(rest, &mut scans.budget);
+    proof! { scans.calls = Ghost(scans.calls@ + 1); }
+    proof! {
+        // The scan's bytes read, by the budget it spent and the end it found, and by `2 * rest`.
+        assert(rest@.len() == n - pos);
+        assert(scans.block@ <= before.block@ + 2 * (n - pos));
+        assert(scans.block@ <= 2 * n * scans.calls@) by (nonlinear_arith)
+            requires
+                scans.block@ <= before.block@ + 2 * (n - pos),
+                before.block@ <= 2 * n * before.calls@,
+                scans.calls@ == before.calls@ + 1,
+                pos <= n,
+        ;
+    }
+    match found {
+        Some(len) => {
+            proof! {
+                assert(b@[pos + len - 1] == rest@[len - 1]);
+                lemma_ascii_char(b@, pos + len - 1);
+            }
+            Some(len)
+        }
+        None => {
+            scans.no_block_close = true;
+            None
+        }
+    }
+}
+
+/// The token at `pos` of `s` in `mode`: its kind and length. Every token is
+/// at least one byte long and ends on a char boundary inside the source,
+/// whatever the mode, the scans' memos stay true, and the scans read at most
+/// forty-eight bytes per byte of the token besides what the memos count
+/// (`work_ok`).
+#[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
+#[verus_spec(r =>
+    requires
+        pos < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+        scans_ok(*old(scans), s.spec_bytes(), pos as int),
+        work_ok(*old(scans), s.spec_bytes().len() as int, pos as int),
+    ensures
+        0 < r.1 <= s.spec_bytes().len() - pos,
+        is_char_boundary(s.spec_bytes(), pos + r.1),
+        scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
+        work_ok(*final(scans), s.spec_bytes().len() as int, pos + r.1),
+)]
+fn token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (K, usize) {
+    let b = s.as_bytes();
+    let n = b.len();
+    proof! {
+        encode_utf8_valid_utf8(s@);
+        is_char_boundary_start_end_of_seq(s.spec_bytes());
+    }
+    proof_decl! { let ghost w0 = scans.local@; }
+    proof_decl! { let tracked mut taken: Ghost<int> = Ghost(w0.reads); }
+    proof_with! { Tracked(&mut taken) }
+    let spaces = take_spaces(s, pos);
+    proof! { scans.local = Ghost(Work { reads: taken@, front: w0.front }); }
+    if spaces > pos {
+        proof! {
+            lemma_local_step(w0, scans.local@, pos as int, spaces as int, n as int);
+        }
+        return (K::WHITESPACE, spaces - pos);
+    }
+    // The four bytes the next four checks look at.
+
+    proof! { scans.local = Ghost(Work { reads: scans.local@.reads + 4, front: w0.front }); }
+    if n - pos >= 2 && b[pos] == b'/' && b[pos + 1] == b'/' {
+        let mut i = pos + 2;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n == s.spec_bytes().len(),
+                b@ == s.spec_bytes(),
+                pos + 2 <= i <= n,
+            decreases n - i,
+        ))]
+        while i < n && b[i] != b'\r' && b[i] != b'\n' {
+            i += 1;
+        }
+        proof! {
+            if i < n {
+                lemma_ascii_char(b@, i as int);
+            }
+        }
+        proof! { scans.local = Ghost(Work { reads: scans.local@.reads + (i - pos) as int, front: w0.front }); }
+        proof! {
+            lemma_local_step(w0, scans.local@, pos as int, i as int, n as int);
+        }
+        return (K::COMMENT, i - pos);
+    }
+    if n - pos >= 2 && b[pos] == b'/' && b[pos + 1] == b'*' && !scans.no_block_close {
+        if let Some(len) = block_at(s, pos, scans) {
+            proof! {
+                lemma_local_step(w0, scans.local@, pos as int, (pos + len) as int, n as int);
+            }
+            return (K::COMMENT, len);
+        }
+    }
+    if b[pos] == b'"' {
+        // The scan is `string_at`, proved; a string it finds ends where it says.
+        proof_with! { Tracked(&mut scans.str_calls) }
+        let end = string_at(s, pos, &mut scans.string_miss, &mut scans.triple_miss);
+        if let Some(end) = end {
+            proof! {
+                lemma_local_step(w0, scans.local@, pos as int, end as int, n as int);
+            }
+            return (K::STRING_LIT, end - pos);
+        }
+    }
+    proof! {
+        // Past a failed string scan, whose memo's `last` is the next byte.
+        assert(scans_ok(*scans, s.spec_bytes(), pos as int + 1));
+    }
+    let r = text_token(s, pos, mode, scans);
+    proof! {
+        lemma_local_step(w0, scans.local@, pos as int, (pos + r.1) as int, n as int);
+    }
+    r
+}
+
+/// The token at `pos` of `s` in `mode` that is no white space, comment or
+/// string: the mode's text, a quoted identifier or an expression token. It
+/// reads at most twelve bytes per byte of the token and 28 more.
+#[verus_spec(r =>
+    requires
+        pos < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+        scans_ok(*old(scans), s.spec_bytes(), pos as int + 1),
+        block_ok(*old(scans), s.spec_bytes().len() as int, pos as int),
+    ensures
+        0 < r.1 <= s.spec_bytes().len() - pos,
+        is_char_boundary(s.spec_bytes(), pos + r.1),
+        scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
+        block_ok(*final(scans), s.spec_bytes().len() as int, pos + r.1),
+        old(scans).local@.reads <= final(scans).local@.reads,
+        final(scans).local@.reads <= old(scans).local@.reads + 12 * r.1 + 28,
+        final(scans).local@.front == old(scans).local@.front,
+)]
+fn text_token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (K, usize) {
+    let b = s.as_bytes();
+    proof_decl! { let ghost w0 = scans.local@; }
+    proof_decl! { let tracked mut taken: Ghost<int> = Ghost(w0.reads); }
+    let (text_kind, end) = match mode {
+        Mode::StartQuery | Mode::StartCommand => {
+            proof_with! { Tracked(&mut taken) }
+            let end = take_text(s, pos, b"[]()/|\"", true);
+            (K::COMMAND_WORD, end)
+        }
+        Mode::Source => {
+            proof_with! { Tracked(&mut taken) }
+            let end = source_text_at(s, pos);
+            (K::SOURCE_TEXT, end)
+        }
+        Mode::Policy => {
+            proof_with! { Tracked(&mut taken) }
+            let end = take_text(s, pos, b" \t\r\n\\/?\"<>|,#:()", false);
+            (K::POLICY_PART, end)
+        }
+        Mode::Unknown => {
+            proof_with! { Tracked(&mut taken) }
+            let end = take_text(s, pos, b"|\"", true);
+            (K::UNKNOWN_WORD, end)
+        }
+        Mode::Promql => {
+            proof_with! { Tracked(&mut taken) }
+            let end = take_text(s, pos, b"|()\"", true);
+            (K::PROMQL_WORD, end)
+        }
+        Mode::Expr | Mode::Names | Mode::JoinKw => (K::ERROR_TOKEN, pos),
+    };
+    if end > pos {
+        proof! { scans.local = Ghost(Work { reads: taken@, front: w0.front }); }
+        return (text_kind, end - pos);
+    }
+    if b[pos] == b'`' {
+        proof_with! { Tracked(&mut taken) }
+        let call_1 = quoted_identifier_at(s, pos, scans.last_tick);
+        if let Some(end) = call_1 {
+            proof! { scans.local = Ghost(Work { reads: taken@, front: w0.front }); }
+            return (K::QUOTED_IDENT, end - pos);
+        }
+    }
+    proof_with! { Tracked(&mut taken) }
+    let r = expression_token(s, pos, matches!(mode, Mode::Names));
+    proof! { scans.local = Ghost(Work { reads: taken@, front: w0.front }); }
+    r
+}
+
+/// The expression token at `pos` of `s` (`tok_at`), or a character no token
+/// takes; in a name pattern (`names`) a word or `*` goes on over letters,
+/// digits, `_` and `*`. It reads at most twice the token's bytes and four
+/// more (`reads`).
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        pos < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+    ensures
+        old(reads)@ <= final(reads)@,
+        0 < r.1 <= s.spec_bytes().len() - pos,
+        is_char_boundary(s.spec_bytes(), pos + r.1),
+        final(reads)@ <= old(reads)@ + 2 * r.1 + 4,
+)]
+fn expression_token(s: &str, pos: usize, names: bool) -> (K, usize) {
+    let b = s.as_bytes();
+    let n = b.len();
+    proof! {
+        encode_utf8_valid_utf8(s@);
+    }
+    proof_with! { Tracked(reads) }
+    let call_1 = tok_at(s, pos);
+    match call_1 {
+        Some((kind, word_or_star, star, len)) => {
+            proof! {
+                lemma_ascii_char(b@, pos + len - 1);
+            }
+            let mut end = pos + len;
+            if names && word_or_star {
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        old(reads)@ <= reads@,
+                        n == s.spec_bytes().len(),
+                        b@ == s.spec_bytes(),
+                        valid_utf8(b@),
+                        pos < end <= n,
+                        is_char_boundary(b@, end as int),
+                        reads@ <= old(reads)@ + len + 4 + (end - pos - len),
+                    decreases n - end,
+                ))]
+                while end < n
+                    && (b[end] == b'_'
+                        || b[end] == b'*'
+                        || (b'0' <= b[end] && b[end] <= b'9')
+                        || (b'a' <= b[end] && b[end] <= b'z')
+                        || (b'A' <= b[end] && b[end] <= b'Z'))
+                {
+                    proof! {
+                        lemma_ascii_char(b@, end as int);
+                    }
+                    proof! { *reads = Ghost(reads@ + 1); }
+                    end += 1;
+                }
+            }
+            let kind = if names && star { K::WORD } else { kind };
+            (kind, end - pos)
+        }
+        None => {
+            proof! {
+                lemma_step(s, pos as int);
+            }
+            (K::ERROR_TOKEN, lead_width_of(b[pos]))
+        }
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// Whether `bytes` holds a `*/` at `j`.
+pub open spec fn closes_at(bytes: Seq<u8>, j: int) -> bool {
+    0 <= j && j + 1 < bytes.len() && bytes[j] == 42u8 && bytes[j + 1] == 47u8
 }
 
 /// A reading's phase as `comment_step` numbers it.
@@ -1297,20 +2205,6 @@ proof fn lemma_triple_none_from(b: Seq<u8>, i: int, j: int)
     }
 }
 
-/// What the memo of the triple-quoted scans says of the source: from each
-/// `"""` in `lo..hi` the scan finds no close (`triple_fails`), `hi` being the
-/// end of the line a failed scan read. The ghosts count the bytes the scans
-/// read (`reads`), where the reading has got to (`front`), and `gate`, a byte
-/// that is no quote just before `front`: where the last scan stopped reading.
-#[derive(Clone, Copy)]
-struct Triple {
-    lo: usize,
-    hi: usize,
-    reads: Ghost<int>,
-    front: Ghost<int>,
-    gate: Ghost<int>,
-}
-
 /// No triple-quoted scan from a `"""` in `lo..hi` closes.
 #[verifier::opaque]
 spec fn triple_fails(b: Seq<u8>, lo: int, hi: int) -> bool {
@@ -1354,26 +2248,6 @@ proof fn lemma_triple_ok_last(t: Triple, b: Seq<u8>, last: int, later: int)
     ensures
         triple_ok(t, b, later),
 {
-}
-
-impl Triple {
-    /// The memo that says nothing.
-    fn new() -> (r: Self)
-        ensures
-            forall|b: Seq<u8>, last: int| 0 <= last ==> #[trigger] triple_ok(r, b, last),
-    {
-        let r = Triple { lo: 0, hi: 0, reads: Ghost(0), front: Ghost(0), gate: Ghost(0) };
-        proof {
-            assert forall|b: Seq<u8>, last: int| 0 <= last implies #[trigger] triple_ok(
-                r,
-                b,
-                last,
-            ) by {
-                reveal(triple_fails);
-            }
-        }
-        r
-    }
 }
 
 /// The bytes the triple-quoted scan from the `"""` at `start` reads, from
@@ -1433,109 +2307,6 @@ proof fn lemma_esql_kernel(b: Seq<u8>, i: int)
     }
 }
 
-/// The triple-quoted scan at the `"""` at `start` of `s`, unless its memo
-/// skips it: the index after its closing quotes, or none, and the bytes it
-/// read. A scan that fails records the line it read (`triple_fails`), so a
-/// later `"""` on it is not scanned again; the memo stays true for every
-/// later token end.
-#[cfg_attr(
-    not(verus_keep_ghost),
-    expect(unused_variables, reason = "ghost: the proof reads `last`, a build erases it")
-)]
-fn triple_scan(s: &str, start: usize, triple: &mut Triple, last: Ghost<int>) -> (r: (
-    Option<usize>,
-    usize,
-))
-    requires
-        triple_ok(*old(triple), s.spec_bytes(), last@),
-        last@ <= start,
-        triple_at(s.spec_bytes(), start as int),
-    ensures
-        opt(r.0) == triple_ref(s.spec_bytes(), start + 3),
-        r.0 matches Some(e) ==> start < e <= s.spec_bytes().len() && is_char_boundary(
-            s.spec_bytes(),
-            e as int,
-        ) && triple_ok(*final(triple), s.spec_bytes(), e as int),
-        r.0 is None ==> forall|l: int|
-            l >= last@ && l >= start + 1 ==> #[trigger] triple_ok(
-                *final(triple),
-                s.spec_bytes(),
-                l,
-            ),
-        r.1 == if old(triple).lo <= start < old(triple).hi {
-            0
-        } else {
-            triple_read(s.spec_bytes(), start as int)
-        },
-        final(triple).reads@ == old(triple).reads@ + r.1,
-{
-    let b = s.as_bytes();
-    let len = b.len();
-    let ghost bs = b@;
-    proof {
-        reveal(triple_fails);
-    }
-    if triple.lo <= start && start < triple.hi {
-        proof {
-            assert forall|l: int| l >= last@ && l >= start + 1 implies #[trigger] triple_ok(
-                *triple,
-                bs,
-                l,
-            ) by {
-                lemma_triple_ok_last(*triple, bs, last@, l);
-            }
-        }
-        return (None, 0);
-    }
-    proof {
-        triple_not_skipped(*triple, bs, start as int, last@);
-    }
-    match triple_body(b, start + 3) {
-        Ok(end) => {
-            proof {
-                encode_utf8_valid_utf8(s@);
-                lemma_ascii_char(bs, end as int - 1);
-            }
-            let stop = if end < len && b[end] != b'"' {
-                end + 1
-            } else {
-                end
-            };
-            triple.reads = Ghost(triple.reads@ + (stop - start));
-            triple.front = Ghost(stop as int);
-            triple.gate = Ghost(end as int);
-            (Some(end), stop - start)
-        },
-        Err(line) => {
-            proof {
-                lemma_line_stop(bs, start + 3);
-                assert forall|k: int|
-                    start <= k < line && #[trigger] triple_at(bs, k) implies triple_ref(
-                    bs,
-                    k + 3,
-                ) is None by {
-                    assert(!line_break(bs[k + 1]) && !line_break(bs[k + 2]));
-                    if k + 3 > line {
-                        assert(line == k + 1 || line == k + 2);
-                    }
-                    lemma_triple_none_from(bs, start + 3, k + 3);
-                }
-            }
-            let stop = if line < len {
-                line + 1
-            } else {
-                line
-            };
-            triple.reads = Ghost(triple.reads@ + (stop - start));
-            triple.front = Ghost(stop as int);
-            triple.gate = Ghost(line as int);
-            triple.lo = start;
-            triple.hi = line;
-            (None, stop - start)
-        },
-    }
-}
-
 /// The bytes the triple-quoted scan at the `"` at `start` reads: none when
 /// its memo skips it or no `"""` starts there, else `triple_read`.
 spec fn tq_read(t: Triple, b: Seq<u8>, start: int) -> int {
@@ -1544,88 +2315,6 @@ spec fn tq_read(t: Triple, b: Seq<u8>, start: int) -> int {
     } else {
         triple_read(b, start)
     }
-}
-
-/// The scan of the string at the `"` at `start` of `s`: the index after its
-/// closing quote, or none. It is `string_ref` whatever the memos say of the
-/// source, and the memos stay true: the `"""` string first, through its own
-/// memo (`Triple`), which records the line a failed scan read; then the
-/// double-quoted reading, the toolkit's (`opentide_parse::quote_end` under
-/// [`RULE`], #2918), whose memo records where a reading failed. A `"""`
-/// string moves the double-quoted memo on past it (`Skip::pass`). The
-/// triple-quoted scans' reads never pass their `front`; the double-quoted
-/// readings are paid with two bytes a scan and what they move their memo's
-/// front (`calls`: the readings made, never more than where the last one's
-/// token ended). The driver calls it at increasing starts (`last() <= start`,
-/// which `token` proves, as it does the reads' bound). The end is after a `"`,
-/// which is ASCII, so a char boundary.
-fn string_at(
-    s: &str,
-    start: usize,
-    memo: &mut Skip,
-    triple: &mut Triple,
-    calls: &mut Ghost<int>,
-) -> (r: Option<usize>)
-    requires
-        old(memo).wf(s.spec_bytes(), RULE),
-        triple_ok(*old(triple), s.spec_bytes(), old(memo).last()),
-        start < s.spec_bytes().len(),
-        s.spec_bytes()[start as int] == 0x22u8,
-        old(memo).last() <= start,
-        0 <= old(calls)@ <= old(memo).last(),
-        old(memo).work().reads <= 2 * old(calls)@ + old(memo).work().front,
-    ensures
-        final(memo).wf(s.spec_bytes(), RULE),
-        triple_ok(*final(triple), s.spec_bytes(), final(memo).last()),
-        opt(r) == match string_ref(s.spec_bytes(), start as int) {
-            Ok(e) => Some(e),
-            Err(_) => None,
-        },
-        r matches Some(e) ==> start < e <= s.spec_bytes().len() && is_char_boundary(
-            s.spec_bytes(),
-            e as int,
-        ),
-        final(memo).last() == match r {
-            Some(e) => e as int,
-            None => start as int + 1,
-        },
-        final(triple).reads@ == old(triple).reads@ + tq_read(
-            *old(triple),
-            s.spec_bytes(),
-            start as int,
-        ),
-        0 <= final(calls)@ <= final(memo).last(),
-        final(memo).work().reads <= 2 * final(calls)@ + final(memo).work().front,
-{
-    let b = s.as_bytes();
-    let len = b.len();
-    let ghost bs = b@;
-    let ghost last0 = memo.last();
-    proof {
-        lemma_rule();
-        lemma_esql_kernel(bs, start as int + 1);
-        memo.lemma_wf(bs, RULE);
-    }
-    if len - start > 2 && b[start + 1] == b'"' && b[start + 2] == b'"' {
-        let (found, _) = triple_scan(s, start, triple, Ghost(memo.last()));
-        if let Some(end) = found {
-            memo.pass(Ghost(end as int));
-            return Some(end);
-        }
-    }
-    let ghost tri = *triple;
-    let r = quote_end(s, start, RULE, memo);
-    *calls = Ghost(calls@ + 1);
-    proof {
-        if triple_ok(tri, bs, last0) {
-            lemma_triple_ok_last(tri, bs, last0, memo.last());
-        } else {
-            // A triple-quoted scan ran and found none: the memo holds past `start`.
-            assert(memo.last() >= start + 1);
-            assert(triple_ok(tri, bs, memo.last()));
-        }
-    }
-    r
 }
 
 // The driver is proved with Verus too (#2639). `token` is every scanner of
@@ -1649,41 +2338,6 @@ pub struct ExSyntaxKind(K);
 #[verifier::external_body]
 pub struct ExModes<'s>(Modes<'s>);
 
-/// The expression token at `pos` of `s`, logos's longest match (`Tok`): its
-/// kind, whether it is a word or a `*` (a name pattern goes on after one),
-/// whether it is a `*`, and its length. Trusted: logos is outside the proof;
-/// every token `Tok` matches is non-empty ASCII text (docs/internal/proofs.md).
-///
-/// Trusted too: logos reads at most four bytes past the token it returns,
-/// where a longer match failed and it fell back (`1e+x` reads `1`, `e`, `+`
-/// and `x` and returns `1`; the longest such overrun in `Tok`'s regexes is
-/// two bytes and the byte that ends it, the number regex's `1e+x`: three in
-/// all, and four is deliberate slack), and at most four for a character
-/// no token starts with (`reads`).
-#[verifier::external_body]
-#[cfg_attr(
-    not(verus_keep_ghost),
-    expect(unused_variables, reason = "ghost: only the proof reads the count")
-)]
-fn tok_at(s: &str, pos: usize, reads: &mut Ghost<int>) -> (r: Option<(K, bool, bool, usize)>)
-    ensures
-        old(reads)@ <= final(reads)@,
-        r matches Some(t) ==> 0 < t.3 && pos + t.3 <= s.spec_bytes().len() && forall|j: int|
-            pos <= j < pos + t.3 ==> #[trigger] s.spec_bytes()[j] < 0x80u8,
-        final(reads)@ <= old(reads)@ + match r {
-            Some(t) => t.3 as int + 4,
-            None => 4,
-        },
-{
-    let mut lexer = Tok::lexer(s.get(pos..).unwrap_or(""));
-    match lexer.next() {
-        Some(Ok(tok)) => Some(
-            (tok.kind(), matches!(tok, Tok::Word | Tok::Star), tok == Tok::Star, lexer.span().end),
-        ),
-        _ => None,
-    }
-}
-
 /// The character that starts at char boundary `i` of `s` ends on a char
 /// boundary inside it.
 proof fn lemma_step(s: &str, i: int)
@@ -1696,298 +2350,6 @@ proof fn lemma_step(s: &str, i: int)
 {
     encode_utf8_valid_utf8(s@);
     lemma_char_end(s.spec_bytes(), i);
-}
-
-/// Where the text from `pos` that a scan takes ends: every character but an
-/// ASCII byte of `stop` and, when `ws`, white space, each taken whole. The
-/// end is a char boundary. It reads at most four bytes per character taken,
-/// and four more where it stops (`reads`).
-fn take_text(s: &str, pos: usize, stop: &[u8], ws: bool, reads: &mut Ghost<int>) -> (end: usize)
-    requires
-        pos <= s.spec_bytes().len(),
-        is_char_boundary(s.spec_bytes(), pos as int),
-    ensures
-        old(reads)@ <= final(reads)@,
-        pos <= end <= s.spec_bytes().len(),
-        is_char_boundary(s.spec_bytes(), end as int),
-        final(reads)@ <= old(reads)@ + 4 * (end - pos) + 4,
-{
-    let b = s.as_bytes();
-    let n = b.len();
-    let mut i = pos;
-    while i < n
-        invariant_except_break
-            old(reads)@ <= reads@,
-            reads@ <= old(reads)@ + 4 * (i - pos),
-        invariant
-            old(reads)@ <= reads@,
-            n == s.spec_bytes().len(),
-            b@ == s.spec_bytes(),
-            pos <= i <= n,
-            is_char_boundary(s.spec_bytes(), i as int),
-        ensures
-            old(reads)@ <= reads@,
-            pos <= i <= n,
-            is_char_boundary(s.spec_bytes(), i as int),
-            reads@ <= old(reads)@ + 4 * (i - pos) + 4,
-        decreases n - i,
-    {
-        *reads = Ghost(reads@ + 4);
-        let byte = b[i];
-        if (byte < 0x80 && in_set(stop, byte)) || (ws && is_white_space_at(b, i)) {
-            break;
-        }
-        proof {
-            lemma_step(s, i as int);
-        }
-        i += lead_width_of(byte);
-    }
-    i
-}
-
-/// Where the white space from `pos` ends: every white-space character, each
-/// taken whole. The end is a char boundary. It reads at most three bytes per
-/// character taken, and three more where it stops (`reads`).
-fn take_spaces(s: &str, pos: usize, reads: &mut Ghost<int>) -> (end: usize)
-    requires
-        pos <= s.spec_bytes().len(),
-        is_char_boundary(s.spec_bytes(), pos as int),
-    ensures
-        old(reads)@ <= final(reads)@,
-        pos <= end <= s.spec_bytes().len(),
-        is_char_boundary(s.spec_bytes(), end as int),
-        final(reads)@ <= old(reads)@ + 3 * (end - pos) + 3,
-{
-    let b = s.as_bytes();
-    let n = b.len();
-    let mut i = pos;
-    while i < n && is_white_space_at(b, i)
-        invariant
-            old(reads)@ <= reads@,
-            n == s.spec_bytes().len(),
-            b@ == s.spec_bytes(),
-            pos <= i <= n,
-            is_char_boundary(s.spec_bytes(), i as int),
-            reads@ <= old(reads)@ + 3 * (i - pos),
-        decreases n - i,
-    {
-        *reads = Ghost(reads@ + 3);
-        proof {
-            lemma_step(s, i as int);
-        }
-        i += lead_width_of(b[i]);
-    }
-    *reads = Ghost(reads@ + 3);
-    i
-}
-
-/// Where the index pattern from `pos` ends (`source_text`): plain characters,
-/// and a `/` that joins the plain character after it unless that is `*`. It
-/// reads at most twelve bytes per step it takes, and twelve more where it
-/// stops (`reads`).
-fn source_text_at(s: &str, pos: usize, reads: &mut Ghost<int>) -> (end: usize)
-    requires
-        pos <= s.spec_bytes().len(),
-        is_char_boundary(s.spec_bytes(), pos as int),
-    ensures
-        old(reads)@ <= final(reads)@,
-        pos <= end <= s.spec_bytes().len(),
-        is_char_boundary(s.spec_bytes(), end as int),
-        final(reads)@ <= old(reads)@ + 12 * (end - pos) + 12,
-{
-    let b = s.as_bytes();
-    let n = b.len();
-    let mut i = pos;
-    while i < n
-        invariant_except_break
-            old(reads)@ <= reads@,
-            reads@ <= old(reads)@ + 12 * (i - pos),
-        invariant
-            old(reads)@ <= reads@,
-            n == s.spec_bytes().len(),
-            b@ == s.spec_bytes(),
-            pos <= i <= n,
-            is_char_boundary(s.spec_bytes(), i as int),
-        ensures
-            old(reads)@ <= reads@,
-            pos <= i <= n,
-            is_char_boundary(s.spec_bytes(), i as int),
-            reads@ <= old(reads)@ + 12 * (i - pos) + 12,
-        decreases n - i,
-    {
-        *reads = Ghost(reads@ + 12);
-        if plain_at(b, i) {
-            proof {
-                lemma_step(s, i as int);
-            }
-            i += lead_width_of(b[i]);
-        } else if b[i] == b'/' && i + 1 < n && plain_at(b, i + 1) && b[i + 1] != b'*' {
-            proof {
-                encode_utf8_valid_utf8(s@);
-                lemma_ascii_char(s.spec_bytes(), i as int);
-                lemma_step(s, i + 1);
-            }
-            i += 1 + lead_width_of(b[i + 1]);
-        } else {
-            break;
-        }
-    }
-    i
-}
-
-/// The end of the quoted identifier at the backtick at `pos`
-/// (`quoted_identifier`): one or more characters, a doubled backtick
-/// standing for one; the longest reading wins, so a backtick that could
-/// close it ends it.
-///
-/// `last` is one past the source's last backtick (`last_backtick`): from
-/// there on the reading meets no backtick, so it can end nothing, and the
-/// scan stops. Without it the reading would run on to the end of the text
-/// after its last backtick, again at the backtick that ends it, and so on.
-/// It reads at most two bytes per character it steps over, so at most
-/// `2 * (end - pos) + 12` bytes, and 12 when it finds no end (`reads`).
-fn quoted_identifier_at(s: &str, pos: usize, last: usize, reads: &mut Ghost<int>) -> (r: Option<
-    usize,
->)
-    requires
-        pos < s.spec_bytes().len(),
-        s.spec_bytes()[pos as int] == 0x60u8,
-        last <= s.spec_bytes().len(),
-        forall|k: int| last <= k < s.spec_bytes().len() ==> #[trigger] s.spec_bytes()[k] != 0x60u8,
-        last > 0 ==> s.spec_bytes()[last - 1] == 0x60u8,
-    ensures
-        old(reads)@ <= final(reads)@,
-        r matches Some(e) ==> pos < e <= s.spec_bytes().len() && is_char_boundary(
-            s.spec_bytes(),
-            e as int,
-        ),
-        final(reads)@ <= old(reads)@ + 2 * (match r {
-            Some(e) => e - pos,
-            None => 0,
-        }) + 12,
-{
-    let b = s.as_bytes();
-    let n = b.len();
-    let ghost bytes = s.spec_bytes();
-    proof {
-        encode_utf8_valid_utf8(s@);
-        lemma_ascii_char(bytes, pos as int);
-        // The backtick at `pos` is before `last`.
-        assert(pos < last) by {
-            if pos >= last {
-                assert(bytes[pos as int] != 0x60u8);
-            }
-        }
-        lemma_ascii_char(bytes, last as int - 1);
-    }
-    let mut i = pos + 1;
-    let mut any = false;
-    let mut stopped = false;
-    let mut end: Option<usize> = None;
-    while !stopped && i < last
-        invariant
-            old(reads)@ <= reads@,
-            n == bytes.len(),
-            bytes == s.spec_bytes(),
-            b@ == bytes,
-            valid_utf8(bytes),
-            last <= n,
-            pos < last,
-            bytes[last - 1] == 0x60u8,
-            is_char_boundary(bytes, last - 1),
-            forall|k: int| last <= k < n ==> #[trigger] bytes[k] != 0x60u8,
-            pos < i <= last + 3,
-            is_char_boundary(bytes, i as int),
-            end matches Some(e) ==> pos < e <= n && is_char_boundary(bytes, e as int),
-            !stopped ==> (end matches Some(e) ==> e < i && bytes[e as int] == 0x60u8 && (i <= e + 1
-                || i < last)),
-            !stopped && end is None && i > pos + 1 ==> forall|k: int|
-                pos + 3 <= k < i ==> #[trigger] bytes[k] != 0x60u8,
-            !stopped ==> (any == (i > pos + 1)),
-            !stopped ==> reads@ <= old(reads)@ + 2 * (i - pos - 1),
-            stopped ==> reads@ <= old(reads)@ + 2 * (match end {
-                Some(e) => e - pos,
-                None => 0,
-            }) + 2,
-        decreases
-                last - i + if stopped {
-                    0int
-                } else {
-                    1int
-                },
-    {
-        *reads = Ghost(reads@ + 2);
-        if b[i] == b'`' {
-            proof {
-                lemma_ascii_char(bytes, i as int);
-            }
-            if any {
-                end = Some(i + 1);
-            }
-            if i + 1 < n && b[i + 1] == b'`' {
-                proof {
-                    lemma_ascii_char(bytes, (i + 1) as int);
-                }
-                i += 2;
-            } else {
-                stopped = true;
-            }
-        } else {
-            proof {
-                lemma_step(s, i as int);
-                // The character does not reach the last backtick.
-                assert(i != last - 1);
-                lemma_char_within(bytes, i as int, last as int - 1);
-                // Nor holds a backtick: a backtick is a character of its own.
-                assert forall|k: int| i < k < i + lead_width(bytes[i as int]) implies bytes[k]
-                    != 0x60u8 by {
-                    if k < n && bytes[k] == 0x60u8 {
-                        lemma_ascii_char(bytes, k);
-                        lemma_char_within(bytes, i as int, k);
-                    }
-                }
-                if end is None {
-                    assert forall|k: int|
-                        pos + 3 <= k < i + lead_width(bytes[i as int]) implies bytes[k]
-                        != 0x60u8 by {
-                        if k < i {
-                            assert(i > pos + 1);
-                        }
-                    }
-                }
-            }
-            i += lead_width_of(b[i]);
-        }
-        any = true;
-    }
-    end
-}
-
-/// What the scans remember between tokens: the string memos, whether a `/*`
-/// found no close (the plain-text reading closes at any `*/` after it, so
-/// none follows, and a later `/*` would not close either: without it, `/*`
-/// repeated is read quadratically), what the readings of block comments may
-/// still cost (reading steps), one past the source's last backtick, and, as
-/// ghosts, the bytes the scans have read: `local`, an `opentide_spec::Work`, by every scan but the
-/// strings' (their memos count their own, `Skip::reads` and `Triple::reads`)
-/// and the block comments' (`block`, with `calls`, the scans started, and
-/// `budget0`, the budget they started with).
-struct Scans {
-    string_miss: Skip,
-    /// The double-quoted readings `string_miss` has made (a ghost).
-    str_calls: Ghost<int>,
-    triple_miss: Triple,
-    no_block_close: bool,
-    budget: usize,
-    last_tick: usize,
-    local: Ghost<Work>,
-    block: Ghost<int>,
-    calls: Ghost<int>,
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(dead_code, reason = "ghost: only the proof reads the starting budget")
-    )]
-    budget0: Ghost<int>,
 }
 
 /// The scans' memos are true of the source, and the next token starts at or
@@ -2089,325 +2451,6 @@ proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
     }
 }
 
-impl Scans {
-    /// The scans of `s`, which remember nothing yet, and the last backtick
-    /// they stop short of.
-    fn new(s: &str) -> (r: Self)
-        ensures
-            scans_ok(r, s.spec_bytes(), 0),
-            work_ok(r, s.spec_bytes().len() as int, 0),
-    {
-        let b = s.as_bytes();
-        let len = b.len();
-        let mut last = len;
-        while last > 0 && b[last - 1] != b'`'
-            invariant
-                len == b@.len(),
-                last <= len,
-                forall|k: int| last <= k < len ==> #[trigger] b@[k] != 0x60u8,
-            decreases last,
-        {
-            last -= 1;
-        }
-        let budget = if len > (usize::MAX - 200_000) / 16 {
-            usize::MAX
-        } else {
-            len * 16 + 200_000
-        };
-        let r = Scans {
-            string_miss: Skip::new(),
-            str_calls: Ghost(0),
-            triple_miss: Triple::new(),
-            no_block_close: false,
-            budget,
-            last_tick: last,
-            local: Ghost(Work { reads: len as int, front: len as int }),
-            block: Ghost(0),
-            calls: Ghost(0),
-            budget0: Ghost(budget as int),
-        };
-        proof {
-            assert(r.string_miss.wf(b@, RULE));
-            assert(forall|b2: Seq<u8>, l: int|
-                0 <= l ==> #[trigger] triple_ok(r.triple_miss, b2, l));
-        }
-        r
-    }
-}
-
-/// The block comment at `pos`, where `/*` starts and no earlier one found no
-/// close: its length, or none when it never closes (then `no_block_close`).
-/// The bytes it reads are those of `block_comment`, and the scans started and
-/// the budget spent are counted for `work_ok`, which holds again at the end
-/// of the comment (at `pos` when there is none).
-fn block_at(s: &str, pos: usize, scans: &mut Scans) -> (r: Option<usize>)
-    requires
-        pos + 2 <= s.spec_bytes().len(),
-        s.spec_bytes()[pos as int] == 0x2Fu8,
-        s.spec_bytes()[pos as int + 1] == 0x2Au8,
-        !old(scans).no_block_close,
-        scans_ok(*old(scans), s.spec_bytes(), pos as int),
-        block_ok(*old(scans), s.spec_bytes().len() as int, pos as int),
-    ensures
-        r matches Some(len) ==> 4 <= len <= s.spec_bytes().len() - pos && is_char_boundary(
-            s.spec_bytes(),
-            pos + len,
-        ),
-        scans_ok(*final(scans), s.spec_bytes(), pos as int),
-        block_ok(
-            *final(scans),
-            s.spec_bytes().len() as int,
-            pos + match r {
-                Some(len) => len as int,
-                None => 0int,
-            },
-        ),
-        final(scans).local == old(scans).local,
-{
-    let b = s.as_bytes();
-    let n = b.len();
-    proof {
-        encode_utf8_valid_utf8(s@);
-    }
-    // Past the budget, the first `*/`'s end, as the grammar reads it.
-    let rest = slice_subrange(b, pos, n);
-    let ghost before = *scans;
-    let (found, _) = block_comment(rest, &mut scans.budget, &mut scans.block);
-    scans.calls = Ghost(scans.calls@ + 1);
-    proof {
-        // The scan's bytes read, by the budget it spent and the end it found, and by `2 * rest`.
-        assert(rest@.len() == n - pos);
-        assert(scans.block@ <= before.block@ + 2 * (n - pos));
-        assert(scans.block@ <= 2 * n * scans.calls@) by (nonlinear_arith)
-            requires
-                scans.block@ <= before.block@ + 2 * (n - pos),
-                before.block@ <= 2 * n * before.calls@,
-                scans.calls@ == before.calls@ + 1,
-                pos <= n,
-        ;
-    }
-    match found {
-        Some(len) => {
-            proof {
-                assert(b@[pos + len - 1] == rest@[len - 1]);
-                lemma_ascii_char(b@, pos + len - 1);
-            }
-            Some(len)
-        },
-        None => {
-            scans.no_block_close = true;
-            None
-        },
-    }
-}
-
-/// The token at `pos` of `s` in `mode`: its kind and length. Every token is
-/// at least one byte long and ends on a char boundary inside the source,
-/// whatever the mode, the scans' memos stay true, and the scans read at most
-/// forty-eight bytes per byte of the token besides what the memos count
-/// (`work_ok`).
-#[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
-fn token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (r: (K, usize))
-    requires
-        pos < s.spec_bytes().len(),
-        is_char_boundary(s.spec_bytes(), pos as int),
-        scans_ok(*old(scans), s.spec_bytes(), pos as int),
-        work_ok(*old(scans), s.spec_bytes().len() as int, pos as int),
-    ensures
-        0 < r.1 <= s.spec_bytes().len() - pos,
-        is_char_boundary(s.spec_bytes(), pos + r.1),
-        scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
-        work_ok(*final(scans), s.spec_bytes().len() as int, pos + r.1),
-{
-    let b = s.as_bytes();
-    let n = b.len();
-    proof {
-        encode_utf8_valid_utf8(s@);
-        is_char_boundary_start_end_of_seq(s.spec_bytes());
-    }
-    let ghost w0 = scans.local@;
-    let mut taken: Ghost<int> = Ghost(w0.reads);
-    let spaces = take_spaces(s, pos, &mut taken);
-    scans.local = Ghost(Work { reads: taken@, front: w0.front });
-    if spaces > pos {
-        proof {
-            lemma_local_step(w0, scans.local@, pos as int, spaces as int, n as int);
-        }
-        return (K::WHITESPACE, spaces - pos);
-    }
-    // The four bytes the next four checks look at.
-
-    scans.local = Ghost(Work { reads: scans.local@.reads + 4, front: w0.front });
-    if n - pos >= 2 && b[pos] == b'/' && b[pos + 1] == b'/' {
-        let mut i = pos + 2;
-        while i < n && b[i] != b'\r' && b[i] != b'\n'
-            invariant
-                n == s.spec_bytes().len(),
-                b@ == s.spec_bytes(),
-                pos + 2 <= i <= n,
-            decreases n - i,
-        {
-            i += 1;
-        }
-        proof {
-            if i < n {
-                lemma_ascii_char(b@, i as int);
-            }
-        }
-        scans.local = Ghost(Work { reads: scans.local@.reads + (i - pos) as int, front: w0.front });
-        proof {
-            lemma_local_step(w0, scans.local@, pos as int, i as int, n as int);
-        }
-        return (K::COMMENT, i - pos);
-    }
-    if n - pos >= 2 && b[pos] == b'/' && b[pos + 1] == b'*' && !scans.no_block_close {
-        if let Some(len) = block_at(s, pos, scans) {
-            proof {
-                lemma_local_step(w0, scans.local@, pos as int, (pos + len) as int, n as int);
-            }
-            return (K::COMMENT, len);
-        }
-    }
-    if b[pos] == b'"' {
-        // The scan is `string_at`, proved; a string it finds ends where it says.
-        let end = string_at(
-            s,
-            pos,
-            &mut scans.string_miss,
-            &mut scans.triple_miss,
-            &mut scans.str_calls,
-        );
-        if let Some(end) = end {
-            proof {
-                lemma_local_step(w0, scans.local@, pos as int, end as int, n as int);
-            }
-            return (K::STRING_LIT, end - pos);
-        }
-    }
-    proof {
-        // Past a failed string scan, whose memo's `last` is the next byte.
-        assert(scans_ok(*scans, s.spec_bytes(), pos as int + 1));
-    }
-    let r = text_token(s, pos, mode, scans);
-    proof {
-        lemma_local_step(w0, scans.local@, pos as int, (pos + r.1) as int, n as int);
-    }
-    r
-}
-
-/// The token at `pos` of `s` in `mode` that is no white space, comment or
-/// string: the mode's text, a quoted identifier or an expression token. It
-/// reads at most twelve bytes per byte of the token and 28 more.
-#[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
-fn text_token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (r: (K, usize))
-    requires
-        pos < s.spec_bytes().len(),
-        is_char_boundary(s.spec_bytes(), pos as int),
-        scans_ok(*old(scans), s.spec_bytes(), pos as int + 1),
-        block_ok(*old(scans), s.spec_bytes().len() as int, pos as int),
-    ensures
-        0 < r.1 <= s.spec_bytes().len() - pos,
-        is_char_boundary(s.spec_bytes(), pos + r.1),
-        scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
-        block_ok(*final(scans), s.spec_bytes().len() as int, pos + r.1),
-        old(scans).local@.reads <= final(scans).local@.reads,
-        final(scans).local@.reads <= old(scans).local@.reads + 12 * r.1 + 28,
-        final(scans).local@.front == old(scans).local@.front,
-{
-    let b = s.as_bytes();
-    let ghost w0 = scans.local@;
-    let mut taken: Ghost<int> = Ghost(w0.reads);
-    let (text_kind, end) = match mode {
-        Mode::StartQuery | Mode::StartCommand => (
-            K::COMMAND_WORD,
-            take_text(s, pos, b"[]()/|\"", true, &mut taken),
-        ),
-        Mode::Source => (K::SOURCE_TEXT, source_text_at(s, pos, &mut taken)),
-        Mode::Policy => (
-            K::POLICY_PART,
-            take_text(s, pos, b" \t\r\n\\/?\"<>|,#:()", false, &mut taken),
-        ),
-        Mode::Unknown => (K::UNKNOWN_WORD, take_text(s, pos, b"|\"", true, &mut taken)),
-        Mode::Promql => (K::PROMQL_WORD, take_text(s, pos, b"|()\"", true, &mut taken)),
-        Mode::Expr | Mode::Names | Mode::JoinKw => (K::ERROR_TOKEN, pos),
-    };
-    if end > pos {
-        scans.local = Ghost(Work { reads: taken@, front: w0.front });
-        return (text_kind, end - pos);
-    }
-    if b[pos] == b'`' {
-        if let Some(end) = quoted_identifier_at(s, pos, scans.last_tick, &mut taken) {
-            scans.local = Ghost(Work { reads: taken@, front: w0.front });
-            return (K::QUOTED_IDENT, end - pos);
-        }
-    }
-    let r = expression_token(s, pos, matches!(mode, Mode::Names), &mut taken);
-    scans.local = Ghost(Work { reads: taken@, front: w0.front });
-    r
-}
-
-/// The expression token at `pos` of `s` (`tok_at`), or a character no token
-/// takes; in a name pattern (`names`) a word or `*` goes on over letters,
-/// digits, `_` and `*`. It reads at most twice the token's bytes and four
-/// more (`reads`).
-fn expression_token(s: &str, pos: usize, names: bool, reads: &mut Ghost<int>) -> (r: (K, usize))
-    requires
-        pos < s.spec_bytes().len(),
-        is_char_boundary(s.spec_bytes(), pos as int),
-    ensures
-        old(reads)@ <= final(reads)@,
-        0 < r.1 <= s.spec_bytes().len() - pos,
-        is_char_boundary(s.spec_bytes(), pos + r.1),
-        final(reads)@ <= old(reads)@ + 2 * r.1 + 4,
-{
-    let b = s.as_bytes();
-    let n = b.len();
-    proof {
-        encode_utf8_valid_utf8(s@);
-    }
-    match tok_at(s, pos, reads) {
-        Some((kind, word_or_star, star, len)) => {
-            proof {
-                lemma_ascii_char(b@, pos + len - 1);
-            }
-            let mut end = pos + len;
-            if names && word_or_star {
-                while end < n && (b[end] == b'_' || b[end] == b'*' || (b'0' <= b[end] && b[end]
-                    <= b'9') || (b'a' <= b[end] && b[end] <= b'z') || (b'A' <= b[end] && b[end]
-                    <= b'Z'))
-                    invariant
-                        old(reads)@ <= reads@,
-                        n == s.spec_bytes().len(),
-                        b@ == s.spec_bytes(),
-                        valid_utf8(b@),
-                        pos < end <= n,
-                        is_char_boundary(b@, end as int),
-                        reads@ <= old(reads)@ + len + 4 + (end - pos - len),
-                    decreases n - end,
-                {
-                    proof {
-                        lemma_ascii_char(b@, end as int);
-                    }
-                    *reads = Ghost(reads@ + 1);
-                    end += 1;
-                }
-            }
-            let kind = if names && star {
-                K::WORD
-            } else {
-                kind
-            };
-            (kind, end - pos)
-        },
-        None => {
-            proof {
-                lemma_step(s, pos as int);
-            }
-            (K::ERROR_TOKEN, lead_width_of(b[pos]))
-        },
-    }
-}
-
 } // verus!
 
 #[cfg(test)]
@@ -2471,19 +2514,19 @@ mod tests {
                 for (at, c) in source.char_indices() {
                     let rest = source.split_at(at).1;
                     assert_eq!(
-                        take_spaces(&source, at, &mut Ghost::assume_new()) - at,
+                        take_spaces(&source, at) - at,
                         take(rest, char::is_whitespace),
                         "{source:?} at {at}"
                     );
                     for (k, (stop, ws, ok)) in modes.iter().enumerate() {
                         assert_eq!(
-                            take_text(&source, at, stop, *ws, &mut Ghost::assume_new()) - at,
+                            take_text(&source, at, stop, *ws) - at,
                             take(rest, ok),
                             "{source:?} at {at}, mode {k}"
                         );
                     }
                     assert_eq!(
-                        source_text_at(&source, at, &mut Ghost::assume_new()) - at,
+                        source_text_at(&source, at) - at,
                         source_text(rest),
                         "{source:?} at {at}"
                     );
@@ -2492,8 +2535,7 @@ mod tests {
                             quoted_identifier_at(
                                 &source,
                                 at,
-                                source.rfind('`').map_or(0, |last| last + 1),
-                                &mut Ghost::assume_new()
+                                source.rfind('`').map_or(0, |last| last + 1)
                             )
                             .map(|e| e - at),
                             quoted_identifier(rest),
@@ -2558,20 +2600,8 @@ mod tests {
                     let reference = string(crate::cut(&source, at, source.len()))
                         .ok()
                         .map(|l| at + l);
-                    let alone = string_at(
-                        &source,
-                        at,
-                        &mut Skip::new(),
-                        &mut Triple::new(),
-                        &mut Ghost::assume_new(),
-                    );
-                    let with_memo = string_at(
-                        &source,
-                        at,
-                        &mut kept,
-                        &mut kept_triple,
-                        &mut Ghost::assume_new(),
-                    );
+                    let alone = string_at(&source, at, &mut Skip::new(), &mut Triple::new());
+                    let with_memo = string_at(&source, at, &mut kept, &mut kept_triple);
                     assert_eq!(alone, reference, "{source:?} at {at}");
                     assert_eq!(with_memo, reference, "{source:?} at {at}, with the memo");
                 }
@@ -2595,13 +2625,7 @@ mod tests {
             assert_eq!(end, source.len(), "{pairs}");
             let (mut memo, mut triple) = (Skip::new(), Triple::new());
             for (at, _) in source.match_indices('"') {
-                let end = string_at(
-                    &source,
-                    at,
-                    &mut memo,
-                    &mut triple,
-                    &mut Ghost::assume_new(),
-                );
+                let end = string_at(&source, at, &mut memo, &mut triple);
                 assert_eq!(end, None, "{pairs} at {at}");
             }
             assert!(
@@ -2652,27 +2676,14 @@ mod tests {
     #[test]
     fn a_comment_s_end_says_whether_it_is_elasticsearch_s() {
         let text = b"/* a /* b */ c */";
-        assert_eq!(
-            block_comment(text, &mut 1_000, &mut Ghost::assume_new()),
-            (Some(text.len()), true)
-        );
-        assert_eq!(
-            block_comment(text, &mut 0, &mut Ghost::assume_new()),
-            (Some(12), false)
-        );
+        assert_eq!(block_comment(text, &mut 1_000), (Some(text.len()), true));
+        assert_eq!(block_comment(text, &mut 0), (Some(12), false));
         let deep = format!("/* {}*/", "x/* ".repeat(32));
         assert_eq!(
-            block_comment(
-                deep.as_bytes(),
-                &mut { usize::MAX },
-                &mut Ghost::assume_new()
-            ),
+            block_comment(deep.as_bytes(), &mut { usize::MAX }),
             (Some(deep.len()), false)
         );
-        assert_eq!(
-            block_comment(b"/* a", &mut 1_000, &mut Ghost::assume_new()),
-            (None, true)
-        );
+        assert_eq!(block_comment(b"/* a", &mut 1_000), (None, true));
     }
 
     #[test]

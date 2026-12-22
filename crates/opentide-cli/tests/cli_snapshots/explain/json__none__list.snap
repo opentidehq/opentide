@@ -145,16 +145,28 @@ exit: 0
       "meaning": "GravityZone refused a call for this rule with a JSON-RPC error."
     },
     {
+      "code": "bitdefender_rule_adopted",
+      "meaning": "A GravityZone rule that carries the rule's opentide marker was found and adopted: its id is recorded."
+    },
+    {
+      "code": "bitdefender_rule_duplicated",
+      "meaning": "Several GravityZone rules carry the rule's opentide marker, so deploy cannot tell which one is the rule."
+    },
+    {
       "code": "bitdefender_rule_kind",
       "meaning": "A Bitdefender block sets both `detection` and `yara`, or neither."
     },
     {
+      "code": "bitdefender_rule_lookup_failed",
+      "meaning": "The tenant's GravityZone rules could not be listed to look the rule up by its opentide marker, so nothing was written."
+    },
+    {
       "code": "bitdefender_rule_missing",
-      "meaning": "A rule to disable is gone from GravityZone, so its recorded id was removed."
+      "meaning": "The recorded GravityZone rule a disable was sent to is gone."
     },
     {
       "code": "bitdefender_rule_recreated",
-      "meaning": "The recorded GravityZone rule was gone, so deploy created it again."
+      "meaning": "The recorded GravityZone rule was gone, so it was created again."
     },
     {
       "code": "bitdefender_severity",
@@ -2865,13 +2877,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "713 diagnostic codes",
+  "message": "716 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 713
+    "codes": 716
   }
 }
 

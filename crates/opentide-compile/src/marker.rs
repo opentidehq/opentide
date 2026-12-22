@@ -8,8 +8,10 @@
 //! non-empty line, trimmed: exactly `opentide: <uuid>`, the UUID in its
 //! 8-4-4-4-12 hexadecimal shape. A marker line anywhere else, a line that
 //! mentions the marker among other words, or a longer or cut UUID is not
-//! one. Deploy writes the lowercase canonical UUID, and markers are compared
-//! exactly: a UUID held in another case is not the rule's marker.
+//! one. Deploy writes the rule's `metadata.uuid` as the rule holds it, and
+//! markers are compared exactly, while the workspace's index folds UUID case:
+//! a rule whose UUID changes case after its binding is lost is not found by
+//! its marker.
 
 /// What a marker line starts with.
 pub const DESCRIPTION_MARKER: &str = "opentide: ";

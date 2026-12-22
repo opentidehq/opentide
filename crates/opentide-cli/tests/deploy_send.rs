@@ -4249,10 +4249,12 @@ fn bitdefender_records_created_rules_and_fails_one_whose_name_is_taken() {
     assert!(recorded.contains("aaaaaaaaaaaaaaaaaaaaaaaa"), "{recorded}");
     assert!(recorded.contains("bbbbbbbbbbbbbbbbbbbbbbbb"), "{recorded}");
     assert!(!recorded.contains("cccccccccccccccccccccccc"), "{recorded}");
-    // The lost rule's `bitdefender_rule_recreated` warning.
-    assert_eq!(
-        sent.result.warnings,
-        ["Some rules reported deployment warnings"]
+    // The lost rule is created again by the adoption seam, which notes it on
+    // the row (`recreated: missing on tenant`) rather than as a warning.
+    assert!(
+        sent.result.warnings.is_empty(),
+        "{:?}",
+        sent.result.warnings
     );
 }
 

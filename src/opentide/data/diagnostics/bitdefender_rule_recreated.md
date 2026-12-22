@@ -1,8 +1,10 @@
 # bitdefender_rule_recreated
 
-The recorded GravityZone rule was gone, so deploy created it again.
+The recorded GravityZone rule was gone, so it was created again.
 
-Severity: warning. Reported by `opentide deploy` on a `bitdefender` block (bitdefender-1.0). `updateCustomRule` answered `-32002` (resource not found): someone deleted the rule in the console. Deploy first lists the company's custom rules for another tagged with the rule's opentide marker (`opentide:<uuid>`), which it would adopt (`bitdefender_rule_missing`, `bitdefender_rule_adopted`); none is, so it creates the rule again and replaces the id in `.opentide/states/deployment/`.
+Severity: warning. Raised by the Bitdefender connector's own `deploy_rule` (the SDK) when `updateCustomRule` answers `-32002` (resource not found), meaning someone deleted the rule in the console. The connector creates the rule again and replaces the id.
+
+`opentide deploy` does not raise this code. It first looks the rule up by its opentide marker (`opentide:<uuid>`) and adopts the one rule that carries it (`bitdefender_rule_adopted`). Only when none does is the rule created again, and the row is then noted `recreated: missing on tenant`.
 
 ## Example
 

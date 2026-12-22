@@ -1231,13 +1231,14 @@ fn the_platform_keeps_the_warnings_before_a_refusal_and_scopes_a_refused_key() {
         cancel: &cancel,
     };
     let refusal = DeployFailure::new("deployment_state_ignored", "deployment state is ignored");
-    let request =
-        DeployRequest::new(GONE, Operation::Update, body.clone()).refusing_recreate(refusal);
+    let request = DeployRequest::new(GONE, Operation::Update, body.clone())
+        .marked(UUID, Vec::new())
+        .refusing_recreate(refusal);
     let error = block_on(bitdefender::Bitdefender::default().deploy(cx, &request))
         .unwrap()
         .unwrap_err();
-    // The tenant is listed for a rule carrying the marker first: none does.
-    assert_eq!(run.methods(), ["updateCustomRule", "getCustomRulesList"]);
+    // A run that cannot keep a new id neither looks the rule up nor creates it.
+    assert_eq!(run.methods(), ["updateCustomRule"]);
     assert_eq!(error.failure.code, "deployment_state_ignored");
     let partial = error.partial.as_deref().unwrap();
     assert_eq!(partial.remote_id, None);
@@ -1247,10 +1248,7 @@ fn the_platform_keeps_the_warnings_before_a_refusal_and_scopes_a_refused_key() {
             .iter()
             .map(|warning| warning.code.as_str())
             .collect::<Vec<_>>(),
-        [
-            bitdefender::ACTIONS_UNSUPPORTED,
-            "bitdefender_rule_recreated"
-        ]
+        [bitdefender::ACTIONS_UNSUPPORTED]
     );
     let refusing = Run::new();
     refusing
@@ -1496,11 +1494,18 @@ fn a_listing_that_fails_fails_the_rule_and_writes_nothing() {
         failed
             .failure
             .message
-            .starts_with("the GravityZone rules of tenant \"gravityzone-eu\" could not be listed to look up rule 00000000-0000-4000-8003-000000000051 by its opentide marker ("),
+            .starts_with("the lookup of rule 00000000-0000-4000-8003-000000000051 by its opentide marker failed, so nothing was written: the GravityZone rules of tenant \"gravityzone-eu\" could not be listed ("),
         "{}",
         failed.failure.message
     );
-    assert!(failed.failure.message.ends_with("); nothing was written"));
+    assert!(
+        failed
+            .failure
+            .message
+            .ends_with("(getCustomRulesList: error -32000: Server error)"),
+        "{}",
+        failed.failure.message
+    );
     assert_eq!(failed.failure.field("tenant"), Some("gravityzone-eu"));
     let again = refused
         .send(&platform, &adoption(Operation::Create))
@@ -1606,6 +1611,17 @@ fn a_create_refused_for_its_name_adopts_the_rule_that_carries_the_marker() {
         "{}",
         error.failure.message
     );
+
+    // Nor one that carries it but is bound to another rule.
+    let bound = Run::new();
+    bound.hold(HELD_ID, name, &[marker(UUID)]);
+    let request = DeployRequest::new("", Operation::Create, create_body())
+        .marked(UUID, vec![HELD_ID.to_owned()]);
+    let error = bound
+        .send(&bitdefender::Bitdefender::default(), &request)
+        .unwrap_err();
+    assert_eq!(bound.methods(), ["createCustomRule", "getCustomRulesList"]);
+    assert_eq!(error.failure.code, bitdefender::NAME_CONFLICT);
 }
 
 #[test]
@@ -1660,7 +1676,8 @@ fn a_recorded_rule_gone_adopts_the_rule_that_carries_the_marker() {
     use opentide_connectors::connector::{DeployRequest, Operation};
     let run = Run::new();
     run.hold(HELD_ID, "Staged again", &[marker(UUID)]);
-    let request = DeployRequest::new(GONE, Operation::Update, create_body());
+    let request =
+        DeployRequest::new(GONE, Operation::Update, create_body()).marked(UUID, Vec::new());
     let outcome = run
         .send(&bitdefender::Bitdefender::default(), &request)
         .unwrap();
@@ -1671,25 +1688,28 @@ fn a_recorded_rule_gone_adopts_the_rule_that_carries_the_marker() {
     assert_eq!(run.state().calls[2]["params"]["ruleId"], HELD_ID);
     assert_eq!(outcome.remote_id.as_deref(), Some(HELD_ID));
     assert_eq!(outcome.events, [adopted_event(HELD_ID)]);
+    assert_eq!(outcome.warnings, []);
+    // A rule found that is bound to another rule is not this rule's: created.
+    let bound = Run::new();
+    bound.hold(HELD_ID, "Staged again", &[marker(UUID)]);
+    let request = DeployRequest::new(GONE, Operation::Update, create_body())
+        .marked(UUID, vec![HELD_ID.to_owned()]);
+    let outcome = bound
+        .send(&bitdefender::Bitdefender::default(), &request)
+        .unwrap();
     assert_eq!(
-        outcome
-            .warnings
-            .iter()
-            .map(|warning| (warning.code.as_str(), warning.message.as_str()))
-            .collect::<Vec<_>>(),
-        [(
-            "bitdefender_rule_missing",
-            "the recorded rule no longer exists on the tenant; rule 6372b7a3897aaa77ee021650 \
-             carries its opentide marker and is adopted"
-        )]
+        bound.methods(),
+        ["updateCustomRule", "getCustomRulesList", "createCustomRule"]
     );
+    assert_eq!(outcome.remote_id.as_deref(), Some(FIRST_ID));
 }
 
 #[test]
 fn a_recorded_rule_gone_with_none_or_several_marked() {
     use opentide_connectors::connector::{DeployRequest, Operation};
     // None but the gone id itself, as a stale listing has it: created again.
-    let request = DeployRequest::new(GONE, Operation::Update, create_body());
+    let request =
+        DeployRequest::new(GONE, Operation::Update, create_body()).marked(UUID, Vec::new());
     let none = Run::new();
     none.script(|body| answer(200, &error(&body["id"], -32002, "Resource not found", None)));
     none.script(|body| {

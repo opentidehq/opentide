@@ -109,17 +109,7 @@ pub struct Input<'s> {
 }
 
 /// The seal on [`StrToken`]: only logos tokens implement it.
-mod sealed {
-    use vstd::prelude::*;
-
-    verus! {
-
-    /// Implemented for every logos token over a `str` source, and nothing
-    /// else.
-    pub trait Sealed<'s> {}
-
-    } // verus!
-}
+mod sealed;
 
 #[verus_verify]
 impl<'s> Input<'s> {
@@ -201,6 +191,15 @@ pub fn push_lexeme(out: &mut Vec<Lexeme>, kind: SyntaxKind, start: usize, end: u
 #[verus_spec(r => ensures (r.0 as int, r.1 as int) == lexeme_span(*l))]
 pub fn lexeme_bounds(l: &Lexeme) -> (usize, usize) {
     (usize::from(l.range.start()), usize::from(l.range.end()))
+}
+
+/// `l` itself. Trusted, with `lexeme_bounds`: a `Lexeme` is `Copy`, which
+/// Verus does not see through rowan's `TextRange`; the one copy every proved
+/// lexer can share.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == *l)]
+pub fn lexeme_copy(l: &Lexeme) -> Lexeme {
+    *l
 }
 
 /// The length of `s` in bytes.
@@ -557,10 +556,8 @@ pub open spec fn lexeme_texts(input: Input<'_>, n: nat) -> Seq<char>
     }
 }
 
-
 // `lex`'s loop, proved (#2639): whatever a logos lexer returns within what
 // it promises (`TokenStream`), the lexemes tile the source.
-
 /// The source bytes of the token source `s`, as [`lex_tokens`] reads it.
 /// Uninterpreted: the proof holds for every meaning, and the logos adapter
 /// is trusted to mean the source it lexes (docs/internal/proofs.md).

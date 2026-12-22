@@ -43,7 +43,7 @@ use opentide_compile::bitdefender::{
 use opentide_compile::json::Object;
 use opentide_compile::marker::{self, Marked};
 
-use crate::deploy::adopt::Target;
+use crate::deploy::adopt::{Sent, Target};
 use serde::Deserialize;
 
 use crate::connector::{
@@ -129,6 +129,7 @@ pub const CODES: crate::deploy::adopt::Codes = crate::deploy::adopt::Codes {
     product: "GravityZone",
     adopted: RULE_ADOPTED,
     duplicated: RULE_DUPLICATED,
+    lookup_failed: RULE_LOOKUP_FAILED,
 };
 
 /// The connect timeout and the read timeout of each request to the tenant;
@@ -675,6 +676,10 @@ pub struct RuleOutcome {
     /// of a create (a create refused for its name) or of a recorded rule the
     /// tenant lost: [`RULE_ADOPTED`] (#4228).
     pub adopted: Option<String>,
+    /// The recorded rule GravityZone does not have ([`NOT_FOUND`] to its
+    /// update), left to the caller to look up and create again
+    /// ([`crate::deploy::adopt`], row 3b): nothing was written.
+    pub missing: bool,
 }
 
 impl RuleOutcome {
@@ -737,9 +742,11 @@ pub async fn deploy_rule_with(
     deploy_on(&Client::new(cx, pacer), rule, None).await
 }
 
-/// One rule deployed through *client*; *lookup*, when given, finds the
-/// rules that carry its opentide marker where a create is refused for its
-/// name or a recorded rule is gone.
+/// One rule deployed through *client*. With a *lookup* (the adoption seam's
+/// deploy), a create refused for its name adopts the rule that carries the
+/// opentide marker, and a recorded rule that is gone is left
+/// [`RuleOutcome::missing`] for the seam to look up; without one, it is
+/// created again here.
 async fn deploy_on(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -751,6 +758,7 @@ async fn deploy_on(
         failure: None,
         gone: false,
         adopted: None,
+        missing: false,
     };
     run(client, rule, &mut outcome, lookup)
         .await
@@ -773,11 +781,14 @@ type MarkedSlot = std::sync::Arc<tokio::sync::Mutex<Option<MarkedListing>>>;
 struct Lookup<'s> {
     slot: MarkedSlot,
     uuid: &'s str,
+    /// The ids bound to other rules ([`DeployRequest::bound_elsewhere`]):
+    /// never this rule's, whatever marker they carry.
+    bound: &'s [String],
 }
 
 impl Lookup<'_> {
     /// The ids of the rules that carry the marker, in listing order, but
-    /// *except*; `Ok(Err)` is a listing that failed for the rule, `Err` the
+    /// the ids bound to other rules; `Ok(Err)` is a listing that failed for the rule, `Err` the
     /// tenant's failure. The run's listing is read once and kept, unless
     /// *fresh* asks for the tenant to be listed again (the listing it
     /// replaces may predate a rule this run created).
@@ -785,7 +796,6 @@ impl Lookup<'_> {
         &self,
         client: &Client<'_>,
         fresh: bool,
-        except: Option<&str>,
     ) -> Result<Result<Vec<String>, String>, CallError> {
         let mut held = self.slot.lock().await;
         let listing = match held.as_ref() {
@@ -804,14 +814,12 @@ impl Lookup<'_> {
         Ok(match listing {
             Ok(listing) => Ok(marker::ids_marked(&listing, self.uuid)
                 .into_iter()
-                .filter(|id| Some(*id) != except)
+                .filter(|id| !self.bound.iter().any(|bound| bound == id))
                 .map(str::to_owned)
                 .collect()),
             Err(reason) => Err(format!(
-                "the GravityZone rules of tenant {:?} could not be listed to look up rule {} by \
-                 its opentide marker ({reason}); nothing was written",
-                client.tenant(),
-                self.uuid
+                "the GravityZone rules of tenant {:?} could not be listed ({reason})",
+                client.tenant()
             )),
         })
     }
@@ -852,8 +860,11 @@ async fn run(
     };
     if update(client, rule, rule_id, outcome).await? {
         Ok(())
+    } else if lookup.is_some() {
+        outcome.missing = true;
+        Ok(())
     } else {
-        recreate(client, rule, outcome, lookup, rule_id).await
+        recreate(client, rule, outcome).await
     }
 }
 
@@ -933,7 +944,7 @@ async fn adopt_named(
         otherwise(outcome);
         return Ok(());
     };
-    match lookup.ids(client, true, None).await? {
+    match lookup.ids(client, true).await? {
         Err(message) => {
             outcome.warn(RULE_LOOKUP_FAILED, message);
             otherwise(outcome);
@@ -1065,43 +1076,13 @@ async fn create(
     Ok(())
 }
 
-/// The bound rule *gone* is gone (`-32002`): the one other rule that
-/// carries the marker is adopted in its place (#4228); with none, the rule
-/// is created again, or forgotten under a DISABLEMENT. Several carrying it
-/// is [`RULE_DUPLICATED`], a failed listing [`RULE_LOOKUP_FAILED`]: nothing
-/// is written.
+/// The bound rule is gone (`-32002`) and nothing looks it up: it is
+/// created again, or forgotten under a DISABLEMENT.
 async fn recreate(
     client: &Client<'_>,
     rule: &RuleDeploy,
     outcome: &mut RuleOutcome,
-    lookup: Option<&Lookup<'_>>,
-    gone: &str,
 ) -> Result<(), CallError> {
-    if let Some(lookup) = lookup {
-        match lookup.ids(client, false, Some(gone)).await? {
-            Err(message) => {
-                outcome.fail(RULE_LOOKUP_FAILED, message, None);
-                return Ok(());
-            }
-            Ok(ids) => match ids.as_slice() {
-                [] => {}
-                [one] => {
-                    outcome.warn(
-                        RULE_MISSING,
-                        format!(
-                            "the recorded rule no longer exists on the tenant; rule {one} \
-                             carries its opentide marker and is adopted"
-                        ),
-                    );
-                    return adopt_found(client, rule, one, outcome).await;
-                }
-                several => {
-                    outcome.failure = Some(Failure::Duplicated(several.to_vec()));
-                    return Ok(());
-                }
-            },
-        }
-    }
     if rule.disable {
         outcome.warn(
             RULE_MISSING,
@@ -1118,7 +1099,7 @@ async fn recreate(
         outcome.failure = Some(Failure::Refused(refusal.clone()));
         return Ok(());
     }
-    create(client, rule, outcome, lookup).await
+    create(client, rule, outcome, None).await
 }
 
 /// The platform: a deployer and a drift read-back. No live validator and no
@@ -1264,6 +1245,8 @@ impl Bitdefender {
             // marker tag carries (the create params hold no other).
             let uuid = if request.adopt {
                 request.rule_id.clone()
+            } else if let Some(uuid) = &request.uuid {
+                uuid.clone()
             } else {
                 compiled
                     .tags
@@ -1275,13 +1258,14 @@ impl Bitdefender {
             let lookup = marker::is_uuid(&uuid).then(|| Lookup {
                 slot: self.marked_slot(tenant),
                 uuid: &uuid,
+                bound: &request.bound_elsewhere,
             });
-            let find = async {
+            let find = || async {
                 let Some(lookup) = &lookup else {
-                    return Ok(Vec::new());
+                    return Ok(crate::deploy::adopt::Listing::Complete(Vec::new()));
                 };
-                match lookup.ids(&client, false, None).await {
-                    Ok(Ok(ids)) => Ok(ids),
+                match lookup.ids(&client, false).await {
+                    Ok(Ok(ids)) => Ok(crate::deploy::adopt::Listing::Complete(ids)),
                     Ok(Err(message)) => Err(DeployError::rule(located(DeployFailure::new(
                         RULE_LOOKUP_FAILED,
                         message,
@@ -1294,7 +1278,7 @@ impl Bitdefender {
                     &client,
                     request,
                     target,
-                    compiled,
+                    compiled.clone(),
                     refusal,
                     lookup.as_ref(),
                     located,
@@ -1319,7 +1303,7 @@ impl Bitdefender {
         refusal: Option<&DeployFailure>,
         lookup: Option<&Lookup<'_>>,
         located: impl Fn(DeployFailure) -> DeployFailure,
-    ) -> Result<DeployOutcome, DeployError> {
+    ) -> Result<Sent, DeployError> {
         let addressed = match &target {
             Target::Existing(id) => id.clone(),
             Target::Create => request.rule_id.clone(),
@@ -1336,81 +1320,130 @@ impl Bitdefender {
                 .is_ok_and(|body| body.get("actions_unsupported") == Some(&Json::Bool(true))),
             recreate_refusal: refusal.map(|refusal| refusal.message.clone()),
         };
-        let outcome = deploy_on(client, &rule, lookup)
+        // Through the seam, whatever the marker: a recorded rule that is gone
+        // is the seam's to look up (row 3b), never created again here.
+        let seam = Lookup {
+            slot: MarkedSlot::default(),
+            uuid: "",
+            bound: &[],
+        };
+        let outcome = deploy_on(client, &rule, Some(lookup.unwrap_or(&seam)))
             .await
             .map_err(tenant_failure)?;
-        {
-            let mut done =
-                DeployOutcome::with_id_change(outcome.state.clone(), &addressed, request.operation)
+        let warnings: Vec<DeployWarning> = outcome
+            .warnings
+            .iter()
+            .map(|warning| {
+                let said = DeployWarning::new(warning.event, warning.detail.clone());
+                if warning.raised {
+                    said
+                } else {
+                    said.unraised()
+                }
+            })
+            .collect();
+        if outcome.missing {
+            // Nothing written: the seam looks the rule up, then adopts, creates
+            // or reports the rule gone with this outcome.
+            let gone = if rule.disable {
+                DeployOutcome::with_id_change(IdChange::Forget, &addressed, request.operation)
                     .with_warnings(
-                        outcome
-                            .warnings
+                        warnings
                             .into_iter()
-                            .map(|warning| {
-                                let said = DeployWarning::new(warning.event, warning.detail);
-                                if warning.raised {
-                                    said
-                                } else {
-                                    said.unraised()
-                                }
-                            })
+                            .chain([DeployWarning::new(
+                                RULE_MISSING,
+                                "the recorded rule no longer exists on the tenant",
+                            )])
                             .collect(),
-                    );
-            done.events = match &outcome.state {
-                // A rule adopted rather than created: its event is the
-                // adoption's, below.
-                IdChange::Record(_) if outcome.adopted.is_some() => Vec::new(),
-                IdChange::Record(id) => {
-                    vec![DeployEvent::new(RULE_CREATED).with_field("rule_id", id.as_str())]
-                }
-                // A delete of a rule GravityZone does not have deleted
-                // nothing: the sender skips it ([`RULE_GONE`]).
-                IdChange::Forget if outcome.gone => {
-                    vec![DeployEvent::new(RULE_GONE).with_field("rule_id", &addressed)]
-                }
-                IdChange::Forget => vec![DeployEvent::new(RULE_DELETED)],
-                IdChange::Keep => Vec::new(),
+                    )
+            } else {
+                DeployOutcome::new(None, request.operation).with_warnings(warnings)
             };
-            if let Some(id) = &outcome.adopted {
-                done = crate::deploy::adopt::adopted(&CODES, id, done);
+            return Ok(Sent::Gone(gone));
+        }
+        let was_gone = outcome.gone;
+        reported(
+            request, &addressed, outcome, warnings, refusal, lookup, located,
+        )
+        .map(|done| {
+            if was_gone {
+                Sent::Gone(done)
+            } else {
+                Sent::Done(done)
             }
-            let failed = match outcome.failure {
-                None => return Ok(done),
-                Some(Failure::Refused(message)) => match refusal {
-                    Some(refusal) if refusal.message == message => located(refusal.clone()),
-                    _ => located(DeployFailure::new("tenant_refused", message)),
-                },
-                Some(Failure::Duplicated(ids)) => located(
-                    DeployFailure::new(
-                        RULE_DUPLICATED,
-                        format!(
-                            "{} GravityZone rules on this tenant carry the opentide marker of \
+        })
+    }
+}
+
+/// *outcome*, the deploy of *request* to the rule *addressed*, as the
+/// outcome or the rule's failure [`Deployer::deploy`] reports.
+fn reported(
+    request: &DeployRequest,
+    addressed: &str,
+    outcome: RuleOutcome,
+    warnings: Vec<DeployWarning>,
+    refusal: Option<&DeployFailure>,
+    lookup: Option<&Lookup<'_>>,
+    located: impl Fn(DeployFailure) -> DeployFailure,
+) -> Result<DeployOutcome, DeployError> {
+    {
+        let mut done =
+            DeployOutcome::with_id_change(outcome.state.clone(), addressed, request.operation)
+                .with_warnings(warnings);
+        done.events = match &outcome.state {
+            // A rule adopted rather than created: its event is the
+            // adoption's, below.
+            IdChange::Record(_) if outcome.adopted.is_some() => Vec::new(),
+            IdChange::Record(id) => {
+                vec![DeployEvent::new(RULE_CREATED).with_field("rule_id", id.as_str())]
+            }
+            // A delete of a rule GravityZone does not have deleted
+            // nothing: the sender skips it ([`RULE_GONE`]).
+            IdChange::Forget if outcome.gone => {
+                vec![DeployEvent::new(RULE_GONE).with_field("rule_id", addressed)]
+            }
+            IdChange::Forget => vec![DeployEvent::new(RULE_DELETED)],
+            IdChange::Keep => Vec::new(),
+        };
+        if let Some(id) = &outcome.adopted {
+            done = crate::deploy::adopt::adopted(&CODES, id, done);
+        }
+        let failed = match outcome.failure {
+            None => return Ok(done),
+            Some(Failure::Refused(message)) => match refusal {
+                Some(refusal) if refusal.message == message => located(refusal.clone()),
+                _ => located(DeployFailure::new("tenant_refused", message)),
+            },
+            Some(Failure::Duplicated(ids)) => located(
+                DeployFailure::new(
+                    RULE_DUPLICATED,
+                    format!(
+                        "{} GravityZone rules on this tenant carry the opentide marker of \
                              rule {}: {}. Nothing was written. Delete all but one of them, or \
                              all of them, and deploy again.",
-                            ids.len(),
-                            lookup.map_or("", |lookup| lookup.uuid),
-                            ids.join(", ")
-                        ),
-                    )
-                    .with_field("ids", ids.join(",")),
-                ),
-                Some(Failure::Request {
-                    code,
-                    error,
-                    detail,
-                }) => {
-                    let failure = located(DeployFailure::new(code, error));
-                    match detail {
-                        Some(detail) => failure.with_field("detail", detail),
-                        None => failure,
-                    }
+                        ids.len(),
+                        lookup.map_or("", |lookup| lookup.uuid),
+                        ids.join(", ")
+                    ),
+                )
+                .with_field("ids", ids.join(",")),
+            ),
+            Some(Failure::Request {
+                code,
+                error,
+                detail,
+            }) => {
+                let failure = located(DeployFailure::new(code, error));
+                match detail {
+                    Some(detail) => failure.with_field("detail", detail),
+                    None => failure,
                 }
-            };
-            // A failure leaves no id to record: only the warnings before it.
-            done.remote_id = None;
-            done.events.clear();
-            Err(DeployError::rule(failed).with_partial(done))
-        }
+            }
+        };
+        // A failure leaves no id to record: only the warnings before it.
+        done.remote_id = None;
+        done.events.clear();
+        Err(DeployError::rule(failed).with_partial(done))
     }
 }
 
