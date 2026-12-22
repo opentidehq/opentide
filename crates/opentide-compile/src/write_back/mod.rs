@@ -763,7 +763,7 @@ fn settle(ws: &Workspace, out: &mut WriteBack) {
         let rendered = render(ws, &out.intents, &out.date, &skip);
         let mut failed = rendered.failed;
         if failed.is_empty() {
-            failed = check::round_trips(ws, &rendered.files, &out.intents, &skip);
+            failed = check::round_trips(ws, &rendered.files, &out.intents, &skip, &out.date);
         }
         if failed.is_empty() {
             out.files = rendered.files;

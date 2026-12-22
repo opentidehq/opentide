@@ -73,14 +73,15 @@ impl Compiler {
     }
 }
 
-/// Compiles each edited rule of `files` (the edits made to a copy of `ws`)
-/// and returns the findings whose field does not compile to what the tenant
-/// holds, or whose edit changes the compiled rule anywhere else.
+/// Compiles each edited rule of `files` (the edits made to a copy of `ws`,
+/// on `date`) and returns the findings whose field does not compile to what
+/// the tenant holds, or whose edit changes the compiled rule anywhere else.
 pub(crate) fn round_trips(
     ws: &Workspace,
     files: &[FileEdit],
     intents: &[Intent],
     skip: &BTreeSet<usize>,
+    date: &str,
 ) -> Vec<Failure> {
     let checks: Vec<(&Intent, &Check)> = intents
         .iter()
@@ -116,10 +117,12 @@ pub(crate) fn round_trips(
                 .collect();
         }
     };
-    // The rule as it stands, to tell what else the edit changes; a rule that
-    // does not compile as it stands has nothing to compare, and nothing is
-    // written to it.
-    let before = Compiler::new(ws);
+    // The rule as it stands with its version bump alone, to tell what else the
+    // edit changes: a compiled field that carries `metadata.modified` (a
+    // HarfangLab Sigma document, a YARA rule's meta) changes with every
+    // write-back, which is the bump's doing, not the edit's. A rule that does
+    // not compile so has nothing to compare, and nothing is written to it.
+    let before = baseline(ws, files, date).and_then(|copy| Compiler::new(&copy));
     let mut failures = Vec::new();
     for (intent, check) in &checks {
         // Every field the plan edits in this rule for this tenant is allowed
@@ -154,6 +157,25 @@ pub(crate) fn round_trips(
         }
     }
     failures
+}
+
+/// `ws` with each edited object of `files` bumped and nothing else: the edit's
+/// `metadata.modified` and `metadata.version`, on the text it was read as.
+fn baseline(ws: &Workspace, files: &[FileEdit], date: &str) -> Result<Workspace, String> {
+    let bumped = files
+        .iter()
+        .filter(|file| file.object.is_some())
+        .map(|file| {
+            let ops = super::bump(&file.before, date)?;
+            let after =
+                super::yaml::apply(&file.before, &ops).map_err(|error| error.to_string())?;
+            Ok(FileEdit {
+                after,
+                ..file.clone()
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    gate::overlay_workspace(ws, &bumped)
 }
 
 fn verify(
@@ -495,14 +517,14 @@ mod tests {
         let mine = || intent(0, elastic("staging", ELASTIC_UUID, "severity", "low"));
         let none = BTreeSet::new();
         // Alone, lowering the level also changes `risk_score`: a stray change.
-        let failed = round_trips(&ws, &files, &[mine()], &none);
+        let failed = round_trips(&ws, &files, &[mine()], &none, "2026-12-22");
         assert_eq!(
             failures_of(&failed, 0),
             [("derived_field", Some("severity"))]
         );
         // The same rule and tenant also edits `risk_score`: it may change.
         let sibling = intent(1, elastic("staging", ELASTIC_UUID, "risk_score", "21"));
-        let failed = round_trips(&ws, &files, &[mine(), sibling], &none);
+        let failed = round_trips(&ws, &files, &[mine(), sibling], &none, "2026-12-22");
         assert_eq!(failures_of(&failed, 0), []);
     }
 
@@ -514,14 +536,14 @@ mod tests {
         let mine = || intent(0, elastic("staging", ELASTIC_UUID, "severity", "low"));
         // Another rule of the same platform and tenant edits `risk_score`.
         let other_rule = intent(1, elastic("staging", "other-rule", "risk_score", "21"));
-        let failed = round_trips(&ws, &files, &[mine(), other_rule], &none);
+        let failed = round_trips(&ws, &files, &[mine(), other_rule], &none, "2026-12-22");
         assert_eq!(
             failures_of(&failed, 0),
             [("derived_field", Some("severity"))]
         );
         // The same rule on another tenant edits `risk_score`.
         let other_tenant = intent(1, elastic("prod", ELASTIC_UUID, "risk_score", "21"));
-        let failed = round_trips(&ws, &files, &[mine(), other_tenant], &none);
+        let failed = round_trips(&ws, &files, &[mine(), other_tenant], &none, "2026-12-22");
         assert_eq!(
             failures_of(&failed, 0),
             [("derived_field", Some("severity"))]
