@@ -1710,6 +1710,7 @@ mod tests {
 
     fn audit_request(body: &str, expect: crate::connector::Expect, disabled: bool) -> AuditRequest {
         AuditRequest {
+            uuid: None,
             rule_id: "r1".into(),
             expect,
             disabled,

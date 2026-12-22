@@ -2574,6 +2574,7 @@ fn audit_error(failure: Failure) -> crate::connector::AuditError {
     match failure {
         Failure::NoAnswer(error) => AuditError::of(&error),
         Failure::Tenant(error) if error.code == UNAUTHORIZED => AuditError {
+            code: None,
             class: AuditFailure::Authentication,
             status: error.http_status(),
         },

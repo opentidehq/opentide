@@ -409,6 +409,7 @@ mod tests {
 
     fn request(body: &str, expect: Expect, disabled: bool) -> AuditRequest {
         AuditRequest {
+            uuid: None,
             rule_id: "ru_1".to_owned(),
             expect,
             disabled,

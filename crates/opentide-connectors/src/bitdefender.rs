@@ -1797,6 +1797,7 @@ fn audit_error(error: &CallError) -> AuditError {
         CallError::NoAnswer(error) | CallError::Unsent(error) => AuditError::of(error),
         CallError::Tenant(coded) => match coded.code {
             Some(TENANT_UNAUTHORIZED) => AuditError {
+                code: None,
                 class: AuditFailure::Authentication,
                 status: coded
                     .error
@@ -2145,6 +2146,7 @@ mod tests {
 
     fn audit_request(body: &str, expect: Expect, disabled: bool) -> AuditRequest {
         AuditRequest {
+            uuid: None,
             rule_id: "r1".into(),
             expect,
             disabled,

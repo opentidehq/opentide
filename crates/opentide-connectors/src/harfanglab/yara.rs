@@ -25,8 +25,8 @@ use yara_x_parser::ast::{AST, MetaValue};
 
 use super::{Client, PLATFORM, YARA, is_rule_not_found, settle, status_entry};
 use crate::connector::{
-    DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Operation,
-    RULE_GONE, TenantContext, TenantState,
+    AuditError, AuditFailure, DeployError, DeployEvent, DeployFailure, DeployOutcome,
+    DeployRequest, DeployScope, Operation, RULE_GONE, TenantContext, TenantState,
 };
 use crate::deploy::adopt::{self, Codes, Listing, Sent, Target};
 use crate::deploy::outcome::IdChange;
@@ -95,7 +95,7 @@ type Listed = Result<Arc<Vec<YaraFile>>, Incomplete>;
 
 /// A tenant's listing for the run, `None` until a rule needs it.
 #[derive(Default)]
-struct Cache(tokio::sync::Mutex<Option<Listed>>);
+pub(super) struct Cache(tokio::sync::Mutex<Option<Listed>>);
 
 impl Cache {
     /// The run's listing, read by the first caller and kept, a listing that is not complete
@@ -330,6 +330,110 @@ async fn proven_gone(
     Err(DeployError::rule(
         DeployFailure::new(RULE_LOOKUP_FAILED, why).with_field("rule_id", id),
     ))
+}
+
+/// The listings one drift run reads, one per tenant (by name), each read on the first rule of its
+/// tenant that needs it and kept for the run ([`crate::connector::Auditor::begin_run`] forgets
+/// them).
+#[derive(Default)]
+pub(super) struct Listings(std::sync::Mutex<std::collections::BTreeMap<String, Arc<Cache>>>);
+
+impl std::fmt::Debug for Listings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Listings")
+    }
+}
+
+impl Listings {
+    /// Forgets every tenant's listing: a run never answers with an older run's.
+    pub(super) fn forget(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
+    /// The listing of *tenant* for the run, not read until a rule needs it.
+    pub(super) fn of(&self, tenant: &str) -> Arc<Cache> {
+        Arc::clone(
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(tenant.to_owned())
+                .or_default(),
+        )
+    }
+}
+
+/// What drift's lookup by marker found (harfanglab-1.0, "Drift read-back"): no candidate, or the
+/// id of the one candidate, which the read follows.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Found {
+    /// The complete listing holds no file with the rule's marker in the tenant's YARA source.
+    Nothing,
+    /// The id of the one file that carries it.
+    One(String),
+}
+
+/// The read-back failure a listing that could not be read is: the tenant's own failure (it is
+/// `not_reached`), else `unreadable`.
+fn audit_failure(error: &DeployError) -> AuditError {
+    error
+        .connector
+        .as_deref()
+        .map_or(AuditError::new(AuditFailure::Unavailable), AuditError::of)
+}
+
+/// The YARA source of *cx* for a read-back: a setting that cannot be read is the tenant's.
+pub(super) fn drift_source(cx: TenantContext<'_>) -> Result<Option<String>, AuditError> {
+    yara_source(cx).map_err(|error| AuditError::of(&error))
+}
+
+/// Drift's lookup by marker *uuid* in *source*: `unreadable` (`harfanglab_rule_lookup_failed`)
+/// with no source or a listing that is not complete, `unreadable` (`harfanglab_rule_duplicated`)
+/// with several candidates. It reads the listing once per tenant per run, as deploy does.
+pub(super) async fn drift_find(
+    client: Client<'_>,
+    cache: &Cache,
+    source: Option<&str>,
+    uuid: &str,
+) -> Result<Found, AuditError> {
+    let source = source.ok_or(AuditError::coded(RULE_LOOKUP_FAILED))?;
+    let files = cache
+        .listing(client)
+        .await
+        .map_err(|error| audit_failure(&error))?
+        .map_err(|_| AuditError::coded(RULE_LOOKUP_FAILED))?;
+    match candidates(&files, source, uuid).as_slice() {
+        [] => Ok(Found::Nothing),
+        [id] => Ok(Found::One(id.clone())),
+        _ => Err(AuditError::coded(RULE_DUPLICATED)),
+    }
+}
+
+/// After the recorded *id* answered `404` to a read-back: `Ok` only when the complete listing
+/// holds it in no source, as deploy's [`proven_gone`]. A listing that still holds it, in any
+/// source, one that is not complete, and a tenant with no YARA source are `unreadable`
+/// (`harfanglab_rule_lookup_failed`).
+pub(super) async fn drift_gone(
+    client: Client<'_>,
+    cache: &Cache,
+    source: Option<&str>,
+    id: &str,
+) -> Result<(), AuditError> {
+    let failed = AuditError::coded(RULE_LOOKUP_FAILED);
+    if source.is_none() {
+        return Err(failed);
+    }
+    let files = cache
+        .listing(client)
+        .await
+        .map_err(|error| audit_failure(&error))?
+        .map_err(|_| failed)?;
+    if files.iter().any(|file| file.id.as_deref() == Some(id)) {
+        return Err(failed);
+    }
+    Ok(())
 }
 
 impl Client<'_> {

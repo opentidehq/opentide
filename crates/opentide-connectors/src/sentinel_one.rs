@@ -2119,6 +2119,7 @@ mod tests {
 
     fn audit_request(body: &str, expect: crate::connector::Expect, disabled: bool) -> AuditRequest {
         AuditRequest {
+            uuid: None,
             rule_id: "1900000000000000001".into(),
             expect,
             disabled,
@@ -2132,6 +2133,7 @@ mod tests {
         use crate::connector::{AuditState, Expect};
         let held = json(HELD);
         let present = AuditRequest {
+            uuid: None,
             rule_id: "1900000000000000001".into(),
             expect: Expect::Present,
             disabled: false,

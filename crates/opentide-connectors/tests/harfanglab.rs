@@ -97,7 +97,7 @@ fn yara(name: &str) -> Vec<u8> {
 
 fn registry() -> Registry {
     let mut registry = Registry::new();
-    registry.register(Box::new(HarfangLab)).unwrap();
+    registry.register(Box::new(HarfangLab::default())).unwrap();
     registry
 }
 

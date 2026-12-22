@@ -150,6 +150,7 @@ impl Stand {
 
 fn request(body: &str, expect: Expect, disabled: bool) -> AuditRequest {
     AuditRequest {
+        uuid: None,
         rule_id: RULE_ID.into(),
         expect,
         disabled,

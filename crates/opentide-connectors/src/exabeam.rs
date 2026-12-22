@@ -1508,6 +1508,7 @@ fn audit_error(failure: Failure) -> crate::connector::AuditError {
     match failure {
         Failure::NoAnswer(error) => AuditError::of(&error),
         Failure::Tenant(error) if error.code == UNAUTHORIZED => AuditError {
+            code: None,
             class: AuditFailure::Authentication,
             status: error.status,
         },
@@ -1519,6 +1520,7 @@ fn audit_error(failure: Failure) -> crate::connector::AuditError {
         // The tenant's own settings (the feature is off: `409`) say their
         // status too.
         Failure::Tenant(error) => AuditError {
+            code: None,
             class: AuditFailure::Setup,
             status: error.status,
         },

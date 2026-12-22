@@ -40,6 +40,7 @@ fn held_for(id: &str) -> Value {
 
 fn request(id: &str, body: Json, expect: Expect, disabled: bool) -> AuditRequest {
     AuditRequest {
+        uuid: None,
         rule_id: id.into(),
         expect,
         disabled,

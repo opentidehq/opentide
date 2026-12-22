@@ -419,19 +419,18 @@ pub(crate) fn remote_id(root: &Path, expected: &Expected) -> Option<String> {
         return uuid();
     }
     // HarfangLab keeps a YARA file's id alone: a Sigma rule is addressed by
-    // its uuid. A deletion read back names no kind: the recorded id, else the
-    // uuid.
+    // its uuid. A YARA file with no recorded id is read under its uuid, which
+    // the tenant never keeps as a file's id, and the auditor finds it by its
+    // marker (harfanglab-1.0, "Drift read-back"). A deletion read back names
+    // no kind: the recorded id, else the uuid (one with no recorded id has no
+    // write at all, `[]`).
     if expected.platform == opentide_compile::harfanglab::PLATFORM {
         use opentide_compile::harfanglab::Kind;
         return match opentide_connectors::harfanglab::expectation(&expected.body) {
             Some((Kind::Sigma, _)) => uuid(),
-            Some((Kind::Yara, _)) => recorded(),
-            // A YARA deletion with no recorded id has no write at all (`[]`).
-            None => recorded().or_else(|| {
-                (expected.action == "delete" && expected.body == Json::Null)
-                    .then(uuid)
-                    .flatten()
-            }),
+            Some((Kind::Yara, _)) => recorded().or_else(uuid),
+            None if expected.action == "delete" => recorded().or_else(uuid),
+            None => recorded(),
         };
     }
     recorded()
@@ -1416,6 +1415,7 @@ fn read_rule(
 /// What the platform's check is asked of *rule* on the tenant under *id*.
 pub(crate) fn request_for(rule: &Expected, id: &str) -> AuditRequest {
     AuditRequest {
+        uuid: Some(rule.uuid.clone()),
         rule_id: id.to_owned(),
         expect: if rule.action == "delete" {
             Expect::Absent
@@ -2083,5 +2083,80 @@ mod scope_tests {
             json(r#"{"body": {"q": "plain"}, "name": "x"}"#)
         );
         assert_eq!(body_for(&json("{}"), "eu"), Json::Null);
+    }
+}
+
+#[cfg(test)]
+mod harfanglab_id_tests {
+    use super::*;
+
+    const UUID: &str = "00000000-0000-4000-8005-000000004389";
+
+    fn rule(action: &str, body: &str) -> Expected {
+        Expected {
+            platform: "harfanglab".into(),
+            tenant: "lab".into(),
+            uuid: UUID.into(),
+            name: "r".into(),
+            status: "STAGING".into(),
+            action: action.into(),
+            body: Json::parse(body).unwrap(),
+            compiled: None,
+            kind: "rule",
+            key: None,
+            policies: None,
+        }
+    }
+
+    fn write(url: &str) -> String {
+        format!(
+            r#"[{{"method": "PUT", "url": "https://hl.invalid/api/data/threat_intelligence/{url}", "body": {{"name": "r"}}}}]"#
+        )
+    }
+
+    /// #4389 (harfanglab-1.0, "Drift read-back"): a YARA file with no recorded id is read under
+    /// its uuid, and the auditor finds it by its marker, never `not_deployed`; a deletion with no
+    /// recorded id has no write (`[]`) and is read the same way. A recorded id is read as itself,
+    /// and a Sigma rule always by its uuid. The request carries the uuid either way.
+    #[test]
+    fn a_yara_file_with_no_binding_is_read_under_its_uuid() {
+        let ws = tempfile::tempdir().unwrap();
+        let root = ws.path();
+        let yara = rule("update", &write("YaraFile/"));
+        assert_eq!(remote_id(root, &yara).as_deref(), Some(UUID));
+        assert_eq!(
+            remote_id(root, &rule("delete", "[]")).as_deref(),
+            Some(UUID)
+        );
+        assert_eq!(
+            remote_id(root, &rule("delete", "null")).as_deref(),
+            Some(UUID)
+        );
+        // A write that names no kind and does not delete addresses nothing.
+        assert_eq!(remote_id(root, &rule("update", "[]")), None);
+        assert_eq!(
+            remote_id(root, &rule("update", &write(&format!("SigmaRule/{UUID}/")))).as_deref(),
+            Some(UUID)
+        );
+        let request = request_for(&yara, UUID);
+        assert_eq!(request.uuid.as_deref(), Some(UUID));
+        assert_eq!(request.rule_id, UUID);
+
+        let states = root.join(".opentide/states/deployment");
+        std::fs::create_dir_all(&states).unwrap();
+        std::fs::write(
+            states.join(format!("{UUID}.json")),
+            format!(
+                "{{\"object_uuid\": \"{UUID}\", \"platforms\": {{\"harfanglab\": {{\"lab\": \
+                 \"41\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(remote_id(root, &yara).as_deref(), Some("41"));
+        assert_eq!(
+            remote_id(root, &rule("delete", "[]")).as_deref(),
+            Some("41")
+        );
+        assert_eq!(request_for(&yara, "41").uuid.as_deref(), Some(UUID));
     }
 }

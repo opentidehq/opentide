@@ -280,7 +280,7 @@ pub fn builtin_with(environment: &Environment) -> Registry {
         Box::new(splunk::Splunk::new()),
         Box::new(sentinel_one::SentinelOne),
         Box::new(crowdstrike::Crowdstrike::new()),
-        Box::new(harfanglab::HarfangLab),
+        Box::new(harfanglab::HarfangLab::default()),
         Box::new(carbon_black::CarbonBlack::default()),
         Box::new(elastic::Elastic),
         Box::new(sysdig::Sysdig::default()),

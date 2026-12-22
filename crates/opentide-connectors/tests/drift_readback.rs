@@ -187,6 +187,7 @@ const DATADOG_RULE: &str = "/api/v2/security_monitoring/rules/abc-123";
 
 fn request(body: Json, expect: Expect, disabled: bool) -> AuditRequest {
     AuditRequest {
+        uuid: None,
         rule_id: "abc-123".into(),
         expect,
         disabled,
@@ -639,6 +640,7 @@ async fn kibana_holds(stand: &Stand, status: u16, body: serde_json::Value) {
 
 fn elastic_request(expect: Expect, disabled: bool, variant: Option<&str>) -> AuditRequest {
     AuditRequest {
+        uuid: None,
         rule_id: "r1".into(),
         expect,
         disabled,
@@ -956,6 +958,7 @@ const GRAYLOG_RULE: &str = "/api/events/definitions/65f1c0de2a3b4c5d6e7f8091";
 
 fn graylog_request(expect: Expect, disabled: bool) -> AuditRequest {
     AuditRequest {
+        uuid: None,
         rule_id: GRAYLOG_ID.into(),
         expect,
         disabled,
@@ -1196,6 +1199,7 @@ fn yara_path(id: &str) -> String {
 /// An expectation of `fixture` (`compiled` or `compiled/<name>`) for the rule `id`.
 fn hl_request(id: &str, variant: &str, expect: Expect) -> AuditRequest {
     AuditRequest {
+        uuid: None,
         rule_id: id.into(),
         expect,
         disabled: false,
@@ -1236,7 +1240,7 @@ async fn a_sigma_rule_and_a_yara_file_are_each_read_by_uuid_with_one_get() {
     .await;
     let audit = stand
         .audit(
-            &harfanglab::HarfangLab,
+            &harfanglab::HarfangLab::default(),
             &hl_request(SIGMA_UUID, "compiled", Expect::Present),
         )
         .await
@@ -1261,7 +1265,7 @@ async fn a_sigma_rule_and_a_yara_file_are_each_read_by_uuid_with_one_get() {
     .await;
     let audit = stand
         .audit(
-            &harfanglab::HarfangLab,
+            &harfanglab::HarfangLab::default(),
             &hl_request(YARA_UUID, "compiled/yara", Expect::Present),
         )
         .await
@@ -1311,19 +1315,20 @@ async fn a_disablement_is_expected_as_the_dry_runs_body_has_it() {
         .await;
         let mut asked = hl_request(id, variant, Expect::Present);
         asked.disabled = true;
-        let audit = stand.audit(&harfanglab::HarfangLab, &asked).await.unwrap();
+        let audit = stand
+            .audit(&harfanglab::HarfangLab::default(), &asked)
+            .await
+            .unwrap();
         assert_eq!(audit.state, state, "{held}");
     }
 }
 
-/// A `404` that names the rule is a missing rule, for either kind; a deletion expects it, and a
-/// rule still there lingers.
+/// A `404` that names a Sigma rule is a missing rule; a deletion expects it, and a rule still
+/// there lingers. A YARA file's `404` is not proof it is gone: its lookup is below
+/// (`a_yara_file_with_no_binding_is_read_by_its_marker`).
 #[tokio::test]
 async fn an_absent_rule_is_missing_or_in_sync_and_a_present_one_lingers() {
-    for (id, variant, url_path) in [
-        (SIGMA_UUID, "compiled", sigma_path(SIGMA_UUID)),
-        (YARA_UUID, "compiled/yara", yara_path(YARA_UUID)),
-    ] {
+    for (id, variant, url_path) in [(SIGMA_UUID, "compiled", sigma_path(SIGMA_UUID))] {
         let stand = Stand::harfanglab().await;
         hl_holds(
             &stand,
@@ -1334,20 +1339,24 @@ async fn an_absent_rule_is_missing_or_in_sync_and_a_present_one_lingers() {
         .await;
         let audit = stand
             .audit(
-                &harfanglab::HarfangLab,
+                &harfanglab::HarfangLab::default(),
                 &hl_request(id, variant, Expect::Present),
             )
             .await
             .unwrap();
         assert_eq!(audit.state, AuditState::Missing, "{url_path}");
         let gone = AuditRequest {
+            uuid: None,
             rule_id: id.into(),
             expect: Expect::Absent,
             disabled: false,
             body: hl_deletion(&url_path),
             compiled: None,
         };
-        let audit = stand.audit(&harfanglab::HarfangLab, &gone).await.unwrap();
+        let audit = stand
+            .audit(&harfanglab::HarfangLab::default(), &gone)
+            .await
+            .unwrap();
         assert_eq!(audit.state, AuditState::InSync, "{url_path}");
 
         let stand = Stand::harfanglab().await;
@@ -1358,9 +1367,350 @@ async fn an_absent_rule_is_missing_or_in_sync_and_a_present_one_lingers() {
             as_value(&fixture("harfanglab", "held/sigma_as_the_tenant_answers")),
         )
         .await;
-        let audit = stand.audit(&harfanglab::HarfangLab, &gone).await.unwrap();
+        let audit = stand
+            .audit(&harfanglab::HarfangLab::default(), &gone)
+            .await
+            .unwrap();
         assert_eq!(audit.state, AuditState::Lingering, "{url_path}");
     }
+}
+
+/// The list of the tenant's YARA files: one complete page of `files`, each `(id, marker, source)`
+/// (`None` for a file whose content carries no marker).
+async fn hl_lists(stand: &Stand, files: &[(&str, Option<&str>, &str)]) {
+    let results: Vec<serde_json::Value> = files
+        .iter()
+        .map(|(id, marker, source)| {
+            let meta = marker.map_or_else(String::new, |uuid| format!("meta: id = \"{uuid}\" "));
+            serde_json::json!({
+                "id": id,
+                "content": format!("rule r {{ {meta}condition: true }}"),
+                "source_id": source,
+            })
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/api/data/threat_intelligence/YaraFile/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "count": results.len(),
+            "next": null,
+            "results": results,
+        })))
+        .mount(&stand.server)
+        .await;
+}
+
+/// A YARA file as drift asks for it: `rule_id` is the recorded id, or the rule's uuid when the
+/// rule has none (`opentide drift`'s `remote_id`).
+fn hl_yara(rule_id: &str, variant: &str, expect: Expect) -> AuditRequest {
+    let mut request = hl_request(rule_id, variant, expect);
+    request.uuid = Some(YARA_UUID.to_owned());
+    request
+}
+
+const YARA_LIST: &str = "GET /api/data/threat_intelligence/YaraFile/";
+
+/// #4389 (harfanglab-1.0, "Drift read-back"): a YARA file with no binding is found by its marker
+/// in the tenant's YARA source, and the read follows the one candidate. None is `missing`, or
+/// `in_sync` for a rule expected disabled or removed; a file of another source, or with no
+/// marker, is no candidate.
+#[tokio::test]
+async fn a_yara_file_with_no_binding_is_read_by_its_marker() {
+    let held = as_value(&fixture(
+        "harfanglab",
+        "held/yara_global_state_edited_by_hand",
+    ));
+    let stand = Stand::harfanglab().await;
+    hl_lists(
+        &stand,
+        &[
+            ("41", Some(YARA_UUID), "other-src"),
+            ("42", Some(YARA_UUID), "src-0001"),
+            ("43", None, "src-0001"),
+        ],
+    )
+    .await;
+    hl_holds(&stand, &yara_path("42"), 200, held).await;
+    let audit = stand
+        .audit(
+            &harfanglab::HarfangLab::default(),
+            &hl_yara(YARA_UUID, "compiled/yara", Expect::Present),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::Drifted);
+    assert_eq!(audit.differences[0].path, "global_state");
+    assert_eq!(
+        stand.received().await,
+        vec![YARA_LIST.to_owned(), format!("GET {}", yara_path("42"))]
+    );
+
+    for (expect, disabled, body, state) in [
+        (
+            Expect::Present,
+            false,
+            fixture("harfanglab", "compiled/yara"),
+            AuditState::Missing,
+        ),
+        (
+            Expect::Present,
+            true,
+            fixture("harfanglab", "compiled/yara-disablement"),
+            AuditState::InSync,
+        ),
+        // A deletion with no recorded id has no write at all.
+        (
+            Expect::Absent,
+            false,
+            serde_json::from_str("[]").unwrap(),
+            AuditState::InSync,
+        ),
+    ] {
+        let stand = Stand::harfanglab().await;
+        hl_lists(&stand, &[("41", Some(YARA_UUID), "other-src")]).await;
+        let mut request = hl_yara(YARA_UUID, "compiled/yara", expect);
+        request.disabled = disabled;
+        request.body = body;
+        let audit = stand
+            .audit(&harfanglab::HarfangLab::default(), &request)
+            .await
+            .unwrap();
+        assert_eq!(audit.state, state, "{expect:?} disabled {disabled}");
+        assert_eq!(stand.received().await, vec![YARA_LIST.to_owned()]);
+    }
+
+    // A removed rule whose file the lookup still finds lingers.
+    let stand = Stand::harfanglab().await;
+    hl_lists(&stand, &[("42", Some(YARA_UUID), "src-0001")]).await;
+    hl_holds(
+        &stand,
+        &yara_path("42"),
+        200,
+        as_value(&fixture(
+            "harfanglab",
+            "held/yara_global_state_edited_by_hand",
+        )),
+    )
+    .await;
+    let mut request = hl_yara(YARA_UUID, "compiled/yara", Expect::Absent);
+    request.body = serde_json::from_str("[]").unwrap();
+    let audit = stand
+        .audit(&harfanglab::HarfangLab::default(), &request)
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::Lingering);
+}
+
+/// #4389: several candidates are `unreadable` with `harfanglab_rule_duplicated` as reason; a
+/// listing that is not complete, a tenant with no YARA source, and a candidate the tenant then
+/// answers `404` for are `unreadable` with `harfanglab_rule_lookup_failed`. None is a verdict.
+#[tokio::test]
+async fn a_yara_lookup_that_does_not_find_one_file_is_unreadable_with_its_code() {
+    let stand = Stand::harfanglab().await;
+    hl_lists(
+        &stand,
+        &[
+            ("41", Some(YARA_UUID), "src-0001"),
+            ("42", Some(YARA_UUID), "src-0001"),
+        ],
+    )
+    .await;
+    let error = stand
+        .audit(
+            &harfanglab::HarfangLab::default(),
+            &hl_yara(YARA_UUID, "compiled/yara", Expect::Present),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error, AuditError::coded(harfanglab::yara::RULE_DUPLICATED));
+    assert_eq!(error.class, AuditFailure::Unreadable);
+    assert_eq!(error.reason(), "harfanglab_rule_duplicated");
+    assert_eq!(stand.received().await, vec![YARA_LIST.to_owned()]);
+
+    // Fewer files than the tenant counts: not complete.
+    let stand = Stand::harfanglab().await;
+    Mock::given(method("GET"))
+        .and(path("/api/data/threat_intelligence/YaraFile/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "count": 2,
+            "next": null,
+            "results": [{"id": "41", "content": "rule r { condition: true }", "source_id": "src-0001"}],
+        })))
+        .mount(&stand.server)
+        .await;
+    let error = stand
+        .audit(
+            &harfanglab::HarfangLab::default(),
+            &hl_yara(YARA_UUID, "compiled/yara", Expect::Present),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason(), "harfanglab_rule_lookup_failed");
+
+    // Listed, then answered 404: which file holds the rule is not known.
+    let stand = Stand::harfanglab().await;
+    hl_lists(&stand, &[("42", Some(YARA_UUID), "src-0001")]).await;
+    hl_holds(
+        &stand,
+        &yara_path("42"),
+        404,
+        serde_json::json!({"detail": "Not found."}),
+    )
+    .await;
+    let error = stand
+        .audit(
+            &harfanglab::HarfangLab::default(),
+            &hl_yara(YARA_UUID, "compiled/yara", Expect::Present),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason(), "harfanglab_rule_lookup_failed");
+
+    // No YARA source: nothing names the tenant's files, and nothing is listed.
+    let server = MockServer::start().await;
+    let setup = format!(
+        "ssl = true\nurl = \"{}/\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\n\
+         sigma_source_id = \"sigma-src\"\n",
+        server.uri()
+    );
+    let env = Environment::default().with("HARFANGLAB_API_TOKEN", "hl-token");
+    let stand = Stand::at(
+        server,
+        "harfanglab",
+        "hl-soc",
+        &setup,
+        &env,
+        &harfanglab::http_defaults(),
+    );
+    let error = stand
+        .audit(
+            &harfanglab::HarfangLab::default(),
+            &hl_yara(YARA_UUID, "compiled/yara", Expect::Present),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason(), "harfanglab_rule_lookup_failed");
+    assert_eq!(stand.received().await, Vec::<String>::new());
+
+    // The tenant refusing the listing is the tenant's failure, not the rule's.
+    let stand = Stand::harfanglab().await;
+    Mock::given(method("GET"))
+        .and(path("/api/data/threat_intelligence/YaraFile/"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(serde_json::json!({"detail": "x"})))
+        .mount(&stand.server)
+        .await;
+    let error = stand
+        .audit(
+            &harfanglab::HarfangLab::default(),
+            &hl_yara(YARA_UUID, "compiled/yara", Expect::Present),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, None, "{error:?}");
+    assert!(error.stops_the_tenant(), "{error:?}");
+}
+
+/// #4389: a recorded id answered `404` is gone only when the complete listing holds it in no
+/// source; then the lookup runs and the read follows its one candidate, or is `missing`. Held in
+/// any source, or with a listing that is not complete, it is `unreadable`
+/// (`harfanglab_rule_lookup_failed`).
+#[tokio::test]
+async fn a_recorded_yara_id_answered_404_is_settled_by_the_listing() {
+    let not_found = || serde_json::json!({"detail": "Not found."});
+    for (listed, state) in [
+        (
+            vec![("41", Some("someone-else"), "src-0001")],
+            AuditState::Missing,
+        ),
+        (
+            vec![("43", Some(YARA_UUID), "src-0001")],
+            AuditState::Drifted,
+        ),
+    ] {
+        let stand = Stand::harfanglab().await;
+        hl_holds(&stand, &yara_path("9"), 404, not_found()).await;
+        hl_lists(&stand, &listed).await;
+        hl_holds(
+            &stand,
+            &yara_path("43"),
+            200,
+            as_value(&fixture(
+                "harfanglab",
+                "held/yara_global_state_edited_by_hand",
+            )),
+        )
+        .await;
+        let audit = stand
+            .audit(
+                &harfanglab::HarfangLab::default(),
+                &hl_yara("9", "compiled/yara", Expect::Present),
+            )
+            .await
+            .unwrap();
+        assert_eq!(audit.state, state, "{listed:?}");
+        let mut asked = vec![format!("GET {}", yara_path("9")), YARA_LIST.to_owned()];
+        if state == AuditState::Drifted {
+            asked.push(format!("GET {}", yara_path("43")));
+        }
+        assert_eq!(stand.received().await, asked);
+    }
+
+    // Still listed, here in another source (a source of the other kind answers 404 too).
+    let stand = Stand::harfanglab().await;
+    hl_holds(&stand, &yara_path("9"), 404, not_found()).await;
+    hl_lists(&stand, &[("9", Some(YARA_UUID), "sigma-src")]).await;
+    let error = stand
+        .audit(
+            &harfanglab::HarfangLab::default(),
+            &hl_yara("9", "compiled/yara", Expect::Present),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason(), "harfanglab_rule_lookup_failed");
+
+    // A deletion of a recorded id: gone and found by no marker is in sync.
+    let stand = Stand::harfanglab().await;
+    hl_holds(&stand, &yara_path("9"), 404, not_found()).await;
+    hl_lists(&stand, &[]).await;
+    let mut gone = hl_yara("9", "compiled/yara", Expect::Absent);
+    gone.body = hl_deletion(&yara_path("9"));
+    let audit = stand
+        .audit(&harfanglab::HarfangLab::default(), &gone)
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::InSync);
+}
+
+/// #4389: one run lists a tenant's YARA files once, whatever number of rules it reads there, and
+/// a new run lists them again (`begin_run`).
+#[tokio::test]
+async fn a_run_lists_a_tenants_yara_files_once() {
+    let stand = Stand::harfanglab().await;
+    hl_lists(&stand, &[]).await;
+    let platform = harfanglab::HarfangLab::default();
+    let auditor = platform.auditor().unwrap();
+    for _ in 0..2 {
+        let audit = stand
+            .audit(
+                &platform,
+                &hl_yara(YARA_UUID, "compiled/yara", Expect::Present),
+            )
+            .await
+            .unwrap();
+        assert_eq!(audit.state, AuditState::Missing);
+    }
+    assert_eq!(stand.received().await, vec![YARA_LIST.to_owned()]);
+    stand.server.reset().await;
+    hl_lists(&stand, &[]).await;
+    auditor.begin_run();
+    stand
+        .audit(
+            &platform,
+            &hl_yara(YARA_UUID, "compiled/yara", Expect::Present),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stand.received().await, vec![YARA_LIST.to_owned()]);
 }
 
 /// A `404` that does not name the rule is the route's (every rule of the tenant would read
@@ -1397,7 +1747,7 @@ async fn a_route_404_and_refused_credentials_stop_the_tenant() {
             .await;
         let error = stand
             .audit(
-                &harfanglab::HarfangLab,
+                &harfanglab::HarfangLab::default(),
                 &hl_request(SIGMA_UUID, "compiled", Expect::Present),
             )
             .await
@@ -1421,7 +1771,7 @@ async fn a_route_404_and_refused_credentials_stop_the_tenant() {
         .await;
         let error = stand
             .audit(
-                &harfanglab::HarfangLab,
+                &harfanglab::HarfangLab::default(),
                 &hl_request(SIGMA_UUID, "compiled", Expect::Present),
             )
             .await
@@ -1452,7 +1802,7 @@ async fn an_answer_that_is_no_rule_is_unreadable() {
             .await;
         let error = stand
             .audit(
-                &harfanglab::HarfangLab,
+                &harfanglab::HarfangLab::default(),
                 &hl_request(SIGMA_UUID, "compiled", Expect::Present),
             )
             .await
@@ -1463,6 +1813,7 @@ async fn an_answer_that_is_no_rule_is_unreadable() {
     let stand = Stand::harfanglab().await;
     for body in ["null", "[]", "{\"rule\": {}}"] {
         let asked = AuditRequest {
+            uuid: None,
             rule_id: SIGMA_UUID.into(),
             expect: Expect::Present,
             disabled: false,
@@ -1470,7 +1821,7 @@ async fn an_answer_that_is_no_rule_is_unreadable() {
             compiled: None,
         };
         let error = stand
-            .audit(&harfanglab::HarfangLab, &asked)
+            .audit(&harfanglab::HarfangLab::default(), &asked)
             .await
             .unwrap_err();
         assert_eq!(error.class, AuditFailure::Unreadable, "{body}");
@@ -1491,7 +1842,7 @@ async fn a_remote_id_is_one_encoded_segment_of_a_harfanglab_read() {
             .await;
         let audit = stand
             .audit(
-                &harfanglab::HarfangLab,
+                &harfanglab::HarfangLab::default(),
                 &hl_request(id, "compiled", Expect::Present),
             )
             .await
@@ -1517,7 +1868,7 @@ async fn a_remote_id_is_one_encoded_segment_of_a_harfanglab_read() {
         let stand = Stand::harfanglab().await;
         let error = stand
             .audit(
-                &harfanglab::HarfangLab,
+                &harfanglab::HarfangLab::default(),
                 &hl_request(id, "compiled", Expect::Present),
             )
             .await
@@ -1553,6 +1904,7 @@ fn cbc_request(expect: Expect, disabled: bool) -> AuditRequest {
 /// [`cbc_request`] of the deploy body *compiled*.
 fn cbc_request_of(compiled: Json, expect: Expect, disabled: bool) -> AuditRequest {
     AuditRequest {
+        uuid: None,
         rule_id: "11111111-2222-4333-8444-555555555555".into(),
         expect,
         disabled,
@@ -1928,6 +2280,7 @@ async fn a_request_without_the_deploy_body_is_unreadable_and_asks_nothing() {
             (Expect::Present, true),
         ] {
             requests.push(AuditRequest {
+                uuid: None,
                 rule_id: "id".into(),
                 expect,
                 disabled,

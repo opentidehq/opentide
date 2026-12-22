@@ -958,6 +958,7 @@ fn a_rule_exabeam_stopped_is_a_difference_unless_the_body_keeps_it_disabled() {
 
 fn request(expect: crate::connector::Expect, disabled: bool) -> crate::connector::AuditRequest {
     crate::connector::AuditRequest {
+        uuid: None,
         rule_id: "id".into(),
         expect,
         disabled,
@@ -1089,6 +1090,7 @@ fn a_sent_flag_the_tenant_lacks_is_listed_wherever_it_is() {
             }
             let held: Json = serde_json::from_value(held).unwrap();
             let request = crate::connector::AuditRequest {
+                uuid: None,
                 rule_id: "id".into(),
                 expect: Expect::Present,
                 disabled: false,

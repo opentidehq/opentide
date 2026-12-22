@@ -108,7 +108,7 @@ impl Stand {
             cancel: &self.cancel,
         };
         let request = request.with_state(self.state.clone());
-        block_on(async { HarfangLab.deploy(cx, &request).await }).unwrap()
+        block_on(async { HarfangLab::default().deploy(cx, &request).await }).unwrap()
     }
 
     /// The requests received since the last call.

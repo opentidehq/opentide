@@ -47,6 +47,7 @@ fn held_for(id: &str) -> serde_json::Value {
 
 fn request(body: Json, expect: Expect, disabled: bool) -> AuditRequest {
     AuditRequest {
+        uuid: None,
         rule_id: RULE.into(),
         expect,
         disabled,
