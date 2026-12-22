@@ -1952,6 +1952,58 @@ mod tests {
         assert_eq!(escape("x_y"), "x\\_y");
     }
 
+    /// The declaration left out is the library's own entry, at its index: a
+    /// definition later in the list than the first is still the declaration.
+    #[test]
+    fn the_declaration_left_out_is_the_entry_at_the_definitions_index() {
+        let owner = objective(
+            "/w/a.yaml",
+            1,
+            "objective::1.1",
+            "",
+            &(def("bee", B) + &def("alpha", A)),
+        );
+        let workspace = [owner];
+        let library = SignalLibrary::new(&workspace);
+        assert_eq!(library.signal(A).map(|d| d.position), Some(1));
+        assert!(library.refs(A, false).is_empty());
+        let paths: Vec<&str> = library
+            .refs(A, true)
+            .into_iter()
+            .map(|(_, r)| r.field_path.as_str())
+            .collect();
+        assert_eq!(paths, ["objective.signals.1.uuid"]);
+        assert_eq!(
+            SignalRefKind::position("objective.signals.12.uuid"),
+            Some(12)
+        );
+        assert_eq!(SignalRefKind::position("objective.signals.x.uuid"), None);
+    }
+
+    /// A string's text is borrowed from the tree, as the doc says; a number is
+    /// its `Display`.
+    #[test]
+    fn a_strings_scalar_text_is_borrowed_and_a_numbers_is_written() {
+        let document = opentide_core::node::load("a: text\nb: 0x1F\nc: 2026-01-02\n").unwrap();
+        let root = document.root_node();
+        let text = |key: &str| root.and_then(|r| r.get(key)).map(scalar_text);
+        assert!(
+            matches!(text("a"), Some(Cow::Borrowed("text"))),
+            "{:?}",
+            text("a")
+        );
+        assert!(
+            matches!(text("b"), Some(Cow::Owned(ref n)) if n == "31"),
+            "{:?}",
+            text("b")
+        );
+        assert!(
+            matches!(text("c"), Some(Cow::Borrowed("2026-01-02"))),
+            "{:?}",
+            text("c")
+        );
+    }
+
     /// A line-based cursor at `path`, on no key.
     fn cursor_at(path: &[&str], in_list: bool) -> YamlCursor {
         YamlCursor {
