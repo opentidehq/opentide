@@ -482,6 +482,42 @@ fn a_rule_created_in_the_run_is_found_by_its_marker_until_the_next_run() {
     assert_eq!(calls(&run), strings(&["LIST", "POST", &put, "LIST", &put]));
 }
 
+/// A rule the run deleted leaves the run's listing: create X, delete it by
+/// its id (as the SDK does, no UUID named), then adopt X again. The adoption
+/// creates it again; it never addresses the deleted id.
+#[test]
+fn a_rule_deleted_in_the_run_is_not_found_by_its_marker_after() {
+    let run = Run::new();
+    run.send(&adoption(Operation::Create)).unwrap();
+    run.send(&DeployRequest::delete(CREATED)).unwrap();
+    let again = run.send(&adoption(Operation::Create)).unwrap();
+    assert_eq!(again.remote_id.as_deref(), Some(CREATED));
+    assert_eq!(again.events, []);
+    let (delete, read) = (format!("DELETE {CREATED}"), format!("READ {CREATED}"));
+    assert_eq!(
+        calls(&run),
+        strings(&["LIST", "POST", &delete, &read, "POST"])
+    );
+}
+
+/// A rule the run finds gone leaves the run's listing too: create X, the
+/// console loses it, a delete of it by its id finds it gone, then adopt X
+/// again. The adoption creates it again; it never addresses the gone id.
+#[test]
+fn a_rule_found_gone_in_the_run_is_not_found_by_its_marker_after() {
+    let run = Run::new();
+    run.send(&adoption(Operation::Create)).unwrap();
+    run.console.state().rules.remove(CREATED);
+    let gone = run.send(&DeployRequest::delete(CREATED)).unwrap();
+    assert!(gone.gone());
+    run.send(&adoption(Operation::Create)).unwrap();
+    let (delete, read) = (format!("DELETE {CREATED}"), format!("READ {CREATED}"));
+    assert_eq!(
+        calls(&run),
+        strings(&["LIST", "POST", &delete, &read, "POST"])
+    );
+}
+
 /// A listing that ends short of the `totalItems` SentinelOne counts is not
 /// the whole scope: the lookup fails and nothing is written.
 #[test]
@@ -924,26 +960,19 @@ fn the_delete_of_a_recorded_rule_the_console_lost_looks_it_up_when_it_names_its_
     assert_eq!(run.console.state().rules.keys().collect::<Vec<_>>(), [TWIN]);
 }
 
+/// A rule an adoption deleted leaves the run's listing: a second adopted
+/// delete of the same rule finds none to delete (as a fresh run would) and
+/// fails `external_id_missing`, never sending the delete again.
 #[test]
-fn an_adopted_delete_the_console_finds_gone_fails_the_lookup() {
-    // The run's listing still holds the rule the first adoption deleted: the
-    // second finds it gone when it is deleted.
+fn a_second_adopted_delete_of_a_deleted_rule_finds_none() {
     let run = Run::new();
     run.console.hold(HELD, UUID);
     run.send(&adoption(Operation::Delete)).unwrap();
     let error = run.send(&adoption(Operation::Delete)).unwrap_err();
     assert_eq!(
         calls(&run),
-        strings(&[
-            "LIST",
-            &format!("DELETE {HELD}"),
-            &format!("READ {HELD}"),
-            &format!("DELETE {HELD}"),
-            &format!("READ {HELD}"),
-        ])
+        strings(&["LIST", &format!("DELETE {HELD}"), &format!("READ {HELD}")])
     );
     assert_eq!(error.scope, DeployScope::Rule);
-    assert_eq!(error.failure.code, sentinel_one::RULE_LOOKUP_FAILED);
-    assert_eq!(error.failure.field("rule_id"), Some(HELD));
-    assert_eq!(error.failure.message, adopted_gone(HELD));
+    assert_eq!(error.failure.code, "external_id_missing");
 }

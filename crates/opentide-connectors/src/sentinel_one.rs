@@ -1859,8 +1859,9 @@ impl Deployer for SentinelOne {
             } else {
                 request.uuid.clone().unwrap_or_default()
             };
+            let slot = self.marked_slot(&cx.tenant.label.tenant);
             let lookup = marker::is_uuid(&uuid).then(|| Lookup {
-                slot: self.marked_slot(&cx.tenant.label.tenant),
+                slot: std::sync::Arc::clone(&slot),
                 uuid: &uuid,
                 bound: &request.bound_elsewhere,
             });
@@ -1871,20 +1872,44 @@ impl Deployer for SentinelOne {
                 }
             };
             let apply = |target: Target| async {
-                let create = matches!(target, Target::Create);
+                let addressed = match &target {
+                    Target::Existing(id) => Some(id.clone()),
+                    Target::Create => None,
+                };
                 let sent = self.apply(cx, request, target).await;
-                // The rule this run created is found by its marker for the
-                // rest of the run.
-                if create
-                    && let Ok(Sent::Done(done)) = &sent
-                    && let (Some(id), Some(lookup)) = (&done.remote_id, &lookup)
-                {
-                    lookup.created(id).await;
+                match (&addressed, &sent) {
+                    // The rule this run created is found by its marker for
+                    // the rest of the run.
+                    (None, Ok(Sent::Done(done))) => {
+                        if let (Some(id), Some(lookup)) = (&done.remote_id, &lookup) {
+                            lookup.created(id).await;
+                        }
+                    }
+                    // A rule the run deleted, or found gone, is never found
+                    // again in the run (a delete then a create of the same
+                    // rule on one SDK connection).
+                    (Some(id), Ok(Sent::Gone(_))) => forget(&slot, id).await,
+                    (Some(id), Ok(Sent::Done(_))) if request.operation == Operation::Delete => {
+                        forget(&slot, id).await;
+                    }
+                    _ => {}
                 }
                 sent
             };
             adopt::deploy(&CODES, request, find, apply).await
         })
+    }
+}
+
+/// Drops the rule *id* from the tenant's kept listing in *slot*: the run
+/// deleted it, or found it gone, so a later lookup in the run must not find
+/// it there. Nothing happens when the tenant has not been listed.
+async fn forget(slot: &MarkedSlot, id: &str) {
+    let mut held = slot.lock().await;
+    if let Some(Ok(listing)) = held.as_mut()
+        && listing.iter().any(|marked| marked.id == id)
+    {
+        std::sync::Arc::make_mut(listing).retain(|marked| marked.id != id);
     }
 }
 
