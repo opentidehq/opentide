@@ -6,7 +6,8 @@ port (printed on the first line of stdout) and routes the EU-1 cloud,
 the Python client makes, with the bodies the Python tests stand in with
 (``tests/test_platforms/test_query_runners.py``,
 ``tests/test_platforms/test_crowdstrike_client.py``): the OAuth2 token, the
-correlation rules API (its read of a rule by id, the one a deploy makes before
+correlation rules API (its listing of the rule ids, the one a deploy makes
+before it creates a rule, and its read of a rule by id, the one it makes before
 it updates a rule) and the Next-Gen SIEM query jobs. Standard library only;
 deterministic answers.
 """
@@ -21,6 +22,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 RULES_PATH = "/correlation-rules/entities/rules/v1"
+RULE_IDS_PATH = "/correlation-rules/queries/rules/v1"
 JOBS_PREFIX = "/humio/api/v1/repositories/"
 META = {"query_time": 0.012, "trace_id": "00000000-0000-4000-8000-0000000000aa"}
 
@@ -184,6 +186,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parts = urlsplit(self.path)
         if not self._authorised():
+            return
+        if parts.path == RULE_IDS_PATH:
+            # The listing of the rule ids a deploy reads before it creates a
+            # rule, to adopt one that carries the rule's marker (#4233): the
+            # stand-in holds no rule.
+            pagination = {"offset": 0, "limit": 100, "total": 0}
+            self._answer(
+                200,
+                {"meta": {**META, "pagination": pagination}, "resources": [], "errors": []},
+            )
             return
         if parts.path == RULES_PATH:
             # A read of the rules by id, as a deploy reads a rule before it

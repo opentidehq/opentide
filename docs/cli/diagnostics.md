@@ -103,6 +103,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`cql_unnamed_argument`](#cql_unnamed_argument) | A CQL function gets an argument without a name that it cannot take: a second one, or one when every parameter needs its name. |
 | [`credential_unset`](#credential_unset) | A tenant's setup names an environment variable that is not set, so the command stopped before it called the tenant. |
 | [`credentials`](#credentials) | Per configured tenant, whether every `$VARIABLE` its setup names is set. |
+| [`crowdstrike_rule_adopted`](#crowdstrike_rule_adopted) | A CrowdStrike correlation rule that carries the rule's opentide marker was found and adopted: its id is recorded. |
+| [`crowdstrike_rule_duplicated`](#crowdstrike_rule_duplicated) | Several CrowdStrike rules carry the rule's opentide marker, so deploy cannot tell which one is the rule. |
+| [`crowdstrike_rule_lookup_failed`](#crowdstrike_rule_lookup_failed) | The tenant's CrowdStrike rules could not be looked up by the rule's opentide marker, so nothing was written. |
 | [`crowdstrike_unsupported`](#crowdstrike_unsupported) | Retired in engine 0.12.0; CrowdStrike queries are now checked as CQL: see the `cql_*` codes. |
 | [`cve_lookup_unavailable`](#cve_lookup_unavailable) | A threat lists CVE identifiers, but Vulnerability-Lookup could not be reached to check them. |
 | [`datadog_calculated_field`](#datadog_calculated_field) | A Datadog calculated field is set on a rule with no `schedule`, has no `name` or `expression`, or shares its name with another. |
@@ -249,7 +252,10 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exabeam_request_rejected`](#exabeam_request_rejected) | Exabeam refused the rule with HTTP 400. |
 | [`exabeam_reserved_alias`](#exabeam_reserved_alias) | An Exabeam AS name is one of the Search guide's reserved words. |
 | [`exabeam_rgx_extract_limit`](#exabeam_rgx_extract_limit) | An Exabeam query has more than three RGX_EXTRACT calls. |
+| [`exabeam_rule_adopted`](#exabeam_rule_adopted) | An Exabeam rule with no recorded id was found on the tenant by its `opentide:` marker, and adopted: its id is recorded. |
 | [`exabeam_rule_auto_disabled`](#exabeam_rule_auto_disabled) | Exabeam has stopped the rule on its own. |
+| [`exabeam_rule_duplicated`](#exabeam_rule_duplicated) | More than one rule of the tenant carries a rule's `opentide:` marker: deploy cannot tell which one is the rule, and writes nothing. |
+| [`exabeam_rule_lookup_failed`](#exabeam_rule_lookup_failed) | Listing the tenant's rules to find an Exabeam rule by its `opentide:` marker failed, so nothing was created. |
 | [`exabeam_rule_missing`](#exabeam_rule_missing) | A rule to disable or delete was already gone from Exabeam, so its id was removed. |
 | [`exabeam_rule_recreated`](#exabeam_rule_recreated) | The recorded Exabeam rule was gone, so deploy created it again. |
 | [`exabeam_schedule`](#exabeam_schedule) | A `schedule` recurrence is not one Exabeam takes. |
@@ -2474,6 +2480,80 @@ Reported by `opentide doctor`. Warns when a variable is unset or empty, with `su
 ### How to fix
 
 Set the variables it names in the environment the deploy runs in (a CI secret, or a `.env` file you load). Never write the value into the TOML.
+
+## crowdstrike_rule_adopted
+
+A CrowdStrike correlation rule that carries the rule's opentide marker was found and adopted: its id is recorded.
+
+Severity: warning. Logged by `opentide deploy` on a `crowdstrike` block (crowdstrike-1.0); its `--json` row has `adopted: true` when the rule had no recorded id. Deploy ends every correlation rule's description with the line `opentide: <uuid>`.
+
+Deploy looks the rule up by that line, compared exactly, in two cases:
+
+- before it creates a rule with no id for the tenant in `.opentide/states/deployment/` (a pull request's staging job, whose state is never committed, among others);
+- when the recorded rule is gone.
+
+To look, it lists the tenant's correlation rules: the rule ids, 100 at a time (`GET queries/rules/v1`), then the rules themselves (`GET entities/rules/v1`). The marker must be the description's last non-empty line. A rule whose id is bound to another rule in deployment state never counts. Exactly one other rule held the marker, so deploy updated it (or disabled or deleted it, as the status says) instead of creating another, and recorded its id as a create's. The listing is read once per tenant per run.
+
+A rule deployed by an earlier release has no marker line until its next update writes one, so a copy such a release left without an id is not found. Neither is a rule whose marker line was removed or edited in the console.
+
+### Example
+
+```text illustrative
+crowdstrike_rule_adopted: rule_id 0a1b2c3d4e5f40718293a4b5c6d7e8f1
+```
+
+### How to fix
+
+Nothing to fix. Commit the updated deployment state where the run keeps it.
+
+## crowdstrike_rule_duplicated
+
+Several CrowdStrike rules carry the rule's opentide marker, so deploy cannot tell which one is the rule.
+
+Severity: error. Reported by `opentide deploy` on a `crowdstrike` block (crowdstrike-1.0). Deploy looked the rule up by its `opentide: <uuid>` description line (a rule with no recorded id, or a recorded rule that is gone) and more than one of the tenant's correlation rules held it. Nothing was written; the error's `ids` field lists them.
+
+### Example
+
+```text illustrative
+crowdstrike_rule_duplicated: 2 CrowdStrike rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000051: 0a1b2c3d4e5f40718293a4b5c6d7e8f1, 0a1b2c3d4e5f40718293a4b5c6d7e8f2. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In the Falcon console, delete every rule the message names but one, or all of them, and deploy again.
+
+## crowdstrike_rule_lookup_failed
+
+The tenant's CrowdStrike rules could not be looked up by the rule's opentide marker, so nothing was written.
+
+Severity: error. Reported by `opentide deploy` on a `crowdstrike` block (crowdstrike-1.0).
+
+Deploy lists the tenant's correlation rules: the rule ids, 100 at a time (`GET queries/rules/v1`), then the rules themselves (`GET entities/rules/v1`) to find the one whose description ends with `opentide: <uuid>`. It does so before it creates a rule with no recorded id, and when the recorded rule is gone. The listing failed, for one of these reasons:
+
+- CrowdStrike answered a request with a status other than 2xx;
+- an answer could not be read (no `resources` list, or a rule with no `rule_id`);
+- a read of the rules lacked an id that was asked for;
+- the listing named no `meta.pagination.total`, or a negative one;
+- a page of ids ended short of that total;
+- the listing was not at its end after 100 pages.
+
+The same code is reported when:
+
+- the adoption's rule id is not a UUID: it "is not a UUID, so no marker can name it";
+- the ids other rules bind on the tenant are not known, so a rule carrying the marker could be another rule's;
+- a rule found by its marker answered not found when the request was sent to it.
+
+Deploy never creates a rule it could not look up, so a copy is never doubled. Credentials the tenant refuses (the sign-in, or a `401` for a new token too) stop the tenant instead (`authentication_failed`), as does a tenant that does not answer (`tenant_unreachable`, `tenant_timeout`). A listing that failed is not kept: the tenant's next rule lists again.
+
+### Example
+
+```text illustrative
+crowdstrike_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000000000051 by its opentide marker failed, so nothing was written: the CrowdStrike correlation rules of tenant "falcon-eu" could not be listed (Was not able to list rules (listing the correlation rule ids) against tenant falcon-eu - Error Code 500)
+```
+
+### How to fix
+
+Run the deploy again. If it keeps failing, check that the API client may read correlation rules.
 
 ## crowdstrike_unsupported
 
@@ -5036,6 +5116,22 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Exabeam Query Language reference](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html) describes the syntax and the commands the engine checks against.
 
+## exabeam_rule_adopted
+
+An Exabeam rule with no recorded id was found on the tenant by its `opentide:` marker, and adopted: its id is recorded.
+
+Severity: warning, logged only: it does not raise the warnings exit code. Reported by `opentide deploy` on an `exabeam` block (`platform::exabeam::1.0`), in every run, when deployment state (and, in a pull or merge request run, the inflight id record) holds no id for the rule on the tenant. Before creating anything, deploy lists the tenant's rules (`GET /correlation-rules/v2/rules`, unfiltered, one listing per tenant per run) and looks for the rule whose `description` ends with the line `opentide: <uuid>` with the rule's uuid (the last non-empty line, exact case). Exactly one rule held it, so deploy took that rule as the rule's: it was updated (or disabled, or deleted, as the strategy says) by its id, with no name check, and its id recorded as a create's. A staging run of a pull request whose recorded id was lost (a fork, a rerun before the record was published) therefore updates the rule it created before instead of creating a second one. A recorded rule whose `PUT` answers `404` is looked up the same way before it is created again.
+
+### Example
+
+```text illustrative
+exabeam_rule_adopted rule_id=016dbc1d-a727-43df-a143-9546dcc81a5a
+```
+
+### How to fix
+
+Nothing to fix. If the rule found is not this rule's (someone copied the marker line onto another rule), remove the line `opentide: <uuid>` from that rule's description in the Exabeam console, forget its id in `.opentide/states/deployment/<uuid>.json`, and deploy again.
+
 ## exabeam_rule_auto_disabled
 
 Exabeam has stopped the rule on its own.
@@ -5051,6 +5147,38 @@ exabeam_rule_auto_disabled: Exabeam stopped rule 016dbc1d-a727-43df-a143-9546dcc
 ### How to fix
 
 Narrow the query or raise the threshold, check the context tables it reads, then re-enable the rule in the console.
+
+## exabeam_rule_duplicated
+
+More than one rule of the tenant carries a rule's `opentide:` marker: deploy cannot tell which one is the rule, and writes nothing.
+
+Severity: error. Reported by `opentide deploy` on an `exabeam` block (`platform::exabeam::1.0`) for a rule with no recorded id on the tenant, or a recorded rule whose `PUT` answered `404`. The tenant's rule listing (`GET /correlation-rules/v2/rules`, unfiltered) held several rules whose `description` ends with the line `opentide: <uuid>` with the rule's uuid (the lookup that `exabeam_rule_adopted` reports when it finds one). Deploy records none, and sends nothing: the rule fails, naming every id.
+
+### Example
+
+```text illustrative
+exabeam_rule_duplicated: 2 Exabeam rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000071: 7a1b2c3d-0000-4000-8000-00000000000a, 7a1b2c3d-0000-4000-8000-00000000000b. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In the Exabeam console, delete every rule the message names but one and deploy again: deploy adopts the one left and records its id. Or delete them all and deploy again.
+
+## exabeam_rule_lookup_failed
+
+Listing the tenant's rules to find an Exabeam rule by its `opentide:` marker failed, so nothing was created.
+
+Severity: error. Reported by `opentide deploy` on an `exabeam` block (`platform::exabeam::1.0`) for a rule with no recorded id on the tenant, or a recorded rule whose `PUT` answered `404`. Deploy looks the rule up by the last line of its `description` (`opentide: <uuid>`) before it creates it (`exabeam_rule_adopted`), in the unfiltered `GET /correlation-rules/v2/rules`. The listing was refused (a non-2xx answer other than a refused key), answered something that is not a list of rules, held rules and no `description` to read a marker from, carried a paging member (a next token or link), or counted (`total`, `count`) a number of rules other than the ones it listed. Deploy never reads such a listing as "no rule holds the marker", so the rule fails and nothing is written: a create then could make a second copy of a rule an earlier run made.
+
+### Example
+
+```text illustrative
+exabeam_rule_lookup_failed: listing the tenant's rules to find the rule with the opentide marker of rule 00000000-0000-4000-8003-000000000071 failed, so it is not known whether Exabeam already holds it; nothing was created: GET /correlation-rules/v2/rules: HTTP 500
+```
+
+### How to fix
+
+Read the listing's error at the end of the message. Check that the API key can read correlation rules, and that the tenant's rules carry a description. Once the listing answers whole, deploy again.
 
 ## exabeam_rule_missing
 
@@ -5072,7 +5200,7 @@ Commit the updated deployment state. Nothing else is needed: the rule is not on 
 
 The recorded Exabeam rule was gone, so deploy created it again.
 
-Severity: warning. Reported by `opentide deploy` on an `exabeam` block (exabeam-1.0). The `PUT` answered `404`: someone deleted the rule in the console. Deploy creates it again (after the name check) and replaces the id in `.opentide/states/deployment/`.
+Severity: warning. Reported by `opentide deploy` on an `exabeam` block (exabeam-1.0). The `PUT` answered `404`: someone deleted the rule in the console. Deploy first looks the rule up by its `opentide:` marker (`exabeam_rule_adopted` when one rule holds it, and its id replaces the stale one); finding none, it creates the rule again (after the name check) and replaces the id in `.opentide/states/deployment/`.
 
 ### Example
 

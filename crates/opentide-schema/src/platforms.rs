@@ -523,7 +523,7 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "Crowdstrike Falcon Correlation Rules",
             config_class: "CrowdstrikeConfig",
             external_id: ExternalId::Text { pattern: None },
-            adopts_by_marker: false,
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: false,
             live_check: false,
@@ -660,7 +660,10 @@ pub exec const PLATFORMS: &[Platform]
                     },
                 ),
             },
-            adopts_by_marker: false,
+            // The last non-empty line of the rule's description, `opentide: <uuid>`,
+            // found in the tenant's unfiltered rule listing (exabeam-1.0 1.3,
+            // "Pull-request staging").
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: true,
             live_check: true,
@@ -1386,7 +1389,14 @@ mod tests {
         // Each connector's pull request adds its own platform here (#4228).
         assert_eq!(
             super::ids_where(|platform| platform.adopts_by_marker),
-            ["sentinel_one", "bitdefender", "google_secops", "datadog"]
+            [
+                "sentinel_one",
+                "crowdstrike",
+                "bitdefender",
+                "exabeam",
+                "google_secops",
+                "datadog"
+            ]
         );
         for platform in super::PLATFORMS {
             assert_eq!(
