@@ -239,11 +239,11 @@ impl Lookup<'_> {
         let listing = match held.as_ref() {
             Some(listing) => listing.clone(),
             None => {
-                let listing = match platform.list_marked(cx).await {
+                let listing = match platform.marked_in(cx).await {
                     Ok(listing) => Ok(std::sync::Arc::new(listing)),
                     Err(error) => {
                         let reason = error.to_string();
-                        let failed = DeployError::from(error);
+                        let failed = error.into_deploy(tenant);
                         if failed.scope == DeployScope::Tenant {
                             return Err(failed);
                         }
@@ -1687,11 +1687,34 @@ impl SentinelOne {
     /// page that leaves the distinct rules read short of the largest
     /// `pagination.totalItems` a page gave.
     pub async fn list_marked(&self, cx: TenantContext<'_>) -> Result<Vec<Marked>, ConnectorError> {
+        let tenant = &cx.tenant.label.tenant;
+        self.marked_in(cx).await.map_err(|error| match error {
+            SentinelOneError::Connector(error) => error,
+            SentinelOneError::Unauthorized { .. } => ConnectorError::authentication(
+                PLATFORM,
+                tenant,
+                Some(401),
+                format!("SentinelOne refused the listing of the STAR rules on {tenant} (HTTP 401)"),
+            ),
+            other => ConnectorError::refused(PLATFORM, tenant, None, other.to_string(), None),
+        })
+    }
+
+    /// [`SentinelOne::list_marked`], a key the console refuses (401) as
+    /// [`SentinelOneError::Unauthorized`] with the console's answer, so a
+    /// deploy reports it `sentinel_one_unauthorized` as a write's 401 is.
+    ///
+    /// A rule deleted while the listing pages makes the pages count fewer
+    /// rules than the largest `totalItems` read, so the lookup fails rather
+    /// than reading the listing as whole: safe, nothing is written.
+    async fn marked_in(&self, cx: TenantContext<'_>) -> Result<Vec<Marked>, SentinelOneError> {
         let setup = setup(cx)?;
         let scope_id = scope_of(&setup).1.to_owned();
         let tenant = &cx.tenant.label.tenant;
         let failed = |status: Option<u16>, message: String, detail: Option<String>| {
-            ConnectorError::refused(PLATFORM, tenant, status, message, detail)
+            SentinelOneError::from(ConnectorError::refused(
+                PLATFORM, tenant, status, message, detail,
+            ))
         };
         let mut marked = Vec::new();
         let mut listed = std::collections::BTreeSet::new();
@@ -1709,12 +1732,7 @@ impl SentinelOne {
                     answer.status
                 );
                 if answer.status == 401 {
-                    return Err(ConnectorError::authentication(
-                        PLATFORM,
-                        tenant,
-                        Some(answer.status),
-                        message,
-                    ));
+                    return Err(http_error(&answer));
                 }
                 return Err(failed(
                     Some(answer.status),

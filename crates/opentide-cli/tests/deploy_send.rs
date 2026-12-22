@@ -7027,9 +7027,10 @@ fn elastic_stops_a_tenant_refusing_the_key() {
 }
 
 /// A SentinelOne tenant that refuses the key (401) on its first request, the
-/// listing of its rules that looks a rule up by its marker (#4233), fails
-/// before any rule was sent: each rule is not attempted, and nothing more is
-/// sent to it (#1701).
+/// listing of its rules that looks a rule up by its marker (#4233), fails as
+/// the SDK's `sentinel_one_unauthorized` (tenant scope) says, before any rule
+/// was sent: each rule is not attempted, and nothing more is sent to it
+/// (#1701).
 #[test]
 fn sentinel_one_stops_a_tenant_refusing_the_key() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -7089,8 +7090,8 @@ fn sentinel_one_stops_a_tenant_refusing_the_key() {
         &sent,
         "sentinel_one",
         "lab",
-        "sentinel_one tenant 'lab': SentinelOne refused the listing of the STAR rules on lab \
-         (HTTP 401)",
+        "sentinel_one_unauthorized: could not adopt the rule on tenant 'lab': SentinelOne \
+         refused the API token (HTTP 401): {\"errors\":[{\"title\":\"Unauthorized\"}]}",
     );
 }
 

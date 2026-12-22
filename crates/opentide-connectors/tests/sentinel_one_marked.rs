@@ -493,3 +493,37 @@ fn one_marked_rule_is_one_id() {
     let listed = list(&api, "77").unwrap();
     assert_eq!(ids_marked(&listed, OURS), vec!["1"]);
 }
+
+/// Two pages with `totalItems` on the first alone: a rule of another site,
+/// and one id listed on both pages. The total counts the distinct ids read
+/// before the scope filter, and the largest total a page gave: three ids
+/// against a total of 3 is the whole listing; against 4, it is short.
+#[test]
+fn the_total_counts_every_distinct_id_read_and_the_largest_total() {
+    let other_site =
+        json!({"id":"2","siteId":"78","accountId":"4242","description":null}).to_string();
+    let pages = |total: u64| {
+        let first = format!(
+            r#"{{"data":[{},{}],"errors":[],"pagination":{{"nextCursor":"c2","totalItems":{total}}}}}"#,
+            rule("1", Some(&format!("opentide: {OURS}"))),
+            other_site,
+        );
+        let second = page(
+            &[
+                rule("1", Some(&format!("opentide: {OURS}"))),
+                rule("3", None),
+            ],
+            None,
+        );
+        console(&first, &[("c2", ok(&second))])
+    };
+    let listed = list(&pages(3), "77").unwrap();
+    assert_eq!(ids_marked(&listed, OURS), vec!["1"]);
+    let ConnectorError::Refused { message, .. } = list(&pages(4), "77").unwrap_err() else {
+        panic!("a short listing is refused");
+    };
+    assert!(
+        message.contains("ended after 3 rules of the 4"),
+        "{message}"
+    );
+}

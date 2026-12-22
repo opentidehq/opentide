@@ -573,8 +573,11 @@ fn a_listing_the_token_is_refused_for_stops_the_tenant_and_is_not_kept() {
     let run = Run::new();
     run.console.state().list_status = Some(401);
     let error = run.send(&adoption(Operation::Create)).unwrap_err();
+    // A write's 401 and the listing's report the same code, with the
+    // console's answer (#4233).
     assert_eq!(error.scope, DeployScope::Tenant);
-    assert_eq!(error.failure.code, "authentication_failed");
+    assert_eq!(error.failure.code, "sentinel_one_unauthorized");
+    assert_eq!(error.failure.status, Some(401));
     assert!(error.refused_credential());
     assert!(!error.to_string().contains(TOKEN));
     assert_eq!(calls(&run), strings(&["LIST"]));
@@ -790,7 +793,7 @@ fn a_lost_recorded_rule_whose_listing_fails_fails_the_rule() {
         .send(&recorded(STALE, Operation::Update))
         .unwrap_err();
     assert_eq!(error.scope, DeployScope::Tenant);
-    assert_eq!(error.failure.code, "authentication_failed");
+    assert_eq!(error.failure.code, "sentinel_one_unauthorized");
 }
 
 #[test]

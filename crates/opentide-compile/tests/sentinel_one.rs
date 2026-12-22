@@ -177,6 +177,20 @@ fn an_already_marked_description_is_not_marked_twice() {
     assert_eq!(description(&body), format!("Own text\n\n{other}\n{MARKER}"));
 }
 
+/// A description with Windows line breaks (CRLF) is marked after its last
+/// line, its own breaks kept; one that already ends in the marker line
+/// before a CRLF is sent as it is, the marker once.
+#[test]
+fn a_crlf_description_is_marked_once() {
+    let block = format!("{SINGLE}    details:\n      description: \"Own text\\r\\nmore\\r\\n\"\n");
+    let body = compiled(&rule("", &block), SITE).unwrap();
+    assert_eq!(description(&body), format!("Own text\r\nmore\n{MARKER}"));
+    let block =
+        format!("{SINGLE}    details:\n      description: \"Own text\\r\\n{MARKER}\\r\\n\"\n");
+    let body = compiled(&rule("", &block), SITE).unwrap();
+    assert_eq!(description(&body), format!("Own text\r\n{MARKER}"));
+}
+
 /// opentide#3599: SentinelOne's `PostRuleSchema` (Management Console API
 /// reference, github.com/Sentinel-One/ai-siem
 /// `mgmt-console-api/references/tags/Custom_Detection_Rule.md`) names the
