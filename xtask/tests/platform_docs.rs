@@ -883,6 +883,8 @@ fn every_registry_platform_has_prose_names() {
             assert_eq!(platform_named(name), Some(p.id), "{name}");
         }
     }
+}
+
 /// The platforms of `rows` that refuse a pull-request create: those that keep
 /// a vendor id (an [`ExternalId`] other than [`ExternalId::None`]) and do not
 /// adopt a rule by its opentide marker, so a staging run cannot find again a
@@ -891,6 +893,21 @@ fn refusing_pull_request_creates(rows: &[Platform]) -> Vec<&'static str> {
     rows.iter()
         .filter(|p| p.external_id != ExternalId::None && !p.adopts_by_marker)
         .map(|p| p.id)
+        .collect()
+}
+
+/// What is wrong with each name-keyed state in `states` (a description and
+/// whether it adopts by name): one that does not adopt refuses a pull-request
+/// create (`deployment_state_unpersisted`).
+fn name_keyed_refusals(states: &[(&str, bool)]) -> Vec<String> {
+    states
+        .iter()
+        .filter(|(_, adopts)| !adopts)
+        .map(|(what, _)| {
+            format!(
+                "{what}: not adopted by name, so a pull request's staging deploy refuses its creates (#4229)"
+            )
+        })
         .collect()
 }
 
@@ -905,6 +922,16 @@ fn every_platform_deploys_to_staging_from_a_pull_request() {
                 "`{id}` keeps vendor ids but does not adopt by marker (`adopts_by_marker: false`), so a pull request's staging deploy refuses its creates: every platform stages from pull requests (AGENTS.md, Definition of done item 7; #4229; specifications' deployment-state, Pull-request staging)"
             )
         })
+        .chain(name_keyed_refusals(&[
+            (
+                "Sysdig's Falco macros and lists (`SYSDIG_FALCO_ADOPTS_BY_NAME`)",
+                opentide_schema::platforms::SYSDIG_FALCO_ADOPTS_BY_NAME,
+            ),
+            (
+                "Splunk's search macros (`SPLUNK_MACROS_ADOPTS_BY_NAME`)",
+                opentide_schema::platforms::SPLUNK_MACROS_ADOPTS_BY_NAME,
+            ),
+        ]))
         .collect();
     assert!(
         wrong.is_empty(),
@@ -935,4 +962,17 @@ fn a_platform_refuses_pull_request_creates_only_when_it_keeps_ids_and_does_not_a
         vec!["int_refusing", "text_refusing"]
     );
     assert!(refusing_pull_request_creates(&[]).is_empty());
+}
+
+#[test]
+fn a_name_keyed_state_refuses_pull_request_creates_only_when_it_does_not_adopt() {
+    assert!(name_keyed_refusals(&[("A", true), ("B", true)]).is_empty());
+    assert_eq!(
+        name_keyed_refusals(&[("A", true), ("B", false)]),
+        vec![
+            "B: not adopted by name, so a pull request's staging deploy refuses its creates (#4229)"
+                .to_owned()
+        ]
+    );
+    assert!(name_keyed_refusals(&[]).is_empty());
 }
