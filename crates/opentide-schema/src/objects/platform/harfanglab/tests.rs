@@ -107,6 +107,117 @@ fn garde_and_the_rule_name_check_hold_a_block_built_in_memory() {
     assert_eq!(super::rule_name("Condition", None), None);
 }
 
+/// The messages the conversion reports on a `sigma` block whose `logsource` is `logsource`.
+fn logsource_messages(logsource: &str) -> (Option<HarfangLabSigma>, Vec<String>) {
+    let yaml = format!(
+        "logsource:\n{logsource}selections:\n  - name: s\n    field: EventID\n    value: 4625\ncondition: s\n"
+    );
+    let document = crate::node::load(&yaml).unwrap();
+    let mut cx = Context::new();
+    let built = HarfangLabSigma::from_node(document.root_node().unwrap(), &mut cx);
+    (
+        built,
+        cx.into_errors()
+            .into_iter()
+            .map(|error| error.message)
+            .collect(),
+    )
+}
+
+/// A log source names a `category`, a `service`, or both (harfanglab-1.0 1.13, #4205), and
+/// the model keeps each as written; neither, or an empty `service`, is refused in the conversion
+/// and in garde alike, the empty one with `harfanglab_sigma_empty`.
+#[test]
+fn a_logsource_takes_a_service_with_or_without_a_category() {
+    for (logsource, category, service) in [
+        (
+            "  product: windows\n  service: security\n",
+            None,
+            Some("security"),
+        ),
+        (
+            "  category: process_creation\n  product: windows\n  service: sysmon\n",
+            Some("process_creation"),
+            Some("sysmon"),
+        ),
+        (
+            "  category: process_creation\n  product: windows\n",
+            Some("process_creation"),
+            None,
+        ),
+        // A `null` key (empty, `~`, `null`) is unset, as one left out is.
+        (
+            "  category:\n  product: windows\n  service: security\n",
+            None,
+            Some("security"),
+        ),
+        (
+            "  category: ~\n  product: windows\n  service: security\n",
+            None,
+            Some("security"),
+        ),
+        (
+            "  category: process_creation\n  product: windows\n  service: null\n",
+            Some("process_creation"),
+            None,
+        ),
+    ] {
+        let (built, errors) = logsource_messages(logsource);
+        assert!(errors.is_empty(), "{logsource}: {errors:?}");
+        let built = built.unwrap();
+        assert_eq!(built.logsource.category.as_deref(), category, "{logsource}");
+        assert_eq!(built.logsource.service.as_deref(), service, "{logsource}");
+        assert_eq!(built.logsource.product, "windows");
+        assert!(built.validate_with(&Pins::default()).is_ok(), "{logsource}");
+        assert!(
+            built.logsource.validate_with(&Pins::default()).is_ok(),
+            "{logsource}"
+        );
+        assert_eq!(super::logsource_problem(&built.logsource), None);
+    }
+    let neither = "a Sigma logsource sets category, service, or both";
+    let empty = "HarfangLabSigmaLogSource validation failed with code(s): harfanglab_sigma_empty \
+                 (logsource.service is empty: name the Windows event log, or remove the key)";
+    for (logsource, message) in [
+        ("  product: windows\n", neither),
+        ("  product: windows\n  service: ''\n", empty),
+        (
+            "  category: process_creation\n  product: windows\n  service: \"\"\n",
+            empty,
+        ),
+    ] {
+        let (built, errors) = logsource_messages(logsource);
+        assert!(built.is_none(), "{logsource}");
+        assert_eq!(errors, [message], "{logsource}");
+    }
+    // garde holds a log source built in memory to the same rule.
+    let source = |category: Option<&str>, service: Option<&str>| super::HarfangLabSigmaLogSource {
+        category: category.map(str::to_owned),
+        product: "windows".to_owned(),
+        service: service.map(str::to_owned),
+    };
+    let garde = |value: &super::HarfangLabSigmaLogSource| {
+        value
+            .validate_with(&Pins::default())
+            .map_err(|report| report.to_string())
+    };
+    assert!(garde(&source(None, Some("system"))).is_ok());
+    assert!(garde(&source(Some("process_creation"), None)).is_ok());
+    assert!(garde(&source(None, None)).unwrap_err().contains(neither));
+    assert!(
+        garde(&source(None, Some("")))
+            .unwrap_err()
+            .contains(super::SIGMA_EMPTY)
+    );
+    assert!(
+        garde(&source(Some("c"), Some("")))
+            .unwrap_err()
+            .contains(super::SIGMA_EMPTY)
+    );
+    // A blank service is not empty: which services HarfangLab knows is the dialect's warning.
+    assert_eq!(super::logsource_problem(&source(None, Some(" "))), None);
+}
+
 /// A block with `sigma`, built in memory.
 fn sigma_config() -> super::HarfangLabConfig {
     serde_json::from_value(serde_json::json!({
