@@ -4387,6 +4387,53 @@ mod tests {
         assert_eq!(state_id(&fs, root, uuid, "crowdstrike", "t"), None);
     }
 
+    /// A tenant key that is blank or padded makes the shard unusable.
+    #[test]
+    fn a_blank_or_padded_tenant_key_makes_the_state_unusable() {
+        let fs = opentide_workspace::MemoryFs::new();
+        let uuid = "0000000a-0000-4000-8000-00000000000d";
+        let path = format!("/ws/.opentide/states/deployment/{uuid}.json");
+        let shard = |tenants: &str| {
+            format!(
+                "{{\"schema\": \"deployment.state::1.0\", \"object_uuid\": \"{uuid}\", \
+                 \"platforms\": {{\"crowdstrike\": {tenants}}}}}"
+            )
+        };
+        let root = Path::new("/ws");
+        fs.write(&path, shard(r#"{"t": "42", "u": "43"}"#));
+        let ids = state_ids(&fs, root, uuid).unwrap();
+        assert_eq!(ids.len(), 1);
+        let tenants: Vec<(&str, &str)> = ids["crowdstrike"]
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(tenants, [("t", "42"), ("u", "43")]);
+        for tenants in [r#"{"t": "42", " u": "43"}"#, r#"{"t": "42", "": "43"}"#] {
+            fs.write(&path, shard(tenants));
+            assert_eq!(state_ids(&fs, root, uuid), None, "{tenants}");
+        }
+    }
+
+    /// Each legacy vendor-id key of a block is found, and no other key.
+    #[test]
+    fn the_legacy_keys_are_rule_id_its_bundle_and_its_namespaced_forms() {
+        let rule = json(
+            "configurations:\n  sentinel:\n    rule_id: a\n    rule_id_bundle: b\n    \
+             rule_id::lab: c\n    rule_ids: d\n    name: e\n  splunk: 3\n",
+        );
+        let keys = legacy_keys(&rule);
+        let found: Vec<(&str, &str)> = keys.iter().map(|(p, k)| (p.as_str(), k.as_str())).collect();
+        assert_eq!(
+            found,
+            [
+                ("sentinel", "rule_id"),
+                ("sentinel", "rule_id_bundle"),
+                ("sentinel", "rule_id::lab")
+            ]
+        );
+        assert!(legacy_keys(&json("name: x\n")).is_empty());
+    }
+
     /// A Sysdig binding is the object deploy writes: its rule id is the one
     /// the plan reads; a bare id makes the shard unusable (#3448).
     #[test]

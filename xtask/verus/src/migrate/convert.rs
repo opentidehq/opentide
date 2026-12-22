@@ -485,7 +485,9 @@ impl<'a> Converter<'a> {
         if !matches!(c.mode, FnMode::Default) || !matches!(c.publish, Publish::Default) {
             return ghost("a spec const");
         }
-        if c.ensures.is_some() || c.block.is_some() || c.expr.is_none() || c.defaultness.is_some() {
+        // The parser gives a const with an `ensures` a block and no `= value`,
+        // and every other const a value and no block.
+        if c.ensures.is_some() || c.defaultness.is_some() {
             return unhandled("an associated const with an `ensures` or no value");
         }
         if c.attrs
