@@ -1393,3 +1393,32 @@ fn constant_folding_gives_each_operators_value() {
         );
     }
 }
+
+/// A field two or more levels after an index is the member it names (#4283):
+/// yara-x-parser nests the access that follows an index, which read as bare
+/// identifiers, `yara_undefined_identifier`.
+#[test]
+fn fields_after_an_index_are_members_at_any_depth() {
+    let rule = |condition: &str| format!("import \"pe\"\nrule a {{ condition: {condition} }}");
+    for condition in [
+        "pe.signatures[0].signer_info.program_name == \"x\"",
+        "pe.signatures[0].signer_info.digest_alg == \"sha256\"",
+        "pe.signatures[0].certificates[0].issuer == \"x\"",
+        "pe.signatures[0].signer_info.chain[0].subject contains \"x\"",
+        "for any s in pe.signatures : ( s.signer_info.program_name == \"x\" )",
+    ] {
+        assert_eq!(codes(&rule(condition), &raw()), [], "{condition}");
+    }
+    // Still checked: the member exists, and has its type.
+    assert_eq!(
+        codes(&rule("pe.signatures[0].signer_info.no_such == 1"), &raw()),
+        [("yara_unknown_module_member".to_string(), E)]
+    );
+    assert_eq!(
+        codes(
+            &rule("pe.signatures[0].signer_info.program_name == 1"),
+            &raw()
+        ),
+        [("yara_type".to_string(), E)]
+    );
+}

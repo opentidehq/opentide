@@ -1244,6 +1244,44 @@ impl<'a> Checker<'a> {
         Ty::Int
     }
 
+    /// One part of a field access, on the value `ty` the parts before it
+    /// reached: a field, a call, an indexed field, or the access that follows
+    /// an index, which yara-x-parser nests (`pe.s[0].a.b` is `pe`, `s[0]` and
+    /// the access `a.b`, #4283).
+    fn field_step(&mut self, ty: Ty, operand: &Expr<'_>) -> Ty {
+        match operand {
+            Expr::Ident(ident) => self.member(ty, ident.name, span(&ident.span())),
+            // `pe.signatures[0].valid_on(0)`: the call is on the
+            // value the access has reached.
+            Expr::FuncCall(call) if call.object.is_none() => {
+                self.call_on(Some(ty), call, span(&call.span()))
+            }
+            // `chain[0]` after `signer_info.`: the indexed field may itself be
+            // an access of the parts before it.
+            Expr::Lookup(lookup) => match &lookup.primary {
+                Expr::Ident(_) | Expr::FieldAccess(_) => {
+                    let base = self.field_step(ty, &lookup.primary);
+                    self.index(
+                        base,
+                        &lookup.index,
+                        self.written_between(&lookup.primary, &lookup.index),
+                    )
+                }
+                other => {
+                    self.expr(other);
+                    Ty::Unknown
+                }
+            },
+            Expr::FieldAccess(inner) => inner
+                .operands()
+                .fold(ty, |reached, part| self.field_step(reached, part)),
+            other => {
+                self.expr(other);
+                Ty::Unknown
+            }
+        }
+    }
+
     /// A dotted access: a module's member, an index or a call on it.
     fn field_access(
         &mut self,
@@ -1257,36 +1295,11 @@ impl<'a> Checker<'a> {
             None => Ty::Unknown,
         };
         for operand in operands {
-            ty = match operand {
-                Expr::Ident(ident) => self.member(ty, ident.name, span(&ident.span())),
-                // `pe.signatures[0].valid_on(0)`: the call is on the
-                // value the access has reached.
-                Expr::FuncCall(call) if call.object.is_none() => {
-                    self.call_on(Some(ty), call, span(&call.span()))
-                }
-                Expr::Lookup(lookup) => match &lookup.primary {
-                    Expr::Ident(ident) => {
-                        let base = self.member(ty, ident.name, span(&ident.span()));
-                        self.index(
-                            base,
-                            &lookup.index,
-                            self.written_between(&lookup.primary, &lookup.index),
-                        )
-                    }
-                    other => {
-                        self.expr(other);
-                        Ty::Unknown
-                    }
-                },
-                other => {
-                    self.expr(other);
-                    Ty::Unknown
-                }
-            };
+            ty = self.field_step(ty, operand);
         }
         // The access is what its last part is: a field or a call
         // YARA-X types as boolean.
-        let last_call_bool = match access.operands().last() {
+        let last_call_bool = match last_part(access) {
             Some(Expr::FuncCall(call)) => self.yara_x_bool.contains(&span(&call.span())),
             _ => false,
         };
@@ -3133,6 +3146,15 @@ fn hex_fragments(sub: &HexSubPattern) -> Vec<Vec<Vec<MaskedByte>>> {
         fragments.last_mut().unwrap().push(current);
     }
     fragments
+}
+
+/// The last part of a field access, through the access yara-x-parser nests
+/// after an index (`pe.s[0].a.b`: `b`).
+fn last_part<'e, 'src>(access: &'e NAryExpr<'src>) -> Option<&'e Expr<'src>> {
+    match access.operands().last()? {
+        Expr::FieldAccess(inner) => last_part(inner),
+        other => Some(other),
+    }
 }
 
 #[cfg(test)]
