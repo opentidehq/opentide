@@ -1148,10 +1148,11 @@ async fn the_delete_of_a_lost_recorded_rule_looks_it_up_when_it_names_its_marker
     );
 }
 
+/// A rule an adoption deleted leaves the run's listing: a second adopted
+/// delete of the same rule finds none to delete (as a fresh run would) and
+/// fails `external_id_missing`, never sending the delete again.
 #[tokio::test]
-async fn an_adopted_delete_the_tenant_finds_gone_fails_the_lookup() {
-    // The run's listing still holds the rule the first adoption deleted: the
-    // second finds it gone when it is deleted.
+async fn a_second_adopted_delete_of_a_deleted_rule_finds_none() {
     let run = Run::new().await;
     run.hold(HELD, &described(UUID));
     let platform = run.platform();
@@ -1164,16 +1165,73 @@ async fn an_adopted_delete_the_tenant_finds_gone_fails_the_lookup() {
         .unwrap_err();
     assert_eq!(
         run.calls().await,
-        [
-            "LIST",
-            "READ held-0001",
-            "DELETE held-0001",
-            "DELETE held-0001",
-            "READ held-0001",
-        ]
+        ["LIST", "READ held-0001", "DELETE held-0001"]
     );
     assert_eq!(error.scope, DeployScope::Rule);
-    assert_eq!(error.failure.code, crowdstrike::RULE_LOOKUP_FAILED);
-    assert_eq!(error.failure.field("rule_id"), Some(HELD));
-    assert_eq!(error.failure.message, adopted_gone(HELD));
+    assert_eq!(error.failure.code, "external_id_missing");
+}
+
+/// A rule the run deleted leaves the run's listing: create X, delete it by
+/// its id (as the SDK does, no UUID named), then adopt X again. The adoption
+/// creates it again; it never addresses the deleted id.
+#[tokio::test]
+async fn a_rule_deleted_in_the_run_is_not_found_by_its_marker_after() {
+    let run = Run::new().await;
+    let platform = run.platform();
+    run.send(&platform, &adoption(Operation::Create))
+        .await
+        .unwrap();
+    run.send(&platform, &DeployRequest::delete(CREATED))
+        .await
+        .unwrap();
+    let again = run
+        .send(&platform, &adoption(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(again.remote_id.as_deref(), Some(CREATED));
+    assert_eq!(again.events, []);
+    let calls = run.calls().await;
+    let count = |what: &str| calls.iter().filter(|call| *call == what).count();
+    assert_eq!(
+        (
+            count("LIST"),
+            count("POST"),
+            count(&format!("READ {CREATED}"))
+        ),
+        (1, 2, 0),
+        "{calls:?}"
+    );
+}
+
+/// A rule the run finds gone leaves the run's listing too: create X, the
+/// tenant loses it, a delete of it by its id finds it gone, then adopt X
+/// again. The adoption creates it again; it never addresses the gone id.
+#[tokio::test]
+async fn a_rule_found_gone_in_the_run_is_not_found_by_its_marker_after() {
+    let run = Run::new().await;
+    let platform = run.platform();
+    run.send(&platform, &adoption(Operation::Create))
+        .await
+        .unwrap();
+    run.state
+        .lock()
+        .unwrap()
+        .rules
+        .retain(|(id, _)| id != CREATED);
+    let gone = run
+        .send(&platform, &DeployRequest::delete(CREATED))
+        .await
+        .unwrap();
+    assert!(gone.gone());
+    run.send(&platform, &adoption(Operation::Create))
+        .await
+        .unwrap();
+    let calls = run.calls().await;
+    let count = |what: &str| calls.iter().filter(|call| *call == what).count();
+    assert_eq!(
+        (count("POST"), count(&format!("DELETE {CREATED}"))),
+        (2, 1),
+        "{calls:?}"
+    );
+    assert_eq!(calls.last().map(String::as_str), Some("POST"), "{calls:?}");
 }
