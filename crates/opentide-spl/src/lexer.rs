@@ -707,7 +707,7 @@ fn is_white_space_at(b: &[u8], i: usize) -> bool {
         },
 )]
 fn read_four(len: usize, i: usize) -> usize {
-    if len - i > 4 { i + 4 } else { len }
+    i + core::cmp::min(len - i, 4)
 }
 
 /// The compound scan from `start`: `compound_ref`, as `(found, end, clear, reach)`,

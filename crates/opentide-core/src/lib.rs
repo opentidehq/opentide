@@ -1180,10 +1180,7 @@ impl LineTable {
                     line_end(t, ls, t.len() as int, line as int),
                 );
             }
-            if character as usize > end - start {
-                return end;
-            }
-            return start + character as usize;
+            return start + core::cmp::min(character as usize, end - start);
         }
         proof_with! { Ghost(line as nat), Ghost(ls[line as int]), Ghost(line_end(t, ls, t.len() as int, line as int)) }
         scan_line(source, character, start, end)
@@ -5053,9 +5050,36 @@ pub enum EngineError {
 #[cfg(test)]
 mod tests {
     use super::{
-        CharLines, CompletionItem, char_offset, end_on_last_line, nonempty_range, utf16_prefix,
-        utf16_to_points,
+        CharLines, CompletionItem, char_offset, clamp_finding_range, end_on_last_line,
+        nonempty_range, utf16_prefix, utf16_to_points,
     };
+
+    /// A finding's 1-based end column is exclusive and clamped to its line, and on the start's
+    /// line the end is never before the start.
+    #[test]
+    fn a_finding_ends_at_its_column_on_its_line() {
+        let lines = ["abcdef", "xyz"];
+        assert_eq!(
+            clamp_finding_range(&lines, 1, Some(2), Some(1), Some(5)),
+            (0, 1, 0, 4)
+        );
+        assert_eq!(
+            clamp_finding_range(&lines, 1, Some(2), Some(2), Some(3)),
+            (0, 1, 1, 2)
+        );
+        assert_eq!(
+            clamp_finding_range(&lines, 1, Some(2), Some(2), Some(99)),
+            (0, 1, 1, 3)
+        );
+        assert_eq!(
+            clamp_finding_range(&lines, 1, Some(3), Some(1), Some(0)),
+            (0, 2, 0, 2)
+        );
+        assert_eq!(
+            clamp_finding_range(&lines, 2, Some(1), Some(2), Some(1)),
+            (1, 0, 1, 0)
+        );
+    }
 
     /// An item inserts its label unless it says otherwise, and its insert
     /// text is serialised only when it has one (#3453).
