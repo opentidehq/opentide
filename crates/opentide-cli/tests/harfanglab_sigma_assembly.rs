@@ -103,13 +103,14 @@ fn sigma(selections: &str, condition: &str, tail: &str) -> String {
 fn rules() -> Vec<(&'static str, String)> {
     let plain = "        - name: s\n          field: Image\n          value: x.exe\n";
     let high = "response:\n  alert_severity: High\n";
+    let references = "references:\n  public:\n    1: https://example.com/a\n    2: \"https://example.com/b?c=d\"\n";
     let desc = "description: A rule.\n";
     vec![
         ("minimal", rule("", desc, &sigma(plain, "s", ""))),
         (
             "full",
             rule(
-                high,
+                &format!("{high}{references}"),
                 desc,
                 &format!(
                     "    maturity: Testing\n    tags: [attack.execution, \"x y\"]\n{}",

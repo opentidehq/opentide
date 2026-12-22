@@ -2,8 +2,8 @@
 //!
 //! `configurations.harfanglab.sigma` is Sigma, but not written as Sigma: its selections are a
 //! list of `name`, `field`, `modifiers` and `value` entries, and deploy assembles them (with
-//! the rule's `name`, `metadata.uuid`, `description`, `metadata.author`, `response.alert_severity`
-//! and the block's `tags`) into the one Sigma document it sends: `opentide-compile`'s
+//! the rule's `name`, `metadata.uuid`, `description`, `references.public`, `metadata.author`,
+//! `metadata.created`, `metadata.modified`, `response.alert_severity` and the block's `tags`) into the one Sigma document it sends: `opentide-compile`'s
 //! `harfanglab::sigma`. This module assembles the same document from the block's YAML as it is
 //! written, with a map from each byte of it back to the byte of the file it comes from, so the
 //! Sigma engine checks the document and each finding lands on the block field it is about:
@@ -18,6 +18,7 @@
 //! | `product`, `category` | `logsource.product`, `logsource.category` | written |
 //! | the `falsepositives` items | `false_positives[k]` | written |
 //! | `title`, `id`, `description`, `author`, `tags` | the rule's `name`, `metadata.uuid`, `description`, `metadata.author`, the block's `tags` | synthetic, mapped byte for byte |
+//! | the `references` items, `date`, `modified` | the values of `references.public`, `metadata.created`, `metadata.modified` | synthetic, mapped byte for byte |
 //! | `level` | `response.alert_severity`, as deploy maps it | synthetic, on the field's value |
 //! | every key, quote, indent and line break | no field | synthetic, on the field it introduces |
 //!
@@ -460,6 +461,44 @@ impl Assembly<'_> {
         }
     }
 
+    /// The lines between `id` and `tags`: `description`, `references`, `author`, `date` and
+    /// `modified`, each when the rule has it, in deploy's order.
+    fn about(&mut self, block: &Ctx) {
+        if let Some(description) = self
+            .scalar(&["description"], false)
+            .filter(|p| !p.text.is_empty())
+        {
+            self.entry(0, "description", &[description], block);
+        }
+        // `references.public`'s values, in their order, as deploy lists them (#4218).
+        let references: Vec<Piece> = self
+            .keys
+            .iter()
+            .filter(|k| k.path.len() == 3 && k.path[0] == "references" && k.path[1] == "public")
+            .filter_map(|k| {
+                let p: Vec<&str> = k.path.iter().map(String::as_str).collect();
+                self.scalar(&p, false)
+            })
+            .collect();
+        if !references.is_empty() {
+            self.sequence(0, "references", &references, block);
+        }
+        if let Some(author) = self
+            .scalar(&["metadata", "author"], false)
+            .filter(|p| !p.text.is_empty())
+        {
+            self.entry(0, "author", &[author], block);
+        }
+        for (key, field) in [("date", "created"), ("modified", "modified")] {
+            if let Some(value) = self
+                .scalar(&["metadata", field], false)
+                .filter(|p| !p.text.is_empty())
+            {
+                self.entry(0, key, &[value], block);
+            }
+        }
+    }
+
     /// The whole document.
     fn document(&mut self, entries: &[Entry], condition: &Piece, logsource: [&Piece; 2]) {
         let block = Ctx {
@@ -485,18 +524,7 @@ impl Assembly<'_> {
         if let Some(uuid) = uuid {
             self.entry(0, "id", &[uuid], &block);
         }
-        if let Some(description) = self
-            .scalar(&["description"], false)
-            .filter(|p| !p.text.is_empty())
-        {
-            self.entry(0, "description", &[description], &block);
-        }
-        if let Some(author) = self
-            .scalar(&["metadata", "author"], false)
-            .filter(|p| !p.text.is_empty())
-        {
-            self.entry(0, "author", &[author], &block);
-        }
+        self.about(&block);
         let tags = self.list(&["configurations", "harfanglab", "tags"], false);
         if !tags.is_empty() {
             self.sequence(0, "tags", &tags, &block);
