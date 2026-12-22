@@ -3564,3 +3564,194 @@ async fn a_failed_lookup_is_kept_for_the_run_and_begin_lists_again() {
         .unwrap_err();
     assert_eq!(error.failure.code, "datadog_rule_lookup_failed");
 }
+
+/// The org's listing, answered once with *rules* (priority *priority*).
+async fn listing_once(stand: &Stand, rules: Vec<serde_json::Value>, priority: u8) {
+    let total = rules.len();
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": rules,
+            "meta": {"page": {"total_count": total}},
+        })))
+        .up_to_n_times(1)
+        .with_priority(priority)
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+}
+
+/// `begin`, a new run, forgets the listing an earlier run took: the tenant
+/// is listed again and a copy made since is found.
+#[tokio::test]
+async fn begin_lists_the_tenant_again_and_finds_what_changed() {
+    let stand = Stand::start().await;
+    listing_once(&stand, other_rule(), 1).await;
+    listing_once(&stand, vec![listed("copy-id", &[UUID_TAG])], 2).await;
+    let mut copy = stored(4);
+    copy["id"] = "copy-id".into();
+    Mock::given(method("GET"))
+        .and(path(format!("{RULES}/copy-id")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(copy))
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("{RULES}/copy-id")))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let datadog = Datadog::new();
+    let deployer = datadog.deployer().unwrap();
+    let first = deployer
+        .deploy(stand.cx(), &adopting(Operation::Delete))
+        .await
+        .unwrap_err();
+    // No copy in the first run's listing: nothing to delete.
+    assert_eq!(first.failure.code, "external_id_missing");
+    deployer.begin(stand.cx()).await.unwrap();
+    let second = deployer
+        .deploy(stand.cx(), &adopting(Operation::Delete))
+        .await
+        .unwrap();
+    assert_eq!(
+        event_names(&second),
+        ["datadog_rule_adopted", "datadog_rule_deleted"]
+    );
+}
+
+/// A rule this run created and then deleted by its id is taken out of the
+/// run's listing: a later adopting create makes a new rule, rather than
+/// adopt the deleted one.
+#[tokio::test]
+async fn a_rule_deleted_by_its_id_is_not_adopted_later_in_the_run() {
+    let stand = Stand::start().await;
+    stand.page(0, other_rule()).await;
+    stand.validation(204, 2).await;
+    stand.creates(&[200, 200], "new-id").await;
+    let mut created = stored(1);
+    created["id"] = "new-id".into();
+    Mock::given(method("GET"))
+        .and(path(format!("{RULES}/new-id")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(created))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("{RULES}/new-id")))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let datadog = Datadog::new();
+    let deployer = datadog.deployer().unwrap();
+    let first = deployer
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(first.remote_id.as_deref(), Some("new-id"));
+    let delete =
+        DeployRequest::new("new-id", Operation::Delete, Vec::new()).marked(UUID, Vec::new());
+    deployer.deploy(stand.cx(), &delete).await.unwrap();
+    let third = deployer
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(event_names(&third), ["datadog_rule_created"]);
+}
+
+/// A rule this run created, then found gone by an update, is taken out of
+/// the run's listing: the update creates the rule again, and a later lookup
+/// of its tag finds that one alone, not the gone one beside it (which would
+/// read as two copies).
+#[tokio::test]
+async fn a_rule_found_gone_is_not_adopted_by_a_later_lookup() {
+    let stand = Stand::start().await;
+    stand.page(0, other_rule()).await;
+    stand.validation(204, 2).await;
+    for (at, id) in ["new-id", "next-id"].into_iter().enumerate() {
+        let mut rule = stored(1);
+        rule["id"] = id.into();
+        Mock::given(method("POST"))
+            .and(path(RULES))
+            .respond_with(ResponseTemplate::new(200).set_body_json(rule))
+            .up_to_n_times(1)
+            .with_priority(u8::try_from(at + 1).unwrap())
+            .expect(1)
+            .mount(&stand.server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path(format!("{RULES}/new-id")))
+        .respond_with(
+            ResponseTemplate::new(404).set_body_json(serde_json::json!({"errors": ["Not found"]})),
+        )
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let mut next = stored(1);
+    next["id"] = "next-id".into();
+    Mock::given(method("GET"))
+        .and(path(format!("{RULES}/next-id")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(next))
+        .mount(&stand.server)
+        .await;
+    let datadog = Datadog::new();
+    let deployer = datadog.deployer().unwrap();
+    let first = deployer
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(first.remote_id.as_deref(), Some("new-id"));
+    let update =
+        DeployRequest::new("new-id", Operation::Update, golden_bytes()).marked(UUID, Vec::new());
+    let updated = deployer.deploy(stand.cx(), &update).await.unwrap();
+    assert_eq!(updated.remote_id.as_deref(), Some("next-id"));
+    let third = deployer
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(third.remote_id.as_deref(), Some("next-id"));
+    assert_eq!(event_names(&third)[0], "datadog_rule_adopted");
+}
+
+/// A create Datadog did not confirm, sent once more after the listing showed
+/// no copy, adds the rule it made to the run's listing as the first create
+/// would: the next adopting deploy finds it and creates no second copy.
+#[tokio::test]
+async fn a_retried_create_is_found_by_the_next_lookup() {
+    let stand = Stand::start().await;
+    // Listed for the lookup before the create, then again, after it, for
+    // the create not confirmed (#3433); the next deploy lists nothing.
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": other_rule(),
+            "meta": {"page": {"total_count": 1}},
+        })))
+        .expect(2)
+        .mount(&stand.server)
+        .await;
+    stand.validation(204, 1).await;
+    stand.creates(&[503, 200], "new-id").await;
+    let mut created = stored(1);
+    created["id"] = "new-id".into();
+    Mock::given(method("GET"))
+        .and(path(format!("{RULES}/new-id")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(created))
+        .mount(&stand.server)
+        .await;
+    let datadog = Datadog::new();
+    let deployer = datadog.deployer().unwrap();
+    let first = deployer
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(first.remote_id.as_deref(), Some("new-id"));
+    let second = deployer
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(second.remote_id.as_deref(), Some("new-id"));
+    assert_eq!(event_names(&second)[0], "datadog_rule_adopted");
+}

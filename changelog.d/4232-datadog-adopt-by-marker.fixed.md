@@ -4,3 +4,5 @@
   - `datadog_rule_lookup_failed`: the listing failed, or read fewer rules than its answer counts; nothing is created.
   - The org's listing now ends on the total Datadog's answer counts rather than on a short page, and the tag is matched in exact case; an unconfirmed create is looked for the same way.
   - A recorded rule gone from the tenant is looked up by its tag before it is created again.
+  - A recorded rule gone from the tenant is also looked up by its tag when it is disabled or deleted: a copy found is disabled or deleted in its place.
+  - A disable of a recorded rule gone, in a run whose deployment state cannot keep a new id (git ignores `.opentide/states/deployment/`), now fails with that refusal; it was `datadog_rule_missing` and the id forgotten.

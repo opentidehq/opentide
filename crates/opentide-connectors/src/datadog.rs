@@ -1148,6 +1148,22 @@ impl Listings {
         }
     }
 
+    /// The rule *id*, deleted or found gone this run, taken out of the
+    /// tenant *key*'s kept listing, so a later lookup of its tag does not
+    /// adopt a rule that is no longer there.
+    fn remove(&self, key: &str, id: &str) {
+        if let Some((_, rules)) = self.taken().get_mut(key)
+            && rules.iter().any(|listed| listed.id == id)
+        {
+            let kept = rules
+                .iter()
+                .filter(|listed| listed.id != id)
+                .cloned()
+                .collect();
+            *rules = Arc::new(kept);
+        }
+    }
+
     /// The custom rules of the tenant *key*, listed after the tick `sent`:
     /// the run's listing when it was begun after it, else *list*'s (kept,
     /// unless a later one was).
@@ -1698,6 +1714,7 @@ async fn run(
                 return Ok(());
             }
         }
+        listings.remove(&listing_key(session), rule_id);
         outcome.state = IdChange::Forget;
         return Ok(());
     }
@@ -1816,6 +1833,7 @@ async fn gone(
         {
             return Ok(());
         }
+        listings.remove(&listing_key(session), rule_id);
         outcome.state = IdChange::Forget;
         if matches!(rule.action, Action::Delete(_)) {
             outcome.done = Some((crate::connector::RULE_GONE, rule_id.to_owned()));
@@ -1827,6 +1845,7 @@ async fn gone(
         }
         return Ok(());
     }
+    listings.remove(&listing_key(session), rule_id);
     if rule.marked {
         // Row 3b (RFC 0041): the rule has no binding any more. The deployer
         // looks it up by its tag, then adopts a copy an earlier run made, or
@@ -2060,23 +2079,7 @@ async fn create(
     outcome.calls.push("POST");
     let sent = listings.tick();
     match post(session, rule, &quoted).await? {
-        Posted::Created(rule_id) => {
-            let tags = match rule.body.get("tags") {
-                Some(Json::Array(tags)) => tags
-                    .iter()
-                    .filter_map(|tag| tag.as_str().map(str::to_owned))
-                    .collect(),
-                _ => Vec::new(),
-            };
-            listings.add(
-                &listing_key(session),
-                Listed {
-                    id: rule_id.clone(),
-                    tags,
-                },
-            );
-            created(outcome, rule_id);
-        }
+        Posted::Created(rule_id) => posted(session, rule, outcome, listings, rule_id),
         Posted::Failed(failure) => outcome.failure = Some(failure),
         Posted::Unconfirmed(unconfirmed) => {
             recover(
@@ -2090,6 +2093,33 @@ async fn create(
         }
     }
     Ok(())
+}
+
+/// A rule a create made, answered with this id: added to the run's listing
+/// with the tags it was sent with, so a later lookup of its tag finds it
+/// rather than create a second ([`Listings::add`]), and recorded.
+fn posted(
+    session: &Session<'_>,
+    rule: &RuleDeploy,
+    outcome: &mut RuleOutcome,
+    listings: &Listings,
+    rule_id: String,
+) {
+    let tags = match rule.body.get("tags") {
+        Some(Json::Array(tags)) => tags
+            .iter()
+            .filter_map(|tag| tag.as_str().map(str::to_owned))
+            .collect(),
+        _ => Vec::new(),
+    };
+    listings.add(
+        &listing_key(session),
+        Listed {
+            id: rule_id.clone(),
+            tags,
+        },
+    );
+    created(outcome, rule_id);
 }
 
 /// A rule created with this id: recorded.
@@ -2131,7 +2161,7 @@ async fn recover(
         [] => {
             outcome.calls.push("POST");
             match post(session, rule, quoted).await? {
-                Posted::Created(rule_id) => created(outcome, rule_id),
+                Posted::Created(rule_id) => posted(session, rule, outcome, listings, rule_id),
                 Posted::Failed(failure) | Posted::Unconfirmed(failure) => {
                     outcome.failure = Some(failure);
                 }
