@@ -1,0 +1,2 @@
+#### `opentide-sigma`
+- **A double-quoted key spelt with an escape is the same key to the parser as to the checks** ([#4312](https://github.com/opentidehq/opentide/issues/4312)). The parser now reads a quoted key's `\xNN` and `\uNNNN` escapes (and a single-quoted key's doubled quote) before it picks its value's node, as the model and the checks already did. So `"\x63ondition": sel` is parsed as a `CONDITION` and `"\x64etection":` as a `DETECTION`, where the tree used to hold a search identifier while the checks read the rule's condition.
