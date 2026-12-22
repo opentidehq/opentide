@@ -755,7 +755,33 @@ fn a_gone_rule_with_no_marker_is_never_a_success_with_nothing_done() {
     assert_eq!((looked, targets.len()), (0, 1));
     let error = result.unwrap_err();
     assert_eq!(error.failure.code, MISSING);
-    assert_eq!(error.partial.as_deref().unwrap().remote_id, None);
+    // No lookup was made, and the message says so.
+    let message = "rule old: its recorded Acme rule old is gone from this tenant, and the \
+                   request names no opentide marker to look one up by, so there is nothing to \
+                   disable. If a remote copy exists without the marker, it must be removed by \
+                   hand.";
+    assert_eq!(error.failure.message, message);
+    let partial = error.partial.as_deref().unwrap();
+    assert_eq!(partial.remote_id, None);
+    assert_eq!(
+        partial.warnings,
+        [
+            DeployWarning::new("acme_rule_gone", "it is gone"),
+            DeployWarning::new(MISSING, message),
+        ]
+    );
+    // Settled, the partial forgets the stale binding.
+    let plan = Plan {
+        stored: Some("old"),
+        ..text_plan()
+    };
+    match settle(Err(error), &plan) {
+        RuleOutcome::RuleFailed { state, error } => {
+            assert_eq!(state, StateChange::Forget);
+            assert_eq!(error.failure.code, MISSING);
+        }
+        other => panic!("{other:?}"),
+    }
 
     let (result, _, looked) = run_all(
         &unmarked(Operation::Delete),

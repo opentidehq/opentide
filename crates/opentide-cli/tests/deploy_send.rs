@@ -14206,3 +14206,51 @@ fn the_fold_asks_what_the_push_deploys_under_its_own_strategies() {
         }
     }
 }
+
+/// A push whose own rules cannot all be routed cannot tell which derived
+/// addresses production deploys: the fold fails closed and drops the held
+/// address (never hands it to the staging cleanup as a duplicate), and says
+/// why once.
+#[test]
+fn a_push_that_cannot_route_its_rules_drops_the_derived_address_and_says_why() {
+    let uuid = "00000000-0000-4000-8099-000000000405";
+    let ws = workspace(
+        "splunk",
+        "lab",
+        "url = \"splunk.invalid\"\ntoken = \"token\"\n",
+        &[
+            ("a.yaml", staged(uuid, "Staged search", "STAGING")),
+            (
+                "b.yaml",
+                staged(
+                    "00000000-0000-4000-8099-000000000406",
+                    "Unroutable search",
+                    "NOT_A_STATUS",
+                ),
+            ),
+        ],
+    );
+    write_record(ws.path(), uuid, "splunk", "lab", "\"Staged search\"");
+    let (registry, _) = scripted("splunk", Vec::new());
+    let args = Args {
+        strategies: vec!["RELEASE".to_owned()],
+        all: true,
+        platform: Some("splunk".into()),
+        ..Args::default()
+    };
+    let push = Env::from_pairs([
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+    ]);
+    let (_, text) = deploy_logged(ws.path(), &args, &push, &registry);
+    assert_eq!(record_of(ws.path(), uuid), "", "{text}");
+    let warned: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("derived_address_production_unread"))
+        .collect();
+    assert_eq!(warned.len(), 1, "{text}");
+    assert!(
+        warned[0].contains("\"level\":\"warning\"") && warned[0].contains("NOT_A_STATUS"),
+        "{text}"
+    );
+}

@@ -790,8 +790,15 @@ fn deploy(
         let compile_cx = owned.context(workspace.index());
         let production = std::cell::OnceCell::new();
         let production_derives = |platform: &str, tenant: &str, address: &str| match production
-            .get_or_init(|| derived::workspace_production(&compile_cx, workspace, &runs))
-        {
+            .get_or_init(|| {
+                let read = derived::workspace_production(&compile_cx, workspace, &runs);
+                // Said once, with the reason: a staging copy the fold then
+                // drops is left on its tenant, and this is how it is traced.
+                if let Err(why) = &read {
+                    tracing::warn!(detail = why.as_str(), "derived_address_production_unread");
+                }
+                read
+            }) {
             Ok(deployed) => deployed
                 .get(&(platform.to_owned(), tenant.to_owned()))
                 .is_some_and(|addresses| addresses.contains(address)),
