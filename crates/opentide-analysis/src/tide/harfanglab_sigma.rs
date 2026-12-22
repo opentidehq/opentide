@@ -1057,8 +1057,8 @@ mod tests {
         assert!(assemble(&rule(flow)).is_none());
         let no_logsource = "      selections:\n        - name: a\n          field: F\n          value: x\n      condition: a\n";
         assert!(assemble(&rule(no_logsource)).is_none());
-        let null_value = "      logsource:\n        category: c\n        product: p\n      selections:\n        - name: a\n          field: F\n          value:\n      condition: a\n";
-        assert!(assemble(&rule(null_value)).is_none());
+        let map_value = "      logsource:\n        category: c\n        product: p\n      selections:\n        - name: a\n          field: F\n          value:\n            k: v\n      condition: a\n";
+        assert!(assemble(&rule(map_value)).is_none());
         assert!(
             assemble("name: x\nconfigurations:\n  harfanglab:\n    yara:\n      signature: a\n")
                 .is_none()

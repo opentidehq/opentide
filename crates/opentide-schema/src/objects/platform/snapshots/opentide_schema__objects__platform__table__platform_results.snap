@@ -2955,36 +2955,53 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     ]
   },
   "platform-harfanglab-value-mixed-list": {
-    "errors": [
-      {
-        "ctx": {},
-        "field_path": [
-          "configurations",
-          "harfanglab",
-          "sigma",
-          "selections",
-          "0",
-          "value",
-          "1"
-        ],
-        "input": null,
-        "msg": "Input should be a valid string",
-        "span": [
-          16,
-          44,
-          45,
-          true
-        ],
-        "type": "string_type",
-        "yaml_line": 15
-      }
-    ]
+    "value": {
+      "configurations": {
+        "harfanglab": {
+          "action": "Alert",
+          "confidence": "Moderate",
+          "enabled": false,
+          "maturity": "Experimental",
+          "name": "",
+          "sigma": {
+            "condition": "s",
+            "logsource": {
+              "category": "process_creation",
+              "product": "windows"
+            },
+            "selections": [
+              {
+                "field": "Image",
+                "name": "s",
+                "value": [
+                  "a",
+                  1
+                ]
+              }
+            ]
+          },
+          "status": "STAGING"
+        }
+      },
+      "description": "d",
+      "metadata": {
+        "created": "2026-01-01",
+        "modified": "2026-01-02",
+        "schema": "rule::1.1",
+        "tlp": "clear",
+        "uuid": "00000000-0000-4000-8000-000000000001",
+        "version": 1
+      },
+      "name": "Rule",
+      "platforms": {},
+      "techniques": []
+    }
   },
   "platform-harfanglab-value-union": {
     "errors": [
       {
         "ctx": {
-          "expected": "a string, a list of strings, a boolean, an integer or a number"
+          "expected": "a string, a list of strings or integers or numbers or nulls, a boolean, an integer, a number or a null"
         },
         "field_path": [
           "configurations",
@@ -2995,7 +3012,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "value"
         ],
         "input": null,
-        "msg": "expected a string, a list of strings, a boolean, an integer or a number",
+        "msg": "expected a string, a list of strings or integers or numbers or nulls, a boolean, an integer, a number or a null",
         "span": [
           16,
           33,

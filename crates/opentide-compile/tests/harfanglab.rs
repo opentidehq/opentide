@@ -280,7 +280,7 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         "        os: Linux\n        arch: x86\n",
     );
     let no_condition = SIGMA.replace("      condition: s\n", "");
-    let bad_value = SIGMA.replace("value: x.exe", "value: [1, 2]");
+    let bad_value = SIGMA.replace("value: x.exe", "value: [true]");
     for (block, field, reason) in [
         (
             format!("{SIGMA}    surprise: 1\n"),
