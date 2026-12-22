@@ -459,6 +459,33 @@ fn a_run_lists_each_tenant_once_for_its_adoptions() {
 }
 
 #[test]
+fn rules_deployed_at_once_on_one_tenant_share_one_listing() {
+    runtime().block_on(async {
+        let api = server().await;
+        serve(&api, listing(), page(&[]), 1).await;
+        creates(&api, 2).await;
+        let first = adoption(Operation::Create);
+        let other = DeployRequest::new(OTHER_UUID, Operation::Create, body(OTHER_UUID)).adopting();
+        // Both lookups start before either listing ends: the second waits on
+        // the first's listing rather than making its own.
+        with_tenant(&api, "", async |cx, connector| {
+            let (first, second) =
+                tokio::join!(connector.deploy(cx, &first), connector.deploy(cx, &other));
+            assert_eq!(first.unwrap().remote_id.as_deref(), Some(NEW));
+            assert!(second.is_ok(), "{second:?}");
+        })
+        .await;
+        let listed = calls(&api)
+            .await
+            .iter()
+            .filter(|call| *call == "GET /rules")
+            .count();
+        assert_eq!(listed, 1);
+        api.verify().await;
+    });
+}
+
+#[test]
 fn a_request_that_does_not_adopt_is_sent_without_a_lookup() {
     runtime().block_on(async {
         let api = server().await;
