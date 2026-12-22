@@ -2274,8 +2274,14 @@ pub(crate) mod tests {
             [K::IDENT, K::DOT, K::L_BRACKET, K::STRING, K::R_BRACKET]
         );
         assert_eq!(kinds("a['x']['y']").len(), 7);
-        // A verbatim or obfuscated string is a string, never a name.
-        for source in ["project [@'a b']", "project [h'a b']"] {
+        // A verbatim or obfuscated string is a string, never a name, and so is
+        // one a space keeps apart from either bracket.
+        for source in [
+            "project [@'a b']",
+            "project [h'a b']",
+            "project [ 'a b']",
+            "project ['a b' ]",
+        ] {
             let got: Vec<K> = kinds(source).iter().map(|t| t.0).collect();
             assert_eq!(
                 got,

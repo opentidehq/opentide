@@ -1433,19 +1433,45 @@ fn a_ghost_field_s_cfg_goes_before_its_attributes_unless_one_is_the_dead_code_al
 
 #[test]
 fn an_associated_const_with_a_default_stays() {
-    let text = out("struct K {\n    n: u8,\n}\n\nimpl K {\n    const C: u8 = 1;\n}\n");
+    // A doc comment is no verifier attribute: the const moves with it.
+    let text =
+        out("struct K {\n    n: u8,\n}\n\nimpl K {\n    /// One.\n    const C: u8 = 1;\n}\n");
     assert!(
-        text.contains("#[verus_verify]\nimpl K {\n    const C: u8 = 1;\n}\n"),
+        text.contains("#[verus_verify]\nimpl K {\n    /// One.\n    const C: u8 = 1;\n}\n"),
         "{text}"
     );
-    let migrated = run("struct K {\n    n: u8,\n}\n\nimpl K {\n    default const D: u8 = 1;\n}\n");
-    let whys: Vec<&str> = migrated.findings.iter().map(|f| f.why.as_str()).collect();
-    assert_eq!(
-        whys,
-        ["an associated const with an `ensures` or no value"],
-        "{}",
-        migrated.text
-    );
+    for item in [
+        "default const D: u8 = 1;",
+        "const E: u8\n        ensures E == 1,\n    { 1 }",
+    ] {
+        let migrated = run(&format!(
+            "struct K {{\n    n: u8,\n}}\n\nimpl K {{\n    {item}\n}}\n"
+        ));
+        let whys: Vec<&str> = migrated.findings.iter().map(|f| f.why.as_str()).collect();
+        assert_eq!(
+            whys,
+            ["an associated const with an `ensures` or no value"],
+            "{item}: {}",
+            migrated.text
+        );
+    }
+}
+
+#[test]
+fn a_spec_const_in_an_impl_keeps_the_impl() {
+    // A spec const is ghost code: its impl stays, and says why.
+    for item in ["spec const S: u8 = 1;", "pub open spec const S: u8 = 1;"] {
+        let migrated = run(&format!(
+            "struct K {{\n    n: u8,\n}}\n\nimpl K {{\n    {item}\n}}\n"
+        ));
+        assert!(
+            !migrated.text.contains("#[verus_verify]\nimpl K"),
+            "{item}: {}",
+            migrated.text
+        );
+        let whys: Vec<&str> = migrated.findings.iter().map(|f| f.why.as_str()).collect();
+        assert_eq!(whys, ["a spec const"], "{item}");
+    }
 }
 
 #[test]
