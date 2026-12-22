@@ -1538,8 +1538,8 @@ fn record_bindings_flag_a_sysdig_tuning_binding_only() {
         found,
         [
             ("sentinel_one", "41", false),
-            ("sysdig", "10", true),
             ("sysdig", "11", false),
+            ("sysdig", "10", true),
             ("sysdig", "12", false),
         ]
     );
