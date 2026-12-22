@@ -1,0 +1,27 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "process.executable:\"C:\\run.exe\"",
+    "diagnostics": [
+      {
+        "code": "kuery_escape",
+        "severity": "warning",
+        "range": "0:22-0:24",
+        "message": "Kibana turns `\\r` inside quotes into a control character; write `\\\\r` for a backslash",
+        "suggestion": "\\\\r"
+      }
+    ],
+    "tokens": [
+      "0:0-0:18 property",
+      "0:18-0:19 operator",
+      "0:19-0:31 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

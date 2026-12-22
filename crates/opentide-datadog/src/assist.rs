@@ -344,6 +344,15 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
 mod tests {
     use super::*;
 
+    /// The field starts after the character that ends the word before it, whatever its place.
+    #[test]
+    fn the_field_before_a_value_starts_after_the_word_before_it() {
+        assert_eq!(field_before_value("x @ocsf.a:"), Some("@ocsf.a"));
+        assert_eq!(field_before_value("ab (@ocsf.a:1"), Some("@ocsf.a"));
+        assert_eq!(field_before_value("@ocsf.a:"), Some("@ocsf.a"));
+        assert_eq!(field_before_value("x @a.b:"), None);
+    }
+
     #[test]
     fn hover_names_a_standard_attribute() {
         let text = hover("@network.client.ip:10.0.0.1", 3).expect("hover");

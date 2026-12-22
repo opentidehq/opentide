@@ -296,6 +296,7 @@ fn the_helpers_a_read_back_calls_write_nothing() {
 fn bitdefenders_read_back_names_only_the_list_method() {
     let text = source("bitdefender.rs");
     let reading = [
+        item(&text, "async fn list_rules_calls("),
         item(&text, "pub async fn list_rules("),
         item(&text, "impl crate::connector::Auditor for Bitdefender {"),
     ];
