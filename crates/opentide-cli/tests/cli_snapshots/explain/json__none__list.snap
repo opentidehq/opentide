@@ -1445,6 +1445,10 @@ exit: 0
       "meaning": "A HarfangLab block sets both sigma and yara; a block is one kind."
     },
     {
+      "code": "harfanglab_sigma_name",
+      "meaning": "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores."
+    },
+    {
       "code": "harfanglab_write_unconfirmed",
       "meaning": "`opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files."
     },
@@ -2897,13 +2901,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "719 diagnostic codes",
+  "message": "722 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 719
+    "codes": 722
   }
 }
 
