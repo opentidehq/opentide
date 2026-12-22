@@ -196,6 +196,21 @@ fn decomposed_contexts_are_checked_as_deploy_writes_them() {
     assert_eq!(yara(&fine), []);
 }
 
+/// #4211: the contexts HarfangLab 6.3.25 documents (`process`, `thread`) and
+/// `file.pdf` are clean in the decomposed form too.
+#[test]
+fn decomposed_contexts_take_harfanglab_s_documented_ones() {
+    let ctx = "        context:\n          - file\n          - memory\n";
+    for new in [
+        "        context: [process, thread]\n",
+        "        context: [file.pdf]\n",
+    ] {
+        let source = DEPLOYED_RULE.replace(ctx, new);
+        assert_ne!(source, DEPLOYED_RULE);
+        assert_eq!(yara(&source), [], "{new:?}");
+    }
+}
+
 #[test]
 fn decomposed_imports_and_headers_and_rule_names() {
     use opentide_schema::objects::platform::harfanglab::yara::{block_codes, rule_name_problem};
