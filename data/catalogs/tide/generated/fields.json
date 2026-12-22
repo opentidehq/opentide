@@ -1,5 +1,5 @@
 {
-  "opentide": "1.4.1-97-g8736a725a",
+  "opentide": "1.4.1-113-g69a31dfa9",
   "generator": "opentide.generation.lsp_catalog",
   "ref_leaves": {
     "threats": "threat",
@@ -10244,7 +10244,7 @@
       "path": "configurations.harfanglab.sigma.selections.value",
       "name": "value",
       "title": "Value",
-      "description": "Match value. A list is a Sigma list.",
+      "description": "Match value: a string, a number, a boolean, null, or a Sigma list of strings, numbers and null. An unquoted number is sent as a number (3.10 as 3.1): quote a number whose spelling matters.",
       "type": "array",
       "required": true,
       "markdown": false,
@@ -24566,7 +24566,7 @@
       "path": "configurations.harfanglab.sigma.selections.value",
       "name": "value",
       "title": "Value",
-      "description": "Match value. A list is a Sigma list.",
+      "description": "Match value: a string, a number, a boolean, null, or a Sigma list of strings, numbers and null. An unquoted number is sent as a number (3.10 as 3.1): quote a number whose spelling matters.",
       "type": "array",
       "required": true,
       "markdown": false,

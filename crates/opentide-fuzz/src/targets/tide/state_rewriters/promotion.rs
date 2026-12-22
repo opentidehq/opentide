@@ -207,6 +207,10 @@ fn promote(target: &str, statuses: &[String], text: &str) -> bool {
                     );
                 }
             }
+            assert!(
+                keeps_comments(text, &promoted, statuses, target),
+                "a comment was lost:\n{text:?}\n{promoted:?}"
+            );
             let after = node::load(&promoted).unwrap_or_else(|error| {
                 panic!("the promoted text does not read: {error}\n{promoted:?}")
             });
@@ -243,6 +247,18 @@ fn lines_are_comparable(before: usize, now: usize, block_status: bool) -> bool {
     before == now && !block_status
 }
 
+/// Whether `promoted` has every comment of `text`, by the count of `#` (#4325).
+/// Not checked where a `#` may be rewritten: in a status, the target or a tag.
+fn keeps_comments(text: &str, promoted: &str, statuses: &[String], target: &str) -> bool {
+    let hashes = |text: &str| text.matches('#').count();
+    let rewritten = hashes(target) > 0
+        || statuses.iter().any(|status| hashes(status) > 0)
+        || text
+            .split_whitespace()
+            .any(|word| word.contains('!') && hashes(word) > 0);
+    rewritten || hashes(text) == hashes(promoted)
+}
+
 /// Whether promoting what is promoted moves nothing: not when the target is
 /// itself one of the statuses (it is then written as it is).
 fn second_promotion_is_a_no_op(statuses: &[String], target: &str) -> bool {
@@ -271,15 +287,19 @@ fn error_is_expected(error: &Error, document: &node::Document, target: &str, tex
 }
 
 /// The file has a block scalar status: a `status` key whose value starts
-/// with `|` or `>` (a header such as `|-` or `>2+`). The YAML node starts
-/// at the header, so the promotion replaces the whole block, header and
-/// text, with the target; a literal block's trailing line break is part of
+/// with `|` or `>` (a header such as `|-` or `>2+`), past a tag, line breaks
+/// and comments. The YAML node starts at the header, so the promotion
+/// replaces the whole block, header and text, with the target, or its text
+/// alone when the header has a comment (a quoted target is then refused,
+/// #4325); a literal block's trailing line break is part of
 /// the value. Where the result reads back as another value (or no YAML) the
 /// read-back check refuses, which is the check doing its work, so such a
 /// file may be refused.
 /// A comment line, or a word that only holds "status", is not one.
 fn block_scalar_status(text: &str) -> bool {
+    let mut next = 0;
     yaml_lines(text).any(|line| {
+        next += line.len();
         let line = line.trim_start();
         let line = line.strip_prefix("- ").unwrap_or(line).trim_start();
         let Some(rest) = ["status", "\"status\"", "'status'"]
@@ -292,7 +312,12 @@ fn block_scalar_status(text: &str) -> bool {
         let Some(rest) = rest.trim_start().strip_prefix(':') else {
             return false;
         };
-        rest.trim_start().starts_with(['|', '>'])
+        // `value_start` passes what follows a tag; a `!` alone is one, for a value with none.
+        let value = format!("! {rest}{}", text.get(next..).unwrap_or_default());
+        let at = node::value_start(&value, 0, value.len());
+        value
+            .get(at..)
+            .is_some_and(|value| value.starts_with(['|', '>']))
     })
 }
 
@@ -395,6 +420,10 @@ const STATUS_FORMS: &[&str] = &[
     "!!str {s}",
     "|\n      {s}\n",
     ">-\n      {s}\n",
+    "!!str\n      '{s}' # keep",
+    "!!str # why\n      {s} # keep",
+    "!!str # why\n      &anchor {s}",
+    "|- # keep\n      {s}\n",
 ];
 
 /// One of `pool`, or a short string from the bytes.
@@ -513,10 +542,30 @@ mod tests {
     fn a_block_scalar_status_is_a_status_key_with_a_header() {
         assert!(block_scalar_status("s:\n  status: |-\n    A\n"));
         assert!(block_scalar_status("- status: >2+\n"));
+        // Past a tag, a comment and a line break (#4325).
+        for status in ["!!str |-", "# c\n    |-", "!!str # c\r\n    >- # k"] {
+            assert!(block_scalar_status(&format!(
+                "s:\n  status: {status}\n    A\n"
+            )));
+        }
+        assert!(!block_scalar_status("s:\n  status: !!str # |\n    A\n"));
         // A comment, or a word that only holds status and ends in `-`.
         assert!(!block_scalar_status("# status: |\ns:\n  status: A\n"));
         assert!(!block_scalar_status("description: the status is -\n"));
         assert!(!block_scalar_status("s:\n  status: A-\n"));
+    }
+
+    #[test]
+    fn a_lost_comment_is_seen() {
+        let kept = |text: &str, promoted: &str, status: &str, target: &str| {
+            keeps_comments(text, promoted, &[status.to_owned()], target)
+        };
+        assert!(kept("s: A # c", "s: B # c", "A", "B"));
+        assert!(!kept("s: A # c", "s: B", "A", "B"));
+        // A `#` of the status, the target or a tag is not a comment.
+        assert!(kept("s: a#", "s: B", "a#", "B"));
+        assert!(kept("s: A", "s: '#'", "A", "#"));
+        assert!(kept("s: !a#b A", "s: B", "A", "B"));
     }
 
     #[test]

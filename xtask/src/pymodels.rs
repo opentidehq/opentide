@@ -325,7 +325,7 @@ fn leaves() -> Vec<Leaf> {
     opentide_schema::objects::platform::sysdig::ListItem => Some("type_hint_union!(hint::STR, hint::INT, hint::FLOAT)"),
     opentide_schema::objects::platform::harfanglab::HarfangLabYaraOs => Some("type_hint_union!(hint::STR, hint::STRS)"),
     opentide_schema::objects::platform::harfanglab::HarfangLabYaraScore => Some("type_hint_union!(hint::STR, hint::INT)"),
-    opentide_schema::objects::platform::harfanglab::SelectionValue => Some("type_hint_union!(hint::STR, hint::STRS, hint::BOOL, hint::INT, hint::FLOAT)"),
+    opentide_schema::objects::platform::harfanglab::SelectionValue => Some("type_hint_union!(hint::STR, hint::SELECTION_ITEMS, hint::BOOL, hint::INT, hint::FLOAT, hint::NONE)"),
     opentide_schema::objects::platform::sentinel::Suppression => Some("type_hint_union!(hint::STR, hint::BOOL)"),
     opentide_schema::objects::platform::sentinel::SentinelTechnique => Some("hint::STR"),
     opentide_schema::objects::platform::sentinel_one::TreatAsThreat => Some("type_hint_union!(hint::BOOL, hint::STR)"),
