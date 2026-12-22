@@ -1064,3 +1064,57 @@ fn a_document_that_is_no_mapping_is_reported_at_its_value() {
         );
     }
 }
+
+#[test]
+fn the_engine_reads_the_dialect_from_the_platform() {
+    use opentide_highlight::{QueryEngine, Setting};
+    let source = "title: t\nlogsource:\n  product: 12\n  category: process_creation\ndetection:\n  sel:\n    Image: x\n  condition: sel\n";
+    let codes = |diagnostics: &[opentide_core::Diagnostic]| {
+        diagnostics
+            .iter()
+            .map(|d| d.code.clone())
+            .collect::<Vec<_>>()
+    };
+    let setting = Setting {
+        platform: "harfanglab",
+        ..Setting::default()
+    };
+    let result = crate::Engine.analyze_for(source, &setting);
+    assert_eq!(
+        codes(&result.diagnostics),
+        ["sigma_unknown_logsource", "sigma_attribute_type"]
+    );
+    assert_eq!(
+        codes(&result.diagnostics),
+        codes(&crate::analyze(source, Dialect::HarfangLab).diagnostics)
+    );
+    assert!(!result.tokens.is_empty());
+}
+
+#[test]
+fn the_regex_check_takes_a_valid_pattern_and_names_an_invalid_ones_error() {
+    assert_eq!(crate::debug_regex("a+b"), None);
+    assert_eq!(crate::debug_regex("(a").as_deref(), Some("missing ): (a"));
+}
+
+#[test]
+fn a_log_source_name_that_is_not_a_string_selects_nothing() {
+    let source = "title: t\nlogsource:\n  product: null\n  category: process_creation\ndetection:\n  sel:\n    Image: x\n  condition: sel\n";
+    let at = source.find("Image").map_or(0, |i| i + 1);
+    assert_eq!(
+        crate::hover(source, at, Dialect::Standard).as_deref(),
+        Some("**`Image`** · field of `process_creation`\n\nFull path of the process image.")
+    );
+    assert!(crate::findings(source, Dialect::Standard).is_empty());
+}
+
+#[test]
+fn a_scalars_value_is_its_text_past_its_anchor_and_tag() {
+    for level in ["&x high", "!!str high", "&x !!str high"] {
+        let source = format!(
+            "title: t\nlogsource:\n  category: process_creation\ndetection:\n  sel:\n    Image: x\n  condition: sel\nlevel: {level}\n"
+        );
+        let found = crate::findings(&source, Dialect::Standard);
+        assert!(found.is_empty(), "{level}: {found:?}");
+    }
+}
