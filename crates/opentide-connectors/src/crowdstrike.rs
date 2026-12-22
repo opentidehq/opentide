@@ -1101,7 +1101,7 @@ impl<'a> Session<'a> {
     /// A request that fails or is answered other than 2xx; an answer
     /// without a `resources` list, a rule without a text `rule_id`, or one
     /// that lacks an id asked for; a page short of the reported total; a
-    /// listing not at its end after [`LIST_PAGE_CAP`] pages.
+    /// listing not at its end after 100 pages.
     pub async fn list_marked(&self) -> Result<Vec<Marked>, ConnectorError> {
         let tenant = &self.cx.tenant.label.tenant;
         let mut read = 0_usize;

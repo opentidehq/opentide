@@ -790,7 +790,8 @@ class CrowdstrikeDetails:
     @property
     def description(self, /) -> str | None:
         """
-        Falcon description. Deploy uses the Tide rule `description` when omitted.
+        Falcon description. Deploy uses the Tide rule `description` when omitted,
+        and appends the opentide marker line.
         """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> CrowdstrikeDetails:
         """
