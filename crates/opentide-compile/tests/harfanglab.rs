@@ -204,19 +204,20 @@ fn cases() -> Vec<(&'static str, &'static str, String, String)> {
 /// What each case of [`cases`] writes, as `development` compiled it before the
 /// typed read (#1951): its method, URL and body. No body sends `overwrite` (#4192),
 /// a YARA file asks for both agent flags (#4195), and an override is sent only for a
-/// severity or confidence the rule sets (#4210).
+/// severity or confidence the rule sets (#4210). The Sigma document carries the rule's
+/// dates and public references (#4218).
 const EXPECTED: [(&str, &str); 8] = [
     (
         "sigma_minimal",
-        r##"PUT https://hl.example/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8005-0000000007e1/ {"name":"HL Rule","content":"title: HL Rule\nid: 00000000-0000-4000-8005-0000000007e1\ndescription: A rule.\nauthor: Team\nstatus: experimental\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    s:\n        Image: x.exe\n    condition: s\nlevel: informational\n","source_id":"src-1","enabled":true,"global_state":"alert","hl_status":"experimental","block_on_agent":false,"quarantine_on_agent":false}"##,
+        r##"PUT https://hl.example/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8005-0000000007e1/ {"name":"HL Rule","content":"title: HL Rule\nid: 00000000-0000-4000-8005-0000000007e1\ndescription: A rule.\nauthor: Team\ndate: \"2026-01-01\"\nmodified: \"2026-01-02\"\nstatus: experimental\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    s:\n        Image: x.exe\n    condition: s\nlevel: informational\n","source_id":"src-1","enabled":true,"global_state":"alert","hl_status":"experimental","block_on_agent":false,"quarantine_on_agent":false}"##,
     ),
     (
         "sigma_full",
-        r##"PUT https://hl.example/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8005-0000000007e1/ {"name":"HL Rule","content":"title: HL Rule\nid: 00000000-0000-4000-8005-0000000007e1\ndescription: A rule.\nauthor: Team\nstatus: testing\ntags:\n    - attack.execution\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    a:\n        Image|endswith: x.exe\n        Flag: true\n    b:\n        Count: 3\n        Ratio: 1.5\n    c:\n        Cmd|contains|all:\n            - x\n            - \"y\"\n    condition: a and b\nfalsepositives:\n    - admins\nlevel: high\n","source_id":"src-1","enabled":true,"global_state":"quarantine","hl_status":"testing","block_on_agent":true,"quarantine_on_agent":true,"rule_confidence_override":"weak","rule_level_override":"high"}"##,
+        r##"PUT https://hl.example/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8005-0000000007e1/ {"name":"HL Rule","content":"title: HL Rule\nid: 00000000-0000-4000-8005-0000000007e1\ndescription: A rule.\nauthor: Team\ndate: \"2026-01-01\"\nmodified: \"2026-01-02\"\nstatus: testing\ntags:\n    - attack.execution\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    a:\n        Image|endswith: x.exe\n        Flag: true\n    b:\n        Count: 3\n        Ratio: 1.5\n    c:\n        Cmd|contains|all:\n            - x\n            - \"y\"\n    condition: a and b\nfalsepositives:\n    - admins\nlevel: high\n","source_id":"src-1","enabled":true,"global_state":"quarantine","hl_status":"testing","block_on_agent":true,"quarantine_on_agent":true,"rule_confidence_override":"weak","rule_level_override":"high"}"##,
     ),
     (
         "sigma_disabled",
-        r##"PUT https://hl.example/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8005-0000000007e1/ {"name":"HL Rule","content":"title: HL Rule\nid: 00000000-0000-4000-8005-0000000007e1\ndescription: A rule.\nauthor: Team\nstatus: experimental\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    s:\n        Image: x.exe\n    condition: s\nlevel: informational\n","source_id":"src-1","enabled":false,"global_state":"disabled","hl_status":"experimental","block_on_agent":false,"quarantine_on_agent":false}"##,
+        r##"PUT https://hl.example/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8005-0000000007e1/ {"name":"HL Rule","content":"title: HL Rule\nid: 00000000-0000-4000-8005-0000000007e1\ndescription: A rule.\nauthor: Team\ndate: \"2026-01-01\"\nmodified: \"2026-01-02\"\nstatus: experimental\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    s:\n        Image: x.exe\n    condition: s\nlevel: informational\n","source_id":"src-1","enabled":false,"global_state":"disabled","hl_status":"experimental","block_on_agent":false,"quarantine_on_agent":false}"##,
     ),
     (
         "sigma_removed",
