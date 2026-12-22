@@ -620,8 +620,9 @@ impl Deployer for GoogleSecops {
     /// [`Retired::Gone`] only once the instance's rule list does not name the
     /// rule. Then `DELETE rules/<id>`, never with `force`: a `404` with
     /// `NOT_FOUND` the list confirms is [`Retired::Gone`]; a delete Google
-    /// refuses (any 4xx but 401, 403, 404 and 429) disables and archives the
-    /// rule, so it stops running, and fails the rule. A `displaced` copy
+    /// refuses (any 4xx but 401, 403, 404 and 429) fails the rule, and a rule
+    /// whose marker was checked is first disabled and archived, so it stops
+    /// running. A `displaced` copy
     /// ([`StagedDelete::displaced`]) is deleted without the read. A copy
     /// deleted or gone leaves the run's listing, so a later adoption in the
     /// run never finds it.
@@ -649,11 +650,13 @@ impl GoogleSecops {
         request: &StagedDelete,
     ) -> Result<Retired, DeployError> {
         let tenant = cx.tenant.label.tenant.as_str();
-        let id = request.id().trim();
+        // Only the exact id the caller checked is acted on: one that is not
+        // `ru_<lower-case uuid>` as passed (padded, a path) is left, never
+        // normalised.
+        let id = request.id();
         if deploy::returned_rule_id(Some(&Json::Str(id.to_owned()))).as_deref() != Some(id) {
             return Ok(Retired::Left(format!(
-                "{:?} is not a Google SecOps rule id (ru_ and a lower-case UUID)",
-                request.id()
+                "{id:?} is not a Google SecOps rule id (ru_ and a lower-case UUID)"
             )));
         }
         let failed = |code: &'static str, message: String| {
@@ -708,7 +711,7 @@ impl GoogleSecops {
                 )));
             }
         }
-        let retired = delete_staged(&client, id, tenant).await?;
+        let retired = delete_staged(&client, id, tenant, request.marker_required()).await?;
         deploy::forget(&slot, id).await;
         Ok(retired)
     }
@@ -716,8 +719,10 @@ impl GoogleSecops {
 
 /// `DELETE rules/<id>`, never with `force`, for a staging retire: a `404`
 /// with `NOT_FOUND` the instance's rule list confirms is [`Retired::Gone`];
-/// a delete Google refuses (any 4xx but 401, 403, 404 and 429) disables and
-/// archives the rule ([`deploy::disable_and_archive`]) and fails it.
+/// a delete Google refuses (any 4xx but 401, 403, 404 and 429) fails the
+/// rule. Only a rule whose marker was *checked* is then disabled and archived
+/// ([`deploy::disable_and_archive`]): a `displaced` copy, deleted without
+/// the read, is never written to but by the delete.
 ///
 /// # Errors
 ///
@@ -727,6 +732,7 @@ async fn delete_staged(
     client: &Client<'_>,
     id: &str,
     tenant: &str,
+    checked: bool,
 ) -> Result<Retired, DeployError> {
     let failed = |message: String| {
         DeployError::rule(
@@ -751,6 +757,13 @@ async fn delete_staged(
                     return Err(failed(format!("{}; {shown}", error.short())));
                 }
             }
+        }
+        Err(Failure::Api(error)) if error.refused_delete() && !checked => {
+            return Err(failed(format!(
+                "Google refused to delete rule {id} (HTTP {} {}: {}); it is left as it is, and \
+                 its binding is kept",
+                error.http_status, error.status, error.message
+            )));
         }
         Err(Failure::Api(error)) if error.refused_delete() => {
             let archived = match deploy::disable_and_archive(client, id).await {

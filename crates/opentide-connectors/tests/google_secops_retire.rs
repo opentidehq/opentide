@@ -228,14 +228,22 @@ fn a_copy_that_carries_the_marker_is_read_then_deleted() {
 }
 
 #[test]
-fn an_id_is_trimmed_before_it_is_read() {
+fn a_padded_id_is_left_with_nothing_sent() {
+    // The caller compared the id as recorded: it is never normalised.
     runtime().block_on(async {
         let api = server().await;
-        serve(&api, on("GET", &rule(HELD)), held(&text(UUID)), 1).await;
-        serve(&api, on("DELETE", &rule(HELD)), ok(), 1).await;
-        let padded = StagedDelete::new(format!(" {HELD}\n"), UUID);
-        assert_eq!(retire(&api, &padded).await.unwrap(), Retired::Deleted);
-        api.verify().await;
+        for id in [format!(" {HELD}"), format!("{HELD}\n"), format!("\t{HELD}")] {
+            for request in [
+                StagedDelete::new(id.as_str(), UUID),
+                StagedDelete::displaced(id.as_str(), UUID),
+            ] {
+                assert!(
+                    matches!(retire(&api, &request).await.unwrap(), Retired::Left(_)),
+                    "{id:?}"
+                );
+            }
+        }
+        assert!(api.received_requests().await.unwrap().is_empty());
     });
 }
 
@@ -515,10 +523,13 @@ fn a_delete_404_that_is_not_googles_fails_the_rule_unconfirmed() {
     });
 }
 
+/// The marker check ran and passed (the marker path): a refused delete
+/// disables and archives the rule, so it stops running, and fails it.
 #[test]
-fn a_refused_delete_disables_and_archives_the_rule_and_fails_it() {
+fn a_refused_delete_of_a_checked_copy_disables_and_archives_it_and_fails_it() {
     runtime().block_on(async {
         let api = server().await;
+        serve(&api, on("GET", &rule(HELD)), held(&text(UUID)), 1).await;
         serve(&api, on("DELETE", &rule(HELD)), refused(400), 1).await;
         let state = answer(200, json!({"enabled": true, "alerting": true}));
         serve(
@@ -536,7 +547,7 @@ fn a_refused_delete_disables_and_archives_the_rule_and_fails_it() {
             2,
         )
         .await;
-        let error = retire(&api, &displaced()).await.unwrap_err();
+        let error = retire(&api, &marked()).await.unwrap_err();
         assert_eq!(error.scope, DeployScope::Rule);
         assert_eq!(error.failure.code, REQUEST_FAILED);
         assert_eq!(
@@ -559,13 +570,14 @@ fn a_refused_delete_disables_and_archives_the_rule_and_fails_it() {
 }
 
 #[test]
-fn a_refused_delete_whose_archive_fails_says_so() {
+fn a_refused_delete_of_a_checked_copy_whose_archive_fails_says_so() {
     runtime().block_on(async {
         let api = server().await;
+        serve(&api, on("GET", &rule(HELD)), held(&text(UUID)), 1).await;
         serve(&api, on("DELETE", &rule(HELD)), refused(409), 1).await;
         let deployment = on("GET", &format!("{}/deployment", rule(HELD)));
         serve(&api, deployment, refused(400), 1).await;
-        let error = retire(&api, &displaced()).await.unwrap_err();
+        let error = retire(&api, &marked()).await.unwrap_err();
         assert_eq!(error.scope, DeployScope::Rule);
         assert_eq!(error.failure.code, REQUEST_FAILED);
         assert!(
@@ -577,6 +589,31 @@ fn a_refused_delete_whose_archive_fails_says_so() {
         );
         api.verify().await;
     });
+}
+
+/// No marker check ran (a displaced copy, deleted without the read): a
+/// refused delete fails the rule and nothing else is sent, neither a disable
+/// nor an archive.
+#[test]
+fn a_refused_delete_of_a_displaced_copy_is_not_archived() {
+    for status in [400, 409] {
+        runtime().block_on(async {
+            let api = server().await;
+            serve(&api, on("DELETE", &rule(HELD)), refused(status), 1).await;
+            let error = retire(&api, &displaced()).await.unwrap_err();
+            assert_eq!(error.scope, DeployScope::Rule);
+            assert_eq!(error.failure.code, REQUEST_FAILED);
+            assert_eq!(
+                error.failure.message,
+                format!(
+                    "Google refused to delete rule {HELD} (HTTP {status} REFUSED: refused); it is \
+                     left as it is, and its binding is kept"
+                )
+            );
+            assert_eq!(calls(&api).await, [format!("DELETE {}", rule(HELD))]);
+            api.verify().await;
+        });
+    }
 }
 
 /// The run lists the instance (an adoption of another rule), then retires
