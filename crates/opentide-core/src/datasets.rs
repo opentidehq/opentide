@@ -450,11 +450,7 @@ fn leftmost(rest: &[u8], needle: &[u8]) -> Option<usize> {
         let room = len - lo;
         // The window reaches the end of `rest` when `lo + 2m >= room`.
         let reached = m >= room || lo + m >= room - m;
-        let e = if reached {
-            room
-        } else {
-            lo + m + m
-        };
+        let e = if reached { room } else { lo + m + m };
         let hay = vstd::slice::slice_subrange(rest, lo, lo + e);
         proof! { *steps = Ghost((steps@ + e + m + 1) as nat); }
         proof! {
@@ -477,7 +473,7 @@ fn leftmost(rest: &[u8], needle: &[u8]) -> Option<usize> {
                     }
                 }
                 return Some(lo + k);
-            },
+            }
             None => {
                 if reached {
                     proof! {
@@ -504,7 +500,7 @@ fn leftmost(rest: &[u8], needle: &[u8]) -> Option<usize> {
                     }
                 }
                 lo = next;
-            },
+            }
         }
     }
 }
@@ -583,13 +579,13 @@ pub fn texts_match(texts: &[&[u8]], t: &[u8]) -> bool {
                     assert(rest@.skip(at + text@.len()) =~= t@.skip(pos + at + text@.len()));
                 }
                 pos = pos + at + text.len();
-            },
+            }
             None => {
                 proof! {
                     lemma_absent(text@, after(tx, i as int), rest@);
                 }
                 return false;
-            },
+            }
         }
         i += 1;
     }
@@ -647,6 +643,10 @@ pub fn glob_matches(pattern: &str, text: &str) -> bool {
         r == wild(glob_tokens(pattern.spec_bytes()), text.spec_bytes()),
         final(steps)@ <= old(steps)@ + 6 * (pattern.spec_bytes().len() + text.spec_bytes().len()
             + 1),
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the pattern, with the proof of each step beside it"
 )]
 fn glob_scan(pattern: &str, text: &str) -> bool {
     proof_decl! { let ghost given = steps@; }
@@ -728,8 +728,7 @@ fn glob_scan(pattern: &str, text: &str) -> bool {
                 assert(lit(p@.subrange(start as int, i + 1)) =~= lit(
                     p@.subrange(start as int, i as int),
                 ).push(Some(p@[i as int])));
-            }
-            ;
+            };
         }
         i += 1;
     }

@@ -13,6 +13,8 @@ use crate::SyntaxNode;
 use crate::check::gates::{SyntaxElement, first_token, nodes_after, parts, text_of};
 use crate::check::string_value;
 use crate::syntax::SyntaxKind as K;
+#[cfg(verus_keep_ghost)]
+use opentide_core::datasets::_VERUS_VERIFIED_texts_match;
 use opentide_core::datasets::texts_match;
 #[cfg(verus_keep_ghost)]
 use opentide_core::datasets::{lemma_starred_push, lit, starred, views, wild};
