@@ -43,6 +43,9 @@ pub(super) struct RuleResult {
     /// a lost rule's created again (#3455). On the row, so a CI log keeps it
     /// whatever happens to the job.
     pub(super) external_id: Option<String>,
+    /// Whether the rule had no recorded id and was found on the tenant by
+    /// its opentide marker, then adopted (#4228): `adopted: true` on the row.
+    pub(super) adopted: bool,
     /// What a `[[macros]]` or `[[lists]]` entry's row adds (#3457): `macro` or `list`,
     /// whether it appends, and the names a retirable base still has.
     pub(super) definition: Option<Definition>,
@@ -90,6 +93,7 @@ impl RuleResult {
             retired: false,
             changed: Vec::new(),
             external_id: None,
+            adopted: false,
             definition: None,
             splunk_macro: None,
             verification: None,
@@ -161,6 +165,10 @@ impl RuleResult {
         // Only a rule whose vendor id the deploy recorded says it (#3455).
         if let Some(id) = &self.external_id {
             members.push(("external_id", Json::str(id)));
+        }
+        // Only a rule found by its marker and adopted says so (#4228).
+        if self.adopted {
+            members.push(("adopted", Json::Bool(true)));
         }
         // Only a definition says what it is (#3457).
         if let Some(definition) = &self.definition {

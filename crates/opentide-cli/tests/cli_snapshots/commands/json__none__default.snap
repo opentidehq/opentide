@@ -5971,7 +5971,8 @@ exit: 0
             "update",
             "upsert",
             "disable",
-            "delete"
+            "delete",
+            "adopt"
           ],
           "title": "Action",
           "type": "string"
@@ -7145,7 +7146,8 @@ exit: 0
                 "upsert",
                 "disable",
                 "delete",
-                "unchanged"
+                "unchanged",
+                "adopt"
               ],
               "type": "string"
             },
@@ -7153,8 +7155,21 @@ exit: 0
               "type": "null"
             }
           ],
-          "description": "The plan's action; an Elastic `upsert` reads `create` or `update` once sent, a Datadog `update` whose rule the tenant had lost, created again, reads `create`, and a rule the tenant already held reads `unchanged`.",
+          "description": "The plan's action; an Elastic `upsert` reads `create` or `update` once sent, a Datadog `update` whose rule the tenant had lost, created again, reads `create`, a rule the tenant already held reads `unchanged`, and an `adopt` (a rule with no recorded id on a platform that looks it up by its opentide marker) reads what was applied: `create`, or with `adopted`, `update`, `disable` or `delete`; it stays `adopt` on a rule that failed or was skipped.",
           "title": "Action"
+        },
+        "adopted": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "true for a rule found on the tenant by its opentide marker and adopted: its id recorded as a create's, its action what was applied to it (#4228); absent otherwise",
+          "title": "Adopted"
         },
         "changed": {
           "anyOf": [

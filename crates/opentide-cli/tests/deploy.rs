@@ -250,6 +250,7 @@ fn the_json_document_keeps_the_recorded_keys_and_order() {
             "upsert",
             "disable",
             "delete",
+            "adopt",
             "platforms",
             "tenants",
             "fail"

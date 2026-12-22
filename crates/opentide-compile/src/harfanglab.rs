@@ -98,20 +98,97 @@ pub fn sigma_yaml(rule: &Json) -> Result<String, CompileError> {
         .map_err(|error| CompileError::failed(DISPLAY, &error.to_string()))
 }
 
-/// The settings a Sigma rule and a YARA file share.
-struct Common {
-    status: &'static str,
+/// What the agent does on a match, as a create and an update of a Sigma rule or a YARA file both
+/// ask the tenant for it: `enabled`, `global_state` and the two agent flags, decided together so
+/// that no path sends an active action for a retired rule (#4195).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AgentResponse {
+    /// `enabled`: a Sigma rule's member. The tenant keeps a YARA file enabled whatever it is sent,
+    /// so its body leaves it out and `global_state: disabled` alone disables it.
+    enabled: bool,
+    /// `global_state`: `disabled`, `alert`, `block` or `quarantine`.
     global_state: &'static str,
-    confidence: &'static str,
-    level: &'static str,
+    /// `block_on_agent`: on for `block` and `quarantine` alone.
+    block_on_agent: bool,
+    /// `quarantine_on_agent`: on for `quarantine` alone.
+    quarantine_on_agent: bool,
 }
 
-fn common(block: &HarfangLabConfig, rule: &Rule) -> Common {
+/// The [`AgentResponse`] of a rule whose block's `action` is `action` and whose status deploys
+/// with `strategy`, for both kinds: a `DISABLEMENT` (or `DELETION`) rule is disabled with both
+/// flags off whatever its action; any other is enabled, its `global_state` the action's, block on
+/// for `Alert & Block` and `Alert, Block & Quarantine`, quarantine on for the latter alone.
+fn agent_response(action: &str, strategy: StatusStrategy) -> AgentResponse {
+    if crate::strategy::retiring(strategy) {
+        return AgentResponse {
+            enabled: false,
+            global_state: "disabled",
+            block_on_agent: false,
+            quarantine_on_agent: false,
+        };
+    }
+    let global_state = global_state(action);
+    AgentResponse {
+        enabled: true,
+        global_state,
+        block_on_agent: matches!(global_state, "block" | "quarantine"),
+        quarantine_on_agent: global_state == "quarantine",
+    }
+}
+
+/// The settings a Sigma rule and a YARA file share. The two overrides are the author's alone
+/// (#4210): `None` when the rule leaves its `response.alert_severity`, or the block its
+/// `confidence`, unset, so that the tenant keeps the score and confidence the rule's own text
+/// gives (a YARA signature's `meta`, the Sigma document's `level`).
+struct Common {
+    status: &'static str,
+    response: AgentResponse,
+    confidence_override: Option<&'static str>,
+    level_override: Option<&'static str>,
+}
+
+fn common(block: &HarfangLabConfig, rule: &Rule, strategy: StatusStrategy) -> Common {
     Common {
         status: hl_status(&block.maturity),
-        global_state: global_state(&block.action),
-        confidence: confidence(&block.confidence),
-        level: level(rule.alert_severity()),
+        response: agent_response(&block.action, strategy),
+        confidence_override: authored_confidence(rule).map(confidence),
+        level_override: authored_severity(rule).map(level),
+    }
+}
+
+/// The block's `confidence` as the author wrote it, `None` when it is unset: the model reads an
+/// unset one as `Moderate`, which is no override the author asked for.
+fn authored_confidence(rule: &Rule) -> Option<&str> {
+    rule.block(PLATFORM)?
+        .get("confidence")
+        .and_then(Json::as_str)
+        .filter(|text| !text.is_empty())
+}
+
+/// The rule's `response.alert_severity` as the author wrote it, `None` when it is unset:
+/// [`Rule::alert_severity`] reads an unset one as its default, which is no override.
+fn authored_severity(rule: &Rule) -> Option<&str> {
+    deploy::rule_text(rule, &["response", "alert_severity"])
+}
+
+/// The members of a body both kinds send: `global_state`, `hl_status`, the agent flags and the
+/// overrides the author set (`enabled` is the Sigma body's own).
+fn insert_settings(body: &mut Object, settings: &Common) {
+    body.insert("global_state".into(), settings.response.global_state.into());
+    body.insert("hl_status".into(), settings.status.into());
+    body.insert(
+        "block_on_agent".into(),
+        Json::Bool(settings.response.block_on_agent),
+    );
+    body.insert(
+        "quarantine_on_agent".into(),
+        Json::Bool(settings.response.quarantine_on_agent),
+    );
+    if let Some(confidence) = settings.confidence_override {
+        body.insert("rule_confidence_override".into(), confidence.into());
+    }
+    if let Some(level) = settings.level_override {
+        body.insert("rule_level_override".into(), level.into());
     }
 }
 
@@ -128,20 +205,16 @@ fn selection_value(value: &SelectionValue) -> Json {
     }
 }
 
-/// The Sigma rule body (`SigmaRule`, `overwrite` true).
+/// The Sigma rule body (`SigmaRule`): one body for a create and an update, with no `overwrite`
+/// (#4192: a create that sends it drops every setting the body asks for).
 fn sigma(
-    cx: &Context<'_>,
     rule: &Rule,
     block: &HarfangLabConfig,
     sigma: &HarfangLabSigma,
     tenant: &Tenant,
+    strategy: StatusStrategy,
 ) -> Result<Json, CompileError> {
-    let mut settings = common(block, rule);
-    let mut enabled = true;
-    if deploy::strategy(cx, DISPLAY, &block.status)? == StatusStrategy::Disablement {
-        enabled = false;
-        settings.global_state = "disabled";
-    }
+    let settings = common(block, rule, strategy);
     let mut document = Object::new();
     document.insert("title".into(), rule.name.clone().into());
     document.insert("id".into(), rule.uuid.clone().into());
@@ -175,7 +248,7 @@ fn sigma(
     if let Some(positives) = filled(sigma.false_positives.as_ref()) {
         document.insert("falsepositives".into(), positives);
     }
-    document.insert("level".into(), settings.level.into());
+    document.insert("level".into(), level(rule.alert_severity()).into());
     let content = sigma_yaml(&Json::Object(document))?;
     let mut body = Object::new();
     body.insert("name".into(), rule.name.clone().into());
@@ -186,23 +259,8 @@ fn sigma(
             .cloned()
             .unwrap_or(Json::Null),
     );
-    body.insert("enabled".into(), Json::Bool(enabled));
-    body.insert("global_state".into(), settings.global_state.into());
-    body.insert("hl_status".into(), settings.status.into());
-    body.insert(
-        "block_on_agent".into(),
-        Json::Bool(matches!(settings.global_state, "block" | "quarantine")),
-    );
-    body.insert(
-        "quarantine_on_agent".into(),
-        Json::Bool(settings.global_state == "quarantine"),
-    );
-    body.insert(
-        "rule_confidence_override".into(),
-        settings.confidence.into(),
-    );
-    body.insert("rule_level_override".into(), settings.level.into());
-    body.insert("overwrite".into(), Json::Bool(true));
+    body.insert("enabled".into(), Json::Bool(settings.response.enabled));
+    insert_settings(&mut body, &settings);
     Ok(crate::sentinel_one::without_nulls(Json::Object(body)))
 }
 
@@ -340,9 +398,17 @@ fn indented(lines: &mut Vec<String>, text: &str) {
     }
 }
 
-/// The YARA file body (`YaraRule`, its `id` the rule's uuid, `overwrite` true).
-fn yara(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara, tenant: &Tenant) -> Json {
-    let settings = common(block, rule);
+/// The YARA file body (`YaraRule`, its `id` the rule's uuid): one body for a create and an
+/// update, with no `overwrite` (#4192), and the agent response of [`agent_response`], so that a
+/// new file is not stored enabled with block and quarantine on whatever the rule says (#4195).
+fn yara(
+    rule: &Rule,
+    block: &HarfangLabConfig,
+    yara: &HarfangLabYara,
+    tenant: &Tenant,
+    strategy: StatusStrategy,
+) -> Json {
+    let settings = common(block, rule, strategy);
     // The signature form: the author's YARA text, verbatim (harfanglab-1.0
     // 1.2, Deploy), with `\n` line endings and one trailing newline.
     let content = match yara.signature.as_deref() {
@@ -363,21 +429,13 @@ fn yara(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara, tenant: &T
             .cloned()
             .unwrap_or(Json::Null),
     );
-    body.insert("global_state".into(), settings.global_state.into());
-    body.insert("hl_status".into(), settings.status.into());
-    body.insert(
-        "rule_confidence_override".into(),
-        settings.confidence.into(),
-    );
-    body.insert("rule_level_override".into(), settings.level.into());
-    body.insert("overwrite".into(), Json::Bool(true));
+    insert_settings(&mut body, &settings);
     Json::Object(body)
 }
 
 /// The one YARA rule the decomposed form builds: imports,
 /// the derived name, the meta deploy generates, and the bodies.
 fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> String {
-    let settings = common(block, rule);
     let mut lines: Vec<String> = Vec::new();
     let imports = yara.imports.as_deref().unwrap_or_default();
     if !imports.is_empty() {
@@ -457,7 +515,10 @@ fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> St
         .or_else(|| score(rule.alert_severity()))
         .unwrap_or(50);
     lines.push(format!("        score = {score}"));
-    lines.push(format!("        confidence = \"{}\"", settings.confidence));
+    lines.push(format!(
+        "        confidence = \"{}\"",
+        confidence(&block.confidence)
+    ));
     lines.push("    strings:".into());
     indented(&mut lines, yara.strings.as_deref().unwrap_or_default());
     lines.push("    condition:".into());
@@ -541,7 +602,8 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Wri
         format!("{base}/api/data/threat_intelligence/YaraFile/")
     };
     let status = deploy::status(block).unwrap_or_default();
-    if deploy::strategy(cx, DISPLAY, &status)? == StatusStrategy::Deletion {
+    let strategy = deploy::strategy(cx, DISPLAY, &status)?;
+    if strategy == StatusStrategy::Deletion {
         return Ok(vec![Write::new(
             "DELETE",
             format!("{endpoint}{}/", rule.uuid),
@@ -553,12 +615,12 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Wri
         (Some(sigma_block), _) => Write::new(
             "PUT",
             format!("{endpoint}{}/", rule.uuid),
-            sigma(cx, rule, &block, sigma_block, tenant)?,
+            sigma(rule, &block, sigma_block, tenant, strategy)?,
         ),
         (None, Some(yara_block)) => Write::new(
             "PUT",
             format!("{endpoint}{}/", rule.uuid),
-            yara(rule, &block, yara_block, tenant),
+            yara(rule, &block, yara_block, tenant, strategy),
         ),
         (None, None) => return Ok(Vec::new()),
     }])
@@ -603,6 +665,7 @@ mod tests {
             &block,
             block.yara.as_ref().unwrap(),
             &Tenant::default(),
+            StatusStrategy::Release,
         )
     }
 
@@ -711,7 +774,199 @@ mod tests {
             body.get("id").and_then(Json::as_str),
             Some("00000000-0000-4000-8005-000000000699")
         );
-        assert_eq!(body.get("overwrite"), Some(&Json::Bool(true)));
+        // A create sends no `overwrite`: with it, the tenant drops the settings (#4192).
+        assert_eq!(body.get("overwrite"), None);
+    }
+
+    /// A rule of kind `kind` (the minimal Sigma or decomposed YARA block) whose block adds
+    /// `settings` (each line indented four spaces) and whose top level adds `top`.
+    fn settings_rule(kind: Kind, top: &str, settings: &str) -> Rule {
+        let form = match kind {
+            Kind::Sigma => {
+                "    sigma:\n      logsource:\n        category: process_creation\n        \
+                 product: windows\n      selections:\n        - name: s\n          field: Image\n          \
+                 value: x.exe\n      condition: s\n"
+            }
+            Kind::Yara => {
+                "    yara:\n      meta:\n        context: [file]\n        os: Linux\n      \
+                 strings: '$a = \"x\"'\n      condition: $a\n"
+            }
+        };
+        let text = format!(
+            "name: R\nmetadata:\n  uuid: 00000000-0000-4000-8005-000000000699\ndescription: d\n\
+             {top}configurations:\n  harfanglab:\n    status: STAGING\n{settings}{form}"
+        );
+        let document = opentide_schema::node::load(&text).unwrap();
+        Rule::new(document.root_node().unwrap(), None)
+    }
+
+    /// The body `kind`'s compile sends for `rule` under `strategy`.
+    fn settings_body(kind: Kind, rule: &Rule, strategy: StatusStrategy) -> Json {
+        let block: HarfangLabConfig =
+            typed::read_block(rule.block(PLATFORM).unwrap(), PLATFORM, DISPLAY).unwrap();
+        match kind {
+            Kind::Sigma => sigma(
+                rule,
+                &block,
+                block.sigma.as_ref().unwrap(),
+                &Tenant::default(),
+                strategy,
+            )
+            .unwrap(),
+            Kind::Yara => yara(
+                rule,
+                &block,
+                block.yara.as_ref().unwrap(),
+                &Tenant::default(),
+                strategy,
+            ),
+        }
+    }
+
+    /// Each strategy, and whether it retires the rule: written out, not derived.
+    const STRATEGIES: [(StatusStrategy, bool); 6] = [
+        (StatusStrategy::Inert, false),
+        (StatusStrategy::Release, false),
+        (StatusStrategy::Preview, false),
+        (StatusStrategy::Disablement, true),
+        (StatusStrategy::Deletion, true),
+        (StatusStrategy::Universal, false),
+    ];
+
+    /// Each action, and the `global_state`, block and quarantine a live rule asks for.
+    const ACTIONS: [(&str, &str, bool, bool); 3] = [
+        ("Alert", "alert", false, false),
+        ("Alert & Block", "block", true, false),
+        ("Alert, Block & Quarantine", "quarantine", true, true),
+    ];
+
+    /// #4195: every row of 2 kinds x 6 strategies x 3 actions. A retired rule (DISABLEMENT,
+    /// DELETION) is `disabled` with both flags off whatever its action; any other asks for its
+    /// action's state, block only for block and quarantine, quarantine only for quarantine. Both
+    /// kinds send the flags (a YARA create without them is stored with both on); `enabled` is the
+    /// Sigma body's alone, and no body sends `overwrite` (#4192).
+    #[test]
+    fn every_kind_strategy_and_action_asks_for_its_agent_response() {
+        assert_eq!(
+            STRATEGIES.map(|(strategy, _)| strategy),
+            StatusStrategy::ALL
+        );
+        for kind in [Kind::Sigma, Kind::Yara] {
+            for (strategy, retired) in STRATEGIES {
+                for (action, state, block, quarantine) in ACTIONS {
+                    let row = format!("{kind:?} {strategy:?} {action}");
+                    let expected = if retired {
+                        AgentResponse {
+                            enabled: false,
+                            global_state: "disabled",
+                            block_on_agent: false,
+                            quarantine_on_agent: false,
+                        }
+                    } else {
+                        AgentResponse {
+                            enabled: true,
+                            global_state: state,
+                            block_on_agent: block,
+                            quarantine_on_agent: quarantine,
+                        }
+                    };
+                    assert_eq!(agent_response(action, strategy), expected, "{row}");
+                    let rule = settings_rule(kind, "", &format!("    action: {action}\n"));
+                    let body = settings_body(kind, &rule, strategy);
+                    let member = |key: &str| body.get(key).cloned();
+                    assert_eq!(
+                        member("global_state"),
+                        Some(expected.global_state.into()),
+                        "{row}"
+                    );
+                    assert_eq!(
+                        member("block_on_agent"),
+                        Some(Json::Bool(expected.block_on_agent)),
+                        "{row}"
+                    );
+                    assert_eq!(
+                        member("quarantine_on_agent"),
+                        Some(Json::Bool(expected.quarantine_on_agent)),
+                        "{row}"
+                    );
+                    let enabled = (kind == Kind::Sigma).then_some(Json::Bool(!retired));
+                    assert_eq!(member("enabled"), enabled, "{row}");
+                    assert_eq!(member("overwrite"), None, "{row}");
+                }
+            }
+        }
+    }
+
+    /// #4210: an override is sent only when the author set its value, for each kind: the
+    /// block's `confidence` for `rule_confidence_override`, `response.alert_severity` for
+    /// `rule_level_override`. The rule's own text keeps its defaults either way.
+    #[test]
+    fn an_override_is_sent_only_when_the_author_set_it() {
+        for kind in [Kind::Sigma, Kind::Yara] {
+            for (top, level) in [
+                ("", None),
+                ("response:\n  alert_severity: Critical\n", Some("critical")),
+                ("response:\n  alert_severity: Low\n", Some("low")),
+            ] {
+                for (settings, confidence) in [
+                    ("", None),
+                    ("    confidence: Strong\n", Some("strong")),
+                    ("    confidence: Moderate\n", Some("moderate")),
+                ] {
+                    let row = format!("{kind:?} {top:?} {settings:?}");
+                    let rule = settings_rule(kind, top, settings);
+                    let body = settings_body(kind, &rule, StatusStrategy::Release);
+                    assert_eq!(
+                        body.get("rule_level_override").and_then(Json::as_str),
+                        level,
+                        "{row}"
+                    );
+                    assert_eq!(
+                        body.get("rule_confidence_override").and_then(Json::as_str),
+                        confidence,
+                        "{row}"
+                    );
+                    let content = body.get("content").and_then(Json::as_str).unwrap();
+                    match kind {
+                        // The Sigma document's level is the severity's, its default unset.
+                        Kind::Sigma => assert!(
+                            content.ends_with(&format!(
+                                "\nlevel: {}\n",
+                                level.unwrap_or("informational")
+                            )),
+                            "{row}: {content}"
+                        ),
+                        // The decomposed form's meta keeps its confidence, `moderate` unset.
+                        Kind::Yara => assert!(
+                            content.contains(&format!(
+                                "\n        confidence = \"{}\"\n",
+                                confidence.unwrap_or("moderate")
+                            )),
+                            "{row}: {content}"
+                        ),
+                    }
+                }
+            }
+        }
+    }
+
+    /// An override the author wrote empty is none.
+    #[test]
+    fn an_empty_authored_value_is_no_override() {
+        let rule = settings_rule(
+            Kind::Yara,
+            "response:\n  alert_severity: ''\n",
+            "    confidence: ''\n",
+        );
+        assert_eq!(authored_confidence(&rule), None);
+        assert_eq!(authored_severity(&rule), None);
+        let rule = settings_rule(
+            Kind::Yara,
+            "response:\n  alert_severity: High\n",
+            "    confidence: Weak\n",
+        );
+        assert_eq!(authored_confidence(&rule), Some("Weak"));
+        assert_eq!(authored_severity(&rule), Some("High"));
     }
 
     fn yara_content(arch: &str) -> String {

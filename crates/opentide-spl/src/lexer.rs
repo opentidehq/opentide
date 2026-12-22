@@ -707,7 +707,7 @@ fn is_white_space_at(b: &[u8], i: usize) -> bool {
         },
 )]
 fn read_four(len: usize, i: usize) -> usize {
-    if len - i > 4 { i + 4 } else { len }
+    i + core::cmp::min(len - i, 4)
 }
 
 /// The compound scan from `start`: `compound_ref`, as `(found, end, clear, reach)`,
@@ -6891,6 +6891,21 @@ mod tests {
     /// `a=` repeated, then a quoted part: no compound starts from the first `=`, and none
     /// from any `=` after it before the quoted part, so the scan is not repeated (it was from
     /// each `=`: quadratic before #2639).
+    /// The counter the bounds below hold counts the bytes the compound scans read, exactly: one
+    /// that counted nothing would pass every bound.
+    #[test]
+    fn a_compound_scan_counts_the_bytes_it_reads() {
+        for (source, reads) in [
+            ("| inputlookup x=a=\"b\"", 5),
+            ("| inputlookup x=a=a=a=\"b\" ", 10),
+            ("| inputlookup x='a\"b' z=q\" ", 14),
+        ] {
+            COMPOUND_READS.with(|n| n.set(0));
+            let _ = lex(source);
+            assert_eq!(COMPOUND_READS.with(std::cell::Cell::get), reads, "{source}");
+        }
+    }
+
     #[test]
     fn a_compound_scan_that_ends_in_a_quoted_part_is_read_once() {
         for tail in ["\"b\"", "\"b\" "] {

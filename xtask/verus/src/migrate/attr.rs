@@ -212,3 +212,43 @@ pub fn loop_clauses_in_order(region: &str) -> String {
     }
     text
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Clauses already in order are returned as they are, a missing comma and all.
+    #[test]
+    fn clauses_in_order_are_left_as_they_are() {
+        for region in [
+            "    invariant\n        i <= n\n    decreases\n        n - i\n",
+            "    invariant\n        i <= n,\n",
+            "    invariant_except_break\n        i <= n\n    ensures\n        i == n\n",
+        ] {
+            assert_eq!(loop_clauses_in_order(region), region);
+        }
+    }
+
+    /// Clauses out of order are put in order, the clause before another one ending in a
+    /// comma; a second `invariant` continues the first.
+    #[test]
+    fn clauses_out_of_order_are_reordered_and_merged() {
+        assert_eq!(
+            loop_clauses_in_order("    decreases\n        n - i\n    invariant\n        i <= n\n"),
+            "    invariant\n        i <= n,\n    decreases\n        n - i\n"
+        );
+        assert_eq!(
+            loop_clauses_in_order("    invariant\n        a,\n    invariant\n        b,\n"),
+            "    invariant\n        a,\n        b,\n"
+        );
+        assert_eq!(
+            loop_clauses_in_order("    invariant a\n    invariant b\n"),
+            "    invariant a,\n        b\n"
+        );
+        // A bare keyword gets no comma.
+        assert_eq!(
+            loop_clauses_in_order("    ensures\n    invariant\n        a\n"),
+            "    invariant\n        a,\n    ensures\n"
+        );
+    }
+}
