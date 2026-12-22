@@ -504,7 +504,7 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "Sentinel One",
             config_class: "SentinelOneConfig",
             external_id: ExternalId::Int,
-            adopts_by_marker: false,
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: false,
             live_check: true,
@@ -523,7 +523,7 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "Crowdstrike Falcon Correlation Rules",
             config_class: "CrowdstrikeConfig",
             external_id: ExternalId::Text { pattern: None },
-            adopts_by_marker: false,
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: false,
             live_check: false,
@@ -663,7 +663,10 @@ pub exec const PLATFORMS: &[Platform]
                     },
                 ),
             },
-            adopts_by_marker: false,
+            // The last non-empty line of the rule's description, `opentide: <uuid>`,
+            // found in the tenant's unfiltered rule listing (exabeam-1.0 1.3,
+            // "Pull-request staging").
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: true,
             live_check: true,
@@ -711,7 +714,9 @@ pub exec const PLATFORMS: &[Platform]
             // rfc-datadog-cloud-siem.md §8.5, open question 4), so no pattern
             // refuses a real shard.
             external_id: ExternalId::Text { pattern: None },
-            adopts_by_marker: false,
+            // The `opentide_uuid:<uuid>` tag, found in the org's rule listing
+            // (datadog-1.0 1.6, "Pull-request staging").
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: true,
             live_check: true,
@@ -1387,7 +1392,15 @@ mod tests {
         // Each connector's pull request adds its own platform here (#4228).
         assert_eq!(
             super::ids_where(|platform| platform.adopts_by_marker),
-            ["bitdefender", "graylog", "google_secops"]
+            [
+                "sentinel_one",
+                "crowdstrike",
+                "bitdefender",
+                "graylog",
+                "exabeam",
+                "google_secops",
+                "datadog"
+            ]
         );
         for platform in super::PLATFORMS {
             assert_eq!(

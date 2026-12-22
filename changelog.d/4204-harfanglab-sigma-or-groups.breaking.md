@@ -1,0 +1,1 @@
+- **Rust: `HarfangLabSigmaSelection` has a `group` field** ([#4204](https://github.com/opentidehq/opentide/issues/4204)). Code that builds the struct sets `group` (`None` for an entry without an OR group). The JSON schema and the Python model follow: `group` is an optional string.

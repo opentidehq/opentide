@@ -9,7 +9,7 @@ exit: 0
 {
   "changes": [
     {
-      "action": "create",
+      "action": "adopt",
       "name": "CrowdStrike create rule",
       "platform": "crowdstrike",
       "status": "STAGING",
@@ -26,7 +26,7 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "Plan: 1 to create, 0 to update, 0 to disable, 0 to delete",
+  "message": "Plan: 0 to create, 0 to update, 0 to disable, 0 to delete, 1 to create or adopt",
   "next_actions": [],
   "ok": true,
   "payloads": {
@@ -37,7 +37,7 @@ exit: 0
             "body": {
               "comment": "Updated by opentide Crowdstrike Deployer - Author(s) : ",
               "customer_id": "00000000000000000000000000000c1d",
-              "description": "A rule the crowdstrike stand-in tenant receives in a deploy that sends.",
+              "description": "A rule the crowdstrike stand-in tenant receives in a deploy that sends.\nopentide: 00000000-0000-4000-8047-000000000021",
               "name": "CrowdStrike create rule",
               "operation": {
                 "schedule": {
@@ -63,7 +63,7 @@ exit: 0
               "body": {
                 "comment": "Updated by opentide Crowdstrike Deployer - Author(s) : ",
                 "customer_id": "00000000000000000000000000000c1d",
-                "description": "A rule the crowdstrike stand-in tenant receives in a deploy that sends.",
+                "description": "A rule the crowdstrike stand-in tenant receives in a deploy that sends.\nopentide: 00000000-0000-4000-8047-000000000021",
                 "name": "CrowdStrike create rule",
                 "operation": {
                   "schedule": {
@@ -110,8 +110,8 @@ exit: 0
     "PREVIEW"
   ],
   "summary": {
-    "adopt": 0,
-    "create": 1,
+    "adopt": 1,
+    "create": 0,
     "delete": 0,
     "disable": 0,
     "platforms": 1,

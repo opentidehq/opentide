@@ -60,6 +60,9 @@ pub mod codes {
     pub const PROMOTION_TARGET_UNKNOWN: &str = "promotion_target_unknown";
     /// A log source or detector names an asset `[[assets]]` does not declare.
     pub const ASSET_UNKNOWN: &str = "asset_unknown";
+    /// A HarfangLab tenant's `setup` still sets `source_id`, which `sigma_source_id`
+    /// and `yara_source_id` replace.
+    pub const HARFANGLAB_SOURCE_ID_DEPRECATED: &str = "harfanglab_source_id_deprecated";
     /// A `.toml` file opentide does not read.
     pub const NOT_A_CONFIGURATION_FILE: &str = "not_a_configuration_file";
     /// A file or folder opentide no longer reads (`global.toml`, `systems/`).
