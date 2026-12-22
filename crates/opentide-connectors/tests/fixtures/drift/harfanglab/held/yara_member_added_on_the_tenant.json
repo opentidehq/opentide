@@ -5,11 +5,12 @@
   "source_id": null,
   "global_state": "alert",
   "hl_status": "testing",
+  "block_on_agent": false,
+  "quarantine_on_agent": true,
   "rule_confidence_override": "moderate",
   "rule_level_override": "medium",
   "creation_date": "2026-12-01T09:00:00Z",
   "last_update": "2026-12-02T10:30:00Z",
   "hits": 4,
-  "rule_level": "high",
-  "quarantine_on_agent": true
+  "rule_level": "high"
 }

@@ -5,6 +5,8 @@
   "source_id": null,
   "global_state": "alert",
   "hl_status": "testing",
+  "block_on_agent": false,
+  "quarantine_on_agent": false,
   "rule_confidence_override": "moderate",
   "rule_level_override": "medium",
   "creation_date": "2026-12-01T09:00:00Z",

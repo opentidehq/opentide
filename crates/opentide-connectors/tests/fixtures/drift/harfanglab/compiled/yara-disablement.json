@@ -9,6 +9,8 @@
       "source_id": null,
       "global_state": "block",
       "hl_status": "testing",
+      "block_on_agent": true,
+      "quarantine_on_agent": false,
       "rule_confidence_override": "moderate",
       "rule_level_override": "medium",
       "overwrite": true

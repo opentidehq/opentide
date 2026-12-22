@@ -1,11 +1,4 @@
 {
-  "state": "drifted",
-  "differences": [
-    {
-      "path": "content",
-      "kind": "changed",
-      "expected": "title: LSASS read\nid: 00000000-0000-4000-8005-000000000701\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    selection:\n        CommandLine|contains: sekurlsa\n    condition: selection\nlevel: high\n",
-      "observed": "title: LSASS read\nid: 00000000-0000-4000-8005-000000000701\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    selection:\n        CommandLine|contains: sekurlsa\n    condition: selection\nlevel: high"
-    }
-  ]
+  "state": "in_sync",
+  "differences": []
 }

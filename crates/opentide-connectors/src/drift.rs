@@ -160,6 +160,10 @@ pub struct Profile {
     /// Whether trailing whitespace of a string is the server's (it trims
     /// it).
     pub trim_end: bool,
+    /// Text members whose final newlines are the server's (it answers the text
+    /// without them): compared without them, and only them. A path is a
+    /// pattern ([`path::matches_text`]).
+    pub final_newlines: &'static [&'static str],
     /// Paths whose values a report never prints (a webhook URL, a token, a
     /// notification handle): a difference there says only that the value
     /// changed. A path is a pattern ([`path::covers`]): `[]` for any list index,
@@ -193,6 +197,7 @@ impl Default for Profile {
             seconds: no_seconds,
             sets: &[],
             trim_end: false,
+            final_newlines: &[],
             secrets: &[],
         }
     }
@@ -277,7 +282,7 @@ fn profile_of(platform: PlatformId) -> Option<&'static Profile> {
         PlatformId::MicrosoftDefender => Some(&crate::microsoft_defender::DRIFT),
         PlatformId::Splunk => Some(&crate::splunk::DRIFT),
         PlatformId::SentinelOne => Some(&crate::sentinel_one::DRIFT),
-        PlatformId::Harfanglab => Some(&crate::harfanglab::DRIFT),
+        PlatformId::Harfanglab => Some(&crate::harfanglab::SIGMA_DRIFT),
         PlatformId::CarbonBlackCloud => Some(&crate::carbon_black::DRIFT),
         PlatformId::Elastic => Some(&crate::elastic::DRIFT),
         PlatformId::Sysdig => Some(&crate::sysdig::DRIFT),
@@ -605,6 +610,13 @@ fn same_scalar(profile: &Profile, at: &[Segment], sent: &Json, held: &Json) -> b
             && let (Some(ours), Some(theirs)) = ((profile.seconds)(ours), (profile.seconds)(theirs))
         {
             return ours == theirs;
+        }
+        if profile
+            .final_newlines
+            .iter()
+            .any(|member| path::matches_text(member, at))
+        {
+            return ours.trim_end_matches('\n') == theirs.trim_end_matches('\n');
         }
         if profile.trim_end {
             return ours.trim_end() == theirs.trim_end();

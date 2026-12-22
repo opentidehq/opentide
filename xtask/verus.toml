@@ -76,6 +76,7 @@ files = [
   "crates/opentide-connectors/src/deploy/outcome.rs",
   "crates/opentide-connectors/src/drift/path.rs",
   "crates/opentide-connectors/src/extract/stem.rs",
+  "crates/opentide-connectors/src/harfanglab/compare.rs",
   "crates/opentide-connectors/src/pace.rs",
   "crates/opentide-connectors/src/paging.rs",
   "crates/opentide-connectors/src/retry.rs",

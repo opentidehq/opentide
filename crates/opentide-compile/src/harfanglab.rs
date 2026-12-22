@@ -365,6 +365,16 @@ fn yara(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara, tenant: &T
     );
     body.insert("global_state".into(), settings.global_state.into());
     body.insert("hl_status".into(), settings.status.into());
+    // A YARA file is blocked or quarantined as a Sigma rule is; it has no `enabled` of its own
+    // (#4209).
+    body.insert(
+        "block_on_agent".into(),
+        Json::Bool(matches!(settings.global_state, "block" | "quarantine")),
+    );
+    body.insert(
+        "quarantine_on_agent".into(),
+        Json::Bool(settings.global_state == "quarantine"),
+    );
     body.insert(
         "rule_confidence_override".into(),
         settings.confidence.into(),
