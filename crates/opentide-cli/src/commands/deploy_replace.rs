@@ -12,7 +12,6 @@
 use opentide_workspace::state::sysdig::{PLATFORM, SysdigBinding};
 
 use super::deploy::DryRun;
-use super::deploy_state::Shard;
 use crate::json::Json;
 
 /// The rule a replacement retires: the one the binding holds.
@@ -152,13 +151,17 @@ fn replaced_rows(
 
 /// The dry run's Sysdig replacements (#3509), in `changes`: a run that
 /// fails for another rule still shows them.
-pub(crate) fn with_replacements(dry: &mut DryRun, workspace: &opentide_workspace::Workspace) {
+pub(crate) fn with_replacements(
+    dry: &mut DryRun,
+    workspace: &opentide_workspace::Workspace,
+    records: bool,
+) {
     let Some(Json::Array(changes)) = dry.result.get("changes") else {
         return;
     };
     let payloads = dry.result.get("payloads");
     let identity = |uuid: &str, tenant: &str| compiled(payloads, uuid, tenant);
-    let binding = bindings(workspace);
+    let binding = bindings(workspace, records);
     let Some(rows) = replaced_rows(changes, &identity, &binding) else {
         return;
     };
@@ -171,15 +174,23 @@ pub(crate) fn with_replacements(dry: &mut DryRun, workspace: &opentide_workspace
     }
 }
 
-/// The bindings deployment state records in *workspace*, as read before a
-/// run sends anything.
+/// The bindings the run sees in *workspace*, as read before it sends
+/// anything: a pull or merge request run's (*records*) inflight id record's
+/// when the shard has none.
 fn bindings(
     workspace: &opentide_workspace::Workspace,
+    records: bool,
 ) -> impl Fn(&str, &str) -> Option<SysdigBinding> + '_ {
     move |uuid: &str, tenant: &str| {
-        Shard::load(workspace.fs().as_ref(), workspace.root(), uuid)
-            .ok()?
-            .sysdig_binding(tenant)
+        opentide_workspace::state::inflight::seen_sysdig(
+            workspace.fs().as_ref(),
+            workspace.root(),
+            uuid,
+            tenant,
+            records,
+        )
+        .ok()
+        .flatten()
     }
 }
 
@@ -191,6 +202,7 @@ pub(crate) fn sent_replacements(
     changes: Vec<Json>,
     workspace: &opentide_workspace::Workspace,
     config: &opentide_compile::config::Config,
+    records: bool,
 ) -> Vec<Json> {
     let key = opentide_schema::platforms::PlatformKey::new(PLATFORM);
     let modifiers = opentide_compile::modifiers::of_platform(config, &key);
@@ -203,7 +215,7 @@ pub(crate) fn sent_replacements(
         let rule_name = sent.data.get("name").and_then(Json::as_str).unwrap_or(uuid);
         Some(block_identity(rule_name, sent.block(PLATFORM)?))
     };
-    let binding = bindings(workspace);
+    let binding = bindings(workspace, records);
     replaced_rows(&changes, &identity, &binding).unwrap_or(changes)
 }
 
