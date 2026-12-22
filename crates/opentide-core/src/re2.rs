@@ -361,9 +361,11 @@ fn name_known(chars: &[char], from: usize, to: usize) -> bool {
     strict::known_property(chars, from, to, &mut Re2Scripts)
 }
 
-/// RE2's scripts, as `strict::known_property` asks for them.
+/// RE2's scripts (`RE2_SCRIPTS`), exactly as RE2 spells them, as [`read`] and
+/// `strict::known_property` ask for them: `Latin` and `Old_Italic` are scripts, `Latn`, `latin`
+/// and `Olditalic` are not.
 #[verus_verify]
-struct Re2Scripts;
+pub struct Re2Scripts;
 
 #[verus_verify]
 impl Scripts for Re2Scripts {

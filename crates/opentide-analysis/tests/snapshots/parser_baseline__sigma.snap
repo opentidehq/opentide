@@ -10474,6 +10474,34 @@ sigma_missing_attribute warning 1:0-1:11 the correlation rule has no `correlatio
 300..309 property
 309..310 punctuation.delimiter
 311..320 constant
+== conformance/sigma/invalid/sigma_modifier_combination.harfanglab.warning.sigma
+sigma_unknown_field hint 6:8-6:20 `AgentVersion` is not a field of the windows process_creation log source
+sigma_unknown_modifier error 6:25-6:32 `version` is not a Sigma modifier
+0..5 property
+5..6 punctuation.delimiter
+7..56 string
+57..66 property
+66..67 punctuation.delimiter
+72..80 property
+80..81 punctuation.delimiter
+82..98 string
+103..110 property
+110..111 punctuation.delimiter
+112..119 string
+120..129 property
+129..130 punctuation.delimiter
+135..144 constant
+144..145 punctuation.delimiter
+154..166 variable
+166..167 operator.pipe
+167..170 function
+170..171 operator.pipe
+171..178 function
+178..179 punctuation.delimiter
+180..184 number
+189..198 property
+198..199 punctuation.delimiter
+200..209 constant
 == conformance/sigma/invalid/sigma_modifier_combination.standard.sigma
 sigma_modifier_combination error 6:20-6:21 `i` is a flag of `re`, which has to come before it
 0..5 property

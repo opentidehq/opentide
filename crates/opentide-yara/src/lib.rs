@@ -110,8 +110,9 @@ impl Context {
 /// through its one warning path (`Checker::warn`), which takes no other
 /// code, and [`diagnostics`] never returns one as an error; every other code
 /// is an error.
-pub const WARNING_CODES: [&str; 6] = [
+pub const WARNING_CODES: [&str; 7] = [
     codes::HARFANGLAB_YARA_CONTEXT,
+    codes::YARA_ENGINE_VERSION,
     codes::YARA_ENTRYPOINT_DEPRECATED,
     codes::YARA_META_MISSING,
     codes::YARA_MODULE_UNCONFIRMED,

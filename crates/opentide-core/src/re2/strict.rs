@@ -664,8 +664,8 @@ pub(super) fn known_property<S: Scripts>(
     if is_category(chars, from, to) {
         return true;
     }
-    // A script: a name the host knows as one. `regex` matches names loosely (`IsLatin`,
-    // `latin`, `OldItalic`), RE2 exactly.
+    // A script: a name of a script's shape (a cheap gate) that the host knows as one
+    // (`Re2Scripts`: RE2's own list, exact).
     shaped(chars, from, to) && scripts.known(chars, from, to)
 }
 
@@ -1812,8 +1812,8 @@ fn quoted(chars: &[char], i: usize, cur: &mut Frame, out: &mut String) -> usize 
 
 verus! {
 
-/// The names RE2 knows beyond its categories: the host (Sigma's `regex`) says whether a
-/// `\p{Name}` of the shape of a script is one it knows.
+/// The names RE2 knows beyond its categories: the host says whether a `\p{Name}` of the shape
+/// of a script is one it knows (`super::Re2Scripts`: RE2's own list).
 pub trait Scripts {
     /// Whether `chars[from..to]` names a script.
     fn known(&mut self, chars: &[char], from: usize, to: usize) -> (r: bool);
