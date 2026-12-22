@@ -384,10 +384,12 @@ impl Scan<'_> {
             value => {
                 let (source, offsets) = (self.source, &self.offsets);
                 let start = offsets.byte(node.start().index());
-                // A quoted value ends at its closing quote: the parser's end
-                // runs on over a comment after it, which the rewrite would drop.
-                let end =
-                    node::scalar_end(source, start, offsets.byte(node.end().index()).max(start));
+                let end = offsets.byte(node.end().index()).max(start);
+                // The value alone. Its tag and anchor stay before it, and a quoted
+                // one ends at its closing quote: the parser's end runs on over a
+                // comment after it, which the rewrite would drop.
+                let start = node::value_start(source, start, end);
+                let end = node::scalar_end(source, start, end);
                 let text = source.get(start..end).unwrap_or_default();
                 // A string is its value; another scalar (`null`, `12`, an empty
                 // value) is the text it is written as.
@@ -461,6 +463,8 @@ pub fn rewrite(document: &node::Document, plan: &Plan<'_>) -> (String, usize) {
         return (text.to_owned(), 0);
     }
     edits.sort_by_key(|edit| std::cmp::Reverse(edit.0));
+    // An alias is found at its anchor's value: one text, replaced once.
+    edits.dedup_by_key(|edit| edit.0);
     let mut out = text.to_owned();
     for (start, end, rendered) in &edits {
         out.replace_range(*start..*end, rendered);
@@ -791,6 +795,34 @@ objective:
                 .replace("\"Process\" #", "\"Host::Process\" #")
         );
         assert_eq!(verify(&document, &updated, &plan), None);
+    }
+
+    /// The rewrite replaces the value alone: its tag, its anchor and every comment stay, on one
+    /// line or two, and an anchored value is replaced once however many aliases read it (#4302).
+    #[test]
+    fn a_tagged_or_anchored_value_keeps_what_is_around_it() {
+        let mapping = BTreeMap::from([("Process".to_owned(), "Host::Process".to_owned())]);
+        let plan: Plan<'_> = vec![(&["e"], &mapping)];
+        for text in [
+            "e: !!str 'Process' # keep\nz: 1\n",
+            "e: !!str\n  'Process' # keep\nz: 1\n",
+            "e: !!str # why\n  \"Process\" # keep\nz: 1\n",
+            "e: &a !!str\r\n  Process # keep\r\nz: 1\r\n",
+            "e: [&a 'Process', *a] # keep\n",
+        ] {
+            let document = node::load(text).unwrap();
+            let (updated, changes) = rewrite(&document, &plan);
+            assert_eq!(updated, text.replace("Process", "Host::Process"));
+            assert_eq!(changes, 1, "{text:?}");
+            assert_eq!(verify(&document, &updated, &plan), None, "{text:?}");
+        }
+        // An alias outside the field would change with it: refused.
+        let document = node::load("e: &a Process\nf: *a\n").unwrap();
+        let (updated, _) = rewrite(&document, &plan);
+        assert_eq!(
+            verify(&document, &updated, &plan).as_deref(),
+            Some("rewrite altered a value outside the migration plan")
+        );
     }
 
     #[test]

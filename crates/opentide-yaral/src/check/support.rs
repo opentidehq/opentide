@@ -827,7 +827,8 @@ mod tests {
         }
     }
 
-    /// The scripts `regex-syntax` knows, for `re2::read` (as Sigma's host answers).
+    /// The scripts `regex-syntax` knows, for `re2::read`: looser than RE2's (`re2::Re2Scripts`);
+    /// the comparison below skips a pattern `read` refuses for its property.
     struct Scripts;
 
     impl re2::Scripts for Scripts {

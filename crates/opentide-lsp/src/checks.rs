@@ -1521,6 +1521,26 @@ mod tests {
     use super::*;
     use proptest::prelude::{Just, prop_oneof};
 
+    /// A configuration change is one under a `.opentide/configurations` pair, never either name
+    /// alone or the two apart.
+    #[test]
+    fn a_configuration_change_is_under_the_configurations_of_a_dot_opentide() {
+        for (path, is) in [
+            ("/w/.opentide/configurations", true),
+            ("/w/.opentide/configurations/deployment.toml", true),
+            (
+                "/w/child/.opentide/configurations/platforms/splunk.toml",
+                true,
+            ),
+            ("/w/.opentide/states/configurations", false),
+            ("/w/configurations/deployment.toml", false),
+            ("/w/.opentide/deployment.toml", false),
+            ("/w/objects/rules/r.yaml", false),
+        ] {
+            assert_eq!(is_configuration_change(Path::new(path)), is, "{path}");
+        }
+    }
+
     /// `finding_range` as it was before its arithmetic moved into
     /// `opentide_core::clamp_finding_range` (#2807): the reference the property
     /// below holds the new one to.
