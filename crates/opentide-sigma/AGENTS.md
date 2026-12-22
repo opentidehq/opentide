@@ -47,7 +47,7 @@ that name; under `detection` and `filter` each search identifier is a `SEARCH_ID
 keys are `FIELD_KEY`s (`FIELD_NAME`, `PIPE`, `MODIFIER`), and `condition` is a `CONDITION` with
 the condition grammar (`or` < `and` < `not` < `N of`/`all of`/`any of` < parentheses, the
 Sigma 1 `| count() by x > n` and `| near` as an `AGGREGATION`). A plain scalar in a value position
-is typed (`resolve.rs`), a key never is. Flat runs of `or` and of `and` are one node.
+is typed (`resolve.rs`), a key never is. Flat runs of `or` and of `and` are one node. Between two operands the upper-case `AND` and `OR` are keywords too (HarfangLab's tenant reads them; the parser never reads the `Dialect`), which `Dialect::Standard`'s checks refuse (`check.rs`: the first one is the document's one `sigma_parse_error`, and no other check of it runs); in an operand position they stay names.
 
 ## Invariants
 
