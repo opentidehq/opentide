@@ -1767,6 +1767,81 @@ pub fn base_files(
     Ok(Some(files))
 }
 
+/// The branch a pull or merge request targets, as its CI names it:
+/// `GITHUB_BASE_REF`, `CI_MERGE_REQUEST_TARGET_BRANCH_NAME`, or
+/// `SYSTEM_PULLREQUEST_TARGETBRANCH` (its `refs/heads/` stripped, else
+/// `SYSTEM_PULLREQUEST_TARGETBRANCHNAME`). `None` outside such a run.
+pub fn request_target_branch(env: Env<'_>) -> Option<String> {
+    match ci(env) {
+        Ci::GitHub => set(env, "GITHUB_BASE_REF"),
+        Ci::GitLab => set(env, "CI_MERGE_REQUEST_TARGET_BRANCH_NAME"),
+        Ci::Azure => set(env, "SYSTEM_PULLREQUEST_TARGETBRANCH")
+            .map(|branch| branch.trim_start_matches("refs/heads/").to_owned())
+            .filter(|branch| !branch.is_empty())
+            .or_else(|| set(env, "SYSTEM_PULLREQUEST_TARGETBRANCHNAME")),
+        Ci::Local => None,
+    }
+}
+
+/// The text of the file *relative* (to `workspace`, as `/`) at the tip of
+/// the branch the pull or merge request targets, `origin/<branch>`
+/// ([`request_target_branch`]): what production deploys from now.
+/// `Ok(None)` when the tip holds no such file (a rule the change adds).
+///
+/// # Errors
+///
+/// Why the tip cannot be read, in the reader's words: no target branch in
+/// the CI's variables, no checkout, `origin/<branch>` not fetched (a shallow
+/// or single-branch checkout), or the file is not a regular file there.
+pub fn target_tip_text(
+    workspace: &Path,
+    env: Env<'_>,
+    relative: &str,
+) -> Result<Option<String>, String> {
+    let branch =
+        request_target_branch(env).ok_or_else(|| "the CI names no target branch".to_owned())?;
+    let os = os_env(env);
+    let repo = open_with(workspace, &os).map_err(|error| error.message())?;
+    let tip_name = format!("origin/{branch}");
+    let tip = commit_id(&repo, &tip_name)
+        .ok_or_else(|| format!("{tip_name} is not in the checkout (fetch it)"))?;
+    let (top, _) = discover_with(workspace, &os)
+        .ok_or_else(|| GitError::MissingCheckout(workspace.to_path_buf()).message())?;
+    let top = std::fs::canonicalize(&top).unwrap_or(top);
+    let root = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    let prefix = root
+        .strip_prefix(&top)
+        .map(|inner| inner.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    let relative = relative.trim_start_matches('/');
+    let wanted = if prefix.is_empty() {
+        relative.to_owned()
+    } else {
+        format!("{prefix}/{relative}")
+    };
+    for change in tree_changes(&repo, None, tip).map_err(|error| error.message())? {
+        let gix_diff::tree::recorder::Change::Addition {
+            entry_mode,
+            path,
+            oid,
+            ..
+        } = change
+        else {
+            continue;
+        };
+        if path.as_slice() != wanted.as_bytes() {
+            continue;
+        }
+        if !entry_mode.is_blob() {
+            return Err(format!("{wanted} is not a regular file at {tip_name}"));
+        }
+        return blob_text(&repo, &oid)
+            .map(Some)
+            .map_err(|error| error.message());
+    }
+    Ok(None)
+}
+
 /// The blob `oid` as text.
 fn blob_text(repo: &Repo, oid: &ObjectId) -> Result<String, GitError> {
     let mut buf = Vec::new();
@@ -4021,6 +4096,50 @@ mod tests {
             ]
         );
         assert_eq!(nested, ["objects/rules/sub/c.yaml"]);
+    }
+
+    /// The branch a pull or merge request targets, as each CI names it;
+    /// Azure's full ref loses `refs/heads/`, and its short name stands in.
+    #[test]
+    fn a_requests_target_branch_comes_from_its_ci() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, v)| (*v).to_owned())
+            }
+        };
+        let target =
+            |pairs: &'static [(&'static str, &'static str)]| request_target_branch(&env(pairs));
+        assert_eq!(
+            target(&[("GITHUB_ACTIONS", "true"), ("GITHUB_BASE_REF", "main")]),
+            Some("main".to_owned())
+        );
+        assert_eq!(
+            target(&[
+                ("CI", "true"),
+                ("CI_MERGE_REQUEST_TARGET_BRANCH_NAME", "develop"),
+            ]),
+            Some("develop".to_owned())
+        );
+        assert_eq!(
+            target(&[
+                ("TF_BUILD", "True"),
+                ("SYSTEM_PULLREQUEST_TARGETBRANCH", "refs/heads/release/1"),
+                ("SYSTEM_PULLREQUEST_TARGETBRANCHNAME", "other"),
+            ]),
+            Some("release/1".to_owned())
+        );
+        assert_eq!(
+            target(&[
+                ("TF_BUILD", "True"),
+                ("SYSTEM_PULLREQUEST_TARGETBRANCHNAME", "trunk"),
+            ]),
+            Some("trunk".to_owned())
+        );
+        assert_eq!(target(&[("GITHUB_ACTIONS", "true")]), None);
+        assert_eq!(target(&[("GITHUB_BASE_REF", "main")]), None);
     }
 
     #[test]

@@ -12250,8 +12250,7 @@ fn pull_request_41(dir: &Path) -> Env {
 /// deployment-state 1.23: a pull request run records the address a deploy
 /// derives for a rule on a platform that keeps no id (Splunk's saved-search
 /// name) on a `PREVIEW`-only tenant, and lists the change once on a rerun. A
-/// tenant that accepts `RELEASE`, and a run that does not record (a push),
-/// write nothing.
+/// run that does not record (a push) writes nothing.
 #[test]
 fn a_pull_request_records_a_derived_address_on_a_preview_tenant_only() {
     let uuid = "00000000-0000-4000-8099-000000000401";
@@ -12272,15 +12271,12 @@ fn a_pull_request_records_a_derived_address_on_a_preview_tenant_only() {
     let config = ws
         .path()
         .join(".opentide/configurations/platforms/splunk.toml");
-    let preview_only = |only: bool| {
-        let text = std::fs::read_to_string(&config).unwrap();
-        let (from, to) = if only {
-            ("[\"PREVIEW\", \"RELEASE\"]", "[\"PREVIEW\"]")
-        } else {
-            ("[\"PREVIEW\"]", "[\"PREVIEW\", \"RELEASE\"]")
-        };
-        std::fs::write(&config, text.replace(from, to)).unwrap();
-    };
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        text.replace("[\"PREVIEW\", \"RELEASE\"]", "[\"PREVIEW\"]"),
+    )
+    .unwrap();
     let record = || {
         std::fs::read_to_string(
             ws.path()
@@ -12304,10 +12300,6 @@ fn a_pull_request_records_a_derived_address_on_a_preview_tenant_only() {
             "{text}"
         );
     };
-    // A tenant that accepts RELEASE: production deploys the address there.
-    run(&pull);
-    assert_eq!(record(), "");
-    preview_only(true);
     // A push run does not record.
     run(&Env::from_pairs([
         ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
@@ -12330,4 +12322,103 @@ fn a_pull_request_records_a_derived_address_on_a_preview_tenant_only() {
         record()
     );
     assert!(record().contains("\"lab\": \"Staged search\""));
+}
+
+/// A Splunk workspace in a git repository whose `origin/main` holds the rule
+/// at *tip* (`None`: not at all) when *fetched*, then the rule at `STAGING`
+/// in the work tree, deployed by a pull request run (PREVIEW) to the tenant
+/// `lab`, which accepts `PREVIEW` and `RELEASE`. The rule's inflight id
+/// record after the run, and the run's log.
+fn derived_on_a_release_tenant(tip: Option<&str>, fetched: bool) -> (String, String) {
+    let uuid = "00000000-0000-4000-8099-000000000402";
+    let file = |status: &str| {
+        rule(
+            "Staged search",
+            uuid,
+            "A rule.",
+            &format!("  splunk:\n    status: {status}\n    query: index=main\n"),
+        )
+    };
+    let ws = workspace(
+        "splunk",
+        "lab",
+        "url = \"splunk.invalid\"\ntoken = \"token\"\n",
+        &[],
+    );
+    let path = ws.path().join("objects/rules/a.yaml");
+    let git = |args: &[&str]| {
+        let output = isolate::command(&mut std::process::Command::new("git"))
+            .args([
+                "-c",
+                "init.defaultBranch=main",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(ws.path())
+            .envs([
+                ("GIT_AUTHOR_NAME", "t"),
+                ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
+                ("GIT_COMMITTER_NAME", "t"),
+                ("GIT_COMMITTER_EMAIL", "t@opentide.invalid"),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    git(&["init", "-q"]);
+    if let Some(status) = tip {
+        std::fs::write(&path, file(status)).unwrap();
+    }
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "tip"]);
+    if fetched {
+        git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    }
+    std::fs::write(&path, file("STAGING")).unwrap();
+    let events = tempfile::tempdir().unwrap();
+    let mut pairs: Vec<(String, String)> = pull_request_41(events.path())
+        .iter()
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
+    pairs.push(("GITHUB_BASE_REF".to_owned(), "main".to_owned()));
+    let env = Env::from_pairs(pairs);
+    let (registry, _) = scripted("splunk", Vec::new());
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("splunk".into()),
+        ..Args::default()
+    };
+    let (sent, text) = deploy_with(ws.path(), &args, &env, &registry, 0);
+    assert!(
+        rows(&sent).iter().all(|(status, _)| status == "deployed"),
+        "{text}"
+    );
+    let record = std::fs::read_to_string(
+        ws.path()
+            .join(format!(".opentide/inflight/deployment/{uuid}.json")),
+    )
+    .unwrap_or_default();
+    (record, text)
+}
+
+/// deployment-state 1.23 on a tenant that accepts RELEASE: a pull request
+/// that edits a rule production deploys there records nothing, since the
+/// address is production's; a rule the target branch does not hold, or
+/// holds at a status production does not deploy, is the pull request's own
+/// and is recorded; a target branch that cannot be read records it too.
+#[test]
+fn a_pull_request_records_a_derived_address_on_a_release_tenant_only_when_production_does_not_deploy_it()
+ {
+    let bound = "\"splunk\": {\n      \"lab\": \"Staged search\"\n    }";
+    let (record, text) = derived_on_a_release_tenant(Some("PRODUCTION"), true);
+    assert_eq!(record, "", "{text}");
+    let (record, text) = derived_on_a_release_tenant(None, true);
+    assert!(record.contains(bound), "{record}{text}");
+    let (record, text) = derived_on_a_release_tenant(Some("STAGING"), true);
+    assert!(record.contains(bound), "{record}{text}");
+    // origin/main was never fetched: recorded, and the run is not refused.
+    let (record, text) = derived_on_a_release_tenant(Some("PRODUCTION"), false);
+    assert!(record.contains(bound), "{record}{text}");
 }

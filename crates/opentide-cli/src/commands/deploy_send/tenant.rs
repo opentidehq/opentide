@@ -276,7 +276,7 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
             return Ok(Flow::Continue);
         };
         // A platform with no id keeps no state but, in a pull or merge
-        // request run, the derived address on a `PREVIEW`-only tenant.
+        // request run, the derived address of a staging copy.
         if driven.effect.is_none() {
             driven.effect = self.sender.derived_effect(
                 (self.platform, self.tenant, self.release_tenant),
