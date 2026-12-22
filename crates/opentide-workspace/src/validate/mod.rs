@@ -4052,6 +4052,8 @@ mod tests {
         ("harfanglab_yara_section_header", "schema_validation"),
         ("harfanglab_yara_import", "schema_validation"),
         ("harfanglab_yara_rule_name", "schema_validation"),
+        ("harfanglab_yara_os", "schema_validation"),
+        ("harfanglab_yara_score", "schema_validation"),
         ("harfanglab_sigma_empty", "schema_validation"),
         ("harfanglab_sigma_name", "schema_validation"),
         // A Sysdig tenant's `[[tenants.setup.policies]]`: the `configuration`
