@@ -1481,10 +1481,6 @@ exit: 0
       "meaning": "What the tenant holds of the rule's YARA file is not known, so nothing was written."
     },
     {
-      "code": "harfanglab_rule_lookup_failed",
-      "meaning": "What the tenant holds of the rule's YARA file is not known, so nothing was written."
-    },
-    {
       "code": "harfanglab_rule_name_duplicate",
       "meaning": "Two HarfangLab rules of one kind share a `name`."
     },
