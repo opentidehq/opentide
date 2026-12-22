@@ -1192,6 +1192,57 @@ impl Encoder {
     }
 }
 
+/// [`order_tokens`]' sort key: byte start, then token type.
+#[verus_spec(k => ensures k == sort_key(t.span.start, t.token_type))]
+fn token_key(t: &HighlightToken) -> u128 {
+    (t.span.start as u128) * 4_294_967_296 + u128::from(t.token_type)
+}
+
+/// Sorts `tokens` by byte start, then token type (std's stable `sort_by_key`,
+/// as `tokens_with` always did). The result is sorted by byte start and, in
+/// any text the tokens are `placed` in, by position (`sorted_starts`): what
+/// [`encode_semantic_tokens_with`] requires for a client to read every start
+/// back.
+#[verus_spec(
+    ensures
+        final(tokens)@.to_multiset() == old(tokens)@.to_multiset(),
+        forall|i: int, j: int|
+            0 <= i < j < final(tokens)@.len() ==> (#[trigger] final(tokens)@[i]).span.start <= (
+            #[trigger] final(tokens)@[j]).span.start,
+        forall|text: Seq<char>| #[trigger]
+            all_placed(text, old(tokens)@) ==> sorted_starts(tok_starts(final(tokens)@)),
+)]
+fn order_tokens(tokens: &mut Vec<HighlightToken>) {
+    proof! {
+        broadcast use vstd::laws_cmp::group_laws_cmp;
+        broadcast use vstd::seq_lib::to_multiset_contains;
+    }
+    proof_decl! { let ghost before = tokens@; }
+    tokens.as_mut_slice().sort_by_key(token_key);
+    proof! {
+        assert forall|i: int, j: int| 0 <= i < j < tokens@.len() implies (
+        #[trigger] tokens@[i]).span.start <= (#[trigger] tokens@[j]).span.start by {
+            let (x, y) = (tokens@[i], tokens@[j]);
+            assert(token_key.ensures((&x,), sort_key(x.span.start, x.token_type)));
+            assert(token_key.ensures((&y,), sort_key(y.span.start, y.token_type)));
+            assert(vstd::std_specs::slice::key_le(token_key, x, y));
+            lemma_key_order(x.span.start, x.token_type, y.span.start, y.token_type);
+        }
+        assert forall|text: Seq<char>| #[trigger] all_placed(text, before) implies sorted_starts(
+            tok_starts(tokens@),
+        ) by {
+            assert forall|i: int| 0 < i < tokens@.len() implies at_or_after(
+                #[trigger] tok_starts(tokens@)[i],
+                tok_starts(tokens@)[i - 1],
+            ) by {
+                lemma_still_there(before, tokens@, i);
+                lemma_still_there(before, tokens@, i - 1);
+                lemma_offset_order_is_position_order(text, tokens@[i - 1], tokens@[i]);
+            }
+        }
+    }
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -1341,59 +1392,6 @@ proof fn lemma_offset_order_is_position_order(text: Seq<char>, a: HighlightToken
         at_or_after(tok_start(b), tok_start(a)),
 {
     opentide_spec::lemma_position_monotone(text, a.span.start as nat, b.span.start as nat);
-}
-
-/// Sorts `tokens` by byte start, then token type (std's stable `sort_by_key`,
-/// as `tokens_with` always did). The result is sorted by byte start and, in
-/// any text the tokens are `placed` in, by position (`sorted_starts`): what
-/// [`encode_semantic_tokens_with`] requires for a client to read every start
-/// back.
-#[expect(
-    clippy::cast_lossless,
-    clippy::unreadable_literal,
-    clippy::semicolon_if_nothing_returned,
-    reason = "Verus: the key is plain arithmetic its proof reads, and a proof block ends the body"
-)]
-fn order_tokens(tokens: &mut Vec<HighlightToken>)
-    ensures
-        final(tokens)@.to_multiset() == old(tokens)@.to_multiset(),
-        forall|i: int, j: int|
-            0 <= i < j < final(tokens)@.len() ==> (#[trigger] final(tokens)@[i]).span.start <= (
-            #[trigger] final(tokens)@[j]).span.start,
-        forall|text: Seq<char>| #[trigger]
-            all_placed(text, old(tokens)@) ==> sorted_starts(tok_starts(final(tokens)@)),
-{
-    broadcast use vstd::laws_cmp::group_laws_cmp;
-    broadcast use vstd::seq_lib::to_multiset_contains;
-
-    let ghost before = tokens@;
-    let key = |t: &HighlightToken| -> (k: u128)
-        ensures
-            k == sort_key(t.span.start, t.token_type),
-        { (t.span.start as u128) * 4294967296 + t.token_type as u128 };
-    tokens.as_mut_slice().sort_by_key(key);
-    proof {
-        assert forall|i: int, j: int| 0 <= i < j < tokens@.len() implies (
-        #[trigger] tokens@[i]).span.start <= (#[trigger] tokens@[j]).span.start by {
-            let (x, y) = (tokens@[i], tokens@[j]);
-            assert(key.ensures((&x,), sort_key(x.span.start, x.token_type)));
-            assert(key.ensures((&y,), sort_key(y.span.start, y.token_type)));
-            assert(vstd::std_specs::slice::key_le(key, x, y));
-            lemma_key_order(x.span.start, x.token_type, y.span.start, y.token_type);
-        }
-        assert forall|text: Seq<char>| #[trigger] all_placed(text, before) implies sorted_starts(
-            tok_starts(tokens@),
-        ) by {
-            assert forall|i: int| 0 < i < tokens@.len() implies at_or_after(
-                #[trigger] tok_starts(tokens@)[i],
-                tok_starts(tokens@)[i - 1],
-            ) by {
-                lemma_still_there(before, tokens@, i);
-                lemma_still_there(before, tokens@, i - 1);
-                lemma_offset_order_is_position_order(text, tokens@[i - 1], tokens@[i]);
-            }
-        }
-    }
 }
 
 /// `kept` are indices below `n`, strictly increasing: a subsequence's picks.

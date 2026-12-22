@@ -4762,6 +4762,331 @@ fn minimize_9(a: Automaton, work: &mut u64) -> Built {
     Ok(remove_dead_states(out.finish(work), work))
 }
 
+#[verus_verify]
+impl Builder {
+    /// Lucene's `finishState` on every state: merge touching ranges to the
+    /// same state, then sort by label.
+    #[verus_spec(r =>
+        requires
+            self.ok(),
+        ensures
+            r.accept@ == self.accept@,
+            r.trans.len() == self.trans.len(),
+    )]
+    fn finish(self, work: &mut u64) -> Automaton {
+        spend(work, self.transitions());
+        let accept = self.accept;
+        let mut trans = self.trans;
+        let n = trans.len();
+        let mut s = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n == trans.len(),
+                n == accept.len(),
+                forall|t: int| 0 <= t < n ==> edges(#[trigger] trans[t]@, n as int),
+                forall|t: int| 0 <= t < s ==> by_start(#[trigger] trans[t]@),
+            decreases n - s,
+        ))]
+        while s < n {
+            proof_decl! { let ghost before = trans@; }
+            proof_with! { Ghost(n as int) }
+            let merged = finish_state(&mut trans[s]);
+            trans.set(s, merged);
+            proof! {
+                assert forall|t: int| 0 <= t < n implies edges(#[trigger] trans[t]@, n as int) by {
+                    if t != s {
+                        assert(trans[t]@ == before[t]@);
+                    }
+                }
+            }
+            s += 1;
+        }
+        Automaton { accept, trans }
+    }
+}
+
+/// Lucene's `finishState`: `ts` sorted by destination, touching ranges to
+/// the same state merged, the result sorted by label (min, max, dest).
+#[verus_spec(r =>
+    with
+        Ghost(n): Ghost<int>
+    requires
+        edges(old(ts)@, n),
+    ensures
+        edges(r@, n),
+        by_start(r@),
+)]
+fn finish_state(ts: &mut [Edge]) -> Vec<Edge> {
+    proof! { broadcast use vstd::laws_cmp::group_laws_cmp, vstd::seq_lib::group_to_multiset_ensures; }
+
+    proof_decl! { let ghost before = ts@; }
+    ts.sort_by_key(
+        #[cfg_attr(verus_keep_ghost, verus_spec(k => ensures k == (t.2, t.0, t.1)))]
+        |t: &Edge| -> (usize, u32, u32) { (t.2, t.0, t.1) },
+    );
+    proof! {
+        assert forall|k: int| 0 <= k < ts@.len() implies edge(#[trigger] ts@[k], n) by {
+            assert(ts@.contains(ts@[k]));
+            assert(before.to_multiset().count(ts@[k]) > 0);
+            assert(before.contains(ts@[k]));
+        }
+    }
+    let mut merged: Vec<Edge> = Vec::with_capacity(ts.len());
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            edges(ts@, n),
+            edges(merged@, n),
+        decreases ts.len() - k,
+    ))]
+    while k < ts.len() {
+        let (min, max, d) = ts[k];
+        let last = merged.len();
+        let mut joined = false;
+        if last > 0 {
+            let (lmin, lmax, ld) = merged[last - 1];
+            if ld == d && min <= lmax + 1 {
+                merged.set(last - 1, (lmin, lmax.max(max), ld));
+                joined = true;
+            }
+        }
+        if !joined {
+            merged.push((min, max, d));
+        }
+        proof! {
+            assert(edge(ts@[k as int], n));
+        }
+        k += 1;
+    }
+    proof_decl! { let ghost unsorted = merged@; }
+    merged.sort_unstable();
+    proof! {
+        assert forall|k: int| 0 <= k < merged@.len() implies edge(#[trigger] merged@[k], n) by {
+            assert(merged@.contains(merged@[k]));
+            assert(unsorted.to_multiset().count(merged@[k]) > 0);
+            assert(unsorted.contains(merged@[k]));
+        }
+        assert forall|k: int, l: int|
+            #![trigger merged@[k], merged@[l]]
+            0 <= k < l < merged@.len() implies merged@[k].0 <= merged@[l].0 by {
+            assert(vstd::std_specs::slice::cmp_le(merged@[k], merged@[l]));
+        }
+    }
+    merged
+}
+
+/// [`sort_points`]' sort key: the code point.
+#[verus_spec(k => ensures k == p.0)]
+fn point_code(p: &Point) -> u64 {
+    p.0
+}
+
+/// `points` sorted by code point alone. [`apply`] reads only the points of one
+/// code point together, and their order among themselves changes nothing: a
+/// close (`max + 1`) follows its open (`min`) at a strictly later code point,
+/// because every `edge` has `min <= max`, so a count never goes below zero
+/// within a code point and ends the same in any order. So the destinations and
+/// signs are not compared: with few distinct code points, as a set's
+/// transitions usually have, the sort's partitions put equal keys aside at once
+/// instead of ordering every destination (#3351).
+#[verus_spec(
+    with
+        Ghost(n): Ghost<int>
+    requires
+        points_ok(old(points)@, n),
+    ensures
+        points_ok(final(points)@, n),
+        by_point(final(points)@),
+)]
+fn sort_points(points: &mut [Point]) {
+    proof! { broadcast use vstd::laws_cmp::group_laws_cmp, vstd::seq_lib::group_to_multiset_ensures; }
+
+    proof_decl! { let ghost before = points@; }
+    points.sort_unstable_by_key(point_code);
+    proof! {
+        assert forall|k: int| 0 <= k < points@.len() implies point_ok(#[trigger] points@[k], n) by {
+            assert(points@.contains(points@[k]));
+            assert(before.to_multiset().count(points@[k]) > 0);
+            assert(before.contains(points@[k]));
+        }
+        assert forall|k: int, l: int|
+            #![trigger points@[k], points@[l]]
+            0 <= k < l < points@.len() implies points@[k].0 <= points@[l].0 by {
+            let (x, y) = (points@[k], points@[l]);
+            assert(point_code.ensures((&x,), x.0));
+            assert(point_code.ensures((&y,), y.0));
+            assert(vstd::std_specs::slice::key_le(point_code, x, y));
+        }
+    }
+}
+
+/// Lucene's subset construction. The effort is the size of every state set
+/// it visits; it fails when that reaches ten times `limit`. What it builds
+/// is deterministic (#2648): each state's transitions are emitted in the
+/// order of their code points, between consecutive end points.
+#[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]
+#[verus_verify(spinoff_prover)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "u32 interval ends widened to u64 for `max + 1`; each emitted end is a code point (proved)"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the subset construction, with the invariants that make its states deterministic"
+)]
+#[verus_spec(r => ensures r matches Ok(d) ==> d.is_det())]
+fn determinize(a: Automaton, limit: u64, work: &mut u64) -> Result<Automaton, Determinize> {
+    if a.is_deterministic() {
+        return Ok(a);
+    }
+    proof! {
+        use_type_invariant(&a);
+    }
+    let n = a.len();
+    let effort_limit = limit.saturating_mul(10);
+    let mut effort = 0u64;
+    let mut out = Builder::new();
+    let mut ids: Table<Vec<usize>, usize> = Table::new();
+    let mut queue: std::collections::VecDeque<(Vec<usize>, usize)> =
+        std::collections::VecDeque::new();
+    out.create_state(work);
+    out.set_accept(0, a.accept[0]);
+    ids.insert(vec![0], 0);
+    queue.push_back((vec![0], 0));
+    // Per state of `a`: how many intervals to it are open; `open` holds
+    // those with a count, in order.
+    let mut counts: Vec<u32> = vec![0u32; n];
+    let mut open: Vec<usize> = Vec::new();
+    let mut points: Vec<Point> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            out.ok(),
+            out.accept.len() >= 1,
+            all_det(out.trans@),
+            queue_ok(queue@, out.trans@, n as int),
+            forall|k: Vec<usize>| #[trigger] ids@.contains_key(k) ==> ids@[k] < out.accept.len(),
+            counts.len() == n,
+            ascending(open@),
+            below_n(open@, n as int),
+            effort <= effort_limit,
+        decreases effort_limit - effort,
+    ))]
+    while let Some((set, r)) = queue.pop_front() {
+        proof! {
+            assert forall|j: int| 0 <= j < queue@.len() implies (#[trigger] queue@[j]).1 != r by {}
+        }
+        effort = effort.saturating_add(set.len() as u64);
+        if effort >= effort_limit {
+            return Err(Determinize::TooComplex);
+        }
+        spend(work, set.len() as u64);
+        if over_budget(*work) {
+            return Err(Determinize::OverBudget);
+        }
+        end_points(&a, &set, &mut points);
+        if points.is_empty() {
+            continue;
+        }
+        spend(work, points.len() as u64);
+        if over_budget(*work) {
+            return Err(Determinize::OverBudget);
+        }
+        proof_with! { Ghost(n as int) }
+        sort_points(&mut points);
+        reset(&mut counts, &mut open);
+        let mut last = 0u64;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                out.ok(),
+                out.accept.len() >= 1,
+                (r as int) < out.accept.len(),
+                forall|t: int|
+                    0 <= t < out.trans.len() && t != r ==> deterministic(#[trigger] out.trans[t]@),
+                deterministic(out.trans[r as int]@),
+                out.trans[r as int]@.len() > 0 ==> (out.trans[r as int]@.last().1 as int) < last,
+                queue_ok(queue@, out.trans@, n as int),
+                forall|j: int| 0 <= j < queue@.len() ==> (#[trigger] queue@[j]).1 != r,
+                forall|k: Vec<usize>| #[trigger]
+                    ids@.contains_key(k) ==> ids@[k] < out.accept.len(),
+                counts.len() == n,
+                ascending(open@),
+                below_n(open@, n as int),
+                points_ok(points@, n as int),
+                by_point(points@),
+                i <= points.len(),
+                i == 0 ==> open@.len() == 0 && last == 0,
+                i > 0 ==> last == points@[i - 1].0,
+                0 < i < points.len() ==> points@[i as int].0 != points@[i - 1].0,
+            decreases points.len() - i,
+        ))]
+        while i < points.len() {
+            let point = points[i].0;
+            proof! {
+                assert(point_ok(points@[i as int], n as int));
+                if i > 0 {
+                    assert(points@[i - 1].0 <= points@[i as int].0);
+                }
+            }
+            if !open.is_empty() {
+                let q = match ids.get_set(open.as_slice()) {
+                    Some(q) => q,
+                    None => {
+                        proof_decl! { let ghost before = out.trans@; }
+                        let q = out.create_state(work);
+                        out.set_accept(q, accepts_any(&a, &open));
+                        let target = open.clone();
+                        proof! {
+                            assert(target@ =~= open@);
+                        }
+                        ids.insert(target.clone(), q);
+                        proof_decl! { let ghost qb = queue@; }
+                        queue.push_back((target, q));
+                        proof! {
+                            assert forall|t: int|
+                                0 <= t < before.len() implies #[trigger] out.trans[t]@
+                                == before[t]@ by {}
+                            let qq = queue@;
+                            assert forall|j: int, k: int|
+                                #![trigger qq[j], qq[k]]
+                                0 <= j < k < qq.len() implies qq[j].1 != qq[k].1 by {
+                                if k == qq.len() - 1 {
+                                    assert(qq[j] == qb[j]);
+                                }
+                            }
+                            assert forall|j: int| 0 <= j < qq.len() implies out.trans[(
+                            #[trigger] qq[j]).1 as int]@.len() == 0 by {
+                                if j < qq.len() - 1 {
+                                    assert(qq[j] == qb[j]);
+                                }
+                            }
+                        }
+                        q
+                    }
+                };
+                proof_decl! { let ghost before = out.trans@; }
+                out.add(r, q, last as u32, (point - 1) as u32, work);
+                proof! {
+                    assert forall|t: int|
+                        0 <= t < out.trans.len() && t != r implies #[trigger] out.trans[t]@
+                        == before[t]@ by {}
+                }
+            }
+            i = apply(&points, i, &mut counts, &mut open);
+            last = point;
+        }
+    }
+    proof! {
+        assert forall|t: int| 0 <= t < out.trans.len() implies raw_det(
+            #[trigger] out.trans[t]@,
+            out.trans.len() as int,
+        ) by {
+            assert(deterministic(out.trans[t]@));
+        }
+    }
+    Ok(out.finish_det(work))
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -4963,43 +5288,6 @@ impl Builder {
         &&& forall|s: int|
             0 <= s < self.trans.len() ==> edges(#[trigger] self.trans[s]@, self.trans.len() as int)
     }
-
-    /// Lucene's `finishState` on every state: merge touching ranges to the
-    /// same state, then sort by label.
-    fn finish(self, work: &mut u64) -> (r: Automaton)
-        requires
-            self.ok(),
-        ensures
-            r.accept@ == self.accept@,
-            r.trans.len() == self.trans.len(),
-    {
-        spend(work, self.transitions());
-        let accept = self.accept;
-        let mut trans = self.trans;
-        let n = trans.len();
-        let mut s = 0;
-        while s < n
-            invariant
-                n == trans.len(),
-                n == accept.len(),
-                forall|t: int| 0 <= t < n ==> edges(#[trigger] trans[t]@, n as int),
-                forall|t: int| 0 <= t < s ==> by_start(#[trigger] trans[t]@),
-            decreases n - s,
-        {
-            let ghost before = trans@;
-            let merged = finish_state(&mut trans[s], Ghost(n as int));
-            trans.set(s, merged);
-            proof {
-                assert forall|t: int| 0 <= t < n implies edges(#[trigger] trans[t]@, n as int) by {
-                    if t != s {
-                        assert(trans[t]@ == before[t]@);
-                    }
-                }
-            }
-            s += 1;
-        }
-        Automaton { accept, trans }
-    }
 }
 
 /// A state's transitions `finish_det` takes: `edges` to one of `n` states,
@@ -5015,74 +5303,6 @@ spec fn merged_det(ts: Seq<Edge>, r: Seq<Edge>, n: int) -> bool {
     &&& deterministic(r)
     &&& by_start(r)
     &&& tiles(ts) ==> tiles(r)
-}
-
-/// Lucene's `finishState`: `ts` sorted by destination, touching ranges to
-/// the same state merged, the result sorted by label (min, max, dest).
-fn finish_state(ts: &mut [Edge], Ghost(n): Ghost<int>) -> (r: Vec<Edge>)
-    requires
-        edges(old(ts)@, n),
-    ensures
-        edges(r@, n),
-        by_start(r@),
-{
-    broadcast use vstd::laws_cmp::group_laws_cmp, vstd::seq_lib::group_to_multiset_ensures;
-
-    let ghost before = ts@;
-    ts.sort_by_key(
-        |t: &Edge| -> (k: (usize, u32, u32))
-            ensures
-                k == (t.2, t.0, t.1),
-            { (t.2, t.0, t.1) },
-    );
-    proof {
-        assert forall|k: int| 0 <= k < ts@.len() implies edge(#[trigger] ts@[k], n) by {
-            assert(ts@.contains(ts@[k]));
-            assert(before.to_multiset().count(ts@[k]) > 0);
-            assert(before.contains(ts@[k]));
-        }
-    }
-    let mut merged: Vec<Edge> = Vec::with_capacity(ts.len());
-    let mut k = 0;
-    while k < ts.len()
-        invariant
-            edges(ts@, n),
-            edges(merged@, n),
-        decreases ts.len() - k,
-    {
-        let (min, max, d) = ts[k];
-        let last = merged.len();
-        let mut joined = false;
-        if last > 0 {
-            let (lmin, lmax, ld) = merged[last - 1];
-            if ld == d && min <= lmax + 1 {
-                merged.set(last - 1, (lmin, lmax.max(max), ld));
-                joined = true;
-            }
-        }
-        if !joined {
-            merged.push((min, max, d));
-        }
-        proof {
-            assert(edge(ts@[k as int], n));
-        }
-        k += 1;
-    }
-    let ghost unsorted = merged@;
-    merged.sort_unstable();
-    proof {
-        assert forall|k: int| 0 <= k < merged@.len() implies edge(#[trigger] merged@[k], n) by {
-            assert(merged@.contains(merged@[k]));
-            assert(unsorted.to_multiset().count(merged@[k]) > 0);
-            assert(unsorted.contains(merged@[k]));
-        }
-        assert forall|k: int, l: int|
-            #![trigger merged@[k], merged@[l]]
-            0 <= k < l < merged@.len() implies merged@[k].0 <= merged@[l].0 by {
-            assert(vstd::std_specs::slice::cmp_le(merged@[k], merged@[l]));
-        }
-    }
-    merged
 }
 
 /// What a [`Table`] holds.
@@ -5242,47 +5462,6 @@ spec fn by_point(ps: Seq<Point>) -> bool {
     forall|k: int, l: int| #![trigger ps[k], ps[l]] 0 <= k < l < ps.len() ==> ps[k].0 <= ps[l].0
 }
 
-/// `points` sorted by code point alone. [`apply`] reads only the points of one
-/// code point together, and their order among themselves changes nothing: a
-/// close (`max + 1`) follows its open (`min`) at a strictly later code point,
-/// because every `edge` has `min <= max`, so a count never goes below zero
-/// within a code point and ends the same in any order. So the destinations and
-/// signs are not compared: with few distinct code points, as a set's
-/// transitions usually have, the sort's partitions put equal keys aside at once
-/// instead of ordering every destination (#3351).
-fn sort_points(points: &mut [Point], Ghost(n): Ghost<int>)
-    requires
-        points_ok(old(points)@, n),
-    ensures
-        points_ok(final(points)@, n),
-        by_point(final(points)@),
-{
-    broadcast use vstd::laws_cmp::group_laws_cmp, vstd::seq_lib::group_to_multiset_ensures;
-
-    let ghost before = points@;
-    let key = |p: &Point| -> (k: u64)
-        ensures
-            k == p.0,
-        { p.0 };
-    points.sort_unstable_by_key(key);
-    proof {
-        assert forall|k: int| 0 <= k < points@.len() implies point_ok(#[trigger] points@[k], n) by {
-            assert(points@.contains(points@[k]));
-            assert(before.to_multiset().count(points@[k]) > 0);
-            assert(before.contains(points@[k]));
-        }
-        assert forall|k: int, l: int|
-            #![trigger points@[k], points@[l]]
-            0 <= k < l < points@.len() implies points@[k].0 <= points@[l].0 by {
-            let (x, y) = (points@[k], points@[l]);
-            assert(key.ensures((&x,), x.0));
-            assert(key.ensures((&y,), y.0));
-            assert(vstd::std_specs::slice::key_le(key, x, y));
-        }
-    }
-    ;
-}
-
 /// The queued state sets, each with its state of the determinized
 /// automaton (of `trans`): non-empty sets of `n` states, each state still
 /// without transitions, no state twice.
@@ -5297,173 +5476,6 @@ spec fn queue_ok(q: Seq<(Vec<usize>, usize)>, trans: Seq<Vec<Edge>>, n: int) -> 
 /// Every state's transitions are `deterministic`.
 spec fn all_det(trans: Seq<Vec<Edge>>) -> bool {
     forall|t: int| 0 <= t < trans.len() ==> deterministic(#[trigger] trans[t]@)
-}
-
-/// Lucene's subset construction. The effort is the size of every state set
-/// it visits; it fails when that reaches ten times `limit`. What it builds
-/// is deterministic (#2648): each state's transitions are emitted in the
-/// order of their code points, between consecutive end points.
-#[verifier::loop_isolation(false)]
-#[verifier::spinoff_prover]
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "u32 interval ends widened to u64 for `max + 1`; each emitted end is a code point (proved)"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the subset construction, with the invariants that make its states deterministic"
-)]
-fn determinize(a: Automaton, limit: u64, work: &mut u64) -> (r: Result<Automaton, Determinize>)
-    ensures
-        r matches Ok(d) ==> d.is_det(),
-{
-    if a.is_deterministic() {
-        return Ok(a);
-    }
-    proof {
-        use_type_invariant(&a);
-    }
-    let n = a.len();
-    let effort_limit = limit.saturating_mul(10);
-    let mut effort = 0u64;
-    let mut out = Builder::new();
-    let mut ids: Table<Vec<usize>, usize> = Table::new();
-    let mut queue: std::collections::VecDeque<(Vec<usize>, usize)> =
-        std::collections::VecDeque::new();
-    out.create_state(work);
-    out.set_accept(0, a.accept[0]);
-    ids.insert(vec![0], 0);
-    queue.push_back((vec![0], 0));
-    // Per state of `a`: how many intervals to it are open; `open` holds
-    // those with a count, in order.
-    let mut counts: Vec<u32> = vec![0u32; n];
-    let mut open: Vec<usize> = Vec::new();
-    let mut points: Vec<Point> = Vec::new();
-    while let Some((set, r)) = queue.pop_front()
-        invariant
-            out.ok(),
-            out.accept.len() >= 1,
-            all_det(out.trans@),
-            queue_ok(queue@, out.trans@, n as int),
-            forall|k: Vec<usize>| #[trigger] ids@.contains_key(k) ==> ids@[k] < out.accept.len(),
-            counts.len() == n,
-            ascending(open@),
-            below_n(open@, n as int),
-            effort <= effort_limit,
-        decreases effort_limit - effort,
-    {
-        proof {
-            assert forall|j: int| 0 <= j < queue@.len() implies (#[trigger] queue@[j]).1 != r by {}
-        }
-        effort = effort.saturating_add(set.len() as u64);
-        if effort >= effort_limit {
-            return Err(Determinize::TooComplex);
-        }
-        spend(work, set.len() as u64);
-        if over_budget(*work) {
-            return Err(Determinize::OverBudget);
-        }
-        end_points(&a, &set, &mut points);
-        if points.is_empty() {
-            continue;
-        }
-        spend(work, points.len() as u64);
-        if over_budget(*work) {
-            return Err(Determinize::OverBudget);
-        }
-        sort_points(&mut points, Ghost(n as int));
-        reset(&mut counts, &mut open);
-        let mut last = 0u64;
-        let mut i = 0;
-        while i < points.len()
-            invariant
-                out.ok(),
-                out.accept.len() >= 1,
-                (r as int) < out.accept.len(),
-                forall|t: int|
-                    0 <= t < out.trans.len() && t != r ==> deterministic(#[trigger] out.trans[t]@),
-                deterministic(out.trans[r as int]@),
-                out.trans[r as int]@.len() > 0 ==> (out.trans[r as int]@.last().1 as int) < last,
-                queue_ok(queue@, out.trans@, n as int),
-                forall|j: int| 0 <= j < queue@.len() ==> (#[trigger] queue@[j]).1 != r,
-                forall|k: Vec<usize>| #[trigger]
-                    ids@.contains_key(k) ==> ids@[k] < out.accept.len(),
-                counts.len() == n,
-                ascending(open@),
-                below_n(open@, n as int),
-                points_ok(points@, n as int),
-                by_point(points@),
-                i <= points.len(),
-                i == 0 ==> open@.len() == 0 && last == 0,
-                i > 0 ==> last == points@[i - 1].0,
-                0 < i < points.len() ==> points@[i as int].0 != points@[i - 1].0,
-            decreases points.len() - i,
-        {
-            let point = points[i].0;
-            proof {
-                assert(point_ok(points@[i as int], n as int));
-                if i > 0 {
-                    assert(points@[i - 1].0 <= points@[i as int].0);
-                }
-            }
-            if !open.is_empty() {
-                let q = match ids.get_set(open.as_slice()) {
-                    Some(q) => q,
-                    None => {
-                        let ghost before = out.trans@;
-                        let q = out.create_state(work);
-                        out.set_accept(q, accepts_any(&a, &open));
-                        let target = open.clone();
-                        proof {
-                            assert(target@ =~= open@);
-                        }
-                        ids.insert(target.clone(), q);
-                        let ghost qb = queue@;
-                        queue.push_back((target, q));
-                        proof {
-                            assert forall|t: int|
-                                0 <= t < before.len() implies #[trigger] out.trans[t]@
-                                == before[t]@ by {}
-                            let qq = queue@;
-                            assert forall|j: int, k: int|
-                                #![trigger qq[j], qq[k]]
-                                0 <= j < k < qq.len() implies qq[j].1 != qq[k].1 by {
-                                if k == qq.len() - 1 {
-                                    assert(qq[j] == qb[j]);
-                                }
-                            }
-                            assert forall|j: int| 0 <= j < qq.len() implies out.trans[(
-                            #[trigger] qq[j]).1 as int]@.len() == 0 by {
-                                if j < qq.len() - 1 {
-                                    assert(qq[j] == qb[j]);
-                                }
-                            }
-                        }
-                        q
-                    },
-                };
-                let ghost before = out.trans@;
-                out.add(r, q, last as u32, (point - 1) as u32, work);
-                proof {
-                    assert forall|t: int|
-                        0 <= t < out.trans.len() && t != r implies #[trigger] out.trans[t]@
-                        == before[t]@ by {}
-                }
-                ;
-            }
-            i = apply(&points, i, &mut counts, &mut open);
-            last = point;
-        }
-    }
-    proof {
-        assert forall|t: int| 0 <= t < out.trans.len() implies raw_det(
-            #[trigger] out.trans[t]@,
-            out.trans.len() as int,
-        ) by {
-            assert(deterministic(out.trans[t]@));
-        }
-    }
-    Ok(out.finish_det(work))
 }
 
 /// `row * cols + col` names one of `rows * cols` cells.
