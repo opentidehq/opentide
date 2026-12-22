@@ -1,0 +1,38 @@
+{
+  "entries": [
+    {
+      "app": "search",
+      "arity": 2,
+      "changes": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.example.test/acme/detections/pull/41",
+          "version": 2
+        },
+        {
+          "number": 7,
+          "platform": "gitlab",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://gitlab.example.test/acme/detections/-/merge_requests/7"
+        }
+      ],
+      "name": "corp_process_by_user",
+      "owner": "nobody",
+      "sharing": "app",
+      "updated": "2026-12-21T10:15:00+00:00"
+    },
+    {
+      "app": "search",
+      "arity": 0,
+      "changes": [],
+      "name": "corp_windows_process",
+      "owner": "nobody",
+      "sharing": "global",
+      "updated": "2026-12-16T14:02:09+00:00"
+    }
+  ],
+  "schema": "splunk.macros.inflight::1.0",
+  "tenant": "splunk-prod"
+}

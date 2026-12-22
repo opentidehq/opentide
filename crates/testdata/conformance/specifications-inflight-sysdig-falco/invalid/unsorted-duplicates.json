@@ -1,0 +1,63 @@
+{
+  "duplicates": [
+    {
+      "append": false,
+      "id": "7299",
+      "kind": "macro",
+      "name": "ci_build_container"
+    },
+    {
+      "append": false,
+      "id": "7100",
+      "kind": "list",
+      "name": "ci_runners"
+    }
+  ],
+  "entries": [
+    {
+      "append": false,
+      "changes": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.example.test/acme/detections/pull/41"
+        },
+        {
+          "number": 7,
+          "platform": "gitlab",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://gitlab.example.test/acme/detections/-/merge_requests/7"
+        }
+      ],
+      "id": "7311",
+      "kind": "list",
+      "name": "ci_runners",
+      "version": 2
+    },
+    {
+      "append": false,
+      "changes": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.example.test/acme/detections/pull/41"
+        }
+      ],
+      "id": "7320",
+      "kind": "macro",
+      "name": "ci_build_container"
+    },
+    {
+      "append": true,
+      "changes": [],
+      "id": "7302",
+      "kind": "macro",
+      "name": "user_expected_terminal_shell_in_container_conditions",
+      "version": 1
+    }
+  ],
+  "schema": "sysdig.falco.inflight::1.0",
+  "tenant": "sysdig-eu3"
+}
