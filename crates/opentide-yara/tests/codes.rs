@@ -1067,12 +1067,43 @@ fn harfanglab_flags_what_yara_added_after_4_2() {
             "for any i in pe.import_details : ( for any f in i.functions : ( f.rva > 0 ) )",
             "rva",
         ),
+        // The whole structure is 4.3's (4.2.3 declares `delay_import_details`):
+        // one warning, at it, however deep the use.
         (
             "import \"pe\"",
             "",
             "for any i in pe.delayed_import_details : ( for any f in i.functions : ( f.rva > 0 ) )",
-            "rva",
+            "delayed_import_details",
         ),
+        (
+            "import \"pe\"",
+            "",
+            "pe.delayed_import_details[0].library_name == \"a\"",
+            "delayed_import_details",
+        ),
+        // Members the docs' `versionadded` notes miss (libyara's modules,
+        // v4.2.3 against v4.3.0).
+        ("import \"elf\"", "", "elf.telfhash() == \"t\"", "telfhash"),
+        (
+            "import \"elf\"",
+            "",
+            "elf.import_md5() == \"m\"",
+            "import_md5",
+        ),
+        (
+            "import \"dotnet\"",
+            "",
+            "dotnet.number_of_classes > 0",
+            "number_of_classes",
+        ),
+        (
+            "import \"dotnet\"",
+            "",
+            "dotnet.classes[0].methods[0].name == \"Main\"",
+            "classes",
+        ),
+        // YARA 4.4's (v4.3.0 against v4.4.0).
+        ("import \"pe\"", "", "pe.export_details[0].rva > 0", "rva"),
         // YARA 4.5's: a `$_` string the condition does not use.
         ("", "strings: $_x = \"abcd\"", "true", "$_x"),
     ];
@@ -1090,6 +1121,12 @@ fn harfanglab_flags_what_yara_added_after_4_2() {
             "{source}"
         );
     }
+}
+
+/// `yara_engine_version` names the HarfangLab agents that do not load the rule.
+#[test]
+fn harfanglab_engine_warnings_name_the_agents() {
+    let hl = Context::for_profile(Dialect::Harfanglab);
     let message: Vec<String> = analyze_with(
         &engine_rule("", "strings: $h = { 4D 5A 90 ~00 }", "$h"),
         &hl,
@@ -1102,6 +1139,22 @@ fn harfanglab_flags_what_yara_added_after_4_2() {
         message,
         [
             "The not operator `~` in a hex string needs YARA 4.3: HarfangLab agents older than 3.7 that run YARA 4.2 do not load the rule"
+        ]
+    );
+    // YARA 4.4's: every agent older than 3.7 lacks it.
+    let message: Vec<String> = analyze_with(
+        &engine_rule("import \"pe\"", "", "pe.export_details[0].rva > 0"),
+        &hl,
+    )
+    .diagnostics
+    .into_iter()
+    .filter(|d| d.code == "yara_engine_version")
+    .map(|d| d.message)
+    .collect();
+    assert_eq!(
+        message,
+        [
+            "`pe.export_details[i].rva` needs YARA 4.4: HarfangLab agents older than 3.7 run YARA 4.3 or 4.2 and do not load the rule"
         ]
     );
 }
@@ -1137,10 +1190,23 @@ fn harfanglab_takes_what_yara_4_2_has() {
         ),
         ("", "strings: $_x = \"abcd\"", "$_x"),
         ("", "strings: $_x = \"abcd\" $b = \"efgh\"", "any of them"),
+        // What 4.2.3's modules already declare.
+        (
+            "import \"pe\"",
+            "",
+            "pe.export_details[0].name == \"a\" and pe.export_details[0].offset > 0",
+        ),
+        ("import \"elf\"", "", "elf.number_of_sections > 0"),
+        ("import \"dotnet\"", "", "dotnet.number_of_resources > 0"),
     ];
     for (imports, strings, condition) in clean {
         let source = engine_rule(imports, strings, condition);
-        assert_eq!(codes(&source, &hl), [], "{source}");
+        // `dotnet` is `yara_module_unconfirmed` until it is confirmed (#4221).
+        let found: Vec<_> = codes(&source, &hl)
+            .into_iter()
+            .filter(|(code, _)| code != "yara_module_unconfirmed")
+            .collect();
+        assert_eq!(found, [], "{source}");
     }
 }
 

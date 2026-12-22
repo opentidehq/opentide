@@ -2173,24 +2173,31 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// Where `e` starts as written: yara-x-parser spans a method call
-/// (`pe.is_dll()`) from its name, and an expression whose left operand is
-/// one (`pe.is_dll() == 1`) from there too.
-/// The modules YARA added after 4.2 (`versionadded` in YARA's
-/// docs/modules/*.rst, 4.5.0): `string`, 4.3.
+/// The modules YARA added after 4.2: `string`, 4.3 (libyara's
+/// `modules/module_list`, v4.2.3 against v4.3.0).
 const MODULES_SINCE: &[(&str, (u32, u32))] = &[("string", (4, 3))];
 
-/// The module members YARA added after 4.2, as `module.path` (`versionadded`
-/// in YARA's docs/modules/*.rst, 4.5.0). `pe.is_signed` and the members 4.3
-/// added to `pe.signatures[i]` are not here: HarfangLab documents them absent
-/// (#4213); nor is 4.3's `pe.rich_signature.version_data`, which YARA-X lacks
+/// The module members YARA added after 4.2, as `module.path`: what libyara's
+/// `modules/*/*.c` declare at v4.3.0 and not at v4.2.3, and at v4.4.0 and not
+/// at v4.3.0 (`begin_declarations`; the docs' `versionadded` notes miss
+/// some); v4.5.0 declares nothing v4.4.0 lacks. A structure stands for what is
+/// under it, so a use warns once (`pe.delayed_import_details`, which 4.2.3
+/// declares as `delay_import_details`, covers its `functions[].rva`).
+/// `pe.is_signed` and the members 4.3 added to `pe.signatures[i]` are not
+/// here: HarfangLab documents them absent (#4213); nor is 4.3's
+/// `pe.rich_signature.version_data`, which YARA-X lacks
 /// (`yara_unknown_module_member` everywhere).
 pub(crate) const MEMBERS_SINCE: &[(&str, (u32, u32))] = &[
+    ("dotnet.classes", (4, 3)),
+    ("dotnet.number_of_classes", (4, 3)),
+    ("elf.import_md5", (4, 3)),
+    ("elf.telfhash", (4, 3)),
     ("math.to_string", (4, 3)),
-    ("pe.import_details[].functions[].rva", (4, 3)),
-    ("pe.delayed_import_details[].functions[].rva", (4, 3)),
-    ("pe.import_rva", (4, 3)),
+    ("pe.delayed_import_details", (4, 3)),
     ("pe.delayed_import_rva", (4, 3)),
+    ("pe.export_details[].rva", (4, 4)),
+    ("pe.import_details[].functions[].rva", (4, 3)),
+    ("pe.import_rva", (4, 3)),
 ];
 
 /// Which of a profile's agents do not load a rule that needs YARA `since`:
@@ -2255,6 +2262,9 @@ fn member_since(module: &str, path: &str) -> Option<(u32, u32)> {
         .map(|(_, since)| *since)
 }
 
+/// Where `e` starts as written: yara-x-parser spans a method call
+/// (`pe.is_dll()`) from its name, and an expression whose left operand is
+/// one (`pe.is_dll() == 1`) from there too.
 fn start_of(e: &Expr) -> usize {
     let own = e.span().start();
     let left = match e {
@@ -3562,7 +3572,16 @@ mod tests {
             assert!(catalog.member(module, path).is_some(), "{member}");
             assert_eq!(member_since(module, path), Some(*since), "{member}");
         }
-        assert_eq!(MEMBERS_SINCE.len(), 5);
+        assert_eq!(MEMBERS_SINCE.len(), 10);
+        // None is under another, so a use warns once.
+        for (a, _) in MEMBERS_SINCE {
+            for (b, _) in MEMBERS_SINCE {
+                assert!(
+                    a == b || !b.starts_with(&format!("{a}.")) && !b.starts_with(&format!("{a}[")),
+                    "{b} is under {a}"
+                );
+            }
+        }
         assert_eq!(member_since("pe", "import_rva"), Some((4, 3)));
         assert_eq!(member_since("pe", "imphash"), None);
         assert_eq!(member_since("math", "pe.import_rva"), None);
