@@ -645,7 +645,12 @@ fn shaped(chars: &[char], from: usize, to: usize) -> bool {
     ensures
         r ==> from < to && all_names(chars@.subrange(from as int, to as int)),
 )]
-fn known_property<S: Scripts>(chars: &[char], from: usize, to: usize, scripts: &mut S) -> bool {
+pub(super) fn known_property<S: Scripts>(
+    chars: &[char],
+    from: usize,
+    to: usize,
+    scripts: &mut S,
+) -> bool {
     if to - from == 3 && chars[from] == 'A' && chars[from + 1] == 'n' && chars[from + 2] == 'y' {
         proof! {
             assert forall|k: int| 0 <= k < 3 implies name_char(
@@ -659,8 +664,8 @@ fn known_property<S: Scripts>(chars: &[char], from: usize, to: usize, scripts: &
     if is_category(chars, from, to) {
         return true;
     }
-    // A script: a name the host knows as one. `regex` matches names loosely (`IsLatin`,
-    // `latin`, `OldItalic`), RE2 exactly.
+    // A script: a name of a script's shape (a cheap gate) that the host knows as one
+    // (`Re2Scripts`: RE2's own list, exact).
     shaped(chars, from, to) && scripts.known(chars, from, to)
 }
 
@@ -1807,8 +1812,8 @@ fn quoted(chars: &[char], i: usize, cur: &mut Frame, out: &mut String) -> usize 
 
 verus! {
 
-/// The names RE2 knows beyond its categories: the host (Sigma's `regex`) says whether a
-/// `\p{Name}` of the shape of a script is one it knows.
+/// The names RE2 knows beyond its categories: the host says whether a `\p{Name}` of the shape
+/// of a script is one it knows (`super::Re2Scripts`: RE2's own list).
 pub trait Scripts {
     /// Whether `chars[from..to]` names a script.
     fn known(&mut self, chars: &[char], from: usize, to: usize) -> (r: bool);
@@ -2554,7 +2559,7 @@ closed spec fn flag_end(chars: Seq<char>, from: int) -> int
 /// One step of the twin: the cursor after it, the frame and stack, whether a count went over
 /// the bound, and whether a `)` had no group to close.
 #[expect(dead_code, reason = "a ghost type of the twin: a normal build erases its uses")]
-struct Step {
+ghost struct Step {
     j: int,
     cur: Frame,
     stack: Seq<Frame>,
@@ -2880,3 +2885,22 @@ proof fn lemma_scan_step(
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RE2's general categories by name, and nothing else.
+    #[test]
+    fn a_category_is_one_of_re2_s_names() {
+        let chars: Vec<char> = "LuNdXxLuuZ".chars().collect();
+        assert!(is_category(&chars, 0, 2));
+        assert!(is_category(&chars, 2, 4));
+        assert!(is_category(&chars, 0, 1));
+        assert!(is_category(&chars, 9, 10));
+        assert!(!is_category(&chars, 4, 6));
+        assert!(!is_category(&chars, 6, 9));
+        assert!(!is_category(&chars, 0, 0));
+        assert!(!is_category(&chars, 9, 12));
+    }
+}

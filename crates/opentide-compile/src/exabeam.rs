@@ -130,7 +130,7 @@ pub fn derive_description(cx: &Context<'_>, rule: &Rule) -> String {
     if !techniques.is_empty() {
         lines.push(format!("ATT&CK: {}", techniques.join(", ")));
     }
-    lines.push(format!("opentide: {}", rule.uuid));
+    lines.push(crate::marker::description_line(&rule.uuid));
     format!("{text}\n\n{}", lines.join("\n"))
 }
 

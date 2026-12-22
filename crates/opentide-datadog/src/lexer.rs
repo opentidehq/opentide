@@ -82,7 +82,7 @@ enum Piece {
 /// most the bytes it takes and one more.
 fn word(lex: &mut logos::Lexer<'_, Piece>) {
     let m = lex.span().end;
-    let (end, _) = word_end(lex.source(), m);
+    let end = word_end(lex.source(), m);
     lex.bump(end - m);
 }
 
@@ -90,7 +90,7 @@ fn word(lex: &mut logos::Lexer<'_, Piece>) {
 /// quote). A backslash at the end of the text takes nothing: an error.
 fn escape(lex: &mut logos::Lexer<'_, Piece>) -> bool {
     let m = lex.span().end;
-    match escape_end(lex.source(), m).0 {
+    match escape_end(lex.source(), m) {
         Some(end) => {
             lex.bump(end - m);
             true
@@ -104,7 +104,7 @@ fn escape(lex: &mut logos::Lexer<'_, Piece>) -> bool {
 /// once, never rescanned from each later quote. The scan is `scan::phrase_end`, proved.
 fn phrase(lex: &mut logos::Lexer<'_, Piece>) -> bool {
     let m = lex.span().end;
-    let (closed, end, _) = phrase_end(lex.source(), m);
+    let (closed, end) = phrase_end(lex.source(), m);
     lex.bump(end - m);
     closed
 }
@@ -416,10 +416,10 @@ mod tests {
                 let stop = rest
                     .find(|c: char| " \t\r\n()[]{}\":\\!~^<>*?,".contains(c))
                     .unwrap_or(rest.len());
-                assert_eq!(word_end(&text, m).0, m + stop, "{text:?} word from {m}");
+                assert_eq!(word_end(&text, m), m + stop, "{text:?} word from {m}");
                 // The character after a backslash.
                 let escaped = rest.chars().next().map(|c| m + c.len_utf8());
-                assert_eq!(escape_end(&text, m).0, escaped, "{text:?} escape from {m}");
+                assert_eq!(escape_end(&text, m), escaped, "{text:?} escape from {m}");
                 // A phrase: to the closing quote, a backslash taking a character.
                 let mut chars = rest.char_indices();
                 let mut phrase = (false, text.len());
@@ -432,7 +432,7 @@ mod tests {
                         chars.next();
                     }
                 }
-                let (closed, end, _) = phrase_end(&text, m);
+                let (closed, end) = phrase_end(&text, m);
                 assert_eq!((closed, end), phrase, "{text:?} phrase from {m}");
             }
         }

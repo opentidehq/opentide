@@ -334,6 +334,10 @@ fn detection_objective_reads() {
     let objective: ObjectiveV1_0 = read(OBJECTIVE).unwrap();
     assert_eq!(objective.objective.signals.len(), 1);
     assert_eq!(objective.objective.r#type, "Threat");
+    assert_eq!(
+        objective.signal_uuids(),
+        ["00000000-0000-4000-8000-000000000099"]
+    );
     let written = serde_json::to_value(&objective).unwrap();
     assert_eq!(written["objective"]["type"], "Threat");
 }
@@ -801,6 +805,18 @@ fn an_objective_1_1_reads_definitions_and_bindings_in_the_order_written() {
     // Written back and read again: the same object, the same order.
     let again: ObjectiveV1_1 = read(&node::to_yaml(&objective).unwrap()).unwrap();
     assert_eq!(again, objective);
+}
+
+#[test]
+fn an_objective_1_0_gives_its_signals_uuids_in_the_order_written() {
+    let head = OBJECTIVE.split("  signals:\n").next().unwrap();
+    let text = format!(
+        "{head}  signals:{}{}",
+        definition(SIGNAL_B),
+        definition(SIGNAL_A)
+    );
+    let objective: ObjectiveV1_0 = read(&text).unwrap();
+    assert_eq!(objective.signal_uuids(), [SIGNAL_B, SIGNAL_A]);
 }
 
 #[test]

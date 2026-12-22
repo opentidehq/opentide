@@ -12,13 +12,13 @@
         "code": "yaral_regex",
         "severity": "error",
         "range": "8:20-8:27",
-        "message": "not a valid RE2 regular expression: look-around, including look-ahead and look-behind, is not supported"
+        "message": "not a valid RE2 regular expression: invalid perl operator: RE2 has no look-around"
       },
       {
         "code": "yaral_regex",
         "severity": "error",
         "range": "9:22-9:26",
-        "message": "not a valid RE2 regular expression: backreferences are not supported"
+        "message": "not a valid RE2 regular expression: invalid escape sequence: RE2 has no back-references"
       },
       {
         "code": "yaral_leading_wildcard_regex",

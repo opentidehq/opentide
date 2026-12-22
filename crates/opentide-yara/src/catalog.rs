@@ -183,6 +183,40 @@ mod tests {
         }
     }
 
+    /// The members a profile says its agents lack are each a member of the
+    /// catalogue, so a misspelt one cannot let the real member through; and
+    /// HarfangLab's are the 10 its documentation lists (#4213).
+    #[test]
+    fn absent_members_are_catalogued() {
+        let c = Catalog::cached();
+        for (name, profile) in &c.profiles {
+            for absent in &profile.absent_members {
+                let (module, path) = absent.split_once('.').expect("module.path");
+                assert!(c.member(module, path).is_some(), "{name}: {absent}");
+                assert!(
+                    profile.confirmed_modules.iter().any(|m| m == module),
+                    "{name}: {absent}"
+                );
+            }
+        }
+        assert_eq!(c.profiles["harfanglab"].absent_members.len(), 10);
+        assert!(c.profiles["bitdefender"].absent_members.is_empty());
+    }
+
+    /// HarfangLab defines one external variable, `filepath`, a string
+    /// (#4212); Bitdefender documents none.
+    #[test]
+    fn external_variables_by_profile() {
+        let c = Catalog::cached();
+        let hl: Vec<(&str, Kind)> = c.profiles["harfanglab"]
+            .variables
+            .iter()
+            .map(|(name, kind)| (name.as_str(), *kind))
+            .collect();
+        assert_eq!(hl, [("filepath", Kind::String)]);
+        assert!(c.profiles["bitdefender"].variables.is_empty());
+    }
+
     /// The checker lets a YARA-X boolean through an argument where a YARA-X
     /// overload takes one (`console.log(pe.is_dll())`). These are every
     /// such place: a sync that drops or adds one changes what is reported.

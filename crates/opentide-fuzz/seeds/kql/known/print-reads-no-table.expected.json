@@ -1,0 +1,27 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "sentinel",
+      "profile": "file"
+    },
+    "text": "print x = Foo",
+    "diagnostics": [
+      {
+        "code": "kql_unknown_column",
+        "severity": "error",
+        "range": "0:10-0:13",
+        "message": "'Foo' is not a `let` name or a function, and `print` reads no table"
+      }
+    ],
+    "tokens": [
+      "0:0-0:5 keyword",
+      "0:6-0:7 variable",
+      "0:8-0:9 operator",
+      "0:10-0:13 variable"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

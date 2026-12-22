@@ -26,7 +26,7 @@
 //!   query out of the scalar (without its line breaks at both ends),
 //!   returns a map, escapes and span that satisfy `map_wf`, inside the
 //!   scalar's limit, and drops no escape that matters: at each byte of
-//!   the query, `escape_end` of its escapes is the scalar's.
+//!   the query, `host_escape_end` of its escapes is the scalar's.
 //!
 //! A map that is not a scalar's, an assembled injection's (HarfangLab's
 //! decomposed YARA rule: text from several fields, so a later byte can map
@@ -135,7 +135,7 @@ fn escapes_up_to(escapes: &[ByteSpan], at: usize) -> usize {
         at < usize::MAX ==> r > at,
         esc_ok(escapes@) ==> r as int == ee(escapes@, at),
 )]
-pub fn escape_end(escapes: &[ByteSpan], at: usize) -> usize {
+pub fn host_escape_end(escapes: &[ByteSpan], at: usize) -> usize {
     let before = escapes_up_to(escapes, at);
     let past = if at == usize::MAX { at } else { at + 1 };
     if before > 0 {
@@ -782,7 +782,7 @@ pub struct QueryMap {
 /// Proved: the map is the scalar's from `lead` to `len - trail`, and map,
 /// escapes and span are well formed (`map_wf`), inside the scalar's limit.
 /// No escape that matters to the query is dropped: at every byte of the
-/// query, `escape_end` of the query's escapes is `escape_end` of the
+/// query, `host_escape_end` of the query's escapes is `host_escape_end` of the
 /// scalar's (the escapes dropped end at or before the query's first byte:
 /// a leading line break written as `\n`).
 #[expect(
@@ -995,6 +995,105 @@ pub fn query_text(buf: &ScalarBuf, lead: usize, trail: usize) -> Option<(String,
     Some((text, q))
 }
 
+/// The host byte right after what produced text byte `inner`: the end of
+/// the whole escape for a decoded one (`\u00e9` is six bytes, though `é`
+/// maps onto its first two), else one past the map's byte. `None` past the
+/// text's end.
+#[verus_spec(r =>
+    ensures
+        (inner < map@.len()) == (r is Some),
+        r matches Some(e) ==> e >= map@[inner as int] && (map@[inner as int] < usize::MAX ==> e
+            > map@[inner as int]),
+        r matches Some(e) ==> esc_ok(escapes@) ==> e as int == ee(escapes@, map@[inner as int]),
+)]
+pub fn host_end(map: &[usize], escapes: &[ByteSpan], inner: usize) -> Option<usize> {
+    if inner < map.len() {
+        Some(host_escape_end(escapes, map[inner]))
+    } else {
+        None
+    }
+}
+
+/// The host span of `inner`, a span of the text `map` maps (`map` has one
+/// entry per byte of the text). An offset at or past the text's end is the
+/// host offset right after its last byte, where an engine's "missing `)`"
+/// points (#1431: a span starting there landed at the query's start, and its
+/// frame took the whole query). A decoded escape maps its character onto the
+/// escape's first bytes, so a span that starts on it starts at the escape,
+/// and one that ends on it ends after the whole escape, also after a
+/// query's last one.
+///
+/// Proved: for any map and any span, the result is never reversed; a span
+/// starting past the text's end starts right after the last byte's source;
+/// one starting inside starts at its byte. On a well formed map (`map_wf`:
+/// every scalar's, [`query_map`]'s) it is inside `host_span`, and its start
+/// and end are exactly `escape_end_spec` of the bytes they stand on.
+#[verus_spec(r =>
+    ensures
+        r.start <= r.end,
+        map@.len() == 0 ==> r.start == host_span.start,
+        map@.len() > 0 && inner.start >= map@.len() ==> r.start >= map@[map@.len() - 1] && (
+        map@[map@.len() - 1] < usize::MAX ==> r.start > map@[map@.len() - 1]),
+        inner.start < map@.len() ==> r.start == map@[inner.start as int],
+        map_wf(map@, escapes@, host_span) ==> {
+            &&& host_span.start <= r.start <= r.end <= host_span.end
+            &&& map@.len() > 0 && inner.start >= map@.len() ==> r.start as int == ee(
+                escapes@,
+                map@[map@.len() - 1],
+            )
+            &&& map@.len() > 0 && 0 < inner.end <= map@.len() && inner.start < inner.end
+                ==> r.end as int == ee(escapes@, map@[inner.end - 1])
+        },
+)]
+pub fn remap(
+    map: &[usize],
+    escapes: &[ByteSpan],
+    host_span: ByteSpan,
+    inner: ByteSpan,
+) -> ByteSpan {
+    let n = map.len();
+    if n == 0 {
+        let s = host_span.start;
+        let e = host_span.end;
+        return ByteSpan {
+            start: s,
+            end: if e < s { s } else { e },
+        };
+    }
+    let after_last = host_escape_end(escapes, map[n - 1]);
+    let start = if inner.start < n {
+        map[inner.start]
+    } else {
+        after_last
+    };
+    let last_in = if inner.end == 0 { 0 } else { inner.end - 1 };
+    let end = if last_in < n {
+        host_escape_end(escapes, map[last_in])
+    } else {
+        after_last
+    };
+    let end = if end < start { start } else { end };
+    proof! {
+        if map_wf(map@, escapes@, host_span) {
+            let last = (n - 1) as int;
+            assert(host_span.start <= map@[last] < host_span.end);
+            assert(map_wf(Seq::<usize>::empty(), escapes@, host_span));
+            lemma_ee_inside(escapes@, host_span, map@[last]);
+            if inner.start < n {
+                assert(host_span.start <= map@[inner.start as int] < host_span.end);
+            }
+            if last_in < n {
+                assert(host_span.start <= map@[last_in as int] < host_span.end);
+                lemma_ee_inside(escapes@, host_span, map@[last_in as int]);
+            }
+            if inner.start < inner.end && 0 < inner.end <= n {
+                assert(last_in == inner.end - 1);
+            }
+        }
+    }
+    ByteSpan { start, end }
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -1045,13 +1144,13 @@ pub open spec fn escape_end_spec(escapes: Seq<ByteSpan>, at: int) -> int {
     }
 }
 
-/// Escapes in order and each a span: what `escape_end` reads.
+/// Escapes in order and each a span: what `host_escape_end` reads.
 pub open spec fn esc_ok(escapes: Seq<ByteSpan>) -> bool {
     &&& escapes_sorted(escapes)
     &&& forall|i: int| 0 <= i < escapes.len() ==> (#[trigger] escapes[i]).start <= escapes[i].end
 }
 
-/// What `escape_end` returns, on escapes in order: `escape_end_spec`, or
+/// What `host_escape_end` returns, on escapes in order: `escape_end_spec`, or
 /// `at` itself at the largest position.
 pub open spec fn ee(escapes: Seq<ByteSpan>, at: usize) -> int {
     if at < usize::MAX {
@@ -1138,24 +1237,6 @@ impl ScalarBuf {
     }
 }
 
-/// The host byte right after what produced text byte `inner`: the end of
-/// the whole escape for a decoded one (`\u00e9` is six bytes, though `é`
-/// maps onto its first two), else one past the map's byte. `None` past the
-/// text's end.
-pub fn host_end(map: &[usize], escapes: &[ByteSpan], inner: usize) -> (r: Option<usize>)
-    ensures
-        (inner < map@.len()) == (r is Some),
-        r matches Some(e) ==> e >= map@[inner as int] && (map@[inner as int] < usize::MAX ==> e
-            > map@[inner as int]),
-        r matches Some(e) ==> esc_ok(escapes@) ==> e as int == ee(escapes@, map@[inner as int]),
-{
-    if inner < map.len() {
-        Some(escape_end(escapes, map[inner]))
-    } else {
-        None
-    }
-}
-
 /// On well formed escapes inside a scalar, the end of what produced a byte
 /// that maps inside it is inside it, and past that byte unless it is the
 /// largest position.
@@ -1174,93 +1255,6 @@ proof fn lemma_ee_inside(escapes: Seq<ByteSpan>, span: ByteSpan, at: usize)
             0 <= i < escapes.len() && (#[trigger] escapes[i]).start <= at && at < escapes[i].end;
         assert(escapes[c].end <= span.end);
     }
-}
-
-/// The host span of `inner`, a span of the text `map` maps (`map` has one
-/// entry per byte of the text). An offset at or past the text's end is the
-/// host offset right after its last byte, where an engine's "missing `)`"
-/// points (#1431: a span starting there landed at the query's start, and its
-/// frame took the whole query). A decoded escape maps its character onto the
-/// escape's first bytes, so a span that starts on it starts at the escape,
-/// and one that ends on it ends after the whole escape, also after a
-/// query's last one.
-///
-/// Proved: for any map and any span, the result is never reversed; a span
-/// starting past the text's end starts right after the last byte's source;
-/// one starting inside starts at its byte. On a well formed map (`map_wf`:
-/// every scalar's, [`query_map`]'s) it is inside `host_span`, and its start
-/// and end are exactly `escape_end_spec` of the bytes they stand on.
-pub fn remap(map: &[usize], escapes: &[ByteSpan], host_span: ByteSpan, inner: ByteSpan) -> (r:
-    ByteSpan)
-    ensures
-        r.start <= r.end,
-        map@.len() == 0 ==> r.start == host_span.start,
-        map@.len() > 0 && inner.start >= map@.len() ==> r.start >= map@[map@.len() - 1] && (
-        map@[map@.len() - 1] < usize::MAX ==> r.start > map@[map@.len() - 1]),
-        inner.start < map@.len() ==> r.start == map@[inner.start as int],
-        map_wf(map@, escapes@, host_span) ==> {
-            &&& host_span.start <= r.start <= r.end <= host_span.end
-            &&& map@.len() > 0 && inner.start >= map@.len() ==> r.start as int == ee(
-                escapes@,
-                map@[map@.len() - 1],
-            )
-            &&& map@.len() > 0 && 0 < inner.end <= map@.len() && inner.start < inner.end
-                ==> r.end as int == ee(escapes@, map@[inner.end - 1])
-        },
-{
-    let n = map.len();
-    if n == 0 {
-        let s = host_span.start;
-        let e = host_span.end;
-        return ByteSpan {
-            start: s,
-            end: if e < s {
-                s
-            } else {
-                e
-            },
-        };
-    }
-    let after_last = escape_end(escapes, map[n - 1]);
-    let start = if inner.start < n {
-        map[inner.start]
-    } else {
-        after_last
-    };
-    let last_in = if inner.end == 0 {
-        0
-    } else {
-        inner.end - 1
-    };
-    let end = if last_in < n {
-        escape_end(escapes, map[last_in])
-    } else {
-        after_last
-    };
-    let end = if end < start {
-        start
-    } else {
-        end
-    };
-    proof {
-        if map_wf(map@, escapes@, host_span) {
-            let last = (n - 1) as int;
-            assert(host_span.start <= map@[last] < host_span.end);
-            assert(map_wf(Seq::<usize>::empty(), escapes@, host_span));
-            lemma_ee_inside(escapes@, host_span, map@[last]);
-            if inner.start < n {
-                assert(host_span.start <= map@[inner.start as int] < host_span.end);
-            }
-            if last_in < n {
-                assert(host_span.start <= map@[last_in as int] < host_span.end);
-                lemma_ee_inside(escapes@, host_span, map@[last_in as int]);
-            }
-            if inner.start < inner.end && 0 < inner.end <= n {
-                assert(last_in == inner.end - 1);
-            }
-        }
-    }
-    ByteSpan { start, end }
 }
 
 /// `e` from `first` on: its start moved up to `first` when it is before it.
@@ -1329,7 +1323,7 @@ proof fn lemma_held_unique(es: Seq<ByteSpan>, p: int, i: int)
     }
 }
 
-/// The escapes kept for a query that starts at `first` answer `escape_end`
+/// The escapes kept for a query that starts at `first` answer `host_escape_end`
 /// as the scalar's do, at every position from `first` on.
 proof fn lemma_kept_ee(
     all: Seq<ByteSpan>,
@@ -1466,10 +1460,10 @@ mod tests {
         assert_eq!(buf.map(), [10, 11, 12, 13, 14, 19]);
         assert_eq!(buf.escapes(), [ByteSpan::new(13, 19)]);
         assert_eq!(buf.end(), 20);
-        assert_eq!(escape_end(buf.escapes(), 13), 19);
-        assert_eq!(escape_end(buf.escapes(), 12), 13);
-        assert_eq!(escape_end(buf.escapes(), 19), 20);
-        assert_eq!(escape_end(&[], usize::MAX), usize::MAX);
+        assert_eq!(host_escape_end(buf.escapes(), 13), 19);
+        assert_eq!(host_escape_end(buf.escapes(), 12), 13);
+        assert_eq!(host_escape_end(buf.escapes(), 19), 20);
+        assert_eq!(host_escape_end(&[], usize::MAX), usize::MAX);
         assert_eq!(crate::tide::repair::thread_repairs(), repairs);
     }
 
@@ -1490,7 +1484,7 @@ mod tests {
         assert_eq!(count(), before + 2);
     }
 
-    /// `escape_end` is `partition_point`'s answer, which it replaces, on
+    /// `host_escape_end` is `partition_point`'s answer, which it replaces, on
     /// escapes in order, and `remap` the old `remap_span`'s.
     #[test]
     fn escape_end_and_remap_are_what_they_replace() {
@@ -1587,7 +1581,7 @@ mod tests {
     }
 
     /// A query cut inside an escape keeps it from its first byte on, so
-    /// `escape_end` of its bytes is the scalar's.
+    /// `host_escape_end` of its bytes is the scalar's.
     #[test]
     fn a_query_keeps_the_escape_it_starts_in() {
         let buf = ScalarBuf::new(0, 20)
@@ -1601,8 +1595,8 @@ mod tests {
         assert_eq!(query.escapes, [ByteSpan::new(2, 7)]);
         for &at in &query.map {
             assert_eq!(
-                escape_end(&query.escapes, at),
-                escape_end(buf.escapes(), at)
+                host_escape_end(&query.escapes, at),
+                host_escape_end(buf.escapes(), at)
             );
         }
     }

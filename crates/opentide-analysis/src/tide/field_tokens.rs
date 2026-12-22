@@ -13,7 +13,7 @@
 //! platform whose block has no such field (Exabeam's strings are queries and durations) answers
 //! `None`.
 
-use crate::tide::span_map::escape_end;
+use crate::tide::span_map::host_escape_end;
 use crate::tide::yaml_scalar::{Scalar, mapping_keys, scalar_at};
 use opentide_core::ByteSpan;
 use opentide_highlight::Capture;
@@ -107,8 +107,8 @@ fn tokens_of(scalar: &Scalar, syntax: FieldSyntax) -> Option<FieldTokens> {
     let end = scalar.end();
     let host = |from: usize, to: usize| -> Option<ByteSpan> {
         let first = *scalar.map().get(lead + from)?;
-        let last = escape_end(scalar.escapes(), *scalar.map().get(lead + to - 1)?);
-        // With `from < to` (the filter below) the map never goes back and `escape_end` is past
+        let last = host_escape_end(scalar.escapes(), *scalar.map().get(lead + to - 1)?);
+        // With `from < to` (the filter below) the map never goes back and `host_escape_end` is past
         // its byte (both proved): `first < last`, so the span is never empty.
         Some(ByteSpan::new(first, last))
     };

@@ -1180,10 +1180,7 @@ impl LineTable {
                     line_end(t, ls, t.len() as int, line as int),
                 );
             }
-            if character as usize > end - start {
-                return end;
-            }
-            return start + character as usize;
+            return start + core::cmp::min(character as usize, end - start);
         }
         proof_with! { Ghost(line as nat), Ghost(ls[line as int]), Ghost(line_end(t, ls, t.len() as int, line as int)) }
         scan_line(source, character, start, end)
@@ -1400,6 +1397,22 @@ pub fn nonempty_range(
         after(end_line as nat, end_column as nat, line as nat, column as nat) && column < usize::MAX
             ==> after(r.0 as nat, r.1 as nat, line as nat, column as nat),
         end_column != 1 || end_line <= line ==> r == (end_line, end_column),
+        // After the last character of the line before, or past the start on the start's line.
+        end_column == 1 && end_line > line && end_line >= 2 && last_length is Some ==> r.0
+            == end_line - 1 && r.1 == past_column(
+            if end_line - 1 == line && column > last_length->Some_0 {
+                column
+            } else {
+                last_length->Some_0
+            },
+        ),
+        // No line before, or not in the text: one character on the start's line, else the end.
+        end_column == 1 && end_line > line && (end_line == 1 || last_length is None) ==> r == if end_line
+            - 1 == line {
+            (line, past_column(column))
+        } else {
+            (end_line, end_column)
+        },
 )]
 pub fn end_on_last_line(
     line: usize,
@@ -1417,7 +1430,7 @@ pub fn end_on_last_line(
             if last == line {
                 let at = length.saturating_add(1);
                 let past = column.saturating_add(1);
-                (last, if at > past { at } else { past })
+                (last, std::cmp::max(at, past))
             } else {
                 (last, length.saturating_add(1))
             }
@@ -1507,6 +1520,32 @@ fn utf16_whole(line: &str) -> usize {
         ),
         end_line is Some && end_line->Some_0 > lines.len() ==> r.2 == lines.len() - 1 && r.3
             == opentide_spec::utf16_len(lines@[lines.len() - 1]@),
+        ({
+            // The start's line, and the end's: never before it.
+            let from = if line > lines.len() {
+                lines.len()
+            } else {
+                line
+            };
+            let to = if end_line is Some && end_line->Some_0 > from {
+                end_line->Some_0
+            } else {
+                from
+            };
+            let at = match end_column {
+                Some(c) => column16(lines@[to - 1]@, zero_based(c)),
+                None => if column is Some && to == from {
+                    r.1 as nat
+                } else {
+                    opentide_spec::utf16_len(lines@[to - 1]@)
+                },
+            };
+            to <= lines.len() ==> r.2 == to - 1 && r.3 == if to == from && at < r.1 {
+                r.1 as nat
+            } else {
+                at
+            }
+        }),
 )]
 pub fn clamp_finding_range(
     lines: &[&str],
@@ -1530,13 +1569,7 @@ pub fn clamp_finding_range(
         column_in(start_text, m)
     };
     let named_end = match end_line {
-        Some(e) => {
-            if e > line {
-                e
-            } else {
-                line
-            }
-        }
+        Some(e) => std::cmp::max(e, line),
         None => line,
     };
     let end_past = named_end > last;
@@ -1556,8 +1589,8 @@ pub fn clamp_finding_range(
             }
         }
     };
-    let end = if end_line_at == line && end < start {
-        start
+    let end = if end_line_at == line {
+        std::cmp::max(end, start)
     } else {
         end
     };
@@ -3231,6 +3264,15 @@ pub open spec fn after(line: nat, column: nat, start_line: nat, start_column: na
     line > start_line || (line == start_line && column > start_column)
 }
 
+/// The 1-based column just after `length` chars, or the largest.
+pub open spec fn past_column(length: usize) -> usize {
+    if length < usize::MAX {
+        (length + 1) as usize
+    } else {
+        length
+    }
+}
+
 /// The UTF-16 column of the code-point column `column` of `line` as a spec:
 /// the prefix of that many chars, or all of them.
 pub open spec fn column16(line: Seq<char>, column: nat) -> nat {
@@ -3986,7 +4028,7 @@ pub mod codes {
         SCHEMA_VALIDATION = "schema_validation"
             => "A Tide object does not match its schema: a required field is missing, or a value has the wrong shape.";
         VOCAB_UNKNOWN = "vocab_unknown" => "A value is not in the vocabulary its field draws from.";
-        INVALID_UUID = "invalid_uuid" => "An object id is not a version 4 UUID.";
+        INVALID_UUID = "invalid_uuid" => "An object id is not a version 4 UUID (a rule's: not a UUID of a version from 1 to 8).";
         BINDING_REQUIRES_1_1 = "binding_requires_1_1"
             => "A signal binding (reuse) is written on an objective::1.0 document, which only takes definitions.";
         SIGNAL_ENTRY_MIXED = "signal_entry_mixed"
@@ -4593,7 +4635,7 @@ pub mod codes {
         HARFANGLAB_SIGMA_NAME = "harfanglab_sigma_name"
             => "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores.";
         HARFANGLAB_YARA_CONTEXT = "harfanglab_yara_context"
-            => "A HarfangLab YARA rule's meta context is not a comma-joined list, without blanks, of file, memory, file.pe, file.elf and file.macho.";
+            => "A HarfangLab YARA rule's meta context is not a comma-joined list, without blanks, of file, memory, file.pe, file.elf, file.macho, file.pdf, process and thread.";
 
         // --- Exabeam.
 
@@ -5000,7 +5042,8 @@ pub mod codes {
             => "A field path in an S1QL query that is not an OCSF attribute path but is one edit (two for names of 16 characters or more) from one, in the one segment that fails to resolve (`src_endpiont.ip` for `src_endpoint.ip`): a hint. SentinelOne AI SIEM stores OCSF-normalised events with the OCSF attributes at the event root, and OCSF fixes its names, so a misspelling never matches such an event.";
         // --- Sigma (specification 2.1.0; design: sigma-language, opentide#1561).
 
-        // Severity policy: an error is what pySigma refuses or YAML broken; a warning is
+        // Severity policy: an error is what pySigma refuses, what HarfangLab's tenant refuses
+        // (a modifier outside its list, `count()`: #4196) or YAML broken; a warning is
         // the dialect's closed catalogue saying no, or a form that loads but never does
         // what it seems; a hint is taxonomy or convention advice. The dialect-dependent
         // severities (aggregation, unknown log source, unknown field) are the checks'.
@@ -5024,10 +5067,12 @@ pub mod codes {
             => "A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning).";
         SIGMA_INVALID_CIDR = "sigma_invalid_cidr"
             => "A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block.";
+        SIGMA_COMPARISON_DECIMAL = "sigma_comparison_decimal"
+            => "A Sigma `gt`, `gte`, `lt` or `lte` value is a decimal, which HarfangLab's tenant refuses (HarfangLab dialect only).";
         SIGMA_AGGREGATION = "sigma_aggregation"
-            => "A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect, a warning under HarfangLab's, whose support is not documented.";
+            => "A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect; under HarfangLab's, an error for `count()`, which the tenant refuses, and a warning for the others, whose support is not documented.";
         SIGMA_MODIFIER_UNSUPPORTED = "sigma_modifier_unsupported"
-            => "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers).";
+            => "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers): an error, since the tenant refuses the rule.";
         SIGMA_UNKNOWN_LOGSOURCE = "sigma_unknown_logsource" suggests Replacement
             => "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs `product` and `category`; a hint under the standard taxonomy).";
         SIGMA_UNKNOWN_FIELD = "sigma_unknown_field" suggests Replacement
@@ -5055,9 +5100,36 @@ pub enum EngineError {
 #[cfg(test)]
 mod tests {
     use super::{
-        CharLines, CompletionItem, char_offset, end_on_last_line, nonempty_range, utf16_prefix,
-        utf16_to_points,
+        CharLines, CompletionItem, char_offset, clamp_finding_range, end_on_last_line,
+        nonempty_range, utf16_prefix, utf16_to_points,
     };
+
+    /// A finding's 1-based end column is exclusive and clamped to its line, and on the start's
+    /// line the end is never before the start.
+    #[test]
+    fn a_finding_ends_at_its_column_on_its_line() {
+        let lines = ["abcdef", "xyz"];
+        assert_eq!(
+            clamp_finding_range(&lines, 1, Some(2), Some(1), Some(5)),
+            (0, 1, 0, 4)
+        );
+        assert_eq!(
+            clamp_finding_range(&lines, 1, Some(2), Some(2), Some(3)),
+            (0, 1, 1, 2)
+        );
+        assert_eq!(
+            clamp_finding_range(&lines, 1, Some(2), Some(2), Some(99)),
+            (0, 1, 1, 3)
+        );
+        assert_eq!(
+            clamp_finding_range(&lines, 1, Some(3), Some(1), Some(0)),
+            (0, 2, 0, 2)
+        );
+        assert_eq!(
+            clamp_finding_range(&lines, 2, Some(1), Some(2), Some(1)),
+            (1, 0, 1, 0)
+        );
+    }
 
     /// An item inserts its label unless it says otherwise, and its insert
     /// text is serialised only when it has one (#3453).

@@ -443,6 +443,15 @@ impl<'a> Checker<'a> {
                 format!("`{name}` is a YARA keyword and cannot name a rule"),
                 name_at,
             );
+        } else if self.external(name).is_some() {
+            self.error(
+                codes::YARA_RULE_IDENTIFIER_CONFLICT,
+                format!(
+                    "a rule cannot be named like `{name}`, an external variable {} agents define",
+                    self.ctx.profile.map_or("", |p| p.display())
+                ),
+                name_at,
+            );
         }
         if let Some(tags) = &rule.tags {
             let mut seen = BTreeSet::new();
@@ -1235,6 +1244,51 @@ impl<'a> Checker<'a> {
         Ty::Int
     }
 
+    /// One part of a field access, on the value `ty` the parts before it
+    /// reached: a field, a call, an indexed field, or the access that follows
+    /// an index, which yara-x-parser nests (`pe.s[0].a.b` is `pe`, `s[0]` and
+    /// the access `a.b`, #4283).
+    fn field_step(&mut self, ty: Ty, operand: &Expr<'_>) -> Ty {
+        match operand {
+            Expr::Ident(ident) => self.member(ty, ident.name, span(&ident.span())),
+            // `pe.signatures[0].valid_on(0)`: the call is on the
+            // value the access has reached. In the access nested after an
+            // index, a call's object is a part of it too
+            // (`signer_info.foo()` in `pe.signatures[0].signer_info.foo()`,
+            // #4320), resolved on that value.
+            Expr::FuncCall(call) => {
+                let base = match &call.object {
+                    Some(object) => self.field_step(ty, object),
+                    None => ty,
+                };
+                self.call_on(Some(base), call, span(&call.span()))
+            }
+            // `chain[0]` after `signer_info.`: the indexed field may itself be
+            // an access of the parts before it.
+            Expr::Lookup(lookup) => match &lookup.primary {
+                Expr::Ident(_) | Expr::FieldAccess(_) => {
+                    let base = self.field_step(ty, &lookup.primary);
+                    self.index(
+                        base,
+                        &lookup.index,
+                        self.written_between(&lookup.primary, &lookup.index),
+                    )
+                }
+                other => {
+                    self.expr(other);
+                    Ty::Unknown
+                }
+            },
+            Expr::FieldAccess(inner) => inner
+                .operands()
+                .fold(ty, |reached, part| self.field_step(reached, part)),
+            other => {
+                self.expr(other);
+                Ty::Unknown
+            }
+        }
+    }
+
     /// A dotted access: a module's member, an index or a call on it.
     fn field_access(
         &mut self,
@@ -1248,32 +1302,7 @@ impl<'a> Checker<'a> {
             None => Ty::Unknown,
         };
         for operand in operands {
-            ty = match operand {
-                Expr::Ident(ident) => self.member(ty, ident.name, span(&ident.span())),
-                // `pe.signatures[0].valid_on(0)`: the call is on the
-                // value the access has reached.
-                Expr::FuncCall(call) if call.object.is_none() => {
-                    self.call_on(Some(ty), call, span(&call.span()))
-                }
-                Expr::Lookup(lookup) => match &lookup.primary {
-                    Expr::Ident(ident) => {
-                        let base = self.member(ty, ident.name, span(&ident.span()));
-                        self.index(
-                            base,
-                            &lookup.index,
-                            self.written_between(&lookup.primary, &lookup.index),
-                        )
-                    }
-                    other => {
-                        self.expr(other);
-                        Ty::Unknown
-                    }
-                },
-                other => {
-                    self.expr(other);
-                    Ty::Unknown
-                }
-            };
+            ty = self.field_step(ty, operand);
         }
         // The access is what its last part is: a field or a call
         // YARA-X types as boolean.
@@ -1851,6 +1880,9 @@ impl<'a> Checker<'a> {
         if self.earlier_rules.contains(name) {
             return Ty::Bool;
         }
+        if let Some(kind) = self.external(name) {
+            return scalar(kind);
+        }
         if self.catalog.known_modules.contains(name) {
             self.error(
                 codes::YARA_MODULE_NOT_IMPORTED,
@@ -1865,6 +1897,16 @@ impl<'a> Checker<'a> {
             );
         }
         Ty::Unknown
+    }
+
+    /// The type of the profile's external variable `name` (`filepath` on
+    /// HarfangLab), if the profile defines one.
+    fn external(&self, name: &str) -> Option<Kind> {
+        let profile = self.ctx.profile?;
+        self.catalog.profiles[profile.key()]
+            .variables
+            .get(name)
+            .copied()
     }
 
     fn member(&mut self, base: Ty, name: &str, at: (usize, usize)) -> Ty {
@@ -1897,6 +1939,27 @@ impl<'a> Checker<'a> {
             );
             return Ty::Unknown;
         };
+        if let Some(profile) = self.ctx.profile
+            && self.catalog.profiles[profile.key()]
+                .absent_members
+                .iter()
+                .any(|absent| {
+                    absent
+                        .strip_prefix(module.as_str())
+                        .and_then(|p| p.strip_prefix('.'))
+                        == Some(child.as_str())
+                })
+        {
+            self.error(
+                codes::YARA_UNKNOWN_MODULE_MEMBER,
+                format!(
+                    "{}'s `{module}` module has no member `{shown}`: its agents lack it",
+                    profile.display()
+                ),
+                at,
+            );
+            return Ty::Unknown;
+        }
         // YARA-X's module booleans compare with `==` like an integer but are
         // refused in arithmetic, an ordering and `!=` (checked against the
         // 1.23.0 wheel): an integer the checker tags as YARA-X's boolean.

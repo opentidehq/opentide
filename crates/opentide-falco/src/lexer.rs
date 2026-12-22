@@ -8,7 +8,7 @@ use crate::syntax::SyntaxKind;
 use SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::{
-    ByteSet, Escape, Lexeme, QuoteRule, Skip, lexeme_bounds, push_lexeme, quote_end,
+    ByteSet, Escape, Lexeme, QuoteRule, Skip, lexeme_bounds, lexeme_copy, push_lexeme, quote_end,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{lexeme_span, quoted_ref, scan_end, tiled};
@@ -269,13 +269,6 @@ fn span(l: &Lexeme) -> (usize, usize) {
     lexeme_bounds(l)
 }
 
-/// `l` itself. Trusted: a `Lexeme` is `Copy`.
-#[verus_verify(external_body)]
-#[verus_spec(r => ensures r == *l)]
-fn copied(l: &Lexeme) -> Lexeme {
-    *l
-}
-
 /// The kind the post-pass gives a cut. Trusted to return; the tiling holds
 /// whatever it answers.
 #[verus_verify(external_body)]
@@ -357,6 +350,776 @@ fn operand_after(was: bool, l: &Lexeme) -> bool {
     }
 }
 
+/// The lexer's memo, logos's `extras`: one kernel memo ([`Skip`]) per
+/// delimiter, and the bytes the word scans have read (ghost).
+#[verus_verify]
+pub struct Memo {
+    /// The memo of the `"` scans, under [`DOUBLE`].
+    pub double: Skip,
+    /// The memo of the `'` scans, under [`SINGLE`].
+    pub single: Skip,
+    /// The bytes the word scans have read.
+    #[cfg(verus_keep_ghost_body)]
+    pub reads: Ghost<int>,
+}
+
+#[verus_verify]
+impl Memo {
+    /// No scan yet.
+    #[verus_spec(r => ensures r.work() == no_work(), forall|b: Seq<u8>| #[trigger] r.wf(b, 0))]
+    pub fn new() -> Self {
+        proof_with! { reads: Ghost(0) }
+        let r = Memo {
+            double: Skip::new(),
+            single: Skip::new(),
+        };
+        proof! {
+            assert forall|b: Seq<u8>| #[trigger] r.wf(b, 0) by {
+                assert(r.double.wf(b, DOUBLE));
+                assert(r.single.wf(b, SINGLE));
+            }
+        }
+        r
+    }
+}
+
+/// Where a word ends, its regex having matched `start..at`: then its
+/// `.part` groups (a `.` and a letter, then letters, digits and `_`), then
+/// the `(` of a transformer. Paid for: it reads each part's bytes about
+/// twice, and the name three times to ask whether it is a transformer's.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the memo")
+)]
+#[verus_spec(end =>
+    requires
+        start < at <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), at as int),
+        old(memo).wf(text.spec_bytes(), start as int),
+    ensures
+        at <= end <= text.spec_bytes().len(),
+        is_char_boundary(text.spec_bytes(), end as int),
+        final(memo).double == old(memo).double,
+        final(memo).single == old(memo).single,
+        final(memo).wf(text.spec_bytes(), end as int),
+        final(memo).work().front <= work_f() * text.spec_bytes().len(),
+        paid(work_k(), old(memo).work(), final(memo).work(), start as int, end as int),
+)]
+pub fn word_end(text: &str, start: usize, at: usize, memo: &mut Memo) -> usize {
+    let b = text.as_bytes();
+    let len = b.len();
+    proof! {
+        encode_utf8_valid_utf8(text@);
+    }
+    proof_decl! { let ghost r0 = memo.reads@; }
+    let mut i = at;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == b@.len(),
+            b@ == text.spec_bytes(),
+            start < at <= i <= len,
+            i == at || b@[i - 1] < 0x80u8,
+            r0 <= memo.reads@ <= r0 + 2 * (i - at),
+            memo.double == old(memo).double,
+            memo.single == old(memo).single,
+        decreases len - i,
+    ))]
+    while len - i > 1 && b[i] == b'.' && is_letter(b[i + 1]) {
+        proof_decl! { let ghost ri = memo.reads@; }
+        // The `.` and the letter.
+        proof! { memo.reads = Ghost(memo.reads@ + 2); }
+        count_reads(2);
+        let mut j = i + 2;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                len == b@.len(),
+                i + 2 <= j <= len,
+                b@[j - 1] < 0x80u8,
+                memo.reads@ == ri + 2 + (j - (i + 2)),
+                memo.double == old(memo).double,
+                memo.single == old(memo).single,
+            decreases len - j,
+        ))]
+        while j < len && is_name_byte(b[j]) {
+            proof! { memo.reads = Ghost(memo.reads@ + 1); }
+            count_reads(1);
+            j += 1;
+        }
+        // The byte that ends the part.
+        proof! { memo.reads = Ghost(memo.reads@ + 1); }
+        count_reads(1);
+        i = j;
+    }
+    // The bytes that end the parts.
+    proof! { memo.reads = Ghost(memo.reads@ + 2); }
+    count_reads(2);
+    let mut end = i;
+    if i < len {
+        proof! { memo.reads = Ghost(memo.reads@ + 1); }
+        count_reads(1);
+        if b[i] == b'(' {
+            proof_with! { Tracked(&mut memo.reads) }
+            let is_transformer = transformer(b, start, i);
+            if is_transformer {
+                end = i + 1;
+            }
+        }
+    }
+    proof! {
+        memo.lemma_front(b@, end as int);
+        if end == i + 1 {
+            lemma_ascii_char(b@, i as int);
+        } else if i > at {
+            lemma_ascii_char(b@, i - 1);
+        }
+    }
+    end
+}
+
+/// Whether `b[from..to]` is the name of a transformer libsinsp lexes with
+/// its `(` (`TRANSFORMERS`). It compares the names of its length only, at
+/// most three of them, so it reads at most three bytes for each of its own.
+#[verus_spec(r =>
+    with
+        Tracked(read): Tracked<&mut Ghost<int>>
+    requires
+        from <= to <= b@.len(),
+    ensures
+        old(read)@ <= final(read)@ <= old(read)@ + 3 * (to - from),
+        final(read)@ <= old(read)@ + 24,
+)]
+fn transformer(b: &[u8], from: usize, to: usize) -> bool {
+    let n = to - from;
+    if n == 3 {
+        proof_with! { Tracked(read) }
+        let call_1 = starts_with(b, from, to, b"b64");
+        if call_1 {
+            return true;
+        }
+        proof_with! { Tracked(read) }
+        let call_2 = starts_with(b, from, to, b"len");
+        if call_2 {
+            return true;
+        }
+        proof_with! { Tracked(read) }
+        starts_with(b, from, to, b"val")
+    } else if n == 4 {
+        proof_with! { Tracked(read) }
+        starts_with(b, from, to, b"join")
+    } else if n == 6 {
+        proof_with! { Tracked(read) }
+        let call_3 = starts_with(b, from, to, b"concat");
+        if call_3 {
+            return true;
+        }
+        proof_with! { Tracked(read) }
+        starts_with(b, from, to, b"getopt")
+    } else if n == 7 {
+        proof_with! { Tracked(read) }
+        let call_4 = starts_with(b, from, to, b"tolower");
+        if call_4 {
+            return true;
+        }
+        proof_with! { Tracked(read) }
+        starts_with(b, from, to, b"toupper")
+    } else if n == 8 {
+        proof_with! { Tracked(read) }
+        starts_with(b, from, to, b"basename")
+    } else {
+        false
+    }
+}
+
+/// Whether `b[at..end]` starts with `op`, ASCII. It reads at most `op`'s
+/// bytes, none past `end`.
+#[verus_spec(r =>
+    with
+        Tracked(read): Tracked<&mut Ghost<int>>
+    requires
+        at <= end <= b@.len(),
+    ensures
+        r ==> at + op@.len() <= end && forall|j: int|
+            0 <= j < op@.len() ==> #[trigger] b@[at + j] == op@[j],
+        old(read)@ <= final(read)@ <= old(read)@ + (end - at),
+        final(read)@ <= old(read)@ + op@.len(),
+)]
+fn starts_with(b: &[u8], at: usize, end: usize, op: &[u8]) -> bool {
+    if end - at < op.len() {
+        return false;
+    }
+    let mut j = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at + op@.len() <= end <= b@.len(),
+            j <= op@.len(),
+            forall|i: int| 0 <= i < j ==> #[trigger] b@[at + i] == op@[i],
+            read@ == old(read)@ + j,
+        decreases op@.len() - j,
+    ))]
+    while j < op.len() {
+        proof! { *read = Ghost(read@ + 1); }
+        count_reads(1);
+        if b[at + j] != op[j] {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// Lexes `source`: the lexemes tile it (`tiled`).
+#[verus_spec(r => ensures tiled(r@, source.spec_bytes()))]
+pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
+    proof_decl! { let tracked mut reads: Ghost<int> = Ghost(0); }
+    proof_with! { Tracked(&mut reads) }
+    lex_reading(source)
+}
+
+/// [`lex`], adding to `reads` the bytes of `source` its post-pass reads, the
+/// post-passes of the words' rests it lexes again included: at most
+/// `post_c` for each byte (#2711). The logos run's reads are its callbacks'
+/// (`lex_reads_linear`).
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    ensures
+        tiled(r@, source.spec_bytes()),
+        old(reads)@ <= final(reads)@ <= old(reads)@ + post_c() * source.spec_bytes().len(),
+    decreases source.spec_bytes().len(), 3nat,
+)]
+fn lex_reading(source: &str) -> Vec<Lexeme> {
+    proof_with! { Tracked(reads) }
+    split_glued_transformers(source, lex_unsplit(source))
+}
+
+/// The cuts the context-free lexer leaves to its caller, where libsinsp's
+/// lexer reads on from the grammar's position:
+///
+/// - a transformer's name that touches a character of a bare string (`{val(`,
+///   `5len(`) is the end of that string and a `(`: the grammar's bare string
+///   stops at `(`, and a transformer's name starts a token. After the
+///   operator `<` or `>` it is a transformer;
+/// - a word right after a field or a transformer starts with the operator it
+///   spells: `inv` is `in` and `v`, `existsand` is `exists` and `and`,
+///   because libsinsp matches `exists` and the list operators as prefixes.
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        tiled(lexemes@, source.spec_bytes()),
+    ensures
+        tiled(r@, source.spec_bytes()),
+        old(reads)@ <= final(reads)@ <= old(reads)@ + post_c() * source.spec_bytes().len(),
+    decreases source.spec_bytes().len(), 2nat,
+)]
+fn split_glued_transformers(source: &str, lexemes: Vec<Lexeme>) -> Vec<Lexeme> {
+    proof_with! { Tracked(reads) }
+    split_glued(source, &lexemes)
+}
+
+/// Whether the last lexeme of `out`, whose spans tile `b[0..pos]`, is a `<`
+/// or `>` that stands as an operator: after blank or a field, not in the
+/// middle of a bare string. It reads one byte.
+#[verus_spec(r =>
+    with
+        Tracked(read): Tracked<&mut Ghost<int>>,
+        Ghost(pos): Ghost<int>
+    requires
+        tiles_between(spans_of(out@), b@, 0, pos),
+        pos <= b@.len(),
+        is_char_boundary(b@, 0),
+    ensures
+        old(read)@ <= final(read)@ <= old(read)@ + 1,
+)]
+fn after_operator(b: &[u8], out: &[Lexeme]) -> bool {
+    let n = out.len();
+    if n == 0 {
+        return false;
+    }
+    let (s, e) = span(&out[n - 1]);
+    proof! {
+        let sp = spans_of(out@);
+        assert(sp[n - 1] == lexeme_span(out@[n - 1]));
+        lemma_tiles_between_bounds(sp, b@, 0, pos, n - 1);
+    }
+    if e - s != 1 {
+        return false;
+    }
+    proof! { *read = Ghost(read@ + 1); }
+    count_reads(1);
+    if b[s] != b'<' && b[s] != b'>' {
+        return false;
+    }
+    n == 1 || kind_is(&out[n - 2], Asked::BeforeNumberOperator)
+}
+
+/// The lexemes of `source[start..end]`, a word's rest, lexed on its own
+/// (`lex`, whose lexemes tile the piece) and moved to `start`: they tile
+/// `start..end`. The piece is shorter than the source (`start > 0`), so the
+/// recursion through `lex` ends. Its post-pass reads at most `post_c` bytes
+/// for each of the piece, added to `reads` (`lex_reading`).
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        0 < start < end <= source.spec_bytes().len(),
+        is_char_boundary(source.spec_bytes(), start as int),
+        is_char_boundary(source.spec_bytes(), end as int),
+    ensures
+        tiles_between(spans_of(r@), source.spec_bytes(), start as int, end as int),
+        old(reads)@ <= final(reads)@ <= old(reads)@ + post_c() * (end - start),
+    decreases source.spec_bytes().len(), 0nat,
+)]
+fn relexed(source: &str, start: usize, end: usize) -> Vec<Lexeme> {
+    proof_decl! { let ghost bs = source.spec_bytes(); }
+    proof! {
+        encode_utf8_valid_utf8(source@);
+    }
+    let (head, _) = source.split_at(end);
+    proof! {
+        encode_utf8_valid_utf8(head@);
+        lemma_piece_boundary(bs, head.spec_bytes(), 0, start as int);
+    }
+    let (_, piece) = head.split_at(start);
+    proof_decl! { let ghost ps = piece.spec_bytes(); }
+    proof! {
+        encode_utf8_valid_utf8(piece@);
+        is_char_boundary_start_end_of_seq(ps);
+        assert(ps =~= bs.subrange(start as int, end as int));
+    }
+    proof_with! { Tracked(reads) }
+    let inner = lex_reading(piece);
+    proof_decl! { let ghost is = spans_of(inner@); }
+    proof! {
+        assert(is =~= inner@.map_values(|l: Lexeme| lexeme_span(l)));
+        assert(tiles_between(is, ps, 0, ps.len() as int));
+    }
+    let n = inner.len();
+    let mut out: Vec<Lexeme> = Vec::new();
+    let mut k: usize = 0;
+    proof_decl! { let ghost mut at: int = start as int; }
+    proof! {
+        assert(spans_of(out@) =~= Seq::<(int, int)>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == inner@.len(),
+            is == spans_of(inner@),
+            bs == source.spec_bytes(),
+            ps =~= bs.subrange(start as int, end as int),
+            valid_utf8(bs),
+            valid_utf8(ps),
+            0 < start < end <= bs.len(),
+            is_char_boundary(bs, end as int),
+            is_char_boundary(ps, 0),
+            tiles_between(is, ps, 0, ps.len() as int),
+            k <= n,
+            tiles_between(spans_of(out@), bs, start as int, at),
+            k < n ==> at == start + is[k as int].0,
+            k == n ==> at == end,
+        decreases n - k,
+    ))]
+    while k < n {
+        let lexeme = lexeme_copy(&inner[k]);
+        let (from, to) = span(&lexeme);
+        proof! {
+            assert(is[k as int] == lexeme_span(inner@[k as int]));
+            lemma_tiles_between_bounds(is, ps, 0, ps.len() as int, k as int);
+            if to < ps.len() {
+                lemma_piece_boundary(bs, ps, start as int, to as int);
+            }
+        }
+        proof_decl! { let ghost before = spans_of(out@); }
+        proof_decl! { let ghost prev = out@; }
+        push_lexeme(&mut out, kind_of(&lexeme), start + from, start + to);
+        proof! {
+            assert(out@ =~= prev.push(out@.last()));
+            assert(spans_of(out@) =~= before + seq![(start + from as int, start + to as int)]);
+            lemma_tiles_between_one(bs, at, start + to as int);
+            lemma_tiles_between_append(
+                before,
+                seq![(start + from as int, start + to as int)],
+                bs,
+                start as int,
+                at,
+                start + to as int,
+            );
+            at = start + to as int;
+            if k + 1 < n {
+                assert(is[k as int].1 == is[k as int + 1].0);
+            } else {
+                assert(is.last() == is[k as int]);
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+/// The length of the operator `b[at..end]` starts with, when the word goes
+/// on after it: libsinsp matches `exists` and the list operators as
+/// prefixes, the first of [`PREFIX_OPERATORS`] that is one, and a word that
+/// is that operator alone is not cut. It reads at most 50 bytes: each
+/// operator's (at most ten), and the check of the one it found.
+#[expect(clippy::len_zero, reason = "Verus reads `len`, not `is_empty`")]
+#[verus_spec(r =>
+    with
+        Tracked(read): Tracked<&mut Ghost<int>>
+    requires
+        at <= end <= b@.len(),
+    ensures
+        r matches Some(n) ==> 0 < n && at + n < end && forall|j: int|
+            at <= j < at + n ==> #[trigger] b@[j] < 0x80u8,
+        old(read)@ <= final(read)@ <= old(read)@ + 50,
+)]
+fn prefix_operator(b: &[u8], at: usize, end: usize) -> Option<usize> {
+    // libsinsp's order (`PREFIX_OPERATORS`; the differential test holds it).
+    let ops: [&[u8]; 4] = [b"exists", b"intersects", b"in", b"pmatch"];
+    let mut k: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= end <= b@.len(),
+            k <= 4,
+            old(read)@ <= read@ <= old(read)@ + 10 * k,
+        decreases 4 - k,
+    ))]
+    while k < 4 {
+        let op = ops[k];
+        // The operators are at most ten bytes: the check is always true, and
+        // says so.
+        if op.len() <= 10 {
+            proof_with! { Tracked(read) }
+            let matched = starts_with(b, at, end, op);
+            if matched {
+                // The operators are ASCII: the check is always true, and says so.
+                if at + op.len() < end && op.len() > 0 {
+                    proof_with! { Tracked(read) }
+                    let ascii = all_ascii(b, at, at + op.len());
+                    if ascii {
+                        return Some(op.len());
+                    }
+                }
+                return None;
+            }
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Whether every byte of `b[from..to]` is ASCII. It reads each once.
+#[verus_spec(r =>
+    with
+        Tracked(read): Tracked<&mut Ghost<int>>
+    requires
+        from <= to <= b@.len(),
+    ensures
+        r ==> forall|j: int| from <= j < to ==> #[trigger] b@[j] < 0x80u8,
+        old(read)@ <= final(read)@ <= old(read)@ + (to - from),
+)]
+fn all_ascii(b: &[u8], from: usize, to: usize) -> bool {
+    let mut j = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= j <= to <= b@.len(),
+            forall|i: int| from <= i < j ==> #[trigger] b@[i] < 0x80u8,
+            read@ == old(read)@ + (j - from),
+        decreases to - j,
+    ))]
+    while j < to {
+        proof! { *read = Ghost(read@ + 1); }
+        count_reads(1);
+        if b[j] >= 0x80 {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// Pushes a new lexeme of `kind` over `pos..end` onto `out`, whose spans
+/// tile `b[0..pos]`.
+#[verus_spec(
+    with
+        Ghost(b): Ghost<Seq<u8>>
+    requires
+        tiles_between(spans_of(old(out)@), b, 0, pos as int),
+        pos < end,
+        is_char_boundary(b, end as int),
+    ensures
+        tiles_between(spans_of(final(out)@), b, 0, end as int),
+)]
+fn push_new(out: &mut Vec<Lexeme>, kind: Cut, pos: usize, end: usize) {
+    proof_decl! { let ghost before = spans_of(out@); }
+    push_lexeme(out, cut_kind(kind), pos, end);
+    proof! {
+        assert(out@ =~= old(out)@.push(out@.last()));
+        assert(spans_of(out@) =~= before + seq![(pos as int, end as int)]);
+        lemma_tiles_between_one(b, pos as int, end as int);
+        lemma_tiles_between_append(before, seq![(pos as int, end as int)], b, 0, pos as int, end as int);
+    };
+}
+
+/// Pushes `l` onto `out`, whose spans tile `b[0..pos]`, when `l` spans
+/// `pos..end`.
+#[verus_spec(
+    with
+        Ghost(b): Ghost<Seq<u8>>,
+        Ghost(pos): Ghost<int>
+    requires
+        tiles_between(spans_of(old(out)@), b, 0, pos),
+        lexeme_span(l).0 == pos,
+        lexeme_span(l).0 < lexeme_span(l).1,
+        is_char_boundary(b, lexeme_span(l).1),
+    ensures
+        tiles_between(spans_of(final(out)@), b, 0, lexeme_span(l).1),
+)]
+fn push(out: &mut Vec<Lexeme>, l: Lexeme) {
+    proof_decl! { let ghost before = spans_of(out@); }
+    out.push(l);
+    proof! {
+        assert(spans_of(out@) =~= before + seq![lexeme_span(l)]);
+        lemma_tiles_between_one(b, lexeme_span(l).0, lexeme_span(l).1);
+        lemma_tiles_between_append(before, seq![lexeme_span(l)], b, 0, pos, lexeme_span(l).1);
+    };
+}
+
+/// The cuts the context-free lexer leaves to its caller (see the comment on
+/// [`split_glued_transformers`]), over the lexemes' spans: when `lexemes`
+/// tile `source`, so do the lexemes it returns.
+#[verus_verify(rlimit(40))]
+#[expect(
+    clippy::too_many_lines,
+    clippy::many_single_char_names,
+    clippy::len_zero,
+    reason = "one loop with the proof of each cut beside it; Verus reads `len`, not `is_empty`"
+)]
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        tiled(lexemes@, source.spec_bytes()),
+    ensures
+        tiled(r@, source.spec_bytes()),
+        old(reads)@ <= final(reads)@ <= old(reads)@ + post_c() * source.spec_bytes().len(),
+    decreases source.spec_bytes().len(), 1nat,
+)]
+fn split_glued(source: &str, lexemes: &[Lexeme]) -> Vec<Lexeme> {
+    proof! {
+        assert(spans_of(lexemes@) =~= lexemes@.map_values(|l: Lexeme| lexeme_span(l)));
+    }
+    let b = source.as_bytes();
+    proof_decl! { let ghost bs = source.spec_bytes(); }
+    proof! {
+        encode_utf8_valid_utf8(source@);
+    }
+    let n = lexemes.len();
+    let mut out: Vec<Lexeme> = Vec::with_capacity(n);
+    let mut k: usize = 0;
+    // Where the lexemes taken end: `lexemes[k]` starts there.
+    proof_decl! { let ghost mut pos: int = 0; }
+    // The bytes of the source read.
+    proof_decl! { let tracked mut read: Ghost<int> = Ghost(0); }
+    // Whether the last lexeme of `out` that is not blank is a field, a `]` or
+    // a `)`: a word after one starts with the operator it spells.
+    let mut operand = false;
+    proof! {
+        assert(spans_of(out@) =~= Seq::<(int, int)>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == lexemes@.len(),
+            b@ == bs,
+            bs == source.spec_bytes(),
+            vstd::utf8::valid_utf8(bs),
+            k <= n,
+            tiles_between(spans_of(lexemes@), bs, 0, bs.len() as int),
+            tiles_between(spans_of(out@), bs, 0, pos),
+            k < n ==> pos == lexeme_span(lexemes@[k as int]).0,
+            k == n ==> pos == bs.len(),
+            0 <= pos <= bs.len(),
+            0 <= read@ <= post_c() * pos,
+        decreases n - k,
+    ))]
+    while k < n {
+        proof_decl! { let ghost read0 = read@; }
+        let l = lexeme_copy(&lexemes[k]);
+        let (start, end) = span(&l);
+        proof! {
+            let sp = spans_of(lexemes@);
+            assert(sp[k as int] == lexeme_span(lexemes@[k as int]));
+            if k + 1 < n {
+                assert(sp[k as int + 1] == lexeme_span(lexemes@[k as int + 1]));
+                // Every span ends before the source does.
+                lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, k as int);
+            } else {
+                assert(sp.last() == sp[k as int]);
+            }
+            lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, k as int);
+        }
+        let touching = out.len() > 0
+            && span(&out[out.len() - 1]).1 == start
+            && kind_is(&out[out.len() - 1], Asked::Glues);
+        let mut taken = 1;
+        let mut glued = kind_is(&l, Asked::TransformerName) && touching;
+        if glued {
+            proof_with! { Tracked(&mut read), Ghost(pos) }
+            let call_1 = after_operator(b, out.as_slice());
+            glued = !call_1;
+        }
+        if glued && end - start >= 2 {
+            proof! { read = Ghost(read@ + 1); }
+            count_reads(1);
+            glued = b[end - 1] == b'(';
+        } else {
+            glued = false;
+        }
+        proof! {
+            assert(start < end);
+            assert(0 <= read@ - read0 <= 2);
+        }
+        if glued {
+            // `{val(`: the end of a bare string, and a `(`.
+            let paren = end - 1;
+            proof! {
+                lemma_ascii_char(bs, paren as int);
+            }
+            proof_with! { Ghost(bs) }
+            push_new(&mut out, Cut::Identifier, start, paren);
+            proof_with! { Ghost(bs) }
+            push_new(&mut out, Cut::LParen, paren, end);
+            operand = false;
+        } else {
+            let op = if kind_is(&l, Asked::Name) && operand {
+                proof_with! { Tracked(&mut read) }
+                prefix_operator(b, start, end)
+            } else {
+                None
+            };
+            proof! {
+                assert(0 <= read@ - read0 <= 52);
+            }
+            if let Some(op) = op {
+                // `inv`: the operator `in`, then the rest of the word.
+                let cut = start + op;
+                proof! {
+                    lemma_ascii_char(bs, cut as int - 1);
+                }
+                proof_with! { Ghost(bs) }
+                push_new(&mut out, Cut::Identifier, start, cut);
+                operand = false;
+                // `inval(`: the operator and a transformer.
+                let paren = k + 1 < n
+                    && kind_is(&l, Asked::Identifier)
+                    && kind_is(&lexemes[k + 1], Asked::LParen)
+                    && span(&lexemes[k + 1]).0 == end;
+                proof_decl! { let ghost next_end: int = if k + 1 < n { lexeme_span(lexemes@[k as int + 1]).1 } else { 0 }; }
+                proof! {
+                    if paren {
+                        let sp = spans_of(lexemes@);
+                        assert(sp[k as int + 1] == lexeme_span(lexemes@[k as int + 1]));
+                        lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, k as int + 1);
+                    }
+                }
+                let named = if paren {
+                    proof_with! { Tracked(&mut read) }
+                    transformer(b, cut, end)
+                } else {
+                    false
+                };
+                proof! {
+                    assert(start < cut < end);
+                    assert(0 <= read@ - read0 <= 76);
+                }
+                if named {
+                    let paren_end = span(&lexemes[k + 1]).1;
+                    proof_with! { Ghost(bs) }
+                    push_new(&mut out, Cut::TransformerName, cut, paren_end);
+                } else {
+                    // The rest is lexed on its own: `x`, `x.y`, `1` and `e`,
+                    // `_` and `a`.
+                    proof_decl! { let ghost before_rest = read@; }
+                    proof_with! { Tracked(&mut read) }
+                    let rest = relexed(source, cut, end);
+                    proof! {
+                        // Each piece pays for its own post-pass; this lexeme's
+                        // cut, one byte at least, pays for the 76 above.
+                        assert(post_c() == 80);
+                        assert(0 <= read@ - read0 <= 76 + 80 * (end - cut));
+                        assert(read@ - read0 <= post_c() * (end - start));
+                    }
+                    proof_decl! { let ghost rs = spans_of(rest@); }
+                    proof_decl! { let ghost mut at: int = cut as int; }
+                    let mut r = 0;
+                    #[cfg_attr(verus_keep_ghost, verus_spec(
+                        invariant
+                            rs == spans_of(rest@),
+                            tiles_between(rs, bs, cut as int, end as int),
+                            r <= rest@.len(),
+                            tiles_between(spans_of(out@), bs, 0, at),
+                            r < rest@.len() ==> rs[r as int].0 == at,
+                            r == rest@.len() ==> at == end,
+                            0 <= read@ - read0 <= post_c() * (end - start),
+                        decreases rest@.len() - r,
+                    ))]
+                    while r < rest.len() {
+                        proof! {
+                            assert(rs[r as int] == lexeme_span(rest@[r as int]));
+                            if r + 1 < rest@.len() {
+                                assert(rs[r as int].1 == rs[r as int + 1].0);
+                            } else {
+                                assert(rs.last() == rs[r as int]);
+                            }
+                        }
+                        operand = operand_after(operand, &rest[r]);
+                        proof_with! { Ghost(bs), Ghost(at) }
+                        push(&mut out, lexeme_copy(&rest[r]));
+                        proof! {
+                            at = rs[r as int].1;
+                        }
+                        r += 1;
+                    }
+                    if paren {
+                        operand = operand_after(operand, &lexemes[k + 1]);
+                        proof_with! { Ghost(bs), Ghost(end as int) }
+                        push(&mut out, lexeme_copy(&lexemes[k + 1]));
+                    }
+                }
+                if paren {
+                    taken = 2;
+                }
+            } else {
+                operand = operand_after(operand, &l);
+                proof_with! { Ghost(bs), Ghost(pos) }
+                push(&mut out, l);
+            }
+        }
+        proof! {
+            // At most 76 reads for the lexeme's checks (2 for the glued
+            // transformer, 50 for the operators, 24 for a transformer after
+            // one), and `post_c` for each byte of the rest lexed again.
+            assert(read@ - read0 <= post_c() * (end - start));
+            pos = if taken == 2 { lexeme_span(lexemes@[k as int + 1]).1 } else { end as int };
+            let sp = spans_of(lexemes@);
+            let next = (k + taken) as int;
+            if next < n {
+                assert(sp[next] == lexeme_span(lexemes@[next]));
+                assert(sp[next - 1].1 == sp[next].0);
+                assert(sp[next - 1] == lexeme_span(lexemes@[next - 1]));
+            } else {
+                assert(sp.last() == sp[n - 1]);
+                assert(sp[n - 1] == lexeme_span(lexemes@[n - 1]));
+            }
+        }
+        k += taken;
+    }
+    proof! {
+        assert(spans_of(out@) =~= out@.map_values(|l: Lexeme| lexeme_span(l)));
+    }
+    proof! { *reads = Ghost(reads@ + read@); }
+    out
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -374,7 +1137,6 @@ verus! {
 // token's start and the lexer's `extras`, and bump by what they return. The
 // delimiters are ASCII, which never occurs inside a longer character, so a
 // byte at a time reads what a character at a time did.
-
 /// The bytes a callback's scan may read for each byte of its token: a word's
 /// parts read each byte about twice, and its transformer check three times.
 pub open spec fn work_k() -> int {
@@ -473,34 +1235,7 @@ proof fn lemma_kernel_is_first_close(b: Seq<u8>, d: u8, j: int)
     }
 }
 
-/// The lexer's memo, logos's `extras`: one kernel memo ([`Skip`]) per
-/// delimiter, and the bytes the word scans have read (ghost).
-pub struct Memo {
-    /// The memo of the `"` scans, under [`DOUBLE`].
-    pub double: Skip,
-    /// The memo of the `'` scans, under [`SINGLE`].
-    pub single: Skip,
-    /// The bytes the word scans have read.
-    pub reads: Ghost<int>,
-}
-
 impl Memo {
-    /// No scan yet.
-    pub fn new() -> (r: Self)
-        ensures
-            r.work() == no_work(),
-            forall|b: Seq<u8>| #[trigger] r.wf(b, 0),
-    {
-        let r = Memo { double: Skip::new(), single: Skip::new(), reads: Ghost(0) };
-        proof {
-            assert forall|b: Seq<u8>| #[trigger] r.wf(b, 0) by {
-                assert(r.double.wf(b, DOUBLE));
-                assert(r.single.wf(b, SINGLE));
-            }
-        }
-        r
-    }
-
     /// The scans' work: the bytes the quote and word scans read, and the
     /// quote memos' fronts, each within the source.
     pub open spec fn work(&self) -> Work {
@@ -533,159 +1268,6 @@ impl Memo {
         self.double.lemma_wf(b, DOUBLE);
         self.single.lemma_wf(b, SINGLE);
     }
-}
-
-/// Where a word ends, its regex having matched `start..at`: then its
-/// `.part` groups (a `.` and a letter, then letters, digits and `_`), then
-/// the `(` of a transformer. Paid for: it reads each part's bytes about
-/// twice, and the name three times to ask whether it is a transformer's.
-pub fn word_end(text: &str, start: usize, at: usize, memo: &mut Memo) -> (end: usize)
-    requires
-        start < at <= text.spec_bytes().len(),
-        is_char_boundary(text.spec_bytes(), at as int),
-        old(memo).wf(text.spec_bytes(), start as int),
-    ensures
-        at <= end <= text.spec_bytes().len(),
-        is_char_boundary(text.spec_bytes(), end as int),
-        final(memo).double == old(memo).double,
-        final(memo).single == old(memo).single,
-        final(memo).wf(text.spec_bytes(), end as int),
-        final(memo).work().front <= work_f() * text.spec_bytes().len(),
-        paid(work_k(), old(memo).work(), final(memo).work(), start as int, end as int),
-{
-    let b = text.as_bytes();
-    let len = b.len();
-    proof {
-        encode_utf8_valid_utf8(text@);
-    }
-    let ghost r0 = memo.reads@;
-    let mut i = at;
-    while len - i > 1 && b[i] == b'.' && is_letter(b[i + 1])
-        invariant
-            len == b@.len(),
-            b@ == text.spec_bytes(),
-            start < at <= i <= len,
-            i == at || b@[i - 1] < 0x80u8,
-            r0 <= memo.reads@ <= r0 + 2 * (i - at),
-            memo.double == old(memo).double,
-            memo.single == old(memo).single,
-        decreases len - i,
-    {
-        let ghost ri = memo.reads@;
-        // The `.` and the letter.
-        memo.reads = Ghost(memo.reads@ + 2);
-        count_reads(2);
-        let mut j = i + 2;
-        while j < len && is_name_byte(b[j])
-            invariant
-                len == b@.len(),
-                i + 2 <= j <= len,
-                b@[j - 1] < 0x80u8,
-                memo.reads@ == ri + 2 + (j - (i + 2)),
-                memo.double == old(memo).double,
-                memo.single == old(memo).single,
-            decreases len - j,
-        {
-            memo.reads = Ghost(memo.reads@ + 1);
-            count_reads(1);
-            j += 1;
-        }
-        // The byte that ends the part.
-        memo.reads = Ghost(memo.reads@ + 1);
-        count_reads(1);
-        i = j;
-    }
-    // The bytes that end the parts.
-    memo.reads = Ghost(memo.reads@ + 2);
-    count_reads(2);
-    let mut end = i;
-    if i < len {
-        memo.reads = Ghost(memo.reads@ + 1);
-        count_reads(1);
-        if b[i] == b'(' && transformer(b, start, i, &mut memo.reads) {
-            end = i + 1;
-        }
-    }
-    proof {
-        memo.lemma_front(b@, end as int);
-        if end == i + 1 {
-            lemma_ascii_char(b@, i as int);
-        } else if i > at {
-            lemma_ascii_char(b@, i - 1);
-        }
-    }
-    end
-}
-
-/// Whether `b[from..to]` is the name of a transformer libsinsp lexes with
-/// its `(` (`TRANSFORMERS`). It compares the names of its length only, at
-/// most three of them, so it reads at most three bytes for each of its own.
-fn transformer(b: &[u8], from: usize, to: usize, read: &mut Ghost<int>) -> (r: bool)
-    requires
-        from <= to <= b@.len(),
-    ensures
-        old(read)@ <= final(read)@ <= old(read)@ + 3 * (to - from),
-        final(read)@ <= old(read)@ + 24,
-{
-    let n = to - from;
-    if n == 3 {
-        if starts_with(b, from, to, b"b64", read) {
-            return true;
-        }
-        if starts_with(b, from, to, b"len", read) {
-            return true;
-        }
-        starts_with(b, from, to, b"val", read)
-    } else if n == 4 {
-        starts_with(b, from, to, b"join", read)
-    } else if n == 6 {
-        if starts_with(b, from, to, b"concat", read) {
-            return true;
-        }
-        starts_with(b, from, to, b"getopt", read)
-    } else if n == 7 {
-        if starts_with(b, from, to, b"tolower", read) {
-            return true;
-        }
-        starts_with(b, from, to, b"toupper", read)
-    } else if n == 8 {
-        starts_with(b, from, to, b"basename", read)
-    } else {
-        false
-    }
-}
-
-/// Whether `b[at..end]` starts with `op`, ASCII. It reads at most `op`'s
-/// bytes, none past `end`.
-fn starts_with(b: &[u8], at: usize, end: usize, op: &[u8], read: &mut Ghost<int>) -> (r: bool)
-    requires
-        at <= end <= b@.len(),
-    ensures
-        r ==> at + op@.len() <= end && forall|j: int|
-            0 <= j < op@.len() ==> #[trigger] b@[at + j] == op@[j],
-        old(read)@ <= final(read)@ <= old(read)@ + (end - at),
-        final(read)@ <= old(read)@ + op@.len(),
-{
-    if end - at < op.len() {
-        return false;
-    }
-    let mut j = 0;
-    while j < op.len()
-        invariant
-            at + op@.len() <= end <= b@.len(),
-            j <= op@.len(),
-            forall|i: int| 0 <= i < j ==> #[trigger] b@[at + i] == op@[i],
-            read@ == old(read)@ + j,
-        decreases op@.len() - j,
-    {
-        *read = Ghost(read@ + 1);
-        count_reads(1);
-        if b[at + j] != op[j] {
-            return false;
-        }
-        j += 1;
-    }
-    true
 }
 
 /// A run of the lexer over a source of `n` bytes reads at most `work_c`
@@ -740,49 +1322,6 @@ pub proof fn lex_reads_total(n: int, ends: Seq<int>, works: Seq<Work>, post: int
 #[verifier::external_body]
 struct ExToken(Token);
 
-/// Lexes `source`: the lexemes tile it (`tiled`).
-pub(crate) fn lex(source: &str) -> (r: Vec<Lexeme>)
-    ensures
-        tiled(r@, source.spec_bytes()),
-{
-    let mut reads: Ghost<int> = Ghost(0);
-    lex_reading(source, &mut reads)
-}
-
-/// [`lex`], adding to `reads` the bytes of `source` its post-pass reads, the
-/// post-passes of the words' rests it lexes again included: at most
-/// `post_c` for each byte (#2711). The logos run's reads are its callbacks'
-/// (`lex_reads_linear`).
-fn lex_reading(source: &str, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
-    ensures
-        tiled(r@, source.spec_bytes()),
-        old(reads)@ <= final(reads)@ <= old(reads)@ + post_c() * source.spec_bytes().len(),
-    decreases source.spec_bytes().len(), 3nat,
-{
-    split_glued_transformers(source, lex_unsplit(source), reads)
-}
-
-/// The cuts the context-free lexer leaves to its caller, where libsinsp's
-/// lexer reads on from the grammar's position:
-///
-/// - a transformer's name that touches a character of a bare string (`{val(`,
-///   `5len(`) is the end of that string and a `(`: the grammar's bare string
-///   stops at `(`, and a transformer's name starts a token. After the
-///   operator `<` or `>` it is a transformer;
-/// - a word right after a field or a transformer starts with the operator it
-///   spells: `inv` is `in` and `v`, `existsand` is `exists` and `and`,
-///   because libsinsp matches `exists` and the list operators as prefixes.
-fn split_glued_transformers(source: &str, lexemes: Vec<Lexeme>, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
-    requires
-        tiled(lexemes@, source.spec_bytes()),
-    ensures
-        tiled(r@, source.spec_bytes()),
-        old(reads)@ <= final(reads)@ <= old(reads)@ + post_c() * source.spec_bytes().len(),
-    decreases source.spec_bytes().len(), 2nat,
-{
-    split_glued(source, &lexemes, reads)
-}
-
 // The post-pass is proved with Verus (#2639, `.agents/skills/verus/SKILL.md`)
 // over the lexemes' spans: when the lexemes it is given tile the source
 // (in order, contiguous, non-empty, from 0 to its length, each ending on a
@@ -792,42 +1331,9 @@ fn split_glued_transformers(source: &str, lexemes: Vec<Lexeme>, reads: &mut Ghos
 // its own, and the lexer's lexemes of it tile it. Which kind a lexeme has
 // and which word is a transformer only choose between cuts that each tile:
 // the proof holds whatever they answer.
-
 /// The spans of `ls`, in order.
 pub open spec fn spans_of(ls: Seq<Lexeme>) -> Seq<(int, int)> {
     ls.map_values(|l: Lexeme| lexeme_span(l))
-}
-
-/// Whether the last lexeme of `out`, whose spans tile `b[0..pos]`, is a `<`
-/// or `>` that stands as an operator: after blank or a field, not in the
-/// middle of a bare string. It reads one byte.
-fn after_operator(b: &[u8], out: &[Lexeme], read: &mut Ghost<int>, Ghost(pos): Ghost<int>) -> (r: bool)
-    requires
-        tiles_between(spans_of(out@), b@, 0, pos),
-        pos <= b@.len(),
-        is_char_boundary(b@, 0),
-    ensures
-        old(read)@ <= final(read)@ <= old(read)@ + 1,
-{
-    let n = out.len();
-    if n == 0 {
-        return false;
-    }
-    let (s, e) = span(&out[n - 1]);
-    proof {
-        let sp = spans_of(out@);
-        assert(sp[n - 1] == lexeme_span(out@[n - 1]));
-        lemma_tiles_between_bounds(sp, b@, 0, pos, n - 1);
-    }
-    if e - s != 1 {
-        return false;
-    }
-    *read = Ghost(read@ + 1);
-    count_reads(1);
-    if b[s] != b'<' && b[s] != b'>' {
-        return false;
-    }
-    n == 1 || kind_is(&out[n - 2], Asked::BeforeNumberOperator)
 }
 
 /// Whether byte `k` of `p`, the bytes of `b` from `from` on, starts a
@@ -847,433 +1353,6 @@ proof fn lemma_piece_boundary(b: Seq<u8>, p: Seq<u8>, from: int, k: int)
     is_char_boundary_iff_not_is_continuation_byte(p, k);
     is_char_boundary_iff_not_is_continuation_byte(b, from + k);
     assert(p[k] == b[from + k]);
-}
-
-/// The lexemes of `source[start..end]`, a word's rest, lexed on its own
-/// (`lex`, whose lexemes tile the piece) and moved to `start`: they tile
-/// `start..end`. The piece is shorter than the source (`start > 0`), so the
-/// recursion through `lex` ends. Its post-pass reads at most `post_c` bytes
-/// for each of the piece, added to `reads` (`lex_reading`).
-fn relexed(source: &str, start: usize, end: usize, reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
-    requires
-        0 < start < end <= source.spec_bytes().len(),
-        is_char_boundary(source.spec_bytes(), start as int),
-        is_char_boundary(source.spec_bytes(), end as int),
-    ensures
-        tiles_between(spans_of(r@), source.spec_bytes(), start as int, end as int),
-        old(reads)@ <= final(reads)@ <= old(reads)@ + post_c() * (end - start),
-    decreases source.spec_bytes().len(), 0nat,
-{
-    let ghost bs = source.spec_bytes();
-    proof {
-        encode_utf8_valid_utf8(source@);
-    }
-    let (head, _) = source.split_at(end);
-    proof {
-        encode_utf8_valid_utf8(head@);
-        lemma_piece_boundary(bs, head.spec_bytes(), 0, start as int);
-    }
-    let (_, piece) = head.split_at(start);
-    let ghost ps = piece.spec_bytes();
-    proof {
-        encode_utf8_valid_utf8(piece@);
-        is_char_boundary_start_end_of_seq(ps);
-        assert(ps =~= bs.subrange(start as int, end as int));
-    }
-    let inner = lex_reading(piece, reads);
-    let ghost is = spans_of(inner@);
-    proof {
-        assert(is =~= inner@.map_values(|l: Lexeme| lexeme_span(l)));
-        assert(tiles_between(is, ps, 0, ps.len() as int));
-    }
-    let n = inner.len();
-    let mut out: Vec<Lexeme> = Vec::new();
-    let mut k: usize = 0;
-    let ghost mut at: int = start as int;
-    proof {
-        assert(spans_of(out@) =~= Seq::<(int, int)>::empty());
-    }
-    while k < n
-        invariant
-            n == inner@.len(),
-            is == spans_of(inner@),
-            bs == source.spec_bytes(),
-            ps =~= bs.subrange(start as int, end as int),
-            valid_utf8(bs),
-            valid_utf8(ps),
-            0 < start < end <= bs.len(),
-            is_char_boundary(bs, end as int),
-            is_char_boundary(ps, 0),
-            tiles_between(is, ps, 0, ps.len() as int),
-            k <= n,
-            tiles_between(spans_of(out@), bs, start as int, at),
-            k < n ==> at == start + is[k as int].0,
-            k == n ==> at == end,
-        decreases n - k,
-    {
-        let lexeme = copied(&inner[k]);
-        let (from, to) = span(&lexeme);
-        proof {
-            assert(is[k as int] == lexeme_span(inner@[k as int]));
-            lemma_tiles_between_bounds(is, ps, 0, ps.len() as int, k as int);
-            if to < ps.len() {
-                lemma_piece_boundary(bs, ps, start as int, to as int);
-            }
-        }
-        let ghost before = spans_of(out@);
-        let ghost prev = out@;
-        push_lexeme(&mut out, kind_of(&lexeme), start + from, start + to);
-        proof {
-            assert(out@ =~= prev.push(out@.last()));
-            assert(spans_of(out@) =~= before + seq![(start + from as int, start + to as int)]);
-            lemma_tiles_between_one(bs, at, start + to as int);
-            lemma_tiles_between_append(
-                before,
-                seq![(start + from as int, start + to as int)],
-                bs,
-                start as int,
-                at,
-                start + to as int,
-            );
-            at = start + to as int;
-            if k + 1 < n {
-                assert(is[k as int].1 == is[k as int + 1].0);
-            } else {
-                assert(is.last() == is[k as int]);
-            }
-        }
-        k += 1;
-    }
-    out
-}
-
-/// The length of the operator `b[at..end]` starts with, when the word goes
-/// on after it: libsinsp matches `exists` and the list operators as
-/// prefixes, the first of [`PREFIX_OPERATORS`] that is one, and a word that
-/// is that operator alone is not cut. It reads at most 50 bytes: each
-/// operator's (at most ten), and the check of the one it found.
-#[expect(clippy::len_zero, reason = "Verus reads `len`, not `is_empty`")]
-fn prefix_operator(b: &[u8], at: usize, end: usize, read: &mut Ghost<int>) -> (r: Option<usize>)
-    requires
-        at <= end <= b@.len(),
-    ensures
-        r matches Some(n) ==> 0 < n && at + n < end && forall|j: int|
-            at <= j < at + n ==> #[trigger] b@[j] < 0x80u8,
-        old(read)@ <= final(read)@ <= old(read)@ + 50,
-{
-    // libsinsp's order (`PREFIX_OPERATORS`; the differential test holds it).
-    let ops: [&[u8]; 4] = [b"exists", b"intersects", b"in", b"pmatch"];
-    let mut k: usize = 0;
-    while k < 4
-        invariant
-            at <= end <= b@.len(),
-            k <= 4,
-            old(read)@ <= read@ <= old(read)@ + 10 * k,
-        decreases 4 - k,
-    {
-        let op = ops[k];
-        // The operators are at most ten bytes: the check is always true, and
-        // says so.
-        if op.len() <= 10 && starts_with(b, at, end, op, read) {
-            // The operators are ASCII: the check is always true, and says so.
-            if at + op.len() < end && op.len() > 0 && all_ascii(b, at, at + op.len(), read) {
-                return Some(op.len());
-            }
-            return None;
-        }
-        k += 1;
-    }
-    None
-}
-
-/// Whether every byte of `b[from..to]` is ASCII. It reads each once.
-fn all_ascii(b: &[u8], from: usize, to: usize, read: &mut Ghost<int>) -> (r: bool)
-    requires
-        from <= to <= b@.len(),
-    ensures
-        r ==> forall|j: int| from <= j < to ==> #[trigger] b@[j] < 0x80u8,
-        old(read)@ <= final(read)@ <= old(read)@ + (to - from),
-{
-    let mut j = from;
-    while j < to
-        invariant
-            from <= j <= to <= b@.len(),
-            forall|i: int| from <= i < j ==> #[trigger] b@[i] < 0x80u8,
-            read@ == old(read)@ + (j - from),
-        decreases to - j,
-    {
-        *read = Ghost(read@ + 1);
-        count_reads(1);
-        if b[j] >= 0x80 {
-            return false;
-        }
-        j += 1;
-    }
-    true
-}
-
-/// Pushes a new lexeme of `kind` over `pos..end` onto `out`, whose spans
-/// tile `b[0..pos]`.
-fn push_new(
-    out: &mut Vec<Lexeme>,
-    kind: Cut,
-    pos: usize,
-    end: usize,
-    Ghost(b): Ghost<Seq<u8>>,
-)
-    requires
-        tiles_between(spans_of(old(out)@), b, 0, pos as int),
-        pos < end,
-        is_char_boundary(b, end as int),
-    ensures
-        tiles_between(spans_of(final(out)@), b, 0, end as int),
-{
-    let ghost before = spans_of(out@);
-    push_lexeme(out, cut_kind(kind), pos, end);
-    proof {
-        assert(out@ =~= old(out)@.push(out@.last()));
-        assert(spans_of(out@) =~= before + seq![(pos as int, end as int)]);
-        lemma_tiles_between_one(b, pos as int, end as int);
-        lemma_tiles_between_append(before, seq![(pos as int, end as int)], b, 0, pos as int, end as int);
-    };
-}
-
-/// Pushes `l` onto `out`, whose spans tile `b[0..pos]`, when `l` spans
-/// `pos..end`.
-fn push(out: &mut Vec<Lexeme>, l: Lexeme, Ghost(b): Ghost<Seq<u8>>, Ghost(pos): Ghost<int>)
-    requires
-        tiles_between(spans_of(old(out)@), b, 0, pos),
-        lexeme_span(l).0 == pos,
-        lexeme_span(l).0 < lexeme_span(l).1,
-        is_char_boundary(b, lexeme_span(l).1),
-    ensures
-        tiles_between(spans_of(final(out)@), b, 0, lexeme_span(l).1),
-{
-    let ghost before = spans_of(out@);
-    out.push(l);
-    proof {
-        assert(spans_of(out@) =~= before + seq![lexeme_span(l)]);
-        lemma_tiles_between_one(b, lexeme_span(l).0, lexeme_span(l).1);
-        lemma_tiles_between_append(before, seq![lexeme_span(l)], b, 0, pos, lexeme_span(l).1);
-    };
-}
-
-/// The cuts the context-free lexer leaves to its caller (see the comment on
-/// [`split_glued_transformers`]), over the lexemes' spans: when `lexemes`
-/// tile `source`, so do the lexemes it returns.
-#[verifier::rlimit(40)]
-#[expect(
-    clippy::too_many_lines,
-    clippy::many_single_char_names,
-    clippy::len_zero,
-    reason = "one loop with the proof of each cut beside it; Verus reads `len`, not `is_empty`"
-)]
-fn split_glued(source: &str, lexemes: &[Lexeme], reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
-    requires
-        tiled(lexemes@, source.spec_bytes()),
-    ensures
-        tiled(r@, source.spec_bytes()),
-        old(reads)@ <= final(reads)@ <= old(reads)@ + post_c() * source.spec_bytes().len(),
-    decreases source.spec_bytes().len(), 1nat,
-{
-    proof {
-        assert(spans_of(lexemes@) =~= lexemes@.map_values(|l: Lexeme| lexeme_span(l)));
-    }
-    let b = source.as_bytes();
-    let ghost bs = source.spec_bytes();
-    proof {
-        encode_utf8_valid_utf8(source@);
-    }
-    let n = lexemes.len();
-    let mut out: Vec<Lexeme> = Vec::with_capacity(n);
-    let mut k: usize = 0;
-    // Where the lexemes taken end: `lexemes[k]` starts there.
-    let ghost mut pos: int = 0;
-    // The bytes of the source read.
-    let mut read: Ghost<int> = Ghost(0);
-    // Whether the last lexeme of `out` that is not blank is a field, a `]` or
-    // a `)`: a word after one starts with the operator it spells.
-    let mut operand = false;
-    proof {
-        assert(spans_of(out@) =~= Seq::<(int, int)>::empty());
-    }
-    while k < n
-        invariant
-            n == lexemes@.len(),
-            b@ == bs,
-            bs == source.spec_bytes(),
-            vstd::utf8::valid_utf8(bs),
-            k <= n,
-            tiles_between(spans_of(lexemes@), bs, 0, bs.len() as int),
-            tiles_between(spans_of(out@), bs, 0, pos),
-            k < n ==> pos == lexeme_span(lexemes@[k as int]).0,
-            k == n ==> pos == bs.len(),
-            0 <= pos <= bs.len(),
-            0 <= read@ <= post_c() * pos,
-        decreases n - k,
-    {
-        let ghost read0 = read@;
-        let l = copied(&lexemes[k]);
-        let (start, end) = span(&l);
-        proof {
-            let sp = spans_of(lexemes@);
-            assert(sp[k as int] == lexeme_span(lexemes@[k as int]));
-            if k + 1 < n {
-                assert(sp[k as int + 1] == lexeme_span(lexemes@[k as int + 1]));
-                // Every span ends before the source does.
-                lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, k as int);
-            } else {
-                assert(sp.last() == sp[k as int]);
-            }
-            lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, k as int);
-        }
-        let touching = out.len() > 0 && span(&out[out.len() - 1]).1 == start && kind_is(
-            &out[out.len() - 1],
-            Asked::Glues,
-        );
-        let mut taken = 1;
-        let mut glued = kind_is(&l, Asked::TransformerName) && touching;
-        if glued {
-            glued = !after_operator(b, out.as_slice(), &mut read, Ghost(pos));
-        }
-        if glued && end - start >= 2 {
-            read = Ghost(read@ + 1);
-            count_reads(1);
-            glued = b[end - 1] == b'(';
-        } else {
-            glued = false;
-        }
-        proof {
-            assert(start < end);
-            assert(0 <= read@ - read0 <= 2);
-        }
-        if glued {
-            // `{val(`: the end of a bare string, and a `(`.
-            let paren = end - 1;
-            proof {
-                lemma_ascii_char(bs, paren as int);
-            }
-            push_new(&mut out, Cut::Identifier, start, paren, Ghost(bs));
-            push_new(&mut out, Cut::LParen, paren, end, Ghost(bs));
-            operand = false;
-        } else {
-            let op = if kind_is(&l, Asked::Name) && operand {
-                prefix_operator(b, start, end, &mut read)
-            } else {
-                None
-            };
-            proof {
-                assert(0 <= read@ - read0 <= 52);
-            }
-            if let Some(op) = op {
-                // `inv`: the operator `in`, then the rest of the word.
-                let cut = start + op;
-                proof {
-                    lemma_ascii_char(bs, cut as int - 1);
-                }
-                push_new(&mut out, Cut::Identifier, start, cut, Ghost(bs));
-                operand = false;
-                // `inval(`: the operator and a transformer.
-                let paren = k + 1 < n && kind_is(&l, Asked::Identifier) && kind_is(&lexemes[k + 1], Asked::LParen)
-                    && span(&lexemes[k + 1]).0 == end;
-                let ghost next_end: int = if k + 1 < n { lexeme_span(lexemes@[k as int + 1]).1 } else { 0 };
-                proof {
-                    if paren {
-                        let sp = spans_of(lexemes@);
-                        assert(sp[k as int + 1] == lexeme_span(lexemes@[k as int + 1]));
-                        lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, k as int + 1);
-                    }
-                }
-                let named = if paren {
-                    transformer(b, cut, end, &mut read)
-                } else {
-                    false
-                };
-                proof {
-                    assert(start < cut < end);
-                    assert(0 <= read@ - read0 <= 76);
-                }
-                if named {
-                    let paren_end = span(&lexemes[k + 1]).1;
-                    push_new(&mut out, Cut::TransformerName, cut, paren_end, Ghost(bs));
-                } else {
-                    // The rest is lexed on its own: `x`, `x.y`, `1` and `e`,
-                    // `_` and `a`.
-                    let ghost before_rest = read@;
-                    let rest = relexed(source, cut, end, &mut read);
-                    proof {
-                        // Each piece pays for its own post-pass; this lexeme's
-                        // cut, one byte at least, pays for the 76 above.
-                        assert(post_c() == 80);
-                        assert(0 <= read@ - read0 <= 76 + 80 * (end - cut));
-                        assert(read@ - read0 <= post_c() * (end - start));
-                    }
-                    let ghost rs = spans_of(rest@);
-                    let ghost mut at: int = cut as int;
-                    let mut r = 0;
-                    while r < rest.len()
-                        invariant
-                            rs == spans_of(rest@),
-                            tiles_between(rs, bs, cut as int, end as int),
-                            r <= rest@.len(),
-                            tiles_between(spans_of(out@), bs, 0, at),
-                            r < rest@.len() ==> rs[r as int].0 == at,
-                            r == rest@.len() ==> at == end,
-                            0 <= read@ - read0 <= post_c() * (end - start),
-                        decreases rest@.len() - r,
-                    {
-                        proof {
-                            assert(rs[r as int] == lexeme_span(rest@[r as int]));
-                            if r + 1 < rest@.len() {
-                                assert(rs[r as int].1 == rs[r as int + 1].0);
-                            } else {
-                                assert(rs.last() == rs[r as int]);
-                            }
-                        }
-                        operand = operand_after(operand, &rest[r]);
-                        push(&mut out, copied(&rest[r]), Ghost(bs), Ghost(at));
-                        proof {
-                            at = rs[r as int].1;
-                        }
-                        r += 1;
-                    }
-                    if paren {
-                        operand = operand_after(operand, &lexemes[k + 1]);
-                        push(&mut out, copied(&lexemes[k + 1]), Ghost(bs), Ghost(end as int));
-                    }
-                }
-                if paren {
-                    taken = 2;
-                }
-            } else {
-                operand = operand_after(operand, &l);
-                push(&mut out, l, Ghost(bs), Ghost(pos));
-            }
-        }
-        proof {
-            // At most 76 reads for the lexeme's checks (2 for the glued
-            // transformer, 50 for the operators, 24 for a transformer after
-            // one), and `post_c` for each byte of the rest lexed again.
-            assert(read@ - read0 <= post_c() * (end - start));
-            pos = if taken == 2 { lexeme_span(lexemes@[k as int + 1]).1 } else { end as int };
-            let sp = spans_of(lexemes@);
-            let next = (k + taken) as int;
-            if next < n {
-                assert(sp[next] == lexeme_span(lexemes@[next]));
-                assert(sp[next - 1].1 == sp[next].0);
-                assert(sp[next - 1] == lexeme_span(lexemes@[next - 1]));
-            } else {
-                assert(sp.last() == sp[n - 1]);
-                assert(sp[n - 1] == lexeme_span(lexemes@[n - 1]));
-            }
-        }
-        k += taken;
-    }
-    proof {
-        assert(spans_of(out@) =~= out@.map_values(|l: Lexeme| lexeme_span(l)));
-    }
-    *reads = Ghost(reads@ + read@);
-    out
 }
 
 } // verus!
@@ -1451,7 +1530,7 @@ mod tests {
         for source in &all {
             let lexemes = driven(source);
             assert_eq!(
-                split_glued_transformers(source, lexemes.clone(), &mut Ghost::assume_new()),
+                split_glued_transformers(source, lexemes.clone()),
                 split_glued_transformers_as_before(source, lexemes),
                 "{source:?}"
             );
@@ -1713,9 +1792,8 @@ mod tests {
         names.extend(["", "x", "in", "exists", "LEN", "Val"].map(str::to_owned));
         for name in &names {
             let text = format!(" {name} ");
-            let mut read = Ghost::assume_new();
             assert_eq!(
-                transformer(text.as_bytes(), 1, 1 + name.len(), &mut read),
+                transformer(text.as_bytes(), 1, 1 + name.len()),
                 TRANSFORMERS.contains(&name.as_str()),
                 "{name:?}"
             );

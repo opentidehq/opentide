@@ -455,10 +455,7 @@ fn read_back(item: &str) -> Option<(String, bool)> {
         } else {
             crate::lexer::SINGLE
         };
-        let close =
-            opentide_parse::quoted_body(b, 1, rule, &mut vstd::prelude::Ghost::assume_new())
-                .ok()?
-                - 1;
+        let close = opentide_parse::quoted_body(b, 1, rule).ok()? - 1;
         let value = (close == b.len() - 1).then(|| expr::unescape_str(b).ok())??;
         return Some((String::from_utf8_lossy(&value).into_owned(), false));
     }
@@ -1012,6 +1009,590 @@ impl Offsets {
     }
 }
 
+/// Text after Falco's list expansion, with every byte's offset in the text
+/// before it (`map`) and the end of the source a byte stands for (`map_end`).
+#[verus_verify]
+struct Offsets {
+    text: String,
+    map: Vec<usize>,
+    map_end: Vec<usize>,
+    /// The length of the text before expansion.
+    #[cfg(verus_keep_ghost_body)]
+    source: Ghost<nat>,
+}
+
+#[verus_verify]
+impl Offsets {
+    /// `text` before any expansion: every byte its own.
+    #[verus_spec(r => ensures r.view() == text@, r.source() == encode_utf8(text@).len())]
+    fn new(text: &str) -> Self {
+        let len = byte_len(text);
+        let mut map = Vec::with_capacity(len);
+        let mut map_end = Vec::with_capacity(len);
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= len,
+                map@ == Seq::new(i as nat, |j: int| j as usize),
+                map_end@ == Seq::new(i as nat, |j: int| (j + 1) as usize),
+            decreases len - i,
+        ))]
+        while i < len {
+            map.push(i);
+            map_end.push(i + 1);
+            proof! {
+                assert(map@ =~= Seq::new((i + 1) as nat, |j: int| j as usize));
+                assert(map_end@ =~= Seq::new((i + 1) as nat, |j: int| (j + 1) as usize));
+            }
+            i += 1;
+        }
+        proof_with! { source: Ghost(len as nat) }
+        Offsets {
+            text: text.to_owned(),
+            map,
+            map_end,
+        }
+    }
+
+    /// The first occurrence of `name` at or after `next`, the `from`th
+    /// character, and its character index.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(
+            clippy::manual_map,
+            reason = "the arms hold proofs, which a build erases"
+        )
+    )]
+    #[verus_spec(r =>
+        with
+            Ghost(from): Ghost<int>,
+            -> r_ghost: Ghost<int>
+        requires
+            name@.len() > 0,
+            next <= encode_utf8(self.view()).len(),
+            (0 <= from <= self.view().len() && next == off(self.view(), from)) || (from
+                > self.view().len() && next == encode_utf8(self.view()).len()),
+        ensures
+            r is None ==> find(self.view(), name@, from) is None,
+            r matches Some(found) ==> {
+                &&& find(self.view(), name@, from) == Some(r_ghost@)
+                &&& 0 <= r_ghost@
+                &&& r_ghost@ + name@.len() <= self.view().len()
+                &&& found == off(self.view(), r_ghost@)
+                &&& found + encode_utf8(name@).len() == off(self.view(), r_ghost@ + name@.len())
+                &&& next <= found
+            },
+    )]
+    fn occurrence(&self, next: usize, name: &str) -> Option<usize> {
+        proof_decl! { let ghost t = self.text@; }
+        proof_decl! { let ghost n = name@; }
+        proof! {
+            if from <= t.len() {
+                lemma_offset_boundary(t, from);
+            } else {
+                encode_utf8_valid_utf8(t);
+                is_char_boundary_start_end_of_seq(encode_utf8(t));
+            }
+        }
+        match find_from(self.text.as_str(), next, name) {
+            None => {
+                proof! {
+                    if from <= t.len() {
+                        lemma_find_none(t, n, from);
+                    }
+                }
+                proof_with! { |= Ghost(0) }
+                None
+            }
+            Some(found) => {
+                proof! {
+                    lemma_match_boundary(t, n, found as int);
+                }
+                proof_decl! { let ghost k = lemma_boundary_offset(t, found as int); }
+                proof! {
+                    if from > t.len() {
+                        assert(false);
+                    }
+                    if k < from {
+                        lemma_off_mono(t, k, from);
+                    }
+                    lemma_find_some(t, n, from, k);
+                    lemma_find(t, n, from);
+                    lemma_off_mono(t, from, k);
+                    lemma_match(t, n, k);
+                    assert(t.take(k + n.len()) =~= t.take(k) + n);
+                    encode_utf8_concat(t.take(k), n);
+                }
+                proof_with! { |= Ghost(k) }
+                Some(found)
+            }
+        }
+    }
+
+    /// Whether the name at `found..e`, the `k`th character on, has a
+    /// delimiter or the text's edge on each side.
+    #[verus_spec(r =>
+        with
+            Ghost(n): Ghost<Seq<char>>,
+            Ghost(k): Ghost<int>
+        requires
+            0 <= k,
+            k + n.len() <= self.view().len(),
+            found == off(self.view(), k),
+            e == off(self.view(), k + n.len()),
+        ensures
+            r == stands_alone(self.view(), k, k + n.len()),
+    )]
+    fn delimited_at(&self, found: usize, e: usize) -> bool {
+        proof_decl! { let ghost t = self.text@; }
+        let b = bytes(self.text.as_str());
+        let len = b.len();
+        proof! {
+            lemma_split(t, k);
+            lemma_split(t, k + n.len());
+            lemma_off_end(t);
+            if k > 0 {
+                lemma_byte_before(t, k);
+                lemma_off_mono(t, 0, k);
+            }
+            if k + n.len() < t.len() {
+                lemma_byte_at(t, k + n.len());
+                lemma_off_mono(t, k + n.len(), t.len() as int);
+            }
+            assert(t.take(0) =~= Seq::<char>::empty());
+        }
+        (found == 0 || delimiter_byte(b[found - 1])) && (e >= len || delimiter_byte(b[e]))
+    }
+
+    /// The text with characters `sc..ec`, bytes `s..stop`, replaced by
+    /// `sub` between blanks.
+    #[verus_spec(r =>
+        with
+            Ghost(sc): Ghost<int>,
+            Ghost(ec): Ghost<int>
+        requires
+            0 <= sc <= ec <= self.view().len(),
+            s == off(self.view(), sc),
+            stop == off(self.view(), ec),
+        ensures
+            r@ == replaced(self.view(), sc, ec, sub@),
+            encode_utf8(r@).len() == s + (if s > 0 { 1int } else { 0 }) + encode_utf8(sub@).len()
+                + 1 + encode_utf8(self.view()).len() - stop,
+    )]
+    fn spliced_text(&self, s: usize, stop: usize, sub: &str) -> String {
+        proof_decl! { let ghost t = self.text@; }
+        proof! {
+            lemma_offset_boundary(t, sc);
+            lemma_offset_boundary(t, ec);
+            lemma_split(t, sc);
+            lemma_split(t, ec);
+            encode_utf8_valid_utf8(t);
+            lemma_off_mono(t, sc, ec);
+            assert(t.take(0) =~= Seq::<char>::empty());
+            lemma_off_mono(t, 0, sc);
+        }
+        let (head, _) = self.text.as_str().split_at(s);
+        let (_, tail) = self.text.as_str().split_at(stop);
+        proof! {
+            encode_utf8_decode_utf8(head@);
+            encode_utf8_decode_utf8(t.take(sc));
+            encode_utf8_decode_utf8(tail@);
+            encode_utf8_decode_utf8(t.skip(ec));
+        }
+        let mut text = String::new();
+        text.push_str(head);
+        if s > 0 {
+            text.push(' ');
+        }
+        text.push_str(sub);
+        text.push(' ');
+        text.push_str(tail);
+        proof_decl! { let ghost pre = if sc > 0 { t.take(sc).push(' ') } else { Seq::empty() }; }
+        proof! {
+            assert(text@ =~= replaced(t, sc, ec, sub@));
+            if sc > 0 {
+                lemma_push_space(t.take(sc));
+            }
+            lemma_push_space(pre + sub@);
+            encode_utf8_concat(pre, sub@);
+            encode_utf8_concat((pre + sub@).push(' '), t.skip(ec));
+            assert(text@ =~= (pre + sub@).push(' ') + t.skip(ec));
+        }
+        text
+    }
+
+    /// Replaces the occurrence of a name at `found..found + name_len` (the
+    /// `k`th character on) by `sub`, with its blanks and, with no items, a
+    /// comma beside it; returns where Falco searches again (before rounding
+    /// up to a character).
+    #[verus_spec(raw =>
+        with
+            Ghost(n): Ghost<Seq<char>>,
+            Ghost(k): Ghost<int>
+        requires
+            n.len() > 0,
+            0 <= k,
+            k + n.len() <= old(self).view().len(),
+            found == off(old(self).view(), k),
+            found + name_len == off(old(self).view(), k + n.len()),
+        ensures
+            ({
+                let t = old(self).view();
+                let (sc, ec) = bounds(t, k, n.len() as int, sub@.len() == 0);
+                let t2 = final(self).view();
+                &&& t2 == replaced(t, sc, ec, sub@)
+                &&& sc > 0 ==> raw == off(t2, sc + sub@.len() + 2) && sc + sub@.len() + 2
+                    <= t2.len()
+                &&& sc == 0 && sub@.len() + 1 < t2.len() ==> raw == off(t2, sub@.len() + 1int) + 1
+                &&& sc == 0 && sub@.len() + 1 >= t2.len() ==> raw == encode_utf8(t2).len()
+                &&& raw <= encode_utf8(t2).len()
+                &&& encode_utf8(t2).len() - raw < encode_utf8(t).len() - found
+            }),
+            final(self).source() == old(self).source(),
+    )]
+    fn replace(&mut self, found: usize, name_len: usize, sub: &str) -> usize {
+        proof! {
+            use_type_invariant(&*self);
+        }
+        proof_decl! { let ghost t = self.text@; }
+        proof_decl! { let ghost en = k + n.len(); }
+        proof_decl! { let ghost (sc, ec) = bounds(t, k, n.len() as int, sub@.len() == 0); }
+        let b = bytes(self.text.as_str());
+        proof! {
+            lemma_split(t, en);
+        }
+        let e = found + name_len;
+        proof_with! { Ghost(t), Ghost(k), Ghost(en) }
+        let (s, stop) = edges(b, found, e, sub.is_empty());
+        proof! {
+            lemma_off_mono(t, sc, k);
+            lemma_off_mono(t, k, en);
+            lemma_off_mono(t, en, ec);
+            lemma_split(t, ec);
+            assert(t.take(0) =~= Seq::<char>::empty());
+            lemma_off_mono(t, 0, sc);
+        }
+        proof_with! { Ghost(sc), Ghost(ec) }
+        let text = self.spliced_text(s, stop, sub);
+        let new_len = byte_len(text.as_str());
+        let sub_len = byte_len(sub);
+        let (map, map_end) = self.spliced_maps(s, found, e, stop, sub_len + 1);
+        proof! {
+            lemma_resume(t, sc, ec, sub@);
+        }
+        let after = if s > 0 { s + sub_len + 2 } else { sub_len + 1 };
+        let raw = if s > 0 || after >= new_len {
+            after
+        } else {
+            after + 1
+        };
+        proof_decl! { let ghost source = self.source@; }
+        proof_with! { source: Ghost(source) }
+        let call_1 = Offsets { text, map, map_end };
+        *self = call_1;
+        raw
+    }
+
+    /// Falco's `resolve_list` (`rule_loader_compiler.cpp`): every occurrence
+    /// of `name` between delimiters becomes `items`, quoted, comma-joined.
+    #[expect(clippy::too_many_lines, reason = "most of it is its proof")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(
+            clippy::needless_late_init,
+            reason = "each branch proves its value in a ghost block, which a build erases"
+        )
+    )]
+    #[verus_spec(
+        ensures
+            final(self).view() == resolve(old(self).view(), name@, substitute(texts(items@))),
+            final(self).source() == old(self).source(),
+    )]
+    fn resolve(&mut self, name: &str, items: &[String]) {
+        proof_decl! { let ghost t0 = self.text@; }
+        proof_decl! { let ghost n = name@; }
+        proof_decl! { let ghost sub_spec = substitute(texts(items@)); }
+        let name_len = byte_len(name);
+        if name_len == 0 {
+            proof! {
+                if n.len() > 0 {
+                    lemma_first(n);
+                }
+                assert(resolve_from(t0, n, sub_spec, 0) == t0);
+            }
+            return;
+        }
+        proof! {
+            if n.len() == 0 {
+                assert(encode_utf8(n).len() == 0);
+            }
+        }
+        let mut sub: Option<String> = None;
+        let mut next: usize = 0;
+        proof_decl! { let ghost mut from: int = 0; }
+        proof! {
+            assert(t0.take(0) =~= Seq::<char>::empty());
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.source() == old(self).source(),
+                t0 == old(self).view(),
+                n == name@,
+                n.len() > 0,
+                name_len == encode_utf8(name@).len(),
+                sub_spec == substitute(texts(items@)),
+                sub matches Some(x) ==> x@ == sub_spec,
+                resolve_from(self.view(), n, sub_spec, from) == resolve(t0, n, sub_spec),
+                next <= encode_utf8(self.view()).len(),
+                (0 <= from <= self.view().len() && next == off(self.view(), from)) || (from
+                    > self.view().len() && next == encode_utf8(self.view()).len()),
+            ensures
+                self.view() == resolve(t0, n, sub_spec),
+                self.source() == old(self).source(),
+            decreases encode_utf8(self.view()).len() - next,
+        ))]
+        loop {
+            proof_decl! { let ghost t = self.view(); }
+            proof! {
+                use_type_invariant(&*self);
+            }
+            proof_with! { Ghost(from) => Ghost(k) }
+            let occurrence = self.occurrence(next, name);
+            let Some(found) = occurrence else {
+                proof! { assert(resolve_from(t, n, sub_spec, from) == t); }
+                break;
+            };
+            proof! {
+                lemma_split(t, k + n.len());
+            }
+            let e = found + name_len;
+            proof_with! { Ghost(n), Ghost(k) }
+            let delimited_here = self.delimited_at(found, e);
+            let raw;
+            proof_decl! { let ghost next_from: int; }
+            if delimited_here {
+                if sub.is_none() {
+                    sub = Some(substitute_exec(items));
+                }
+                let sub_str: &str = match &sub {
+                    Some(x) => x.as_str(),
+                    None => "",
+                };
+                proof! { assert(sub_str@ == sub_spec); }
+                proof_with! { Ghost(n), Ghost(k) }
+                let call_1 = self.replace(found, name_len, sub_str);
+                raw = call_1;
+                proof! {
+                    let (sc, ec) = bounds(t, k, n.len() as int, sub_spec.len() == 0);
+                    next_from = sc + sub_spec.len() + 2;
+                    assert(resolve_from(t, n, sub_spec, from) == resolve_from(
+                        self.view(),
+                        n,
+                        sub_spec,
+                        next_from,
+                    ));
+                }
+            } else {
+                raw = found + 1;
+                proof! {
+                    next_from = k + 1;
+                    assert(resolve_from(t, n, sub_spec, from) == resolve_from(t, n, sub_spec, next_from));
+                }
+            }
+            next = ceil_boundary(self.text.as_str(), raw);
+            proof! {
+                let t2 = self.view();
+                if !delimited_here {
+                    lemma_ceil_next(t2, k, next as int);
+                } else {
+                    let (sc, ec) = bounds(t, k, n.len() as int, sub_spec.len() == 0);
+                    lemma_bounds(t, k, n.len() as int, sub_spec.len() == 0);
+                    if sc > 0 {
+                        lemma_ceil_at(t2, sc + sub_spec.len() + 2, next as int);
+                    } else if sub_spec.len() + 1 < t2.len() {
+                        lemma_ceil_next(t2, sub_spec.len() + 1int, next as int);
+                    }
+                }
+                from = next_from;
+            }
+        }
+    }
+}
+
+/// The bytes an occurrence at `found..e` (characters `k..en`) replaces:
+/// `bounds`'s.
+#[verus_spec(r =>
+    with
+        Ghost(t): Ghost<Seq<char>>,
+        Ghost(k): Ghost<int>,
+        Ghost(en): Ghost<int>
+    requires
+        b@ == encode_utf8(t),
+        0 <= k < en <= t.len(),
+        found == off(t, k),
+        e == off(t, en),
+    ensures
+        ({
+            let (sc, ec) = bounds(t, k, en - k, empty);
+            &&& r.0 == off(t, sc)
+            &&& r.1 == off(t, ec)
+            &&& 0 <= sc <= k
+            &&& en <= ec <= t.len()
+        }),
+)]
+fn edges(b: &[u8], found: usize, e: usize, empty: bool) -> (usize, usize) {
+    let len = b.len();
+    proof_with! { Ghost(t), Ghost(k) }
+    let mut s = left_edge(b, found);
+    proof_with! { Ghost(t), Ghost(en) }
+    let mut stop = right_edge(b, e);
+    proof_decl! { let ghost mut sc = skip_left(t, k); }
+    proof_decl! { let ghost mut ec = skip_right(t, en); }
+    if empty {
+        proof! {
+            lemma_split(t, sc);
+            lemma_split(t, ec);
+            if sc > 0 {
+                lemma_byte_before(t, sc);
+            }
+            lemma_off_end(t);
+            if ec < t.len() {
+                lemma_byte_at(t, ec);
+                lemma_off_mono(t, ec, t.len() as int);
+            }
+            assert(t.take(0) =~= Seq::<char>::empty());
+            lemma_off_mono(t, 0, sc);
+        }
+        if s > 0 && b[s - 1] == b',' {
+            s -= 1;
+            proof! {
+                sc = sc - 1;
+            }
+        } else if stop < len && b[stop] == b',' {
+            stop += 1;
+            proof! {
+                ec = ec + 1;
+            }
+        }
+    }
+    (s, stop)
+}
+
+/// `found` moved left over blanks.
+#[verus_spec(s =>
+    with
+        Ghost(t): Ghost<Seq<char>>,
+        Ghost(k): Ghost<int>
+    requires
+        b@ == encode_utf8(t),
+        0 <= k <= t.len(),
+        found == off(t, k),
+    ensures
+        s == off(t, skip_left(t, k)),
+        0 <= skip_left(t, k) <= k,
+)]
+fn left_edge(b: &[u8], found: usize) -> usize {
+    let mut s = found;
+    proof_decl! { let ghost mut sc = k; }
+    proof! {
+        lemma_split(t, k);
+        if k > 0 {
+            lemma_byte_before(t, k);
+        }
+        assert(t.take(0) =~= Seq::<char>::empty());
+        lemma_off_mono(t, 0, k);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b@ == encode_utf8(t),
+            0 <= sc <= k <= t.len(),
+            s == off(t, sc),
+            s <= b@.len(),
+            s == 0 <==> sc == 0,
+            skip_left(t, sc) == skip_left(t, k),
+            sc > 0 ==> (blank_code(b@[s - 1]) <==> blank(t[sc - 1])),
+        ensures
+            s == off(t, sc),
+            0 <= sc <= k,
+            skip_left(t, k) == sc,
+        decreases s,
+    ))]
+    while s > 0 && blank_byte(b[s - 1]) {
+        proof! {
+            lemma_byte_before(t, sc);
+        }
+        s -= 1;
+        proof! {
+            sc = sc - 1;
+            lemma_split(t, sc);
+            lemma_off_mono(t, 0, sc);
+            if sc > 0 {
+                lemma_byte_before(t, sc);
+            }
+        }
+    }
+    s
+}
+
+/// `end` moved right over blanks.
+#[verus_spec(e =>
+    with
+        Ghost(t): Ghost<Seq<char>>,
+        Ghost(j): Ghost<int>
+    requires
+        b@ == encode_utf8(t),
+        0 <= j <= t.len(),
+        end == off(t, j),
+    ensures
+        e == off(t, skip_right(t, j)),
+        j <= skip_right(t, j) <= t.len(),
+)]
+fn right_edge(b: &[u8], end: usize) -> usize {
+    let len = b.len();
+    let mut e = end;
+    proof_decl! { let ghost mut ec = j; }
+    proof! {
+        lemma_split(t, ec);
+        lemma_off_end(t);
+        if ec < t.len() {
+            lemma_byte_at(t, ec);
+            lemma_off_mono(t, ec, t.len() as int);
+        }
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b@ == encode_utf8(t),
+            len == b@.len(),
+            0 <= j <= ec <= t.len(),
+            e == off(t, ec),
+            e <= len,
+            e < len <==> ec < t.len(),
+            skip_right(t, ec) == skip_right(t, j),
+            ec < t.len() ==> (blank_code(b@[e as int]) <==> blank(t[ec])),
+        ensures
+            e == off(t, ec),
+            j <= ec <= t.len(),
+            skip_right(t, j) == ec,
+        decreases len - e,
+    ))]
+    while e < len && blank_byte(b[e]) {
+        proof! {
+            lemma_byte_at(t, ec);
+        }
+        e += 1;
+        proof! {
+            ec = ec + 1;
+            lemma_split(t, ec);
+            lemma_off_end(t);
+            if ec < t.len() {
+                lemma_byte_at(t, ec);
+                lemma_off_mono(t, ec, t.len() as int);
+            }
+        }
+    }
+    e
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -1437,20 +2018,6 @@ pub(crate) open spec fn blank_code(b: u8) -> bool {
     b == 32 || b == 9 || b == 10 || b == 13
 }
 
-/// Text after Falco's list expansion, with every byte's offset in the text
-/// before it (`map`) and the end of the source a byte stands for (`map_end`).
-struct Offsets {
-    text: String,
-    map: Vec<usize>,
-    map_end: Vec<usize>,
-    /// The length of the text before expansion.
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(dead_code, reason = "ghost: only the proofs read it, a normal build erases them")
-    )]
-    source: Ghost<nat>,
-}
-
 impl Offsets {
     #[verifier::type_invariant]
     spec fn wf(self) -> bool {
@@ -1467,373 +2034,6 @@ impl Offsets {
     /// The length of the text before expansion.
     spec fn source(self) -> nat {
         self.source@
-    }
-
-    /// `text` before any expansion: every byte its own.
-    fn new(text: &str) -> (r: Self)
-        ensures
-            r.view() == text@,
-            r.source() == encode_utf8(text@).len(),
-    {
-        let len = byte_len(text);
-        let mut map = Vec::with_capacity(len);
-        let mut map_end = Vec::with_capacity(len);
-        let mut i = 0;
-        while i < len
-            invariant
-                i <= len,
-                map@ == Seq::new(i as nat, |j: int| j as usize),
-                map_end@ == Seq::new(i as nat, |j: int| (j + 1) as usize),
-            decreases len - i,
-        {
-            map.push(i);
-            map_end.push(i + 1);
-            proof {
-                assert(map@ =~= Seq::new((i + 1) as nat, |j: int| j as usize));
-                assert(map_end@ =~= Seq::new((i + 1) as nat, |j: int| (j + 1) as usize));
-            }
-            i += 1;
-        }
-        Offsets { text: text.to_owned(), map, map_end, source: Ghost(len as nat) }
-    }
-
-
-    /// The first occurrence of `name` at or after `next`, the `from`th
-    /// character, and its character index.
-    fn occurrence(&self, next: usize, name: &str, Ghost(from): Ghost<int>) -> (r: Option<
-        (usize, Ghost<int>),
-    >)
-        requires
-            name@.len() > 0,
-            next <= encode_utf8(self.view()).len(),
-            (0 <= from <= self.view().len() && next == off(self.view(), from)) || (from
-                > self.view().len() && next == encode_utf8(self.view()).len()),
-        ensures
-            r is None ==> find(self.view(), name@, from) is None,
-            r matches Some((found, k)) ==> {
-                &&& find(self.view(), name@, from) == Some(k@)
-                &&& 0 <= k@
-                &&& k@ + name@.len() <= self.view().len()
-                &&& found == off(self.view(), k@)
-                &&& found + encode_utf8(name@).len() == off(self.view(), k@ + name@.len())
-                &&& next <= found
-            },
-    {
-        let ghost t = self.text@;
-        let ghost n = name@;
-        proof {
-            if from <= t.len() {
-                lemma_offset_boundary(t, from);
-            } else {
-                encode_utf8_valid_utf8(t);
-                is_char_boundary_start_end_of_seq(encode_utf8(t));
-            }
-        }
-        match find_from(self.text.as_str(), next, name) {
-            None => {
-                proof {
-                    if from <= t.len() {
-                        lemma_find_none(t, n, from);
-                    }
-                }
-                None
-            },
-            Some(found) => {
-                proof {
-                    lemma_match_boundary(t, n, found as int);
-                }
-                let ghost k = lemma_boundary_offset(t, found as int);
-                proof {
-                    if from > t.len() {
-                        assert(false);
-                    }
-                    if k < from {
-                        lemma_off_mono(t, k, from);
-                    }
-                    lemma_find_some(t, n, from, k);
-                    lemma_find(t, n, from);
-                    lemma_off_mono(t, from, k);
-                    lemma_match(t, n, k);
-                    assert(t.take(k + n.len()) =~= t.take(k) + n);
-                    encode_utf8_concat(t.take(k), n);
-                }
-                Some((found, Ghost(k)))
-            },
-        }
-    }
-
-    /// Whether the name at `found..e`, the `k`th character on, has a
-    /// delimiter or the text's edge on each side.
-    fn delimited_at(&self, found: usize, e: usize, Ghost(n): Ghost<Seq<char>>, Ghost(k): Ghost<int>) -> (r: bool)
-        requires
-            0 <= k,
-            k + n.len() <= self.view().len(),
-            found == off(self.view(), k),
-            e == off(self.view(), k + n.len()),
-        ensures
-            r == stands_alone(self.view(), k, k + n.len()),
-    {
-        let ghost t = self.text@;
-        let b = bytes(self.text.as_str());
-        let len = b.len();
-        proof {
-            lemma_split(t, k);
-            lemma_split(t, k + n.len());
-            lemma_off_end(t);
-            if k > 0 {
-                lemma_byte_before(t, k);
-                lemma_off_mono(t, 0, k);
-            }
-            if k + n.len() < t.len() {
-                lemma_byte_at(t, k + n.len());
-                lemma_off_mono(t, k + n.len(), t.len() as int);
-            }
-            assert(t.take(0) =~= Seq::<char>::empty());
-        }
-        (found == 0 || delimiter_byte(b[found - 1])) && (e >= len || delimiter_byte(b[e]))
-    }
-
-    /// The text with characters `sc..ec`, bytes `s..stop`, replaced by
-    /// `sub` between blanks.
-    fn spliced_text(&self, s: usize, stop: usize, sub: &str, Ghost(sc): Ghost<int>, Ghost(ec): Ghost<int>) -> (r: String)
-        requires
-            0 <= sc <= ec <= self.view().len(),
-            s == off(self.view(), sc),
-            stop == off(self.view(), ec),
-        ensures
-            r@ == replaced(self.view(), sc, ec, sub@),
-            encode_utf8(r@).len() == s + (if s > 0 { 1int } else { 0 }) + encode_utf8(sub@).len()
-                + 1 + encode_utf8(self.view()).len() - stop,
-    {
-        let ghost t = self.text@;
-        proof {
-            lemma_offset_boundary(t, sc);
-            lemma_offset_boundary(t, ec);
-            lemma_split(t, sc);
-            lemma_split(t, ec);
-            encode_utf8_valid_utf8(t);
-            lemma_off_mono(t, sc, ec);
-            assert(t.take(0) =~= Seq::<char>::empty());
-            lemma_off_mono(t, 0, sc);
-        }
-        let (head, _) = self.text.as_str().split_at(s);
-        let (_, tail) = self.text.as_str().split_at(stop);
-        proof {
-            encode_utf8_decode_utf8(head@);
-            encode_utf8_decode_utf8(t.take(sc));
-            encode_utf8_decode_utf8(tail@);
-            encode_utf8_decode_utf8(t.skip(ec));
-        }
-        let mut text = String::new();
-        text.push_str(head);
-        if s > 0 {
-            text.push(' ');
-        }
-        text.push_str(sub);
-        text.push(' ');
-        text.push_str(tail);
-        let ghost pre = if sc > 0 { t.take(sc).push(' ') } else { Seq::empty() };
-        proof {
-            assert(text@ =~= replaced(t, sc, ec, sub@));
-            if sc > 0 {
-                lemma_push_space(t.take(sc));
-            }
-            lemma_push_space(pre + sub@);
-            encode_utf8_concat(pre, sub@);
-            encode_utf8_concat((pre + sub@).push(' '), t.skip(ec));
-            assert(text@ =~= (pre + sub@).push(' ') + t.skip(ec));
-        }
-        text
-    }
-
-    /// Replaces the occurrence of a name at `found..found + name_len` (the
-    /// `k`th character on) by `sub`, with its blanks and, with no items, a
-    /// comma beside it; returns where Falco searches again (before rounding
-    /// up to a character).
-    fn replace(
-        &mut self,
-        found: usize,
-        name_len: usize,
-        sub: &str,
-        Ghost(n): Ghost<Seq<char>>,
-        Ghost(k): Ghost<int>,
-    ) -> (raw: usize)
-        requires
-            n.len() > 0,
-            0 <= k,
-            k + n.len() <= old(self).view().len(),
-            found == off(old(self).view(), k),
-            found + name_len == off(old(self).view(), k + n.len()),
-        ensures
-            ({
-                let t = old(self).view();
-                let (sc, ec) = bounds(t, k, n.len() as int, sub@.len() == 0);
-                let t2 = final(self).view();
-                &&& t2 == replaced(t, sc, ec, sub@)
-                &&& sc > 0 ==> raw == off(t2, sc + sub@.len() + 2) && sc + sub@.len() + 2
-                    <= t2.len()
-                &&& sc == 0 && sub@.len() + 1 < t2.len() ==> raw == off(t2, sub@.len() + 1int) + 1
-                &&& sc == 0 && sub@.len() + 1 >= t2.len() ==> raw == encode_utf8(t2).len()
-                &&& raw <= encode_utf8(t2).len()
-                &&& encode_utf8(t2).len() - raw < encode_utf8(t).len() - found
-            }),
-            final(self).source() == old(self).source(),
-    {
-        proof {
-            use_type_invariant(&*self);
-        }
-        let ghost t = self.text@;
-        let ghost en = k + n.len();
-        let ghost (sc, ec) = bounds(t, k, n.len() as int, sub@.len() == 0);
-        let b = bytes(self.text.as_str());
-        proof {
-            lemma_split(t, en);
-        }
-        let e = found + name_len;
-        let (s, stop) = edges(b, found, e, sub.is_empty(), Ghost(t), Ghost(k), Ghost(en));
-        proof {
-            lemma_off_mono(t, sc, k);
-            lemma_off_mono(t, k, en);
-            lemma_off_mono(t, en, ec);
-            lemma_split(t, ec);
-            assert(t.take(0) =~= Seq::<char>::empty());
-            lemma_off_mono(t, 0, sc);
-        }
-        let text = self.spliced_text(s, stop, sub, Ghost(sc), Ghost(ec));
-        let new_len = byte_len(text.as_str());
-        let sub_len = byte_len(sub);
-        let (map, map_end) = self.spliced_maps(s, found, e, stop, sub_len + 1);
-        proof {
-            lemma_resume(t, sc, ec, sub@);
-        }
-        let after = if s > 0 {
-            s + sub_len + 2
-        } else {
-            sub_len + 1
-        };
-        let raw = if s > 0 || after >= new_len {
-            after
-        } else {
-            after + 1
-        };
-        let ghost source = self.source@;
-        *self = Offsets { text, map, map_end, source: Ghost(source) };
-        raw
-    }
-
-    /// Falco's `resolve_list` (`rule_loader_compiler.cpp`): every occurrence
-    /// of `name` between delimiters becomes `items`, quoted, comma-joined.
-    #[expect(
-        clippy::semicolon_if_nothing_returned,
-        reason = "a block ends in its proof, which a normal build erases"
-    )]
-    #[expect(clippy::too_many_lines, reason = "most of it is its proof")]
-    fn resolve(&mut self, name: &str, items: &[String])
-        ensures
-            final(self).view() == resolve(old(self).view(), name@, substitute(texts(items@))),
-            final(self).source() == old(self).source(),
-    {
-        let ghost t0 = self.text@;
-        let ghost n = name@;
-        let ghost sub_spec = substitute(texts(items@));
-        let name_len = byte_len(name);
-        if name_len == 0 {
-            proof {
-                if n.len() > 0 {
-                    lemma_first(n);
-                }
-                assert(resolve_from(t0, n, sub_spec, 0) == t0);
-            }
-            return;
-        }
-        proof {
-            if n.len() == 0 {
-                assert(encode_utf8(n).len() == 0);
-            }
-        }
-        let mut sub: Option<String> = None;
-        let mut next: usize = 0;
-        let ghost mut from: int = 0;
-        proof {
-            assert(t0.take(0) =~= Seq::<char>::empty());
-        }
-        loop
-            invariant
-                self.source() == old(self).source(),
-                t0 == old(self).view(),
-                n == name@,
-                n.len() > 0,
-                name_len == encode_utf8(name@).len(),
-                sub_spec == substitute(texts(items@)),
-                sub matches Some(x) ==> x@ == sub_spec,
-                resolve_from(self.view(), n, sub_spec, from) == resolve(t0, n, sub_spec),
-                next <= encode_utf8(self.view()).len(),
-                (0 <= from <= self.view().len() && next == off(self.view(), from)) || (from
-                    > self.view().len() && next == encode_utf8(self.view()).len()),
-            ensures
-                self.view() == resolve(t0, n, sub_spec),
-                self.source() == old(self).source(),
-            decreases encode_utf8(self.view()).len() - next,
-        {
-            let ghost t = self.view();
-            proof {
-                use_type_invariant(&*self);
-            }
-            let Some((found, Ghost(k))) = self.occurrence(next, name, Ghost(from)) else {
-                assert(resolve_from(t, n, sub_spec, from) == t);
-                break;
-            };
-            proof {
-                lemma_split(t, k + n.len());
-            }
-            let e = found + name_len;
-            let delimited_here = self.delimited_at(found, e, Ghost(n), Ghost(k));
-            let raw;
-            let ghost next_from: int;
-            if delimited_here {
-                if sub.is_none() {
-                    sub = Some(substitute_exec(items));
-                }
-                let sub_str: &str = match &sub {
-                    Some(x) => x.as_str(),
-                    None => "",
-                };
-                assert(sub_str@ == sub_spec);
-                raw = self.replace(found, name_len, sub_str, Ghost(n), Ghost(k));
-                proof {
-                    let (sc, ec) = bounds(t, k, n.len() as int, sub_spec.len() == 0);
-                    next_from = sc + sub_spec.len() + 2;
-                    assert(resolve_from(t, n, sub_spec, from) == resolve_from(
-                        self.view(),
-                        n,
-                        sub_spec,
-                        next_from,
-                    ));
-                }
-            } else {
-                raw = found + 1;
-                proof {
-                    next_from = k + 1;
-                    assert(resolve_from(t, n, sub_spec, from) == resolve_from(t, n, sub_spec, next_from));
-                }
-            }
-            next = ceil_boundary(self.text.as_str(), raw);
-            proof {
-                let t2 = self.view();
-                if !delimited_here {
-                    lemma_ceil_next(t2, k, next as int);
-                } else {
-                    let (sc, ec) = bounds(t, k, n.len() as int, sub_spec.len() == 0);
-                    lemma_bounds(t, k, n.len() as int, sub_spec.len() == 0);
-                    if sc > 0 {
-                        lemma_ceil_at(t2, sc + sub_spec.len() + 2, next as int);
-                    } else if sub_spec.len() + 1 < t2.len() {
-                        lemma_ceil_next(t2, sub_spec.len() + 1int, next as int);
-                    }
-                }
-                from = next_from;
-            }
-        }
     }
 }
 
@@ -1868,183 +2068,6 @@ proof fn lemma_resume(t: Seq<char>, sc: int, ec: int, sub: Seq<char>)
     }
     lemma_push_space(pre + sub);
     encode_utf8_concat(pre, sub);
-}
-
-/// The bytes an occurrence at `found..e` (characters `k..en`) replaces:
-/// `bounds`'s.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "a block ends in its proof, which a normal build erases"
-)]
-fn edges(
-    b: &[u8],
-    found: usize,
-    e: usize,
-    empty: bool,
-    Ghost(t): Ghost<Seq<char>>,
-    Ghost(k): Ghost<int>,
-    Ghost(en): Ghost<int>,
-) -> (r: (usize, usize))
-    requires
-        b@ == encode_utf8(t),
-        0 <= k < en <= t.len(),
-        found == off(t, k),
-        e == off(t, en),
-    ensures
-        ({
-            let (sc, ec) = bounds(t, k, en - k, empty);
-            &&& r.0 == off(t, sc)
-            &&& r.1 == off(t, ec)
-            &&& 0 <= sc <= k
-            &&& en <= ec <= t.len()
-        }),
-{
-    let len = b.len();
-    let mut s = left_edge(b, found, Ghost(t), Ghost(k));
-    let mut stop = right_edge(b, e, Ghost(t), Ghost(en));
-    let ghost mut sc = skip_left(t, k);
-    let ghost mut ec = skip_right(t, en);
-    if empty {
-        proof {
-            lemma_split(t, sc);
-            lemma_split(t, ec);
-            if sc > 0 {
-                lemma_byte_before(t, sc);
-            }
-            lemma_off_end(t);
-            if ec < t.len() {
-                lemma_byte_at(t, ec);
-                lemma_off_mono(t, ec, t.len() as int);
-            }
-            assert(t.take(0) =~= Seq::<char>::empty());
-            lemma_off_mono(t, 0, sc);
-        }
-        if s > 0 && b[s - 1] == b',' {
-            s -= 1;
-            proof {
-                sc = sc - 1;
-            }
-        } else if stop < len && b[stop] == b',' {
-            stop += 1;
-            proof {
-                ec = ec + 1;
-            }
-        }
-    }
-    (s, stop)
-}
-
-/// `found` moved left over blanks.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "a block ends in its proof, which a normal build erases"
-)]
-fn left_edge(b: &[u8], found: usize, Ghost(t): Ghost<Seq<char>>, Ghost(k): Ghost<int>) -> (s: usize)
-    requires
-        b@ == encode_utf8(t),
-        0 <= k <= t.len(),
-        found == off(t, k),
-    ensures
-        s == off(t, skip_left(t, k)),
-        0 <= skip_left(t, k) <= k,
-{
-    let mut s = found;
-    let ghost mut sc = k;
-    proof {
-        lemma_split(t, k);
-        if k > 0 {
-            lemma_byte_before(t, k);
-        }
-        assert(t.take(0) =~= Seq::<char>::empty());
-        lemma_off_mono(t, 0, k);
-    }
-    while s > 0 && blank_byte(b[s - 1])
-        invariant
-            b@ == encode_utf8(t),
-            0 <= sc <= k <= t.len(),
-            s == off(t, sc),
-            s <= b@.len(),
-            s == 0 <==> sc == 0,
-            skip_left(t, sc) == skip_left(t, k),
-            sc > 0 ==> (blank_code(b@[s - 1]) <==> blank(t[sc - 1])),
-        ensures
-            s == off(t, sc),
-            0 <= sc <= k,
-            skip_left(t, k) == sc,
-        decreases s,
-    {
-        proof {
-            lemma_byte_before(t, sc);
-        }
-        s -= 1;
-        proof {
-            sc = sc - 1;
-            lemma_split(t, sc);
-            lemma_off_mono(t, 0, sc);
-            if sc > 0 {
-                lemma_byte_before(t, sc);
-            }
-        }
-    }
-    s
-}
-
-/// `end` moved right over blanks.
-#[expect(
-    clippy::semicolon_if_nothing_returned,
-    reason = "a block ends in its proof, which a normal build erases"
-)]
-fn right_edge(b: &[u8], end: usize, Ghost(t): Ghost<Seq<char>>, Ghost(j): Ghost<int>) -> (e: usize)
-    requires
-        b@ == encode_utf8(t),
-        0 <= j <= t.len(),
-        end == off(t, j),
-    ensures
-        e == off(t, skip_right(t, j)),
-        j <= skip_right(t, j) <= t.len(),
-{
-    let len = b.len();
-    let mut e = end;
-    let ghost mut ec = j;
-    proof {
-        lemma_split(t, ec);
-        lemma_off_end(t);
-        if ec < t.len() {
-            lemma_byte_at(t, ec);
-            lemma_off_mono(t, ec, t.len() as int);
-        }
-    }
-    while e < len && blank_byte(b[e])
-        invariant
-            b@ == encode_utf8(t),
-            len == b@.len(),
-            0 <= j <= ec <= t.len(),
-            e == off(t, ec),
-            e <= len,
-            e < len <==> ec < t.len(),
-            skip_right(t, ec) == skip_right(t, j),
-            ec < t.len() ==> (blank_code(b@[e as int]) <==> blank(t[ec])),
-        ensures
-            e == off(t, ec),
-            j <= ec <= t.len(),
-            skip_right(t, j) == ec,
-        decreases len - e,
-    {
-        proof {
-            lemma_byte_at(t, ec);
-        }
-        e += 1;
-        proof {
-            ec = ec + 1;
-            lemma_split(t, ec);
-            lemma_off_end(t);
-            if ec < t.len() {
-                lemma_byte_at(t, ec);
-                lemma_off_mono(t, ec, t.len() as int);
-            }
-        }
-    }
-    e
 }
 
 } // verus!
