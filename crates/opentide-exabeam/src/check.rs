@@ -3709,7 +3709,7 @@ mod unit {
                 Err(Re2Refusal::PosixClass(name.into())),
                 "{pattern}"
             );
-            // The oracle refuses them too: it changed with the code.
+            // `re2_rewrite_as_before` refuses them too: it changed with this fix.
             assert_eq!(re2_rewrite(pattern), re2_rewrite_as_before(pattern));
         }
         let text = r#"process_command_line: RGX("x[[:Alpha:]]y")"#;
