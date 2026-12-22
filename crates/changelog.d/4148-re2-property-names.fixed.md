@@ -1,0 +1,2 @@
+#### `opentide-core`
+- **`re2::property` says which `\p{..}` names RE2 has** ([#4148](https://github.com/opentidehq/opentide/issues/4148), after #4190). `property(name, scripts)` is true for `Any`, a general category or a script the host knows, with an optional leading `^`. `re2::unknown_property` finds the first `\p{..}`, `\P{..}` or `\pX` of a pattern that `property` refuses (not in `\Q..\E`, not after an escaped backslash), and `re2::negations_flipped` writes `\p{^X}` as `\P{X}` for `regex-syntax`. YARA-L's and Exabeam's regular-expression checks use them.

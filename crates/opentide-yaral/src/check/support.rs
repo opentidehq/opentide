@@ -715,25 +715,51 @@ fn refusal_message(refused: re2::Refusal, chars: &[char]) -> String {
     }
 }
 
-/// Why RE2 refuses `pattern`, if it does.
+/// The scripts `regex-syntax` knows, the one question the RE2 reader asks of its host
+/// (`opentide_core::re2::property`).
+struct Scripts;
+
+impl re2::Scripts for Scripts {
+    fn known(&mut self, chars: &[char], from: usize, to: usize) -> bool {
+        let name: String = chars.get(from..to).unwrap_or_default().iter().collect();
+        regex_syntax::ParserBuilder::new()
+            .build()
+            .parse(&format!("\\p{{Script={name}}}"))
+            .is_ok()
+    }
+}
+
+/// Why RE2 refuses `pattern`, if it does: the reader's refusals, else whatever `regex-syntax`
+/// refuses of the rewrite (with `\p{^X}` read as RE2 reads it, `\P{X}`), else a `\p{..}` of a
+/// name `regex-syntax` takes and RE2 lacks (`\p{Letter}`).
 pub(crate) fn regex_problem(pattern: &str) -> Option<String> {
     let rust = match as_rust_pattern(pattern) {
         Ok(rust) => rust,
         Err(why) => return Some(why),
     };
-    regex_syntax::ParserBuilder::new()
+    match regex_syntax::ParserBuilder::new()
         .build()
-        .parse(&rust)
-        .err()
-        .map(|e| {
+        .parse(&re2::negations_flipped(&rust))
+    {
+        Err(e) => {
             let text = e.to_string();
-            text.lines()
-                .rev()
-                .find(|l| l.starts_with("error:"))
-                .map_or(text.clone(), |l| {
-                    l.trim_start_matches("error:").trim().to_string()
-                })
-        })
+            Some(
+                text.lines()
+                    .rev()
+                    .find(|l| l.starts_with("error:"))
+                    .map_or(text.clone(), |l| {
+                        l.trim_start_matches("error:").trim().to_string()
+                    }),
+            )
+        }
+        Ok(_) => {
+            let chars: Vec<char> = pattern.chars().collect();
+            re2::unknown_property(&chars, &mut Scripts).map(|span| {
+                let name: String = chars[span].iter().collect();
+                format!("invalid character class range: {name}")
+            })
+        }
+    }
 }
 
 /// A pattern that starts with `.*` and has no anchor.
@@ -908,6 +934,46 @@ mod tests {
             }
         }
         assert!(differ.is_empty(), "{differ:?}");
+    }
+
+    /// RE2's properties: `Any`, its categories and its scripts, by name; `regex-syntax` takes
+    /// more (`Letter`, `sc=Greek`, `greek`), and RE2 refuses those; `\p{^X}` is `\P{X}`. Checked
+    /// against google-re2 (#4148).
+    #[test]
+    fn a_property_is_one_re2_has() {
+        for ok in [
+            r"\p{L}",
+            r"\pL",
+            r"\pN",
+            r"\p{Greek}",
+            r"\P{Greek}",
+            r"\p{^Greek}",
+            r"\P{^Greek}",
+            r"[\p{^Greek}]",
+            r"\p{Any}",
+            r"\p{Latin}",
+            r"\p{Lu}",
+            r"\\p{Letter}",
+            r"\Q\p{Letter}\E",
+        ] {
+            assert_eq!(regex_problem(ok), None, "{ok}");
+        }
+        for (bad, name) in [
+            (r"\p{Letter}", r"\p{Letter}"),
+            (r"\P{Letter}", r"\P{Letter}"),
+            (r"\p{Alphabetic}", r"\p{Alphabetic}"),
+            (r"\p{sc=Greek}", r"\p{sc=Greek}"),
+            (r"\p{IsGreek}", r"\p{IsGreek}"),
+            (r"\p{greek}", r"\p{greek}"),
+            (r"[\p{Letter}]", r"\p{Letter}"),
+            (r"a\p{Letter}b", r"\p{Letter}"),
+        ] {
+            assert_eq!(
+                regex_problem(bad).as_deref(),
+                Some(format!("invalid character class range: {name}").as_str()),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

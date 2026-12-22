@@ -170,6 +170,89 @@ pub fn posix_class(chars: &[char], from: usize, to: usize) -> bool {
     })
 }
 
+/// Whether `name`, the text between the braces of `\p{..}` or after `\p`, is a property RE2
+/// takes: `Any`, one of its general categories (`L`, `Lu`, …) or a script the host knows by a
+/// name of RE2's shape (`Greek`, `Old_Italic`), with an optional leading `^`. Not `Letter`,
+/// `Alphabetic`, `sc=Greek` or `greek`, which `regex-syntax` takes and RE2 refuses.
+#[must_use]
+pub fn property<S: Scripts>(name: &[char], scripts: &mut S) -> bool {
+    let from = usize::from(name.first() == Some(&'^'));
+    strict::known_property(name, from, name.len(), scripts)
+}
+
+/// The first `\p{..}`, `\P{..}` or `\pX` of `chars` whose name RE2 lacks ([`property`]), as the
+/// span of the escape as written. An escaped backslash and a `\Q..\E` run hold none; a `\p{`
+/// without its `}` is left to the host's parser.
+#[must_use]
+pub fn unknown_property<S: Scripts>(
+    chars: &[char],
+    scripts: &mut S,
+) -> Option<std::ops::Range<usize>> {
+    let mut i = 0;
+    while let Some(&c) = chars.get(i) {
+        if c != '\\' {
+            i += 1;
+            continue;
+        }
+        match chars.get(i + 1) {
+            None => break,
+            Some('Q') => {
+                i += 2;
+                while i < chars.len()
+                    && !(chars.get(i) == Some(&'\\') && chars.get(i + 1) == Some(&'E'))
+                {
+                    i += 1;
+                }
+                i += 2;
+            }
+            Some('p' | 'P') => {
+                let (from, to, end) = if chars.get(i + 2) == Some(&'{') {
+                    let rest = chars.get(i + 3..).unwrap_or_default();
+                    let Some(close) = rest.iter().position(|&c| c == '}') else {
+                        i += 2;
+                        continue;
+                    };
+                    (i + 3, i + 3 + close, i + 4 + close)
+                } else if chars.get(i + 2).is_some() {
+                    (i + 2, i + 3, i + 3)
+                } else {
+                    break;
+                };
+                if !property(chars.get(from..to).unwrap_or_default(), scripts) {
+                    return Some(i..end);
+                }
+                i = end;
+            }
+            Some(_) => i += 2,
+        }
+    }
+    None
+}
+
+/// `rust` with each `\p{^X}` written `\P{X}` and each `\P{^X}` `\p{X}`: RE2 negates a property
+/// that way, `regex-syntax` does not read the `^`. An escaped backslash is skipped.
+#[must_use]
+pub fn negations_flipped(rust: &str) -> String {
+    let mut out = String::with_capacity(rust.len());
+    let mut chars = rust.chars().peekable();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        if c != '\\' {
+            continue;
+        }
+        let Some(next) = chars.next() else { break };
+        if (next == 'p' || next == 'P') && chars.clone().take(2).eq(['{', '^']) {
+            chars.next();
+            chars.next();
+            out.push(if next == 'p' { 'P' } else { 'p' });
+            out.push('{');
+        } else {
+            out.push(next);
+        }
+    }
+    out
+}
+
 /// Whether `chars[from..to]` names one of RE2's ASCII classes: a lookup in a table,
 /// uninterpreted in the proof of `rewrite` (its answer only picks a refusal), but for the
 /// shape of the names it takes: one or more lower-case ASCII letters, as `POSIX_CLASSES` has them.
@@ -1813,5 +1896,107 @@ mod tests {
         assert_eq!(at("(a{10}){3}"), None);
         // A pattern `read` refuses earlier for another reason is not looked at further.
         assert_eq!(at(r"\8(a{500}){3}"), None);
+    }
+
+    /// A host that knows two scripts.
+    struct Greek;
+
+    impl Scripts for Greek {
+        fn known(&mut self, chars: &[char], from: usize, to: usize) -> bool {
+            let name: String = chars[from..to].iter().collect();
+            name == "Greek" || name == "Latin"
+        }
+    }
+
+    fn known(name: &str) -> bool {
+        property(&name.chars().collect::<Vec<_>>(), &mut Greek)
+    }
+
+    #[test]
+    fn a_property_is_any_a_category_or_a_script_the_host_knows() {
+        // `Any`; a one-letter and a two-letter category; a script the host knows; each with `^`.
+        for name in [
+            "Any", "L", "N", "Lu", "Nd", "Zs", "Greek", "Latin", "^Greek", "^L", "^Lu", "^Any",
+        ] {
+            assert!(known(name), "{name}");
+        }
+        // Empty, `^` alone, a doubled `^`, a name RE2 lacks, a misshaped name, an unknown script.
+        for name in [
+            "",
+            "^",
+            "^^L",
+            "Letter",
+            "Alphabetic",
+            "sc=Greek",
+            "greek",
+            "GREEK",
+            "any",
+            "l",
+            "LL",
+            "Cyrillic",
+            "Old_Italic",
+            "X",
+            "Greek ",
+            " L",
+        ] {
+            assert!(!known(name), "{name:?}");
+        }
+    }
+
+    fn unknown(pattern: &str) -> Option<String> {
+        let chars: Vec<char> = pattern.chars().collect();
+        unknown_property(&chars, &mut Greek).map(|span| chars[span].iter().collect())
+    }
+
+    #[test]
+    fn the_first_unknown_property_is_found_as_written() {
+        for (pattern, found) in [
+            (r"\p{Letter}", r"\p{Letter}"),
+            (r"\P{Letter}", r"\P{Letter}"),
+            (r"a\p{Letter}b", r"\p{Letter}"),
+            (r"[\p{Letter}]", r"\p{Letter}"),
+            (r"\pL\p{Latin}\p{sc=Greek}\p{Letter}", r"\p{sc=Greek}"),
+            (r"\p{^Letter}", r"\p{^Letter}"),
+            (r"\Pp", r"\Pp"),
+            (r"\\\p{Letter}", r"\p{Letter}"),
+            (r"\Q\E\p{Letter}", r"\p{Letter}"),
+        ] {
+            assert_eq!(unknown(pattern).as_deref(), Some(found), "{pattern}");
+        }
+        for pattern in [
+            "",
+            r"\p{L}",
+            r"\pL",
+            r"\p{Greek}",
+            r"\P{^Greek}",
+            r"[\p{^Greek}]",
+            r"\p{Any}",
+            r"\\p{Letter}",
+            r"\Q\p{Letter}\E",
+            r"\Q\p{Letter}",
+            r"\p{Letter",
+            r"\p",
+            r"\",
+            "p{Letter}",
+            r"\x{Letter}",
+        ] {
+            assert_eq!(unknown(pattern), None, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn a_negation_inside_the_braces_is_flipped() {
+        for (rust, flipped) in [
+            (r"\p{^Greek}", r"\P{Greek}"),
+            (r"\P{^Greek}", r"\p{Greek}"),
+            (r"a[\p{^L}]b\P{^N}", r"a[\P{L}]b\p{N}"),
+            (r"\p{Greek}", r"\p{Greek}"),
+            (r"\\p{^Greek}", r"\\p{^Greek}"),
+            (r"\p{L", r"\p{L"),
+            (r"\", r"\"),
+            ("é\\p{^L}", "é\\P{L}"),
+        ] {
+            assert_eq!(negations_flipped(rust), flipped, "{rust}");
+        }
     }
 }
