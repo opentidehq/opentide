@@ -701,16 +701,19 @@ impl FalcoRecord {
 
     /// Binds *key* to *id* at *version* (replacing the id and version of the
     /// entry that was there, which keeps its other changes) and adds *change*
-    /// to the entry's changes. An id the entry held before, replaced by
-    /// another, moves to `duplicates`: a replaced binding is never dropped,
-    /// so the cleanup still finds it.
+    /// to the entry's changes. An id the entry held before is not kept:
+    /// `duplicates` holds only the ids a replay found in conflict
+    /// (sysdig-falco 1.2), and a name-keyed object shares its name with
+    /// production on a tenant that accepts `RELEASE`, so the cleanup is not
+    /// given one more to delete.
     ///
     /// # Errors
     ///
     /// *key*'s name or *id* is not in shape, *version* is 0, *change* is not
     /// a change of this record (it has a `version`, or a number of 0, or no
     /// `url` or `recorded_at`), the id is one the record holds under
-    /// `duplicates` or `displaced`, or another key's entry binds it
+    /// `duplicates` or `displaced` (under any key), or another key's entry
+    /// binds it
     /// (`deployment_state_shape`); the record is left as it was.
     pub fn bind(
         &mut self,
@@ -726,15 +729,17 @@ impl FalcoRecord {
             changes: vec![change.clone()],
         };
         check_falco_entry(&self.path, "the entry", &entry)?;
-        let candidate = FalcoId::new(key.clone(), id);
         for (name, list) in [
             ("duplicates", &self.duplicates),
             ("displaced", &self.displaced),
         ] {
-            if list.contains(&candidate) {
+            if let Some(held) = list.iter().find(|held| held.id == id) {
                 return Err(StateError::shape(
                     &self.path,
-                    &format!("{id:?} of {key:?} is held under {name}, so no entry can have it"),
+                    &format!(
+                        "{id:?} is held under {name} (of {:?}), so no entry can have it",
+                        held.key
+                    ),
                 ));
             }
         }
@@ -750,13 +755,6 @@ impl FalcoRecord {
         }
         match self.entries.binary_search_by(|held| held.key.cmp(key)) {
             Ok(at) => {
-                let held = &mut self.entries[at];
-                if held.id != id {
-                    let old = FalcoId::new(key.clone(), &held.id);
-                    if let Err(at) = self.duplicates.binary_search(&old) {
-                        self.duplicates.insert(at, old);
-                    }
-                }
                 let held = &mut self.entries[at];
                 held.id = entry.id;
                 held.version = version;
@@ -1041,6 +1039,14 @@ impl MacrosRecord {
     pub fn validate(&self) -> Result<(), StateError> {
         let path = &self.path;
         check_tenant(path, &self.tenant)?;
+        for name in ["duplicates", "displaced"] {
+            if self.extra.contains_key(name) {
+                return Err(StateError::shape(
+                    path,
+                    &format!("has {name}, which a macro has none of: it has no vendor id"),
+                ));
+            }
+        }
         for (index, entry) in self.entries.iter().enumerate() {
             check_macro_entry(path, &format!("entries[{index}]"), entry)?;
         }

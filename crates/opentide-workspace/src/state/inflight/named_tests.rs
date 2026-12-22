@@ -1017,8 +1017,9 @@ fn falco_bind_replaces_the_id_and_keeps_the_other_changes() {
     assert_eq!(record.entries.len(), 1);
     let entry = record.get(&k).expect("held");
     assert_eq!(entry.id, "11");
-    // The id it replaced is kept for the cleanup, never dropped.
-    assert_eq!(record.duplicates, [FalcoId::new(k.clone(), "10")]);
+    // The id it replaced is not kept: `duplicates` holds only conflicts a
+    // replay found.
+    assert!(record.duplicates.is_empty());
     assert!(record.validate().is_ok());
     assert_eq!(entry.version, Some(2));
     assert_eq!(
@@ -1033,7 +1034,6 @@ fn falco_bind_replaces_the_id_and_keeps_the_other_changes() {
     let mut refreshed = pr(5);
     refreshed.url = "https://example.test/new".to_owned();
     record.bind(&k, "11", None, refreshed).expect("rebinds");
-    assert_eq!(record.duplicates.len(), 1, "the same id moves nothing");
     let entry = record.get(&k).expect("held");
     assert_eq!(entry.version, None, "the version is the latest bind's");
     assert_eq!(entry.changes.len(), 2);
@@ -1177,10 +1177,18 @@ fn falco_bind_refuses_what_a_reader_would_and_leaves_the_record_as_it_was() {
         );
         assert_eq!(record, before, "{what}: the record is as it was");
     }
-    // The id of another key is not refused, nor are the limits themselves.
-    record
-        .bind(&key(Kind::List, "m", false), "77", Some(1), pr(4))
-        .expect("another key");
+    // A duplicate's or displaced id is refused under another key too.
+    for (id, name) in [
+        ("77", "held under duplicates"),
+        ("88", "held under displaced"),
+    ] {
+        let error = record
+            .bind(&key(Kind::List, "m", false), id, Some(1), pr(4))
+            .expect_err(name);
+        assert!(error.message.contains(name), "{}", error.message);
+        assert_eq!(record, before, "{name}: the record is as it was");
+    }
+    // The limits themselves are not refused.
     record
         .bind(&key(Kind::Macro, "_", false), "0", Some(u64::MAX), pr(1))
         .expect("0 is an id; the number may be 1");
@@ -1840,6 +1848,28 @@ fn macros_render_refuses_a_record_that_holds_nothing() {
     let error = empty_macros().render().expect_err("nothing to write");
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     assert!(error.to_string().contains("holds no entry"));
+}
+
+#[test]
+fn macros_validate_refuses_duplicates_or_displaced_among_the_kept_keys() {
+    let (_, text) = fixtures("splunk-macros", "valid").remove(0);
+    let record = MacrosRecord::from_file(&macros_path(MACROS_FILE), &text).expect("valid");
+    assert!(record.validate().is_ok());
+    for name in ["duplicates", "displaced"] {
+        let mut edited = record.clone();
+        edited.extra.insert(name.into(), Value::Array(Vec::new()));
+        let error = edited.validate().expect_err(name);
+        assert_eq!(error.code, SHAPE, "{name}");
+        assert!(
+            error
+                .message
+                .contains(&format!("has {name}, which a macro has none of")),
+            "{name}: {}",
+            error.message
+        );
+        // So render never writes what load refuses.
+        assert!(edited.render().is_err(), "{name}");
+    }
 }
 
 #[test]
