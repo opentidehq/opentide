@@ -47,6 +47,7 @@ use crate::render::text::Text;
 pub mod inflight;
 mod kinds;
 pub mod markdown;
+pub mod split;
 
 /// The command path.
 pub const COMMAND: &str = "drift";
@@ -684,14 +685,34 @@ pub fn compare(
         |rules: &Path, folder: &str| dry_run::git_scope(&root, cx.cwd, &env, rules, folder);
     let is_set = |name: &str| cx.env.get(name).is_some();
     let outcome = dry_run::run(&workspace, &owned, &request, &changed, &is_set);
-    if outcome.usage.is_some() || outcome.exit_code != 0 {
+    if outcome.usage.is_some() || (outcome.exit_code != 0 && !only_rules_failed(&outcome)) {
         return Err(Box::new(plan_failure(&outcome)));
     }
     let wanted = |rule: &Expected| in_scope(args, &platforms, rule);
     let versions = GraylogVersions::new(&owned, cx.host());
-    let expected: Vec<Expected> = expectations(&outcome.payload)
+    // A rule that did not compile for its platform is reported on each of its tenants, and the
+    // rest is compared (#4223): the selection is split before anything is read.
+    let selected: Vec<Expected> = expectations(&outcome.payload)
         .into_iter()
         .filter(wanted)
+        .collect();
+    let failures = not_compiled(&outcome.payload, &selected);
+    let fails: Vec<bool> = failures.iter().map(Option::is_some).collect();
+    let routed = split::split(&fails);
+    let mut selected: Vec<Option<Expected>> = selected.into_iter().map(Some).collect();
+    let not_compiled_findings: Vec<Finding> = routed
+        .failed
+        .iter()
+        .filter_map(|index| {
+            let rule = selected.get_mut(*index)?.take()?;
+            let code = failures.get(*index).cloned().flatten()?;
+            unchecked(&[&rule], "unreadable", &format!("rule not compiled ({code})")).pop()
+        })
+        .collect();
+    let expected: Vec<Expected> = routed
+        .compare
+        .iter()
+        .filter_map(|index| selected.get_mut(*index)?.take())
         .map(|rule| with_compiled(rule, &workspace, &owned, registry, &versions))
         .collect();
     // The shards of open pull requests, on the tenants that accept only
@@ -722,6 +743,9 @@ pub fn compare(
     );
     let mut findings = audit_all(&rules, &owned, &root, cx, registry, &shards, &versions);
     settle_added(&mut findings, &shards);
+    if compares(&args.kinds, RULE) {
+        findings.extend(not_compiled_findings);
+    }
     // A stale shard is said beside the finding of its rule, whatever the
     // state (a rule never deployed has one too).
     for finding in &mut findings {
@@ -1038,6 +1062,62 @@ fn plan_failure(outcome: &dry_run::Outcome) -> Report {
         Failure::new(code, format!("drift needs the deploy plan: {message}"))
     };
     Report::failed(COMMAND, ExitCode::Usage, failure)
+}
+
+/// Whether a plan that failed failed only because rules did not compile for their platform: each
+/// such rule's change is marked `fails`, and no rule was refused before it was planned. Drift then
+/// reports those rules and compares the rest (#4223); any other failure keeps the comparison from
+/// running.
+fn only_rules_failed(outcome: &dry_run::Outcome) -> bool {
+    outcome.refused.is_empty()
+        && outcome
+            .payload
+            .get("changes")
+            .and_then(Json::as_array)
+            .is_some_and(|changes| {
+                changes
+                    .iter()
+                    .any(|change| change.get("fails").is_some_and(Json::is_true))
+            })
+}
+
+/// Why each of *selected* did not compile, in its order: the code of the platform's payload item
+/// of a change the plan marks `fails` (`compile_failed` when it names none), `None` for a rule
+/// that compiled.
+pub fn not_compiled(payload: &Object, selected: &[Expected]) -> Vec<Option<String>> {
+    let empty = Vec::new();
+    let changes = payload
+        .get("changes")
+        .and_then(Json::as_array)
+        .unwrap_or(&empty);
+    let payloads = payload.get("payloads").and_then(Json::as_object);
+    selected
+        .iter()
+        .map(|rule| {
+            let text = |change: &Json, key: &str| change.get(key).and_then(Json::as_str);
+            let fails = changes.iter().any(|change| {
+                text(change, "platform") == Some(rule.platform.as_str())
+                    && text(change, "tenant") == Some(rule.tenant.as_str())
+                    && text(change, "uuid") == Some(rule.uuid.as_str())
+                    && change.get("fails").is_some_and(Json::is_true)
+            });
+            fails.then(|| {
+                payloads
+                    .and_then(|payloads| payloads.get(&rule.platform))
+                    .and_then(Json::as_array)
+                    .and_then(|items| {
+                        items.iter().find(|item| {
+                            item.get("uuid").and_then(Json::as_str) == Some(rule.uuid.as_str())
+                        })
+                    })
+                    .and_then(|item| item.get("code"))
+                    .and_then(Json::as_str)
+                    .filter(|code| !code.is_empty())
+                    .unwrap_or(opentide_compile::rule::CompileCode::Failed.as_str())
+                    .to_owned()
+            })
+        })
+        .collect()
 }
 
 /// A run that kept the comparison from running exits 2, never with drift's

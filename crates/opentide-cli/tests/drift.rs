@@ -1039,10 +1039,74 @@ fn the_dry_run_plans_only_the_platforms_asked_for() {
     // The platform not asked for is not planned: no warning names it.
     let text = format!("{:?}", report.outcome);
     assert!(!text.contains("DEFENDER_CLIENT_SECRET"), "{text}");
-    // Every platform is planned when none is named, and the broken one
-    // fails the plan: the filter is the dry run's, not the report's.
-    assert_eq!(compare(&[]).outcome.exit_code, ExitCode::Usage);
+    // Every platform is planned when none is named, the broken one with it: the filter is the dry
+    // run's, not the report's (its rule is reported not compiled, #4223).
+    assert_eq!(
+        named(&compare(&[])),
+        ["datadog", "elastic", "microsoft_defender", "sentinel"]
+    );
     assert_eq!(named(&compare(&["elastic"])), ["elastic"]);
+}
+
+/// A rule that does not compile for its platform is reported on each of its tenants as not
+/// compiled, with the compiler's code, and every other rule is still read back (#4223): the run is
+/// never in sync with it, and exits 1 (`drift_incomplete`), not 2.
+#[test]
+fn a_rule_that_does_not_compile_is_reported_and_the_rest_is_compared() {
+    let ws = three_platform_workspace();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Scripted {
+            asked: Arc::clone(&asked),
+        }))
+        .unwrap();
+    let report = run(ws.path(), &Args::default(), &registry);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{:?}", report.outcome);
+    assert_eq!(report.outcome.status, Status::Failed);
+    assert_eq!(
+        report.outcome.failure.as_ref().map(|failure| failure.code.as_str()),
+        Some("drift_incomplete")
+    );
+    let rows = report.outcome.data["findings"].as_array().unwrap();
+    let defender: Vec<(&str, &str)> = rows
+        .iter()
+        .filter(|row| at(row, "platform").as_str() == Some("microsoft_defender"))
+        .map(|row| {
+            (
+                at(row, "state").as_str().unwrap(),
+                at(row, "reason").as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert!(!defender.is_empty());
+    for (state, reason) in &defender {
+        assert_eq!(*state, "unreadable");
+        assert!(reason.starts_with("rule not compiled ("), "{reason}");
+        assert!(!reason.contains("compile_failed"), "{reason}");
+    }
+    // The Datadog rules were read back exactly as in a run that plans Datadog alone.
+    let on = |rows: &[Json], platform: &str| -> Vec<Json> {
+        rows.iter()
+            .filter(|row| at(row, "platform").as_str() == Some(platform))
+            .cloned()
+            .collect()
+    };
+    let alone = run(
+        ws.path(),
+        &Args {
+            platforms: vec!["datadog".into()],
+            ..Args::default()
+        },
+        &registry,
+    );
+    let datadog = on(rows, "datadog");
+    assert!(!datadog.is_empty());
+    assert_eq!(
+        datadog,
+        on(alone.outcome.data["findings"].as_array().unwrap(), "datadog")
+    );
+    assert!(!asked.lock().unwrap().is_empty());
 }
 
 /// A `--tenant` that no platform in scope configures is a usage error, as it

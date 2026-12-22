@@ -119,10 +119,12 @@ The staging job deploys each pull request with `--strategy PREVIEW`, and [`gener
 | `0` | `passed` | | Every compared object is in sync or `inflight` |
 | `0` | `skipped` | | Nothing could be compared: every expectation is `unsupported` |
 | `1` | `issues` | `drift_found` | At least one object drifted, is missing, lingers or was not deployed. `--allow-drift` makes it exit `0` with `status: issues` (and `failure` `null`, as for every exit `0`), when every object was compared |
-| `1` | `failed` | `drift_incomplete` | No drift, but some objects could not be read. With `--allow-drift`, also when drift was found: a run that could not read a tenant is never a pass |
+| `1` | `failed` | `drift_incomplete` | No drift, but some objects could not be read, or a rule did not compile for its platform. With `--allow-drift`, also when drift was found: a run that could not read a tenant is never a pass |
 | `2` | `failed` | `usage_*` | A usage error, such as `--format html`, `--kind macro` or `--tenant` naming no configured tenant |
 | `2` | `failed` | `drift_policy_invalid` | `.opentide/configurations/drift.toml` does not read, or two of its rules overlap |
-| `2` | `failed` | the cause's own code | A run that kept the comparison from running or its report from being written: the configuration does not load, the plan fails, `output_not_written` |
+| `2` | `failed` | the cause's own code | A run that kept the comparison from running or its report from being written: the configuration does not load, the plan fails for a reason other than a rule that does not compile (a rule file that does not read, a rule refused for `external_id_in_rule`, a usage error), `output_not_written` |
+
+A rule that does not compile for its platform does not stop the run ([#4223](https://github.com/opentidehq/opentide/issues/4223)): before anything is read, every rule and tenant the run selects is either compared or reported, never both and never neither. The rule is `unreadable` on each of its tenants, its `reason` `rule not compiled (<code>)` with the compiler's code (`opentide validate` says more); nothing is read for it, every other rule is compared, and the run exits `1` with `drift_incomplete`, never `passed`.
 
 Without `--allow-drift`, `drift_found` takes precedence over `drift_incomplete`. Exit `1` always means a finished comparison, with its report. Anything else that is not drift exits `2`, so a pipeline can tell a drifted tenant from a broken run. A `skipped` run compared nothing, so a pipeline never reads it as "in sync".
 
