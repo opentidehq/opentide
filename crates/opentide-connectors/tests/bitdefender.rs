@@ -1704,6 +1704,29 @@ fn a_recorded_rule_gone_adopts_the_rule_that_carries_the_marker() {
     assert_eq!(outcome.remote_id.as_deref(), Some(FIRST_ID));
 }
 
+/// A request that names no rule UUID (the SDK's): a recorded rule that is
+/// gone is created again here, unlooked, as before the seam.
+#[test]
+fn a_recorded_rule_gone_without_a_named_uuid_is_created_again_unlooked() {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    let run = Run::new();
+    run.script(|body| answer(200, &error(&body["id"], -32002, "Resource not found", None)));
+    let request = DeployRequest::new(GONE, Operation::Update, create_body());
+    let outcome = run
+        .send(&bitdefender::Bitdefender::default(), &request)
+        .unwrap();
+    assert_eq!(run.methods(), ["updateCustomRule", "createCustomRule"]);
+    assert_eq!(outcome.remote_id.as_deref(), Some(FIRST_ID));
+    assert_eq!(
+        outcome
+            .warnings
+            .iter()
+            .map(|warning| warning.code.as_str())
+            .collect::<Vec<_>>(),
+        ["bitdefender_rule_recreated"]
+    );
+}
+
 #[test]
 fn a_recorded_rule_gone_with_none_or_several_marked() {
     use opentide_connectors::connector::{DeployRequest, Operation};

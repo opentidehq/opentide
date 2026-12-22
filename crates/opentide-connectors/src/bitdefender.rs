@@ -784,6 +784,9 @@ struct Lookup<'s> {
     /// The ids bound to other rules ([`DeployRequest::bound_elsewhere`]):
     /// never this rule's, whatever marker they carry.
     bound: &'s [String],
+    /// The seam looks a recorded rule that is gone up (row 3b): it is left
+    /// [`RuleOutcome::missing`], not created again here.
+    seam: bool,
 }
 
 impl Lookup<'_> {
@@ -860,7 +863,7 @@ async fn run(
     };
     if update(client, rule, rule_id, outcome).await? {
         Ok(())
-    } else if lookup.is_some() {
+    } else if lookup.is_some_and(|lookup| lookup.seam) {
         outcome.missing = true;
         Ok(())
     } else {
@@ -1259,6 +1262,7 @@ impl Bitdefender {
                 slot: self.marked_slot(tenant),
                 uuid: &uuid,
                 bound: &request.bound_elsewhere,
+                seam: request.adopt || request.uuid.is_some(),
             });
             let find = || async {
                 let Some(lookup) = &lookup else {
@@ -1320,14 +1324,22 @@ impl Bitdefender {
                 .is_ok_and(|body| body.get("actions_unsupported") == Some(&Json::Bool(true))),
             recreate_refusal: refusal.map(|refusal| refusal.message.clone()),
         };
-        // Through the seam, whatever the marker: a recorded rule that is gone
-        // is the seam's to look up (row 3b), never created again here.
+        // Row 3b is the seam's only where the request names the rule's UUID
+        // (`opentide deploy` does): a recorded rule that is gone is then left
+        // to it, whatever the tag; without one, it is created again here.
         let seam = Lookup {
             slot: MarkedSlot::default(),
             uuid: "",
             bound: &[],
+            seam: true,
         };
-        let outcome = deploy_on(client, &rule, Some(lookup.unwrap_or(&seam)))
+        let named = request.adopt || request.uuid.is_some();
+        let lookup = if named {
+            Some(lookup.unwrap_or(&seam))
+        } else {
+            lookup
+        };
+        let outcome = deploy_on(client, &rule, lookup)
             .await
             .map_err(tenant_failure)?;
         let warnings: Vec<DeployWarning> = outcome
