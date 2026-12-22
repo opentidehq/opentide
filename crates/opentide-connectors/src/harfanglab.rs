@@ -279,8 +279,32 @@ pub const fn profile(kind: Kind) -> &'static [Compared] {
 /// newlines. Any other value, and a member answered in another form (`"true"` for `true`), is a
 /// difference; a member outside the profile (the tenant's own, `id`, `overwrite`, a YARA file's
 /// `enabled`) never is. Proved for every profile ([`compare`]).
+///
+/// A Sigma rule sent `hl_status: testing` that the tenant holds `stable` is unchanged on that
+/// member: HarfangLab promotes a testing rule by itself ([`promoted`], #4215).
 pub fn unchanged(kind: Kind, held: &Json, expected: &Json) -> bool {
-    compare::unchanged(profile(kind), held, expected)
+    compare::unchanged(profile(kind), held, &promoted(kind, held, expected))
+}
+
+/// *expected* as HarfangLab would hold it after promoting it: a Sigma rule sent
+/// `hl_status: testing` that the tenant holds `stable` expects `stable`, which HarfangLab sets
+/// by itself (harfanglab-1.0 1.14, "`hl_status` promoted by HarfangLab", #4215). Every other
+/// `hl_status`, `stable` sent and `testing` held included, and every YARA file, is left as sent.
+/// Vendor behaviour, so outside the proved [`compare::unchanged`] (`.agents/skills/verus/SKILL.md`
+/// rule 5). Pure.
+pub fn promoted(kind: Kind, held: &Json, expected: &Json) -> Json {
+    fn status(rule: &Json) -> Option<&str> {
+        rule.get("hl_status").and_then(Json::as_str)
+    }
+    let mut expected = expected.clone();
+    if kind == Kind::Sigma
+        && status(&expected) == Some("testing")
+        && status(held) == Some("stable")
+        && let Some(status) = expected.get_mut("hl_status")
+    {
+        *status = Json::from("stable");
+    }
+    expected
 }
 
 /// The keys of a profile, as [`crate::drift::Profile::owned`] lists them.
@@ -1212,8 +1236,10 @@ pub fn audit_held(
     held: Option<&Json>,
 ) -> crate::connector::Audit {
     let expected = |held: &Json| {
-        expectation(&request.body)
-            .map(|(kind, rule)| (kind, crate::drift::resolve_placeholders(&rule, held)))
+        expectation(&request.body).map(|(kind, rule)| {
+            let rule = crate::drift::resolve_placeholders(&rule, held);
+            (kind, promoted(kind, held, &rule))
+        })
     };
     crate::connector::Audit::of(
         request.expect,
@@ -1491,6 +1517,46 @@ mod tests {
             None => sent.shift_remove(key),
         };
         Json::Object(sent)
+    }
+
+    /// HarfangLab promotes a testing Sigma rule to stable by itself (#4215): that alone is no
+    /// difference. Every other `hl_status` held against the one sent is, the reverse included,
+    /// and a YARA file is compared exactly.
+    #[test]
+    fn only_a_sigma_rules_own_promotion_to_stable_is_in_sync() {
+        let status = |s: &str| Some(Json::from(s));
+        let verdict = |kind: Kind, sent: &str, held: &str| {
+            unchanged(
+                kind,
+                &held_with("hl_status", status(held)),
+                &sent_with("hl_status", status(sent)),
+            )
+        };
+        assert!(verdict(Kind::Sigma, "testing", "stable"));
+        assert!(verdict(Kind::Sigma, "testing", "testing"));
+        assert!(verdict(Kind::Sigma, "stable", "stable"));
+        assert!(!verdict(Kind::Sigma, "stable", "testing"));
+        assert!(!verdict(Kind::Sigma, "experimental", "stable"));
+        assert!(!verdict(Kind::Sigma, "testing", "experimental"));
+        assert!(!verdict(Kind::Yara, "testing", "stable"));
+        // A held member in another form is not a promotion.
+        assert!(!unchanged(
+            Kind::Sigma,
+            &held_with("hl_status", status("Stable")),
+            &sent_with("hl_status", status("testing")),
+        ));
+        // `promoted` changes nothing else, and leaves a body with no `hl_status` as it is.
+        let held = held_with("hl_status", status("stable"));
+        assert_eq!(
+            promoted(
+                Kind::Sigma,
+                &held,
+                &sent_with("hl_status", status("testing"))
+            ),
+            sent_with("hl_status", status("stable"))
+        );
+        let none = sent_with("hl_status", None);
+        assert_eq!(promoted(Kind::Sigma, &held, &none), none);
     }
 
     fn held_with(key: &str, value: Option<Json>) -> Json {
