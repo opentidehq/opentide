@@ -378,4 +378,138 @@ mod tests {
             );
         }
     }
+
+    /// `sentinel_one` adopts by marker; every other platform does not.
+    fn s1_adopts(platform: &str) -> bool {
+        platform == "sentinel_one"
+    }
+
+    /// The CI environments a run plans in: a pull request, a push, and none.
+    fn runs_in() -> [(&'static str, Env<'static>); 3] {
+        fn pull_request(name: &str) -> Option<String> {
+            match name {
+                "GITHUB_ACTIONS" => Some("true".to_owned()),
+                "GITHUB_EVENT_NAME" => Some("pull_request".to_owned()),
+                _ => None,
+            }
+        }
+        fn push(name: &str) -> Option<String> {
+            match name {
+                "GITHUB_ACTIONS" => Some("true".to_owned()),
+                "GITHUB_EVENT_NAME" => Some("push".to_owned()),
+                _ => None,
+            }
+        }
+        [
+            ("pull request", &pull_request),
+            ("push", &push),
+            ("local", &none),
+        ]
+    }
+
+    const ALL: [StatusStrategy; 4] = [
+        StatusStrategy::Preview,
+        StatusStrategy::Release,
+        StatusStrategy::Disablement,
+        StatusStrategy::Deletion,
+    ];
+
+    #[test]
+    fn a_rule_without_an_id_on_an_adopting_platform_is_adopted_in_every_run() {
+        let dir = with_id();
+        for (place, env) in runs_in() {
+            for runs in [
+                &[StatusStrategy::Preview][..],
+                &[StatusStrategy::Release][..],
+            ] {
+                let cx = Settings {
+                    adopting: &s1_adopts,
+                    ..settings(dir.path(), runs, env)
+                };
+                for strategy in ALL {
+                    let planning = cx
+                        .plan(&OsFs, UUID, "sentinel_one", "other", strategy)
+                        .unwrap_or_else(|error| panic!("{place} {runs:?} {strategy:?}: {error:?}"));
+                    assert_eq!(planning.action, Planned::Adopt, "{place} {strategy:?}");
+                    assert_eq!(planning.ignored, None);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_rule_with_an_id_on_an_adopting_platform_is_updated_or_deleted_by_it() {
+        let dir = with_id();
+        let preview = [StatusStrategy::Preview];
+        for (place, env) in runs_in() {
+            let cx = Settings {
+                adopting: &s1_adopts,
+                ..settings(dir.path(), &preview, env)
+            };
+            let plan = |strategy| {
+                cx.plan(&OsFs, UUID, "sentinel_one", "lab", strategy)
+                    .map(|planning| planning.action)
+            };
+            assert_eq!(
+                plan(StatusStrategy::Preview),
+                Ok(Planned::Update("7".into())),
+                "{place}"
+            );
+            assert_eq!(
+                plan(StatusStrategy::Disablement),
+                Ok(Planned::Update("7".into())),
+                "{place}"
+            );
+            assert_eq!(
+                plan(StatusStrategy::Deletion),
+                Ok(Planned::Delete("7".into())),
+                "{place}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_platform_that_does_not_adopt_keeps_its_refusals_beside_one_that_does() {
+        let dir = with_id();
+        let preview = [StatusStrategy::Preview];
+        let [(_, pull_request), (_, push), (_, local)] = runs_in();
+        for env in [pull_request, push] {
+            let cx = Settings {
+                adopting: &s1_adopts,
+                ..settings(dir.path(), &preview, env)
+            };
+            let refused = cx
+                .plan(&OsFs, UUID, "crowdstrike", "lab", StatusStrategy::Preview)
+                .unwrap_err();
+            assert_eq!(refused.code, "deployment_state_unpersisted");
+            assert_eq!(
+                cx.recreate_refusal(UUID, "crowdstrike", "lab")
+                    .map(|error| error.code),
+                Some("deployment_state_unpersisted")
+            );
+            // The adopting platform is neither refused a create nor a
+            // recreate.
+            assert_eq!(cx.unpersisted(UUID, "sentinel_one", "lab"), None);
+            assert_eq!(cx.recreate_refusal(UUID, "sentinel_one", "lab"), None);
+            for strategy in [StatusStrategy::Disablement, StatusStrategy::Deletion] {
+                assert_eq!(
+                    cx.plan(&OsFs, UUID, "crowdstrike", "lab", strategy)
+                        .unwrap_err()
+                        .code,
+                    "external_id_missing"
+                );
+            }
+        }
+        // A local run creates on both.
+        let cx = Settings {
+            adopting: &s1_adopts,
+            ..settings(dir.path(), &preview, local)
+        };
+        assert_eq!(
+            cx.plan(&OsFs, UUID, "crowdstrike", "lab", StatusStrategy::Preview)
+                .map(|planning| planning.action),
+            Ok(Planned::Create)
+        );
+        assert_eq!(cx.recreate_refusal(UUID, "crowdstrike", "lab"), None);
+    }
 }
