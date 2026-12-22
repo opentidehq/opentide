@@ -1143,6 +1143,43 @@ impl Lookup<'_> {
     }
 }
 
+/// Keeps the run's listing of the tenant (*slot*) in step with *sent*: a
+/// rule created (*addressed* is `None`) is noted under its marker, so the
+/// rest of the run finds it; the rule *addressed*, when it was deleted or
+/// found gone, is dropped, so the rest of the run never addresses it (a
+/// delete then a create of the same rule on one SDK connection, #4323).
+async fn noted(
+    sent: &Result<Sent, DeployError>,
+    request: &DeployRequest,
+    addressed: Option<&str>,
+    slot: &MarkedSlot,
+    lookup: Option<&Lookup<'_>>,
+) {
+    match (addressed, sent) {
+        (None, Ok(Sent::Done(done))) => {
+            if let (Some(IdChange::Record(id)), Some(lookup)) = (&done.id_change, lookup) {
+                lookup.created(id).await;
+            }
+        }
+        (Some(id), Ok(Sent::Gone(_))) => forget(slot, id).await,
+        (Some(id), Ok(Sent::Done(_))) if request.operation == Operation::Delete => {
+            forget(slot, id).await;
+        }
+        _ => {}
+    }
+}
+
+/// Drops the rule *id* from the tenant's kept listing in *slot*. Nothing
+/// happens when the tenant has not been listed.
+async fn forget(slot: &MarkedSlot, id: &str) {
+    let mut held = slot.lock().await;
+    if let Some(Ok(listing)) = held.as_mut()
+        && listing.iter().any(|marked| marked.id == id)
+    {
+        std::sync::Arc::make_mut(listing).retain(|marked| marked.id != id);
+    }
+}
+
 /// *sent*, minding whether the recorded rule answered gone (row 3b, *lost*):
 /// a *create* the seam then makes is the rule created again, and leads with
 /// [`RULE_RECREATED`] (bitdefender-1.0, Errors), on the outcome or on what a
@@ -1355,8 +1392,9 @@ impl Bitdefender {
                     .unwrap_or_default()
                     .to_owned()
             };
+            let slot = self.marked_slot(tenant);
             let lookup = marker::is_uuid(&uuid).then(|| Lookup {
-                slot: self.marked_slot(tenant),
+                slot: std::sync::Arc::clone(&slot),
                 uuid: &uuid,
                 bound: &request.bound_elsewhere,
                 seam: request.adopt || request.uuid.is_some(),
@@ -1379,7 +1417,10 @@ impl Bitdefender {
             // rule created again: `bitdefender_rule_recreated`.
             let lost = AtomicBool::new(false);
             let apply = |target: Target| {
-                let create = matches!(target, Target::Create);
+                let addressed = match &target {
+                    Target::Existing(id) => Some(id.clone()),
+                    Target::Create => None,
+                };
                 let sent = self.apply(
                     &client,
                     request,
@@ -1389,17 +1430,11 @@ impl Bitdefender {
                     lookup.as_ref(),
                     located,
                 );
-                let (lost, lookup) = (&lost, lookup.as_ref());
+                let (lost, lookup, slot) = (&lost, lookup.as_ref(), &slot);
                 async move {
                     let sent = sent.await;
-                    if create
-                        && let Ok(Sent::Done(done)) = &sent
-                        && let (Some(IdChange::Record(id)), Some(lookup)) =
-                            (&done.id_change, lookup)
-                    {
-                        lookup.created(id).await;
-                    }
-                    after_lost(sent, create, lost)
+                    noted(&sent, request, addressed.as_deref(), slot, lookup).await;
+                    after_lost(sent, addressed.is_none(), lost)
                 }
             };
             crate::deploy::adopt::deploy(&CODES, request, find, apply).await

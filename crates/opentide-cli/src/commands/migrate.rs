@@ -680,6 +680,30 @@ objective:
         );
     }
 
+    /// A block scalar's header, its comment and its line breaks stay, and a second run finds
+    /// nothing left to do (#4324).
+    #[test]
+    fn a_block_scalar_survives_an_apply() {
+        let text = "objective:\n  signals:\n    - entities:\n        - | # keep\n          Process\n        - >-\n          Process\nz: 1\n";
+        let dir = workspace(&[("objects/o.yaml", text)]);
+        let run = || {
+            run_in(
+                dir.path(),
+                &Args {
+                    apply: true,
+                    ..Args::default()
+                },
+            )
+        };
+        assert_eq!(run().outcome.exit_code, ExitCode::Success);
+        let on_disk = opentide_workspace::read_bounded(dir.path().join("objects/o.yaml")).unwrap();
+        assert_eq!(
+            String::from_utf8(on_disk).unwrap(),
+            text.replace("Process", "Host::Process")
+        );
+        assert_eq!(data(&run(), "changed_files"), &Json::Array(Vec::new()));
+    }
+
     #[test]
     fn an_already_scoped_corpus_is_clean() {
         let dir = workspace(&[
