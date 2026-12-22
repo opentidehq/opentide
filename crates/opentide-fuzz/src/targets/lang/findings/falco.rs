@@ -7,15 +7,16 @@
 //!   repeated is a wrong answer, on any text.
 //! - `expansion`: for a list the condition names as a bare item of a list
 //!   (`in (shells)`), `opentide_falco::debug_expansion` under a block list of
-//!   that name, whose one item is [`ITEM`], expands it (Falco replaces the
-//!   name in the text, so the text changes), the parse of the expanded text,
-//!   where it parses, has the item in a list, and the expansion read off the
-//!   AST, where it is read, is that parse. An expansion that loses the
-//!   block's lists answers `None` or the parse of a text without the item.
-//!   (The expanded text need not parse: a default list with no items leaves
-//!   `in` with nothing after it, as Falco's own expansion does.) An expansion
-//!   read off the AST is of a text that parses: the item holds spaces, so one
-//!   written without its quotes is a syntax error.
+//!   that name with one item expands it (Falco replaces the name in the text,
+//!   so the text changes), the parse of the expanded text, where it parses, has
+//!   the item in a list, and the expansion read off the AST, where it is read,
+//!   is that parse. An expansion that loses the block's lists answers `None` or
+//!   the parse of a text without the item. (The expanded text need not parse: a
+//!   default list with no items leaves a bare `in trusted_images` with nothing
+//!   after `in`, as Falco's own expansion does.) An expansion read off the AST
+//!   is of a text that parses. It is asked under an item of one bare word
+//!   ([`BARE_ITEM`]) and under one that holds spaces ([`ITEM`]), a syntax error
+//!   if it is written without its quotes.
 //! - `order`: under two block lists that name each other, the condition's first
 //!   and [`OTHER`], whose name sorts before any word, the expansion leaves
 //!   [`OTHER`] (#4294): each list is read in block order, and an item names a
@@ -30,6 +31,10 @@ use crate::known;
 /// The one item of the block list the expansion is asked under: words no
 /// default list and no condition of the corpora has, which Falco quotes.
 const ITEM: &str = "opentide fuzz item";
+
+/// The same as one bare word, which Falco writes and libsinsp reads back
+/// without quotes.
+const BARE_ITEM: &str = "opentide_fuzz_item";
 
 /// The second block list of the `order` check: a name that sorts before every
 /// name [`bare_list_name`] gives, which starts with a letter or `_`.
@@ -52,6 +57,7 @@ pub fn exercise(text: &str, tokens: &[HighlightToken]) {
     let other = (OTHER.to_owned(), vec![name.clone()]);
     for (check, item, second) in [
         ("falco_expansion", ITEM, None),
+        ("falco_expansion", BARE_ITEM, None),
         ("falco_order", OTHER, Some(other)),
     ] {
         let mut lists = vec![(name.clone(), vec![item.to_owned()])];
@@ -131,10 +137,13 @@ fn bare_items<'a>(e: &'a Expr, text: &str, out: &mut Vec<&'a str>) {
 
 /// The first bare item of a list of `text`'s AST that a list can be named:
 /// letters, digits and `_`, starting with a letter or `_`. `None` when the
-/// text has [`ITEM`] or [`OTHER`] already: the parse would have it whatever the
+/// text has [`ITEM`], [`BARE_ITEM`] or [`OTHER`] already: the parse would have it whatever the
 /// expansion did.
 fn bare_list_name(text: &str) -> Option<String> {
-    if text.contains(ITEM) || text.contains(OTHER) {
+    if [ITEM, BARE_ITEM, OTHER]
+        .iter()
+        .any(|item| text.contains(item))
+    {
         return None;
     }
     let ast = opentide_falco::debug_lower(text, true).ok()?;
@@ -291,6 +300,7 @@ mod tests {
         assert_eq!(bare_list_name("proc.name = shells"), None);
         assert_eq!(bare_list_name("proc.name in (\"shells\")"), None);
         assert_eq!(bare_list_name(&format!("proc.name in (\"{ITEM}\")")), None);
+        assert_eq!(bare_list_name(&format!("proc.name in ({BARE_ITEM})")), None);
         assert_eq!(bare_list_name("proc.name in ("), None);
         // Falco does not expand a name beside a vertical tab or a form feed.
         assert_eq!(bare_list_name("proc.name in (\x0bfoo)"), None);
