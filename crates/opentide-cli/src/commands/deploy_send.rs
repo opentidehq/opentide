@@ -57,6 +57,7 @@ mod definitions;
 mod elastic;
 mod ending;
 mod exabeam;
+mod fold;
 mod google_secops;
 mod graylog;
 mod log;
@@ -724,6 +725,13 @@ fn deploy(
     retirable: &mut Option<Json>,
 ) -> Result<CommandResult, Box<CommandResult>> {
     let (owned, runs) = strategies(args, cx, workspace)?;
+    // A RELEASE run on a push folds every inflight id record into the shards
+    // before it plans (deployment-state 1.23, "On merge (fold)").
+    if fold::folds(cx.env, &runs) {
+        plan_warnings.extend(fold::fold_records(workspace, &owned.config, &|_| {
+            opentide_workspace::state::fold::Merged::Unknown
+        }));
+    }
     let mut reads = scope(args, cx, workspace, plan_warnings)?;
     promotion_warnings(args, cx, &owned, &runs, plan_warnings);
     let reopened = promote(args, cx, workspace, &owned, &runs, &mut reads, promoted)?;

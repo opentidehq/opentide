@@ -1159,3 +1159,105 @@ fn an_unreadable_shard_fails_the_lookup_rather_than_adopt() {
     assert_eq!(row.get("adopted"), None);
     assert!(!shard(ws.path()).contains(FOUND));
 }
+
+/// The inflight id record of the rule, binding `lab` to `id` for pull
+/// request 41 at `version`.
+fn write_record(ws: &Path, id: &str, version: u64) -> std::path::PathBuf {
+    let dir = ws.join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{UUID}.json"));
+    std::fs::write(
+        &path,
+        format!(
+            "{{\"changes\": {{\"sentinel_one\": {{\"lab\": [{{\"number\": 41, \"platform\": \
+             \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+             \"https://github.com/o/r/pull/41\", \"version\": {version}}}]}}}}, \"object_uuid\": \
+             \"{UUID}\", \"platforms\": {{\"sentinel_one\": {{\"lab\": \"{id}\"}}}}, \"schema\": \
+             \"inflight.deployment::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    path
+}
+
+const PUSH: &[(&str, &str)] = &[("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")];
+
+/// A RELEASE push run folds the record before it plans: the default branch
+/// holds the rule at the change's version, so the change merged (the forge
+/// not asked), its binding moves into the shard and the record goes; the
+/// rule is then updated by that id, with no lookup.
+#[test]
+fn a_release_push_folds_a_merged_binding_into_the_shard_before_it_deploys() {
+    let ws = workspace("PRODUCTION", None);
+    let record = write_record(ws.path(), FOUND, 1);
+    let (registry, seen) = fake(true, vec![]);
+    let (sent, _, _) = deploy(ws.path(), "RELEASE", &env_of(PUSH), &registry);
+    assert!(!record.exists());
+    assert!(shard(ws.path()).contains(FOUND), "{}", shard(ws.path()));
+    assert_eq!(seen.lookups.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        applied(&seen),
+        [(
+            Target::Existing(FOUND.into()),
+            (FOUND.to_owned(), Operation::Update, false)
+        )]
+    );
+    assert_eq!(text(row(&sent), "status"), Some("deployed"));
+    assert_eq!(sent.result.exit, ExitCode::Success);
+}
+
+/// A change at a version the default branch does not hold yet has not
+/// merged: its binding stays in the record and the shard is not written.
+#[test]
+fn a_binding_no_merged_change_holds_stays_in_the_record() {
+    let ws = workspace("PRODUCTION", None);
+    let record = write_record(ws.path(), FOUND, 2);
+    let before = std::fs::read_to_string(&record).unwrap();
+    let (registry, _) = fake(true, vec![ids(&[])]);
+    deploy(ws.path(), "RELEASE", &env_of(PUSH), &registry);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+    assert!(!shard(ws.path()).contains(FOUND), "{}", shard(ws.path()));
+}
+
+/// Without the forge, a merged binding never displaces the shard's other
+/// id: the shard keeps it, and the record's id goes to `duplicates`.
+#[test]
+fn without_the_forge_a_merged_binding_never_displaces_the_shards() {
+    let ws = workspace("PRODUCTION", Some(RECORDED));
+    let record = write_record(ws.path(), FOUND, 1);
+    let (registry, _) = fake(true, vec![]);
+    deploy(ws.path(), "RELEASE", &env_of(PUSH), &registry);
+    assert!(shard(ws.path()).contains(RECORDED));
+    let left: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    assert_eq!(
+        left["duplicates"]["sentinel_one"]["lab"],
+        serde_json::json!([FOUND])
+    );
+    assert_eq!(left["platforms"], serde_json::json!({}));
+}
+
+/// Only a RELEASE run on a push folds: a pull request run, a push without
+/// RELEASE and a local run leave the record as it is.
+#[test]
+fn only_a_release_push_folds() {
+    for (place, env, strategy) in [
+        ("pull request", PLACES[0].1, "RELEASE"),
+        ("push", PUSH, "PREVIEW"),
+        ("local", &[][..], "RELEASE"),
+    ] {
+        let ws = workspace(
+            if strategy == "RELEASE" {
+                "PRODUCTION"
+            } else {
+                "STAGING"
+            },
+            None,
+        );
+        let record = write_record(ws.path(), FOUND, 1);
+        let before = std::fs::read_to_string(&record).unwrap();
+        let (registry, _) = fake(true, vec![ids(&[]), ids(&[])]);
+        deploy(ws.path(), strategy, &env_of(env), &registry);
+        assert_eq!(std::fs::read_to_string(&record).unwrap(), before, "{place}");
+    }
+}
