@@ -10,6 +10,7 @@
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -148,6 +149,14 @@ impl WaitClock for Stuck {
     }
 }
 
+/// A tenant name no other stand-in of this process has. The executor paces the requests to a
+/// tenant for the whole process, by its label (Datadog's: 4 a minute), so tests that shared a
+/// name waited for each other's, past the deadlines some of them set (#4363).
+fn tenant_name() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    format!("datadog-eu-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
 struct Stand {
     server: MockServer,
     tenant: Tenant,
@@ -187,6 +196,7 @@ impl Stand {
     }
 
     async fn at(keys_set: bool, url: Option<String>) -> Self {
+        keep_callsites_enabled();
         let server = MockServer::start().await;
         let url = url.unwrap_or_else(|| server.uri());
         let setup = format!(
@@ -207,7 +217,7 @@ impl Stand {
         };
         let tenant = Tenant::from_setup(
             "datadog",
-            "datadog-eu",
+            &tenant_name(),
             &setup,
             &env,
             mode,
@@ -224,6 +234,11 @@ impl Stand {
             clock: clock.clone(),
             backtest: DatadogBacktest::new(clock).with_run_id("run-1"),
         }
+    }
+
+    /// The tenant's name, as the messages about it give it.
+    fn name(&self) -> &str {
+        &self.tenant.label.tenant
     }
 
     fn cx(&self) -> TenantContext<'_> {
@@ -429,7 +444,7 @@ async fn the_registration_is_by_the_full_label_not_the_name_alone() {
     stand.happy().await;
     // The same name on another platform is another tenant.
     let mut other = stand.tenant.clone();
-    other.label = TenantLabel::new("sentinel", "datadog-eu");
+    other.label = TenantLabel::new("sentinel", stand.name());
     stand.backtest.configure(&other, &OPTED_IN);
     assert!(matches!(
         stand.native(&day()).await.unwrap_err(),
@@ -1102,7 +1117,8 @@ async fn a_refused_credential_is_an_authentication_error_with_fixed_text_and_no_
         assert_eq!(
             message,
             &format!(
-                "Datadog refused the credential for the job request on datadog-eu (HTTP {status})"
+                "Datadog refused the credential for the job request on {} (HTTP {status})",
+                stand.name()
             )
         );
         assert_eq!(*detail, None);
@@ -1125,7 +1141,10 @@ async fn a_bad_request_and_a_server_error_are_refused_and_inconclusive_with_fixe
     };
     assert_eq!(
         message,
-        "Datadog refused the job request on datadog-eu (HTTP 400)"
+        &format!(
+            "Datadog refused the job request on {} (HTTP 400)",
+            stand.name()
+        )
     );
     assert_eq!(*detail, None);
     assert_fixed(&error);
@@ -1147,7 +1166,10 @@ async fn a_bad_request_and_a_server_error_are_refused_and_inconclusive_with_fixe
     assert_eq!(*status, 500);
     assert_eq!(
         message,
-        "Datadog answered the job request on datadog-eu with HTTP 500"
+        &format!(
+            "Datadog answered the job request on {} with HTTP 500",
+            stand.name()
+        )
     );
     assert_fixed(&error);
     assert_eq!(
@@ -1708,14 +1730,20 @@ async fn a_delete_that_stays_rate_limited_says_429_it_was_answered() {
     assert_eq!(*status, 429);
     assert_eq!(
         message,
-        "Datadog job job-1 on datadog-eu could not be deleted (HTTP 429); delete it by hand"
+        &format!(
+            "Datadog job job-1 on {} could not be deleted (HTTP 429); delete it by hand",
+            stand.name()
+        )
     );
 }
 
 // --- a create whose outcome is unknown ----------------------------------
 
-fn may_remain() -> String {
-    format!("a Datadog historical job named \"{NAME}\" may remain on datadog-eu; delete it by hand")
+fn may_remain(stand: &Stand) -> String {
+    format!(
+        "a Datadog historical job named \"{NAME}\" may remain on {}; delete it by hand",
+        stand.name()
+    )
 }
 
 #[tokio::test]
@@ -1763,7 +1791,7 @@ async fn a_cancel_while_the_create_is_unanswered_does_not_stop_the_lookup_of_its
     assert!(stand.cancel.is_cancelled());
     // The lookup runs on a token of its own: the run's cancel does not cut it.
     assert!(
-        !matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain()),
+        !matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain(&stand)),
         "{error:?}"
     );
     assert_eq!(
@@ -1788,7 +1816,7 @@ async fn a_lookup_that_fails_says_a_job_named_so_may_remain() {
         let ConnectorError::Inconclusive { message, .. } = &error else {
             panic!("{status}: {error:?}");
         };
-        assert_eq!(*message, may_remain(), "{status}");
+        assert_eq!(*message, may_remain(&stand), "{status}");
         assert_fixed(&error);
     }
 }
@@ -1803,7 +1831,7 @@ async fn a_lookup_that_names_our_job_with_an_unusable_id_or_a_delete_that_fails_
     stand.list(&[("bad id/../x", NAME)]).await;
     let error = stand.native(&day()).await.unwrap_err();
     assert!(
-        matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain()),
+        matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain(&stand)),
         "{error:?}"
     );
     assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 0);
@@ -1816,7 +1844,7 @@ async fn a_lookup_that_names_our_job_with_an_unusable_id_or_a_delete_that_fails_
     stand.on("DELETE", JOB, ResponseTemplate::new(500)).await;
     let error = stand.native(&day()).await.unwrap_err();
     assert!(
-        matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain()),
+        matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain(&stand)),
         "{error:?}"
     );
     assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1);
@@ -2037,7 +2065,7 @@ async fn a_scan_cut_midway_says_a_job_may_remain() {
         .await;
     let error = stand.native(&day()).await.unwrap_err();
     assert!(
-        matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain()),
+        matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain(&stand)),
         "{error:?}"
     );
     assert_eq!(stand.count(&format!("GET {JOBS}")).await, 2);
@@ -2064,7 +2092,7 @@ async fn a_tenant_that_ignores_the_paging_says_a_job_may_remain() {
         .await;
     let error = stand.native(&day()).await.unwrap_err();
     assert!(
-        matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain()),
+        matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain(&stand)),
         "{error:?}"
     );
     assert_eq!(stand.count(&format!("GET {JOBS}")).await, 2);
@@ -2095,7 +2123,7 @@ async fn a_list_that_never_ends_is_cut_at_the_page_cap_and_a_job_may_remain() {
         .await;
     let error = stand.native(&day()).await.unwrap_err();
     assert!(
-        matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain()),
+        matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain(&stand)),
         "{error:?}"
     );
     assert_eq!(
@@ -2266,6 +2294,15 @@ impl tracing::Subscriber for Logged {
     fn enter(&self, _: &tracing::span::Id) {}
 
     fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// Installs, once for the process, a global subscriber nobody reads. `tracing` caches in each
+/// callsite whether a subscriber wants it: with one [`capture`] alive, a callsite first hit by a
+/// test that captures nothing asked that test's thread, cached "never", and the capture missed
+/// the event. The global one wants what a capture does, so no such answer is cached (#4363).
+fn keep_callsites_enabled() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| tracing::subscriber::set_global_default(Logged::default()).unwrap());
 }
 
 fn capture() -> (Logged, tracing::subscriber::DefaultGuard) {

@@ -203,6 +203,7 @@ impl Workspace {
             },
         )?;
         let request = Request {
+            records_inflight: false,
             strategies: options
                 .strategies
                 .iter()
