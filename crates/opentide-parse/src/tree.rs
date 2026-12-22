@@ -255,9 +255,7 @@ impl<'s> Replay<'s> {
             assert(self.open@ =~= seq![true]);
         }
         self.depth = 1;
-        if self.deepest < 1 {
-            self.deepest = 1;
-        }
+        self.deepest = core::cmp::max(self.deepest, 1);
         self.rooted = true;
         self.repaired = true;
         self.kinds.push(error);

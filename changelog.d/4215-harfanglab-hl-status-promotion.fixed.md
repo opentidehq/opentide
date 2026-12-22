@@ -1,0 +1,1 @@
+- **HarfangLab: a Sigma rule the tenant promoted to stable no longer reads as drifted** ([#4215](https://github.com/opentidehq/opentide/issues/4215)). HarfangLab promotes a `testing` rule to `stable` by itself. `opentide drift` and a deploy's verification now treat that as in sync. A rule deployed `stable` and held `testing` is still drift.
