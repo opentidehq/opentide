@@ -114,10 +114,10 @@ For each rule and tenant, before any HTTP call:
 |---|---|---|
 | yes | any | `external_id_in_rule`. The rule is not deployed |
 | no | present | Update (a disabled status is an update), or delete and remove the entry |
-| no | absent | Create, then write the returned id into the shard |
+| no | absent | Create, then write the returned id into the shard. On a platform that adopts by marker, the rule is first looked up on the tenant by its marker: one rule found is adopted and its id written, as a create's would be ([Rules found by their marker](../../cli/deploy.md#rules-found-by-their-marker)) |
 | no | absent, but git ignores the shard directory | `deployment_state_ignored`. Nothing is called |
-| no | absent, but the run cannot keep the new id (see below) | `deployment_state_unpersisted`. Nothing is called |
-| no | absent, status is a deletion or disablement | `external_id_missing` warning. Nothing is called |
+| no | absent, the run cannot keep the new id, and the platform does not adopt by marker (see below) | `deployment_state_unpersisted`. Nothing is called |
+| no | absent, status is a deletion or disablement | `external_id_missing` warning. Nothing is called (on a platform that adopts by marker, the rule is looked up first, and one rule found is disabled or deleted) |
 
 A delete removes the tenant entry, then the platform when it has no tenants
 left, then the file when it is empty.
@@ -140,7 +140,7 @@ Refusals are per rule: the run continues with other rules, and exits `1` if any 
 | `external_id_in_rule` | The rule still carries a vendor id key. Run `opentide deploy migrate-state` |
 | `external_id_missing` | Warning. A deletion or disablement has no stored id for that tenant, so nothing is known to exist there and nothing is called. If a remote copy exists, remove it by hand |
 | `deployment_state_ignored` | `.gitignore` hides `.opentide/states/deployment/`, so deploy refuses to create a rule. Updates and deletes that find an existing shard still run, with a warning |
-| `deployment_state_unpersisted` | A CI run other than `--strategy RELEASE` on a push would create a rule whose id nothing commits. The create is refused before any vendor call. See [Creates outside the production job](#creates-outside-the-production-job) |
+| `deployment_state_unpersisted` | A CI run other than `--strategy RELEASE` on a push would create a rule whose id nothing commits, on a platform that does not adopt by marker. The create is refused before any vendor call. See [Creates outside the production job](#creates-outside-the-production-job) |
 | `deployment_state_write_failed` | The vendor created the rule but the shard could not be written. The message carries the id; add it to the shard by hand. The remote rule is not rolled back |
 | `deployment_state_uuid_mismatch` | The shard's file name is not the lowercase canonical uuid, its `object_uuid` is not exactly its file name, or another file names the same rule. No create runs for that rule |
 | `deployment_state_platform` | The shard names a built-in platform that does not store vendor ids, or a name that is not a platform identifier |
@@ -177,24 +177,36 @@ and every new id is in the log, on its rule's row (`id 4321`). See
 ## Creates outside the production job
 
 Only the generated production job commits shards. Any other CI run, such as
-the pull-request staging job (`opentide deploy --strategy PREVIEW`), would
-leave the id of a rule it creates on a runner that is thrown away, and the
-next run would create the rule again. In CI, a run other than
-`--strategy RELEASE` on a push therefore refuses to create a rule that has
-no shard entry on any of the eight platforms above, with
-`deployment_state_unpersisted` and before any vendor call. The run exits `1`.
+the pull-request staging job (`opentide deploy --strategy PREVIEW`), keeps
+the id of a rule it creates only on a runner that is thrown away. What the
+next run does with that rule depends on the platform:
 
-- Updates, disablements and deletions of a rule that already has a shard
-  entry still run in those jobs.
+- **A platform that adopts by marker** (its row in the registry says
+  `adopts_by_marker`) writes each rule's opentide marker into what it sends
+  and, before it creates a rule that has no shard entry for the tenant, looks
+  the rule up on the tenant by that marker
+  ([Rules found by their marker](../../cli/deploy.md#rules-found-by-their-marker)).
+  A rerun of the staging job finds the rule an earlier run created and
+  updates it instead of creating a second one, so such a platform creates,
+  updates, disables and deletes from a pull request as the production job
+  does after merge.
+- **A platform that keeps vendor ids and does not adopt by marker**, and every
+  [platform plugin](../../sdk/platforms.md#platform-plugins), cannot find
+  such a rule again. In CI, a run other than `--strategy RELEASE` on a push
+  refuses to create a rule that has no shard entry there, with
+  `deployment_state_unpersisted` and before any vendor call, and exits `1`;
+  the production job creates the rule after merge. Updates, disablements and
+  deletions of a rule that already has a shard entry still run. Sysdig's
+  Falco definitions and Splunk's search macros are refused the same way until
+  they are looked up by name.
+
+Every platform opentide ships must deploy to a staging tenant from a pull or
+merge request ([#4229](https://github.com/opentidehq/opentide/issues/4229)): a
+built-in platform that does not adopt yet is being fixed, not a reason to
+give it no tenant accepting `PREVIEW`.
+
 - A run outside CI (`CI`, `GITHUB_ACTIONS` and `TF_BUILD` unset) may create:
   commit the shard it writes.
 - A pipeline that commits `.opentide/states/deployment/` itself can pass
-  `opentide deploy --persist-state-externally` to allow the create. The
-  generated pipelines never pass it.
-
-A new rule for those platforms is therefore first created by the production
-job after merge. A staging job that targets one of them reports
-`deployment_state_unpersisted` for every new rule until then; give such
-platforms no tenant accepting `PREVIEW`, or accept that the staging job fails
-for new rules. A tenant accepting both strategies gets the rule from the
-production job, once.
+  `opentide deploy --persist-state-externally` to allow the create on a
+  platform that does not adopt. The generated pipelines never pass it.
