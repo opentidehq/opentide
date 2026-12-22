@@ -205,6 +205,7 @@ fn rules() -> Vec<(&'static str, String)> {
         ),
     ];
     rules.extend(value_rules());
+    rules.extend(number_rules());
     rules.extend(logsource_rules(plain, desc));
     rules.extend(group_rules());
     rules
@@ -340,6 +341,66 @@ fn value_rules() -> Vec<(&'static str, String)> {
             ),
         ),
     )]
+}
+
+/// #4365: numbers in every spelling deploy's YAML writer distinguishes, as a scalar and in a list:
+/// an exponent (either case, either sign, with and without a point), the shortest decimal, and the
+/// smallest and largest floats.
+const NUMBERS: &[&str] = &[
+    "1e-7",
+    "1e16",
+    "-2.5E3",
+    "1.5e+300",
+    "2E-5",
+    "1.0e+16",
+    "1e15",
+    "1e17",
+    "0.0001",
+    "1.50",
+    "-0.0",
+    "3.0",
+    "123456789.0",
+    "5e-324",
+    "1.7976931348623157e308",
+    "1e21",
+    "0x1F",
+    "-10",
+];
+
+/// One rule per spelling, the number as a scalar value, and one rule holding them all as a list.
+fn number_rules() -> Vec<(&'static str, String)> {
+    let desc = "description: A rule.\n";
+    let scalar = |number: &str| {
+        rule(
+            "",
+            desc,
+            &sigma(
+                &format!("        - name: s\n          field: Count\n          value: {number}\n"),
+                "s",
+                "",
+            ),
+        )
+    };
+    let mut all: Vec<(&'static str, String)> = NUMBERS
+        .iter()
+        .map(|number| (*number, scalar(number)))
+        .collect();
+    all.push((
+        "numbers in a list",
+        rule(
+            "",
+            desc,
+            &sigma(
+                &format!(
+                    "        - name: s\n          field: Count\n          value: [{}]\n",
+                    NUMBERS.join(", ")
+                ),
+                "s",
+                "",
+            ),
+        ),
+    ));
+    all
 }
 
 /// #4346: rules whose references and metadata take other YAML forms (a flow mapping, an alias):
