@@ -239,6 +239,14 @@ exec code moves in the migration of the epic (#4114), not by hand in an unrelate
   `let` (`proof_with! { Ghost(x) }` goes before it), so bind it first when it sits in a `match` or
   `if` condition (`let n = f(x); match n { .. }`); one after a `&&` cannot be hoisted and keeps
   its function in `verus!`.
+- **A `with` function called from another module or crate:** a call under `proof_with!` names
+  the twin `#[verus_spec]` writes, `_VERUS_VERIFIED_<fn>`, so the caller imports it beside the
+  function (`#[cfg(verus_keep_ghost)] use opentide_parse::_VERUS_VERIFIED_quoted_body;`) and a
+  re-export re-exports it too (#4149). A ghost result is returned with `proof_with! { |= Ghost(x) }`,
+  where `x` is a ghost local: `|=` takes a pattern, not an expression.
+- **Lints of the erased build:** a parameter or a block that only the proof reads, or a `match`
+  whose arms differ only by their proofs, takes
+  `#[cfg_attr(not(verus_keep_ghost), expect(<lint>, reason = "..."))]` on the function.
 - **`dual_spec`** (`#[verus_verify(dual_spec(kind_byte), open)]`) makes one function its own spec
   twin, so a lookup table such as `Kind::byte` is written once. Use it for lookup tables and nowhere
   else; it is a macro-level hack for free functions, and it still needs `ensures r == twin(..)`, as

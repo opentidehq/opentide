@@ -54,7 +54,7 @@ Options:
           Exit 0 when every platform with rules to deploy has no [[tenants]] block
 
       --persist-state-externally
-          Allow Defender, SentinelOne and CrowdStrike creates in a CI run other than a RELEASE run on a push; this pipeline must commit .opentide/states/deployment/ itself
+          Allow creates on the platforms that keep vendor ids in a CI run other than a RELEASE run on a push; this pipeline must commit .opentide/states/deployment/ itself
 
       --allow-bulk
           Deploy even when a tenant would have more rules changed than max_changed_rules allows ([deployment] in deployment.toml, 50 by default). Also set by OPENTIDE_ALLOW_BULK=1. --all is exempt, but not its --prune retirements

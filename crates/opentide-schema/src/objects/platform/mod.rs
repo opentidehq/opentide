@@ -977,7 +977,7 @@ pub fn parse_platform_config(platform: &str, node: Node<'_>) -> Result<PlatformC
 /// costs more than reading it may. The walk is [`walk_within`]'s: it returns
 /// after at most `BUDGET + 1` nodes, whatever the tree of aliases.
 pub(crate) fn within_budget(node: Node<'_>) -> bool {
-    walk_within(node, crate::from_node::BUDGET).0
+    walk_within(node, crate::from_node::BUDGET)
 }
 
 /// A node's children are its items, or its entries' keys and values.
@@ -996,6 +996,53 @@ impl Children for Node<'_> {
     }
 }
 
+/// Whether the tree under `root` has at most `budget` nodes, each node
+/// counted at each use, and the nodes the walk took off its stack (ghost).
+///
+/// Proved with Verus (#2625): the walk returns after at most `budget + 1`
+/// pops, whatever the tree (`decreases remaining`), and `true` only after at
+/// most `budget`.
+#[verus_spec(r =>
+    with
+        -> r_ghost: Ghost<nat>
+    ensures
+        r_ghost@ <= budget + 1,
+        r ==> r_ghost@ <= budget,
+)]
+pub fn walk_within<N: Children>(root: N, budget: usize) -> bool {
+    let mut remaining = budget;
+    let mut stack = Vec::new();
+    stack.push(root);
+    let mut within = false;
+    proof_decl! { let ghost mut pops: nat = 0; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant_except_break
+            pops + remaining == budget,
+            !within,
+        ensures
+            pops <= budget + 1,
+            within ==> pops <= budget,
+        decreases remaining,
+    ))]
+    loop {
+        let Some(node) = stack.pop() else {
+            within = true;
+            break;
+        };
+        proof! {
+            pops = pops + 1;
+        }
+        if remaining == 0 {
+            break;
+        }
+        remaining -= 1;
+        node.push_children(&mut stack);
+    }
+    proof_with! { |= Ghost(pops) }
+    within
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
 /// A node of a tree a walk reads, a shared subtree (an alias) counted at
@@ -1004,40 +1051,6 @@ pub trait Children: Sized {
     /// Pushes the node's children onto `stack`. Nothing is assumed of what
     /// it pushes: the walk's bound holds whatever the tree is.
     fn push_children(&self, stack: &mut Vec<Self>);
-}
-
-/// Whether the tree under `root` has at most `budget` nodes, each node
-/// counted at each use, and the nodes the walk took off its stack (ghost).
-///
-/// Proved with Verus (#2625): the walk returns after at most `budget + 1`
-/// pops, whatever the tree (`decreases remaining`), and `true` only after at
-/// most `budget`.
-pub fn walk_within<N: Children>(root: N, budget: usize) -> (r: (bool, Ghost<nat>))
-    ensures
-        r.1@ <= budget + 1,
-        r.0 ==> r.1@ <= budget,
-{
-    let mut remaining = budget;
-    let mut stack = Vec::new();
-    stack.push(root);
-    let ghost mut pops: nat = 0;
-    loop
-        invariant
-            pops + remaining == budget,
-        decreases remaining,
-    {
-        let Some(node) = stack.pop() else {
-            return (true, Ghost(pops));
-        };
-        proof {
-            pops = pops + 1;
-        }
-        if remaining == 0 {
-            return (false, Ghost(pops));
-        }
-        remaining -= 1;
-        node.push_children(&mut stack);
-    }
 }
 
 } // verus!

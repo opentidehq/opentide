@@ -53,6 +53,7 @@ pub mod graylog;
 pub mod harfanglab;
 pub mod json;
 pub mod kql;
+pub mod marker;
 pub mod microsoft_defender;
 pub mod modifiers;
 pub mod path;

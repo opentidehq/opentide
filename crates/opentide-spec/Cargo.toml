@@ -27,6 +27,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   "cfg(verus_keep_ghost)",
   "cfg(verus_keep_ghost_body)",
   "cfg(verus_only)",
+  "cfg(verusdoc)",
 ] }
 
 [lints.clippy]

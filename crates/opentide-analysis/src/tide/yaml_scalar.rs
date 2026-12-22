@@ -104,7 +104,7 @@ impl Scalar {
 
     /// The source text of each escape the value decodes, in source order:
     /// `map` puts the bytes of a decoded character on the escape's first
-    /// bytes, so where the escape stops is only here ([`escape_end`]).
+    /// bytes, so where the escape stops is only here ([`host_escape_end`]).
     pub(crate) fn escapes(&self) -> &[ByteSpan] {
         self.buf.escapes()
     }

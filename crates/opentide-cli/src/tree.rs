@@ -1518,7 +1518,7 @@ pub struct DeployArgs {
     pub skip_unconfigured: bool,
     #[arg(
         long = "persist-state-externally",
-        help = "Allow Defender, SentinelOne and CrowdStrike creates in a CI run other than a RELEASE run on a push; this pipeline must commit .opentide/states/deployment/ itself"
+        help = "Allow creates on the platforms that keep vendor ids in a CI run other than a RELEASE run on a push; this pipeline must commit .opentide/states/deployment/ itself"
     )]
     pub persist_state_externally: bool,
     #[arg(

@@ -59,13 +59,15 @@ pub fn holds_verus_block(text: &str) -> bool {
 pub fn check_list(root: &Path, verusfmt: &Verusfmt) -> Vec<String> {
     let mut problems = Vec::new();
     for pair in verusfmt.files.windows(2) {
-        if pair[0] == pair[1] {
-            problems.push(format!("{}: listed twice in [verusfmt] files", pair[0]));
-        } else if pair[0] > pair[1] {
-            problems.push(format!(
+        match pair[0].cmp(&pair[1]) {
+            std::cmp::Ordering::Less => {}
+            std::cmp::Ordering::Equal => {
+                problems.push(format!("{}: listed twice in [verusfmt] files", pair[0]));
+            }
+            std::cmp::Ordering::Greater => problems.push(format!(
                 "{}: [verusfmt] files is not sorted ({} comes first)",
                 pair[1], pair[0]
-            ));
+            )),
         }
     }
     for file in &verusfmt.files {

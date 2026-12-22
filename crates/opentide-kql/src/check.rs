@@ -1585,6 +1585,9 @@ spec fn frame(
 }
 
 /// No depth reaches this bound: `open_complete` with it holds every function.
+// Not in the proof docs (`cargo xtask verusdoc`): rustdoc evaluates each const it shows,
+// and in ghost mode this one reaches proof code, which no const may call (#4123).
+#[cfg_attr(verusdoc, doc(hidden))]
 spec const ANY_DEPTH: int = usize::MAX as int + 1;
 
 /// Popping a function no deeper than `depth` keeps the open layers and every

@@ -986,6 +986,19 @@ mod tests {
         ])
     }
 
+    /// A blank string names nothing, alone or in a list; a reference is as written.
+    #[test]
+    fn a_blank_reference_names_nothing() {
+        let ids = |yaml: &str| {
+            let node = opentide_schema::node::load(yaml).unwrap();
+            string_ids(node.root_node().unwrap().get("ref"))
+        };
+        assert_eq!(ids("ref: ['', ' ', ' a ', 5, b]"), [" a ", "b"]);
+        assert_eq!(ids("ref: a"), ["a"]);
+        assert!(ids("ref: ' '").is_empty());
+        assert!(ids("other: a").is_empty());
+    }
+
     /// #3149: a block's status is listed as the deploy's routing reads it:
     /// `status: 1` is `"1"`, where only a string was listed; a boolean and an
     /// empty list name no status, as the routing reads them.

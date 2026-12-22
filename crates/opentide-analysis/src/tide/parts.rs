@@ -427,6 +427,23 @@ pub fn host_spans(
     out
 }
 
+#[verus_verify]
+impl Builder {
+    /// Text deploy writes, all from source byte `host`: each of its bytes
+    /// maps onto `host`.
+    #[must_use]
+    #[verus_spec(r => ensures r.map_view().len() == self.map_view().len() + encode_utf8(s@).len())]
+    pub fn synthetic(self, s: &str, host: usize, path: &[String]) -> Self {
+        #[expect(
+            clippy::needless_as_bytes,
+            reason = "`s.len()` has no exact spec in vstd, the slice's does"
+        )]
+        let n = s.as_bytes().len();
+        let map = vec![host; n];
+        self.push(s, &map, path, true)
+    }
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -503,22 +520,6 @@ impl Builder {
     /// The parts' view.
     pub closed spec fn parts_view(self) -> Seq<InjectionPart> {
         self.parts@
-    }
-
-    /// Text deploy writes, all from source byte `host`: each of its bytes
-    /// maps onto `host`.
-    #[must_use]
-    pub fn synthetic(self, s: &str, host: usize, path: &[String]) -> (r: Self)
-        ensures
-            r.map_view().len() == self.map_view().len() + encode_utf8(s@).len(),
-    {
-        #[expect(
-            clippy::needless_as_bytes,
-            reason = "`s.len()` has no exact spec in vstd, the slice's does"
-        )]
-        let n = s.as_bytes().len();
-        let map = vec![host; n];
-        self.push(s, &map, path, true)
     }
 }
 

@@ -1951,4 +1951,58 @@ mod tests {
         assert_eq!(escape("a\nb\r\nc"), "a b  c");
         assert_eq!(escape("x_y"), "x\\_y");
     }
+
+    /// A line-based cursor at `path`, on no key.
+    fn cursor_at(path: &[&str], in_list: bool) -> YamlCursor {
+        YamlCursor {
+            path: path.iter().map(|part| (*part).to_owned()).collect(),
+            parent: String::new(),
+            parent_path: String::new(),
+            current_key: None,
+            on_key: false,
+            value: None,
+            siblings: Vec::new(),
+            in_list,
+            item_scope: 0,
+        }
+    }
+
+    /// The value of `- {reuse: ...` is read while it is typed: not one its
+    /// quote or the mapping's brace has closed.
+    #[test]
+    fn the_flow_reuse_value_is_the_one_being_typed() {
+        let typed = |entry: &str| {
+            let source = format!("name: O\nobjective:\n  signals:\n    - {entry}");
+            let cursor = cursor_at(&["objective", "signals"], true);
+            flow_reuse_typed(&source, source.len(), &cursor)
+        };
+        assert_eq!(typed("{reuse: bee").as_deref(), Some("bee"));
+        assert_eq!(typed("{reuse: \"bee").as_deref(), Some("bee"));
+        assert_eq!(typed("{name: x, reuse: ").as_deref(), Some(""));
+        for closed in [
+            "{reuse: \"bee\"",
+            "{reuse: 'bee'",
+            "{reuse: bee}",
+            "{reuse: [bee",
+        ] {
+            assert_eq!(typed(closed), None, "{closed}");
+        }
+    }
+
+    /// The value is a signal entry's: the cursor is in a list, and the list is
+    /// `objective.signals`.
+    #[test]
+    fn a_flow_reuse_value_is_in_the_signals_list() {
+        let source = "    - {reuse: bee";
+        let typed = |path: &[&str], in_list: bool| {
+            flow_reuse_typed(source, source.len(), &cursor_at(path, in_list))
+        };
+        assert_eq!(
+            typed(&["objective", "signals"], true).as_deref(),
+            Some("bee")
+        );
+        assert_eq!(typed(&["objective", "signals"], false), None);
+        assert_eq!(typed(&["objective", "threats"], true), None);
+        assert_eq!(typed(&["objective"], false), None);
+    }
 }

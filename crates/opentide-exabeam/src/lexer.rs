@@ -14,9 +14,9 @@
 //! starts with. The highlighting still reads their strings and punctuation.
 
 use logos::Logos;
-use opentide_parse::Lexeme;
 use opentide_parse::push_lexeme;
 use opentide_parse::{ByteSet, Escape, QuoteRule, Skip, quote_end, quoted_body};
+use opentide_parse::{Lexeme, lexeme_copy};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{lemma_tiles_push, lexeme_span, quoted_ref, tiled, tiles};
 #[cfg(verus_keep_ghost)]
@@ -586,13 +586,6 @@ fn lexeme_range(l: &Lexeme) -> (usize, usize) {
     (usize::from(l.range.start()), usize::from(l.range.end()))
 }
 
-/// `l` itself. Trusted: a `Lexeme` is `Copy`.
-#[verus_verify(external_body)]
-#[verus_spec(r => ensures r == *l)]
-fn copied(l: &Lexeme) -> Lexeme {
-    *l
-}
-
 /// The kind of `l`. Claims nothing: the kind does not move a span.
 #[verus_verify(external_body)]
 fn kind_of(l: &Lexeme) -> rowan::SyntaxKind {
@@ -659,7 +652,7 @@ fn cut_reading(source: &str, pieces: Vec<Lexeme>) -> Vec<Lexeme> {
         decreases pieces@.len() - i,
     ))]
     while i < pieces.len() {
-        let piece = copied(&pieces[i]);
+        let piece = lexeme_copy(&pieces[i]);
         let (start, end) = lexeme_range(&piece);
         proof! {
             assert(ins.len() == pieces@.len());
@@ -1011,7 +1004,7 @@ pub(crate) fn string_end(text: &str, at: usize) -> Option<usize> {
         Some(b'\'') => SINGLE,
         _ => return None,
     };
-    quoted_body(b, at + 1, rule, &mut Ghost::assume_new()).ok()
+    quoted_body(b, at + 1, rule).ok()
 }
 
 pub(crate) fn is_word_char(c: char) -> bool {
