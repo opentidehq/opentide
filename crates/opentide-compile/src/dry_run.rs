@@ -582,6 +582,7 @@ fn plan_outcome(
         &deployment,
         &targets,
         &tenantless.platforms,
+        request.records_inflight,
     );
     mark_failing(&mut planned, &failing);
     let failed = failed_before || !diagnostics.is_empty();
@@ -781,6 +782,7 @@ fn preview_deployment(
     deployment: &IndexMap<String, Vec<String>>,
     targets: &IndexMap<String, IndexMap<String, Vec<String>>>,
     tenantless: &[&String],
+    records: bool,
 ) -> Previews {
     let fs = workspace.fs().as_ref();
     let index = workspace.index();
@@ -819,9 +821,16 @@ fn preview_deployment(
                 .unwrap_or_default();
             // The id each tenant's deployment state records: what a deploy
             // updates or deletes on the platforms that keep one.
-            let known =
-                |tenant: &str| plan::state_id(fs, &workspace_root, &canonical, platform, tenant);
-            let entry = preview::preview_planned(&cx, &key, &rule, &tenants, &known);
+            // A pull or merge request run's (*records*) is the binding it
+            // sees: the inflight id record's when the shard has none.
+            let known = |tenant: &str| {
+                plan::bound_id(fs, &workspace_root, &canonical, platform, tenant, records)
+            };
+            let entry = match unreadable_record(fs, &workspace_root, &canonical, platform, records)
+            {
+                Some(error) => state_failure(&rule, &error),
+                None => preview::preview_planned(&cx, &key, &rule, &tenants, &known),
+            };
             // Two rules of one YARA name on a tenant refuse together (#3267).
             let entry = clashes
                 .get(&rule.uuid)
@@ -879,6 +888,38 @@ fn tenant_pairs(targets: &IndexMap<String, IndexMap<String, Vec<String>>>) -> Ve
                 .map(move |tenant| (platform.as_str(), tenant.as_str()))
         })
         .collect()
+}
+
+/// Why a run that *records* cannot read the rule's inflight id record, on a
+/// *platform* that keeps state, if it cannot: its deploy refuses the rule
+/// there (row 2), so its dry run fails the rule too.
+fn unreadable_record(
+    fs: &dyn opentide_workspace::FileSystem,
+    root: &Path,
+    uuid: &str,
+    platform: &str,
+    records: bool,
+) -> Option<opentide_workspace::state::shard::StateError> {
+    if !records || !opentide_workspace::state::stores_ids(platform) {
+        return None;
+    }
+    opentide_workspace::state::inflight::DeploymentRecord::load(fs, root, uuid).err()
+}
+
+/// A rule's preview failed for a deployment state *error*, with its code.
+fn state_failure(rule: &Rule, error: &opentide_workspace::state::shard::StateError) -> Json {
+    let mut entry = preview::failure(
+        rule,
+        &crate::rule::CompileError::new(
+            crate::rule::CompileCode::Failed,
+            error.message.clone(),
+            None,
+        ),
+    );
+    if let Json::Object(members) = &mut entry {
+        members.insert("code".into(), error.code.into());
+    }
+    entry
 }
 
 /// Marks the changes whose rules failed their preview.

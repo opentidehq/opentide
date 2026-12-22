@@ -982,3 +982,50 @@ fn a_records_binding_is_planned_an_update_only_where_the_run_records() {
     // makes (`create`, or `adopt` where the platform adopts by marker).
     assert_ne!(action(false).as_deref(), Some("update"));
 }
+
+/// A pull or merge request run's dry run fails a rule whose inflight id
+/// record does not read, as its deploy refuses it, with the state's code;
+/// a run that does not record never reads it.
+#[test]
+fn an_unreadable_record_fails_the_dry_run_only_where_the_run_records() {
+    const UUID: &str = "00000000-0000-4000-8000-0000000000e2";
+    let rule = format!(
+        "name: Unreadable\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 1\n  \
+         created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: d.\n\
+         response:\n  alert_severity: High\nconfigurations:\n  sentinel_one:\n    status: \
+         STAGING\n    condition:\n      type: Single Event\n      single_event:\n        query: \
+         src.process.name = 'cmd.exe'\n    response:\n      treat_as_threat: Malicious\n      \
+         network_quarantine: false\n"
+    );
+    let ws = workspace(&[
+        (
+            ".opentide/configurations/platforms/sentinel_one.toml",
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\ndescription = \"d\"\n\
+             strategies = [\"PREVIEW\"]\n[tenants.setup]\nssl = true\nurl = \
+             \"https://s1.invalid\"\naccount_id = 1001\napi_token = \"$S1_API_TOKEN\"\n",
+        ),
+        ("objects/rules/a.yaml", &rule),
+        (
+            &format!(".opentide/inflight/deployment/{UUID}.json"),
+            "{ not json",
+        ),
+    ]);
+    let outcome = |records_inflight: bool| {
+        run(
+            &ws,
+            Request {
+                records_inflight,
+                ..all(&["PREVIEW"])
+            },
+            &["S1_API_TOKEN"],
+        )
+    };
+    let refused = outcome(true);
+    assert_eq!(refused.exit_code, 1);
+    let diagnostics = text(&refused, "diagnostics");
+    assert!(diagnostics.contains("deployment_state"), "{diagnostics}");
+    assert!(diagnostics.contains(UUID), "{diagnostics}");
+    assert!(text(&refused, "changes").contains("\"fails\":true"));
+    let read = outcome(false);
+    assert_eq!(read.exit_code, 0, "{}", text(&read, "diagnostics"));
+}

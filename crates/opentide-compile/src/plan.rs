@@ -1825,15 +1825,12 @@ pub fn bound_id(
     tenant: &str,
     records: bool,
 ) -> Option<String> {
-    state_id(fs, workspace, uuid, platform, tenant).or_else(|| {
-        if !records {
-            return None;
-        }
-        let record =
-            opentide_workspace::state::inflight::DeploymentRecord::load(fs, workspace, uuid)
-                .ok()?;
-        record.get(platform, tenant).map(str::to_owned)
-    })
+    if !records {
+        return state_id(fs, workspace, uuid, platform, tenant);
+    }
+    opentide_workspace::state::inflight::seen_id(fs, workspace, uuid, platform, tenant, true)
+        .ok()
+        .flatten()
 }
 
 /// Every external id the deployment state holds for a rule, by platform

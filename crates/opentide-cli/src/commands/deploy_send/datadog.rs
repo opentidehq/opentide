@@ -109,7 +109,9 @@ impl Sender<'_, '_> {
         // disable is compiled without the tenant there (RFC §8.2). The rules
         // its `from: signals` queries name are read from deployment state
         // now: a rule created earlier in this run has recorded its id.
-        let ids = recorded_ids(&OsFs, self.workspace.root(), &tenant, rule);
+        // A pull or merge request run reads the inflight id record too: a
+        // rule it created is bound there, not in the shard.
+        let ids = recorded_ids(&OsFs, self.workspace.root(), &tenant, rule, self.records());
         let request = match opentide_connectors::deploy::datadog_request(
             self.compile,
             rule,

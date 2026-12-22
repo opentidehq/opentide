@@ -30,7 +30,6 @@ use opentide_schema::objects::platform::datadog::{
 };
 use opentide_schema::vocab::technique;
 use opentide_workspace::FileSystem;
-use opentide_workspace::state::shard::Shard;
 use serde::Serialize;
 use vstd::prelude::*;
 
@@ -148,14 +147,21 @@ pub fn referenced_rules(rule: &Rule) -> Vec<String> {
 }
 
 /// The ids the workspace's deployment state records on `tenant` for the
-/// rules `rule` names. A rule with no id, or whose shard does not read, is
-/// left out: the compile names it.
-pub fn recorded_ids(fs: &dyn FileSystem, workspace: &Path, tenant: &str, rule: &Rule) -> RuleIds {
+/// rules `rule` names: each rule's binding the run sees, the inflight id
+/// record's too when the run *records* ([`crate::plan::bound_id`]), so a
+/// pull request run finds the rule it created. A rule with no id, or whose
+/// files do not read, is left out: the compile names it.
+pub fn recorded_ids(
+    fs: &dyn FileSystem,
+    workspace: &Path,
+    tenant: &str,
+    rule: &Rule,
+    records: bool,
+) -> RuleIds {
     referenced_rules(rule)
         .into_iter()
         .filter_map(|uuid| {
-            let shard = Shard::load(fs, workspace, &uuid).ok()?;
-            let id = shard.get(PLATFORM, tenant.trim())?.to_owned();
+            let id = crate::plan::bound_id(fs, workspace, &uuid, PLATFORM, tenant.trim(), records)?;
             Some((uuid, id))
         })
         .collect()

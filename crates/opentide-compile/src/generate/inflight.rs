@@ -502,6 +502,35 @@ fn var_or(env: Env<'_>, name: &str, fallback: Option<&Json>) -> Json {
     }
 }
 
+/// An Azure Repos pull request's web address. Azure Pipelines defines no
+/// variable that holds it: `SYSTEM_PULLREQUEST_PULLREQUESTURI` is read when
+/// a pipeline sets it, otherwise it is built from the collection, the project,
+/// the repository and the pull request id, as the web portal forms it. Null
+/// when one of them is missing.
+fn azure_url(env: Env<'_>) -> Json {
+    use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+    let filled = |name: &str| env(name).filter(|value| !value.trim().is_empty());
+    if let Some(uri) = filled("SYSTEM_PULLREQUEST_PULLREQUESTURI") {
+        return Json::Str(uri);
+    }
+    let (Some(collection), Some(project), Some(repository), Some(id)) = (
+        filled("SYSTEM_COLLECTIONURI"),
+        filled("SYSTEM_TEAMPROJECT"),
+        filled("BUILD_REPOSITORY_NAME"),
+        filled("SYSTEM_PULLREQUEST_PULLREQUESTID"),
+    ) else {
+        return Json::Null;
+    };
+    let segment = |text: &str| utf8_percent_encode(text.trim(), NON_ALPHANUMERIC).to_string();
+    Json::Str(format!(
+        "{}/{}/_git/{}/pullrequest/{}",
+        collection.trim().trim_end_matches('/'),
+        segment(&project),
+        segment(&repository),
+        segment(&id)
+    ))
+}
+
 /// A number when the value is all digits, else the value.
 fn number(value: Option<String>) -> Json {
     match value {
@@ -602,7 +631,7 @@ pub fn change(
                 |name: &str| Json::Str(env(name).unwrap_or_default().replace("refs/heads/", ""));
             put("platform", Json::from("azure"));
             put("number", number(number_text));
-            put("url", var(env, "SYSTEM_PULLREQUEST_PULLREQUESTURI"));
+            put("url", azure_url(env));
             put("title", var(env, "SYSTEM_PULLREQUEST_PULLREQUESTTITLE"));
             put("head_ref", branch("SYSTEM_PULLREQUEST_SOURCEBRANCH"));
             put("base_ref", branch("SYSTEM_PULLREQUEST_TARGETBRANCH"));
@@ -639,6 +668,62 @@ pub fn pull_request(change: &Json) -> Option<PullRequest> {
         number,
         url: url.to_owned(),
     })
+}
+
+/// Why *change* (a pull or merge request run's [`change`] metadata, made
+/// in *ci*) names no pull or merge request, in the reader's words: the
+/// values the CI platform did not give. `None` when it names one, or the run
+/// is local. *event_read* is whether GitHub's event file could be read.
+#[must_use]
+pub fn unnamed(change: &Json, ci: crate::git::Ci, event_read: bool) -> Option<String> {
+    if ci == crate::git::Ci::Local || pull_request(change).is_some() {
+        return None;
+    }
+    let lacks = |key: &str| {
+        change.get(key).is_none_or(|value| {
+            value.as_str().is_some_and(|text| text.trim().is_empty()) || matches!(value, Json::Null)
+        })
+    };
+    let mut missing: Vec<&str> = Vec::new();
+    match ci {
+        crate::git::Ci::GitHub if !event_read => {
+            missing.push("the event file GITHUB_EVENT_PATH names (unset or unreadable)");
+        }
+        crate::git::Ci::GitHub => {
+            if lacks("number") {
+                missing.push("pull_request.number in the event file");
+            }
+            if lacks("url") {
+                missing.push("pull_request.html_url in the event file");
+            }
+        }
+        crate::git::Ci::GitLab => {
+            if lacks("number") {
+                missing.push("CI_MERGE_REQUEST_IID");
+            }
+            if lacks("url") {
+                missing.push("CI_PROJECT_URL");
+            }
+        }
+        crate::git::Ci::Azure => {
+            if lacks("number") {
+                missing.push(
+                    "SYSTEM_PULLREQUEST_PULLREQUESTNUMBER or SYSTEM_PULLREQUEST_PULLREQUESTID",
+                );
+            }
+            if lacks("url") {
+                missing.push(
+                    "SYSTEM_COLLECTIONURI, SYSTEM_TEAMPROJECT, BUILD_REPOSITORY_NAME and \
+                     SYSTEM_PULLREQUEST_PULLREQUESTID (or SYSTEM_PULLREQUEST_PULLREQUESTURI)",
+                );
+            }
+        }
+        crate::git::Ci::Local => {}
+    }
+    if missing.is_empty() {
+        missing.push("a pull or merge request number of 1 or more");
+    }
+    Some(missing.join("; "))
 }
 
 /// A pull or merge request, as [`pull_request`] reads it.
@@ -1233,8 +1318,122 @@ mod tests {
 
 #[cfg(test)]
 mod pull_request_tests {
-    use super::{Json, pull_request};
+    use super::{Json, azure_url, change, pull_request, unnamed};
+    use crate::git::Ci;
     use opentide_workspace::state::inflight::Forge;
+
+    fn env_of<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        }
+    }
+
+    /// Azure defines no pull request URL: it is built from the collection,
+    /// the project and repository (escaped) and the id; a URL a pipeline
+    /// sets wins; one missing part gives none.
+    #[test]
+    fn an_azure_pull_requests_url_is_built_from_its_parts() {
+        let parts = [
+            ("SYSTEM_COLLECTIONURI", "https://dev.azure.com/org/"),
+            ("SYSTEM_TEAMPROJECT", "Detection Eng"),
+            ("BUILD_REPOSITORY_NAME", "rules"),
+            ("SYSTEM_PULLREQUEST_PULLREQUESTID", "17"),
+        ];
+        assert_eq!(
+            azure_url(&env_of(&parts)),
+            Json::Str(
+                "https://dev.azure.com/org/Detection%20Eng/_git/rules/pullrequest/17".to_owned()
+            )
+        );
+        let mut set = parts.to_vec();
+        set.push((
+            "SYSTEM_PULLREQUEST_PULLREQUESTURI",
+            "https://example.test/pr/17",
+        ));
+        assert_eq!(
+            azure_url(&env_of(&set)),
+            Json::Str("https://example.test/pr/17".to_owned())
+        );
+        for skipped in 0..parts.len() {
+            let mut some = parts.to_vec();
+            some.remove(skipped);
+            assert_eq!(azure_url(&env_of(&some)), Json::Null, "{skipped}");
+        }
+    }
+
+    /// A pull or merge request run whose metadata names no change says which
+    /// values its CI platform did not give; one that names it, or a local
+    /// run, says nothing.
+    #[test]
+    fn metadata_that_names_no_change_says_what_is_missing() {
+        let at = "2026-12-22T10:00:00+00:00";
+        let gitlab = |pairs: &[(&str, &str)]| {
+            let meta = change(&env_of(pairs), Ci::GitLab, "", None, at);
+            unnamed(&meta, Ci::GitLab, false)
+        };
+        assert_eq!(
+            gitlab(&[("CI_MERGE_REQUEST_IID", "4")]).as_deref(),
+            Some("CI_PROJECT_URL")
+        );
+        assert_eq!(
+            gitlab(&[("CI_PROJECT_URL", "https://gitlab.test/g/p")]).as_deref(),
+            Some("CI_MERGE_REQUEST_IID; CI_PROJECT_URL")
+        );
+        assert_eq!(
+            gitlab(&[
+                ("CI_MERGE_REQUEST_IID", "4"),
+                ("CI_PROJECT_URL", "https://gitlab.test/g/p")
+            ]),
+            None
+        );
+        let github = |event: Option<&str>| {
+            let meta = change(&env_of(&[]), Ci::GitHub, "", event, at);
+            unnamed(&meta, Ci::GitHub, event.is_some())
+        };
+        assert!(github(None).unwrap().contains("GITHUB_EVENT_PATH"));
+        assert_eq!(
+            github(Some(r#"{"pull_request": {"number": 3}}"#)).as_deref(),
+            Some("pull_request.html_url in the event file")
+        );
+        assert_eq!(
+            github(Some(
+                r#"{"pull_request": {"number": 3, "html_url": "https://g.test/3"}}"#
+            )),
+            None
+        );
+        let azure = change(
+            &env_of(&[("SYSTEM_PULLREQUEST_PULLREQUESTID", "5")]),
+            Ci::Azure,
+            "",
+            None,
+            at,
+        );
+        assert!(
+            unnamed(&azure, Ci::Azure, false)
+                .unwrap()
+                .starts_with("SYSTEM_COLLECTIONURI")
+        );
+        let local = change(&env_of(&[]), Ci::Local, "", None, at);
+        assert_eq!(unnamed(&local, Ci::Local, false), None);
+        // A number that is not one: named as such.
+        let zero = change(
+            &env_of(&[
+                ("CI_MERGE_REQUEST_IID", "0"),
+                ("CI_PROJECT_URL", "https://gitlab.test/g/p"),
+            ]),
+            Ci::GitLab,
+            "",
+            None,
+            at,
+        );
+        assert_eq!(
+            unnamed(&zero, Ci::GitLab, false).as_deref(),
+            Some("a pull or merge request number of 1 or more")
+        );
+    }
 
     fn meta(platform: &str, number: Json, url: Json) -> Json {
         let mut object = crate::json::Object::new();

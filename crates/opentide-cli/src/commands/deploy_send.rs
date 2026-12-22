@@ -614,6 +614,27 @@ pub(crate) fn kept_delete(
     })
 }
 
+/// Warns, once a run, when a pull or merge request run's CI metadata does
+/// not name its change: the run writes no inflight id record, and says which
+/// values the CI platform did not give rather than fall back in silence.
+fn warn_unnamed_change(env: &Env) {
+    use opentide_compile::generate::inflight;
+    let text = |name: &str| env.get(name).map(str::to_owned);
+    let ci = opentide_compile::git::ci(&text);
+    let event = env
+        .get("GITHUB_EVENT_PATH")
+        .filter(|path| !path.is_empty())
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    let meta = inflight::change(&text, ci, "", event.as_deref(), "");
+    if let Some(missing) = inflight::unnamed(&meta, ci, event.is_some()) {
+        tracing::warn!(
+            "this pull or merge request run's CI metadata names no change, so no inflight id \
+             record is written and its bindings go to the shard on the runner, which nothing \
+             commits: missing {missing}"
+        );
+    }
+}
+
 /// Whether the run (*runs*, *persist*, *env* as [`kept_delete`] reads them)
 /// records its bindings in the inflight id record and reads it after the
 /// shard ([`opentide_compile::state_plan::Settings::records_inflight`]).
@@ -796,6 +817,9 @@ fn deploy(
         args.persist_state_externally,
         cx.env,
     );
+    if records {
+        warn_unnamed_change(cx.env);
+    }
     let mut changes = plan_changes(workspace, &owned, &deployment, &targets, &adopts, records);
     changes.extend(
         found
@@ -833,6 +857,7 @@ fn deploy(
         changes.iter().map(plan::Change::to_json).collect(),
         workspace,
         &owned.config,
+        records,
     );
     // A definition's change is its own row (falco-1.0, "Plan, dry run, and
     // `--json`"): the plan's keys, and what it is.
@@ -1637,6 +1662,13 @@ impl<'c> Sender<'_, 'c> {
             "{}",
             error.code
         );
+    }
+
+    /// Whether this run reads and writes the inflight id record: a pull or
+    /// merge request run that does not persist state. Every binding it
+    /// reads is the one it sees ([`opentide_workspace::state::inflight::seen_id`]).
+    fn records(&self) -> bool {
+        self.with_planning(|planning| planning.records_inflight())
     }
 
     /// *then* on what planning reads of the run

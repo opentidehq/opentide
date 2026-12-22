@@ -1207,6 +1207,59 @@ fn read_platforms(
     Ok(platforms)
 }
 
+/// The id a run sees for the rule *uuid* on *platform* and *tenant*
+/// (deployment-state "Who writes it and who reads it"): the shard's binding,
+/// else, when the run *records* (a pull or merge request run that does not
+/// persist state), the inflight id record's. Every reader of a binding goes
+/// through here (or [`seen_sysdig`]), so none plans from the shard alone what
+/// the record binds.
+///
+/// # Errors
+///
+/// The shard does not read, or the run records and the record does not
+/// read: a run that records loads it first, so an unreadable record refuses
+/// the rule even where the shard binds it.
+pub fn seen_id(
+    fs: &dyn FileSystem,
+    workspace: &Path,
+    uuid: &str,
+    platform: &str,
+    tenant: &str,
+    records: bool,
+) -> Result<Option<String>, StateError> {
+    let record = records
+        .then(|| DeploymentRecord::load(fs, workspace, uuid))
+        .transpose()?;
+    let shard = Shard::load(fs, workspace, uuid)?;
+    Ok(shard
+        .get(platform, tenant)
+        .or_else(|| record.as_ref()?.get(platform, tenant))
+        .map(str::to_owned))
+}
+
+/// [`seen_id`] for Sysdig: the whole binding the run sees on *tenant*, the
+/// id with what it records (name, policies, a pending replacement).
+///
+/// # Errors
+///
+/// As [`seen_id`].
+pub fn seen_sysdig(
+    fs: &dyn FileSystem,
+    workspace: &Path,
+    uuid: &str,
+    tenant: &str,
+    records: bool,
+) -> Result<Option<SysdigBinding>, StateError> {
+    let record = records
+        .then(|| DeploymentRecord::load(fs, workspace, uuid))
+        .transpose()?;
+    let shard = Shard::load(fs, workspace, uuid)?;
+    if shard.get(sysdig::PLATFORM, tenant).is_some() {
+        return Ok(shard.sysdig_binding(tenant));
+    }
+    Ok(record.and_then(|record| record.sysdig_binding(tenant)))
+}
+
 /// Who binds an id in the inflight id records ([`record_bindings`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordOwner {

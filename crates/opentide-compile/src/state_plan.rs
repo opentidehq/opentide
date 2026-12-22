@@ -293,6 +293,12 @@ impl Settings<'_> {
         release_tenant: bool,
         strategy: StatusStrategy,
     ) -> Result<Planning, StateError> {
+        // A run that records reads the record first: one that does not read
+        // refuses the rule even where the shard binds it (row 2).
+        let record = self
+            .records_inflight()
+            .then(|| DeploymentRecord::load(fs, self.root, uuid))
+            .transpose()?;
         let shard = Shard::load(fs, self.root, uuid)?;
         if let Some(id) = shard.get(platform, tenant) {
             // Row 3c: on a tenant production deploys (it accepts RELEASE),
@@ -318,8 +324,9 @@ impl Settings<'_> {
         // shard: the binding an earlier run of a change made (this one's or
         // another's) is updated, or deleted, through it. Deleting it is not
         // row 3c: the shard keeps no binding there.
-        if self.records_inflight()
-            && let Some(id) = DeploymentRecord::load(fs, self.root, uuid)?.get(platform, tenant)
+        if let Some(id) = record
+            .as_ref()
+            .and_then(|record| record.get(platform, tenant))
         {
             return Ok(Planning {
                 action: if strategy == StatusStrategy::Deletion {
@@ -835,6 +842,40 @@ mod tests {
                 );
                 planning.persist = true;
                 assert!(!planning.records_inflight(), "{place} {runs:?}");
+            }
+        }
+    }
+
+    /// A pull request run reads the record before the shard: one that does
+    /// not read refuses the rule even where the shard binds it. A push or
+    /// local run does not read it, and plans by the shard.
+    #[test]
+    fn an_unreadable_record_refuses_a_pull_request_run_whatever_the_shard_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+        shard
+            .set("sentinel_one", "lab", &ExternalId::Int(7))
+            .unwrap();
+        shard.save(&OsFs).unwrap();
+        let records = opentide_workspace::state::inflight::record_dir(dir.path());
+        std::fs::create_dir_all(&records).unwrap();
+        std::fs::write(records.join(format!("{UUID}.json")), "{ not json").unwrap();
+        for (place, env) in runs_in() {
+            let planning = settings(dir.path(), &ALL, env);
+            let plan = planning
+                .plan(
+                    &OsFs,
+                    UUID,
+                    "sentinel_one",
+                    "lab",
+                    false,
+                    StatusStrategy::Preview,
+                )
+                .map(|planning| planning.action);
+            if place == "pull request" {
+                assert!(plan.is_err(), "{place}: {plan:?}");
+            } else {
+                assert_eq!(plan.unwrap(), Planned::Update("7".to_owned()), "{place}");
             }
         }
     }
