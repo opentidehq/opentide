@@ -977,7 +977,7 @@ pub fn word_tables(text: &str) -> (Vec<bool>, Vec<bool>) {
                 }
             }
         }
-        let word = if lead < 0x80 {
+        let word = if w == 1 {
             matches!(lead, 0x30..=0x39 | 0x41..=0x5a | 0x61..=0x7a | 0x5f | 0x2d)
         } else {
             alphanumeric_at(text, at)
