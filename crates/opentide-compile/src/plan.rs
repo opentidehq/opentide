@@ -1924,6 +1924,27 @@ pub fn action(
     .name()
 }
 
+/// Whether the rule of *block* is addressed by its uuid on *platform*, though
+/// the platform keeps ids: a HarfangLab Sigma rule (harfanglab-1.0 1.18), which
+/// keeps no deployment state and never adopts; a YARA file's id is the tenant's.
+/// The `sigma` key decides first, as the block's kind does.
+#[must_use]
+pub fn keeps_no_id(platform: &str, block: Option<&Json>) -> bool {
+    let has = |kind: &str| {
+        block
+            .and_then(|block| block.get(kind))
+            .is_some_and(|value| !value.is_null())
+    };
+    platform == crate::harfanglab::PLATFORM && (has("sigma") || !has("yara"))
+}
+
+/// [`action`] for a rule [`keeps_no_id`] says is addressed by its uuid:
+/// `upsert`, `disable` or `delete`.
+#[must_use]
+pub fn action_by_uuid(statuses: &Statuses, has_tenant: bool, status: &str) -> &'static str {
+    action_of(statuses.strategy(status).ok(), false, has_tenant, false).name()
+}
+
 /// What a change does on a platform.
 #[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

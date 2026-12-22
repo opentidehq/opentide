@@ -93,6 +93,7 @@ fn compiled(platform: &str) -> Json {
 fn request(platform: &str, rule_id: &str) -> AuditRequest {
     let body = compiled(platform);
     AuditRequest {
+        uuid: None,
         rule_id: rule_id.into(),
         expect: Expect::Present,
         disabled: false,

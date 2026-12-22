@@ -1341,6 +1341,7 @@ fn audit_fixture(
     use opentide_connectors::connector::AuditRequest;
     let tenant = fixture_tenant(calls);
     let request = AuditRequest {
+        uuid: None,
         rule_id: "00000000-0000-4000-8003-0000000000D0".into(),
         expect,
         disabled,

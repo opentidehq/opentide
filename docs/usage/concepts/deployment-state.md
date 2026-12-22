@@ -1,12 +1,12 @@
 ---
 title: Deployment state
-description: Where opentide keeps the vendor rule ids that SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog, and platform plugins, assign, and why the files must be committed.
+description: Where opentide keeps the vendor rule ids that SentinelOne, CrowdStrike, HarfangLab, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog, and platform plugins, assign, and why the files must be committed.
 ---
 
 # Deployment state
 
-SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog give every rule
-opentide creates an id of their own, and so do platform plugins. The next deploy has to update or delete the
+SentinelOne, CrowdStrike, HarfangLab, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog give every rule
+opentide creates an id of their own (HarfangLab only for a YARA file), and so do platform plugins. The next deploy has to update or delete the
 remote rule by that id. opentide keeps it in a per-rule JSON file under
 `.opentide/states/`, not in the rule YAML.
 
@@ -30,9 +30,9 @@ directory: change that line before you deploy (see [0.15.0](../releases.md#0150-
 
 `<uuid>` is the rule's `metadata.uuid` in lowercase canonical form, and the
 file's `object_uuid` is exactly that string. A rule that has never been
-deployed to one of the eight platforms that keep ids (SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog), or to a [platform plugin](../../sdk/platforms.md#platform-plugins)'s
-platform, has no file. Sentinel, Splunk, HarfangLab, Carbon Black Cloud and
-Elastic address rules by `metadata.uuid` or by title and never get one, and
+deployed to one of the nine platforms that keep ids (SentinelOne, CrowdStrike, HarfangLab, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog), or to a [platform plugin](../../sdk/platforms.md#platform-plugins)'s
+platform, has no file. Sentinel, Splunk, Carbon Black Cloud,
+Elastic and HarfangLab for its Sigma rules address rules by `metadata.uuid` or by title and never get one, and
 Microsoft Defender by `opentide-<uuid>`, an id derived from it. Splunk
 names a saved search after the rule's `name` and keeps no state for it: the
 last line of the saved search's description, `opentide rule <uuid>`, names the
@@ -181,7 +181,7 @@ the pull-request staging job (`opentide deploy --strategy PREVIEW`), would
 leave the id of a rule it creates on a runner that is thrown away, and the
 next run would create the rule again. In CI, a run other than
 `--strategy RELEASE` on a push therefore refuses to create a rule that has
-no shard entry on any of the eight platforms above, with
+no shard entry on any of the nine platforms above, with
 `deployment_state_unpersisted` and before any vendor call. The run exits `1`.
 
 - Updates, disablements and deletions of a rule that already has a shard

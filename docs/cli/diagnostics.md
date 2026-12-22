@@ -384,8 +384,11 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_version_unsupported`](#graylog_version_unsupported) | A Graylog tenant runs a version opentide does not deploy to. |
 | [`graylog_version_vulnerable`](#graylog_version_vulnerable) | A Graylog tenant runs a version affected by the access-token revocation flaw. |
 | [`harfanglab_block_not_stable`](#harfanglab_block_not_stable) | A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts. |
+| [`harfanglab_rule_adopted`](#harfanglab_rule_adopted) | A HarfangLab YARA file that carries the rule's marker was found and adopted: its id is recorded. |
+| [`harfanglab_rule_duplicated`](#harfanglab_rule_duplicated) | Several HarfangLab YARA files carry the rule's marker, so deploy cannot tell which one is the rule. |
 | [`harfanglab_rule_kind`](#harfanglab_rule_kind) | A HarfangLab block sets both sigma and yara; a block is one kind. |
 | [`harfanglab_rule_leftover`](#harfanglab_rule_leftover) | A HarfangLab tenant still holds a Sigma rule under the uuid of a YARA rule that opentide deploys there: a change of kind left the old rule live. |
+| [`harfanglab_rule_lookup_failed`](#harfanglab_rule_lookup_failed) | What the tenant holds of the rule's YARA file is not known, so nothing was written. |
 | [`harfanglab_rule_name_duplicate`](#harfanglab_rule_name_duplicate) | Two HarfangLab rules of one kind share a `name`. |
 | [`harfanglab_sigma_empty`](#harfanglab_sigma_empty) | A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out. |
 | [`harfanglab_sigma_group_mixed`](#harfanglab_sigma_group_mixed) | A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does. |
@@ -7403,6 +7406,40 @@ configurations:
     maturity: Stable
 ```
 
+## harfanglab_rule_adopted
+
+A HarfangLab YARA file that carries the rule's marker was found and adopted: its id is recorded.
+
+Severity: warning. Logged by `opentide deploy` on a `harfanglab` block with a `yara` rule (harfanglab-1.0). HarfangLab gives a YARA file its own id and ignores the one sent, so `.opentide/states/deployment/` records the id of each file. For a rule with none for the tenant, or whose recorded file is gone, deploy lists the tenant's YARA files (every page, once per tenant per run) and looks for the meta `id = "<uuid>"` of a rule in their `content`, among the files of the tenant's YARA source (`yara_source_id`, else `source_id`). A file whose id is bound to another rule never counts. Exactly one file carried it, so deploy updated it (or disabled or deleted it, as the status says) instead of creating another.
+
+A Sigma rule is addressed by its uuid and never adopted.
+
+### Example
+
+```text illustrative
+harfanglab_rule_adopted: rule_id 42
+```
+
+### How to fix
+
+Nothing to fix. Commit the updated deployment state where the run keeps it.
+
+## harfanglab_rule_duplicated
+
+Several HarfangLab YARA files carry the rule's marker, so deploy cannot tell which one is the rule.
+
+Severity: error. Reported by `opentide deploy` on a `harfanglab` block with a `yara` rule (harfanglab-1.0). Deploy looked the rule's file up by its meta `id = "<uuid>"` (a rule with no recorded id, or a recorded file that is gone) and more than one file of the tenant's YARA source held it. Nothing was written; the error's `ids` field lists them.
+
+### Example
+
+```text illustrative
+harfanglab_rule_duplicated: 2 HarfangLab rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000061: 41, 42. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In the HarfangLab console, delete every YARA file the message names but one, or all of them, and deploy again.
+
 ## harfanglab_rule_kind
 
 A HarfangLab block sets both sigma and yara; a block is one kind.
@@ -7434,6 +7471,28 @@ harfanglab_rule_leftover: HarfangLab tenant soc still holds the Sigma rule 00000
 ### How to fix
 
 If the YARA rule replaces the Sigma rule, delete the Sigma rule of that uuid in the HarfangLab console (Threat Intelligence, Sigma rules). If both should run, give them separate Tide rules: one uuid deploys one kind.
+
+## harfanglab_rule_lookup_failed
+
+What the tenant holds of the rule's YARA file is not known, so nothing was written.
+
+Severity: error. Reported by `opentide deploy` on a `harfanglab` block with a `yara` rule (harfanglab-1.0). One of:
+
+- The list of YARA files is not complete: a page failed or did not read, a file has no `id`, `content` or `source_id` member, fewer files were read than the list's `count`, or it passed 1000 pages. Deploy never creates a file it could not look up.
+- The recorded file answered `404`, but the tenant still lists it, in another source for instance. A `404` alone does not prove a file is gone: the recorded id is kept.
+- The tenant has no YARA source (`yara_source_id`, else `source_id`): nothing is looked up or proven gone, and no YARA file is deleted there.
+
+A refused token stops the tenant instead.
+
+### Example
+
+```text illustrative
+harfanglab_rule_lookup_failed: YARA file 42 answered 404, but the tenant lists it in source 7: check `yara_source_id`. Nothing was written and the recorded id is kept.
+```
+
+### How to fix
+
+Set the tenant's `yara_source_id` to the source that holds its YARA files, or run the deploy again if the list failed. Check that the API token may read `/api/data/threat_intelligence/YaraFile/`.
 
 ## harfanglab_rule_name_duplicate
 

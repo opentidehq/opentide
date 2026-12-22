@@ -2,9 +2,9 @@
 //! sends, and the telemetry searches `opentide query` runs.
 //!
 //! Every request carries the `Token` header. A Sigma rule is put by the
-//! rule's UUID and created with `POST` when the tenant answers 404, and so
-//! is a YARA file, whose created body carries the UUID as its `id`; a delete
-//! goes to the endpoint of the rule's kind, by the same UUID ([`Client`]).
+//! rule's UUID and created with `POST` when the tenant answers 404; a YARA
+//! file is addressed by the id the tenant gave it, and found by its marker
+//! ([`yara`]); a delete goes to the endpoint of the rule's kind ([`Client`]).
 //! Each rule's kind picks its endpoint: every tenant takes Sigma rules and
 //! YARA files (platform-harfanglab 1.6). A query reads one telemetry source filtered by
 //! `field=value` words ([`parse_telemetry_query`]). HarfangLab has no live
@@ -13,7 +13,7 @@
 //! `--rule`).
 //!
 //! The rule bodies are `opentide-compile`'s (`harfanglab::compile`), as
-//! bytes. HarfangLab keeps no deployment state: a rule is known by its UUID.
+//! bytes. Deployment state holds a YARA file's id; a Sigma rule keeps none.
 //!
 //! [`unchanged`] says whether the rule a tenant holds (a `GET` at [`rule_path`]) is the one a deploy
 //! would write: the function a drift check calls. The deploy reads one thing: after a YARA
@@ -24,6 +24,7 @@
 //! the dry run's body to the kind and the compiled rule `unchanged` takes.
 
 pub mod compare;
+pub mod yara;
 
 use compare::Compared;
 
@@ -723,31 +724,19 @@ impl<'a> Client<'a> {
         ))
     }
 
-    /// Puts the Sigma rule *rule_id* (the rule's UUID) from its compiled
-    /// *body*, and creates it with `POST` when the tenant answers 404.
+    /// Puts the Sigma rule *rule_id* (the rule's UUID) from its compiled *body* at its own
+    /// address, and creates it with `POST` to the Sigma endpoint when the tenant answers 404.
+    /// The rule is deployed only when the answer says the tenant stored it ([`settle`] of
+    /// [`status_entry`], for the `PUT` and the `POST` alike): a `200` whose `status[0]` says
+    /// `false` is the tenant's refusal, with its text (#4193). A YARA file is not addressed by
+    /// uuid ([`yara`]).
     pub async fn put_sigma_rule(&self, rule_id: &str, body: &[u8]) -> Result<(), ConnectorError> {
-        self.put_rule(Kind::Sigma, rule_id, body).await
-    }
-
-    /// Puts the YARA file *rule_id* (the rule's UUID, also the `id` of *body*)
-    /// from its compiled *body*, and creates it with `POST` when the tenant
-    /// answers 404: the file is then held under the id a delete addresses.
-    pub async fn put_yara_rule(&self, rule_id: &str, body: &[u8]) -> Result<(), ConnectorError> {
-        self.put_rule(Kind::Yara, rule_id, body).await
-    }
-
-    /// Puts the rule *rule_id* of *kind* at its own address, and creates it
-    /// with `POST` to the kind's endpoint when the tenant answers 404. The rule is deployed
-    /// only when the answer says the tenant stored it ([`settle`] of [`status_entry`], for the
-    /// `PUT` and the `POST` alike): a `200` whose `status[0]` says `false` is the tenant's
-    /// refusal, with its text (#4193).
-    async fn put_rule(&self, kind: Kind, rule_id: &str, body: &[u8]) -> Result<(), ConnectorError> {
-        let endpoint = self.endpoint(kind)?;
+        let endpoint = self.endpoint(Kind::Sigma)?;
         let put = self
             .send(
                 self.request(
                     crate::transport::Method::PUT,
-                    &self.rule_url(kind, rule_id)?,
+                    &self.rule_url(Kind::Sigma, rule_id)?,
                 )?
                 .body(body.to_vec()),
             )
@@ -762,18 +751,18 @@ impl<'a> Client<'a> {
             put
         };
         let settled = settle(answer.status, status_entry(&answer));
-        let what = if kind == Kind::Sigma {
-            "the Sigma rule"
-        } else {
-            "the YARA file"
-        };
+        self.stored(&answer, "the Sigma rule", settled)
+    }
+
+    /// `Ok` when a write's *answer* says the tenant stored *what* (*settled*).
+    fn stored(&self, answer: &Answer, what: &str, settled: Settled) -> Result<(), ConnectorError> {
         match settled {
             Settled::Stored(_) => Ok(()),
             // A refusal of the transport's own (a 401, a 403, a 400) is told as such.
             Settled::Refused(_) if !matches!(answer.status, 200 | 201) => {
-                Err(self.http_error(&answer, &format!("Could not create or update {what}")))
+                Err(self.http_error(answer, &format!("Could not create or update {what}")))
             }
-            Settled::Refused(text) => Err(self.not_stored(&answer, what, text)),
+            Settled::Refused(text) => Err(self.not_stored(answer, what, text)),
         }
     }
 
@@ -1223,7 +1212,10 @@ pub fn sources_detail() -> String {
 /// The platform: a deployer of Sigma rules and YARA files, each to the
 /// endpoint of its own kind, and the telemetry runner. No live validator.
 #[derive(Debug, Default)]
-pub struct HarfangLab;
+pub struct HarfangLab {
+    /// The YARA listing of each tenant one drift run reads ([`yara::Listings`]).
+    listings: yara::Listings,
+}
 
 impl Prober for HarfangLab {
     /// Resolves the console's `url` and `api_token` as a deploy does, then reads one Sigma rule
@@ -1277,12 +1269,24 @@ impl Deployer for HarfangLab {
         crate::connector::opening(async move { resolve(cx) })
     }
 
-    /// Puts a Sigma rule or a YARA file by its UUID (creating it on a 404), by
-    /// the kind *request*'s body names; a delete removes it from that kind's
-    /// endpoint. *request*'s `rule_id` is the rule's UUID, its body
+    /// A run's state for the tenant: its YARA listing, empty until a rule needs it
+    /// ([`yara::tenant_state`]).
+    fn begin<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<crate::connector::TenantState, crate::connector::DeployError>> {
+        Box::pin(async move { self.open(cx).await.map(|()| yara::tenant_state()) })
+    }
+
+    /// By the kind *request*'s body names, its body
     /// `{"kind": "Sigma" | "YARA", "rule": <the compiled rule>}`
     /// (`opentide_compile::harfanglab::request_body`; a delete's names the
-    /// kind alone). Nothing is kept in deployment state.
+    /// kind alone).
+    ///
+    /// A Sigma rule is addressed by its UUID (`rule_id`): put, created on a 404, or deleted.
+    /// Nothing is kept in deployment state. A YARA file is addressed by the id the tenant gave
+    /// it, and found by its marker when the request has none ([`DeployRequest::adopt`]) or the
+    /// recorded one is gone ([`yara`]).
     ///
     /// After a YARA write that is not a delete, one read of the Sigma rule of the same uuid
     /// ([`Client::leftover_sigma_rule`]): a change of kind leaves the Sigma rule live, so the
@@ -1296,15 +1300,27 @@ impl Deployer for HarfangLab {
         Box::pin(async move {
             let client = Client::new(cx);
             let (kind, rule) = read_request(request)?;
+            if kind == Kind::Yara {
+                let mut done = yara::deploy(cx, request, &rule).await?;
+                // A disable with no file to write to sent nothing ([`yara`]).
+                let written = request.operation != Operation::Delete
+                    && !done
+                        .warnings
+                        .iter()
+                        .any(|warning| warning.code == crate::deploy::adopt::MISSING);
+                if written {
+                    let uuid = request.uuid.as_deref().unwrap_or(&request.rule_id);
+                    leftover_sigma(cx, uuid, &mut done).await;
+                }
+                return Ok(done);
+            }
             // A delete of a rule the tenant does not hold deleted nothing:
             // the sender skips it ([`RULE_GONE`]), it is not a delete.
             let mut gone = false;
-            match (request.operation, kind) {
-                (Operation::Delete, kind) => {
-                    gone = !client.delete_rule(kind, &request.rule_id).await?;
-                }
-                (_, Kind::Sigma) => client.put_sigma_rule(&request.rule_id, &rule).await?,
-                (_, Kind::Yara) => client.put_yara_rule(&request.rule_id, &rule).await?,
+            if request.operation == Operation::Delete {
+                gone = !client.delete_rule(kind, &request.rule_id).await?;
+            } else {
+                client.put_sigma_rule(&request.rule_id, &rule).await?;
             }
             let mut events = Vec::new();
             if gone {
@@ -1312,25 +1328,7 @@ impl Deployer for HarfangLab {
                     crate::connector::RULE_GONE,
                 ));
             }
-            let mut warnings = Vec::new();
-            if kind == Kind::Yara && request.operation != Operation::Delete {
-                match client.leftover_sigma_rule(&request.rule_id).await {
-                    Some(Leftover::Owned) => warnings.push(crate::connector::DeployWarning::new(
-                        RULE_LEFTOVER,
-                        format!(
-                            "HarfangLab tenant {} still holds the Sigma rule {}, of this YARA \
-                             rule's uuid: a change of kind leaves the old rule live. Delete it on \
-                             the tenant if the YARA file replaces it; opentide never deletes it",
-                            cx.tenant.label.tenant, request.rule_id
-                        ),
-                    )),
-                    Some(Leftover::Foreign) => events.push(
-                        crate::connector::DeployEvent::new(RULE_LEFTOVER)
-                            .with_field("sigma_rule", request.rule_id.clone()),
-                    ),
-                    None => {}
-                }
-            }
+            let warnings = Vec::new();
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
@@ -1340,6 +1338,26 @@ impl Deployer for HarfangLab {
                 warnings,
             })
         })
+    }
+}
+
+/// Adds to *done* what one read of the Sigma rule of *uuid* says after a YARA write
+/// ([`Client::leftover_sigma_rule`], harfanglab-1.0 1.20).
+async fn leftover_sigma(cx: TenantContext<'_>, uuid: &str, done: &mut DeployOutcome) {
+    match Client::new(cx).leftover_sigma_rule(uuid).await {
+        Some(Leftover::Owned) => done.warnings.push(crate::connector::DeployWarning::new(
+            RULE_LEFTOVER,
+            format!(
+                "HarfangLab tenant {} still holds the Sigma rule {uuid}, of this YARA rule's \
+                 uuid: a change of kind leaves the old rule live. Delete it on the tenant if the \
+                 YARA file replaces it; opentide never deletes it",
+                cx.tenant.label.tenant
+            ),
+        )),
+        Some(Leftover::Foreign) => done
+            .events
+            .push(crate::connector::DeployEvent::new(RULE_LEFTOVER).with_field("sigma_rule", uuid)),
+        None => {}
     }
 }
 
@@ -1419,12 +1437,92 @@ impl Platform for HarfangLab {
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
     }
+
+    /// Its YARA files are found by their marker ([`yara`]); a Sigma rule's request never adopts.
+    fn adopts_by_marker(&self) -> bool {
+        true
+    }
+}
+
+impl HarfangLab {
+    /// A YARA file read back (harfanglab-1.0, "Drift read-back"): at the id deployment state
+    /// records, or, with none (`rule_id` is the rule's uuid, which the tenant never keeps as a
+    /// file's id) or with a recorded id the tenant answers `404` for and lists in no source, at
+    /// the one file the lookup by marker finds. No file found is `missing`, or `in_sync` for a
+    /// rule expected disabled or removed; several, or a listing that is not complete, are
+    /// `unreadable` with the code as reason, and so is a recorded id answered `404` that the
+    /// listing still holds. Drift writes nothing and records no id.
+    async fn audit_yara(
+        &self,
+        cx: TenantContext<'_>,
+        request: &crate::connector::AuditRequest,
+    ) -> Result<crate::connector::Audit, crate::connector::AuditError> {
+        use crate::connector::{Audit, AuditError, AuditFailure, AuditState, Expect};
+        let client = Client::new(cx);
+        let read = |answer: &Answer| match answer.status {
+            200 => held_rule(answer)
+                .map(Some)
+                .ok_or(AuditError::new(AuditFailure::Unreadable)),
+            404 if is_rule_not_found(answer) => Ok(None),
+            404 => Err(AuditError::with_status(AuditFailure::Route, 404)),
+            status => Err(AuditError::answered(status)),
+        };
+        let uuid = request.uuid.as_deref();
+        let cache = self.listings.of(&cx.tenant.label.tenant);
+        let source = yara::drift_source(cx)?;
+        if uuid != Some(request.rule_id.as_str()) {
+            let answer = client.read_rule(Kind::Yara, &request.rule_id).await?;
+            if let Some(held) = read(&answer)? {
+                return Ok(audit_held(request, Some(&held)));
+            }
+            yara::drift_gone(client, &cache, source.as_deref(), &request.rule_id).await?;
+        }
+        let Some(uuid) = uuid else {
+            return Err(AuditError::coded(yara::RULE_LOOKUP_FAILED));
+        };
+        match yara::drift_find(client, &cache, source.as_deref(), uuid).await? {
+            yara::Found::Nothing if request.expect == Expect::Present && request.disabled => {
+                Ok(Audit {
+                    found: None,
+                    state: AuditState::InSync,
+                    differences: Vec::new(),
+                    held: None,
+                })
+            }
+            yara::Found::Nothing => Ok(audit_held(request, None)),
+            yara::Found::One(id) => {
+                let answer = client.read_rule(Kind::Yara, &id).await?;
+                // Listed, then gone: which file holds the rule is not known.
+                let held = read(&answer)?.ok_or(AuditError::coded(yara::RULE_LOOKUP_FAILED))?;
+                Ok(Audit {
+                    found: Some(id),
+                    ..audit_held(request, Some(&held))
+                })
+            }
+        }
+    }
+}
+
+/// Whether the tenant names a YARA source: `yara_source_id`, or the deprecated `source_id`
+/// (`yara::yara_source`). A key that cannot be read counts as named: the read reports it.
+/// `opentide drift` skips a YARA rule to disable or delete with no recorded id on a tenant that
+/// names none, as deploy sends it nothing there (harfanglab-1.0, "YARA files").
+#[must_use]
+pub fn names_yara_source(cx: TenantContext<'_>) -> bool {
+    !matches!(yara::yara_source(cx), Ok(None))
 }
 
 impl crate::connector::Auditor for HarfangLab {
-    /// `GET` of the rule at its kind's endpoint by its uuid ([`rule_path`]), and the verdict of
-    /// [`unchanged`]. A `404` that names the rule (`is_rule_not_found`) is a missing rule; any
-    /// other is the route's. A `200` that is no rule (`held_rule`) is unreadable.
+    /// Forgets every tenant's YARA listing: a run never answers with an older run's.
+    fn begin_run(&self) {
+        self.listings.forget();
+    }
+
+    /// `GET` of the rule at its kind's endpoint ([`rule_path`]), and the verdict of
+    /// [`unchanged`]: a Sigma rule by its uuid, a YARA file by its recorded id or its marker
+    /// (`audit_yara`, which settles a YARA `404` by the listing). A Sigma `404` that names the
+    /// rule (`is_rule_not_found`) is a missing rule; any other is the route's. A `200` that is
+    /// no rule (`held_rule`) is unreadable.
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -1433,9 +1531,17 @@ impl crate::connector::Auditor for HarfangLab {
         Box::pin(async move {
             use crate::connector::{AuditError, AuditFailure, Expect};
             let unreadable = AuditError::new(AuditFailure::Unreadable);
-            let (kind, rule) = expectation(&request.body).ok_or(unreadable)?;
+            // A YARA deletion with no recorded id has no write (`[]`): it names no kind.
+            let (kind, rule) = match expectation(&request.body) {
+                Some(found) => found,
+                None if request.expect == Expect::Absent => (Kind::Yara, Json::Null),
+                None => return Err(unreadable),
+            };
             if request.expect == Expect::Present && rule.as_object().is_none() {
                 return Err(unreadable);
+            }
+            if kind == Kind::Yara {
+                return self.audit_yara(cx, request).await;
             }
             let answer = Client::new(cx).read_rule(kind, &request.rule_id).await?;
             let held = match answer.status {
@@ -1458,8 +1564,13 @@ impl crate::connector::Auditor for HarfangLab {
     ) -> BoxFuture<'a, Vec<&'static str>> {
         Box::pin(async move {
             match expectation(&request.body) {
-                Some((Kind::Yara, _)) if request.expect == crate::connector::Expect::Present => {
-                    match Client::new(cx).leftover_sigma_rule(&request.rule_id).await {
+                Some((Kind::Yara, rule)) if request.expect == crate::connector::Expect::Present => {
+                    // `rule_id` is the tenant's id of the file: the Sigma rule is at the uuid.
+                    let uuid = rule
+                        .get("id")
+                        .and_then(Json::as_str)
+                        .unwrap_or(&request.rule_id);
+                    match Client::new(cx).leftover_sigma_rule(uuid).await {
                         Some(Leftover::Owned) => vec![RULE_LEFTOVER],
                         _ => Vec::new(),
                     }

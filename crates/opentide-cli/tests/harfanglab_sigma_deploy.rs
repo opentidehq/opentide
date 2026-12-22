@@ -184,17 +184,18 @@ fn validate_fails_each_engine_error_and_deploy_plans_the_rules() {
             )
         })
         .collect();
-    for (platform, uuid) in [
-        ("harfanglab", SIGMA),
-        ("harfanglab", YARA),
-        ("sentinel", KQL),
+    // A YARA file with no recorded id is found by its marker, or created (#4194).
+    for (platform, uuid, action) in [
+        ("harfanglab", SIGMA, "upsert"),
+        ("harfanglab", YARA, "adopt"),
+        ("sentinel", KQL, "upsert"),
     ] {
         assert!(
-            planned.contains(&(platform, uuid, "upsert")),
+            planned.contains(&(platform, uuid, action)),
             "{platform} {uuid} is not planned: {plan}"
         );
     }
-    assert_eq!(plan["summary"]["upsert"], 3, "{plan}");
+    assert_eq!(plan["summary"]["upsert"], 2, "{plan}");
     let _ = std::fs::remove_dir_all(&ws);
 }
 
@@ -278,13 +279,13 @@ fn a_sigma_name_the_tenant_refuses_fails_the_dry_run_at_name() {
     assert!(payload["api_request"].is_null(), "{payload}");
     assert!(payload.get("bodies").is_none(), "{payload}");
     assert_eq!(plan["summary"]["fail"], 1, "{plan}");
-    assert_eq!(plan["summary"]["upsert"], 2, "{plan}");
+    assert_eq!(plan["summary"]["upsert"], 1, "{plan}");
     let _ = std::fs::remove_dir_all(&ws);
 
     // A name of exactly 100 characters, counted as characters, not bytes, is deployed.
     let ws = workspace();
     let (code, plan) = dry_run_named(&ws, &"é".repeat(100));
     assert_eq!(code, 0, "{plan}");
-    assert_eq!(plan["summary"]["upsert"], 3, "{plan}");
+    assert_eq!(plan["summary"]["upsert"], 2, "{plan}");
     let _ = std::fs::remove_dir_all(&ws);
 }

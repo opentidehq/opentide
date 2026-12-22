@@ -2676,6 +2676,7 @@ pub fn audit_held(
     use crate::connector::{Audit, AuditState, Expect};
     if request.expect == Expect::Present && request.disabled && held.is_none() {
         return Audit {
+            found: None,
             state: AuditState::InSync,
             differences: Vec::new(),
             held: None,
@@ -4031,6 +4032,7 @@ mod tests {
 
     fn request(body: &str, disabled: bool) -> crate::connector::AuditRequest {
         crate::connector::AuditRequest {
+            uuid: None,
             rule_id: "65f1c0de2a3b4c5d6e7f8091".into(),
             expect: crate::connector::Expect::Present,
             disabled,

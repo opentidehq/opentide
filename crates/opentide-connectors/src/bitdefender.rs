@@ -1395,7 +1395,10 @@ impl Bitdefender {
                         .with_field("tenant", tenant),
                 )
             };
-            let id = request.id().trim();
+            // Exactly the id passed: the caller's ownership check compared
+            // this string, so a padded or upper-case id is not trimmed or
+            // lower-cased into one it did not check (a shard's id, say).
+            let id = request.id();
             if !is_rule_id(id) {
                 return Ok(Retired::Left(format!(
                     "{:?} is not a GravityZone rule id (24 lower-case hex digits)",
@@ -1953,6 +1956,7 @@ fn audit_error(error: &CallError) -> AuditError {
         CallError::NoAnswer(error) | CallError::Unsent(error) => AuditError::of(error),
         CallError::Tenant(coded) => match coded.code {
             Some(TENANT_UNAUTHORIZED) => AuditError {
+                code: None,
                 class: AuditFailure::Authentication,
                 status: coded
                     .error
@@ -2314,6 +2318,7 @@ mod tests {
 
     fn audit_request(body: &str, expect: Expect, disabled: bool) -> AuditRequest {
         AuditRequest {
+            uuid: None,
             rule_id: "r1".into(),
             expect,
             disabled,
