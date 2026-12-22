@@ -50,6 +50,8 @@ const PUSH: &[(&str, &str)] = &[("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME"
 struct Fake {
     seen: Arc<Mutex<Vec<(String, Operation)>>>,
     calls: Arc<AtomicUsize>,
+    /// Each request's row 3c warning code ([`DeployRequest::keep_bound`]).
+    kept: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 impl Platform for Fake {
@@ -73,6 +75,12 @@ impl Deployer for Fake {
             .lock()
             .unwrap()
             .push((request.rule_id.clone(), request.operation));
+        self.kept.lock().unwrap().push(
+            request
+                .keep_bound
+                .as_ref()
+                .map(|warning| warning.code.clone()),
+        );
         let operation = request.operation;
         Box::pin(async move { Ok(DeployOutcome::new(None, operation)) })
     }
@@ -155,6 +163,7 @@ struct Outcome {
     log: String,
     seen: Vec<(String, Operation)>,
     calls: usize,
+    kept: Vec<Option<String>>,
     shard_before: String,
 }
 
@@ -220,11 +229,13 @@ impl Outcome {
 fn deploy(ws: tempfile::TempDir, place: &[(&str, &str)], args: &Args) -> Outcome {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let calls = Arc::new(AtomicUsize::new(0));
+    let kept = Arc::new(Mutex::new(Vec::new()));
     let mut registry = Registry::new();
     registry
         .register(Box::new(Fake {
             seen: Arc::clone(&seen),
             calls: Arc::clone(&calls),
+            kept: Arc::clone(&kept),
         }))
         .unwrap();
     let env = Env::from_pairs(
@@ -285,6 +296,7 @@ fn deploy(ws: tempfile::TempDir, place: &[(&str, &str)], args: &Args) -> Outcome
         log,
         seen,
         calls: calls.load(Ordering::SeqCst),
+        kept: kept.lock().unwrap().clone(),
         shard_before,
     }
 }
@@ -416,4 +428,46 @@ fn a_pull_request_that_persists_state_itself_deletes() {
     args.persist_state_externally = true;
     let run = deploy(workspace(BOTH, &removed()), PULL_REQUEST, &args);
     run.assert_deleted();
+}
+
+/// Row 3c for a request that is sent: the bound rule's update carries
+/// `keep_bound` exactly when the run may not change the binding, so a
+/// deployer that would replace the bound rule (a Sysdig rename) keeps it.
+#[test]
+fn an_update_of_a_bound_rule_carries_keep_bound_only_where_row_3c_applies() {
+    let production = || vec![("a.yaml", rule(UUID, "PRODUCTION"))];
+    let kept = Some(KEPT_CODE.to_owned());
+    for (strategies, place, strategy, expected) in [
+        // A pull request, on a tenant that accepts RELEASE or names none.
+        (BOTH, PULL_REQUEST, "RELEASE", kept.clone()),
+        ("", PULL_REQUEST, "RELEASE", kept.clone()),
+        // A PREVIEW-only tenant's binding is its own: a pull request may
+        // change it (reached by PREVIEW --wide).
+        ("strategies = [\"PREVIEW\"]", PULL_REQUEST, "PREVIEW", None),
+        // A run that persists state may change it.
+        (BOTH, PUSH, "RELEASE", None),
+        (BOTH, &[][..], "RELEASE", None),
+    ] {
+        let mut args = all(strategy);
+        args.wide = true;
+        let run = deploy(workspace(strategies, &production()), place, &args);
+        assert_eq!(
+            run.seen,
+            [(BOUND.to_owned(), Operation::Update)],
+            "{strategies} {place:?}"
+        );
+        assert_eq!(
+            run.kept,
+            std::slice::from_ref(&expected),
+            "{strategies} {place:?}"
+        );
+        assert_eq!(
+            run.text("status"),
+            Some("deployed"),
+            "{strategies} {place:?}"
+        );
+        // The plain deployer answered without the warning, and the shard
+        // still binds the rule.
+        assert!(run.shard().contains(BOUND), "{}", run.shard());
+    }
 }

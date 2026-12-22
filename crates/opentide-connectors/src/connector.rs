@@ -192,6 +192,13 @@ pub struct DeployRequest {
     /// `<platform>_rule_lookup_failed` with it rather than risk adopting a
     /// rule another rule binds ([`crate::deploy::adopt`]). `None` otherwise.
     pub bound_unknown: Option<String>,
+    /// Row 3c (deployment-state 1.22): the rule deployment state binds on
+    /// this tenant must stay as it is, because this run cannot persist state
+    /// and the tenant accepts `RELEASE`. A deployer that would delete or
+    /// replace the bound rule (a Sysdig rename) keeps it, records nothing of
+    /// the replacement, and returns this warning
+    /// (`deployment_state_shard_kept`) instead. `None` otherwise.
+    pub keep_bound: Option<DeployWarning>,
     /// What [`Deployer::begin`] returned for the tenant: a platform that
     /// read something of the tenant once (Graylog's version) uses it instead
     /// of reading it again. None when the caller did not begin the tenant.
@@ -217,6 +224,7 @@ impl DeployRequest {
             uuid: None,
             bound_elsewhere: Vec::new(),
             bound_unknown: None,
+            keep_bound: None,
             state: TenantState::none(),
         }
     }
@@ -244,6 +252,14 @@ impl DeployRequest {
     #[must_use]
     pub fn bound_unknown(mut self, why: impl Into<String>) -> Self {
         self.bound_unknown = Some(why.into());
+        self
+    }
+
+    /// The same request, its bound rule kept as it is with *warning*
+    /// ([`DeployRequest::keep_bound`]).
+    #[must_use]
+    pub fn keeping_bound(mut self, warning: DeployWarning) -> Self {
+        self.keep_bound = Some(warning);
         self
     }
 

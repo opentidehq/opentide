@@ -4,4 +4,4 @@
   - `<platform>_rule_lookup_failed`: the listing failed, stopped at its page cap, or ended short of the tenant's total. A deployment state file that cannot be read fails the lookup too
   - A recorded rule the tenant no longer holds, and that no rule on the tenant carries the marker of: an update creates it again, a delete counts as done, and a disable warns `external_id_missing`. The stale binding is forgotten
   - `opentide deploy --dry-run --json`: the plan's `summary` always has `adopt`
-  - SDK: `DeployRequest`'s `adopt`, `uuid`, `bound_elsewhere` and `bound_unknown` fields
+  - SDK: `DeployRequest`'s `adopt`, `uuid`, `bound_elsewhere`, `bound_unknown` and `keep_bound` fields (`keep_bound`: the rule deployment state binds must stay as it is in this run, row 3c)

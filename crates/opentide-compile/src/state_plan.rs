@@ -238,11 +238,12 @@ impl Settings<'_> {
         })
     }
 
-    /// [`shard_kept`](Self::shard_kept) for a retirement of *uuid* on
-    /// *tenant*, read from the shard through *fs*: the binding there, if the
-    /// shard has one and the delete must be kept.
+    /// [`shard_kept`](Self::shard_kept) for the binding of *uuid* on
+    /// *tenant*, read from the shard through *fs*: a `--prune` retirement,
+    /// or any request whose deployer could delete or replace the bound rule
+    /// (a Sysdig rename). `None` without a binding, or when it may change.
     #[must_use]
-    pub fn retirement_kept(
+    pub fn bound_kept(
         &self,
         fs: &dyn FileSystem,
         uuid: &str,

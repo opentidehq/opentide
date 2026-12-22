@@ -6,7 +6,7 @@
 
 use opentide_connectors::connector::Deployer;
 use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployRequest, Operation,
+    DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployWarning, Operation,
 };
 use opentide_connectors::deploy::driver::{
     Driven, Flow, Prepare, Prepared, TenantHost, drive_tenant_at_once,
@@ -114,6 +114,20 @@ struct Run<'r, 's, 'c, 'l, 'f, R> {
     /// The tenant's ids each rule's shard binds, by the rule's UUID, when
     /// the platform adopts: a lookup by marker never adopts another rule's.
     bound: Bound,
+    /// Whether the tenant accepts `RELEASE` (row 3c).
+    release_tenant: bool,
+}
+
+impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
+    /// Row 3c's warning for the rule *uuid*: its binding on this tenant must
+    /// stay as it is in this run (the predicate planning and `--prune` use).
+    fn keep_bound(&self, uuid: &str) -> Option<DeployWarning> {
+        self.sender
+            .with_planning(|planning| {
+                planning.bound_kept(&OsFs, uuid, self.platform, self.tenant, self.release_tenant)
+            })
+            .map(|kept| DeployWarning::new(kept.code, kept.message))
+    }
 }
 
 impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
@@ -154,6 +168,12 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
             out.verb,
         ));
         let uuid = &rule.rule().uuid;
+        // Row 3c: a binding this run may not change, whatever the request.
+        let kept = out.stored.as_ref().and(self.keep_bound(uuid));
+        let request = match kept {
+            Some(warning) => out.request.keeping_bound(warning),
+            None => out.request,
+        };
         let request = if self.adopts {
             let elsewhere = self
                 .bound
@@ -162,13 +182,13 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                 .filter(|(bound, _)| bound != uuid)
                 .map(|(_, id)| id.clone())
                 .collect();
-            let request = out.request.marked(uuid.clone(), elsewhere);
+            let request = request.marked(uuid.clone(), elsewhere);
             match &self.bound.unknown {
                 Some(why) => request.bound_unknown(why.clone()),
                 None => request,
             }
         } else {
-            out.request
+            request
         };
         Ok(Prepare::Send(Box::new(Prepared {
             request,
@@ -320,6 +340,13 @@ impl<'s, 'c> Sender<'s, 'c> {
         width: usize,
     ) -> Result<(), Raised> {
         let root = self.workspace.root().to_path_buf();
+        let release_tenant = super::retire::accepts_release(
+            opentide_compile::plan::tenants(
+                self.compile.config,
+                &opentide_schema::platforms::PlatformKey::new(platform),
+            ),
+            tenant,
+        );
         let adopts = self.adopts_by_marker(platform);
         let bound = if adopts {
             bound_on(&root, platform, tenant)
@@ -338,6 +365,7 @@ impl<'s, 'c> Sender<'s, 'c> {
             pending: std::collections::VecDeque::new(),
             adopts,
             bound,
+            release_tenant,
         };
         drive_tenant_at_once(rules, &mut run, &OsFs, &root, width)
     }
