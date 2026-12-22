@@ -502,6 +502,61 @@ fn var_or(env: Env<'_>, name: &str, fallback: Option<&Json>) -> Json {
     }
 }
 
+/// What a path segment of an Azure Repos URL escapes: controls, the space
+/// and the characters a URL path gives a meaning (`"#%/<>?\`{}`). Letters,
+/// digits, `-`, `.`, `_` and `~` stay as they are, as the web portal writes
+/// them.
+const SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'%')
+    .add(b'/')
+    .add(b'<')
+    .add(b'>')
+    .add(b'?')
+    .add(b'\\')
+    .add(b'`')
+    .add(b'{')
+    .add(b'}');
+
+/// An Azure Repos pull request's web address. Azure Pipelines defines no
+/// variable that holds it: `SYSTEM_PULLREQUEST_PULLREQUESTURI` is read when
+/// a pipeline sets it, otherwise it is built from the collection, the project,
+/// the repository and the pull request id, as the web portal forms it. Null
+/// when one of them is missing, and when the pipeline builds a repository
+/// Azure Repos does not host (`BUILD_REPOSITORY_PROVIDER` other than
+/// `TfsGit`, such as `GitHub`): the change would then be recorded under the
+/// `azure` forge with another forge's pull request, so the run names none.
+fn azure_url(env: Env<'_>) -> Json {
+    use percent_encoding::utf8_percent_encode;
+    let filled = |name: &str| env(name).filter(|value| !value.trim().is_empty());
+    if !filled("BUILD_REPOSITORY_PROVIDER")
+        .is_some_and(|provider| provider.trim().eq_ignore_ascii_case("TfsGit"))
+    {
+        return Json::Null;
+    }
+    if let Some(uri) = filled("SYSTEM_PULLREQUEST_PULLREQUESTURI") {
+        return Json::Str(uri);
+    }
+    let (Some(collection), Some(project), Some(repository), Some(id)) = (
+        filled("SYSTEM_COLLECTIONURI"),
+        filled("SYSTEM_TEAMPROJECT"),
+        filled("BUILD_REPOSITORY_NAME"),
+        filled("SYSTEM_PULLREQUEST_PULLREQUESTID"),
+    ) else {
+        return Json::Null;
+    };
+    let segment = |text: &str| utf8_percent_encode(text.trim(), SEGMENT).to_string();
+    Json::Str(format!(
+        "{}/{}/_git/{}/pullrequest/{}",
+        collection.trim().trim_end_matches('/'),
+        segment(&project),
+        segment(&repository),
+        segment(&id)
+    ))
+}
+
 /// A number when the value is all digits, else the value.
 fn number(value: Option<String>) -> Json {
     match value {
@@ -602,7 +657,7 @@ pub fn change(
                 |name: &str| Json::Str(env(name).unwrap_or_default().replace("refs/heads/", ""));
             put("platform", Json::from("azure"));
             put("number", number(number_text));
-            put("url", var(env, "SYSTEM_PULLREQUEST_PULLREQUESTURI"));
+            put("url", azure_url(env));
             put("title", var(env, "SYSTEM_PULLREQUEST_PULLREQUESTTITLE"));
             put("head_ref", branch("SYSTEM_PULLREQUEST_SOURCEBRANCH"));
             put("base_ref", branch("SYSTEM_PULLREQUEST_TARGETBRANCH"));
@@ -618,6 +673,116 @@ pub fn change(
     put("source_path", Json::from(source_path));
     put("recorded_at", Json::from(recorded_at));
     Json::Object(meta)
+}
+
+/// The pull or merge request a deploy records its bindings against, in the
+/// inflight id record (deployment-state 1.23): the forge, the number and the
+/// URL of *change* ([`change`]'s metadata). `None` when the metadata does not
+/// name one (a local run, a number or URL the CI platform did not give), and
+/// such a run writes no record.
+#[must_use]
+pub fn pull_request(change: &Json) -> Option<PullRequest> {
+    let forge =
+        opentide_workspace::state::inflight::Forge::parse(change.get("platform")?.as_str()?)?;
+    let number = match change.get("number")? {
+        Json::Int(number) => u64::try_from(*number).ok().filter(|number| *number >= 1)?,
+        _ => return None,
+    };
+    let url = change.get("url")?.as_str()?.trim();
+    (!url.is_empty()).then(|| PullRequest {
+        forge,
+        number,
+        url: url.to_owned(),
+    })
+}
+
+/// Why *change* (a pull or merge request run's [`change`] metadata, made
+/// in *ci*) names no pull or merge request, in the reader's words: the
+/// values the CI platform did not give. `None` when it names one, or the run
+/// is local. *event_read* is whether GitHub's event file could be read.
+#[must_use]
+pub fn unnamed(change: &Json, ci: crate::git::Ci, event_read: bool) -> Option<String> {
+    if ci == crate::git::Ci::Local || pull_request(change).is_some() {
+        return None;
+    }
+    let lacks = |key: &str| {
+        change.get(key).is_none_or(|value| {
+            value.as_str().is_some_and(|text| text.trim().is_empty()) || matches!(value, Json::Null)
+        })
+    };
+    let mut missing: Vec<&str> = Vec::new();
+    match ci {
+        crate::git::Ci::GitHub if !event_read => {
+            missing.push("the event file GITHUB_EVENT_PATH names (unset or unreadable)");
+        }
+        crate::git::Ci::GitHub => {
+            if lacks("number") {
+                missing.push("pull_request.number in the event file");
+            }
+            if lacks("url") {
+                missing.push("pull_request.html_url in the event file");
+            }
+        }
+        crate::git::Ci::GitLab => {
+            if lacks("number") {
+                missing.push("CI_MERGE_REQUEST_IID");
+            }
+            if lacks("url") {
+                missing.push("CI_PROJECT_URL");
+            }
+        }
+        crate::git::Ci::Azure => {
+            if lacks("number") {
+                missing.push(
+                    "SYSTEM_PULLREQUEST_PULLREQUESTNUMBER or SYSTEM_PULLREQUEST_PULLREQUESTID",
+                );
+            }
+            if lacks("url") {
+                missing.push(
+                    "BUILD_REPOSITORY_PROVIDER TfsGit (a repository Azure Repos hosts), \
+                     SYSTEM_COLLECTIONURI, SYSTEM_TEAMPROJECT, BUILD_REPOSITORY_NAME and \
+                     SYSTEM_PULLREQUEST_PULLREQUESTID (or SYSTEM_PULLREQUEST_PULLREQUESTURI)",
+                );
+            }
+        }
+        crate::git::Ci::Local => {}
+    }
+    if missing.is_empty() {
+        missing.push("a pull or merge request number of 1 or more");
+    }
+    Some(missing.join("; "))
+}
+
+/// A pull or merge request, as [`pull_request`] reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequest {
+    /// Its forge.
+    pub forge: opentide_workspace::state::inflight::Forge,
+    /// Its number, or the merge request IID.
+    pub number: u64,
+    /// Its URL.
+    pub url: String,
+}
+
+impl PullRequest {
+    /// The record's entry for a deploy of a rule at *version*
+    /// (`metadata.version`; a version below 1 is kept as `None`, which the
+    /// record refuses) made at *recorded_at*.
+    #[must_use]
+    pub fn change(
+        &self,
+        version: i64,
+        recorded_at: &str,
+    ) -> opentide_workspace::state::inflight::Change {
+        opentide_workspace::state::inflight::Change {
+            forge: self.forge,
+            number: self.number,
+            url: self.url.clone(),
+            version: u64::try_from(version).ok().filter(|version| *version >= 1),
+            recorded_at: recorded_at.to_owned(),
+            merged: false,
+        }
+    }
 }
 
 /// The shard of `object`.
@@ -1175,5 +1340,208 @@ mod tests {
             "inflight preview c.json skipped: o1: it drops the signal s1, which r1 names in \
              detection_model; the committed object is shown instead"
         );
+    }
+}
+
+#[cfg(test)]
+mod pull_request_tests {
+    use super::{Json, azure_url, change, pull_request, unnamed};
+    use crate::git::Ci;
+    use opentide_workspace::state::inflight::Forge;
+
+    fn env_of<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        }
+    }
+
+    /// Azure defines no pull request URL: it is built from the collection,
+    /// the project and repository (escaped) and the id; a URL a pipeline
+    /// sets wins; one missing part gives none.
+    #[test]
+    fn an_azure_pull_requests_url_is_built_from_its_parts() {
+        let parts = [
+            ("BUILD_REPOSITORY_PROVIDER", "TfsGit"),
+            ("SYSTEM_COLLECTIONURI", "https://dev.azure.com/org/"),
+            ("SYSTEM_TEAMPROJECT", "Detection-Eng Team"),
+            ("BUILD_REPOSITORY_NAME", "rules_v2.x~1"),
+            ("SYSTEM_PULLREQUEST_PULLREQUESTID", "17"),
+        ];
+        // A hyphen, a dot, an underscore and a tilde stay; a space does not.
+        assert_eq!(
+            azure_url(&env_of(&parts)),
+            Json::Str(
+                "https://dev.azure.com/org/Detection-Eng%20Team/_git/rules_v2.x~1/pullrequest/17"
+                    .to_owned()
+            )
+        );
+        let mut slashed = parts.to_vec();
+        slashed[3] = ("BUILD_REPOSITORY_NAME", "a/b?c#d");
+        assert_eq!(
+            azure_url(&env_of(&slashed)),
+            Json::Str(
+                "https://dev.azure.com/org/Detection-Eng%20Team/_git/a%2Fb%3Fc%23d/pullrequest/17"
+                    .to_owned()
+            )
+        );
+        let mut set = parts.to_vec();
+        set.push((
+            "SYSTEM_PULLREQUEST_PULLREQUESTURI",
+            "https://example.test/pr/17",
+        ));
+        assert_eq!(
+            azure_url(&env_of(&set)),
+            Json::Str("https://example.test/pr/17".to_owned())
+        );
+        for skipped in 0..parts.len() {
+            let mut some = parts.to_vec();
+            some.remove(skipped);
+            assert_eq!(azure_url(&env_of(&some)), Json::Null, "{skipped}");
+        }
+    }
+
+    /// A pipeline that builds a GitHub repository names no Azure pull
+    /// request, not even with a URL it sets: the change would be recorded
+    /// under the `azure` forge with GitHub's pull request. The run says why.
+    #[test]
+    fn an_azure_pipeline_on_a_github_repository_names_no_change() {
+        let github = [
+            ("BUILD_REPOSITORY_PROVIDER", "GitHub"),
+            ("SYSTEM_COLLECTIONURI", "https://dev.azure.com/org/"),
+            ("SYSTEM_TEAMPROJECT", "Detection"),
+            ("BUILD_REPOSITORY_NAME", "owner/repo"),
+            ("SYSTEM_PULLREQUEST_PULLREQUESTID", "903"),
+            ("SYSTEM_PULLREQUEST_PULLREQUESTNUMBER", "17"),
+            (
+                "SYSTEM_PULLREQUEST_PULLREQUESTURI",
+                "https://github.com/owner/repo/pull/17",
+            ),
+        ];
+        assert_eq!(azure_url(&env_of(&github)), Json::Null);
+        let described = change(&env_of(&github), Ci::Azure, "p", None, "t");
+        assert_eq!(pull_request(&described), None);
+        let why = unnamed(&described, Ci::Azure, false).unwrap_or_default();
+        assert!(why.contains("BUILD_REPOSITORY_PROVIDER TfsGit"), "{why}");
+        // The same pipeline on Azure Repos names its change.
+        let mut tfs = github.to_vec();
+        tfs[0] = ("BUILD_REPOSITORY_PROVIDER", "TfsGit");
+        assert!(pull_request(&change(&env_of(&tfs), Ci::Azure, "p", None, "t")).is_some());
+    }
+
+    /// A pull or merge request run whose metadata names no change says which
+    /// values its CI platform did not give; one that names it, or a local
+    /// run, says nothing.
+    #[test]
+    fn metadata_that_names_no_change_says_what_is_missing() {
+        let at = "2026-12-22T10:00:00+00:00";
+        let gitlab = |pairs: &[(&str, &str)]| {
+            let meta = change(&env_of(pairs), Ci::GitLab, "", None, at);
+            unnamed(&meta, Ci::GitLab, false)
+        };
+        assert_eq!(
+            gitlab(&[("CI_MERGE_REQUEST_IID", "4")]).as_deref(),
+            Some("CI_PROJECT_URL")
+        );
+        assert_eq!(
+            gitlab(&[("CI_PROJECT_URL", "https://gitlab.test/g/p")]).as_deref(),
+            Some("CI_MERGE_REQUEST_IID; CI_PROJECT_URL")
+        );
+        assert_eq!(
+            gitlab(&[
+                ("CI_MERGE_REQUEST_IID", "4"),
+                ("CI_PROJECT_URL", "https://gitlab.test/g/p")
+            ]),
+            None
+        );
+        let github = |event: Option<&str>| {
+            let meta = change(&env_of(&[]), Ci::GitHub, "", event, at);
+            unnamed(&meta, Ci::GitHub, event.is_some())
+        };
+        assert!(github(None).unwrap().contains("GITHUB_EVENT_PATH"));
+        assert_eq!(
+            github(Some(r#"{"pull_request": {"number": 3}}"#)).as_deref(),
+            Some("pull_request.html_url in the event file")
+        );
+        assert_eq!(
+            github(Some(
+                r#"{"pull_request": {"number": 3, "html_url": "https://g.test/3"}}"#
+            )),
+            None
+        );
+        let azure = change(
+            &env_of(&[("SYSTEM_PULLREQUEST_PULLREQUESTID", "5")]),
+            Ci::Azure,
+            "",
+            None,
+            at,
+        );
+        assert!(
+            unnamed(&azure, Ci::Azure, false)
+                .unwrap()
+                .starts_with("BUILD_REPOSITORY_PROVIDER TfsGit")
+        );
+        let local = change(&env_of(&[]), Ci::Local, "", None, at);
+        assert_eq!(unnamed(&local, Ci::Local, false), None);
+        // A number that is not one: named as such.
+        let zero = change(
+            &env_of(&[
+                ("CI_MERGE_REQUEST_IID", "0"),
+                ("CI_PROJECT_URL", "https://gitlab.test/g/p"),
+            ]),
+            Ci::GitLab,
+            "",
+            None,
+            at,
+        );
+        assert_eq!(
+            unnamed(&zero, Ci::GitLab, false).as_deref(),
+            Some("a pull or merge request number of 1 or more")
+        );
+    }
+
+    fn meta(platform: &str, number: Json, url: Json) -> Json {
+        let mut object = crate::json::Object::new();
+        object.insert("platform".into(), Json::from(platform));
+        object.insert("number".into(), number);
+        object.insert("url".into(), url);
+        Json::Object(object)
+    }
+
+    /// A change the CI platform named is read whole; one it did not, or
+    /// named with a number below 1 or no URL, records nowhere.
+    #[test]
+    fn a_pull_request_is_read_only_when_the_metadata_names_it_whole() {
+        let url = || Json::from("https://github.com/o/r/pull/41");
+        let pull = pull_request(&meta("github", Json::Int(41), url())).unwrap();
+        assert_eq!(
+            (pull.forge, pull.number, pull.url.as_str()),
+            (Forge::GitHub, 41, "https://github.com/o/r/pull/41")
+        );
+        assert_eq!(
+            pull_request(&meta("gitlab", Json::Int(7), url()))
+                .unwrap()
+                .forge,
+            Forge::GitLab
+        );
+        assert_eq!(
+            pull_request(&meta("azure", Json::Int(1), url()))
+                .unwrap()
+                .number,
+            1
+        );
+        assert!(pull_request(&meta("local", Json::Int(41), url())).is_none());
+        assert!(pull_request(&meta("github", Json::Null, url())).is_none());
+        assert!(pull_request(&meta("github", Json::Int(0), url())).is_none());
+        assert!(pull_request(&meta("github", Json::from("41"), url())).is_none());
+        assert!(pull_request(&meta("github", Json::Int(41), Json::Null)).is_none());
+        assert!(pull_request(&meta("github", Json::Int(41), Json::from("  "))).is_none());
+        let change = pull.change(3, "2026-12-21T10:15:00+00:00");
+        assert_eq!((change.version, change.merged), (Some(3), false));
+        assert_eq!(change.recorded_at, "2026-12-21T10:15:00+00:00");
+        assert_eq!(pull.change(0, "t").version, None);
+        assert_eq!(pull.change(1, "t").version, Some(1));
     }
 }
