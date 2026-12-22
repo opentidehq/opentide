@@ -328,6 +328,8 @@ fn harfanglab_accepts_its_version_modifier() {
         ("AgentVersion|version|lt", "3.2.1"),
         ("AgentVersion|version", "'24.12'"),
         ("AgentVersion|lte|version", "3"),
+        // A float, which is not `sigma_comparison_decimal` beside `version`.
+        ("AgentVersion|gte|version", "3.2"),
     ] {
         let source = rule(key, value);
         assert_eq!(

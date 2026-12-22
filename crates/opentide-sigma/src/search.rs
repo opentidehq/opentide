@@ -478,7 +478,8 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
                 ),
             );
         }
-        if ctx.dialect == Dialect::HarfangLab && s.ty == Type::Float {
+        // `3.2` beside `version` is a version, not a decimal.
+        if ctx.dialect == Dialect::HarfangLab && s.ty == Type::Float && !has("version") {
             comparison_decimal(mods, s, sink);
         }
         if any_of(&["contains", "startswith", "endswith", "windash"]) && s.ty.is_number() {
@@ -992,6 +993,12 @@ mod tests {
         // A decimal without a comparison is not this finding; a quoted one is a string.
         assert_eq!(decimal(Dialect::HarfangLab, "contains", "'1.5'"), []);
         assert_eq!(decimal(Dialect::HarfangLab, "gt", "'1.5'"), []);
+        // `version` compares versions: an unquoted `3.2` beside it is one (#4201).
+        assert_eq!(decimal(Dialect::HarfangLab, "gte|version", "3.2"), []);
+        assert_eq!(
+            decimal(Dialect::HarfangLab, "version|lt", "[3.2, 4.10]"),
+            []
+        );
         // The other numeric modifiers are not the issue's.
         assert_eq!(decimal(Dialect::HarfangLab, "minute", "1.5"), []);
         // PyYAML reads an exponent without a sign (`1e3`, `1.0e3`) as a string: a comparison of a

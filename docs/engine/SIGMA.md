@@ -79,7 +79,7 @@ Codes are constants in `opentide_core::codes`; `opentide explain <code>` prints 
 | `sigma_modifier_combination` | error; warning for a bare encoding and `all` on one value | `re` or `cidr` after another modifier, a flag with no `re`, `exists` with a non-boolean, a numeric or time modifier with a non-number, `fieldref` or `re` with a non-string, `base64` after a wildcard-adding modifier |
 | `sigma_invalid_regex` | error; warning for constructs outside the appendix | A `re` value RE2 refuses (under `harfanglab`: one Rust's `regex` syntax refuses; `regex-syntax` parses without compiling, so the `regex` crate's compiled-size limit is not applied); warning for an inline flag group (standard dialect only) or a lazy quantifier |
 | `sigma_invalid_cidr` | error | A `cidr` value that is not an IPv4 or IPv6 network |
-| `sigma_comparison_decimal` | error (`harfanglab` only) | A decimal with `gt`, `gte`, `lt` or `lte`, which HarfangLab's tenant refuses |
+| `sigma_comparison_decimal` | error (`harfanglab` only) | A decimal with `gt`, `gte`, `lt` or `lte`, which HarfangLab's tenant refuses; not beside `version`, where `3.2` is a version |
 | `sigma_aggregation` | error / warning | Sigma 1 aggregation or `near` after the condition (removed in 2.0; HarfangLab's support is not published) |
 | `sigma_modifier_unsupported` | warning (`harfanglab` only) | A modifier the specification has and HarfangLab's 21 lack |
 | `sigma_unknown_logsource` | hint / warning | `harfanglab`: no `product` or `category`, a product outside `windows`, `linux`, `macos`, a category the product lacks. `standard`: a product, category or service no taxonomy row has |
