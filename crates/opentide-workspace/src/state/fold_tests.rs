@@ -543,3 +543,160 @@ fn the_change_states_file_refuses_every_other_shape() {
         assert!(error.contains(says), "{text}: {error}");
     }
 }
+
+/// A displaced Sysdig binding whose id `displaced` already holds keeps the
+/// entry there, though its object differs: the first one recorded is kept.
+#[test]
+fn a_displaced_id_already_listed_keeps_its_first_entry() {
+    let mut record = record();
+    record
+        .bind_sysdig(T, &sysdig_binding("20", "New"), change(1, 2))
+        .expect("binds");
+    let earlier = json!({"id": "10", "name": "Earlier", "policies": []});
+    record
+        .set_displaced(sysdig::PLATFORM, T, vec![earlier.clone()])
+        .expect("sets");
+    let mut shard = shard();
+    shard
+        .set_sysdig(T, &sysdig_binding("10", "Former"))
+        .expect("sets");
+    let former = shard.sysdig[T].clone();
+    assert_ne!(former, earlier);
+    let folded = run(
+        &mut record,
+        &mut shard,
+        &[(1, Merged::MergedIntoDefault)],
+        true,
+        None,
+    );
+    assert_eq!(outcome(&folded), Outcome::Displaced(former));
+    assert_eq!(record.displaced[sysdig::PLATFORM][T], [earlier]);
+}
+
+/// The id the fold binds in the shard leaves the record's `displaced` and
+/// `duplicates` on its tenant, whether it fills a slot, confirms one or
+/// displaces another: the staging cleanup would delete it. Other ids, and
+/// other tenants' lists, stay.
+#[test]
+fn the_id_the_fold_binds_leaves_displaced_and_duplicates() {
+    for (mut shard, expected) in [
+        (shard(), Outcome::Moved),
+        (holding(S1, "41"), Outcome::Confirmed),
+        (holding(S1, "7"), Outcome::Displaced(json!("7"))),
+    ] {
+        let mut record = bound(S1, "41", &[change(1, 2)]);
+        record
+            .set_displaced(S1, T, vec![json!("41"), json!("5")])
+            .expect("sets");
+        record
+            .set_duplicates(S1, T, vec![json!("41")])
+            .expect("sets");
+        record
+            .set_displaced(S1, "other", vec![json!("41")])
+            .expect("sets");
+        let folded = run(
+            &mut record,
+            &mut shard,
+            &[(1, Merged::MergedIntoDefault)],
+            true,
+            None,
+        );
+        assert_eq!(outcome(&folded), expected);
+        assert_eq!(shard.get(S1, T), Some("41"));
+        let displaced: Vec<&str> = record.displaced[S1][T]
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        let mut kept = vec!["5"];
+        if expected == Outcome::Displaced(json!("7")) {
+            kept.push("7");
+        }
+        assert_eq!(displaced, kept, "{expected:?}");
+        assert!(!record.duplicates.contains_key(S1), "{expected:?}");
+        assert_eq!(record.displaced[S1]["other"], [json!("41")]);
+    }
+    // A duplicate is the record's own id: it is listed, not released.
+    let mut record = bound(S1, "41", &[change(1, 2)]);
+    let folded = run(
+        &mut record,
+        &mut holding(S1, "7"),
+        &[(1, Merged::Unknown)],
+        true,
+        Some(2),
+    );
+    assert_eq!(outcome(&folded), Outcome::Duplicate(json!("41")));
+    assert_eq!(record.duplicates[S1][T], [json!("41")]);
+}
+
+/// Folding the result again changes nothing: what moved is gone from the
+/// record, and what stayed stays.
+#[test]
+fn folding_twice_is_folding_once() {
+    let mut record = bound(S1, "41", &[change(1, 2), change(2, 3)]);
+    record
+        .bind(S1, "staging", &text("42"), change(1, 2))
+        .expect("binds");
+    let mut shard = holding(S1, "7");
+    let answers = |change: &Change| match change.number {
+        1 => Merged::MergedIntoDefault,
+        _ => Merged::Open,
+    };
+    let release = |platform: &str, tenant: &str| platform == S1 && tenant == T;
+    fold(&mut record, &mut shard, &answers, &release, None).expect("folds");
+    let (once, once_shard) = (record.clone(), shard.clone());
+    let again = fold(&mut record, &mut shard, &answers, &release, None).expect("folds");
+    assert_eq!(record, once);
+    assert_eq!(shard, once_shard);
+    assert!(
+        again
+            .bindings
+            .iter()
+            .all(|binding| binding.outcome == Outcome::Kept),
+        "{again:?}"
+    );
+}
+
+/// A record left holding only `displaced` is saved, read back and rendered
+/// as it was.
+#[test]
+fn a_displaced_only_record_round_trips() {
+    let fs = MemoryFs::new();
+    let mut record = DeploymentRecord::load(&fs, Path::new("/ws"), UUID).expect("empty");
+    record
+        .bind(S1, T, &text("41"), change(1, 2))
+        .expect("binds");
+    let mut shard = holding(S1, "7");
+    run(
+        &mut record,
+        &mut shard,
+        &[(1, Merged::MergedIntoDefault)],
+        true,
+        None,
+    );
+    assert!(record.platforms.is_empty() && record.changes.is_empty());
+    assert!(!record.is_empty());
+    let text = record.render().expect("renders");
+    record.save(&fs).expect("saves");
+    let read = DeploymentRecord::load(&fs, Path::new("/ws"), UUID).expect("reads");
+    assert_eq!(read.displaced, record.displaced);
+    assert_eq!(read.render().expect("renders"), text);
+}
+
+/// On a `RELEASE` tenant, a binding with one merged and one closed change
+/// moves: the closed change is reported, and nothing is left behind.
+#[test]
+fn a_merged_and_a_closed_change_move_the_binding() {
+    let mut record = bound(S1, "41", &[change(1, 2), change(2, 3)]);
+    let mut shard = shard();
+    let folded = run(
+        &mut record,
+        &mut shard,
+        &[(1, Merged::MergedIntoDefault), (2, Merged::Closed)],
+        true,
+        None,
+    );
+    assert_eq!(outcome(&folded), Outcome::Moved);
+    assert_eq!(folded.bindings[0].closed, [(Forge::GitHub, 2)]);
+    assert_eq!(shard.get(S1, T), Some("41"));
+    assert!(record.is_empty());
+}

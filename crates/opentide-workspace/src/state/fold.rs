@@ -147,7 +147,7 @@ fn id_of(binding: &Value) -> &str {
 }
 
 /// *held*'s list for the tenant with *binding* added, sorted by id, one per
-/// id.
+/// id: an entry already there for its id is kept as it is.
 fn with_binding(
     held: &IndexMap<String, IndexMap<String, Vec<Value>>>,
     platform: &str,
@@ -159,11 +159,44 @@ fn with_binding(
         .and_then(|tenants| tenants.get(tenant))
         .cloned()
         .unwrap_or_default();
-    match list.binary_search_by(|item| id_of(item).cmp(id_of(&binding))) {
-        Ok(at) => list[at] = binding,
-        Err(at) => list.insert(at, binding),
+    if let Err(at) = list.binary_search_by(|item| id_of(item).cmp(id_of(&binding))) {
+        list.insert(at, binding);
     }
     list
+}
+
+/// *held*'s list for the tenant without *id*: what the shard now binds is
+/// not retired with the record's `displaced` or `duplicates`.
+fn without_id(
+    held: &IndexMap<String, IndexMap<String, Vec<Value>>>,
+    platform: &str,
+    tenant: &str,
+    id: &str,
+) -> Option<Vec<Value>> {
+    let list = held.get(platform)?.get(tenant)?;
+    list.iter().any(|item| id_of(item) == id).then(|| {
+        list.iter()
+            .filter(|item| id_of(item) != id)
+            .cloned()
+            .collect()
+    })
+}
+
+/// Drops *id* from the record's `displaced` and `duplicates` on the tenant:
+/// the shard binds it now, and the staging cleanup must not delete it.
+fn release_bound(
+    record: &mut DeploymentRecord,
+    platform: &str,
+    tenant: &str,
+    id: &str,
+) -> Result<(), StateError> {
+    if let Some(list) = without_id(&record.displaced, platform, tenant, id) {
+        record.set_displaced(platform, tenant, list)?;
+    }
+    if let Some(list) = without_id(&record.duplicates, platform, tenant, id) {
+        record.set_duplicates(platform, tenant, list)?;
+    }
+    Ok(())
 }
 
 fn binding_error(path: &Path, platform: &str, tenant: &str, problem: &str) -> StateError {
@@ -232,6 +265,12 @@ fn into_shard(
     } else {
         Outcome::Dropped
     };
+    if matches!(
+        outcome,
+        Outcome::Moved | Outcome::Confirmed | Outcome::Displaced(_)
+    ) {
+        release_bound(record, platform, tenant, &id)?;
+    }
     record.unbind(platform, tenant);
     Ok(outcome)
 }
@@ -251,7 +290,15 @@ fn into_shard(
 /// displaces. If that leaves too many ids under `duplicates`, the remedy is
 /// recording where `merged` came from (a spec erratum), not loosening this.
 ///
-/// `displaced` and `duplicates` entries already there are left as they are.
+/// `displaced` and `duplicates` entries already there are left as they are,
+/// but for the id the fold binds in the shard, which leaves them: the
+/// staging cleanup deletes what they hold.
+///
+/// A binding whose changes were all closed keeps them (it is abandoned, not
+/// emptied). A later fold the forge answers [`Merged::Unknown`] for them
+/// marks one merged by the version fallback when the default branch tip
+/// holds its `metadata.version` or a later one, and the binding then fills an
+/// empty shard slot, though never displaces one.
 ///
 /// Afterwards the caller saves the shard ([`Shard::save`]) and the record
 /// ([`DeploymentRecord::save`], which deletes an empty one) where each
