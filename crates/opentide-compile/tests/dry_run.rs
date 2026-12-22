@@ -63,6 +63,7 @@ fn run(workspace: &Workspace, request: Request, set: &[&str]) -> Outcome {
 
 fn all(strategies: &[&str]) -> Request {
     Request {
+        records_inflight: false,
         strategies: strategies.iter().map(|s| (*s).to_owned()).collect(),
         all: true,
         cwd: PathBuf::from("/ws"),
@@ -646,6 +647,7 @@ fn a_scope_failure_stops_the_run_with_its_own_exit_code() {
             })
         };
         let request = Request {
+            records_inflight: false,
             strategies: vec!["preview".to_owned()],
             cwd: PathBuf::from("/ws"),
             ..Request::default()
@@ -920,4 +922,110 @@ fn a_request_names_each_platform_it_is_narrowed_to_once() {
         ..Request::default()
     };
     assert_eq!(request.narrowed_to(), ["sentinel", "datadog"]);
+}
+
+/// A pull or merge request run's dry run reads the inflight id record after
+/// the shard, as its deploy does: a rule the record binds is planned an
+/// update by that id, never `adopt`. A run that does not record knows no id
+/// for it.
+#[test]
+fn a_records_binding_is_planned_an_update_only_where_the_run_records() {
+    const UUID: &str = "00000000-0000-4000-8000-0000000000e1";
+    let rule = format!(
+        "name: Adopted rule\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 1\n  \
+         created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: Adopted.\n\
+         response:\n  alert_severity: High\nconfigurations:\n  sentinel_one:\n    status: \
+         STAGING\n    condition:\n      type: Single Event\n      single_event:\n        query: \
+         src.process.name = 'cmd.exe'\n    response:\n      treat_as_threat: Malicious\n      \
+         network_quarantine: false\n"
+    );
+    let record = format!(
+        "{{\"changes\": {{\"sentinel_one\": {{\"lab\": [{{\"number\": 41, \"platform\": \
+         \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+         \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \"{UUID}\", \
+         \"platforms\": {{\"sentinel_one\": {{\"lab\": \"1900000000000000042\"}}}}, \"schema\": \
+         \"inflight.deployment::1.0\"}}\n"
+    );
+    let ws = workspace(&[
+        (
+            ".opentide/configurations/platforms/sentinel_one.toml",
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\ndescription = \"d\"\n\
+             strategies = [\"PREVIEW\"]\n[tenants.setup]\nssl = true\nurl = \
+             \"https://s1.invalid\"\naccount_id = 1001\napi_token = \"$S1_API_TOKEN\"\n",
+        ),
+        ("objects/rules/a.yaml", &rule),
+        (
+            &format!(".opentide/inflight/deployment/{UUID}.json"),
+            &record,
+        ),
+    ]);
+    let action = |records_inflight: bool| {
+        let outcome = run(
+            &ws,
+            Request {
+                records_inflight,
+                ..all(&["PREVIEW"])
+            },
+            &["S1_API_TOKEN"],
+        );
+        let changes = outcome.payload.get("changes").cloned();
+        let row = match changes {
+            Some(opentide_compile::Json::Array(rows)) if rows.len() == 1 => rows[0].clone(),
+            other => panic!("not one change: {other:?}"),
+        };
+        row.get("action")
+            .and_then(opentide_compile::Json::as_str)
+            .map(str::to_owned)
+    };
+    assert_eq!(action(true).as_deref(), Some("update"));
+    // No record read: no id known, so the plan is the one a first deploy
+    // makes (`create`, or `adopt` where the platform adopts by marker).
+    assert_ne!(action(false).as_deref(), Some("update"));
+}
+
+/// A pull or merge request run's dry run fails a rule whose inflight id
+/// record does not read, as its deploy refuses it, with the state's code;
+/// a run that does not record never reads it.
+#[test]
+fn an_unreadable_record_fails_the_dry_run_only_where_the_run_records() {
+    const UUID: &str = "00000000-0000-4000-8000-0000000000e2";
+    let rule = format!(
+        "name: Unreadable\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 1\n  \
+         created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: d.\n\
+         response:\n  alert_severity: High\nconfigurations:\n  sentinel_one:\n    status: \
+         STAGING\n    condition:\n      type: Single Event\n      single_event:\n        query: \
+         src.process.name = 'cmd.exe'\n    response:\n      treat_as_threat: Malicious\n      \
+         network_quarantine: false\n"
+    );
+    let ws = workspace(&[
+        (
+            ".opentide/configurations/platforms/sentinel_one.toml",
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\ndescription = \"d\"\n\
+             strategies = [\"PREVIEW\"]\n[tenants.setup]\nssl = true\nurl = \
+             \"https://s1.invalid\"\naccount_id = 1001\napi_token = \"$S1_API_TOKEN\"\n",
+        ),
+        ("objects/rules/a.yaml", &rule),
+        (
+            &format!(".opentide/inflight/deployment/{UUID}.json"),
+            "{ not json",
+        ),
+    ]);
+    let outcome = |records_inflight: bool| {
+        run(
+            &ws,
+            Request {
+                records_inflight,
+                ..all(&["PREVIEW"])
+            },
+            &["S1_API_TOKEN"],
+        )
+    };
+    let refused = outcome(true);
+    assert_eq!(refused.exit_code, 1);
+    let diagnostics = text(&refused, "diagnostics");
+    assert!(diagnostics.contains("deployment_state"), "{diagnostics}");
+    assert!(diagnostics.contains(UUID), "{diagnostics}");
+    assert!(text(&refused, "changes").contains("\"fails\":true"));
+    let read = outcome(false);
+    assert_eq!(read.exit_code, 0, "{}", text(&read, "diagnostics"));
 }

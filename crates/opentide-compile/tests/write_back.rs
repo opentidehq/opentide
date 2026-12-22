@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use opentide_compile::Json;
 use opentide_compile::write_back::{
-    Finding, GateOptions, Kind, Options, State, apply, apply_to_copy, plan,
+    Finding, GateOptions, Kind, Options, State, apply, apply_to_copy, expressible, plan,
 };
 use opentide_workspace::{FileSystem, MemoryFs, Options as WsOptions, RootOptions, Workspace};
 
@@ -2175,6 +2175,172 @@ fn a_harfanglab_sigma_rule_is_not_written_back_from_its_yaml() {
 }
 
 #[test]
+fn a_harfanglab_sigma_rule_takes_its_action_back_but_not_a_level_its_document_carries() {
+    let (ws, _) = workspace();
+    // The action is the body's alone: written, with the flags it compiles to.
+    let finding = rule(
+        "harfanglab",
+        HARFANGLAB_UUID,
+        State::Drifted,
+        json(r#"{"global_state":"block","block_on_agent":true,"quarantine_on_agent":false}"#),
+        &["global_state", "block_on_agent"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert_eq!(codes(&write_back), Vec::<&str>::new());
+    assert!(
+        write_back.files()[0]
+            .after
+            .contains("    action: Alert & Block\n"),
+        "{}",
+        write_back.files()[0].after
+    );
+    // An action whose other flag the tenant kept: refused once, though checked at two members.
+    let finding = rule(
+        "harfanglab",
+        HARFANGLAB_UUID,
+        State::Drifted,
+        json(r#"{"global_state":"quarantine","block_on_agent":true,"quarantine_on_agent":false}"#),
+        &["global_state", "block_on_agent"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert_eq!(codes(&write_back), ["derived_field"]);
+    assert!(write_back.files().is_empty());
+    // The severity is also the Sigma document's `level`: writing it changes the content the
+    // tenant is not reported to differ in.
+    let finding = rule(
+        "harfanglab",
+        HARFANGLAB_UUID,
+        State::Drifted,
+        json(r#"{"rule_level_override":"low"}"#),
+        &["rule_level_override"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert_eq!(codes(&write_back), ["derived_field"]);
+    assert!(write_back.files().is_empty());
+}
+
+/// A decomposed HarfangLab YARA rule, whose meta carries `metadata.modified`.
+/// The decomposed YARA rule's uuid.
+const YARA_UUID: &str = "00000000-0000-4000-8003-000000000099";
+
+const HARFANGLAB_YARA: &str = "name: HarfangLab YARA Loader\n\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000099\n  \
+     schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\n\
+     description: A decomposed YARA rule.\nstatus: STAGING\nseverity: High\ntechniques:\n  - T1059\n\
+     detection_model: 00000000-0000-4000-8002-000000000001\n\nresponse:\n  alert_severity: High\n\n\
+     configurations:\n  harfanglab:\n    enabled: true\n    status: STAGING\n    action: Alert\n    \
+     maturity: Experimental\n    confidence: Moderate\n    yara:\n      strings: |\n        $a = \"loader\" ascii\n      \
+     condition: |\n        $a\n";
+
+/// A write-back case: the rule's uuid and file, what the tenant holds, its paths, and the line
+/// written (none: refused as `derived_field`).
+type Case<'a> = (&'a str, &'a str, &'a str, &'a [&'a str], Option<&'a str>);
+
+/// A write-back bumps `metadata.modified`, which a decomposed YARA rule's meta and a Sigma
+/// document carry: the round trip compares with the rule so bumped, so a setting the content does
+/// not carry is still written back (the review of #4286 and #4317). A setting it does carry (a
+/// YARA meta's `confidence`, a Sigma document's `status`) changes the content too: refused.
+#[test]
+fn a_harfanglab_setting_is_written_back_although_the_content_carries_the_modified_date() {
+    let yara = "/ws/objects/rules/harfanglab-yara-decomposed.yaml";
+    let sigma = "/ws/objects/rules/rule-0007-harfanglab-deploy-only.yaml";
+    let (ws, _) = workspace_with(
+        &[(
+            sigma,
+            "    action: Alert\n",
+            "    action: Alert\n    maturity: Experimental\n    confidence: Moderate\n",
+        )],
+        &[(yara, HARFANGLAB_YARA)],
+    );
+    let action =
+        r#"{"global_state":"quarantine","block_on_agent":true,"quarantine_on_agent":true}"#;
+    let action_paths: &[&str] = &["global_state", "block_on_agent", "quarantine_on_agent"];
+    let cases: [Case; 6] = [
+        (
+            YARA_UUID,
+            yara,
+            action,
+            action_paths,
+            Some("    action: \"Alert, Block & Quarantine\"\n"),
+        ),
+        (
+            YARA_UUID,
+            yara,
+            r#"{"hl_status":"stable"}"#,
+            &["hl_status"],
+            Some("    maturity: Stable\n"),
+        ),
+        (
+            YARA_UUID,
+            yara,
+            r#"{"rule_confidence_override":"strong"}"#,
+            &["rule_confidence_override"],
+            None,
+        ),
+        (
+            HARFANGLAB_UUID,
+            sigma,
+            action,
+            action_paths,
+            Some("    action: \"Alert, Block & Quarantine\"\n"),
+        ),
+        (
+            HARFANGLAB_UUID,
+            sigma,
+            r#"{"rule_confidence_override":"strong"}"#,
+            &["rule_confidence_override"],
+            Some("    confidence: Strong\n"),
+        ),
+        (
+            HARFANGLAB_UUID,
+            sigma,
+            r#"{"hl_status":"stable"}"#,
+            &["hl_status"],
+            None,
+        ),
+    ];
+    for (uuid, file, held, paths, written) in cases {
+        let finding = rule("harfanglab", uuid, State::Drifted, json(held), paths);
+        let write_back = plan(&ws, &[finding], &options());
+        let Some(written) = written else {
+            assert_eq!(codes(&write_back), ["derived_field"], "{file}: {held}");
+            continue;
+        };
+        assert_eq!(
+            codes(&write_back),
+            Vec::<&str>::new(),
+            "{file}: {held}: {:?}",
+            write_back.not_expressible
+        );
+        let after = &write_back.files()[0].after;
+        assert_eq!(write_back.files()[0].path, Path::new(file));
+        assert!(after.contains(written), "{after}");
+        assert!(!after.contains("modified: 2026-01-02\n"), "{after}");
+    }
+}
+
+#[test]
+fn harfanglab_settings_are_expressible_and_the_flags_and_enabled_are_not() {
+    for path in [
+        "global_state",
+        "hl_status",
+        "rule_confidence_override",
+        "rule_level_override",
+        "content",
+    ] {
+        assert!(expressible(Kind::Rule, "harfanglab", path), "{path}");
+    }
+    for path in [
+        "block_on_agent",
+        "quarantine_on_agent",
+        "enabled",
+        "source_id",
+        "name",
+    ] {
+        assert!(!expressible(Kind::Rule, "harfanglab", path), "{path}");
+    }
+}
+
+#[test]
 fn an_empty_or_null_block_field_is_unset_and_the_shared_level_is_written_instead() {
     for unset in ["\"\"", "null"] {
         let (ws, _) = workspace_with(
@@ -2676,4 +2842,33 @@ fn a_splunk_macro_a_configuration_layer_replaces_is_not_written() {
     let write_back = plan(&layered, &[macro_finding()], &options());
     assert!(write_back.files().is_empty(), "{write_back:?}");
     assert_eq!(write_back.not_expressible[0].code, "layered_entry");
+}
+
+#[test]
+fn a_splunk_macro_entry_without_an_app_is_in_the_tenants_app() {
+    let with_key = |key: &str| Finding {
+        key: json(key),
+        ..macro_finding()
+    };
+    let custom = SPLUNK_TOML.replace("app = \"search\"", "app = \"custom\"");
+    let (ws, _) = workspace_with(&[], &[(SPLUNK_FILE, custom.as_str())]);
+    // The entry names no app: it is the tenant's, `custom`.
+    let write_back = plan(
+        &ws,
+        &[with_key(
+            r#"{"app":"custom","name":"corp_by_user","arity":1}"#,
+        )],
+        &options(),
+    );
+    assert_eq!(write_back.files().len(), 1, "{write_back:?}");
+    // Not the app a tenant without one has, nor another.
+    for key in [
+        r#"{"app":"search","name":"corp_by_user","arity":1}"#,
+        r#"{"app":"other","name":"corp_by_user","arity":1}"#,
+        r#"{"app":"custom","name":"nope","arity":1}"#,
+    ] {
+        let write_back = plan(&ws, &[with_key(key)], &options());
+        assert!(write_back.files().is_empty(), "{key}");
+        assert_eq!(codes(&write_back), ["no_entry"], "{key}");
+    }
 }

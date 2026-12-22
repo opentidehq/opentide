@@ -4,7 +4,7 @@
     {
       "path": "global_state",
       "kind": "changed",
-      "expected": "block",
+      "expected": "disabled",
       "observed": "alert"
     }
   ]

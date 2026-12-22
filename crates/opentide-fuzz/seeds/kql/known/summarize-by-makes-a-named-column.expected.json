@@ -1,0 +1,42 @@
+{
+  "at": [
+    68
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "sentinel",
+      "profile": "file"
+    },
+    "text": "SecurityEvent\n| summarize count() by Who = tolower(Account)\n| where Who == \"x\"",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:13 type",
+      "1:0-1:1 operator.pipe",
+      "1:2-1:11 keyword",
+      "1:12-1:17 function.builtin",
+      "1:17-1:18 punctuation.bracket",
+      "1:18-1:19 punctuation.bracket",
+      "1:20-1:22 keyword",
+      "1:23-1:26 variable",
+      "1:27-1:28 operator",
+      "1:29-1:36 function.builtin",
+      "1:36-1:37 punctuation.bracket",
+      "1:37-1:44 property",
+      "1:44-1:45 punctuation.bracket",
+      "2:0-2:1 operator.pipe",
+      "2:2-2:7 keyword",
+      "2:8-2:11 variable",
+      "2:12-2:14 operator",
+      "2:15-2:18 string"
+    ],
+    "at": [
+      {
+        "offset": 68,
+        "hover": "**Who** column (`string`)\n\nMade by `summarize`.",
+        "signature": "where(Predicate) [0]"
+      }
+    ],
+    "complete": []
+  }
+}

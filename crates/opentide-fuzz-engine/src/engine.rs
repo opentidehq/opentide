@@ -1130,7 +1130,9 @@ mod tests {
     }
 
     /// Counter 0 always; counter 200, a piece no seed touches, for an input that starts with 7.
+    /// An input takes 1 ms of the test clock.
     fn late(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        MOVED_MS.fetch_add(1, Relaxed);
         STAND_IN[0].fetch_add(1, Relaxed);
         if input.peek_bytes(1).is_some_and(|first| first == [7]) {
             STAND_IN[200].fetch_add(1, Relaxed);
@@ -1142,6 +1144,9 @@ mod tests {
     /// reached a counter outside them showed no new edge and was lost: `magic` was solved or not
     /// by where the linker put its branch. Such an input is kept, and the next scan observes
     /// its piece.
+    ///
+    /// The run's 3 s are the test clock's, which are 3000 inputs: on the wall clock, a runner
+    /// whose disk held one write for 3 s left the loop no time at all (#4347).
     #[test]
     fn an_input_that_reaches_a_pruned_piece_is_kept_and_its_piece_observed() {
         let _one = ONE_LOOP_AT_A_TIME
@@ -1151,7 +1156,9 @@ mod tests {
         let seeds = out.path().join("seeds");
         std::fs::create_dir_all(&seeds).expect("a seeds folder");
         std::fs::write(seeds.join("zeros"), [0, 0, 0]).expect("a seed");
+        MOVED_MS.store(0, Relaxed);
         let mut options = Options::new(late, Duration::from_secs(3), out.path().join("run"));
+        options.clock = test_now;
         options.seed = Some(4);
         options.chunk = 16;
         options.seeds = vec![seeds];
@@ -1172,7 +1179,7 @@ mod tests {
     /// Milliseconds the test clock has been moved since [`test_now`]'s first reading.
     static MOVED_MS: AtomicU64 = AtomicU64::new(0);
 
-    /// A clock that moves only when [`slow_on_the_test_clock`] runs: the same every run, on
+    /// A clock that moves only when [`late`] or [`slow_on_the_test_clock`] runs: the same every run, on
     /// whatever load the runner is under.
     fn test_now() -> Instant {
         static BASE: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();

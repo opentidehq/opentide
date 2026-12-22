@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use opentide_connectors::connector::{BoxFuture, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
+use opentide_connectors::retry::RetryPolicy;
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::splunk::macros::{
     self, Identity, Macro, MacroAction, MacroDeploy, MacroFinish, MacroOutcome, Retire, Sharing,
@@ -29,7 +30,7 @@ use opentide_connectors::transport::{
     self, HeaderMap, Request, Response, StatusCode, Transport, TransportFactory, TransportFailure,
     TransportSpec,
 };
-use opentide_connectors::{ConnectorError, Environment, HttpClient, Tenant};
+use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, Tenant};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -67,6 +68,20 @@ struct Fault {
     body: String,
     /// The call is done first, then the fault answered.
     land: bool,
+    /// The connection is refused: the request never left.
+    refused: bool,
+}
+
+impl Fault {
+    fn answer(&self) -> Result<(u16, Value), TransportFailure> {
+        match self.status {
+            Some(status) => Ok((status, serde_json::from_str(&self.body).unwrap())),
+            None if self.refused => Err(TransportFailure::Connect {
+                reason: "refused by the stand-in".to_owned(),
+            }),
+            None => Err(TransportFailure::Timeout),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -150,7 +165,17 @@ impl Stand {
             body: json!({"messages": [{"type": "ERROR", "text": "refused by the stand-in"}]})
                 .to_string(),
             land,
+            refused: false,
         });
+        self
+    }
+
+    /// The next call of `method` on `path` finds no connection.
+    fn refuse(&self, method: &'static str, path: &str) -> &Self {
+        self.fail(method, path, None, false);
+        if let Some(fault) = self.0.lock().unwrap().faults.last_mut() {
+            fault.refused = true;
+        }
         self
     }
 
@@ -190,7 +215,7 @@ impl Stand {
         clippy::too_many_lines,
         reason = "the stand-in tenant's routes, one match"
     )]
-    fn answer(&self, request: &Request) -> Option<(u16, Value)> {
+    fn answer(&self, request: &Request) -> Result<(u16, Value), TransportFailure> {
         let mut held = self.0.lock().unwrap();
         let url = request.url();
         let method = request.method().as_str().to_owned();
@@ -217,9 +242,7 @@ impl Stand {
         if let Some(fault) = &fault
             && !fault.land
         {
-            return fault
-                .status
-                .map(|status| (status, serde_json::from_str(&fault.body).unwrap()));
+            return fault.answer();
         }
         let parts: Vec<String> = path.split('/').skip(1).map(decoded).collect();
         let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
@@ -386,10 +409,8 @@ impl Stand {
             held.race_after_update = None;
         }
         match fault {
-            Some(fault) => fault
-                .status
-                .map(|status| (status, serde_json::from_str(&fault.body).unwrap())),
-            None => Some(done),
+            Some(fault) => fault.answer(),
+            None => Ok(done),
         }
     }
 }
@@ -416,9 +437,7 @@ impl Transport for Stand {
         let answered = self.answer(&request);
         let url = request.url().clone();
         Box::pin(async move {
-            let Some((status, body)) = answered else {
-                return Err(TransportFailure::Timeout);
-            };
+            let (status, body) = answered?;
             let mut headers = HeaderMap::new();
             headers.insert("retry-after", "0".parse().unwrap());
             headers.insert("content-type", "application/json".parse().unwrap());
@@ -444,6 +463,14 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// *run* on the tenant `prod` (app `search`) served by *stand*.
 fn on_tenant<T>(stand: &Stand, run: impl AsyncFnOnce(&Splunk, TenantContext<'_>) -> T) -> T {
+    on_tenant_with(stand, &splunk::http_settings(Duration::from_secs(5)), run)
+}
+
+fn on_tenant_with<T>(
+    stand: &Stand,
+    http: &HttpSettings,
+    run: impl AsyncFnOnce(&Splunk, TenantContext<'_>) -> T,
+) -> T {
     let _one = ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -458,7 +485,7 @@ fn on_tenant<T>(stand: &Stand, run: impl AsyncFnOnce(&Splunk, TenantContext<'_>)
         &setup,
         &env,
         Resolve::Required,
-        &splunk::http_settings(Duration::from_secs(5)),
+        http,
     )
     .unwrap();
     let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
@@ -1016,6 +1043,28 @@ fn a_recorded_macro_the_tenant_lost_is_recreated() {
     );
 }
 
+/// A create that never left has nothing to read back: it is the tenant's
+/// failure, not an unconfirmed write. Sent once, so no resend is waited for.
+#[test]
+fn a_create_that_never_left_is_the_tenants_failure() {
+    let stand = Stand::new();
+    stand.refuse("POST", COLLECTION);
+    let once = HttpSettings {
+        retry: RetryPolicy::none(),
+        ..splunk::http_settings(Duration::from_secs(5))
+    };
+    let result = on_tenant_with(&stand, &once, async |splunk, cx| {
+        splunk
+            .apply_macro(cx, &MacroDeploy::new(args_macro()))
+            .await
+    });
+    assert!(
+        matches!(result, Err(ConnectorError::Unreachable { .. })),
+        "{result:?}"
+    );
+    assert_eq!(stand.lines(), [get(ARGS_PATH), post(COLLECTION)]);
+}
+
 #[test]
 fn a_refused_token_is_the_tenants_failure() {
     let stand = Stand::new();
@@ -1291,6 +1340,7 @@ fn a_delete_answered_with_splunks_not_found_succeeds() {
         body: json!({"messages": [{"type": "ERROR", "text": "Could not find object id=corp_windows_process"}]})
             .to_string(),
         land: false,
+        refused: false,
     });
     let outcome = finish(
         &stand,

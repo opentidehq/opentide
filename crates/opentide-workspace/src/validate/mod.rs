@@ -1224,9 +1224,11 @@ fn id_uniqueness(index: &Index, scope: &Scope, ws: &Workspace) -> Vec<Diagnostic
         };
         let in_scope = scope.is_full()
             || !scope.has_targets()
-            || scope.targets().iter().any(|t| {
-                t.eq_ignore_ascii_case(&row.uuid) || t.eq_ignore_ascii_case(&original.uuid)
-            })
+            // The two UUIDs fold to one: a target that names one names the other.
+            || scope
+                .targets()
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case(&row.uuid))
             || [row.path, original.path]
                 .iter()
                 .any(|path| scope.matches_file(fs, path));
@@ -3972,11 +3974,17 @@ mod tests {
         // check reads a tenant.
         ("sysdig_policy_managed", "deploy and editor"),
         ("sysdig_policy_disabled", "deploy and editor"),
+        // doctor --live's reads of a HarfangLab token's access (#4217): no workspace
+        // check reads a tenant.
+        ("harfanglab_write_unconfirmed", "doctor"),
+        ("harfanglab_yara_unreadable", "doctor"),
         ("harfanglab_rule_kind", "schema_validation"),
         ("harfanglab_yara_form", "schema_validation"),
         ("harfanglab_yara_section_header", "schema_validation"),
         ("harfanglab_yara_import", "schema_validation"),
         ("harfanglab_yara_rule_name", "schema_validation"),
+        ("harfanglab_sigma_empty", "schema_validation"),
+        ("harfanglab_sigma_name", "schema_validation"),
         // A Sysdig tenant's `[[tenants.setup.policies]]`: the `configuration`
         // check's finding, and deploy's warning on a label the tenant names
         // otherwise (#3447).
@@ -4010,6 +4018,7 @@ mod tests {
             .chain(models::google_secops::advisories::ADVISORY_CODES)
             .chain(models::datadog::ADVISORY_CODES)
             .chain(models::harfanglab::yara::ADVISORY_CODES)
+            .chain(models::harfanglab::ADVISORY_CODES)
             .collect();
         let elsewhere: BTreeSet<&str> = ELSEWHERE.iter().map(|(code, _)| *code).collect();
         let mut unplaced = Vec::new();

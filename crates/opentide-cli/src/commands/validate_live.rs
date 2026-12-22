@@ -2567,7 +2567,8 @@ async fn datadog(
                 tenant = tenant.name.as_str(),
                 "validating_query"
             );
-            let ids = opentide_compile::datadog::recorded_ids(&OsFs, root, &tenant.name, rule);
+            let ids =
+                opentide_compile::datadog::recorded_ids(&OsFs, root, &tenant.name, rule, false);
             let references = opentide_compile::datadog::References::Tenant {
                 tenant: &tenant.name,
                 ids: &ids,
