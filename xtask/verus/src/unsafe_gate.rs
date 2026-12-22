@@ -381,6 +381,65 @@ mod tests {
         assert!(!code_only("let r = r#\"unsafe \"x\" \"#;").contains("unsafe"));
     }
 
+    /// Each kind of comment, string and character literal is blanked to its end, space for
+    /// character (newlines kept), and the code after it is kept as it is.
+    #[test]
+    fn each_literal_and_comment_is_blanked_to_its_end() {
+        for (text, code) in [
+            ("a // x\nb", "a     \nb"),
+            ("a /* x /* y */ z\n */ b", "a               \n    b"),
+            ("a /*/ b */ c", "a          c"),
+            ("a / b * c", "a / b * c"),
+            ("x*y", "x*y"),
+            ("a \"x\\\"y\" b", "a        b"),
+            ("a \"x\ny\" b", "a   \n   b"),
+            ("a r\"x\\\" b", "a       b"),
+            ("a r#\"x\"y\"# b", "a          b"),
+            ("a r##\"x\"#y\"## b", "a             b"),
+            ("a br\"x\" b", "a b     b"),
+            ("a r#x b", "a r#x b"),
+            ("'a' b", "    b"),
+            ("a '\\n' b", "a      b"),
+            ("a '\\'' b", "a      b"),
+            ("a 'b c'", "a 'b c'"),
+            ("a: &'b T", "a: &'b T"),
+            ("''", "''"),
+        ] {
+            assert_eq!(code_only(text), code, "{text:?}");
+            assert_eq!(code_only(text).chars().count(), text.chars().count());
+        }
+    }
+
+    /// A comment, a string or a literal the text ends inside is blanked to the end.
+    #[test]
+    fn a_literal_or_comment_left_open_is_blanked_to_the_end() {
+        for (text, code) in [
+            ("a // x", "a     "),
+            ("a /* x", "a     "),
+            ("a /* x *", "a       "),
+            ("a \"x", "a   "),
+            ("a \"x\\", "a    "),
+            ("a r#\"x\"", "a      "),
+            ("a r\"x", "a    "),
+            ("a '\\", "a   "),
+            ("a '\\n", "a    "),
+        ] {
+            assert_eq!(code_only(text), code, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_problem_names_the_line_it_is_on() {
+        assert_eq!(
+            bad("fn f() {}\n\nfn g() { unsafe { h() } }\n"),
+            [
+                "crates/x/src/lib.rs:3: `unsafe`: no crate but the fuzzing engine and the Node \
+              binding holds any (docs/internal/unsafe.md)"
+            ]
+        );
+        assert!(bad("#[allow(unsafe_code)]\n")[0].starts_with("crates/x/src/lib.rs:1: "));
+    }
+
     #[test]
     fn an_allow_outside_the_specs_module_fails() {
         for text in [
@@ -472,6 +531,9 @@ mod tests {
                 "#[expect(unsafe_code, reason = \"x\")]\nfn e() {}\n",
             ),
             ("p/build.rs", "fn main() { unsafe { g() } }\n"),
+            // Not Rust: never read.
+            ("p/src/notes.md", "unsafe { g() }\n"),
+            ("p/src/rs", "unsafe { g() }\n"),
         ] {
             let path = root.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
