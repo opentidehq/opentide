@@ -568,8 +568,8 @@
       "additionalProperties": false,
       "properties": {
         "description": {
-          "description": "Falcon description. Deploy uses the Tide rule description when omitted.",
-          "markdownDescription": "Falcon description. Deploy uses the Tide rule `description` when omitted.",
+          "description": "Falcon description. Deploy uses the Tide rule description when omitted, and appends the opentide marker line.",
+          "markdownDescription": "Falcon description. Deploy uses the Tide rule `description` when omitted,\nand appends the opentide marker line.",
           "type": [
             "string",
             "null"
