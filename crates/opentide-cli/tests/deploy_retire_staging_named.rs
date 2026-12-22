@@ -593,3 +593,64 @@ fn an_unreadable_name_keyed_record_fails_the_run_and_sends_nothing() {
     let unread = entries(&report, "records_unread");
     assert_eq!(field(&unread[0], "path"), FALCO_RECORD);
 }
+
+#[test]
+fn a_splunk_macro_already_gone_is_forgotten_and_an_unread_one_kept() {
+    let record = macros_record(&[("corp", &[41])]);
+    // Splunk's not-found: nothing to delete, the entry is forgotten.
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        ("", ""),
+        &[(MACROS_RECORD, record.clone())],
+    );
+    let stand = Stand::new(|_, _| {
+        (
+            404,
+            json!({"messages": [{"type": "ERROR", "text": "Could not find object id=corp"}]}),
+        )
+    });
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(deletes(&stand), 0);
+    assert_eq!(
+        outcomes(&report, "staging_retired"),
+        [pair("'corp' in app search", "deleted")]
+    );
+    assert!(!ws.path().join(MACROS_RECORD).exists());
+    // A read that fails is not "missing": the entry is kept, nothing deleted.
+    let ws = workspace("[\"PREVIEW\"]", ("", ""), &[(MACROS_RECORD, record)]);
+    let stand = Stand::new(|_, _| {
+        (
+            500,
+            json!({"messages": [{"type": "ERROR", "text": "boom"}]}),
+        )
+    });
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert_eq!(deletes(&stand), 0);
+    assert_eq!(outcomes(&report, "staging_retire_failed").len(), 1);
+    assert!(ws.path().join(MACROS_RECORD).exists());
+}
+
+#[test]
+fn a_falco_entry_sysdig_no_longer_has_is_forgotten_and_an_unread_one_kept() {
+    let record = falco_record(&[("macro", "m", false, "7", &[41])]);
+    let ws = workspace("[\"PREVIEW\"]", ("", ""), &[(FALCO_RECORD, record.clone())]);
+    let stand = Stand::new(|_, _| not_found());
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(stand.seen(), ["GET /api/secure/falco/macros/7"]);
+    assert_eq!(outcomes(&report, "staging_retired"), [pair("7", "deleted")]);
+    assert!(!ws.path().join(FALCO_RECORD).exists());
+    // An answer that does not read is a failure, never gone or left.
+    let ws = workspace("[\"PREVIEW\"]", ("", ""), &[(FALCO_RECORD, record)]);
+    let stand = Stand::new(|_, _| (200, json!("not an entry")));
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(!stand.seen().iter().any(|line| line.starts_with("DELETE")));
+    assert_eq!(
+        outcomes(&report, "staging_retire_failed"),
+        [pair("7", "failed")]
+    );
+    assert!(ws.path().join(FALCO_RECORD).exists());
+}
