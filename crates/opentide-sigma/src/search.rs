@@ -537,18 +537,9 @@ fn regex(dialect: Dialect, value: &Scalar, sink: &mut Sink) {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    /// How many patterns RE2's reader was handed: what the test that the HarfangLab dialect
-    /// never reaches it counts. Test builds only.
-    pub(crate) static RE2_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// Why RE2 refuses `pattern`, or `None` when it takes it (or when it is too big to build, or
 /// nests deeper than `regex` reads: neither is a fault of the pattern).
 pub(crate) fn regex_error(pattern: &str) -> Option<String> {
-    #[cfg(test)]
-    RE2_READS.with(|reads| reads.set(reads.get() + 1));
     let normalised = match crate::re2::translate(pattern) {
         Ok(normalised) => normalised,
         Err(message) => return Some(message),
@@ -660,9 +651,7 @@ pub(crate) fn is_network(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        MAX_REGEX, RE2_READS, has_inline_flags, has_lazy_quantifier, regex, rust_regex_error,
-    };
+    use super::{MAX_REGEX, has_inline_flags, has_lazy_quantifier, regex, rust_regex_error};
     use crate::check::Sink;
     use crate::model::{Scalar, Type};
     use crate::{Dialect, findings};
@@ -844,15 +833,27 @@ mod tests {
     }
 
     /// #4202: RE2's reader (`opentide_core::re2`, proved for the standard dialect) is never
-    /// handed a HarfangLab pattern, whichever it is; the standard dialect hands it each one.
+    /// handed a HarfangLab pattern, whichever it is: the count is kept at the reader's one entry,
+    /// `re2::translate`. The patterns include ones both engines take (`a`, `[a-z]+\d`), so a
+    /// HarfangLab arm that asked RE2 after `regex-syntax` would be counted; the standard dialect
+    /// hands the reader each one.
     #[test]
     fn harfanglab_never_reaches_the_re2_reader() {
-        let reads = || RE2_READS.with(std::cell::Cell::get);
-        let patterns = ["a", "(?x)a", r"\Q.*\E", "a{1,1001}", "(a"];
+        let reads = || crate::re2::READS.with(std::cell::Cell::get);
+        let patterns = [
+            "a",
+            r"[a-z]+\d",
+            "(?i)a",
+            "(?x)a",
+            r"\Q.*\E",
+            "a{1,1001}",
+            "(a",
+        ];
         let before = reads();
         for pattern in patterns {
             let _ = harfanglab(pattern);
             let _ = regex_rule(Dialect::HarfangLab, "re|contains", pattern);
+            let _ = rust_regex_error(pattern);
         }
         assert_eq!(reads(), before);
         for pattern in patterns {
