@@ -782,15 +782,20 @@ fn deploy(
     // A RELEASE run on a push folds every inflight id record into the shards
     // before it plans (deployment-state 1.23, "On merge (fold)").
     let folds = if fold::folds(cx.env, &runs) {
-        // What the workspace a push deploys derives, read once, when a
-        // derived binding first asks (deployment-state 1.25).
+        // What the workspace a push deploys derives under the push's
+        // strategies, read once, when a derived binding first asks
+        // (deployment-state 1.26). A rule that cannot be routed fails
+        // closed: every address counts as production's, so the fold drops
+        // it rather than hand production's copy to the staging cleanup.
         let compile_cx = owned.context(workspace.index());
         let production = std::cell::OnceCell::new();
-        let production_derives = |platform: &str, tenant: &str, address: &str| {
-            production
-                .get_or_init(|| derived::workspace_production(&compile_cx, workspace))
+        let production_derives = |platform: &str, tenant: &str, address: &str| match production
+            .get_or_init(|| derived::workspace_production(&compile_cx, workspace, &runs))
+        {
+            Ok(deployed) => deployed
                 .get(&(platform.to_owned(), tenant.to_owned()))
-                .is_some_and(|addresses| addresses.contains(address))
+                .is_some_and(|addresses| addresses.contains(address)),
+            Err(_) => true,
         };
         fold::fold_records(
             workspace,

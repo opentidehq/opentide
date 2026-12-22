@@ -12926,6 +12926,49 @@ fn derived_on_a_release_tenant(
     fetched: Fetched,
     subdir: bool,
 ) -> (String, String) {
+    derived_run(&DerivedRun {
+        tip,
+        fetched,
+        subdir,
+        ..DerivedRun::default()
+    })
+}
+
+/// What [`derived_run`] varies.
+struct DerivedRun<'a> {
+    /// The files at the target branch's tip, relative to the workspace.
+    tip: &'a [(&'a str, String)],
+    /// How the target branch reaches the checkout.
+    fetched: Fetched,
+    /// The workspace in `detections/` rather than at the repository's root.
+    subdir: bool,
+    /// The pull request's `splunk.toml`, instead of the tenant `lab` taking
+    /// both strategies.
+    config: Option<String>,
+    /// The work tree's rules (file name under `objects/rules`, text);
+    /// `Staged search` at `STAGING` in `a.yaml` when empty.
+    rules: Vec<(&'a str, String)>,
+    /// The binding the rule's record holds on `lab` before the run.
+    held: Option<&'a str>,
+}
+
+impl Default for DerivedRun<'_> {
+    fn default() -> Self {
+        Self {
+            tip: &[],
+            fetched: Fetched::Remote,
+            subdir: false,
+            config: None,
+            rules: Vec::new(),
+            held: None,
+        }
+    }
+}
+
+/// [`derived_on_a_release_tenant`], as *run* varies it. A tip file the
+/// pull request's work tree also has (its configuration) is committed at
+/// the tip's text and put back after.
+fn derived_run(run: &DerivedRun<'_>) -> (String, String) {
     let ws = workspace(
         "splunk",
         "lab",
@@ -12933,7 +12976,7 @@ fn derived_on_a_release_tenant(
         &[],
     );
     let repo = ws.path();
-    let root = if subdir {
+    let root = if run.subdir {
         let inner = repo.join("detections");
         std::fs::create_dir_all(&inner).unwrap();
         for name in [".opentide", "objects"] {
@@ -12943,6 +12986,10 @@ fn derived_on_a_release_tenant(
     } else {
         repo.to_path_buf()
     };
+    let config = root.join(".opentide/configurations/platforms/splunk.toml");
+    if let Some(text) = &run.config {
+        std::fs::write(&config, text).unwrap();
+    }
     let git = |args: &[&str]| {
         let output = isolate::command(&mut std::process::Command::new("git"))
             .args([
@@ -12964,27 +13011,38 @@ fn derived_on_a_release_tenant(
         assert!(output.status.success(), "{output:?}");
     };
     git(&["init", "-q"]);
-    for (file, text) in tip {
+    let mut kept = Vec::new();
+    for (file, text) in run.tip {
         let path = root.join(file);
+        kept.push((path.clone(), std::fs::read(&path).ok()));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "tip"]);
-    match fetched {
+    match run.fetched {
         Fetched::Remote => git(&["update-ref", "refs/remotes/origin/main", "HEAD"]),
         Fetched::Not => {}
         Fetched::TagOnly => git(&["tag", "origin/main"]),
     }
-    // The pull request's work tree: only its own rule.
-    for (file, _) in tip {
-        std::fs::remove_file(root.join(file)).unwrap();
+    // The pull request's work tree: only its own rules and configuration.
+    for (path, before) in kept {
+        match before {
+            Some(bytes) => std::fs::write(path, bytes).unwrap(),
+            None => std::fs::remove_file(path).unwrap(),
+        }
     }
-    std::fs::write(
-        root.join("objects/rules/a.yaml"),
-        staged(DERIVED_UUID, "Staged search", "STAGING"),
-    )
-    .unwrap();
+    let rules = if run.rules.is_empty() {
+        vec![("a.yaml", staged(DERIVED_UUID, "Staged search", "STAGING"))]
+    } else {
+        run.rules.clone()
+    };
+    for (file, text) in rules {
+        std::fs::write(root.join("objects/rules").join(file), text).unwrap();
+    }
+    if let Some(held) = run.held {
+        write_record(&root, DERIVED_UUID, "splunk", "lab", &format!("{held:?}"));
+    }
     let events = tempfile::tempdir().unwrap();
     let mut pairs: Vec<(String, String)> = pull_request_41(events.path())
         .iter()
@@ -12999,12 +13057,44 @@ fn derived_on_a_release_tenant(
         platform: Some("splunk".into()),
         ..Args::default()
     };
-    let (sent, text) = deploy_with(&root, &args, &env, &registry, 0);
+    let (sent, text) = deploy_logged(&root, &args, &env, &registry);
     assert!(
         rows(&sent).iter().all(|(status, _)| status == "deployed"),
         "{text}"
     );
     (record_of(&root, DERIVED_UUID), text)
+}
+
+/// [`deploy_with`], its JSON log lines after its lines.
+fn deploy_logged(ws: &Path, args: &Args, env: &Env, registry: &Registry) -> (Sent, String) {
+    let captured = Buffer::default();
+    let layer = opentide_cli::logging::LogLayer::new(
+        opentide_cli::logging::Config {
+            debug: false,
+            quiet: false,
+            json_lines: true,
+        },
+        Arc::new(Mutex::new(captured.clone())),
+        opentide_cli::redact::Redactor::new(Vec::new(), Vec::new()),
+        || "12:00:00".to_owned(),
+    );
+    let (sent, text) =
+        tracing::subscriber::with_default(opentide_cli::logging::subscriber(layer), || {
+            deploy_with(ws, args, env, registry, 0)
+        });
+    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    (sent, format!("{text}\n{log}"))
+}
+
+/// The tenant `lab` of a Splunk workspace taking *strategies*, with
+/// *extra* after its setup (an `enterprise_security` switch, a
+/// `[[modifiers]]` table).
+fn splunk_config(strategies: &str, extra: &str) -> String {
+    format!(
+        "[platform]\nenabled = true\nname = \"Stand-in\"\n\n[[tenants]]\nname = \
+         \"lab\"\nstrategies = [{strategies}]\n[tenants.setup]\nurl = \
+         \"splunk.invalid\"\ntoken = \"token\"\n{extra}"
+    )
 }
 
 /// The rule of [`derived_on_a_release_tenant`]'s work tree.
@@ -13024,7 +13114,7 @@ fn staged(uuid: &str, name: &str, status: &str) -> String {
 /// that edits a rule production deploys there records nothing, since the
 /// address is production's; a rule the target branch does not hold, or
 /// holds at a status production does not deploy, is the pull request's own
-/// and is recorded; a target branch that cannot be read records it too.
+/// and is recorded.
 #[test]
 fn a_pull_request_records_a_derived_address_on_a_release_tenant_only_when_production_does_not_deploy_it()
  {
@@ -13041,10 +13131,195 @@ fn a_pull_request_records_a_derived_address_on_a_release_tenant_only_when_produc
     assert!(record.contains(bound), "{record}{text}");
     let (record, text) = derived_on_a_release_tenant(&at("STAGING"), Fetched::Remote, false);
     assert!(record.contains(bound), "{record}{text}");
-    // origin/main was never fetched: recorded, the run is not refused, and
-    // the log says why once.
-    let (record, text) = derived_on_a_release_tenant(&at("PRODUCTION"), Fetched::Not, false);
-    assert!(record.contains(bound), "{record}{text}");
+}
+
+/// deployment-state 1.26: a tip that cannot be read records no derived
+/// address on a tenant that accepts RELEASE (production may own it), warns
+/// `derived_address_tip_unread` once for the run, however many rules ask,
+/// and is never a refusal; a PREVIEW-only tenant is its own and still
+/// records. A tip configuration that does not resolve is a tip unread.
+#[test]
+fn an_unread_tip_records_no_derived_address_on_a_release_tenant() {
+    let two = vec![
+        ("a.yaml", staged(DERIVED_UUID, "Staged search", "STAGING")),
+        (
+            "b.yaml",
+            staged(
+                "00000000-0000-4000-8099-0000000004fe",
+                "Other search",
+                "STAGING",
+            ),
+        ),
+    ];
+    let unread = |run: &DerivedRun<'_>| {
+        let (record, text) = derived_run(run);
+        let warned: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains("derived_address_tip_unread"))
+            .collect();
+        assert_eq!(warned.len(), 1, "{text}");
+        assert!(warned[0].contains(r#""level":"warning""#), "{text}");
+        (record, text)
+    };
+    let (record, text) = unread(&DerivedRun {
+        fetched: Fetched::Not,
+        rules: two.clone(),
+        ..DerivedRun::default()
+    });
+    assert_eq!(record, "", "{text}");
+    // A tip rule that cannot be routed: its status maps to no strategy.
+    let unrouted = vec![(
+        "objects/rules/other.yaml",
+        staged(
+            "00000000-0000-4000-8099-0000000004ff",
+            "Another search",
+            "NOT_A_STATUS",
+        ),
+    )];
+    let (record, text) = unread(&DerivedRun {
+        tip: &unrouted,
+        ..DerivedRun::default()
+    });
+    assert_eq!(record, "", "{text}");
+    let broken = vec![(
+        ".opentide/configurations/platforms/splunk.toml",
+        "[platform\n".to_owned(),
+    )];
+    let (record, text) = unread(&DerivedRun {
+        tip: &broken,
+        rules: two.clone(),
+        ..DerivedRun::default()
+    });
+    assert_eq!(record, "", "{text}");
+    let (record, text) = derived_run(&DerivedRun {
+        fetched: Fetched::Not,
+        config: Some(splunk_config("\"PREVIEW\"", "")),
+        ..DerivedRun::default()
+    });
+    assert!(!text.contains("derived_address_tip_unread"), "{text}");
+    assert!(
+        record.contains("\"lab\": \"Staged search\""),
+        "a PREVIEW-only tenant: {record}{text}"
+    );
+}
+
+/// deployment-state 1.26: production's addresses are those of the tip's
+/// rules under the pull request's configuration and under the tip's. A rule
+/// named `Staged search - Rule` here is production's when the tip's own
+/// configuration turns `enterprise_security` on for its `Staged search`,
+/// though the pull request's leaves it off.
+#[test]
+fn production_s_addresses_are_taken_under_the_tip_s_configuration_too() {
+    let tip = vec![
+        (
+            "objects/rules/other.yaml",
+            staged(
+                "00000000-0000-4000-8099-0000000004ff",
+                "Staged search",
+                "PRODUCTION",
+            ),
+        ),
+        (
+            ".opentide/configurations/platforms/splunk.toml",
+            splunk_config("\"PREVIEW\", \"RELEASE\"", "enterprise_security = true\n"),
+        ),
+    ];
+    let ours = vec![(
+        "a.yaml",
+        staged(DERIVED_UUID, "Staged search - Rule", "STAGING"),
+    )];
+    let (record, text) = derived_run(&DerivedRun {
+        tip: &tip,
+        rules: ours.clone(),
+        ..DerivedRun::default()
+    });
+    assert_eq!(record, "", "{text}");
+    // Without the tip's configuration, the address is the pull request's.
+    let (record, text) = derived_run(&DerivedRun {
+        tip: &tip[..1],
+        rules: ours,
+        ..DerivedRun::default()
+    });
+    assert!(
+        record.contains("\"lab\": \"Staged search - Rule\""),
+        "{record}{text}"
+    );
+}
+
+/// The address is the one the deploy sends, the tenant's `[[modifiers]]`
+/// and its `enterprise_security` applied: Splunk names a correlation search
+/// `<name> - Rule`. The record binds that name, and production's copy under
+/// it is found at the tip.
+#[test]
+fn modifiers_and_enterprise_security_shape_the_derived_address() {
+    let both = "\"PREVIEW\", \"RELEASE\"";
+    let modifier = "[[modifiers]]\nname = \"ES\"\n[modifiers.conditions]\ndefault = true\n\
+         [modifiers.set]\ncorrelation_search = true\n";
+    for extra in [modifier, "enterprise_security = true\n"] {
+        let (record, text) = derived_run(&DerivedRun {
+            config: Some(splunk_config(both, extra)),
+            ..DerivedRun::default()
+        });
+        assert!(
+            record.contains("\"lab\": \"Staged search - Rule\""),
+            "{extra}: {record}{text}"
+        );
+        let tip = vec![(
+            "objects/rules/other.yaml",
+            staged(
+                "00000000-0000-4000-8099-0000000004ff",
+                "Staged search",
+                "PRODUCTION",
+            ),
+        )];
+        let (record, text) = derived_run(&DerivedRun {
+            tip: &tip,
+            config: Some(splunk_config(both, extra)),
+            ..DerivedRun::default()
+        });
+        assert_eq!(record, "", "{extra}: {text}");
+    }
+}
+
+/// deployment-state 1.26: when a namesake merges between two runs of a pull
+/// request, the address its record holds is production's now, so the next
+/// run lets go of it (with its changes) instead of keeping it for the
+/// cleanup; renamed since, the pull request's new name is recorded and the
+/// old one is not handed to `duplicates`.
+#[test]
+fn a_held_address_production_now_deploys_is_let_go() {
+    let tip = vec![(
+        "objects/rules/other.yaml",
+        staged(
+            "00000000-0000-4000-8099-0000000004ff",
+            "Staged search",
+            "PRODUCTION",
+        ),
+    )];
+    let (record, text) = derived_run(&DerivedRun {
+        tip: &tip,
+        held: Some("Staged search"),
+        ..DerivedRun::default()
+    });
+    assert_eq!(record, "", "{text}");
+    let (record, text) = derived_run(&DerivedRun {
+        tip: &tip,
+        held: Some("Staged search"),
+        rules: vec![("a.yaml", staged(DERIVED_UUID, "New search", "STAGING"))],
+        ..DerivedRun::default()
+    });
+    let record: serde_json::Value = serde_json::from_str(&record).expect(&text);
+    assert_eq!(record["platforms"]["splunk"]["lab"], "New search", "{text}");
+    assert!(record.get("duplicates").is_none(), "{record}");
+    // A held address production does not deploy stays the record's.
+    let (record, text) = derived_run(&DerivedRun {
+        held: Some("Staged search"),
+        ..DerivedRun::default()
+    });
+    assert!(
+        record.contains("\"lab\": \"Staged search\""),
+        "{record}{text}"
+    );
 }
 
 /// What production deploys is read from every rule at the tip, not from
@@ -13084,11 +13359,11 @@ fn production_s_address_is_found_whatever_file_holds_it() {
     assert!(record.contains("\"lab\": \"Staged search\""), "{record}");
     let (record, text) = derived_on_a_release_tenant(&moved, Fetched::Remote, true);
     assert_eq!(record, "", "a workspace in a folder: {text}");
+    // A tag is no tip: unread, so nothing is recorded (deployment-state
+    // 1.26).
     let (record, text) = derived_on_a_release_tenant(&moved, Fetched::TagOnly, false);
-    assert!(
-        record.contains("\"lab\": \"Staged search\""),
-        "{record}{text}"
-    );
+    assert_eq!(record, "", "{text}");
+    assert!(text.contains("derived_address_tip_unread"), "{text}");
 }
 
 /// deployment-state 1.25, the fold of a derived address: a RELEASE push
@@ -13134,6 +13409,53 @@ fn a_push_drops_a_derived_address_only_when_production_derives_it() {
                 );
                 assert_eq!(record["platforms"], serde_json::json!({}), "{name}");
             }
+        }
+    }
+}
+
+/// deployment-state 1.26: the fold asks what the push deploys under the
+/// strategies it runs, not RELEASE alone. A rule at STAGING (PREVIEW) that
+/// a `--strategy PREVIEW --strategy RELEASE` push deploys to a tenant taking
+/// both is production's there: its merged binding is dropped. A RELEASE-only
+/// push does not deploy it, so the address goes to `duplicates`.
+#[test]
+fn the_fold_asks_what_the_push_deploys_under_its_own_strategies() {
+    let uuid = "00000000-0000-4000-8099-000000000404";
+    for (strategies, dropped) in [(vec!["RELEASE"], false), (vec!["PREVIEW", "RELEASE"], true)] {
+        let ws = workspace(
+            "splunk",
+            "lab",
+            "url = \"splunk.invalid\"\ntoken = \"token\"\n",
+            &[("a.yaml", staged(uuid, "Staged search", "STAGING"))],
+        );
+        write_record(ws.path(), uuid, "splunk", "lab", "\"Staged search\"");
+        let (registry, _) = scripted("splunk", Vec::new());
+        let args = Args {
+            strategies: strategies.iter().map(|name| (*name).to_owned()).collect(),
+            all: true,
+            platform: Some("splunk".into()),
+            ..Args::default()
+        };
+        let push = Env::from_pairs([
+            ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+            ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+        ]);
+        let (sent, text) = deploy_with(ws.path(), &args, &push, &registry, 0);
+        assert_eq!(
+            sent.result.exit,
+            ExitCode::Success,
+            "{strategies:?}: {text}"
+        );
+        let record = record_of(ws.path(), uuid);
+        if dropped {
+            assert_eq!(record, "", "{strategies:?}: {text}");
+        } else {
+            let record: serde_json::Value = serde_json::from_str(&record).expect(&text);
+            assert_eq!(
+                record["duplicates"]["splunk"]["lab"],
+                serde_json::json!(["Staged search"]),
+                "{text}"
+            );
         }
     }
 }
