@@ -1,0 +1,51 @@
+{
+  "at": [
+    53,
+    71,
+    78
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  strings:\n    $a = \"abcd\"\n  condition:\n    filesize < 10 and all of them\n}\n",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:9 keyword",
+      "1:9-1:10 punctuation.delimiter",
+      "2:4-2:6 variable",
+      "2:7-2:8 operator",
+      "2:9-2:15 string",
+      "3:2-3:11 keyword",
+      "3:11-3:12 punctuation.delimiter",
+      "4:4-4:12 constant",
+      "4:13-4:14 operator",
+      "4:15-4:17 number",
+      "4:18-4:21 keyword",
+      "4:22-4:25 keyword",
+      "4:26-4:28 keyword",
+      "4:29-4:33 keyword",
+      "5:0-5:1 punctuation.bracket"
+    ],
+    "at": [
+      {
+        "offset": 53,
+        "hover": "`filesize`: the size of the scanned file, in bytes. Undefined when scanning process memory."
+      },
+      {
+        "offset": 71,
+        "hover": "`all`: every item of the set."
+      },
+      {
+        "offset": 78,
+        "hover": "`them`: every string of the rule."
+      }
+    ],
+    "complete": []
+  }
+}
