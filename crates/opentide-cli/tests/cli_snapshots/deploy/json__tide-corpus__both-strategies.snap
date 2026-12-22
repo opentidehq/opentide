@@ -335,9 +335,7 @@ exit: 0
               "global_state": "alert",
               "hl_status": "experimental",
               "name": "HarfangLab Deploy Rule",
-              "overwrite": true,
               "quarantine_on_agent": false,
-              "rule_confidence_override": "moderate",
               "rule_level_override": "high",
               "source_id": "<tenant:source_id>"
             },

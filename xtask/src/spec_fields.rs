@@ -68,9 +68,9 @@ pub const MIN_CHECKED: usize = 100;
 /// the model enforces, by the serialised names (`schema` for `schema_id` and
 /// `platform_schema`).
 pub const REWRITTEN: [(&str, &str); 24] = [
-    // transitional: removed by #4232. specifications#235 (RFC 0041) merged the
-    // opentide marker line CrowdStrike's deploy appends to the description
-    // before the connector that writes it.
+    // transitional: removed by the CrowdStrike adoption PR (#4233). RFC 0041
+    // (specifications#235) says deploy appends the opentide marker line to the
+    // Falcon description; the model says so once CrowdStrike writes it.
     ("CrowdstrikeDetails", "description"),
     // transitional: removed by #3502. specifications#141 (datadog 1.2: third
     // party, sequence and scheduled rules) merged before the models that

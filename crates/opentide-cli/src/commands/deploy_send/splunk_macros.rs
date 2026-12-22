@@ -197,7 +197,7 @@ impl Sender<'_, '_> {
                 "splunk-macros",
                 PLATFORM,
                 tenant,
-                opentide_schema::platforms::SPLUNK_MACROS_ADOPT_BY_NAME,
+                opentide_schema::platforms::SPLUNK_MACROS_ADOPTS_BY_NAME,
             )
         })?;
         let message = if error.code == "deployment_state_unpersisted" {
