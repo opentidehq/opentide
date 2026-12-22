@@ -547,6 +547,33 @@ fn read_binding_list(
     Ok(bindings)
 }
 
+/// A derived address is either bound or listed under `duplicates` to be
+/// deleted, never both (deployment-state 1.25): the staging cleanup would
+/// delete the copy the record still binds.
+fn check_derived_duplicates(
+    path: &Path,
+    platforms: &IndexMap<String, IndexMap<String, String>>,
+    duplicates: &IndexMap<String, IndexMap<String, Vec<Value>>>,
+) -> Result<(), StateError> {
+    for (platform, tenants) in duplicates {
+        if stores_ids(platform) {
+            continue;
+        }
+        for (tenant, list) in tenants {
+            let bound = platforms.get(platform).and_then(|bound| bound.get(tenant));
+            if bound.is_some_and(|bound| list.iter().any(|item| item.as_str() == Some(bound))) {
+                return Err(StateError::shape(
+                    path,
+                    &format!(
+                        "duplicates.{platform}.{tenant} lists the address the record binds there"
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `displaced` or `duplicates`: platform to tenant to a non-empty list of
 /// bindings of that platform, sorted by id; no empty object at any level.
 fn read_bindings_section(
@@ -711,6 +738,7 @@ impl DeploymentRecord {
             Some(value) => read_bindings_section(path, "duplicates", value)?,
             None => IndexMap::new(),
         };
+        check_derived_duplicates(path, &platforms, &duplicates)?;
         if platforms.is_empty() && displaced.is_empty() && duplicates.is_empty() {
             return Err(StateError::shape(
                 path,
@@ -864,6 +892,7 @@ impl DeploymentRecord {
             }
         }
         check_same_keys(path, &self.platforms, &self.changes)?;
+        check_derived_duplicates(path, &self.platforms, &self.duplicates)?;
         for (name, held) in [
             ("displaced", &self.displaced),
             ("duplicates", &self.duplicates),

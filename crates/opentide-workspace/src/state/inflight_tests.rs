@@ -57,7 +57,7 @@ fn pr(number: u64) -> Change {
 #[test]
 fn every_valid_fixture_loads_and_renders_back_byte_for_byte() {
     let valid = fixtures("valid");
-    assert_eq!(valid.len(), 3);
+    assert_eq!(valid.len(), 4);
     for (name, text) in valid {
         let fs = MemoryFs::new();
         put(&fs, &name, &text);
@@ -127,6 +127,13 @@ fn expected(name: &str) -> (&'static str, &'static str) {
             "deployment_state_uuid_mismatch",
         ),
         "unsupported-platform.json" => (valid, "deployment_state_platform"),
+        // Checked under the derived fixture's name (deployment-state 1.25).
+        "derived-duplicates-unsorted.json"
+        | "derived-duplicates-bound.json"
+        | "derived-displaced.json" => (
+            "00000000-0000-4000-8003-000000000044.json",
+            "deployment_state_shape",
+        ),
         _ => (valid, "deployment_state_shape"),
     }
 }
@@ -134,7 +141,7 @@ fn expected(name: &str) -> (&'static str, &'static str) {
 #[test]
 fn every_invalid_fixture_fails_with_its_code_and_names_the_file() {
     let invalid = fixtures("invalid");
-    assert_eq!(invalid.len(), 17);
+    assert_eq!(invalid.len(), 20);
     for (name, text) in invalid {
         let (file, code) = expected(&name);
         let fs = MemoryFs::new();
@@ -1283,6 +1290,25 @@ fn save_writes_what_load_reads_back_and_refuses_the_rest_before_writing() {
                     .entry("splunk".into())
                     .or_default()
                     .insert("s".into(), " ".into());
+            }),
+        ),
+        (
+            "a derived duplicate the record binds",
+            Box::new(|r| {
+                let bound = r.get("elastic", "t").map(str::to_owned);
+                let address = bound.unwrap_or_else(|| "x".to_owned());
+                r.platforms
+                    .entry("elastic".into())
+                    .or_default()
+                    .insert("t".into(), address.clone());
+                r.changes
+                    .entry("elastic".into())
+                    .or_default()
+                    .insert("t".into(), vec![pr(41)]);
+                r.duplicates
+                    .entry("elastic".into())
+                    .or_default()
+                    .insert("t".into(), vec![json!(address)]);
             }),
         ),
         (

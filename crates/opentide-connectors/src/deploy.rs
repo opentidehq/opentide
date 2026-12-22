@@ -1124,6 +1124,15 @@ mod tests {
                     .into(),
             };
             let address = derived_address(platform, &rule, &table);
+            // A HarfangLab YARA file is addressed by the id HarfangLab gives
+            // it, kept in state: it has no derived address.
+            if platform == "harfanglab"
+                && opentide_compile::harfanglab::Kind::of(&rule)
+                    == Some(opentide_compile::harfanglab::Kind::Yara)
+            {
+                assert_eq!(address, None, "{file}");
+                continue;
+            }
             for request in sent {
                 assert_eq!(
                     address.as_deref(),

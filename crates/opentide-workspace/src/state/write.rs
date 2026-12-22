@@ -235,7 +235,9 @@ pub fn inflight_created(
 /// different address the record held for the tenant (a Splunk rename, a
 /// `correlation_search` flip) moves to its `duplicates`, sorted, one per
 /// address, so the staging cleanup still finds that copy; *address* itself
-/// is never left there. One write: the record is never saved with the old
+/// is never left there. The new address then carries only *change*: the
+/// changes that held the old one do not follow it (another open change
+/// binds its own address again on its next run). One write: the record is never saved with the old
 /// address in neither place. The address as stored.
 ///
 /// # Errors
@@ -267,6 +269,9 @@ pub fn inflight_derived(
             .filter(|item| item.as_str() != Some(address))
             .collect();
         if let Some(former) = former {
+            // The new address carries only this run's change (deployment-state
+            // 1.25): the changes that held the old one do not follow it.
+            record.unbind(platform, tenant);
             let at =
                 list.partition_point(|item| item.as_str().unwrap_or_default() < former.as_str());
             if list.get(at).and_then(Value::as_str) != Some(former.as_str()) {
@@ -950,8 +955,13 @@ mod inflight_tests {
         assert_eq!(record.get("splunk", "lab"), Some("Rule - B"));
         assert_eq!(at(&record), Vec::<Value>::new());
         assert_eq!(record.changes_of("splunk", "lab"), [change(7), change(41)]);
-        // A rename: B is kept for the cleanup, C bound.
+        // A rename: B is kept for the cleanup, C bound with this run's
+        // change only.
         inflight_derived(&OsFs, ws, UUID, "splunk", "lab", "Rule - C", &change(41)).unwrap();
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.get("splunk", "lab"), Some("Rule - C"));
+        assert_eq!(at(&record), [json!("Rule - B")]);
+        assert_eq!(record.changes_of("splunk", "lab"), [change(41)]);
         // A second rename lists A before B.
         inflight_derived(&OsFs, ws, UUID, "splunk", "lab", "Rule - A", &change(41)).unwrap();
         let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
