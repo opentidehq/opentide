@@ -904,3 +904,36 @@ fn the_specifications_change_states_fixtures_read_as_specified() {
     assert_eq!(on(Forge::GitHub, 57), Merged::Open);
     assert_eq!(on(Forge::GitLab, 9), Merged::MergedIntoDefault);
 }
+
+/// HarfangLab keeps an id for a YARA file alone (deployment-state 1.24): a binding that is the
+/// rule's own uuid is a Sigma rule's derived address, folded as one (here, production does not
+/// derive it, so it moves to `duplicates` and the shard stays empty), and any other id is the
+/// tenant's, which moves to the shard.
+#[test]
+fn a_harfanglab_binding_equal_to_the_uuid_folds_as_derived_and_another_as_stored() {
+    let mut record = bound("harfanglab", UUID, &[change(1, 2)]);
+    let mut shard = shard();
+    let folded = run_deriving(
+        &mut record,
+        &mut shard,
+        &[(1, Merged::Unknown)],
+        (true, Some(2)),
+        &|_, _, _| false,
+    );
+    assert_eq!(outcome(&folded), Outcome::Duplicate(json!(UUID)));
+    assert_eq!(shard.get("harfanglab", T), None);
+    assert_eq!(record.duplicates["harfanglab"][T], [json!(UUID)]);
+
+    let mut record = bound("harfanglab", "yara-7", &[change(1, 2)]);
+    let mut shard = self::shard();
+    let folded = run_deriving(
+        &mut record,
+        &mut shard,
+        &[(1, Merged::Unknown)],
+        (true, Some(2)),
+        &|_, _, _| false,
+    );
+    assert_eq!(outcome(&folded), Outcome::Moved);
+    assert_eq!(shard.get("harfanglab", T), Some("yara-7"));
+    assert_eq!(record.get("harfanglab", T), None);
+}

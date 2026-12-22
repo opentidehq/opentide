@@ -14317,3 +14317,96 @@ fn a_sigma_delete_beside_a_yara_binding_is_verified_at_the_uuid() {
     let at = format!("/api/data/threat_intelligence/SigmaRule/{VERIFIED}/");
     assert_eq!(received, [format!("DELETE {at}"), format!("GET {at}")]);
 }
+
+/// deployment-state 1.23 and 1.24: HarfangLab keeps an id for a YARA file alone, so a pull
+/// request run records a HarfangLab **Sigma** rule's derived address (its uuid) in the rule's
+/// inflight id record, as for the platforms that keep no id (#4362), and never records a YARA
+/// file's uuid as one: the id its create answers is the tenant's.
+#[test]
+fn a_pull_request_records_a_harfanglab_sigma_rule_s_uuid_as_derived_and_not_a_yara_file_s() {
+    use wiremock::matchers::any;
+    const SIGMA: &str = "00000000-0000-4000-8099-000000000731";
+    const YARA: &str = "00000000-0000-4000-8099-000000000732";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(harfanglab_yara(&server, &[], "yara-9"));
+    rt.block_on(
+        wiremock::Mock::given(any())
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(HARFANGLAB_STORED))
+            .with_priority(5)
+            .mount(&server),
+    );
+    let sigma = "  harfanglab:\n    status: STAGING\n    sigma:\n      logsource:\n        \
+                 category: process_creation\n        product: windows\n      selections:\n        \
+                 - name: selection\n          field: Image\n          value: cmd.exe\n      \
+                 condition: selection\n";
+    let yara = "  harfanglab:\n    status: STAGING\n    yara:\n      meta:\n        context: [file]\n        \
+                os: Windows\n      strings: '$a = \"loader\"'\n      condition: $a\n";
+    let ws = workspace(
+        "harfanglab",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HL_TOKEN\"\nsigma_source_id = \"sig-1\"\n\
+             yara_source_id = \"yar-1\"\n",
+            server.uri()
+        ),
+        &[
+            ("a.yaml", rule("HarfangLab sigma", SIGMA, "A.", sigma)),
+            ("b.yaml", rule("HarfangLab YARA", YARA, "B.", yara)),
+        ],
+    );
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/harfanglab.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        text.replace("[\"PREVIEW\", \"RELEASE\"]", "[\"PREVIEW\"]"),
+    )
+    .unwrap();
+    let events = tempfile::tempdir().unwrap();
+    let event = events.path().join("event.json");
+    std::fs::write(
+        &event,
+        "{\"pull_request\": {\"number\": 41, \"html_url\": \"https://github.com/o/r/pull/41\"}}",
+    )
+    .unwrap();
+    let env = Env::from_pairs([
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+        (
+            "GITHUB_EVENT_PATH".to_owned(),
+            event.to_str().unwrap().to_owned(),
+        ),
+        ("HL_TOKEN".to_owned(), SECRET.to_owned()),
+    ]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("harfanglab".into()),
+        ..Args::default()
+    };
+    let (sent, text) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    assert!(
+        rows(&sent).iter().all(|(status, _)| status == "deployed"),
+        "{text}"
+    );
+    let record = |uuid: &str| {
+        std::fs::read_to_string(
+            ws.path()
+                .join(format!(".opentide/inflight/deployment/{uuid}.json")),
+        )
+        .unwrap_or_default()
+    };
+    let sigma_record = record(SIGMA);
+    assert!(
+        sigma_record.contains(&format!("\"lab\": \"{SIGMA}\"")),
+        "{sigma_record}"
+    );
+    assert!(sigma_record.contains("\"number\": 41"), "{sigma_record}");
+    let yara_record = record(YARA);
+    assert!(
+        !yara_record.contains(&format!("\"lab\": \"{YARA}\"")),
+        "{yara_record}"
+    );
+}
