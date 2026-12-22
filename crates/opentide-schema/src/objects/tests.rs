@@ -751,6 +751,18 @@ fn an_objective_1_1_reads_definitions_and_bindings_in_the_order_written() {
 }
 
 #[test]
+fn an_objective_1_0_gives_its_signals_uuids_in_the_order_written() {
+    let head = OBJECTIVE.split("  signals:\n").next().unwrap();
+    let text = format!(
+        "{head}  signals:{}{}",
+        definition(SIGNAL_B),
+        definition(SIGNAL_A)
+    );
+    let objective: ObjectiveV1_0 = read(&text).unwrap();
+    assert_eq!(objective.signal_uuids(), [SIGNAL_B, SIGNAL_A]);
+}
+
+#[test]
 fn an_objective_1_1_of_bindings_only_is_valid() {
     let objective: ObjectiveV1_1 = read(&objective_1_1(&binding(SIGNAL_A))).unwrap();
     assert_eq!(objective.objective.signals.len(), 1);
