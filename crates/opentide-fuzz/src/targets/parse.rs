@@ -300,6 +300,41 @@ fn read(root: &GreenNodeData) -> (usize, Vec<(SyntaxKind, String)>) {
     (deepest, tokens)
 }
 
+/// The tree's `tokens` are the source's lexemes, in order: trivia as it was
+/// lexed, a token as it was consumed (as it was lexed, if it was not). From the
+/// `sure`th on, a root's close may have taken it before it was consumed.
+fn held(
+    tokens: &[(SyntaxKind, String)],
+    source: &str,
+    lexemes: &[Lexeme],
+    consumed: &[SyntaxKind],
+    sure: usize,
+) {
+    let texts: Vec<&str> = tokens.iter().map(|(_, text)| text.as_str()).collect();
+    let lexed: Vec<&str> = lexemes
+        .iter()
+        .map(|lexeme| {
+            source
+                .get(std::ops::Range::<usize>::from(lexeme.range))
+                .unwrap_or_default()
+        })
+        .collect();
+    assert_eq!(texts, lexed, "the tree's text");
+    let mut significant = 0;
+    for ((got, text), Lexeme { kind, .. }) in tokens.iter().zip(lexemes) {
+        if *kind == SPACE {
+            assert_eq!(*got, SPACE, "the kind of trivia");
+            continue;
+        }
+        let given = consumed.get(significant).unwrap_or(kind);
+        assert!(
+            got == given || (significant >= sure && got == kind),
+            "token {significant}, {text:?}, is {got:?}: consumed as {given:?}"
+        );
+        significant += 1;
+    }
+}
+
 /// Whatever a grammar does, the tree holds every byte, each token as it was
 /// consumed (as it was lexed, for one that was not), within the depth limit,
 /// and the errors are those the calls made up to the first guard that fired,
@@ -352,7 +387,7 @@ fn grammar(u: &mut Unstructured<'_>) -> Result<()> {
         run.call(call, u)?;
     }
     // The nodes still open are left so: a grammar's bug the toolkit mends.
-    // The tokens consumed before this one's place keep the kind they were given.
+    // The significant tokens before this one, if consumed, keep the kind they were given.
     let sure = if run.abandoned || !run.open.is_empty() {
         run.closed_at
     } else {
@@ -366,27 +401,7 @@ fn grammar(u: &mut Unstructured<'_>) -> Result<()> {
     let parse = build(&input, parser.finish());
 
     let (deepest, tokens) = read(&parse.green);
-    let texts = |tokens: &[(SyntaxKind, String)]| -> Vec<String> {
-        tokens.iter().map(|(_, text)| text.clone()).collect()
-    };
-    let lexed: Vec<(SyntaxKind, String)> = lexemes
-        .iter()
-        .map(|lexeme| (lexeme.kind, text[lexeme.range].to_owned()))
-        .collect();
-    assert_eq!(texts(&tokens), texts(&lexed), "the tree's text");
-    let mut significant = 0;
-    for ((got, text), (kind, _)) in tokens.iter().zip(&lexed) {
-        if *kind == SPACE {
-            assert_eq!(*got, SPACE, "the kind of trivia");
-            continue;
-        }
-        let consumed = model.consumed.get(significant).unwrap_or(kind);
-        assert!(
-            got == consumed || (significant >= sure && got == kind),
-            "token {significant}, {text:?}, is {got:?}: consumed as {consumed:?}"
-        );
-        significant += 1;
-    }
+    held(&tokens, &text, &lexemes, &model.consumed, sure);
     assert!(
         deepest <= MAX_TREE_DEPTH,
         "a tree {deepest} nodes deep, past the limit"
