@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use opentide_compile::Json;
 use opentide_connectors::connector::{
-    DeployRequest, DeployScope, Operation, QueryRequest, TenantContext, TimeWindow,
+    DeployError, DeployRequest, DeployScope, Operation, QueryRequest, Retired, StagedDelete,
+    TenantContext, TimeWindow,
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::datadog::{
@@ -3757,4 +3758,490 @@ async fn a_retried_create_is_found_by_the_next_lookup() {
         .unwrap();
     assert_eq!(second.remote_id.as_deref(), Some("new-id"));
     assert_eq!(event_names(&second)[0], "datadog_rule_adopted");
+}
+
+// Retiring a closed pull request (datadog-1.0): `retire_staged` reads the
+// rule by its id, checks it is this rule's staging copy, then deletes it.
+
+/// The path of rule [`ID`].
+fn rule_path() -> String {
+    format!("{RULES}/{ID}")
+}
+
+/// [`ID`] as the tenant holds it, with `members` set on it.
+fn held(members: serde_json::Value) -> serde_json::Value {
+    let mut rule = stored(3);
+    for (key, value) in members.as_object().unwrap() {
+        rule[key.as_str()] = value.clone();
+    }
+    rule
+}
+
+/// The staging copy [`ID`] of rule [`UUID`]: a binding.
+fn binding() -> StagedDelete {
+    StagedDelete::new(ID, UUID)
+}
+
+/// The staging copy [`ID`], listed under `displaced`.
+fn displaced() -> StagedDelete {
+    StagedDelete::displaced(ID, UUID)
+}
+
+impl Stand {
+    /// Answers the *verb* of rule [`ID`] with `answer`.
+    async fn answers(&self, verb: &str, answer: ResponseTemplate) {
+        Mock::given(method(verb))
+            .and(path(rule_path()))
+            .respond_with(answer)
+            .mount(&self.server)
+            .await;
+    }
+
+    /// The method and path of every request received, in order.
+    async fn sent(&self) -> Vec<String> {
+        self.server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| format!("{} {}", request.method, request.url.path()))
+            .collect()
+    }
+
+    async fn retire(&self, request: &StagedDelete) -> Result<Retired, DeployError> {
+        Datadog::new()
+            .deployer()
+            .unwrap()
+            .retire_staged(self.cx(), request)
+            .await
+    }
+}
+
+fn json_answer(status: u16, body: serde_json::Value) -> ResponseTemplate {
+    ResponseTemplate::new(status).set_body_json(body)
+}
+
+fn read_only() -> Vec<String> {
+    vec![format!("GET {}", rule_path())]
+}
+
+fn read_then_delete() -> Vec<String> {
+    vec![
+        format!("GET {}", rule_path()),
+        format!("DELETE {}", rule_path()),
+    ]
+}
+
+/// *sent*, then the org's listing that confirms a `404`.
+fn then_listed(mut sent: Vec<String>) -> Vec<String> {
+    sent.push(format!("GET {RULES}"));
+    sent
+}
+
+#[tokio::test]
+async fn a_marked_staging_copy_is_read_then_deleted() {
+    let stand = Stand::start().await;
+    stand.answers("GET", json_answer(200, stored(3))).await;
+    stand.answers("DELETE", ResponseTemplate::new(204)).await;
+    assert_eq!(stand.retire(&binding()).await.unwrap(), Retired::Deleted);
+    assert_eq!(stand.sent().await, read_then_delete());
+}
+
+#[tokio::test]
+async fn a_copy_without_its_own_marker_is_left() {
+    let cases = [
+        serde_json::json!([]),
+        serde_json::json!(["opentide_uuid:00000000-0000-4000-8003-000000000110"]),
+        serde_json::json!([format!("{UUID_TAG}0")]),
+        serde_json::json!([format!("note:{UUID_TAG}")]),
+        serde_json::json!([UUID_TAG.to_uppercase()]),
+        serde_json::json!([UUID]),
+        serde_json::json!(UUID_TAG),
+    ];
+    for tags in cases {
+        let stand = Stand::start().await;
+        let rule = held(serde_json::json!({"tags": tags}));
+        stand.answers("GET", json_answer(200, rule)).await;
+        assert_eq!(
+            stand.retire(&binding()).await.unwrap(),
+            Retired::Left(format!(
+                "Datadog rule {ID} does not carry the marker of its rule, the tag {UUID_TAG}"
+            )),
+            "{tags}"
+        );
+        assert_eq!(stand.sent().await, read_only(), "{tags}");
+    }
+}
+
+#[tokio::test]
+async fn a_displaced_copy_needs_no_marker() {
+    let stand = Stand::start().await;
+    let rule = held(serde_json::json!({"tags": []}));
+    stand.answers("GET", json_answer(200, rule)).await;
+    stand.answers("DELETE", ResponseTemplate::new(204)).await;
+    assert_eq!(stand.retire(&displaced()).await.unwrap(), Retired::Deleted);
+    assert_eq!(stand.sent().await, read_then_delete());
+}
+
+/// A default rule is never deleted, marked or displaced.
+#[tokio::test]
+async fn a_default_rule_is_left() {
+    for request in [binding(), displaced()] {
+        let stand = Stand::start().await;
+        let rule = held(serde_json::json!({"isDefault": true}));
+        stand.answers("GET", json_answer(200, rule)).await;
+        assert_eq!(
+            stand.retire(&request).await.unwrap(),
+            Retired::Left(format!(
+                "Datadog rule {ID} is a default rule (isDefault: true), which opentide never \
+                 deletes"
+            ))
+        );
+        assert_eq!(stand.sent().await, read_only());
+    }
+}
+
+/// A rule read `isDeleted: true` is Datadog's own word that it is gone: no
+/// `DELETE`, no listing.
+#[tokio::test]
+async fn a_rule_read_deleted_is_gone_with_no_delete() {
+    for request in [binding(), displaced()] {
+        let stand = Stand::start().await;
+        let rule = held(serde_json::json!({"isDeleted": true}));
+        stand.answers("GET", json_answer(200, rule)).await;
+        assert_eq!(stand.retire(&request).await.unwrap(), Retired::Gone);
+        assert_eq!(stand.sent().await, read_only());
+    }
+}
+
+/// A read's `404`, which a route answers too, is gone once the org's listing
+/// lacks the id: no `DELETE` (#3849).
+#[tokio::test]
+async fn a_copy_the_read_does_not_find_is_gone_with_no_delete() {
+    for request in [binding(), displaced()] {
+        let stand = Stand::start().await;
+        stand
+            .answers(
+                "GET",
+                json_answer(404, serde_json::json!({"errors": ["Not found"]})),
+            )
+            .await;
+        stand.page(0, other_rule()).await;
+        assert_eq!(stand.retire(&request).await.unwrap(), Retired::Gone);
+        assert_eq!(stand.sent().await, then_listed(read_only()));
+    }
+}
+
+/// A `404` the org's listing does not confirm (it still holds the id, or it
+/// fails) fails the rule: nothing is deleted, and the id is kept.
+#[tokio::test]
+async fn a_404_the_listing_does_not_confirm_fails_the_rule() {
+    for (verb, sent) in [("GET", read_only()), ("DELETE", read_then_delete())] {
+        for held_by_listing in [true, false] {
+            let stand = Stand::start().await;
+            stand.answers(verb, ResponseTemplate::new(404)).await;
+            if verb == "DELETE" {
+                stand.answers("GET", json_answer(200, stored(3))).await;
+            }
+            if held_by_listing {
+                stand.page(0, vec![listed(ID, &[])]).await;
+            } else {
+                Mock::given(method("GET"))
+                    .and(path(RULES))
+                    .respond_with(ResponseTemplate::new(500))
+                    .mount(&stand.server)
+                    .await;
+            }
+            let error = stand.retire(&binding()).await.unwrap_err();
+            assert_eq!(error.scope, DeployScope::Rule, "{verb} {held_by_listing}");
+            assert_eq!(error.failure.code, "datadog_request_failed");
+            assert_eq!(error.failure.status, Some(404));
+            let shown = if held_by_listing {
+                "the org's rule listing still holds the rule"
+            } else {
+                "listing the org's rules to confirm it gone failed"
+            };
+            assert!(
+                error.failure.message.contains(shown)
+                    && error.failure.message.contains("which a route answers too"),
+                "{}",
+                error.failure.message
+            );
+            // A failed page may be read again before it fails: only the
+            // listing is.
+            let reads = stand.sent().await;
+            let expected = then_listed(sent.clone());
+            assert_eq!(
+                reads[..expected.len()],
+                expected[..],
+                "{verb} {held_by_listing}"
+            );
+            assert!(
+                reads[expected.len()..]
+                    .iter()
+                    .all(|read| *read == format!("GET {RULES}")),
+                "{reads:?}"
+            );
+        }
+    }
+}
+
+/// The failure of a rule's request on [`ID`]: its code, status and message.
+fn assert_rule_failure(error: &DeployError, code: &str, status: u16, said: &str) {
+    assert_eq!(error.scope, DeployScope::Rule);
+    assert_eq!(error.failure.code, code);
+    assert_eq!(error.failure.status, Some(status));
+    assert_eq!(
+        error.failure.message,
+        format!("{said}; rule {ID} of tenant \"datadog-eu\" is left for the next run")
+    );
+    assert_eq!(error.failure.field("platform"), Some("datadog"));
+    assert_eq!(error.failure.field("tenant"), Some("datadog-eu"));
+}
+
+#[tokio::test]
+async fn a_read_datadog_refuses_fails_the_rule_and_deletes_nothing() {
+    for (status, code) in [
+        (500, "datadog_request_failed"),
+        (409, "datadog_request_failed"),
+        (400, "datadog_rule_invalid"),
+    ] {
+        let stand = Stand::start().await;
+        let body = serde_json::json!({"errors": ["boom"]});
+        stand.answers("GET", json_answer(status, body)).await;
+        let error = stand.retire(&displaced()).await.unwrap_err();
+        let said = format!("GET {}: HTTP {status}: boom", rule_path());
+        assert_rule_failure(&error, code, status, &said);
+        assert_eq!(
+            error.failure.field("errors"),
+            (status == 400).then_some("[\"boom\"]")
+        );
+        assert_eq!(stand.sent().await, read_only());
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_is_not_the_rule_asked_for_fails_and_deletes_nothing() {
+    let cases = [
+        serde_json::json!({}),
+        held(serde_json::json!({"id": "k2p-8vn-4cx"})),
+        held(serde_json::json!({"id": format!("{ID} ")})),
+        held(serde_json::json!({"id": ID.to_uppercase()})),
+    ];
+    for body in cases {
+        let stand = Stand::start().await;
+        stand.answers("GET", json_answer(200, body)).await;
+        let error = stand.retire(&displaced()).await.unwrap_err();
+        let said = format!(
+            "GET {}: HTTP 200: the answer is not the rule asked for",
+            rule_path()
+        );
+        assert_rule_failure(&error, "datadog_request_failed", 200, &said);
+        assert_eq!(stand.sent().await, read_only());
+    }
+}
+
+#[tokio::test]
+async fn a_delete_answered_404_is_gone_once_the_listing_lacks_the_id() {
+    let stand = Stand::start().await;
+    stand.answers("GET", json_answer(200, stored(3))).await;
+    stand.answers("DELETE", ResponseTemplate::new(404)).await;
+    stand.page(0, other_rule()).await;
+    assert_eq!(stand.retire(&binding()).await.unwrap(), Retired::Gone);
+    assert_eq!(stand.sent().await, then_listed(read_then_delete()));
+}
+
+/// A `404` to a `DELETE` resent after a gateway's answer is the first copy's
+/// work: the rule was deleted (#3911).
+#[tokio::test]
+async fn a_404_to_a_resent_delete_is_a_delete() {
+    let stand = Stand::start().await;
+    stand.answers("GET", json_answer(200, stored(3))).await;
+    Mock::given(method("DELETE"))
+        .and(path(rule_path()))
+        .respond_with(ResponseTemplate::new(504))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    stand.answers("DELETE", ResponseTemplate::new(404)).await;
+    stand.page(0, other_rule()).await;
+    assert_eq!(stand.retire(&binding()).await.unwrap(), Retired::Deleted);
+    let delete = format!("DELETE {}", rule_path());
+    assert_eq!(
+        stand.sent().await,
+        then_listed(vec![format!("GET {}", rule_path()), delete.clone(), delete])
+    );
+}
+
+#[tokio::test]
+async fn a_delete_datadog_refuses_fails_the_rule() {
+    let stand = Stand::start().await;
+    stand.answers("GET", json_answer(200, stored(3))).await;
+    let body = serde_json::json!({"errors": ["boom"]});
+    stand.answers("DELETE", json_answer(500, body)).await;
+    let error = stand.retire(&binding()).await.unwrap_err();
+    let said = format!("DELETE {}: HTTP 500: boom", rule_path());
+    assert_rule_failure(&error, "datadog_request_failed", 500, &said);
+    assert_eq!(stand.sent().await, read_then_delete());
+}
+
+#[tokio::test]
+async fn a_rate_limit_past_the_wait_fails_the_rule() {
+    let stand = Stand::start().await;
+    let limited = ResponseTemplate::new(429).insert_header("X-RateLimit-Reset", "121");
+    stand.answers("GET", limited).await;
+    let error = stand.retire(&binding()).await.unwrap_err();
+    let said = format!(
+        "GET {}: Datadog's rate limit resets in 121s, more than the 120s a deploy waits",
+        rule_path()
+    );
+    assert_rule_failure(&error, "datadog_rate_limited", 429, &said);
+    assert_eq!(stand.sent().await, read_only());
+}
+
+#[tokio::test]
+async fn a_refused_key_stops_a_retirements_tenant() {
+    for status in [401, 403] {
+        for (verb, sent) in [("GET", read_only()), ("DELETE", read_then_delete())] {
+            let stand = Stand::start().await;
+            stand.answers(verb, ResponseTemplate::new(status)).await;
+            if verb == "DELETE" {
+                stand.answers("GET", json_answer(200, stored(3))).await;
+            }
+            let error = stand.retire(&binding()).await.unwrap_err();
+            assert_eq!(error.scope, DeployScope::Tenant);
+            assert_eq!(error.failure.code, "datadog_tenant_unauthorized");
+            assert_eq!(error.failure.field("platform"), Some("datadog"));
+            assert_eq!(error.failure.field("tenant"), Some("datadog-eu"));
+            assert_eq!(stand.sent().await, sent);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_tenant_that_does_not_answer_is_the_tenants_failure() {
+    let stand = Stand::unreachable().await;
+    let error = stand.retire(&binding()).await.unwrap_err();
+    assert_eq!(error.scope, DeployScope::Tenant);
+    assert_eq!(error.failure.code, "datadog_tenant_unreachable");
+    assert!(error.connector.is_some());
+}
+
+#[tokio::test]
+async fn an_id_datadog_would_not_give_is_left_with_nothing_sent() {
+    let long = "a".repeat(65);
+    let ids = [
+        " q7x-2mf-k9d",
+        "q7x-2mf-k9d ",
+        "Q7X-2MF-K9D",
+        "q7x-2mf-k9d,k2p-8vn-4cx",
+        "",
+        "-q7x",
+        "q7x-",
+        "q7x_2mf",
+        "q7x/../x",
+        long.as_str(),
+    ];
+    let stand = Stand::start().await;
+    for id in ids {
+        for request in [
+            StagedDelete::new(id, UUID),
+            StagedDelete::displaced(id, UUID),
+        ] {
+            assert_eq!(
+                stand.retire(&request).await.unwrap(),
+                Retired::Left(format!(
+                    "{id:?} is not a Datadog rule id opentide retires (at most 64 of a-z, 0-9 \
+                     and -, with no - at either end)"
+                ))
+            );
+        }
+    }
+    assert_eq!(stand.sent().await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn the_longest_id_and_a_single_character_are_read() {
+    for id in ["a".repeat(64), "7".to_owned()] {
+        let stand = Stand::start().await;
+        let at = format!("{RULES}/{id}");
+        Mock::given(method("GET"))
+            .and(path(at.as_str()))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&stand.server)
+            .await;
+        stand.page(0, other_rule()).await;
+        let request = StagedDelete::new(id, UUID);
+        assert_eq!(stand.retire(&request).await.unwrap(), Retired::Gone);
+        assert_eq!(
+            stand.sent().await,
+            [format!("GET {at}"), format!("GET {RULES}")]
+        );
+    }
+}
+
+/// A copy deleted, or found gone by the read or the delete, leaves the run's
+/// listing: a later adoption of the rule creates it rather than adopt the id.
+#[tokio::test]
+async fn a_retired_rule_is_not_adopted_later_in_the_run() {
+    for (read, delete) in [(200, 204), (200, 404), (404, 204)] {
+        let stand = Stand::start().await;
+        // The first adoption's listing holds the copy; one taken to confirm
+        // a `404` no longer does.
+        Mock::given(method("GET"))
+            .and(path(RULES))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [listed(ID, &[UUID_TAG])],
+                "meta": {"page": {"total_count": 1}},
+            })))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .expect(1)
+            .mount(&stand.server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(RULES))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [], "meta": {"page": {"total_count": 0}},
+            })))
+            .with_priority(2)
+            .mount(&stand.server)
+            .await;
+        // Read by the first adoption, then by the retirement.
+        Mock::given(method("GET"))
+            .and(path(rule_path()))
+            .respond_with(json_answer(200, stored(3)))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .expect(1)
+            .mount(&stand.server)
+            .await;
+        stand.answers("GET", json_answer(read, stored(3))).await;
+        stand.answers("DELETE", ResponseTemplate::new(delete)).await;
+        stand.validation(204, 1).await;
+        stand.creates(&[200], "new-id").await;
+        let datadog = Datadog::new();
+        let deployer = datadog.deployer().unwrap();
+        let first = deployer
+            .deploy(stand.cx(), &adopting(Operation::Create))
+            .await
+            .unwrap();
+        assert_eq!(first.remote_id.as_deref(), Some(ID));
+        deployer
+            .retire_staged(stand.cx(), &binding())
+            .await
+            .unwrap();
+        let after = deployer
+            .deploy(stand.cx(), &adopting(Operation::Create))
+            .await
+            .unwrap();
+        assert_eq!(
+            after.remote_id.as_deref(),
+            Some("new-id"),
+            "{read} {delete}"
+        );
+        assert_eq!(event_names(&after), ["datadog_rule_created"]);
+    }
 }
