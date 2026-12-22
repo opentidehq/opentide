@@ -23,6 +23,7 @@
 //! the dry run's body to the kind and the compiled rule `unchanged` takes.
 
 pub mod compare;
+pub mod leftover_yara;
 pub mod yara;
 
 use compare::Compared;
