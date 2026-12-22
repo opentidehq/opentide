@@ -225,6 +225,7 @@ fn rule(action: Action) -> RuleDeploy {
         body: golden(),
         disable: false,
         recreate_refusal: None,
+        marked: false,
     }
 }
 
@@ -691,9 +692,9 @@ async fn a_default_rule_is_never_changed_nor_deleted() {
     }
 }
 
-/// An update whose recorded rule is gone (a `404`, or `isDeleted`) writes
-/// nothing and reports it gone: the deployer looks it up by its tag, then
-/// adopts a copy or creates it again (RFC 0041, row 3b), whatever the
+/// A marked update whose recorded rule is gone (a `404`, or `isDeleted`)
+/// writes nothing and reports it gone: the deployer looks it up by its tag,
+/// then adopts a copy or creates it again (RFC 0041, row 3b), whatever the
 /// rule's refusal of a new id says.
 #[tokio::test]
 async fn a_rule_gone_is_reported_gone_and_nothing_is_written() {
@@ -722,6 +723,7 @@ async fn a_rule_gone_is_reported_gone_and_nothing_is_written() {
                         "a CI preview run cannot keep a new id".to_owned(),
                     )
                 }),
+                marked: true,
                 ..update()
             };
             let outcome = deploy_rule(&stand.session(), &rule).await.unwrap();
@@ -732,6 +734,54 @@ async fn a_rule_gone_is_reported_gone_and_nothing_is_written() {
             assert_eq!(outcome.calls, ["GET"]);
         }
     }
+}
+
+/// An unmarked update (an SDK request naming no uuid) whose recorded rule is
+/// gone keeps the by-id answer: it is created again, `datadog_rule_recreated`,
+/// and the new id recorded; it is never reported gone.
+#[tokio::test]
+async fn an_unmarked_rule_gone_is_created_again_and_its_new_id_recorded() {
+    for gone in [
+        None,
+        Some(serde_json::json!({"id": ID, "isDeleted": true, "version": 3})),
+    ] {
+        let stand = Stand::start().await;
+        let get = Mock::given(method("GET")).and(path(format!("{RULES}/{ID}")));
+        match &gone {
+            None => get.respond_with(ResponseTemplate::new(404)),
+            Some(rule) => get.respond_with(ResponseTemplate::new(200).set_body_json(rule.clone())),
+        }
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+        stand.validation(204, 1).await;
+        stand.creates(&[200], "new-id0-abc").await;
+        let outcome = deploy_rule(&stand.session(), &update()).await.unwrap();
+        assert!(!outcome.gone, "{gone:?}");
+        assert_eq!(warnings(&outcome), ["datadog_rule_recreated"], "{gone:?}");
+        assert_eq!(outcome.state, IdChange::Record("new-id0-abc".to_owned()));
+    }
+}
+
+/// An unmarked update whose recorded rule is gone, in a run that cannot keep
+/// a new id, fails with the refusal and creates nothing.
+#[tokio::test]
+async fn an_unmarked_rule_gone_is_not_created_again_when_its_id_could_not_be_kept() {
+    let stand = Stand::start().await;
+    read_404(&stand).await;
+    stand.validation(204, 0).await;
+    stand.no_writes().await;
+    let refused = RuleDeploy {
+        recreate_refusal: Some((
+            "deployment_state_unpersisted",
+            "a CI preview run cannot keep a new id".to_owned(),
+        )),
+        ..update()
+    };
+    let outcome = deploy_rule(&stand.session(), &refused).await.unwrap();
+    assert!(!outcome.gone);
+    assert_eq!(warnings(&outcome), ["datadog_rule_recreated"]);
+    assert_eq!(failure_code(&outcome), Some("deployment_state_unpersisted"));
 }
 
 /// The org's listing, one page: a custom rule of another id.
@@ -778,6 +828,40 @@ async fn disabling_or_deleting_a_rule_gone_forgets_it() {
         assert_eq!(outcome.state, IdChange::Forget);
         assert_eq!(outcome.failure, None);
         assert_eq!(outcome.calls, ["GET", "GET rules"]);
+        assert_eq!(
+            outcome.done,
+            (!disable).then(|| (opentide_connectors::connector::RULE_GONE, ID.to_owned()))
+        );
+    }
+}
+
+/// A marked rule to disable or delete whose `404` the listing confirms is
+/// forgotten and reported gone, with no warning of its own: the deployer
+/// looks it up by its tag (row 3b). A deletion still deleted nothing.
+#[tokio::test]
+async fn disabling_or_deleting_a_marked_rule_gone_reports_it_gone() {
+    for (action, disable) in [
+        (Action::Update(ID.to_owned()), true),
+        (Action::Delete(ID.to_owned()), false),
+    ] {
+        let stand = Stand::start().await;
+        read_404(&stand).await;
+        stand.page(0, other_rule()).await;
+        stand.no_writes().await;
+        let outcome = deploy_rule(
+            &stand.session(),
+            &RuleDeploy {
+                disable,
+                marked: true,
+                ..rule(action)
+            },
+        )
+        .await
+        .unwrap();
+        assert!(outcome.gone, "{disable}");
+        assert_eq!(warnings(&outcome), Vec::<&str>::new());
+        assert_eq!(outcome.state, IdChange::Forget);
+        assert_eq!(outcome.failure, None);
         assert_eq!(
             outcome.done,
             (!disable).then(|| (opentide_connectors::connector::RULE_GONE, ID.to_owned()))
@@ -2370,6 +2454,7 @@ async fn the_1_2_forms_record_their_id_and_are_updated_in_place() {
             body: body.clone(),
             disable: false,
             recreate_refusal: None,
+            marked: false,
         };
         // The create records the id.
         let stand = Stand::start().await;
@@ -3269,14 +3354,17 @@ async fn a_rule_gone_that_could_not_keep_a_new_id_fails_with_its_refusal() {
     assert_eq!(error.failure.code, "deployment_state_unpersisted");
 }
 
-/// A recorded rule gone, in a request that names no marker (a rule the
-/// workspace no longer has): no lookup and no create.
+/// An SDK request that names no uuid keeps the by-id answer on a rule gone:
+/// an update creates it again (`datadog_rule_recreated`) with no lookup by
+/// tag; a run that cannot keep a new id fails with its refusal; a disable
+/// forgets the id with `datadog_rule_missing`.
 #[tokio::test]
-async fn a_rule_gone_with_no_marker_is_neither_looked_up_nor_created() {
+async fn an_unmarked_request_whose_rule_is_gone_keeps_the_by_id_answer() {
     let stand = Stand::start().await;
     read_404(&stand).await;
-    stand.validation(204, 0).await;
-    stand.no_writes().await;
+    stand.no_listing().await;
+    stand.validation(204, 1).await;
+    stand.creates(&[200], "new-id").await;
     let done = Datadog::new()
         .deployer()
         .unwrap()
@@ -3286,6 +3374,193 @@ async fn a_rule_gone_with_no_marker_is_neither_looked_up_nor_created() {
         )
         .await
         .unwrap();
-    assert_eq!(warning_codes(&done), Vec::<&str>::new());
-    assert_eq!(event_names(&done), Vec::<&str>::new());
+    assert_eq!(done.remote_id.as_deref(), Some("new-id"));
+    assert_eq!(warning_codes(&done), ["datadog_rule_recreated"]);
+    assert_eq!(event_names(&done), ["datadog_rule_created"]);
+
+    let stand = Stand::start().await;
+    read_404(&stand).await;
+    stand.no_listing().await;
+    stand.validation(204, 0).await;
+    stand.no_writes().await;
+    let error = Datadog::new()
+        .deployer()
+        .unwrap()
+        .deploy(
+            stand.cx(),
+            &DeployRequest::new(ID, Operation::Update, golden_bytes()).refusing_recreate(
+                opentide_connectors::connector::DeployFailure::new(
+                    "deployment_state_unpersisted",
+                    "a CI preview run cannot keep a new id",
+                ),
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.failure.code, "deployment_state_unpersisted");
+
+    let stand = Stand::start().await;
+    read_404(&stand).await;
+    stand.page(0, other_rule()).await;
+    stand.no_writes().await;
+    let done = Datadog::new()
+        .deployer()
+        .unwrap()
+        .deploy(
+            stand.cx(),
+            &DeployRequest::new(ID, Operation::Disable, golden_bytes()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(warning_codes(&done), ["datadog_rule_missing"]);
+    assert_eq!(done.remote_id, None);
+}
+
+/// A marked rule to disable or delete that is gone, whose tag a copy holds
+/// (row 3b): the copy is disabled or deleted in its place, and a disable
+/// records its id. The listing that confirmed the `404` serves the lookup.
+#[tokio::test]
+async fn a_marked_rule_gone_under_a_disable_or_delete_acts_on_the_tagged_copy() {
+    for operation in [Operation::Disable, Operation::Delete] {
+        let stand = Stand::start().await;
+        read_404(&stand).await;
+        stand
+            .page(0, vec![listed("copy-id", &[UUID_TAG]), listed("x", &[])])
+            .await;
+        let mut copy = stored(4);
+        copy["id"] = "copy-id".into();
+        Mock::given(method("GET"))
+            .and(path(format!("{RULES}/copy-id")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(copy))
+            .mount(&stand.server)
+            .await;
+        let copy_path = path(format!("{RULES}/copy-id"));
+        if operation == Operation::Delete {
+            Mock::given(method("DELETE"))
+                .and(copy_path)
+                .respond_with(ResponseTemplate::new(204))
+                .expect(1)
+                .mount(&stand.server)
+                .await;
+        } else {
+            let mut disabled = stored(5);
+            disabled["id"] = "copy-id".into();
+            Mock::given(method("PUT"))
+                .and(copy_path)
+                .respond_with(ResponseTemplate::new(200).set_body_json(disabled))
+                .expect(1)
+                .mount(&stand.server)
+                .await;
+        }
+        let body = if operation == Operation::Delete {
+            Vec::new()
+        } else {
+            golden_bytes()
+        };
+        let request = DeployRequest::new(ID, operation, body).marked(UUID, Vec::new());
+        let done = Datadog::new()
+            .deployer()
+            .unwrap()
+            .deploy(stand.cx(), &request)
+            .await
+            .unwrap();
+        let (verb, kept) = if operation == Operation::Delete {
+            ("datadog_rule_deleted", None)
+        } else {
+            ("datadog_rule_disabled", Some("copy-id"))
+        };
+        assert_eq!(
+            event_names(&done),
+            ["datadog_rule_adopted", verb],
+            "{operation:?}"
+        );
+        assert!(!done.gone(), "{operation:?}");
+        assert_eq!(done.remote_id.as_deref(), kept, "{operation:?}");
+    }
+}
+
+/// A marked rule gone under a disable or a delete, and no copy holds its tag:
+/// the disable is `external_id_missing`, the delete is done, deleting
+/// nothing.
+#[tokio::test]
+async fn a_marked_rule_gone_with_no_copy_is_missing_to_disable_and_gone_to_delete() {
+    for operation in [Operation::Disable, Operation::Delete] {
+        let stand = Stand::start().await;
+        read_404(&stand).await;
+        stand.page(0, other_rule()).await;
+        stand.no_writes().await;
+        let request = DeployRequest::new(ID, operation, golden_bytes()).marked(UUID, Vec::new());
+        let result = Datadog::new()
+            .deployer()
+            .unwrap()
+            .deploy(stand.cx(), &request)
+            .await;
+        if operation == Operation::Delete {
+            let done = result.unwrap();
+            assert!(done.gone());
+        } else {
+            assert_eq!(result.unwrap_err().failure.code, "external_id_missing");
+        }
+    }
+}
+
+/// Two adopting deploys of one rule on one platform: the second finds the
+/// rule the first created, from the listing the first took, and creates no
+/// second copy.
+#[tokio::test]
+async fn a_rule_created_by_an_adoption_is_found_by_the_next() {
+    let stand = Stand::start().await;
+    stand.page(0, other_rule()).await;
+    stand.validation(204, 1).await;
+    stand.creates(&[200], "new-id").await;
+    let mut created = stored(1);
+    created["id"] = "new-id".into();
+    Mock::given(method("GET"))
+        .and(path(format!("{RULES}/new-id")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(created))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let datadog = Datadog::new();
+    let deployer = datadog.deployer().unwrap();
+    let first = deployer
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(first.remote_id.as_deref(), Some("new-id"));
+    let second = deployer
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(second.remote_id.as_deref(), Some("new-id"));
+    assert_eq!(event_names(&second)[0], "datadog_rule_adopted");
+}
+
+/// A listing that fails a lookup is kept for the run: the next rule fails at
+/// once, unlisted. `begin`, a new run, forgets it and lists again.
+#[tokio::test]
+async fn a_failed_lookup_is_kept_for_the_run_and_begin_lists_again() {
+    let stand = Stand::start().await;
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(400))
+        .expect(2)
+        .mount(&stand.server)
+        .await;
+    stand.no_writes().await;
+    let datadog = Datadog::new();
+    let deployer = datadog.deployer().unwrap();
+    for _ in 0..2 {
+        let error = deployer
+            .deploy(stand.cx(), &adopting(Operation::Create))
+            .await
+            .unwrap_err();
+        assert_eq!(error.failure.code, "datadog_rule_lookup_failed");
+    }
+    deployer.begin(stand.cx()).await.unwrap();
+    let error = deployer
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap_err();
+    assert_eq!(error.failure.code, "datadog_rule_lookup_failed");
 }

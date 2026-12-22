@@ -1093,6 +1093,10 @@ pub struct Listings {
     /// One listing of a tenant at a time: rules sent together that each need
     /// one wait for the first and read it, so a run lists a tenant once.
     listing: std::sync::Mutex<std::collections::BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The tenants whose listing failed a lookup by tag this run, with why:
+    /// the rules looked up after it fail at once rather than list again
+    /// behind the same refusal or rate limit.
+    unlisted: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
 }
 
 /// The listings kept, by tenant: the tick each began at, and its rules.
@@ -1110,6 +1114,38 @@ impl Listings {
         self.taken
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Keeps *why* the tenant *key*'s listing failed a lookup, and returns it.
+    fn unlisted_by(&self, key: &str, why: String) -> String {
+        self.unlisted().insert(key.to_owned(), why.clone());
+        why
+    }
+
+    fn unlisted(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, String>> {
+        self.unlisted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Forgets what the tenant *key*'s earlier runs listed, and their failed
+    /// lookups: a run's lookup by tag reads the tenant as this run finds it
+    /// ([`Deployer::begin`]).
+    fn forget(&self, key: &str) {
+        self.taken().remove(key);
+        self.unlisted().remove(key);
+    }
+
+    /// The rule *created* this run, added to the tenant *key*'s kept
+    /// listing, so a later lookup of its tag finds it rather than create a
+    /// second. The listing's tick is kept: it still settles only the creates
+    /// sent before it began.
+    fn add(&self, key: &str, created: Listed) {
+        if let Some((_, rules)) = self.taken().get_mut(key) {
+            let mut grown = Vec::clone(rules);
+            grown.push(created);
+            *rules = Arc::new(grown);
+        }
     }
 
     /// The custom rules of the tenant *key*, listed after the tick `sent`:
@@ -1416,6 +1452,13 @@ pub struct RuleDeploy {
     /// (`deployment_state_unpersisted`): the code and the message. A recorded
     /// rule the tenant lost is then not created again.
     pub recreate_refusal: Option<(&'static str, String)>,
+    /// Whether the request names the rule's uuid, its tag (RFC 0041): a
+    /// recorded rule found gone is then reported gone
+    /// ([`RuleOutcome::gone`]) for the deployer to look up by its tag (row
+    /// 3b). A request with none keeps the by-id answer: forgotten under a
+    /// DISABLEMENT or a deletion, else created again
+    /// ([`RULE_RECREATED`]) unless *recreate_refusal* says it cannot be.
+    pub marked: bool,
 }
 
 /// What deployment state makes of a deploy: the one enum the by-id
@@ -1748,12 +1791,18 @@ fn missing(rule_id: &str) -> Event {
     )
 }
 
-/// The recorded rule is gone: forget it under a DELETION or a DISABLEMENT,
-/// else report it gone ([`RuleOutcome::gone`]) for the deployer to look up. A
-/// deletion deleted nothing: it is [`RULE_GONE`](crate::connector::RULE_GONE),
-/// which the sender skips (#3849). *answered*, the request a `404` answered
-/// (else the read said `isDeleted: true`): before a rule is forgotten, the
-/// `404` is confirmed against the org's listing ([`listed_without`]).
+/// The recorded rule is gone. A deletion deleted nothing: it is
+/// [`RULE_GONE`](crate::connector::RULE_GONE), which the sender skips
+/// (#3849), and its id is forgotten, as a DISABLEMENT's is. A [`marked`]
+/// rule is then reported gone ([`RuleOutcome::gone`]) for the deployer to
+/// look up by its tag, whatever its operation (row 3b: a copy found is
+/// updated, disabled or deleted in its place); an unmarked one keeps the
+/// by-id answer, [`missing`] under a DISABLEMENT or a deletion, else created
+/// again ([`recreated`]). *answered*, the request a `404` answered (else the
+/// read said `isDeleted: true`): before a rule is forgotten, the `404` is
+/// confirmed against the org's listing ([`listed_without`]).
+///
+/// [`marked`]: RuleDeploy::marked
 async fn gone(
     session: &Session<'_>,
     rule: &RuleDeploy,
@@ -1767,18 +1816,30 @@ async fn gone(
         {
             return Ok(());
         }
-        outcome.warnings.push(missing(rule_id));
         outcome.state = IdChange::Forget;
         if matches!(rule.action, Action::Delete(_)) {
             outcome.done = Some((crate::connector::RULE_GONE, rule_id.to_owned()));
         }
+        if rule.marked {
+            outcome.gone = true;
+        } else {
+            outcome.warnings.push(missing(rule_id));
+        }
         return Ok(());
     }
-    // Row 3b (RFC 0041): the rule has no binding any more. The deployer looks
-    // it up by its tag, then adopts a copy an earlier run made, or creates it
-    // again ([`crate::deploy::adopt::deploy`]).
-    outcome.gone = true;
-    Ok(())
+    if rule.marked {
+        // Row 3b (RFC 0041): the rule has no binding any more. The deployer
+        // looks it up by its tag, then adopts a copy an earlier run made, or
+        // creates it again ([`crate::deploy::adopt::deploy`]).
+        outcome.gone = true;
+        return Ok(());
+    }
+    outcome.warnings.push(recreated(rule_id));
+    if let Some((code, message)) = &rule.recreate_refusal {
+        outcome.failure = Some(Event::new(code, message.clone()));
+        return Ok(());
+    }
+    create(session, rule, outcome, listings).await
 }
 
 /// [`RULE_RECREATED`]: the recorded rule *rule_id* is gone, and no other
@@ -1813,7 +1874,7 @@ async fn listed_without(
 ) -> Result<bool, Failure> {
     let answered = listings.tick();
     outcome.calls.push("GET rules");
-    let key = format!("{}\n{}", session.tenant(), session.base());
+    let key = listing_key(session);
     let shown = match listings
         .after(&key, answered, || session.list_rules())
         .await
@@ -1930,43 +1991,54 @@ pub fn marker(uuid: &str) -> String {
     )
 }
 
+/// The key of *session*'s tenant in [`Listings`].
+fn listing_key(session: &Session<'_>) -> String {
+    format!("{}\n{}", session.tenant(), session.base())
+}
+
 /// The ids of the org's custom rules that hold the rule *uuid*'s tag
 /// ([`marker`]), in listing order (RFC 0041, datadog-1.0 1.6, "Pull-request
 /// staging"). The listing is the run's, taken at most once per tenant
-/// ([`Listings`]): any listing of the run serves, since the rule was not
-/// created in it yet. A listing begun this way never settles an unconfirmed
-/// create, which needs one begun after it.
+/// ([`Listings`]), with the rules the run created since added to it: any
+/// listing of the run serves, since a rule is looked up before it is
+/// created. A listing begun this way never settles an unconfirmed create,
+/// which needs one begun after it.
+///
+/// A listing that failed for this rule's reason (a refusal, a rate limit)
+/// is `Ok(Err(why))`, kept for the run: the next rule looked up fails at
+/// once.
 ///
 /// # Errors
 ///
-/// The listing's failure.
+/// The listing's failure that stops the tenant (a refused key, no answer).
 pub async fn rules_marked(
     session: &Session<'_>,
     listings: &Listings,
     uuid: &str,
-) -> Result<Vec<String>, Failure> {
-    let key = format!("{}\n{}", session.tenant(), session.base());
-    let listed = listings.after(&key, 0, || session.list_rules()).await?;
-    Ok(marked_ids(&listed, &marker(uuid)))
+) -> Result<Result<Vec<String>, String>, Failure> {
+    let key = listing_key(session);
+    if let Some(why) = listings.unlisted().get(&key) {
+        return Ok(Err(why.clone()));
+    }
+    match listings.after(&key, 0, || session.list_rules()).await {
+        Ok(listed) => Ok(Ok(marked_ids(&listed, &marker(uuid)))),
+        Err(Failure::Api(error)) => Ok(Err(listings.unlisted_by(&key, error.to_string()))),
+        Err(Failure::RateLimited(message)) => Ok(Err(listings.unlisted_by(&key, message))),
+        Err(other) => Err(other),
+    }
 }
 
-/// The failure of a lookup by tag that did not list the org's rules: the
-/// rule's [`RULE_LOOKUP_FAILED`] for a refusal or a rate limit, else the
-/// failure itself (a refused key, no answer), which stops the tenant.
-fn lookup_failed(failure: Failure, uuid: &str) -> Result<Event, Failure> {
+/// [`RULE_LOOKUP_FAILED`] for the rule *uuid*, whose lookup by tag failed:
+/// *why*.
+fn lookup_failed(why: &str, uuid: &str) -> Event {
     let tag = marker(uuid);
-    let detail = match failure {
-        Failure::Api(error) => error.to_string(),
-        Failure::RateLimited(message) => message,
-        other => return Err(other),
-    };
-    Ok(Event::new(
+    Event::new(
         RULE_LOOKUP_FAILED,
         format!(
             "listing the org's rules to find the rule tagged {tag} failed, so it is not known \
-             whether Datadog already holds it; nothing was created: {detail}"
+             whether Datadog already holds it; nothing was created: {why}"
         ),
-    ))
+    )
 }
 
 /// Validation, then the create; the id Datadog answers is recorded. A create
@@ -1988,7 +2060,23 @@ async fn create(
     outcome.calls.push("POST");
     let sent = listings.tick();
     match post(session, rule, &quoted).await? {
-        Posted::Created(rule_id) => created(outcome, rule_id),
+        Posted::Created(rule_id) => {
+            let tags = match rule.body.get("tags") {
+                Some(Json::Array(tags)) => tags
+                    .iter()
+                    .filter_map(|tag| tag.as_str().map(str::to_owned))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            listings.add(
+                &listing_key(session),
+                Listed {
+                    id: rule_id.clone(),
+                    tags,
+                },
+            );
+            created(outcome, rule_id);
+        }
         Posted::Failed(failure) => outcome.failure = Some(failure),
         Posted::Unconfirmed(unconfirmed) => {
             recover(
@@ -2027,7 +2115,7 @@ async fn recover(
         return Ok(());
     };
     outcome.calls.push("GET rules");
-    let key = format!("{}\n{}", session.tenant(), session.base());
+    let key = listing_key(session);
     let listed = match listings.after(&key, sent, || session.list_rules()).await {
         Ok(listed) => listed,
         Err(Failure::NoAnswer(ConnectorError::Cancelled)) => {
@@ -2425,6 +2513,20 @@ impl Datadog {
         }
     }
 
+    /// The tenant's key in [`Listings`], once its keys and site resolve.
+    ///
+    /// # Errors
+    ///
+    /// The tenant's failure to resolve them.
+    fn opened(&self, cx: TenantContext<'_>) -> Result<String, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        match self.session(cx) {
+            Ok(session) => Ok(listing_key(&session)),
+            Err(Failure::NoAnswer(error)) => Err(error),
+            Err(failure) => Err(TenantFailure::of(failure).into_error(&tenant)),
+        }
+    }
+
     /// A session for `cx`.
     ///
     /// # Errors
@@ -2469,13 +2571,25 @@ impl Prober for Datadog {
 impl Deployer for Datadog {
     /// The tenant's keys and its site, resolved once before its first rule.
     fn open<'a>(&'a self, cx: TenantContext<'a>) -> BoxFuture<'a, Result<(), DeployError>> {
-        crate::connector::opening(async move {
-            let tenant = cx.tenant.label.tenant.clone();
-            match self.session(cx) {
-                Ok(_) => Ok(()),
-                Err(Failure::NoAnswer(error)) => Err(error),
-                Err(failure) => Err(TenantFailure::of(failure).into_error(&tenant)),
-            }
+        crate::connector::opening(async move { self.opened(cx).map(|_| ()) })
+    }
+
+    /// [`open`](Deployer::open), and the run's start on the tenant: the
+    /// listings an earlier run took there, and their failures, are forgotten,
+    /// so a lookup by tag reads the tenant as it is now (RFC 0041).
+    fn begin<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<crate::connector::TenantState, DeployError>> {
+        Box::pin(async move {
+            let mut key = String::new();
+            crate::connector::opening(async {
+                key = self.opened(cx)?;
+                Ok(())
+            })
+            .await?;
+            self.listings.forget(&key);
+            Ok(crate::connector::TenantState::none())
         })
     }
 
@@ -2535,14 +2649,15 @@ impl Deployer for Datadog {
             };
             let find = || async {
                 match rules_marked(&session, &self.listings, uuid).await {
-                    Ok(ids) => Ok(Listing::Complete(ids)),
-                    Err(failure) => match lookup_failed(failure, uuid) {
-                        Ok(event) => Err(DeployError::rule(located(DeployFailure::new(
+                    Ok(Ok(ids)) => Ok(Listing::Complete(ids)),
+                    Ok(Err(why)) => {
+                        let event = lookup_failed(&why, uuid);
+                        Err(DeployError::rule(located(DeployFailure::new(
                             event.code,
                             event.message,
-                        )))),
-                        Err(failure) => Err(tenant_failed(TenantFailure::of(failure))),
-                    },
+                        ))))
+                    }
+                    Err(failure) => Err(tenant_failed(TenantFailure::of(failure))),
                 }
             };
             // A create after the recorded rule was found gone creates it again.
@@ -2567,6 +2682,7 @@ impl Deployer for Datadog {
                         disable: request.operation == Operation::Disable,
                         recreate_refusal: refusal
                             .map(|refusal| (refusal.code, refusal.message.clone())),
+                        marked: request.adopt || request.uuid.is_some(),
                     };
                     let mut outcome = deploy_rule_with(session, &rule, &self.listings)
                         .await
