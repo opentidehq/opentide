@@ -7,6 +7,7 @@
 
 pub mod adopt;
 pub mod driver;
+pub mod listing;
 pub mod outcome;
 
 use opentide_compile::Json;

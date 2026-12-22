@@ -1974,20 +1974,19 @@ pub fn action_of(
 }
 
 /// *action* (from [`action`]) on a platform that adopts by marker (#4228,
-/// deployment-state rows 4 and 7): a `create`, `disable` or `delete` of a rule
-/// with no recorded id on a tenant (`known` none) is `adopt`, which the deploy
-/// decides by looking the rule up; any other action is as it is.
+/// deployment-state row 7): a `create` of a rule with no recorded id on a
+/// tenant (`known` none) is `adopt`, which the deploy decides by looking the
+/// rule up. A `disable` or `delete` with no recorded id (row 4) keeps its
+/// action, so drift and verification read it as the removal it is (drift
+/// skips it, #3477); the deploy still looks it up. Any other action is as it
+/// is.
 pub fn adopting(
     action: &'static str,
     adopts: bool,
     has_tenant: bool,
     known: &dyn Fn() -> Option<String>,
 ) -> &'static str {
-    if adopts
-        && has_tenant
-        && matches!(action, "create" | "disable" | "delete")
-        && known().is_none()
-    {
+    if adopts && has_tenant && action == "create" && known().is_none() {
         "adopt"
     } else {
         action
@@ -4622,7 +4621,8 @@ mod tests {
     }
 
     /// A rule with no recorded id on a tenant of a platform that adopts plans
-    /// `adopt` for a create, a disable and a delete; nothing else changes.
+    /// `adopt` for a create; a disable or a delete keeps its action, which
+    /// drift and verification key on; nothing else changes.
     #[test]
     fn a_rule_with_no_id_on_an_adopting_platform_plans_adopt() {
         let asked = std::cell::Cell::new(0);
@@ -4631,18 +4631,15 @@ mod tests {
             None
         };
         let some = || Some("42".to_owned());
-        for action in ["create", "disable", "delete"] {
-            assert_eq!(adopting(action, true, true, &none), "adopt", "{action}");
-            assert_eq!(adopting(action, true, true, &some), action, "{action}");
-            assert_eq!(adopting(action, false, true, &none), action, "{action}");
-            assert_eq!(adopting(action, true, false, &none), action, "{action}");
-        }
-        assert_eq!(asked.replace(0), 3);
+        assert_eq!(adopting("create", true, true, &none), "adopt");
+        assert_eq!(adopting("create", true, true, &some), "create");
+        assert_eq!(adopting("create", false, true, &none), "create");
+        assert_eq!(adopting("create", true, false, &none), "create");
+        assert_eq!(asked.replace(0), 1);
         // The id is read only once the rest says adopt.
-        for action in ["update", "upsert"] {
+        for action in ["update", "upsert", "disable", "delete"] {
             assert_eq!(adopting(action, true, true, &none), action, "{action}");
         }
-        assert_eq!(adopting("create", false, true, &none), "create");
         assert_eq!(asked.get(), 0);
     }
 
