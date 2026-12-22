@@ -1,11 +1,4 @@
 {
-  "state": "drifted",
-  "differences": [
-    {
-      "path": "enabled",
-      "kind": "added",
-      "expected": null,
-      "observed": false
-    }
-  ]
+  "state": "in_sync",
+  "differences": []
 }

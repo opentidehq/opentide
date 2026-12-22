@@ -11,8 +11,7 @@
       "block_on_agent": true,
       "quarantine_on_agent": false,
       "rule_confidence_override": "strong",
-      "rule_level_override": "high",
-      "overwrite": true
+      "rule_level_override": "high"
     }
   }
 ]

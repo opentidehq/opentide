@@ -73,6 +73,7 @@ pub fn all() -> &'static [Target] {
             targets::cli::TARGETS,
             targets::connectors::TARGETS,
             targets::core::TARGETS,
+            targets::parse::TARGETS,
         ]
         .concat()
     })

@@ -691,7 +691,7 @@ pub exec const PLATFORMS: &[Platform]
                     },
                 ),
             },
-            adopts_by_marker: false,
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: true,
             live_check: true,
@@ -1387,7 +1387,7 @@ mod tests {
         // Each connector's pull request adds its own platform here (#4228).
         assert_eq!(
             super::ids_where(|platform| platform.adopts_by_marker),
-            ["bitdefender", "graylog"]
+            ["bitdefender", "graylog", "google_secops"]
         );
         for platform in super::PLATFORMS {
             assert_eq!(
