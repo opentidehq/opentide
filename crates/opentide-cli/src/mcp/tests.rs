@@ -656,6 +656,37 @@ fn search_looks_up_a_v4_uuid_whatever_its_variant_digit() {
     }
 }
 
+/// #4225: `search` looks up a rule by a UUID of any version from 1 to 8 (a rule
+/// keeps the id it was imported with): a version 1 UUID used to be searched as
+/// text, so a rule whose description mentions it came back instead.
+#[test]
+fn search_looks_up_a_rule_by_a_uuid_of_any_version() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let imported = "6ba7b810-9dad-11d1-80b4-00c04fd430c8";
+    std::fs::write(
+        ws.join("objects/rules/imported.yaml"),
+        format!("name: Imported\nmetadata: {{uuid: {imported}, schema: rule::1.0}}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("objects/rules/mentions.yaml"),
+        format!(
+            "name: Mentions\nmetadata: {{uuid: 66666666-6666-4666-8666-666666666666, schema: \
+             rule::1.0}}\ndescription: Follows up rule {imported}\n"
+        ),
+    )
+    .unwrap();
+    let hits = call(&server(&ws), "search", json!({"query": imported}));
+    let found: Vec<&str> = hits
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|hit| hit["uuid"].as_str())
+        .collect();
+    assert_eq!(found, [imported], "{hits}");
+}
+
 /// A live `validate_query` answers the command's document: `status` says it
 /// failed, and no `_exit_code` is added (smoke C7).
 #[test]

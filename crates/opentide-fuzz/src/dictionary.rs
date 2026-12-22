@@ -402,6 +402,10 @@ mod tests {
             (LanguageId::Esql, &["is null", "is not null"]),
             (LanguageId::Eql, &["true", "false", "null"]),
             (
+                LanguageId::S1ql,
+                &["contains:anycase", "any(", "lower(", "$\"", "[*]"],
+            ),
+            (
                 LanguageId::Yara,
                 &[
                     "true",
