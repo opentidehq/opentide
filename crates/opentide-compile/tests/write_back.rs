@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use opentide_compile::Json;
 use opentide_compile::write_back::{
-    Finding, GateOptions, Kind, Options, State, apply, apply_to_copy, plan,
+    Finding, GateOptions, Kind, Options, State, apply, apply_to_copy, expressible, plan,
 };
 use opentide_workspace::{FileSystem, MemoryFs, Options as WsOptions, RootOptions, Workspace};
 
@@ -2172,6 +2172,62 @@ fn a_harfanglab_sigma_rule_is_not_written_back_from_its_yaml() {
     let write_back = plan(&ws, &[finding], &options());
     assert_eq!(codes(&write_back), ["compiled_from_parts"]);
     assert!(write_back.not_expressible[0].reason.contains("Sigma"));
+}
+
+#[test]
+fn a_harfanglab_sigma_rule_takes_its_action_back_but_not_a_level_its_document_carries() {
+    let (ws, _) = workspace();
+    // The action is the body's alone: written, with the flags it compiles to.
+    let finding = rule(
+        "harfanglab",
+        HARFANGLAB_UUID,
+        State::Drifted,
+        json(r#"{"global_state":"block","block_on_agent":true,"quarantine_on_agent":false}"#),
+        &["global_state", "block_on_agent"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert_eq!(codes(&write_back), Vec::<&str>::new());
+    assert!(
+        write_back.files()[0]
+            .after
+            .contains("    action: Alert & Block\n"),
+        "{}",
+        write_back.files()[0].after
+    );
+    // The severity is also the Sigma document's `level`: writing it changes the content the
+    // tenant is not reported to differ in.
+    let finding = rule(
+        "harfanglab",
+        HARFANGLAB_UUID,
+        State::Drifted,
+        json(r#"{"rule_level_override":"low"}"#),
+        &["rule_level_override"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert_eq!(codes(&write_back), ["derived_field"]);
+    assert!(write_back.files().is_empty());
+}
+
+#[test]
+fn harfanglab_settings_are_expressible_and_the_flags_and_enabled_are_not() {
+    for path in [
+        "global_state",
+        "hl_status",
+        "rule_confidence_override",
+        "rule_level_override",
+        "content",
+    ] {
+        assert!(expressible(Kind::Rule, "harfanglab", path), "{path}");
+    }
+    for path in [
+        "block_on_agent",
+        "quarantine_on_agent",
+        "enabled",
+        "source_id",
+        "name",
+    ] {
+        assert!(!expressible(Kind::Rule, "harfanglab", path), "{path}");
+    }
 }
 
 #[test]

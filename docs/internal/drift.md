@@ -408,6 +408,10 @@ that every difference it names finds its row.
 | `datadog` | severity | `cases[i].status` | `cases[i].severity` only: a case that sets none takes the shared level, which other cases read too |
 | `bitdefender` | severity | `settings.severity` (1 to 3) | `severity`, else the shared level (`High` stands for High and Critical) |
 | `harfanglab` | YARA signature | `content` | `yara.signature` only (a carriage return is normalised away: refused); a Sigma rule or a decomposed YARA rule is built from parts |
+| `harfanglab` | action | `global_state`, with the `block_on_agent` and `quarantine_on_agent` that differ with it | `action` (`alert` Alert, `block` Alert & Block, `quarantine` Alert, Block & Quarantine), one edit for the three members, each checked against what the action compiles to; `disabled` is the status strategy's (`outside_schema`), and a flag that differs alone is `derived_field` |
+| `harfanglab` | maturity | `hl_status` | `maturity`, when the block sets it; a Sigma rule's document carries it as `status`, so the edit is `derived_field` unless the content differs too |
+| `harfanglab` | confidence | `rule_confidence_override` | `confidence`, when the block sets it (an override the body leaves out is no difference) |
+| `harfanglab` | severity | `rule_level_override` | the shared level; a Sigma rule's document carries it as `level`, so the edit is `derived_field` unless the content differs too |
 | `sysdig` | priority | `details.priority` | `priority`, else the shared level (`error` is High, `notice` Low, `info` Informational) |
 | `sysdig_falco_definition` | condition, items | `{condition}`, `{items}` | the enabled entry of `platforms/sysdig.toml` that names the tenant alone |
 | `sysdig_policy_membership` | policy ids | `{holds}` per policy | the block's `policies`, when the block sets them and the platform has one tenant |

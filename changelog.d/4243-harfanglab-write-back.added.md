@@ -1,0 +1,5 @@
+- **`opentide drift fix --to repository` writes a HarfangLab rule's action, maturity, confidence and severity back** ([#4243](https://github.com/opentidehq/opentide/issues/4243)). Until now only a YARA `signature` was expressible; every other HarfangLab difference was `not_expressible`. A held `global_state` writes the block's `action` (`alert`, `block`, `quarantine`), together with the `block_on_agent` and `quarantine_on_agent` that differ with it, in one edit checked against what the action compiles to. A held `hl_status` writes `maturity`, a `rule_confidence_override` writes `confidence`, and a `rule_level_override` writes `response.alert_severity`, each only into a key the rule already sets. These stay `not_expressible`:
+  - `global_state: disabled`, which follows the rule's status;
+  - a flag changed alone (`derived_field`);
+  - `enabled`;
+  - a Sigma rule's maturity or severity whose document (`status`, `level`) the tenant left unchanged (`derived_field`).

@@ -580,23 +580,122 @@ const BITDEFENDER: &[Field] = &[Field {
     )
 }];
 
-const HARFANGLAB: &[Field] = &[Field {
-    unset: Some((
-        "compiled_from_parts",
-        "the rule is a Sigma rule built from the block's parts, or a YARA rule assembled from `meta`, `strings`, `condition` and `imports`; only a YARA `signature` is sent as written",
-    )),
-    forbid: Some((
-        Forbid::Cr,
-        "HarfangLab's read-back normalises line endings to LF",
-    )),
-    ..text_field(
-        "signature",
-        "harfanglab::yara_body (`deployed_signature`)",
-        &["content"],
-        &["content", "[].body.content", "body.content"],
-        &["yara", "signature"],
-    )
-}];
+/// `harfanglab::global_state`: the agent's response a block's `action` asks for. `disabled` is
+/// the status strategy's (`DISABLEMENT`), never an action: it has no row, so it is not written.
+const HARFANGLAB_GLOBAL_STATE: &[(&str, &str)] = &[
+    ("alert", "Alert"),
+    ("block", "Alert & Block"),
+    ("quarantine", "Alert, Block & Quarantine"),
+];
+/// `harfanglab::hl_status`: the block's `maturity`.
+const HARFANGLAB_HL_STATUS: &[(&str, &str)] = &[
+    ("stable", "Stable"),
+    ("testing", "Testing"),
+    ("experimental", "Experimental"),
+];
+/// `harfanglab::confidence`: the block's `confidence`.
+const HARFANGLAB_CONFIDENCE: &[(&str, &str)] = &[
+    ("weak", "Weak"),
+    ("moderate", "Moderate"),
+    ("strong", "Strong"),
+];
+/// `harfanglab::level`: the rule's `response.alert_severity`.
+const HARFANGLAB_LEVEL: &[(&str, &str)] = &[
+    ("informational", "Informational"),
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+    ("critical", "Critical"),
+];
+
+/// A HarfangLab body member's compiled paths: the body, or the body the request carries.
+macro_rules! harfanglab_member {
+    ($member:literal) => {
+        &[
+            $member,
+            concat!("[].body.", $member),
+            concat!("body.", $member),
+        ]
+    };
+}
+
+/// HarfangLab's agent flags, each with where the compiled rule holds it: they follow the block's
+/// `action` (`harfanglab::agent_response`), so they are written back only with `global_state`,
+/// by the one edit of the action that compiles to all three.
+pub const HARFANGLAB_FLAGS: &[(&str, &[&str])] = &[
+    ("block_on_agent", harfanglab_member!("block_on_agent")),
+    (
+        "quarantine_on_agent",
+        harfanglab_member!("quarantine_on_agent"),
+    ),
+];
+
+const HARFANGLAB: &[Field] = &[
+    Field {
+        unset: Some((
+            "compiled_from_parts",
+            "the rule is a Sigma rule built from the block's parts, or a YARA rule assembled from `meta`, `strings`, `condition` and `imports`; only a YARA `signature` is sent as written",
+        )),
+        forbid: Some((
+            Forbid::Cr,
+            "HarfangLab's read-back normalises line endings to LF",
+        )),
+        ..text_field(
+            "signature",
+            "harfanglab::yara_body (`deployed_signature`)",
+            &["content"],
+            &["content", "[].body.content", "body.content"],
+            &["yara", "signature"],
+        )
+    },
+    // `action` compiles to `global_state` and the two agent flags, which follow it
+    // (`harfanglab::agent_response`): the planner writes the action once for `global_state` and
+    // the flags that differ with it (`HARFANGLAB_FLAGS`); a flag that differs alone is refused
+    // (`REFUSED`).
+    Field {
+        shape: Shape::Table(HARFANGLAB_GLOBAL_STATE),
+        ..text_field(
+            "action",
+            "harfanglab::agent_response",
+            &["global_state"],
+            harfanglab_member!("global_state"),
+            &["action"],
+        )
+    },
+    Field {
+        shape: Shape::Table(HARFANGLAB_HL_STATUS),
+        ..text_field(
+            "maturity",
+            "harfanglab::hl_status",
+            &["hl_status"],
+            harfanglab_member!("hl_status"),
+            &["maturity"],
+        )
+    },
+    // The overrides are sent only when the author sets them (#4210): a held override the body
+    // leaves out is no difference, and the planner adds no key the block does not set.
+    Field {
+        shape: Shape::Table(HARFANGLAB_CONFIDENCE),
+        ..text_field(
+            "confidence",
+            "harfanglab::confidence",
+            &["rule_confidence_override"],
+            harfanglab_member!("rule_confidence_override"),
+            &["confidence"],
+        )
+    },
+    Field {
+        shared: Some(SHARED_SEVERITY),
+        shape: Shape::Table(HARFANGLAB_LEVEL),
+        ..text_field(
+            "severity",
+            "harfanglab::level",
+            &["rule_level_override"],
+            harfanglab_member!("rule_level_override"),
+            &[],
+        )
+    },
+];
 
 /// Sysdig's priority names are upper case, `INFO` standing for
 /// `INFORMATIONAL`; the API may answer them in any case.
@@ -643,6 +742,18 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "sequencesConfig.sequences[].condition",
         "compiled_from_parts",
         "an Exabeam sequence's condition is built from the block's `threshold` parts",
+    ),
+    (
+        "harfanglab",
+        "block_on_agent",
+        "derived_field",
+        "HarfangLab's `block_on_agent` follows the block's `action`: it is written back only with `global_state`, by the action that compiles to both",
+    ),
+    (
+        "harfanglab",
+        "quarantine_on_agent",
+        "derived_field",
+        "HarfangLab's `quarantine_on_agent` follows the block's `action`: it is written back only with `global_state`, by the action that compiles to both",
     ),
     (
         "bitdefender",
@@ -1205,7 +1316,7 @@ mod tests {
             ("exabeam", 2),
             ("datadog", 3),
             ("bitdefender", 1),
-            ("harfanglab", 1),
+            ("harfanglab", 5),
             ("sysdig", 1),
         ] {
             assert_eq!(fields_of(platform), fields, "{platform}");
@@ -1659,7 +1770,7 @@ mod tests {
     fn the_refused_table_is_listed_whole() {
         let entries: Vec<_> = refused_entries().collect();
         assert_eq!(entries.len(), REFUSED.len());
-        assert_eq!(entries.len(), 3);
+        assert_eq!(entries.len(), 5);
         assert_eq!(
             entries[0],
             (
@@ -1674,6 +1785,8 @@ mod tests {
             [
                 ("google_secops", "text"),
                 ("exabeam", "sequencesConfig.sequences[].condition"),
+                ("harfanglab", "block_on_agent"),
+                ("harfanglab", "quarantine_on_agent"),
                 ("bitdefender", "settings.criteriaList"),
             ]
         );
