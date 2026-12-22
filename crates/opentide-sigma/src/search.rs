@@ -758,7 +758,9 @@ mod tests {
     #[test]
     fn harfanglab_refuses_a_decimal_in_a_comparison() {
         for modifier in ["gt", "gte", "lt", "lte"] {
-            for value in ["1.5", "-1.5", "0.0", "2.", "1.5e+3", ".inf"] {
+            for value in [
+                "1.5", "-1.5", "+1.5", "0.0", "2.", "1.5e+3", ".inf", "-.inf", ".nan",
+            ] {
                 assert_eq!(
                     decimal(Dialect::HarfangLab, modifier, value),
                     one(
@@ -807,6 +809,27 @@ mod tests {
         assert_eq!(decimal(Dialect::HarfangLab, "gt", "'1.5'"), []);
         // The other numeric modifiers are not the issue's.
         assert_eq!(decimal(Dialect::HarfangLab, "minute", "1.5"), []);
+        // PyYAML reads an exponent without a sign (`1e3`, `1.0e3`) as a string: a comparison of a
+        // string, never a decimal.
+        for dialect in [Dialect::Standard, Dialect::HarfangLab] {
+            for value in ["1e3", "1.0e3"] {
+                let source = format!(
+                    "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    ProcessId|gt: {value}\n  condition: selection\n"
+                );
+                let codes_found: Vec<_> = findings(&source, dialect)
+                    .into_iter()
+                    .map(|f| f.code)
+                    .collect();
+                assert!(
+                    codes_found.contains(&codes::SIGMA_MODIFIER_COMBINATION),
+                    "{value}: {codes_found:?}"
+                );
+                assert!(
+                    !codes_found.contains(&codes::SIGMA_COMPARISON_DECIMAL),
+                    "{value}: {codes_found:?}"
+                );
+            }
+        }
     }
 
     #[test]
