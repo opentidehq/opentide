@@ -710,7 +710,7 @@ impl<'a> Session<'a> {
     /// The listing's failure, a listing that is not a list of rules, an
     /// item that is not an object or has no `id`, and an answer that shows
     /// it is not the whole list (a paging member, or a count or total that
-    /// is not the number of items: [`incomplete`]), as an [`ApiError`].
+    /// is not the number of items: `incomplete`), as an [`ApiError`].
     pub async fn all_rules(&self) -> Result<Vec<Object>, Failure> {
         let action = format!("GET {RULES_PATH}");
         let (listed, shows) = self.listing(&action, &[]).await?;
