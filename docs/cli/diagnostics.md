@@ -553,7 +553,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sigma_unknown_attribute`](#sigma_unknown_attribute) | A Sigma rule has a top-level key the specification does not define (custom attributes are allowed). |
 | [`sigma_unknown_field`](#sigma_unknown_field) | A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue; a hint under the standard taxonomy, only where it lists that log source's fields). |
 | [`sigma_unknown_identifier`](#sigma_unknown_identifier) | A Sigma condition names a search identifier the detection does not define. |
-| [`sigma_unknown_logsource`](#sigma_unknown_logsource) | A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs `product` and `category`; a hint under the standard taxonomy). |
+| [`sigma_unknown_logsource`](#sigma_unknown_logsource) | A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`; a hint under the standard taxonomy). |
 | [`sigma_unknown_modifier`](#sigma_unknown_modifier) | A Sigma field uses a value modifier the specification does not define. |
 | [`sigma_unused_identifier`](#sigma_unused_identifier) | A Sigma search identifier is defined but no condition reaches it: not named, not covered by `them` or a pattern, and not prefixed with an underscore. |
 | [`signal_entry_mixed`](#signal_entry_mixed) | An entry of `objective.signals` on an `objective::1.1` document is not exactly one of a binding and a definition: it has `reuse` and a definition field, or it has neither. |
@@ -675,6 +675,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`yara_duplicate_string`](#yara_duplicate_string) | Two strings of one YARA rule have the same identifier. |
 | [`yara_duplicate_tag`](#yara_duplicate_tag) | A YARA rule repeats a tag. |
 | [`yara_empty_signature`](#yara_empty_signature) | The YARA signature has no rule, or only private or global rules. |
+| [`yara_engine_version`](#yara_engine_version) | This YARA uses a feature newer than the YARA engine the platform's oldest agents run: those agents do not load the rule. |
 | [`yara_entrypoint_deprecated`](#yara_entrypoint_deprecated) | entrypoint is deprecated in libyara and refused by YARA-X (yara_undefined_identifier); use pe.entry_point or elf.entry_point. |
 | [`yara_hex_string`](#yara_hex_string) | A YARA hex string is invalid: an odd number of nibbles, a bad jump, or unbalanced alternatives. |
 | [`yara_include`](#yara_include) | A YARA signature uses an include directive, which no platform resolves: each API takes one text with no file system behind it. |
@@ -10407,7 +10408,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## sigma_unknown_logsource
 
-A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs `product` and `category`; a hint under the standard taxonomy).
+A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`; a hint under the standard taxonomy).
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -12475,6 +12476,48 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [YARA rule reference](https://virustotal.github.io/yara-x/) describes the syntax and the commands the engine checks against.
+
+## yara_engine_version
+
+This YARA uses a feature newer than the YARA engine the platform's oldest agents run: those agents do not load the rule.
+
+Severity: warning. Reported by `opentide lint` (its `queries` check) on a HarfangLab rule (`harfanglab`). HarfangLab's agents run YARA 4.5 (agent 3.7 or later), 4.3 or 4.2, so what YARA added after 4.2 is flagged, and the message names the agents that do not load the rule. `opentide validate` does not fail on it.
+
+- From YARA 4.3: the not operator `~` in a hex string, a set of strings `at` an offset (`any of ($a*) at 0`), a `for … in` loop over text strings, the `string` module, `math.to_string`, `elf.telfhash`, `elf.import_md5`, `dotnet.classes`, `dotnet.number_of_classes`, `pe.import_rva`, `pe.delayed_import_rva`, `pe.delayed_import_details` (YARA 4.2 names it `delay_import_details`) and the `rva` of `pe.import_details[i].functions[j]`.
+- From YARA 4.4: `pe.export_details[i].rva`.
+- From YARA 4.5: a `$_` string the condition does not use.
+
+The module members are what libyara's modules declare at one release and not at the one before. A use of a structure warns once, at the structure.
+
+### Example
+
+```yaml
+configurations:
+  harfanglab:
+    yara:
+      signature: |
+        import "elf"
+        rule Elf_Telfhash {
+          meta:
+            context = "file"
+          condition:
+            elf.telfhash() == "t1abc"
+        }
+```
+
+### How to fix
+
+Write the condition with what YARA 4.2 has, or keep the feature if every agent the rule is meant for runs a newer YARA (agent 3.7 or later runs 4.5). Then run `opentide lint --check queries` again.
+
+```yaml
+        import "elf"
+        rule Elf_Sections {
+          meta:
+            context = "file"
+          condition:
+            elf.number_of_sections > 3
+        }
+```
 
 ## yara_entrypoint_deprecated
 

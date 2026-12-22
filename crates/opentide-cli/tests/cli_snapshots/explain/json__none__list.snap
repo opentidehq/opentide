@@ -2174,7 +2174,7 @@ exit: 0
     },
     {
       "code": "sigma_unknown_logsource",
-      "meaning": "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs `product` and `category`; a hint under the standard taxonomy)."
+      "meaning": "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`; a hint under the standard taxonomy)."
     },
     {
       "code": "sigma_unknown_modifier",
@@ -2659,6 +2659,10 @@ exit: 0
     {
       "code": "yara_empty_signature",
       "meaning": "The YARA signature has no rule, or only private or global rules."
+    },
+    {
+      "code": "yara_engine_version",
+      "meaning": "This YARA uses a feature newer than the YARA engine the platform's oldest agents run: those agents do not load the rule."
     },
     {
       "code": "yara_entrypoint_deprecated",
