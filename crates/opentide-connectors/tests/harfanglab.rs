@@ -784,6 +784,24 @@ fn a_filter_the_answer_does_not_list_is_refused_by_name() {
         "HarfangLab's network telemetry on hl does not take the filter process_name__icontains: \
          it would answer rows the filter does not select"
     );
+
+    // A list that names a field's lookups is authoritative for them: a misspelt lookup is
+    // refused, not taken through its base name and answered unfiltered.
+    let lookups = answering(
+        &runtime,
+        r#"{"results":[{"x":1}],"filters":["commandline","commandline__icontains"]}"#,
+    );
+    assert_eq!(
+        telemetry_at(&lookups, "network commandline__icontains=a")
+            .unwrap()
+            .warnings,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        refusal(&telemetry_at(&lookups, "network commandline__icontain=a").unwrap_err()).0,
+        "HarfangLab's network telemetry on hl does not take the filter commandline__icontain: \
+         it would answer rows the filter does not select"
+    );
 }
 
 /// #4216: a field given twice, or one the command's options set, is refused before any

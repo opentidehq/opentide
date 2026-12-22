@@ -127,16 +127,22 @@ pub enum FilterCheck {
 
 /// Whether the filter *field* is one the answer *listed*: by its own name, or by its base name,
 /// the part before its last `__` (`commandline` of `commandline__icontains`), since a list may
-/// name a field once for every lookup it takes. That a list names base names alone is the
-/// largest assumption here: no tenant has confirmed the list's shape (#4216).
+/// name a field once for every lookup it takes. A list that names one of the field's lookups
+/// (`commandline__icontains`) names them all: the base name then takes no other lookup, so a
+/// misspelt one (`commandline__icontain`) is refused, not sent to be ignored. That a list
+/// names base names alone is the largest assumption here: no tenant has confirmed the list's
+/// shape (#4216).
 fn is_listed(field: &str, listed: &[String]) -> bool {
     let base = field
         .rsplit_once("__")
         .map(|(base, _)| base)
         .filter(|base| !base.is_empty());
-    listed
-        .iter()
-        .any(|name| name == field || base.is_some_and(|base| name == base))
+    let by_base = base.is_some_and(|base| {
+        let lookup = format!("{base}__");
+        listed.iter().any(|name| name == base)
+            && !listed.iter().any(|name| name.starts_with(&lookup))
+    });
+    by_base || listed.iter().any(|name| name == field)
 }
 
 /// [`FilterCheck`] of the filters *given* against the names the answer *listed*, `None` when
@@ -1539,6 +1545,34 @@ mod tests {
                 "__commandline",
                 "commandline_icontains"
             ]))
+        );
+        // A list that names a field's lookups names them all: the base name takes no other.
+        let lookups = names(&["commandline", "commandline__icontains", "hostname"]);
+        assert_eq!(
+            check_filters(
+                &pairs(&[
+                    ("commandline__icontains", "x"),
+                    ("commandline", "y"),
+                    ("hostname__in", "z"),
+                ]),
+                Some(&lookups)
+            ),
+            FilterCheck::Listed
+        );
+        assert_eq!(
+            check_filters(
+                &pairs(&[("commandline__icontain", "x"), ("commandline__in", "y")]),
+                Some(&lookups)
+            ),
+            FilterCheck::NotListed(names(&["commandline__icontain", "commandline__in"]))
+        );
+        // Another field's lookups do not make a list authoritative for this one.
+        assert_eq!(
+            check_filters(
+                &pairs(&[("hostname__in", "z")]),
+                Some(&names(&["hostname", "hostnames__in"]))
+            ),
+            FilterCheck::Listed
         );
         // The full name listed takes it whatever its base.
         assert_eq!(
