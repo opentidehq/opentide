@@ -191,9 +191,9 @@ fn is_digit_run(s: &str, radix: u32, strict_underscores: bool) -> bool {
         && bytes.iter().enumerate().all(|(i, &b)| {
             is_digit(b)
                 || (b == b'_'
+                    // At 0 the byte before is the `_` itself, which is no digit.
                     && (!strict_underscores
-                        || (i > 0
-                            && is_digit(bytes[i.saturating_sub(1)])
+                        || (is_digit(bytes[i.saturating_sub(1)])
                             && bytes.get(i + 1).is_some_and(|&next| is_digit(next)))))
         })
 }
@@ -616,6 +616,15 @@ mod tests {
         assert!(is_numeric("0o-7", false));
         assert!(!is_numeric("0b+1", true));
         assert!(!is_numeric("0x+1", false));
+    }
+
+    /// A YAML 1.1 reader drops every `_` before it reads a number; a 1.2 reader keeps them, so a
+    /// run of two is no number to it.
+    #[test]
+    fn only_a_yaml_1_1_reader_drops_the_underscores_of_a_number() {
+        assert!(is_numeric("1__0", false));
+        assert!(!is_numeric("1__0", true));
+        assert!(is_numeric("1_0", true));
     }
 
     #[test]

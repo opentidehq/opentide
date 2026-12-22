@@ -1,0 +1,47 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "x := a * b | y := c - d | z := a * (b * c) | w := d - (e - f)",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:2-0:4 operator",
+      "0:5-0:6 property",
+      "0:7-0:8 operator",
+      "0:9-0:10 property",
+      "0:11-0:12 operator.pipe",
+      "0:13-0:14 property",
+      "0:15-0:17 operator",
+      "0:18-0:19 property",
+      "0:20-0:21 operator",
+      "0:22-0:23 property",
+      "0:24-0:25 operator.pipe",
+      "0:26-0:27 property",
+      "0:28-0:30 operator",
+      "0:31-0:32 property",
+      "0:33-0:34 operator",
+      "0:35-0:36 punctuation.bracket",
+      "0:36-0:37 property",
+      "0:38-0:39 operator",
+      "0:40-0:41 property",
+      "0:41-0:42 punctuation.bracket",
+      "0:43-0:44 operator.pipe",
+      "0:45-0:46 property",
+      "0:47-0:49 operator",
+      "0:50-0:51 property",
+      "0:52-0:53 operator",
+      "0:54-0:55 punctuation.bracket",
+      "0:55-0:56 property",
+      "0:57-0:58 operator",
+      "0:59-0:60 property",
+      "0:60-0:61 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

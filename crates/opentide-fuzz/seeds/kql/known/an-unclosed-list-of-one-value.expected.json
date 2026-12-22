@@ -1,0 +1,33 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "sentinel",
+      "profile": "file"
+    },
+    "text": "SecurityEvent\n| where EventID in (4688 | take 5",
+    "diagnostics": [
+      {
+        "code": "kql_parse_error",
+        "severity": "error",
+        "range": "1:25-1:26",
+        "message": "KQL syntax error: expected `)`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:13 type",
+      "1:0-1:1 operator.pipe",
+      "1:2-1:7 keyword",
+      "1:8-1:15 property",
+      "1:16-1:18 operator",
+      "1:19-1:20 punctuation.bracket",
+      "1:20-1:24 number",
+      "1:25-1:26 operator.pipe",
+      "1:27-1:31 keyword",
+      "1:32-1:33 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

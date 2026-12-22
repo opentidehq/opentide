@@ -6,6 +6,7 @@
 //! lists indented under their key, a multi-line string as a `|` block, no
 //! folding), and reads back to the same document.
 
+use opentide_schema::objects::checks;
 use opentide_schema::objects::platform::harfanglab::{
     HarfangLabConfig, HarfangLabSigma, HarfangLabYara, HarfangLabYaraScore, SelectionValue,
     yara as yara_meta,
@@ -84,6 +85,16 @@ fn filled(items: Option<&Vec<String>>) -> Option<Json> {
     items
         .filter(|items| !items.is_empty())
         .map(|items| Json::Array(items.iter().map(|item| item.as_str().into()).collect()))
+}
+
+/// The rule's public references (`references.public`), in their order: what the Sigma
+/// document's `references` list and the YARA meta's `references` line hold. Empty when there
+/// are none.
+fn public_references(rule: &Rule) -> Vec<String> {
+    match deploy::rule_value(rule, &["references", "public"]) {
+        Some(Json::Object(public)) => public.values().map(Json::to_text).collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// A Sigma rule as YAML: four-space indents, lists indented under their key,
@@ -222,8 +233,24 @@ fn sigma(
     if !rule.description().is_empty() {
         document.insert("description".into(), rule.description().into());
     }
+    let references = public_references(rule);
+    if !references.is_empty() {
+        document.insert(
+            "references".into(),
+            Json::Array(references.into_iter().map(Json::Str).collect()),
+        );
+    }
     if let Some(author) = deploy::rule_text(rule, &["metadata", "author"]) {
         document.insert("author".into(), author.into());
+    }
+    // The rule's dates, as the YARA meta writes them (#4218); a datetime as its day, the form a
+    // Sigma `date` holds.
+    for (key, field) in [("created", "date"), ("modified", "modified")] {
+        if let Some(value) = deploy::rule_value(rule, &["metadata", key]).filter(|v| v.is_filled())
+        {
+            let text = Json::to_text(value);
+            document.insert(field.into(), checks::calendar_day(&text).into());
+        }
     }
     document.insert("status".into(), settings.status.into());
     if let Some(tags) = filled(block.tags.as_ref()) {
@@ -249,6 +276,8 @@ fn sigma(
     if let Some(positives) = filled(sigma.false_positives.as_ref()) {
         document.insert("falsepositives".into(), positives);
     }
+    // The document's level follows the severity, its default when unset, even when the body
+    // sends no `rule_level_override` (#4210): it is the rule's own text, not an override.
     document.insert("level".into(), level(rule.alert_severity()).into());
     let content = sigma_yaml(&Json::Object(document))?;
     let mut body = Object::new();
@@ -463,10 +492,8 @@ fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> St
             lines.push(format!("        {field} = \"{}\"", Json::to_text(value)));
         }
     }
-    if let Some(Json::Object(public)) = deploy::rule_value(rule, &["references", "public"])
-        && !public.is_empty()
-    {
-        let references: Vec<String> = public.values().map(Json::to_text).collect();
+    let references = public_references(rule);
+    if !references.is_empty() {
         lines.push(format!(
             "        references = \"{}\"",
             references.join("\\n")
@@ -649,6 +676,35 @@ pub fn deploy_body(compiled: &Compiled) -> Json {
 
 #[cfg(test)]
 mod tests {
+    /// The schema's `harfanglab_block_not_stable` advisory reads `action` and `maturity` with
+    /// its own predicates (the schema crate cannot see this one); they agree with what deploy
+    /// sends, on every word of the vocabularies and on words outside them (#4215).
+    #[test]
+    fn the_advisory_agrees_with_the_global_state_and_hl_status_deploy_sends() {
+        use opentide_schema::objects::platform::harfanglab::{deploys_blocking, deploys_stable};
+        for action in [
+            "Alert",
+            "Alert & Block",
+            "Alert, Block & Quarantine",
+            "alert & block",
+            "Block",
+            "",
+        ] {
+            assert_eq!(
+                deploys_blocking(action),
+                matches!(global_state(action), "block" | "quarantine"),
+                "{action:?}"
+            );
+        }
+        for maturity in ["Stable", "Testing", "Experimental", "stable", "Retired", ""] {
+            assert_eq!(
+                deploys_stable(maturity),
+                hl_status(maturity) == "stable",
+                "{maturity:?}"
+            );
+        }
+    }
+
     use super::*;
 
     /// The YARA file body of `rule`, its block read by the model.
@@ -943,6 +999,65 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The Sigma document of a rule whose metadata is `metadata` (indented under `metadata:`)
+    /// and whose top level adds `top`.
+    fn sigma_document(metadata: &str, top: &str) -> String {
+        let text = format!(
+            "name: R\nmetadata:\n  uuid: 00000000-0000-4000-8005-000000000699\n{metadata}\
+             description: d\n{top}configurations:\n  harfanglab:\n    status: STAGING\n    \
+             sigma:\n      logsource:\n        category: process_creation\n        \
+             product: windows\n      selections:\n        - name: s\n          field: Image\n          \
+             value: x.exe\n      condition: s\n"
+        );
+        let document = opentide_schema::node::load(&text).unwrap();
+        let rule = Rule::new(document.root_node().unwrap(), None);
+        settings_body(Kind::Sigma, &rule, StatusStrategy::Release)
+            .get("content")
+            .and_then(Json::as_str)
+            .unwrap()
+            .to_owned()
+    }
+
+    /// #4218: the Sigma document carries the rule's public references, in order, and its
+    /// `created` and `modified` dates as `date` and `modified`; a rule without them sends none.
+    #[test]
+    fn a_sigma_document_carries_references_and_dates() {
+        let content = sigma_document(
+            "  author: Team\n  created: 2026-01-01\n  modified: 2026-02-03\n",
+            "references:\n  public:\n    1: https://example.org/b\n    2: https://example.org/a\n",
+        );
+        assert_eq!(
+            content,
+            "title: R\nid: 00000000-0000-4000-8005-000000000699\ndescription: d\nreferences:\n    \
+             - https://example.org/b\n    - https://example.org/a\nauthor: Team\n\
+             date: \"2026-01-01\"\nmodified: \"2026-02-03\"\nstatus: experimental\nlogsource:\n    \
+             category: process_creation\n    product: windows\ndetection:\n    s:\n        \
+             Image: x.exe\n    condition: s\nlevel: informational\n"
+        );
+        // Neither references nor dates: none of the three keys.
+        let bare = sigma_document("", "");
+        for key in ["references:", "date:", "modified:"] {
+            assert!(!bare.contains(key), "{key}: {bare}");
+        }
+        // Empty public references, or a created date alone.
+        let partial = sigma_document("  created: 2026-01-01\n", "references:\n  public: {}\n");
+        assert!(!partial.contains("references:"), "{partial}");
+        assert!(partial.contains("\ndate: \"2026-01-01\"\n"), "{partial}");
+        assert!(!partial.contains("modified:"), "{partial}");
+        // A datetime is sent as its day (#4286's review), with or without its offset.
+        let datetime = sigma_document(
+            "  created: 2026-01-01T10:00:00Z\n  modified: 2026-02-03 04:05:06\n",
+            "",
+        );
+        assert!(
+            datetime.contains("\ndate: \"2026-01-01\"\nmodified: \"2026-02-03\"\n"),
+            "{datetime}"
+        );
+        // An empty date is none.
+        let empty = sigma_document("  created: ''\n", "");
+        assert!(!empty.contains("date:"), "{empty}");
     }
 
     /// An override the author wrote empty is none.

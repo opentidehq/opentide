@@ -507,7 +507,7 @@ pub fn constraint_codes() -> impl Iterator<Item = &'static str> {
 /// ([`graylog::advisories`], which read the workspace's Graylog tenants:
 /// `graylog_tenants`), Exabeam's ([`exabeam::advisories`]), then Google
 /// SecOps' ([`google_secops::advisories::advisories`]), then Datadog's
-/// ([`datadog::advisories`]), as lint orders them.
+/// ([`datadog::advisories`]), then HarfangLab's ([`harfanglab::advisories`]), as lint orders them.
 pub fn block_advisories(
     rule: Node<'_>,
     graylog_tenants: &[graylog::TenantView<'_>],
@@ -530,6 +530,7 @@ pub fn block_advisories(
     found.extend(microsoft_defender::advisories(rule));
     found.extend(google_secops::advisories::advisories(rule));
     found.extend(datadog::advisories(rule));
+    found.extend(harfanglab::advisories(rule));
     found
 }
 

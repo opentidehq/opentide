@@ -1836,6 +1836,7 @@ mod tests {
             ])
             .chain(graylog::ADVISORY_CODES)
             .chain(harfanglab::yara::ADVISORY_CODES)
+            .chain(harfanglab::ADVISORY_CODES)
             .chain(bitdefender::advisories::ADVISORY_CODES)
             .chain(exabeam::ADVISORY_CODES)
             .chain(google_secops::advisories::ADVISORY_CODES)
