@@ -1423,6 +1423,11 @@ mod tests {
         assert!(hints(src).is_empty());
         let src = "| tstats count from datamodel=Web where Web.http_method=FETCH";
         assert!(hints(src).is_empty());
+        // Nor is a field narrow by its name alone: `action` is of other datasets.
+        let src = "| tstats count from datamodel=Email where All_Email.action=zzzzzzzz";
+        assert!(hints(src).is_empty());
+        let src = "| tstats count from datamodel=Email where All_Email.action=blockd";
+        assert_eq!(hints(src), some("blockd", "blocked"));
     }
 
     #[test]

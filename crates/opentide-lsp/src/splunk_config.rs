@@ -35,9 +35,8 @@ pub(crate) fn is_splunk_configuration(path: &str) -> bool {
     opentide_analysis::configuration_path(path).as_deref() == Some(SPLUNK_FILE_KEY)
 }
 
-/// The tenants the `splunk.toml` text configures, or `None` when it cannot
-/// be used (a file being typed).
-fn tenants_of(splunk_toml: &str) -> Option<Vec<Tenant>> {
+/// The tenants the `splunk.toml` text configures, none when it is no TOML.
+fn tenants_of(splunk_toml: &str) -> Vec<Tenant> {
     let root = Path::new("/workspace");
     let fs = MemoryFs::new();
     fs.write(root.join(splunk_macros::FILE), splunk_toml.as_bytes());
@@ -50,21 +49,20 @@ fn tenants_of(splunk_toml: &str) -> Option<Vec<Tenant>> {
     config::load(&fs, &roots)
         .ok()
         .map(|configuration| configured_tenants(configuration.resolved.tree.node()))
+        .unwrap_or_default()
 }
 
 /// Every finding of the `[[macros]]` of `splunk.toml`'s `text`, each at its
-/// span, against the tenants the same text configures. Without a
-/// configuration to judge them by, the tenants are not wrong. Text that is
-/// no TOML has none: the configuration checks report it (`config_parse`).
+/// span, against the tenants the same text configures. Text that is no TOML
+/// has none: the configuration checks report it (`config_parse`). Any other
+/// text has a configuration to judge it by: nothing else of the platform's
+/// file stops the bundled configuration from loading with it.
 pub(crate) fn diagnostics(text: &str) -> Vec<Diagnostic> {
     if opentide_schema::configuration::toml::parse(text).is_err() {
         return Vec::new();
     }
-    let tenants = tenants_of(text);
-    let configured = tenants.is_some();
-    opentide_analysis::splunk_macros::diagnostics(text, &tenants.unwrap_or_default())
+    opentide_analysis::splunk_macros::diagnostics(text, &tenants_of(text))
         .into_iter()
-        .filter(|found| configured || found.code != opentide_core::codes::SPLUNK_MACRO_TENANT)
         .map(|found| {
             let start = found.span.start.min(text.len());
             let end = found.span.end.clamp(start, text.len());

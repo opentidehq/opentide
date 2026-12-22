@@ -1006,6 +1006,13 @@ fn cps_every_scope_tag_is_read_wherever_it_stands_and_however_quoted() {
 }
 
 #[test]
+fn cps_a_quoted_plain_field_is_a_field_not_a_tag() {
+    cps_hit("#Vendor=okta \"process.nmae\"=x", "process.name");
+    // Quoted, the FDR field still makes the data Falcon's.
+    no_field_finding("#Vendor=okta \"event_simpleName\"=ProcessRollup2 process.nmae=x");
+}
+
+#[test]
 fn cps_the_finding_is_at_the_field() {
     let source = "#Vendor=okta process.nmae=x";
     let d = analyze(source).diagnostics;

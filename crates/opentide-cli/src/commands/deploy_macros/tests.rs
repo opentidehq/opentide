@@ -664,3 +664,60 @@ fn the_rows_of_the_plan_are_replaced_by_the_macros_own_and_only_for_its_ids() {
     replace_rows(&mut untouched, &Run::default(), &workspace);
     assert_eq!(untouched.len(), 1);
 }
+
+/// A macro of the snapshot calls the one that left the file when it sees it:
+/// a macro shared in its app only is seen from that app alone.
+#[test]
+fn a_snapshot_macro_of_another_app_does_not_call_an_app_shared_one() {
+    let callers_of = |sharing: &str| {
+        let fs = fs_with("");
+        let dir = "/ws/.opentide/catalogs/splunk/prod";
+        fs.write(
+            format!("{dir}/meta.json"),
+            "{\n  \"taken\": \"2026-12-17T09:00:00Z\",\n  \"tenant\": \"prod\",\n  \"url\": \"https://prod.example:8089\"\n}\n",
+        );
+        let stanza = |name: &str, app: &str| {
+            format!(
+                "{{\"app\": \"{app}\", \"args\": [], \"definition\": \"`gone` x\", \"description\": \"\", \"disabled\": false, \"errormsg\": \"\", \"iseval\": false, \"name\": \"{name}\", \"owner\": \"nobody\", \"removable\": true, \"sharing\": \"app\", \"stanza\": \"{name}\", \"validation\": \"\"}}"
+            )
+        };
+        fs.write(
+            format!("{dir}/macros.json"),
+            format!(
+                "{{\"macros\": [{}, {}]}}",
+                stanza("near", "search"),
+                stanza("far", "other")
+            ),
+        );
+        fs.write(
+            "/ws/.opentide/states/splunk-macros/prod.json",
+            GONE_STATE.replace(
+                "\"sharing\": \"app\"",
+                &format!("\"sharing\": \"{sharing}\""),
+            ),
+        );
+        let (workspace, owned) = open(fs);
+        let run = plan_of(
+            &workspace,
+            &owned,
+            &[StatusStrategy::Release],
+            false,
+            &[],
+            true,
+        );
+        let gone = run
+            .of("prod")
+            .find(|item| item.identity.name == "gone")
+            .unwrap()
+            .clone();
+        callers(&gone, &run, &workspace)
+    };
+    assert_eq!(callers_of("app"), ["macro 'near' (app search, snapshot)"]);
+    assert_eq!(
+        callers_of("global"),
+        [
+            "macro 'far' (app other, snapshot)",
+            "macro 'near' (app search, snapshot)",
+        ]
+    );
+}

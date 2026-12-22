@@ -591,6 +591,8 @@ mod tests {
         assert_eq!(escape_of('\u{1}').as_deref(), Some("\\x01"));
         assert_eq!(escape_of('\u{FFFF}').as_deref(), Some("\\uFFFF"));
         assert_eq!(escape_of('\u{2028}').as_deref(), Some("\\L"));
+        assert_eq!(escape_of('\u{2029}').as_deref(), Some("\\P"));
+        assert_eq!(escape_of('\u{85}').as_deref(), Some("\\N"));
         // Each control character with a short escape has it.
         assert_eq!(escape_of('\u{8}').as_deref(), Some("\\b"));
         assert_eq!(escape_of('\u{b}').as_deref(), Some("\\v"));
@@ -636,5 +638,21 @@ mod tests {
         assert!(!is_sexagesimal("1a:30"));
         assert!(is_sexagesimal("1:30.5_0"));
         assert!(!is_sexagesimal("1:30.5x"));
+        // A later part of one digit is a digit.
+        assert!(is_sexagesimal("1:5"));
+        assert!(!is_sexagesimal("1:x"));
+    }
+
+    /// A time's zone is `Z`, or a sign and its digits.
+    #[test]
+    fn a_timestamps_zone_has_a_sign_and_digits() {
+        for zone in ["", "Z", " Z", " +5", " -05:30", "+05"] {
+            let text = format!("2001-01-01 00:00:00{zone}");
+            assert!(is_timestamp(&text), "{text:?}");
+        }
+        for zone in [" x", " 5", " +", " +x", " -05:3", " -05:30x"] {
+            let text = format!("2001-01-01 00:00:00{zone}");
+            assert!(!is_timestamp(&text), "{text:?}");
+        }
     }
 }

@@ -67,6 +67,20 @@ struct Fault {
     body: String,
     /// The call is done first, then the fault answered.
     land: bool,
+    /// The connection is refused: the request never left.
+    refused: bool,
+}
+
+impl Fault {
+    fn answer(&self) -> Result<(u16, Value), TransportFailure> {
+        match self.status {
+            Some(status) => Ok((status, serde_json::from_str(&self.body).unwrap())),
+            None if self.refused => Err(TransportFailure::Connect {
+                reason: "refused by the stand-in".to_owned(),
+            }),
+            None => Err(TransportFailure::Timeout),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -150,7 +164,19 @@ impl Stand {
             body: json!({"messages": [{"type": "ERROR", "text": "refused by the stand-in"}]})
                 .to_string(),
             land,
+            refused: false,
         });
+        self
+    }
+
+    /// The first `times` calls of `method` on `path` find no connection.
+    fn refuse(&self, method: &'static str, path: &str, times: usize) -> &Self {
+        for _ in 0..times {
+            self.fail(method, path, None, false);
+            if let Some(fault) = self.0.lock().unwrap().faults.last_mut() {
+                fault.refused = true;
+            }
+        }
         self
     }
 
@@ -190,7 +216,7 @@ impl Stand {
         clippy::too_many_lines,
         reason = "the stand-in tenant's routes, one match"
     )]
-    fn answer(&self, request: &Request) -> Option<(u16, Value)> {
+    fn answer(&self, request: &Request) -> Result<(u16, Value), TransportFailure> {
         let mut held = self.0.lock().unwrap();
         let url = request.url();
         let method = request.method().as_str().to_owned();
@@ -217,9 +243,7 @@ impl Stand {
         if let Some(fault) = &fault
             && !fault.land
         {
-            return fault
-                .status
-                .map(|status| (status, serde_json::from_str(&fault.body).unwrap()));
+            return fault.answer();
         }
         let parts: Vec<String> = path.split('/').skip(1).map(decoded).collect();
         let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
@@ -386,10 +410,8 @@ impl Stand {
             held.race_after_update = None;
         }
         match fault {
-            Some(fault) => fault
-                .status
-                .map(|status| (status, serde_json::from_str(&fault.body).unwrap())),
-            None => Some(done),
+            Some(fault) => fault.answer(),
+            None => Ok(done),
         }
     }
 }
@@ -416,9 +438,7 @@ impl Transport for Stand {
         let answered = self.answer(&request);
         let url = request.url().clone();
         Box::pin(async move {
-            let Some((status, body)) = answered else {
-                return Err(TransportFailure::Timeout);
-            };
+            let (status, body) = answered?;
             let mut headers = HeaderMap::new();
             headers.insert("retry-after", "0".parse().unwrap());
             headers.insert("content-type", "application/json".parse().unwrap());
@@ -1016,6 +1036,31 @@ fn a_recorded_macro_the_tenant_lost_is_recreated() {
     );
 }
 
+/// A create that never left has nothing to read back: it is the tenant's
+/// failure, not an unconfirmed write.
+#[test]
+fn a_create_that_never_left_is_the_tenants_failure() {
+    let stand = Stand::new();
+    stand.refuse("POST", COLLECTION, 20);
+    let result = on_tenant(&stand, async |splunk, cx| {
+        splunk
+            .apply_macro(cx, &MacroDeploy::new(args_macro()))
+            .await
+    });
+    assert!(
+        matches!(result, Err(ConnectorError::Unreachable { .. })),
+        "{result:?}"
+    );
+    let lines = stand.lines();
+    let (first, posts) = lines.split_first().unwrap();
+    assert_eq!(*first, get(ARGS_PATH));
+    assert!(!posts.is_empty());
+    assert!(
+        posts.iter().all(|line| *line == post(COLLECTION)),
+        "{lines:?}"
+    );
+}
+
 #[test]
 fn a_refused_token_is_the_tenants_failure() {
     let stand = Stand::new();
@@ -1291,6 +1336,7 @@ fn a_delete_answered_with_splunks_not_found_succeeds() {
         body: json!({"messages": [{"type": "ERROR", "text": "Could not find object id=corp_windows_process"}]})
             .to_string(),
         land: false,
+        refused: false,
     });
     let outcome = finish(
         &stand,

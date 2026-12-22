@@ -3668,6 +3668,9 @@ mod unit {
         assert!(parse_ip("10.0.0.1").is_some());
         assert!(parse_ip("fe80::1%eth0").is_some());
         assert!(parse_ip("010.0.0.1").is_none());
+        // A scope is not empty, and is one.
+        assert!(parse_ip("fe80::1%").is_none());
+        assert!(parse_ip("fe80::1%a%b").is_none());
         assert_eq!(cidr_version("10.0.0.0/8"), Some(4));
         assert_eq!(cidr_version("10.0.0.0/33"), None);
         assert_eq!(cidr_version("fd00::/8"), Some(6));

@@ -458,6 +458,9 @@ mod tests {
             let out = render(glued);
             assert!(out.ends_with("--\n"), "{glued}: {out}");
         }
+        // A name glued on is the rest of the word too; `as` is still the keyword.
+        assert!(render(r#"| rename "a"b as c"#).ends_with("--\n"));
+        assert!(render(r#"| rename "a"as c"#).ends_with("--\n"));
         // With a space it is two names, the second without its `as`.
         assert!(render(r#"| rename "Processes" .* AS *"#).contains("expected `as`"));
         assert!(render("| dedup 2 keepempty=true a b sortby -c").ends_with("--\n"));

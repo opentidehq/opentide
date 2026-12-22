@@ -559,7 +559,7 @@ fn by_names(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{by_names, search_terms, where_names};
+    use super::{by_names, is_plain, search_terms, where_names};
 
     fn names(source: &str, spans: &[(usize, usize)]) -> Vec<String> {
         spans
@@ -596,5 +596,37 @@ mod tests {
             names(source, &by_names(source, 0, source.len())),
             ["host", "user"]
         );
+    }
+
+    /// `(` after `where` opens a call's arguments: the names in them are read.
+    #[test]
+    fn a_name_in_a_calls_arguments_is_a_name() {
+        let source = "where len(x)";
+        assert_eq!(names(source, &where_names(source, 0, source.len())), ["x"]);
+    }
+
+    /// `name IN (...)` is a term, with or without a space before the list;
+    /// a word that only starts with `IN` is none.
+    #[test]
+    fn a_term_with_in_needs_its_list() {
+        for source in ["a IN (b)", "a IN(b)"] {
+            assert_eq!(
+                names(source, &search_terms(source, 0, source.len())),
+                ["a"],
+                "{source}"
+            );
+        }
+        let source = "a INx";
+        assert!(search_terms(source, 0, source.len()).is_empty());
+    }
+
+    #[test]
+    fn a_plain_name_starts_with_a_lower_case_letter_or_an_underscore() {
+        assert!(is_plain("_a"));
+        assert!(is_plain("a_1"));
+        assert!(!is_plain("1abc"));
+        assert!(!is_plain("Ab"));
+        assert!(!is_plain("aB"));
+        assert!(!is_plain(""));
     }
 }

@@ -2533,7 +2533,7 @@ mod same_uuid_tests {
 mod tests {
     use super::{
         ByteSpan, InjectedQuery, LanguageId, ScalarStyle, ShownStyles, add_splunk_macro_findings,
-        merged, overlaps, push_span, with_splunk_macros,
+        merged, overlaps, push_span, stack_targeted, with_splunk_macros,
     };
     use opentide_core::Diagnostic;
     use opentide_core::splunk_macros::{Macro, MacroWorkspace, Origin, Sharing, Tenant};
@@ -2554,6 +2554,19 @@ mod tests {
             style: ScalarStyle::Plain,
             place: None,
         }
+    }
+
+    /// The Elastic stack's version is for ES|QL and the Elastic block's Kibana KQL alone.
+    #[test]
+    fn the_stack_version_targets_esql_and_the_elastic_blocks_kuery() {
+        let targeted =
+            |language, platform| stack_targeted(&injected(language, platform, "process.name : x"));
+        assert!(targeted(LanguageId::Esql, "elastic"));
+        assert!(targeted(LanguageId::Kuery, "elastic"));
+        assert!(!targeted(LanguageId::Kuery, "splunk"));
+        assert!(!targeted(LanguageId::Eql, "elastic"));
+        assert!(!targeted(LanguageId::Lucene, "elastic"));
+        assert!(!targeted(LanguageId::Kql, "sentinel"));
     }
 
     /// A workspace of one tenant with one macro, `known`.

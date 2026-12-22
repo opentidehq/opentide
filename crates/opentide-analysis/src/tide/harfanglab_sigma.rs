@@ -188,7 +188,7 @@ impl Assembly<'_> {
         } else {
             self.tokens
                 .borrow_mut()
-                .push(ByteSpan::new(at, source.end().max(at + 1)));
+                .push(ByteSpan::new(at, source.end()));
             vec![at; text.len()]
         };
         Some(Piece {
@@ -650,7 +650,7 @@ pub(crate) fn tokens_on_assembled(
             let end = token.span.end.min(inj.inner.len());
             let start = (token.span.start..end).find(|&i| !inj.is_synthetic(i))?;
             let part_end = inj.part_at(start).map_or(end, |p| p.end);
-            token.span = ByteSpan::new(start, end.min(part_end).max(start + 1));
+            token.span = ByteSpan::new(start, end.min(part_end));
             Some(token)
         })
         .collect()
@@ -762,6 +762,17 @@ mod tests {
         );
         // The level is deploy's word for `alert_severity`: on its value.
         assert_eq!(source_of(&source, &inj, "high", 0), "High");
+    }
+
+    /// The text deploy writes before a piece points at the piece's first byte.
+    #[test]
+    fn the_text_before_a_piece_points_at_the_pieces_first_byte() {
+        let source = rule(BASIC);
+        let inj = assemble(&source).unwrap();
+        let title = inj.inner.find("title: ").unwrap();
+        assert_eq!(inj.host_map[title], source.find("Whoami").unwrap());
+        let pipe = inj.inner.find("|endswith").unwrap();
+        assert_eq!(inj.host_map[pipe], source.find("endswith").unwrap());
     }
 
     /// The block's span runs from its first written byte to its last: deploy's text and the

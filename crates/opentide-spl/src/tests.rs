@@ -863,3 +863,18 @@ fn innermost_call_stops_at_a_stage_and_reads_strings_and_subsearches() {
         Some(("f".to_owned(), 0))
     );
 }
+
+/// A subsearch with no `]` runs to the end it is read to.
+#[test]
+fn an_unclosed_subsearch_ends_where_the_reading_does() {
+    assert_eq!(crate::scan::end_of_brackets("[a", 0, 2), 2);
+    assert_eq!(crate::scan::end_of_brackets("[a] b", 0, 5), 3);
+}
+
+/// The name of the innermost call may start the text.
+#[test]
+fn the_innermost_call_may_be_the_first_word() {
+    assert_eq!(innermost_call("len("), Some(("len".to_string(), 0)));
+    assert_eq!(innermost_call("x len(a,"), Some(("len".to_string(), 1)));
+    assert_eq!(innermost_call("("), None);
+}

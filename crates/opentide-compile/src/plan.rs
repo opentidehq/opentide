@@ -3963,6 +3963,23 @@ mod tests {
         Config::from_tree(&json(yaml)).unwrap()
     }
 
+    #[test]
+    fn a_runs_strategies_are_named_in_order() {
+        let named = |runs: &[StatusStrategy]| {
+            run_names(&SelectOptions {
+                runs,
+                wide: false,
+                keep_deprecated: false,
+                enabled: &[],
+                folder: "rules",
+                log: false,
+            })
+        };
+        assert_eq!(named(&[]), "none");
+        assert_eq!(named(&[Preview]), "PREVIEW");
+        assert_eq!(named(&[Preview, Release]), "PREVIEW, RELEASE");
+    }
+
     /// The limit is the configuration's, 50 when it names none, and an unusable
     /// value is not read as "no limit": the configuration does not load.
     #[test]

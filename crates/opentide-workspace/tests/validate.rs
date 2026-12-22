@@ -1636,6 +1636,36 @@ mod validate {
         assert_eq!(status(&validation, Check::Schema), "passed");
     }
 
+    /// The `[[macros]]` of `platforms/splunk.toml` are checked against its
+    /// tenants, each finding at its place in the file.
+    #[test]
+    fn a_splunk_macro_on_an_unknown_tenant_is_reported_at_its_place() {
+        let fs = workspace();
+        let file = ".opentide/configurations/platforms/splunk.toml";
+        let text = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\n\
+                    [tenants.setup]\nurl = \"https://s\"\napp = \"search\"\n\n[[macros]]\n\
+                    name = \"corp_a\"\ndefinition = \"index=a\"\ndescription = \"Why.\"\n\
+                    tenants = [\"prod\", \"dr\"]\n";
+        fs.write(format!("/ws/{file}"), text);
+        let validation = run(&fs, &Options::default());
+        let found = with_code(&validation, "splunk_macro_tenant");
+        assert_eq!(found.len(), 1, "{:#?}", all(&validation));
+        assert_eq!(
+            found[0].file_path.as_deref(),
+            Some(Path::new("/ws").join(file).as_path())
+        );
+        assert_eq!(found[0].path.as_deref(), Some(file));
+        assert_eq!(
+            (
+                found[0].line,
+                found[0].column,
+                found[0].end_line,
+                found[0].end_column
+            ),
+            (Some(14), Some(20), Some(14), Some(24))
+        );
+    }
+
     /// A rule whose only error is a platform block's constraint code (a
     /// finding its model reports under its own code, not
     /// `schema_validation`) fails the `schema` check, which runs the models

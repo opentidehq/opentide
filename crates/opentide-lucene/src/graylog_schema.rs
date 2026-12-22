@@ -567,4 +567,16 @@ mod tests {
         assert_eq!(items.len(), fields().len());
         assert!(items.iter().any(|i| i.label == "source_ip"));
     }
+
+    /// A pattern names many fields, and is a near miss of none.
+    #[test]
+    fn a_pattern_is_no_near_miss() {
+        assert_eq!(
+            near_miss("network_protocl").map(|f| f.name.as_str()),
+            Some("network_protocol")
+        );
+        for name in ["network_protoco*", "network_protoco?", "", "_exists_"] {
+            assert!(near_miss(name).is_none(), "{name:?}");
+        }
+    }
 }

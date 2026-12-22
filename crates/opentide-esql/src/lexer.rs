@@ -2472,6 +2472,29 @@ mod tests {
             .collect()
     }
 
+    /// `WITH` ends the names of a `HIGHLIGHT`: `*` is part of a name before it, an operator after.
+    #[test]
+    fn with_ends_the_names_of_a_highlight() {
+        let source = "FROM a | HIGHLIGHT \"q\" ON b*2 WITH b*2";
+        let texts: Vec<&str> = kinds(source).into_iter().map(|(_, text)| text).collect();
+        assert_eq!(
+            texts,
+            [
+                "FROM",
+                "a",
+                "|",
+                "HIGHLIGHT",
+                "\"q\"",
+                "ON",
+                "b*2",
+                "WITH",
+                "b",
+                "*",
+                "2"
+            ]
+        );
+    }
+
     /// The bytes `white_space_at` reads are `char::is_whitespace`'s (Unicode's `White_Space`)
     /// for every `char`, alone and with a character after it.
     #[test]

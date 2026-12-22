@@ -5331,6 +5331,12 @@ mod tests {
         .collect()
     }
 
+    /// The proved bound: `WORK_K` and 54 more.
+    #[test]
+    fn work_c_is_the_proved_bound() {
+        assert_eq!((WORK_K, WORK_C), (68, 122));
+    }
+
     /// The bytes the scans read at run time (`READS`, bumped where the ghost
     /// `reads` is) are at most `WORK_C` a byte on sources made to rescan, as
     /// `lex_reading` proves: a memo that stopped memoising or a front that

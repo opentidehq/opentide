@@ -321,6 +321,18 @@ mod tests {
         assert_eq!(all.get("splunk-prod").map(|m| m.len()), Some(5));
     }
 
+    /// A folder whose name is no tenant's folder, and a file, are no snapshot.
+    #[test]
+    fn a_folder_that_names_no_tenant_is_no_snapshot() {
+        let fs = with_fixture();
+        let splunk = "/ws/.opentide/catalogs/splunk";
+        assert!(!is_folder_name("not/a:tenant"));
+        fs.write(format!("{splunk}/a:b/meta.json"), fixture("meta.json"));
+        fs.write(format!("{splunk}/readme"), "x");
+        fs.create_dir(format!("{splunk}/empty"));
+        assert_eq!(tenants(&fs, Path::new("/ws")), ["splunk-prod"]);
+    }
+
     /// The URL a snapshot reports is the one `shown_url` prints: a
     /// credential, a query and a fragment in `meta.json` are not given back.
     #[test]
