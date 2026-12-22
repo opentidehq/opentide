@@ -19,6 +19,7 @@ pub mod fold;
 pub mod inflight;
 pub mod lock;
 pub mod migrate;
+pub mod retire;
 pub mod shard;
 pub mod sysdig;
 mod write;

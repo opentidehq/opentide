@@ -358,7 +358,7 @@ fn a_new_rule_derives_its_fields() {
         body("    status: PRODUCTION\n    condition: proc.name = x\n    output: \"\"\n").unwrap();
     assert_eq!(
         text,
-        "{\"name\":\"Rule\",\"description\":\"a b c\",\"tags\":[\"maturity_stable\"],\
+        "{\"name\":\"Rule\",\"description\":\"a b c\",\"tags\":[\"maturity_stable\",\"opentide_uuid:00000000-0000-4000-8005-000000000901\"],\
          \"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\
          \"condition\":{\"condition\":\"proc.name = x\",\"components\":[]},\
          \"output\":\"Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid \
@@ -370,7 +370,12 @@ fn a_new_rule_derives_its_fields() {
     // A strategy neither released nor previewed is a sandbox rule; a source
     // without default fields gets the name alone.
     let text = body("    status: DESIGN\n    source: github\n    condition: x.y = 1\n").unwrap();
-    assert!(text.contains("\"tags\":[\"maturity_sandbox\"]"), "{text}");
+    assert!(
+        text.contains(
+            "\"tags\":[\"maturity_sandbox\",\"opentide_uuid:00000000-0000-4000-8005-000000000901\"]"
+        ),
+        "{text}"
+    );
     assert!(text.contains("\"output\":\"Rule\""), "{text}");
 }
 

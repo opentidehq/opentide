@@ -10,6 +10,7 @@
 )]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+mod held_port;
 mod support;
 
 use opentide_compile::json::Json;
@@ -934,10 +935,11 @@ fn an_interrupted_deploy_fails_the_tenant() {
 }
 
 /// A Kibana stand-in that answers its first request (the rule lookup) 404,
-/// then refuses every connection: its listener is closed before it answers.
-fn kibana_gone_after_the_lookup() -> String {
+/// then refuses every connection: its listener is closed before it answers,
+/// and its port stays held until the [`held_port::Held`] drops.
+fn kibana_gone_after_the_lookup() -> (String, held_port::Held) {
     use std::io::{Read as _, Write as _};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (listener, held) = held_port::listener();
     let address = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
@@ -954,7 +956,7 @@ fn kibana_gone_after_the_lookup() -> String {
             )
             .unwrap();
     });
-    address
+    (address, held)
 }
 
 /// Elasticsearch on a stand-in answering the checks' `_field_caps`.
@@ -1017,9 +1019,10 @@ fn an_unreachable_kibana_fails_the_tenant_on_every_operation() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     // Port 1 on the loopback: nothing listens there.
     let closed = "http://127.0.0.1:1".to_owned();
+    let (gone, _held) = kibana_gone_after_the_lookup();
     for (operation, kibana, checked) in [
         (Operation::Update, closed.clone(), true),
-        (Operation::Create, kibana_gone_after_the_lookup(), true),
+        (Operation::Create, gone.clone(), true),
         (Operation::Delete, closed.clone(), false),
     ] {
         let (outcome, asked) = deploy_with_kibana_at(&runtime, &kibana, operation);

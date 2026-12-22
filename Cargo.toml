@@ -240,6 +240,9 @@ tokio-util = { version = "0.7", default-features = false }
 # replays cassettes; the recording proxy terminates TLS with a CA rcgen makes
 # for the run (tokio-rustls, hyper's server).
 wiremock = "0.6"
+# A loopback port held, bound but not listening, so a test tenant refuses
+# connections deterministically once its listener closes (connector tests).
+socket2 = { version = "0.6", features = ["all"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 hyper = { version = "1", features = ["server", "http1"] }
