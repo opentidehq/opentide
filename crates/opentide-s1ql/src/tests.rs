@@ -146,6 +146,14 @@ fn an_unclosed_string_says_what_kind_it_is() {
     assert!(text.contains("regex shorthand"), "{text}");
 }
 
+/// A `->` says it is a lambda, which a rule body does not take.
+#[test]
+fn an_arrow_says_it_is_a_lambda() {
+    let d = &analyze("a -> b").diagnostics[0];
+    assert_eq!(d.code, codes::S1QL_PARSE_ERROR);
+    assert!(d.message.contains(crate::parser::LAMBDA), "{}", d.message);
+}
+
 /// A message quotes at most 40 characters of the query, cut on a character boundary.
 #[test]
 fn a_syntax_error_quotes_a_bounded_stretch() {
@@ -234,6 +242,18 @@ fn an_earlier_syntax_error_wins_over_a_pipe_and_a_pipe_wins_over_a_later_one() {
     assert_error("a = | limit 1", codes::S1QL_PIPE_IN_RULE);
     assert_error("a = 1 | b @ c", codes::S1QL_PIPE_IN_RULE);
     assert_error("a = (1 | b", codes::S1QL_PIPE_IN_RULE);
+}
+
+/// The first pipe is read off the tree only before the first character the lexer refuses.
+#[test]
+fn the_first_pipe_is_none_after_a_refused_character() {
+    let pipe = |source: &str| check::first_pipe(&crate::parser::parse(source).0);
+    assert_eq!(
+        pipe("a = 1 | b @ c"),
+        Some(opentide_core::ByteSpan::new(6, 7))
+    );
+    assert_eq!(pipe("a @ b | c"), None);
+    assert_eq!(pipe("a = 1"), None);
 }
 
 #[test]
@@ -866,6 +886,14 @@ fn a_field_with_an_accessor_is_no_contradiction() {
     );
 }
 
+/// Only a `-` before a number makes it negative: `!1` and `not 1` are no literal of the field.
+#[test]
+fn a_negation_that_is_no_minus_is_no_value_of_the_field() {
+    assert!(!found("x = !1 and x = 1").contains(&codes::S1QL_CONTRADICTION.to_owned()));
+    assert!(!found("x = not 1 and x = 1").contains(&codes::S1QL_CONTRADICTION.to_owned()));
+    assert_error("x = -1 and x = 1", codes::S1QL_CONTRADICTION);
+}
+
 #[test]
 fn the_same_literal_twice_or_an_or_is_no_contradiction() {
     assert_clean("x = 'a' and x = 'a'");
@@ -1445,6 +1473,17 @@ fn the_engine_is_the_analysis_behind_the_shared_interface() {
     assert!(engine.hover("src.process.name = 1", 3, &setting).is_some());
     assert!(!engine.completions("", 0, &setting).is_empty());
     assert!(engine.signature_help("lower(", 6, &setting).is_some());
+}
+
+/// The engine's hover is the crate's: a name's, and none off every name.
+#[test]
+fn the_engines_hover_is_the_crates() {
+    use opentide_highlight::QueryEngine;
+    let setting = opentide_highlight::Setting::default();
+    let source = "lower(a) = 'x'";
+    assert_eq!(Engine.hover(source, 2, &setting), hover(source, 2));
+    assert!(hover(source, 2).is_some());
+    assert_eq!(Engine.hover(source, 9, &setting), None);
 }
 
 #[test]

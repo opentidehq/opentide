@@ -613,7 +613,7 @@ pub exec const PLATFORMS: &[Platform]
                     IdPattern { regex: "[0-9a-f]{24}", shape: "24 lower-case hex digits" },
                 ),
             },
-            adopts_by_marker: false,
+            adopts_by_marker: true,
             deploys: true,
             // The createCustomRule request, without the tenant's targets.
             compiles_offline: true,
@@ -1385,7 +1385,7 @@ mod tests {
         // Each connector's pull request adds its own platform here (#4228).
         assert_eq!(
             super::ids_where(|platform| platform.adopts_by_marker),
-            ["sysdig"]
+            ["sysdig", "bitdefender"]
         );
         for platform in super::PLATFORMS {
             assert_eq!(

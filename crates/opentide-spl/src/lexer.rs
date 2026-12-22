@@ -6749,6 +6749,43 @@ mod tests {
         }
     }
 
+    /// A command that takes names cuts a word at each quote in it
+    /// (`narrow_words`); any other command keeps the word whole.
+    #[test]
+    fn a_command_that_takes_names_cuts_a_word_at_its_quotes() {
+        let cut = [
+            (K::IDENT, "a"),
+            (K::SEARCH_WORD_TOKEN, "'"),
+            (K::IDENT, "b"),
+            (K::SEARCH_WORD_TOKEN, "'"),
+            (K::IDENT, "c"),
+        ];
+        for command in [
+            "fields",
+            "sort",
+            "dedup",
+            "rename",
+            "inputlookup",
+            "table",
+            "rex",
+            "fillnull",
+            "mvexpand",
+            "makemv",
+            "join",
+            "lookup",
+            "outputlookup",
+            "foreach",
+            "spath",
+            "tojson",
+            "head",
+            "tail",
+        ] {
+            let source = format!("| {command} a'b'c");
+            assert_eq!(kinds(&source)[2..], cut, "{command}");
+        }
+        assert_eq!(kinds("| zzz a'b'c")[2..], [(K::SEARCH_WORD_TOKEN, "a'b'c")]);
+    }
+
     /// A `'` string that a word continues (`'a\'a\'a'c`) is a word, which a command that takes
     /// names stops at each quote (`narrow_words`): the next token starts at the escaped quote
     /// inside, whose scan reads to the same closing quote and is a word again. Each was read

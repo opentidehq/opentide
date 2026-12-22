@@ -889,6 +889,32 @@ mod tests {
     }
 
     #[test]
+    fn a_related_item_is_a_mapping_and_an_alias_is_not_judged() {
+        let item = "`related` is a list of mappings with an `id` and a `type`";
+        assert_eq!(typed("related:\n  - x"), one(item, "x"));
+        assert_eq!(
+            typed(
+                "related:\n  - &r {id: 929a690e-bef0-4204-a928-ef5e620d6fcc, type: derived}\n  - *r"
+            ),
+            []
+        );
+    }
+
+    #[test]
+    fn a_filter_is_a_mapping_and_an_alias_is_not_judged() {
+        let source = "title: f\nlogsource:\n  product: windows\nfilter: x\n";
+        let found = coded(source, codes::SIGMA_ATTRIBUTE_TYPE);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].0.starts_with("`filter` must be a mapping, not "),
+            "{found:?}"
+        );
+        assert_eq!(found[0].1, "x");
+        let aliased = "title: f\nlogsource: &l\n  product: windows\nfilter: *l\n";
+        assert_eq!(coded(aliased, codes::SIGMA_ATTRIBUTE_TYPE), []);
+    }
+
+    #[test]
     fn a_string_attribute_names_what_it_got_at_the_value() {
         assert_eq!(
             typed("author: [a]"),

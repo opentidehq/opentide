@@ -152,7 +152,18 @@ fn template(platform: &str, variant: Option<&str>) -> Template {
         ),
         "harfanglab" => make(
             "rule-yara.yaml",
-            read(tests.join("harfanglab/harfanglab-yara-signature.yaml")),
+            {
+                let mut text = read(tests.join("harfanglab/harfanglab-yara-signature.yaml"));
+                // A block that sets its maturity and confidence: write-back never adds a key.
+                if variant == Some("settings") {
+                    text = text.replace(
+                        "    action: \"Alert & Block\"\n",
+                        "    action: \"Alert & Block\"\n    maturity: Experimental\n    confidence: Moderate\n",
+                    );
+                    assert!(text.contains("    maturity: Experimental\n"));
+                }
+                text
+            },
             "prod",
             Some(setup(
                 "harfanglab",
@@ -499,6 +510,17 @@ fn plan_in(
     path: &str,
     held: &str,
 ) -> opentide_compile::write_back::WriteBack {
+    plan_paths(platform, template, edit, &[path], held)
+}
+
+/// As [`plan_in`], for a finding that differs at each of `paths`.
+fn plan_paths(
+    platform: &str,
+    template: Template,
+    edit: impl Fn(String) -> String,
+    paths: &[&str],
+    held: &str,
+) -> opentide_compile::write_back::WriteBack {
     use opentide_compile::write_back::{Finding, Kind, Options, State, plan};
     let ws = workspace(&template, &edit(template.text.clone()));
     let finding = Finding {
@@ -509,7 +531,7 @@ fn plan_in(
         key: Json::Null,
         state: State::Drifted,
         held: Json::parse(held).unwrap(),
-        paths: vec![path.to_owned()],
+        paths: paths.iter().map(|path| (*path).to_owned()).collect(),
     };
     plan(
         &ws,
@@ -582,6 +604,152 @@ fn a_harfanglab_yara_signature_is_written_back() {
         write_back.not_expressible
     );
     assert!(write_back.files()[0].after.contains("      signature: |\n        rule A {\n          condition:\n            true\n        }\n"), "{}", write_back.files()[0].after);
+}
+
+/// The HarfangLab template's finding at `paths`, the tenant holding `held`: the block's action
+/// is `Alert & Block` (`global_state: block`, block on, quarantine off).
+fn harfanglab_plan(paths: &[&str], held: &str) -> opentide_compile::write_back::WriteBack {
+    plan_paths(
+        "harfanglab",
+        template("harfanglab", Some("settings")),
+        |text| text,
+        paths,
+        held,
+    )
+}
+
+/// The codes of the fields a write-back refuses, by field.
+fn refusals(write_back: &opentide_compile::write_back::WriteBack) -> Vec<(String, &'static str)> {
+    write_back
+        .not_expressible
+        .iter()
+        .map(|refusal| (refusal.field.clone().unwrap_or_default(), refusal.code))
+        .collect()
+}
+
+#[test]
+fn a_harfanglab_action_changed_with_its_flags_is_written_once() {
+    // Quarantine on the tenant: `global_state` and `quarantine_on_agent` differ, and the one
+    // action that compiles to both is written.
+    let write_back = harfanglab_plan(
+        &["global_state", "quarantine_on_agent"],
+        r#"{"global_state":"quarantine","block_on_agent":true,"quarantine_on_agent":true}"#,
+    );
+    assert_eq!(refusals(&write_back), []);
+    let files = write_back.files();
+    assert_eq!(files.len(), 1);
+    assert!(
+        files[0]
+            .after
+            .contains("    action: \"Alert, Block & Quarantine\"\n"),
+        "{}",
+        files[0].after
+    );
+    // Alert only: both flags go off with the action.
+    let write_back = harfanglab_plan(
+        &["global_state", "block_on_agent"],
+        r#"{"global_state":"alert","block_on_agent":false,"quarantine_on_agent":false}"#,
+    );
+    assert_eq!(refusals(&write_back), []);
+    assert!(
+        write_back.files()[0]
+            .after
+            .contains("    action: \"Alert\"\n"),
+        "{}",
+        write_back.files()[0].after
+    );
+}
+
+#[test]
+fn a_harfanglab_action_whose_flags_the_tenant_did_not_change_is_not_written() {
+    // The tenant moved `global_state` to quarantine and left quarantine off: no action compiles
+    // to that, since writing one would also turn the flag on.
+    let write_back = harfanglab_plan(
+        &["global_state"],
+        r#"{"global_state":"quarantine","block_on_agent":true,"quarantine_on_agent":false}"#,
+    );
+    assert!(write_back.files().is_empty());
+    assert_eq!(
+        refusals(&write_back),
+        [("action".to_owned(), "derived_field")]
+    );
+    // A flag the tenant holds against its action's: what the action compiles to is checked.
+    let write_back = harfanglab_plan(
+        &["global_state", "block_on_agent", "quarantine_on_agent"],
+        r#"{"global_state":"alert","block_on_agent":false,"quarantine_on_agent":true}"#,
+    );
+    assert!(write_back.files().is_empty());
+    assert_eq!(refusals(&write_back), [("action".to_owned(), "round_trip")]);
+}
+
+#[test]
+fn a_harfanglab_flag_alone_or_a_disabled_state_is_not_written_back() {
+    let write_back = harfanglab_plan(
+        &["block_on_agent"],
+        r#"{"global_state":"block","block_on_agent":false,"quarantine_on_agent":false}"#,
+    );
+    assert!(write_back.files().is_empty());
+    assert_eq!(
+        refusals(&write_back),
+        [("block_on_agent".to_owned(), "derived_field")]
+    );
+    let write_back = harfanglab_plan(
+        &["quarantine_on_agent"],
+        r#"{"global_state":"block","block_on_agent":true,"quarantine_on_agent":true}"#,
+    );
+    assert_eq!(
+        refusals(&write_back),
+        [("quarantine_on_agent".to_owned(), "derived_field")]
+    );
+    // `disabled` is the status strategy's, not an action: it and the flags with it are refused.
+    let write_back = harfanglab_plan(
+        &["global_state", "block_on_agent"],
+        r#"{"global_state":"disabled","block_on_agent":false,"quarantine_on_agent":false}"#,
+    );
+    assert!(write_back.files().is_empty());
+    assert_eq!(
+        refusals(&write_back),
+        [
+            ("global_state".to_owned(), "outside_schema"),
+            ("block_on_agent".to_owned(), "outside_schema"),
+        ]
+    );
+}
+
+#[test]
+fn harfanglab_maturity_confidence_and_level_are_written_where_the_rule_keeps_them() {
+    let write_back = harfanglab_plan(
+        &[
+            "hl_status",
+            "rule_confidence_override",
+            "rule_level_override",
+        ],
+        r#"{"hl_status":"stable","rule_confidence_override":"strong","rule_level_override":"critical"}"#,
+    );
+    assert_eq!(refusals(&write_back), []);
+    let after = &write_back.files()[0].after;
+    assert!(after.contains("    maturity: Stable\n"), "{after}");
+    assert!(after.contains("    confidence: Strong\n"), "{after}");
+    assert!(
+        after.contains("response:\n  alert_severity: Critical\n"),
+        "{after}"
+    );
+}
+
+#[test]
+fn a_harfanglab_setting_the_block_leaves_unset_is_not_added() {
+    // The template without the settings variant sets neither maturity nor confidence.
+    let write_back = plan_for(
+        "harfanglab",
+        |text| text,
+        "hl_status",
+        r#"{"hl_status":"stable"}"#,
+    );
+    assert!(write_back.files().is_empty());
+    assert_eq!(
+        refusals(&write_back),
+        [("hl_status".to_owned(), "field_unset")]
+    );
 }
 
 #[test]

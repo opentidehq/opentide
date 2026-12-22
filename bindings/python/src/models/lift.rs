@@ -277,6 +277,14 @@ pub(super) mod hint {
         type_hint_identifier!("builtins", "list"),
         type_hint_union!(STR, INT, FLOAT)
     );
+    pub const NONE: PyStaticExpr = PyStaticExpr::Constant {
+        value: pyo3::inspect::PyStaticConstant::None,
+    };
+    /// A HarfangLab selection's list: `list[str | int | float | None]`.
+    pub const SELECTION_ITEMS: PyStaticExpr = type_hint_subscript!(
+        type_hint_identifier!("builtins", "list"),
+        type_hint_union!(STR, INT, FLOAT, NONE)
+    );
 }
 
 /// A free-form value (`Any`): `None`, `bool`, `int`, `float`, `str`, `list`

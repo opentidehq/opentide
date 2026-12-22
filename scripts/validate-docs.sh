@@ -68,6 +68,42 @@ while IFS= read -r -d '' meta; do
   check_meta_pages "$(dirname "$meta")"
 done < <(find "$DOCS" -name 'meta.json' -print0)
 
+# Every page is in its tab's navigation. The site gives a page outside it no menu entry and leaves it
+# out of llms.txt, so it can only be reached by its address. A listed folder brings the pages of its
+# own meta.json, or all of them when it has none.
+python3 - "$DOCS" <<'PY' || ERRORS=$((ERRORS + 1))
+import json, sys
+from pathlib import Path
+
+docs = Path(sys.argv[1])
+
+
+def listed(folder: Path) -> set[Path]:
+    """The pages the navigation of `folder` reaches."""
+    meta = folder / "meta.json"
+    entries = json.loads(meta.read_text(encoding="utf-8")).get("pages") if meta.is_file() else None
+    if entries is None or {"...", "z...a"} & set(entries):
+        return set(folder.rglob("*.md"))
+    pages: set[Path] = set()
+    for entry in entries:
+        if entry.startswith(("---", "[", "external:", "!")):
+            continue
+        target = folder / entry.removeprefix("...")
+        # A folder wins over a page of the same name, as it does on the site.
+        pages |= listed(target) if target.is_dir() else {target.with_name(f"{target.name}.md")}
+    return pages
+
+
+missing = [
+    page.relative_to(docs)
+    for tab in ("usage", "cli", "mcp", "sdk")
+    for page in sorted(set((docs / tab).rglob("*.md")) - listed(docs / tab))
+]
+for page in missing:
+    print(f"page in no menu: docs/{page} (add it to docs/{page.parts[0]}/meta.json)", file=sys.stderr)
+sys.exit(1 if missing else 0)
+PY
+
 # Broken relative markdown links (simple check)
 python3 - "$DOCS" <<'PY'
 import re, sys

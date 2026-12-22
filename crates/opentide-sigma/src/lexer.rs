@@ -710,13 +710,15 @@ pub(crate) fn splice(source: &str, lexemes: &[Lexeme], splits: &[Split]) -> Vec<
                 if quoted {
                     out.push(lexeme(K::QUOTE, s, s_in));
                 }
-                match split.kind {
-                    SplitKind::Key => split_key(&mut out, b, s_in, e_in),
-                    SplitKind::Condition if quoted => {
-                        let double = l.kind == K::DQUOTED.raw();
-                        split_quoted_condition(&mut out, source, s_in, e_in, double);
-                    }
-                    SplitKind::Condition => split_condition(&mut out, b, s_in, e_in),
+                let split_kind: fn(&mut Vec<Lexeme>, &[u8], usize, usize) = match split.kind {
+                    SplitKind::Key => split_key,
+                    SplitKind::Condition => split_condition,
+                };
+                if quoted {
+                    let double = l.kind == K::DQUOTED.raw();
+                    split_quoted(&mut out, source, s_in, e_in, double, split_kind);
+                } else {
+                    split_kind(&mut out, b, s_in, e_in);
                 }
                 if quoted {
                     out.push(lexeme(K::QUOTE, e_in, e));
@@ -829,16 +831,18 @@ fn split_condition(out: &mut Vec<Lexeme>, b: &[u8], start: usize, end: usize) {
     }
 }
 
-/// A quoted condition's inside as tokens, its escapes read first: `"sel and \x41"` is the words
-/// `sel`, `and` and `A`, the last written with four characters. YAML reads the escapes before
-/// the condition grammar reads the words, so the tokens are cut from the text as the grammar
-/// sees it and each covers the source characters it came from; the tree stays the source.
-fn split_quoted_condition(
+/// A quoted condition's or field key's inside as tokens (`split`), its escapes read first:
+/// `"sel and \x41"` is the words `sel`, `and` and `A`, the last written with four characters,
+/// and `"Image\x7cendswith"` is `Image`, a pipe and `endswith`. YAML reads the escapes before
+/// Sigma reads the words, so the tokens are cut from the text as Sigma sees it and each covers
+/// the source characters it came from; the tree stays the source.
+fn split_quoted(
     out: &mut Vec<Lexeme>,
     source: &str,
     start: usize,
     end: usize,
     double: bool,
+    split: fn(&mut Vec<Lexeme>, &[u8], usize, usize),
 ) {
     let body = source.get(start..end).unwrap_or_default();
     // Without an escape the body is its own text.
@@ -847,7 +851,7 @@ fn split_quoted_condition(
     } else {
         body.contains("''")
     }) {
-        split_condition(out, source.as_bytes(), start, end);
+        split(out, source.as_bytes(), start, end);
         return;
     }
     let mut at = Vec::with_capacity(body.len() + 1);
@@ -857,7 +861,7 @@ fn split_quoted_condition(
         read_quotes(body, Some(&mut at))
     };
     let mut pieces = Vec::new();
-    split_condition(&mut pieces, text.as_bytes(), 0, text.len());
+    split(&mut pieces, text.as_bytes(), 0, text.len());
     for piece in pieces {
         let (s, e) = (
             usize::from(piece.range.start()),
@@ -955,7 +959,7 @@ pub(crate) fn read_quotes(body: &str, mut at: Option<&mut Vec<usize>>) -> String
 
 #[cfg(test)]
 mod tests {
-    use super::{K, lex, split_condition};
+    use super::{K, lex, split_condition, split_key};
 
     /// The lexemes of `source`, each its kind and text.
     fn lexed(source: &str) -> Vec<(K, &str)> {
@@ -984,6 +988,33 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn a_field_key_is_cut_at_its_pipes_and_an_empty_piece_has_no_token() {
+        let key = |text: &'static str| -> Vec<(K, &'static str)> {
+            let mut out = Vec::new();
+            split_key(&mut out, text.as_bytes(), 0, text.len());
+            out.into_iter()
+                .map(|l| {
+                    let range: std::ops::Range<usize> = l.range.into();
+                    (K::from_raw(l.kind), text.get(range).unwrap_or("?"))
+                })
+                .collect()
+        };
+        assert_eq!(
+            key("a|b|c"),
+            [
+                (K::FIELD_NAME, "a"),
+                (K::PIPE, "|"),
+                (K::MODIFIER, "b"),
+                (K::PIPE, "|"),
+                (K::MODIFIER, "c")
+            ]
+        );
+        assert_eq!(key("a|"), [(K::FIELD_NAME, "a"), (K::PIPE, "|")]);
+        assert_eq!(key("|b"), [(K::PIPE, "|"), (K::MODIFIER, "b")]);
+        assert_eq!(key(""), []);
     }
 
     #[test]
@@ -1234,6 +1265,50 @@ mod tests {
                 (K::NEWLINE, "\n"),
             ]
         );
+        // A comment after a blank leaves the body to the next lines.
+        let body = lexed("a: | #c\n  x\n");
+        assert!(body.contains(&(K::COMMENT, "#c")), "{body:?}");
+        assert!(
+            body.iter()
+                .any(|(k, t)| *k == K::BLOCK_BODY && t.contains('x')),
+            "{body:?}"
+        );
+    }
+
+    #[test]
+    fn a_comparison_takes_an_equals_sign_only_right_after_it_and_in_range() {
+        assert_eq!(
+            condition("a<b", 3),
+            [(K::NAME, "a"), (K::LT, "<"), (K::NAME, "b")]
+        );
+        assert_eq!(
+            condition("a<=b", 4),
+            [(K::NAME, "a"), (K::LT_EQ, "<="), (K::NAME, "b")]
+        );
+        // The `=` past the condition's end is not the comparison's.
+        assert_eq!(condition("a<=", 2), [(K::NAME, "a"), (K::LT, "<")]);
+    }
+
+    #[test]
+    fn a_run_of_junk_stops_at_a_word_or_a_structural_byte() {
+        assert_eq!(
+            condition("a !! b", 6),
+            [
+                (K::NAME, "a"),
+                (K::WHITESPACE, " "),
+                (K::COND_JUNK, "!!"),
+                (K::WHITESPACE, " "),
+                (K::NAME, "b"),
+            ]
+        );
+        assert_eq!(condition("!b", 2), [(K::COND_JUNK, "!"), (K::NAME, "b")]);
+    }
+
+    #[test]
+    fn a_single_quoted_body_reads_a_doubled_quote_as_one() {
+        assert_eq!(super::read_quotes("a''b", None), "a'b");
+        assert_eq!(super::read_quotes("ab", None), "ab");
+        assert_eq!(super::read_quotes("", None), "");
     }
 
     #[test]
@@ -1338,6 +1413,21 @@ mod tests {
                 (K::NEWLINE, "\n"),
             ]
         );
+    }
+
+    #[test]
+    fn a_plain_scalar_in_a_flow_goes_on_over_a_line_that_starts_with_text() {
+        assert!(lexed("a: [b\n  c]\n").contains(&(K::PLAIN, "b\n  c")));
+        // A line that starts with a flow indicator ends it.
+        assert!(lexed("a: [b\n  ]\n").contains(&(K::PLAIN, "b")));
+    }
+
+    #[test]
+    fn a_key_with_blanks_before_its_colon_sets_the_column_of_its_value() {
+        // `a`'s column (2) bounds its value: the next line at 2 is no continuation of `b`.
+        let key = lexed("x:\n  a : b\n  c\n");
+        assert!(key.contains(&(K::PLAIN, "b")), "{key:?}");
+        assert!(!key.contains(&(K::PLAIN, "b\n  c")), "{key:?}");
     }
 
     #[test]

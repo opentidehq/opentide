@@ -46,9 +46,12 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`bitdefender_name_duplicate`](#bitdefender_name_duplicate) | Two enabled Bitdefender blocks resolve to the same GravityZone rule name. |
 | [`bitdefender_registry_full_hive`](#bitdefender_registry_full_hive) | A `Registry.Key` criterion starts with a full hive name, which GravityZone accepts and never matches. |
 | [`bitdefender_request_failed`](#bitdefender_request_failed) | GravityZone refused a call for this rule with a JSON-RPC error. |
+| [`bitdefender_rule_adopted`](#bitdefender_rule_adopted) | A GravityZone rule that carries the rule's opentide marker was found and adopted: its id is recorded. |
+| [`bitdefender_rule_duplicated`](#bitdefender_rule_duplicated) | Several GravityZone rules carry the rule's opentide marker, so deploy cannot tell which one is the rule. |
 | [`bitdefender_rule_kind`](#bitdefender_rule_kind) | A Bitdefender block sets both `detection` and `yara`, or neither. |
-| [`bitdefender_rule_missing`](#bitdefender_rule_missing) | A rule to disable is gone from GravityZone, so its recorded id was removed. |
-| [`bitdefender_rule_recreated`](#bitdefender_rule_recreated) | The recorded GravityZone rule was gone, so deploy created it again. |
+| [`bitdefender_rule_lookup_failed`](#bitdefender_rule_lookup_failed) | The tenant's GravityZone rules could not be listed to look the rule up by its opentide marker, so nothing was written. |
+| [`bitdefender_rule_missing`](#bitdefender_rule_missing) | The recorded GravityZone rule a disable was sent to is gone, so its id was removed. |
+| [`bitdefender_rule_recreated`](#bitdefender_rule_recreated) | The recorded GravityZone rule was gone, so it was created again. |
 | [`bitdefender_severity`](#bitdefender_severity) | The block `severity` is not `Low`, `Medium` or `High`. |
 | [`bitdefender_severity_collapsed`](#bitdefender_severity_collapsed) | `response.alert_severity` is `Critical` or `Informational`, which GravityZone sends as `High` or `Low`. |
 | [`bitdefender_target`](#bitdefender_target) | The `detection.target` is not a GravityZone detection target. |
@@ -366,17 +369,22 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_value_type`](#graylog_value_type) | A query compares a Graylog field with a value of the wrong type. |
 | [`graylog_version_unsupported`](#graylog_version_unsupported) | A Graylog tenant runs a version opentide does not deploy to. |
 | [`graylog_version_vulnerable`](#graylog_version_vulnerable) | A Graylog tenant runs a version affected by the access-token revocation flaw. |
+| [`harfanglab_block_not_stable`](#harfanglab_block_not_stable) | A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts. |
 | [`harfanglab_rule_kind`](#harfanglab_rule_kind) | A HarfangLab block sets both sigma and yara; a block is one kind. |
+| [`harfanglab_sigma_empty`](#harfanglab_sigma_empty) | A HarfangLab Sigma block's logsource.service is the empty string, which names no event log. |
+| [`harfanglab_sigma_name`](#harfanglab_sigma_name) | A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores. |
+| [`harfanglab_write_unconfirmed`](#harfanglab_write_unconfirmed) | `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files. |
 | [`harfanglab_yara_context`](#harfanglab_yara_context) | A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses. |
 | [`harfanglab_yara_form`](#harfanglab_yara_form) | A HarfangLab yara object sets signature together with decomposed keys (meta, strings, condition or imports). |
 | [`harfanglab_yara_import`](#harfanglab_yara_import) | A decomposed HarfangLab YARA imports entry is not a module the YARA language knows. |
 | [`harfanglab_yara_rule_name`](#harfanglab_yara_rule_name) | The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore. |
 | [`harfanglab_yara_section_header`](#harfanglab_yara_section_header) | A decomposed HarfangLab YARA fragment contains a strings:, condition: or rule header, which deploy writes itself. |
+| [`harfanglab_yara_unreadable`](#harfanglab_yara_unreadable) | `opentide doctor --live` found that a HarfangLab tenant's API token may not read YARA files. |
 | [`internal`](#internal) | opentide stopped on an exception it did not handle: a bug in opentide, not in your input. |
 | [`interrupted`](#interrupted) | The command was stopped before it finished: an `opentide serve` client cancelled the run. |
 | [`invalid_cve`](#invalid_cve) | A threat lists CVE identifiers Vulnerability-Lookup does not know. |
 | [`invalid_ref`](#invalid_ref) | A reference names an object that does not exist. |
-| [`invalid_uuid`](#invalid_uuid) | An object's `metadata.uuid` is not a UUID v4. |
+| [`invalid_uuid`](#invalid_uuid) | An object's `metadata.uuid` is not a UUID v4, or, for a rule, not a UUID of a version from 1 to 8. |
 | [`invalid_value`](#invalid_value) | A `sharing.toml` value has the wrong type. |
 | [`issues_found`](#issues_found) | The command ran and failed on what it found. |
 | [`kql_asim_parameter`](#kql_asim_parameter) | An ASIM parser is called with a misspelling of one of its parameters, or with a value of the wrong type. |
@@ -534,7 +542,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`share_unreachable`](#share_unreachable) | `share` could not authenticate to, or reach, any destination. |
 | [`sharing_config`](#sharing_config) | `sharing.toml` failed validation, so `share` did not run. |
 | [`sharing_directory`](#sharing_directory) | A `sharing/` configuration directory exists; sharing is configured in one `sharing.toml` file. |
-| [`sigma_aggregation`](#sigma_aggregation) | A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect, a warning under HarfangLab's, whose support is not documented. |
+| [`sigma_aggregation`](#sigma_aggregation) | A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect; under HarfangLab's, an error for `count()`, which the tenant refuses, and a warning for the others, whose support is not documented. |
 | [`sigma_all_of_them`](#sigma_all_of_them) | A Sigma condition says `all of them`, which the specification discourages: downstream users cannot filter unwanted matches; use `all of <pattern>`. |
 | [`sigma_attribute_type`](#sigma_attribute_type) | A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, or a `timespan` that is not `<n>[smhdMy]`. |
 | [`sigma_comparison_decimal`](#sigma_comparison_decimal) | A Sigma `gt`, `gte`, `lt` or `lte` value is a decimal, which HarfangLab's tenant refuses (HarfangLab dialect only). |
@@ -542,14 +550,14 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sigma_invalid_cidr`](#sigma_invalid_cidr) | A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block. |
 | [`sigma_invalid_regex`](#sigma_invalid_regex) | A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning). |
 | [`sigma_missing_attribute`](#sigma_missing_attribute) | A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource`, `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory. |
-| [`sigma_modifier_combination`](#sigma_modifier_combination) | A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, or two value-type modifiers that conflict. |
-| [`sigma_modifier_unsupported`](#sigma_modifier_unsupported) | A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers). |
+| [`sigma_modifier_combination`](#sigma_modifier_combination) | A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`). |
+| [`sigma_modifier_unsupported`](#sigma_modifier_unsupported) | A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers): an error, since the tenant refuses the rule. |
 | [`sigma_parse_error`](#sigma_parse_error) | The Sigma file does not parse: broken YAML (a tab in indentation, an unclosed quote or bracket, a mis-indented line) or a condition with a syntax error; only the first is reported. |
 | [`sigma_pattern_matches_none`](#sigma_pattern_matches_none) | A Sigma condition's `1 of` or `all of` pattern matches no search identifier of the detection. |
 | [`sigma_unknown_attribute`](#sigma_unknown_attribute) | A Sigma rule has a top-level key the specification does not define (custom attributes are allowed). |
 | [`sigma_unknown_field`](#sigma_unknown_field) | A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue; a hint under the standard taxonomy, only where it lists that log source's fields). |
 | [`sigma_unknown_identifier`](#sigma_unknown_identifier) | A Sigma condition names a search identifier the detection does not define. |
-| [`sigma_unknown_logsource`](#sigma_unknown_logsource) | A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs `product` and `category`; a hint under the standard taxonomy). |
+| [`sigma_unknown_logsource`](#sigma_unknown_logsource) | A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`; a hint under the standard taxonomy). |
 | [`sigma_unknown_modifier`](#sigma_unknown_modifier) | A Sigma field uses a value modifier the specification does not define. |
 | [`sigma_unused_identifier`](#sigma_unused_identifier) | A Sigma search identifier is defined but no condition reaches it: not named, not covered by `them` or a pattern, and not prefixed with an underscore. |
 | [`signal_entry_mixed`](#signal_entry_mixed) | An entry of `objective.signals` on an `objective::1.1` document is not exactly one of a binding and a definition: it has `reuse` and a definition field, or it has neither. |
@@ -674,6 +682,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`yara_duplicate_string`](#yara_duplicate_string) | Two strings of one YARA rule have the same identifier. |
 | [`yara_duplicate_tag`](#yara_duplicate_tag) | A YARA rule repeats a tag. |
 | [`yara_empty_signature`](#yara_empty_signature) | The YARA signature has no rule, or only private or global rules. |
+| [`yara_engine_version`](#yara_engine_version) | This YARA uses a feature newer than the YARA engine the platform's oldest agents run: those agents do not load the rule. |
 | [`yara_entrypoint_deprecated`](#yara_entrypoint_deprecated) | entrypoint is deprecated in libyara and refused by YARA-X (yara_undefined_identifier); use pe.entry_point or elf.entry_point. |
 | [`yara_hex_string`](#yara_hex_string) | A YARA hex string is invalid: an odd number of nibbles, a bad jump, or unbalanced alternatives. |
 | [`yara_include`](#yara_include) | A YARA signature uses an include directive, which no platform resolves: each API takes one text with no file system behind it. |
@@ -1224,7 +1233,7 @@ Find the rule by name in the GravityZone console and record its id in the rule's
 
 A GravityZone create got no answer, and its retry found the name already taken.
 
-Severity: error. Reported by `opentide deploy` on a `bitdefender` tenant. The first `createCustomRule` was sent and got no answer (a timeout, a reset or a cut-off response), so deploy sent it once more; the retry got no answer either, could not be sent (its connection refused), or GravityZone refused it because a rule of that name exists. The first create may have succeeded, but its rule id never reached opentide, so nothing was recorded in `.opentide/states/deployment/`. Deploy never lists rules to find the id. A first create that was never sent (its connection or the tenant's certificate refused) is `bitdefender_tenant_unreachable`, never this code.
+Severity: error. Reported by `opentide deploy` on a `bitdefender` tenant. The first `createCustomRule` was sent and got no answer (a timeout, a reset or a cut-off response), so deploy sent it once more; the retry got no answer either, could not be sent (its connection refused), or GravityZone refused it because a rule of that name exists. The first create may have succeeded, but its rule id never reached opentide. When the retry was refused for its name, deploy lists the company's custom rules and adopts the one that carries the rule's opentide marker (`bitdefender_rule_adopted`), which is the first create; this code means no rule carries it, or the listing failed (a `bitdefender_rule_lookup_failed` warning), so nothing was recorded in `.opentide/states/deployment/`. A retry with no answer is not looked up: the next run's lookup adopts the rule. A first create that was never sent (its connection or the tenant's certificate refused) is `bitdefender_tenant_unreachable`, never this code.
 
 ### Example
 
@@ -1388,7 +1397,7 @@ Deploy the rule with a `DELETION` status first, then deploy it again with the ne
 
 GravityZone refused a create because a rule with the same name exists in the company.
 
-Severity: error. Reported by `opentide deploy` on a `bitdefender` tenant. GravityZone names are unique per company, and deploy never adopts a rule it did not create: it has no id for it in `.opentide/states/deployment/`. `opentide validate` reports two opentide rules with one GravityZone name as `bitdefender_name_duplicate`; this code is a rule created outside opentide, or by another workspace.
+Severity: error. Reported by `opentide deploy` on a `bitdefender` tenant. GravityZone names are unique per company. Deploy then lists the company's custom rules and adopts the one rule of them that carries the rule's opentide marker (`opentide:<uuid>`, `bitdefender_rule_adopted`): a rule it created whose id it did not keep. This code means none carries it, so the rule of that name is not one opentide created for this rule, and is not adopted. `opentide validate` reports two opentide rules with one GravityZone name as `bitdefender_name_duplicate`; this code is a rule created outside opentide, or by another workspace.
 
 ### Example
 
@@ -1401,7 +1410,7 @@ configurations:
 
 ### How to fix
 
-Set a distinct `configurations.bitdefender.name`, or delete the other rule in the console. To take over a rule opentide created and lost track of, record its id in the rule's deployment state shard.
+Set a distinct `configurations.bitdefender.name`, or delete the other rule in the console. To take over a rule made in the console, record its id in the rule's deployment state shard.
 
 ## bitdefender_name_duplicate
 
@@ -1461,6 +1470,40 @@ bitdefender_request_failed: updateCustomRule: error -32602: Invalid params (Inva
 
 Read `error.data.details` in the message, fix the block it points at, and deploy again. `opentide validate` catches most refusals before any call.
 
+## bitdefender_rule_adopted
+
+A GravityZone rule that carries the rule's opentide marker was found and adopted: its id is recorded.
+
+Severity: warning. Logged by `opentide deploy` on a `bitdefender` block (bitdefender-1.0); its `--json` row has `adopted: true` when the rule had no recorded id. Deploy tags each rule `opentide:<uuid>`. Before it creates a rule with no id for the tenant in `.opentide/states/deployment/` (a pull request's staging job, whose state is never committed, among others), it lists the company's custom rules (`getCustomRulesList`, every page) and looks for that tag, matched exactly after trimming. It does the same when GravityZone refuses a create for its name, and when the recorded rule is gone (`-32002`). A rule whose id is bound to another rule in deployment state never counts. Exactly one rule held it, so deploy updated it (or disabled or deleted it, as the status says) instead of creating another, and recorded its id as a create's. The listing is read once per tenant per run.
+
+Every opentide release that deployed to Bitdefender (0.25.0 on) wrote the tag, so a copy an earlier run created without keeping its id is found too. A rule whose tag was removed in the console is not.
+
+### Example
+
+```text illustrative
+bitdefender_rule_adopted: rule_id 6372b7a3897aaa77ee021650
+```
+
+### How to fix
+
+Nothing to fix. Commit the updated deployment state where the run keeps it.
+
+## bitdefender_rule_duplicated
+
+Several GravityZone rules carry the rule's opentide marker, so deploy cannot tell which one is the rule.
+
+Severity: error. Reported by `opentide deploy` on a `bitdefender` block (bitdefender-1.0). Deploy looked the rule up by its `opentide:<uuid>` tag (a rule with no recorded id, a create refused for its name, or a recorded rule that is gone) and more than one of the company's custom rules held it. Nothing was written; the error's `ids` field lists them.
+
+### Example
+
+```text illustrative
+bitdefender_rule_duplicated: 2 GravityZone rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000051: 6372b7a3897aaa77ee021650, 6372b7a3897aaa77ee021651. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In the GravityZone console (Incidents, Custom rules), delete every rule the message names but one, or all of them, and deploy again.
+
 ## bitdefender_rule_kind
 
 A Bitdefender block sets both `detection` and `yara`, or neither.
@@ -1487,11 +1530,29 @@ configurations:
 
 Keep one kind per rule. Split a Basic rule and a YARA rule into two opentide rules; manage exclusions in the GravityZone console.
 
+## bitdefender_rule_lookup_failed
+
+The tenant's GravityZone rules could not be listed to look the rule up by its opentide marker, so nothing was written.
+
+Severity: error. Reported by `opentide deploy` on a `bitdefender` block (bitdefender-1.0). Deploy lists the company's custom rules (`getCustomRulesList`) to find the one tagged `opentide:<uuid>` before it creates a rule with no recorded id, or creates again a recorded rule that is gone. The listing failed: GravityZone refused a page with a JSON-RPC error, a page could not be read (an item without an `id` or a `tags` list), or the listing passed 500 pages. Deploy never creates a rule it could not look up, so a copy is never doubled. A refused key stops the tenant instead (`bitdefender_tenant_unauthorized`), as does a tenant that does not answer (`bitdefender_tenant_unreachable`). The failure is kept for the run, so the tenant's other rules fail with it without listing again.
+
+When GravityZone refused a create for its name, or a retried create may have landed, and the listing then fails, the rule keeps that failure (`bitdefender_name_conflict`, `bitdefender_create_unconfirmed`) and this code is a warning before it.
+
+### Example
+
+```text illustrative
+bitdefender_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000000000051 by its opentide marker failed, so nothing was written: the GravityZone rules of tenant "gravityzone-eu" could not be listed (getCustomRulesList: error -32000: Server error)
+```
+
+### How to fix
+
+Run the deploy again. If it keeps failing, check that the API key may call `getCustomRulesList` (the Incidents API).
+
 ## bitdefender_rule_missing
 
-A rule to disable is gone from GravityZone, so its recorded id was removed.
+The recorded GravityZone rule a disable was sent to is gone, so its id was removed.
 
-Severity: warning. Reported by `opentide deploy` under `DISABLEMENT` on a `bitdefender` block (bitdefender-1.0). `updateCustomRule` answered `-32002`. Nothing exists to disable, so deploy creates nothing and forgets the binding.
+Severity: warning. Raised under `DISABLEMENT` when `updateCustomRule` answers `-32002` (bitdefender-1.0, Errors): nothing exists to disable, so deploy creates nothing and forgets the binding. `opentide deploy` then looks the rule up by its opentide marker (`opentide:<uuid>`), leaving out the recorded id and ids bound to other rules: it disables the one rule that carries it (`bitdefender_rule_adopted`) and records its id, or, when none does, skips the rule with `external_id_missing`.
 
 ### Example
 
@@ -1501,13 +1562,13 @@ bitdefender_rule_missing: the recorded rule no longer exists on the tenant; its 
 
 ### How to fix
 
-Commit the updated deployment state.
+Nothing to do: commit `.opentide/states/deployment/`. Delete rules through a `DELETION` status, not in the console.
 
 ## bitdefender_rule_recreated
 
-The recorded GravityZone rule was gone, so deploy created it again.
+The recorded GravityZone rule was gone, so it was created again.
 
-Severity: warning. Reported by `opentide deploy` on a `bitdefender` block (bitdefender-1.0). `updateCustomRule` answered `-32002` (resource not found): someone deleted the rule in the console. Deploy creates it again and replaces the id in `.opentide/states/deployment/`.
+Severity: warning. Raised when `updateCustomRule` answers `-32002` (resource not found), meaning someone deleted the rule in the console (bitdefender-1.0, Errors). `opentide deploy` first looks the rule up by its opentide marker (`opentide:<uuid>`), leaving out the recorded id and ids bound to other rules. The one rule found is adopted instead (`bitdefender_rule_adopted`, not this warning). When none carries it, the rule is created again, the id is replaced, and this warning is raised. A request that names no rule UUID (the SDK's `deploy_rule`) creates it again without the lookup.
 
 ### Example
 
@@ -7025,6 +7086,32 @@ graylog_version_vulnerable: Graylog 6.3.5 does not revoke access tokens reliably
 
 Upgrade the server to 6.3.12, 7.0.16, 7.1.12 or later.
 
+## harfanglab_block_not_stable
+
+A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts.
+
+Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `harfanglab` block (harfanglab-1.0), at `configurations.harfanglab.action`. HarfangLab blocks or quarantines only with a stable rule; a rule deployed as testing or experimental never does. The warning fires when `action` is `Alert & Block` or `Alert, Block & Quarantine` and `maturity` is anything but `Stable`, including the default `Experimental` when the key is left out. Any other `action` deploys as an alert and earns no warning. It is an advisory: the rule validates and deploys.
+
+### Example
+
+```yaml
+configurations:
+  harfanglab:
+    action: Alert & Block
+    # maturity is left out: it defaults to Experimental
+```
+
+### How to fix
+
+Set `maturity: Stable` when the rule should block or quarantine, or set `action: Alert` when it should only alert. Then run `opentide lint --check queries` again.
+
+```yaml
+configurations:
+  harfanglab:
+    action: Alert & Block
+    maturity: Stable
+```
+
 ## harfanglab_rule_kind
 
 A HarfangLab block sets both sigma and yara; a block is one kind.
@@ -7041,11 +7128,59 @@ opentide validate
 
 Change the file where the frame points, then run `opentide validate` again.
 
+## harfanglab_sigma_empty
+
+A HarfangLab Sigma block's logsource.service is the empty string, which names no event log.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_sigma_name
+
+A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_write_unconfirmed
+
+`opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files.
+
+Severity: warning. Reported by `opentide doctor --live` (its `tenant_setup` check) after the tenant's `connectivity` passed. The check never writes: it sends `OPTIONS` to the Sigma rules endpoint (`/api/data/threat_intelligence/SigmaRule/`) and to the YARA files endpoint (`/api/data/threat_intelligence/YaraFile/`), and reads the `actions` the answer lists. A `POST` action there confirms the token may create rules of that kind. An answer without it (no `actions`, or an answer that is not JSON) confirms nothing and denies nothing, so it is a warning, not a failure: `opentide deploy` is what finds out, and a token that may not write is refused there with HTTP 403. Another status (`403`, `404`, `405`, `429`) is named as such (`OPTIONS answered HTTP 405`) and is a warning too. A server error (`5xx`) or a refused token (`401`) is not this warning: it fails `tenant_setup`, which says the tenant setup could not be checked.
+
+### Example
+
+```text illustrative
+harfanglab_write_unconfirmed: the API token's permission to write YARA files is not confirmed: the tenant's OPTIONS answer (HTTP 200) lists no POST action
+```
+
+### How to fix
+
+Give the API token's user a role that may create, update and delete Sigma rules and YARA files in the HarfangLab console, then run `opentide doctor --live` again. A tenant whose answer never lists its actions keeps this warning: confirm the role in the console, then deploy.
+
 ## harfanglab_yara_context
 
 A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses.
 
-Severity: warning. Reported by `opentide lint` (its `queries` check) on a HarfangLab rule (`harfanglab`). In the signature form, a rule that is not `private` sets meta `context` to something other than a comma-joined list, without blanks, of `file`, `memory`, `file.pe`, `file.elf`, and `file.macho` (`file,memory` and `file.pe,memory` are lists), or to a value that is not a string (`context = 1`). In the decomposed form, the `context` deploy writes from `meta.context` and `meta.os` is checked the same way. `opentide validate` does not fail on it. `file`, `memory`, and `file,memory` are the values HarfangLab's published rules use; `file.pe`, `file.elf`, and `file.macho` are what the decomposed form writes for `file`. No HarfangLab document defines the key, so another value may be accepted and never scanned.
+Severity: warning. Reported by `opentide lint` (its `queries` check) on a HarfangLab rule (`harfanglab`). In the signature form, a rule that is not `private` sets meta `context` to something other than a comma-joined list, without blanks, of `file`, `memory`, `file.pe`, `file.elf`, `file.macho`, `file.pdf`, `process`, and `thread` (`file,memory` and `file.pe,memory` are lists), or to a value that is not a string (`context = 1`). In the decomposed form, the `context` deploy writes from `meta.context` and `meta.os` is checked the same way. `opentide validate` does not fail on it. `process` and `thread` are the defaults HarfangLab 6.3.25's documentation gives; `file`, `memory`, `file,memory` and `file.pdf` are values HarfangLab's published rules use; `file.pe`, `file.elf`, and `file.macho` are what the decomposed form writes for `file`. Another value may be accepted and never scanned.
 
 ### Example
 
@@ -7066,7 +7201,7 @@ configurations:
 
 ### How to fix
 
-Set `context` to where the agent should scan: `file`, `memory`, or both (`file,memory`), or a file type (`file.pe`, `file.elf`, `file.macho`), joined with commas and no spaces. In the decomposed form, list them under `meta.context`. Then run `opentide lint --check queries` again.
+Set `context` to where the agent should scan: `process`, `thread`, `file`, `memory`, or several (`file,memory`), or a file type (`file.pe`, `file.elf`, `file.macho`, `file.pdf`), joined with commas and no spaces. In the decomposed form, list them under `meta.context`. Then run `opentide lint --check queries` again.
 
 ```yaml
           meta:
@@ -7136,6 +7271,22 @@ opentide validate
 ### How to fix
 
 Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_yara_unreadable
+
+`opentide doctor --live` found that a HarfangLab tenant's API token may not read YARA files.
+
+Severity: warning. Reported by `opentide doctor --live` (its `tenant_setup` check) after the tenant's `connectivity` passed, which reads the Sigma rules. The check reads one YARA file (`GET /api/data/threat_intelligence/YaraFile/?limit=1`) and never writes. A refusal (HTTP `401` or `403`) is this warning, not a failure, since a workspace may deploy Sigma rules alone; `opentide deploy` of a YARA rule with the token is refused. Another error status fails `tenant_setup`. The token's write permission on YARA files is then not checked (`harfanglab_write_unconfirmed`).
+
+### Example
+
+```text illustrative
+harfanglab_yara_unreadable: the API token may not read YARA files (HTTP 403): a deploy of YARA rules with it would be refused
+```
+
+### How to fix
+
+For a workspace with YARA rules, give the API token's user a role that may read, create, update and delete YARA files in the HarfangLab console, then run `opentide doctor --live` again. A workspace with Sigma rules alone may leave the warning.
 
 ## internal
 
@@ -7207,9 +7358,9 @@ Point the field at an object that exists: `detection_model` takes an objective o
 
 ## invalid_uuid
 
-An object's `metadata.uuid` is not a UUID v4.
+An object's `metadata.uuid` is not a UUID v4, or, for a rule, not a UUID of a version from 1 to 8.
 
-Severity: error. Reported by `opentide validate` (uuid-format check). On an `objective::1.1`, a signal binding's `reuse`, and a signal definition's `uuid`, that is not a UUID v4 is reported by the same check, at `objective.signals[i].reuse` or `objective.signals[i].uuid`. A binding that already has another error (`binding_requires_1_1`, `signal_entry_mixed` or an unknown key) is reported for that error only.
+Severity: error. Reported by `opentide validate` (uuid-format check). A rule may keep the id it was imported with, such as a Sigma rule's `id` (HarfangLab's stock rules include version 1 UUIDs): its `metadata.uuid` is any UUID of version 1 to 8 written `8-4-4-4-12`, never the nil or the max UUID. Every other object's is a UUID v4. On an `objective::1.1`, a signal binding's `reuse`, and a signal definition's `uuid`, that is not a UUID v4 is reported by the same check, at `objective.signals[i].reuse` or `objective.signals[i].uuid`. A binding that already has another error (`binding_requires_1_1`, `signal_entry_mixed` or an unknown key) is reported for that error only.
 
 ### Example
 
@@ -7226,7 +7377,7 @@ objective:
 
 ### How to fix
 
-Replace it with a UUID v4 (`objective::1.0` does not check a definition's `uuid`); a binding's `reuse` is the UUID of the signal it reuses. If other objects already point at the old value, update those references in the same change.
+Replace it with a UUID v4, or, for a rule, any UUID of version 1 to 8, such as the id it was imported with (`objective::1.0` does not check a definition's `uuid`); a binding's `reuse` is the UUID of the signal it reuses. If other objects already point at the old value, update those references in the same change.
 
 ## invalid_value
 
@@ -10088,7 +10239,7 @@ Move the blocks into `.opentide/configurations/sharing.toml` and remove the dire
 
 ## sigma_aggregation
 
-A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect, a warning under HarfangLab's, whose support is not documented.
+A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect; under HarfangLab's, an error for `count()`, which the tenant refuses, and a warning for the others, whose support is not documented.
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -10216,7 +10367,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## sigma_modifier_combination
 
-A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, or two value-type modifiers that conflict.
+A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`).
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -10232,7 +10383,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## sigma_modifier_unsupported
 
-A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers).
+A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers): an error, since the tenant refuses the rule.
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -10328,7 +10479,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## sigma_unknown_logsource
 
-A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs `product` and `category`; a hint under the standard taxonomy).
+A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`; a hint under the standard taxonomy).
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -12444,6 +12595,48 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [YARA rule reference](https://virustotal.github.io/yara-x/) describes the syntax and the commands the engine checks against.
+
+## yara_engine_version
+
+This YARA uses a feature newer than the YARA engine the platform's oldest agents run: those agents do not load the rule.
+
+Severity: warning. Reported by `opentide lint` (its `queries` check) on a HarfangLab rule (`harfanglab`). HarfangLab's agents run YARA 4.5 (agent 3.7 or later), 4.3 or 4.2, so what YARA added after 4.2 is flagged, and the message names the agents that do not load the rule. `opentide validate` does not fail on it.
+
+- From YARA 4.3: the not operator `~` in a hex string, a set of strings `at` an offset (`any of ($a*) at 0`), a `for … in` loop over text strings, the `string` module, `math.to_string`, `elf.telfhash`, `elf.import_md5`, `dotnet.classes`, `dotnet.number_of_classes`, `pe.import_rva`, `pe.delayed_import_rva`, `pe.delayed_import_details` (YARA 4.2 names it `delay_import_details`) and the `rva` of `pe.import_details[i].functions[j]`.
+- From YARA 4.4: `pe.export_details[i].rva`.
+- From YARA 4.5: a `$_` string the condition does not use.
+
+The module members are what libyara's modules declare at one release and not at the one before. A use of a structure warns once, at the structure.
+
+### Example
+
+```yaml
+configurations:
+  harfanglab:
+    yara:
+      signature: |
+        import "elf"
+        rule Elf_Telfhash {
+          meta:
+            context = "file"
+          condition:
+            elf.telfhash() == "t1abc"
+        }
+```
+
+### How to fix
+
+Write the condition with what YARA 4.2 has, or keep the feature if every agent the rule is meant for runs a newer YARA (agent 3.7 or later runs 4.5). Then run `opentide lint --check queries` again.
+
+```yaml
+        import "elf"
+        rule Elf_Sections {
+          meta:
+            context = "file"
+          condition:
+            elf.number_of_sections > 3
+        }
+```
 
 ## yara_entrypoint_deprecated
 

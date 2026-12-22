@@ -13,9 +13,12 @@
 //! - **Recognising a value as written** is stricter, where the place asks
 //!   for it: [`is_hyphenated`] is the `8-4-4-4-12` form in either case (what
 //!   `new` and completion offer), [`is_canonical`] that form in lower case (a
-//!   UUID `share` copies into an event as it is written), and [`is_v4`] the
-//!   hyphenated form of a version 4 UUID (a Tide object's `metadata.uuid`,
-//!   and what the MCP server's `search` reads as an object's id).
+//!   UUID `share` copies into an event as it is written), [`is_v4`] the
+//!   hyphenated form of a version 4 UUID (a Tide object's `metadata.uuid`
+//!   other than a rule's), and [`is_versioned`] the hyphenated form of a UUID
+//!   of any version from 1 to 8 (a rule's `metadata.uuid`, which may be the id
+//!   it was imported with, and what the MCP server's `search` reads as an
+//!   object's id).
 //! - **Finding** UUIDs in text ([`PATTERN`], [`finder`]) matches the
 //!   hyphenated form in either case.
 //!
@@ -959,6 +962,15 @@ pub fn is_v4(text: &str) -> bool {
     hyphenated(text).is_some_and(|id| id.get_version_num() == 4)
 }
 
+/// Whether `text` is a UUID of one of the versions RFC 9562 defines (1 to 8) written
+/// `8-4-4-4-12`, hex digits in either case: a rule's `metadata.uuid`, which may be the id a
+/// rule was imported with (a Sigma rule's `id`, often a version 1 UUID). The nil UUID
+/// (version 0) and the max UUID (version 15) name no object. The variant is not checked, as
+/// [`is_v4`] does not check it.
+pub fn is_versioned(text: &str) -> bool {
+    hyphenated(text).is_some_and(|id| (1..=8).contains(&id.get_version_num()))
+}
+
 /// An identifier as objects and signals are compared by it: with its ASCII letters in lower
 /// case, and every other character as written (RFC 0011: UUIDs compare without regard to
 /// case). One fold for `validate` and the editor, so that they agree on what names what: a
@@ -1000,11 +1012,11 @@ mod tests {
     const V4: &str = "0000000a-0000-4000-8003-00000000000b";
 
     /// Each input, what [`canonical`] makes of it, and which of
-    /// [`is_hyphenated`] (`h`), [`is_canonical`] (`c`) and [`is_v4`] (`4`)
-    /// hold.
-    const CASES: [(&str, Option<&str>, &str); 22] = [
-        (V4, Some(V4), "hc4"),
-        ("0000000A-0000-4000-8003-00000000000B", Some(V4), "h4"),
+    /// [`is_hyphenated`] (`h`), [`is_canonical`] (`c`), [`is_v4`] (`4`) and
+    /// [`is_versioned`] (`v`) hold.
+    const CASES: [(&str, Option<&str>, &str); 27] = [
+        (V4, Some(V4), "hc4v"),
+        ("0000000A-0000-4000-8003-00000000000B", Some(V4), "h4v"),
         (" 0000000a-0000-4000-8003-00000000000b\n", Some(V4), ""),
         ("0000000a000040008003000000000000b", None, ""),
         ("0000000a00004000800300000000000b", Some(V4), ""),
@@ -1017,11 +1029,17 @@ mod tests {
         ),
         ("uuid:0000000a-0000-4000-8003-00000000000b", Some(V4), ""),
         ("0000-000a-0000-4000-8003-00000000000b", Some(V4), ""),
-        // Other versions are UUIDs; only `is_v4` refuses them.
-        (V1, Some(V1), "hc"),
+        // Other versions are UUIDs; only `is_v4` refuses them, and `is_versioned`
+        // takes each version from 1 to 8 and no other.
+        (V1, Some(V1), "hcv"),
+        ("6BA7B810-9DAD-11D1-80B4-00C04FD430C8", Some(V1), "hv"),
+        (V3, Some(V3), "hcv"),
+        (V8, Some(V8), "hcv"),
+        (V9, Some(V9), "hc"),
         (NIL, Some(NIL), "hc"),
+        (MAX, Some(MAX), "hc"),
         // The variant is not checked.
-        (V4_NCS, Some(V4_NCS), "hc4"),
+        (V4_NCS, Some(V4_NCS), "hc4v"),
         ("0000000a-0000-4000-8003-00000000000", None, ""),
         ("0000000g-0000-4000-8003-00000000000b", None, ""),
         ("0000000a-0000-4000-8003+00000000000b", None, ""),
@@ -1034,6 +1052,10 @@ mod tests {
     ];
     const V1: &str = "6ba7b810-9dad-11d1-80b4-00c04fd430c8";
     const NIL: &str = "00000000-0000-0000-0000-000000000000";
+    const MAX: &str = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+    const V3: &str = "6fa459ea-ee8a-3ca4-894e-db77e160355e";
+    const V8: &str = "320c3d4d-cc00-875b-8ec9-32d5f69181c0";
+    const V9: &str = "320c3d4d-cc00-975b-8ec9-32d5f69181c0";
     const V4_NCS: &str = "00000000-0000-4000-0000-000000000000";
 
     #[test]
@@ -1052,6 +1074,11 @@ mod tests {
                 "is_canonical({text:?})"
             );
             assert_eq!(is_v4(text), holds.contains('4'), "is_v4({text:?})");
+            assert_eq!(
+                is_versioned(text),
+                holds.contains('v'),
+                "is_versioned({text:?})"
+            );
         }
     }
 

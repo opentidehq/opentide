@@ -1,0 +1,26 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "graylog",
+      "profile": "file"
+    },
+    "text": "source:/a(?i)b/",
+    "diagnostics": [
+      {
+        "code": "graylog_regex_unsupported",
+        "severity": "error",
+        "range": "0:9-0:11",
+        "message": "`(?i…` is an inline flag, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing; Lucene regexps are case-sensitive, so match a lower-cased copy of the field with lower-case text"
+      }
+    ],
+    "tokens": [
+      "0:0-0:6 property",
+      "0:6-0:7 operator",
+      "0:7-0:15 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
