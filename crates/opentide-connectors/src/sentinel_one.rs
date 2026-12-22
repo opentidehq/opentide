@@ -20,7 +20,8 @@ use crate::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DeployError,
     DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer, LiveCheck,
     LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest,
-    QueryRunner, Row, TenantContext, TimeWindow, probe_verdict, quoted_code, utc_z,
+    QueryRunner, Retired, Row, StagedDelete, TenantContext, TimeWindow, probe_verdict, quoted_code,
+    utc_z,
 };
 use crate::deploy::adopt::{self, Codes, Listing, Sent, Target};
 use crate::deploy::outcome::IdChange;
@@ -1919,6 +1920,138 @@ impl Deployer for SentinelOne {
             adopt::deploy(&CODES, request, find, apply).await
         })
     }
+
+    /// A pull request's staging copy, deleted once its ownership is checked
+    /// (deployment-state "The ownership check", sentinel-one-1.0 "Pull-request
+    /// staging"). An id that is not a STAR rule id (a whole number in digits)
+    /// is [`Retired::Left`], with nothing sent. The rule is read by its id
+    /// (`GET ?ids=<id>`, [`held_rule`]): one the read does not find is
+    /// [`Retired::Gone`]; one whose description's last non-empty line is not
+    /// the marker `opentide: <uuid>`, compared exactly, is [`Retired::Left`].
+    /// Then the delete a deploy makes, read back
+    /// ([`SentinelOne::delete_unless_gone`]): a rule the read-back shows gone
+    /// is [`Retired::Gone`]. A `displaced` copy ([`StagedDelete::displaced`])
+    /// is deleted without the read. A copy deleted or gone leaves the run's
+    /// listing, so a later adoption in the run never finds it.
+    ///
+    /// # Errors
+    ///
+    /// A read that fails or cannot be read ([`RULE_LOOKUP_FAILED`]: nothing is
+    /// deleted) or a delete the console refuses is the rule's failure; refused
+    /// credentials (`401`, `403`) or no answer stop the tenant.
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a StagedDelete,
+    ) -> BoxFuture<'a, Result<Retired, DeployError>> {
+        Box::pin(self.retire(cx, request))
+    }
+}
+
+impl SentinelOne {
+    /// [`Deployer::retire_staged`].
+    async fn retire(
+        &self,
+        cx: TenantContext<'_>,
+        request: &StagedDelete,
+    ) -> Result<Retired, DeployError> {
+        let tenant = cx.tenant.label.tenant.as_str();
+        let text = request.id().trim();
+        let id = text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| text.parse::<i64>().ok())
+            .flatten();
+        let Some(id) = id else {
+            return Ok(Retired::Left(format!(
+                "{:?} is not a SentinelOne rule id (a whole number)",
+                request.id()
+            )));
+        };
+        let slot = self.marked_slot(tenant);
+        if request.marker_required() {
+            let Some(rule) = read_staged(cx, text).await? else {
+                forget(&slot, text).await;
+                return Ok(Retired::Gone);
+            };
+            let description = rule.get("description").and_then(Json::as_str);
+            if !description.is_some_and(|text| marker::description_marks(text, request.uuid())) {
+                return Ok(Retired::Left(format!(
+                    "SentinelOne rule {text} does not carry the marker \"{}{}\"",
+                    marker::DESCRIPTION_MARKER,
+                    request.uuid()
+                )));
+            }
+        }
+        let gone = self
+            .delete_unless_gone(cx, id)
+            .await
+            .map_err(|error| retire_error(error, tenant))?;
+        forget(&slot, text).await;
+        Ok(if gone {
+            Retired::Gone
+        } else {
+            Retired::Deleted
+        })
+    }
+}
+
+/// The rule *id* read by its id for a staging retire (`GET ?ids=<id>`,
+/// [`held_rule`]): `None` when the console does not hold it.
+///
+/// # Errors
+///
+/// [`RULE_LOOKUP_FAILED`], the rule's failure, for a read refused or that
+/// cannot be read; the tenant's for refused credentials or no answer.
+async fn read_staged(cx: TenantContext<'_>, id: &str) -> Result<Option<Json>, DeployError> {
+    let tenant = cx.tenant.label.tenant.as_str();
+    let setup = setup(cx).map_err(DeployError::from)?;
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("ids", id)
+        .finish();
+    let url = format!("{}{RULES_PATH}?{query}", setup.url);
+    let answer = SentinelOne::call(cx, &setup, crate::transport::Method::GET, &url, None)
+        .await
+        .map_err(DeployError::from)?;
+    if matches!(answer.status, 401 | 403) {
+        return Err(retire_error(
+            SentinelOneError::Unauthorized {
+                detail: answer.text(),
+            },
+            tenant,
+        ));
+    }
+    held_rule(answer.status, answer.json().as_ref(), id).map_err(|error| {
+        let failure = DeployFailure::new(
+            RULE_LOOKUP_FAILED,
+            format!(
+                "SentinelOne rule {id} of tenant {tenant:?} could not be read ({}); it is left \
+                 for the next run",
+                error.reason()
+            ),
+        )
+        .with_field("platform", PLATFORM)
+        .with_field("tenant", tenant);
+        if error.stops_the_tenant() {
+            DeployError::tenant(failure)
+        } else {
+            DeployError::rule(failure)
+        }
+    })
+}
+
+/// A staging retire's failure: a `403` refuses the credentials, as a `401`
+/// does (the tenant's failure); anything else as a deploy has it
+/// ([`SentinelOneError::into_deploy`]).
+fn retire_error(error: SentinelOneError, tenant: &str) -> DeployError {
+    match error {
+        SentinelOneError::Unforeseen {
+            status: 403,
+            context,
+        } => SentinelOneError::Unauthorized { detail: context },
+        error => error,
+    }
+    .into_deploy(tenant)
 }
 
 /// Drops the rule *id* from the tenant's kept listing in *slot*: the run
