@@ -169,7 +169,12 @@ impl Sender<'_, '_> {
     /// (deployment-state 1.16, "The run cannot persist state").
     fn create_refusal(&self, tenant: &str) -> Option<(&'static str, String)> {
         let error = self.with_planning(|planning| {
-            planning.recreate_refusal("sysdig-falco", PLATFORM, tenant)
+            planning.name_keyed_refusal(
+                "sysdig-falco",
+                PLATFORM,
+                tenant,
+                opentide_schema::platforms::SYSDIG_FALCO_ADOPTS_BY_NAME,
+            )
         })?;
         let message = if error.code == "deployment_state_unpersisted" {
             format!(

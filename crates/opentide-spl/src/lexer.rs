@@ -707,7 +707,7 @@ fn is_white_space_at(b: &[u8], i: usize) -> bool {
         },
 )]
 fn read_four(len: usize, i: usize) -> usize {
-    if len - i > 4 { i + 4 } else { len }
+    i + core::cmp::min(len - i, 4)
 }
 
 /// The compound scan from `start`: `compound_ref`, as `(found, end, clear, reach)`,
@@ -6749,6 +6749,43 @@ mod tests {
         }
     }
 
+    /// A command that takes names cuts a word at each quote in it
+    /// (`narrow_words`); any other command keeps the word whole.
+    #[test]
+    fn a_command_that_takes_names_cuts_a_word_at_its_quotes() {
+        let cut = [
+            (K::IDENT, "a"),
+            (K::SEARCH_WORD_TOKEN, "'"),
+            (K::IDENT, "b"),
+            (K::SEARCH_WORD_TOKEN, "'"),
+            (K::IDENT, "c"),
+        ];
+        for command in [
+            "fields",
+            "sort",
+            "dedup",
+            "rename",
+            "inputlookup",
+            "table",
+            "rex",
+            "fillnull",
+            "mvexpand",
+            "makemv",
+            "join",
+            "lookup",
+            "outputlookup",
+            "foreach",
+            "spath",
+            "tojson",
+            "head",
+            "tail",
+        ] {
+            let source = format!("| {command} a'b'c");
+            assert_eq!(kinds(&source)[2..], cut, "{command}");
+        }
+        assert_eq!(kinds("| zzz a'b'c")[2..], [(K::SEARCH_WORD_TOKEN, "a'b'c")]);
+    }
+
     /// A `'` string that a word continues (`'a\'a\'a'c`) is a word, which a command that takes
     /// names stops at each quote (`narrow_words`): the next token starts at the escaped quote
     /// inside, whose scan reads to the same closing quote and is a word again. Each was read
@@ -6891,6 +6928,21 @@ mod tests {
     /// `a=` repeated, then a quoted part: no compound starts from the first `=`, and none
     /// from any `=` after it before the quoted part, so the scan is not repeated (it was from
     /// each `=`: quadratic before #2639).
+    /// The counter the bounds below hold counts the bytes the compound scans read, exactly: one
+    /// that counted nothing would pass every bound.
+    #[test]
+    fn a_compound_scan_counts_the_bytes_it_reads() {
+        for (source, reads) in [
+            ("| inputlookup x=a=\"b\"", 5),
+            ("| inputlookup x=a=a=a=\"b\" ", 10),
+            ("| inputlookup x='a\"b' z=q\" ", 14),
+        ] {
+            COMPOUND_READS.with(|n| n.set(0));
+            let _ = lex(source);
+            assert_eq!(COMPOUND_READS.with(std::cell::Cell::get), reads, "{source}");
+        }
+    }
+
     #[test]
     fn a_compound_scan_that_ends_in_a_quoted_part_is_read_once() {
         for tail in ["\"b\"", "\"b\" "] {

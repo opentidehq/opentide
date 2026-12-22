@@ -135,8 +135,9 @@ impl Sender<'_, '_> {
             refusal,
             absent_on_not_found: false,
             // The update path's lines name the object; the create path's name
-            // the Exabeam rule (the event carries it); a delete's none.
-            names_rule: !matches!(action, Planned::Delete(_)),
+            // the Exabeam rule (the event carries it); a delete's none, an
+            // adoption's under a deletion strategy included.
+            names_rule: !opentide_connectors::deploy::deletes(action, strategy),
             verb: "",
         })))
     }

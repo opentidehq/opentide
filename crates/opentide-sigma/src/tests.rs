@@ -248,6 +248,247 @@ fn a_dialect_sets_the_severity_of_an_unknown_field() {
     );
 }
 
+/// HarfangLab's field families are fields of a category that lists its own, a field 6.3 added
+/// is known, and a category 6.3 added judges no field (#4197, #4198, #4199).
+#[test]
+fn harfanglab_judges_fields_by_its_6_3_catalogue() {
+    let code = codes::SIGMA_UNKNOWN_FIELD;
+    let rule = |category: &str, field: &str| {
+        format!(
+            "title: t\nlogsource:\n  category: {category}\n  product: windows\ndetection:\n  selection:\n    {field}: x\n  condition: selection\n"
+        )
+    };
+    for field in [
+        "ProcessParentImage",
+        "ProcessGrandparentCommandLine",
+        "ProcessImage",
+        "SessionId",
+        "AgentVersion",
+        "SignatureDetails",
+    ] {
+        assert_eq!(
+            severity_of(&rule("process_creation", field), Dialect::HarfangLab, code),
+            None,
+            "{field}"
+        );
+    }
+    assert_eq!(
+        severity_of(
+            &rule("network_connection", "AgentHostname"),
+            Dialect::HarfangLab,
+            code
+        ),
+        None
+    );
+    // Outside a family and the category's list, a field is still reported.
+    assert_eq!(
+        severity_of(
+            &rule("process_creation", "ParentAgent"),
+            Dialect::HarfangLab,
+            code
+        ),
+        Some(Severity::Warning)
+    );
+    // The standard taxonomy knows no families.
+    assert_eq!(
+        severity_of(
+            &rule("process_creation", "AgentVersion"),
+            Dialect::Standard,
+            code
+        ),
+        Some(Severity::Hint)
+    );
+    // A category added from 6.3's documentation lists no field yet: none is judged, and the
+    // log source is known.
+    let added = rule("wmi_event", "Anything");
+    assert_eq!(severity_of(&added, Dialect::HarfangLab, code), None);
+    assert_eq!(
+        severity_of(&added, Dialect::HarfangLab, codes::SIGMA_UNKNOWN_LOGSOURCE),
+        None
+    );
+}
+
+/// HarfangLab's `version` compares version strings: accepted in its dialect with a comparison
+/// on a version value, an unknown modifier elsewhere (#4201).
+#[test]
+fn harfanglab_accepts_its_version_modifier() {
+    let rule = |key: &str, value: &str| {
+        format!(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    {key}: {value}\n  condition: selection\n"
+        )
+    };
+    let codes_of = |source: &str, dialect: Dialect| -> Vec<&'static str> {
+        crate::findings(source, dialect)
+            .iter()
+            .map(|f| f.code)
+            .collect()
+    };
+    for (key, value) in [
+        ("AgentVersion|gte|version", "'3.2.1'"),
+        ("AgentVersion|version|lt", "3.2.1"),
+        ("AgentVersion|version", "'24.12'"),
+        ("AgentVersion|lte|version", "3"),
+        // A float, which is not `sigma_comparison_decimal` beside `version`.
+        ("AgentVersion|gte|version", "3.2"),
+    ] {
+        let source = rule(key, value);
+        assert_eq!(
+            codes_of(&source, Dialect::HarfangLab),
+            Vec::<&str>::new(),
+            "{key}: {value}"
+        );
+        assert_eq!(
+            severity_of(&source, Dialect::Standard, codes::SIGMA_UNKNOWN_MODIFIER),
+            Some(Severity::Error),
+            "{key}"
+        );
+    }
+    // Without `version`, a comparison still takes a number.
+    assert_eq!(
+        severity_of(
+            &rule("AgentVersion|gte", "'3.2.1'"),
+            Dialect::HarfangLab,
+            codes::SIGMA_MODIFIER_COMBINATION
+        ),
+        Some(Severity::Error)
+    );
+    // A misspelt `version` is no modifier.
+    assert_eq!(
+        severity_of(
+            &rule("AgentVersion|gte|versoin", "'3.2.1'"),
+            Dialect::HarfangLab,
+            codes::SIGMA_UNKNOWN_MODIFIER
+        ),
+        Some(Severity::Error)
+    );
+}
+
+/// A modifier of the specification outside HarfangLab's list is an error under HarfangLab, since
+/// the tenant refuses the rule, and nothing under the standard dialect; one on the list passes
+/// (#4196).
+#[test]
+fn harfanglab_refuses_a_modifier_outside_its_list() {
+    let code = codes::SIGMA_MODIFIER_UNSUPPORTED;
+    let rule = |chain: &str, value: &str| {
+        format!(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    Image|{chain}: {value}\n  condition: selection\n"
+        )
+    };
+    let refused = [
+        ("neq", "x"),
+        ("re|i", "x"),
+        ("re|m", "x"),
+        ("re|s", "x"),
+        ("re|ignorecase", "x"),
+        ("minute", "5"),
+        ("hour", "5"),
+        ("day", "5"),
+        ("week", "5"),
+        ("month", "5"),
+        ("year", "5"),
+    ];
+    for (chain, value) in refused {
+        let source = rule(chain, value);
+        let found = crate::findings(&source, Dialect::HarfangLab);
+        let unsupported: Vec<_> = found.iter().filter(|f| f.code == code).collect();
+        assert_eq!(unsupported.len(), 1, "{chain}: {found:?}");
+        assert_eq!(unsupported[0].severity, Severity::Error, "{chain}");
+        let last = chain.rsplit('|').next().unwrap_or(chain);
+        assert!(
+            unsupported[0].message.contains(&format!("`{last}`")),
+            "{chain}: {}",
+            unsupported[0].message
+        );
+        assert_eq!(
+            severity_of(&source, Dialect::Standard, code),
+            None,
+            "{chain}"
+        );
+    }
+    let message = crate::findings(&rule("re|i", "x"), Dialect::HarfangLab)
+        .into_iter()
+        .find(|f| f.code == code)
+        .map(|f| f.message);
+    assert_eq!(
+        message.as_deref(),
+        Some(
+            "HarfangLab's Sigma engine does not accept the modifier `i`: the tenant refuses the rule"
+        )
+    );
+    for (chain, value) in [
+        ("contains", "x"),
+        ("re", "x"),
+        ("cidr", "'10.0.0.0/8'"),
+        ("gte", "5"),
+        ("windash|contains", "' -e'"),
+        ("base64offset|contains", "x"),
+        ("exists", "true"),
+    ] {
+        assert_eq!(
+            severity_of(&rule(chain, value), Dialect::HarfangLab, code),
+            None,
+            "{chain}"
+        );
+    }
+}
+
+/// `count()` after a condition is an error under HarfangLab, which refuses it; another Sigma 1
+/// aggregation stays a warning there; the standard dialect refuses every one (#4196).
+#[test]
+fn harfanglab_refuses_count_and_warns_on_other_aggregations() {
+    let code = codes::SIGMA_AGGREGATION;
+    let rule = |condition: &str| {
+        format!(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    Image: x\n  condition: {condition}\n"
+        )
+    };
+    for (condition, harfanglab) in [
+        ("selection | count() > 5", Severity::Error),
+        ("selection | count(Image) by User > 5", Severity::Error),
+        ("selection |count ( Image ) > 5", Severity::Error),
+        // YAML reads a quoted condition before the grammar does: a line break, an escape.
+        ("\"selection |\n    count() > 5\"", Severity::Error),
+        ("\"selection | \\x63ount() > 5\"", Severity::Error),
+        ("'selection | count() > 5'", Severity::Error),
+        (">-\n    selection | count() > 5", Severity::Error),
+        // The word without its parenthesis is not `count()`.
+        ("selection | count > 5", Severity::Warning),
+        ("selection | max(Size) > 5", Severity::Warning),
+        ("selection | sum(Size) by User > 5", Severity::Warning),
+        ("selection | min(Size) > 5", Severity::Warning),
+    ] {
+        let source = rule(condition);
+        assert_eq!(
+            severity_of(&source, Dialect::HarfangLab, code),
+            Some(harfanglab),
+            "{condition}"
+        );
+        assert_eq!(
+            severity_of(&source, Dialect::Standard, code),
+            Some(Severity::Error),
+            "{condition}"
+        );
+    }
+    let message = |condition: &str| {
+        crate::findings(&rule(condition), Dialect::HarfangLab)
+            .into_iter()
+            .find(|f| f.code == code)
+            .map(|f| f.message)
+    };
+    assert_eq!(
+        message("selection | count() > 5").as_deref(),
+        Some(
+            "an aggregation after a condition is Sigma 1 syntax: Sigma 2 removed it, and HarfangLab refuses `count()`"
+        )
+    );
+    assert_eq!(
+        message("selection | max(Size) > 5").as_deref(),
+        Some(
+            "an aggregation after a condition is Sigma 1 syntax: Sigma 2 removed it, and HarfangLab does not publish its support"
+        )
+    );
+}
+
 /// A tag with no namespace is an error pySigma refuses, and a warning under HarfangLab, whose
 /// model takes free-form tags (`ransomware`).
 #[test]
@@ -808,6 +1049,70 @@ fn a_regular_expression_is_read_as_re2_reads_it() {
     }
 }
 
+/// Only RE2's own script names are scripts (#4299): `regex` also takes ISO aliases (`Latn`),
+/// run-together names (`Olditalic`) and scripts newer than RE2's (`Garay`), which RE2 refuses
+/// plain, negated and in a class, in these words. Each case is google-re2's answer.
+#[test]
+fn only_re2s_script_names_are_taken() {
+    for name in [
+        "Latin",
+        "Han",
+        "Old_Italic",
+        "Tai_Tham",
+        "Nko",
+        "SignWriting",
+        "Greek",
+    ] {
+        for pattern in [
+            format!(r"\p{{{name}}}"),
+            format!(r"\p{{^{name}}}"),
+            format!(r"\P{{{name}}}"),
+            format!(r"[\p{{{name}}}]"),
+        ] {
+            assert_eq!(crate::search::regex_error(&pattern), None, "{pattern}");
+        }
+    }
+    for name in [
+        "Latn",
+        "Hani",
+        "Olditalic",
+        "Taitham",
+        "N_Ko",
+        "Garay",
+        "Signwriting",
+        "latin",
+        "Qaac",
+    ] {
+        for (pattern, quoted) in [
+            (format!(r"\p{{{name}}}"), format!(r"\p{{{name}}}")),
+            (format!(r"\p{{^{name}}}"), format!(r"\p{{^{name}}}")),
+            (format!(r"\P{{{name}}}"), format!(r"\P{{{name}}}")),
+            (format!(r"[\p{{{name}}}]"), format!(r"\p{{{name}}}")),
+        ] {
+            assert_eq!(
+                crate::search::regex_error(&pattern).as_deref(),
+                Some(format!("invalid character class range: {quoted}").as_str()),
+                "{pattern}"
+            );
+        }
+    }
+    // What a user sees: `sigma_invalid_regex` on the rule.
+    let rule = |pattern: &str| {
+        format!(
+            "title: t\nlogsource:\n  product: linux\ndetection:\n  s:\n    A|re: '{pattern}'\n  condition: s\n"
+        )
+    };
+    let code = codes::SIGMA_INVALID_REGEX;
+    assert_eq!(
+        severity_of(&rule(r"\p{Latn}+"), Dialect::Standard, code),
+        Some(Severity::Error)
+    );
+    assert_eq!(
+        severity_of(&rule(r"\p{Latin}+"), Dialect::Standard, code),
+        None
+    );
+}
+
 /// The other direction: RE2 refuses these and `regex` does not (or says something else).
 #[test]
 fn a_regular_expression_re2_refuses_is_refused() {
@@ -1063,4 +1368,468 @@ fn a_document_that_is_no_mapping_is_reported_at_its_value() {
             "{source:?}"
         );
     }
+}
+
+/// The text of `span` in `source`, empty when it is not on a character boundary.
+fn text_at(source: &str, span: opentide_core::ByteSpan) -> &str {
+    source.get(span.start..span.end).unwrap_or("")
+}
+
+/// A rule whose `selection`, `filter` and `other` are all defined, with this condition.
+fn upper_rule(condition: &str) -> String {
+    format!(
+        "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  sel1:\n    Image: b\n  sel2:\n    CommandLine: d\n  sel3:\n    ParentImage: f\n  condition: {condition}\n"
+    )
+}
+
+/// The kinds of the condition's expression nodes and keyword tokens, in order.
+fn condition_kinds(condition: &str) -> Vec<K> {
+    let (root, parse) = crate::parser::parse(&upper_rule(condition));
+    assert!(parse.errors.is_empty(), "{condition}: {:?}", parse.errors);
+    root.descendants_with_tokens()
+        .map(|e| e.kind())
+        .filter(|k| {
+            matches!(
+                k,
+                K::OR_EXPR | K::AND_EXPR | K::NOT_EXPR | K::AND_KW | K::OR_KW | K::NAME_REF
+            )
+        })
+        .collect()
+}
+
+/// HarfangLab's tenant reads `AND` and `OR` between two operands (6.3.25): no finding at all.
+#[test]
+fn harfanglab_reads_upper_case_and_and_or_between_operands() {
+    for condition in [
+        "sel1 AND sel2 and sel3",
+        "sel1 OR sel2 or sel3",
+        "(sel1 AND sel2) OR sel3",
+        "sel1 and sel2 OR sel3",
+        "sel1 AND not sel2 AND not sel3",
+        "sel1 AND (sel2 OR sel3)",
+    ] {
+        let found = crate::analyze(&upper_rule(condition), Dialect::HarfangLab).diagnostics;
+        assert!(found.is_empty(), "{condition}: {found:?}");
+    }
+}
+
+/// An upper-case keyword is the same node as the lower-case one, with the same precedence.
+#[test]
+fn an_upper_case_keyword_builds_the_lower_case_tree() {
+    assert_eq!(
+        condition_kinds("sel1 AND sel2"),
+        condition_kinds("sel1 and sel2")
+    );
+    assert_eq!(
+        condition_kinds("sel1 OR sel2"),
+        condition_kinds("sel1 or sel2")
+    );
+    // `or` binds looser than `and`: an OR_EXPR over an AND_EXPR.
+    assert_eq!(
+        condition_kinds("sel1 OR sel2 AND sel3"),
+        [
+            K::OR_EXPR,
+            K::NAME_REF,
+            K::OR_KW,
+            K::AND_EXPR,
+            K::NAME_REF,
+            K::AND_KW,
+            K::NAME_REF
+        ]
+    );
+    assert_eq!(
+        condition_kinds("sel1 AND sel2 OR sel3"),
+        [
+            K::OR_EXPR,
+            K::AND_EXPR,
+            K::NAME_REF,
+            K::AND_KW,
+            K::NAME_REF,
+            K::OR_KW,
+            K::NAME_REF
+        ]
+    );
+}
+
+/// The standard dialect refuses each upper-case keyword once, at its span; lower case is as it was.
+#[test]
+fn standard_refuses_upper_case_keywords_at_their_span() {
+    // The first upper-case keyword of the document, alone: it breaks the document.
+    for (condition, word, lower, at) in [
+        ("sel1 AND sel2 and sel3", "AND", "and", 5),
+        ("sel1 OR sel2 or sel3", "OR", "or", 5),
+        ("(sel1 AND sel2) OR sel3", "AND", "and", 6),
+        ("sel1 and sel2 OR sel3", "OR", "or", 14),
+        ("sel1 AND sel2 AND sel3", "AND", "and", 5),
+        ("sel1 OR sel2 AND sel3", "OR", "or", 5),
+        ("sel1 AND sel2 OR sel1", "AND", "and", 5),
+    ] {
+        let source = upper_rule(condition);
+        let found = crate::analyze(&source, Dialect::Standard).diagnostics;
+        assert_eq!(found.len(), 1, "{condition}: {found:?}");
+        let d = &found[0];
+        assert_eq!(d.code, codes::SIGMA_PARSE_ERROR, "{condition}");
+        assert_eq!(d.severity, Severity::Error, "{condition}");
+        assert_eq!(
+            d.message,
+            format!(
+                "`{word}` is not a keyword in standard Sigma: pySigma's keywords are lower case, write `{lower}`"
+            ),
+            "{condition}"
+        );
+        let findings = crate::findings(&source, Dialect::Standard);
+        assert_eq!(findings.len(), 1, "{condition}: {findings:?}");
+        let start = source
+            .find("condition: ")
+            .map(|c| c + "condition: ".len() + at);
+        assert_eq!(Some(findings[0].span.start), start, "{condition}");
+        assert_eq!(text_at(&source, findings[0].span), word, "{condition}");
+    }
+    let source = upper_rule("sel1 and sel2 or sel3");
+    assert!(
+        crate::analyze(&source, Dialect::Standard)
+            .diagnostics
+            .is_empty()
+    );
+}
+
+/// Under `standard` an upper-case keyword breaks its document as a syntax error does: no other
+/// check of it runs (an unknown or unused identifier, a repeated key before the keyword), and
+/// the next document is still checked.
+#[test]
+fn an_upper_case_keyword_breaks_its_document_alone() {
+    let broken = "title: t\ntitle: u\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  sel1:\n    Image: b\n  sel2:\n    CommandLine: d\n  condition: sel1 AND missing\n";
+    let found = crate::analyze(broken, Dialect::Standard).diagnostics;
+    let codes_found: Vec<_> = found.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(codes_found, [codes::SIGMA_PARSE_ERROR], "{found:?}");
+    // HarfangLab reads the keyword, and the document's other checks run.
+    let harfanglab = crate::analyze(broken, Dialect::HarfangLab).diagnostics;
+    let harfanglab: Vec<_> = harfanglab.iter().map(|d| d.code.as_str()).collect();
+    assert!(
+        harfanglab.contains(&codes::SIGMA_UNKNOWN_IDENTIFIER),
+        "{harfanglab:?}"
+    );
+    assert!(
+        !harfanglab.contains(&codes::SIGMA_PARSE_ERROR),
+        "{harfanglab:?}"
+    );
+    // The next document is checked: its unknown identifier is reported.
+    let two = format!("{broken}---\n{}", broken.replace(" AND ", " and "));
+    let found = crate::analyze(&two, Dialect::Standard).diagnostics;
+    let found: Vec<_> = found.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(found.first(), Some(&codes::SIGMA_PARSE_ERROR), "{found:?}");
+    assert_eq!(
+        found
+            .iter()
+            .filter(|c| **c == codes::SIGMA_PARSE_ERROR)
+            .count(),
+        1,
+        "{found:?}"
+    );
+    assert!(
+        found.contains(&codes::SIGMA_UNKNOWN_IDENTIFIER),
+        "{found:?}"
+    );
+    assert!(found.contains(&codes::SIGMA_DUPLICATE_KEY), "{found:?}");
+    // The document before it keeps its findings, the walk's own (a repeated key) among them.
+    let checked = broken.replace(" AND ", " and ");
+    for source in [
+        format!("{checked}---\n{broken}"),
+        format!("{checked}---\n{checked}---\n{broken}"),
+    ] {
+        let documents = source.matches("---").count();
+        let found = crate::analyze(&source, Dialect::Standard).diagnostics;
+        let count = |code: &str| found.iter().filter(|d| d.code == code).count();
+        assert_eq!(count(codes::SIGMA_PARSE_ERROR), 1, "{found:?}");
+        assert_eq!(count(codes::SIGMA_DUPLICATE_KEY), documents, "{found:?}");
+        assert_eq!(
+            count(codes::SIGMA_UNKNOWN_IDENTIFIER),
+            documents,
+            "{found:?}"
+        );
+    }
+}
+
+/// A missing operand names the operator as written.
+#[test]
+fn a_missing_operand_names_the_operator_as_written() {
+    for (condition, word) in [
+        ("sel1 AND", "AND"),
+        ("sel1 and", "and"),
+        ("sel1 OR", "OR"),
+        ("sel1 or", "or"),
+    ] {
+        let (_, parse) = crate::parser::parse(&upper_rule(condition));
+        let messages: Vec<_> = parse.errors.iter().map(|e| e.message.as_str()).collect();
+        let expected = format!("expected a condition after `{word}`");
+        assert!(
+            messages.contains(&expected.as_str()),
+            "{condition}: {messages:?}"
+        );
+    }
+}
+
+/// A quoted condition's escaped upper-case word is the same keyword.
+#[test]
+fn an_escaped_upper_case_keyword_is_a_keyword() {
+    let condition = "\"sel1 \\x41ND sel2 \\x6Fr sel3\"";
+    assert_eq!(
+        condition_kinds(condition),
+        condition_kinds("sel1 and sel2 or sel3")
+    );
+    let source = upper_rule(condition);
+    let found = crate::findings(&source, Dialect::Standard);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, codes::SIGMA_PARSE_ERROR);
+    assert_eq!(text_at(&source, found[0].span), "\\x41ND");
+    assert!(
+        crate::findings(&source, Dialect::HarfangLab).is_empty(),
+        "harfanglab"
+    );
+}
+
+/// In an operand position `AND` and `OR` are identifiers, in both dialects.
+#[test]
+fn an_upper_case_word_in_an_operand_position_is_a_name() {
+    for dialect in [Dialect::Standard, Dialect::HarfangLab] {
+        for condition in [
+            "AND",
+            "OR",
+            "not AND",
+            "AND and OR",
+            "AND or OR",
+            "1 of AND*",
+        ] {
+            let source = format!(
+                "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  AND:\n    Image: b\n  OR:\n    CommandLine: d\n  AND2:\n    ParentImage: f\n  condition: {condition}\n"
+            );
+            let found: Vec<_> = crate::findings(&source, dialect)
+                .into_iter()
+                .filter(|f| f.code != codes::SIGMA_UNUSED_IDENTIFIER)
+                .collect();
+            assert!(found.is_empty(), "{dialect:?} {condition}: {found:?}");
+            assert!(crate::parses(&source), "{dialect:?} {condition}");
+        }
+        // The identifier named `AND` is the one used.
+        let source = "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  AND:\n    Image: b\n  condition: AND\n";
+        let found = crate::findings(source, dialect);
+        assert!(found.is_empty(), "{dialect:?}: {found:?}");
+    }
+}
+
+/// An identifier that an upper-case keyword joins is checked as one joined by the lower case:
+/// unknown and unused names are found in HarfangLab.
+#[test]
+fn harfanglab_checks_the_operands_of_an_upper_case_keyword() {
+    let codes_of = |condition: &str| -> Vec<(&'static str, String)> {
+        let source = upper_rule(condition);
+        crate::findings(&source, Dialect::HarfangLab)
+            .into_iter()
+            .map(|f| (f.code, text_at(&source, f.span).to_owned()))
+            .collect()
+    };
+    assert_eq!(codes_of("sel1 AND missing"), codes_of("sel1 and missing"));
+    assert_eq!(
+        codes_of("sel1 AND missing"),
+        [
+            (codes::SIGMA_UNKNOWN_IDENTIFIER, "missing".to_owned()),
+            (codes::SIGMA_UNUSED_IDENTIFIER, "sel2".to_owned()),
+            (codes::SIGMA_UNUSED_IDENTIFIER, "sel3".to_owned()),
+        ]
+    );
+    assert_eq!(codes_of("sel1 OR sel2"), codes_of("sel1 or sel2"));
+    assert_eq!(codes_of("sel1 OR sel2 OR sel3"), []);
+}
+
+/// Only `AND` and `OR`, exactly: `And`, `Or`, `NOT` stay what they were, in both dialects.
+#[test]
+fn only_the_exact_upper_case_and_and_or_are_keywords() {
+    for dialect in [Dialect::Standard, Dialect::HarfangLab] {
+        for condition in [
+            "sel1 And sel2",
+            "sel1 aND sel2",
+            "sel1 Or sel2",
+            "sel1 and NOT sel2",
+            "NOT sel1",
+            "sel1 oR sel2",
+        ] {
+            let found = crate::analyze(&upper_rule(condition), dialect).diagnostics;
+            assert_eq!(found.len(), 1, "{dialect:?} {condition}: {found:?}");
+            assert_eq!(found[0].code, codes::SIGMA_PARSE_ERROR, "{condition}");
+            assert!(
+                found[0].message.contains("unexpected in a condition"),
+                "{condition}: {}",
+                found[0].message
+            );
+        }
+    }
+}
+
+/// The upper-case keyword is highlighted as a keyword.
+#[test]
+fn an_upper_case_keyword_is_highlighted_as_a_keyword() {
+    let source = upper_rule("sel1 AND sel2 OR sel3");
+    let captures = crate::highlight_captures(&source);
+    for word in ["AND", "OR"] {
+        let at = source.find(word).expect("word");
+        assert!(
+            captures.iter().any(|(span, c)| span.start == at
+                && span.end == at + word.len()
+                && *c == "keyword"),
+            "{word}: {captures:?}"
+        );
+    }
+}
+
+#[test]
+fn the_engine_reads_the_dialect_from_the_platform() {
+    use opentide_highlight::{QueryEngine, Setting};
+    let source = "title: t\nlogsource:\n  product: 12\n  category: process_creation\ndetection:\n  sel:\n    Image: x\n  condition: sel\n";
+    let codes = |diagnostics: &[opentide_core::Diagnostic]| {
+        diagnostics
+            .iter()
+            .map(|d| d.code.clone())
+            .collect::<Vec<_>>()
+    };
+    let setting = Setting {
+        platform: "harfanglab",
+        ..Setting::default()
+    };
+    let result = crate::Engine.analyze_for(source, &setting);
+    assert_eq!(
+        codes(&result.diagnostics),
+        ["sigma_unknown_logsource", "sigma_attribute_type"]
+    );
+    assert_eq!(
+        codes(&result.diagnostics),
+        codes(&crate::analyze(source, Dialect::HarfangLab).diagnostics)
+    );
+    assert!(!result.tokens.is_empty());
+}
+
+#[test]
+fn the_regex_check_takes_a_valid_pattern_and_names_an_invalid_ones_error() {
+    assert_eq!(crate::debug_regex("a+b"), None);
+    assert_eq!(crate::debug_regex("(a").as_deref(), Some("missing ): (a"));
+}
+
+#[test]
+fn a_log_source_name_that_is_not_a_string_selects_nothing() {
+    let source = "title: t\nlogsource:\n  product: null\n  category: process_creation\ndetection:\n  sel:\n    Image: x\n  condition: sel\n";
+    let at = source.find("Image").map_or(0, |i| i + 1);
+    assert_eq!(
+        crate::hover(source, at, Dialect::Standard).as_deref(),
+        Some("**`Image`** · field of `process_creation`\n\nFull path of the process image.")
+    );
+    assert!(crate::findings(source, Dialect::Standard).is_empty());
+}
+
+#[test]
+fn a_scalars_value_is_its_text_past_its_anchor_and_tag() {
+    for level in ["&x high", "!!str high", "&x !!str high"] {
+        let source = format!(
+            "title: t\nlogsource:\n  category: process_creation\ndetection:\n  sel:\n    Image: x\n  condition: sel\nlevel: {level}\n"
+        );
+        let found = crate::findings(&source, Dialect::Standard);
+        assert!(found.is_empty(), "{level}: {found:?}");
+    }
+}
+
+/// The documents after a broken one are checked, each by its own place in the file.
+#[test]
+fn the_document_after_a_broken_one_is_checked() {
+    let source = "title: a\n]\n---\ntitle: b\n";
+    let found: Vec<_> = crate::findings(source, Dialect::Standard)
+        .into_iter()
+        .map(|f| (f.code, f.message, f.span.start))
+        .collect();
+    let second = source.find("title: b").unwrap_or(0);
+    assert_eq!(
+        found,
+        [
+            (
+                codes::SIGMA_MISSING_ATTRIBUTE,
+                "the rule has no `logsource`, which the specification requires".to_owned(),
+                second
+            ),
+            (
+                codes::SIGMA_MISSING_ATTRIBUTE,
+                "the rule has no `detection`, which the specification requires".to_owned(),
+                second
+            ),
+        ]
+    );
+}
+
+/// A mapping in a field's value is no field of the search identifier: its key is not checked as
+/// one (the value's type is reported instead).
+#[test]
+fn a_field_key_inside_a_fields_value_is_no_field() {
+    let source = "title: t\nlogsource:\n  product: linux\ndetection:\n  selection:\n    a:\n      b|bogus: c\n  condition: selection\n";
+    let found = codes_of(source);
+    assert!(!found.contains(&codes::SIGMA_UNKNOWN_MODIFIER), "{found:?}");
+    assert!(found.contains(&codes::SIGMA_ATTRIBUTE_TYPE), "{found:?}");
+    // The same key as a field of the identifier is one.
+    let field = "title: t\nlogsource:\n  product: linux\ndetection:\n  selection:\n    b|bogus: c\n  condition: selection\n";
+    assert!(codes_of(field).contains(&codes::SIGMA_UNKNOWN_MODIFIER));
+}
+
+/// The names of a Sigma 1 aggregation are no references to search identifiers.
+#[test]
+fn an_aggregations_names_are_not_identifiers() {
+    let source = "title: t\nlogsource:\n  product: linux\ndetection:\n  selection:\n    a: b\n  condition: selection | count(foo) by bar > 3\n";
+    assert_eq!(codes_of(source), [codes::SIGMA_AGGREGATION]);
+    // `near` takes a condition: its names are still the aggregation's.
+    let source = "title: t\nlogsource:\n  product: linux\ndetection:\n  selection:\n    a: b\n  condition: selection | near unknown\n";
+    assert_eq!(codes_of(source), [codes::SIGMA_AGGREGATION]);
+}
+
+/// The pieces of `source`'s highlight from `from` on: each its text and capture.
+fn pieces(source: &str, from: &str) -> Vec<(String, &'static str)> {
+    let start = source.find(from).unwrap_or(0);
+    crate::highlight_captures(source)
+        .into_iter()
+        .filter(|(span, _)| span.start >= start)
+        .map(|(span, capture)| {
+            (
+                source.get(span.start..span.end).unwrap_or("?").to_owned(),
+                capture,
+            )
+        })
+        .collect()
+}
+
+/// A value of a field with the modifier `re` is a regular expression: its `*` is no wildcard.
+/// Any other modifier, or a field named `re`, leaves the wildcards.
+#[test]
+fn a_regular_expressions_star_is_no_wildcard() {
+    let owned = |v: &[(&str, &'static str)]| -> Vec<(String, &'static str)> {
+        v.iter().map(|(t, c)| ((*t).to_owned(), *c)).collect()
+    };
+    let source = "detection:\n  s:\n    a|re: 'a*b'\n";
+    assert_eq!(pieces(source, "'a"), owned(&[("'a*b'", "string")]));
+    let source = "detection:\n  s:\n    a|contains: 'a*b'\n";
+    assert_eq!(
+        pieces(source, "'a"),
+        owned(&[("'a", "string"), ("*", "operator"), ("b'", "string")])
+    );
+    let source = "detection:\n  s:\n    re: 'a*b'\n";
+    assert_eq!(
+        pieces(source, "'a"),
+        owned(&[("'a", "string"), ("*", "operator"), ("b'", "string")])
+    );
+}
+
+/// The pattern of an `of` selector has its wildcards highlighted as operators.
+#[test]
+fn a_selectors_wildcard_is_an_operator() {
+    let source = "detection:\n  condition: 1 of sel*x\n";
+    assert_eq!(
+        pieces(source, "sel"),
+        [
+            ("sel".to_owned(), "constant"),
+            ("*".to_owned(), "operator"),
+            ("x".to_owned(), "constant")
+        ]
+    );
 }

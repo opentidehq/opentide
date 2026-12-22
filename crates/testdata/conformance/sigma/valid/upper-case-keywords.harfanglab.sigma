@@ -1,0 +1,14 @@
+title: Whoami From A Shell
+id: 6f1d0c2e-8b4a-4c5e-9d3f-2a7b1e0c9d41
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    whoami:
+        Image|endswith: '\whoami.exe'
+    cmd:
+        ParentImage|endswith: '\cmd.exe'
+    powershell:
+        ParentImage|endswith: '\powershell.exe'
+    condition: whoami AND (cmd OR powershell)
+level: medium

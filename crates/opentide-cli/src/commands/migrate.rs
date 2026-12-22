@@ -631,8 +631,8 @@ objective:
 
     #[test]
     fn a_rewrite_that_fails_verification_is_never_written() {
-        // The anchored scalar's span takes in `&p `: the rewrite drops the
-        // anchor, `*p` no longer resolves, and the read-back refuses it.
+        // The field reads a value that is written outside it: replacing the
+        // anchored text would change `x` too, and the read-back refuses it.
         let text = "x: &p Process\nobjective:\n  signals:\n    - entities: [*p]\n";
         let dir = workspace(&[("objects/o.yaml", text)]);
         let report = run_in(
@@ -653,13 +653,31 @@ objective:
         let Json::Str(reason) = failed.get_index(0).unwrap().1 else {
             panic!("a reason is a string");
         };
-        assert!(
-            reason.starts_with("rewrite produced unparseable YAML"),
-            "{reason}"
-        );
+        assert_eq!(reason, "rewrite altered a value outside the migration plan");
         assert_eq!(data(&report, "changed_files"), &Json::Array(Vec::new()));
         let on_disk = opentide_workspace::read_bounded(dir.path().join("objects/o.yaml")).unwrap();
         assert_eq!(on_disk, text.as_bytes());
+    }
+
+    /// The value alone is replaced: its tag, its anchor and the comments stay, and a list that
+    /// an alias reads again is written once (#4302).
+    #[test]
+    fn tags_anchors_and_comments_survive_an_apply() {
+        let text = "objective:\n  signals:\n    - entities: &e\n        - !!str\n          'Process' # keep\n        - &p Process # too\n        - *p\n    - entities: *e\n";
+        let dir = workspace(&[("objects/o.yaml", text)]);
+        let report = run_in(
+            dir.path(),
+            &Args {
+                apply: true,
+                ..Args::default()
+            },
+        );
+        assert_eq!(report.outcome.exit_code, ExitCode::Success);
+        let on_disk = opentide_workspace::read_bounded(dir.path().join("objects/o.yaml")).unwrap();
+        assert_eq!(
+            String::from_utf8(on_disk).unwrap(),
+            text.replace("Process", "Host::Process")
+        );
     }
 
     #[test]

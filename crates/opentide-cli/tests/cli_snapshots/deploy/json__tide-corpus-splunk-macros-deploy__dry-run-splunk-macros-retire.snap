@@ -64,6 +64,7 @@ exit: 0
   ],
   "status": "completed",
   "summary": {
+    "adopt": 0,
     "create": 1,
     "delete": 1,
     "disable": 0,

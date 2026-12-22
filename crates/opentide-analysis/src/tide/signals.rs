@@ -1951,4 +1951,110 @@ mod tests {
         assert_eq!(escape("a\nb\r\nc"), "a b  c");
         assert_eq!(escape("x_y"), "x\\_y");
     }
+
+    /// The declaration left out is the library's own entry, at its index: a
+    /// definition later in the list than the first is still the declaration.
+    #[test]
+    fn the_declaration_left_out_is_the_entry_at_the_definitions_index() {
+        let owner = objective(
+            "/w/a.yaml",
+            1,
+            "objective::1.1",
+            "",
+            &(def("bee", B) + &def("alpha", A)),
+        );
+        let workspace = [owner];
+        let library = SignalLibrary::new(&workspace);
+        assert_eq!(library.signal(A).map(|d| d.position), Some(1));
+        assert!(library.refs(A, false).is_empty());
+        let paths: Vec<&str> = library
+            .refs(A, true)
+            .into_iter()
+            .map(|(_, r)| r.field_path.as_str())
+            .collect();
+        assert_eq!(paths, ["objective.signals.1.uuid"]);
+        assert_eq!(
+            SignalRefKind::position("objective.signals.12.uuid"),
+            Some(12)
+        );
+        assert_eq!(SignalRefKind::position("objective.signals.x.uuid"), None);
+    }
+
+    /// A string's text is borrowed from the tree, as the doc says; a number is
+    /// its `Display`.
+    #[test]
+    fn a_strings_scalar_text_is_borrowed_and_a_numbers_is_written() {
+        let document = opentide_core::node::load("a: text\nb: 0x1F\nc: 2026-01-02\n").unwrap();
+        let root = document.root_node();
+        let text = |key: &str| root.and_then(|r| r.get(key)).map(scalar_text);
+        assert!(
+            matches!(text("a"), Some(Cow::Borrowed("text"))),
+            "{:?}",
+            text("a")
+        );
+        assert!(
+            matches!(text("b"), Some(Cow::Owned(ref n)) if n == "31"),
+            "{:?}",
+            text("b")
+        );
+        assert!(
+            matches!(text("c"), Some(Cow::Borrowed("2026-01-02"))),
+            "{:?}",
+            text("c")
+        );
+    }
+
+    /// A line-based cursor at `path`, on no key.
+    fn cursor_at(path: &[&str], in_list: bool) -> YamlCursor {
+        YamlCursor {
+            path: path.iter().map(|part| (*part).to_owned()).collect(),
+            parent: String::new(),
+            parent_path: String::new(),
+            current_key: None,
+            on_key: false,
+            value: None,
+            siblings: Vec::new(),
+            in_list,
+            item_scope: 0,
+        }
+    }
+
+    /// The value of `- {reuse: ...` is read while it is typed: not one its
+    /// quote or the mapping's brace has closed.
+    #[test]
+    fn the_flow_reuse_value_is_the_one_being_typed() {
+        let typed = |entry: &str| {
+            let source = format!("name: O\nobjective:\n  signals:\n    - {entry}");
+            let cursor = cursor_at(&["objective", "signals"], true);
+            flow_reuse_typed(&source, source.len(), &cursor)
+        };
+        assert_eq!(typed("{reuse: bee").as_deref(), Some("bee"));
+        assert_eq!(typed("{reuse: \"bee").as_deref(), Some("bee"));
+        assert_eq!(typed("{name: x, reuse: ").as_deref(), Some(""));
+        for closed in [
+            "{reuse: \"bee\"",
+            "{reuse: 'bee'",
+            "{reuse: bee}",
+            "{reuse: [bee",
+        ] {
+            assert_eq!(typed(closed), None, "{closed}");
+        }
+    }
+
+    /// The value is a signal entry's: the cursor is in a list, and the list is
+    /// `objective.signals`.
+    #[test]
+    fn a_flow_reuse_value_is_in_the_signals_list() {
+        let source = "    - {reuse: bee";
+        let typed = |path: &[&str], in_list: bool| {
+            flow_reuse_typed(source, source.len(), &cursor_at(path, in_list))
+        };
+        assert_eq!(
+            typed(&["objective", "signals"], true).as_deref(),
+            Some("bee")
+        );
+        assert_eq!(typed(&["objective", "signals"], false), None);
+        assert_eq!(typed(&["objective", "threats"], true), None);
+        assert_eq!(typed(&["objective"], false), None);
+    }
 }
