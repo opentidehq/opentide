@@ -209,6 +209,9 @@ fn harfanglab(
     service: Option<&Scalar>,
     sink: &mut Sink,
 ) {
+    // An empty service names no event log: the rule has none (the block refuses it,
+    // `harfanglab_sigma_empty`).
+    let service = service.filter(|s| !s.text.is_empty());
     if let Some(s) = service {
         harfanglab_service(s, sink);
     }
@@ -398,6 +401,14 @@ mod tests {
         };
         assert_eq!(
             harfanglab("{product: windows}"),
+            needs(
+                "HarfangLab's Sigma needs a `category` or a `service` in `logsource` for windows",
+                "logsource"
+            )
+        );
+        // An empty service is none.
+        assert_eq!(
+            harfanglab("{product: windows, service: ''}"),
             needs(
                 "HarfangLab's Sigma needs a `category` or a `service` in `logsource` for windows",
                 "logsource"

@@ -2158,7 +2158,7 @@ exit: 0
     },
     {
       "code": "sigma_unknown_logsource",
-      "meaning": "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs `product` and `category`; a hint under the standard taxonomy)."
+      "meaning": "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`; a hint under the standard taxonomy)."
     },
     {
       "code": "sigma_unknown_modifier",
