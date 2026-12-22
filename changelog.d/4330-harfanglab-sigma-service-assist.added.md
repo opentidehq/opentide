@@ -1,0 +1,1 @@
+- **The editor offers HarfangLab's Sigma services** ([#4330](https://github.com/opentidehq/opentide/issues/4330)). In a HarfangLab Sigma rule, completion after `logsource.service:` lists `security`, `system`, `powershell` and `windefend`, and hovering one of them explains it.

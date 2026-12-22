@@ -5,7 +5,7 @@
 //! warnings follow libyara's and YARA-X's.
 
 use crate::atoms::{self, MaskedByte};
-use crate::catalog::{Catalog, Kind};
+use crate::catalog::{self, Catalog, Kind, ProfileData};
 use crate::{Context, Dialect, Finding, regexp};
 use opentide_core::{Severity, codes};
 use std::cell::RefCell;
@@ -247,19 +247,20 @@ impl<'a> Checker<'a> {
     }
 
     /// `e`'s range as written: from its leftmost operand to its rightmost
-    /// ([`start_of`], [`end_of`]), widened to the enclosing parentheses it
-    /// cuts through. The pairs are the parser's own `(` and `)` tokens, so a
-    /// parenthesis in a string, a regexp or a comment is none, and a range
-    /// only ever widens to a pair that matches.
+    /// ([`start_of`]; the parser's span ends where the rightmost one does),
+    /// widened to the enclosing parentheses it cuts through. The pairs are the
+    /// parser's own `(` and `)` tokens, so a parenthesis in a string, a regexp
+    /// or a comment is none, and a range only ever widens to a pair that
+    /// matches.
     fn written(&self, e: &Expr) -> (usize, usize) {
-        self.widened(start_of(e), end_of(e))
+        self.widened(start_of(e), e.span().end())
     }
 
     /// The range from where `first` starts to where `last` ends as written,
     /// widened as [`Checker::written`] does: `((1) - 5) .. ((1) - 7)` holds
     /// both bounds' own parentheses, not half of them.
     fn written_between(&self, first: &Expr, last: &Expr) -> (usize, usize) {
-        self.widened(start_of(first), end_of(last))
+        self.widened(start_of(first), last.span().end())
     }
 
     fn widened(&self, mut start: usize, mut end: usize) -> (usize, usize) {
@@ -319,6 +320,27 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What YARA added in `since` (`(4, 3)`): the warning
+    /// `yara_engine_version` when the profile's oldest engine predates it.
+    fn engine_feature(&mut self, feature: &str, since: (u32, u32), at: (usize, usize)) {
+        let Some(profile) = self.ctx.profile else {
+            return;
+        };
+        let data = &self.catalog.profiles[profile.key()];
+        let Some(oldest) = data.oldest_engine() else {
+            return;
+        };
+        if predates(oldest, since) {
+            let message = format!(
+                "{feature} needs YARA {}.{}: {}",
+                since.0,
+                since.1,
+                lacking_agents(profile.display(), data, since)
+            );
+            self.warn(codes::YARA_ENGINE_VERSION, message, at);
+        }
+    }
+
     fn text(&self, at: (usize, usize)) -> &'a str {
         self.source.get(at.0..at.1).unwrap_or("")
     }
@@ -366,6 +388,9 @@ impl<'a> Checker<'a> {
                 continue;
             }
             self.import_at.push((name.to_string(), at.0));
+            if let Some(since) = module_since(name) {
+                self.engine_feature(&format!("The `{name}` module"), since, at);
+            }
             if let Some(p) = profile
                 && !p.confirmed_modules.iter().any(|m| m == name)
             {
@@ -428,9 +453,9 @@ impl<'a> Checker<'a> {
 
     // --- Rule level ---
 
-    fn rule(&mut self, rule: &Rule) {
-        let name = rule.identifier.name;
-        let name_at = span(&rule.identifier.span());
+    /// A rule's name: not an imported module's, a keyword or an external
+    /// variable's.
+    fn rule_name(&mut self, name: &str, name_at: (usize, usize)) {
         if self.imports.contains(name) {
             self.error(
                 codes::YARA_RULE_IDENTIFIER_CONFLICT,
@@ -453,6 +478,11 @@ impl<'a> Checker<'a> {
                 name_at,
             );
         }
+    }
+
+    fn rule(&mut self, rule: &Rule) {
+        let name_at = span(&rule.identifier.span());
+        self.rule_name(rule.identifier.name, name_at);
         if let Some(tags) = &rule.tags {
             let mut seen = BTreeSet::new();
             for tag in tags {
@@ -512,6 +542,16 @@ impl<'a> Checker<'a> {
             .iter()
             .any(|f| f.code == codes::YARA_UNDEFINED_STRING);
         if !self.rule.uses_them && !undefined {
+            let underscored: Vec<(usize, usize)> = self
+                .rule
+                .patterns
+                .iter()
+                .filter(|p| !p.referenced && p.name.starts_with("$_"))
+                .map(|p| p.span)
+                .collect();
+            for at in underscored {
+                self.engine_feature("A `$_` string the condition does not use", (4, 5), at);
+            }
             let unreferenced: Vec<(String, (usize, usize))> = self
                 .rule
                 .patterns
@@ -853,7 +893,14 @@ impl<'a> Checker<'a> {
                     "invalid not operator (~) in hex string: `~??` matches nothing".to_string(),
                     span(&b.span()),
                 ),
-                HexToken::Byte(_) | HexToken::NotByte(_) => {}
+                HexToken::NotByte(b) => {
+                    self.engine_feature(
+                        "The not operator `~` in a hex string",
+                        (4, 3),
+                        span(&b.span()),
+                    );
+                }
+                HexToken::Byte(_) => {}
             }
         }
     }
@@ -1505,6 +1552,13 @@ impl<'a> Checker<'a> {
             self.yara_x_only("A percentage with `at` or `in`", self.written(e));
         }
         self.quantifier(&of.quantifier, size);
+        if let (OfItems::PatternSet(_), Some(MatchAnchor::At(_))) = (&of.items, &of.anchor) {
+            self.engine_feature(
+                "A set of strings at an offset (`… of (…) at …`)",
+                (4, 3),
+                span(&of.span()),
+            );
+        }
         if let Some(MatchAnchor::At(a)) = &of.anchor {
             let many = match &of.quantifier {
                 Quantifier::All { .. } => size.is_some_and(|s| s > 1),
@@ -1557,6 +1611,16 @@ impl<'a> Checker<'a> {
                     if ty == Ty::Unknown {
                         ty = t;
                     }
+                }
+                // Text strings to iterate over are YARA 4.3's.
+                if ty == Ty::Str
+                    && let (Some(first), Some(last)) = (items.first(), items.last())
+                {
+                    self.engine_feature(
+                        "A `for … in` loop over text strings",
+                        (4, 3),
+                        self.written_between(first, last),
+                    );
                 }
                 // YARA-X types `pe.is_dll()` as boolean: it refuses
                 // one among integers (E003); all booleans bind one.
@@ -1960,6 +2024,9 @@ impl<'a> Checker<'a> {
             );
             return Ty::Unknown;
         }
+        if let Some(since) = member_since(&module, &child) {
+            self.engine_feature(&format!("`{shown}`"), since, at);
+        }
         // YARA-X's module booleans compare with `==` like an integer but are
         // refused in arithmetic, an ordering and `!=` (checked against the
         // 1.23.0 wheel): an integer the checker tags as YARA-X's boolean.
@@ -2148,6 +2215,95 @@ impl<'a> Checker<'a> {
     }
 }
 
+/// The modules YARA added after 4.2: `string`, 4.3 (libyara's
+/// `modules/module_list`, v4.2.3 against v4.3.0).
+const MODULES_SINCE: &[(&str, (u32, u32))] = &[("string", (4, 3))];
+
+/// The module members YARA added after 4.2, as `module.path`: what libyara's
+/// `modules/*/*.c` declare at v4.3.0 and not at v4.2.3, and at v4.4.0 and not
+/// at v4.3.0 (`begin_declarations`; the docs' `versionadded` notes miss
+/// some); v4.5.0 declares nothing v4.4.0 lacks. A structure stands for what is
+/// under it, so a use warns once (`pe.delayed_import_details`, which 4.2.3
+/// declares as `delay_import_details`, covers its `functions[].rva`).
+/// `pe.is_signed` and the members 4.3 added to `pe.signatures[i]` are not
+/// here: HarfangLab documents them absent (#4213); nor is 4.3's
+/// `pe.rich_signature.version_data`, which YARA-X lacks
+/// (`yara_unknown_module_member` everywhere).
+pub(crate) const MEMBERS_SINCE: &[(&str, (u32, u32))] = &[
+    ("dotnet.classes", (4, 3)),
+    ("dotnet.number_of_classes", (4, 3)),
+    ("elf.import_md5", (4, 3)),
+    ("elf.telfhash", (4, 3)),
+    ("math.to_string", (4, 3)),
+    ("pe.delayed_import_details", (4, 3)),
+    ("pe.delayed_import_rva", (4, 3)),
+    ("pe.export_details[].rva", (4, 4)),
+    ("pe.import_details[].functions[].rva", (4, 3)),
+    ("pe.import_rva", (4, 3)),
+];
+
+/// Which of a profile's agents do not load a rule that needs YARA `since`:
+/// those whose engine predates it, named by the agent versions `engine_agents`
+/// records (`HarfangLab agents older than 3.7 run YARA 4.3 or 4.2 and do not
+/// load the rule`), or, when other agents of those versions run an engine that
+/// has it, `... older than 3.7 that run YARA 4.2 do not load the rule`. An
+/// engine with no agents recorded is named by its version alone.
+fn lacking_agents(display: &str, data: &ProfileData, since: (u32, u32)) -> String {
+    let mut lacking: Vec<(&str, (u32, u32))> = data
+        .engines
+        .iter()
+        .filter_map(|e| Some((e.as_str(), catalog::engine_version(e)?)))
+        .filter(|(_, v)| predates(*v, since))
+        .collect();
+    lacking.sort_by_key(|(_, v)| std::cmp::Reverse(*v));
+    let versions: Vec<&str> = lacking.iter().map(|(e, _)| *e).collect();
+    let mut agents: Vec<&str> = Vec::new();
+    for (engine, _) in &lacking {
+        let Some(label) = data.engine_agents.get(*engine) else {
+            return format!(
+                "{display} agents on YARA {} do not load the rule",
+                versions.join(" or ")
+            );
+        };
+        if !agents.contains(&label.as_str()) {
+            agents.push(label);
+        }
+    }
+    // Some agents of those versions run an engine that has the feature.
+    let some = data.engines.iter().any(|e| {
+        !versions.contains(&e.as_str())
+            && data
+                .engine_agents
+                .get(e)
+                .is_some_and(|label| agents.contains(&label.as_str()))
+    });
+    let (agents, versions) = (agents.join(" or "), versions.join(" or "));
+    if some {
+        format!("{display} agents {agents} that run YARA {versions} do not load the rule")
+    } else {
+        format!("{display} agents {agents} run YARA {versions} and do not load the rule")
+    }
+}
+
+/// Whether an engine of version `oldest` predates `since`, so lacks what it added.
+fn predates(oldest: (u32, u32), since: (u32, u32)) -> bool {
+    oldest < since
+}
+
+fn module_since(module: &str) -> Option<(u32, u32)> {
+    MODULES_SINCE
+        .iter()
+        .find(|(name, _)| *name == module)
+        .map(|(_, since)| *since)
+}
+
+fn member_since(module: &str, path: &str) -> Option<(u32, u32)> {
+    MEMBERS_SINCE
+        .iter()
+        .find(|(name, _)| name.strip_prefix(module).and_then(|p| p.strip_prefix('.')) == Some(path))
+        .map(|(_, since)| *since)
+}
+
 /// Where `e` starts as written: yara-x-parser spans a method call
 /// (`pe.is_dll()`) from its name, and an expression whose left operand is
 /// one (`pe.is_dll() == 1`) from there too.
@@ -2186,46 +2342,6 @@ fn start_of(e: &Expr) -> usize {
         _ => None,
     };
     left.map_or(own, |l| l.min(own))
-}
-
-/// Where `e` ends as written: the mirror of [`start_of`], through the
-/// right operand.
-fn end_of(e: &Expr) -> usize {
-    let own = e.span().end();
-    let right = match e {
-        Expr::FieldAccess(access) => access.operands().last().map(end_of),
-        Expr::And(n)
-        | Expr::Or(n)
-        | Expr::Add(n)
-        | Expr::Sub(n)
-        | Expr::Mul(n)
-        | Expr::Div(n)
-        | Expr::Mod(n) => n.operands().last().map(end_of),
-        Expr::Eq(b)
-        | Expr::Ne(b)
-        | Expr::Lt(b)
-        | Expr::Gt(b)
-        | Expr::Le(b)
-        | Expr::Ge(b)
-        | Expr::Shl(b)
-        | Expr::Shr(b)
-        | Expr::BitwiseAnd(b)
-        | Expr::BitwiseOr(b)
-        | Expr::BitwiseXor(b)
-        | Expr::Contains(b)
-        | Expr::IContains(b)
-        | Expr::StartsWith(b)
-        | Expr::IStartsWith(b)
-        | Expr::EndsWith(b)
-        | Expr::IEndsWith(b)
-        | Expr::IEquals(b)
-        | Expr::Matches(b) => Some(end_of(&b.rhs)),
-        Expr::Not(u) | Expr::Defined(u) | Expr::Minus(u) | Expr::BitwiseNot(u) => {
-            Some(end_of(&u.operand))
-        }
-        _ => None,
-    };
-    right.map_or(own, |r| r.max(own))
 }
 
 fn element_ty(module: String, path: String, element: Kind) -> Ty {
@@ -3392,6 +3508,88 @@ mod tests {
                 .all(|d| d.severity != opentide_core::Severity::Error),
             "{diagnostics:?}"
         );
+    }
+
+    #[test]
+    fn engine_versions_compare_as_numbers() {
+        assert!(predates((4, 2), (4, 3)));
+        assert!(predates((4, 3), (4, 5)));
+        assert!(predates((3, 11), (4, 3)));
+        assert!(!predates((4, 3), (4, 3)));
+        assert!(!predates((4, 5), (4, 3)));
+        assert!(!predates((5, 0), (4, 5)));
+    }
+
+    /// `yara_engine_version` names the agents whose engine predates the
+    /// feature: all of them, or those of an agent range that run the older one.
+    #[test]
+    fn the_agents_lacking_a_feature_are_named() {
+        let hl = &Catalog::cached().profiles["harfanglab"];
+        assert_eq!(
+            lacking_agents("HarfangLab", hl, (4, 3)),
+            "HarfangLab agents older than 3.7 that run YARA 4.2 do not load the rule"
+        );
+        assert_eq!(
+            lacking_agents("HarfangLab", hl, (4, 5)),
+            "HarfangLab agents older than 3.7 run YARA 4.3 or 4.2 and do not load the rule"
+        );
+        let profile = |agents: &str| {
+            toml::from_str::<ProfileData>(&format!(
+                "yara_x_syntax = \"refused\"\nascii_only = false\nconfirmed_modules = []\n\
+                 recommended_meta = []\nengines = [\"4.2\", \"4.5\", \"4.3\"]\n\
+                 engine_agents = {{ {agents} }}\n"
+            ))
+            .expect("profile")
+        };
+        // Newest first, whatever the order recorded.
+        let two = profile("\"4.5\" = \"2\", \"4.3\" = \"1\", \"4.2\" = \"1\"");
+        assert_eq!(
+            lacking_agents("P", &two, (4, 5)),
+            "P agents 1 run YARA 4.3 or 4.2 and do not load the rule"
+        );
+        let each = profile("\"4.5\" = \"3\", \"4.3\" = \"2\", \"4.2\" = \"1\"");
+        assert_eq!(
+            lacking_agents("P", &each, (4, 5)),
+            "P agents 2 or 1 run YARA 4.3 or 4.2 and do not load the rule"
+        );
+        // An engine with no agents recorded: its version alone.
+        let none = profile("\"4.5\" = \"2\"");
+        assert_eq!(
+            lacking_agents("P", &none, (4, 5)),
+            "P agents on YARA 4.3 or 4.2 do not load the rule"
+        );
+    }
+
+    /// The tables of what YARA added after 4.2 name modules and members the
+    /// catalogue has, each with the version that added it.
+    #[test]
+    fn what_yara_added_after_4_2_is_catalogued() {
+        let catalog = Catalog::cached();
+        assert_eq!(MODULES_SINCE, [("string", (4, 3))]);
+        for (module, _) in MODULES_SINCE {
+            assert!(catalog.known_modules.contains(*module), "{module}");
+        }
+        for (member, since) in MEMBERS_SINCE {
+            let (module, path) = member.split_once('.').expect("module.path");
+            assert!(catalog.member(module, path).is_some(), "{member}");
+            assert_eq!(member_since(module, path), Some(*since), "{member}");
+        }
+        assert_eq!(MEMBERS_SINCE.len(), 10);
+        // None is under another, so a use warns once.
+        for (a, _) in MEMBERS_SINCE {
+            for (b, _) in MEMBERS_SINCE {
+                assert!(
+                    a == b || !b.starts_with(&format!("{a}.")) && !b.starts_with(&format!("{a}[")),
+                    "{b} is under {a}"
+                );
+            }
+        }
+        assert_eq!(member_since("pe", "import_rva"), Some((4, 3)));
+        assert_eq!(member_since("pe", "imphash"), None);
+        assert_eq!(member_since("math", "pe.import_rva"), None);
+        assert_eq!(member_since("pex", "import_rva"), None);
+        assert_eq!(module_since("string"), Some((4, 3)));
+        assert_eq!(module_since("pe"), None);
     }
 
     #[test]
