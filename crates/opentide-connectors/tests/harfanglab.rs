@@ -1287,6 +1287,7 @@ fn notes_beside(
         yara("HarfangLab YARA Loader")
     };
     let request = opentide_connectors::connector::AuditRequest {
+        uuid: None,
         rule_id: RULE_ID.to_owned(),
         expect,
         disabled: false,
