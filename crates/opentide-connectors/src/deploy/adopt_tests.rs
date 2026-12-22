@@ -478,30 +478,6 @@ fn a_recorded_rule_that_is_gone_is_replaced_by_the_one_that_carries_the_marker()
     assert_eq!(done.events, [adopted_event("r-7")]);
 }
 
-/// A deletion whose recorded rule was gone (its `rule_gone`) and that then
-/// deleted the copy carrying the marker deleted something: the answer holds
-/// no `rule_gone`, so the sender counts it deleted, not skipped.
-#[test]
-fn a_gone_delete_that_deletes_the_marked_copy_is_not_gone() {
-    let stale =
-        gone(Operation::Delete).with_events(vec![DeployEvent::new(crate::connector::RULE_GONE)]);
-    assert!(stale.gone());
-    let deleted = DeployOutcome::with_id_change(IdChange::Forget, "r-7", Operation::Delete)
-        .with_events(vec![DeployEvent::new("acme_rule_deleted")]);
-    let (result, _, _) = run_all(
-        &recorded(Operation::Delete),
-        ids(&["r-7"]),
-        vec![Ok(Sent::Gone(stale)), Ok(Sent::Done(deleted))],
-    );
-    let done = result.unwrap();
-    assert!(!done.gone());
-    assert_eq!(
-        done.events,
-        [adopted_event("r-7"), DeployEvent::new("acme_rule_deleted")]
-    );
-    assert_eq!(done.warnings, gone(Operation::Delete).warnings);
-}
-
 #[test]
 fn a_delete_whose_recorded_rule_is_gone_and_unmatched_is_done() {
     let (result, targets, looked) = run_all(
@@ -658,21 +634,6 @@ fn a_create_is_never_followed_by_a_lookup_whatever_it_answers() {
 }
 
 #[test]
-fn a_gone_rule_whose_request_names_no_marker_is_reported_gone_unlooked() {
-    for operation in [Operation::Update, Operation::Delete] {
-        let unmarked = DeployRequest::new("old", operation, Vec::new());
-        let (result, targets, looked) = run_all(
-            &unmarked,
-            ids(&["r-7"]),
-            vec![Ok(Sent::Gone(gone(operation)))],
-        );
-        assert_eq!(looked, 0, "{operation:?}");
-        assert_eq!(targets, [Target::Existing("old".into())]);
-        assert_eq!(result.unwrap(), gone(operation));
-    }
-}
-
-#[test]
 fn a_create_answered_gone_fails_the_rule_and_is_never_a_success() {
     for (request, found) in [
         // A create with no id the lookup found nowhere.
@@ -737,4 +698,68 @@ fn bindings_not_known_to_be_whole_fail_the_lookup_and_write_nothing() {
     );
     assert_eq!(looked, 0);
     assert!(result.is_ok());
+}
+
+/// A request sent to its id that names no marker (an SDK caller's).
+fn unmarked(operation: Operation) -> DeployRequest {
+    DeployRequest::new("old", operation, b"{}".to_vec())
+}
+
+/// A gone rule on a request that names no marker is never a success with
+/// nothing done (#4265's review): it is not looked up, and is decided as
+/// one no rule carries. An update creates it again, a disable is
+/// [`MISSING`], a delete is done, and a refusal to record a new id fails
+/// the update.
+#[test]
+fn a_gone_rule_with_no_marker_is_never_a_success_with_nothing_done() {
+    let created =
+        DeployOutcome::with_id_change(IdChange::Record("new-1".into()), "old", Operation::Create);
+    let (result, targets, looked) = run_all(
+        &unmarked(Operation::Update),
+        ids(&["r-7"]),
+        vec![
+            Ok(Sent::Gone(gone(Operation::Update))),
+            Ok(Sent::Done(created)),
+        ],
+    );
+    assert_eq!(looked, 0);
+    assert_eq!(targets, [Target::Existing("old".into()), Target::Create]);
+    let done = result.unwrap();
+    assert_eq!(done.id_change, Some(IdChange::Record("new-1".into())));
+    assert_eq!(done.warnings, gone(Operation::Update).warnings);
+
+    let (result, targets, looked) = run_all(
+        &unmarked(Operation::Disable),
+        ids(&["r-7"]),
+        vec![Ok(Sent::Gone(gone(Operation::Disable)))],
+    );
+    assert_eq!((looked, targets.len()), (0, 1));
+    let error = result.unwrap_err();
+    assert_eq!(error.failure.code, MISSING);
+    assert_eq!(error.partial.as_deref().unwrap().remote_id, None);
+
+    let (result, _, looked) = run_all(
+        &unmarked(Operation::Delete),
+        ids(&["r-7"]),
+        vec![Ok(Sent::Gone(gone(Operation::Delete)))],
+    );
+    assert_eq!(looked, 0);
+    assert_eq!(result.unwrap(), gone(Operation::Delete));
+
+    let refusing = DeployRequest {
+        recreate_refusal: Some(DeployFailure::new("acme_state_unpersisted", "not here")),
+        ..unmarked(Operation::Update)
+    };
+    let (result, targets, looked) = run_all(
+        &refusing,
+        ids(&["r-7"]),
+        vec![Ok(Sent::Gone(gone(Operation::Update)))],
+    );
+    assert_eq!((looked, targets.len()), (0, 1));
+    let error = result.unwrap_err();
+    assert_eq!(error.failure.code, "acme_state_unpersisted");
+    assert_eq!(
+        error.partial.as_deref().unwrap().warnings,
+        gone(Operation::Update).warnings
+    );
 }

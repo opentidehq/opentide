@@ -425,6 +425,109 @@ fn decomposed_assembly_is_what_deploy_writes() {
     assert_eq!(yara(DEPLOYED_RULE), []);
 }
 
+/// #4222: several systems, a numeric score and no `strings` are assembled as deploy writes
+/// them: `os` joined with commas, `file` as each system's file context, the number as it is,
+/// and no `strings:` section.
+#[test]
+fn decomposed_structured_meta_is_what_deploy_writes() {
+    let source = DEPLOYED_RULE
+        .replace(
+            "        os: Windows\n",
+            "        os: [Windows, Linux]\n        score: 85\n",
+        )
+        .replace("      strings: |\n        $a = \"cmd.exe\" ascii\n", "")
+        .replace("        $a and pe.is_dll()\n", "        pe.is_dll()\n");
+    let injected = opentide_analysis::tide::extract_injections(&source)
+        .into_iter()
+        .find(|q| q.language == opentide_core::LanguageId::Yara)
+        .expect("a YARA injection");
+    assert!(
+        injected.inner.contains(
+            "        context = \"file.pe,file.elf,memory\"\n        os = \"Windows,Linux\"\n"
+        ),
+        "{}",
+        injected.inner
+    );
+    assert!(
+        injected.inner.contains("        score = 85\n"),
+        "{}",
+        injected.inner
+    );
+    assert!(
+        injected
+            .inner
+            .ends_with("        confidence = \"strong\"\n    condition:\n        pe.is_dll()\n}"),
+        "{}",
+        injected.inner
+    );
+    assert_eq!(yara(&source), []);
+    // A word keeps the table: `Critical` is 90 over the severity's 70.
+    let word = DEPLOYED_RULE.replace(
+        "        os: Windows\n",
+        "        os: Windows\n        score: Critical\n",
+    );
+    let injected = opentide_analysis::tide::extract_injections(&word)
+        .into_iter()
+        .find(|q| q.language == opentide_core::LanguageId::Yara)
+        .expect("a YARA injection");
+    assert!(
+        injected.inner.contains("        score = 90\n"),
+        "{}",
+        injected.inner
+    );
+}
+
+/// #4222 review: a null `strings` is no section, as deploy writes it, and an aliased one is
+/// the loader's text: neither is a YARA error.
+#[test]
+fn decomposed_null_or_aliased_strings_are_what_deploy_writes() {
+    let without = DEPLOYED_RULE.replace("        $a and pe.is_dll()\n", "        pe.is_dll()\n");
+    for null in ["null", "~", ""] {
+        let source = without.replace(
+            "      strings: |\n        $a = \"cmd.exe\" ascii\n",
+            &format!("      strings: {null}\n"),
+        );
+        assert_ne!(source, without);
+        let injected = opentide_analysis::tide::extract_injections(&source)
+            .into_iter()
+            .find(|q| q.language == opentide_core::LanguageId::Yara)
+            .expect("a YARA injection");
+        assert!(
+            !injected.inner.contains("strings:"),
+            "{null:?}: {}",
+            injected.inner
+        );
+        assert_eq!(yara(&source), [], "{null:?}");
+    }
+    let aliased = DEPLOYED_RULE
+        .replace(
+            "description: |\n  Finds \"cmd.exe\".\n",
+            "description: |\n  Finds \"cmd.exe\".\nx-strings: &s '$a = \"cmd.exe\" ascii'\n",
+        )
+        .replace(
+            "      strings: |\n        $a = \"cmd.exe\" ascii\n",
+            "      strings: *s\n",
+        );
+    let injected = opentide_analysis::tide::extract_injections(&aliased)
+        .into_iter()
+        .find(|q| q.language == opentide_core::LanguageId::Yara)
+        .expect("a YARA injection");
+    assert!(
+        injected
+            .inner
+            .contains("    strings:\n        $a = \"cmd.exe\" ascii\n"),
+        "{}",
+        injected.inner
+    );
+    assert!(
+        !yara(&aliased)
+            .iter()
+            .any(|(code, _, _)| code == "yara_undefined_string"),
+        "{:?}",
+        yara(&aliased)
+    );
+}
+
 /// A rule cut short in generated text is still an error, in its field:
 /// libyara refuses each of these.
 #[test]
