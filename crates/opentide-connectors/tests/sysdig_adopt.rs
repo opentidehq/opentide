@@ -981,11 +981,58 @@ fn a_rename_never_takes_an_excluded_marked_rule() {
     let stand = Stand::new();
     old_rule(&stand);
     stand.hold(43, NAME, &[MARK], json!({}));
-    let request = renaming(Operation::Update).marked(UUID, vec!["43".to_owned()]);
-    let ran = run(&stand, request);
-    assert_eq!(ran.failure().code, sysdig::RULE_NAME_TAKEN);
-    assert!(ran.writes().is_empty(), "{:?}", ran.calls);
-    assert!(stand.rule(42).is_some());
+    let bound = renaming(Operation::Update).marked(UUID, vec!["43".to_owned()]);
+    // The same when a record retires it.
+    let retiring = bound.clone().with_retiring(vec!["43".to_owned()]);
+    for request in [bound, retiring] {
+        let ran = run(&stand, request);
+        assert_eq!(ran.failure().code, sysdig::RULE_NAME_TAKEN);
+        assert!(ran.writes().is_empty(), "{:?}", ran.calls);
+        assert!(stand.rule(42).is_some());
+    }
+}
+
+/// The request of a tuning's rename: tuning 42 is bound, under [`OLD`], and
+/// the block's base rule is now [`NAME`]; *elsewhere* and *retiring* as the
+/// command line sends them.
+fn renaming_tuning(elsewhere: &[&str], retiring: &[&str]) -> DeployRequest {
+    let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
+    request(Operation::Update, "42", NAME, true)
+        .marked(UUID, ids(elsewhere))
+        .with_retiring(ids(retiring))
+        .with_recorded(Some(recorded(OLD).with_tuning(true)))
+}
+
+#[test]
+fn a_renamed_tuning_fails_name_taken_for_a_custom_tuning_no_binding_names() {
+    let stand = Stand::new();
+    stand.hold_tuning(42, OLD, &[]);
+    stand.hold_tuning(43, NAME, &[]);
+    // Named by nothing, then listed by a record to be deleted.
+    for request in [renaming_tuning(&[], &[]), renaming_tuning(&["43"], &["43"])] {
+        let ran = run(&stand, request);
+        assert_eq!(ran.failure().code, sysdig::RULE_NAME_TAKEN);
+        assert!(
+            ran.failure().message.contains("tuning(s) 43 "),
+            "{}",
+            ran.failure().message
+        );
+        assert!(ran.writes().is_empty(), "{:?}", ran.calls);
+        assert!(stand.rule(42).is_some());
+    }
+}
+
+#[test]
+fn a_renamed_tuning_is_replaced_beside_another_rules_tuning_of_the_new_name() {
+    let stand = Stand::new();
+    stand.hold_tuning(42, OLD, &[]);
+    stand.hold_tuning(43, NAME, &[]);
+    // Another id retiring leaves 43 the other rule's.
+    let ran = run(&stand, renaming_tuning(&["43", "41"], &["41"]));
+    assert_eq!(ran.done().remote_id.as_deref(), Some("500"));
+    assert_eq!(ran.count("POST"), 1, "{:?}", ran.calls);
+    assert_eq!(ran.count("DELETE /api/secure/rules/42"), 1);
+    assert!(stand.rule(43).is_some());
 }
 
 #[test]

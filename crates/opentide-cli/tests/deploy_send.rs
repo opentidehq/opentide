@@ -11909,6 +11909,18 @@ impl SysdigPolicies {
         }
     }
 
+    /// Adds tuning *id* of the rule named *name*, as another create left it.
+    fn add_tuning(&self, id: &str, name: &str) {
+        let tuning = Json::parse(&format!(
+            r#"{{"id": {id}, "version": 1, "name": "{name}", "details": {{"append": true}}}}"#
+        ))
+        .unwrap();
+        let mut held = self.0.lock().unwrap();
+        if let Json::Object(rules) = &mut held.0 {
+            rules.insert(id.to_owned(), tuning);
+        }
+    }
+
     /// Answers the next *times* rule deletes `500`.
     fn fail_deletes(&self, times: u32) {
         *self.1.lock().unwrap() = times;
@@ -12536,7 +12548,7 @@ fn sysdig_a_renamed_rule_or_tuning_reads_update_not_recreated() {
 /// merge leaves it alone bound, in the shard.
 #[test]
 fn sysdig_a_renamed_tuning_is_created_once_across_pull_request_reruns() {
-    renamed_tuning_reruns(false);
+    renamed_tuning_reruns(None);
 }
 
 /// The same, then the push that merges pull request 41: the forge says it
@@ -12545,12 +12557,26 @@ fn sysdig_a_renamed_tuning_is_created_once_across_pull_request_reruns() {
 /// `POST`.
 #[test]
 fn sysdig_a_renamed_tuning_is_created_once_across_pull_request_reruns_and_production() {
-    renamed_tuning_reruns(true);
+    renamed_tuning_reruns(Some(finish_the_merged_rename));
 }
 
-/// A pull request's run of a renamed tuning and its rerun, then, when
-/// *production*, the production run of the merge.
-fn renamed_tuning_reruns(production: bool) {
+/// The same, but the push cannot confirm that pull request 41 merged (no
+/// `--change-states`): the fold keeps rule 42 in the shard and lists 43
+/// under the record's `duplicates`. No binding names 43, so production's
+/// replacement of 42 fails `sysdig_rule_name_taken` (deployment-state, line
+/// 386): no third tuning, and both stay until cleanup deletes 43.
+#[test]
+fn sysdig_a_renamed_tuning_fails_name_taken_on_an_unconfirmed_merge() {
+    renamed_tuning_reruns(Some(refuse_the_unconfirmed_rename));
+}
+
+/// The production run after [`renamed_tuning_reruns`]' pull request.
+type AfterMerge =
+    fn(&tokio::runtime::Runtime, &wiremock::MockServer, &SysdigPolicies, &Path, &str, Args);
+
+/// A pull request's run of a renamed tuning and its rerun, then the
+/// *production* run of the merge, if any.
+fn renamed_tuning_reruns(production: Option<AfterMerge>) {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let stand = SysdigPolicies::new("Old base", &[]);
     let server = stand.mount(&rt);
@@ -12621,9 +12647,158 @@ fn renamed_tuning_reruns(production: bool) {
         }
         assert_eq!(shard_of(ws.path(), uuid), committed);
     }
-    if production {
-        finish_the_merged_rename(&rt, &server, &stand, ws.path(), uuid, args);
+    if let Some(production) = production {
+        production(&rt, &server, &stand, ws.path(), uuid, args);
     }
+}
+
+/// The push of the merge of [`renamed_tuning_reruns`]' pull request, with no
+/// change states: the fold goes by version only.
+fn refuse_the_unconfirmed_rename(
+    rt: &tokio::runtime::Runtime,
+    server: &wiremock::MockServer,
+    stand: &SysdigPolicies,
+    ws: &Path,
+    uuid: &str,
+    args: Args,
+) {
+    let env = Env::from_pairs([
+        ("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned()),
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+    ]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        ..args
+    };
+    let (sent, err) = deploy_with(ws, &args, &env, &opentide_connectors::builtin(), 0);
+    let rows = rows(&sent);
+    let [(status, Some(error))] = rows.as_slice() else {
+        panic!("{rows:?}: {err}")
+    };
+    assert_eq!(status, "failed", "{err}");
+    assert!(
+        error.starts_with("sysdig_rule_name_taken: ")
+            && error.contains("the custom tuning(s) 43 of that name"),
+        "{error}"
+    );
+    // Nothing was written since the pull request's one create.
+    let writes: Vec<String> = rt
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .filter(|request| request.method.as_str() != "GET")
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect();
+    assert_eq!(writes, ["POST /api/secure/rules"]);
+    assert_eq!(
+        stand.names(),
+        [
+            ("42".to_owned(), "Old base".to_owned()),
+            ("43".to_owned(), "New base".to_owned()),
+        ]
+    );
+    let shard = Json::parse(&shard_of(ws, uuid)).unwrap();
+    assert_eq!(
+        shard
+            .get("platforms")
+            .and_then(|platforms| platforms.get("sysdig"))
+            .map(Json::to_compact)
+            .as_deref(),
+        Some(r#"{"lab":{"id":"42","name":"Old base","policies":[],"tuning":true}}"#)
+    );
+    let record = Json::parse(&record_of(ws, uuid)).unwrap();
+    assert_eq!(
+        record.get("platforms").map(Json::to_compact).as_deref(),
+        Some("{}")
+    );
+    assert_eq!(
+        record.get("duplicates").map(Json::to_compact).as_deref(),
+        Some(r#"{"sysdig":{"lab":[{"id":"43","name":"New base","policies":[],"tuning":true}]}}"#)
+    );
+}
+
+/// A renamed tuning beside another rule's tuning of the new base rule, 43:
+/// a binding of that rule names it, so the two coexist; listed under its
+/// record's `duplicates`, which is no binding, it holds the name
+/// (sysdig-1.1, line 591).
+#[test]
+fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let uuid = "00000000-0000-4000-8099-000000000315";
+    let other = "00000000-0000-4000-8099-000000000316";
+    let mut read = Vec::new();
+    for listed in [false, true] {
+        let stand = SysdigPolicies::new("Old base", &[]);
+        stand.add_tuning("43", "New base");
+        let server = stand.mount(&rt);
+        let ws = sysdig_bound(
+            &server,
+            uuid,
+            Some("STAGING"),
+            r#"{"id": "42", "name": "Old base", "policies": [], "tuning": true}"#,
+        );
+        std::fs::write(
+            ws.path().join("objects/rules/a.yaml"),
+            rule(
+                "Recorded rule",
+                uuid,
+                "Recorded.",
+                "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    \
+                 append_to_rule: New base\n    condition: and not proc.name in (sh)\n",
+            ),
+        )
+        .unwrap();
+        let (folder, text) = if listed {
+            (
+                ".opentide/inflight/deployment",
+                format!(
+                    r#"{{"object_uuid": "{other}", "platforms": {{}}, "changes": {{}}, "duplicates": {{"sysdig": {{"lab": [{{"id": "43", "name": "New base", "policies": [], "tuning": true}}]}}}}, "schema": "inflight.deployment::1.0"}}"#
+                ),
+            )
+        } else {
+            (
+                ".opentide/states/deployment",
+                format!(
+                    r#"{{"object_uuid": "{other}", "platforms": {{"sysdig": {{"lab": {{"id": "43", "name": "New base", "policies": [], "tuning": true}}}}}}, "schema": "deployment.state::1.0"}}"#
+                ),
+            )
+        };
+        std::fs::create_dir_all(ws.path().join(folder)).unwrap();
+        std::fs::write(ws.path().join(folder).join(format!("{other}.json")), text).unwrap();
+        let (_, unusable) = opentide_workspace::state::inflight::record_bindings(
+            &opentide_workspace::OsFs,
+            ws.path(),
+        );
+        assert_eq!(unusable, Vec::<String>::new());
+        let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+        let args = Args {
+            strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+            uuids: vec![uuid.to_owned()],
+            platform: Some("sysdig".to_owned()),
+            keep_deprecated: Some(true),
+            ..Args::default()
+        };
+        let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+        read.push((listed, rows(&sent).remove(0).0, stand.rules(), err));
+    }
+    let read: Vec<(bool, &str, Vec<&str>)> = read
+        .iter()
+        .map(|(listed, status, rules, _)| {
+            (
+                *listed,
+                status.as_str(),
+                rules.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (false, "deployed", vec!["43", "44"]),
+            (true, "failed", vec!["42", "43"]),
+        ]
+    );
 }
 
 /// The push that merges [`renamed_tuning_reruns`]' pull request, which folds

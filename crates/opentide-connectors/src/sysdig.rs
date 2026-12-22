@@ -572,6 +572,10 @@ pub struct Client<'a> {
     /// its rule's marker ([`DeployRequest::bound_elsewhere`]); `None` for one
     /// that does not, whose tuning is not looked for by name.
     elsewhere: Option<BTreeSet<String>>,
+    /// The ids the inflight id records retire ([`DeployRequest::retiring`]):
+    /// in [`Client::elsewhere`], yet bound by none, so a tuning under one
+    /// holds its name.
+    retiring: BTreeSet<String>,
     /// The rule's marker tag, for a request that names it: a replacement
     /// looks the new name up by it before it creates.
     marker: Option<String>,
@@ -609,6 +613,7 @@ impl<'a> Client<'a> {
             unanswered: Arc::default(),
             raw_refusals: false,
             elsewhere: None,
+            retiring: BTreeSet::new(),
             marker: None,
             owner: String::new(),
             unknown: None,
@@ -627,10 +632,18 @@ impl<'a> Client<'a> {
     /// The same client for a request that names its rule's marker, the
     /// rule's *uuid*: *bound* are the ids bound to other rules on the tenant,
     /// which, with those the run created for other rules, no tuning is taken
-    /// by and no rule is adopted from; *unknown* says why they are not all
-    /// known.
+    /// by and no rule is adopted from; *retiring* are those of them no
+    /// binding names, which still hold a tuning's name; *unknown* says why
+    /// they are not all known.
     #[must_use]
-    fn marked(mut self, uuid: &str, bound: &[String], unknown: Option<&str>) -> Self {
+    fn marked(
+        mut self,
+        uuid: &str,
+        bound: &[String],
+        retiring: &[String],
+        unknown: Option<&str>,
+    ) -> Self {
+        self.retiring = retiring.iter().cloned().collect();
         uuid.clone_into(&mut self.owner);
         self.marker = Some(opentide_compile::sysdig::marker_tag(uuid));
         self.unknown = unknown.map(str::to_owned);
@@ -1882,15 +1895,18 @@ async fn check_policies(
 /// created; the rule *bound* in deployment state does not count. The lookup is
 /// the run's, kept by name ([`named_answer`]). A tuning shares its base rule's
 /// name, which is no clash: it is not checked, but, for a request that names
-/// its marker and a create (not a *replacing* one), against the custom
-/// tunings of its name no binding names ([`preflight::check_tuning_name`]).
+/// its marker (a create, or a replacement), against the custom tunings of its
+/// name no binding names ([`preflight::check_tuning_name`]). A binding, this
+/// rule's or another's, names its tuning (sysdig-1.1, line 591); an id a
+/// record lists under `duplicates` or `displaced` is no binding, so
+/// production's replacement fails on its own rename's duplicate
+/// (deployment-state, line 386).
 async fn check_name(
     client: &Client<'_>,
     rule: &RuleDeploy,
     bound: Option<&str>,
-    replacing: bool,
 ) -> Result<(), Failure> {
-    if rule.tuning && (replacing || client.elsewhere.is_none()) {
+    if rule.tuning && client.elsewhere.is_none() {
         return Ok(());
     }
     let answer = named_answer(client, &rule.name).await?;
@@ -1905,7 +1921,8 @@ async fn check_name(
         .into());
     };
     if rule.tuning {
-        let elsewhere = client.elsewhere.clone().unwrap_or_default();
+        let mut elsewhere = client.elsewhere.clone().unwrap_or_default();
+        elsewhere.retain(|id| !client.retiring.contains(id));
         return Ok(preflight::check_tuning_name(
             &rules,
             &rule.name,
@@ -2097,7 +2114,7 @@ async fn create(
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     check_policies(client, rule, wanted, outcome).await?;
-    check_name(client, rule, bound, false).await?;
+    check_name(client, rule, bound).await?;
     let id = create_rule_id(client, rule).await?;
     // Recorded at once, in no policy: a join that fails leaves a binding the
     // next deploy updates (sysdig-1.1, Lifecycle).
@@ -2225,8 +2242,8 @@ async fn replace(
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     // Preflight, before any write: the policies, then the new name, free but
-    // for the rule being replaced (a tuning is not checked: it shares its
-    // base rule's name).
+    // for the rule being replaced (a tuning shares its base rule's name: only
+    // a custom tuning of it that no binding names holds it).
     let wanted = policy_refs(joins(rule))?;
     check_policies(client, rule, &wanted, outcome).await?;
     // Row 3c: the rule the pending replacement keeps, when the block is back
@@ -2242,7 +2259,7 @@ async fn replace(
         None => marked_copy(client, rule, &old.id, outcome).await?,
     };
     if copy.is_none() {
-        check_name(client, rule, Some(&old.id), true).await?;
+        check_name(client, rule, Some(&old.id)).await?;
     }
     let targets = replacement_targets(client, rule).await?;
     let mut todo: Vec<String> = targets
@@ -3077,6 +3094,7 @@ impl Deployer for Sysdig {
                 client = client.marked(
                     marker_uuid(request),
                     &request.bound_elsewhere,
+                    &request.retiring,
                     request.bound_unknown.as_deref(),
                 );
             }
