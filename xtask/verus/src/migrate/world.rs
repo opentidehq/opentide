@@ -33,10 +33,12 @@ pub struct Ctx {
     /// in files that are read but never changed: a call to one cannot be
     /// written in plain Rust.
     pub stuck: BTreeMap<String, Vec<FnShape>>,
-    /// Trait methods with ghost parameters, by name and parameter count
-    /// (`self` included): they stay in `verus!`, so a call to one is written
-    /// in Verus syntax, inside `verus_exec_expr!`.
-    pub trait_fns: BTreeSet<(String, usize)>,
+    /// Trait methods with ghost parameters or a ghost result, declared or
+    /// implemented, by name and parameter count (`self` included): which of
+    /// the parameters are ghost. They stay in `verus!`, so a call that passes
+    /// each of those as `Ghost(..)` or `Tracked(..)` is written in Verus
+    /// syntax, inside `verus_exec_expr!`.
+    pub trait_fns: BTreeMap<(String, usize), BTreeSet<usize>>,
     /// The names of the exec fields of every struct read: a name that is a
     /// ghost field of one struct and an exec field of another cannot be told
     /// apart by name.
@@ -64,7 +66,7 @@ impl Ctx {
         self.with_fns.extend(other.with_fns.clone());
         self.stuck.extend(other.stuck.clone());
         self.structs.extend(other.structs.clone());
-        self.trait_fns.extend(other.trait_fns.iter().cloned());
+        self.add_trait_fns(&other.trait_fns);
         self.conflicts.extend(other.conflicts.iter().cloned());
         self.exec_fields.extend(other.exec_fields.iter().cloned());
     }
@@ -123,23 +125,8 @@ impl Ctx {
                 Item::Fn(function) if is_exec(&function.sig) => {
                     self.index_fn(&function.sig);
                 }
-                Item::Trait(declared) => {
-                    for member in &declared.items {
-                        if let verus_syn::TraitItem::Fn(function) = member
-                            && is_exec(&function.sig)
-                            && function
-                                .sig
-                                .inputs
-                                .iter()
-                                .any(|a| ghost_param(a).is_some() || ghost_ref_param(a).is_some())
-                        {
-                            self.trait_fns.insert((
-                                function.sig.ident.to_string(),
-                                function.sig.inputs.len(),
-                            ));
-                        }
-                    }
-                }
+                Item::Trait(_) | Item::Mod(_) => self.index_trait_fns(item),
+                Item::Impl(block) if block.trait_.is_some() => self.index_trait_fns(item),
                 Item::Impl(block) if block.trait_.is_none() => {
                     for member in &block.items {
                         if let verus_syn::ImplItem::Fn(function) = member
@@ -151,6 +138,57 @@ impl Ctx {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Notes the trait methods with ghost parts an item holds.
+    fn index_trait_fns(&mut self, item: &Item) {
+        match item {
+            Item::Trait(declared) => {
+                for member in &declared.items {
+                    if let verus_syn::TraitItem::Fn(function) = member {
+                        self.index_trait_fn(&function.sig);
+                    }
+                }
+            }
+            Item::Impl(block) if block.trait_.is_some() => {
+                for member in &block.items {
+                    if let verus_syn::ImplItem::Fn(function) = member {
+                        self.index_trait_fn(&function.sig);
+                    }
+                }
+            }
+            Item::Mod(module) => {
+                for inner in module.content.iter().flat_map(|(_, items)| items) {
+                    self.index_trait_fns(inner);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn index_trait_fn(&mut self, sig: &verus_syn::Signature) {
+        let ghosts: BTreeSet<usize> = sig
+            .inputs
+            .iter()
+            .enumerate()
+            .filter(|(_, arg)| is_ghost_arg(arg))
+            .map(|(at, _)| at)
+            .collect();
+        if is_exec(sig) && (!ghosts.is_empty() || ghost_result_tuple(sig).is_some()) {
+            self.trait_fns
+                .entry((sig.ident.to_string(), sig.inputs.len()))
+                .or_default()
+                .extend(ghosts);
+        }
+    }
+
+    fn add_trait_fns(&mut self, other: &BTreeMap<(String, usize), BTreeSet<usize>>) {
+        for (key, ghosts) in other {
+            self.trait_fns
+                .entry(key.clone())
+                .or_default()
+                .extend(ghosts);
         }
     }
 
@@ -207,7 +245,7 @@ impl Ctx {
     pub fn index_world(&mut self, items: &[Item]) {
         let mut other = Self::default();
         other.index(items);
-        self.trait_fns.extend(other.trait_fns);
+        self.add_trait_fns(&other.trait_fns);
         for (name, shapes) in other.with_fns {
             let stuck = self.stuck.entry(name).or_default();
             for shape in shapes {
@@ -244,6 +282,18 @@ fn has_ghost_params(sig: &verus_syn::Signature) -> bool {
             .inputs
             .iter()
             .any(|arg| ghost_param(arg).is_some() || ghost_ref_param(arg).is_some())
+}
+
+/// Whether a parameter is a `Ghost<..>` or a `Tracked<..>`, or a reference
+/// to one, however it is bound.
+fn is_ghost_arg(arg: &verus_syn::FnArg) -> bool {
+    let FnArgKind::Typed(typed) = &arg.kind else {
+        return false;
+    };
+    match &*typed.ty {
+        Type::Reference(reference) => is_ghost_type(&reference.elem),
+        other => is_ghost_type(other),
+    }
 }
 
 /// The result type `(A, .., Ghost<T>)`: the exec values, then one ghost

@@ -13,7 +13,7 @@
 use super::attr::{self, Kind};
 use super::body::Body;
 use super::source::{Edit, Source, apply, remove_list_items};
-use super::validate::{Shape, plain_rust};
+use super::validate::{Shape, ghost_use, plain_rust};
 use super::world::{
     Ctx, Refs, ghost_param, ghost_ref_param, ghost_result_tuple, is_ghost_type, type_name,
     wrapper_of,
@@ -29,6 +29,10 @@ use verus_syn::{
 /// tool.
 pub const TRAIT_WITH: &str =
     "a trait method with ghost parameters or a ghost result: Verus refuses `with` on trait methods";
+
+/// Why a function with ghost parameters that a staying caller passes stays.
+const UNPLACED: &str =
+    "ghost parameters, and a caller that stays in `verus!` (or elsewhere) passes them";
 
 /// Why an item stays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -591,16 +595,23 @@ impl<'a> Converter<'a> {
             return Err((TRAIT_WITH.into(), Kept::Upstream));
         }
         if (!ghost_params.is_empty() || result_tuple.is_some())
+            && self
+                .ctx
+                .trait_fns
+                .contains_key(&(sig.ident.to_string(), sig.inputs.len()))
+        {
+            return unhandled(
+                "its name and parameter count are also a trait method's with ghost parts: a call by name cannot tell them apart",
+            );
+        }
+        // Whether a caller keeps this function: said below, after what the body
+        // itself keeps it for.
+        let unplaced = (!ghost_params.is_empty() || result_tuple.is_some())
             && (self.ctx.conflicts.contains(&sig.ident.to_string())
                 || self
                     .ctx
                     .shape_of(&sig.ident.to_string(), sig.inputs.len(), false)
-                    .is_none())
-        {
-            return unhandled(
-                "ghost parameters, and a caller that stays in `verus!` (or elsewhere) passes them",
-            );
-        }
+                    .is_none());
         let src = self.src;
         let range = &parts.item;
         let mut edits = Vec::new();
@@ -793,9 +804,14 @@ impl<'a> Converter<'a> {
             body.rewrite(parts.block);
         }
         if let Some(why) = body.blockers.first() {
-            return unhandled(why.clone());
+            return unhandled(match (unplaced, &body.trait_blocker) {
+                (false, _) => why.clone(),
+                (true, Some(why)) => why.clone(),
+                (true, None) => UNPLACED.into(),
+            });
         }
         edits.extend(body.edits);
+        let ghost_values = body.ghost_names;
         let wrote_loops = body.loops;
 
         // The attributes the function now carries.
@@ -828,6 +844,14 @@ impl<'a> Converter<'a> {
                 Shape::Item
             },
         )?;
+        if let Some(name) = ghost_use(&text, &ghost_values) {
+            return unhandled(format!(
+                "`{name}`, a ghost value, used in exec code: a normal build would not have it"
+            ));
+        }
+        if unplaced {
+            return unhandled(UNPLACED);
+        }
         self.loops |= wrote_loops;
         Ok(text)
     }

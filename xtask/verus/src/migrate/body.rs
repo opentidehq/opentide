@@ -36,6 +36,18 @@ const GHOST_MACROS: [&str; 6] = [
     "assert_multisets_equal",
 ];
 
+/// A call that may be of a trait method with ghost parts.
+#[derive(Debug, Clone, Copy)]
+enum TraitCall {
+    /// It can be a call to a function outside the trait too.
+    Ambiguous,
+    /// A ghost argument is a plain expression, which a normal build may not
+    /// have.
+    Unmarked,
+    /// Every ghost argument says so: Verus syntax can write the call.
+    Verus,
+}
+
 /// Rewrites one body, collecting its edits.
 pub struct Body<'a> {
     src: &'a Source<'a>,
@@ -46,6 +58,8 @@ pub struct Body<'a> {
     pub edits: Vec<Edit>,
     /// Why the function cannot move, when it cannot.
     pub blockers: Vec<String>,
+    /// The first of them that a call to a trait method's name gave.
+    pub trait_blocker: Option<String>,
     /// Whether a loop attribute was written (the crate then needs
     /// `proc_macro_hygiene` under Verus).
     pub loops: bool,
@@ -81,6 +95,7 @@ impl<'a> Body<'a> {
             self_name,
             edits: Vec::new(),
             blockers: Vec::new(),
+            trait_blocker: None,
             loops: false,
             ghost_names: BTreeSet::new(),
             ghost_result: None,
@@ -162,33 +177,43 @@ impl<'a> Body<'a> {
         self.edits.push(Edit::insert(range.end, ")"));
     }
 
-    /// Whether `expr` calls a trait method with ghost parameters and passes
-    /// them: the method stays in `verus!`, where no `with` clause exists.
-    fn is_trait_call(&self, expr: &Expr) -> bool {
-        let (name, arity, args): (String, usize, Vec<&Expr>) = match expr {
-            Expr::MethodCall(node) => (
-                node.method.to_string(),
-                node.args.len() + 1,
-                node.args.iter().collect(),
-            ),
+    /// What a call that may be of a trait method with ghost parts is, when
+    /// `expr` is one: its name, and whether it can be written.
+    fn trait_call(&self, expr: &Expr) -> Option<(String, TraitCall)> {
+        let (name, args, method): (String, Vec<&Expr>, bool) = match expr {
+            Expr::MethodCall(node) => (node.method.to_string(), node.args.iter().collect(), true),
             Expr::Call(node) => {
                 let Expr::Path(path) = &*node.func else {
-                    return false;
+                    return None;
                 };
-                let Some(last) = path.path.segments.last() else {
-                    return false;
-                };
-                (
-                    last.ident.to_string(),
-                    node.args.len(),
-                    node.args.iter().collect(),
-                )
+                let last = path.path.segments.last()?;
+                (last.ident.to_string(), node.args.iter().collect(), false)
             }
-            _ => return false,
+            _ => return None,
         };
-        args.iter().any(|arg| Self::is_wrapper_call(arg))
-            && self.ctx.shape_of(&name, args.len(), true).is_none()
-            && self.ctx.trait_fns.contains(&(name, arity))
+        // A method call leaves the receiver out of its arguments.
+        let receiver = usize::from(method);
+        let ghosts = self
+            .ctx
+            .trait_fns
+            .get(&(name.clone(), args.len() + receiver))?;
+        let wrapped = |at: &usize| {
+            at.checked_sub(receiver)
+                .and_then(|at| args.get(at))
+                .is_none_or(|arg| Self::is_wrapper_call(arg))
+        };
+        let call = if self.ctx.shape_of(&name, args.len(), method).is_some()
+            || self.ctx.is_stuck(&name, args.len(), method)
+        {
+            TraitCall::Ambiguous
+        } else if ghosts.is_empty() {
+            return None;
+        } else if ghosts.iter().all(wrapped) {
+            TraitCall::Verus
+        } else {
+            TraitCall::Unmarked
+        };
+        Some((name, call))
     }
 
     /// Notes the closures with a contract among a call's arguments and writes
@@ -211,14 +236,33 @@ impl<'a> Body<'a> {
     }
 
     /// `|a| -> (k: T) ensures .. { .. }` is
-    /// `#[cfg_attr(verus_keep_ghost, verus_spec(k: T => ensures ..))] |a| { .. }`.
+    /// `#[cfg_attr(verus_keep_ghost, verus_spec(k => ensures ..))] |a| -> T { .. }`.
+    /// The result's type stays on the closure: a normal build, which does not
+    /// see the attribute, would otherwise infer one of its own.
     fn closure_contract(&mut self, node: &ExprClosure) {
-        let (Some(whole), Some(params), Some(body)) = (
-            self.src.range(node),
-            self.src.span(node.or2_token.span),
-            self.src.range(&*node.body),
-        ) else {
+        let (Some(whole), Some(body)) = (self.src.range(node), self.src.range(&*node.body)) else {
             self.block("a closure with no position");
+            return;
+        };
+        // Verus's attribute form names each parameter in a signature of its
+        // own, which only a name or a typed pattern can be.
+        if !node.inputs.iter().all(|input| {
+            matches!(
+                input.pat,
+                verus_syn::Pat::Ident(_) | verus_syn::Pat::Type(_)
+            )
+        }) {
+            self.block("a closure with a contract and a parameter pattern without a type");
+            return;
+        }
+        let ReturnType::Type(_, tracked, named, ty) = &node.output else {
+            self.block(
+                "a closure with a contract and no result type: write `-> T`, which Verus needs on the attribute form",
+            );
+            return;
+        };
+        let (Some(ty), None) = (self.src.range(&**ty), tracked) else {
+            self.block("a closure with a `tracked` result");
             return;
         };
         let clause_start = [
@@ -232,31 +276,34 @@ impl<'a> Body<'a> {
             self.block("a closure's contract with no position");
             return;
         };
-        // What the attribute names, and where the signature ends.
-        let (pattern, sig_end) = match &node.output {
-            ReturnType::Default => (None, params.end),
-            ReturnType::Type(_, tracked, named, ty) => {
-                let (Some(ty), None) = (self.src.range(&**ty), tracked) else {
-                    self.block("a closure with a `tracked` result");
+        // What the attribute names, the parentheses of a named result, and
+        // where the signature ends.
+        let (pattern, parens, sig_end) = match named {
+            Some(named) => {
+                let (paren, pat, _) = &**named;
+                let (Some(pat), Some(open), Some(close)) = (
+                    self.src.range(pat),
+                    self.src.span(paren.span.open()),
+                    self.src.span(paren.span.close()),
+                ) else {
+                    self.block("a closure's result with no position");
                     return;
                 };
-                match named {
-                    Some(named) => {
-                        let (paren, pat, _) = &**named;
-                        let (Some(pat), Some(close)) =
-                            (self.src.range(pat), self.src.span(paren.span.close()))
-                        else {
-                            self.block("a closure's result with no position");
-                            return;
-                        };
-                        (
-                            Some(format!("{}: {}", self.src.slice(&pat), self.src.slice(&ty))),
-                            close.end,
-                        )
-                    }
-                    None => (None, ty.end),
+                let around = [open.end..pat.start, pat.end..ty.start, ty.end..close.start];
+                if around
+                    .into_iter()
+                    .any(|range| self.src.text[range].contains('/'))
+                {
+                    self.block("a comment in a closure's named result");
+                    return;
                 }
+                (
+                    Some(self.src.slice(&pat).to_string()),
+                    Some(open.start..ty.start),
+                    close.end,
+                )
             }
+            None => (None, None, ty.end),
         };
         let text = self.src.text;
         if !text[sig_end..clause_start].trim().is_empty() {
@@ -286,13 +333,11 @@ impl<'a> Body<'a> {
         } else {
             format!("{attribute} ")
         };
-        // A named result moves into the attribute; an unnamed one stays.
-        let from = if pattern.is_some() {
-            params.end
-        } else {
-            sig_end
-        };
-        self.edits.push(Edit::replace(from..body.start, " "));
+        // A result's name moves into the attribute; its type stays.
+        if let Some(parens) = parens {
+            self.edits.push(Edit::replace(parens, ""));
+        }
+        self.edits.push(Edit::replace(ty.end..body.start, " "));
         self.edits.push(Edit::insert(start, attribute));
         self.inline_closures.insert((whole.start, whole.end));
         self.loops = true;
@@ -744,6 +789,13 @@ impl<'a> Body<'a> {
             .range(node)
             .map_or(0, |range| self.src.line_of(range.start));
         self.block(format!("{} (line {line})", why.into()));
+    }
+
+    fn block_trait_call(&mut self, node: &Expr, why: String) {
+        self.block_at(node, why);
+        if self.trait_blocker.is_none() {
+            self.trait_blocker = self.blockers.last().cloned();
+        }
     }
 
     fn block(&mut self, why: impl Into<String>) {
@@ -1252,7 +1304,7 @@ impl Body<'_> {
     }
 
     fn site_of(&mut self, expr: &Expr) -> Option<Site> {
-        if self.is_trait_call(expr) {
+        if self.trait_call(expr).is_some() {
             return None;
         }
         match expr {
@@ -1622,15 +1674,31 @@ impl<'ast> Visit<'ast> for Body<'_> {
     }
 
     fn visit_expr(&mut self, node: &'ast Expr) {
-        if self.is_trait_call(node) || (self.ghost_value && Self::is_wrapper_call(node)) {
-            if self.has_site_inside(node) {
-                self.block_at(
-                    node,
-                    "a call with ghost arguments inside an expression with ghost parts",
-                );
+        match self.trait_call(node) {
+            Some((name, TraitCall::Ambiguous)) => self.block_trait_call(
+                node,
+                format!(
+                    "a call to `{name}`, which a trait method and another function with ghost parts both are: a call by name cannot tell them apart"
+                ),
+            ),
+            Some((name, TraitCall::Unmarked)) => self.block_trait_call(
+                node,
+                format!(
+                    "a call to `{name}`, a trait method with ghost parameters, that passes one without `Ghost(..)` or `Tracked(..)`"
+                ),
+            ),
+            found => {
+                if found.is_some() || (self.ghost_value && Self::is_wrapper_call(node)) {
+                    if self.has_site_inside(node) {
+                        self.block_at(
+                            node,
+                            "a call with ghost arguments inside an expression with ghost parts",
+                        );
+                    }
+                    self.exec_expr(node);
+                    return;
+                }
             }
-            self.exec_expr(node);
-            return;
         }
         self.closure_args(node);
         match node {
