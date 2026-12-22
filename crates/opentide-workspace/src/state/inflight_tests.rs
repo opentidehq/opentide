@@ -57,7 +57,7 @@ fn pr(number: u64) -> Change {
 #[test]
 fn every_valid_fixture_loads_and_renders_back_byte_for_byte() {
     let valid = fixtures("valid");
-    assert_eq!(valid.len(), 2);
+    assert_eq!(valid.len(), 3);
     for (name, text) in valid {
         let fs = MemoryFs::new();
         put(&fs, &name, &text);
@@ -134,7 +134,7 @@ fn expected(name: &str) -> (&'static str, &'static str) {
 #[test]
 fn every_invalid_fixture_fails_with_its_code_and_names_the_file() {
     let invalid = fixtures("invalid");
-    assert_eq!(invalid.len(), 16);
+    assert_eq!(invalid.len(), 17);
     for (name, text) in invalid {
         let (file, code) = expected(&name);
         let fs = MemoryFs::new();
