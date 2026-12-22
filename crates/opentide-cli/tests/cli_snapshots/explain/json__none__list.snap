@@ -1473,8 +1473,16 @@ exit: 0
       "meaning": "A HarfangLab tenant still holds a Sigma rule under the uuid of a YARA rule that opentide deploys there: a change of kind left the old rule live."
     },
     {
+      "code": "harfanglab_rule_name_duplicate",
+      "meaning": "Two HarfangLab rules of one kind share a `name`."
+    },
+    {
       "code": "harfanglab_sigma_empty",
-      "meaning": "A HarfangLab Sigma block's logsource.service is the empty string, which names no event log."
+      "meaning": "A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out."
+    },
+    {
+      "code": "harfanglab_sigma_group_mixed",
+      "meaning": "A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does."
     },
     {
       "code": "harfanglab_sigma_name",
@@ -1498,7 +1506,7 @@ exit: 0
     },
     {
       "code": "harfanglab_yara_os",
-      "meaning": "A decomposed HarfangLab YARA meta.os list is empty or names a system twice."
+      "meaning": "A decomposed HarfangLab YARA meta.os value is not Windows, MacOS or Linux (spelled so; several systems are a list, not one comma-joined string), or the list is empty or names a system twice."
     },
     {
       "code": "harfanglab_yara_rule_name",
@@ -2941,13 +2949,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "732 diagnostic codes",
+  "message": "734 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 732
+    "codes": 734
   }
 }
 
