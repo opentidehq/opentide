@@ -1010,6 +1010,7 @@ system = "elastic"
             "event.category:\"process\" AND event.type:\"connection\"",
             "event.category:(process OR file) AND event.type:connection",
             "event.category:process AND event.type:(start OR connection)",
+            "event.category:process AND event.type:(+connection)",
             "(event.category:process) AND (event.type:start OR event.type:connection)",
             "(event.category:process AND host.name:a) AND event.type:connection",
             "event.category:process AND host.name:a AND (event.type:connection AND NOT host.id:b)",
@@ -1047,6 +1048,7 @@ system = "elastic"
             "event.category:process AND NOT event.type:connection",
             "event.category:process AND -event.type:connection",
             "event.category:process AND event.type:(NOT connection)",
+            "event.category:process AND event.type:(-connection)",
             "event.category:process AND event.type:conn*",
             "event.category:process AND event.type:[a TO z]",
             // Not an ECS event type.

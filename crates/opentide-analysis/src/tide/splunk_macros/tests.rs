@@ -194,3 +194,27 @@ fn an_expansion_that_breaks_the_search_is_reported_once_at_the_call() {
     assert_eq!(found[0].code, "splunk_macro_expansion");
     assert_eq!(found[0].span, 0..7);
 }
+
+/// An error next to two expansions, inside neither, is at the call just
+/// before it.
+#[test]
+fn an_error_after_two_expansions_is_at_the_nearest_call_before_it() {
+    let text = "index=a x=1 y=2 | | stats count";
+    let at = engine_errors(text)[0].1;
+    assert!(at > 15, "the error is past both pieces: {at}");
+    let piece = |range: Range<usize>, call: Range<usize>, name: &str| Piece {
+        range,
+        call,
+        chain: vec![name.to_owned()],
+    };
+    let expanded = Expanded {
+        text: text.to_owned(),
+        pieces: vec![piece(8..11, 8..11, "x"), piece(12..15, 12..15, "y")],
+        findings: Vec::new(),
+    };
+    let ws = workspace(Vec::new());
+    let mut found = Vec::new();
+    expansion_findings(&expanded, &ws.tenants[0], &[], &mut found);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].span, 12..15);
+}

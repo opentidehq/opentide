@@ -94,6 +94,20 @@ exclude_globs = [
 # it. Its body replaced by `Ok(String::new())` or `Ok("xyzzy")` fails `node --test`'s
 # `test/backtest.test.mjs` ("a rule is YAML text or an object", "a rule given as an object, ...
 # give the same result"), which CI's `node` job runs (#3879).
+#
+# Four comparisons are equivalent and pinned by file and line (#4255):
+# - `stage` (opentide-spl, cim.rs:314), `s < r.end && r.start < e` -> `<=` (either side): a field
+#   token is a run of name characters and a data model reference is one or two such runs, so a
+#   token that touches a reference without overlapping it would be one run with it. No token
+#   starts where a reference ends or ends where one starts. A quoted reference (`datamodel="X"`)
+#   sits between quotes, whose text field tokens skip.
+# - `within` (opentide-s1ql, check.rs:1145), `> BOUNDED_MAX` -> `>=`: at exactly 48 bytes
+#   `bounded_osa` and `strsim::osa_distance` measure the same distance; the bound only says which
+#   one runs (the stack table holds 48 + 1 columns).
+# - `Schema::report` (opentide-cql, cps.rs:462), `> MAX_LISTED` -> `>=`: at exactly 8 names the
+#   set and the list answer the same membership; output-only, a performance guard.
+# - `der_element` (opentide-connectors, tls.rs:277), `(length << 8) | byte` -> `^`: the shifted
+#   length's low byte is zero, so or and exclusive or add the byte alike.
 exclude_re = [
     "replace prefix_of -> ",
     "in prefix_of$",
@@ -105,4 +119,8 @@ exclude_re = [
     "opentide-analysis/src/backtest/kql\\.rs:\\d+:\\d+: delete match arm K::SUBQUERY \\| K::TOSCALAR_EXPR \\| K::MATERIALIZE_EXPRESSION in shape_of$",
     "^bindings/node/src/backtest\\.rs:\\d+:\\d+: replace stringify -> ",
     "opentide-compile/src/backtest/schedule/cron\\.rs:\\d+:\\d+: replace [-+] with [-+*/] in days_around$",
+    "opentide-spl/src/cim\\.rs:314:\\d+: replace < with <= in stage$",
+    "opentide-s1ql/src/check\\.rs:1145:\\d+: replace > with >= in within$",
+    "opentide-cql/src/cps\\.rs:462:\\d+: replace > with >= in Schema<'s>::report$",
+    "opentide-connectors/src/tls\\.rs:277:\\d+: replace \\| with \\^ in der_element$",
 ]

@@ -1,0 +1,40 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "sentinel",
+      "profile": "file"
+    },
+    "text": "let base = SigninLogs | project UserPrincipalName; base | join kind=inner AuditLogs on $left.UserPrincipalName == $right.Identity | project UserPrincipalName",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:3 keyword",
+      "0:4-0:8 variable",
+      "0:9-0:10 operator",
+      "0:11-0:21 type",
+      "0:22-0:23 operator.pipe",
+      "0:24-0:31 keyword",
+      "0:32-0:49 property",
+      "0:49-0:50 punctuation.delimiter",
+      "0:51-0:55 type",
+      "0:56-0:57 operator.pipe",
+      "0:58-0:62 keyword",
+      "0:63-0:67 keyword",
+      "0:67-0:68 operator",
+      "0:68-0:73 keyword",
+      "0:74-0:83 type",
+      "0:84-0:86 keyword",
+      "0:87-0:92 variable",
+      "0:93-0:110 property",
+      "0:111-0:113 operator",
+      "0:114-0:120 variable",
+      "0:121-0:129 property",
+      "0:130-0:131 operator.pipe",
+      "0:132-0:139 keyword",
+      "0:140-0:157 property"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
