@@ -1418,14 +1418,24 @@ pub trait Deployer: Send + Sync {
     ) -> BoxFuture<'a, Result<DeployOutcome, DeployError>>;
 
     /// Deletes a pull request's staging copy, *request*, once the platform
-    /// has made the ownership check (`opentide deploy retire-staging`,
-    /// deployment-state "The ownership check"): the rule read by its id
-    /// carries the marker of the rule it was deployed for, unless
-    /// [`StagedDelete::marker_required`] is off (a `displaced` id, whose shard
-    /// proved it), and passes the platform's other checks (not
+    /// has made the remote half of the ownership check (`opentide deploy
+    /// retire-staging`, deployment-state "The ownership check"): the rule
+    /// read by its id carries the marker of the rule it was deployed for,
+    /// unless *request* is a `displaced` id ([`StagedDelete::displaced`],
+    /// whose shard proved it), and passes the platform's other checks (not
     /// vendor-managed, of the kind it was deployed as). A rule the read does
     /// not find counts as deleted ([`Retired::Gone`]); one that fails a check
     /// is left ([`Retired::Left`]).
+    ///
+    /// **The caller makes the rest of the check first**, and calls this only
+    /// for an id it passed: no shard, no other record's binding and no
+    /// `displaced` or `duplicates` entry binds it, and the `RELEASE`-tenant
+    /// guard does not protect it (`opentide_workspace::state::retire`).
+    /// [`Retired::Deleted`] proves only that the rule carried the marker:
+    /// production's own copy carries it too, once production adopted it.
+    /// The caller also begins each tenant ([`Deployer::begin`]) before its
+    /// first retirement, so a platform that lists the tenant once a run
+    /// lists it afresh.
     ///
     /// By default the platform cannot make the check: [`Retired::Unavailable`],
     /// so nothing is deleted and the caller keeps the entry for a later run
@@ -1448,21 +1458,19 @@ pub trait Deployer: Send + Sync {
 }
 
 /// A pull request's staging copy that `opentide deploy retire-staging`
-/// deletes ([`Deployer::retire_staged`]).
+/// deletes ([`Deployer::retire_staged`]). Its fields are read through its
+/// accessors: whether the marker is required is set only by the
+/// constructor that names a `displaced` id.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct StagedDelete {
-    /// The platform's id of the copy (a derived platform's address).
-    pub id: String,
-    /// The UUID of the rule it was deployed for: the marker it must carry.
-    pub uuid: String,
-    /// Whether the copy must carry the marker: every id but a `displaced`
-    /// one, which the shard it came from proved this rule's.
-    pub marker_required: bool,
+    id: String,
+    uuid: String,
+    marker_required: bool,
 }
 
 impl StagedDelete {
-    /// The copy *id* of the rule *uuid*, which must carry its marker.
+    /// The copy *id* of the rule *uuid*, which must carry its marker: a
+    /// binding or a `duplicates` entry.
     pub fn new(id: impl Into<String>, uuid: impl Into<String>) -> Self {
         Self {
             id: id.into(),
@@ -1471,11 +1479,34 @@ impl StagedDelete {
         }
     }
 
-    /// The same copy, deleted without the marker check (a `displaced` id).
+    /// The copy *id* of the rule *uuid* that the record lists under
+    /// `displaced`, deleted without the marker check: the shard it came from
+    /// proved it this rule's. For that id only, which the caller vouches
+    /// for; never for a binding or a `duplicates` entry.
+    pub fn displaced(id: impl Into<String>, uuid: impl Into<String>) -> Self {
+        Self {
+            marker_required: false,
+            ..Self::new(id, uuid)
+        }
+    }
+
+    /// The platform's id of the copy (a derived platform's address).
     #[must_use]
-    pub fn unmarked(mut self) -> Self {
-        self.marker_required = false;
-        self
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The UUID of the rule it was deployed for: the marker it must carry.
+    #[must_use]
+    pub fn uuid(&self) -> &str {
+        &self.uuid
+    }
+
+    /// Whether the copy must carry the marker: every id but a `displaced`
+    /// one.
+    #[must_use]
+    pub fn marker_required(&self) -> bool {
+        self.marker_required
     }
 }
 

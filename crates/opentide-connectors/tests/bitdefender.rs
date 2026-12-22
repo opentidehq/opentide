@@ -1524,7 +1524,7 @@ fn a_listing_that_fails_fails_the_rule_and_writes_nothing() {
 
     let unreadable = Run::new();
     unreadable.script(|body| {
-        answer(200, &json!({"jsonrpc": "2.0", "id": body["id"], "result": {"items": [{"id": HELD_ID, "name": "No tags"}], "pagesCount": 1}}))
+        answer(200, &json!({"jsonrpc": "2.0", "id": body["id"], "result": {"items": [{"id": HELD_ID, "name": "No tags"}], "pagesCount": 1, "total": 1}}))
     });
     let failed = unreadable
         .send(
@@ -1934,7 +1934,7 @@ fn a_lost_rule_adopted_on_a_name_conflict_is_not_said_recreated() {
         answer(
             200,
             &json!({"jsonrpc": "2.0", "id": body["id"], "result": {
-                "items": [], "pagesCount": 1,
+                "items": [], "pagesCount": 1, "total": 0,
             }}),
         )
     });
@@ -1974,7 +1974,7 @@ fn a_recorded_rule_gone_with_none_or_several_marked() {
             200,
             &json!({"jsonrpc": "2.0", "id": body["id"], "result": {
                 "items": [{"id": GONE, "name": "x", "tags": [format!("opentide:{UUID}")]}],
-                "pagesCount": 1,
+                "pagesCount": 1, "total": 1,
             }}),
         )
     });
@@ -2131,7 +2131,7 @@ fn retire_deletes_a_displaced_copy_without_the_marker_check() {
     let run = Run::new();
     run.hold(HELD_ID, "displaced", &[]);
     let platform = bitdefender::Bitdefender::default();
-    let request = StagedDelete::new(HELD_ID, UUID).unmarked();
+    let request = StagedDelete::displaced(HELD_ID, UUID);
     assert_eq!(
         run.retire_bitdefender(&platform, &request).unwrap(),
         Retired::Deleted
@@ -2177,11 +2177,177 @@ fn retire_fails_a_copy_it_cannot_check_or_delete() {
     run.hold(HELD_ID, "displaced", &[]);
     run.script(|body| answer(200, &error(&body["id"], -32000, "Server error", None)));
     let refused = run
-        .retire_bitdefender(&platform, &StagedDelete::new(HELD_ID, UUID).unmarked())
+        .retire_bitdefender(&platform, &StagedDelete::displaced(HELD_ID, UUID))
         .unwrap_err();
     assert_eq!(refused.failure.code, bitdefender::REQUEST_FAILED);
     assert_eq!(refused.scope, DeployScope::Rule);
     assert_eq!(run.methods(), ["deleteCustomRule"]);
+}
+
+/// A copy retired, deleted or gone, leaves the run's listing: a later
+/// adoption of the rule on the same connection creates it, never adopting
+/// the copy retirement removed. Both paths: a marked copy, and a
+/// `displaced` one deleted after the tenant was listed.
+#[test]
+fn a_retired_copy_is_never_adopted_later_in_the_run() {
+    use opentide_connectors::connector::Operation;
+    // A marked copy.
+    let run = Run::new();
+    run.hold(HELD_ID, "staged", &[marker(UUID)]);
+    let platform = bitdefender::Bitdefender::default();
+    let retired = run.retire_bitdefender(&platform, &StagedDelete::new(HELD_ID, UUID));
+    assert_eq!(retired.unwrap(), Retired::Deleted);
+    let outcome = run.send(&platform, &adoption(Operation::Create)).unwrap();
+    assert_eq!(
+        run.methods(),
+        ["getCustomRulesList", "deleteCustomRule", "createCustomRule"]
+    );
+    assert_eq!(outcome.remote_id.as_deref(), Some(FIRST_ID));
+
+    // A `displaced` copy that carries the marker, retired once the tenant
+    // was listed for another copy.
+    let run = Run::new();
+    run.hold(HELD_ID, "displaced", &[marker(UUID)]);
+    run.hold(TWIN_ID, "another staged", &[marker(OTHER_UUID)]);
+    let platform = bitdefender::Bitdefender::default();
+    let twin = run.retire_bitdefender(&platform, &StagedDelete::new(TWIN_ID, OTHER_UUID));
+    assert_eq!(twin.unwrap(), Retired::Deleted);
+    let held = run.retire_bitdefender(&platform, &StagedDelete::displaced(HELD_ID, UUID));
+    assert_eq!(held.unwrap(), Retired::Deleted);
+    run.send(&platform, &adoption(Operation::Create)).unwrap();
+    assert_eq!(
+        run.methods(),
+        [
+            "getCustomRulesList",
+            "deleteCustomRule",
+            "deleteCustomRule",
+            "createCustomRule"
+        ]
+    );
+
+    // Already gone (`-32002`): forgotten all the same.
+    let run = Run::new();
+    run.hold(HELD_ID, "staged", &[marker(UUID)]);
+    run.hold(TWIN_ID, "another staged", &[marker(OTHER_UUID)]);
+    let platform = bitdefender::Bitdefender::default();
+    let twin = run.retire_bitdefender(&platform, &StagedDelete::new(TWIN_ID, OTHER_UUID));
+    assert_eq!(twin.unwrap(), Retired::Deleted);
+    run.script(|body| answer(200, &error(&body["id"], -32002, "Resource not found", None)));
+    let gone = run.retire_bitdefender(&platform, &StagedDelete::new(HELD_ID, UUID));
+    assert_eq!(gone.unwrap(), Retired::Gone);
+    run.send(&platform, &adoption(Operation::Create)).unwrap();
+    assert_eq!(
+        run.methods(),
+        [
+            "getCustomRulesList",
+            "deleteCustomRule",
+            "deleteCustomRule",
+            "createCustomRule"
+        ]
+    );
+}
+
+/// A delete the tenant refuses for its key (`-32001`, HTTP 401) is the
+/// tenant's failure, never a copy gone.
+#[test]
+fn retire_fails_the_tenant_that_refuses_the_delete() {
+    let refusals: Vec<Scripted> = vec![
+        Box::new(|body: &Value| {
+            answer(
+                200,
+                &error(&body["id"], -32001, "API Key is not allowed", None),
+            )
+        }),
+        Box::new(|_: &Value| ResponseTemplate::new(401)),
+    ];
+    for refusal in refusals {
+        let run = Run::new();
+        run.hold(HELD_ID, "displaced", &[]);
+        run.state().script.push_back(refusal);
+        let platform = bitdefender::Bitdefender::default();
+        let failed = run
+            .retire_bitdefender(&platform, &StagedDelete::displaced(HELD_ID, UUID))
+            .unwrap_err();
+        assert_eq!(failed.failure.code, bitdefender::TENANT_UNAUTHORIZED);
+        assert_eq!(failed.scope, DeployScope::Tenant);
+        assert!(run.state().rules.contains_key(HELD_ID));
+    }
+}
+
+/// A listing that cannot show the copy is a lookup failure, with nothing
+/// deleted: one answered `-32002`, and one shorter than the total the
+/// console reports.
+#[test]
+fn retire_never_reads_an_incomplete_listing_as_no_copy() {
+    let listings: Vec<Scripted> = vec![
+        Box::new(|body: &Value| {
+            answer(200, &error(&body["id"], -32002, "Resource not found", None))
+        }),
+        Box::new(|body: &Value| {
+            answer(
+                200,
+                &json!({"jsonrpc": "2.0", "id": body["id"], "result": {
+                    "items": [], "page": 1, "pagesCount": 1, "perPage": 100, "total": 1,
+                }}),
+            )
+        }),
+    ];
+    for listing in listings {
+        let run = Run::new();
+        run.hold(HELD_ID, "staged", &[marker(UUID)]);
+        run.state().script.push_back(listing);
+        let platform = bitdefender::Bitdefender::default();
+        let failed = run
+            .retire_bitdefender(&platform, &StagedDelete::new(HELD_ID, UUID))
+            .unwrap_err();
+        assert_eq!(failed.failure.code, bitdefender::RULE_LOOKUP_FAILED);
+        assert_eq!(run.methods(), ["getCustomRulesList"]);
+        assert!(run.state().rules.contains_key(HELD_ID));
+    }
+}
+
+/// A copy with no tags carries no marker: left. An id that is not a
+/// GravityZone rule id is left with nothing sent; one padded with spaces
+/// is read trimmed.
+#[test]
+fn retire_leaves_an_untagged_copy_and_an_id_it_cannot_name() {
+    let run = Run::new();
+    run.hold(HELD_ID, "untagged", &[]);
+    let platform = bitdefender::Bitdefender::default();
+    let left = run.retire_bitdefender(&platform, &StagedDelete::new(HELD_ID, UUID));
+    assert!(matches!(left, Ok(Retired::Left(_))), "{left:?}");
+    assert_eq!(run.methods(), ["getCustomRulesList"]);
+
+    for id in [
+        "",
+        "not-a-rule",
+        "6372b7a3897aaa77ee02165",
+        "6372b7a3897aaa77ee0216500",
+        "6372B7A3897AAA77EE021650",
+        "6372b7a3897aaa77ee02165g",
+    ] {
+        let run = Run::new();
+        let platform = bitdefender::Bitdefender::default();
+        for request in [
+            StagedDelete::new(id, UUID),
+            StagedDelete::displaced(id, UUID),
+        ] {
+            let left = run.retire_bitdefender(&platform, &request);
+            assert!(matches!(left, Ok(Retired::Left(_))), "{id:?}: {left:?}");
+        }
+        assert!(run.methods().is_empty(), "{id:?}");
+    }
+
+    let run = Run::new();
+    run.hold(HELD_ID, "staged", &[marker(UUID)]);
+    let platform = bitdefender::Bitdefender::default();
+    let padded = format!(" {HELD_ID}\n");
+    let retired = run.retire_bitdefender(&platform, &StagedDelete::new(padded, UUID));
+    assert_eq!(retired.unwrap(), Retired::Deleted);
+    assert_eq!(
+        run.state().calls[1]["params"],
+        json!({"ruleId": HELD_ID, "type": 1})
+    );
 }
 
 /// A platform whose connector cannot yet make the ownership check sends
@@ -2209,7 +2375,7 @@ fn a_platform_without_the_check_leaves_the_copy_and_sends_nothing() {
     run.hold(HELD_ID, "staged", &[marker(UUID)]);
     for request in [
         StagedDelete::new(HELD_ID, UUID),
-        StagedDelete::new(HELD_ID, UUID).unmarked(),
+        StagedDelete::displaced(HELD_ID, UUID),
     ] {
         assert_eq!(
             run.retire(&NoCheck, &request).unwrap(),
