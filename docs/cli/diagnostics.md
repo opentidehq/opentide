@@ -369,12 +369,15 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_value_type`](#graylog_value_type) | A query compares a Graylog field with a value of the wrong type. |
 | [`graylog_version_unsupported`](#graylog_version_unsupported) | A Graylog tenant runs a version opentide does not deploy to. |
 | [`graylog_version_vulnerable`](#graylog_version_vulnerable) | A Graylog tenant runs a version affected by the access-token revocation flaw. |
+| [`harfanglab_block_not_stable`](#harfanglab_block_not_stable) | A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts. |
 | [`harfanglab_rule_kind`](#harfanglab_rule_kind) | A HarfangLab block sets both sigma and yara; a block is one kind. |
+| [`harfanglab_write_unconfirmed`](#harfanglab_write_unconfirmed) | `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files. |
 | [`harfanglab_yara_context`](#harfanglab_yara_context) | A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses. |
 | [`harfanglab_yara_form`](#harfanglab_yara_form) | A HarfangLab yara object sets signature together with decomposed keys (meta, strings, condition or imports). |
 | [`harfanglab_yara_import`](#harfanglab_yara_import) | A decomposed HarfangLab YARA imports entry is not a module the YARA language knows. |
 | [`harfanglab_yara_rule_name`](#harfanglab_yara_rule_name) | The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore. |
 | [`harfanglab_yara_section_header`](#harfanglab_yara_section_header) | A decomposed HarfangLab YARA fragment contains a strings:, condition: or rule header, which deploy writes itself. |
+| [`harfanglab_yara_unreadable`](#harfanglab_yara_unreadable) | `opentide doctor --live` found that a HarfangLab tenant's API token may not read YARA files. |
 | [`internal`](#internal) | opentide stopped on an exception it did not handle: a bug in opentide, not in your input. |
 | [`interrupted`](#interrupted) | The command was stopped before it finished: an `opentide serve` client cancelled the run. |
 | [`invalid_cve`](#invalid_cve) | A threat lists CVE identifiers Vulnerability-Lookup does not know. |
@@ -545,7 +548,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sigma_invalid_cidr`](#sigma_invalid_cidr) | A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block. |
 | [`sigma_invalid_regex`](#sigma_invalid_regex) | A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning). |
 | [`sigma_missing_attribute`](#sigma_missing_attribute) | A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource`, `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory. |
-| [`sigma_modifier_combination`](#sigma_modifier_combination) | A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, or two value-type modifiers that conflict. |
+| [`sigma_modifier_combination`](#sigma_modifier_combination) | A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`). |
 | [`sigma_modifier_unsupported`](#sigma_modifier_unsupported) | A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers): an error, since the tenant refuses the rule. |
 | [`sigma_parse_error`](#sigma_parse_error) | The Sigma file does not parse: broken YAML (a tab in indentation, an unclosed quote or bracket, a mis-indented line) or a condition with a syntax error; only the first is reported. |
 | [`sigma_pattern_matches_none`](#sigma_pattern_matches_none) | A Sigma condition's `1 of` or `all of` pattern matches no search identifier of the detection. |
@@ -7078,6 +7081,32 @@ graylog_version_vulnerable: Graylog 6.3.5 does not revoke access tokens reliably
 
 Upgrade the server to 6.3.12, 7.0.16, 7.1.12 or later.
 
+## harfanglab_block_not_stable
+
+A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts.
+
+Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `harfanglab` block (harfanglab-1.0), at `configurations.harfanglab.action`. HarfangLab blocks or quarantines only with a stable rule; a rule deployed as testing or experimental never does. The warning fires when `action` is `Alert & Block` or `Alert, Block & Quarantine` and `maturity` is anything but `Stable`, including the default `Experimental` when the key is left out. Any other `action` deploys as an alert and earns no warning. It is an advisory: the rule validates and deploys.
+
+### Example
+
+```yaml
+configurations:
+  harfanglab:
+    action: Alert & Block
+    # maturity is left out: it defaults to Experimental
+```
+
+### How to fix
+
+Set `maturity: Stable` when the rule should block or quarantine, or set `action: Alert` when it should only alert. Then run `opentide lint --check queries` again.
+
+```yaml
+configurations:
+  harfanglab:
+    action: Alert & Block
+    maturity: Stable
+```
+
 ## harfanglab_rule_kind
 
 A HarfangLab block sets both sigma and yara; a block is one kind.
@@ -7093,6 +7122,22 @@ opentide validate
 ### How to fix
 
 Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_write_unconfirmed
+
+`opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files.
+
+Severity: warning. Reported by `opentide doctor --live` (its `tenant_setup` check) after the tenant's `connectivity` passed. The check never writes: it sends `OPTIONS` to the Sigma rules endpoint (`/api/data/threat_intelligence/SigmaRule/`) and to the YARA files endpoint (`/api/data/threat_intelligence/YaraFile/`), and reads the `actions` the answer lists. A `POST` action there confirms the token may create rules of that kind. An answer without it (no `actions`, or an answer that is not JSON) confirms nothing and denies nothing, so it is a warning, not a failure: `opentide deploy` is what finds out, and a token that may not write is refused there with HTTP 403. Another status (`403`, `404`, `405`, `429`) is named as such (`OPTIONS answered HTTP 405`) and is a warning too. A server error (`5xx`) or a refused token (`401`) is not this warning: it fails `tenant_setup`, which says the tenant setup could not be checked.
+
+### Example
+
+```text illustrative
+harfanglab_write_unconfirmed: the API token's permission to write YARA files is not confirmed: the tenant's OPTIONS answer (HTTP 200) lists no POST action
+```
+
+### How to fix
+
+Give the API token's user a role that may create, update and delete Sigma rules and YARA files in the HarfangLab console, then run `opentide doctor --live` again. A tenant whose answer never lists its actions keeps this warning: confirm the role in the console, then deploy.
 
 ## harfanglab_yara_context
 
@@ -7189,6 +7234,22 @@ opentide validate
 ### How to fix
 
 Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_yara_unreadable
+
+`opentide doctor --live` found that a HarfangLab tenant's API token may not read YARA files.
+
+Severity: warning. Reported by `opentide doctor --live` (its `tenant_setup` check) after the tenant's `connectivity` passed, which reads the Sigma rules. The check reads one YARA file (`GET /api/data/threat_intelligence/YaraFile/?limit=1`) and never writes. A refusal (HTTP `401` or `403`) is this warning, not a failure, since a workspace may deploy Sigma rules alone; `opentide deploy` of a YARA rule with the token is refused. Another error status fails `tenant_setup`. The token's write permission on YARA files is then not checked (`harfanglab_write_unconfirmed`).
+
+### Example
+
+```text illustrative
+harfanglab_yara_unreadable: the API token may not read YARA files (HTTP 403): a deploy of YARA rules with it would be refused
+```
+
+### How to fix
+
+For a workspace with YARA rules, give the API token's user a role that may read, create, update and delete YARA files in the HarfangLab console, then run `opentide doctor --live` again. A workspace with Sigma rules alone may leave the warning.
 
 ## internal
 
@@ -10269,7 +10330,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## sigma_modifier_combination
 
-A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, or two value-type modifiers that conflict.
+A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`).
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 

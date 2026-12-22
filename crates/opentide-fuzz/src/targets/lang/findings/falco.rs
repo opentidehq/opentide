@@ -18,10 +18,12 @@
 //!   ([`BARE_ITEM`]) and under one that holds spaces ([`ITEM`]), a syntax error
 //!   if it is written without its quotes.
 //! - `order`: under two block lists that name each other, the condition's first
-//!   and [`OTHER`], whose name sorts before any word, the expansion leaves
-//!   [`OTHER`] (#4294): each list is read in block order, and an item names a
-//!   list only when that list is loaded before it. Read in name order, the
-//!   second would give the first's name back.
+//!   and [`OTHER`], whose name sorts before any word and which holds
+//!   [`BARE_ITEM`] too, the expansion leaves [`OTHER`] and the item (#4294).
+//!   Each list is read in block order, and an item names a list only when that
+//!   list is loaded before it: read in name order, the second would give the
+//!   first's name back. And a word is written without quotes: [`OTHER`] written
+//!   in quotes would not be expanded after the first, and the item not there.
 
 use opentide_analysis::HighlightToken;
 use opentide_falco::expr::Expr;
@@ -54,16 +56,30 @@ pub fn exercise(text: &str, tokens: &[HighlightToken]) {
     let Some(name) = bare_list_name(text) else {
         return;
     };
-    let other = (OTHER.to_owned(), vec![name.clone()]);
-    for (check, item, second) in [
-        ("falco_expansion", ITEM, None),
-        ("falco_expansion", BARE_ITEM, None),
-        ("falco_order", OTHER, Some(other)),
+    let list = |name: &str, items: &[&str]| -> (String, Vec<String>) {
+        (
+            name.to_owned(),
+            items.iter().map(|&item| item.to_owned()).collect(),
+        )
+    };
+    for (check, items, lists) in [
+        ("falco_expansion", vec![ITEM], vec![list(&name, &[ITEM])]),
+        (
+            "falco_expansion",
+            vec![BARE_ITEM],
+            vec![list(&name, &[BARE_ITEM])],
+        ),
+        (
+            "falco_order",
+            vec![OTHER, BARE_ITEM],
+            vec![list(&name, &[OTHER]), list(OTHER, &[&name, BARE_ITEM])],
+        ),
     ] {
-        let mut lists = vec![(name.clone(), vec![item.to_owned()])];
-        lists.extend(second);
         let answer = opentide_falco::debug_expansion(text, &lists);
-        if let Some(fault) = expansion_fault(&name, item, answer.as_ref()) {
+        if let Some(fault) = items
+            .iter()
+            .find_map(|item| expansion_fault(&name, item, answer.as_ref()))
+        {
             known::fail(
                 check,
                 &format!(
@@ -372,10 +388,25 @@ mod tests {
     #[test]
     fn lists_that_name_each_other_expand_in_block_order() {
         let text = "proc.name in (shells) and evt.type = open";
-        let list = |name: &str, item: &str| (name.to_owned(), vec![item.to_owned()]);
-        let (first, second) = (list("shells", OTHER), list(OTHER, "shells"));
+        let list = |name: &str, items: &[&str]| -> (String, Vec<String>) {
+            (
+                name.to_owned(),
+                items.iter().map(|&item| item.to_owned()).collect(),
+            )
+        };
+        let first = list("shells", &[OTHER]);
+        let second = list(OTHER, &["shells", BARE_ITEM]);
         let answer = opentide_falco::debug_expansion(text, &[first.clone(), second.clone()]);
-        assert_eq!(expansion_fault("shells", OTHER, answer.as_ref()), None);
+        for item in [OTHER, BARE_ITEM] {
+            assert_eq!(expansion_fault("shells", item, answer.as_ref()), None);
+        }
+        // The first list's item written in quotes: the second is not expanded.
+        let quoted = opentide_falco::debug_lower(
+            &format!("proc.name in (\"{OTHER}\") and evt.type = open"),
+            true,
+        )
+        .map_err(|(message, _)| message);
+        assert!(expansion_fault("shells", BARE_ITEM, Some(&(None, quoted))).is_some());
         // The other order gives the name back.
         let answer = opentide_falco::debug_expansion(text, &[second, first]);
         let fault = expansion_fault("shells", OTHER, answer.as_ref());
