@@ -1,0 +1,27 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "CASE([)",
+    "diagnostics": [
+      {
+        "code": "spl_parse_error",
+        "severity": "error",
+        "range": "0:5-0:6",
+        "message": "SPL syntax error: '[' is never closed"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 function.builtin",
+      "0:4-0:5 punctuation.bracket",
+      "0:5-0:6 punctuation.bracket",
+      "0:6-0:7 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -530,22 +530,26 @@ fn block_scalar(p: &mut P<'_>, m: Marker) {
     p.complete(m, K::BLOCK_SCALAR);
 }
 
-/// The text of a key scalar without its quotes.
-fn unquoted(text: &str) -> &str {
-    match text.as_bytes().first() {
-        // A quoted key has both its quotes: a lone one is an unclosed string, never a key.
-        Some(b'\'' | b'"') => text.get(1..text.len() - 1).unwrap_or(text),
-        _ => text,
+/// The wrap and context of the value of the key scalar `text` of `kind` (`child_ctx`), its
+/// quotes removed and a double-quoted key's escapes read (`model::unquote`). A single-quoted
+/// key's doubled quote is not read: no key `child_ctx` names holds a quote.
+fn key_ctx(ctx: Ctx, kind: K, text: &str) -> (Option<K>, Ctx) {
+    match kind {
+        K::DQUOTED => child_ctx(ctx, &model::unquote(kind, text)),
+        K::SQUOTED => child_ctx(ctx, text.get(1..text.len() - 1).unwrap_or(text)),
+        _ => child_ctx(ctx, text),
     }
 }
 
-/// A mapping key: a `KEY`, or a `FIELD_KEY` in a search identifier. Returns the key's text, for
-/// the context of its value.
-fn key<'a>(p: &mut P<'a>, ctx: Ctx) -> &'a str {
+/// A mapping key: a `KEY`, or a `FIELD_KEY` in a search identifier. Returns the node that wraps
+/// its value and the value's context (`child_ctx`), chosen by the key's text as the model reads
+/// it (`model::key_of`): quotes removed and escapes read, so that `"\x63ondition"` is the
+/// condition here as in the checks.
+fn key(p: &mut P<'_>, ctx: Ctx) -> (Option<K>, Ctx) {
     let m = p.start();
     p.properties();
     let fields = ctx == Ctx::Search;
-    let mut text = "";
+    let mut value = child_ctx(ctx, "");
     match p.k(0) {
         K::PLAIN | K::SQUOTED | K::DQUOTED if fields => {
             p.record(SplitKind::Key);
@@ -559,7 +563,7 @@ fn key<'a>(p: &mut P<'a>, ctx: Ctx) -> &'a str {
             }
         }
         K::PLAIN | K::SQUOTED | K::DQUOTED => {
-            text = unquoted(p.text(0));
+            value = key_ctx(ctx, p.k(0), p.text(0));
             p.bump();
         }
         K::ALIAS => p.alias(),
@@ -573,7 +577,7 @@ fn key<'a>(p: &mut P<'a>, ctx: Ctx) -> &'a str {
         }
     }
     p.complete(m, if fields { K::FIELD_KEY } else { K::KEY });
-    text
+    value
 }
 
 /// A block mapping whose first key is at the current token; `m` is open before any
@@ -627,8 +631,7 @@ fn more_entries(p: &mut P<'_>, ctx: Ctx, column: i64) -> bool {
 /// `key: value`, in a block mapping at `column`.
 fn entry(p: &mut P<'_>, ctx: Ctx, column: i64) {
     let m = p.start();
-    let name = key(p, ctx);
-    let (wrap, vctx) = child_ctx(ctx, name);
+    let (wrap, vctx) = key(p, ctx);
     if p.at(K::COLON) {
         let colon_line = p.line(0);
         p.bump();
@@ -777,8 +780,7 @@ fn flow_collection(p: &mut P<'_>, m: Marker, ctx: Ctx, sequence: bool) {
 /// `key: value` in a flow collection; the colon and the value may be missing.
 fn flow_entry(p: &mut P<'_>, ctx: Ctx) {
     let m = p.start();
-    let name = key(p, ctx);
-    let (wrap, vctx) = child_ctx(ctx, name);
+    let (wrap, vctx) = key(p, ctx);
     if p.at(K::COLON) {
         p.bump();
         if !p.boundary() && !matches!(p.k(0), K::COMMA | K::R_BRACK | K::R_BRACE) {
@@ -1132,15 +1134,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_quoted_key_is_read_without_its_quotes() {
-        assert_eq!(super::unquoted("'a'"), "a");
-        assert_eq!(super::unquoted("\"a b\""), "a b");
-        assert_eq!(super::unquoted("''"), "");
-        assert_eq!(super::unquoted("'"), "'");
-        assert_eq!(super::unquoted("a"), "a");
-    }
-
     /// The tree's nodes, kinds only, nested in parentheses.
     fn shape(source: &str) -> String {
         fn walk(node: &SyntaxNode, out: &mut String) {
@@ -1272,6 +1265,48 @@ mod tests {
         assert_eq!(
             shape("x: {a:}\n"),
             "SOURCE_FILE(DOCUMENT(BLOCK_MAPPING(MAPPING_ENTRY(KEY FLOW_MAPPING(MAPPING_ENTRY(KEY))))))"
+        );
+    }
+
+    #[test]
+    fn a_quoted_key_takes_its_context_by_its_text_with_its_escapes_read() {
+        let condition = "MAPPING_ENTRY(KEY CONDITION(NAME_REF))";
+        let search =
+            "MAPPING_ENTRY(KEY SEARCH_IDENTIFIER(BLOCK_MAPPING(MAPPING_ENTRY(FIELD_KEY SCALAR))))";
+        let detection = |entries: &str| {
+            format!(
+                "SOURCE_FILE(DOCUMENT(BLOCK_MAPPING(MAPPING_ENTRY(KEY DETECTION(BLOCK_MAPPING({entries}))))))"
+            )
+        };
+        for key in [
+            "condition",
+            "'condition'",
+            "\"condition\"",
+            "\"\\x63ondition\"",
+            "\"\\u0063ondition\"",
+        ] {
+            let source = format!("detection:\n  sel:\n    a: 1\n  {key}: sel\n");
+            assert_eq!(
+                shape(&source),
+                detection(&format!("{search} {condition}")),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            shape("\"\\x64etection\":\n  sel:\n    a: 1\n"),
+            detection(search)
+        );
+        // In a flow mapping too.
+        assert_eq!(
+            shape("detection: {sel: {a: 1}, \"\\x63ondition\": sel}\n"),
+            "SOURCE_FILE(DOCUMENT(BLOCK_MAPPING(MAPPING_ENTRY(KEY DETECTION(FLOW_MAPPING(\
+             MAPPING_ENTRY(KEY SEARCH_IDENTIFIER(FLOW_MAPPING(MAPPING_ENTRY(FIELD_KEY SCALAR)))) \
+             MAPPING_ENTRY(KEY CONDITION(NAME_REF))))))))"
+        );
+        // A single-quoted key reads no backslash escape: this one is a search identifier.
+        assert_eq!(
+            shape("detection:\n  '\\x63ondition': sel\n"),
+            detection("MAPPING_ENTRY(KEY SEARCH_IDENTIFIER(SCALAR))")
         );
     }
 
