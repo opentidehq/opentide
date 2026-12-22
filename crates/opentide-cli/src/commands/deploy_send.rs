@@ -711,7 +711,7 @@ fn deploy(
     let adopts = |platform: &str| {
         cx.registry
             .get(platform)
-            .is_some_and(opentide_connectors::Platform::adopts_by_marker)
+            .is_some_and(opentide_connectors::connector::adopts)
     };
     let mut changes = plan_changes(workspace, &owned, &deployment, &targets, &adopts);
     changes.extend(
@@ -1572,7 +1572,7 @@ impl<'c> Sender<'_, 'c> {
         self.cx
             .registry
             .get(platform)
-            .is_some_and(opentide_connectors::Platform::adopts_by_marker)
+            .is_some_and(opentide_connectors::connector::adopts)
     }
 
     /// Why a rule whose remote copy is gone must not be created again: the

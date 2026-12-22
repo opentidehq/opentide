@@ -1974,20 +1974,19 @@ pub fn action_of(
 }
 
 /// *action* (from [`action`]) on a platform that adopts by marker (#4228,
-/// deployment-state rows 4 and 7): a `create`, `disable` or `delete` of a rule
-/// with no recorded id on a tenant (`known` none) is `adopt`, which the deploy
-/// decides by looking the rule up; any other action is as it is.
+/// deployment-state row 7): a `create` of a rule with no recorded id on a
+/// tenant (`known` none) is `adopt`, which the deploy decides by looking the
+/// rule up. A `disable` or `delete` with no recorded id (row 4) keeps its
+/// action, so drift and verification read it as the removal it is (drift
+/// skips it, #3477); the deploy still looks it up. Any other action is as it
+/// is.
 pub fn adopting(
     action: &'static str,
     adopts: bool,
     has_tenant: bool,
     known: &dyn Fn() -> Option<String>,
 ) -> &'static str {
-    if adopts
-        && has_tenant
-        && matches!(action, "create" | "disable" | "delete")
-        && known().is_none()
-    {
+    if adopts && has_tenant && action == "create" && known().is_none() {
         "adopt"
     } else {
         action
@@ -3860,9 +3859,6 @@ pub fn message(changes: &[Change]) -> String {
 pub fn summary(changes: &[Change], platforms: usize, tenants: usize) -> Json {
     let mut out = Object::new();
     for (action, count) in tally(changes) {
-        if action == "adopt" && count == 0 {
-            continue;
-        }
         out.insert(action.into(), Json::Int(as_int(count)));
     }
     out.insert("platforms".into(), Json::Int(as_int(platforms)));
@@ -4362,7 +4358,7 @@ mod tests {
         );
         assert_eq!(
             summary(&changes, 2, 1).to_compact(),
-            r#"{"create":1,"update":0,"upsert":1,"disable":0,"delete":0,"platforms":2,"tenants":1,"fail":1}"#
+            r#"{"create":1,"update":0,"upsert":1,"disable":0,"delete":0,"adopt":0,"platforms":2,"tenants":1,"fail":1}"#
         );
         assert_eq!(
             message(&[]),
@@ -4625,7 +4621,8 @@ mod tests {
     }
 
     /// A rule with no recorded id on a tenant of a platform that adopts plans
-    /// `adopt` for a create, a disable and a delete; nothing else changes.
+    /// `adopt` for a create; a disable or a delete keeps its action, which
+    /// drift and verification key on; nothing else changes.
     #[test]
     fn a_rule_with_no_id_on_an_adopting_platform_plans_adopt() {
         let asked = std::cell::Cell::new(0);
@@ -4634,23 +4631,20 @@ mod tests {
             None
         };
         let some = || Some("42".to_owned());
-        for action in ["create", "disable", "delete"] {
-            assert_eq!(adopting(action, true, true, &none), "adopt", "{action}");
-            assert_eq!(adopting(action, true, true, &some), action, "{action}");
-            assert_eq!(adopting(action, false, true, &none), action, "{action}");
-            assert_eq!(adopting(action, true, false, &none), action, "{action}");
-        }
-        assert_eq!(asked.replace(0), 3);
+        assert_eq!(adopting("create", true, true, &none), "adopt");
+        assert_eq!(adopting("create", true, true, &some), "create");
+        assert_eq!(adopting("create", false, true, &none), "create");
+        assert_eq!(adopting("create", true, false, &none), "create");
+        assert_eq!(asked.replace(0), 1);
         // The id is read only once the rest says adopt.
-        for action in ["update", "upsert"] {
+        for action in ["update", "upsert", "disable", "delete"] {
             assert_eq!(adopting(action, true, true, &none), action, "{action}");
         }
-        assert_eq!(adopting("create", false, true, &none), "create");
         assert_eq!(asked.get(), 0);
     }
 
-    /// `adopt` is counted, and named in the plan's message and summary only
-    /// when a plan has one.
+    /// `adopt` is counted, and named in the plan's message only when a plan
+    /// has one; the JSON summary always has it (stable keys).
     #[test]
     fn a_plan_names_adopt_only_when_it_has_one() {
         let change = |action: &'static str, fails: bool| Change {
@@ -4668,7 +4662,7 @@ mod tests {
             message(&without),
             "Plan: 1 to create, 0 to update, 0 to disable, 0 to delete"
         );
-        assert_eq!(summary(&without, 1, 1).get("adopt"), None);
+        assert_eq!(summary(&without, 1, 1).get("adopt"), Some(&Json::Int(0)));
         assert_eq!(tally(&without)["adopt"], 0);
         let with = [
             change("adopt", false),

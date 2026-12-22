@@ -13,18 +13,22 @@
 //!
 //! | | Exabeam | YARA-L |
 //! |---|---|---|
-//! | refusals before `regex-syntax` reads it (trailing backslash, back-references, a class name RE2 lacks, `a**`, `a*+`, a count over 1000, look-arounds, atomic groups, group names, depth over 1000, flags outside `imsU`) | yes ([`Refusal`]) | none: `a**` and `\1` are left to `regex-syntax` |
 //! | hex digits of `\x{..}` | upper case | lower case |
 //! | `\Q..\E` | each character as `\x{..}` | each character, after a backslash when `regex-syntax` escapes it |
-//! | `\p{..}`, `\P{..}`, `\x{..}` | the braces belong to the escape | `\p` and then a `{` that starts no repetition, which `regex-syntax` refuses (`\p{L}` is refused; a bug kept, [`Dialect::YARAL`]) |
 //! | `\C` (any byte) | left for `regex-syntax`, which refuses it | `.` |
 //! | `\/` | `\x{2F}` | `/` |
 //! | `\` and an ASCII punctuation character | `\x{..}` of it | kept as written (`\.`) |
-//! | a character class | read as RE2 reads it (the first `]` is a literal, `[` `&` `~` are literals, `[:name:]`) | any `[` starts one, any `]` ends it; only a `{` outside one is looked at |
 //! | `]` and `}` outside a class | `\x{5D}`, `\x{7D}` | as written |
 //!
-//! Both turn a `{` that starts no repetition into a literal, and an octal escape into the code
-//! point it names.
+//! Both refuse what RE2 refuses before `regex-syntax` reads the pattern ([`Refusal`]: a
+//! trailing backslash, back-references, a class name RE2 lacks, `a**`, `a*+`, a count over
+//! 1000, look-arounds, atomic groups, group names, depth over 1000, flags outside `imsU`), and
+//! [`check`] adds RE2's bound on nested counts (`(a{500}){3}`, [`nested_counts`]). Both read
+//! `\p{..}`, `\P{..}` and `\x{..}` with their braces, and a character class as RE2 reads it
+//! (the first `]` is a literal, `[` `&` `~` are literals, `[:name:]`). Both turn a `{` that
+//! starts no repetition into a literal, and an octal escape into the code point it names.
+//! Until #4148 YARA-L's dialect refused nothing, split `\p{L}` from its braces and read no
+//! classes: the old reader's bugs, kept so that the move (#4121) changed no output.
 //!
 //! # What is proved
 //!
@@ -34,8 +38,8 @@
 //! pattern its output is the pattern rewritten piece by piece (`rewrites`): every character
 //! of the pattern is kept, as itself, after a backslash, or as its code point, but for the
 //! syntax that names no character of its own (`\Q`, `\E`, an octal escape, a named group's
-//! opening). What the reader refuses is the reader's own choice, and a test holds each crate's
-//! dialect to the reader it replaced.
+//! opening). What the reader refuses is the reader's own choice; [`check`]'s bound on nested
+//! counts is [`read`]'s, which Verus proves (`products_ok`).
 
 use vstd::prelude::*;
 
@@ -89,16 +93,17 @@ impl Dialect {
         close_hex: true,
     };
 
-    /// YARA-L's regular expressions: every refusal is left to `regex-syntax`.
+    /// YARA-L's regular expressions (Google SecOps compiles them with RE2): RE2's refusals, its
+    /// braced escapes and its character classes (#4148).
     pub const YARAL: Dialect = Dialect {
-        refuse: false,
+        refuse: true,
         upper_hex: false,
         quote_meta: true,
-        braced: false,
+        braced: true,
         any_byte: true,
         slash: true,
         punct_hex: false,
-        class_machine: false,
+        class_machine: true,
         close_hex: false,
     };
 }
@@ -138,6 +143,9 @@ pub enum Refusal {
     BadRepetition(char),
     /// A count above [`MAX_REPEAT`].
     RepetitionTooLarge,
+    /// Nested counts whose product is above [`MAX_REPEAT`] (`(a{500}){3}`): the span of the
+    /// count that goes over ([`nested_counts`]).
+    NestedRepetition(usize, usize),
     /// `(?=`, `(?!`, `(?<=`, `(?<!`.
     LookAround,
     /// `(?>`.
@@ -514,6 +522,40 @@ fn repetition_at(chars: &[char], at: usize) -> Option<(usize, u32, Option<u32>)>
         return None;
     }
     Some((i + 1, low, high))
+}
+
+/// Whether RE2 reads every count of the repetition from `at` to `end` as a number: its
+/// `ParseInteger` takes at most nine digits and no leading zero, so `a{01}` and `a{1234567890}`
+/// are a literal `{` to RE2, not a count.
+#[verus_spec(
+    requires
+        at < end <= chars@.len(),
+)]
+fn re2_counts(chars: &[char], at: usize, end: usize) -> bool {
+    let mut k = at + 1;
+    let mut run: usize = 0;
+    let mut zero = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at < end <= chars@.len(),
+            at + 1 <= k <= end,
+            run <= k,
+        decreases end - k,
+    ))]
+    while k < end {
+        if chars[k].is_ascii_digit() {
+            if run == 0 {
+                zero = chars[k] == '0';
+            } else if zero || run >= 9 {
+                return false;
+            }
+            run += 1;
+        } else {
+            run = 0;
+        }
+        k += 1;
+    }
+    true
 }
 
 /// The octal digits that follow the backslash at `at`, at most three.
@@ -1087,7 +1129,14 @@ fn counted(
 ) -> Result<(usize, bool), Refusal> {
     let len = chars.len();
     proof_decl! { let ghost before = out@; }
-    let Some((end, low, high)) = repetition_at(chars, i) else {
+    // A refusing dialect reads `{` as RE2 does: a count only when RE2 parses its numbers.
+    let found = repetition_at(chars, i);
+    let counts = match found {
+        Some((end, _, _)) => !d.refuse || re2_counts(chars, i, end),
+        None => false,
+    };
+    let found = if counts { found } else { None };
+    let Some((end, low, high)) = found else {
         out.push('\\');
         out.push('{');
         proof! {
@@ -1239,6 +1288,94 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
         assert(chars@.take(len as int) =~= chars@);
     }
     Ok(())
+}
+
+/// A host that knows every script: [`nested_counts`] asks [`read`] about counts only.
+#[verus_verify]
+struct AnyScript;
+
+#[verus_verify]
+impl Scripts for AnyScript {
+    fn known(&mut self, _chars: &[char], _from: usize, _to: usize) -> bool {
+        true
+    }
+}
+
+/// Where `chars` nests counted repetitions whose counts multiply past [`MAX_REPEAT`]
+/// (`(a{500}){3}`), which RE2 refuses: the span of the count that goes over, or `None`.
+///
+/// The check is [`read`]'s, whose acceptance Verus proves `products_ok` (#4121): a pattern it
+/// takes nests no product over the bound, so such a product is always its refusal. It reports
+/// only that fault: a count over the bound alone or a range that descends (`a{3,2}`), which
+/// [`read`] refuses the same way, is not a product, and a pattern [`read`] refuses for another
+/// reason first is not looked at further (the caller's parser answers for it).
+#[verus_spec(r =>
+    ensures
+        r matches Some(span) ==> span.0 < span.1 <= chars@.len(),
+)]
+pub fn nested_counts(chars: &[char]) -> Option<(usize, usize)> {
+    let mut scratch = String::new();
+    let Err(Fault::RepetitionSize(from, to)) = read(chars, &mut AnyScript, &mut scratch) else {
+        return None;
+    };
+    if !(from < to && to <= chars.len() && chars[from] == '{') {
+        return None;
+    }
+    let (_, low, high) = repetition_at(chars, from)?;
+    let alone = match high {
+        Some(h) => h > MAX_REPEAT || h < low,
+        None => false,
+    };
+    if low > MAX_REPEAT || alone {
+        return None;
+    }
+    Some((from, to))
+}
+
+/// Whether `chars` counts a group with a `{` inside: a `{` before a `){`. A product of counts
+/// needs a counted repetition of a group that holds another, so a pattern without one has none,
+/// and [`check`] skips [`nested_counts`]' second read of it (and that read's allocations): most
+/// patterns hold no count at all.
+#[verus_spec]
+fn counts_a_group(chars: &[char]) -> bool {
+    let mut seen = false;
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= chars@.len(),
+        decreases chars@.len() - k,
+    ))]
+    while k < chars.len() {
+        if seen && chars[k] == ')' && k + 1 < chars.len() && chars[k + 1] == '{' {
+            return true;
+        }
+        if chars[k] == '{' {
+            seen = true;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// [`rewrite`], and for a dialect that refuses, RE2's bound on nested counts
+/// ([`nested_counts`]): `(a{500}){3}` is [`Refusal::NestedRepetition`].
+#[verus_spec(r =>
+    requires
+        old(out)@.len() == 0,
+    ensures
+        r is Ok ==> rewrites(Some(d), chars@, final(out)@),
+)]
+pub fn check(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refusal> {
+    rewrite(chars, d, out)?;
+    let product = if d.refuse && counts_a_group(chars) {
+        nested_counts(chars)
+    } else {
+        None
+    };
+    match product {
+        Some((from, to)) => Err(Refusal::NestedRepetition(from, to)),
+        None => Ok(()),
+    }
 }
 
 verus! {
@@ -1540,3 +1677,141 @@ pub proof fn lemma_piece(
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn checked(pattern: &str, d: Dialect) -> Result<String, Refusal> {
+        let chars: Vec<char> = pattern.chars().collect();
+        let mut out = String::new();
+        check(&chars, d, &mut out).map(|()| out)
+    }
+
+    /// YARA-L reads RE2's braced escapes whole and refuses what RE2 refuses (#4148). Each case
+    /// is google-re2's answer.
+    #[test]
+    fn yaral_reads_braced_escapes_and_refuses_as_re2() {
+        for (pattern, out) in [
+            (r"\p{L}", r"\p{L}"),
+            (r"\P{Greek}", r"\P{Greek}"),
+            (r"\x{263a}", r"\x{263a}"),
+            ("[]a]", r"[\]a]"),
+            ("[a**]", "[a**]"),
+        ] {
+            assert_eq!(
+                checked(pattern, Dialect::YARAL).as_deref(),
+                Ok(out),
+                "{pattern}"
+            );
+        }
+        assert_eq!(
+            checked("a**", Dialect::YARAL),
+            Err(Refusal::BadRepetition('*'))
+        );
+        assert_eq!(
+            checked("a{1001}", Dialect::YARAL),
+            Err(Refusal::RepetitionTooLarge)
+        );
+        assert_eq!(
+            checked("(a{500}){3}", Dialect::YARAL),
+            Err(Refusal::NestedRepetition(8, 11))
+        );
+        assert_eq!(
+            checked(r"\x{263a", Dialect::YARAL),
+            Err(Refusal::MissingBrace)
+        );
+    }
+
+    /// RE2's `ParseInteger` takes no leading zero and at most nine digits: past that, `{` is a
+    /// literal, not a count, so a refusing dialect neither bounds nor refuses it (#4148).
+    #[test]
+    fn counts_re2_cannot_read_are_literal_braces() {
+        for d in [Dialect::YARAL, Dialect::EXABEAM] {
+            for (pattern, out) in [
+                ("a{01001}", r"a\{01001}"),
+                ("a{1234567890}", r"a\{1234567890}"),
+                ("a*{01}", r"a*\{01}"),
+                ("a{2}{01}", r"a{2}\{01}"),
+                ("a{1,0999}", r"a\{1,0999}"),
+                ("a{10,01}", r"a\{10,01}"),
+            ] {
+                // YARA-L writes a literal `}` as `\x{7D}`, Exabeam as itself.
+                let got = checked(pattern, d).map(|o| o.replace(r"\x{7D}", "}"));
+                assert_eq!(got.as_deref(), Ok(out), "{pattern}");
+            }
+            // Still counts: a lone zero, and nine digits.
+            assert_eq!(checked("a{0}", d).as_deref(), Ok("a{0}"));
+            assert_eq!(checked("a{123456789}", d), Err(Refusal::RepetitionTooLarge));
+            assert_eq!(checked("a*{0}", d), Err(Refusal::BadRepetition('{')));
+        }
+    }
+
+    /// Exabeam refuses a product of nested counts over 1000, as RE2 does, and keeps what RE2
+    /// takes (#4148). Each case is google-re2's answer.
+    #[test]
+    fn exabeam_refuses_nested_counts_past_the_bound() {
+        for (pattern, span) in [
+            ("(a{500}){3}", (8, 11)),
+            ("(a{2}){501}", (6, 11)),
+            ("(a{500,}){3}", (9, 12)),
+            ("((a{10}){10}){11}", (13, 17)),
+            ("x(a{500}){3}?y", (9, 13)),
+        ] {
+            assert_eq!(
+                checked(pattern, Dialect::EXABEAM),
+                Err(Refusal::NestedRepetition(span.0, span.1)),
+                "{pattern}"
+            );
+        }
+        for pattern in [
+            "(a{10}){3}",
+            "a{1000}",
+            "(a{2}){500}",
+            "(a{500}){2,}",
+            "(a{1000}){0}",
+            "((a{10}){10}){10}",
+            "(a{500})(b{3})",
+            "[(a{500}){3}]",
+        ] {
+            assert!(checked(pattern, Dialect::EXABEAM).is_ok(), "{pattern}");
+        }
+        assert_eq!(
+            checked("a{1001}", Dialect::EXABEAM),
+            Err(Refusal::RepetitionTooLarge)
+        );
+    }
+
+    /// A product of counts needs a counted group that holds a count: `check` reads only such a
+    /// pattern a second time.
+    #[test]
+    fn counts_a_group_needs_a_count_inside_a_counted_group() {
+        for (pattern, found) in [
+            ("", false),
+            ("a{3}", false),
+            ("a{2}b{3}", false),
+            ("(a){3}", false),
+            (r"\x{41}(a){3}", true),
+            ("(a{2}){3}", true),
+            ("((a{2})b){3}", true),
+            ("(a{2})", false),
+        ] {
+            let chars: Vec<char> = pattern.chars().collect();
+            assert_eq!(counts_a_group(&chars), found, "{pattern}");
+        }
+    }
+
+    /// `nested_counts` reports products only: a lone count over the bound and a descending
+    /// range are the same fault of `read`, and not its to report.
+    #[test]
+    fn nested_counts_reports_products_only() {
+        let at = |p: &str| nested_counts(&p.chars().collect::<Vec<_>>());
+        assert_eq!(at("(a{500}){3}"), Some((8, 11)));
+        assert_eq!(at("a{1001}"), None);
+        assert_eq!(at("a{3,2}"), None);
+        assert_eq!(at("(a{2}){3,2}"), None);
+        assert_eq!(at("(a{10}){3}"), None);
+        // A pattern `read` refuses earlier for another reason is not looked at further.
+        assert_eq!(at(r"\8(a{500}){3}"), None);
+    }
+}

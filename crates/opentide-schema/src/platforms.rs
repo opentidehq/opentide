@@ -434,6 +434,9 @@ impl ExternalId {
 /// holds the identifier [`PlatformId::ALL`]'s `i`-th variant is written for,
 /// and no two rows share an identifier. A row moved, added or removed
 /// without [`PlatformId`] following fails verification.
+// Not in the proof docs (`cargo xtask verusdoc`): rustdoc evaluates each const it shows,
+// and in ghost mode this one reaches proof code, which no const may call (#4123).
+#[cfg_attr(verusdoc, doc(hidden))]
 pub exec const PLATFORMS: &[Platform]
     ensures
         PLATFORMS@.len() == COUNT,
@@ -898,6 +901,9 @@ impl BacktestSupport {
 }
 
 /// Every identifier, in the table's order.
+// Not in the proof docs (`cargo xtask verusdoc`): rustdoc evaluates each const it shows,
+// and in ghost mode this one reaches proof code, which no const may call (#4123).
+#[cfg_attr(verusdoc, doc(hidden))]
 pub const IDS: [&str; COUNT] = {
     let mut out = [""; COUNT];
     let mut index = 0;
@@ -1111,7 +1117,7 @@ pub const SYSDIG_FALCO_ADOPTS_BY_NAME: bool = false;
 /// the tenant by name before one is created, in a run that cannot persist
 /// state (#4228), apart from Splunk's rules: until it is on, their creates in
 /// such a run keep `deployment_state_unpersisted`.
-pub const SPLUNK_MACROS_ADOPT_BY_NAME: bool = false;
+pub const SPLUNK_MACROS_ADOPTS_BY_NAME: bool = false;
 
 /// Whether built-in platform `id` adopts a rule by its opentide marker before
 /// it creates one ([`Platform::adopts_by_marker`]). A platform that is not

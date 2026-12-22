@@ -317,11 +317,12 @@ fn a_disable_or_delete_that_finds_nothing_is_external_id_missing_and_writes_noth
         assert_eq!(
             error.failure.message,
             format!(
-                "rule {UUID} has no Acme id recorded for this tenant, and no rule there carries \
-                 its opentide marker, so there is nothing to {verb}. If a remote copy exists \
-                 without the marker, it must be removed by hand."
+                "rule {UUID}: it has no Acme id recorded for this tenant, and no rule there \
+                 carries its opentide marker, so there is nothing to {verb}. If a remote copy \
+                 exists without the marker, it must be removed by hand."
             )
         );
+        assert!(error.partial.is_none(), "{operation:?}");
     }
 }
 
@@ -478,17 +479,73 @@ fn a_recorded_rule_that_is_gone_is_replaced_by_the_one_that_carries_the_marker()
 }
 
 #[test]
-fn a_disable_or_delete_whose_recorded_rule_is_gone_and_unmatched_reports_it_gone() {
-    for operation in [Operation::Disable, Operation::Delete] {
-        let (result, targets, looked) = run_all(
-            &recorded(operation),
-            ids(&["old"]),
-            vec![Ok(Sent::Gone(gone(operation)))],
-        );
-        assert_eq!(looked, 1, "{operation:?}");
-        assert_eq!(targets, [Target::Existing("old".into())]);
-        assert_eq!(result.unwrap(), gone(operation));
+fn a_delete_whose_recorded_rule_is_gone_and_unmatched_is_done() {
+    let (result, targets, looked) = run_all(
+        &recorded(Operation::Delete),
+        ids(&["old"]),
+        vec![Ok(Sent::Gone(gone(Operation::Delete)))],
+    );
+    assert_eq!(looked, 1);
+    assert_eq!(targets, [Target::Existing("old".into())]);
+    assert_eq!(result.unwrap(), gone(Operation::Delete));
+}
+
+#[test]
+fn a_disable_whose_recorded_rule_is_gone_and_unmatched_is_missing_and_forgets_it() {
+    let (result, targets, looked) = run_all(
+        &recorded(Operation::Disable),
+        ids(&["old"]),
+        vec![Ok(Sent::Gone(gone(Operation::Disable)))],
+    );
+    assert_eq!(looked, 1);
+    assert_eq!(targets, [Target::Existing("old".into())]);
+    let error = result.unwrap_err();
+    assert_eq!(error.scope, DeployScope::Rule);
+    assert_eq!(error.failure.code, MISSING);
+    let message = format!(
+        "rule {UUID}: its recorded Acme rule old is gone from this tenant, and no rule there \
+         carries its opentide marker, so there is nothing to disable. If a remote copy exists \
+         without the marker, it must be removed by hand."
+    );
+    assert_eq!(error.failure.message, message);
+    let partial = error.partial.as_deref().unwrap();
+    assert_eq!(partial.remote_id, None);
+    assert_eq!(
+        partial.warnings,
+        [
+            DeployWarning::new("acme_rule_gone", "it is gone"),
+            DeployWarning::new(MISSING, message.clone()),
+        ]
+    );
+    // Settled, the partial forgets the stale binding.
+    let plan = Plan {
+        stored: Some("old"),
+        ..text_plan()
+    };
+    match settle(Err(error), &plan) {
+        RuleOutcome::RuleFailed { state, error } => {
+            assert_eq!(state, StateChange::Forget);
+            assert_eq!(error.failure.code, MISSING);
+        }
+        other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn only_a_missing_warning_makes_a_partial_without_an_id_forget_it() {
+    let plan = Plan {
+        stored: Some("old"),
+        ..text_plan()
+    };
+    let other = DeployOutcome::new(None, Operation::Disable)
+        .with_warnings(vec![DeployWarning::new("acme_rule_gone", "it is gone")]);
+    assert_eq!(StateChange::of_partial(&other, &plan), StateChange::None);
+    let missing = DeployOutcome::new(None, Operation::Disable)
+        .with_warnings(vec![DeployWarning::new(MISSING, "nothing to disable")]);
+    assert_eq!(
+        StateChange::of_partial(&missing, &plan),
+        StateChange::Forget
+    );
 }
 
 #[test]
@@ -571,7 +628,9 @@ fn a_create_is_never_followed_by_a_lookup_whatever_it_answers() {
         run_all(&plain, ids(&["r-1"]), vec![Ok(Sent::Gone(answer.clone()))]);
     assert_eq!(looked, 0);
     assert_eq!(targets, [Target::Create]);
-    assert_eq!(result.unwrap(), answer);
+    let error = result.unwrap_err();
+    assert_eq!(error.failure.code, CREATE_GONE);
+    assert_eq!(error.partial.as_deref(), Some(&answer));
 }
 
 #[test]
@@ -587,4 +646,71 @@ fn a_gone_rule_whose_request_names_no_marker_is_reported_gone_unlooked() {
         assert_eq!(targets, [Target::Existing("old".into())]);
         assert_eq!(result.unwrap(), gone(operation));
     }
+}
+
+#[test]
+fn a_create_answered_gone_fails_the_rule_and_is_never_a_success() {
+    for (request, found) in [
+        // A create with no id the lookup found nowhere.
+        (request(Operation::Create), ids(&[])),
+        // An update whose recorded rule was gone, created again.
+        (recorded(Operation::Update), ids(&["old"])),
+    ] {
+        let answers = if request.adopt {
+            vec![Ok(Sent::Gone(gone(Operation::Create)))]
+        } else {
+            vec![
+                Ok(Sent::Gone(gone(Operation::Update))),
+                Ok(Sent::Gone(gone(Operation::Create))),
+            ]
+        };
+        let (result, _, _) = run_all(&request, found, answers);
+        let error = result.unwrap_err();
+        assert_eq!(error.scope, DeployScope::Rule);
+        assert_eq!(error.failure.code, CREATE_GONE);
+        assert!(error.failure.message.contains("bug in the connector"));
+        assert!(error.partial.is_some());
+    }
+}
+
+#[test]
+fn bindings_not_known_to_be_whole_fail_the_lookup_and_write_nothing() {
+    let why = "states/deployment/x.json cannot be read";
+    // An adoption, and a recorded rule gone (row 3b).
+    let (result, targets, _) = run(
+        &request(Operation::Create).bound_unknown(why),
+        ids(&["r-7"]),
+        Ok(DeployOutcome::new(None, Operation::Create)),
+    );
+    assert!(targets.is_empty());
+    let error = result.unwrap_err();
+    assert_eq!(error.scope, DeployScope::Rule);
+    assert_eq!(error.failure.code, "acme_rule_lookup_failed");
+    assert_eq!(
+        error.failure.message,
+        format!(
+            "the ids other rules bind on this tenant are not known ({why}), so a Acme rule \
+             carrying the opentide marker of rule {UUID} could be another rule's. Nothing was \
+             written."
+        )
+    );
+    let (result, targets, _) = run_all(
+        &recorded(Operation::Update).bound_unknown(why),
+        ids(&["r-7"]),
+        vec![Ok(Sent::Gone(gone(Operation::Update)))],
+    );
+    assert_eq!(targets, [Target::Existing("old".into())]);
+    assert_eq!(result.unwrap_err().failure.code, "acme_rule_lookup_failed");
+    // A recorded rule that is there is never looked up, so never refused.
+    let (result, _, looked) = run(
+        &recorded(Operation::Update).bound_unknown(why),
+        ids(&["r-7"]),
+        Ok(DeployOutcome::with_id_change(
+            IdChange::Keep,
+            "old",
+            Operation::Update,
+        )),
+    );
+    assert_eq!(looked, 0);
+    assert!(result.is_ok());
 }

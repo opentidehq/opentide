@@ -43,6 +43,7 @@ use super::outcome::IdChange;
 use crate::connector::Operation;
 use crate::connector::{
     DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
+    DeployWarning,
 };
 
 /// The code of a disable or a delete that found no rule carrying the marker:
@@ -135,7 +136,7 @@ pub fn resolve(
     match candidate(codes, request, None, found)? {
         Some(id) => Ok(Target::Existing(id)),
         None if request.operation == Operation::Create => Ok(Target::Create),
-        None => Err(missing(codes, request)),
+        None => Err(missing(codes, request, None)),
     }
 }
 
@@ -158,6 +159,17 @@ fn candidate(
     found: Result<Listing, DeployError>,
 ) -> Result<Option<String>, DeployError> {
     let uuid = uuid(request);
+    if let Some(why) = &request.bound_unknown {
+        return Err(DeployError::rule(lookup_failed(
+            codes,
+            format!(
+                "the ids other rules bind on this tenant are not known ({why}), so a {} rule \
+                 carrying the opentide marker of rule {uuid} could be another rule's. Nothing \
+                 was written.",
+                codes.product
+            ),
+        )));
+    }
     let listed =
         match found {
             Ok(Listing::Complete(listed)) => listed,
@@ -237,21 +249,29 @@ fn lookup_failed(codes: &Codes, message: String) -> DeployFailure {
     DeployFailure::new(codes.lookup_failed, message)
 }
 
-/// [`MISSING`] for *request*, a disable or a delete that found nothing.
-fn missing(codes: &Codes, request: &DeployRequest) -> DeployError {
+/// [`MISSING`] for *request*, a disable or a delete that found nothing:
+/// with no id recorded, or with *stale*, the recorded id the tenant answered
+/// gone (row 3b; only a disable: a delete of it is done).
+fn missing(codes: &Codes, request: &DeployRequest, stale: Option<&str>) -> DeployError {
+    let verb = if request.operation == Operation::Delete {
+        "delete"
+    } else {
+        "disable"
+    };
+    let recorded = match stale {
+        Some(id) => format!(
+            "its recorded {} rule {id} is gone from this tenant",
+            codes.product
+        ),
+        None => format!("it has no {} id recorded for this tenant", codes.product),
+    };
     DeployError::rule(DeployFailure::new(
         MISSING,
         format!(
-            "rule {} has no {} id recorded for this tenant, and no rule there carries its \
-             opentide marker, so there is nothing to {}. If a remote copy exists without the \
-             marker, it must be removed by hand.",
+            "rule {}: {recorded}, and no rule there carries its opentide marker, so there is \
+             nothing to {verb}. If a remote copy exists without the marker, it must be removed \
+             by hand.",
             uuid(request),
-            codes.product,
-            if request.operation == Operation::Delete {
-                "delete"
-            } else {
-                "disable"
-            }
         ),
     ))
 }
@@ -324,9 +344,9 @@ where
         Sent::Done(done) => return Ok(done),
         Sent::Gone(gone) => gone,
     };
-    // Row 3b: the recorded rule is gone, so the rule has no binding. A
-    // request that names no marker (a retirement of a rule the workspace no
-    // longer has) is not looked up.
+    // Row 3b (deployment-state 1.22): the recorded rule is gone, so the rule
+    // has no binding. A request that names no marker (a retirement of a rule
+    // the workspace no longer has) is not looked up.
     if request.uuid.is_none() {
         return Ok(gone);
     }
@@ -341,14 +361,39 @@ where
         None if request.operation == Operation::Update => {
             Ok(after(gone, created(apply(Target::Create).await?)?))
         }
-        None => Ok(gone),
+        // A deletion whose rule is gone and found nowhere else is done: the
+        // binding is forgotten.
+        None if request.operation == Operation::Delete => Ok(gone),
+        // A disablement has nothing to disable: [`MISSING`], the stale
+        // binding forgotten through the partial.
+        None => {
+            let error = missing(codes, request, Some(&request.rule_id));
+            let mut gone = gone;
+            gone.remote_id = None;
+            gone.warnings
+                .push(DeployWarning::new(MISSING, error.failure.message.clone()));
+            Err(error.with_partial(gone))
+        }
     }
 }
 
-/// What a create answered: a rule gone is no answer to one.
+/// The code of a create its connector answered [`Sent::Gone`]: a rule gone
+/// is no answer to a create, so the connector broke its contract.
+pub const CREATE_GONE: &str = "deploy_create_answered_gone";
+
+/// What a create answered. [`Sent::Gone`] is no answer to one: the rule
+/// fails with [`CREATE_GONE`], the outcome kept as its partial, never read as
+/// a success.
 fn created(sent: Sent) -> Result<DeployOutcome, DeployError> {
     match sent {
-        Sent::Done(done) | Sent::Gone(done) => Ok(done),
+        Sent::Done(done) => Ok(done),
+        Sent::Gone(gone) => Err(DeployError::rule(DeployFailure::new(
+            CREATE_GONE,
+            "the connector answered a create with \"rule gone\", which only a request by \
+             id can be: nothing is known to have been created. This is a bug in the \
+             connector; deploy again, and report it if it persists.",
+        ))
+        .with_partial(gone)),
     }
 }
 
