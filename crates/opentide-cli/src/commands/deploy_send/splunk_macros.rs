@@ -193,7 +193,12 @@ impl Sender<'_, '_> {
     /// 1.16, "The run cannot persist state").
     fn macro_create_refusal(&self, tenant: &str) -> Option<(&'static str, String)> {
         let error = self.with_planning(|planning| {
-            planning.recreate_refusal("splunk-macros", PLATFORM, tenant)
+            planning.name_keyed_refusal(
+                "splunk-macros",
+                PLATFORM,
+                tenant,
+                opentide_schema::platforms::SPLUNK_MACROS_ADOPT_BY_NAME,
+            )
         })?;
         let message = if error.code == "deployment_state_unpersisted" {
             format!(

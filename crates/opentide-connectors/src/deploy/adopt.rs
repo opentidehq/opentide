@@ -1,41 +1,59 @@
-//! Verus: out of scope (rule 3): three arms on the number of ids found, each held by a unit test
+//! Verus: out of scope (rule 3): arms on what a lookup by marker answered, each held by a unit test
 //!
-//! Find before create (#4228, contract items 1 and 3): what a deployer does
-//! with a request that names no recorded id on a platform that adopts by
-//! marker ([`DeployRequest::adopt`]), written once for every platform.
+//! Find before create (#4228; deployment-state, "Deploy decisions" rows 3b,
+//! 4 and 7, and "Adoption"): what a deployer does with a request on a
+//! platform that adopts by marker, written once for every platform.
 //!
-//! A platform's connector implements only the lookup: "the ids of the rules on
-//! this tenant that carry the rule's opentide marker" (its listing call,
-//! cached for the run where it can be). [`deploy`] does the rest:
+//! A platform's connector implements two things: the lookup ("the ids of the
+//! rules on this tenant that carry the rule's opentide marker", as a
+//! [`Listing`] that says whether it read the whole tenant), and `apply`, which
+//! sends the request to a [`Target`] and answers [`Sent::Gone`] when a rule it
+//! was sent to by id is not on the tenant (rather than creating it again
+//! itself). [`deploy`] does the rest:
 //!
-//! - the lookup failed: the rule fails with the lookup's error, and nothing is
-//!   written (never a create on a failed lookup);
-//! - several rules carry the marker: the rule fails
-//!   `<platform>_rule_duplicated` naming their ids, and nothing is written;
-//! - one carries it: it is adopted. The request's operation is applied to it
-//!   (a create updates it, a disable disables it, a delete deletes it), its id
-//!   is recorded as a create's ([`IdChange::Record`]), and
-//!   `<platform>_rule_adopted` is raised with the id (`rule_id`);
-//! - none carries it: a create goes ahead; a disable or a delete fails the rule
-//!   with `external_id_missing`, which `opentide deploy` reports as the warning
-//!   it raises today for a rule with no id ([`MISSING`]).
+//! - a request with no recorded id ([`DeployRequest::adopt`]) is looked up.
+//!   None found: a create goes ahead; a disable or a delete fails the rule
+//!   with `external_id_missing`, the warning `opentide deploy` raises for a
+//!   rule with no id ([`MISSING`]). One found: it is adopted (below). Several:
+//!   the rule fails `<platform>_rule_duplicated` naming their ids, and
+//!   nothing is written. The lookup failed (an error of the rule's, a
+//!   listing stopped at its page cap, or fewer rules read than the tenant
+//!   reported): the rule fails `<platform>_rule_lookup_failed`, and nothing
+//!   is written: a failed lookup never falls through to a create;
+//! - a request sent to its recorded id that the tenant answers not found
+//!   (row 3b) is looked up the same way, the stale id excluded: none found, an
+//!   update creates the rule again and a disable or a delete reports the
+//!   connector's own answer for a rule gone; one found is adopted. When state
+//!   cannot record a new id ([`DeployRequest::recreate_refusal`]), the rule
+//!   fails with that refusal instead, and a delete reports the rule gone; a
+//!   request that names no marker ([`DeployRequest::uuid`]) reports it gone
+//!   unlooked;
+//! - an adopted rule has the request's operation applied to it (a create or
+//!   an update updates it, a disable disables it, a delete deletes it), its
+//!   id is recorded as a create's ([`IdChange::Record`]), and
+//!   `<platform>_rule_adopted` is raised first among its events with the id
+//!   (`rule_id`).
 //!
-//! A request that does not adopt is applied as it is.
+//! A rule whose id is bound to another rule ([`DeployRequest::bound_elsewhere`])
+//! is never a candidate, whatever marker it carries.
 
 use std::future::Future;
 
 use super::outcome::IdChange;
 use crate::connector::Operation;
-use crate::connector::{DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest};
+use crate::connector::{
+    DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
+};
 
 /// The code of a disable or a delete that found no rule carrying the marker:
 /// the warning `opentide deploy` raises for a rule with no id
 /// (`external_id_missing`), as planning raised it before platforms adopted.
 pub const MISSING: &str = "external_id_missing";
 
-/// A platform's codes for what adoption raises, as `<platform>_rule_adopted`
-/// and `<platform>_rule_duplicated`: each connector declares its own as
-/// constants (`DeployFailure` codes are static).
+/// A platform's codes for what adoption raises, as `<platform>_rule_adopted`,
+/// `<platform>_rule_duplicated` and `<platform>_rule_lookup_failed`: each
+/// connector declares its own as constants (`DeployFailure` codes are
+/// static).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Codes {
     /// The product, as a message names it (`SentinelOne`).
@@ -45,62 +63,158 @@ pub struct Codes {
     /// The failure of a marker several rules carry
     /// (`sentinel_one_rule_duplicated`).
     pub duplicated: &'static str,
+    /// The failure of a lookup that could not say which rules carry the
+    /// marker (`sentinel_one_rule_lookup_failed`).
+    pub lookup_failed: &'static str,
 }
 
-/// What the lookup by marker decided ([`resolve`]).
+/// What a platform's lookup by marker read of the tenant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Listing {
+    /// The whole listing was read, to the API's own end marker: the ids of
+    /// the rules that carry the marker, in the order the tenant listed them
+    /// (empty when none does).
+    Complete(Vec<String>),
+    /// The listing reached the platform's page cap with more to read, after
+    /// `read` rules: it says nothing of the rules it did not read.
+    Capped {
+        /// The rules read before the cap.
+        read: usize,
+    },
+    /// The listing ended with fewer rules read than the tenant reported.
+    Short {
+        /// The rules read.
+        read: usize,
+        /// The rules the tenant reported.
+        total: usize,
+    },
+}
+
+/// Where [`deploy`] sends a request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
-    /// No rule carries the marker: the create goes ahead.
+    /// No rule carries the marker (or the recorded one is gone): create it.
     Create,
-    /// One rule carries it, under this id: the request's operation applies to
-    /// it.
+    /// The rule under this id: the request's operation applies to it.
     Existing(String),
 }
 
-/// What the lookup by marker found, for *request*: a [`Target`] to apply the
+/// What `apply` answered for a [`Target`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sent {
+    /// The tenant took the request.
+    Done(DeployOutcome),
+    /// The rule the request was sent to by id is not on the tenant (the
+    /// vendor answered not found), and nothing was written: the outcome the
+    /// connector reports for a rule gone (its warning, a delete's forgotten
+    /// id), which [`deploy`] reports when no other rule carries the marker
+    /// and the request does not create it again. Never the answer to
+    /// [`Target::Create`].
+    Gone(DeployOutcome),
+}
+
+/// What the lookup by marker found for *request*: a [`Target`] to apply the
 /// request to, or the rule's failure.
 ///
-/// *found* is the lookup's answer: the ids of the rules on the tenant that
-/// carry the rule's marker, in the order the tenant listed them. An id listed
-/// twice (a listing that pages over a moving set) counts once; a blank one is
-/// not an id.
+/// *found* is the lookup's answer ([`Listing`]). An id listed twice (a
+/// listing that pages over a moving set) counts once; a blank one is not an
+/// id; one in [`DeployRequest::bound_elsewhere`] is not a candidate.
 ///
 /// # Errors
 ///
-/// The lookup's own error, as it is; `codes.duplicated` when several rules
-/// carry the marker (its `ids` field lists them, comma-separated); [`MISSING`]
-/// for a disable or a delete that found none. Each is the rule's
-/// ([`DeployScope::Rule`]) unless the lookup's error says otherwise.
+/// `codes.lookup_failed` when the lookup failed for the rule, or read only
+/// part of the tenant; a tenant's failure and an interrupt as they are;
+/// `codes.duplicated` when several rules carry the marker (its `ids` field
+/// lists them, comma-separated); [`MISSING`] for a disable or a delete that
+/// found none.
 pub fn resolve(
     codes: &Codes,
     request: &DeployRequest,
-    found: Result<Vec<String>, DeployError>,
+    found: Result<Listing, DeployError>,
 ) -> Result<Target, DeployError> {
+    match candidate(codes, request, None, found)? {
+        Some(id) => Ok(Target::Existing(id)),
+        None if request.operation == Operation::Create => Ok(Target::Create),
+        None => Err(missing(codes, request)),
+    }
+}
+
+/// The rule's UUID, its marker: the request's own for a lookup, else the
+/// one `opentide deploy` gave it ([`DeployRequest::uuid`]).
+fn uuid(request: &DeployRequest) -> &str {
+    if request.adopt {
+        &request.rule_id
+    } else {
+        request.uuid.as_deref().unwrap_or(&request.rule_id)
+    }
+}
+
+/// The one rule *found* that carries the marker, `None` when none does; the
+/// ids bound to other rules, and *stale*, are not candidates.
+fn candidate(
+    codes: &Codes,
+    request: &DeployRequest,
+    stale: Option<&str>,
+    found: Result<Listing, DeployError>,
+) -> Result<Option<String>, DeployError> {
+    let uuid = uuid(request);
+    let listed =
+        match found {
+            Ok(Listing::Complete(listed)) => listed,
+            Ok(Listing::Capped { read }) => {
+                return Err(DeployError::rule(lookup_failed(
+                codes,
+                format!(
+                    "the {} listing stopped at its page cap after {read} rules, with more to \
+                     read, so whether a rule there carries the opentide marker of rule {uuid} is \
+                     not known. Nothing was written.",
+                    codes.product
+                ),
+            )
+            .with_field("read", read.to_string())));
+            }
+            Ok(Listing::Short { read, total }) => {
+                return Err(DeployError::rule(lookup_failed(
+                codes,
+                format!(
+                    "the {} listing ended after {read} of the {total} rules the tenant reported, \
+                     so whether a rule there carries the opentide marker of rule {uuid} is not \
+                     known. Nothing was written.",
+                    codes.product
+                ),
+            )
+            .with_field("read", read.to_string())
+            .with_field("total", total.to_string())));
+            }
+            Err(error) if error.scope != DeployScope::Rule || error.is_interrupted() => {
+                return Err(error);
+            }
+            Err(mut error) => {
+                let failure = std::mem::replace(
+                    &mut error.failure,
+                    DeployFailure::new(codes.lookup_failed, String::new()),
+                );
+                error.failure.message = format!(
+                    "the lookup of rule {uuid} by its opentide marker failed, so nothing was \
+                 written: {}",
+                    failure.message
+                );
+                error.failure.status = failure.status;
+                error.failure.fields = failure.fields;
+                return Err(error);
+            }
+        };
     let mut ids: Vec<String> = Vec::new();
-    for id in found? {
+    for id in &listed {
         let id = id.trim();
-        if !id.is_empty() && !ids.iter().any(|seen| seen == id) {
+        let excluded = stale == Some(id) || request.bound_elsewhere.iter().any(|bound| bound == id);
+        if !id.is_empty() && !excluded && !ids.iter().any(|seen| seen == id) {
             ids.push(id.to_owned());
         }
     }
-    let uuid = request.rule_id.as_str();
     match ids.as_slice() {
-        [] if request.operation == Operation::Create => Ok(Target::Create),
-        [] => Err(DeployError::rule(DeployFailure::new(
-            MISSING,
-            format!(
-                "rule {uuid} has no {} id recorded for this tenant, and no rule there carries its \
-                 opentide marker, so there is nothing to {}. If a remote copy exists without \
-                 the marker, it must be removed by hand.",
-                codes.product,
-                if request.operation == Operation::Delete {
-                    "delete"
-                } else {
-                    "disable"
-                }
-            ),
-        ))),
-        [one] => Ok(Target::Existing(one.clone())),
+        [] => Ok(None),
+        [_] => Ok(ids.pop()),
         several => Err(DeployError::rule(
             DeployFailure::new(
                 codes.duplicated,
@@ -118,82 +232,170 @@ pub fn resolve(
     }
 }
 
+/// The failure `codes.lookup_failed`, saying *message*.
+fn lookup_failed(codes: &Codes, message: String) -> DeployFailure {
+    DeployFailure::new(codes.lookup_failed, message)
+}
+
+/// [`MISSING`] for *request*, a disable or a delete that found nothing.
+fn missing(codes: &Codes, request: &DeployRequest) -> DeployError {
+    DeployError::rule(DeployFailure::new(
+        MISSING,
+        format!(
+            "rule {} has no {} id recorded for this tenant, and no rule there carries its \
+             opentide marker, so there is nothing to {}. If a remote copy exists without the \
+             marker, it must be removed by hand.",
+            uuid(request),
+            codes.product,
+            if request.operation == Operation::Delete {
+                "delete"
+            } else {
+                "disable"
+            }
+        ),
+    ))
+}
+
 /// *done*, the outcome of a request applied to the rule adopted under *id*,
 /// as an adoption reports it: the id recorded as a create's (unless the rule
-/// was deleted, which forgets it), and `codes.adopted` first among its events
-/// with the id as `rule_id`.
+/// was deleted, which forgets it, or the connector recorded another), and
+/// `codes.adopted` first among its events with the id as `rule_id`.
 #[must_use]
 pub fn adopted(codes: &Codes, id: &str, mut done: DeployOutcome) -> DeployOutcome {
-    if done.operation != Operation::Delete {
-        // Nothing is stored for the rule: a connector's `Keep` (the id it was
-        // given still names the rule) is the id to record.
-        if matches!(done.id_change, None | Some(IdChange::Keep)) {
-            if done.id_change.is_some() {
-                done.id_change = Some(IdChange::Record(id.to_owned()));
-            }
-            if done
-                .remote_id
-                .as_deref()
-                .is_none_or(|kept| kept.trim().is_empty())
-            {
-                done.remote_id = Some(id.to_owned());
-            }
-        }
+    if done.operation != Operation::Delete && matches!(done.id_change, None | Some(IdChange::Keep))
+    {
+        // A connector's `Keep` (the id it was given still names the rule), or
+        // no word at all, is the id to record: whatever state holds for the
+        // rule (nothing, or a stale id) is replaced by it.
+        done.id_change = Some(IdChange::Record(id.to_owned()));
+        done.remote_id = Some(id.to_owned());
     }
     done.events
         .insert(0, DeployEvent::new(codes.adopted).with_field("rule_id", id));
     done
 }
 
+/// *done* after *gone*, the answer for the rule the request named: *gone*'s
+/// warnings and events first.
+fn after(gone: DeployOutcome, mut done: DeployOutcome) -> DeployOutcome {
+    let mut warnings = gone.warnings;
+    warnings.append(&mut done.warnings);
+    done.warnings = warnings;
+    let mut events = gone.events;
+    events.append(&mut done.events);
+    done.events = events;
+    done
+}
+
 /// *request* applied as an adoption says (see the module): `find` is the
-/// platform's lookup by marker, `apply` sends the request to the [`Target`]
-/// it decided (a create, or the rule adopted under its id) and is called at
-/// most once. A request that does not adopt is sent to its own `rule_id`
-/// ([`Target::Existing`] for anything but a create) without a lookup.
+/// platform's lookup by marker, called at most once, and only when the
+/// request has no recorded id or its recorded rule is gone; `apply` sends the
+/// request to a [`Target`], at most twice (the recorded id, then the rule the
+/// lookup decided).
 ///
 /// # Errors
 ///
 /// What [`resolve`] fails with, and `apply`'s own error. A failure of `apply`
 /// on an adopted rule keeps the adoption event on its partial outcome, so
-/// the log says which rule it was.
-pub async fn deploy<Find, Apply, Applied>(
+/// the log says which rule it was. A rule listed as carrying the marker that
+/// the tenant then answers not found fails `codes.lookup_failed`.
+pub async fn deploy<Find, Found, Apply, Applied>(
     codes: &Codes,
     request: &DeployRequest,
     find: Find,
-    apply: Apply,
+    mut apply: Apply,
 ) -> Result<DeployOutcome, DeployError>
 where
-    Find: Future<Output = Result<Vec<String>, DeployError>>,
-    Apply: FnOnce(Target) -> Applied,
-    Applied: Future<Output = Result<DeployOutcome, DeployError>>,
+    Find: FnOnce() -> Found,
+    Found: Future<Output = Result<Listing, DeployError>>,
+    Apply: FnMut(Target) -> Applied,
+    Applied: Future<Output = Result<Sent, DeployError>>,
 {
-    if !request.adopt {
-        let target = if request.operation == Operation::Create {
-            Target::Create
-        } else {
-            Target::Existing(request.rule_id.clone())
+    if request.adopt {
+        return match resolve(codes, request, find().await)? {
+            Target::Create => created(apply(Target::Create).await?),
+            Target::Existing(id) => adopt(codes, request, id, &mut apply).await,
         };
-        return apply(target).await;
     }
-    match resolve(codes, request, find.await)? {
-        Target::Create => apply(Target::Create).await,
-        Target::Existing(id) => match apply(Target::Existing(id.clone())).await {
-            Ok(done) => Ok(adopted(codes, &id, done)),
-            Err(mut error) => {
-                let partial = error
-                    .partial
-                    .take()
-                    .map_or_else(|| DeployOutcome::new(None, request.operation), |p| *p);
-                let mut partial = adopted(codes, &id, partial);
-                // The rule found is the rule's, whatever failed after the
-                // lookup: its id is recorded, and the next run updates it by
-                // id rather than looking it up again.
-                if partial.remote_id.is_none() && request.operation != Operation::Delete {
-                    partial.remote_id = Some(id);
-                }
-                Err(error.with_partial(partial))
+    if request.operation == Operation::Create {
+        return created(apply(Target::Create).await?);
+    }
+    let gone = match apply(Target::Existing(request.rule_id.clone())).await? {
+        Sent::Done(done) => return Ok(done),
+        Sent::Gone(gone) => gone,
+    };
+    // Row 3b: the recorded rule is gone, so the rule has no binding. A
+    // request that names no marker (a retirement of a rule the workspace no
+    // longer has) is not looked up.
+    if request.uuid.is_none() {
+        return Ok(gone);
+    }
+    if let Some(refusal) = request.recreate_refusal.clone() {
+        if request.operation == Operation::Delete {
+            return Ok(gone);
+        }
+        return Err(DeployError::rule(refusal).with_partial(gone));
+    }
+    match candidate(codes, request, Some(&request.rule_id), find().await)? {
+        Some(id) => Ok(after(gone, adopt(codes, request, id, &mut apply).await?)),
+        None if request.operation == Operation::Update => {
+            Ok(after(gone, created(apply(Target::Create).await?)?))
+        }
+        None => Ok(gone),
+    }
+}
+
+/// What a create answered: a rule gone is no answer to one.
+fn created(sent: Sent) -> Result<DeployOutcome, DeployError> {
+    match sent {
+        Sent::Done(done) | Sent::Gone(done) => Ok(done),
+    }
+}
+
+/// *request*'s operation applied to the rule adopted under *id*.
+async fn adopt<Apply, Applied>(
+    codes: &Codes,
+    request: &DeployRequest,
+    id: String,
+    apply: &mut Apply,
+) -> Result<DeployOutcome, DeployError>
+where
+    Apply: FnMut(Target) -> Applied,
+    Applied: Future<Output = Result<Sent, DeployError>>,
+{
+    match apply(Target::Existing(id.clone())).await {
+        Ok(Sent::Done(done)) => Ok(adopted(codes, &id, done)),
+        Ok(Sent::Gone(_)) => Err(DeployError::rule(
+            lookup_failed(
+                codes,
+                format!(
+                    "the {} rule {id} carries the opentide marker of rule {}, but the tenant \
+                     answered not found when it was sent there. Nothing was written; deploy \
+                     again.",
+                    codes.product,
+                    uuid(request)
+                ),
+            )
+            .with_field("rule_id", id),
+        )),
+        Err(mut error) => {
+            let partial = error
+                .partial
+                .take()
+                .map_or_else(|| DeployOutcome::new(None, request.operation), |p| *p);
+            let mut partial = partial;
+            partial.events.insert(
+                0,
+                DeployEvent::new(codes.adopted).with_field("rule_id", &id),
+            );
+            // The rule found is the rule's, whatever failed after the
+            // lookup: its id is recorded, and the next run updates it by id
+            // rather than looking it up again.
+            if partial.remote_id.is_none() && request.operation != Operation::Delete {
+                partial.remote_id = Some(id);
             }
-        },
+            Err(error.with_partial(partial))
+        }
     }
 }
 
