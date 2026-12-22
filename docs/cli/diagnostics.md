@@ -357,6 +357,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_regex_quote`](#graylog_regex_quote) | A Graylog regex holds an unescaped double quote. |
 | [`graylog_regex_unsupported`](#graylog_regex_unsupported) | A Graylog regex uses syntax Lucene's regex engine does not have. |
 | [`graylog_request_failed`](#graylog_request_failed) | A Graylog request failed for a reason the failure table does not name. |
+| [`graylog_rule_adopted`](#graylog_rule_adopted) | A Graylog rule with no recorded id was found on the tenant by its opentide marker, and adopted: its id is recorded. |
+| [`graylog_rule_duplicated`](#graylog_rule_duplicated) | More than one of the tenant's event definitions carries a rule's opentide marker: deploy cannot tell which one is the rule, and writes nothing. |
+| [`graylog_rule_lookup_failed`](#graylog_rule_lookup_failed) | Listing the tenant's event definitions to find a Graylog rule by its opentide marker failed, so nothing was created. |
 | [`graylog_schedule`](#graylog_schedule) | A Graylog block's schedule is invalid. |
 | [`graylog_schema_field`](#graylog_schema_field) | A field in a Graylog query is one letter away from a field of the Graylog Schema, or the field in another case, and is not that field. |
 | [`graylog_tenant_unauthorized`](#graylog_tenant_unauthorized) | A Graylog tenant refused the access token. |
@@ -6401,19 +6404,17 @@ Match a keyword field the pipeline extracts, or search the words as a phrase (`m
 
 A Graylog create got no answer, so the definition may exist without a binding.
 
-Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). `POST /api/events/definitions` got no answer (a timeout, a reset), or answered no id. The create may have succeeded, but its id never reached opentide, so nothing was recorded. Titles are not unique, so deploy does not retry, which could create a second definition, and never lists definitions to find it.
+Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). `POST /api/events/definitions` got no answer (a timeout, a reset), or answered no id. The create may have succeeded, but its id never reached opentide, so nothing was recorded. Titles are not unique, so deploy does not retry in the run, which could create a second definition, and the listing it made before the create cannot settle it. The definition carries the rule's opentide marker (the tag `opentide.<uuid>` on 7.2 and later, the description's last line `opentide: <uuid>` before), so the next run finds it by that marker and adopts it (`graylog_rule_adopted`), or creates it if Graylog kept none.
 
 ### Example
 
 ```text illustrative
-graylog_create_unconfirmed: the create got no answer, so it may have succeeded with an id opentide
-does not know. Find the definition by the title 'mshta remote script' or the tag
-'opentide.00000000-0000-4000-8003-000000000061' in Graylog
+graylog_create_unconfirmed: the create of "mshta remote script" got no answer, so Graylog may have saved the definition with an id opentide does not know. It was not sent again, since titles are not unique and a second create could make a copy. The definition carries the tag opentide.00000000-0000-4000-8003-000000000061: the next deploy finds it by that marker and adopts it, or creates it if Graylog kept none
 ```
 
 ### How to fix
 
-Find the definition by its title (on 7.2, by the `opentide.<uuid>` tag). Delete it and deploy again, or record its 24-hex id under `platforms.graylog.<tenant>` in the rule's `.opentide/states/deployment/<uuid>.json` and commit it.
+Deploy again. Nothing is deleted or recorded by hand: the rerun adopts the definition if Graylog kept it. If the rerun reports `graylog_rule_duplicated`, delete all but one of the definitions it names.
 
 ## graylog_definition_immutable
 
@@ -6467,7 +6468,7 @@ Fix the field Graylog names: for an id, the tenant's `stream_ids` or `notificati
 
 The recorded Graylog event definition was gone when deploy came to disable it.
 
-Severity: warning. Reported by `opentide deploy` on a `graylog` block (graylog-1.0) under `DISABLEMENT`. `PUT` answered 404; there is nothing to disable, so deploy creates nothing and removes the id from `.opentide/states/deployment/`.
+Severity: warning. Reported by `opentide deploy` on a `graylog` block (graylog-1.0) under `DISABLEMENT`. The scope read or `PUT` answered 404; deploy looks the rule up by its opentide marker, and when no definition carries it there is nothing to disable, so it creates nothing and removes the id from `.opentide/states/deployment/` (a definition that carries it is adopted and disabled instead: `graylog_rule_adopted`).
 
 ### Example
 
@@ -6483,7 +6484,7 @@ Commit the updated deployment state.
 
 The recorded Graylog event definition was gone, so deploy created it again.
 
-Severity: warning. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). `PUT /api/events/definitions/{id}` answered 404: someone deleted the definition in Graylog. Deploy creates it again and replaces the id in `.opentide/states/deployment/`.
+Severity: warning. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). The scope read or `PUT /api/events/definitions/{id}` answered 404 (`Event definition <id> doesn't exist`): someone deleted the definition in Graylog. Deploy looks the rule up by its opentide marker in the tenant's definitions first; when none carries it, it creates the definition again and replaces the id in `.opentide/states/deployment/` (when one does, it adopts that one: `graylog_rule_adopted`).
 
 ### Example
 
@@ -6864,6 +6865,54 @@ graylog_request_failed: PUT /api/events/definitions/65f1c0de2a3b4c5d6e7f8091?sch
 ### How to fix
 
 Read Graylog's message and server log, then deploy again.
+
+## graylog_rule_adopted
+
+A Graylog rule with no recorded id was found on the tenant by its opentide marker, and adopted: its id is recorded.
+
+Severity: warning, logged only: it does not raise the warnings exit code. Reported by `opentide deploy` on a `graylog` block (`platform::graylog::1.0`), in every run, when deployment state (and, in a pull or merge request run, the inflight id record) holds no id for the rule on the tenant, or holds one whose definition Graylog answers `404 Event definition <id> doesn't exist`. Before it creates anything, deploy lists the tenant's event definitions (`GET /api/events/definitions/paginated`, 100 a page, unfiltered, one listing per tenant per run) and looks for the rule's marker: the tag `opentide.<uuid>` (7.2 and later), or the description's last line `opentide: <uuid>` (every version; before 7.2 the only marker). Exactly one definition held it, so deploy took that definition as the rule's: its scope was read, it was updated (or disabled, or deleted, as the strategy says), and its id recorded as a create's. A staging run of a pull request whose recorded id was lost (a fork, a rerun before the record was published) therefore updates the definition it created before instead of creating a second one.
+
+### Example
+
+```text illustrative
+graylog_rule_adopted rule_id=65f1c0de2a3b4c5d6e7f0001
+```
+
+### How to fix
+
+Nothing to fix. If the definition found is not this rule's (someone copied the marker onto another definition), remove the tag or the last description line from that definition in Graylog, forget its id in `.opentide/states/deployment/<uuid>.json`, and deploy again.
+
+## graylog_rule_duplicated
+
+More than one of the tenant's event definitions carries a rule's opentide marker: deploy cannot tell which one is the rule, and writes nothing.
+
+Severity: error. Reported by `opentide deploy` on a `graylog` block (`platform::graylog::1.0`) for a rule with no recorded id on the tenant, or whose recorded definition is gone. The listing of the tenant's definitions found several holding the marker: the tag `opentide.<uuid>` or the description's last line `opentide: <uuid>` on 7.2 and later (a tag on one definition and the line on another are two), the line before 7.2. One definition holding both is one. Deploy records no id, and sends nothing.
+
+### Example
+
+```text illustrative
+graylog_rule_duplicated: 2 Graylog rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000060: 65f1c0de2a3b4c5d6e7f0001, 65f1c0de2a3b4c5d6e7f0002. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In Graylog, delete every definition the message names but one and deploy again: deploy adopts the one left and records its id. Or delete them all and deploy again.
+
+## graylog_rule_lookup_failed
+
+Listing the tenant's event definitions to find a Graylog rule by its opentide marker failed, so nothing was created.
+
+Severity: error. Reported by `opentide deploy` on a `graylog` block (`platform::graylog::1.0`) for a rule with no recorded id on the tenant, or whose recorded definition is gone. Deploy looks the rule up by its marker before it creates it (`graylog_rule_adopted`), with `GET /api/events/definitions/paginated`, page after page of 100 until the definitions read reach the answer's `total`. The listing was refused (a non-2xx answer other than a refused token), answered something that is not a page of definitions (no list, or no `total`), came back short or empty with fewer definitions read than its `total`, or needed more than 50 pages (5,000 definitions). Deploy never reads a failed listing as "no definition carries the marker", so the rule fails and nothing is written: a create then could make a second copy of a definition an earlier run made.
+
+### Example
+
+```text illustrative
+graylog_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000000000060 by its opentide marker failed, so nothing was written: GET /api/events/definitions/paginated?page=1&per_page=100: HTTP 500: Internal error
+```
+
+### How to fix
+
+Read the listing's error at the end of the message. Check that the token's user can read event definitions (`eventdefinitions:read`). Once the listing answers, deploy again. A tenant of more than 5,000 definitions cannot be looked up: remove the definitions it does not need.
 
 ## graylog_schedule
 

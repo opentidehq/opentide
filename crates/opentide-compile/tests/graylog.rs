@@ -220,10 +220,10 @@ fn offline_the_aliases_are_left_unresolved() {
     assert_eq!(
         data(definition.get("tags").unwrap()),
         serde_json::json!([
-            "opentide",
             "opentide.00000000-0000-4000-8003-000000000060",
             "office",
-            "initial-access"
+            "initial-access",
+            "opentide"
         ])
     );
     assert_eq!(
@@ -553,28 +553,29 @@ fn tags_are_normalised_unique_and_capped() {
         definition(&compiled(&rule, PREVIEW_VERSION, Some(&tenant)).unwrap())["tags"].clone();
     let tags = tags.as_array().unwrap();
     assert_eq!(tags.len(), 64);
-    // The identity tags come first (#2596, #2655), then the block's own up
-    // to the cap; the tenant's get no room.
-    assert_eq!(tags[0], "opentide");
-    assert_eq!(tags[1], "opentide.00000000-0000-4000-8003-000000000062");
-    assert_eq!(tags[2], "office");
-    assert_eq!(tags[63], "t60");
+    // The marker comes first (#2596, #2655), then the block's own up to the
+    // cap; `opentide` and the tenant's get no room.
+    assert_eq!(tags[0], "opentide.00000000-0000-4000-8003-000000000062");
+    assert_eq!(tags[1], "office");
+    assert_eq!(tags[2], "t0");
+    assert_eq!(tags[63], "t61");
+    assert!(!tags.iter().any(|tag| tag == "opentide" || tag == "extra"));
     let few = compiled(&block_rule("tags: Office"), PREVIEW_VERSION, Some(&tenant)).unwrap();
     assert_eq!(
         definition(&few)["tags"],
         serde_json::json!([
-            "opentide",
             "opentide.00000000-0000-4000-8003-000000000062",
             "office",
+            "opentide",
             "extra"
         ])
     );
 }
 
-/// #2596: a block with 64 tags of its own keeps `opentide` and
-/// `opentide.<uuid>`, which the connector names the definition by, first;
-/// a block that already lists an identity tag, or another rule's, does not
-/// move them (#2655).
+/// #2596: a block with 64 tags of its own keeps `opentide.<uuid>`, the marker
+/// the lookup finds the definition by, first (the bare `opentide` is the one
+/// the cut drops); a block that already lists `opentide`, or another rule's
+/// marker, does not move it (#2655).
 #[test]
 fn the_identity_tags_have_room_past_64_block_tags() {
     let uuid_tag = "opentide.00000000-0000-4000-8003-000000000062";
@@ -587,15 +588,15 @@ fn the_identity_tags_have_room_past_64_block_tags() {
     let many: Vec<String> = (0..64).map(|n| format!("t{n}")).collect();
     let tags = tags_of(&many);
     assert_eq!(tags.len(), 64);
-    assert_eq!(tags[..2], ["opentide", uuid_tag]);
-    assert_eq!(tags[2..], many[..62]);
+    assert_eq!(tags[0], uuid_tag);
+    assert_eq!(tags[1..], many[..63]);
 
     let other = "opentide.11111111-1111-4111-8111-111111111111".to_owned();
     let mut listed = vec!["opentide".to_owned(), other.clone()];
     listed.extend(many.iter().cloned());
     let tags = tags_of(&listed);
     assert_eq!(tags.len(), 64);
-    assert_eq!(tags[..3], ["opentide", uuid_tag, other.as_str()]);
+    assert_eq!(tags[..3], [uuid_tag, "opentide", other.as_str()]);
     assert_eq!(tags[3..], many[..61]);
 }
 

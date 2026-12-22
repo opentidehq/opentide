@@ -15,8 +15,9 @@
 //! Deploy reads `GET /api/` (the version; no permission needed) once per
 //! tenant before any write and builds every body for that version ([`opentide_compile::graylog`]); before each
 //! create and update, `POST /api/search/validate` checks the query, and a
-//! query Graylog reports as `ERROR` is never saved. Deploy never lists
-//! definitions and never calls `/execute`.
+//! query Graylog reports as `ERROR` is never saved. Deploy lists the tenant's
+//! definitions only to find a rule with no recorded id by its opentide marker
+//! before it creates it ([`crate::deploy::adopt`]), and never calls `/execute`.
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -36,6 +37,7 @@ use crate::connector::{
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryColumn,
     QueryOutcome, QueryRequest, QueryRunner, Row, TenantContext, TenantState,
 };
+use crate::deploy::adopt::{Listing, Sent, Target};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::reply::{Lenient, Member, Obj, lenient, object};
@@ -808,24 +810,28 @@ pub const LISTING_PAGE_SIZE: usize = 100;
 /// from half a list would be a rule created twice.
 pub const LISTING_MAX_PAGES: usize = 50;
 
-/// The filter of a listing on 7.2 and later: the definitions opentide
-/// deployed. It only narrows the pages; [`marked`] is the exact check.
-const LISTING_FILTER: &str = "query=tags:opentide";
-
-/// A rule found on the tenant by its marker and adopted (a log record at
-/// WARNING, not a deployment warning).
+/// A rule with no recorded id found one definition of the tenant carrying
+/// its marker, and adopted it (a log record at WARNING, not a deployment
+/// warning; graylog-1.0 "Pull-request staging").
 pub const RULE_ADOPTED: &str = "graylog_rule_adopted";
-/// Several definitions of the tenant carry one rule's marker: the rule fails.
+/// Several definitions of the tenant carry one rule's marker: the rule fails
+/// and nothing is written.
 pub const RULE_DUPLICATED: &str = "graylog_rule_duplicated";
-/// The lookup by marker failed (a refused or unreadable listing, or more
-/// than [`LISTING_MAX_PAGES`] pages): the rule fails and nothing is created.
+/// The lookup by marker failed (a refused or unreadable listing, a page
+/// short of its total, or more than [`LISTING_MAX_PAGES`] pages): the rule
+/// fails and nothing is created.
 pub const RULE_LOOKUP_FAILED: &str = "graylog_rule_lookup_failed";
+/// What adoption by marker raises on Graylog ([`crate::deploy::adopt`]).
+pub const ADOPTION: crate::deploy::adopt::Codes = crate::deploy::adopt::Codes {
+    product: "Graylog",
+    adopted: RULE_ADOPTED,
+    duplicated: RULE_DUPLICATED,
+    lookup_failed: RULE_LOOKUP_FAILED,
+};
 
-/// Whether a server of *version* marks definitions by tag (7.2 and later) or
-/// by description (before).
-fn marks_by_tag(version: Version) -> bool {
-    version >= Version(7, 2, 0)
-}
+/// The first Graylog that keeps a definition's tags: from it the tag is the
+/// marker (beside the description line), before it the description is.
+const TAGS_FROM: Version = Version(7, 2, 0);
 
 /// The members of an event definition the marker is read from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -863,143 +869,204 @@ impl Listed {
         })
     }
 
-    /// 7.2 and later: a tag is `opentide.<uuid>`. Before: the last
-    /// paragraph of the description (the text after the last `\n\n`) is
-    /// `opentide: <uuid>`. Trimmed, case-insensitive, whole: never a
-    /// substring, and never the other field.
+    /// Whether the definition carries the marker of the rule *uuid* on a
+    /// server of *version* (graylog-1.0 "Pull-request staging", "The
+    /// listing", Match): the description's last non-empty line is
+    /// `opentide: <uuid>` ([`opentide_compile::marker::description_marks`]);
+    /// from 7.2 also a whole entry of `tags`, trimmed, is `opentide.<uuid>`.
+    /// Compared exactly, the case included. A definition holding both is one
+    /// candidate.
     fn marked(&self, uuid: &str, version: Version) -> bool {
-        let uuid = uuid.trim().to_lowercase();
         if uuid.is_empty() {
             return false;
         }
-        if marks_by_tag(version) {
-            let tag = format!("opentide.{uuid}");
-            self.tags.iter().any(|t| t.trim().to_lowercase() == tag)
-        } else {
-            let last = self.description.rsplit("\n\n").next().unwrap_or_default();
-            last.trim().to_lowercase() == format!("opentide: {uuid}")
+        if opentide_compile::marker::description_marks(&self.description, uuid) {
+            return true;
         }
+        let tag = format!("opentide.{uuid}");
+        version >= TAGS_FROM && self.tags.iter().any(|held| held.trim() == tag)
     }
 }
 
-/// Whether the event definition *definition* (as Graylog answers it) carries
-/// the opentide marker of the rule *uuid* on a server of *version*: from 7.2
-/// the tag `opentide.<uuid>` and only that; before 7.2 a last description
-/// paragraph `opentide: <uuid>` and only that. Trimmed, compared whole,
-/// case-insensitively. A definition with no `id` is not marked.
-pub fn marked(definition: &Json, uuid: &str, version: Version) -> bool {
-    Listed::of(definition).is_some_and(|listed| listed.marked(uuid, version))
+/// The marker of the rule *uuid* on a server of *version*, as a message
+/// names it: the tag from 7.2, the description line before.
+fn marker_text(uuid: &str, version: Version) -> String {
+    if version >= TAGS_FROM {
+        format!("the tag opentide.{uuid}")
+    } else {
+        format!(
+            "the description line `{}`",
+            opentide_compile::marker::description_line(uuid)
+        )
+    }
 }
 
-/// What a kept listing is of: the tenant, and whether it was asked with the
-/// tag filter (7.2 and later).
-type ListingKey = (String, bool);
+/// Why a listing did not end in a whole list: the failure of a call, or a
+/// shortfall the seam ([`crate::deploy::adopt`]) reports as the rule's
+/// `graylog_rule_lookup_failed`.
+#[derive(Debug)]
+enum Unlisted {
+    /// A call failed.
+    Failure(Failure),
+    /// The [`LISTING_MAX_PAGES`]th page was read with more to read.
+    Capped { read: usize },
+    /// A page came back short, or empty, with fewer read than the total.
+    Short { read: usize, total: usize },
+}
+
+impl From<Failure> for Unlisted {
+    fn from(failure: Failure) -> Self {
+        Self::Failure(failure)
+    }
+}
+
+impl From<CodedError> for Unlisted {
+    fn from(error: CodedError) -> Self {
+        Self::Failure(error.into())
+    }
+}
+
+impl From<ApiError> for Unlisted {
+    fn from(error: ApiError) -> Self {
+        Self::Failure(error.into())
+    }
+}
+
+/// A tenant's listing, shared by the rules that look it up.
+type Kept = std::sync::Arc<tokio::sync::OnceCell<std::sync::Arc<Vec<Listed>>>>;
 
 /// The tenants' listings a run took, one a tenant: a tenant is listed at
-/// most once per run, however many rules look for their marker. A listing
-/// that failed is not kept.
+/// most once per run, lazily, however many rules look for their marker, and
+/// rules that look at once wait for the one listing. A listing that failed
+/// is not kept.
 #[derive(Debug, Default)]
-pub struct Listings {
-    taken: tokio::sync::Mutex<std::collections::BTreeMap<ListingKey, std::sync::Arc<Vec<Listed>>>>,
+struct Listings {
+    taken: std::sync::Mutex<std::collections::BTreeMap<String, Kept>>,
 }
 
 impl Listings {
-    /// The tenant's listing, taken now when the run has none. The lock is
-    /// held while listing, so two lookups at once list once.
-    async fn of(
-        &self,
-        client: &Client<'_>,
-        version: Version,
-    ) -> Result<std::sync::Arc<Vec<Listed>>, Failure> {
-        let key = (client.tenant().to_owned(), marks_by_tag(version));
-        let mut taken = self.taken.lock().await;
-        if let Some(kept) = taken.get(&key) {
-            return Ok(std::sync::Arc::clone(kept));
-        }
-        let listed = std::sync::Arc::new(list_definitions(client, key.1).await?);
-        taken.insert(key, std::sync::Arc::clone(&listed));
-        Ok(listed)
+    /// The tenant's listing, taken now when the run has none.
+    async fn of(&self, client: &Client<'_>) -> Result<std::sync::Arc<Vec<Listed>>, Unlisted> {
+        let cell = std::sync::Arc::clone(
+            self.taken
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(client.tenant().to_owned())
+                .or_default(),
+        );
+        cell.get_or_try_init(|| async { list_definitions(client).await.map(std::sync::Arc::new) })
+            .await
+            .map(std::sync::Arc::clone)
+    }
+
+    /// Forgets the tenant's listing: a run never answers with an older run's.
+    fn forget(&self, tenant: &str) {
+        self.taken
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(tenant);
     }
 }
 
-/// Every definition of the tenant (with the tag filter when *filtered*), page
-/// by page. It stops at a page whose `pagination.count` (else its length) is
-/// below [`LISTING_PAGE_SIZE`], or once the `pagination.total` is reached;
-/// when a page after [`LISTING_MAX_PAGES`] would be needed it fails.
-async fn list_definitions(client: &Client<'_>, filtered: bool) -> Result<Vec<Listed>, Failure> {
+/// The paging of a page of the listing: the total the answer counts, at the
+/// top of the answer or under `pagination`.
+fn total_of(body: &Json) -> Option<u64> {
+    body.get("total")
+        .or_else(|| body.get("pagination").and_then(|p| p.get("total")))
+        .and_then(Json::as_u64)
+}
+
+/// Every definition of the tenant, page by page (`page` from 1,
+/// `per_page=100`, no filter), until the definitions read reach the
+/// answer's `total`. A page that leaves the count below the total while
+/// short of [`LISTING_PAGE_SIZE`] (or empty) is a shortfall, not an end; an
+/// answer that is not a page of definitions, or has no `total`, fails; and
+/// the [`LISTING_MAX_PAGES`]th page read short of the total is the cap.
+async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> {
     let method = crate::transport::Method::GET;
+    let failed = |path: &str, status: u16, message: &str| ApiError {
+        method: method.as_str().to_owned(),
+        path: path.to_owned(),
+        status,
+        message: message.to_owned(),
+        errors: Vec::new(),
+    };
     let mut found: Vec<Listed> = Vec::new();
-    let mut seen = 0_usize;
+    let mut read = 0_usize;
     for page in 1..=LISTING_MAX_PAGES {
-        let mut path = format!("{DEFINITIONS_PATH}?page={page}&per_page={LISTING_PAGE_SIZE}");
-        if filtered {
-            path.push('&');
-            path.push_str(LISTING_FILTER);
-        }
+        let path = format!("{DEFINITIONS_PATH}?page={page}&per_page={LISTING_PAGE_SIZE}");
         let answer = client.send(method.clone(), &path, None, None).await??;
         let body = Client::json(&answer, &method, &path)?;
         let Some(Json::Array(items)) = body.get("event_definitions") else {
-            return Err(ApiError {
-                method: method.as_str().to_owned(),
-                path,
-                status: answer.status,
-                message: "not a page of event definitions (no `event_definitions` list)".to_owned(),
-                errors: Vec::new(),
-            }
+            return Err(failed(
+                &path,
+                answer.status,
+                "not a page of event definitions (no `event_definitions` list)",
+            )
             .into());
         };
-        seen = seen.saturating_add(items.len());
+        let Some(total) = total_of(&body) else {
+            return Err(failed(
+                &path,
+                answer.status,
+                "the answer has no `total` to end the listing on",
+            )
+            .into());
+        };
+        read += items.len();
         found.extend(items.iter().filter_map(Listed::of));
-        let pagination = body.get("pagination");
-        let count = pagination
-            .and_then(|p| p.get("count"))
-            .and_then(Json::as_u64)
-            .and_then(|count| usize::try_from(count).ok())
-            .unwrap_or(items.len());
-        let total = pagination
-            .and_then(|p| p.get("total"))
-            .and_then(Json::as_u64);
-        let reached = total.is_some_and(|total| u64::try_from(seen).is_ok_and(|s| s >= total));
-        if count < LISTING_PAGE_SIZE || reached {
+        let total = usize::try_from(total).unwrap_or(usize::MAX);
+        if read >= total {
             return Ok(found);
         }
+        if items.len() < LISTING_PAGE_SIZE {
+            return Err(Unlisted::Short { read, total });
+        }
     }
-    Err(ApiError {
-        method: method.as_str().to_owned(),
-        path: DEFINITIONS_PATH.to_owned(),
-        status: 200,
-        message: format!(
-            "more than {} event definitions: the listing was not read to its end",
-            LISTING_PAGE_SIZE * LISTING_MAX_PAGES
-        ),
-        errors: Vec::new(),
-    }
-    .into())
+    Err(Unlisted::Capped { read })
 }
 
-/// The ids of the tenant's event definitions that carry the marker of the
-/// rule *uuid* on a server of *version* ([`marked`]), in listing order. The
-/// tenant is listed once per run: *listings* keeps the listing for the next
-/// lookup.
-///
-/// # Errors
-///
-/// A [`Failure`], which the caller reports as [`RULE_LOOKUP_FAILED`]: the
-/// listing was refused or is not a page of event definitions
-/// ([`Failure::Rule`]), the tenant refused the token or did not answer
-/// ([`Failure::Tenant`]), or it needs more than [`LISTING_MAX_PAGES`] pages.
-pub async fn definitions_marked(
-    client: &Client<'_>,
-    listings: &Listings,
-    uuid: &str,
+/// A lookup of one rule by its marker: the run's listings, the rule's
+/// `metadata.uuid` and the tenant's version.
+#[derive(Clone, Copy)]
+struct Lookup<'a> {
+    listings: &'a Listings,
+    uuid: &'a str,
     version: Version,
-) -> Result<Vec<String>, Failure> {
-    let listed = listings.of(client, version).await?;
-    Ok(listed
-        .iter()
-        .filter(|definition| definition.marked(uuid, version))
-        .map(|definition| definition.id.clone())
-        .collect())
+}
+
+impl Lookup<'_> {
+    /// What the lookup read: the ids of the tenant's definitions that carry
+    /// the rule's marker, in listing order, from the run's listing (taken now
+    /// when there is none), as the seam reads it
+    /// ([`crate::deploy::adopt::Listing`]).
+    ///
+    /// # Errors
+    ///
+    /// A refused or unreadable listing is the rule's (the seam makes it
+    /// `graylog_rule_lookup_failed`); a refused token or no answer is the
+    /// tenant's.
+    async fn listing(
+        &self,
+        client: &Client<'_>,
+        located: impl Fn(DeployFailure) -> DeployFailure,
+    ) -> Result<Listing, DeployError> {
+        match self.listings.of(client).await {
+            Ok(listed) => Ok(Listing::Complete(
+                listed
+                    .iter()
+                    .filter(|definition| definition.marked(self.uuid, self.version))
+                    .map(|definition| definition.id.clone())
+                    .collect(),
+            )),
+            Err(Unlisted::Capped { read }) => Ok(Listing::Capped { read }),
+            Err(Unlisted::Short { read, total }) => Ok(Listing::Short { read, total }),
+            Err(Unlisted::Failure(Failure::Rule(error))) => Err(DeployError::rule(located(
+                DeployFailure::new(RULE_LOOKUP_FAILED, error.to_string()),
+            ))),
+            Err(Unlisted::Failure(Failure::Tenant(error))) => Err(tenant_failure(error)),
+        }
+    }
 }
 
 /// What a deploy does to the definition on the tenant.
@@ -1024,10 +1091,6 @@ pub struct RuleDeploy {
     /// unscheduled, and its query is not checked (graylog-1.1), so a rule
     /// stays disableable after Graylog starts refusing its query.
     pub disable: bool,
-    /// Why deployment state cannot take a definition created again, when it
-    /// cannot: a recorded
-    /// definition the tenant lost is then not created again.
-    pub recreate_refusal: Option<String>,
 }
 
 /// What deployment state makes of a deploy: the one enum the by-id
@@ -1069,6 +1132,11 @@ pub struct RuleOutcome {
     /// What was logged on success (`graylog_definition_created`,
     /// `_updated`, `_deleted`) and the definition's id.
     pub event: Option<(&'static str, String)>,
+    /// The definition the rule was sent to by id is not on the tenant
+    /// (Graylog's own `404`), and nothing was written: the caller looks it
+    /// up by its marker, then creates it again or adopts the one found
+    /// ([`crate::deploy::adopt`]).
+    pub gone: bool,
 }
 
 impl RuleOutcome {
@@ -1078,6 +1146,7 @@ impl RuleOutcome {
             warnings: Vec::new(),
             failure: None,
             event: None,
+            gone: false,
         }
     }
 }
@@ -1094,6 +1163,10 @@ fn failed(error: &ApiError) -> RuleFailure {
 /// Deploys one rule. A rule's failure is in the
 /// outcome; an `Err` is the tenant's (a refused token, an unsupported
 /// version, an unreachable tenant), which stops the tenant.
+///
+/// A recorded definition the tenant lost is reported as [`RuleOutcome::gone`],
+/// with a warning that says what the caller does about it (it looks the rule
+/// up by its marker, then adopts or creates: [`Deployer::deploy`]).
 pub async fn deploy_rule(
     cx: TenantContext<'_>,
     rule: &RuleDeploy,
@@ -1354,28 +1427,39 @@ async fn run(
     let Some(definition_id) = definition_id else {
         return create(client, rule, outcome).await;
     };
-    // Graylog 6.3 rewrites a definition of another scope (its own) and 7.x
-    // answers HTTP 500 "Entity scope cannot be modified.": read the scope first
-    // and never send the update (#4021).
-    match client.get(&definition_id).await? {
+    update(client, rule, outcome, &definition_id).await
+}
+
+/// The update (or unscheduling) of the definition *definition_id*, after the
+/// checks of its body. Graylog 6.3 rewrites a definition of another scope
+/// (its own) and 7.x answers HTTP 500 "Entity scope cannot be modified.": the
+/// scope is read first and an update never sent for one (#4021). A definition
+/// Graylog no longer holds is [`gone`].
+async fn update(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    outcome: &mut RuleOutcome,
+    definition_id: &str,
+) -> Result<(), Failure> {
+    match client.get(definition_id).await? {
         Ok(held) => {
             if let Some(scope) = foreign_scope(&held) {
-                outcome.failure = Some(immutable_scope(&definition_id, &scope));
+                outcome.failure = Some(immutable_scope(definition_id, &scope));
                 return Ok(());
             }
         }
-        Err(error) if error.definition_missing(&definition_id) => {
-            return recreate(client, rule, outcome).await;
+        Err(error) if error.definition_missing(definition_id) => {
+            return gone(rule, outcome);
         }
         Err(error) => return Err(Failure::Rule(error)),
     }
-    let body = update_body(&rule.compiled, &definition_id);
-    match client.update(&definition_id, &body, enabled).await? {
+    let body = update_body(&rule.compiled, definition_id);
+    match client.update(definition_id, &body, !rule.disable).await? {
         Ok(()) => {
-            outcome.event = Some(("graylog_definition_updated", definition_id));
+            outcome.event = Some(("graylog_definition_updated", definition_id.to_owned()));
             Ok(())
         }
-        Err(error) if error.not_found() => recreate(client, rule, outcome).await,
+        Err(error) if error.not_found() => gone(rule, outcome),
         Err(error) => Err(Failure::Rule(error)),
     }
 }
@@ -1550,10 +1634,11 @@ async fn create(
         outcome.failure = Some(RuleFailure {
             code: "graylog_create_unconfirmed",
             reason: format!(
-                "the create of {} answered no 24-hex id, so the definition may exist without a \
-                 binding; find it in Graylog, then delete it or record its id in \
-                 .opentide/states/deployment/",
-                opentide_schema::configuration::repr::quote(&compiled.title)
+                "the create of {} answered no 24-hex id, so Graylog may have saved the \
+                 definition without opentide knowing its id. It carries {}: the next deploy \
+                 finds it by that marker and adopts it, or creates it if Graylog kept none",
+                opentide_schema::configuration::repr::quote(&compiled.title),
+                marker_text(&compiled.uuid, compiled.version),
             ),
             status: None,
             detail: None,
@@ -1565,59 +1650,35 @@ async fn create(
     Ok(())
 }
 
-/// The bound definition is gone (404): create it again, or forget it under a
-/// DISABLEMENT.
-async fn recreate(
-    client: &Client<'_>,
-    rule: &RuleDeploy,
-    outcome: &mut RuleOutcome,
-) -> Result<(), Failure> {
+/// The bound definition is gone (Graylog's own `404`, on the scope read or on
+/// the update): nothing was written, and the outcome says so
+/// ([`RuleOutcome::gone`]). The caller looks the rule up by its marker, in
+/// every run, and adopts the one found, or creates it again
+/// (`graylog_definition_recreated`) or, under a DISABLEMENT, forgets the id
+/// (`graylog_definition_missing`): [`Deployer::deploy`] raises the warning
+/// that fits what it did.
+fn gone(rule: &RuleDeploy, outcome: &mut RuleOutcome) -> Result<(), Failure> {
+    outcome.gone = true;
     if rule.disable {
-        outcome.warnings.push(Warning {
-            event: "graylog_definition_missing",
-            detail: "the recorded definition no longer exists on the tenant; its id is removed"
-                .to_owned(),
-        });
         outcome.state = IdChange::Forget;
-        return Ok(());
     }
-    outcome.warnings.push(Warning {
-        event: "graylog_definition_recreated",
-        detail: "the recorded definition no longer exists on the tenant; creating it again"
-            .to_owned(),
-    });
-    if let Some(refusal) = &rule.recreate_refusal {
-        outcome.failure = Some(RuleFailure {
-            code: REQUEST_FAILED,
-            reason: refusal.clone(),
-            status: None,
-            detail: None,
-        });
-        return Ok(());
-    }
-    create(client, rule, outcome).await
+    Ok(())
 }
 
 /// What a create that got no answer reports: the definition may exist with an
 /// id opentide does not know, and a retry could create a second one
-/// (`graylog_create_unconfirmed`).
+/// (`graylog_create_unconfirmed`). It is not sent again in the run; the next
+/// run finds the definition by its marker and adopts it.
 pub fn create_unconfirmed(compiled: &CompiledDefinition, detail: &str) -> RuleFailure {
-    let mut found_by = format!(
-        "the title {}",
-        opentide_schema::configuration::repr::quote(&compiled.title)
-    );
-    if let Some(tag) = compiled.uuid_tag() {
-        found_by.push_str(&format!(
-            " or the tag {}",
-            opentide_schema::configuration::repr::quote(&tag)
-        ));
-    }
     RuleFailure {
         code: "graylog_create_unconfirmed",
         reason: format!(
-            "the create got no answer, so it may have succeeded with an id opentide does not \
-             know. Find the definition by {found_by} in Graylog, then delete it or record its id \
-             in .opentide/states/deployment/"
+            "the create of {} got no answer, so Graylog may have saved the definition with an \
+             id opentide does not know. It was not sent again, since titles are not unique and a \
+             second create could make a copy. The definition carries {}: the next deploy finds \
+             it by that marker and adopts it, or creates it if Graylog kept none",
+            opentide_schema::configuration::repr::quote(&compiled.title),
+            marker_text(&compiled.uuid, compiled.version),
         ),
         status: None,
         detail: Some(detail.to_owned()),
@@ -1817,14 +1878,18 @@ fn refused(tenant: &str, error: &ApiError) -> ConnectorError {
 }
 
 /// The platform: a deployer, a live validator and a query runner.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Graylog;
+#[derive(Debug, Default)]
+pub struct Graylog {
+    /// The tenants' listings of the run, which a rule with no recorded id is
+    /// looked up in by its marker ([`Deployer::begin`] forgets a tenant's).
+    listings: Listings,
+}
 
 impl Graylog {
     /// The platform; its deployer reads the tenant's version before each
     /// rule, unless the request carries it ([`Deployer::begin`]).
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 
     /// The tenant's version (`GET /api/`), read as [`Deployer::deploy`]
@@ -1928,6 +1993,8 @@ impl Deployer for Graylog {
                 failed.scope = crate::connector::DeployScope::Tenant;
                 failed
             })?;
+            // A run never answers with an older run's listing.
+            self.listings.forget(&cx.tenant.label.tenant);
             Ok(TenantState::of(Self::read_version(cx).await?))
         })
     }
@@ -1985,76 +2052,200 @@ impl Deployer for Graylog {
                     ),
                 ))));
             }
-            let refusal = request
-                .recreate_refusal
-                .as_ref()
-                .filter(|refusal| !refusal.message.is_empty());
-            let compiled = CompiledDefinition {
-                uuid: rule_uuid(&definition, &request.rule_id)
-                    .unwrap_or_else(|| request.rule_id.clone()),
-                title: definition
-                    .get("title")
-                    .and_then(Json::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
+            // The rule's marker, as the lookup reads it: the rule's uuid the
+            // request names when it adopts, else the one `opentide deploy`
+            // gave it. A request that names none (a hand-built one) is
+            // looked up by nothing, and the body's own marker names the
+            // definition in a message.
+            let marker = if request.adopt {
+                Some(request.rule_id.as_str())
+            } else {
+                request.uuid.as_deref()
+            };
+            let compiled = compiled_of(definition, request, marker, version);
+            let lookup = Lookup {
+                listings: &self.listings,
+                uuid: marker.unwrap_or(&request.rule_id),
                 version,
-                definition,
-                warnings: Vec::new(),
-                unresolved: Vec::new(),
             };
-            let rule = RuleDeploy {
-                action: match request.operation {
-                    Operation::Create => Action::Create,
-                    Operation::Update | Operation::Disable => {
-                        Action::Update(request.rule_id.clone())
+            let client = Client::new(cx);
+            let find = || lookup.listing(&client, located);
+            let was_gone = std::sync::atomic::AtomicBool::new(false);
+            let sent = std::sync::atomic::AtomicBool::new(false);
+            let apply = |target: Target| async {
+                let first = !sent.swap(true, std::sync::atomic::Ordering::Relaxed);
+                let target_is_create = target == Target::Create;
+                let (action, rule_id) = match target {
+                    Target::Create => (Action::Create, request.rule_id.clone()),
+                    Target::Existing(id) if request.operation == Operation::Delete => {
+                        (Action::Delete(id.clone()), id)
                     }
-                    Operation::Delete => Action::Delete(request.rule_id.clone()),
-                },
-                compiled,
-                disable: request.operation == Operation::Disable,
-                recreate_refusal: refusal.map(|refusal| refusal.message.clone()),
+                    Target::Existing(id) => (Action::Update(id.clone()), id),
+                };
+                let rule = RuleDeploy {
+                    action,
+                    compiled: compiled.clone(),
+                    disable: request.operation == Operation::Disable,
+                };
+                let mut outcome = deploy_rule(cx, &rule).await.map_err(tenant_failure)?;
+                let gone = outcome.gone;
+                if gone {
+                    was_gone.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                // The definition the recorded id named is gone, and the one
+                // the marker did not find is created again.
+                if target_is_create && was_gone.load(std::sync::atomic::Ordering::Relaxed) {
+                    outcome.warnings.push(Warning {
+                        event: "graylog_definition_recreated",
+                        detail: "the recorded definition no longer exists on the tenant; \
+                                 creating it again"
+                            .to_owned(),
+                    });
+                }
+                let done = reported(
+                    outcome,
+                    &rule_id,
+                    request,
+                    first.then_some(version),
+                    located,
+                )?;
+                Ok(if gone {
+                    Sent::Gone(done)
+                } else {
+                    Sent::Done(done)
+                })
             };
-            let outcome = deploy_rule(cx, &rule).await.map_err(tenant_failure)?;
-            let mut done = DeployOutcome::with_id_change(
-                outcome.state.clone(),
-                &request.rule_id,
+            let done = crate::deploy::adopt::deploy(&ADOPTION, request, find, apply).await;
+            after_gone(
+                done,
                 request.operation,
+                was_gone.load(std::sync::atomic::Ordering::Relaxed),
             )
-            .with_warnings(deploy_warnings(version, outcome.warnings));
-            done.events = outcome
-                .event
-                .into_iter()
-                .map(|(name, id)| DeployEvent::new(name).with_field("definition_id", id))
-                .collect();
-            let Some(failure) = outcome.failure else {
-                return Ok(done);
-            };
-            let failed = match refusal {
-                // `recreate` refuses with the message alone, and no status.
-                Some(refusal)
-                    if failure.code == REQUEST_FAILED
-                        && failure.status.is_none()
-                        && refusal.message == failure.reason =>
-                {
-                    located(refusal.clone())
-                }
-                _ => {
-                    let mut failed = located(DeployFailure::new(failure.code, failure.reason));
-                    if let Some(status) = failure.status {
-                        failed = failed.with_status(status);
-                    }
-                    match failure.detail {
-                        Some(detail) => failed.with_field("detail", detail),
-                        None => failed,
-                    }
-                }
-            };
-            // A failure leaves no id to record: only the warnings before it.
-            done.remote_id = None;
-            done.events.clear();
-            Err(DeployError::rule(failed).with_partial(done))
         })
     }
+}
+
+/// The definition the request carries, as the deploy of one rule reads it:
+/// its title, and the uuid of the rule (*marker*, else the body's own).
+fn compiled_of(
+    definition: opentide_compile::json::Object,
+    request: &DeployRequest,
+    marker: Option<&str>,
+    version: Version,
+) -> CompiledDefinition {
+    CompiledDefinition {
+        uuid: marker
+            .map(str::to_owned)
+            .or_else(|| rule_uuid(&definition, &request.rule_id))
+            .unwrap_or_else(|| request.rule_id.clone()),
+        title: definition
+            .get("title")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        version,
+        definition,
+        warnings: Vec::new(),
+        unresolved: Vec::new(),
+    }
+}
+
+/// *done*, the result of a deploy of a rule whose recorded definition
+/// Graylog answered not found (*was_gone*), with the warning that says what
+/// came of it where the lookup and the create did not already say it:
+///
+/// - a DISABLEMENT no definition carrying the marker replaced forgets the id
+///   (`graylog_definition_missing`);
+/// - an update the request's refusal stopped (deployment state would not take
+///   the definition created again) fails after `graylog_definition_recreated`.
+fn after_gone(
+    done: Result<DeployOutcome, DeployError>,
+    operation: Operation,
+    was_gone: bool,
+) -> Result<DeployOutcome, DeployError> {
+    if !was_gone {
+        return done;
+    }
+    match done {
+        Ok(mut done) => {
+            if operation == Operation::Disable
+                && !done.events.iter().any(|event| event.name == RULE_ADOPTED)
+            {
+                done.warnings.insert(
+                    0,
+                    DeployWarning::new(
+                        "graylog_definition_missing",
+                        "the recorded definition no longer exists on the tenant; its id is \
+                         removed",
+                    ),
+                );
+            }
+            Ok(done)
+        }
+        Err(mut error) => {
+            if operation == Operation::Update
+                && let Some(partial) = error.partial.as_mut()
+                && partial.events.is_empty()
+                && !partial
+                    .warnings
+                    .iter()
+                    .any(|warning| warning.code == "graylog_definition_recreated")
+            {
+                partial.warnings.push(DeployWarning::new(
+                    "graylog_definition_recreated",
+                    "the recorded definition no longer exists on the tenant; creating it again",
+                ));
+            }
+            Err(error)
+        }
+    }
+}
+
+/// What a deploy of the rule to the definition *definition_id* (the one it
+/// was sent to, or the rule's uuid for a create) reports: its outcome, or
+/// its failure with what it did before. *version* is the tenant's when the
+/// outcome is the first of the rule's requests.
+fn reported(
+    outcome: RuleOutcome,
+    definition_id: &str,
+    request: &DeployRequest,
+    version: Option<Version>,
+    located: impl Fn(DeployFailure) -> DeployFailure,
+) -> Result<DeployOutcome, DeployError> {
+    // The version's own warning is raised by the first request of the rule
+    // only: a rule sent twice (its recorded id, then the one adopted) warns
+    // once.
+    let warnings = match version {
+        Some(version) => deploy_warnings(version, outcome.warnings),
+        None => outcome
+            .warnings
+            .into_iter()
+            .map(|warning| DeployWarning::new(warning.event, warning.detail))
+            .collect(),
+    };
+    let mut done =
+        DeployOutcome::with_id_change(outcome.state.clone(), definition_id, request.operation)
+            .with_warnings(warnings);
+    done.events = outcome
+        .event
+        .into_iter()
+        .map(|(name, id)| DeployEvent::new(name).with_field("definition_id", id))
+        .collect();
+    let Some(failure) = outcome.failure else {
+        return Ok(done);
+    };
+    let mut failed = located(DeployFailure::new(failure.code, failure.reason));
+    if let Some(status) = failure.status {
+        failed = failed.with_status(status);
+    }
+    let failed = match failure.detail {
+        Some(detail) => failed.with_field("detail", detail),
+        None => failed,
+    };
+    // A failure leaves no id to record: only the warnings before it.
+    done.remote_id = None;
+    done.events.clear();
+    Err(DeployError::rule(failed).with_partial(done))
 }
 
 /// Why a deploy request's body holds no event definition: its text is the
@@ -2100,25 +2291,31 @@ fn definition_of(
     Ok(definition)
 }
 
-/// The rule's UUID, from its `opentide.<uuid>` tag (7.2 and later), which a
-/// create that got no answer names the definition by: `rule_id` when its tag
-/// is there (a create's), else the tag right after the first bare
-/// `opentide` one, where `derive_tags` puts this rule's (`tags_kernel`
-/// starts with the two, #2655), never a block's own tag naming another
-/// rule, which comes after both.
+/// The rule's UUID, read from the body: from its marker tag `opentide.<uuid>`
+/// (7.2 and later), which compile writes first, so a block's own tag naming
+/// another rule, which comes after it, is never read as this rule's (`rule_id`
+/// itself when its tag is there, a create's); before 7.2 from the description's
+/// last line, `opentide: <uuid>`. `None` for a body with neither.
 fn rule_uuid(definition: &opentide_compile::json::Object, rule_id: &str) -> Option<String> {
-    let Some(Json::Array(tags)) = definition.get("tags") else {
-        return None;
-    };
-    let tags: Vec<&str> = tags.iter().filter_map(Json::as_str).collect();
-    let own = format!("opentide.{rule_id}").to_lowercase();
-    if tags.contains(&own.as_str()) {
-        return Some(rule_id.to_owned());
+    if let Some(Json::Array(tags)) = definition.get("tags") {
+        let tags: Vec<&str> = tags.iter().filter_map(Json::as_str).collect();
+        let own = format!("opentide.{rule_id}").to_lowercase();
+        if tags.contains(&own.as_str()) {
+            return Some(rule_id.to_owned());
+        }
+        if let Some(uuid) = tags
+            .first()
+            .and_then(|tag| tag.strip_prefix("opentide."))
+            .and_then(opentide_core::ids::canonical)
+        {
+            return Some(uuid);
+        }
     }
-    let after = tags.iter().position(|tag| *tag == "opentide")? + 1;
-    tags.get(after)
-        .and_then(|tag| tag.strip_prefix("opentide."))
-        .and_then(opentide_core::ids::canonical)
+    definition
+        .get("description")
+        .and_then(Json::as_str)
+        .and_then(opentide_compile::marker::description_uuid)
+        .map(str::to_owned)
 }
 
 /// The tenant's version (`GET /api/`).
@@ -2846,7 +3043,7 @@ mod tests {
         );
     }
 
-    /// The tag after the bare `opentide` one is read as any UUID spelling
+    /// The first tag is read as any UUID spelling
     /// and returned canonical (lower case, hyphenated), as a rule's UUID is
     /// recorded; one that is no UUID names nothing.
     #[test]
@@ -2873,15 +3070,27 @@ mod tests {
         ] {
             let tag = format!("opentide.{written}");
             assert_eq!(
-                rule_uuid(&with_tags(&["opentide", &tag]), "other").as_deref(),
+                rule_uuid(&with_tags(&[&tag, "opentide"]), "other").as_deref(),
                 Some(canonical),
                 "{tag}"
             );
         }
         assert_eq!(
-            rule_uuid(&with_tags(&["opentide", "opentide.é-not-a-uuid"]), "other"),
+            rule_uuid(&with_tags(&["opentide.é-not-a-uuid", "opentide"]), "other"),
             None
         );
+        // Before 7.2 the body has no tags: the description's last line is it.
+        let mut described = with_tags(&[]);
+        described.insert(
+            "description".into(),
+            Json::Str(format!("Text.\n\nopentide: {canonical}")),
+        );
+        assert_eq!(rule_uuid(&described, "other").as_deref(), Some(canonical));
+        described.insert(
+            "description".into(),
+            Json::Str(format!("opentide: {canonical}\n\nText.")),
+        );
+        assert_eq!(rule_uuid(&described, "other"), None);
     }
 
     #[test]
@@ -2907,11 +3116,104 @@ mod tests {
         assert!(
             failure
                 .reason
-                .contains("the title \"A rule\" or the tag \"opentide.u\""),
+                .contains("the create of \"A rule\" got no answer")
+                && failure.reason.contains("carries the tag opentide.u:")
+                && failure
+                    .reason
+                    .contains("the next deploy finds it by that marker and adopts it"),
             "{}",
             failure.reason
         );
         assert_eq!(failure.detail.as_deref(), Some("connection reset"));
+    }
+
+    /// A definition's marker, by version (graylog-1.0 "Pull-request staging",
+    /// the match): exact, whole, and the description's last line.
+    #[test]
+    fn a_listed_definition_is_marked_by_the_tag_from_7_2_and_the_line_always() {
+        const U: &str = "abcdef01-0000-4000-8003-00000000005a";
+        let listed = |tags: &[&str], description: &str| Listed {
+            id: "a".to_owned(),
+            tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            description: description.to_owned(),
+        };
+        let tag = format!("opentide.{U}");
+        let line = format!("Text.\n\nopentide: {U}");
+        let tagged = listed(&[&tag], "");
+        let lined = listed(&[], &line);
+        for (what, definition, v72, v71) in [
+            ("tag", &tagged, true, false),
+            ("line", &lined, true, true),
+            ("both", &listed(&[&tag], &line), true, true),
+            (
+                "padded tag",
+                &listed(&[&format!(" {tag}\t")], ""),
+                true,
+                false,
+            ),
+            ("neither", &listed(&["opentide"], "opentide"), false, false),
+            (
+                "upper tag",
+                &listed(&[&tag.to_uppercase()], ""),
+                false,
+                false,
+            ),
+            (
+                "tag substring",
+                &listed(&[&format!("x{tag}")], ""),
+                false,
+                false,
+            ),
+            (
+                "tag longer",
+                &listed(&[&format!("{tag}0")], ""),
+                false,
+                false,
+            ),
+            (
+                "line not last",
+                &listed(&[], &format!("opentide: {U}\nx")),
+                false,
+                false,
+            ),
+            (
+                "line longer",
+                &listed(&[], &format!("opentide: {U}0")),
+                false,
+                false,
+            ),
+            (
+                "line upper",
+                &listed(&[], &format!("opentide: {}", U.to_uppercase())),
+                false,
+                false,
+            ),
+        ] {
+            assert_eq!(definition.marked(U, Version(7, 2, 0)), v72, "{what} on 7.2");
+            assert_eq!(definition.marked(U, Version(7, 3, 0)), v72, "{what} on 7.3");
+            assert_eq!(
+                definition.marked(U, Version(7, 1, 99)),
+                v71,
+                "{what} on 7.1"
+            );
+            assert_eq!(definition.marked(U, Version(6, 3, 0)), v71, "{what} on 6.3");
+        }
+        assert!(!tagged.marked("", Version(7, 2, 0)));
+        assert!(!listed(&["opentide."], "").marked("", Version(7, 2, 0)));
+    }
+
+    /// The page's total, at the top of the answer or under `pagination`.
+    #[test]
+    fn the_total_is_read_at_the_top_or_under_pagination() {
+        let body = |text: &str| serde_json::from_str::<Json>(text).unwrap();
+        assert_eq!(total_of(&body(r#"{"total": 7}"#)), Some(7));
+        assert_eq!(total_of(&body(r#"{"pagination": {"total": 9}}"#)), Some(9));
+        assert_eq!(
+            total_of(&body(r#"{"total": 7, "pagination": {"total": 9}}"#)),
+            Some(7)
+        );
+        assert_eq!(total_of(&body(r#"{"total": "7"}"#)), None);
+        assert_eq!(total_of(&body(r#"{"count": 7}"#)), None);
     }
 
     fn json_of(text: &str) -> Json {

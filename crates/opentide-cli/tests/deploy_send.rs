@@ -4927,6 +4927,15 @@ fn graylog_stand(rt: &tokio::runtime::Runtime, version: &str) -> wiremock::MockS
             .expect(1)
             .mount(&server)
             .await;
+        // The tenant holds no definition a marker could find (a rule with no
+        // recorded id, or whose definition is lost, is looked up here).
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/events/definitions/paginated"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"total": 0, "count": 0, "event_definitions": []}),
+            ))
+            .mount(&server)
+            .await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/search/validate"))
             .respond_with(verdict)
@@ -4990,6 +4999,21 @@ fn graylog_stand(rt: &tokio::runtime::Runtime, version: &str) -> wiremock::MockS
             .await;
     });
     server
+}
+
+/// The listing of a tenant that holds no event definition: where a rule
+/// with no recorded id is looked up by its marker.
+async fn graylog_empty_listing(server: &wiremock::MockServer) {
+    use wiremock::matchers::{method, path};
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/events/definitions/paginated"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"total": 0, "count": 0, "event_definitions": []}),
+            ),
+        )
+        .mount(server)
+        .await;
 }
 
 const GRAYLOG_CREATED: &str = "65f1c0de2a3b4c5d6e7f8091";
@@ -6128,6 +6152,7 @@ fn graylog_does_not_create_again_a_lost_definition_and_stops_on_a_refused_token(
             .expect(1)
             .mount(&refusing)
             .await;
+        graylog_empty_listing(&refusing).await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/search/validate"))
             .respond_with(wiremock::ResponseTemplate::new(401))
@@ -6608,6 +6633,7 @@ fn a_platform_whose_every_tenant_failed_on_a_rule_is_not_deployed() {
             )
             .mount(&server)
             .await;
+        graylog_empty_listing(&server).await;
         // The first rule's query check passes and the rule is created; the
         // token is refused on the second.
         wiremock::Mock::given(method("POST"))
@@ -11833,4 +11859,172 @@ fn sysdig_policy_holding(
             .mount(server)
             .await;
     });
+}
+
+/// Graylog's stand for the adoption scenario: the version, a definitions
+/// listing holding `listed` (one page), and the query check.
+async fn graylog_adopt_mounts(server: &wiremock::MockServer, listed: serde_json::Value) {
+    use wiremock::matchers::{method, path, query_param};
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"version": "7.2.2"})),
+        )
+        .expect(1)
+        .mount(server)
+        .await;
+    let total = listed.as_array().map_or(0, Vec::len);
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/events/definitions/paginated"))
+        .and(query_param("page", "1"))
+        .and(query_param("per_page", "100"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "total": total, "count": total, "page": 1, "per_page": 100,
+                "event_definitions": listed,
+            })),
+        )
+        .expect(1)
+        .mount(server)
+        .await;
+    wiremock::Mock::given(method("POST"))
+        .and(path("/api/search/validate"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({"status": "OK"})),
+        )
+        .mount(server)
+        .await;
+}
+
+/// A pull request's staging run creates a rule with no recorded id (it used
+/// to refuse, `deployment_state_unpersisted`), the marker on the definition
+/// it sends: the tag `opentide.<uuid>`, first. A rerun that lost the id
+/// finds the definition by that marker in the tenant's listing, adopts it
+/// (`adopted: true`) and sends the update to it, with no second create.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "two runs of one scenario, mounts included"
+)]
+fn graylog_a_pull_request_run_creates_a_new_rule_and_a_rerun_adopts_it() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let setup = format!("url = \"{}\"\ntoken = \"$GRAYLOG_TOKEN\"\n", server.uri());
+    let env = Env::from_pairs([
+        ("GRAYLOG_TOKEN".to_owned(), "token".to_owned()),
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+    ]);
+    let uuid = "00000000-0000-4000-8099-0000000000f7";
+    let tag = format!("opentide.{uuid}");
+    let ws = workspace(
+        "graylog",
+        "lab",
+        &setup,
+        &[(
+            "a.yaml",
+            rule(
+                "Failed logins",
+                uuid,
+                "Failed logins.",
+                &graylog_block("STAGING", "EventID:1"),
+            ),
+        )],
+    );
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("graylog".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    };
+    let created: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>> =
+        std::sync::Arc::default();
+    let kept = std::sync::Arc::clone(&created);
+    rt.block_on(async {
+        graylog_adopt_mounts(&server, serde_json::json!([])).await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/events/definitions"))
+            .respond_with(move |request: &wiremock::Request| {
+                *kept.lock().unwrap() = serde_json::from_slice(&request.body).ok();
+                wiremock::ResponseTemplate::new(201)
+                    .set_body_json(serde_json::json!({"id": GRAYLOG_CREATED}))
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+    let (sent, stderr) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    rt.block_on(server.verify());
+    assert!(!stderr.contains("deployment_state_unpersisted"), "{stderr}");
+    assert_eq!(rows(&sent), [("deployed".to_owned(), None)], "{stderr}");
+    assert_eq!(sent.result.exit, ExitCode::Success);
+    let sent_body = created.lock().unwrap().clone().unwrap();
+    // 7.2 sends the definition wrapped in `entity`; the marker is its first tag.
+    assert_eq!(sent_body["entity"]["tags"][0], tag, "{sent_body}");
+
+    // The rerun: no id recorded anywhere, and the tenant holds the
+    // definition the first run made, marked.
+    let shard = ws
+        .path()
+        .join(format!(".opentide/states/deployment/{uuid}.json"));
+    let _ = std::fs::remove_file(&shard);
+    let stored = serde_json::json!({
+        "id": GRAYLOG_CREATED,
+        "_scope": "DEFAULT",
+        "title": "Failed logins",
+        "tags": sent_body["entity"]["tags"],
+        "description": sent_body["entity"]["description"],
+    });
+    rt.block_on(async {
+        server.reset().await;
+        graylog_adopt_mounts(
+            &server,
+            serde_json::json!([
+                {"id": GRAYLOG_KEPT, "tags": ["opentide.00000000-0000-4000-8099-0000000000f8"],
+                 "description": "Another rule's."},
+                stored.clone(),
+            ]),
+        )
+        .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path(format!("/api/events/definitions/{GRAYLOG_CREATED}")))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(stored))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("PUT"))
+            .and(path(format!("/api/events/definitions/{GRAYLOG_CREATED}")))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        for verb in ["POST", "DELETE"] {
+            wiremock::Mock::given(method(verb))
+                .and(path("/api/events/definitions"))
+                .respond_with(wiremock::ResponseTemplate::new(500))
+                .expect(0)
+                .mount(&server)
+                .await;
+        }
+    });
+    let (sent, stderr) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    rt.block_on(server.verify());
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    assert_eq!(results.len(), 1, "{results:?}{stderr}");
+    assert_eq!(
+        results[0].get("adopted").and_then(Json::as_bool),
+        Some(true),
+        "{results:?}"
+    );
+    assert_eq!(
+        results[0].get("external_id").and_then(Json::as_str),
+        Some(GRAYLOG_CREATED),
+        "{results:?}"
+    );
+    assert_eq!(sent.result.exit, ExitCode::Success, "{stderr}");
 }

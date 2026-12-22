@@ -631,7 +631,10 @@ pub exec const PLATFORMS: &[Platform]
                     IdPattern { regex: "[0-9a-f]{24}", shape: "24 lower-case hex digits" },
                 ),
             },
-            adopts_by_marker: false,
+            // The tag `opentide.<uuid>` (7.2 and later) or the description's last
+            // line `opentide: <uuid>`, found in the unfiltered definitions listing
+            // (graylog-1.0, "Pull-request staging").
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: true,
             live_check: true,
@@ -1378,7 +1381,7 @@ mod tests {
         // Each connector's pull request adds its own platform here (#4228).
         assert_eq!(
             super::ids_where(|platform| platform.adopts_by_marker),
-            Vec::<&str>::new()
+            ["graylog"]
         );
         for platform in super::PLATFORMS {
             assert_eq!(

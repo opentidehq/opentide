@@ -18,8 +18,7 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::graylog::{
-    Action, Client, Failure, Graylog, IdChange, LISTING_MAX_PAGES, LISTING_PAGE_SIZE, Listings,
-    RuleDeploy, RuleOutcome, Warning, definitions_marked, deploy_rule, http_defaults, marked,
+    Action, Graylog, IdChange, RuleDeploy, RuleOutcome, Warning, deploy_rule, http_defaults,
 };
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Tenant};
 use opentide_schema::vocab::Vocabularies;
@@ -136,7 +135,6 @@ fn step(action: Action, disable: bool, version: Version) -> RuleDeploy {
         action,
         compiled: definition(version),
         disable,
-        recreate_refusal: None,
     }
 }
 
@@ -610,25 +608,11 @@ fn a_disablement_skips_the_query_check_and_unschedules() {
 }
 
 #[test]
-fn an_update_of_a_definition_graylog_lost_creates_it_again() {
+fn an_update_of_a_definition_graylog_lost_is_reported_gone_and_writes_nothing() {
     let (runtime, server) = server();
     runtime.block_on(async {
         mount_validate(&server, ok_verdict()).await;
         mount_read(&server, gone()).await;
-        Mock::given(method("PUT"))
-            .respond_with(
-                ResponseTemplate::new(404)
-                    .set_body_json(serde_json::json!({"message": "Event definition not found"})),
-            )
-            .mount(&server)
-            .await;
-        Mock::given(method("POST"))
-            .and(path("/api/events/definitions"))
-            .respond_with(
-                ResponseTemplate::new(201).set_body_json(serde_json::json!({"id": DEFINITION_ID})),
-            )
-            .mount(&server)
-            .await;
     });
     let outcome = deploy(
         &runtime,
@@ -640,14 +624,18 @@ fn an_update_of_a_definition_graylog_lost_creates_it_again() {
         ),
     )
     .unwrap();
-    assert_eq!(outcome.warnings[0].event, "graylog_definition_recreated");
-    assert_eq!(outcome.state, IdChange::Record(DEFINITION_ID.to_owned()));
+    assert!(outcome.gone);
+    assert_eq!(outcome.state, IdChange::Keep);
+    assert_eq!(outcome.warnings, Vec::new());
+    assert_eq!(outcome.failure, None);
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    assert!(!wrote(&requests));
 }
 
 /// The definition is lost between the read and the update: the update's 404
-/// creates it again as well.
+/// is reported gone as well.
 #[test]
-fn an_update_that_meets_a_lost_definition_creates_it_again() {
+fn an_update_that_meets_a_lost_definition_is_reported_gone() {
     let (runtime, server) = server();
     runtime.block_on(async {
         mount_validate(&server, ok_verdict()).await;
@@ -659,13 +647,6 @@ fn an_update_that_meets_a_lost_definition_creates_it_again() {
             )
             .mount(&server)
             .await;
-        Mock::given(method("POST"))
-            .and(path("/api/events/definitions"))
-            .respond_with(
-                ResponseTemplate::new(201).set_body_json(serde_json::json!({"id": DEFINITION_ID})),
-            )
-            .mount(&server)
-            .await;
     });
     let outcome = deploy(
         &runtime,
@@ -677,19 +658,16 @@ fn an_update_that_meets_a_lost_definition_creates_it_again() {
         ),
     )
     .unwrap();
-    assert_eq!(outcome.warnings[0].event, "graylog_definition_recreated");
-    assert_eq!(outcome.state, IdChange::Record(DEFINITION_ID.to_owned()));
+    assert!(outcome.gone);
+    assert_eq!(outcome.state, IdChange::Keep);
+    assert_eq!(outcome.event, None);
 }
 
 #[test]
-fn a_definition_graylog_lost_under_a_disablement_is_forgotten() {
+fn a_definition_graylog_lost_under_a_disablement_is_gone_and_its_id_forgotten() {
     let (runtime, server) = server();
     runtime.block_on(async {
         mount_read(&server, gone()).await;
-        Mock::given(method("PUT"))
-            .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({})))
-            .mount(&server)
-            .await;
     });
     let outcome = deploy(
         &runtime,
@@ -701,41 +679,8 @@ fn a_definition_graylog_lost_under_a_disablement_is_forgotten() {
         ),
     )
     .unwrap();
-    assert_eq!(outcome.warnings[0].event, "graylog_definition_missing");
+    assert!(outcome.gone);
     assert_eq!(outcome.state, IdChange::Forget);
-}
-
-#[test]
-fn a_recreate_deployment_state_refuses_is_not_created() {
-    let (runtime, server) = server();
-    runtime.block_on(async {
-        mount_validate(&server, ok_verdict()).await;
-        mount_read(&server, gone()).await;
-        Mock::given(method("PUT"))
-            .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({})))
-            .mount(&server)
-            .await;
-    });
-    let mut rule = step(
-        Action::Update(DEFINITION_ID.to_owned()),
-        false,
-        Version(7, 2, 0),
-    );
-    rule.recreate_refusal = Some("deployment_state_ignored: the shard is ignored".to_owned());
-    let outcome = deploy(&runtime, &server, &rule).unwrap();
-    assert_eq!(
-        outcome.failure.unwrap().reason,
-        "deployment_state_ignored: the shard is ignored"
-    );
-    assert_eq!(outcome.state, IdChange::Keep);
-    let requests = runtime.block_on(server.received_requests()).unwrap();
-    assert!(
-        requests
-            .iter()
-            .all(|request| request.method.as_str() != "POST"
-                || request.url.path() == "/api/search/validate"),
-        "nothing was created"
-    );
 }
 
 /// The definition the tenant holds, as a `GET` of it answers.
@@ -2008,10 +1953,12 @@ fn a_refused_update_keeps_its_code_status_and_the_warnings_before_it() {
 }
 
 /// A definition the tenant lost is not created again under a recreate
-/// refusal: the rule fails with the refusal's code, after the warning.
+/// refusal: the rule fails with the refusal's code, after the warning, and no
+/// listing is read.
 #[test]
 fn a_lost_definition_is_not_created_again_under_a_refusal() {
     let request = DeployRequest::new(DEFINITION_ID, Operation::Update, create_body_7_2())
+        .marked(UUID, Vec::new())
         .refusing_recreate(opentide_connectors::connector::DeployFailure::new(
             "deployment_state_ignored",
             "git ignores .opentide/states/deployment/",
@@ -2040,6 +1987,11 @@ fn a_lost_definition_is_not_created_again_under_a_refusal() {
         .map(|w| w.code)
         .collect();
     assert_eq!(codes, ["graylog_definition_recreated"]);
+    assert_eq!(
+        listings_read(&requests),
+        0,
+        "a refused recreate is not looked up"
+    );
     assert!(
         requests
             .iter()
@@ -2115,6 +2067,8 @@ fn the_platform_sends_the_compiled_body_byte_for_byte() {
 fn an_unconfirmed_create_names_the_rules_own_tag() {
     let (runtime, server) = server();
     runtime.block_on(async {
+        // The lost definition is looked up by its marker first: none.
+        mount_listing(&server, listing(&[])).await;
         mount_validate(&server, ok_verdict()).await;
         mount_read(&server, gone()).await;
         Mock::given(method("PUT"))
@@ -2144,706 +2098,213 @@ fn an_unconfirmed_create_names_the_rules_own_tag() {
         panic!("no tags")
     };
     let decoy = "opentide.11111111-1111-4111-8111-111111111111";
-    let tags: Vec<Json> = std::iter::once(Json::from(decoy)).chain(tags).collect();
+    // Where compile puts a block's own tag: after the marker, which is first.
+    let mut tags = tags;
+    tags.insert(1, Json::from(decoy));
     compiled.definition.insert("tags".into(), Json::Array(tags));
     let request = DeployRequest::new(
         DEFINITION_ID,
         Operation::Update,
         serde_json::to_vec(&compile::create_body(&compiled)).unwrap(),
     )
+    .marked(compiled.uuid.clone(), Vec::new())
     .with_state(TenantState::of(Version(7, 2, 0)));
     let error = runtime
         .block_on(Graylog::new().deploy(cx, &request))
         .unwrap_err();
     assert_eq!(error.failure.code, "graylog_create_unconfirmed");
     assert!(
+        error.failure.message.contains(&format!("the tag {own}")),
+        "{error:?}"
+    );
+    assert!(
         error
             .failure
             .message
-            .contains(&format!("the tag \"{own}\"")),
+            .contains("finds it by that marker and adopts it"),
         "{error:?}"
     );
+    assert!(!error.failure.message.contains("delete it"), "{error:?}");
     assert!(!error.failure.message.contains(decoy), "{error:?}");
     assert!(error.failure.field("detail").is_some(), "{error:?}");
 }
 
 // ---------------------------------------------------------------------------
-// The opentide marker: `marked` and `definitions_marked` (#4232).
+// Adoption by marker (#4228, #4232): a rule with no recorded id is looked up
+// in the tenant's definitions by its marker before anything is written.
 // ---------------------------------------------------------------------------
 
-const MARK_UUID: &str = "00000000-0000-4000-8003-000000000060";
+/// The rule of the fixture, whose marker the definitions below carry.
+const UUID: &str = "00000000-0000-4000-8003-000000000060";
+/// Another rule's uuid.
+const OTHER: &str = "00000000-0000-4000-8003-000000000061";
 const LISTING: &str = "/api/events/definitions/paginated";
-const OTHER_UUID: &str = "00000000-0000-4000-8003-000000000061";
-/// The oldest version that marks by tag, and the newest that does not.
-const TAGGED: Version = Version(7, 2, 0);
-const UNTAGGED: Version = Version(7, 1, 99);
+/// Definition ids of the tenant (24 hex digits).
+const FIRST: &str = "65f1c0de2a3b4c5d6e7f0001";
+const SECOND: &str = "65f1c0de2a3b4c5d6e7f0002";
+const CREATED: &str = DEFINITION_ID;
 
-fn definition_of(tags: &[String], description: &str) -> Json {
-    Json::from(&serde_json::json!({"id": DEFINITION_ID, "tags": tags, "description": description}))
+type Done = Result<opentide_connectors::connector::DeployOutcome, DeployError>;
+
+/// A definition as the paginated listing holds it.
+fn listed(id: &str, tags: &[&str], description: &str) -> serde_json::Value {
+    serde_json::json!({"id": id, "title": "A definition", "tags": tags, "description": description})
 }
 
-fn tagged(tag: &str) -> Json {
-    definition_of(&[tag.to_owned()], "")
+/// The definition the rule's marker is on, by its tag.
+fn tagged(id: &str) -> serde_json::Value {
+    listed(
+        id,
+        &[&format!("opentide.{UUID}"), "other"],
+        "A description.",
+    )
 }
 
-fn described(description: &str) -> Json {
-    definition_of(&[], description)
+/// The definition the rule's marker is on, by its description line.
+fn lined(id: &str) -> serde_json::Value {
+    listed(
+        id,
+        &["other"],
+        &format!("A description.\n\nopentide: {UUID}"),
+    )
 }
 
-#[test]
-fn from_7_2_a_tag_of_the_uuid_marks_the_definition() {
-    for version in [TAGGED, Version(7, 2, 2), Version(8, 0, 0)] {
-        assert!(marked(
-            &tagged(&format!("opentide.{MARK_UUID}")),
-            MARK_UUID,
-            version
-        ));
-        // Trimmed and case-insensitive, on either side.
-        assert!(marked(
-            &tagged(&format!("  OpenTide.{}  ", MARK_UUID.to_uppercase())),
-            MARK_UUID,
-            version
-        ));
-        assert!(marked(
-            &tagged(&format!("opentide.{MARK_UUID}")),
-            &MARK_UUID.to_uppercase(),
-            version
-        ));
-        let among = definition_of(
-            &[
-                "managed-by-opentide".to_owned(),
-                format!("opentide.{MARK_UUID}"),
-            ],
-            "",
-        );
-        assert!(marked(&among, MARK_UUID, version));
-    }
+/// A page of the listing answering `total`.
+fn page_of(definitions: &[serde_json::Value], total: u64) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "total": total,
+        "count": definitions.len(),
+        "page": 1,
+        "per_page": 100,
+        "event_definitions": definitions,
+    }))
 }
 
-#[test]
-fn from_7_2_the_description_line_is_not_a_marker() {
-    let line = format!("opentide: {MARK_UUID}");
-    for description in [line.clone(), format!("Detects x.\n\n{line}")] {
-        assert!(!marked(&described(&description), MARK_UUID, TAGGED));
-        // The same definition is marked on the older server.
-        assert!(marked(&described(&description), MARK_UUID, UNTAGGED));
-    }
+/// A listing of one page holding `definitions`.
+fn listing(definitions: &[serde_json::Value]) -> ResponseTemplate {
+    page_of(definitions, definitions.len() as u64)
 }
 
-#[test]
-fn before_7_2_the_last_description_paragraph_marks_the_definition() {
-    let line = format!("opentide: {MARK_UUID}");
-    for version in [Version(6, 3, 0), Version(7, 0, 0), UNTAGGED] {
-        assert!(marked(&described(&line), MARK_UUID, version), "{version:?}");
-        assert!(marked(
-            &described(&format!("Detects x.\n\nATT&CK: T1059\n\n{line}")),
-            MARK_UUID,
-            version
-        ));
-        assert!(marked(
-            &described(&format!("Detects x.\n\n  {line}\t\r\n")),
-            MARK_UUID,
-            version
-        ));
-        assert!(marked(&described(&line.to_uppercase()), MARK_UUID, version));
-        assert!(marked(
-            &described(&line),
-            &MARK_UUID.to_uppercase(),
-            version
-        ));
-    }
-}
-
-#[test]
-fn before_7_2_only_the_last_paragraph_counts() {
-    let line = format!("opentide: {MARK_UUID}");
-    for text in [
-        // First paragraph, not last.
-        format!("{line}\n\nDetects x."),
-        // A line inside the last paragraph.
-        format!("Detects x.\n{line}"),
-        format!("{line}\nDetects x."),
-        // Not whole.
-        format!("see {line}"),
-        format!("{line} and more"),
-        format!("{line}x"),
-        format!("Detects x.\n\nopentide: {OTHER_UUID}"),
-        format!("opentide:{MARK_UUID}"),
-        // A trailing blank paragraph is the last paragraph.
-        format!("Detects x.\n\n{line}\n\n"),
-        // CRLF paragraphs are not `\n\n`: the whole text is one paragraph.
-        format!("Detects x.\r\n\r\n{line}"),
-        format!("rule {MARK_UUID} was written by hand"),
-        format!("opentide.{MARK_UUID}"),
-        String::new(),
-    ] {
-        assert!(!marked(&described(&text), MARK_UUID, UNTAGGED), "{text:?}");
-    }
-}
-
-#[test]
-fn before_7_2_a_tag_is_not_a_marker() {
-    for version in [Version(6, 3, 0), UNTAGGED] {
-        assert!(!marked(
-            &tagged(&format!("opentide.{MARK_UUID}")),
-            MARK_UUID,
-            version
-        ));
-    }
-}
-
-#[test]
-fn a_tag_that_is_not_whole_does_not_mark() {
-    for tag in [
-        format!("opentide.{MARK_UUID}x"),
-        format!("opentide.{MARK_UUID}-1"),
-        format!("xopentide.{MARK_UUID}"),
-        format!("opentide.{OTHER_UUID}"),
-        format!("opentide:{MARK_UUID}"),
-        format!("opentide: {MARK_UUID}"),
-        MARK_UUID.to_owned(),
-        "opentide.".to_owned(),
-    ] {
-        assert!(!marked(&tagged(&tag), MARK_UUID, TAGGED), "tag {tag}");
-    }
-    // The uuid only in prose, on either arm.
-    let prose = described(&format!("copied from {MARK_UUID}"));
-    assert!(!marked(&prose, MARK_UUID, TAGGED));
-    assert!(!marked(&prose, MARK_UUID, UNTAGGED));
-}
-
-#[test]
-fn a_definition_without_an_id_or_an_empty_uuid_is_not_marked() {
-    let tag = format!("opentide.{MARK_UUID}");
-    let line = format!("opentide: {MARK_UUID}");
-    let no_id = Json::from(&serde_json::json!({"tags": [tag], "description": line}));
-    let blank_id = Json::from(&serde_json::json!({"id": " ", "tags": [tag], "description": line}));
-    for version in [TAGGED, UNTAGGED] {
-        assert!(!marked(&no_id, MARK_UUID, version));
-        assert!(!marked(&blank_id, MARK_UUID, version));
-        assert!(!marked(&Json::Null, MARK_UUID, version));
-    }
-    assert!(!marked(&tagged("opentide."), "", TAGGED));
-    assert!(!marked(&described("opentide: "), "  ", UNTAGGED));
-}
-
-/// Ids `n` .. `n + count` as 24 hex digits.
-fn ids(from: usize, count: usize) -> Vec<String> {
-    (from..from + count).map(|n| format!("{n:024x}")).collect()
-}
-
-/// A page of definitions: the ids in `ids`, those in `marked_ids` tagged.
-fn page_of(ids: &[String], marked_ids: &[&str]) -> Vec<serde_json::Value> {
-    page_marked(ids, marked_ids, uuid_marker)
-}
-
-/// The tag marker (7.2 and later).
-fn uuid_marker(uuid: &str) -> (Vec<String>, String) {
-    (vec![format!("opentide.{uuid}")], "d".to_owned())
-}
-
-/// The description marker (before 7.2): the last paragraph.
-fn paragraph_marker(uuid: &str) -> (Vec<String>, String) {
-    (vec![], format!("Detects x.\n\nopentide: {uuid}"))
-}
-
-fn page_marked(
-    ids: &[String],
-    marked_ids: &[&str],
-    marker: fn(&str) -> (Vec<String>, String),
-) -> Vec<serde_json::Value> {
-    ids.iter()
-        .map(|id| {
-            let (tags, description) = if marked_ids.contains(&id.as_str()) {
-                marker(MARK_UUID)
-            } else {
-                (vec!["managed-by-opentide".to_owned()], "d".to_owned())
-            };
-            serde_json::json!({"id": id, "title": "t", "tags": tags, "description": description})
-        })
+/// Definitions that carry no marker, `from..from + count`.
+fn plain(from: usize, count: usize) -> Vec<serde_json::Value> {
+    (from..from + count)
+        .map(|n| listed(&format!("65f1c0de2a3b4c5d{n:08x}"), &["plain"], "Nothing."))
         .collect()
 }
 
-async fn mount_listing(
-    server: &MockServer,
-    page: usize,
-    items: &[serde_json::Value],
-    total: Option<usize>,
-) {
-    mount_listing_at(server, page, items, total, true).await;
+/// Answers page `n` of a tenant of `total` plain definitions, `per_page` at a
+/// time, as Graylog pages them.
+struct Paged {
+    total: usize,
 }
 
-/// A page answered to the request with (`filtered`) or without the tag
-/// filter, whichever the server's version asks for.
-async fn mount_listing_at(
-    server: &MockServer,
-    page: usize,
-    items: &[serde_json::Value],
-    total: Option<usize>,
-    filtered: bool,
-) {
-    let mut body = serde_json::json!({"event_definitions": items});
-    if let Some(total) = total {
-        body["pagination"] = serde_json::json!({
-            "total": total, "count": items.len(), "page": page,
-            "per_page": LISTING_PAGE_SIZE,
-        });
+impl wiremock::Respond for Paged {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        let page: usize = request
+            .url
+            .query_pairs()
+            .find(|(name, _)| name == "page")
+            .and_then(|(_, value)| value.parse().ok())
+            .unwrap();
+        let from = (page - 1) * 100;
+        let count = self.total.saturating_sub(from).min(100);
+        page_of(&plain(from, count), self.total as u64)
     }
-    let mock = Mock::given(method("GET"))
+}
+
+/// Mounts the listing's page `number` (the only filter is its paging: a
+/// request with a `query` matches no page).
+async fn mount_page(server: &MockServer, number: u32, template: ResponseTemplate) {
+    Mock::given(method("GET"))
         .and(path(LISTING))
-        .and(query_param("page", page.to_string()))
-        .and(query_param("per_page", LISTING_PAGE_SIZE.to_string()));
-    let mock = if filtered {
-        mock.and(query_param("query", "tags:opentide"))
-    } else {
-        mock.and(wiremock::matchers::query_param_is_missing("query"))
-    };
-    mock.respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .and(query_param("page", number.to_string()))
+        .and(query_param("per_page", "100"))
+        .and(wiremock::matchers::query_param_is_missing("query"))
+        .respond_with(template)
         .mount(server)
         .await;
 }
 
-/// Looks for `uuid` once on a fresh `Listings`.
-fn look(
-    runtime: &tokio::runtime::Runtime,
-    server: &MockServer,
-    uuid: &str,
-) -> Result<Vec<String>, Failure> {
-    look_on(runtime, server, uuid, TAGGED)
+/// Mounts the listing's first page.
+async fn mount_listing(server: &MockServer, template: ResponseTemplate) {
+    mount_page(server, 1, template).await;
 }
 
-/// Looks for `uuid` once on a fresh `Listings`, as a server of `version`.
-fn look_on(
-    runtime: &tokio::runtime::Runtime,
-    server: &MockServer,
-    uuid: &str,
-    version: Version,
-) -> Result<Vec<String>, Failure> {
-    let (tenant, http) = tenant(&server.uri());
-    let cancel = CancellationToken::new();
-    let cx = TenantContext {
-        tenant: &tenant,
-        http: &http,
-        cancel: &cancel,
-    };
-    let client = Client::new(cx);
-    runtime.block_on(definitions_marked(
-        &client,
-        &Listings::default(),
-        uuid,
-        version,
-    ))
-}
-
-fn listing_requests(runtime: &tokio::runtime::Runtime, server: &MockServer) -> Vec<String> {
-    runtime
-        .block_on(server.received_requests())
-        .unwrap()
-        .iter()
-        .map(|request| {
-            request
-                .url
-                .query()
-                .unwrap_or_default()
-                .replace("&query=tags:opentide", "")
-                .replace("&query=tags%3Aopentide", "")
-        })
-        .collect()
-}
-
-#[test]
-fn one_marked_definition_is_found_by_its_id() {
-    let (runtime, server) = server();
-    let all = ids(1, 3);
-    runtime.block_on(mount_listing(
-        &server,
-        1,
-        &page_of(&all, &[&all[1]]),
-        Some(3),
-    ));
-    let found = look(&runtime, &server, MARK_UUID).unwrap();
-    assert_eq!(found, vec![all[1].clone()]);
-    assert_eq!(
-        listing_requests(&runtime, &server),
-        vec![format!("page=1&per_page={LISTING_PAGE_SIZE}")]
-    );
-}
-
-#[test]
-fn two_marked_definitions_are_found_in_listing_order() {
-    let (runtime, server) = server();
-    let all = ids(1, 4);
-    runtime.block_on(mount_listing(
-        &server,
-        1,
-        &page_of(&all, &[&all[3], &all[0]]),
-        Some(4),
-    ));
-    let found = look(&runtime, &server, MARK_UUID).unwrap();
-    assert_eq!(found, vec![all[0].clone(), all[3].clone()]);
-}
-
-#[test]
-fn from_7_2_the_listing_is_filtered_and_only_the_tag_is_found() {
-    let (runtime, server) = server();
-    let all = ids(1, 3);
-    let items = vec![
-        serde_json::json!({"id": all[0], "tags": [], "description": format!("x\n\nopentide: {MARK_UUID}")}),
-        serde_json::json!({"id": all[1], "tags": [format!("opentide.{MARK_UUID}")]}),
-        serde_json::json!({"id": all[2], "tags": ["opentide"], "description": MARK_UUID}),
-    ];
-    runtime.block_on(mount_listing(&server, 1, &items, Some(3)));
-    assert_eq!(
-        look_on(&runtime, &server, MARK_UUID, TAGGED).unwrap(),
-        vec![all[1].clone()]
-    );
-    let requests = runtime.block_on(server.received_requests()).unwrap();
-    assert_eq!(
-        requests[0].url.query(),
-        Some(format!("page=1&per_page={LISTING_PAGE_SIZE}&query=tags:opentide").as_str())
-    );
-}
-
-#[test]
-fn before_7_2_the_listing_is_unfiltered_and_only_the_last_paragraph_is_found() {
-    let (runtime, server) = server();
-    let all = ids(1, 3);
-    let items = vec![
-        serde_json::json!({"id": all[0], "tags": [format!("opentide.{MARK_UUID}")], "description": "d"}),
-        serde_json::json!({"id": all[1], "tags": [], "description": format!("x\n\nATT&CK: T1\n\nopentide: {MARK_UUID}")}),
-        serde_json::json!({"id": all[2], "tags": [], "description": format!("opentide: {MARK_UUID}\n\nx")}),
-    ];
-    runtime.block_on(mount_listing_at(&server, 1, &items, Some(3), false));
-    assert_eq!(
-        look_on(&runtime, &server, MARK_UUID, UNTAGGED).unwrap(),
-        vec![all[1].clone()]
-    );
-    let requests = runtime.block_on(server.received_requests()).unwrap();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(
-        requests[0].url.query(),
-        Some(format!("page=1&per_page={LISTING_PAGE_SIZE}").as_str())
-    );
-}
-
-#[test]
-fn a_description_marked_page_is_read_to_its_end_before_7_2() {
-    let (runtime, server) = server();
-    let first = ids(1, LISTING_PAGE_SIZE);
-    let second = ids(1 + LISTING_PAGE_SIZE, 1);
-    runtime.block_on(async {
-        mount_listing_at(
-            &server,
-            1,
-            &page_marked(&first, &[], paragraph_marker),
-            None,
-            false,
-        )
+/// What a create, an update and a delete need beside the listing: the query
+/// check, the definition's scope read, and the writes.
+async fn mount_writes(server: &MockServer, id: &str) {
+    mount_validate(server, ok_verdict()).await;
+    Mock::given(method("POST"))
+        .and(path("/api/events/definitions"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({"id": CREATED})))
+        .mount(server)
         .await;
-        mount_listing_at(
-            &server,
-            2,
-            &page_marked(&second, &[&second[0]], paragraph_marker),
-            None,
-            false,
+    Mock::given(method("GET"))
+        .and(path(format!("/api/events/definitions/{id}")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"id": id, "title": "Held", "_scope": "DEFAULT"})),
         )
+        .mount(server)
         .await;
-    });
-    assert_eq!(
-        look_on(&runtime, &server, MARK_UUID, Version(6, 3, 0)).unwrap(),
-        vec![second[0].clone()]
-    );
-}
-
-#[test]
-fn a_count_below_the_page_size_ends_the_listing() {
-    let (runtime, server) = server();
-    let first = ids(1, LISTING_PAGE_SIZE);
-    let items = page_of(&first, &[&first[7]]);
-    runtime.block_on(
-        Mock::given(method("GET"))
-            .and(path(LISTING))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "event_definitions": items,
-                "pagination": {"count": LISTING_PAGE_SIZE - 1, "page": 1, "per_page": LISTING_PAGE_SIZE},
-            })))
-            .mount(&server),
-    );
-    assert_eq!(
-        look(&runtime, &server, MARK_UUID).unwrap(),
-        vec![first[7].clone()]
-    );
-    assert_eq!(listing_requests(&runtime, &server).len(), 1);
-}
-
-#[test]
-fn a_listing_is_kept_apart_for_each_side_of_7_2() {
-    let (runtime, server) = server();
-    let all = ids(1, 2);
-    runtime.block_on(async {
-        mount_listing(&server, 1, &page_of(&all, &[&all[0]]), Some(2)).await;
-        mount_listing_at(
-            &server,
-            1,
-            &page_marked(&all, &[&all[1]], paragraph_marker),
-            Some(2),
-            false,
-        )
-        .await;
-    });
-    let (tenant, http) = tenant(&server.uri());
-    let cancel = CancellationToken::new();
-    let cx = TenantContext {
-        tenant: &tenant,
-        http: &http,
-        cancel: &cancel,
-    };
-    let client = Client::new(cx);
-    let listings = Listings::default();
-    let new = runtime
-        .block_on(definitions_marked(&client, &listings, MARK_UUID, TAGGED))
-        .unwrap();
-    let old = runtime
-        .block_on(definitions_marked(&client, &listings, MARK_UUID, UNTAGGED))
-        .unwrap();
-    assert_eq!((new, old), (vec![all[0].clone()], vec![all[1].clone()]));
-}
-
-#[test]
-fn no_marked_definition_is_an_empty_list() {
-    let (runtime, server) = server();
-    let all = ids(1, 3);
-    runtime.block_on(mount_listing(&server, 1, &page_of(&all, &[]), Some(3)));
-    assert_eq!(
-        look(&runtime, &server, MARK_UUID).unwrap(),
-        Vec::<String>::new()
-    );
-    // An empty tenant too.
-    let (runtime, server) = self::server();
-    runtime.block_on(mount_listing(&server, 1, &[], Some(0)));
-    assert_eq!(
-        look(&runtime, &server, MARK_UUID).unwrap(),
-        Vec::<String>::new()
-    );
-}
-
-#[test]
-fn a_substring_marker_is_not_returned() {
-    let (runtime, server) = server();
-    let all = ids(1, 4);
-    let items = vec![
-        serde_json::json!({"id": all[0], "tags": [format!("opentide.{MARK_UUID}x")]}),
-        serde_json::json!({"id": all[1], "tags": [], "description": format!("see opentide: {MARK_UUID}")}),
-        serde_json::json!({"id": all[2], "tags": [], "description": format!("copied from {MARK_UUID}")}),
-        serde_json::json!({"id": all[3], "tags": [format!("opentide.{MARK_UUID}")]}),
-    ];
-    runtime.block_on(mount_listing(&server, 1, &items, Some(4)));
-    assert_eq!(
-        look(&runtime, &server, MARK_UUID).unwrap(),
-        vec![all[3].clone()]
-    );
-}
-
-#[test]
-fn a_match_on_the_second_page_is_found() {
-    let (runtime, server) = server();
-    let first = ids(1, LISTING_PAGE_SIZE);
-    let second = ids(1 + LISTING_PAGE_SIZE, 5);
-    let total = LISTING_PAGE_SIZE + 5;
-    runtime.block_on(async {
-        mount_listing(&server, 1, &page_of(&first, &[]), Some(total)).await;
-        mount_listing(&server, 2, &page_of(&second, &[&second[4]]), Some(total)).await;
-    });
-    assert_eq!(
-        look(&runtime, &server, MARK_UUID).unwrap(),
-        vec![second[4].clone()]
-    );
-    assert_eq!(
-        listing_requests(&runtime, &server),
-        vec![
-            format!("page=1&per_page={LISTING_PAGE_SIZE}"),
-            format!("page=2&per_page={LISTING_PAGE_SIZE}"),
-        ]
-    );
-}
-
-#[test]
-fn a_last_page_of_exactly_the_page_size_ends_at_the_total() {
-    let (runtime, server) = server();
-    let first = ids(1, LISTING_PAGE_SIZE);
-    let second = ids(1 + LISTING_PAGE_SIZE, LISTING_PAGE_SIZE);
-    let total = 2 * LISTING_PAGE_SIZE;
-    runtime.block_on(async {
-        mount_listing(&server, 1, &page_of(&first, &[]), Some(total)).await;
-        mount_listing(&server, 2, &page_of(&second, &[&second[99]]), Some(total)).await;
-        // A third page must not be asked for: it would answer 500.
-        Mock::given(method("GET"))
-            .and(query_param("page", "3"))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&server)
+    for target in [id, CREATED] {
+        Mock::given(method("PUT"))
+            .and(path(format!("/api/events/definitions/{target}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .mount(server)
             .await;
-    });
-    assert_eq!(
-        look(&runtime, &server, MARK_UUID).unwrap(),
-        vec![second[99].clone()]
-    );
-    assert_eq!(listing_requests(&runtime, &server).len(), 2);
-}
-
-#[test]
-fn a_last_page_of_exactly_the_page_size_without_a_total_ends_at_the_empty_page() {
-    let (runtime, server) = server();
-    let first = ids(1, LISTING_PAGE_SIZE);
-    runtime.block_on(async {
-        mount_listing(&server, 1, &page_of(&first, &[&first[0]]), None).await;
-        mount_listing(&server, 2, &[], None).await;
-    });
-    assert_eq!(
-        look(&runtime, &server, MARK_UUID).unwrap(),
-        vec![first[0].clone()]
-    );
-    assert_eq!(listing_requests(&runtime, &server).len(), 2);
-}
-
-#[test]
-fn a_page_size_plus_one_definitions_take_two_pages_and_a_short_page_ends_them() {
-    let (runtime, server) = server();
-    let first = ids(1, LISTING_PAGE_SIZE);
-    let second = ids(1 + LISTING_PAGE_SIZE, 1);
-    // No total: the short second page is what ends the listing.
-    runtime.block_on(async {
-        mount_listing(&server, 1, &page_of(&first, &[]), None).await;
-        mount_listing(&server, 2, &page_of(&second, &[&second[0]]), None).await;
-        Mock::given(method("GET"))
-            .and(query_param("page", "3"))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&server)
+        Mock::given(method("DELETE"))
+            .and(path(format!("/api/events/definitions/{target}")))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(server)
             .await;
-    });
-    assert_eq!(
-        look(&runtime, &server, MARK_UUID).unwrap(),
-        vec![second[0].clone()]
-    );
-    assert_eq!(listing_requests(&runtime, &server).len(), 2);
-}
-
-#[test]
-fn a_page_below_the_page_size_ends_the_listing_whatever_the_total_says() {
-    let (runtime, server) = server();
-    let first = ids(1, LISTING_PAGE_SIZE - 1);
-    runtime.block_on(mount_listing(
-        &server,
-        1,
-        &page_of(&first, &[]),
-        Some(10_000),
-    ));
-    assert!(look(&runtime, &server, MARK_UUID).unwrap().is_empty());
-    assert_eq!(listing_requests(&runtime, &server).len(), 1);
-}
-
-#[test]
-fn a_listing_longer_than_the_cap_is_an_error_not_a_truncation() {
-    let (runtime, server) = server();
-    let full = page_of(&ids(1, LISTING_PAGE_SIZE), &[]);
-    let total = LISTING_PAGE_SIZE * LISTING_MAX_PAGES + 1;
-    runtime.block_on(async {
-        Mock::given(method("GET"))
-            .and(path(LISTING))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "event_definitions": full,
-                "pagination": {"total": total, "count": LISTING_PAGE_SIZE, "page": 1, "per_page": LISTING_PAGE_SIZE},
-            })))
-            .mount(&server)
-            .await;
-    });
-    let error = look(&runtime, &server, MARK_UUID).unwrap_err();
-    let Failure::Rule(error) = error else {
-        panic!("{error:?}");
-    };
-    assert!(error.message.contains("more than 5000"), "{error:?}");
-    assert_eq!(listing_requests(&runtime, &server).len(), LISTING_MAX_PAGES);
-}
-
-#[test]
-fn a_listing_that_ends_on_the_last_allowed_page_is_complete() {
-    let (runtime, server) = server();
-    let full = page_of(&ids(1, LISTING_PAGE_SIZE), &[]);
-    let total = LISTING_PAGE_SIZE * LISTING_MAX_PAGES;
-    runtime.block_on(async {
-        Mock::given(method("GET"))
-            .and(path(LISTING))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "event_definitions": full,
-                "pagination": {"total": total, "count": LISTING_PAGE_SIZE, "page": 1, "per_page": LISTING_PAGE_SIZE},
-            })))
-            .mount(&server)
-            .await;
-    });
-    assert!(look(&runtime, &server, MARK_UUID).unwrap().is_empty());
-    assert_eq!(listing_requests(&runtime, &server).len(), LISTING_MAX_PAGES);
-}
-
-#[test]
-fn a_listing_answered_500_is_an_error_naming_the_status() {
-    let (runtime, server) = server();
-    runtime.block_on(
-        Mock::given(method("GET"))
-            .and(path(LISTING))
-            .respond_with(
-                ResponseTemplate::new(500).set_body_json(serde_json::json!({"message": "boom"})),
-            )
-            .mount(&server),
-    );
-    let Failure::Rule(error) = look(&runtime, &server, MARK_UUID).unwrap_err() else {
-        panic!("a rule failure");
-    };
-    assert_eq!(error.status, 500);
-    assert!(error.message.contains("boom"), "{error:?}");
-}
-
-#[test]
-fn a_body_that_is_not_a_listing_is_an_error() {
-    for body in [
-        ResponseTemplate::new(200).set_body_string("<html>login</html>"),
-        ResponseTemplate::new(200).set_body_json(serde_json::json!({"other": []})),
-        ResponseTemplate::new(200).set_body_json(serde_json::json!({"event_definitions": "x"})),
-        ResponseTemplate::new(200).set_body_json(serde_json::json!([])),
-    ] {
-        let (runtime, server) = server();
-        runtime.block_on(
-            Mock::given(method("GET"))
-                .and(path(LISTING))
-                .respond_with(body)
-                .mount(&server),
-        );
-        let error = look(&runtime, &server, MARK_UUID).unwrap_err();
-        assert!(matches!(error, Failure::Rule(_)), "{error:?}");
     }
 }
 
-#[test]
-fn a_refused_token_is_the_tenants_failure() {
-    let (runtime, server) = server();
-    runtime.block_on(
-        Mock::given(method("GET"))
-            .and(path(LISTING))
-            .respond_with(ResponseTemplate::new(401))
-            .mount(&server),
-    );
-    assert!(matches!(
-        look(&runtime, &server, MARK_UUID).unwrap_err(),
-        Failure::Tenant(_)
-    ));
+/// The request of the rule `uuid` that adopts: `operation` on the
+/// definition compiled for `version`, named by its uuid.
+fn adopting(uuid: &str, operation: Operation, version: Version) -> DeployRequest {
+    let body = if operation == Operation::Delete {
+        b"{}".to_vec()
+    } else {
+        serde_json::to_vec(&compile::create_body(&definition(version))).unwrap()
+    };
+    DeployRequest::new(uuid, operation, body)
+        .adopting()
+        .with_state(TenantState::of(version))
 }
 
-#[test]
-fn a_tenant_is_listed_once_for_two_lookups() {
+/// The paths (and queries) the stand-in received, in order.
+fn seen(requests: &[wiremock::Request]) -> Vec<String> {
+    requests
+        .iter()
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect()
+}
+
+/// How many times the listing was read.
+fn listings_read(requests: &[wiremock::Request]) -> usize {
+    requests
+        .iter()
+        .filter(|request| request.url.path() == LISTING)
+        .count()
+}
+
+/// Whether anything was written (anything but a `GET` or the query check).
+fn wrote(requests: &[wiremock::Request]) -> bool {
+    requests.iter().any(|request| {
+        request.method.as_str() != "GET" && request.url.path() != "/api/search/validate"
+    })
+}
+
+/// A stand-in that `mount` sets up, deployed to once through a platform of
+/// its own: the outcome and the requests sent.
+fn deployed(
+    mount: impl FnOnce(&MockServer, &tokio::runtime::Runtime),
+    request: &DeployRequest,
+) -> (Done, Vec<wiremock::Request>) {
     let (runtime, server) = server();
-    let all = ids(1, 3);
-    let other = "00000000-0000-4000-8003-000000000061";
-    let mut items = page_of(&all, &[&all[0]]);
-    items[2]["tags"] = serde_json::json!([format!("opentide.{other}")]);
-    runtime.block_on(mount_listing(&server, 1, &items, Some(3)));
+    mount(&server, &runtime);
     let (tenant, http) = tenant(&server.uri());
     let cancel = CancellationToken::new();
     let cx = TenantContext {
@@ -2851,36 +2312,699 @@ fn a_tenant_is_listed_once_for_two_lookups() {
         http: &http,
         cancel: &cancel,
     };
-    let client = Client::new(cx);
-    let listings = Listings::default();
-    let first = runtime
-        .block_on(definitions_marked(&client, &listings, MARK_UUID, TAGGED))
-        .unwrap();
-    let second = runtime
-        .block_on(definitions_marked(&client, &listings, other, TAGGED))
-        .unwrap();
-    assert_eq!(first, vec![all[0].clone()]);
-    assert_eq!(second, vec![all[2].clone()]);
-    assert_eq!(listing_requests(&runtime, &server).len(), 1);
+    let outcome = runtime.block_on(Graylog::new().deploy(cx, request));
+    (
+        outcome,
+        runtime.block_on(server.received_requests()).unwrap(),
+    )
 }
 
+/// [`deployed`] to a tenant that holds `definitions` (one page) and takes
+/// the writes.
+fn deployed_to(
+    definitions: &[serde_json::Value],
+    request: &DeployRequest,
+) -> (Done, Vec<wiremock::Request>) {
+    deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_listing(server, listing(definitions)).await;
+                mount_writes(server, FIRST).await;
+                mount_writes(server, SECOND).await;
+            });
+        },
+        request,
+    )
+}
+
+fn event_field<'a>(
+    event: &'a opentide_connectors::connector::DeployEvent,
+    key: &str,
+) -> Option<&'a str> {
+    event
+        .fields
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.as_str())
+}
+
+fn event_names(outcome: &opentide_connectors::connector::DeployOutcome) -> Vec<&str> {
+    outcome
+        .events
+        .iter()
+        .map(|event| event.name.as_str())
+        .collect()
+}
+
+/// One release of each shape, each past the access-token flaw
+/// (`graylog_version_vulnerable`).
+const VERSIONS: [Version; 4] = [
+    Version(6, 3, 12),
+    Version(7, 0, 16),
+    Version(7, 1, 12),
+    Version(7, 2, 2),
+];
+
+/// No definition carries the marker: the definition is created, with the
+/// marker where the version puts it (the tag, first, from 7.2; the
+/// description's last paragraph before), and its id recorded.
+#[test]
+fn a_rule_no_definition_marks_is_created_with_its_marker() {
+    for version in VERSIONS {
+        let request = adopting(UUID, Operation::Create, version);
+        let (outcome, requests) = deployed_to(&plain(0, 3), &request);
+        let outcome = outcome.unwrap();
+        assert_eq!(outcome.remote_id.as_deref(), Some(CREATED), "{version:?}");
+        assert_eq!(event_names(&outcome), ["graylog_definition_created"]);
+        assert_eq!(outcome.warnings, Vec::new(), "{version:?}");
+        assert_eq!(
+            seen(&requests),
+            [
+                format!("GET {LISTING}"),
+                "POST /api/search/validate".to_owned(),
+                "POST /api/events/definitions".to_owned()
+            ],
+            "{version:?}"
+        );
+        // The marker is in the body sent.
+        let sent: serde_json::Value = serde_json::from_slice(&requests[2].body).unwrap();
+        let entity = sent.get("entity").unwrap_or(&sent);
+        if version >= Version(7, 2, 0) {
+            assert_eq!(entity["tags"][0], format!("opentide.{UUID}"), "{version:?}");
+        } else {
+            assert!(
+                entity["description"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(&format!("\n\nopentide: {UUID}")),
+                "{version:?}: {sent}"
+            );
+        }
+    }
+}
+
+/// The listing is read page 1 of 100, unfiltered, whatever the version.
+#[test]
+fn the_listing_is_unfiltered_and_pages_of_100_from_1() {
+    for version in VERSIONS {
+        let request = adopting(UUID, Operation::Create, version);
+        let (_, requests) = deployed_to(&[], &request);
+        let query = requests[0].url.query().unwrap();
+        assert_eq!(query, "page=1&per_page=100", "{version:?}");
+        assert_eq!(requests[0].method.as_str(), "GET");
+    }
+}
+
+/// One definition carries the marker: it is adopted, not created. Its scope
+/// is read, the update goes to it, its id is recorded, and the log says so.
+#[test]
+fn one_definition_marked_by_its_tag_is_adopted_on_7_2() {
+    let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+    let mut definitions = plain(0, 2);
+    definitions.insert(1, tagged(FIRST));
+    let (outcome, requests) = deployed_to(&definitions, &request);
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome.remote_id.as_deref(), Some(FIRST));
+    assert_eq!(
+        event_names(&outcome),
+        ["graylog_rule_adopted", "graylog_definition_updated"]
+    );
+    assert_eq!(event_field(&outcome.events[0], "rule_id"), Some(FIRST));
+    assert_eq!(
+        event_field(&outcome.events[1], "definition_id"),
+        Some(FIRST)
+    );
+    assert_eq!(outcome.warnings, Vec::new(), "an adoption raises nothing");
+    assert_eq!(
+        seen(&requests),
+        [
+            format!("GET {LISTING}"),
+            "POST /api/search/validate".to_owned(),
+            format!("GET /api/events/definitions/{FIRST}"),
+            format!("PUT /api/events/definitions/{FIRST}"),
+        ]
+    );
+    assert_eq!(requests[3].url.query(), Some("schedule=true"));
+    let compiled = definition(Version(7, 2, 2));
+    assert_eq!(
+        requests[3].body,
+        serde_json::to_vec(&compile::update_body(&compiled, FIRST)).unwrap()
+    );
+}
+
+/// The description's last line marks too, from 7.2: a definition written on
+/// 7.1 and kept through the upgrade.
+#[test]
+fn one_definition_marked_by_its_description_line_is_adopted_on_7_2() {
+    let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+    let (outcome, requests) = deployed_to(&[lined(FIRST)], &request);
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome.remote_id.as_deref(), Some(FIRST));
+    assert_eq!(
+        event_names(&outcome),
+        ["graylog_rule_adopted", "graylog_definition_updated"]
+    );
+    assert!(
+        !requests
+            .iter()
+            .any(|request| request.method.as_str() == "POST"
+                && request.url.path() == "/api/events/definitions")
+    );
+}
+
+/// Before 7.2 the description's last paragraph is the marker, on every
+/// version without tags.
+#[test]
+fn one_definition_marked_by_its_description_is_adopted_before_7_2() {
+    for version in [Version(6, 3, 5), Version(7, 0, 4), Version(7, 1, 9)] {
+        let request = adopting(UUID, Operation::Create, version);
+        let (outcome, requests) = deployed_to(&[lined(FIRST)], &request);
+        let outcome = outcome.unwrap();
+        assert_eq!(outcome.remote_id.as_deref(), Some(FIRST), "{version:?}");
+        assert_eq!(
+            event_names(&outcome),
+            ["graylog_rule_adopted", "graylog_definition_updated"],
+            "{version:?}"
+        );
+        assert_eq!(requests.last().unwrap().method.as_str(), "PUT");
+        assert_eq!(listings_read(&requests), 1);
+    }
+}
+
+/// One definition holding both markers is one candidate.
+#[test]
+fn a_definition_holding_both_markers_is_one_candidate() {
+    let both = listed(
+        FIRST,
+        &[&format!("opentide.{UUID}")],
+        &format!("Text\n\nopentide: {UUID}"),
+    );
+    let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+    let (outcome, _) = deployed_to(&[both], &request);
+    assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(FIRST));
+}
+
+/// Two definitions carry the marker: the rule fails naming both, and nothing
+/// is written.
+#[test]
+fn two_marked_definitions_fail_the_rule_and_write_nothing() {
+    let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+    for definitions in [
+        vec![tagged(FIRST), tagged(SECOND)],
+        // The tag on one, the description line on another: two candidates.
+        vec![tagged(FIRST), lined(SECOND)],
+        vec![lined(FIRST), lined(SECOND)],
+    ] {
+        let (outcome, requests) = deployed_to(&definitions, &request);
+        let error = outcome.unwrap_err();
+        assert_eq!(error.failure.code, "graylog_rule_duplicated");
+        assert_eq!(error.scope, DeployScope::Rule);
+        assert_eq!(
+            error.failure.field("ids"),
+            Some(format!("{FIRST},{SECOND}").as_str())
+        );
+        assert!(error.failure.message.contains(FIRST), "{error:?}");
+        assert!(error.failure.message.contains(SECOND), "{error:?}");
+        assert_eq!(seen(&requests), [format!("GET {LISTING}")]);
+    }
+}
+
+/// Before 7.2 the description is the only marker: two description lines
+/// duplicate, but a tag does not count.
+#[test]
+fn before_7_2_a_tag_is_no_marker_and_two_lines_duplicate() {
+    let request = adopting(UUID, Operation::Create, Version(7, 1, 12));
+    let (outcome, requests) = deployed_to(&[tagged(FIRST), lined(SECOND)], &request);
+    assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(SECOND));
+    assert!(wrote(&requests));
+    let (outcome, _) = deployed_to(&[tagged(FIRST)], &request);
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome.remote_id.as_deref(), Some(CREATED), "created");
+    assert_eq!(event_names(&outcome), ["graylog_definition_created"]);
+}
+
+/// A marker that is not the rule's, exactly, is not a candidate: the rule is
+/// created. The rule here has letters in its uuid, so that its case shows.
+#[test]
+fn a_marker_that_is_not_exactly_the_rules_is_not_adopted() {
+    const MIXED: &str = "abcdef01-0000-4000-8003-00000000005a";
+    let upper = MIXED.to_uppercase();
+    let decoys = vec![
+        // The case of the uuid.
+        listed(
+            "65f1c0de2a3b4c5d6e7f0010",
+            &[&format!("opentide.{upper}")],
+            "",
+        ),
+        listed(
+            "65f1c0de2a3b4c5d6e7f0011",
+            &[],
+            &format!("opentide: {upper}"),
+        ),
+        // A longer uuid.
+        listed(
+            "65f1c0de2a3b4c5d6e7f0012",
+            &[&format!("opentide.{MIXED}0")],
+            "",
+        ),
+        listed(
+            "65f1c0de2a3b4c5d6e7f0013",
+            &[],
+            &format!("opentide: {MIXED}0"),
+        ),
+        // A tag that only contains the marker.
+        listed(
+            "65f1c0de2a3b4c5d6e7f0014",
+            &[&format!("x-opentide.{MIXED}")],
+            "",
+        ),
+        listed(
+            "65f1c0de2a3b4c5d6e7f0015",
+            &[&format!("opentide.{MIXED}.v2")],
+            "",
+        ),
+        listed(
+            "65f1c0de2a3b4c5d6e7f0016",
+            &[&format!("opentide.{MIXED} extra")],
+            "",
+        ),
+        // The line is not the last.
+        listed(
+            "65f1c0de2a3b4c5d6e7f0017",
+            &[],
+            &format!("opentide: {MIXED}\n\nMore text."),
+        ),
+        // The line among other words, or in the title only.
+        listed(
+            "65f1c0de2a3b4c5d6e7f0018",
+            &[],
+            &format!("see opentide: {MIXED}"),
+        ),
+        listed(
+            "65f1c0de2a3b4c5d6e7f0019",
+            &[],
+            &format!("opentide: {MIXED} (copy)"),
+        ),
+        serde_json::json!({"id": "65f1c0de2a3b4c5d6e7f001a", "title": format!("opentide: {MIXED}"),
+            "tags": [], "description": ""}),
+        // Another rule's.
+        listed(
+            "65f1c0de2a3b4c5d6e7f001b",
+            &[&format!("opentide.{OTHER}")],
+            &format!("opentide: {OTHER}"),
+        ),
+    ];
+    for version in VERSIONS {
+        let request = adopting(MIXED, Operation::Create, version);
+        let (outcome, requests) = deployed_to(&decoys, &request);
+        let outcome = outcome.unwrap();
+        assert_eq!(outcome.remote_id.as_deref(), Some(CREATED), "{version:?}");
+        assert_eq!(event_names(&outcome), ["graylog_definition_created"]);
+        assert_eq!(listings_read(&requests), 1);
+        // The control: the exact marker, beside the decoys, is the one found.
+        let mut with = decoys.clone();
+        with.push(if version >= Version(7, 2, 0) {
+            listed(FIRST, &[&format!("opentide.{MIXED}")], "")
+        } else {
+            listed(FIRST, &[], &format!("opentide: {MIXED}"))
+        });
+        let (outcome, _) = deployed_to(&with, &request);
+        assert_eq!(
+            outcome.unwrap().remote_id.as_deref(),
+            Some(FIRST),
+            "{version:?}"
+        );
+    }
+}
+
+/// A tag or a line padded with whitespace is the marker; a definition that
+/// has no id is not a candidate.
+#[test]
+fn a_trimmed_marker_matches_and_an_entry_without_an_id_does_not() {
+    let padded = listed(FIRST, &[&format!("  opentide.{UUID}\t")], "");
+    let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+    let (outcome, _) = deployed_to(&[padded], &request);
+    assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(FIRST));
+    let spaced = listed(
+        FIRST,
+        &[],
+        &format!("Text.\r\n\r\n  opentide: {UUID}  \r\n"),
+    );
+    let (outcome, _) = deployed_to(&[spaced], &request);
+    assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(FIRST));
+    let idless = serde_json::json!({"tags": [format!("opentide.{UUID}")], "description": ""});
+    let (outcome, _) = deployed_to(&[idless], &request);
+    assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(CREATED));
+}
+
+/// Every way the listing can fail is the rule's `graylog_rule_lookup_failed`,
+/// and nothing is written.
+#[test]
+fn a_listing_that_fails_fails_the_rule_and_creates_nothing() {
+    let paged = |template: ResponseTemplate| {
+        move |server: &MockServer, runtime: &tokio::runtime::Runtime| {
+            runtime.block_on(mount_listing(server, template));
+        }
+    };
+    let failures: Vec<(&str, ResponseTemplate)> = vec![
+        (
+            "500",
+            ResponseTemplate::new(500).set_body_json(serde_json::json!({"message": "down"})),
+        ),
+        (
+            "403",
+            ResponseTemplate::new(403).set_body_json(serde_json::json!({"message": "no"})),
+        ),
+        (
+            "not json",
+            ResponseTemplate::new(200).set_body_string("<html>"),
+        ),
+        (
+            "not a page",
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"total": 0})),
+        ),
+        (
+            "definitions not a list",
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"total": 0, "event_definitions": {}})),
+        ),
+        (
+            "no total",
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "count": 1, "event_definitions": [tagged(FIRST)]
+            })),
+        ),
+        (
+            "a total that is not a number",
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "total": "1", "event_definitions": [tagged(FIRST)]
+            })),
+        ),
+        // Short of the total: the page has fewer than a page, and fewer
+        // definitions than the total.
+        ("short page", page_of(&plain(0, 3), 5)),
+        ("empty page", page_of(&[], 5)),
+        ("one short of a full page", page_of(&plain(0, 99), 150)),
+    ];
+    for (what, template) in failures {
+        for version in [Version(6, 3, 5), Version(7, 2, 2)] {
+            let request = adopting(UUID, Operation::Create, version);
+            let (outcome, requests) = deployed(paged(template.clone()), &request);
+            let error = outcome.unwrap_err();
+            assert_eq!(
+                error.failure.code, "graylog_rule_lookup_failed",
+                "{what} {version:?}: {error:?}"
+            );
+            assert_eq!(error.scope, DeployScope::Rule, "{what}");
+            assert!(
+                error
+                    .failure
+                    .message
+                    .to_lowercase()
+                    .contains("nothing was written"),
+                "{what}: {error:?}"
+            );
+            assert_eq!(
+                seen(&requests),
+                [format!("GET {LISTING}")],
+                "{what}: only the listing"
+            );
+        }
+    }
+}
+
+/// A listing that fails for a delete or a disable fails the rule as well.
+#[test]
+fn a_failed_listing_fails_a_disable_and_a_delete() {
+    for operation in [Operation::Disable, Operation::Delete] {
+        let request = adopting(UUID, operation, Version(7, 2, 2));
+        let (outcome, requests) = deployed(
+            |server, runtime| {
+                runtime.block_on(mount_listing(server, ResponseTemplate::new(500)));
+            },
+            &request,
+        );
+        let error = outcome.unwrap_err();
+        assert_eq!(
+            error.failure.code, "graylog_rule_lookup_failed",
+            "{operation:?}"
+        );
+        assert!(!wrote(&requests));
+    }
+}
+
+/// A refused token on the listing stops the tenant, as on any other call.
+#[test]
+fn a_listing_the_token_is_refused_stops_the_tenant() {
+    let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(mount_listing(server, ResponseTemplate::new(401)));
+        },
+        &request,
+    );
+    let error = outcome.unwrap_err();
+    assert_eq!(error.scope, DeployScope::Tenant);
+    assert_eq!(error.failure.code, "graylog_tenant_unauthorized");
+    assert!(!wrote(&requests));
+}
+
+/// The listing ends when the definitions read reach the total, not on a
+/// short page: a full page that reaches it ends it with no second request;
+/// one more definition takes a second page.
+#[test]
+fn the_listing_ends_when_the_definitions_read_reach_the_total() {
+    let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+    // 100 definitions, total 100: one page.
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_listing(server, page_of(&plain(0, 100), 100)).await;
+                // A second page would answer a marker: it is never read.
+                mount_page(server, 2, listing(&[tagged(FIRST)])).await;
+                mount_writes(server, FIRST).await;
+            });
+        },
+        &request,
+    );
+    assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(CREATED));
+    assert_eq!(listings_read(&requests), 1);
+
+    // 101 definitions, total 101: the marker on the second page is found.
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_listing(server, page_of(&plain(0, 100), 101)).await;
+                mount_page(server, 2, page_of(&[tagged(FIRST)], 101)).await;
+                mount_writes(server, FIRST).await;
+            });
+        },
+        &request,
+    );
+    assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(FIRST));
+    assert_eq!(listings_read(&requests), 2);
+    assert_eq!(requests[1].url.query(), Some("page=2&per_page=100"));
+}
+
+/// A page past the total's end is not read, and a total of none ends on the
+/// first page.
+#[test]
+fn an_empty_tenant_is_one_page() {
+    let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_listing(server, page_of(&[], 0)).await;
+                mount_writes(server, FIRST).await;
+            });
+        },
+        &request,
+    );
+    assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(CREATED));
+    assert_eq!(listings_read(&requests), 1);
+}
+
+/// 50 pages are the most read: a tenant of 5,000 definitions is read to its
+/// end, one of 5,001 fails after the 50th page, with no 51st request.
+#[test]
+fn the_listing_is_read_for_50_pages_and_no_more() {
+    let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+    let paged = |total: usize| {
+        move |server: &MockServer, runtime: &tokio::runtime::Runtime| {
+            runtime.block_on(async {
+                Mock::given(method("GET"))
+                    .and(path(LISTING))
+                    .respond_with(Paged { total })
+                    .mount(server)
+                    .await;
+                mount_writes(server, FIRST).await;
+            });
+        }
+    };
+    let (outcome, requests) = deployed(paged(5000), &request);
+    assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(CREATED));
+    assert_eq!(listings_read(&requests), 50);
+    assert_eq!(
+        requests[49].url.query(),
+        Some("page=50&per_page=100"),
+        "the 50th page is the last"
+    );
+
+    let (outcome, requests) = deployed(paged(5001), &request);
+    let error = outcome.unwrap_err();
+    assert_eq!(
+        error.failure.code, "graylog_rule_lookup_failed",
+        "{error:?}"
+    );
+    assert!(error.failure.message.contains("5000"), "{error:?}");
+    assert_eq!(listings_read(&requests), 50);
+    assert!(!wrote(&requests));
+}
+
+/// A marker on the 50th page is found.
+#[test]
+fn a_marker_on_the_last_page_read_is_found() {
+    let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                for number in 1..=49_u32 {
+                    let from = (number as usize - 1) * 100;
+                    mount_page(server, number, page_of(&plain(from, 100), 5000)).await;
+                }
+                let mut last = plain(4900, 99);
+                last.push(tagged(FIRST));
+                mount_page(server, 50, page_of(&last, 5000)).await;
+                mount_writes(server, FIRST).await;
+            });
+        },
+        &request,
+    );
+    assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(FIRST));
+    assert_eq!(listings_read(&requests), 50);
+}
+
+/// A recorded id names the definition: the tenant is not listed.
+#[test]
+fn a_recorded_id_reads_no_listing() {
+    for version in [Version(6, 3, 5), Version(7, 2, 2)] {
+        let body = serde_json::to_vec(&compile::create_body(&definition(version))).unwrap();
+        let request = DeployRequest::new(FIRST, Operation::Update, body)
+            .marked(UUID, Vec::new())
+            .with_state(TenantState::of(version));
+        let (outcome, requests) = deployed_to(&[tagged(SECOND)], &request);
+        let outcome = outcome.unwrap();
+        assert_eq!(outcome.remote_id.as_deref(), Some(FIRST));
+        assert_eq!(event_names(&outcome), ["graylog_definition_updated"]);
+        assert_eq!(listings_read(&requests), 0, "{version:?}");
+    }
+    let request = DeployRequest::delete(FIRST).with_state(TenantState::of(Version(7, 2, 2)));
+    let (outcome, requests) = deployed_to(&[], &request);
+    assert!(outcome.is_ok());
+    assert_eq!(listings_read(&requests), 0);
+}
+
+/// The tenant is listed once however many rules look for their marker, the
+/// rules found and not found alike; a new run (`begin`) lists again.
+#[test]
+fn a_tenant_is_listed_once_for_two_rules_and_again_in_a_new_run() {
+    let (runtime, server) = server();
+    runtime.block_on(async {
+        Mock::given(method("GET"))
+            .and(path("/api/"))
+            .respond_with(version("7.2.2"))
+            .mount(&server)
+            .await;
+        mount_listing(
+            &server,
+            listing(&[
+                tagged(FIRST),
+                listed(SECOND, &[&format!("opentide.{OTHER}")], ""),
+            ]),
+        )
+        .await;
+        mount_writes(&server, FIRST).await;
+        mount_writes(&server, SECOND).await;
+    });
+    let (tenant, http) = tenant(&server.uri());
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let platform = Graylog::new();
+    let state = runtime.block_on(platform.begin(cx)).unwrap();
+    let one = adopting(UUID, Operation::Create, Version(7, 2, 2)).with_state(state.clone());
+    let two = adopting(OTHER, Operation::Create, Version(7, 2, 2)).with_state(state.clone());
+    let none = adopting(
+        "00000000-0000-4000-8003-000000000099",
+        Operation::Create,
+        Version(7, 2, 2),
+    )
+    .with_state(state);
+    let first = runtime.block_on(platform.deploy(cx, &one)).unwrap();
+    let second = runtime.block_on(platform.deploy(cx, &two)).unwrap();
+    let third = runtime.block_on(platform.deploy(cx, &none)).unwrap();
+    assert_eq!(first.remote_id.as_deref(), Some(FIRST));
+    assert_eq!(second.remote_id.as_deref(), Some(SECOND));
+    assert_eq!(third.remote_id.as_deref(), Some(CREATED));
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    assert_eq!(listings_read(&requests), 1, "one listing for three rules");
+
+    // A new run forgets it.
+    let state = runtime.block_on(platform.begin(cx)).unwrap();
+    runtime
+        .block_on(platform.deploy(cx, &one.with_state(state)))
+        .unwrap();
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    assert_eq!(listings_read(&requests), 2, "a run lists the tenant again");
+}
+
+/// Rules deployed at once wait for one listing and share it.
+#[test]
+fn rules_that_look_up_at_once_share_one_listing() {
+    let (runtime, server) = server();
+    runtime.block_on(async {
+        mount_listing(
+            &server,
+            listing(&[tagged(FIRST)]).set_delay(std::time::Duration::from_millis(300)),
+        )
+        .await;
+        mount_writes(&server, FIRST).await;
+    });
+    let (tenant, http) = tenant(&server.uri());
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let platform = Graylog::new();
+    let one = adopting(UUID, Operation::Create, Version(7, 2, 2));
+    let two = adopting(OTHER, Operation::Create, Version(7, 2, 2));
+    let (first, second) = runtime
+        .block_on(async { tokio::join!(platform.deploy(cx, &one), platform.deploy(cx, &two)) });
+    assert_eq!(first.unwrap().remote_id.as_deref(), Some(FIRST));
+    assert_eq!(second.unwrap().remote_id.as_deref(), Some(CREATED));
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    assert_eq!(listings_read(&requests), 1);
+}
+
+/// A listing that failed is not kept: the next rule lists again.
 #[test]
 fn a_failed_listing_is_not_kept() {
     let (runtime, server) = server();
-    let all = ids(1, 2);
-    runtime.block_on(
+    runtime.block_on(async {
         Mock::given(method("GET"))
             .and(path(LISTING))
             .respond_with(ResponseTemplate::new(500))
             .up_to_n_times(1)
-            .mount(&server),
-    );
-    runtime.block_on(mount_listing(
-        &server,
-        1,
-        &page_of(&all, &[&all[1]]),
-        Some(2),
-    ));
+            .mount(&server)
+            .await;
+        mount_listing(&server, listing(&[tagged(FIRST)])).await;
+        mount_writes(&server, FIRST).await;
+    });
     let (tenant, http) = tenant(&server.uri());
     let cancel = CancellationToken::new();
     let cx = TenantContext {
@@ -2888,16 +3012,541 @@ fn a_failed_listing_is_not_kept() {
         http: &http,
         cancel: &cancel,
     };
-    let client = Client::new(cx);
-    let listings = Listings::default();
-    assert!(
-        runtime
-            .block_on(definitions_marked(&client, &listings, MARK_UUID, TAGGED))
-            .is_err()
+    let platform = Graylog::new();
+    let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+    let error = runtime.block_on(platform.deploy(cx, &request)).unwrap_err();
+    assert_eq!(error.failure.code, "graylog_rule_lookup_failed");
+    let adopted = runtime.block_on(platform.deploy(cx, &request)).unwrap();
+    assert_eq!(adopted.remote_id.as_deref(), Some(FIRST));
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    assert_eq!(listings_read(&requests), 2);
+}
+
+/// A disablement adopts the definition and unschedules it (no query check);
+/// a deletion deletes it and forgets its id.
+#[test]
+fn an_adopted_definition_is_disabled_or_deleted() {
+    let request = adopting(UUID, Operation::Disable, Version(7, 2, 2));
+    let (outcome, requests) = deployed_to(&[tagged(FIRST)], &request);
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome.remote_id.as_deref(), Some(FIRST));
+    assert_eq!(
+        event_names(&outcome),
+        ["graylog_rule_adopted", "graylog_definition_updated"]
     );
-    let found = runtime
-        .block_on(definitions_marked(&client, &listings, MARK_UUID, TAGGED))
-        .unwrap();
-    assert_eq!(found, vec![all[1].clone()]);
-    assert_eq!(listing_requests(&runtime, &server).len(), 2);
+    assert_eq!(
+        seen(&requests),
+        [
+            format!("GET {LISTING}"),
+            format!("GET /api/events/definitions/{FIRST}"),
+            format!("PUT /api/events/definitions/{FIRST}"),
+        ]
+    );
+    assert_eq!(requests[2].url.query(), Some("schedule=false"));
+
+    let request = adopting(UUID, Operation::Delete, Version(7, 2, 2));
+    let (outcome, requests) = deployed_to(&[tagged(FIRST)], &request);
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome.remote_id, None, "a deleted rule has no id");
+    assert_eq!(
+        event_names(&outcome),
+        ["graylog_rule_adopted", "graylog_definition_deleted"]
+    );
+    assert_eq!(
+        event_field(&outcome.events[1], "definition_id"),
+        Some(FIRST)
+    );
+    assert_eq!(
+        seen(&requests),
+        [
+            format!("GET {LISTING}"),
+            format!("GET /api/events/definitions/{FIRST}"),
+            format!("DELETE /api/events/definitions/{FIRST}"),
+        ]
+    );
+}
+
+/// A disablement or a deletion of a rule no definition marks is the warning
+/// `external_id_missing`, and nothing is written.
+#[test]
+fn a_disable_or_a_delete_that_finds_no_definition_writes_nothing() {
+    for operation in [Operation::Disable, Operation::Delete] {
+        let request = adopting(UUID, operation, Version(7, 2, 2));
+        let (outcome, requests) = deployed_to(&plain(0, 2), &request);
+        let error = outcome.unwrap_err();
+        assert_eq!(error.failure.code, "external_id_missing", "{operation:?}");
+        assert_eq!(error.scope, DeployScope::Rule);
+        assert_eq!(seen(&requests), [format!("GET {LISTING}")]);
+    }
+}
+
+/// An adopted definition of another scope than `DEFAULT` is Graylog's own:
+/// it is never updated.
+#[test]
+fn an_adopted_definition_of_another_scope_is_immutable() {
+    let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_listing(server, listing(&[tagged(FIRST)])).await;
+                mount_validate(server, ok_verdict()).await;
+                mount_read(
+                    server,
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"id": FIRST, "_scope": "ILLUMINATE"})),
+                )
+                .await;
+                Mock::given(method("GET"))
+                    .and(path(format!("/api/events/definitions/{FIRST}")))
+                    .respond_with(
+                        ResponseTemplate::new(200).set_body_json(
+                            serde_json::json!({"id": FIRST, "_scope": "ILLUMINATE"}),
+                        ),
+                    )
+                    .mount(server)
+                    .await;
+            });
+        },
+        &request,
+    );
+    let error = outcome.unwrap_err();
+    assert_eq!(error.failure.code, "graylog_definition_immutable");
+    assert!(!wrote(&requests));
+    assert_eq!(listings_read(&requests), 1);
+}
+
+/// An update of an adopted definition that Graylog refuses fails the rule
+/// and still records the id found.
+#[test]
+fn a_refused_update_of_an_adopted_definition_keeps_its_id_and_the_adoption() {
+    let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+    let (outcome, _) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_listing(server, listing(&[tagged(FIRST)])).await;
+                mount_validate(server, ok_verdict()).await;
+                Mock::given(method("GET"))
+                    .and(path(format!("/api/events/definitions/{FIRST}")))
+                    .respond_with(
+                        ResponseTemplate::new(200)
+                            .set_body_json(serde_json::json!({"id": FIRST, "_scope": "DEFAULT"})),
+                    )
+                    .mount(server)
+                    .await;
+                Mock::given(method("PUT"))
+                    .respond_with(
+                        ResponseTemplate::new(400)
+                            .set_body_json(serde_json::json!({"errors": {"title": ["too long"]}})),
+                    )
+                    .mount(server)
+                    .await;
+            });
+        },
+        &request,
+    );
+    let error = outcome.unwrap_err();
+    assert_eq!(error.failure.code, "graylog_definition_invalid");
+    let partial = error.partial.as_deref().unwrap();
+    assert_eq!(partial.remote_id.as_deref(), Some(FIRST));
+    assert_eq!(event_names(partial), ["graylog_rule_adopted"]);
+}
+
+// --- a recorded definition the tenant lost ---------------------------------------
+
+/// A request that updates the recorded definition `FIRST`, compiled for
+/// `version`.
+fn updating(version: Version) -> DeployRequest {
+    let body = serde_json::to_vec(&compile::create_body(&definition(version))).unwrap();
+    DeployRequest::new(FIRST, Operation::Update, body)
+        .marked(UUID, Vec::new())
+        .with_state(TenantState::of(version))
+}
+
+/// `FIRST` answers Graylog's "doesn't exist"; the rest is mounted by
+/// [`mount_writes`] for `SECOND`.
+async fn mount_first_gone(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path(format!("/api/events/definitions/{FIRST}")))
+        .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({
+            "type": "ApiError",
+            "message": format!("Event definition <{FIRST}> doesn't exist"),
+        })))
+        .mount(server)
+        .await;
+}
+
+/// The recorded definition is gone and the tenant holds none by its marker:
+/// it is created again, with the warning that says so.
+#[test]
+fn a_lost_definition_no_marker_finds_is_created_again() {
+    for version in VERSIONS {
+        let (outcome, requests) = deployed(
+            |server, runtime| {
+                runtime.block_on(async {
+                    mount_writes(server, SECOND).await;
+                    mount_listing(server, listing(&plain(0, 2))).await;
+                    mount_first_gone(server).await;
+                });
+            },
+            &updating(version),
+        );
+        let outcome = outcome.unwrap();
+        assert_eq!(outcome.remote_id.as_deref(), Some(CREATED), "{version:?}");
+        assert_eq!(event_names(&outcome), ["graylog_definition_created"]);
+        let codes: Vec<(&str, bool)> = outcome
+            .warnings
+            .iter()
+            .map(|warning| (warning.code.as_str(), warning.raised))
+            .collect();
+        assert_eq!(
+            codes,
+            [("graylog_definition_recreated", true)],
+            "{version:?}"
+        );
+        assert_eq!(
+            seen(&requests),
+            [
+                "POST /api/search/validate".to_owned(),
+                format!("GET /api/events/definitions/{FIRST}"),
+                format!("GET {LISTING}"),
+                "POST /api/search/validate".to_owned(),
+                "POST /api/events/definitions".to_owned(),
+            ],
+            "{version:?}"
+        );
+    }
+}
+
+/// The recorded definition is gone and one other carries the marker: it is
+/// adopted, its id replaces the stale one, the adoption is a warning that
+/// raises nothing, and the stale id is not a candidate.
+#[test]
+fn a_lost_definition_is_replaced_by_the_one_its_marker_finds() {
+    for version in VERSIONS {
+        let by = if version >= Version(7, 2, 0) {
+            tagged(SECOND)
+        } else {
+            lined(SECOND)
+        };
+        // The listing still holds the lost definition, marked too.
+        let stale = if version >= Version(7, 2, 0) {
+            tagged(FIRST)
+        } else {
+            lined(FIRST)
+        };
+        let (outcome, requests) = deployed(
+            |server, runtime| {
+                runtime.block_on(async {
+                    mount_writes(server, SECOND).await;
+                    mount_listing(server, listing(&[stale, by])).await;
+                    mount_first_gone(server).await;
+                });
+            },
+            &updating(version),
+        );
+        let outcome = outcome.unwrap();
+        assert_eq!(outcome.remote_id.as_deref(), Some(SECOND), "{version:?}");
+        // The adoption is the seam's event: the CLI logs it at WARNING, and
+        // the connector raises no warning for it.
+        assert_eq!(
+            event_names(&outcome),
+            ["graylog_rule_adopted", "graylog_definition_updated"]
+        );
+        assert_eq!(event_field(&outcome.events[0], "rule_id"), Some(SECOND));
+        assert_eq!(
+            event_field(&outcome.events[1], "definition_id"),
+            Some(SECOND)
+        );
+        assert_eq!(outcome.warnings, Vec::new(), "{version:?}");
+        assert_eq!(
+            seen(&requests),
+            [
+                "POST /api/search/validate".to_owned(),
+                format!("GET /api/events/definitions/{FIRST}"),
+                format!("GET {LISTING}"),
+                "POST /api/search/validate".to_owned(),
+                format!("GET /api/events/definitions/{SECOND}"),
+                format!("PUT /api/events/definitions/{SECOND}"),
+            ],
+            "{version:?}"
+        );
+    }
+}
+
+/// The same when the read finds the definition and the `PUT` answers 404.
+#[test]
+fn an_update_that_meets_a_lost_definition_adopts_the_one_its_marker_finds() {
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_writes(server, SECOND).await;
+                mount_listing(server, listing(&[tagged(SECOND)])).await;
+                Mock::given(method("GET"))
+                    .and(path(format!("/api/events/definitions/{FIRST}")))
+                    .respond_with(
+                        ResponseTemplate::new(200)
+                            .set_body_json(serde_json::json!({"id": FIRST, "_scope": "DEFAULT"})),
+                    )
+                    .mount(server)
+                    .await;
+                Mock::given(method("PUT"))
+                    .and(path(format!("/api/events/definitions/{FIRST}")))
+                    .respond_with(ResponseTemplate::new(404))
+                    .mount(server)
+                    .await;
+            });
+        },
+        &updating(Version(7, 2, 2)),
+    );
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome.remote_id.as_deref(), Some(SECOND));
+    assert_eq!(
+        event_names(&outcome),
+        ["graylog_rule_adopted", "graylog_definition_updated"]
+    );
+    assert_eq!(outcome.warnings, Vec::new());
+    assert_eq!(
+        seen(&requests).last().map(String::as_str),
+        Some(format!("PUT /api/events/definitions/{SECOND}").as_str())
+    );
+}
+
+/// Several carry the marker (the lost one excluded): the rule fails and
+/// nothing is created.
+#[test]
+fn a_lost_definition_with_two_marked_others_is_duplicated() {
+    let third = "65f1c0de2a3b4c5d6e7f0003";
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_writes(server, SECOND).await;
+                mount_listing(
+                    server,
+                    listing(&[tagged(FIRST), tagged(SECOND), lined(third)]),
+                )
+                .await;
+                mount_first_gone(server).await;
+            });
+        },
+        &updating(Version(7, 2, 2)),
+    );
+    let error = outcome.unwrap_err();
+    assert_eq!(error.failure.code, "graylog_rule_duplicated");
+    assert_eq!(
+        error.failure.field("ids"),
+        Some(format!("{SECOND},{third}").as_str())
+    );
+    assert!(!wrote(&requests));
+}
+
+/// A listing that fails creates nothing.
+#[test]
+fn a_lost_definition_whose_lookup_fails_is_not_created() {
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_writes(server, SECOND).await;
+                mount_listing(server, ResponseTemplate::new(500)).await;
+                mount_first_gone(server).await;
+            });
+        },
+        &updating(Version(7, 2, 2)),
+    );
+    let error = outcome.unwrap_err();
+    assert_eq!(error.failure.code, "graylog_rule_lookup_failed");
+    assert!(!wrote(&requests));
+}
+
+/// The definition adopted in its place is gone too: the rule fails, with no
+/// second lookup and no create.
+#[test]
+fn an_adopted_definition_that_is_gone_too_fails_the_rule() {
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_validate(server, ok_verdict()).await;
+                mount_listing(server, listing(&[tagged(SECOND)])).await;
+                mount_first_gone(server).await;
+                Mock::given(method("GET"))
+                    .and(path(format!("/api/events/definitions/{SECOND}")))
+                    .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({
+                        "message": format!("Event definition <{SECOND}> doesn't exist"),
+                    })))
+                    .mount(server)
+                    .await;
+                Mock::given(method("POST"))
+                    .and(path("/api/events/definitions"))
+                    .respond_with(
+                        ResponseTemplate::new(201)
+                            .set_body_json(serde_json::json!({"id": CREATED})),
+                    )
+                    .mount(server)
+                    .await;
+            });
+        },
+        &updating(Version(7, 2, 2)),
+    );
+    let error = outcome.unwrap_err();
+    assert_eq!(error.failure.code, "graylog_rule_lookup_failed");
+    assert!(
+        error
+            .failure
+            .message
+            .contains("answered not found when it was sent there"),
+        "{error:?}"
+    );
+    assert_eq!(error.failure.field("rule_id"), Some(SECOND));
+    assert_eq!(listings_read(&requests), 1);
+    assert!(!wrote(&requests));
+}
+
+/// A DISABLEMENT of a lost definition: the one its marker finds is disabled
+/// in its place; none is the warning `graylog_definition_missing` and its id
+/// forgotten.
+#[test]
+fn a_lost_definition_under_a_disablement_adopts_or_is_forgotten() {
+    let body = serde_json::to_vec(&compile::create_body(&definition(Version(7, 2, 2)))).unwrap();
+    let request = DeployRequest::new(FIRST, Operation::Disable, body)
+        .marked(UUID, Vec::new())
+        .with_state(TenantState::of(Version(7, 2, 2)));
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_writes(server, SECOND).await;
+                mount_listing(server, listing(&[tagged(SECOND)])).await;
+                mount_first_gone(server).await;
+            });
+        },
+        &request,
+    );
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome.remote_id.as_deref(), Some(SECOND));
+    let put = requests.last().unwrap();
+    assert_eq!(put.method.as_str(), "PUT");
+    assert_eq!(put.url.query(), Some("schedule=false"));
+
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_writes(server, SECOND).await;
+                mount_listing(server, listing(&plain(0, 1))).await;
+                mount_first_gone(server).await;
+            });
+        },
+        &request,
+    );
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome.remote_id, None);
+    assert_eq!(outcome.warnings.len(), 1);
+    assert_eq!(outcome.warnings[0].code, "graylog_definition_missing");
+    assert!(outcome.warnings[0].raised);
+    assert!(!wrote(&requests));
+}
+
+/// A DELETION of a definition Graylog does not hold looks nothing up.
+#[test]
+fn a_deletion_of_a_lost_definition_looks_nothing_up() {
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_listing(server, listing(&[tagged(SECOND)])).await;
+                mount_first_gone(server).await;
+            });
+        },
+        &DeployRequest::delete(FIRST).with_state(TenantState::of(Version(7, 2, 2))),
+    );
+    assert!(outcome.is_ok());
+    assert_eq!(listings_read(&requests), 0);
+    assert!(!wrote(&requests));
+}
+
+/// A lost definition deployment state would not take created again is not
+/// looked up: the request's refusal is the rule's failure, as it was.
+#[test]
+fn a_lost_definition_under_a_refusal_is_not_looked_up() {
+    let request = updating(Version(7, 2, 2)).refusing_recreate(
+        opentide_connectors::connector::DeployFailure::new("deployment_state_ignored", "nope"),
+    );
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_listing(server, listing(&[tagged(SECOND)])).await;
+                mount_validate(server, ok_verdict()).await;
+                mount_first_gone(server).await;
+            });
+        },
+        &request,
+    );
+    let error = outcome.unwrap_err();
+    assert_eq!(error.failure.code, "deployment_state_ignored");
+    assert_eq!(listings_read(&requests), 0);
+    assert!(!wrote(&requests));
+}
+
+/// A request that is no adoption and names no marker (a hand-built one) is
+/// not looked up: the definition gone is reported as it is.
+#[test]
+fn a_request_that_names_no_marker_reports_a_lost_definition_unlooked() {
+    let mut compiled = definition(Version(7, 2, 2));
+    compiled
+        .definition
+        .insert("tags".into(), Json::Array(Vec::new()));
+    let body = serde_json::to_vec(&compile::create_body(&compiled)).unwrap();
+    let request = DeployRequest::new(FIRST, Operation::Update, body)
+        .with_state(TenantState::of(Version(7, 2, 2)));
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_writes(server, SECOND).await;
+                mount_first_gone(server).await;
+            });
+        },
+        &request,
+    );
+    // Nothing names the rule's marker: the tenant is not looked up, and the
+    // definition gone is reported, with the id kept for the next run.
+    assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(FIRST));
+    assert_eq!(listings_read(&requests), 0);
+    assert!(!wrote(&requests));
+}
+
+/// A create that gets no answer names its marker, the next run's way to the
+/// definition, and no longer asks for it to be deleted by hand.
+#[test]
+fn an_unconfirmed_create_says_the_next_run_adopts_by_the_marker() {
+    for (version, marker) in [
+        (Version(7, 2, 2), format!("the tag opentide.{UUID}")),
+        (
+            Version(7, 1, 9),
+            format!("the description line `opentide: {UUID}`"),
+        ),
+        (
+            Version(6, 3, 5),
+            format!("the description line `opentide: {UUID}`"),
+        ),
+    ] {
+        let mut compiled = definition(version);
+        compiled.uuid = UUID.to_owned();
+        let failure = opentide_connectors::graylog::create_unconfirmed(&compiled, "timed out");
+        assert_eq!(failure.code, "graylog_create_unconfirmed");
+        assert!(
+            failure.reason.contains(&marker),
+            "{version:?}: {}",
+            failure.reason
+        );
+        assert!(
+            failure
+                .reason
+                .contains("the next deploy finds it by that marker and adopts it"),
+            "{}",
+            failure.reason
+        );
+        assert!(!failure.reason.contains("delete it"), "{}", failure.reason);
+        assert!(
+            !failure.reason.contains(".opentide/states"),
+            "{}",
+            failure.reason
+        );
+        assert_eq!(failure.detail.as_deref(), Some("timed out"));
+    }
 }

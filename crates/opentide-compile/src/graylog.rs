@@ -448,15 +448,9 @@ pub fn derive_description(rule: &Rule, ids: &[String], version: Version) -> Stri
     }
     if version < V7_2 {
         text.push_str("\n\n");
-        text.push_str(&description_marker(&rule.uuid));
+        text.push_str(&crate::marker::description_line(&rule.uuid.to_lowercase()));
     }
     text
-}
-
-/// The description paragraph that marks a definition of a server before 7.2
-/// as the rule *uuid*'s: `opentide: <lowercase uuid>`.
-pub fn description_marker(uuid: &str) -> String {
-    format!("opentide: {}", uuid.to_lowercase())
 }
 
 /// The block `priority`, else `response.alert_severity`, else none
@@ -687,57 +681,43 @@ fn add_tag(tags: &mut Vec<String>, tag: String) {
     }
 }
 
-/// `opentide`, `opentide.<uuid>`, block tags, tenant tags; normalised,
-/// unique, at most 64 (`derive_tags`). The two identity tags, which the
-/// connector finds the definition by, come first, so they always have room
-/// (#2596) and a block's own `opentide` or `opentide.<other-uuid>` tag never
-/// stands where the connector reads this rule's (#2655). Whatever the block
-/// and the tenant list: the list is at most [`MAX_TAGS`] long, holds no tag
-/// twice, each tag is `[a-z0-9_.-]{1,128}`, it starts with `opentide` and,
-/// right after it, `opentide.<uuid>` (as `normalise_tag` writes them; the
-/// two always differ, `lemma_identity_differs`).
+/// `opentide.<uuid>`, block tags, `opentide`, tenant tags; normalised,
+/// unique, at most 64 (`derive_tags`, graylog-1.0 "Tags"). The marker, the
+/// tag the lookup by marker finds the definition by, comes first, so the cut
+/// at [`MAX_TAGS`] can never drop it (#2596) and a block's own `opentide` or
+/// `opentide.<other-uuid>` tag never stands where the connector reads this
+/// rule's (#2655). Whatever the block and the tenant list: the list is at
+/// most [`MAX_TAGS`] long, holds no tag twice, each tag is
+/// `[a-z0-9_.-]{1,128}`, and it starts with `opentide.<uuid>` (as
+/// `normalise_tag` writes it). The bare `opentide` follows the block's tags
+/// when there is room, and is not promised: a block that lists 64 tags leaves
+/// no room for it.
 #[verus_spec(tags =>
     ensures
         tags@.len() <= MAX_TAGS,
         tags_ok(tags@),
-        tags@.len() >= 2,
-        tags@[0]@ == tag_norm("opentide"@),
-        tags@[1]@ == tag_norm("opentide."@ + uuid@),
-        lists(tags@, tag_norm("opentide"@)),
+        tags@.len() >= 1,
+        tags@[0]@ == tag_norm("opentide."@ + uuid@),
         lists(tags@, tag_norm("opentide."@ + uuid@)),
 )]
 pub fn tags_kernel(uuid: &str, block_tags: &[String], tenant_tags: &[String]) -> Vec<String> {
     let mut dotted = "opentide.".to_owned();
     dotted.push_str(uuid);
-    let first = normalise_tag("opentide");
-    let second = normalise_tag(&dotted);
+    let marker = normalise_tag(&dotted);
+    let bare = normalise_tag("opentide");
     proof! {
         reveal_strlit("opentide");
         reveal_strlit("opentide.");
         assert("opentide"@.len() > 0);
         assert(dotted@ == "opentide."@ + uuid@);
         assert(dotted@.len() > 0);
-        lemma_identity_differs(uuid@);
-        assert(tag_ok(first@));
-        assert(tag_ok(second@));
+        assert(tag_ok(marker@));
+        assert(tag_ok(bare@));
     }
     let mut tags: Vec<String> = Vec::new();
-    add_tag(&mut tags, first);
-    proof_decl! { let ghost after_first = tags@; }
-    add_tag(&mut tags, second);
+    add_tag(&mut tags, marker);
     proof! {
-        assert(lists(after_first, tag_norm("opentide"@)));
-        assert(after_first.len() == 1);
-        assert(tags@.len() == 2) by {
-            if tags@.len() == 1 {
-                assert(lists(after_first, tag_norm("opentide."@ + uuid@)));
-                let i = choose|i: int|
-                    0 <= i < after_first.len() && (#[trigger] after_first[i])@ == tag_norm(
-                        "opentide."@ + uuid@,
-                    );
-                assert(i == 0);
-            }
-        }
+        assert(tags@.len() == 1);
     }
     proof_decl! { let ghost head = tags@; }
     let mut k = 0;
@@ -746,9 +726,8 @@ pub fn tags_kernel(uuid: &str, block_tags: &[String], tenant_tags: &[String]) ->
             0 <= k <= block_tags@.len(),
             tags_ok(tags@),
             tags@.len() <= MAX_TAGS,
-            tags@.len() >= 2,
+            tags@.len() >= 1,
             tags@[0] == head[0],
-            tags@[1] == head[1],
         decreases block_tags.len() - k,
     ))]
     while k < block_tags.len() {
@@ -764,15 +743,23 @@ pub fn tags_kernel(uuid: &str, block_tags: &[String], tenant_tags: &[String]) ->
         }
         k += 1;
     }
+    proof_decl! { let ghost before = tags@; }
+    add_tag(&mut tags, bare);
+    proof! {
+        if tags@.len() == before.len() + 1 {
+            assert(tags@ == before.push(bare));
+        } else {
+            assert(tags@ == before);
+        }
+    }
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             0 <= i <= tenant_tags@.len(),
             tags_ok(tags@),
             tags@.len() <= MAX_TAGS,
-            tags@.len() >= 2,
+            tags@.len() >= 1,
             tags@[0] == head[0],
-            tags@[1] == head[1],
         decreases tenant_tags.len() - i,
     ))]
     while i < tenant_tags.len() {
@@ -789,10 +776,9 @@ pub fn tags_kernel(uuid: &str, block_tags: &[String], tenant_tags: &[String]) ->
         i += 1;
     }
     proof! {
-        assert(tags@[0]@ == tag_norm("opentide"@));
-        assert(lists(tags@, tag_norm("opentide"@)));
+        assert(tags@[0]@ == tag_norm("opentide."@ + uuid@));
         assert(lists(tags@, tag_norm("opentide."@ + uuid@))) by {
-            assert(tags@[1]@ == tag_norm("opentide."@ + uuid@));
+            assert(tags@[0]@ == tag_norm("opentide."@ + uuid@));
         }
     }
     tags
@@ -1139,26 +1125,9 @@ proof fn lemma_lowered_concat(head: Seq<char>, tail: Seq<char>)
     }
 }
 
-/// The two identity tags differ, whatever the UUID: `opentide` is eight
-/// characters, `opentide.<uuid>` nine or more.
-proof fn lemma_identity_differs(uuid: Seq<char>)
-    ensures
-        tag_norm("opentide"@) != tag_norm("opentide."@ + uuid),
-{
-    reveal_strlit("opentide");
-    reveal_strlit("opentide.");
-    let bare = "opentide"@;
-    let dotted = "opentide."@;
-    lemma_lowered_ascii_len(bare);
-    lemma_lowered_ascii_len(dotted);
-    lemma_lowered_concat(dotted, uuid);
-    assert(tag_norm(bare).len() == 8);
-    assert(tag_norm(dotted + uuid).len() >= 9);
-}
-
 } // verus!
 
-/// `opentide`, `opentide.<uuid>`, block tags, tenant tags; normalised,
+/// `opentide.<uuid>`, block tags, `opentide`, tenant tags; normalised,
 /// unique, at most 64 (`derive_tags`): [`tags_kernel`], proved.
 pub fn derive_tags(rule: &Rule, block: &GraylogConfig, tenant_tags: &[String]) -> Vec<String> {
     tags_kernel(&rule.uuid, &list(block.tags.as_ref()), tenant_tags)

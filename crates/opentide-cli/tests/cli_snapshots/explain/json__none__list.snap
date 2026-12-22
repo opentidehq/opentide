@@ -1389,6 +1389,18 @@ exit: 0
       "meaning": "A Graylog request failed for a reason the failure table does not name."
     },
     {
+      "code": "graylog_rule_adopted",
+      "meaning": "A Graylog rule with no recorded id was found on the tenant by its opentide marker, and adopted: its id is recorded."
+    },
+    {
+      "code": "graylog_rule_duplicated",
+      "meaning": "More than one of the tenant's event definitions carries a rule's opentide marker: deploy cannot tell which one is the rule, and writes nothing."
+    },
+    {
+      "code": "graylog_rule_lookup_failed",
+      "meaning": "Listing the tenant's event definitions to find a Graylog rule by its opentide marker failed, so nothing was created."
+    },
+    {
       "code": "graylog_schedule",
       "meaning": "A Graylog block's schedule is invalid."
     },
@@ -2865,13 +2877,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "713 diagnostic codes",
+  "message": "716 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 713
+    "codes": 716
   }
 }
 
