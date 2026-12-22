@@ -1252,9 +1252,16 @@ impl<'a> Checker<'a> {
         match operand {
             Expr::Ident(ident) => self.member(ty, ident.name, span(&ident.span())),
             // `pe.signatures[0].valid_on(0)`: the call is on the
-            // value the access has reached.
-            Expr::FuncCall(call) if call.object.is_none() => {
-                self.call_on(Some(ty), call, span(&call.span()))
+            // value the access has reached. In the access nested after an
+            // index, a call's object is a part of it too
+            // (`signer_info.foo()` in `pe.signatures[0].signer_info.foo()`,
+            // #4320), resolved on that value.
+            Expr::FuncCall(call) => {
+                let base = match &call.object {
+                    Some(object) => self.field_step(ty, object),
+                    None => ty,
+                };
+                self.call_on(Some(base), call, span(&call.span()))
             }
             // `chain[0]` after `signer_info.`: the indexed field may itself be
             // an access of the parts before it.
