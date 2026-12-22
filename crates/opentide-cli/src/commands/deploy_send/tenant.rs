@@ -270,11 +270,20 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         Ok(Flow::Continue)
     }
 
-    fn ended(&mut self, rule: &R, driven: Driven) -> Result<Flow, Raised> {
+    fn ended(&mut self, rule: &R, mut driven: Driven) -> Result<Flow, Raised> {
         let Some(Pending::Sent(result, refusal, names_rule, verb)) = self.pending.pop_front()
         else {
             return Ok(Flow::Continue);
         };
+        // A platform with no id keeps no state but, in a pull or merge
+        // request run, the derived address on a `PREVIEW`-only tenant.
+        if driven.effect.is_none() {
+            driven.effect = self.sender.derived_effect(
+                (self.platform, self.tenant, self.release_tenant),
+                rule.rule(),
+                &driven.outcome,
+            );
+        }
         let at = At {
             platform: self.platform,
             verb,

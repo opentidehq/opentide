@@ -12227,3 +12227,107 @@ fn a_pull_requests_dry_run_plans_a_record_bound_rule_as_an_update() {
     // A run that persists state writes the shard: it reads no record.
     assert_ne!(run("pull_request", true), "update");
 }
+
+/// A pull request run's GitHub Actions metadata (pull request 41), its event
+/// file in *dir*.
+fn pull_request_41(dir: &Path) -> Env {
+    let event = dir.join("event.json");
+    std::fs::write(
+        &event,
+        "{\"pull_request\": {\"number\": 41, \"html_url\": \"https://github.com/o/r/pull/41\"}}",
+    )
+    .unwrap();
+    Env::from_pairs([
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+        (
+            "GITHUB_EVENT_PATH".to_owned(),
+            event.to_str().unwrap().to_owned(),
+        ),
+    ])
+}
+
+/// deployment-state 1.23: a pull request run records the address a deploy
+/// derives for a rule on a platform that keeps no id (Splunk's saved-search
+/// name) on a `PREVIEW`-only tenant, and lists the change once on a rerun. A
+/// tenant that accepts `RELEASE`, and a run that does not record (a push),
+/// write nothing.
+#[test]
+fn a_pull_request_records_a_derived_address_on_a_preview_tenant_only() {
+    let uuid = "00000000-0000-4000-8099-000000000401";
+    let file = |status: &str| {
+        rule(
+            "Staged search",
+            uuid,
+            "A rule.",
+            &format!("  splunk:\n    status: {status}\n    query: index=main\n"),
+        )
+    };
+    let ws = workspace(
+        "splunk",
+        "lab",
+        "url = \"splunk.invalid\"\ntoken = \"token\"\n",
+        &[("a.yaml", file("STAGING"))],
+    );
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/splunk.toml");
+    let preview_only = |only: bool| {
+        let text = std::fs::read_to_string(&config).unwrap();
+        let (from, to) = if only {
+            ("[\"PREVIEW\", \"RELEASE\"]", "[\"PREVIEW\"]")
+        } else {
+            ("[\"PREVIEW\"]", "[\"PREVIEW\", \"RELEASE\"]")
+        };
+        std::fs::write(&config, text.replace(from, to)).unwrap();
+    };
+    let record = || {
+        std::fs::read_to_string(
+            ws.path()
+                .join(format!(".opentide/inflight/deployment/{uuid}.json")),
+        )
+        .unwrap_or_default()
+    };
+    let events = tempfile::tempdir().unwrap();
+    let pull = pull_request_41(events.path());
+    let run = |env: &Env| {
+        let (registry, _) = scripted("splunk", Vec::new());
+        let args = Args {
+            strategies: vec!["PREVIEW".into()],
+            all: true,
+            platform: Some("splunk".into()),
+            ..Args::default()
+        };
+        let (sent, text) = deploy_with(ws.path(), &args, env, &registry, 0);
+        assert!(
+            rows(&sent).iter().all(|(status, _)| status == "deployed"),
+            "{text}"
+        );
+    };
+    // A tenant that accepts RELEASE: production deploys the address there.
+    run(&pull);
+    assert_eq!(record(), "");
+    preview_only(true);
+    // A push run does not record.
+    run(&Env::from_pairs([
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+    ]));
+    assert_eq!(record(), "");
+    run(&pull);
+    let first = record();
+    assert!(
+        first.contains("\"splunk\": {\n      \"lab\": \"Staged search\"\n    }"),
+        "{first}"
+    );
+    assert!(first.contains("\"number\": 41"), "{first}");
+    // A rerun lists the same change once.
+    run(&pull);
+    assert_eq!(
+        record().matches("\"number\": 41").count(),
+        1,
+        "{}",
+        record()
+    );
+    assert!(record().contains("\"lab\": \"Staged search\""));
+}

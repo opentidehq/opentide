@@ -54,6 +54,7 @@ mod bitdefender;
 mod by_uuid;
 mod datadog;
 mod definitions;
+mod derived;
 mod elastic;
 mod ending;
 mod exabeam;
