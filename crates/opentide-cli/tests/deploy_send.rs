@@ -13736,7 +13736,7 @@ fn harfanglab_verified_delete(
     files: &[serde_json::Value],
     bound: Option<&str>,
 ) -> Vec<String> {
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::method;
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(async {
