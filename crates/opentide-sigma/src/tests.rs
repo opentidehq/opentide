@@ -1909,3 +1909,42 @@ fn an_escaped_field_keys_pieces_cover_their_source() {
     let source = "detection:\n  s:\n    \"a|\\x72e\": 'a*b'\n";
     assert_eq!(pieces(source, "'a"), [("'a*b'".to_owned(), "string")]);
 }
+
+/// A field key's name is read with its escapes too: it is checked against the log source's
+/// fields as the name it spells, and two spellings of one key are one key, as PyYAML reads them.
+#[test]
+fn an_escaped_field_name_is_the_field_it_spells() {
+    let field_findings = |keys: &[&str]| -> Vec<(&'static str, String)> {
+        let mut source = String::from(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  sel:\n",
+        );
+        for key in keys {
+            source.push_str(&format!("    {key}: a\n"));
+        }
+        source.push_str("  condition: sel\n");
+        crate::findings(&source, Dialect::Standard)
+            .into_iter()
+            .filter(|f| [codes::SIGMA_UNKNOWN_FIELD, codes::SIGMA_DUPLICATE_KEY].contains(&f.code))
+            .map(|f| (f.code, f.message))
+            .collect()
+    };
+    assert_eq!(field_findings(&["\"\\x49mage|endswith\""]), []);
+    assert_eq!(
+        field_findings(&["\"Bogus\\x7cendswith\""]),
+        [(
+            codes::SIGMA_UNKNOWN_FIELD,
+            "`Bogus` is not a field of the windows process_creation log source".to_owned()
+        )]
+    );
+    assert_eq!(
+        field_findings(&["Image|endswith", "\"Image|\\x65ndswith\""]),
+        field_findings(&["Image|endswith", "Image|endswith"])
+    );
+    assert_eq!(
+        field_findings(&["Image|endswith", "\"Image|\\x65ndswith\""])
+            .iter()
+            .filter(|(c, _)| *c == codes::SIGMA_DUPLICATE_KEY)
+            .count(),
+        1
+    );
+}
