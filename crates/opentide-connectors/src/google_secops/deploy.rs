@@ -795,12 +795,10 @@ async fn gone(
     outcome: &mut RuleOutcome,
 ) -> Result<(), CodedError> {
     if rule.adopting {
+        // A retired rule's binding is forgotten; with nothing found the seam
+        // fails a disable `external_id_missing`.
         outcome.missing = true;
         if rule.retiring {
-            outcome.warn(
-                RULE_MISSING,
-                "the recorded rule no longer exists on the instance",
-            );
             outcome.state = IdChange::Forget;
         }
         return Ok(());

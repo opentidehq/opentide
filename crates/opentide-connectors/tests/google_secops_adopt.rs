@@ -608,7 +608,7 @@ fn a_rule_adopted_in_place_of_a_lost_one_and_lost_too_fails_the_rule() {
 }
 
 #[test]
-fn a_disabled_rule_the_instance_lost_with_none_marked_is_forgotten() {
+fn a_disabled_rule_the_instance_lost_with_none_marked_is_missing() {
     runtime().block_on(async {
         let api = server().await;
         lost(&api).await;
@@ -616,19 +616,13 @@ fn a_disabled_rule_the_instance_lost_with_none_marked_is_forgotten() {
         creates(&api, 0).await;
         let disable =
             DeployRequest::new(ID, Operation::Disable, body(UUID)).marked(UUID, Vec::new());
-        let done = deploy(&api, &disable).await.unwrap();
-        // The binding is forgotten (`id_change` is the crate's own).
-        assert!(
-            format!("{done:?}").contains("id_change: Some(Forget)"),
-            "{done:?}"
-        );
-        assert_eq!(
-            warnings(&done),
-            [(
-                "google_secops_rule_missing",
-                "the recorded rule no longer exists on the instance"
-            )]
-        );
+        let error = deploy(&api, &disable).await.unwrap_err();
+        assert_eq!(error.failure.code, "external_id_missing");
+        let partial = error.partial.as_deref().unwrap();
+        assert_eq!(partial.remote_id, None);
+        // The seam's warning alone: the connector adds none of its own.
+        let codes: Vec<&str> = partial.warnings.iter().map(|w| w.code.as_str()).collect();
+        assert_eq!(codes, ["external_id_missing"]);
         api.verify().await;
     });
 }
