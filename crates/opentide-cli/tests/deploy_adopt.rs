@@ -30,8 +30,8 @@ use opentide_cli::render::outcome::Console;
 use opentide_cli::render::text::Colour;
 use opentide_connectors::Registry;
 use opentide_connectors::connector::{
-    BoxFuture, DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, Operation,
-    Platform, TenantContext,
+    Audit, AuditError, AuditRequest, AuditState, Auditor, BoxFuture, DeployError, DeployFailure,
+    DeployOutcome, DeployRequest, Deployer, Operation, Platform, TenantContext,
 };
 use opentide_connectors::deploy::adopt::Sent as Answer;
 use opentide_connectors::deploy::adopt::{self, Codes, Listing, Target};
@@ -68,6 +68,8 @@ type Applied = (Target, (String, Operation, bool));
 struct Seen {
     /// Calls of `deploy`.
     calls: AtomicUsize,
+    /// Reads of `drift`'s auditor.
+    audits: AtomicUsize,
     /// Lookups by marker.
     lookups: AtomicUsize,
     /// The lookups' answers, in turn (`Ok(vec![])` once spent).
@@ -97,6 +99,28 @@ impl Platform for Fake {
 
     fn adopts_by_marker(&self) -> bool {
         self.adopts
+    }
+
+    fn auditor(&self) -> Option<&dyn Auditor> {
+        Some(self)
+    }
+}
+
+/// The read-back `opentide drift` makes: the tenant does not hold `GONE`, and
+/// holds anything else as the deploy would leave it.
+impl Auditor for Fake {
+    fn audit<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        self.seen.audits.fetch_add(1, Ordering::SeqCst);
+        let state = if request.rule_id == GONE {
+            AuditState::Missing
+        } else {
+            AuditState::InSync
+        };
+        Box::pin(async move { Ok(Audit::without_held(state, Vec::new())) })
     }
 }
 
@@ -656,8 +680,8 @@ fn a_disablement_or_deletion_that_finds_nothing_is_skipped_with_a_warning() {
             let reason = text(row, "reason").unwrap();
             assert!(
                 reason.starts_with(&format!(
-                    "rule {UUID} has no SentinelOne id recorded for this tenant, and no rule there \
-                     carries its opentide marker, so there is nothing to {verb}."
+                    "rule {UUID}: it has no SentinelOne id recorded for this tenant, and no rule \
+                     there carries its opentide marker, so there is nothing to {verb}."
                 )),
                 "{at}: {reason}"
             );
@@ -938,4 +962,110 @@ fn a_recorded_rule_that_is_gone_is_adopted_or_created_again_in_every_run() {
         assert_eq!(row.get("adopted"), None, "{place}");
         assert_eq!(run.recorded().as_deref(), Some(CREATED), "{place}");
     }
+}
+
+/// `opentide drift fix --to tenant --yes` in `ws`, over `registry`.
+fn drift_fix(ws: &Path, registry: &Registry) -> opentide_cli::commands::Report {
+    use opentide_cli::commands::drift_fix::{Args, Context, Direction, NoPolicy, To, run_with};
+    let env = env_of(&[]);
+    let never = || false;
+    let repo = ws.to_str().unwrap().to_owned();
+    let lines = Lines {
+        sink: Arc::new(Mutex::new(Buffer::default())),
+        console: Console {
+            colour: Colour::None,
+            width: None,
+        },
+        silent: true,
+        quiet: true,
+        progress: false,
+        terminal: false,
+        live: None,
+    };
+    run_with(
+        &Args {
+            to: Some(To::Direction(Direction::Tenant)),
+            yes: true,
+            ..Args::default()
+        },
+        &Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws,
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &never,
+            now: jiff::Timestamp::from_second(0).unwrap(),
+            lines,
+            debug: false,
+        },
+        registry,
+        Some(&NoPolicy),
+    )
+}
+
+/// `drift fix` of a rule whose recorded id the tenant no longer holds takes
+/// the deploy's adopt path: the marker lookup finds one rule, it is updated,
+/// the fix's deploy row says adopted and the shard records the found id.
+#[test]
+fn drift_fix_adopts_the_rule_it_finds_when_the_recorded_one_is_gone() {
+    let ws = workspace("STAGING", Some(GONE));
+    let (registry, seen) = fake(true, vec![ids(&[GONE, FOUND])]);
+    let report = drift_fix(ws.path(), &registry);
+    let data = &report.outcome.data;
+    let Some(Json::Array(fixes)) = data.get("fixes") else {
+        panic!("no fixes in {data:?}")
+    };
+    let [fix] = &fixes[..] else {
+        panic!("not one fix: {fixes:?}")
+    };
+    assert_eq!(text(fix, "state"), Some("missing"), "{fix:?}");
+    assert_eq!(text(fix, "action"), Some("deploy"), "{fix:?}");
+    assert_eq!(text(fix, "result"), Some("applied"), "{fix:?}");
+    let Some(Json::Array(rows)) = fix.get("deploy") else {
+        panic!("no deploy rows in {fix:?}")
+    };
+    let [row] = &rows[..] else {
+        panic!("not one deploy row: {rows:?}")
+    };
+    assert_eq!(text(row, "status"), Some("deployed"), "{row:?}");
+    assert_eq!(row.get("adopted"), Some(&Json::Bool(true)), "{row:?}");
+    assert_eq!(text(row, "reason"), Some(ADOPTED_REASON), "{row:?}");
+    assert_eq!(text(row, "external_id"), Some(FOUND), "{row:?}");
+    assert_eq!(seen.lookups.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        applied(&seen).last(),
+        Some(&(
+            Target::Existing(FOUND.into()),
+            (GONE.to_owned(), Operation::Update, false)
+        ))
+    );
+    assert!(shard(ws.path()).contains(FOUND), "{}", shard(ws.path()));
+    assert!(!shard(ws.path()).contains(GONE), "{}", shard(ws.path()));
+}
+
+/// A rule with no recorded id is `not_deployed` to `drift fix`: reported,
+/// never deployed, never looked up, whatever the platform adopts by.
+#[test]
+fn drift_fix_never_adopts_a_rule_with_no_recorded_id() {
+    let ws = workspace("STAGING", None);
+    let (registry, seen) = fake(true, vec![ids(&[FOUND])]);
+    let report = drift_fix(ws.path(), &registry);
+    let data = &report.outcome.data;
+    let Some(Json::Array(fixes)) = data.get("fixes") else {
+        panic!("no fixes in {data:?}")
+    };
+    let [fix] = &fixes[..] else {
+        panic!("not one fix: {fixes:?}")
+    };
+    assert_eq!(text(fix, "state"), Some("not_deployed"), "{fix:?}");
+    assert_eq!(text(fix, "action"), Some("report"), "{fix:?}");
+    assert_eq!(text(fix, "result"), Some("reported"), "{fix:?}");
+    assert_eq!(text(fix, "reason_code"), Some("not_deployed"), "{fix:?}");
+    assert_eq!(fix.get("deploy"), None, "{fix:?}");
+    assert_eq!(seen.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(seen.lookups.load(Ordering::SeqCst), 0);
+    assert_eq!(seen.audits.load(Ordering::SeqCst), 0);
+    assert_eq!(applied(&seen), []);
+    assert_eq!(shard(ws.path()), "");
 }
