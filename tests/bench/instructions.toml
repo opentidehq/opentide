@@ -71,9 +71,9 @@ vocab-all = 84344844
 vocab-all_allocations = 72623
 vocab-attack = 20908738
 vocab-attack_allocations = 20073
-yara = 4800175
-yara_allocations = 6674
-yaral = 6710088
+yara = 4778373
+yara_allocations = 6685
+yaral = 6710129
 yaral_allocations = 5726
 
 [eql]

@@ -1,0 +1,54 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "@ocsf.tmp_xoip:1 @ocsf.tmp_xoip.anything:1 @ocsf.frobnicate:1 @ocsf.class_uid:(3002 OR 9999) @ocsf.severity_id:7",
+    "diagnostics": [
+      {
+        "code": "datadog_ocsf_attribute",
+        "severity": "warning",
+        "range": "0:43-0:59",
+        "message": "`@ocsf.frobnicate` is not an OCSF 1.10.0 attribute: no OCSF 1.10.0 class has a `frobnicate` attribute (OCSF fixes its attribute names, so this is a warning; a producer's own fields belong under `@ocsf.unmapped`)"
+      },
+      {
+        "code": "datadog_ocsf_value",
+        "severity": "warning",
+        "range": "0:87-0:91",
+        "message": "`9999` is not a value of `class_uid` in OCSF 1.10.0 (`@ocsf.class_uid` takes 88 values): it never matches an event"
+      },
+      {
+        "code": "datadog_ocsf_value",
+        "severity": "warning",
+        "range": "0:111-0:112",
+        "message": "`7` is not a value of `severity_id` in OCSF 1.10.0 (`@ocsf.severity_id` takes 0, 1, 2, 3, 4, 5, 6, 99): it never matches an event"
+      }
+    ],
+    "tokens": [
+      "0:0-0:14 property",
+      "0:14-0:15 operator",
+      "0:15-0:16 number",
+      "0:17-0:40 property",
+      "0:40-0:41 operator",
+      "0:41-0:42 number",
+      "0:43-0:59 property",
+      "0:59-0:60 operator",
+      "0:60-0:61 number",
+      "0:62-0:77 property",
+      "0:77-0:78 operator",
+      "0:78-0:79 punctuation.bracket",
+      "0:79-0:83 number",
+      "0:84-0:86 keyword",
+      "0:87-0:91 number",
+      "0:91-0:92 punctuation.bracket",
+      "0:93-0:110 property",
+      "0:110-0:111 operator",
+      "0:111-0:112 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
