@@ -1,0 +1,1 @@
+- **YARA: a method call two levels after an index is checked as a call** ([#4320](https://github.com/opentidehq/opentide/issues/4320)). `pe.signatures[0].signer_info.foo()` reported `yara_undefined_identifier` on `signer_info`; it now reports `yara_unknown_module_member` on `foo`, the function the module lacks.

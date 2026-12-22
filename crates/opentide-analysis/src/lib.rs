@@ -1181,6 +1181,38 @@ mod tests {
         }
     }
 
+    /// A Splunk rule's query is SPL, in the `splunk` block, of a rule: each of the three.
+    #[test]
+    fn a_splunk_rules_query_is_spl_in_the_splunk_block_of_a_rule() {
+        let is = |language, platform: &str, first: &str| {
+            splunk_rule_query(&crate::tide::InjectedQuery {
+                language,
+                platform: platform.to_owned(),
+                field_path: vec![first.to_owned(), platform.to_owned(), "query".to_owned()],
+                inner: "x".to_owned(),
+                host_map: vec![0],
+                escapes: Vec::new(),
+                host_span: opentide_core::ByteSpan::new(0, 1),
+                parts: Vec::new(),
+                style: crate::tide::ScalarStyle::Plain,
+                place: None,
+            })
+        };
+        assert!(is(LanguageId::Spl, "splunk", "configurations"));
+        assert!(!is(LanguageId::Kql, "sentinel", "configurations"));
+        assert!(!is(LanguageId::Kql, "splunk", "configurations"));
+        assert!(!is(LanguageId::Spl, "sentinel", "configurations"));
+        assert!(!is(LanguageId::Spl, "splunk", "hunt"));
+    }
+
+    /// A host that names no object folders gives no scope: every object of
+    /// its index counts.
+    #[test]
+    fn a_host_gives_no_signal_scope_by_default() {
+        let host = SnapshotHost(std::sync::Arc::from([]));
+        assert!(host.signal_scope().is_none());
+    }
+
     /// A Sysdig rule is analysed, hovered and completed against the host's
     /// snapshots; without snapshots, or in an object that names no Sysdig
     /// block, nothing of them is asked for (#3453).
@@ -1638,5 +1670,24 @@ detection_model: 00000000-0000-4000-8002-000000000001
         let other = rule.replace("splunk:", "elastic:");
         let at = other.find("corp_m").unwrap_or_default() + 2;
         assert_eq!(splunk_macro_entry(&host, &other, at), None);
+    }
+
+    /// A Splunk rule's query is SPL under the `splunk` block: SPL under another platform, and
+    /// another language under `splunk`, resolve no macro.
+    #[test]
+    fn a_splunk_rule_query_is_spl_on_the_splunk_block() {
+        let rule = "name: r\nconfigurations:\n  splunk:\n    query: '`corp_m` | head 1'\n";
+        let at = rule.find("corp_m").unwrap_or_default();
+        let (inj, _) = crate::tide::injection_at_offset(rule, at).unwrap();
+        assert!(splunk_rule_query(&inj));
+        let mut other = inj.clone();
+        other.platform = "sentinel".to_owned();
+        assert!(!splunk_rule_query(&other));
+        let mut other = inj.clone();
+        other.language = LanguageId::Kql;
+        assert!(!splunk_rule_query(&other));
+        let mut other = inj;
+        other.field_path = vec!["response".to_owned(), "query".to_owned()];
+        assert!(!splunk_rule_query(&other));
     }
 }
