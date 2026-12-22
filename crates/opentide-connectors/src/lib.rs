@@ -350,6 +350,25 @@ mod tests {
     }
 
     #[test]
+    fn the_platforms_that_make_the_staging_ownership_check_are_pinned() {
+        // Every platform in the registry, so a new one is decided, never
+        // switched on (or left off) by accident: `opentide deploy
+        // retire-staging` opens only these.
+        let registry = super::builtin();
+        for platform in opentide_schema::platforms::PLATFORMS.iter().map(|p| p.id) {
+            let want = matches!(
+                platform,
+                "bitdefender" | "sentinel_one" | "crowdstrike" | "google_secops" | "graylog"
+            );
+            let deployer = registry
+                .get(platform)
+                .and_then(crate::Platform::deployer)
+                .unwrap_or_else(|| panic!("{platform}: no deployer"));
+            assert_eq!(deployer.retires_staged(), want, "{platform}");
+        }
+    }
+
+    #[test]
     fn each_platform_deploys_with_its_pinned_timeout() {
         // Every platform in the registry, so none goes unchecked.
         for platform in opentide_schema::platforms::PLATFORMS.iter().map(|p| p.id) {
