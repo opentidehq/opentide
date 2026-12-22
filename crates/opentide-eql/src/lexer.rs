@@ -334,9 +334,12 @@ fn triple_body(b: &[u8], from: usize) -> Result<usize, usize> {
                 return Err(i + run);
             }
             proof! {
-                lemma_line_end_skip(b@, i as int, (i + run + 1) as int);
+                // The character after the run is no quote: the next step takes it.
+                assert(triple_ref(b@, i as int) == triple_ref(b@, i + run + 1));
+                assert(triple_ref(b@, i + run) == triple_ref(b@, i + run + 1));
+                lemma_line_end_skip(b@, i as int, (i + run) as int);
             }
-            i += run + 1;
+            i += run;
         } else {
             i += 1;
         }
