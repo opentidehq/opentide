@@ -21,6 +21,8 @@
 //!   state alone, and why a rule is refused before any request.
 //! - [`backtest`]: the offline core of `opentide backtest`: schedules, alert models,
 //!   the simulator, budgets and the gate (epic #3632).
+//! - [`derived`]: the address a deploy derives for a rule on the platforms that
+//!   keep no id in deployment state.
 //! - [`duration`], [`kql`], [`attack`]: what the compilers share.
 //!
 //! The crate does no I/O: the workspace (`opentide-workspace`) is loaded by
@@ -42,6 +44,7 @@ pub mod config;
 pub mod crowdstrike;
 pub mod datadog;
 pub mod deploy;
+pub mod derived;
 pub mod dry_run;
 pub mod duration;
 pub mod elastic;

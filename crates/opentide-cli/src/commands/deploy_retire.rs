@@ -473,16 +473,13 @@ fn stateless_request(
             // The saved search's name, and the line naming the rule: the
             // connector deletes every saved search of the app that ends with
             // it, so an earlier name's copy goes too (#1657).
-            let mut name = orphan.name.trim().to_owned();
             let correlation = match block.get("correlation_search") {
                 Some(CJson::Bool(set)) => *set,
                 _ => table.is_some_and(|table| {
                     opentide_compile::splunk::enterprise_security(table).unwrap_or(false)
                 }),
             };
-            if correlation {
-                name.push_str(" - Rule");
-            }
+            let name = opentide_compile::splunk::saved_search_name(&orphan.name, correlation);
             let mut body = opentide_compile::json::Object::new();
             body.insert(
                 "description".into(),

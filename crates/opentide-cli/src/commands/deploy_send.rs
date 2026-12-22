@@ -54,6 +54,7 @@ mod bitdefender;
 mod by_uuid;
 mod datadog;
 mod definitions;
+mod derived;
 mod elastic;
 mod ending;
 mod exabeam;
@@ -781,7 +782,27 @@ fn deploy(
     // A RELEASE run on a push folds every inflight id record into the shards
     // before it plans (deployment-state 1.23, "On merge (fold)").
     let folds = if fold::folds(cx.env, &runs) {
-        fold::fold_records(workspace, &owned.config, &|change| states.ask(change))
+        // What the workspace a push deploys derives under the push's
+        // strategies, read once, when a derived binding first asks
+        // (deployment-state 1.26). A rule that cannot be routed fails
+        // closed: every address counts as production's, so the fold drops
+        // it rather than hand production's copy to the staging cleanup.
+        let compile_cx = owned.context(workspace.index());
+        let production = std::cell::OnceCell::new();
+        let production_derives = |platform: &str, tenant: &str, address: &str| match production
+            .get_or_init(|| derived::workspace_production(&compile_cx, workspace, &runs))
+        {
+            Ok(deployed) => deployed
+                .get(&(platform.to_owned(), tenant.to_owned()))
+                .is_some_and(|addresses| addresses.contains(address)),
+            Err(_) => true,
+        };
+        fold::fold_records(
+            workspace,
+            &owned.config,
+            &|change| states.ask(change),
+            &production_derives,
+        )
     } else {
         fold::Folds::default()
     };
@@ -888,13 +909,14 @@ fn deploy(
         let mut log = DeployLog::new(&cx.lines, &log_plan);
         log_unrouted(workspace, &unrouted, &mut log);
         let sentinel_warned = std::sync::Mutex::new(std::collections::HashSet::new());
+        let tip = derived::Tip::new();
         let mut sender = sender(
             args,
             cx,
             workspace,
             &compile_cx,
             &runs,
-            &sentinel_warned,
+            (&sentinel_warned, &tip),
             (&definitions, &macros, &folds),
         );
         let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
@@ -989,6 +1011,10 @@ struct Sender<'s, 'c> {
     /// The Sentinel and Microsoft Defender rules whose technique warnings
     /// were logged, shared by every tenant's sender ([`Sender::fork`]).
     sentinel_warned: &'s std::sync::Mutex<std::collections::HashSet<String>>,
+    /// What production deploys on each tenant, read from the target
+    /// branch's tip at most once per run and shared by every tenant's sender
+    /// ([`derived::Tip`]).
+    tip: &'s derived::Tip,
     environment: Environment,
     cancel: CancellationToken,
     /// The workspace's `[[macros]]` and `[[lists]]` of `sysdig.toml` the run deploys (#3457),
@@ -1070,6 +1096,7 @@ impl Sender<'_, '_> {
             stopped_tenants: Vec::new(),
             warned: false,
             sentinel_warned: self.sentinel_warned,
+            tip: self.tip,
             environment: self.environment.clone(),
             cancel: self.cancel.clone(),
             definitions: self.definitions,

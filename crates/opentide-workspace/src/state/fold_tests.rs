@@ -69,6 +69,17 @@ fn run(
     release: bool,
     tip: Option<u64>,
 ) -> Folded {
+    run_deriving(record, shard, answers, (release, tip), &|_, _, _| true)
+}
+
+/// [`run`], *derives* saying what production derives.
+fn run_deriving(
+    record: &mut DeploymentRecord,
+    shard: &mut Shard,
+    answers: &[(u64, Merged)],
+    (release, tip): (bool, Option<u64>),
+    derives: &dyn Fn(&str, &str, &str) -> bool,
+) -> Folded {
     let folded = fold(
         record,
         shard,
@@ -81,6 +92,7 @@ fn run(
         },
         &|_, _| release,
         tip,
+        derives,
     )
     .expect("folds");
     record.validate().expect("a valid record");
@@ -321,6 +333,38 @@ fn a_derived_address_is_only_removed_from_the_record() {
     assert!(shard.platforms.is_empty());
 }
 
+/// deployment-state 1.25: a merged change's derived address is dropped only
+/// when production derives the same address on the tenant (asked with the
+/// binding's platform, tenant and address); otherwise the copy is the
+/// change's and moves to `duplicates` for the staging cleanup.
+#[test]
+fn a_derived_address_production_does_not_derive_moves_to_duplicates() {
+    let mut record = bound("splunk", "Old name", &[change(1, 2)]);
+    let asked = std::cell::RefCell::new(Vec::new());
+    let folded = run_deriving(
+        &mut record,
+        &mut shard(),
+        &[(1, Merged::Unknown)],
+        (true, Some(2)),
+        &|platform, tenant, address| {
+            asked
+                .borrow_mut()
+                .push((platform.to_owned(), tenant.to_owned(), address.to_owned()));
+            false
+        },
+    );
+    assert_eq!(
+        asked.into_inner(),
+        [("splunk".to_owned(), T.to_owned(), "Old name".to_owned())]
+    );
+    assert_eq!(outcome(&folded), Outcome::Duplicate(json!("Old name")));
+    assert_eq!(record.get("splunk", T), None);
+    assert_eq!(record.duplicates["splunk"][T], [json!("Old name")]);
+    // Its changes go with the binding; the list stays for the cleanup.
+    assert!(record.changes.is_empty());
+    record.validate().expect("valid");
+}
+
 #[test]
 fn a_closed_change_leaves_the_list() {
     let mut record = bound(S1, "41", &[flagged(1, 2), change(2, 2)]);
@@ -369,6 +413,7 @@ fn each_binding_is_folded_by_its_own_tenant() {
         &|_| Merged::MergedIntoDefault,
         &|platform, tenant| platform == S1 && tenant == T,
         None,
+        &|_, _, _| true,
     )
     .expect("folds");
     let outcomes: Vec<(&str, &Outcome)> = folded
@@ -550,6 +595,7 @@ fn a_fold_that_fails_changes_neither_side() {
         &|_| Merged::MergedIntoDefault,
         &|_, _| true,
         None,
+        &|_, _, _| true,
     )
     .expect_err("refused");
     assert_eq!(error.code, "deployment_state_shape");
@@ -560,9 +606,16 @@ fn a_fold_that_fails_changes_neither_side() {
 #[test]
 fn another_rules_shard_and_an_invalid_record_are_refused() {
     let fold_with = |record: &mut DeploymentRecord, shard: &mut Shard| {
-        fold(record, shard, &|_| Merged::Open, &|_, _| true, None)
-            .expect_err("refused")
-            .code
+        fold(
+            record,
+            shard,
+            &|_| Merged::Open,
+            &|_, _| true,
+            None,
+            &|_, _, _| true,
+        )
+        .expect_err("refused")
+        .code
     };
     let mut other = shard();
     other.object_uuid = OTHER.to_owned();
@@ -746,9 +799,25 @@ fn folding_twice_is_folding_once() {
         _ => Merged::Open,
     };
     let release = |platform: &str, tenant: &str| platform == S1 && tenant == T;
-    fold(&mut record, &mut shard, &answers, &release, None).expect("folds");
+    fold(
+        &mut record,
+        &mut shard,
+        &answers,
+        &release,
+        None,
+        &|_, _, _| true,
+    )
+    .expect("folds");
     let (once, once_shard) = (record.clone(), shard.clone());
-    let again = fold(&mut record, &mut shard, &answers, &release, None).expect("folds");
+    let again = fold(
+        &mut record,
+        &mut shard,
+        &answers,
+        &release,
+        None,
+        &|_, _, _| true,
+    )
+    .expect("folds");
     assert_eq!(record, once);
     assert_eq!(shard, once_shard);
     assert!(
