@@ -1114,7 +1114,7 @@ pub const SYSDIG_FALCO_ADOPTS_BY_NAME: bool = false;
 /// the tenant by name before one is created, in a run that cannot persist
 /// state (#4228), apart from Splunk's rules: until it is on, their creates in
 /// such a run keep `deployment_state_unpersisted`.
-pub const SPLUNK_MACROS_ADOPT_BY_NAME: bool = false;
+pub const SPLUNK_MACROS_ADOPTS_BY_NAME: bool = false;
 
 /// Whether built-in platform `id` adopts a rule by its opentide marker before
 /// it creates one ([`Platform::adopts_by_marker`]). A platform that is not

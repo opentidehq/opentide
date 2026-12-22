@@ -17,8 +17,8 @@
 mod catalog_model;
 
 use catalog_model::{
-    AllowedValue, Attribute, Category, CategoryField, CorrelationType, DialectModifier,
-    FieldSummary, Logsource, Modifier, Product,
+    AllowedValue, Attribute, Category, CategoryField, CorrelationType, DialectFieldSet,
+    DialectModifier, FieldSummary, Logsource, Modifier, Product, SetField,
 };
 use serde::Deserialize;
 
@@ -59,6 +59,9 @@ struct HarfangLabFile {
     products: Vec<Product>,
     categories: Vec<Category>,
     fields: Vec<CategoryField>,
+    field_sets: Vec<DialectFieldSet>,
+    #[serde(default)]
+    set_fields: Vec<SetField>,
     modifiers: Vec<DialectModifier>,
 }
 
@@ -101,6 +104,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             harfanglab.products,
             harfanglab.categories,
             harfanglab.fields,
+            harfanglab.field_sets,
+            harfanglab.set_fields,
             harfanglab.modifiers,
         ),
     )?;
