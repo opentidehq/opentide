@@ -297,15 +297,29 @@ async fn a_copy_that_carries_the_marker_is_read_then_deleted() {
 }
 
 #[tokio::test]
-async fn an_id_is_trimmed_before_it_is_read() {
+async fn a_padded_or_listed_id_is_left_with_nothing_sent() {
+    // The caller compared the id as recorded: a padded id is not normalised,
+    // and a comma would name a second rule in `?ids=`.
     let run = Run::new().await;
     run.hold(HELD, UUID);
-    let padded = format!(" {HELD}\n");
-    assert_eq!(
-        run.retire(&StagedDelete::new(padded, UUID)).await.unwrap(),
-        Retired::Deleted
-    );
-    assert_eq!(run.calls().await, strings(&[&read(HELD), &delete(HELD)]));
+    for id in [
+        format!(" {HELD}"),
+        format!("{HELD}\n"),
+        format!("{HELD},other-0002"),
+        format!("other-0002,{HELD}"),
+    ] {
+        for request in [
+            StagedDelete::new(id.as_str(), UUID),
+            StagedDelete::displaced(id.as_str(), UUID),
+        ] {
+            assert!(
+                matches!(run.retire(&request).await.unwrap(), Retired::Left(_)),
+                "{id:?}"
+            );
+        }
+    }
+    assert!(run.holds(HELD));
+    assert_eq!(run.requests().await, 0);
 }
 
 #[tokio::test]
@@ -334,6 +348,32 @@ async fn a_copy_whose_read_names_it_not_found_is_gone() {
     );
     assert!(run.holds(HELD));
     assert_eq!(run.calls().await, strings(&[&read(HELD)]));
+}
+
+/// A 404 names the rule only by its whole id: a longer id that holds it, or
+/// one it holds, is the route's 404, and stops the tenant.
+#[tokio::test]
+async fn a_read_404_that_names_another_id_is_not_gone() {
+    for named in [
+        format!("x{HELD}"),
+        format!("{HELD}9"),
+        format!("{HELD}-b"),
+        "held-000".to_owned(),
+    ] {
+        let run = Run::new().await;
+        run.hold(HELD, UUID);
+        let message = format!("rule {named} not found");
+        run.with(|state| {
+            state.read = Some((404, json!({"errors": [{"code": 404, "message": message}]})));
+        });
+        let error = run
+            .retire(&StagedDelete::new(HELD, UUID))
+            .await
+            .unwrap_err();
+        assert_eq!(error.scope, DeployScope::Tenant, "{named}");
+        assert_eq!(error.failure.code, crowdstrike::RULE_LOOKUP_FAILED);
+        assert!(run.holds(HELD));
+    }
 }
 
 #[tokio::test]
@@ -383,7 +423,19 @@ async fn a_displaced_copy_is_deleted_without_the_read() {
 
 #[tokio::test]
 async fn a_malformed_id_is_left_with_nothing_sent() {
-    for id in ["", "   ", "held 0001", "held\t0001", "held\u{7}0001"] {
+    for id in [
+        "",
+        "   ",
+        "held 0001",
+        "held\t0001",
+        "held\u{7}0001",
+        "held,0001",
+        "held/0001",
+        "held.0001",
+        "held%2C0001",
+        "held&ids=0001",
+        "h\u{e9}ld-0001",
+    ] {
         let run = Run::new().await;
         for request in [
             StagedDelete::new(id, UUID),

@@ -599,7 +599,7 @@ pub fn held_rule(
                     error
                         .get("message")
                         .and_then(Json::as_str)
-                        .is_some_and(|message| message.contains(rule_id))
+                        .is_some_and(|message| names_id(message, rule_id))
                 })
             });
             if names_the_rule {
@@ -610,6 +610,30 @@ pub fn held_rule(
         }
         other => Err(AuditError::answered(other)),
     }
+}
+
+/// Whether *text* names the rule *rule_id* as a whole: no letter, digit, `_`
+/// or `-` before or after it, so `rule ab-12 not found` does not name `b-1`.
+fn names_id(text: &str, rule_id: &str) -> bool {
+    let bytes = text.as_bytes();
+    let part = |byte: Option<&u8>| byte.is_some_and(|byte| is_id_byte(*byte));
+    !rule_id.is_empty()
+        && text.match_indices(rule_id).any(|(start, found)| {
+            !part(start.checked_sub(1).and_then(|at| bytes.get(at)))
+                && !part(bytes.get(start + found.len()))
+        })
+}
+
+/// A byte a Falcon rule id is made of: an ASCII letter or digit, `_`, `-`.
+fn is_id_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+}
+
+/// Whether *id* is a Falcon rule id as recorded: one or more letters,
+/// digits, `_` and `-`, nothing else (crowdstrike-1.0 keeps it verbatim and
+/// names no other shape; Falcon's are hex).
+fn is_rule_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(is_id_byte)
 }
 
 /// Whether an item of an answer's `errors` is CrowdStrike's "not found":
@@ -1810,10 +1834,10 @@ impl Deployer for Crowdstrike {
 
     /// A pull request's staging copy, deleted once its ownership is checked
     /// (deployment-state "The ownership check", crowdstrike-1.0 "Inflight id
-    /// record"). The tenant is signed in first, as for a deploy. An id that is
-    /// blank or holds whitespace or a control character once trimmed (the
-    /// Falcon `rule_id` is kept verbatim, with no shape of its own) is
-    /// [`Retired::Left`], with nothing sent. The rule is read by its id
+    /// record"). An id that is not a Falcon rule id exactly as passed (one or
+    /// more letters, digits, `_` and `-`: no padding, no comma) is
+    /// [`Retired::Left`], with nothing sent. The tenant is then signed in, as
+    /// for a deploy. The rule is read by its id
     /// (`GET entities/rules/v1?ids=<id>`, [`held_rule`]): one the read does
     /// not find is [`Retired::Gone`]; one whose description's last non-empty
     /// line is not the marker `opentide: <uuid>`, compared exactly, is
@@ -1847,11 +1871,14 @@ impl Crowdstrike {
         request: &StagedDelete,
     ) -> Result<Retired, DeployError> {
         let tenant = cx.tenant.label.tenant.as_str();
-        let id = request.id().trim();
-        if id.is_empty() || id.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        // Only the exact id the caller checked is acted on, and only one: an id
+        // that is padded, or holds anything but letters, digits, `_` and `-`
+        // (a comma would name a second rule in `?ids=`), is left, never
+        // normalised.
+        let id = request.id();
+        if !is_rule_id(id) {
             return Ok(Retired::Left(format!(
-                "{:?} is not a CrowdStrike rule id",
-                request.id()
+                "{id:?} is not a CrowdStrike rule id"
             )));
         }
         self.sign_in(cx).await.map_err(|error| {
