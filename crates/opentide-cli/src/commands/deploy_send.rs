@@ -603,9 +603,63 @@ pub(crate) fn kept_delete(
     if !release_tenant {
         return None;
     }
+    with_settings(root, runs, persist, env, |settings| {
+        settings.bound_kept(
+            &OsFs,
+            &change.uuid,
+            &change.platform,
+            tenant,
+            release_tenant,
+        )
+    })
+}
+
+/// Warns, once a run, when a pull or merge request run's CI metadata does
+/// not name its change: the run writes no inflight id record, and says which
+/// values the CI platform did not give rather than fall back in silence.
+fn warn_unnamed_change(env: &Env) {
+    use opentide_compile::generate::inflight;
+    let text = |name: &str| env.get(name).map(str::to_owned);
+    let ci = opentide_compile::git::ci(&text);
+    let event = env
+        .get("GITHUB_EVENT_PATH")
+        .filter(|path| !path.is_empty())
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    let meta = inflight::change(&text, ci, "", event.as_deref(), "");
+    if let Some(missing) = inflight::unnamed(&meta, ci, event.is_some()) {
+        tracing::warn!(
+            "this pull or merge request run's CI metadata names no change, so no inflight id \
+             record is written and its bindings go to the shard on the runner, which nothing \
+             commits: missing {missing}"
+        );
+    }
+}
+
+/// Whether the run (*runs*, *persist*, *env* as [`kept_delete`] reads them)
+/// records its bindings in the inflight id record and reads it after the
+/// shard ([`opentide_compile::state_plan::Settings::records_inflight`]).
+pub(crate) fn records_inflight(
+    root: &Path,
+    runs: &[StatusStrategy],
+    persist: bool,
+    env: &Env,
+) -> bool {
+    with_settings(root, runs, persist, env, |settings| {
+        settings.records_inflight()
+    })
+}
+
+/// *then* on the planning settings of a run outside a [`Sender`].
+fn with_settings<R>(
+    root: &Path,
+    runs: &[StatusStrategy],
+    persist: bool,
+    env: &Env,
+    then: impl FnOnce(&opentide_compile::state_plan::Settings<'_>) -> R,
+) -> R {
     let text = |name: &str| env.get(name).map(str::to_owned);
     let os = env.os_lookup();
-    let settings = opentide_compile::state_plan::Settings {
+    then(&opentide_compile::state_plan::Settings {
         root,
         runs,
         persist: persist
@@ -615,14 +669,7 @@ pub(crate) fn kept_delete(
         env: &text,
         os_env: &os,
         adopting: &|_| false,
-    };
-    settings.bound_kept(
-        &OsFs,
-        &change.uuid,
-        &change.platform,
-        tenant,
-        release_tenant,
-    )
+    })
 }
 
 /// A run that would change more rules on a tenant than `max_changed_rules`
@@ -764,7 +811,16 @@ fn deploy(
             .get(platform)
             .is_some_and(opentide_connectors::connector::adopts)
     };
-    let mut changes = plan_changes(workspace, &owned, &deployment, &targets, &adopts);
+    let records = records_inflight(
+        workspace.root(),
+        &runs,
+        args.persist_state_externally,
+        cx.env,
+    );
+    if records {
+        warn_unnamed_change(cx.env);
+    }
+    let mut changes = plan_changes(workspace, &owned, &deployment, &targets, &adopts, records);
     changes.extend(
         found
             .retirements
@@ -792,7 +848,7 @@ fn deploy(
     changes.extend(macros.changes());
     // The ids a delete will drop from deployment state, for the read-back that
     // verifies the rule is gone.
-    let before = verify::captured(&changes, workspace.root());
+    let before = verify::captured(&changes, workspace.root(), records);
     let order = send_order(&deployment, &found, &definitions, &macros);
     bulk_guard(args, cx, &owned, &guarded)?;
     // The Sysdig rules the run replaces, read before it sends anything and
@@ -801,6 +857,7 @@ fn deploy(
         changes.iter().map(plan::Change::to_json).collect(),
         workspace,
         &owned.config,
+        records,
     );
     // A definition's change is its own row (falco-1.0, "Plan, dry run, and
     // `--json`"): the plan's keys, and what it is.
@@ -1607,6 +1664,13 @@ impl<'c> Sender<'_, 'c> {
         );
     }
 
+    /// Whether this run reads and writes the inflight id record: a pull or
+    /// merge request run that does not persist state. Every binding it
+    /// reads is the one it sees ([`opentide_workspace::state::inflight::seen_id`]).
+    fn records(&self) -> bool {
+        self.with_planning(|planning| planning.records_inflight())
+    }
+
     /// *then* on what planning reads of the run
     /// ([`opentide_compile::state_plan`]): the workspace, the strategies, and
     /// the environment as text and as git reads it.
@@ -1625,6 +1689,36 @@ impl<'c> Sender<'_, 'c> {
             os_env: &os,
             adopting: &adopting,
         })
+    }
+
+    /// The pull or merge request whose inflight id record *rule*'s bindings
+    /// go to (deployment-state 1.23, "Where a binding is recorded"): set on a
+    /// pull or merge request run that does not persist state and whose CI
+    /// metadata names the change; `None` otherwise, and the shard is written
+    /// as before.
+    fn inflight_change(
+        &self,
+        rule: &opentide_compile::Rule,
+    ) -> Option<opentide_workspace::state::inflight::Change> {
+        use opentide_compile::generate::inflight;
+        if !self.with_planning(|planning| planning.records_inflight()) {
+            return None;
+        }
+        let text = |name: &str| self.cx.env.get(name).map(str::to_owned);
+        let ci = opentide_compile::git::ci(&text);
+        let event = self
+            .cx
+            .env
+            .get("GITHUB_EVENT_PATH")
+            .filter(|path| !path.is_empty())
+            .and_then(|path| std::fs::read_to_string(path).ok());
+        let recorded_at = jiff::Timestamp::now()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .strftime("%Y-%m-%dT%H:%M:%S+00:00")
+            .to_string();
+        let meta = inflight::change(&text, ci, "", event.as_deref(), &recorded_at);
+        let version = inflight::object_version(rule.node.node());
+        inflight::pull_request(&meta).map(|pull| pull.change(version, &recorded_at))
     }
 
     /// Whether *platform*'s deployer finds a rule by its opentide marker
@@ -1769,6 +1863,9 @@ impl<'c> Sender<'_, 'c> {
             uuid: &result.id,
             platform,
             tenant,
+            // A retirement deletes through the shard's binding, which only a
+            // run that may delete it reaches (row 3c, `unless_kept`).
+            change: None,
         };
         let effect = apply_state(&target, &StateChange::Forget);
         self.render_effect(result, (platform, tenant), effect, &String::new);

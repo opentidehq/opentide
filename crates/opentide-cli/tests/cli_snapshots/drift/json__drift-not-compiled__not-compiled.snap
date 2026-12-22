@@ -1,0 +1,618 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: drift/json/drift-not-compiled/not-compiled
+---
+args: opentide --json drift
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "command": "drift",
+  "duration_ms": 0,
+  "error": "32 objects could not be read back; 0 others in sync",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "drift_incomplete",
+    "crash_log": null,
+    "message": "32 objects could not be read back; 0 others in sync",
+    "suggestion": null
+  },
+  "findings": [
+    {
+      "differences": [],
+      "expect": "absent",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Carbon Black retire rule",
+      "notes": [],
+      "platform": "carbon_black_cloud",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "REMOVED",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000061"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Carbon Black rule in a missing watchlist",
+      "notes": [],
+      "platform": "carbon_black_cloud",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000062"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "CrowdStrike create rule",
+      "notes": [],
+      "platform": "crowdstrike",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000021"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "CrowdStrike update rule",
+      "notes": [],
+      "platform": "crowdstrike",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "PRODUCTION",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000022"
+    },
+    {
+      "differences": [],
+      "expect": "absent",
+      "inflight": null,
+      "kind": "rule",
+      "name": "CrowdStrike retire rule",
+      "notes": [],
+      "platform": "crowdstrike",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "REMOVED",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000023"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Elastic create rule",
+      "notes": [],
+      "platform": "elastic",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "soc",
+      "uuid": "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0001"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Elastic update rule",
+      "notes": [],
+      "platform": "elastic",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "PRODUCTION",
+      "tenant": "soc",
+      "uuid": "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0002"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Elastic prebuilt rule",
+      "notes": [],
+      "platform": "elastic",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "soc",
+      "uuid": "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0004"
+    },
+    {
+      "differences": [],
+      "expect": "absent",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Elastic retire rule",
+      "notes": [],
+      "platform": "elastic",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "REMOVED",
+      "tenant": "soc",
+      "uuid": "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0005"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "HarfangLab Sigma rule",
+      "notes": [],
+      "platform": "harfanglab",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000051"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "HarfangLab YARA rule",
+      "notes": [],
+      "platform": "harfanglab",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000052"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Defender update rule",
+      "notes": [],
+      "platform": "microsoft_defender",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d2"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Defender concurrent create rule",
+      "notes": [],
+      "platform": "microsoft_defender",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d3"
+    },
+    {
+      "differences": [],
+      "expect": "disabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Defender disable absent rule",
+      "notes": [],
+      "platform": "microsoft_defender",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "DISABLED",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d4"
+    },
+    {
+      "differences": [],
+      "expect": "absent",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Defender delete absent rule",
+      "notes": [],
+      "platform": "microsoft_defender",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "REMOVED",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d5"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Defender refused rule",
+      "notes": [],
+      "platform": "microsoft_defender",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d6"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Defender name held rule",
+      "notes": [],
+      "platform": "microsoft_defender",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d7"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Defender unchanged rule",
+      "notes": [],
+      "platform": "microsoft_defender",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d8"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Sentinel deploy rule",
+      "notes": [],
+      "platform": "sentinel",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000071"
+    },
+    {
+      "differences": [],
+      "expect": "absent",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Sentinel retire rule",
+      "notes": [],
+      "platform": "sentinel",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "REMOVED",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000072"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "SentinelOne create rule",
+      "notes": [],
+      "platform": "sentinel_one",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000011"
+    },
+    {
+      "differences": [],
+      "expect": "absent",
+      "inflight": null,
+      "kind": "rule",
+      "name": "SentinelOne retire rule",
+      "notes": [],
+      "platform": "sentinel_one",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "REMOVED",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000012"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "SentinelOne update rule",
+      "notes": [],
+      "platform": "sentinel_one",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000014"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Splunk create rule",
+      "notes": [],
+      "platform": "splunk",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000041"
+    },
+    {
+      "differences": [],
+      "expect": "absent",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Splunk retire rule",
+      "notes": [],
+      "platform": "splunk",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "REMOVED",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000042"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Sysdig create rule",
+      "notes": [],
+      "platform": "sysdig",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000031"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Sysdig rule the tenant lost",
+      "notes": [],
+      "platform": "sysdig",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000032"
+    },
+    {
+      "differences": [],
+      "expect": "disabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Sysdig rule to disable the tenant lost",
+      "notes": [],
+      "platform": "sysdig",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "DISABLED",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000033"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Defender create rule",
+      "notes": [],
+      "platform": "microsoft_defender",
+      "reason": "rule not compiled (compile_failed)",
+      "remote_id": null,
+      "state": "unreadable",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d1"
+    },
+    {
+      "differences": [],
+      "inflight": null,
+      "key": {
+        "rule": "00000000-0000-4000-8047-000000000032"
+      },
+      "kind": "sysdig_policy_membership",
+      "notes": [],
+      "platform": "sysdig",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "tenant": "lab"
+    },
+    {
+      "differences": [],
+      "inflight": null,
+      "key": {
+        "rule": "00000000-0000-4000-8047-000000000033"
+      },
+      "kind": "sysdig_policy_membership",
+      "notes": [],
+      "platform": "sysdig",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "tenant": "lab"
+    },
+    {
+      "differences": [],
+      "inflight": null,
+      "key": {
+        "policy_id": "7"
+      },
+      "kind": "sysdig_policy_name",
+      "notes": [],
+      "platform": "sysdig",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "tenant": "lab"
+    }
+  ],
+  "message": "32 objects could not be read back; 0 others in sync",
+  "next_actions": [],
+  "ok": false,
+  "platforms": [
+    {
+      "kinds": [
+        "rule"
+      ],
+      "platform": "carbon_black_cloud",
+      "supported": true,
+      "tenants": [
+        "lab"
+      ]
+    },
+    {
+      "kinds": [
+        "rule"
+      ],
+      "platform": "crowdstrike",
+      "supported": true,
+      "tenants": [
+        "lab"
+      ]
+    },
+    {
+      "kinds": [
+        "rule"
+      ],
+      "platform": "elastic",
+      "supported": true,
+      "tenants": [
+        "soc"
+      ]
+    },
+    {
+      "kinds": [
+        "rule"
+      ],
+      "platform": "harfanglab",
+      "supported": true,
+      "tenants": [
+        "lab"
+      ]
+    },
+    {
+      "kinds": [
+        "rule"
+      ],
+      "platform": "microsoft_defender",
+      "supported": true,
+      "tenants": [
+        "lab"
+      ]
+    },
+    {
+      "kinds": [
+        "rule"
+      ],
+      "platform": "sentinel",
+      "supported": true,
+      "tenants": [
+        "lab"
+      ]
+    },
+    {
+      "kinds": [
+        "rule"
+      ],
+      "platform": "sentinel_one",
+      "supported": true,
+      "tenants": [
+        "lab"
+      ]
+    },
+    {
+      "kinds": [
+        "rule",
+        "splunk_search_macro"
+      ],
+      "platform": "splunk",
+      "supported": true,
+      "tenants": [
+        "lab"
+      ]
+    },
+    {
+      "kinds": [
+        "rule",
+        "sysdig_falco_definition",
+        "sysdig_policy_membership",
+        "sysdig_policy_name"
+      ],
+      "platform": "sysdig",
+      "supported": true,
+      "tenants": [
+        "lab"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {
+    "drifted": 0,
+    "in_sync": 0,
+    "inflight": 0,
+    "lingering": 0,
+    "missing": 0,
+    "not_deployed": 0,
+    "not_reached": 31,
+    "objects": 32,
+    "unreadable": 1,
+    "unsupported": 0
+  },
+  "warnings": [
+    "objects/rules/microsoft-defender-a-create.yaml: rule not compiled for microsoft_defender: Microsoft Defender cannot compile this rule: configurations.microsoft_defender.schedule: missing required field (tenant 'lab')"
+  ]
+}
+
+━━━ stderr · empty

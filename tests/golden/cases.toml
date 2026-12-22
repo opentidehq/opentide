@@ -340,6 +340,12 @@ kind = "copy"
 source = "tests/golden/fixtures/drift-inflight"
 about = "a Datadog workspace whose `eu` tenant accepts PREVIEW alone and `us` both, two rules in DEVELOPMENT with no vendor id, each with an inflight shard (one written in 2999, one in 2001), and a third rule only a shard holds: nothing is read, so a drift run shows which shard it applies and which it calls stale (drift 1.4, Inflight)"
 
+[fixtures.drift-not-compiled]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` whose Defender rule has no schedule, so it does not compile for its platform: a drift run reports it `unreadable` (`rule not compiled (<code>)`) on its tenant and compares the rest (#4223)"
+edits = [{ path = "objects/rules/microsoft-defender-a-create.yaml", find = "    schedule:\n      frequency: 1H\n", replace = "" }]
+
 [fixtures.backtest-plan]
 kind = "copy"
 source = "tests/golden/fixtures/backtest-plan"
@@ -1448,6 +1454,15 @@ command = "drift"
 variant = "not-reached"
 args = ["drift"]
 fixtures = ["deploy-bodies"]
+
+# A rule that does not compile for its platform is `unreadable`, "rule not compiled (<code>)",
+# and the rest is compared: credentials unset, every other rule is `not_reached`, exit 1
+# `drift_incomplete`, never exit 2 (#4223).
+[[case]]
+command = "drift"
+variant = "not-compiled"
+args = ["drift"]
+fixtures = ["drift-not-compiled"]
 
 # No vendor id is recorded, so each rule to create is `not_deployed` (the rule
 # was never deployed, or its state was lost) and none is read: exit 1
