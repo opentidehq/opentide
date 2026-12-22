@@ -15,7 +15,7 @@
 //! | each modifier | `selections[i].modifiers[j]` | written |
 //! | each value, or item of a list | `selections[i].value`, `value[k]` | written |
 //! | the condition | `condition` | written |
-//! | `product`, `category` | `logsource.product`, `logsource.category` | written |
+//! | `category`, `product`, `service`, each when set | `logsource.category`, `logsource.product`, `logsource.service` | written |
 //! | the `falsepositives` items | `false_positives[k]` | written |
 //! | `title`, `id`, `description`, `author`, `tags` | the rule's `name`, `metadata.uuid`, `description`, `metadata.author`, the block's `tags` | synthetic, mapped byte for byte |
 //! | the `references` items, `date`, `modified` | the values of `references.public`, `metadata.created`, `metadata.modified` | synthetic, mapped byte for byte |
@@ -43,7 +43,7 @@
 //! mapping, YAML deploy cannot load) is not assembled: the schema check reports it.
 
 use crate::tide::parts;
-use crate::tide::yaml::number_text;
+use crate::tide::yaml::sigma_number;
 use crate::tide::yaml_scalar::{YamlKey, scalar_at};
 use crate::tide::yaml_write::{Style, escape_of, key_style_of, style_of};
 use crate::tide::yara::{
@@ -84,10 +84,26 @@ impl Piece {
 enum Val {
     /// A string: plain or quoted as deploy writes one.
     Text(Piece),
-    /// A number or a boolean, written as it is.
+    /// A number, a boolean or `null`, written as it is.
     Raw(Piece),
-    /// A list of strings.
-    List(Vec<Piece>),
+    /// A list of strings, numbers and `null`s.
+    List(Vec<ListItem>),
+}
+
+/// An item of a selection's list.
+enum ListItem {
+    /// A string: plain or quoted as deploy writes one.
+    Text(Piece),
+    /// A number or `null`, written as it is.
+    Raw(Piece),
+}
+
+impl ListItem {
+    fn piece(&self) -> &Piece {
+        match self {
+            Self::Text(piece) | Self::Raw(piece) => piece,
+        }
+    }
 }
 
 /// One entry of `selections`.
@@ -247,6 +263,66 @@ impl Assembly<'_> {
             .collect()
     }
 
+    /// `null` as deploy writes it, for the value at `p`: on its scalar when the file writes one,
+    /// else on its key.
+    fn null_piece(&self, p: &[&str]) -> Piece {
+        self.spelled(p, "null".to_owned(), true).unwrap_or_else(|| {
+            let host = find(self.keys, p).map_or(self.host, |key| key.key_start);
+            Piece {
+                text: "null".to_owned(),
+                map: vec![host; 4],
+                path: path(p),
+                written: false,
+            }
+        })
+    }
+
+    /// The items of a selection's list `seq`, at `p`: a string as text, a number or `null` as
+    /// deploy writes it. `None` when an item is a list, a mapping or a boolean, which the model
+    /// refuses.
+    fn list_items(&self, p: &[&str], seq: opentide_core::tree::Items<'_>) -> Option<Vec<ListItem>> {
+        let pieces = self.list(p, true);
+        let mut out = Vec::new();
+        for (index, item) in seq.iter().enumerate() {
+            let index_text = index.to_string();
+            let read = || {
+                pieces
+                    .iter()
+                    .find(|piece| piece.path.last() == Some(&index_text))
+                    .cloned()
+            };
+            out.push(match item.value() {
+                Value::Str(_) | Value::Datetime(_) => ListItem::Text(read()?),
+                value @ (Value::Int(_) | Value::Float(_)) => {
+                    // The text deploy's writer gives the number (#4365); a spelling other than the
+                    // file's stands on the item's first byte, as the list reads a re-spelled item.
+                    let mut piece = read()?;
+                    let text = sigma_number(value)?;
+                    if piece.text != text {
+                        let start = piece.map.first().copied().unwrap_or(self.host);
+                        piece.map = vec![start; text.len()];
+                        piece.text = text;
+                    }
+                    ListItem::Raw(piece)
+                }
+                Value::Null => {
+                    // A list item has no key of its own: its `null` stands on the list's key.
+                    let host = find(self.keys, p).map_or(self.host, |key| key.key_start);
+                    let mut item_path = path(p);
+                    item_path.push(index_text);
+                    ListItem::Raw(Piece {
+                        text: "null".to_owned(),
+                        map: vec![host; 4],
+                        path: item_path,
+                        written: false,
+                    })
+                }
+                Value::Bool(_) | Value::Seq(_) | Value::Map(_) => return None,
+            });
+        }
+        Some(out)
+    }
+
     /// The entries of `selections`; `None` when the block is not one deploy reads.
     fn entries(&self) -> Option<Vec<Entry>> {
         let base = [BLOCK[0], BLOCK[1], BLOCK[2], "selections"];
@@ -283,13 +359,15 @@ impl Assembly<'_> {
             let field = self.scalar(&field_path, true)?;
             let value = match value_at(self.node(), &value_path)?.value() {
                 Value::Str(_) | Value::Datetime(_) => Val::Text(self.scalar(&value_path, true)?),
-                Value::Seq(_) => Val::List(self.list(&value_path, true)),
+                Value::Seq(seq) => Val::List(self.list_items(&value_path, seq)?),
                 value @ (Value::Int(_) | Value::Float(_)) => {
-                    let text = number_text(value)?;
+                    let text = sigma_number(value)?;
                     Val::Raw(self.spelled(&value_path, text, true)?)
                 }
                 Value::Bool(flag) => Val::Raw(self.spelled(&value_path, flag.to_string(), true)?),
-                Value::Null | Value::Map(_) => return None,
+                // Deploy writes `null` however the file spells it (`~`, `Null`, nothing).
+                Value::Null => Val::Raw(self.null_piece(&value_path)),
+                Value::Map(_) => return None,
             };
             let modifiers = match node.get("modifiers").map(Node::value) {
                 None | Some(Value::Null) => Vec::new(),
@@ -451,6 +529,28 @@ impl Assembly<'_> {
         }
     }
 
+    /// The items of a selection's list at `depth`, one `- item` line each: a string in deploy's
+    /// style, a number or `null` as it is.
+    fn value_dashes(&mut self, depth: usize, items: &[ListItem]) {
+        for item in items {
+            let piece = item.piece();
+            let here = self.ctx_of(std::slice::from_ref(piece));
+            self.generated(&format!("{}- ", INDENT.repeat(depth)), &here);
+            let block = match item {
+                ListItem::Text(piece) => {
+                    self.scalar_text(std::slice::from_ref(piece), false, depth)
+                }
+                ListItem::Raw(piece) => {
+                    self.push(piece);
+                    false
+                }
+            };
+            if !block {
+                self.generated("\n", &here);
+            }
+        }
+    }
+
     /// The field key `field|modifier|modifier`, as the key of a selection map at `depth`, and
     /// its value.
     fn field(&mut self, depth: usize, entry: &Entry) {
@@ -474,7 +574,7 @@ impl Assembly<'_> {
                     self.generated(" []\n", &ctx);
                 } else {
                     self.generated("\n", &ctx);
-                    self.dashes(depth + 1, items);
+                    self.value_dashes(depth + 1, items);
                 }
             }
             Val::Text(piece) => {
@@ -542,7 +642,7 @@ impl Assembly<'_> {
     }
 
     /// The whole document.
-    fn document(&mut self, entries: &[Entry], condition: &Piece, logsource: [&Piece; 2]) {
+    fn document(&mut self, entries: &[Entry], condition: &Piece, logsource: [Option<&Piece>; 3]) {
         let block = Ctx {
             host: self.host,
             path: path(&BLOCK),
@@ -572,8 +672,13 @@ impl Assembly<'_> {
             self.sequence(0, "tags", &tags, &block);
         }
         self.generated("logsource:\n", &block);
-        for (key, piece) in [("category", logsource[0]), ("product", logsource[1])] {
-            self.entry(1, key, std::slice::from_ref(piece), &block);
+        for (key, piece) in ["category", "product", "service"]
+            .into_iter()
+            .zip(logsource)
+        {
+            if let Some(piece) = piece {
+                self.entry(1, key, std::slice::from_ref(piece), &block);
+            }
         }
         self.generated("detection:\n", &block);
         let mut seen: Vec<&str> = Vec::new();
@@ -642,15 +747,33 @@ pub(crate) fn assembled_injection(source: &str, keys: &[YamlKey]) -> Option<Inje
     };
     let entries = assembly.entries()?;
     let condition = assembly.scalar(&[BLOCK[0], BLOCK[1], BLOCK[2], "condition"], true)?;
-    let category = assembly.scalar(
-        &[BLOCK[0], BLOCK[1], BLOCK[2], "logsource", "category"],
-        true,
-    )?;
+    // `category` and `service` are each optional, but one is set, and a `service` is not
+    // empty (harfanglab-1.0 1.14): a log source the model refuses is not assembled. A key left
+    // out and a key set to `null` (empty, `~`, `null`) are both unset, as the model reads them
+    // and as deploy writes them: the key is not written.
+    let optional = |key: &str| -> Option<Option<Piece>> {
+        let at = [BLOCK[0], BLOCK[1], BLOCK[2], "logsource", key];
+        match value_at(assembly.node(), &at).map(Node::value) {
+            None | Some(Value::Null) => Some(None),
+            Some(_) => assembly.scalar(&at, true).map(Some),
+        }
+    };
+    let category = optional("category")?;
+    let service = optional("service")?;
+    if (category.is_none() && service.is_none())
+        || service.as_ref().is_some_and(|piece| piece.text.is_empty())
+    {
+        return None;
+    }
     let product = assembly.scalar(
         &[BLOCK[0], BLOCK[1], BLOCK[2], "logsource", "product"],
         true,
     )?;
-    assembly.document(&entries, &condition, [&category, &product]);
+    assembly.document(
+        &entries,
+        &condition,
+        [category.as_ref(), Some(&product), service.as_ref()],
+    );
     let tokens = assembly.tokens.into_inner();
     let Builder { core, items } = assembly.b;
     let (text, map, parts) = core.into_parts();
@@ -1062,8 +1185,60 @@ mod tests {
         assert!(assemble(&rule(flow)).is_none());
         let no_logsource = "      selections:\n        - name: a\n          field: F\n          value: x\n      condition: a\n";
         assert!(assemble(&rule(no_logsource)).is_none());
-        let null_value = "      logsource:\n        category: c\n        product: p\n      selections:\n        - name: a\n          field: F\n          value:\n      condition: a\n";
-        assert!(assemble(&rule(null_value)).is_none());
+        let map_value = "      logsource:\n        category: c\n        product: p\n      selections:\n        - name: a\n          field: F\n          value:\n            k: v\n      condition: a\n";
+        assert!(assemble(&rule(map_value)).is_none());
+        // A log source with neither a category nor a service, or an empty service, is refused
+        // by the model (harfanglab-1.0 1.14); a service alone is assembled after the product.
+        // A `null` category or service (empty, `~`, `null`) is unset, as a key left out is.
+        let tail = "      selections:\n        - name: a\n          field: F\n          value: x\n      condition: a\n";
+        for logsource in [
+            "      logsource:\n        product: p\n",
+            "      logsource:\n        category:\n        product: p\n        service: ~\n",
+            "      logsource:\n        category: null\n        product: p\n",
+            "      logsource:\n        product: p\n        service: ''\n",
+            "      logsource:\n        category: c\n        product: p\n        service: \"\"\n",
+        ] {
+            assert!(
+                assemble(&rule(&format!("{logsource}{tail}"))).is_none(),
+                "{logsource}"
+            );
+        }
+        let service = assemble(&rule(&format!(
+            "      logsource:\n        service: security\n        product: p\n{tail}"
+        )))
+        .unwrap();
+        assert!(
+            service
+                .inner
+                .contains("logsource:\n    product: p\n    service: security\ndetection:\n"),
+            "{}",
+            service.inner
+        );
+        for (logsource, written) in [
+            (
+                "      logsource:\n        category:\n        product: p\n        service: security\n",
+                "logsource:\n    product: p\n    service: security\ndetection:\n",
+            ),
+            (
+                "      logsource:\n        category: ~\n        product: p\n        service: security\n",
+                "logsource:\n    product: p\n    service: security\ndetection:\n",
+            ),
+            (
+                "      logsource:\n        category: c\n        product: p\n        service: null\n",
+                "logsource:\n    category: c\n    product: p\ndetection:\n",
+            ),
+            (
+                "      logsource:\n        category: c\n        product: p\n        service:\n",
+                "logsource:\n    category: c\n    product: p\ndetection:\n",
+            ),
+        ] {
+            let assembled = assemble(&rule(&format!("{logsource}{tail}"))).unwrap();
+            assert!(
+                assembled.inner.contains(written),
+                "{logsource}: {}",
+                assembled.inner
+            );
+        }
         assert!(
             assemble("name: x\nconfigurations:\n  harfanglab:\n    yara:\n      signature: a\n")
                 .is_none()

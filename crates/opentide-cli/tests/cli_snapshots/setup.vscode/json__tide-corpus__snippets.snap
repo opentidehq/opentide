@@ -351,6 +351,7 @@ objective:
     #logsource:
       #category: 
       #product: 
+      #service: 
     #selections:
       #- name: 
         #field: 
@@ -1152,6 +1153,7 @@ configurations:
       #logsource:
         #category: 
         #product: 
+        #service: 
       #selections:
         #- name: 
           #field: 
@@ -2017,6 +2019,7 @@ configurations:
       #logsource:
         #category: 
         #product: 
+        #service: 
       #selections:
         #- name: 
           #field: 
@@ -3119,6 +3122,7 @@ threat:
             "      #logsource:",
             "        #category: ",
             "        #product: ",
+            "        #service: ",
             "      #selections:",
             "        #- name: ",
             "          #field: ",
@@ -3782,6 +3786,7 @@ threat:
             "    #logsource:",
             "      #category: ",
             "      #product: ",
+            "      #service: ",
             "    #selections:",
             "      #- name: ",
             "        #field: ",
