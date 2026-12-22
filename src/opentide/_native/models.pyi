@@ -7540,7 +7540,7 @@ class HarfangLabSigma:
     @property
     def logsource(self, /) -> HarfangLabSigmaLogSource:
         """
-        Sigma logsource: `category` and `product`.
+        Sigma logsource: `product`, and `category`, `service`, or both.
         """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> HarfangLabSigma:
         """
@@ -7596,9 +7596,9 @@ class HarfangLabSigmaLogSource:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def category(self, /) -> str:
+    def category(self, /) -> str | None:
         """
-        Sigma logsource category (`process_creation`).
+        Sigma logsource category (`process_creation`). Required unless `service` is set.
         """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> HarfangLabSigmaLogSource:
         """
@@ -7637,6 +7637,11 @@ class HarfangLabSigmaLogSource:
     def product(self, /) -> str:
         """
         Sigma logsource product (`windows`).
+        """
+    @property
+    def service(self, /) -> str | None:
+        """
+        Sigma logsource service: a Windows event log channel (`security`, `system`). Not empty.
         """
 
 @final
@@ -7705,7 +7710,8 @@ class HarfangLabSigmaSelection:
     def value(self, /) -> str | list[str | int | float | None] | bool | int | float | None:
         """
         Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers
-        and `null`.
+        and `null`. An unquoted number is sent as a number (`3.10` as `3.1`): quote a number
+        whose spelling matters.
         """
 
 @final
