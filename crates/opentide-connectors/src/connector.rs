@@ -192,6 +192,12 @@ pub struct DeployRequest {
     /// `<platform>_rule_lookup_failed` with it rather than risk adopting a
     /// rule another rule binds ([`crate::deploy::adopt`]). `None` otherwise.
     pub bound_unknown: Option<String>,
+    /// The ids on the tenant that any inflight id record lists under
+    /// `duplicates` or `displaced`, which cleanup deletes. A list entry is no
+    /// binding: they are in [`DeployRequest::bound_elsewhere`] too, so none
+    /// is adopted, but a rule under one still holds its name. Sysdig's name
+    /// check of a tuning, which carries no marker, reads them.
+    pub retiring: Vec<String>,
     /// Row 3c (deployment-state 1.22): the rule deployment state binds on
     /// this tenant must stay as it is, because this run cannot persist state
     /// and the tenant accepts `RELEASE`. A deployer that would delete or
@@ -224,6 +230,7 @@ impl DeployRequest {
             uuid: None,
             bound_elsewhere: Vec::new(),
             bound_unknown: None,
+            retiring: Vec::new(),
             keep_bound: None,
             state: TenantState::none(),
         }
@@ -244,6 +251,14 @@ impl DeployRequest {
     pub fn marked(mut self, uuid: impl Into<String>, bound_elsewhere: Vec<String>) -> Self {
         self.uuid = Some(uuid.into());
         self.bound_elsewhere = bound_elsewhere;
+        self
+    }
+
+    /// The same request with the ids the inflight id records retire
+    /// ([`DeployRequest::retiring`]).
+    #[must_use]
+    pub fn with_retiring(mut self, ids: Vec<String>) -> Self {
+        self.retiring = ids;
         self
     }
 

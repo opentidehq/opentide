@@ -592,7 +592,8 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "Sysdig Secure",
             config_class: "SysdigConfig",
             external_id: ExternalId::Int,
-            adopts_by_marker: false,
+            // Rules found by their marker tag before a create (sysdig-1.1, Pull-request staging).
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: true,
             live_check: false,
@@ -1395,6 +1396,7 @@ mod tests {
             [
                 "sentinel_one",
                 "crowdstrike",
+                "sysdig",
                 "bitdefender",
                 "graylog",
                 "exabeam",
