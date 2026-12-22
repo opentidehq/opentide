@@ -1043,7 +1043,7 @@ fn apply_to_a_tenant_that_goes_away(
     Vec<String>,
 ) {
     use std::io::{BufRead, BufReader, Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (listener, _held) = held_port::listener();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let served = std::thread::spawn(move || {
         let mut seen = Vec::new();
@@ -1159,7 +1159,7 @@ fn apply_with_replies(
     Vec<String>,
 ) {
     use std::io::{BufRead, BufReader, Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (listener, _held) = held_port::listener();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let served = std::thread::spawn(move || {
         let mut seen = Vec::new();
@@ -1503,4 +1503,24 @@ fn only_the_recorded_id_decides_whether_a_retire_meets_a_sysdig_managed_base() {
 
 fn failure_code_or_none(outcome: &DefinitionOutcome) -> Option<&'static str> {
     outcome.failure.as_ref().map(|failure| failure.code)
+}
+
+mod held_port;
+
+/// The held port the "goes away" stand-ins rely on: once the listener
+/// closes, a connection is refused and no other socket can take the port.
+#[cfg(unix)]
+#[test]
+fn a_held_port_refuses_once_its_listener_closes_and_no_one_else_binds_it() {
+    let (listener, held) = held_port::listener();
+    let address = listener.local_addr().unwrap();
+    assert!(std::net::TcpStream::connect(address).is_ok());
+    drop(listener);
+    let refused = std::net::TcpStream::connect(address).unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
+    assert!(std::net::TcpListener::bind(address).is_err());
+    let tokio_style = block_on(async { tokio::net::TcpListener::bind(address).await }).unwrap();
+    assert!(tokio_style.is_err());
+    drop(held);
+    assert!(std::net::TcpListener::bind(address).is_ok());
 }
