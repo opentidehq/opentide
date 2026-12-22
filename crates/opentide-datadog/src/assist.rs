@@ -90,13 +90,11 @@ fn ocsf_value_hover(token: &SyntaxToken, source: &str) -> Option<String> {
 /// The `@attribute` before the `:` that ends `head`, when `head` ends in `@attr:` or `@attr:<partial>`:
 /// the field whose value is being typed.
 fn field_before_value(head: &str) -> Option<&str> {
-    let colon = head.rfind(':')?;
-    let tail = head.get(colon + 1..)?;
+    let (before, tail) = head.rsplit_once(':')?;
     // The value typed so far holds no space: a phrase being typed is not completed.
     if tail.contains(char::is_whitespace) {
         return None;
     }
-    let before = head.get(..colon)?;
     let start = before
         .char_indices()
         .rev()

@@ -10248,6 +10248,31 @@ sigma_attribute_type warning 8:6-8:14 `date` is `2024/1/5`: the specification's 
 167..171 property
 171..172 punctuation.delimiter
 173..181 string
+== conformance/sigma/invalid/sigma_comparison_decimal.harfanglab.sigma
+sigma_unknown_logsource hint 2:14-2:27 `remote_thread` is not a category of windows in the SigmaHQ taxonomy
+0..5 property
+5..6 punctuation.delimiter
+7..30 string
+31..40 property
+40..41 punctuation.delimiter
+46..54 property
+54..55 punctuation.delimiter
+56..69 string
+74..81 property
+81..82 punctuation.delimiter
+83..90 string
+91..100 property
+100..101 punctuation.delimiter
+106..115 constant
+115..116 punctuation.delimiter
+125..140 variable
+140..141 operator.pipe
+141..143 function
+143..144 punctuation.delimiter
+145..148 number
+153..162 property
+162..163 punctuation.delimiter
+164..173 constant
 == conformance/sigma/invalid/sigma_duplicate_key.standard.sigma
 sigma_duplicate_key error 7:8-7:22 the key `Image|endswith` repeats one of this mapping: YAML keeps the last, and the first is lost
 0..5 property
