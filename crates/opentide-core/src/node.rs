@@ -994,7 +994,11 @@ mod tests {
             ("", None),
         ] {
             let found = block_text(block, 0, block.len());
-            assert_eq!(found.map(|(from, to)| &block[from..to]), text, "{block:?}");
+            assert_eq!(
+                found.map(|(from, to)| block.get(from..to).unwrap()),
+                text,
+                "{block:?}"
+            );
         }
         // Never past the node's end, nor the text's.
         assert_eq!(block_text("|\n abc", 0, 5), Some((3, 5)));
