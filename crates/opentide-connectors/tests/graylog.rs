@@ -3780,3 +3780,100 @@ fn an_unconfirmed_create_says_the_next_run_adopts_by_the_marker() {
         assert_eq!(failure.detail.as_deref(), Some("timed out"));
     }
 }
+
+/// The creates the stand-in received.
+fn creates(requests: &[wiremock::Request]) -> usize {
+    requests
+        .iter()
+        .filter(|r| r.method.as_str() == "POST" && r.url.path() == "/api/events/definitions")
+        .count()
+}
+
+/// A definition this run created, then deleted by its id or found gone by
+/// an update, is taken out of the run's listing: a later lookup by marker
+/// finds no copy and creates the definition again, rather than adopt one
+/// that is no longer there.
+#[test]
+fn a_definition_deleted_or_found_gone_is_not_adopted_later_in_the_run() {
+    for operation in [Operation::Delete, Operation::Update] {
+        let (runtime, server) = server();
+        runtime.block_on(async {
+            Mock::given(method("GET"))
+                .and(path("/api/"))
+                .respond_with(version("7.2.2"))
+                .mount(&server)
+                .await;
+            if operation == Operation::Update {
+                Mock::given(method("GET"))
+                    .and(path(format!("/api/events/definitions/{CREATED}")))
+                    .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({
+                        "type": "ApiError",
+                        "message": format!("Event definition <{CREATED}> doesn't exist"),
+                    })))
+                    .with_priority(1)
+                    .mount(&server)
+                    .await;
+            }
+            // The first create makes CREATED, any after it SECOND.
+            for (priority, id, times) in [(1, CREATED, Some(1)), (2, SECOND, None)] {
+                let mock = Mock::given(method("POST"))
+                    .and(path("/api/events/definitions"))
+                    .respond_with(
+                        ResponseTemplate::new(201).set_body_json(serde_json::json!({"id": id})),
+                    )
+                    .with_priority(priority);
+                match times {
+                    Some(times) => mock.up_to_n_times(times),
+                    None => mock,
+                }
+                .mount(&server)
+                .await;
+            }
+            mount_listing(&server, listing(&plain(0, 1))).await;
+            mount_writes(&server, CREATED).await;
+            mount_writes(&server, SECOND).await;
+        });
+        let (tenant, http) = tenant(&server.uri());
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let platform = Graylog::new();
+        let state = runtime.block_on(platform.begin(cx)).unwrap();
+        let create = adopting(UUID, Operation::Create, Version(7, 2, 2)).with_state(state.clone());
+        let first = runtime.block_on(platform.deploy(cx, &create)).unwrap();
+        assert_eq!(first.remote_id.as_deref(), Some(CREATED));
+        let body = if operation == Operation::Delete {
+            b"{}".to_vec()
+        } else {
+            serde_json::to_vec(&compile::create_body(&definition(Version(7, 2, 2)))).unwrap()
+        };
+        let by_id = DeployRequest::new(CREATED, operation, body)
+            .marked(UUID, Vec::new())
+            .with_state(state);
+        let second = runtime.block_on(platform.deploy(cx, &by_id)).unwrap();
+        if operation == Operation::Delete {
+            let third = runtime.block_on(platform.deploy(cx, &create)).unwrap();
+            assert!(
+                !event_names(&third).contains(&"graylog_rule_adopted"),
+                "{:?}",
+                event_names(&third)
+            );
+        } else {
+            assert!(
+                !event_names(&second).contains(&"graylog_rule_adopted"),
+                "{:?}",
+                event_names(&second)
+            );
+            // The definition created again is the one copy a later lookup
+            // finds: the gone one is not counted beside it.
+            let third = runtime.block_on(platform.deploy(cx, &create)).unwrap();
+            assert_eq!(third.remote_id.as_deref(), Some(SECOND));
+            assert_eq!(event_names(&third)[0], "graylog_rule_adopted");
+        }
+        let requests = runtime.block_on(server.received_requests()).unwrap();
+        assert_eq!(creates(&requests), 2, "{operation:?}");
+    }
+}

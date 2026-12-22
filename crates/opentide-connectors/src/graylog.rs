@@ -959,18 +959,45 @@ impl Listings {
             .map(std::sync::Arc::clone)
     }
 
-    /// The definition a create recorded under *state* from *compiled*, added
-    /// to the tenant's kept listing, so a later lookup of its marker finds
-    /// it rather than create a second.
-    fn created(&self, cx: TenantContext<'_>, state: &IdChange, compiled: &CompiledDefinition) {
-        let IdChange::Record(id) = state else {
-            return;
-        };
-        // The definition as the listing shows it: the bare one, as the update
-        // sends it (the create wraps it in `entity` from 7.0).
-        let Some(listed) = Listed::of(&update_body(compiled, id)) else {
-            return;
-        };
+    /// Keeps the tenant's listing in step with what deploying *target*
+    /// did: a definition recorded under *state* that is not *target* (a
+    /// create, or a definition gone created again) is added from *compiled*,
+    /// so a later lookup of its marker finds it rather than create a second;
+    /// *target* deleted or found gone (*forgotten*) is taken out, so a later
+    /// lookup does not adopt a definition that is no longer there.
+    fn created(
+        &self,
+        cx: TenantContext<'_>,
+        target: &str,
+        (state, forgotten): (&IdChange, bool),
+        compiled: &CompiledDefinition,
+    ) {
+        match state {
+            IdChange::Record(id) if id != target => {
+                // The definition as the listing shows it: the bare one, as
+                // the update sends it (the create wraps it in `entity` from
+                // 7.0).
+                if let Some(listed) = Listed::of(&update_body(compiled, id)) {
+                    self.replace(cx, |rules| {
+                        let mut grown = Vec::clone(rules);
+                        grown.push(listed);
+                        grown
+                    });
+                }
+            }
+            _ if forgotten || matches!(state, IdChange::Forget) => self.replace(cx, |rules| {
+                rules
+                    .iter()
+                    .filter(|listed| listed.id != target)
+                    .cloned()
+                    .collect()
+            }),
+            _ => {}
+        }
+    }
+
+    /// The tenant's kept listing, when it has one, replaced by *change*'s.
+    fn replace(&self, cx: TenantContext<'_>, change: impl FnOnce(&Vec<Listed>) -> Vec<Listed>) {
         let mut taken = self
             .taken
             .lock()
@@ -981,10 +1008,9 @@ impl Listings {
         let Some(rules) = cell.get() else {
             return;
         };
-        let mut grown = Vec::clone(rules);
-        grown.push(listed);
+        let changed = change(rules);
         *cell = std::sync::Arc::new(tokio::sync::OnceCell::new_with(Some(std::sync::Arc::new(
-            grown,
+            changed,
         ))));
     }
 
@@ -2151,6 +2177,10 @@ impl Deployer for Graylog {
             let apply = |target: Target| async {
                 let first = !sent.swap(true, std::sync::atomic::Ordering::Relaxed);
                 let target_is_create = target == Target::Create;
+                let target_id = match &target {
+                    Target::Create => String::new(),
+                    Target::Existing(id) => id.clone(),
+                };
                 let (action, rule_id) = match target {
                     Target::Create => (Action::Create, request.rule_id.clone()),
                     Target::Existing(id) if request.operation == Operation::Delete => {
@@ -2170,9 +2200,8 @@ impl Deployer for Graylog {
                     marked: marker.is_some(),
                 };
                 let mut outcome = deploy_rule(cx, &rule).await.map_err(tenant_failure)?;
-                if target_is_create {
-                    self.listings.created(cx, &outcome.state, &compiled);
-                }
+                self.listings
+                    .created(cx, &target_id, (&outcome.state, outcome.gone), &compiled);
                 let gone = outcome.gone;
                 if gone {
                     was_gone.store(true, std::sync::atomic::Ordering::Relaxed);
