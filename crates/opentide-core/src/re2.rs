@@ -170,67 +170,133 @@ pub fn posix_class(chars: &[char], from: usize, to: usize) -> bool {
     })
 }
 
+/// Whether `chars[from..to]`, the text between the braces of `\p{..}` or after `\p`, is a property
+/// RE2 takes, with an optional leading `^` (`property`'s reading, at an offset).
+#[verus_spec(r =>
+    requires
+        from <= to <= chars@.len(),
+    ensures
+        r ==> from < to,
+)]
+fn name_known<S: Scripts>(chars: &[char], from: usize, to: usize, scripts: &mut S) -> bool {
+    let from = if from < to && chars[from] == '^' {
+        from + 1
+    } else {
+        from
+    };
+    strict::known_property(chars, from, to, scripts)
+}
+
 /// Whether `name`, the text between the braces of `\p{..}` or after `\p`, is a property RE2
 /// takes: `Any`, one of its general categories (`L`, `Lu`, …) or a script the host knows by a
 /// name of RE2's shape (`Greek`, `Old_Italic`), with an optional leading `^`. Not `Letter`,
-/// `Alphabetic`, `sc=Greek` or `greek`, which `regex-syntax` takes and RE2 refuses.
+/// `Alphabetic`, `sc=Greek` or `greek`, which `regex-syntax` takes and RE2 refuses. The host's
+/// `known` still takes a four-letter ISO alias (`Hani`) or a script newer than RE2's Unicode:
+/// the shape is RE2's, the list of names is the host's.
+///
+/// Proved: total on every name (the body is `strict::known_property`'s, a verified function),
+/// and a name it takes is not empty.
 #[must_use]
+#[verus_spec(r =>
+    ensures
+        r ==> name@.len() > 0,
+)]
 pub fn property<S: Scripts>(name: &[char], scripts: &mut S) -> bool {
-    let from = usize::from(name.first() == Some(&'^'));
-    strict::known_property(name, from, name.len(), scripts)
+    name_known(name, 0, name.len(), scripts)
+}
+
+/// Where a `\Q` run ends: the index after the first `\E` at or after `from`, or the length when
+/// there is none (RE2 quotes to the end of the pattern then).
+#[verus_spec(r =>
+    requires
+        from <= chars@.len(),
+    ensures
+        from <= r <= chars@.len(),
+)]
+fn after_quote(chars: &[char], from: usize) -> usize {
+    let len = chars.len();
+    let mut k = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= k <= len,
+            len == chars@.len(),
+        decreases len - k,
+    ))]
+    while k < len {
+        if chars[k] == '\\' && len - k >= 2 && chars[k + 1] == 'E' {
+            return k + 2;
+        }
+        k += 1;
+    }
+    len
 }
 
 /// The first `\p{..}`, `\P{..}` or `\pX` of `chars` whose name RE2 lacks ([`property`]), as the
-/// span of the escape as written. An escaped backslash and a `\Q..\E` run hold none; a `\p{`
-/// without its `}` is left to the host's parser.
+/// span `(from, to)` of the escape as written (character offsets). An escaped backslash and a
+/// `\Q..\E` run hold none; a `\p{` without its `}` and a `\p` that ends the pattern are left to
+/// the host's parser.
+///
+/// Proved, for every pattern and every host: no panic or overflow, one pass, and a span is
+/// `from < to <= chars.len()`, starts at the backslash of a `\p` or `\P`, and is at least three
+/// characters (`\pX`).
 #[must_use]
-pub fn unknown_property<S: Scripts>(
-    chars: &[char],
-    scripts: &mut S,
-) -> Option<std::ops::Range<usize>> {
+#[verus_spec(r =>
+    ensures
+        r matches Some(span) ==> span.0 + 3 <= span.1 <= chars@.len()
+            && chars@[span.0 as int] == '\\'
+            && (chars@[span.0 as int + 1] == 'p' || chars@[span.0 as int + 1] == 'P'),
+)]
+pub fn unknown_property<S: Scripts>(chars: &[char], scripts: &mut S) -> Option<(usize, usize)> {
+    let len = chars.len();
     let mut i = 0;
-    while let Some(&c) = chars.get(i) {
-        if c != '\\' {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= len,
+            len == chars@.len(),
+        decreases len - i,
+    ))]
+    while i < len {
+        if chars[i] != '\\' {
             i += 1;
-            continue;
-        }
-        match chars.get(i + 1) {
-            None => break,
-            Some('Q') => {
-                i += 2;
-                while i < chars.len()
-                    && !(chars.get(i) == Some(&'\\') && chars.get(i + 1) == Some(&'E'))
-                {
-                    i += 1;
-                }
-                i += 2;
+        } else if len - i < 2 {
+            // A lone backslash ends the pattern.
+            return None;
+        } else if chars[i + 1] == 'Q' {
+            i = after_quote(chars, i + 2);
+        } else if chars[i + 1] == 'p' || chars[i + 1] == 'P' {
+            if len - i < 3 {
+                return None;
             }
-            Some('p' | 'P') => {
-                let (from, to, end) = if chars.get(i + 2) == Some(&'{') {
-                    let rest = chars.get(i + 3..).unwrap_or_default();
-                    let Some(close) = rest.iter().position(|&c| c == '}') else {
-                        i += 2;
-                        continue;
-                    };
-                    (i + 3, i + 3 + close, i + 4 + close)
-                } else if chars.get(i + 2).is_some() {
-                    (i + 2, i + 3, i + 3)
-                } else {
-                    break;
+            // The name and the index after the escape.
+            let (from, to, end);
+            if chars[i + 2] == '{' {
+                let Some(close) = find_char(chars, i + 3, '}') else {
+                    i += 2;
+                    continue;
                 };
-                if !property(chars.get(from..to).unwrap_or_default(), scripts) {
-                    return Some(i..end);
-                }
-                i = end;
+                from = i + 3;
+                to = close;
+                end = close + 1;
+            } else {
+                from = i + 2;
+                to = i + 3;
+                end = i + 3;
             }
-            Some(_) => i += 2,
+            if !name_known(chars, from, to, scripts) {
+                return Some((i, end));
+            }
+            i = end;
+        } else {
+            i += 2;
         }
     }
     None
 }
 
 /// `rust` with each `\p{^X}` written `\P{X}` and each `\P{^X}` `\p{X}`: RE2 negates a property
-/// that way, `regex-syntax` does not read the `^`. An escaped backslash is skipped.
+/// that way, `regex-syntax` does not read the `^`. An escaped backslash is skipped, and so is a
+/// `\Q..\E` run. Not proved: it indexes nothing (it copies a character at a time and
+/// computes no offset), and what it writes is a test's to hold.
 #[must_use]
 pub fn negations_flipped(rust: &str) -> String {
     let mut out = String::with_capacity(rust.len());
@@ -241,7 +307,16 @@ pub fn negations_flipped(rust: &str) -> String {
             continue;
         }
         let Some(next) = chars.next() else { break };
-        if (next == 'p' || next == 'P') && chars.clone().take(2).eq(['{', '^']) {
+        if next == 'Q' {
+            out.push(next);
+            while let Some(q) = chars.next() {
+                out.push(q);
+                if q == '\\' && chars.next_if_eq(&'E').is_some() {
+                    out.push('E');
+                    break;
+                }
+            }
+        } else if (next == 'p' || next == 'P') && chars.clone().take(2).eq(['{', '^']) {
             chars.next();
             chars.next();
             out.push(if next == 'p' { 'P' } else { 'p' });
@@ -1945,7 +2020,7 @@ mod tests {
 
     fn unknown(pattern: &str) -> Option<String> {
         let chars: Vec<char> = pattern.chars().collect();
-        unknown_property(&chars, &mut Greek).map(|span| chars[span].iter().collect())
+        unknown_property(&chars, &mut Greek).map(|(from, to)| chars[from..to].iter().collect())
     }
 
     #[test]
@@ -1960,6 +2035,16 @@ mod tests {
             (r"\Pp", r"\Pp"),
             (r"\\\p{Letter}", r"\p{Letter}"),
             (r"\Q\E\p{Letter}", r"\p{Letter}"),
+            // No brace: the name is the one character after `\p`, of any width.
+            (r"\p^", r"\p^"),
+            (r"\p^L", r"\p^"),
+            (r"\pé", r"\pé"),
+            (r"\p{é}", r"\p{é}"),
+            (r"é\pé", r"\pé"),
+            // RE2: `\Q\\E` is a quote closed by the `\E`, so `\p{Letter}` after it is read.
+            (r"\Q\\E\p{Letter}", r"\p{Letter}"),
+            // RE2: a `\E` that closes no `\Q` is its own error; the scanner reads past it.
+            (r"\E\p{Letter}", r"\p{Letter}"),
         ] {
             assert_eq!(unknown(pattern).as_deref(), Some(found), "{pattern}");
         }
@@ -1974,6 +2059,10 @@ mod tests {
             r"\\p{Letter}",
             r"\Q\p{Letter}\E",
             r"\Q\p{Letter}",
+            r"\Q\p{Letter}\E",
+            r"\Q\\\p{Letter}\E",
+            r"\Q\\E\p{Greek}",
+            r"\E\p{Greek}",
             r"\p{Letter",
             r"\p",
             r"\",
@@ -1992,6 +2081,9 @@ mod tests {
             (r"a[\p{^L}]b\P{^N}", r"a[\P{L}]b\p{N}"),
             (r"\p{Greek}", r"\p{Greek}"),
             (r"\\p{^Greek}", r"\\p{^Greek}"),
+            (r"\Q\p{^Greek}\E", r"\Q\p{^Greek}\E"),
+            (r"\Q\p{^Greek}", r"\Q\p{^Greek}"),
+            (r"\Q\\E\p{^Greek}", r"\Q\\E\P{Greek}"),
             (r"\p{L", r"\p{L"),
             (r"\", r"\"),
             ("é\\p{^L}", "é\\P{L}"),

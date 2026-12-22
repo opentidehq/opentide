@@ -754,8 +754,8 @@ pub(crate) fn regex_problem(pattern: &str) -> Option<String> {
         }
         Ok(_) => {
             let chars: Vec<char> = pattern.chars().collect();
-            re2::unknown_property(&chars, &mut Scripts).map(|span| {
-                let name: String = chars[span].iter().collect();
+            re2::unknown_property(&chars, &mut Scripts).map(|(from, to)| {
+                let name: String = chars[from..to].iter().collect();
                 format!("invalid character class range: {name}")
             })
         }
@@ -955,6 +955,11 @@ mod tests {
             r"\p{Lu}",
             r"\\p{Letter}",
             r"\Q\p{Letter}\E",
+            r"\Q\p{^Greek}\E",
+            r"\\p{^Greek}",
+            r"\Q\\\p{Letter}\E",
+            r"\Q\p{Letter}",
+            r"\Q\\E\p{Greek}",
         ] {
             assert_eq!(regex_problem(ok), None, "{ok}");
         }
@@ -967,12 +972,43 @@ mod tests {
             (r"\p{greek}", r"\p{greek}"),
             (r"[\p{Letter}]", r"\p{Letter}"),
             (r"a\p{Letter}b", r"\p{Letter}"),
+            // `\\` inside `\Q..\E` is not a quoted backslash: `\E` ends the run.
+            (r"\Q\\E\p{Letter}", r"\p{Letter}"),
         ] {
             assert_eq!(
                 regex_problem(bad).as_deref(),
                 Some(format!("invalid character class range: {name}").as_str()),
                 "{bad}"
             );
+        }
+        // No brace: the name is the one character after `\p`, whatever it is. RE2 refuses each;
+        // `regex-syntax` refuses them first, in its own words.
+        for bad in [r"\p^", r"\p^L", r"\pé", r"\p{é}", r"[\p^]"] {
+            assert_eq!(
+                regex_problem(bad).as_deref(),
+                Some("Unicode property not found"),
+                "{bad}"
+            );
+        }
+    }
+
+    /// A `\E` that closes no `\Q` is an error in RE2 (`invalid escape sequence: \E`), whatever
+    /// follows it, so `\E\p{Letter}` and `\E\p{Greek}` are both refused.
+    #[test]
+    fn a_lone_end_of_quote_is_refused_before_the_property() {
+        for pattern in [r"\E\p{Letter}", r"\E\p{Greek}"] {
+            assert!(regex_problem(pattern).is_some(), "{pattern}");
+        }
+    }
+
+    /// What is still taken: the script list is `regex-syntax`'s, not RE2's. RE2 refuses the
+    /// four-letter ISO 15924 aliases (`Hani`, `Latn`, `Zyyy`), `Signwriting` (RE2 spells it
+    /// `SignWriting`) and the scripts of a Unicode newer than its own (`Garay`, `Todhri`), and
+    /// `regex-syntax` takes them. Checked against google-re2; a fix drops the name from here.
+    #[test]
+    fn the_scripts_regex_syntax_knows_beyond_re2_are_still_taken() {
+        for name in ["Hani", "Latn", "Zyyy", "Signwriting", "Garay", "Todhri"] {
+            assert_eq!(regex_problem(&format!(r"\p{{{name}}}")), None, "{name}");
         }
     }
 
