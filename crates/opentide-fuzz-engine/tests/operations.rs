@@ -273,7 +273,12 @@ fn memory_past_the_cap_is_out_of_memory_and_the_worker_goes_on() {
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(restarts(&stderr) >= 1, "{stderr}");
     let (inputs, sidecars) = crashes(&dir);
-    assert_eq!((inputs.len(), sidecars.len()), (1, 1), "{inputs:?}");
+    let kept: Vec<_> = sidecars.iter().map(|path| signature(path)).collect();
+    assert_eq!(
+        (inputs.len(), sidecars.len()),
+        (1, 1),
+        "{inputs:?}: {kept:?}"
+    );
     let kept = signature(&sidecars[0]);
     assert_eq!(kept["kind"], "out-of-memory");
     assert_eq!(kept["signature"], "out-of-memory");

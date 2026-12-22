@@ -1,0 +1,1 @@
+- **A delete that removed a rule's marked copy is reported as a delete.** When a rule's recorded id was gone from the tenant and `opentide deploy` found and deleted the copy carrying the rule's marker instead, the row said `skipped: already gone`; it now reports the deletion.

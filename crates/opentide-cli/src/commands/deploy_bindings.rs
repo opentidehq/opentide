@@ -52,6 +52,7 @@ pub(crate) fn with_policies(
     dry: &mut DryRun,
     workspace: &opentide_workspace::Workspace,
     owned: &opentide_compile::Owned,
+    records: bool,
 ) {
     let Some(Json::Array(changes)) = dry.result.get("changes") else {
         return;
@@ -67,7 +68,7 @@ pub(crate) fn with_policies(
                 join,
                 leave,
                 unresolved,
-            }) = moves(row, workspace, tenants, &cx)
+            }) = moves(row, workspace, tenants, &cx, records)
             else {
                 return row.clone();
             };
@@ -122,6 +123,7 @@ fn moves(
     workspace: &opentide_workspace::Workspace,
     tenants: &[opentide_compile::config::Tenant],
     cx: &opentide_compile::Context<'_>,
+    records: bool,
 ) -> Option<Moves> {
     let text = |key: &str| row.get(key).and_then(Json::as_str);
     let action = text("action")?;
@@ -139,11 +141,18 @@ fn moves(
     let recorded: Vec<i64> = if action == "create" || row.get("replaces").is_some() {
         Vec::new()
     } else {
-        super::deploy_state::Shard::load(workspace.fs().as_ref(), workspace.root(), uuid)
-            .ok()?
-            .sysdig_recorded(name)
-            .map(|held| held.policies)
-            .unwrap_or_default()
+        // The binding the run sees: a pull or merge request run's record's
+        // when the shard has none.
+        opentide_workspace::state::inflight::seen_sysdig(
+            workspace.fs().as_ref(),
+            workspace.root(),
+            uuid,
+            name,
+            records,
+        )
+        .ok()?
+        .map(|held| held.recorded.policies)
+        .unwrap_or_default()
     };
     let bound = opentide_compile::sysdig::bound_policies(cx, &rule, tenant).ok()?;
     let held = |id: &i64| bound.named.contains(id) || bound.unresolved.contains(id);

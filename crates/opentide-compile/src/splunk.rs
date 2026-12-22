@@ -476,6 +476,26 @@ pub fn enterprise_security(tenant: &Tenant) -> Result<bool, CompileError> {
         .map_err(|error| invalid(&error.to_string()))
 }
 
+/// Whether a rule's saved search is a correlation search on `tenant`: what its
+/// block's `correlation_search` says, else what the tenant runs
+/// ([`enterprise_security`], whose error it gives).
+pub fn correlation_search(block: Option<&Json>, tenant: &Tenant) -> Result<bool, CompileError> {
+    match block.and_then(|block| block.get("correlation_search")) {
+        Some(Json::Bool(set)) => Ok(*set),
+        _ => enterprise_security(tenant),
+    }
+}
+
+/// The name a rule's saved search has, which every request about it names: the
+/// rule's `name`, trimmed, with ` - Rule` added for a correlation search.
+pub fn saved_search_name(name: &str, correlation: bool) -> String {
+    let mut name = name.trim().to_owned();
+    if correlation {
+        name.push_str(" - Rule");
+    }
+    name
+}
+
 /// A switch as Splunk's `1` or `0`.
 fn flag(on: bool) -> Json {
     Json::Int(i64::from(on))
@@ -921,7 +941,7 @@ pub fn compile(
         deploy::strategy(cx, DISPLAY, &status),
         Ok(StatusStrategy::Deletion)
     ) {
-        return delete_writes(rule, written, tenant, &settings);
+        return delete_writes(rule, written, tenant);
     }
     let block: SplunkConfig = typed::read_block(written, PLATFORM, DISPLAY)?;
     let correlation = block
@@ -937,11 +957,8 @@ pub fn compile(
         clock,
         correlation,
     )?;
-    let mut name = rule.name.trim().to_owned();
+    let name = saved_search_name(&rule.name, correlation);
     let query = block.query.trim().to_owned();
-    if correlation {
-        name.push_str(" - Rule");
-    }
     // The block's `actions.allowed`, which a `[[modifiers]]` entry may have
     // set for this tenant, narrows the tenant's actions.
     let allowed: Vec<String> = block
@@ -995,20 +1012,8 @@ pub fn compile(
 /// no body. A deploy sends it only when it finds the saved search: it reads
 /// first, and a saved search the tenant no longer holds is skipped as already
 /// gone; the dry run reads nothing, so the write is what the deploy tries.
-fn delete_writes(
-    rule: &Rule,
-    written: &Json,
-    tenant: &Tenant,
-    settings: &Settings,
-) -> Result<Vec<Write>, CompileError> {
-    let correlation = match written.get("correlation_search") {
-        Some(Json::Bool(set)) => *set,
-        _ => settings.enterprise_security,
-    };
-    let mut name = rule.name.trim().to_owned();
-    if correlation {
-        name.push_str(" - Rule");
-    }
+fn delete_writes(rule: &Rule, written: &Json, tenant: &Tenant) -> Result<Vec<Write>, CompileError> {
+    let name = saved_search_name(&rule.name, correlation_search(Some(written), tenant)?);
     let unsendable = |error: NotASegment| CompileError::failed(DISPLAY, &error.to_string());
     let collection = saved_searches(tenant).map_err(unsendable)?;
     // The segment as the deploy writes a read or a delete: Splunk decodes it

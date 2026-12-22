@@ -950,6 +950,43 @@ fn title_duplicates(index: &Index, groups: &NameGroups, work: &[Subject<'_>]) ->
         .collect()
 }
 
+/// `harfanglab_rule_name_duplicate`: each rule in scope whose HarfangLab
+/// block is of the kind and its `name` that of an earlier rule's
+/// (`harfanglab::NameTable`, kept in `groups`), naming the earlier rule's file
+/// relative to the workspace `root`.
+/// The earlier rule may lie outside the scope.
+fn harfanglab_name_duplicates(
+    index: &Index,
+    groups: &NameGroups,
+    work: &[Subject<'_>],
+    (fs, root): (&dyn FileSystem, &Path),
+) -> Vec<Diagnostic> {
+    use opentide_schema::objects::platform::harfanglab::{NAME_DUPLICATE, NameDuplicate};
+    let Some(rules) = index.objects.get("rule") else {
+        return Vec::new();
+    };
+    work.iter()
+        .filter(|subject| subject.family == "rule")
+        .filter_map(|subject| {
+            cross_rule_steps(1);
+            let duplicate = groups.harfanglab.duplicate(subject.uuid)?;
+            let earlier = rules.get(duplicate.earlier.as_str()).map_or_else(
+                || duplicate.earlier.clone(),
+                |object| annotate::relative_path(fs, &object.path, root),
+            );
+            let mut diagnostic = Diagnostic::warning(NAME_DUPLICATE, duplicate.message(&earlier))
+                .object(subject.uuid, "rule")
+                .file(subject.path)
+                .at(["name".to_owned()])
+                .suggest(Some(NameDuplicate::SUGGESTION.to_owned()))
+                .with("value", duplicate.name.as_str())
+                .with("earlier", earlier.as_str());
+            diagnostic.yaml_line = subject.document.locator().yaml_line(&diagnostic.field_path);
+            Some(diagnostic)
+        })
+        .collect()
+}
+
 /// The `[[modifiers]]` of `platforms/carbon_black_cloud.toml` that load
 /// (`platforms` the resolved configuration's table), for the tenants
 /// `tenants`: a modifier may set the block's `watchlist` per tenant.
@@ -1273,6 +1310,19 @@ fn id_uniqueness(index: &Index, scope: &Scope, ws: &Workspace) -> Vec<Diagnostic
         );
     }
     out
+}
+
+/// `names`, quoted and joined, the first five and then how many more.
+fn named(names: &[String]) -> String {
+    let mut shown: Vec<String> = names
+        .iter()
+        .take(5)
+        .map(|name| format!("`{name}`"))
+        .collect();
+    if names.len() > 5 {
+        shown.push(format!("and {} more", names.len() - 5));
+    }
+    shown.join(", ")
 }
 
 /// A configuration finding as a diagnostic (`object_type` `configuration`).
@@ -2265,6 +2315,7 @@ impl<'a> Run<'a> {
             issues.push(diagnostic);
         }
         issues.extend(self.splunk_macro_findings());
+        issues.extend(self.harfanglab_kind_sources());
         for diagnostic in self.sysdig_tenant_policies() {
             if diagnostic.is_error() {
                 issues.push(diagnostic);
@@ -2324,6 +2375,146 @@ impl<'a> Run<'a> {
                 diagnostic
             })
             .collect()
+    }
+
+    /// The names of the rules that deploy a HarfangLab body of each kind (Sigma, then YARA), in
+    /// index order: a status `deployment.toml` maps to `DELETION` or `INERT` sends none.
+    fn harfanglab_deploying(&self) -> [Vec<String>; 2] {
+        let resolved = &self.ws.configuration().resolved;
+        // The statuses `deployment.toml` maps to `DELETION` or `INERT`: a rule being deleted
+        // sends no body, and one that is inert is never deployed.
+        let bodiless: Vec<&str> = match resolved
+            .get("deployment")
+            .and_then(|deployment| deployment.get("statuses"))
+            .map(Node::value)
+        {
+            Some(Value::Seq(entries)) => entries
+                .iter()
+                .filter(|entry| {
+                    matches!(
+                        entry.get("strategy").and_then(Node::as_str),
+                        Some("DELETION" | "INERT")
+                    )
+                })
+                .filter_map(|entry| entry.get("name").and_then(Node::as_str))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let mut deploying: [Vec<String>; 2] = [Vec::new(), Vec::new()];
+        for (_, object) in self.ws.index().objects.get("rule").into_iter().flatten() {
+            let Some(root) = object.root() else {
+                continue;
+            };
+            let Some(block) = root
+                .get("configurations")
+                .and_then(|configurations| configurations.get("harfanglab"))
+            else {
+                continue;
+            };
+            if block
+                .get("status")
+                .and_then(Node::as_str)
+                .is_some_and(|status| bodiless.contains(&status))
+            {
+                continue;
+            }
+            // A kind's key counts only with a value, as compile's `Kind::of` reads it: a null
+            // `sigma` beside a `yara` sends a YARA file.
+            let filled = |key: &str| {
+                block
+                    .get(key)
+                    .is_some_and(|value| !matches!(value.value(), Value::Null))
+            };
+            let kind = if filled("sigma") {
+                0
+            } else if filled("yara") {
+                1
+            } else {
+                continue;
+            };
+            let name = root.get("name").and_then(Node::as_str).unwrap_or_default();
+            deploying[kind].push(name.to_owned());
+        }
+        deploying
+    }
+
+    /// harfanglab-1.0 1.22, Tenant setup: a HarfangLab tenant with a source of one kind only,
+    /// while a rule of the workspace deploys a body of the other kind (its status not mapped to
+    /// `DELETION` or `INERT`), is `missing_field` at the missing key, once per tenant and kind, naming the
+    /// rules (#4371): the deploy's compile would fail each with `compile_missing_field`. Every
+    /// tenant counts, whatever its strategies. A tenant with no source at all is the
+    /// configuration's own finding, not repeated here.
+    fn harfanglab_kind_sources(&self) -> Vec<Diagnostic> {
+        let resolved = &self.ws.configuration().resolved;
+        let Some(tenants) = resolved
+            .get("platforms")
+            .and_then(|platforms| platforms.get("harfanglab"))
+            .and_then(|harfanglab| harfanglab.get("tenants"))
+            .and_then(Node::items)
+        else {
+            return Vec::new();
+        };
+        let deploying = self.harfanglab_deploying();
+        let file = self
+            .root
+            .join(".opentide/configurations/platforms/harfanglab.toml");
+        let file = self.fs.is_file(&file).then_some(file);
+        let set = |setup: Option<Node<'_>>, key: &str| {
+            setup
+                .and_then(|setup| setup.get(key))
+                .and_then(Node::as_str)
+                .is_some_and(|value| !value.trim().is_empty())
+        };
+        let mut found = Vec::new();
+        for (index, tenant) in tenants.iter().enumerate() {
+            let name = tenant
+                .get("name")
+                .and_then(Node::as_str)
+                .unwrap_or_default();
+            let setup = tenant.get("setup");
+            let shared = set(setup, "source_id");
+            let own = [set(setup, "sigma_source_id"), set(setup, "yara_source_id")];
+            // A tenant with no source at all is the configuration's own finding
+            // (`harfanglab_cross_issues`), reported once, not again per kind.
+            if shared || !(own[0] || own[1]) {
+                continue;
+            }
+            for (kind, (key, label)) in [("sigma_source_id", "Sigma"), ("yara_source_id", "YARA")]
+                .into_iter()
+                .enumerate()
+            {
+                let rules = &deploying[kind];
+                if own[kind] || rules.is_empty() {
+                    continue;
+                }
+                let mut diagnostic = Diagnostic::new(
+                    opentide_schema::configuration::codes::MISSING_FIELD,
+                    Severity::Error,
+                    format!(
+                        "tenant `{name}` sets no {label} source, and {} to it as {label}: {}. Set \
+                         `{key}` in its setup.",
+                        match rules.len() {
+                            1 => "1 rule deploys".to_owned(),
+                            count => format!("{count} rules deploy"),
+                        },
+                        named(rules)
+                    ),
+                )
+                .object("", "configuration")
+                .at(vec![
+                    "tenants".to_owned(),
+                    index.to_string(),
+                    "setup".to_owned(),
+                    key.to_owned(),
+                ]);
+                diagnostic.file_path.clone_from(&file);
+                diagnostic
+                    .context
+                    .insert("tenant".to_owned(), ContextValue::from(name.to_owned()));
+                found.push(diagnostic);
+            }
+        }
+        found
     }
 
     /// sysdig-1.1, Tenant policy checks, offline: each policy a Sysdig
@@ -2549,6 +2740,12 @@ impl<'a> Run<'a> {
         if !displaced.is_empty() || work.iter().any(|subject| subject.family == "rule") {
             let groups = self.ws.name_groups();
             warnings.extend(title_duplicates(index, groups, work));
+            warnings.extend(harfanglab_name_duplicates(
+                index,
+                groups,
+                work,
+                (self.fs, self.root),
+            ));
             issues.extend(exabeam_names(index, groups, work, &displaced));
             issues.extend(name_duplicates(index, groups, work));
             let platforms = self.ws.configuration().resolved.get("platforms");
@@ -3398,7 +3595,7 @@ mod tests {
         const KEY_OBJECTIVE: &str = include_str!("../../../testdata/objects/objective-1.0.yaml");
         const KEY_BLOCKS: &str = "  graylog:\n    enabled: true\n  exabeam:\n    enabled: true\n  \
                                   google_secops:\n    enabled: true\n  carbon_black_cloud:\n    \
-                                  query: process_name:cmd.exe\n";
+                                  query: process_name:cmd.exe\n  harfanglab:\n    sigma: {}\n";
 
         type Found = (Vec<Diagnostic>, Vec<Diagnostic>);
 
@@ -3539,12 +3736,12 @@ mod tests {
             let (_, found, steps) = k.edit("a keystroke in the open rule", &writes, &changes);
             assert_eq!(
                 (steps, key_codes(&found)),
-                (4, key_set(&[])),
+                (5, key_set(&[])),
                 "a keystroke in the open rule"
             );
             let (writes, changes) = key_write(1, key_rule(1).replace("typed", "typed é"));
             let (done, _, steps) = k.edit("a keystroke in another rule", &writes, &changes);
-            assert_eq!(steps, 4, "a keystroke in another rule");
+            assert_eq!(steps, 5, "a keystroke in another rule");
             assert!(!done.identity_changed && !done.cross_changed, "{done:?}");
         }
 
@@ -3600,6 +3797,32 @@ mod tests {
             let (writes, changes) = key_write(2, key_rule_with(2, "Règle é😀 2", &graylog(false)));
             let (_, found, _) = k.edit("a Graylog block turned off", &writes, &changes);
             assert_eq!(key_codes(&found), key_set(&[]));
+            // A HarfangLab block: rule 1 takes the open rule's name with a
+            // YARA block, then a Sigma block of the open rule's kind. The
+            // finding is on rule 1, outside the run; the kind alone changing
+            // is what the kept groups must see.
+            let yara = KEY_BLOCKS.replace(
+                "  harfanglab:\n    sigma: {}\n",
+                "  harfanglab:\n    yara: {}\n",
+            );
+            let (writes, changes) = key_write(1, key_rule_with(1, "Règle é😀 0", &yara));
+            k.edit(
+                "a HarfangLab YARA rule of the open rule's name",
+                &writes,
+                &changes,
+            );
+            let (writes, changes) = key_write(1, key_rule_with(1, "Règle é😀 0", KEY_BLOCKS));
+            let (done, _, _) = k.edit("a HarfangLab block of another kind", &writes, &changes);
+            assert!(!done.identity_changed && done.cross_changed, "{done:?}");
+            assert_eq!(
+                k.ws.name_groups()
+                    .harfanglab
+                    .duplicate("00000000-0000-4000-8003-000000000001")
+                    .map(|found| found.earlier.as_str()),
+                Some("00000000-0000-4000-8003-000000000000")
+            );
+            let (writes, changes) = key_write(1, key_rule(1));
+            k.edit("rule 1 renamed back", &writes, &changes);
         }
 
         fn text_names(k: &mut Keystroke) {
@@ -3690,11 +3913,11 @@ mod tests {
                 )],
                 &[Change::changed(&objective)],
             );
-            assert_eq!(steps, 4, "an objective's edit groups no rule");
+            assert_eq!(steps, 5, "an objective's edit groups no rule");
             let held = k.ws.clone();
             let (writes, changes) = key_write(5, key_rule(5).replace("typed", "typed again"));
             let (_, _, steps) = k.edit("a keystroke while the index is held", &writes, &changes);
-            assert_eq!(steps, 4, "a keystroke while the index is held");
+            assert_eq!(steps, 5, "a keystroke while the index is held");
             drop(held);
         }
 
@@ -3983,7 +4206,8 @@ mod tests {
         ("harfanglab_yara_section_header", "schema_validation"),
         ("harfanglab_yara_import", "schema_validation"),
         ("harfanglab_yara_rule_name", "schema_validation"),
-        ("harfanglab_sigma_empty", "schema_validation"),
+        ("harfanglab_yara_os", "schema_validation"),
+        ("harfanglab_yara_score", "schema_validation"),
         ("harfanglab_sigma_name", "schema_validation"),
         // A Sysdig tenant's `[[tenants.setup.policies]]`: the `configuration`
         // check's finding, and deploy's warning on a label the tenant names

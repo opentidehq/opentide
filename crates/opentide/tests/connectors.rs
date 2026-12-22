@@ -263,11 +263,14 @@ async fn a_live_check_runs_on_a_platform_that_has_one_only() {
 
 /// One HarfangLab tenant takes a Sigma rule and a YARA file through the
 /// SDK: each request names its kind, and the compiled rule reaches that
-/// kind's endpoint byte for byte (a YARA file put by its uuid first, #3574).
+/// kind's endpoint byte for byte. HarfangLab gives a YARA file an id of its own, which the
+/// create reports and the delete addresses (#4194).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deploy_sends_the_compiled_body() {
     let server = MockServer::start().await;
     let rule = "11111111-1111-4111-8111-111111111111";
+    // The tenant's own id of the YARA file, never the rule's uuid.
+    let file = "yara-7";
     let sigma = r#"{"name": "Example", "content": "title: Example"}"#;
     let yara = format!(
         r#"{{"id": "{rule}", "name": "Loader", "content": "rule loader {{ condition: true }}"}}"#
@@ -291,44 +294,52 @@ async fn a_deploy_sends_the_compiled_body() {
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("PUT"))
-        .and(path(format!(
-            "/api/data/threat_intelligence/YaraFile/{rule}/"
-        )))
-        .and(body_string(yara.clone()))
-        .respond_with(ResponseTemplate::new(404))
-        .expect(1)
-        .mount(&server)
-        .await;
     Mock::given(method("POST"))
         .and(path("/api/data/threat_intelligence/YaraFile/"))
         .and(body_string(yara.clone()))
-        .respond_with(ResponseTemplate::new(201).set_body_string(format!(r#"{{"id": "{rule}"}}"#)))
+        .respond_with(ResponseTemplate::new(201).set_body_string(r#"{"id": "yara-7"}"#))
         .expect(1)
         .mount(&server)
         .await;
     Mock::given(method("DELETE"))
         .and(path(format!(
-            "/api/data/threat_intelligence/YaraFile/{rule}/"
+            "/api/data/threat_intelligence/YaraFile/{file}/"
         )))
         .respond_with(ResponseTemplate::new(204))
         .expect(1)
         .mount(&server)
         .await;
-    let connection = Connection::open(&harfanglab(&server.uri()), &options()).unwrap();
-    for (kind, operation, body) in [
-        ("Sigma", Operation::Create, Some(sigma)),
-        ("YARA", Operation::Create, Some(yara.as_str())),
-        ("YARA", Operation::Delete, None),
+    // A tenant with no YARA source deletes no YARA file (harfanglab-1.0 1.18).
+    let tenant = TenantConfig::new(
+        "harfanglab",
+        "lab",
+        [
+            ("url", server.uri().as_str()),
+            ("api_token", "$HL_TOKEN"),
+            ("yara_source_id", "src-1"),
+        ],
+    );
+    let connection = Connection::open(&tenant, &options()).unwrap();
+    for (kind, operation, id, body, remote_id) in [
+        ("Sigma", Operation::Create, rule, Some(sigma), None),
+        (
+            "YARA",
+            Operation::Create,
+            rule,
+            Some(yara.as_str()),
+            Some(file),
+        ),
+        // A caller deletes the file by the id the create answered.
+        ("YARA", Operation::Delete, file, None, Some(file)),
     ] {
         let envelope = match body {
             Some(body) => format!(r#"{{"kind": "{kind}", "rule": {body}}}"#),
             None => format!(r#"{{"kind": "{kind}"}}"#),
         };
-        let request = DeployRequest::new(rule.to_owned(), operation, envelope.into_bytes());
+        let request = DeployRequest::new(id.to_owned(), operation, envelope.into_bytes());
         let outcome = connection.deploy(&request).await.unwrap();
         assert_eq!(outcome.operation, operation);
-        assert_eq!(outcome.remote_id, None);
+        assert_eq!(outcome.remote_id.as_deref(), remote_id);
     }
 }
 

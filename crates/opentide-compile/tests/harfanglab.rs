@@ -182,13 +182,13 @@ fn cases() -> Vec<(&'static str, &'static str, String, String)> {
             .to_owned(),
         ),
         (
-            "yara_unknown_score_and_os",
+            "yara_unknown_score",
             "STAGING",
             HIGH.to_owned(),
             r#"    yara:
       meta:
         context: [file]
-        os: Plan9
+        os: MacOS
         score: Huge
         classification: ''
       strings: '$a = "x"'
@@ -210,7 +210,8 @@ fn cases() -> Vec<(&'static str, &'static str, String, String)> {
 /// typed read (#1951): its method, URL and body. No body sends `overwrite` (#4192),
 /// a YARA file asks for both agent flags (#4195), and an override is sent only for a
 /// severity or confidence the rule sets (#4210). The Sigma document carries the rule's
-/// dates and public references (#4218).
+/// dates and public references (#4218). An unknown `meta.os` is refused (#4372), so the
+/// unknown score's case names `MacOS`.
 const EXPECTED: [(&str, &str); 8] = [
     (
         "sigma_minimal",
@@ -237,8 +238,8 @@ const EXPECTED: [(&str, &str); 8] = [
         r##"PUT https://hl.example/api/data/threat_intelligence/YaraFile/00000000-0000-4000-8005-0000000007e1/ {"id":"00000000-0000-4000-8005-0000000007e1","name":"HL Rule","content":"import \"pe\"\nimport \"math\"\n\nrule hl_rule {\n    meta:\n        id = \"00000000-0000-4000-8005-0000000007e1\"\n        title = \"HL Rule\"\n        description = \"A rule.\"\n        author = \"Team\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        references = \"https://example.org/a\\nhttps://example.org/b\"\n        tags = \"loader;x y\"\n        context = \"file.pe,memory\"\n        os = \"Windows\"\n        arch = \"x64,x86\"\n        classification = \"Loader \\\"family\\\"\"\n        score = 90\n        confidence = \"moderate\"\n    strings:\n        $a = \"loader\" ascii\n        $b = { 4D 5A }\n    condition:\n        $a and $b\n}","source_id":"src-1","global_state":"alert","hl_status":"experimental","block_on_agent":false,"quarantine_on_agent":false,"rule_level_override":"high"}"##,
     ),
     (
-        "yara_unknown_score_and_os",
-        r##"PUT https://hl.example/api/data/threat_intelligence/YaraFile/00000000-0000-4000-8005-0000000007e1/ {"id":"00000000-0000-4000-8005-0000000007e1","name":"HL Rule","content":"rule hl_rule {\n    meta:\n        id = \"00000000-0000-4000-8005-0000000007e1\"\n        title = \"HL Rule\"\n        description = \"A rule.\"\n        author = \"Team\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        context = \"file\"\n        os = \"Plan9\"\n        score = 70\n        confidence = \"moderate\"\n    strings:\n        $a = \"x\"\n    condition:\n        $a\n}","source_id":"src-1","global_state":"alert","hl_status":"experimental","block_on_agent":false,"quarantine_on_agent":false,"rule_level_override":"high"}"##,
+        "yara_unknown_score",
+        r##"PUT https://hl.example/api/data/threat_intelligence/YaraFile/00000000-0000-4000-8005-0000000007e1/ {"id":"00000000-0000-4000-8005-0000000007e1","name":"HL Rule","content":"rule hl_rule {\n    meta:\n        id = \"00000000-0000-4000-8005-0000000007e1\"\n        title = \"HL Rule\"\n        description = \"A rule.\"\n        author = \"Team\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        context = \"file.macho\"\n        os = \"MacOS\"\n        score = 70\n        confidence = \"moderate\"\n    strings:\n        $a = \"x\"\n    condition:\n        $a\n}","source_id":"src-1","global_state":"alert","hl_status":"experimental","block_on_agent":false,"quarantine_on_agent":false,"rule_level_override":"high"}"##,
     ),
     (
         "yara_signature",
@@ -288,7 +289,7 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         "        os: Linux\n        arch: x86\n",
     );
     let no_condition = SIGMA.replace("      condition: s\n", "");
-    let bad_value = SIGMA.replace("value: x.exe", "value: [1, 2]");
+    let bad_value = SIGMA.replace("value: x.exe", "value: [true]");
     for (block, field, reason) in [
         (
             format!("{SIGMA}    surprise: 1\n"),
@@ -544,4 +545,187 @@ fn a_kind_with_no_source_on_the_tenant_fails_naming_its_key() {
             Some(format!("set `{key}` in the tenant's setup").as_str())
         );
     }
+}
+
+/// The `content` deploy sends for the Sigma selections `selections` (indented as [`SIGMA`]'s).
+fn sigma_content(selections: &str) -> Result<String, CompileError> {
+    let block = format!(
+        "    sigma:\n      logsource:\n        category: process_creation\n        product: windows\n      \
+         selections:\n{selections}      condition: s\n"
+    );
+    let writes = compiled(&rule("STAGING", "", &block))?;
+    let body = writes[0]
+        .split_once(" {")
+        .map(|(_, rest)| format!("{{{rest}"))
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    Ok(body["content"].as_str().unwrap().to_owned())
+}
+
+/// The detection of `content`, from `detection:` to the condition.
+fn detection_of(content: &str) -> &str {
+    let start = content.find("detection:\n").unwrap();
+    let end = content.find("    condition:").unwrap();
+    content.get(start..end).unwrap()
+}
+
+/// `group` (harfanglab-1.0 1.14, #4204): the entries of one name with a group become a list of
+/// maps, one per group in the order each first appears, each with its entries in order; the
+/// group names are not written, and a name without groups stays one map.
+#[test]
+fn grouped_entries_become_a_list_of_maps_in_first_appearance_order() {
+    let content = sigma_content(
+        "        - name: s\n          group: b\n          field: Image\n          value: a.exe\n\
+         \x20       - name: t\n          field: User\n          value: u\n\
+         \x20       - name: s\n          group: a\n          field: Image\n          value: b.exe\n\
+         \x20       - name: s\n          group: b\n          field: CommandLine\n          \
+         modifiers: [contains]\n          value: -x\n\
+         \x20       - name: t\n          field: Host\n          value: h\n",
+    )
+    .unwrap();
+    assert_eq!(
+        detection_of(&content),
+        "detection:\n    s:\n        - Image: a.exe\n          CommandLine|contains: -x\n        \
+         - Image: b.exe\n    t:\n        User: u\n        Host: h\n",
+        "{content}"
+    );
+    assert!(!content.contains("group"), "{content}");
+}
+
+/// One key twice in one map is refused at the repeat's `field`, naming both entries; the same
+/// key in another group, or in another selection, is not a repeat.
+#[test]
+fn a_key_repeated_in_one_map_is_refused() {
+    let entry = |name: &str, group: Option<&str>, field: &str| {
+        let group = group.map_or_else(String::new, |g| format!("          group: {g}\n"));
+        format!("        - name: {name}\n{group}          field: {field}\n          value: v\n")
+    };
+    let error = sigma_content(&[entry("s", None, "Image"), entry("s", None, "Image")].concat())
+        .unwrap_err();
+    assert_eq!(error.code, CompileCode::InvalidValue, "{error}");
+    assert_eq!(
+        error.field,
+        [
+            "configurations",
+            "harfanglab",
+            "sigma",
+            "selections",
+            "1",
+            "field"
+        ]
+    );
+    assert!(
+        error
+            .reason
+            .contains("selections[1] repeats the key `Image` of selections[0]"),
+        "{error}"
+    );
+    let error = sigma_content(
+        &[
+            entry("s", Some("a"), "Image"),
+            entry("s", Some("b"), "Image"),
+            entry("s", Some("a"), "Image"),
+        ]
+        .concat(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.field,
+        [
+            "configurations",
+            "harfanglab",
+            "sigma",
+            "selections",
+            "2",
+            "field"
+        ]
+    );
+    assert!(error.reason.contains("group `a`"), "{error}");
+    let content = sigma_content(
+        &[
+            entry("s", Some("a"), "Image"),
+            entry("s", Some("b"), "Image"),
+            entry("t", None, "Image"),
+        ]
+        .concat(),
+    )
+    .unwrap();
+    assert!(
+        detection_of(&content).contains("    t:\n        Image: v\n"),
+        "{content}"
+    );
+}
+
+/// What deploy cannot write as the author meant is refused, not sent (#4204 review): a name
+/// whose entries disagree on having a `group` (deploy would turn their AND into an OR), an
+/// empty `group` (it names no map), and a selection named `condition` (the condition's key would
+/// overwrite it). Each at the entry's field.
+#[test]
+fn a_mixed_or_empty_group_and_a_selection_named_condition_are_refused() {
+    for (selections, field, said) in [
+        (
+            "        - name: s\n          field: Image\n          value: a\n        - name: s\n          \
+             group: g\n          field: User\n          value: b\n",
+            ["1", "group"],
+            "harfanglab_sigma_group_mixed",
+        ),
+        (
+            "        - name: s\n          group: g\n          field: Image\n          value: a\n        \
+             - name: s\n          field: User\n          value: b\n",
+            ["1", "name"],
+            "harfanglab_sigma_group_mixed",
+        ),
+        (
+            "        - name: s\n          group: ''\n          field: Image\n          value: a\n",
+            ["0", "group"],
+            "harfanglab_sigma_empty",
+        ),
+        (
+            "        - name: s\n          field: Image\n          value: a\n        - name: condition\n          \
+             field: User\n          value: b\n",
+            ["1", "name"],
+            "named `condition`",
+        ),
+    ] {
+        let error = sigma_content(selections).unwrap_err();
+        assert_eq!(error.code, CompileCode::InvalidValue, "{error}");
+        assert_eq!(
+            error.field,
+            [
+                "configurations",
+                "harfanglab",
+                "sigma",
+                "selections",
+                field[0],
+                field[1]
+            ],
+            "{error}"
+        );
+        assert!(error.reason.contains(said), "{error}");
+    }
+}
+
+/// A Sigma rule `name` over 100 characters has no body: it fails at `name` with
+/// `harfanglab_sigma_name` (harfanglab-1.0 1.14, RFC 0043 §9). 100 characters, counted as
+/// characters and not bytes, compile; a YARA file's name is not this check's.
+#[test]
+fn a_sigma_name_the_tenant_refuses_fails_at_name() {
+    let named = |name: &str, block: &str| {
+        compiled(&rule("STAGING", "", block).replacen(
+            "name: HL Rule\n",
+            &format!("name: {name}\n"),
+            1,
+        ))
+    };
+    let error = named(&"n".repeat(101), SIGMA).unwrap_err();
+    assert_eq!(error.code, CompileCode::Failed, "{error}");
+    assert_eq!(error.field, ["name"], "{error}");
+    assert!(error.reason.contains("harfanglab_sigma_name"), "{error}");
+    assert!(error.reason.contains("this one has 101"), "{error}");
+    assert_eq!(
+        error.hint.as_deref(),
+        Some("shorten the rule's `name` to at most 100 characters")
+    );
+    assert_eq!(named(&"é".repeat(100), SIGMA).unwrap().len(), 1);
+    assert_eq!(named(&"n".repeat(101), YARA).unwrap().len(), 1);
 }

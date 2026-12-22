@@ -140,6 +140,7 @@ pub const FIXTURES: &[&str] = &[
     "deploy-bodies-bad-config",
     "drift-unbound",
     "drift-inflight",
+    "drift-not-compiled",
     "backtest-plan",
     "backtest-plan-datadog",
     "backtest-plan-push",
@@ -326,7 +327,8 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "deploy-bad-disabled"
         | "deploy-orphan"
         | "deploy-defender-read-refused"
-        | "deploy-sysdig-renamed" => {
+        | "deploy-sysdig-renamed"
+        | "drift-not-compiled" => {
             fixture("deploy-tenants", ws);
             apply_edits(name, ws);
         }

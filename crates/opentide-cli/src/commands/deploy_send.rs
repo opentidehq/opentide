@@ -54,9 +54,11 @@ mod bitdefender;
 mod by_uuid;
 mod datadog;
 mod definitions;
+mod derived;
 mod elastic;
 mod ending;
 mod exabeam;
+mod fold;
 mod google_secops;
 mod graylog;
 mod log;
@@ -76,6 +78,7 @@ mod tenant;
 mod verify;
 
 use ending::{Ran, ending, stopped_by};
+pub(crate) use fold::change_states;
 use log::{DeployLog, LogPlan, RuleResult, bounded, counts_text, outcome_message, run_summary};
 use planning::{Unpromote, plan_changes, reached, run_deploy};
 use raised::{
@@ -171,6 +174,9 @@ pub struct Args {
     pub skip_unconfigured: bool,
     /// `--persist-state-externally`.
     pub persist_state_externally: bool,
+    /// `--change-states`: the file of what the forge says of each change,
+    /// which the fold reads ([`opentide_workspace::state::fold::ChangeStates`]).
+    pub change_states: Option<String>,
     /// `--prune`: retire the rules whose file is gone (#1713).
     pub prune: bool,
     /// `--retire-definitions`: delete the Falco bases that left
@@ -603,9 +609,63 @@ pub(crate) fn kept_delete(
     if !release_tenant {
         return None;
     }
+    with_settings(root, runs, persist, env, |settings| {
+        settings.bound_kept(
+            &OsFs,
+            &change.uuid,
+            &change.platform,
+            tenant,
+            release_tenant,
+        )
+    })
+}
+
+/// Warns, once a run, when a pull or merge request run's CI metadata does
+/// not name its change: the run writes no inflight id record, and says which
+/// values the CI platform did not give rather than fall back in silence.
+fn warn_unnamed_change(env: &Env) {
+    use opentide_compile::generate::inflight;
+    let text = |name: &str| env.get(name).map(str::to_owned);
+    let ci = opentide_compile::git::ci(&text);
+    let event = env
+        .get("GITHUB_EVENT_PATH")
+        .filter(|path| !path.is_empty())
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    let meta = inflight::change(&text, ci, "", event.as_deref(), "");
+    if let Some(missing) = inflight::unnamed(&meta, ci, event.is_some()) {
+        tracing::warn!(
+            "this pull or merge request run's CI metadata names no change, so no inflight id \
+             record is written and its bindings go to the shard on the runner, which nothing \
+             commits: missing {missing}"
+        );
+    }
+}
+
+/// Whether the run (*runs*, *persist*, *env* as [`kept_delete`] reads them)
+/// records its bindings in the inflight id record and reads it after the
+/// shard ([`opentide_compile::state_plan::Settings::records_inflight`]).
+pub(crate) fn records_inflight(
+    root: &Path,
+    runs: &[StatusStrategy],
+    persist: bool,
+    env: &Env,
+) -> bool {
+    with_settings(root, runs, persist, env, |settings| {
+        settings.records_inflight()
+    })
+}
+
+/// *then* on the planning settings of a run outside a [`Sender`].
+fn with_settings<R>(
+    root: &Path,
+    runs: &[StatusStrategy],
+    persist: bool,
+    env: &Env,
+    then: impl FnOnce(&opentide_compile::state_plan::Settings<'_>) -> R,
+) -> R {
     let text = |name: &str| env.get(name).map(str::to_owned);
     let os = env.os_lookup();
-    let settings = opentide_compile::state_plan::Settings {
+    then(&opentide_compile::state_plan::Settings {
         root,
         runs,
         persist: persist
@@ -615,14 +675,7 @@ pub(crate) fn kept_delete(
         env: &text,
         os_env: &os,
         adopting: &|_| false,
-    };
-    settings.bound_kept(
-        &OsFs,
-        &change.uuid,
-        &change.platform,
-        tenant,
-        release_tenant,
-    )
+    })
 }
 
 /// A run that would change more rules on a tenant than `max_changed_rules`
@@ -724,149 +777,197 @@ fn deploy(
     retirable: &mut Option<Json>,
 ) -> Result<CommandResult, Box<CommandResult>> {
     let (owned, runs) = strategies(args, cx, workspace)?;
-    let mut reads = scope(args, cx, workspace, plan_warnings)?;
-    promotion_warnings(args, cx, &owned, &runs, plan_warnings);
-    let reopened = promote(args, cx, workspace, &owned, &runs, &mut reads, promoted)?;
-    let workspace = reopened.as_ref().unwrap_or(workspace);
-    let selection = select(
-        args,
-        workspace,
-        &owned,
-        &runs,
-        &reads,
-        plan_warnings,
-        plan_skipped,
-    )?;
-    let found = retirements(args, cx, workspace, &owned, plan_warnings, retirable);
-    let refused = !selection.refused.is_empty();
-    // A workspace whose `sysdig.toml` has entries has them to deploy even when
-    // no rule file changed (#3457); one without plans and sends what it did
-    // before.
-    // Only a full run reconciles the file; a narrowed one writes what its
-    // rules name and has nothing to send when no rule changed.
-    let falco = falco_pending(args, workspace, &owned, &runs)
-        || splunk_macros_pending(args, cx, workspace, &owned, &runs);
-    let deployment = deployment(
-        args,
-        &reads,
-        &selection,
-        &runs,
-        !found.retirements.is_empty() || falco,
-    )?;
-    let plan_payload = plan_payload(&deployment);
-    tenantless(args, &owned, &deployment, refused, &plan_payload)?;
-    let (mut targets, unrouted) = targets(args, cx, workspace, &owned, &runs, &deployment);
-    routing::only_tenants(&mut targets, &args.tenants);
-    let (definitions, macros) =
-        definitions_and_macros(args, cx, workspace, &owned, &runs, &targets)?;
-    let adopts = |platform: &str| {
-        cx.registry
-            .get(platform)
-            .is_some_and(opentide_connectors::connector::adopts)
+    let states = fold::change_states(args.change_states.as_deref(), cx.cwd)
+        .map_err(|message| Box::new(refusal("change_states_invalid".to_owned(), &message, None)))?;
+    // A RELEASE run on a push folds every inflight id record into the shards
+    // before it plans (deployment-state 1.23, "On merge (fold)").
+    let folds = if fold::folds(cx.env, &runs) {
+        // What the workspace a push deploys derives under the push's
+        // strategies, read once, when a derived binding first asks
+        // (deployment-state 1.26). A rule that cannot be routed fails
+        // closed: every address counts as production's, so the fold drops
+        // it rather than hand production's copy to the staging cleanup.
+        let compile_cx = owned.context(workspace.index());
+        let production = std::cell::OnceCell::new();
+        let production_derives = |platform: &str, tenant: &str, address: &str| match production
+            .get_or_init(|| derived::workspace_production(&compile_cx, workspace, &runs))
+        {
+            Ok(deployed) => deployed
+                .get(&(platform.to_owned(), tenant.to_owned()))
+                .is_some_and(|addresses| addresses.contains(address)),
+            Err(_) => true,
+        };
+        fold::fold_records(
+            workspace,
+            &owned.config,
+            &|change| states.ask(change),
+            &production_derives,
+        )
+    } else {
+        fold::Folds::default()
     };
-    let mut changes = plan_changes(workspace, &owned, &deployment, &targets, &adopts);
-    changes.extend(
-        found
-            .retirements
+    // Everything after the fold, whichever way it ends: a record the fold
+    // could not fold fails the run then, even one that deploys nothing.
+    let mut rest = || -> Result<CommandResult, Box<CommandResult>> {
+        let mut reads = scope(args, cx, workspace, plan_warnings)?;
+        promotion_warnings(args, cx, &owned, &runs, plan_warnings);
+        let reopened = promote(args, cx, workspace, &owned, &runs, &mut reads, promoted)?;
+        let workspace = reopened.as_ref().unwrap_or(workspace);
+        let selection = select(
+            args,
+            workspace,
+            &owned,
+            &runs,
+            &reads,
+            plan_warnings,
+            plan_skipped,
+        )?;
+        let found = retirements(args, cx, workspace, &owned, plan_warnings, retirable);
+        let refused = !selection.refused.is_empty();
+        // A workspace whose `sysdig.toml` has entries has them to deploy even when
+        // no rule file changed (#3457); one without plans and sends what it did
+        // before.
+        // Only a full run reconciles the file; a narrowed one writes what its
+        // rules name and has nothing to send when no rule changed.
+        let falco = falco_pending(args, workspace, &owned, &runs)
+            || splunk_macros_pending(args, cx, workspace, &owned, &runs);
+        let deployment = deployment(
+            args,
+            &reads,
+            &selection,
+            &runs,
+            !found.retirements.is_empty() || falco,
+        )?;
+        let plan_payload = plan_payload(&deployment);
+        tenantless(args, &owned, &deployment, refused, &plan_payload)?;
+        let (mut targets, unrouted) = targets(args, cx, workspace, &owned, &runs, &deployment);
+        routing::only_tenants(&mut targets, &args.tenants);
+        let (definitions, macros) =
+            definitions_and_macros(args, cx, workspace, &owned, &runs, &targets)?;
+        let adopts = |platform: &str| {
+            cx.registry
+                .get(platform)
+                .is_some_and(opentide_connectors::connector::adopts)
+        };
+        let records = records_inflight(
+            workspace.root(),
+            &runs,
+            args.persist_state_externally,
+            cx.env,
+        );
+        if records {
+            warn_unnamed_change(cx.env);
+        }
+        let mut changes = plan_changes(workspace, &owned, &deployment, &targets, &adopts, records);
+        changes.extend(
+            found
+                .retirements
+                .iter()
+                .map(super::deploy_retire::Retirement::change),
+        );
+        // A delete row 3c keeps is never sent: the guard does not count it.
+        let sent: Vec<plan::Change> = changes
             .iter()
-            .map(super::deploy_retire::Retirement::change),
-    );
-    // A delete row 3c keeps is never sent: the guard does not count it.
-    let sent: Vec<plan::Change> = changes
-        .iter()
-        .filter(|change| {
-            kept_delete(
-                change,
-                workspace.root(),
-                &runs,
-                args.persist_state_externally,
-                cx.env,
-                &owned.config,
-            )
-            .is_none()
-        })
-        .cloned()
-        .collect();
-    let guarded = [sent, definitions.bulk_changes(), macros.bulk_changes()].concat();
-    changes.extend(definitions.changes());
-    changes.extend(macros.changes());
-    // The ids a delete will drop from deployment state, for the read-back that
-    // verifies the rule is gone.
-    let before = verify::captured(&changes, workspace.root());
-    let order = send_order(&deployment, &found, &definitions, &macros);
-    bulk_guard(args, cx, &owned, &guarded)?;
-    // The Sysdig rules the run replaces, read before it sends anything and
-    // writes the bindings (#3509).
-    let mut replacing = super::deploy_replace::sent_replacements(
-        changes.iter().map(plan::Change::to_json).collect(),
-        workspace,
-        &owned.config,
-    );
-    // A definition's change is its own row (falco-1.0, "Plan, dry run, and
-    // `--json`"): the plan's keys, and what it is.
-    deploy_definitions::replace_rows(&mut replacing, &definitions, workspace);
-    deploy_macros::replace_rows(&mut replacing, &macros, workspace);
-    let tenant_count = tenant_count(&targets, &found);
-    let started = Instant::now();
-    header(cx, &runs, order.len(), tenant_count, &changes);
-    let compile_cx = owned.context(workspace.index());
-    let log_plan = LogPlan::new(&changes);
-    let mut log = DeployLog::new(&cx.lines, &log_plan);
-    log_unrouted(workspace, &unrouted, &mut log);
-    let sentinel_warned = std::sync::Mutex::new(std::collections::HashSet::new());
-    let mut sender = sender(
-        args,
-        cx,
-        workspace,
-        &compile_cx,
-        &runs,
-        &sentinel_warned,
-        (&definitions, &macros),
-    );
-    let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
-    let mut results = log.results.clone();
-    // Every platform was sent to: each rule the run wrote is read back (an
-    // interrupted run reads nothing more).
-    let verification = (args.verify && !sender.interrupted()).then(|| {
-        let reads = verify::Verifying {
+            .filter(|change| {
+                kept_delete(
+                    change,
+                    workspace.root(),
+                    &runs,
+                    args.persist_state_externally,
+                    cx.env,
+                    &owned.config,
+                )
+                .is_none()
+            })
+            .cloned()
+            .collect();
+        let guarded = [sent, definitions.bulk_changes(), macros.bulk_changes()].concat();
+        changes.extend(definitions.changes());
+        changes.extend(macros.changes());
+        // The ids a delete will drop from deployment state, for the read-back that
+        // verifies the rule is gone.
+        let before = verify::captured(&changes, workspace.root(), records);
+        let order = send_order(&deployment, &found, &definitions, &macros);
+        bulk_guard(args, cx, &owned, &guarded)?;
+        // The Sysdig rules the run replaces, read before it sends anything and
+        // writes the bindings (#3509).
+        let mut replacing = super::deploy_replace::sent_replacements(
+            changes.iter().map(plan::Change::to_json).collect(),
+            workspace,
+            &owned.config,
+            records,
+        );
+        // A definition's change is its own row (falco-1.0, "Plan, dry run, and
+        // `--json`"): the plan's keys, and what it is.
+        deploy_definitions::replace_rows(&mut replacing, &definitions, workspace);
+        deploy_macros::replace_rows(&mut replacing, &macros, workspace);
+        let tenant_count = tenant_count(&targets, &found);
+        let started = Instant::now();
+        header(cx, &runs, order.len(), tenant_count, &changes);
+        let compile_cx = owned.context(workspace.index());
+        let log_plan = LogPlan::new(&changes);
+        let mut log = DeployLog::new(&cx.lines, &log_plan);
+        log_unrouted(workspace, &unrouted, &mut log);
+        let sentinel_warned = std::sync::Mutex::new(std::collections::HashSet::new());
+        let tip = derived::Tip::new();
+        let mut sender = sender(
             args,
             cx,
             workspace,
-            owned: &owned,
-            runs: &runs,
-            before: &before,
+            &compile_cx,
+            &runs,
+            (&sentinel_warned, &tip),
+            (&definitions, &macros, &folds),
+        );
+        let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
+        let mut results = log.results.clone();
+        // Every platform was sent to: each rule the run wrote is read back (an
+        // interrupted run reads nothing more).
+        let verification = (args.verify && !sender.interrupted()).then(|| {
+            let reads = verify::Verifying {
+                args,
+                cx,
+                workspace,
+                owned: &owned,
+                runs: &runs,
+                before: &before,
+            };
+            verify::run(&reads, &mut results)
+        });
+        let seconds = started.elapsed().as_secs_f64();
+        let mut summary = run_summary(&results, order.len(), tenant_count, seconds);
+        if let Some(verification) = &verification {
+            verify::summary(&mut summary, verification.counts);
+        }
+        let ran = Ran {
+            deployed,
+            plan: plan_payload,
+            strategies: names(&runs),
+            changes: Json::Array(replacing),
+            results: Json::Array(results.iter().map(RuleResult::to_json).collect()),
+            summary,
         };
-        verify::run(&reads, &mut results)
-    });
-    let seconds = started.elapsed().as_secs_f64();
-    let mut summary = run_summary(&results, order.len(), tenant_count, seconds);
-    if let Some(verification) = &verification {
-        verify::summary(&mut summary, verification.counts);
-    }
-    let ran = Ran {
-        deployed,
-        plan: plan_payload,
-        strategies: names(&runs),
-        changes: Json::Array(replacing),
-        results: Json::Array(results.iter().map(RuleResult::to_json).collect()),
-        summary,
+        let mut result = match failure {
+            Some((system, raised)) => stopped_by(
+                &system,
+                &raised,
+                ran,
+                &results,
+                &sender.failures,
+                &selection.refused,
+                seconds,
+            ),
+            None => ending(ran, &results, &sender, refused, &selection.refused, seconds),
+        };
+        if let Some(verification) = &verification {
+            verification.apply(&mut result, args.strict);
+        }
+        Ok(result)
     };
-    let mut result = match failure {
-        Some((system, raised)) => stopped_by(
-            &system,
-            &raised,
-            ran,
-            &results,
-            &sender.failures,
-            &selection.refused,
-            seconds,
-        ),
-        None => ending(ran, &results, &sender, refused, &selection.refused, seconds),
-    };
-    if let Some(verification) = &verification {
-        verification.apply(&mut result, args.strict);
+    match rest() {
+        Ok(result) => Ok(folds.fail_run(result)),
+        Err(result) => Err(Box::new(folds.fail_run(*result))),
     }
-    Ok(result)
 }
 
 // ---------------------------------------------------------------- sending
@@ -910,6 +1011,10 @@ struct Sender<'s, 'c> {
     /// The Sentinel and Microsoft Defender rules whose technique warnings
     /// were logged, shared by every tenant's sender ([`Sender::fork`]).
     sentinel_warned: &'s std::sync::Mutex<std::collections::HashSet<String>>,
+    /// What production deploys on each tenant, read from the target
+    /// branch's tip at most once per run and shared by every tenant's sender
+    /// ([`derived::Tip`]).
+    tip: &'s derived::Tip,
     environment: Environment,
     cancel: CancellationToken,
     /// The workspace's `[[macros]]` and `[[lists]]` of `sysdig.toml` the run deploys (#3457),
@@ -921,6 +1026,8 @@ struct Sender<'s, 'c> {
     /// The process's network runtime, or why it could not start: a run
     /// whose runtime does not start fails each tenant with that reason.
     runtime: Result<&'static tokio::runtime::Runtime, opentide_connectors::runtime::RuntimeError>,
+    /// The inflight id records the fold could not fold: their rules fail.
+    folds: &'s fold::Folds,
 }
 
 /// A tenant's connection.
@@ -989,11 +1096,13 @@ impl Sender<'_, '_> {
             stopped_tenants: Vec::new(),
             warned: false,
             sentinel_warned: self.sentinel_warned,
+            tip: self.tip,
             environment: self.environment.clone(),
             cancel: self.cancel.clone(),
             definitions: self.definitions,
             macros: self.macros,
             runtime: self.runtime.clone(),
+            folds: self.folds,
         }
     }
 
@@ -1607,6 +1716,13 @@ impl<'c> Sender<'_, 'c> {
         );
     }
 
+    /// Whether this run reads and writes the inflight id record: a pull or
+    /// merge request run that does not persist state. Every binding it
+    /// reads is the one it sees ([`opentide_workspace::state::inflight::seen_id`]).
+    fn records(&self) -> bool {
+        self.with_planning(|planning| planning.records_inflight())
+    }
+
     /// *then* on what planning reads of the run
     /// ([`opentide_compile::state_plan`]): the workspace, the strategies, and
     /// the environment as text and as git reads it.
@@ -1625,6 +1741,36 @@ impl<'c> Sender<'_, 'c> {
             os_env: &os,
             adopting: &adopting,
         })
+    }
+
+    /// The pull or merge request whose inflight id record *rule*'s bindings
+    /// go to (deployment-state 1.23, "Where a binding is recorded"): set on a
+    /// pull or merge request run that does not persist state and whose CI
+    /// metadata names the change; `None` otherwise, and the shard is written
+    /// as before.
+    fn inflight_change(
+        &self,
+        rule: &opentide_compile::Rule,
+    ) -> Option<opentide_workspace::state::inflight::Change> {
+        use opentide_compile::generate::inflight;
+        if !self.with_planning(|planning| planning.records_inflight()) {
+            return None;
+        }
+        let text = |name: &str| self.cx.env.get(name).map(str::to_owned);
+        let ci = opentide_compile::git::ci(&text);
+        let event = self
+            .cx
+            .env
+            .get("GITHUB_EVENT_PATH")
+            .filter(|path| !path.is_empty())
+            .and_then(|path| std::fs::read_to_string(path).ok());
+        let recorded_at = jiff::Timestamp::now()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .strftime("%Y-%m-%dT%H:%M:%S+00:00")
+            .to_string();
+        let meta = inflight::change(&text, ci, "", event.as_deref(), &recorded_at);
+        let version = inflight::object_version(rule.node.node());
+        inflight::pull_request(&meta).map(|pull| pull.change(version, &recorded_at))
     }
 
     /// Whether *platform*'s deployer finds a rule by its opentide marker
@@ -1653,6 +1799,9 @@ impl<'c> Sender<'_, 'c> {
         release_tenant: bool,
         strategy: StatusStrategy,
     ) -> Result<Planned, StateError> {
+        if let Some(refusal) = self.folds.refusal(uuid) {
+            return Err(refusal);
+        }
         let planning = self.with_planning(|planning| {
             planning.plan(&OsFs, uuid, platform, tenant, release_tenant, strategy)
         })?;
@@ -1769,6 +1918,9 @@ impl<'c> Sender<'_, 'c> {
             uuid: &result.id,
             platform,
             tenant,
+            // A retirement deletes through the shard's binding, which only a
+            // run that may delete it reaches (row 3c, `unless_kept`).
+            change: None,
         };
         let effect = apply_state(&target, &StateChange::Forget);
         self.render_effect(result, (platform, tenant), effect, &String::new);

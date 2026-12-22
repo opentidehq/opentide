@@ -25,6 +25,7 @@
           #- 
         #modifiers:
           #- 
+        #group: 
     #condition: 
     #false_positives:
       #- 
@@ -34,7 +35,8 @@
     #meta:
       #context:
         #- 
-      #os: 
+      #os:
+        #- 
       #arch:
         #- 
       #score: 

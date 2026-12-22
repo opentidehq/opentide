@@ -998,13 +998,14 @@ pub fn load_state(fs: &dyn FileSystem, root: &Path, tenant: &str) -> Result<Stat
 }
 
 /// Whether *id* is a canonical decimal integer: `0`, or digits with no
-/// leading zero.
-fn canonical_decimal(id: &str) -> bool {
+/// leading zero (a Sysdig id, in the state file and the inflight record).
+pub(crate) fn canonical_decimal(id: &str) -> bool {
     id == "0"
         || (!id.is_empty() && !id.starts_with('0') && id.chars().all(|ch| ch.is_ascii_digit()))
 }
 
-fn is_name_pattern(name: &str) -> bool {
+/// Whether *name* is a Falco name: `^[A-Za-z_][A-Za-z0-9_]*$`.
+pub(crate) fn is_name_pattern(name: &str) -> bool {
     let mut chars = name.chars();
     chars
         .next()

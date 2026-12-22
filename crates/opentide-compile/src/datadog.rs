@@ -30,7 +30,6 @@ use opentide_schema::objects::platform::datadog::{
 };
 use opentide_schema::vocab::technique;
 use opentide_workspace::FileSystem;
-use opentide_workspace::state::shard::Shard;
 use serde::Serialize;
 use vstd::prelude::*;
 
@@ -148,17 +147,54 @@ pub fn referenced_rules(rule: &Rule) -> Vec<String> {
 }
 
 /// The ids the workspace's deployment state records on `tenant` for the
-/// rules `rule` names. A rule with no id, or whose shard does not read, is
-/// left out: the compile names it.
-pub fn recorded_ids(fs: &dyn FileSystem, workspace: &Path, tenant: &str, rule: &Rule) -> RuleIds {
+/// rules `rule` names: each rule's binding the run sees, the inflight id
+/// record's too when the run *records* ([`crate::plan::bound_id`]), so a
+/// pull request run finds the rule it created. A rule with no id, or whose
+/// files do not read, is left out: the compile names it.
+pub fn recorded_ids(
+    fs: &dyn FileSystem,
+    workspace: &Path,
+    tenant: &str,
+    rule: &Rule,
+    records: bool,
+) -> RuleIds {
     referenced_rules(rule)
         .into_iter()
         .filter_map(|uuid| {
-            let shard = Shard::load(fs, workspace, &uuid).ok()?;
-            let id = shard.get(PLATFORM, tenant.trim())?.to_owned();
+            let id = crate::plan::bound_id(fs, workspace, &uuid, PLATFORM, tenant.trim(), records)?;
             Some((uuid, id))
         })
         .collect()
+}
+
+/// The first inflight id record that cannot be read among the rules
+/// *rule*'s `from: signals` queries name, when the run *records*: its rule
+/// then fails with the state's code ([`StateError::code`]), as a rule whose
+/// own record does not read does, rather than as a named rule with no id.
+/// `None` for a run that does not record, or when each record reads.
+///
+/// [`StateError::code`]: opentide_workspace::state::shard::StateError
+pub fn unreadable_record(
+    fs: &dyn FileSystem,
+    workspace: &Path,
+    tenant: &str,
+    rule: &Rule,
+    records: bool,
+) -> Option<opentide_workspace::state::shard::StateError> {
+    if !records {
+        return None;
+    }
+    referenced_rules(rule).into_iter().find_map(|uuid| {
+        opentide_workspace::state::inflight::seen_id(
+            fs,
+            workspace,
+            &uuid,
+            PLATFORM,
+            tenant.trim(),
+            true,
+        )
+        .err()
+    })
 }
 
 /// The order a tenant's rules deploy in: every rule another names in `rules`

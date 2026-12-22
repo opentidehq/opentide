@@ -464,7 +464,11 @@ fn retire_orphan(search: &Search<'_>, enabled: &[String], orphan: &Orphan, found
         }
         let tenants: Vec<plan::Tenant> = tables.iter().map(plan::Tenant::from_config).collect();
         for tenant in plan::rule_tenants(&tenants, block, strategy, &DEPLOYABLE, false) {
-            if by_id.contains(&tenant.name.trim()) {
+            // Its recorded YARA file is retired by id above. A block that is `sigma` now
+            // left a Sigma rule at its uuid as well.
+            if by_id.contains(&tenant.name.trim())
+                && !opentide_compile::plan::keeps_no_id(&platform, Some(block))
+            {
                 continue;
             }
             let table = tables.iter().find(|table| table.name == tenant.name);
@@ -491,16 +495,13 @@ fn stateless_request(
             // The saved search's name, and the line naming the rule: the
             // connector deletes every saved search of the app that ends with
             // it, so an earlier name's copy goes too (#1657).
-            let mut name = orphan.name.trim().to_owned();
             let correlation = match block.get("correlation_search") {
                 Some(CJson::Bool(set)) => *set,
                 _ => table.is_some_and(|table| {
                     opentide_compile::splunk::enterprise_security(table).unwrap_or(false)
                 }),
             };
-            if correlation {
-                name.push_str(" - Rule");
-            }
+            let name = opentide_compile::splunk::saved_search_name(&orphan.name, correlation);
             let mut body = opentide_compile::json::Object::new();
             body.insert(
                 "description".into(),
