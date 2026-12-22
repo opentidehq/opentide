@@ -567,11 +567,8 @@ impl Deployer for GoogleSecops {
                     _ => String::new(),
                 }
             };
-            let lookup = opentide_compile::marker::is_uuid(&uuid).then(|| deploy::Lookup {
-                slot: self.marked_slot(&cx.tenant.label),
-                uuid: &uuid,
-                bound: &request.bound_elsewhere,
-            });
+            let slot = self.marked_slot(&cx.tenant.label);
+            let lookup = deploy::Lookup::of(&slot, &uuid, &request.bound_elsewhere);
             let located = |failure: DeployFailure| {
                 failure
                     .with_field("platform", PLATFORM)
@@ -594,7 +591,10 @@ impl Deployer for GoogleSecops {
             };
             let lost = AtomicBool::new(false);
             let apply = |target: Target| {
-                let create = matches!(target, Target::Create);
+                let addressed = match &target {
+                    Target::Existing(id) => Some(id.clone()),
+                    Target::Create => None,
+                };
                 let sent = Self::apply_after(
                     cx,
                     &authorizer,
@@ -604,7 +604,7 @@ impl Deployer for GoogleSecops {
                     target,
                     &lost,
                 );
-                noted(sent, create, lookup.as_ref())
+                noted(sent, request, addressed, &slot, lookup.as_ref())
             };
             crate::deploy::adopt::deploy(&CODES, request, find, apply).await
         })
@@ -687,17 +687,32 @@ impl GoogleSecops {
     }
 }
 
-/// *sent*, and when it created the rule (*create*), the new id noted in
-/// the run's listing under the rule's marker, so the rest of the run finds
-/// it. A create that failed after the rule was made (its run state could
-/// not be set) is noted too: the instance holds the rule all the same, and
-/// a retry in the run must adopt it, never make a second.
+/// *sent*, kept in step with the run's listing of the tenant (*slot*).
+/// When it created the rule (*addressed* is `None`), the new id is noted
+/// under the rule's marker, so the rest of the run finds it; a create that
+/// failed after the rule was made (its run state could not be set) is noted
+/// too: the instance holds the rule all the same, and a retry in the run must
+/// adopt it, never make a second. When the rule *addressed* was deleted, or
+/// found gone, its id is dropped, so the rest of the run never addresses it.
 async fn noted(
     sent: impl Future<Output = Result<Sent, DeployError>>,
-    create: bool,
+    request: &DeployRequest,
+    addressed: Option<String>,
+    slot: &deploy::MarkedSlot,
     lookup: Option<&deploy::Lookup<'_>>,
 ) -> Result<Sent, DeployError> {
     let sent = sent.await;
+    if let Some(id) = &addressed {
+        let removed = match &sent {
+            Ok(Sent::Gone(_)) => true,
+            Ok(Sent::Done(_)) => request.operation == Operation::Delete,
+            Err(_) => false,
+        };
+        if removed {
+            deploy::forget(slot, id).await;
+        }
+        return sent;
+    }
     let made = match &sent {
         Ok(Sent::Done(done)) => done.remote_id.as_deref(),
         Err(error) => error
@@ -706,7 +721,7 @@ async fn noted(
             .and_then(|partial| partial.remote_id.as_deref()),
         Ok(Sent::Gone(_)) => None,
     };
-    if create && let (Some(id), Some(lookup)) = (made, lookup) {
+    if let (Some(id), Some(lookup)) = (made, lookup) {
         lookup.created(id).await;
     }
     sent

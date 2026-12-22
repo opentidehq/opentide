@@ -771,6 +771,20 @@ pub type MarkedListing = Result<Arc<Vec<Marked>>, String>;
 /// Where a tenant's [`MarkedListing`] is kept for the run.
 pub type MarkedSlot = Arc<tokio::sync::Mutex<Option<MarkedListing>>>;
 
+/// Drops the rule *id* from the tenant's kept listing in *slot*: the run
+/// deleted it, or found it gone, so a later lookup in the run must not find
+/// it there (a delete then a create of the same rule on one SDK connection
+/// would otherwise address the deleted id). Nothing happens when the tenant
+/// has not been listed.
+pub async fn forget(slot: &MarkedSlot, id: &str) {
+    let mut held = slot.lock().await;
+    if let Some(Ok(listing)) = held.as_mut()
+        && listing.iter().any(|marked| marked.id == id)
+    {
+        Arc::make_mut(listing).retain(|marked| marked.id != id);
+    }
+}
+
 /// Looks a rule up by its opentide marker (`opentide_uuid` in its
 /// `meta:`) among the instance's rules, listed once per run.
 #[derive(Debug)]
@@ -785,7 +799,19 @@ pub struct Lookup<'s> {
     pub bound: &'s [String],
 }
 
-impl Lookup<'_> {
+impl<'s> Lookup<'s> {
+    /// The lookup of the rule *uuid* over the tenant's listing in *slot*,
+    /// never adopting the ids in *bound*; `None` when *uuid* is not a UUID,
+    /// so no marker can name the rule.
+    #[must_use]
+    pub fn of(slot: &MarkedSlot, uuid: &'s str, bound: &'s [String]) -> Option<Self> {
+        marker::is_uuid(uuid).then(|| Self {
+            slot: Arc::clone(slot),
+            uuid,
+            bound,
+        })
+    }
+
     /// The ids of the instance's rules that carry the marker, but those
     /// bound to other rules, in listing order; `Ok(Err(message))` when the
     /// listing failed. A failed listing is never kept: the next lookup lists

@@ -579,6 +579,85 @@ fn a_create_that_failed_after_making_the_rule_is_adopted_by_a_retry() {
     });
 }
 
+/// A rule the run deleted leaves the run's listing: create X, delete it by
+/// its id (as the SDK does, no UUID named), then adopt X again on the same
+/// connector. The adoption creates it again; it never addresses the deleted
+/// id.
+#[test]
+fn a_rule_deleted_in_the_run_is_not_found_by_its_marker_after() {
+    runtime().block_on(async {
+        let api = server().await;
+        serve(&api, listing(), page(&[]), 1).await;
+        creates(&api, 2).await;
+        serve(&api, on("DELETE", &format!("/rules/{NEW}")), ok(), 1).await;
+        with_tenant(&api, "deletion = \"delete\"\n", async |cx, connector| {
+            let created = connector
+                .deploy(cx, &adoption(Operation::Create))
+                .await
+                .unwrap();
+            assert_eq!(created.remote_id.as_deref(), Some(NEW));
+            let delete = DeployRequest::new(NEW, Operation::Delete, body(UUID));
+            connector.deploy(cx, &delete).await.unwrap();
+            let again = connector
+                .deploy(cx, &adoption(Operation::Create))
+                .await
+                .unwrap();
+            assert_eq!(again.remote_id.as_deref(), Some(NEW));
+            assert_eq!(events(&again), [named("google_secops_rule_created", NEW)]);
+        })
+        .await;
+        let calls = calls(&api).await;
+        let count = |what: &str| calls.iter().filter(|call| *call == what).count();
+        assert_eq!(
+            (count("GET /rules"), count("POST /rules")),
+            (1, 2),
+            "{calls:?}"
+        );
+        assert!(!calls.contains(&format!("GET /rules/{NEW}")), "{calls:?}");
+        api.verify().await;
+    });
+}
+
+/// A rule the run finds gone leaves the run's listing too: create X, then a
+/// delete of it by its id (as the SDK does) finds it gone, then adopt X
+/// again on the same connector. The adoption creates it again; it never
+/// addresses the gone id.
+#[test]
+fn a_rule_found_gone_in_the_run_is_not_found_by_its_marker_after() {
+    runtime().block_on(async {
+        let api = server().await;
+        serve(&api, listing(), page(&[]), 1).await;
+        creates(&api, 2).await;
+        serve(&api, on("DELETE", &format!("/rules/{NEW}")), not_found(), 1).await;
+        // The listing that confirms it gone (no view).
+        let confirm = on("GET", "/rules").and(wiremock::matchers::query_param_is_missing("view"));
+        serve(&api, confirm, page(&[]), 1).await;
+        with_tenant(&api, "deletion = \"delete\"\n", async |cx, connector| {
+            connector
+                .deploy(cx, &adoption(Operation::Create))
+                .await
+                .unwrap();
+            let delete = DeployRequest::new(NEW, Operation::Delete, body(UUID));
+            let gone = connector.deploy(cx, &delete).await.unwrap();
+            assert_eq!(events(&gone), [named("rule_gone", NEW)]);
+            let again = connector
+                .deploy(cx, &adoption(Operation::Create))
+                .await
+                .unwrap();
+            assert_eq!(events(&again), [named("google_secops_rule_created", NEW)]);
+        })
+        .await;
+        let calls = calls(&api).await;
+        let count = |what: &str| calls.iter().filter(|call| *call == what).count();
+        assert_eq!(
+            (count("POST /rules"), count(&format!("GET /rules/{NEW}"))),
+            (2, 0),
+            "{calls:?}"
+        );
+        api.verify().await;
+    });
+}
+
 /// An adoption whose rule id is not a UUID names no marker: it fails the
 /// lookup and writes nothing, never a create.
 #[test]
