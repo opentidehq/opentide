@@ -11874,6 +11874,70 @@ fn sysdig_a_pull_request_rename_keeps_the_rule_the_shard_binds() {
     assert!(!shard.contains("replaces"), "{shard}");
 }
 
+/// Row 3c, rerun (#4232): the pull request's run is repeated from the shard as
+/// committed, which still binds rule 42. It finds rule 43, which the first run
+/// created, by its marker: no second `POST`, no `sysdig_rule_name_taken`. The
+/// production run after the merge then takes 43 the same way and retires 42.
+#[test]
+fn sysdig_a_kept_rename_is_rerun_and_then_finished_by_production() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000308";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let shard = ws
+        .path()
+        .join(".opentide/states/deployment")
+        .join(format!("{uuid}.json"));
+    let committed = std::fs::read_to_string(&shard).unwrap();
+    let env = Env::from_pairs([
+        ("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned()),
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+    ]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("sysdig".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    };
+    let posts = || {
+        rt.block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .filter(|request| request.method.as_str() == "POST")
+            .count()
+    };
+    for _ in 0..2 {
+        std::fs::write(&shard, &committed).unwrap();
+        let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        assert_eq!(stand.rules(), ["42", "43"]);
+    }
+    assert_eq!(posts(), 1);
+
+    std::fs::write(&shard, &committed).unwrap();
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        ..args
+    };
+    let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(posts(), 1);
+    assert_eq!(stand.rules(), ["43"]);
+    assert_eq!(stand.holding("Recorded rule"), ["102"]);
+    let shard = shard_of(ws.path(), uuid);
+    assert!(shard.contains("\"id\": \"43\""), "{shard}");
+    assert!(!shard.contains("replaces"), "{shard}");
+}
+
 /// #3509: a real run reads the rule as the tenant is sent it, its
 /// `[[modifiers]]` applied, as the dry run does: `lab`'s modifier renames the
 /// rule bound under its file's name, so the run replaces it.

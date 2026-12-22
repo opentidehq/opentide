@@ -2,7 +2,7 @@
 
 More than one rule on the Sysdig tenant carries a rule's `opentide_uuid` tag: deploy cannot tell which one is the rule, and writes nothing.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`) for a rule with no recorded id on the tenant (or a recorded rule gone from it): the lookup by name (`GET /api/secure/rules/groups?name=<name>`) found several custom rules of that name, none a tuning, that hold the tag `opentide_uuid:<uuid>`. Sysdig keeps custom rule names unique, so this is a tenant where it did not, or two rules that carry one marker. Deploy records none of them, sends nothing, and the error's `ids` field lists them.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`) for a rule with no recorded id on the tenant (or a recorded rule gone from it, or a renamed rule under its new name): the lookup by name (`GET /api/secure/rules/groups?name=<name>`) found several custom rules of that name, none a tuning, that hold the tag `opentide_uuid:<uuid>`. Sysdig keeps custom rule names unique, so this is a tenant where it did not, or two rules that carry one marker. Deploy records none of them, sends nothing, and the error's `ids` field lists them.
 
 ## Example
 

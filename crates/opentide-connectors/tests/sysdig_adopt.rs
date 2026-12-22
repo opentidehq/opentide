@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use opentide_connectors::Platform as _;
 use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployRequest, Operation, TenantContext,
+    DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployWarning, Operation,
+    TenantContext,
 };
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::sysdig::{self, PolicyIndex};
@@ -838,4 +839,247 @@ fn a_request_with_no_marker_is_sent_as_ever() {
     let ran = run(&stand, request(Operation::Update, "42", NAME, false));
     assert_eq!(ran.warnings(), ["sysdig_rule_recreated"]);
     assert_eq!(ran.count("POST"), 1);
+}
+
+const OTHER: &str = "00000000-0000-4000-8003-0000000000ab";
+const OLD: &str = "Rule before";
+
+/// A rule of uuid [`OTHER`] with no id, its body named as [`NAME`].
+fn adopting_other(append: bool) -> DeployRequest {
+    request(Operation::Create, OTHER, NAME, append)
+        .adopting()
+        .marked(OTHER, Vec::new())
+}
+
+fn recorded(name: &str) -> opentide_workspace::state::sysdig::Recorded {
+    opentide_workspace::state::sysdig::Recorded::new(name, vec![7])
+}
+
+/// The request of a rename: rule 42 is bound, under [`OLD`].
+fn renaming(operation: Operation) -> DeployRequest {
+    bound(operation, "42").with_recorded(Some(recorded(OLD)))
+}
+
+fn kept() -> DeployWarning {
+    DeployWarning::new("deployment_state_shard_kept", "kept")
+}
+
+/// Holds rule 42 named [`OLD`], in policy 7.
+fn old_rule(stand: &Stand) {
+    stand.hold(42, OLD, &[MARK], json!({}));
+    stand.arm(|held| held.policy_names.push(OLD.to_owned()));
+}
+
+#[test]
+fn two_rules_of_one_name_in_a_run_fail_the_second_name_taken() {
+    let stand = Stand::new();
+    let ran = run_all(
+        &stand,
+        &[adopting(Operation::Create), adopting_other(false)],
+        true,
+    );
+    assert_eq!(ran[0].done().remote_id.as_deref(), Some("500"));
+    assert_eq!(ran[1].failure().code, sysdig::RULE_NAME_TAKEN);
+    assert_eq!(ran[1].lookups(), 1, "the create dropped the name's lookup");
+    assert_eq!(ran[1].count("POST"), 0);
+}
+
+#[test]
+fn a_redeploy_in_the_same_run_adopts_the_rule_it_created() {
+    let stand = Stand::new();
+    let ran = run_all(
+        &stand,
+        &[adopting(Operation::Create), adopting(Operation::Create)],
+        true,
+    );
+    adopt_event(&ran[1], "500");
+    assert_eq!(ran[1].count("POST"), 0, "{:?}", ran[1].calls);
+}
+
+#[test]
+fn a_create_that_failed_drops_the_names_lookup() {
+    let stand = Stand::new();
+    stand.arm(|held| held.create = Some(502));
+    let ran = run_all(
+        &stand,
+        &[adopting(Operation::Create), adopting(Operation::Create)],
+        true,
+    );
+    assert_eq!(ran[0].failure().code, sysdig::CREATE_UNCONFIRMED);
+    assert_eq!(ran[1].lookups(), 1);
+}
+
+#[test]
+fn two_tunings_of_one_name_in_a_run_are_both_created() {
+    let stand = Stand::new();
+    let first = request(Operation::Create, UUID, NAME, true)
+        .adopting()
+        .marked(UUID, Vec::new());
+    let ran = run_all(&stand, &[first.clone(), adopting_other(true)], true);
+    assert_eq!(ran[1].done().remote_id.as_deref(), Some("501"));
+    // The rule's own tuning is not another's: it is taken.
+    let ran = run_all(&Stand::new(), &[first.clone(), first], true);
+    assert_eq!(ran[1].failure().code, sysdig::RULE_NAME_TAKEN);
+}
+
+#[test]
+fn a_rename_takes_the_marked_rule_of_the_new_name_then_retires_the_old_one() {
+    let stand = Stand::new();
+    old_rule(&stand);
+    stand.hold(43, NAME, &[MARK], json!({}));
+    let ran = run(&stand, renaming(Operation::Update));
+    adopt_event(&ran, "43");
+    assert_eq!(ran.events(), [sysdig::RULE_ADOPTED]);
+    assert_eq!(ran.done().remote_id.as_deref(), Some("43"));
+    assert_eq!(ran.done().sysdig().unwrap().recorded.replaces, None);
+    assert_eq!(ran.count("POST"), 0, "{:?}", ran.calls);
+    assert_eq!(ran.count("PUT /api/secure/rules/43"), 1);
+    assert_eq!(ran.count("DELETE /api/secure/rules/42"), 1);
+    assert_eq!(stand.policy_names(), [NAME]);
+    assert!(stand.rule(42).is_none());
+}
+
+#[test]
+fn a_kept_rename_takes_the_marked_rule_and_keeps_the_old_one() {
+    let stand = Stand::new();
+    old_rule(&stand);
+    stand.hold(43, NAME, &[MARK], json!({}));
+    let ran = run(&stand, renaming(Operation::Update).keeping_bound(kept()));
+    assert_eq!(ran.warnings(), ["deployment_state_shard_kept"]);
+    assert!(
+        ran.done().warnings[0].message.contains("stays beside it"),
+        "{}",
+        ran.done().warnings[0].message
+    );
+    assert_eq!(ran.done().remote_id.as_deref(), Some("43"));
+    assert_eq!((ran.count("POST"), ran.count("DELETE")), (0, 0));
+    assert_eq!(stand.policy_names(), [OLD, NAME]);
+}
+
+#[test]
+fn a_renamed_rule_to_disable_leaves_the_policies_of_the_rule_it_takes() {
+    let stand = Stand::new();
+    old_rule(&stand);
+    stand.arm(|held| held.policy_names.push(NAME.to_owned()));
+    stand.hold(43, NAME, &[MARK], json!({}));
+    let ran = run(&stand, renaming(Operation::Disable));
+    adopt_event(&ran, "43");
+    assert!(
+        stand.policy_names().is_empty(),
+        "{:?}",
+        stand.policy_names()
+    );
+    assert!(stand.rule(42).is_none());
+}
+
+#[test]
+fn a_rename_with_two_marked_rules_or_a_failed_lookup_writes_nothing() {
+    let stand = Stand::new();
+    old_rule(&stand);
+    stand.hold(43, NAME, &[MARK], json!({}));
+    stand.hold(44, NAME, &[MARK], json!({}));
+    let ran = run(&stand, renaming(Operation::Update));
+    assert_eq!(ran.failure().code, sysdig::RULE_DUPLICATED);
+    assert!(ran.failure().message.contains("43, 44"));
+    assert!(
+        ran.failure()
+            .fields
+            .contains(&("ids".into(), "43,44".to_owned())),
+        "{:?}",
+        ran.failure().fields
+    );
+    assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
+
+    for request in [
+        renaming(Operation::Update),
+        renaming(Operation::Update).bound_unknown("a state file does not read"),
+    ] {
+        let failing = request.bound_unknown.is_none();
+        if failing {
+            stand.arm(|held| held.lookup = Some((500, "boom".into())));
+        } else {
+            stand.arm(|held| held.lookup = None);
+        }
+        let ran = run(&stand, request);
+        assert_eq!(ran.failure().code, sysdig::RULE_LOOKUP_FAILED);
+        assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
+    }
+}
+
+#[test]
+fn a_kept_tuning_to_disable_and_a_kept_delete_write_nothing() {
+    let stand = Stand::new();
+    stand.hold_tuning(42, NAME, &[]);
+    let disable = request(Operation::Disable, "42", NAME, true)
+        .marked(UUID, Vec::new())
+        .with_recorded(Some(recorded(NAME).with_tuning(true)));
+    let pending = recorded(NAME).replacing(Some(opentide_workspace::state::sysdig::Replaced::new(
+        "41", OLD,
+    )));
+    let delete = bound(Operation::Delete, "42").with_recorded(Some(pending));
+    for request in [disable, delete] {
+        let ran = run(&stand, request.keeping_bound(kept()));
+        assert_eq!(ran.warnings(), ["deployment_state_shard_kept"]);
+        assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
+        assert_eq!(ran.done().remote_id.as_deref(), Some("42"));
+        assert!(stand.rule(42).is_some());
+    }
+}
+
+#[test]
+fn an_adopted_rule_is_no_tuning_whatever_the_stale_binding_says() {
+    let stand = Stand::new();
+    stand.hold(9, NAME, &[MARK], json!({}));
+    let stale =
+        bound(Operation::Update, "42").with_recorded(Some(recorded(NAME).with_tuning(true)));
+    let ran = run(&stand, stale);
+    adopt_event(&ran, "9");
+    assert_eq!(ran.done().remote_id.as_deref(), Some("9"));
+    assert_eq!((ran.count("POST"), ran.count("DELETE")), (0, 0));
+    assert!(!ran.done().sysdig().unwrap().recorded.tuning);
+}
+
+#[test]
+fn a_lost_rule_with_a_replacement_pending_is_looked_up_and_finished() {
+    let pending = || {
+        recorded(NAME).replacing(Some(opentide_workspace::state::sysdig::Replaced::new(
+            "42", OLD,
+        )))
+    };
+    let request = || bound(Operation::Update, "43").with_recorded(Some(pending()));
+    // A marked copy is taken, then the old rule retired.
+    let stand = Stand::new();
+    old_rule(&stand);
+    stand.hold(9, NAME, &[MARK], json!({}));
+    let ran = run(&stand, request());
+    adopt_event(&ran, "9");
+    assert_eq!(ran.count("POST"), 0, "{:?}", ran.calls);
+    assert!(stand.rule(42).is_none());
+    assert_eq!(ran.done().sysdig().unwrap().recorded.replaces, None);
+    // None found: created again, then the old rule retired.
+    let stand = Stand::new();
+    old_rule(&stand);
+    let ran = run(&stand, request());
+    assert_eq!(ran.warnings(), ["sysdig_rule_recreated"]);
+    assert_eq!(ran.done().remote_id.as_deref(), Some("500"));
+    assert!(stand.rule(42).is_none());
+    assert_eq!(stand.policy_names(), [NAME]);
+}
+
+#[test]
+fn a_request_with_no_marker_recreates_a_lost_rule_and_forgets_one_to_disable() {
+    let stand = Stand::new();
+    // A marked copy is not looked for.
+    stand.hold(9, "Elsewhere", &[MARK], json!({}));
+    let ran = run(&stand, request(Operation::Update, "42", NAME, false));
+    assert_eq!(ran.warnings(), ["sysdig_rule_recreated"]);
+    assert_eq!(ran.done().remote_id.as_deref(), Some("500"));
+
+    let ran = run(
+        &Stand::new(),
+        request(Operation::Disable, "42", NAME, false),
+    );
+    assert_eq!(ran.warnings(), ["sysdig_rule_missing"]);
+    assert_eq!(ran.done().remote_id, None);
+    assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
 }

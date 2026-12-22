@@ -261,7 +261,7 @@ fn appends(rule: &Object) -> bool {
 
 /// The rules of a rule-name lookup's answer, strictly: the objects of its
 /// list, `None` unless the answer is a list of objects that each have an
-/// `id` and a `tags` list (a lookup that cannot name and mark every rule is
+/// `id` (an integer, or a string that is not blank) and a `tags` list (a lookup that cannot name and mark every rule is
 /// not read as "no match").
 pub(super) fn identified_rules(answer: &Json) -> Option<Vec<&Object>> {
     let Json::Array(items) = answer else {
@@ -271,10 +271,19 @@ pub(super) fn identified_rules(answer: &Json) -> Option<Vec<&Object>> {
         .iter()
         .map(|item| {
             item.as_object().filter(|rule| {
-                rule.get("id").is_some() && matches!(rule.get("tags"), Some(Json::Array(_)))
+                identifies(rule.get("id")) && matches!(rule.get("tags"), Some(Json::Array(_)))
             })
         })
         .collect()
+}
+
+/// Whether *id* names a rule: an integer, or a string that is not blank.
+fn identifies(id: Option<&Json>) -> bool {
+    match id {
+        Some(Json::Str(text)) => !text.trim().is_empty(),
+        Some(Json::Int(_) | Json::UInt(_)) => true,
+        _ => false,
+    }
 }
 
 /// Whether *rule* carries the marker tag *marker*: a whole element of its
@@ -575,6 +584,33 @@ mod tests {
             "{message}"
         );
         assert_eq!(tuning_taken(listed, &["5", "6", "7"]), None, "all bound");
+    }
+
+    #[test]
+    fn a_listed_rules_id_is_an_integer_or_a_string_that_is_not_blank() {
+        let read = |id: serde_json::Value| {
+            let listed = serde_json::json!([{ "id": id, "tags": [] }]);
+            let answer = serde_json::from_value::<Json>(listed).unwrap_or(Json::Null);
+            identified_rules(&answer).is_some()
+        };
+        for id in [
+            serde_json::json!(7),
+            serde_json::json!(u64::MAX),
+            serde_json::json!("7"),
+        ] {
+            assert!(read(id.clone()), "{id}");
+        }
+        for id in [
+            serde_json::json!(null),
+            serde_json::json!(""),
+            serde_json::json!("  "),
+            serde_json::json!(true),
+            serde_json::json!(1.5),
+            serde_json::json!([7]),
+            serde_json::json!({"id": 7}),
+        ] {
+            assert!(!read(id.clone()), "{id}");
+        }
     }
 
     #[test]

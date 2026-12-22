@@ -114,6 +114,7 @@ fn ok_named(name: &str, state: IdChange, policies: Option<&[i64]>, landed: &[&st
         replaces: None,
         landed: landed.iter().map(|write| (*write).to_owned()).collect(),
         gone: false,
+        marked: Vec::new(),
         lost: false,
     }
 }

@@ -426,6 +426,7 @@ fn sysdig_a_rename_creates_the_new_rule_joins_its_policies_then_retires_the_old_
             .map(str::to_owned)
             .to_vec(),
             gone: false,
+            marked: Vec::new(),
             lost: false,
         }
     );
@@ -743,6 +744,7 @@ fn sysdig_the_next_deploy_finishes_a_pending_replacement() {
             .map(str::to_owned)
             .to_vec(),
             gone: false,
+            marked: Vec::new(),
             lost: false,
         }
     );
