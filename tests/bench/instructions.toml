@@ -72,7 +72,7 @@ vocab-all_allocations = 72623
 vocab-attack = 20909264
 vocab-attack_allocations = 20073
 yara = 4778373
-yara_allocations = 6676
+yara_allocations = 6685
 yaral = 6710129
 yaral_allocations = 5726
 
