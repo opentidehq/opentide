@@ -91,22 +91,14 @@ fn token_right_of(root: &SyntaxNode, offset: rowan::TextSize) -> Option<SyntaxTo
     found
 }
 
-/// The last non-empty token that ends at `offset`.
+/// The last token before `offset`: the one that ends there, a syntax error's gap starting where
+/// a token ends (the tokens tile the source, and an empty one is followed by a token that starts
+/// where it does).
 fn token_ending_at(root: &SyntaxNode, offset: rowan::TextSize) -> Option<SyntaxToken> {
-    let mut found = None;
-    for token in root
-        .descendants_with_tokens()
+    root.descendants_with_tokens()
         .filter_map(rowan::NodeOrToken::into_token)
-    {
-        let range = token.text_range();
-        if range.start() >= offset {
-            break;
-        }
-        if range.end() == offset && !range.is_empty() {
-            found = Some(token);
-        }
-    }
-    found
+        .take_while(|token| token.text_range().start() < offset)
+        .last()
 }
 
 /// The syntax errors a file's documents each report, and which documents are broken.
@@ -207,6 +199,19 @@ mod tests {
             (
                 "Sigma syntax error near `and`: expected a condition after `and`".to_owned(),
                 "and"
+            )
+        );
+    }
+
+    #[test]
+    fn an_error_at_the_end_of_the_file_names_no_token() {
+        // The condition ends the file: no token follows where the parser stopped, and the one
+        // before it is not where it stopped.
+        assert_eq!(
+            first("title: t\ndetection:\n  s:\n    a: b\n  condition: s and"),
+            (
+                "Sigma syntax error: expected a condition after `and`".to_owned(),
+                ""
             )
         );
     }
