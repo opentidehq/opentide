@@ -116,13 +116,14 @@ const DONE: [(&str, &str); 6] = [
     ("unchanged", "unchanged"),
 ];
 /// What a sent rule is called by planned action.
-const VERBS: [(&str, &str); 6] = [
+const VERBS: [(&str, &str); 7] = [
     ("create", "created"),
     ("update", "updated"),
     ("upsert", "deployed"),
     ("disable", "disabled"),
     ("delete", "deleted"),
     ("unchanged", "unchanged"),
+    ("adopt", "deployed"),
 ];
 /// At most this many tenants of a platform deploy at once (#1940); the
 /// platforms still deploy one after another. A platform plugin's tenants
@@ -138,7 +139,10 @@ const ALREADY_GONE: &str = "already gone from the tenant";
 /// `max_changed_rules` allows.
 pub const BULK_REFUSED: &str = "deploy_bulk_refused";
 /// Codes that skip the rule on that tenant without failing the run.
-const WARNING_CODES: [&str; 1] = ["external_id_missing"];
+const WARNING_CODES: [&str; 2] = [
+    "external_id_missing",
+    opentide_compile::state_plan::SHARD_KEPT,
+];
 
 /// The command's arguments.
 #[derive(Clone, Debug, Default)]
@@ -570,6 +574,57 @@ fn splunk_macros_pending(
             .map_or(true, |run| !run.is_empty())
 }
 
+/// Row 3c (deployment-state 1.22) for a planned *change*: the
+/// `deployment_state_shard_kept` warning when it is a delete of a rule
+/// deployment state binds on a tenant that accepts `RELEASE`, in a run
+/// (*runs*; *persist*: `--persist-state-externally`, which
+/// [`PERSIST_EXTERNALLY_ENV`] also sets) that cannot persist state. Such a delete is never
+/// sent, so the bulk guard does not count it, and a dry run shows it kept.
+/// The predicate planning, `--prune` and [`DeployRequest::keep_bound`]
+/// use ([`opentide_compile::state_plan::Settings::bound_kept`]).
+///
+/// [`DeployRequest::keep_bound`]: opentide_connectors::connector::DeployRequest::keep_bound
+pub(crate) fn kept_delete(
+    change: &plan::Change,
+    root: &Path,
+    runs: &[StatusStrategy],
+    persist: bool,
+    env: &Env,
+    config: &opentide_compile::config::Config,
+) -> Option<StateError> {
+    let tenant = change
+        .tenant
+        .as_deref()
+        .filter(|_| change.action == "delete")?;
+    let release_tenant = retire::accepts_release(
+        plan::tenants(config, &PlatformKey::new(&change.platform)),
+        tenant,
+    );
+    if !release_tenant {
+        return None;
+    }
+    let text = |name: &str| env.get(name).map(str::to_owned);
+    let os = env.os_lookup();
+    let settings = opentide_compile::state_plan::Settings {
+        root,
+        runs,
+        persist: persist
+            || env
+                .get(PERSIST_EXTERNALLY_ENV)
+                .is_some_and(|v| !v.is_empty()),
+        env: &text,
+        os_env: &os,
+        adopting: &|_| false,
+    };
+    settings.bound_kept(
+        &OsFs,
+        &change.uuid,
+        &change.platform,
+        tenant,
+        release_tenant,
+    )
+}
+
 /// A run that would change more rules on a tenant than `max_changed_rules`
 /// allows stops before it sends anything (`deploy_bulk_refused`, exit 2),
 /// unless it is asked to go on: a migration, rename or reformat that touches
@@ -704,19 +759,35 @@ fn deploy(
     routing::only_tenants(&mut targets, &args.tenants);
     let (definitions, macros) =
         definitions_and_macros(args, cx, workspace, &owned, &runs, &targets)?;
-    let mut changes = plan_changes(workspace, &owned, &deployment, &targets);
+    let adopts = |platform: &str| {
+        cx.registry
+            .get(platform)
+            .is_some_and(opentide_connectors::connector::adopts)
+    };
+    let mut changes = plan_changes(workspace, &owned, &deployment, &targets, &adopts);
     changes.extend(
         found
             .retirements
             .iter()
             .map(super::deploy_retire::Retirement::change),
     );
-    let guarded = [
-        changes.clone(),
-        definitions.bulk_changes(),
-        macros.bulk_changes(),
-    ]
-    .concat();
+    // A delete row 3c keeps is never sent: the guard does not count it.
+    let sent: Vec<plan::Change> = changes
+        .iter()
+        .filter(|change| {
+            kept_delete(
+                change,
+                workspace.root(),
+                &runs,
+                args.persist_state_externally,
+                cx.env,
+                &owned.config,
+            )
+            .is_none()
+        })
+        .cloned()
+        .collect();
+    let guarded = [sent, definitions.bulk_changes(), macros.bulk_changes()].concat();
     changes.extend(definitions.changes());
     changes.extend(macros.changes());
     // The ids a delete will drop from deployment state, for the read-back that
@@ -800,10 +871,11 @@ fn deploy(
 
 // ---------------------------------------------------------------- sending
 
-/// `create`, `update` or `delete`: what a planned change does.
+/// `create`, `update`, `delete` or `adopt`: what a planned change does.
 fn action_verb(action: &Planned) -> &'static str {
     match action {
         Planned::Create => "create",
+        Planned::Adopt => "adopt",
         Planned::Update(_) => "update",
         Planned::Delete(_) => "delete",
     }
@@ -1075,6 +1147,16 @@ impl Sender<'_, '_> {
 enum StatePlatform {
     SentinelOne,
     Crowdstrike,
+}
+
+impl StatePlatform {
+    /// The platform's identifier.
+    const fn id(self) -> &'static str {
+        match self {
+            Self::SentinelOne => "sentinel_one",
+            Self::Crowdstrike => "crowdstrike",
+        }
+    }
 }
 
 use opentide_compile::state_plan::Planned;
@@ -1534,13 +1616,25 @@ impl<'c> Sender<'_, 'c> {
     ) -> R {
         let text = |name: &str| self.cx.env.get(name).map(str::to_owned);
         let os = self.cx.env.os_lookup();
+        let adopting = |platform: &str| self.adopts_by_marker(platform);
         then(&opentide_compile::state_plan::Settings {
             root: self.workspace.root(),
             runs: self.runs,
             persist: self.persist,
             env: &text,
             os_env: &os,
+            adopting: &adopting,
         })
+    }
+
+    /// Whether *platform*'s deployer finds a rule by its opentide marker
+    /// before it creates one (#4228): its registered platform says so
+    /// ([`opentide_connectors::Platform::adopts_by_marker`]), a plugin never.
+    fn adopts_by_marker(&self, platform: &str) -> bool {
+        self.cx
+            .registry
+            .get(platform)
+            .is_some_and(opentide_connectors::connector::adopts)
     }
 
     /// Why a rule whose remote copy is gone must not be created again: the
@@ -1556,10 +1650,12 @@ impl<'c> Sender<'_, 'c> {
         uuid: &str,
         platform: &str,
         tenant: &str,
+        release_tenant: bool,
         strategy: StatusStrategy,
     ) -> Result<Planned, StateError> {
-        let planning =
-            self.with_planning(|planning| planning.plan(&OsFs, uuid, platform, tenant, strategy))?;
+        let planning = self.with_planning(|planning| {
+            planning.plan(&OsFs, uuid, platform, tenant, release_tenant, strategy)
+        })?;
         if let Some(rule) = &planning.ignored {
             self.warned = true;
             tracing::warn!(
@@ -1587,7 +1683,16 @@ impl<'c> Sender<'_, 'c> {
             let Ok(strategy) = self.strategy_of(rule, platform) else {
                 continue;
             };
-            match self.plan_external_id(&rule.uuid, platform, &batch.tenant.name, strategy) {
+            let release_tenant = opentide_compile::plan::Tenant::from_config(&batch.table)
+                .strategies
+                .contains(&StatusStrategy::Release);
+            match self.plan_external_id(
+                &rule.uuid,
+                platform,
+                &batch.tenant.name,
+                release_tenant,
+                strategy,
+            ) {
                 Ok(action) => planned.push((rule, action)),
                 Err(error) => {
                     self.report_failure(&error, &rule.uuid, platform, &batch.tenant.name);
@@ -1740,7 +1845,7 @@ impl<'c> Sender<'_, 'c> {
                 result,
                 request,
                 stored: match action {
-                    Planned::Create => None,
+                    Planned::Create | Planned::Adopt => None,
                     Planned::Update(id) | Planned::Delete(id) => Some(id.clone()),
                 },
                 refusal: None,
@@ -1778,12 +1883,14 @@ impl<'c> Sender<'_, 'c> {
         };
         // The body the dry run shows in its create or update write.
         let table = resolved_table(table, tenant).map_err(|e| unset_variable(&e))?;
+        let strategy = self.strategy_of(rule, kind.id())?;
         match kind {
             StatePlatform::SentinelOne => {
                 SentinelOne::compile(self.compile, rule, &table).map(|compiled| {
                     opentide_connectors::deploy::sentinel_one_request(
                         rule,
                         action,
+                        strategy,
                         &SentinelOne::body(&compiled),
                     )
                 })
@@ -1793,6 +1900,7 @@ impl<'c> Sender<'_, 'c> {
                     opentide_connectors::deploy::crowdstrike_request(
                         rule,
                         action,
+                        strategy,
                         &Crowdstrike::body(&compiled),
                     )
                 })

@@ -2109,6 +2109,10 @@ exit: 0
       "meaning": "A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, or a `timespan` that is not `<n>[smhdMy]`."
     },
     {
+      "code": "sigma_comparison_decimal",
+      "meaning": "A Sigma `gt`, `gte`, `lt` or `lte` value is a decimal, which HarfangLab's tenant refuses (HarfangLab dialect only)."
+    },
+    {
       "code": "sigma_duplicate_key",
       "meaning": "A Sigma mapping repeats a key: YAML 1.2 forbids it and PyYAML silently keeps the last, so a selection loses a test."
     },
@@ -2865,13 +2869,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "713 diagnostic codes",
+  "message": "714 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 713
+    "codes": 714
   }
 }
 

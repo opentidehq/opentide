@@ -325,3 +325,46 @@ fn lint_reports_the_engines_advisories_on_the_rules_own_text() {
         );
     }
 }
+
+/// #4202: HarfangLab's `re` values are Rust `regex` syntax, through the console script:
+/// `(?x)` (which RE2 refuses) leaves the rule clean, and `\Q.*\E` (which RE2 takes) is one
+/// `sigma_invalid_regex` error on the selection's value.
+#[test]
+fn a_harfanglab_regular_expression_is_read_as_rust_regex() {
+    let regexp = |value: &str| {
+        format!(
+            "        - name: regexp\n          field: CommandLine\n          value: '{value}'\n          modifiers:\n            - re\n"
+        )
+    };
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".opentide/configurations")).unwrap();
+    let folder = dir.path().join("objects/rules");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (n, name, value) in [
+        (21, "v-extended.yaml", "(?x)a b"),
+        (22, "x-quoted.yaml", r"\Q.*\E"),
+    ] {
+        let text = variant(n, ENDSWITH, &regexp(value), "selection and regexp");
+        std::fs::write(folder.join(name), text).unwrap();
+    }
+    let validate = run(dir.path(), "validate");
+    let report = &validate["report"];
+    assert_eq!(
+        found(&report["issues"]),
+        BTreeSet::from([row(
+            "sigma_invalid_regex",
+            "x-quoted.yaml",
+            "configurations.harfanglab.sigma.selections.1.value"
+        )]),
+        "{report:#}"
+    );
+    assert_eq!(validate["ok"], false);
+    let lint = run(dir.path(), "lint");
+    assert!(
+        found(&lint["findings"])
+            .iter()
+            .all(|(code, name, _)| name != "v-extended.yaml" || code != "sigma_invalid_regex"),
+        "{:#}",
+        lint["findings"]
+    );
+}
