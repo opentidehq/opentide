@@ -17,7 +17,8 @@
 //!   the tenant echoes the request back or not (`oracles::no_secret`);
 //! - a listing in honest pages comes back whole: each item once and in order,
 //!   for every connector that follows `paging.rs` (ARM's and Graph's links,
-//!   Datadog's cursor, Carbon Black Cloud's offsets); with a link back to the
+//!   Datadog's cursor, Carbon Black Cloud's offsets, the listing of
+//!   CrowdStrike's correlation rules by opentide marker); with a link back to the
 //!   first page or to another host, a prefix of that or an error, and no
 //!   request to the other host.
 
@@ -234,6 +235,7 @@ fn paged_style(task: Task, platform: PlatformId) -> Option<Style> {
         }
         (Task::Query, PlatformId::Datadog) => Some(Style::Cursor),
         (Task::Query, PlatformId::CarbonBlackCloud) => Some(Style::Offset),
+        (Task::List, PlatformId::Crowdstrike) => Some(Style::FalconOffset),
         _ => None,
     }
 }
@@ -248,8 +250,15 @@ fn draw_mode(
         && u.ratio(3, 4)?
     {
         let links = matches!(style, Style::Links(..));
+        // Falcon's pages are of the 100 ids asked for: more than two pages'
+        // worth for its listing to page at all.
+        let most = if style == Style::FalconOffset {
+            250
+        } else {
+            25
+        };
         let paged = Paged {
-            ids: (0..u.int_in_range(0..=25usize)?)
+            ids: (0..u.int_in_range(0..=most)?)
                 .map(|n| format!("item-{n:03}"))
                 .collect(),
             size: u.int_in_range(1..=7usize)?,
@@ -301,7 +310,10 @@ fn draw_task(
     }
     if matches!(
         platform,
-        PlatformId::Sentinel | PlatformId::MicrosoftDefender | PlatformId::Elastic
+        PlatformId::Sentinel
+            | PlatformId::MicrosoftDefender
+            | PlatformId::Elastic
+            | PlatformId::Crowdstrike
     ) {
         tasks.push(Task::List);
     }
@@ -435,6 +447,24 @@ async fn perform(
                     .await
                 {
                     Ok(items) => listed(&items),
+                    Err(error) => failed(&error),
+                }
+            }
+            // Deploy's listing of the correlation rules by opentide marker
+            // (#4233), the one paged listing CrowdStrike makes.
+            PlatformId::Crowdstrike => {
+                let session = match opentide_connectors::crowdstrike::Session::connect(cx).await {
+                    Ok(session) => session,
+                    Err(error) => return failed(&error),
+                };
+                match session.list_marked().await {
+                    Ok(rules) => {
+                        let ids: Vec<opentide_core::json::Json> = rules
+                            .into_iter()
+                            .map(|rule| opentide_core::json::Json::Str(rule.id))
+                            .collect();
+                        listed(&ids)
+                    }
                     Err(error) => failed(&error),
                 }
             }
@@ -675,11 +705,8 @@ mod tests {
             ("microsoft_defender.rs", PlatformId::MicrosoftDefender),
             ("datadog.rs", PlatformId::Datadog),
             ("carbon_black.rs", PlatformId::CarbonBlackCloud),
+            ("crowdstrike.rs", PlatformId::Crowdstrike),
         ];
-        // The connector files whose only paged listing is deploy's lookup of
-        // a rule by its opentide marker (#4228): a deploy's answers are
-        // scripted, not served in pages.
-        let marker_lookup_only: &[&str] = &["sentinel_one.rs", "crowdstrike.rs"];
         let dir =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../opentide-connectors/src");
         let mut found = 0;
@@ -690,7 +717,6 @@ mod tests {
             let name = entry.file_name().to_string_lossy().into_owned();
             let uses = entry.path().extension().is_some_and(|ext| ext == "rs")
                 && !matches!(name.as_str(), "paging.rs" | "misp.rs")
-                && !marker_lookup_only.contains(&name.as_str())
                 && std::fs::read_to_string(entry.path())
                     .is_ok_and(|text| text.contains("paging::"));
             if !uses {
@@ -961,6 +987,77 @@ mod tests {
             let mut wanted = wanted.to_vec();
             wanted.sort_unstable();
             assert_eq!(*got, wanted);
+        }
+    }
+
+    /// *paged* served to *platform*'s listing (`Task::List`): the ids it
+    /// came back with, or the error's text.
+    fn listed_over(platform: PlatformId, paged: Paged) -> Result<Vec<usize>, String> {
+        let setup = setup_of(platform);
+        let registry = builtin_with(&setup.env);
+        let connector = registry.get(platform.as_str()).expect("registered");
+        let tenant_setup: Object = toml::from_str(&setup.table).expect("setup");
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let wire = Wire::new(Mode::Paged(paged), true, false);
+        let _installed = transport::install(Arc::new(wire));
+        let settings = settings_for(Task::List, platform);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .expect("runtime");
+        let cancel = CancellationToken::new();
+        let inputs = Inputs {
+            rule_id: "r".to_owned(),
+            operation: Operation::Create,
+            body: Vec::new(),
+            query: String::new(),
+            language: String::new(),
+            limit: 10_000,
+            page: 0,
+            per_page: 100,
+        };
+        let said = runtime.block_on(async {
+            let (tenant, http) = connect(
+                platform.as_str(),
+                "fuzz-tenant",
+                &tenant_setup,
+                &setup.env,
+                Resolve::Required,
+                &settings,
+                None,
+            )
+            .expect("connects");
+            let cx = TenantContext {
+                tenant: &tenant,
+                http: &http,
+                cancel: &cancel,
+            };
+            perform(&inputs, platform, Task::List, cx, connector).await
+        });
+        if said.ok {
+            Ok(ids_of(said.listed.as_deref().unwrap_or_default()))
+        } else {
+            Err(said.text)
+        }
+    }
+
+    /// The listing of CrowdStrike's correlation rules by opentide marker, over
+    /// Falcon's offset pages of 100 ids and their reads, comes back whole.
+    #[test]
+    fn the_correlation_rules_listed_in_offset_pages_come_back_whole() {
+        for count in [0, 99, 100, 101, 250] {
+            let paged = Paged {
+                ids: (0..count).map(|n| format!("item-{n:03}")).collect(),
+                size: 3,
+                style: Style::FalconOffset,
+                link: Link::Honest,
+            };
+            assert_eq!(
+                listed_over(PlatformId::Crowdstrike, paged),
+                Ok((0..count).collect()),
+                "{count} rules"
+            );
         }
     }
 
