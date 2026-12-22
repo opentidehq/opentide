@@ -137,6 +137,10 @@ pub enum Style {
     /// SentinelOne's STAR rules: `GET` with `cursor=<k>` after the first
     /// page, answered with `data` and `pagination.nextCursor`.
     StarCursor,
+    /// CrowdStrike's correlation rules: the ids at `offset=` (as many as
+    /// `limit=` asks for, Falcon's own page size, whatever `size` says) with
+    /// `meta.pagination.total`, then each batch read by `ids=`.
+    FalconOffset,
 }
 
 /// What the link after the second page is.
@@ -251,7 +255,7 @@ impl Wire {
                 document["received"] = Value::String(said(request));
             }
             return Ok(response(
-                200,
+                sign_in_status(&url),
                 &[("content-type".into(), "application/json".into())],
                 document.to_string().into_bytes(),
                 &url,
@@ -286,6 +290,19 @@ impl Wire {
                 }
             }
         }
+    }
+}
+
+/// The status a token endpoint answers a sign-in with: Falcon's `201
+/// Created`, everyone else's `200`.
+fn sign_in_status(url: &url::Url) -> u16 {
+    if url
+        .host_str()
+        .is_some_and(|host| host.ends_with(".crowdstrike.com"))
+    {
+        201
+    } else {
+        200
     }
 }
 
@@ -343,6 +360,7 @@ fn page(paged: &Paged, request: &Request) -> Response {
         Style::Cursor => (200, cursor_page(paged, request)),
         Style::Offset => offset_page(paged, request),
         Style::StarCursor => (200, star_page(paged, request.url())),
+        Style::FalconOffset => (200, falcon_page(paged, request.url())),
     };
     response(
         status,
@@ -422,6 +440,36 @@ fn star_page(paged: &Paged, url: &url::Url) -> Vec<u8> {
         Value::Null
     };
     serde_json::json!({"data": data, "pagination": {"nextCursor": next}})
+        .to_string()
+        .into_bytes()
+}
+
+/// CrowdStrike's answers to a listing of correlation rules: a page of ids
+/// (`queries/…?limit=&offset=`, with the total), or the rules a read names
+/// (`entities/…?ids=`), each carrying its id as its description.
+fn falcon_page(paged: &Paged, url: &url::Url) -> Vec<u8> {
+    if url.path().contains("/entities/") {
+        let resources: Vec<Value> = url
+            .query_pairs()
+            .filter(|(key, _)| key == "ids")
+            .filter(|(_, id)| paged.ids.iter().any(|known| known == id))
+            .map(|(_, id)| serde_json::json!({"rule_id": id, "description": id}))
+            .collect();
+        return serde_json::json!({"resources": resources})
+            .to_string()
+            .into_bytes();
+    }
+    let ask = |name: &str| -> usize {
+        url.query_pairs()
+            .find(|(key, _)| key == name)
+            .and_then(|(_, value)| value.parse().ok())
+            .unwrap_or(0)
+    };
+    let total = paged.ids.len();
+    let from = ask("offset").min(total);
+    let to = from.saturating_add(ask("limit")).min(total);
+    let ids = paged.ids.get(from..to).unwrap_or_default();
+    serde_json::json!({"resources": ids, "meta": {"pagination": {"total": total}}})
         .to_string()
         .into_bytes()
 }
@@ -958,6 +1006,52 @@ mod tests {
         assert_eq!(back["pagination"]["nextCursor"], "c1");
         let first = page(&paged, "https://s1.invalid/rules");
         assert_eq!(first["pagination"]["nextCursor"], "c1");
+    }
+
+    #[test]
+    fn falcons_token_endpoint_signs_in_with_created_and_the_others_with_ok() {
+        let url = |text: &str| url::Url::parse(text).expect("url");
+        assert_eq!(
+            sign_in_status(&url("https://api.eu-1.crowdstrike.com/oauth2/token")),
+            201
+        );
+        assert_eq!(
+            sign_in_status(&url(
+                "https://login.microsoftonline.com/t/oauth2/v2.0/token"
+            )),
+            200
+        );
+        assert_eq!(
+            sign_in_status(&url("https://crowdstrike.com.invalid/oauth2/token")),
+            200
+        );
+    }
+
+    #[test]
+    fn falcon_pages_hold_the_ids_asked_for_and_reads_the_rules_named() {
+        let paged = Paged {
+            ids: (0..5).map(|n| format!("item-{n:03}")).collect(),
+            size: 1,
+            style: Style::FalconOffset,
+            link: Link::Honest,
+        };
+        let page =
+            |url: &str| json_bytes(&falcon_page(&paged, &url::Url::parse(url).expect("url")));
+        assert_eq!(
+            page("https://api.invalid/correlation-rules/queries/rules/v1?limit=2&offset=3"),
+            serde_json::json!({
+                "resources": ["item-003", "item-004"],
+                "meta": {"pagination": {"total": 5}},
+            })
+        );
+        assert_eq!(
+            page("https://api.invalid/correlation-rules/queries/rules/v1?limit=2&offset=9"),
+            serde_json::json!({"resources": [], "meta": {"pagination": {"total": 5}}})
+        );
+        assert_eq!(
+            page("https://api.invalid/correlation-rules/entities/rules/v1?ids=item-001&ids=gone"),
+            serde_json::json!({"resources": [{"rule_id": "item-001", "description": "item-001"}]})
+        );
     }
 
     #[test]
