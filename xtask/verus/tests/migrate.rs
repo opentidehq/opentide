@@ -1458,6 +1458,19 @@ fn an_associated_const_with_a_default_stays() {
 }
 
 #[test]
+fn an_associated_const_with_no_value_keeps_its_impl() {
+    // The parser reads it as verbatim tokens, not as a const: `assoc_const`
+    // relies on every const it sees having a value or an `ensures`.
+    let migrated = run("struct K {\n    n: u8,\n}\n\nimpl K {\n    const X: u8;\n}\n");
+    assert!(
+        !migrated.text.contains("#[verus_verify]\nimpl K"),
+        "{}",
+        migrated.text
+    );
+    assert!(!migrated.findings.is_empty(), "{}", migrated.text);
+}
+
+#[test]
 fn a_spec_const_in_an_impl_keeps_the_impl() {
     // A spec const is ghost code: its impl stays, and says why.
     for item in ["spec const S: u8 = 1;", "pub open spec const S: u8 = 1;"] {
