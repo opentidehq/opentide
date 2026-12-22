@@ -1,0 +1,1 @@
+- **HarfangLab: deploy refuses a Sigma rule name over 100 characters** ([#4370](https://github.com/opentidehq/opentide/issues/4370)). `opentide deploy` and `--dry-run` now fail such a rule with `harfanglab_sigma_name`, as `opentide validate` already did, and send nothing for it. The tenant answered such a name with an HTTP 500 page.

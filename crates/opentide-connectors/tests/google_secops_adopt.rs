@@ -949,11 +949,14 @@ fn a_deleted_rule_the_instance_lost_with_one_marked_deletes_that_one() {
         .await
         .unwrap();
         assert_eq!(done.remote_id, None);
-        // The marked rule found and deleted: the recorded rule's `rule_gone`
-        // is dropped, since the deletion deleted something (the seam's
-        // `after`), so the outcome is not reported gone.
-        assert_eq!(events(&done), [named("google_secops_rule_adopted", HELD)]);
-        assert!(!done.gone());
+        // The recorded rule gone, then the marked rule found and deleted.
+        assert_eq!(
+            events(&done),
+            [
+                named("rule_gone", ID),
+                named("google_secops_rule_adopted", HELD)
+            ]
+        );
         assert_eq!(
             calls(&api).await,
             [

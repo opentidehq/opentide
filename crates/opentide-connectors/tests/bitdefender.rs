@@ -1624,6 +1624,57 @@ fn a_rule_created_in_the_run_is_found_by_its_marker_until_the_next_run() {
     );
 }
 
+/// A rule the run deleted leaves the run's listing (#4323): create X,
+/// delete it by its id (as the SDK does, no UUID named), then adopt X again.
+/// The adoption creates it again; it never addresses the deleted id.
+#[test]
+fn a_rule_deleted_in_the_run_is_not_found_by_its_marker_after() {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    let run = Run::new();
+    let platform = bitdefender::Bitdefender::default();
+    run.send(&platform, &adoption(Operation::Create)).unwrap();
+    run.send(&platform, &DeployRequest::delete(FIRST_ID))
+        .unwrap();
+    let again = run.send(&platform, &adoption(Operation::Create)).unwrap();
+    assert_ne!(again.remote_id.as_deref(), Some(FIRST_ID));
+    assert_eq!(
+        run.methods(),
+        [
+            "getCustomRulesList",
+            "createCustomRule",
+            "deleteCustomRule",
+            "createCustomRule"
+        ]
+    );
+}
+
+/// A rule the run finds gone leaves the run's listing too (#4323): create
+/// X, the console loses it, a delete of it by its id finds it gone, then
+/// adopt X again. The adoption creates it again; it never addresses the gone
+/// id.
+#[test]
+fn a_rule_found_gone_in_the_run_is_not_found_by_its_marker_after() {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    let run = Run::new();
+    let platform = bitdefender::Bitdefender::default();
+    run.send(&platform, &adoption(Operation::Create)).unwrap();
+    run.state().rules.remove(FIRST_ID);
+    let gone = run
+        .send(&platform, &DeployRequest::delete(FIRST_ID))
+        .unwrap();
+    assert!(gone.gone());
+    run.send(&platform, &adoption(Operation::Create)).unwrap();
+    assert_eq!(
+        run.methods(),
+        [
+            "getCustomRulesList",
+            "createCustomRule",
+            "deleteCustomRule",
+            "createCustomRule"
+        ]
+    );
+}
+
 /// An adoption whose rule id is not a UUID names no marker: it fails the
 /// lookup and writes nothing, never a create.
 #[test]
