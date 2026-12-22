@@ -1137,6 +1137,7 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     sets: &[],
     trim_end: false,
     final_newlines: &[],
+    left_out_held: true,
     // ARM ids and the people behind `systemData` are the server's, never
     // compared; the tenant's own identifiers are masked from every printed
     // value (`crate::drift::mask`).

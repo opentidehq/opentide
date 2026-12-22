@@ -983,8 +983,9 @@ fn a_field_the_tenant_did_not_keep_is_unverified_and_named() {
             .map(|difference| difference.get("path").and_then(Json::as_str).unwrap())
             .collect();
         assert_eq!(paths, [path.as_str()], "{name}: {row:?}");
-        // The whole window was used: the platform's answer never changed.
-        assert_eq!(waits, [1, 2, 4, 8, 15].map(Duration::from_secs), "{name}");
+        // The platform's answer never changed: the rejection settled at its second read, and
+        // the rest of the window was not waited out (#4208).
+        assert_eq!(waits, [Duration::from_secs(1)], "{name}");
         // A warning, not a failure.
         assert_eq!(sent.result.exit, ExitCode::Success, "{name}");
         assert!(

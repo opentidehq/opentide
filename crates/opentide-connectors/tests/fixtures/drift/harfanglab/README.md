@@ -37,7 +37,7 @@ A case below reads `changed` or `in_sync` on an assumption the spec states; it i
   (`sigma_content_with_a_trailing_space` stays `drifted`), and a Sigma `enabled` held as text
   (`sigma_enabled_held_as_text`): compared as held.
 - Whether the tenant strips the final newline of a YARA `content` too: both kinds are compared without it.
-- A YARA `source_id` the tenant sets when the body sends `null` (`yara_source_id_set_on_the_tenant`).
+- A `source_id` the tenant holds when the body leaves it out (`sigma_source_id_added_on_the_tenant`) or sends `null` (`yara_source_id_set_on_the_tenant`): `in_sync`, since a member the body does not set is never a difference.
 - That a YaraFile answer carries `block_on_agent` and `quarantine_on_agent` under those names.
 
 The in-sync cases (`*_as_the_tenant_answers`, `*_held_null`, `yara_id_is_the_address_not_a_member`,

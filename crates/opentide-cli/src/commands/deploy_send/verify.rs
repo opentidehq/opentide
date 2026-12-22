@@ -614,7 +614,16 @@ fn pass(tenants: &mut Tenants<'_>, rows: &mut [Row], only: Option<&HashSet<usize
                     row.rejected = None;
                     row.verdict = Some(Verdict::Verified);
                 }
-                "drifted" | "missing" | "lingering" => row.rejected = Some(finding),
+                "drifted" | "missing" | "lingering" => {
+                    if settled(row.rejected.as_ref(), &finding) {
+                        // The tenant holds what it held at the last read: it
+                        // will not converge, so the window is not waited out.
+                        row.rejected = None;
+                        row.verdict = Some(unverified(&finding));
+                    } else {
+                        row.rejected = Some(finding);
+                    }
+                }
                 "not_deployed" => {
                     row.rejected = None;
                     row.verdict = Some(Verdict::Unreadable(
@@ -634,6 +643,21 @@ fn pass(tenants: &mut Tenants<'_>, rows: &mut [Row], only: Option<&HashSet<usize
             }
         }
     }
+}
+
+/// Whether a rejected read has settled (#4208): the tenant holds the rule, with
+/// the same body and the same differences as at the read before. Such a
+/// rejection is final at once; one the tenant may still be applying (a rule
+/// `missing`, one that differs from the last read, or one whose read gives no
+/// body to compare) is read again.
+fn settled(previous: Option<&drift::Finding>, finding: &drift::Finding) -> bool {
+    finding.state == "drifted"
+        && previous.is_some_and(|previous| {
+            previous.state == "drifted"
+                && previous.held.is_some()
+                && previous.held == finding.held
+                && previous.differences == finding.differences
+        })
 }
 
 /// Whether *row*, at *position*, is read by a pass: it has no verdict yet, an

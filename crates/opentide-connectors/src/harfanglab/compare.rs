@@ -11,7 +11,8 @@
 //!   member the profile compares agrees (`agree`) once normalised; a member
 //!   missing and a member `null` are the same (`member`);
 //! - a member outside the profile never causes a difference
-//!   (`theorem_outside_the_profile`);
+//!   (`theorem_outside_the_profile`), nor does one the body leaves out, whatever
+//!   the tenant holds there (`theorem_left_out`): a deploy does not set it;
 //! - a rule is unchanged against itself, whenever each member compared is a
 //!   value the profile can compare (`theorem_reflexive`);
 //! - only final newlines are ignored, and only for a member the profile marks:
@@ -44,9 +45,10 @@ pub struct Compared {
 
 /// Whether *held* (what the tenant answers) and *expected* (what the deploy
 /// writes) agree on every member *profile* compares: both are objects, and each
-/// compared member, `null` when missing, is the same `null`, boolean, whole
-/// number (by its value, whichever variant holds it) or text (without its final
-/// newlines when the profile says so). Any other value is a difference. Pure:
+/// compared member the body sends is held as the same boolean, whole number (by
+/// its value, whichever variant holds it) or text (without its final newlines
+/// when the profile says so). A member the body leaves out, or sends `null`, is
+/// no difference whatever is held. Any other value is a difference. Pure:
 /// nothing is sent.
 #[verus_spec(r => ensures r == unchanged_spec(profile@, *held, *expected))]
 pub fn unchanged(profile: &[Compared], held: &Json, expected: &Json) -> bool {
@@ -116,8 +118,13 @@ pub fn unchanged(profile: &[Compared], held: &Json, expected: &Json) -> bool {
 fn agree_values(final_newlines: bool, held: Option<&Json>, expected: Option<&Json>) -> bool {
     let held_absent = is_absent(held);
     let expected_absent = is_absent(expected);
-    if held_absent || expected_absent {
-        return held_absent && expected_absent;
+    if expected_absent {
+        // A member the body leaves out is not the deploy's to set: whatever
+        // the tenant holds there is no difference.
+        return true;
+    }
+    if held_absent {
+        return false;
     }
     match (expected, held) {
         (Some(Json::Bool(expected)), Some(Json::Bool(held))) => *expected == *held,
@@ -356,12 +363,14 @@ pub open spec fn same_text_spec(final_newlines: bool, a: Seq<char>, b: Seq<char>
     }
 }
 
-/// A member held and the member expected agree: both `null`, the same boolean,
-/// the same text (`same_text_spec`), or the same whole number. Anything else
-/// (a fraction, a list, an object, two kinds of value) is a difference.
+/// A member held and the member expected agree: the body leaves it out (or
+/// sends `null`), whatever is held; or the same boolean, the same text
+/// (`same_text_spec`), or the same whole number. Anything else (a member sent
+/// and not held, a fraction, a list, an object, two kinds of value) is a
+/// difference.
 pub open spec fn agree(final_newlines: bool, held: Json, expected: Json) -> bool {
     match (expected, held) {
-        (Json::Null, Json::Null) => true,
+        (Json::Null, _) => true,
         (Json::Bool(e), Json::Bool(h)) => e == h,
         (Json::Str(e), Json::Str(h)) => same_text_spec(final_newlines, e@, h@),
         _ => whole(expected) is Some && whole(expected) == whole(held),
@@ -583,6 +592,14 @@ pub proof fn theorem_only_final_newlines(final_newlines: bool, a: String, b: Str
     if without_final_newlines(a@) != without_final_newlines(b@) {
         assert(a@ != b@);
     }
+}
+
+/// A member the body leaves out never causes a difference, whatever the
+/// tenant holds there (a stale override, a default): a deploy does not set it.
+pub proof fn theorem_left_out(final_newlines: bool, held: Json)
+    ensures
+        agree(final_newlines, held, Json::Null),
+{
 }
 
 } // verus!

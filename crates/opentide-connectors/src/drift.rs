@@ -164,6 +164,11 @@ pub struct Profile {
     /// without them): compared without them, and only them. A path is a
     /// pattern ([`path::matches_text`]).
     pub final_newlines: &'static [&'static str],
+    /// Whether an owned member a deploy leaves out must hold its default on
+    /// the tenant (`true`, Datadog: a member left out is reset), or is the
+    /// tenant's to keep (`false`, HarfangLab: a deploy that leaves a member out
+    /// does not set it, #4208).
+    pub left_out_held: bool,
     /// Paths whose values a report never prints (a webhook URL, a token, a
     /// notification handle): a difference there says only that the value
     /// changed. A path is a pattern ([`path::covers`]): `[]` for any list index,
@@ -198,6 +203,7 @@ impl Default for Profile {
             sets: &[],
             trim_end: false,
             final_newlines: &[],
+            left_out_held: true,
             secrets: &[],
         }
     }
@@ -455,7 +461,10 @@ pub fn diff(expected: &Json, observed: &Json, profile: &Profile) -> Vec<Differen
     match (expected.as_object(), observed.as_object()) {
         (Some(ours), Some(theirs)) => {
             let owned = |key: &str| profile.owned.is_none_or(|owned| owned.contains(&key));
-            for (key, value) in ours.iter().filter(|(key, _)| owned(key)) {
+            // Where a deploy does not set what it leaves out, a member it
+            // sends `null` is left out too.
+            let sent = |value: &Json| profile.left_out_held || !value.is_null();
+            for (key, value) in ours.iter().filter(|(key, value)| owned(key) && sent(value)) {
                 member(
                     profile,
                     &below_key(&[], key),
@@ -464,7 +473,7 @@ pub fn diff(expected: &Json, observed: &Json, profile: &Profile) -> Vec<Differen
                     &mut found,
                 );
             }
-            if let Some(owned) = profile.owned {
+            if let Some(owned) = profile.owned.filter(|_| profile.left_out_held) {
                 // An owned member the deploy leaves out must hold its
                 // default on the tenant.
                 for key in owned.iter().filter(|key| !ours.contains_key(**key)) {

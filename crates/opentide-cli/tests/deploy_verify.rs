@@ -39,6 +39,8 @@ const C: &str = "00000000-0000-4000-8099-000000000003";
 enum Answer {
     InSync,
     Drifted(Vec<Difference>),
+    /// Drifted, with the body the tenant holds.
+    DriftedHolding(Vec<Difference>, &'static str),
     Missing,
     Lingering,
     Fail(AuditError),
@@ -146,6 +148,10 @@ impl Auditor for Stand {
             Answer::InSync => Ok(Audit::without_held(AuditState::InSync, Vec::new())),
             Answer::Drifted(differences) => {
                 Ok(Audit::without_held(AuditState::Drifted, differences))
+            }
+            Answer::DriftedHolding(differences, held) => {
+                Ok(Audit::without_held(AuditState::Drifted, differences)
+                    .with_held(opentide_compile::Json::parse(held).unwrap()))
             }
             Answer::Missing => Ok(Audit::without_held(AuditState::Missing, Vec::new())),
             Answer::Lingering => Ok(Audit::without_held(AuditState::Lingering, Vec::new())),
@@ -624,6 +630,62 @@ fn a_rule_the_tenant_comes_to_hold_within_the_window_is_verified() {
     assert_eq!(stand.reads_of(B), 3);
     assert_eq!(stand.reads_of(A), 1);
     assert_eq!(stand.writes.lock().unwrap().len(), 3);
+}
+
+/// A rejected rule the tenant holds the same, with the same differences, at two reads in a row
+/// has settled (#4208): it is unverified at once, the window not waited out; a held body that
+/// changes between reads is read again.
+#[test]
+fn a_rejection_that_reads_the_same_twice_is_final_without_the_window() {
+    let ws = splunk_three();
+    let same = Answer::DriftedHolding(
+        vec![difference("query", "index=main", "index=other")],
+        r#"{"query":"index=other"}"#,
+    );
+    let moving = |observed: &'static str, held: &'static str| {
+        Answer::DriftedHolding(vec![difference("query", "index=main", observed)], held)
+    };
+    let (registry, stand) = registry(
+        Stand::new("splunk", true)
+            .answering(B, vec![same.clone(), same])
+            .answering(
+                C,
+                vec![
+                    moving("index=a", r#"{"query":"index=a"}"#),
+                    moving("index=b", r#"{"query":"index=b"}"#),
+                    Answer::InSync,
+                ],
+            ),
+    );
+    let (pace, waited) = recording();
+    let (sent, text) = deploy(
+        ws.path(),
+        &Args {
+            pace,
+            ..args("splunk")
+        },
+        &registry,
+    );
+    let rows = rows(&sent);
+    assert_eq!(
+        row(&rows, "Second")
+            .get("verification")
+            .and_then(Json::as_str),
+        Some("unverified"),
+        "{text}"
+    );
+    assert_eq!(row(&rows, "Third").get("verified"), Some(&Json::Bool(true)));
+    // B settles at its second read; C, still changing, is read a third time; nothing waits
+    // past the second wait.
+    assert_eq!(stand.reads_of(B), 2);
+    assert_eq!(stand.reads_of(C), 3);
+    let seconds: Vec<u64> = waited
+        .lock()
+        .unwrap()
+        .iter()
+        .map(Duration::as_secs)
+        .collect();
+    assert_eq!(seconds, [1, 2], "{text}");
 }
 
 #[test]

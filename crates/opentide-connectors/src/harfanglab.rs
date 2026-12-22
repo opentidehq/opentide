@@ -264,6 +264,7 @@ const fn drift_profile(
         sets: &[],
         trim_end: false,
         final_newlines: &["content"],
+        left_out_held: false,
         secrets: &[],
     }
 }
@@ -1094,26 +1095,50 @@ mod tests {
         ] {
             assert!(!sigma(&held_with(key, None), &json(SENT)), "{key}");
         }
-        // A YARA file of a tenant with no `source_id` sends `null`.
+        // A member sent `null` says nothing: whatever is held there is no difference.
         let sent = sent_with("source_id", Some(Json::Null));
         assert!(sigma(&held_with("source_id", None), &sent));
         assert!(sigma(&held_with("source_id", Some(Json::Null)), &sent));
-        assert!(!sigma(&json(HELD), &sent));
+        assert!(sigma(&json(HELD), &sent));
+        assert!(crate::drift::diff(&sent, &json(HELD), drift(Kind::Sigma)).is_empty());
     }
 
-    /// A member a deploy can write but this body leaves out (a body with no `source_id`, as a
-    /// Sigma rule of a tenant that sets none) is a difference while the tenant holds a value.
+    /// A member the body leaves out (an override the author did not set) is not the deploy's
+    /// to set, so whatever the tenant holds there (a stale override, a default) is never a
+    /// difference; a member the body sends is compared.
     #[test]
-    fn a_written_member_the_body_leaves_out_is_a_change_while_held() {
-        let sent = sent_with("source_id", None);
-        assert!(!sigma(&json(HELD), &sent));
-        assert!(sigma(&held_with("source_id", None), &sent));
-        assert!(sigma(&held_with("source_id", Some(Json::Null)), &sent));
-        // Every member the body can leave out is looked at, not only the first.
-        for key in ["quarantine_on_agent", "rule_level_override", "name"] {
+    fn a_member_the_body_leaves_out_is_never_a_difference() {
+        for key in [
+            "source_id",
+            "quarantine_on_agent",
+            "rule_confidence_override",
+            "rule_level_override",
+            "name",
+        ] {
             let sent = sent_with(key, None);
-            assert!(!sigma(&json(HELD), &sent), "{key}");
+            assert!(sigma(&json(HELD), &sent), "{key}");
             assert!(sigma(&held_with(key, None), &sent), "{key}");
+            assert!(
+                sigma(&held_with(key, Some(Json::Str("stale".into()))), &sent),
+                "{key}"
+            );
+            // Sent, it is compared.
+            assert!(
+                !sigma(
+                    &held_with(key, Some(Json::Str("stale".into()))),
+                    &json(SENT)
+                ),
+                "{key}"
+            );
+            assert!(
+                crate::drift::diff(
+                    &sent,
+                    &held_with(key, Some(Json::Str("stale".into()))),
+                    drift(Kind::Sigma)
+                )
+                .is_empty(),
+                "{key}"
+            );
         }
     }
 
@@ -1160,9 +1185,7 @@ mod tests {
             (r#"{"a":1}"#, r#"{"a":true}"#),
             (r#"{"a":true}"#, r#"{"a":false}"#),
             (r#"{"a":"x"}"#, r#"{"a":"X"}"#),
-            (r#"{"a":"x"}"#, r#"{"a":null}"#),
             (r#"{"a":null}"#, r#"{"a":"x"}"#),
-            (r#"{"a":0}"#, "{}"),
             ("{}", r#"{"a":false}"#),
             // Uncertain is changed: no profile member holds one, so none is compared.
             (r#"{"a":73.0}"#, r#"{"a":73}"#),
@@ -1172,8 +1195,11 @@ mod tests {
         ] {
             assert!(!same(held, expected), "{held} {expected}");
         }
-        // A member outside the profile is never compared.
+        // A member outside the profile is never compared, nor one the body leaves out or sends
+        // `null`, whatever is held there.
         assert!(same(r#"{"b":1}"#, r#"{"b":2}"#));
+        assert!(same(r#"{"a":0}"#, "{}"));
+        assert!(same(r#"{"a":"x"}"#, r#"{"a":null}"#));
     }
 
     /// The tenant answers a `content` without the newlines that end it (#4208): they are not a
@@ -1236,8 +1262,11 @@ mod tests {
                 unchanged(Kind::Yara, &held_with("enabled", enabled.clone()), &sent),
                 "{enabled:?}"
             );
+        }
+        // A Sigma rule compares `enabled` when the body sends it.
+        for enabled in [Some(Json::Bool(false)), None, Some("x".into())] {
             assert!(
-                !sigma(&held_with("enabled", enabled.clone()), &sent) || enabled.is_none(),
+                !sigma(&held_with("enabled", enabled.clone()), &json(SENT)),
                 "{enabled:?}"
             );
         }
@@ -1375,18 +1404,20 @@ mod tests {
         }
     }
 
-    /// A member the body leaves out that the tenant holds as `false` is a difference
-    /// ([`unchanged`] rejects it), so the profile must explain it: `false_is_empty` is off.
+    /// A member the body leaves out that the tenant holds, even as `false`, is no difference
+    /// ([`unchanged`] accepts it), and the profile explains nothing there.
     #[test]
-    fn a_false_held_for_a_member_the_body_leaves_out_is_explained() {
+    fn a_false_held_for_a_member_the_body_leaves_out_is_no_difference() {
         let expected = json(r#"{"name":"R"}"#);
         let held = json(r#"{"name":"R","enabled":false,"hits":0,"source_id":null}"#);
+        assert!(sigma(&held, &expected));
+        assert!(crate::drift::diff(&expected, &held, drift(Kind::Sigma)).is_empty());
+        // Sent and held `false`, it is compared and explained.
+        let expected = json(r#"{"name":"R","enabled":true}"#);
         assert!(!sigma(&held, &expected));
         let found = crate::drift::diff(&expected, &held, drift(Kind::Sigma));
         let paths: Vec<&str> = found.iter().map(|found| found.path.as_str()).collect();
-        // `hits` is the tenant's, and a `null` is a member left out.
         assert_eq!(paths, ["enabled"]);
-        assert_eq!(found[0].kind, crate::drift::Kind::Added);
     }
 
     fn pairs(words: &[(&str, &str)]) -> Vec<(String, String)> {
