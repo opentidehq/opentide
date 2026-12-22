@@ -111,7 +111,8 @@ pub struct FalcoRule {
     pub priority: String,
     /// The event source.
     pub source: String,
-    /// The block's tags, then ATT&CK, maturity and tenant tags, each once;
+    /// The block's tags, then ATT&CK, maturity and tenant tags, each once, and
+    /// the marker tag ([`marker_tag`]) last (none on a tuning);
     /// empty when the block appends to another rule.
     pub tags: Vec<String>,
     /// The block's `minimum_engine_version`, sent as `minimumEngineVersion`.
@@ -557,6 +558,11 @@ fn compile_config(
     tags.extend(attack_tags(cx, &rule_techniques(cx, rule)));
     tags.push(maturity_tag(strategy).to_owned());
     tags.extend(tenant_tags.iter().cloned());
+    // The marker is last, so no block or tenant tag can move it; it is
+    // written even when the block sets `tags` (sysdig-1.1, Tags).
+    let marker = marker_tag(&rule.uuid);
+    tags.retain(|tag| *tag != marker);
+    tags.push(marker);
     let mut unique: Vec<String> = Vec::with_capacity(tags.len());
     for tag in tags {
         if !unique.contains(&tag) {
@@ -580,6 +586,15 @@ fn compile_config(
         tags: unique,
         minimum_engine_version,
     })
+}
+
+/// The prefix of the marker tag a rule carries (`opentide_uuid:<uuid>`).
+pub const MARKER_PREFIX: &str = "opentide_uuid:";
+
+/// The marker tag of the rule *uuid*: `opentide_uuid:` and the lowercase
+/// canonical uuid (sysdig-1.1, Pull-request staging). A tuning carries none.
+pub fn marker_tag(uuid: &str) -> String {
+    format!("{MARKER_PREFIX}{}", uuid.to_ascii_lowercase())
 }
 
 /// The rule's Sysdig block, or the error naming the rule (`block_of`).

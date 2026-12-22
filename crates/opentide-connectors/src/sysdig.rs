@@ -76,8 +76,8 @@ pub use definitions::{
 pub use opentide_workspace::sysdig_falco::identifiers;
 
 pub use preflight::{
-    Finding, POLICY_DISABLED, POLICY_MANAGED, POLICY_MISSING, POLICY_RENAMED, POLICY_TYPE_MISMATCH,
-    RULE_NAME_TAKEN, SetupPolicy, audit,
+    Finding, NameLookup, POLICY_DISABLED, POLICY_MANAGED, POLICY_MISSING, POLICY_RENAMED,
+    POLICY_TYPE_MISMATCH, RULE_NAME_TAKEN, SetupPolicy, audit,
 };
 
 /// The platform's identifier.
@@ -359,9 +359,30 @@ pub struct PolicyIndex {
     /// The policies a read-back read by id (`GET /api/v2/policies/{id}`),
     /// once a tenant run: `None` for one the tenant answered `404` for.
     read: Mutex<std::collections::BTreeMap<String, Option<Object>>>,
+    /// The answers of the rule-name lookups (`GET
+    /// /api/secure/rules/groups?name=`) that were lists of rules, by name,
+    /// once a tenant run; a failed lookup is not kept.
+    lookups: Mutex<std::collections::BTreeMap<String, Arc<Json>>>,
 }
 
 impl PolicyIndex {
+    /// The answer kept for the rule-name lookup of *name*, if any.
+    fn looked_up(&self, name: &str) -> Option<Arc<Json>> {
+        let lookups = self.lookups.lock().unwrap_or_else(PoisonError::into_inner);
+        lookups.get(name).cloned()
+    }
+
+    /// Keeps *answer* as the lookup of *name*, unless another rule kept one
+    /// first; the answer kept.
+    fn keep_lookup(&self, name: &str, answer: Json) -> Arc<Json> {
+        let mut lookups = self.lookups.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(
+            lookups
+                .entry(name.to_owned())
+                .or_insert_with(|| Arc::new(answer)),
+        )
+    }
+
     fn lock(&self) -> MutexGuard<'_, Option<Arc<Vec<Object>>>> {
         self.listed.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -1672,6 +1693,80 @@ async fn check_name(
     )?)
 }
 
+/// What the tenant holds for the block named *name* ([`NameLookup`]), from
+/// one `GET /api/secure/rules/groups?name=` a run, kept by name in
+/// *client*'s [`PolicyIndex`]. An answer that is not a list of objects that
+/// each have an `id` and a `tags` list is a failure ([`RULE_LOOKUP_FAILED`]),
+/// never "no match", and a failed lookup is not kept.
+async fn rules_by_name(
+    client: &Client<'_>,
+    name: &str,
+    marker: Option<&str>,
+    bound_elsewhere: &std::collections::BTreeSet<String>,
+) -> Result<NameLookup, Failure> {
+    let lookup_failed = |error: ApiError| ApiError {
+        code: RULE_LOOKUP_FAILED,
+        ..error
+    };
+    let answer = match client.policies.looked_up(name) {
+        Some(answer) => answer,
+        None => {
+            let answer = match client.rules_named(name).await {
+                Ok(answer) => answer,
+                Err(Failure::Rule(error)) => return Err(lookup_failed(error).into()),
+                Err(tenant) => return Err(tenant),
+            };
+            if preflight::identified_rules(&answer).is_none() {
+                return Err(lookup_failed(ApiError::request(
+                    None,
+                    format!(
+                        "look up rule name '{name}': the response is not a list of rules, \
+                         each with an id and tags"
+                    ),
+                ))
+                .into());
+            }
+            client.policies.keep_lookup(name, answer)
+        }
+    };
+    let rules = preflight::identified_rules(&answer).unwrap_or_default();
+    Ok(preflight::lookup(&rules, name, marker, bound_elsewhere))
+}
+
+impl Client<'_> {
+    /// What the tenant holds for the block named *name* ([`NameLookup`]):
+    /// the custom rules an adoption may take, and the other custom rules of
+    /// the name that hold it against the block. *marker* is the block's
+    /// marker tag (`opentide_uuid:<uuid>`), `None` for a tuning, which has
+    /// none and is never adopted. *bound_elsewhere* holds the ids bound to
+    /// other rules on this tenant; they are in neither list. *name* is the
+    /// Falco rule name, or a tuning's `append_to_rule`, as
+    /// [`RuleDeploy::name`] holds it.
+    ///
+    /// One request, `GET /api/secure/rules/groups?name=`, per name and
+    /// tenant run: the answer is kept in the run's [`PolicyIndex`], and a
+    /// failed lookup is not. Nothing is written.
+    ///
+    /// # Errors
+    ///
+    /// The tenant's failure (a refused token, an unreachable tenant) is the
+    /// `Err`, as for [`Client::deploy`]; the lookup's own failure (an HTTP
+    /// error, or an answer that is not a list of objects each with an `id`
+    /// and `tags`) is the inner `Err`, coded [`RULE_LOOKUP_FAILED`].
+    pub async fn rules_by_name(
+        &self,
+        name: &str,
+        marker: Option<&str>,
+        bound_elsewhere: &std::collections::BTreeSet<String>,
+    ) -> Result<Result<NameLookup, ApiError>, ConnectorError> {
+        match rules_by_name(self, name, marker, bound_elsewhere).await {
+            Ok(found) => Ok(Ok(found)),
+            Err(Failure::Rule(error)) => Ok(Err(error)),
+            Err(Failure::Tenant(error)) => Err(error),
+        }
+    }
+}
+
 /// The `source` of a compiled rule *body* (`details.source`), else
 /// `syscall`, the source Sysdig stores a rule without.
 fn source_of(body: &[u8]) -> String {
@@ -2782,6 +2877,19 @@ pub const POLICY_UNRECORDED: &str = "sysdig_policy_unrecorded";
 /// A rule to run that names no runtime policy, the block's or the tenant's
 /// (sysdig-1.1, Policy resolution): refused before any write.
 pub const POLICY_REQUIRED: &str = "sysdig_policy_required";
+
+/// The code (a warning) of a rule with no binding that deploy found on the
+/// tenant by its name and adopted instead of creating.
+pub const RULE_ADOPTED: &str = "sysdig_rule_adopted";
+
+/// The code of a rule that adoption found several candidates for on the
+/// tenant: it fails, every id named, nothing written.
+pub const RULE_DUPLICATED: &str = "sysdig_rule_duplicated";
+
+/// The code of a rule-name lookup that failed (an HTTP error, or an answer
+/// that is not a list of objects each with an `id`): the rule fails with
+/// nothing written, never a create.
+pub const RULE_LOOKUP_FAILED: &str = "sysdig_rule_lookup_failed";
 
 /// The code of a create that got no answer, or a `5xx`: Sysdig may have
 /// created the rule, so it is not sent again.

@@ -100,7 +100,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\":\"Sysdig Falco Rule\",\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_incubating\",\"team-blue\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"warning\"}}"
+        "body": "{\"name\":\"Sysdig Falco Rule\",\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_incubating\",\"team-blue\",\"opentide_uuid:00000000-0000-4000-8003-0000005d1a90\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"warning\"}}"
       },
       "response": {
         "status": 201,
@@ -310,7 +310,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"details\":{\"append\":false,\"condition\":{\"components\":[],\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\"},\"output\":\"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository (updated)\",\"priority\":\"warning\",\"ruleType\":\"FALCO\",\"source\":\"syscall\"},\"name\":\"Sysdig Falco Rule\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_incubating\",\"team-blue\"],\"id\":42,\"version\":1}"
+        "body": "{\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"details\":{\"append\":false,\"condition\":{\"components\":[],\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\"},\"output\":\"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository (updated)\",\"priority\":\"warning\",\"ruleType\":\"FALCO\",\"source\":\"syscall\"},\"name\":\"Sysdig Falco Rule\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_incubating\",\"team-blue\",\"opentide_uuid:00000000-0000-4000-8003-0000005d1a90\"],\"id\":42,\"version\":1}"
       },
       "response": {
         "status": 200,
@@ -485,7 +485,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\":\"Sysdig Falco Rule (renamed)\",\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_incubating\",\"team-blue\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig Falco Rule (renamed) | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"warning\"}}"
+        "body": "{\"name\":\"Sysdig Falco Rule (renamed)\",\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_incubating\",\"team-blue\",\"opentide_uuid:00000000-0000-4000-8003-0000005d1a90\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig Falco Rule (renamed) | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"warning\"}}"
       },
       "response": {
         "status": 201,
@@ -831,7 +831,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\":\"Sysdig Falco Rule (renamed)\",\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_sandbox\",\"team-blue\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig Falco Rule (renamed) | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"warning\"},\"id\":43,\"version\":1}"
+        "body": "{\"name\":\"Sysdig Falco Rule (renamed)\",\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_sandbox\",\"team-blue\",\"opentide_uuid:00000000-0000-4000-8003-0000005d1a90\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig Falco Rule (renamed) | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"warning\"},\"id\":43,\"version\":1}"
       },
       "response": {
         "status": 200,
@@ -1142,7 +1142,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\":\"Sysdig Falco Rule\",\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_incubating\",\"team-blue\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"warning\"}}"
+        "body": "{\"name\":\"Sysdig Falco Rule\",\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_incubating\",\"team-blue\",\"opentide_uuid:00000000-0000-4000-8003-0000005d1a90\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"warning\"}}"
       },
       "response": {
         "status": 201,
@@ -1492,7 +1492,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\":\"Rejected rule\",\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_incubating\",\"team-blue\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Rejected rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"warning\"}}"
+        "body": "{\"name\":\"Rejected rule\",\"description\":\"Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.\",\"tags\":[\"container\",\"shell\",\"T1059.004\",\"mitre_execution\",\"maturity_incubating\",\"team-blue\",\"opentide_uuid:00000000-0000-4000-8003-0000005d1a90\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Rejected rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"warning\"}}"
       },
       "response": {
         "status": 400,
