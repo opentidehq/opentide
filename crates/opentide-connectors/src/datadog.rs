@@ -2763,8 +2763,9 @@ impl Deployer for Datadog {
     /// (deployment-state "The ownership check", datadog-1.0 "Retiring a closed
     /// pull request").
     ///
-    /// The id is used exactly as given: one [`is_retirable_rule_id`] refuses
-    /// is [`Retired::Left`], with nothing sent. The rule is read by its id
+    /// The id is used exactly as given: one that is not 1 to 64 of `a`-`z`,
+    /// `0`-`9` and `-`, with no `-` at either end, is [`Retired::Left`], with
+    /// nothing sent. The rule is read by its id
     /// (`GET /api/v2/security_monitoring/rules/{id}`): one read
     /// `isDeleted: true`, or a `404` once the org's listing lacks the id
     /// (a route answers `404` too, #3849), is [`Retired::Gone`], with no
