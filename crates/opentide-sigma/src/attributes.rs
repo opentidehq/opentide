@@ -1088,4 +1088,238 @@ mod tests {
         assert_eq!(typed("off"), []);
         assert_eq!(typed("null"), []);
     }
+
+    #[test]
+    fn a_title_of_256_characters_is_the_longest() {
+        assert_eq!(typed(&format!("title: {}", "é".repeat(256))), []);
+        let long = "é".repeat(257);
+        let source = format!("{RULE}title: {long}\n");
+        assert_eq!(
+            coded(&source, codes::SIGMA_ATTRIBUTE_TYPE),
+            [(
+                "`title` is longer than 256 characters".to_owned(),
+                long.as_str()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_description_of_65535_characters_is_the_longest() {
+        assert_eq!(typed(&format!("description: {}", "é".repeat(65_535))), []);
+        let long = "é".repeat(65_536);
+        let source = format!("{RULE}description: {long}\n");
+        assert_eq!(
+            coded(&source, codes::SIGMA_ATTRIBUTE_TYPE),
+            [(
+                "`description` is longer than 65535 characters".to_owned(),
+                long.as_str()
+            )]
+        );
+    }
+
+    #[test]
+    fn an_id_is_a_uuid() {
+        assert_eq!(
+            typed("id: 929a690e-bef0-4204-a928-ef5e620d6fcz"),
+            one(
+                "`id` must be a UUID, not `929a690e-bef0-4204-a928-ef5e620d6fcz`",
+                "929a690e-bef0-4204-a928-ef5e620d6fcz"
+            )
+        );
+        assert_eq!(typed("id: 929a690e-bef0-4204-a928-ef5e620d6fc0"), []);
+    }
+
+    #[test]
+    fn a_uuid_is_five_hexadecimal_groups_of_8_4_4_4_12() {
+        assert!(super::is_uuid("929a690e-bef0-4204-a928-ef5e620d6fc0"));
+        assert!(super::is_uuid("929A690E-BEF0-4204-A928-EF5E620D6FC0"));
+        // A group of the right length that is not hexadecimal.
+        assert!(!super::is_uuid("929a690g-bef0-4204-a928-ef5e620d6fc0"));
+        // A group too long or too short, and a sixth group.
+        assert!(!super::is_uuid("929a690e0-bef0-4204-a928-ef5e620d6fc0"));
+        assert!(!super::is_uuid("929a690e-bef0-4204-a928-ef5e620d6fc"));
+        assert!(!super::is_uuid("929a690e-bef0-4204-a928-ef5e620d6fc0-00"));
+        assert!(!super::is_uuid("929a690e-bef0-4204-a928"));
+    }
+
+    #[test]
+    fn a_tag_has_text_on_both_sides_of_a_dot() {
+        assert!(super::has_namespace("attack.t1059"));
+        assert!(super::has_namespace("a.b.c"));
+        assert!(!super::has_namespace(".t1059"));
+        assert!(!super::has_namespace("attack."));
+        assert!(!super::has_namespace("ransomware"));
+        assert_eq!(typed("tags: [attack.t1059, cve.2021-1]"), []);
+        assert_eq!(
+            typed("tags: [attack.t1059, ransomware]"),
+            one(
+                "the tag `ransomware` has no namespace (`namespace.name`)",
+                "ransomware"
+            )
+        );
+    }
+
+    #[test]
+    fn a_slash_date_is_four_digits_and_one_or_two_and_one_or_two() {
+        assert!(super::slash_date("2023/1/31"));
+        assert!(super::slash_date("2023/01/31"));
+        // Each part that fails alone, the others and the calendar date holding.
+        for text in [
+            "202/1/31",
+            "20230/1/31",
+            "2023/001/31",
+            "2023/1/031",
+            "2023/+1/31",
+            "2023/2/30",
+            "2023/1/31/1",
+            "2023/1",
+        ] {
+            assert!(!super::slash_date(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_related_type_is_one_of_the_enumeration() {
+        let related = |entry: &str| {
+            typed(&format!(
+                "related:\n  - id: 929a690e-bef0-4204-a928-ef5e620d6fc0\n    {entry}"
+            ))
+        };
+        assert_eq!(related("type: derived"), []);
+        assert_eq!(
+            related("type: cousin"),
+            one(
+                "a related `type` is derived, obsolete, merged, renamed or similar, not `cousin`",
+                "cousin"
+            )
+        );
+        assert_eq!(
+            related("type: [derived]"),
+            one("`related[].type` must be a string, not a list", "[derived]")
+        );
+    }
+
+    #[test]
+    fn logsource_is_a_mapping_of_strings() {
+        let typed = |logsource: &str| {
+            let source = format!(
+                "title: t\nlogsource:{logsource}\ndetection:\n  s:\n    a: b\n  condition: s\n"
+            );
+            coded(&source, codes::SIGMA_ATTRIBUTE_TYPE)
+                .into_iter()
+                .map(|(m, at)| (m, at.to_owned()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            typed(" 5"),
+            one("`logsource` must be a mapping, not an integer", "5")
+        );
+        assert_eq!(
+            typed("\n  product: [windows]"),
+            one(
+                "`logsource.product` must be a string, not a list",
+                "[windows]"
+            )
+        );
+        assert_eq!(typed("\n  product: windows"), []);
+    }
+
+    #[test]
+    fn a_list_attribute_is_never_one_string() {
+        assert_eq!(
+            typed("references: a"),
+            one("`references` must be a list of strings, not a string", "a")
+        );
+    }
+
+    #[test]
+    fn a_top_level_generate_is_a_boolean() {
+        let source = format!("{CORRELATION}  condition:\n    gte: 1\ngenerate: 5\n");
+        assert_eq!(
+            coded(&source, codes::SIGMA_ATTRIBUTE_TYPE),
+            [(
+                "`generate` must be true or false, not an integer".to_owned(),
+                "5"
+            )]
+        );
+    }
+
+    /// The type findings of the correlation `CORRELATION` with `rest` in its mapping.
+    fn correlated(kind: &str, rest: &str) -> Vec<(&'static str, String, String)> {
+        let source = CORRELATION.replace("event_count", kind) + rest;
+        found(&source)
+            .into_iter()
+            .filter(|(c, _, _)| {
+                [codes::SIGMA_ATTRIBUTE_TYPE, codes::SIGMA_MISSING_ATTRIBUTE].contains(c)
+            })
+            .map(|(c, m, at)| (c, m, at.to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn a_timespan_is_a_number_above_zero_and_a_unit() {
+        let timespan = |value: &str| {
+            let source = CORRELATION.replace("5m", value) + "  condition:\n    gte: 1\n";
+            coded(&source, codes::SIGMA_ATTRIBUTE_TYPE)
+                .into_iter()
+                .map(|(m, at)| (m, at.to_owned()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(timespan("1s"), []);
+        assert_eq!(
+            timespan("0m"),
+            one("the correlation `timespan` is above zero: `0m`", "0m")
+        );
+        assert_eq!(
+            timespan("x"),
+            one(
+                "the correlation `timespan` is a number and a unit, such as `15m` (s, m, h, d, w, M or y)",
+                "x"
+            )
+        );
+    }
+
+    #[test]
+    fn a_correlation_condition_counts_its_comparisons_alone() {
+        // `field` and `percentile` are no comparison.
+        assert_eq!(
+            correlated(
+                "value_count",
+                "  condition:\n    gte: 1\n    field: a\n    percentile: 5\n"
+            ),
+            []
+        );
+        assert_eq!(
+            correlated("event_count", "  condition:\n    gte: 1\n    lt: 5\n"),
+            [(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                "the correlation `condition` has exactly one comparison (gt, gte, lt, lte, eq or neq), not 2".to_owned(),
+                "condition".to_owned()
+            )]
+        );
+        assert_eq!(
+            correlated(
+                "event_count",
+                "  condition:\n    gte: 1\n    percentile: x\n"
+            ),
+            [(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                "`percentile` is an integer, not a string".to_owned(),
+                "x".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_value_count_condition_needs_its_field() {
+        assert_eq!(
+            correlated("value_count", "  condition:\n    gte: 1\n"),
+            [(
+                codes::SIGMA_MISSING_ATTRIBUTE,
+                "the correlation `condition` has no `field`, which its type counts".to_owned(),
+                "condition".to_owned()
+            )]
+        );
+        assert_eq!(correlated("event_count", "  condition:\n    gte: 1\n"), []);
+    }
 }
