@@ -914,7 +914,7 @@ async fn gone(
 /// fails the rule. A project, location or instance that does not exist may
 /// answer `NOT_FOUND` too, so the rule is gone only once the instance's rule
 /// list confirms it ([`confirm_gone`], #3849).
-fn rule_not_found(error: &ApiError) -> bool {
+pub(super) fn rule_not_found(error: &ApiError) -> bool {
     error.http_status == 404 && error.status == "NOT_FOUND"
 }
 
@@ -1012,25 +1012,32 @@ async fn archive(
     rule_id: &str,
     outcome: &mut Traced,
 ) -> Result<(), CodedError> {
-    let steps = async {
-        let remote = client.get_deployment(rule_id).await?;
-        if remote.get("archived").is_some_and(Json::is_true) {
-            return Ok(());
-        }
-        let disabled = RunState::disabled();
-        if disabled.differs_from(&remote) {
-            client.update_deployment(rule_id, &disabled).await?;
-        }
-        client.set_archived(rule_id, true).await?;
-        Ok::<(), Failure>(())
-    };
-    if let Err(failure) = steps.await {
+    if let Err(failure) = disable_and_archive(client, rule_id).await {
         let error = api(failure)?;
         if rule_not_found(&error) {
             return confirm_gone(client, rule_id, &error, outcome).await;
         }
         outcome.request_failed(&error);
     }
+    Ok(())
+}
+
+/// The rule *rule_id* disabled (`enabled`, `alerting` false) unless it is,
+/// then archived, unless it is archived already: it stops running.
+///
+/// # Errors
+///
+/// The request that failed, as [`Client::request`].
+pub(super) async fn disable_and_archive(client: &Client<'_>, rule_id: &str) -> Result<(), Failure> {
+    let remote = client.get_deployment(rule_id).await?;
+    if remote.get("archived").is_some_and(Json::is_true) {
+        return Ok(());
+    }
+    let disabled = RunState::disabled();
+    if disabled.differs_from(&remote) {
+        client.update_deployment(rule_id, &disabled).await?;
+    }
+    client.set_archived(rule_id, true).await?;
     Ok(())
 }
 

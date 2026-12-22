@@ -34,8 +34,8 @@ use opentide_schema::objects::platform::google_secops::yaral::SECTION_KEYS;
 use crate::connector::{
     BoxFuture, CREDENTIALS_UNAVAILABLE, CodedError, DeployError, DeployEvent, DeployFailure,
     DeployOutcome, DeployRequest, DeployScope, DeployWarning, Deployer, LiveCheck, LiveValidator,
-    Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner, RULE_UNCHANGED,
-    TenantContext,
+    Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner, RULE_UNCHANGED, Retired,
+    StagedDelete, TenantContext,
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
@@ -608,6 +608,199 @@ impl Deployer for GoogleSecops {
             };
             crate::deploy::adopt::deploy(&CODES, request, find, apply).await
         })
+    }
+
+    /// A pull request's staging copy, deleted once its ownership is checked
+    /// (deployment-state "The ownership check", google-secops-1.0 "Retiring
+    /// the staging copy"). An id that is not a rule id (`ru_` and a
+    /// lower-case UUID) is [`Retired::Left`], with nothing sent. The rule is
+    /// read by its id (`GET rules/<id>`): one whose `meta:` does not hold
+    /// `opentide_uuid = "<uuid>"`, compared exactly, or holds another
+    /// `opentide_uuid` too, is [`Retired::Left`]; a `404` with `NOT_FOUND` is
+    /// [`Retired::Gone`] only once the instance's rule list does not name the
+    /// rule. Then `DELETE rules/<id>`, never with `force`: a `404` with
+    /// `NOT_FOUND` the list confirms is [`Retired::Gone`]; a delete Google
+    /// refuses (any 4xx but 401, 403, 404 and 429) fails the rule, and a rule
+    /// whose marker was checked is first disabled and archived, so it stops
+    /// running. A `displaced` copy
+    /// ([`StagedDelete::displaced`]) is deleted without the read. A copy
+    /// deleted or gone leaves the run's listing, so a later adoption in the
+    /// run never finds it.
+    ///
+    /// # Errors
+    ///
+    /// A read that fails or cannot be read ([`deploy::RULE_LOOKUP_FAILED`]:
+    /// nothing is deleted), a delete Google refuses, or a `NOT_FOUND` the
+    /// list does not confirm, is the rule's failure; refused credentials
+    /// (`401`, `403`) or no answer stop the tenant.
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a StagedDelete,
+    ) -> BoxFuture<'a, Result<Retired, DeployError>> {
+        Box::pin(self.retire(cx, request))
+    }
+}
+
+impl GoogleSecops {
+    /// [`Deployer::retire_staged`].
+    async fn retire(
+        &self,
+        cx: TenantContext<'_>,
+        request: &StagedDelete,
+    ) -> Result<Retired, DeployError> {
+        let tenant = cx.tenant.label.tenant.as_str();
+        // Only the exact id the caller checked is acted on: one that is not
+        // `ru_<lower-case uuid>` as passed (padded, a path) is left, never
+        // normalised.
+        let id = request.id();
+        if deploy::returned_rule_id(Some(&Json::Str(id.to_owned()))).as_deref() != Some(id) {
+            return Ok(Retired::Left(format!(
+                "{id:?} is not a Google SecOps rule id (ru_ and a lower-case UUID)"
+            )));
+        }
+        let failed = |code: &'static str, message: String| {
+            DeployError::rule(
+                DeployFailure::new(code, message)
+                    .with_field("platform", PLATFORM)
+                    .with_field("tenant", tenant),
+            )
+        };
+        let instance = Instance::of(cx.tenant).map_err(tenant_failure)?;
+        let authorizer = self.authorizer(cx.tenant).map_err(tenant_failure)?;
+        let client = Client::new(cx, &authorizer, &instance.endpoint, &instance.resource);
+        let slot = self.marked_slot(&cx.tenant.label);
+        if request.marker_required() {
+            let unread = |reason: String| {
+                failed(
+                    deploy::RULE_LOOKUP_FAILED,
+                    format!(
+                        "Google SecOps rule {id} of tenant {tenant:?} could not be read \
+                         ({reason}); it is left for the next run"
+                    ),
+                )
+            };
+            let rule = match client.get_rule(id).await {
+                Ok(rule) => rule,
+                Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
+                Err(Failure::Api(error)) if deploy::rule_not_found(&error) => {
+                    return match listed(&client, id).await? {
+                        Ok(false) => {
+                            deploy::forget(&slot, id).await;
+                            Ok(Retired::Gone)
+                        }
+                        Ok(true) => Err(unread(format!(
+                            "{}; the instance still lists the rule",
+                            error.short()
+                        ))),
+                        Err(shown) => Err(unread(format!("{}; {shown}", error.short()))),
+                    };
+                }
+                Err(Failure::Api(error)) => return Err(unread(error.short())),
+            };
+            // An answer with no rule text (an empty body, `{}`, a list) is
+            // unreadable, not unmarked: the binding is kept for the next run.
+            let Some(text) = rule.get("text").and_then(Json::as_str) else {
+                return Err(unread("the answer holds no rule text".to_owned()));
+            };
+            let markers = client::meta_uuids(text);
+            if markers.is_empty() || markers.iter().any(|uuid| uuid != request.uuid()) {
+                return Ok(Retired::Left(format!(
+                    "Google SecOps rule {id} does not carry the marker opentide_uuid = \"{}\" \
+                     alone",
+                    request.uuid()
+                )));
+            }
+        }
+        let retired = delete_staged(&client, id, tenant, request.marker_required()).await?;
+        deploy::forget(&slot, id).await;
+        Ok(retired)
+    }
+}
+
+/// `DELETE rules/<id>`, never with `force`, for a staging retire: a `404`
+/// with `NOT_FOUND` the instance's rule list confirms is [`Retired::Gone`];
+/// a delete Google refuses (any 4xx but 401, 403, 404 and 429) fails the
+/// rule. Only a rule whose marker was *checked* is then disabled and archived
+/// ([`deploy::disable_and_archive`]): a `displaced` copy, deleted without
+/// the read, is never written to but by the delete.
+///
+/// # Errors
+///
+/// The rule's failure for a refused delete or a `NOT_FOUND` the list does
+/// not confirm; the tenant's for refused credentials or no answer.
+async fn delete_staged(
+    client: &Client<'_>,
+    id: &str,
+    tenant: &str,
+    checked: bool,
+) -> Result<Retired, DeployError> {
+    let failed = |message: String| {
+        DeployError::rule(
+            DeployFailure::new(crate::tenant_codes::GOOGLE_SECOPS.request_failed, message)
+                .with_field("platform", PLATFORM)
+                .with_field("tenant", tenant),
+        )
+    };
+    Ok(match client.delete(id).await {
+        Ok(_) => Retired::Deleted,
+        Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
+        Err(Failure::Api(error)) if deploy::rule_not_found(&error) => {
+            match listed(client, id).await? {
+                Ok(false) => Retired::Gone,
+                Ok(true) => {
+                    return Err(failed(format!(
+                        "{}; the instance still lists the rule",
+                        error.short()
+                    )));
+                }
+                Err(shown) => {
+                    return Err(failed(format!("{}; {shown}", error.short())));
+                }
+            }
+        }
+        Err(Failure::Api(error)) if error.refused_delete() && !checked => {
+            return Err(failed(format!(
+                "Google refused to delete rule {id} (HTTP {} {}: {}); it is left as it is, and \
+                 its binding is kept",
+                error.http_status, error.status, error.message
+            )));
+        }
+        Err(Failure::Api(error)) if error.refused_delete() => {
+            let archived = match deploy::disable_and_archive(client, id).await {
+                Ok(()) => "it is disabled and archived instead".to_owned(),
+                Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
+                Err(Failure::Api(archive)) => {
+                    format!(
+                        "disabling and archiving it failed too ({})",
+                        archive.short()
+                    )
+                }
+            };
+            return Err(failed(format!(
+                "Google refused to delete rule {id} (HTTP {} {}: {}); {archived}, and its \
+                 binding is kept",
+                error.http_status, error.status, error.message
+            )));
+        }
+        Err(Failure::Api(error)) => return Err(failed(error.short())),
+    })
+}
+
+/// Whether the instance's rule list names the rule *id*
+/// ([`Client::rule_listed`]): `Ok(Err)` says why the list could not tell.
+///
+/// # Errors
+///
+/// The tenant's failure, as a deploy has it.
+async fn listed(client: &Client<'_>, id: &str) -> Result<Result<bool, String>, DeployError> {
+    match client.rule_listed(id).await {
+        Ok(listed) => Ok(Ok(listed)),
+        Err(Failure::Tenant(error)) => Err(tenant_failure(error)),
+        Err(Failure::Api(error)) => Ok(Err(format!(
+            "listing the instance's rules to confirm it gone failed ({})",
+            error.short()
+        ))),
     }
 }
 
