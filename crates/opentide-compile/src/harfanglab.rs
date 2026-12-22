@@ -8,7 +8,7 @@
 
 use opentide_schema::objects::checks;
 use opentide_schema::objects::platform::harfanglab::{
-    HarfangLabConfig, HarfangLabSigma, HarfangLabYara, SelectionItem, SelectionValue,
+    HarfangLabConfig, HarfangLabSigma, HarfangLabYara, SelectionItem, SelectionValue, group_issues,
 };
 use std::collections::HashMap;
 
@@ -299,15 +299,72 @@ fn sigma(
     Ok(crate::sentinel_one::without_nulls(Json::Object(body)))
 }
 
+/// A block whose selections deploy cannot write as the author meant, refused before it is sent:
+/// a selection named `condition`, which the condition's own key would overwrite, and the
+/// model's group findings ([`group_issues`]): a name whose entries disagree on having a `group`
+/// would turn an AND of its fields into an OR, and an empty `group` names no map. The model
+/// reports both on a file; this holds a block that reaches deploy without that check.
+fn refuse_selection_names(sigma: &HarfangLabSigma) -> Result<(), CompileError> {
+    let at = |index: usize, key: &str| {
+        let index = index.to_string();
+        [
+            "configurations",
+            "harfanglab",
+            "sigma",
+            "selections",
+            index.as_str(),
+            key,
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    };
+    if let Some(index) = sigma
+        .selections
+        .iter()
+        .position(|selection| selection.name == "condition")
+    {
+        let mut error = CompileError::new(
+            CompileCode::InvalidValue,
+            format!(
+                "selections[{index}] is named `condition`, the key of the detection's condition, \
+                 which would overwrite it"
+            ),
+            Some("rename the selection, and its use in the condition"),
+        );
+        error.field = at(index, "name");
+        return Err(error);
+    }
+    if let Some(issue) = group_issues(&sigma.selections).into_iter().next() {
+        let key = if sigma.selections[issue.index].group.is_some() {
+            "group"
+        } else {
+            "name"
+        };
+        let mut error = CompileError::new(
+            CompileCode::InvalidValue,
+            format!(
+                "selections[{}]: {} ({})",
+                issue.index, issue.message, issue.code
+            ),
+            Some("run `opentide validate`, which reports it on the block"),
+        );
+        error.field = at(issue.index, key);
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// The block's selections as the Sigma `detection` deploy writes, without its `condition`
 /// (harfanglab-1.0 1.14, #4204): the entries of one `name` are one map, or, when they carry a
 /// `group`, a list of maps, one per group in the order each first appears; the group names are
 /// not written. Each map holds its entries' `field|modifier|…` keys in order.
 ///
-/// [`sigma_groups::group_selections`] gives each entry its map and is proved to put every entry
-/// in exactly one; this writes each map's entries in order (trusted, `docs/internal/proofs.md`).
+/// [`sigma_groups::group_selections`] is proved to put every entry in exactly one class (one
+/// map), in order of first appearance; writing the maps from the classes, here, is trusted and
+/// held by tests (`docs/internal/proofs.md`).
 /// One key twice in one map is refused: a map holds it once, so deploy would drop a test.
 fn detection(sigma: &HarfangLabSigma) -> Result<Object, CompileError> {
+    refuse_selection_names(sigma)?;
     let entries: Vec<sigma_groups::Entry> = sigma
         .selections
         .iter()

@@ -554,3 +554,52 @@ fn a_key_repeated_in_one_map_is_refused() {
         "{content}"
     );
 }
+
+/// What deploy cannot write as the author meant is refused, not sent (#4204 review): a name
+/// whose entries disagree on having a `group` (deploy would turn their AND into an OR), an
+/// empty `group` (it names no map), and a selection named `condition` (the condition's key would
+/// overwrite it). Each at the entry's field.
+#[test]
+fn a_mixed_or_empty_group_and_a_selection_named_condition_are_refused() {
+    for (selections, field, said) in [
+        (
+            "        - name: s\n          field: Image\n          value: a\n        - name: s\n          \
+             group: g\n          field: User\n          value: b\n",
+            ["1", "group"],
+            "harfanglab_sigma_group_mixed",
+        ),
+        (
+            "        - name: s\n          group: g\n          field: Image\n          value: a\n        \
+             - name: s\n          field: User\n          value: b\n",
+            ["1", "name"],
+            "harfanglab_sigma_group_mixed",
+        ),
+        (
+            "        - name: s\n          group: ''\n          field: Image\n          value: a\n",
+            ["0", "group"],
+            "harfanglab_sigma_empty",
+        ),
+        (
+            "        - name: s\n          field: Image\n          value: a\n        - name: condition\n          \
+             field: User\n          value: b\n",
+            ["1", "name"],
+            "named `condition`",
+        ),
+    ] {
+        let error = sigma_content(selections).unwrap_err();
+        assert_eq!(error.code, CompileCode::InvalidValue, "{error}");
+        assert_eq!(
+            error.field,
+            [
+                "configurations",
+                "harfanglab",
+                "sigma",
+                "selections",
+                field[0],
+                field[1]
+            ],
+            "{error}"
+        );
+        assert!(error.reason.contains(said), "{error}");
+    }
+}
