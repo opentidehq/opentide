@@ -38,7 +38,7 @@ fn dialect_of(parts: &[&str]) -> Dialect {
 #[test]
 fn every_valid_file_is_clean() {
     let paths = files("valid");
-    assert!(paths.len() >= 8);
+    assert!(paths.len() >= 10);
     for path in paths {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let parts: Vec<&str> = name.split('.').collect();

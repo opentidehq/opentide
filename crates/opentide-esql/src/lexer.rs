@@ -2801,6 +2801,28 @@ mod tests {
         assert_eq!(kinds("FROM a, (SET b)")[4].0, K::COMMAND_WORD);
     }
 
+    /// A `)` standing alone after an unknown command's text closes the
+    /// subquery it is in; at the top level it is the command's text.
+    #[test]
+    fn a_lone_parenthesis_closes_an_unknown_command_s_subquery() {
+        let got = kinds("FROM a, (FROM b | FOO x ) | WHERE y");
+        assert_eq!(
+            &got[8..],
+            [
+                (K::UNKNOWN_WORD, "x"),
+                (K::R_PAREN, ")"),
+                (K::PIPE, "|"),
+                (K::WORD, "WHERE"),
+                (K::WORD, "y")
+            ]
+        );
+        let got = kinds("FOO x ) | WHERE y");
+        assert_eq!(&got[1..3], [(K::UNKNOWN_WORD, "x"), (K::UNKNOWN_WORD, ")")]);
+        // Only a `)` alone: `(` is text there too.
+        let got = kinds("FROM a, (FROM b | FOO x ( | WHERE y)");
+        assert_eq!(got[9], (K::UNKNOWN_WORD, "("));
+    }
+
     /// A `;` ends a query only at the top: inside parentheses the mode goes on.
     #[test]
     fn a_semicolon_in_parentheses_starts_no_query() {
