@@ -1,0 +1,33 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "process where add(\"0123456789012345678901234567890123456789\", 1) > 1",
+    "diagnostics": [
+      {
+        "code": "eql_argument_type",
+        "severity": "error",
+        "range": "0:18-0:60",
+        "message": "the first argument of `add` must be a number, found string `\"012345678901234567890123456789012345678…`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 type",
+      "0:8-0:13 keyword",
+      "0:14-0:17 function.builtin",
+      "0:17-0:18 punctuation.bracket",
+      "0:18-0:60 string",
+      "0:60-0:61 punctuation.delimiter",
+      "0:62-0:63 number",
+      "0:63-0:64 punctuation.bracket",
+      "0:65-0:66 operator",
+      "0:67-0:68 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

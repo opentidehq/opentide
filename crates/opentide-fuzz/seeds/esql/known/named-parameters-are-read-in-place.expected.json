@@ -1,0 +1,46 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file",
+      "stack": "9.5"
+    },
+    "text": "FROM a METADATA _id | WHERE MATCH(m, \"x\", {\"operator\": \"AND\"}) | RERANK \"q\" ON f WITH {\"inference_id\": \"x\"}",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:15 keyword",
+      "0:16-0:19 constant",
+      "0:20-0:21 operator.pipe",
+      "0:22-0:27 keyword",
+      "0:28-0:33 function.builtin",
+      "0:33-0:34 punctuation.bracket",
+      "0:34-0:35 property",
+      "0:35-0:36 punctuation.delimiter",
+      "0:37-0:40 string",
+      "0:40-0:41 punctuation.delimiter",
+      "0:42-0:43 punctuation.bracket",
+      "0:43-0:53 string",
+      "0:53-0:54 operator",
+      "0:55-0:60 string",
+      "0:60-0:61 punctuation.bracket",
+      "0:61-0:62 punctuation.bracket",
+      "0:63-0:64 operator.pipe",
+      "0:65-0:71 keyword",
+      "0:72-0:75 string",
+      "0:76-0:78 keyword",
+      "0:79-0:80 property",
+      "0:81-0:85 keyword",
+      "0:86-0:87 punctuation.bracket",
+      "0:87-0:101 string",
+      "0:101-0:102 operator",
+      "0:103-0:106 string",
+      "0:106-0:107 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

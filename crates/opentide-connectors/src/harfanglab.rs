@@ -29,7 +29,8 @@ use serde::Deserialize;
 use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober, QueryOutcome,
-    QueryRequest, QueryRunner, Row, TenantContext, TimeWindow, columns_of, flatten, probe_verdict,
+    QueryRequest, QueryRunner, Row, SetupFinding, TenantContext, TimeWindow, columns_of, flatten,
+    probe_verdict,
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
@@ -673,19 +674,65 @@ impl<'a> Client<'a> {
         Err(self.http_error(&answer, &format!("Could not delete rule {rule_id}")))
     }
 
-    /// One read of the Sigma rules, a page of one (`opentide doctor --live`):
-    /// the token's credentials are what the tenant checks, nothing is written.
+    /// One read of the Sigma rules, a page of one (`opentide doctor --live`, #4217): the
+    /// tenant's `connectivity`. The YARA files are read by the setup check
+    /// ([`Prober::audit`]), where a token that may not read them is a warning: a workspace may
+    /// deploy Sigma rules alone (until a check per source, #4207). Nothing is written.
     pub async fn probe(&self) -> Result<(), ConnectorError> {
-        let url = format!("{}?limit=1", self.endpoint(Kind::Sigma)?);
-        let answer = self
-            .send(self.request(crate::transport::Method::GET, &url)?)
-            .await?;
+        let answer = self.read_one(Kind::Sigma).await?;
         probe_verdict(
             PLATFORM,
             &self.cx.tenant.label.tenant,
             "reading the Sigma rules",
             answer.status,
         )
+    }
+
+    /// A read of a page of one rule of *kind*.
+    async fn read_one(&self, kind: Kind) -> Result<Answer, ConnectorError> {
+        let url = format!("{}?limit=1", self.endpoint(kind)?);
+        self.send(self.request(crate::transport::Method::GET, &url)?)
+            .await
+    }
+
+    /// Whether the token may read the YARA files (#4217): a read of one, refused (`401`,
+    /// `403`) as the warning `harfanglab_yara_unreadable`. Any other status that is not `2xx`
+    /// fails the check.
+    async fn yara_access(&self) -> Result<Option<SetupFinding>, ConnectorError> {
+        let read = self.read_one(Kind::Yara).await?;
+        if matches!(read.status, 401 | 403) {
+            return Ok(Some(yara_unreadable(read.status)));
+        }
+        probe_verdict(
+            PLATFORM,
+            &self.cx.tenant.label.tenant,
+            "reading the YARA files",
+            read.status,
+        )?;
+        Ok(None)
+    }
+
+    /// What the `OPTIONS` answer of the endpoint of *kind* says of the token's permission to
+    /// write there (#4217, [`write_confirmed`]). A server error (`5xx`) or a refused token
+    /// (`401`) fails the check; any other answer without a `POST` action is the warning
+    /// `harfanglab_write_unconfirmed`, worded by what the tenant answered.
+    async fn write_access(&self, kind: Kind) -> Result<Option<SetupFinding>, ConnectorError> {
+        let answer = self.options(kind).await?;
+        if answer.status == 401 || answer.status >= 500 {
+            return Err(self.http_error(
+                &answer,
+                &format!("Could not read the OPTIONS of the {}", kind_rules(kind)),
+            ));
+        }
+        Ok((!write_confirmed(&answer)).then(|| write_unconfirmed(kind, &answer)))
+    }
+
+    /// The `OPTIONS` answer of the endpoint of *kind*: a read, which lists the methods the
+    /// token may use there (#4217). Nothing is written.
+    pub async fn options(&self, kind: Kind) -> Result<Answer, ConnectorError> {
+        let url = self.endpoint(kind)?;
+        self.send(self.request(crate::transport::Method::OPTIONS, &url)?)
+            .await
     }
 
     /// A telemetry search: the source's filters, the window, newest first, one row past
@@ -814,6 +861,59 @@ impl<'a> Client<'a> {
                 names.join(", ")
             )],
         })
+    }
+}
+
+/// Whether an endpoint's `OPTIONS` *answer* confirms the token may write there: a `2xx` whose
+/// JSON object has an `actions` object with a `POST` member, which Django REST Framework's
+/// metadata lists only for a user allowed to create (#4217). Anything else confirms nothing,
+/// and denies nothing either.
+pub fn write_confirmed(answer: &Answer) -> bool {
+    (200..300).contains(&answer.status)
+        && answer.json().is_some_and(|body| match body.get("actions") {
+            Some(Json::Object(actions)) => actions.contains_key("POST"),
+            _ => false,
+        })
+}
+
+/// The rules of *kind* as a sentence names them.
+fn kind_rules(kind: Kind) -> &'static str {
+    if kind == Kind::Sigma {
+        "Sigma rules"
+    } else {
+        "YARA files"
+    }
+}
+
+/// The finding of a write permission the tenant's `OPTIONS` *answer* on the endpoint of *kind*
+/// does not confirm: a warning, since a tenant may not list its actions at all. A `2xx` lists
+/// no `POST` action; any other answer is named by its status.
+fn write_unconfirmed(kind: Kind, answer: &Answer) -> SetupFinding {
+    let rules = kind_rules(kind);
+    let status = answer.status;
+    let why = if (200..300).contains(&status) {
+        format!("the tenant's OPTIONS answer (HTTP {status}) lists no POST action")
+    } else {
+        format!("OPTIONS answered HTTP {status}")
+    };
+    SetupFinding {
+        code: opentide_core::codes::HARFANGLAB_WRITE_UNCONFIRMED,
+        error: false,
+        message: format!("the API token's permission to write {rules} is not confirmed: {why}"),
+    }
+}
+
+/// The finding of a token that may not read the YARA files (*status* `401` or `403`): a
+/// warning, since a workspace may deploy Sigma rules alone; a deploy of YARA rules with it is
+/// refused.
+fn yara_unreadable(status: u16) -> SetupFinding {
+    SetupFinding {
+        code: opentide_core::codes::HARFANGLAB_YARA_UNREADABLE,
+        error: false,
+        message: format!(
+            "the API token may not read YARA files (HTTP {status}): a deploy of YARA rules with \
+             it would be refused"
+        ),
     }
 }
 
@@ -956,9 +1056,9 @@ pub fn sources_detail() -> String {
 pub struct HarfangLab;
 
 impl Prober for HarfangLab {
-    /// Resolves the console's `url` and `api_token` as a deploy does, then
-    /// reads one Sigma rule (`GET <url>/api/data/threat_intelligence/SigmaRule/?limit=1`).
-    /// HarfangLab has no sign-in of its own: the token is the credential.
+    /// Resolves the console's `url` and `api_token` as a deploy does, then reads one Sigma rule
+    /// (`GET <url>/api/data/threat_intelligence/SigmaRule/?limit=1`). HarfangLab has no sign-in
+    /// of its own: the token is the credential. The YARA files are the setup check's.
     fn probe<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -966,6 +1066,34 @@ impl Prober for HarfangLab {
         crate::connector::probing(async move {
             resolve(cx)?;
             Client::new(cx).probe().await
+        })
+    }
+
+    /// The token's access to each kind's endpoint: a read of the YARA files
+    /// (`.../YaraFile/?limit=1`) first, then an `OPTIONS` read of the Sigma rules' endpoint and,
+    /// unless the YARA read was refused, of the YARA files' endpoint. Nothing is written, so the
+    /// check changes nothing on the tenant.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        _sources: &'a [String],
+    ) -> BoxFuture<'a, Result<Option<Vec<SetupFinding>>, crate::connector::DeployError>> {
+        Box::pin(async move {
+            let client = Client::new(cx);
+            let fail = crate::connector::DeployError::from;
+            // The read comes first, so its failure never drops a warning already found.
+            let unreadable = client.yara_access().await.map_err(fail)?;
+            let mut found: Vec<SetupFinding> = client
+                .write_access(Kind::Sigma)
+                .await
+                .map_err(fail)?
+                .into_iter()
+                .collect();
+            match unreadable {
+                Some(finding) => found.push(finding),
+                None => found.extend(client.write_access(Kind::Yara).await.map_err(fail)?),
+            }
+            Ok(Some(found))
         })
     }
 }
@@ -1667,6 +1795,46 @@ mod tests {
                 message,
                 "{query}"
             );
+        }
+    }
+
+    /// #4217: only a `2xx` JSON object with an `actions` object holding `POST` confirms a write.
+    #[test]
+    fn a_write_is_confirmed_by_a_post_action_alone() {
+        let answer = |status: u16, body: &str| {
+            let mut answer = crate::answer::answer_to_bearer(body);
+            answer.status = status;
+            answer
+        };
+        for status in [200, 204, 299] {
+            assert!(
+                write_confirmed(&answer(status, r#"{"actions":{"POST":{}}}"#)),
+                "{status}"
+            );
+        }
+        assert!(write_confirmed(&answer(
+            200,
+            r#"{"name":"x","actions":{"PUT":{},"POST":null}}"#
+        )));
+        for status in [199, 300, 401, 403, 405] {
+            assert!(
+                !write_confirmed(&answer(status, r#"{"actions":{"POST":{}}}"#)),
+                "{status}"
+            );
+        }
+        for body in [
+            r#"{"actions":{"PUT":{}}}"#,
+            r#"{"actions":{"post":{}}}"#,
+            r#"{"actions":["POST"]}"#,
+            r#"{"actions":"POST"}"#,
+            r#"{"actions":null}"#,
+            r#"{"POST":{}}"#,
+            r#"[{"actions":{"POST":{}}}]"#,
+            "{}",
+            "",
+            "<html>",
+        ] {
+            assert!(!write_confirmed(&answer(200, body)), "{body}");
         }
     }
 

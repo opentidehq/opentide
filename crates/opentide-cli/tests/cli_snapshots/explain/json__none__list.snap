@@ -1437,8 +1437,16 @@ exit: 0
       "meaning": "A Graylog tenant runs a version affected by the access-token revocation flaw."
     },
     {
+      "code": "harfanglab_block_not_stable",
+      "meaning": "A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts."
+    },
+    {
       "code": "harfanglab_rule_kind",
       "meaning": "A HarfangLab block sets both sigma and yara; a block is one kind."
+    },
+    {
+      "code": "harfanglab_write_unconfirmed",
+      "meaning": "`opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files."
     },
     {
       "code": "harfanglab_yara_context",
@@ -1459,6 +1467,10 @@ exit: 0
     {
       "code": "harfanglab_yara_section_header",
       "meaning": "A decomposed HarfangLab YARA fragment contains a strings:, condition: or rule header, which deploy writes itself."
+    },
+    {
+      "code": "harfanglab_yara_unreadable",
+      "meaning": "`opentide doctor --live` found that a HarfangLab tenant's API token may not read YARA files."
     },
     {
       "code": "internal",
@@ -2142,7 +2154,7 @@ exit: 0
     },
     {
       "code": "sigma_modifier_combination",
-      "meaning": "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, or two value-type modifiers that conflict."
+      "meaning": "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`)."
     },
     {
       "code": "sigma_modifier_unsupported",
@@ -2885,13 +2897,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "718 diagnostic codes",
+  "message": "719 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 718
+    "codes": 719
   }
 }
 
