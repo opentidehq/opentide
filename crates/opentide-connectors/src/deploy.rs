@@ -5,6 +5,7 @@
 //!
 //! The builders are pure: they compile and encode, and send nothing.
 
+pub mod adopt;
 pub mod driver;
 pub mod outcome;
 
@@ -23,17 +24,60 @@ use crate::Tenant;
 use crate::connector::{DeployRequest, Operation};
 
 /// The operation a planned action sends, and the remote id it names: an
-/// update of a rule whose strategy disables it is a disable.
+/// update of a rule whose strategy disables it is a disable. An adoption
+/// ([`Planned::Adopt`]) names no id: it sends what the strategy does to a
+/// rule found by its marker, a create where none is found.
 #[must_use]
 pub fn operation_of(action: &Planned, strategy: StatusStrategy) -> (Operation, Option<&str>) {
     match action {
         Planned::Create => (Operation::Create, None),
+        Planned::Adopt => (
+            match strategy {
+                StatusStrategy::Deletion => Operation::Delete,
+                StatusStrategy::Disablement => Operation::Disable,
+                _ => Operation::Create,
+            },
+            None,
+        ),
         Planned::Update(id) if strategy == StatusStrategy::Disablement => {
             (Operation::Disable, Some(id.as_str()))
         }
         Planned::Update(id) => (Operation::Update, Some(id.as_str())),
         Planned::Delete(id) => (Operation::Delete, Some(id.as_str())),
     }
+}
+
+/// Whether *action* deletes the rule: a planned delete, or an adoption
+/// ([`Planned::Adopt`]) under a deletion strategy. Such a request sends no
+/// compiled body.
+#[must_use]
+pub fn deletes(action: &Planned, strategy: StatusStrategy) -> bool {
+    match action {
+        Planned::Delete(_) => true,
+        Planned::Adopt => strategy == StatusStrategy::Deletion,
+        Planned::Create | Planned::Update(_) => false,
+    }
+}
+
+/// *request* as *action* sends it: an adoption ([`Planned::Adopt`]) is
+/// addressed to the rule's UUID, applies *operation* to what the lookup finds
+/// ([`operation_of`]), and is looked up by marker first
+/// ([`DeployRequest::adopting`]); any other action's request is returned as
+/// it is.
+#[must_use]
+pub fn for_action(
+    request: DeployRequest,
+    rule: &opentide_compile::Rule,
+    action: &Planned,
+    operation: Operation,
+) -> DeployRequest {
+    if *action != Planned::Adopt {
+        return request;
+    }
+    let mut request = request;
+    request.rule_id.clone_from(&rule.uuid);
+    request.operation = operation;
+    request.adopting()
 }
 
 /// A warning building a request raised: the event it is logged as and what
@@ -104,6 +148,12 @@ pub fn graylog_request(
             warnings: Vec::new(),
         });
     }
+    if *action == Planned::Adopt && operation == Operation::Delete {
+        return Ok(Built {
+            request: for_action(DeployRequest::delete(""), rule, action, operation),
+            warnings: Vec::new(),
+        });
+    }
     let target = GraylogTarget {
         version,
         tenant: Some(table),
@@ -120,7 +170,12 @@ pub fn graylog_request(
     let body = serde_json::to_vec(&Graylog::body(&compiled))
         .map_err(|error| BuildError::Encode(error.to_string()))?;
     Ok(Built {
-        request: DeployRequest::new(stored.unwrap_or(&rule.uuid), operation, body),
+        request: for_action(
+            DeployRequest::new(stored.unwrap_or(&rule.uuid), operation, body),
+            rule,
+            action,
+            operation,
+        ),
         warnings,
     })
 }
@@ -164,14 +219,32 @@ pub fn plugin_request(
 
 /// The request a CrowdStrike rule sends, from the compiled *body* the dry run
 /// shows: a delete names the stored id; an update is the one-rule list that
-/// holds the body and the id; a create is the body under the rule's UUID.
+/// holds the body and the id; a create is the body under the rule's UUID. An
+/// adoption is the body under the rule's UUID, its operation the
+/// *strategy*'s ([`for_action`]): the connector builds the update from it
+/// once it finds the rule's id.
 #[must_use]
 pub fn crowdstrike_request(
     rule: &opentide_compile::Rule,
     action: &Planned,
+    strategy: StatusStrategy,
     body: &Json,
 ) -> DeployRequest {
     match action {
+        Planned::Adopt => {
+            let (operation, _) = operation_of(action, strategy);
+            let bytes = if operation == Operation::Delete {
+                Vec::new()
+            } else {
+                serde_json::to_vec(body).unwrap_or_default()
+            };
+            for_action(
+                DeployRequest::new(rule.uuid.clone(), operation, bytes),
+                rule,
+                action,
+                operation,
+            )
+        }
         Planned::Delete(id) => DeployRequest::delete(id.clone()),
         Planned::Update(id) => {
             let list = opentide_compile::crowdstrike::update_rule(body, id);
@@ -482,11 +555,13 @@ pub fn bitdefender_request(
     automatic: bool,
 ) -> Result<DeployRequest, CompileError> {
     const PLATFORM: &str = "bitdefender";
-    if let Planned::Delete(id) = action {
-        // A delete sends the recorded id alone.
-        return Ok(DeployRequest::delete(id.clone()));
-    }
     let (operation, stored) = operation_of(action, strategy);
+    if deletes(action, strategy) {
+        // A delete sends the recorded id alone (an adoption's, the rule's
+        // UUID).
+        let request = DeployRequest::delete(stored.unwrap_or_default());
+        return Ok(for_action(request, rule, action, operation));
+    }
     let actions_unsupported = !automatic
         && rule
             .block(PLATFORM)
@@ -498,11 +573,12 @@ pub fn bitdefender_request(
     if actions_unsupported {
         body.insert("actions_unsupported".into(), Json::Bool(true));
     }
-    Ok(DeployRequest::new(
+    let request = DeployRequest::new(
         stored.unwrap_or_default(),
         operation,
         serde_json::to_vec(&Json::Object(body)).unwrap_or_default(),
-    ))
+    );
+    Ok(for_action(request, rule, action, operation))
 }
 
 /// The request a Sysdig rule sends: the compiled rule the dry run shows, on
@@ -529,12 +605,13 @@ pub fn sysdig_request(
         .policies
         .map(|ids| ids.into_iter().map(crate::sysdig::policy_id_text).collect());
     let (operation, stored) = operation_of(action, strategy);
-    Ok(DeployRequest::new(
+    let request = DeployRequest::new(
         stored.unwrap_or_default(),
         operation,
         serde_json::to_vec(&body).unwrap_or_default(),
     )
-    .with_policies(policies))
+    .with_policies(policies);
+    Ok(for_action(request, rule, action, operation))
 }
 
 /// The request a Datadog rule sends: the compiled rule the dry run shows
@@ -554,7 +631,7 @@ pub fn datadog_request(
     strategy: StatusStrategy,
     references: opentide_compile::datadog::References<'_>,
 ) -> Result<DeployRequest, CompileError> {
-    let body = if matches!(action, Planned::Delete(_)) {
+    let body = if deletes(action, strategy) {
         Json::Null
     } else if strategy == StatusStrategy::Disablement {
         // A disable sends `isEnabled: false` alone: nothing it names is read.
@@ -571,11 +648,12 @@ pub fn datadog_request(
         .body
     };
     let (operation, stored) = operation_of(action, strategy);
-    Ok(DeployRequest::new(
+    let request = DeployRequest::new(
         stored.unwrap_or_default(),
         operation,
         serde_json::to_vec(&body).unwrap_or_default(),
-    ))
+    );
+    Ok(for_action(request, rule, action, operation))
 }
 
 /// The request an Exabeam rule sends: the compiled rule the dry run shows; a
@@ -591,18 +669,19 @@ pub fn exabeam_request(
     action: &Planned,
     strategy: StatusStrategy,
 ) -> Result<DeployRequest, CompileError> {
-    let body = if matches!(action, Planned::Delete(_)) {
+    let body = if deletes(action, strategy) {
         Json::Null
     } else {
         let compiled = compiler::Exabeam::compile(compile, rule, Some(table))?;
         compiler::Exabeam::body(&compiled)
     };
     let (operation, stored) = operation_of(action, strategy);
-    Ok(DeployRequest::new(
+    let request = DeployRequest::new(
         stored.unwrap_or_default(),
         operation,
         serde_json::to_vec(&body).unwrap_or_default(),
-    ))
+    );
+    Ok(for_action(request, rule, action, operation))
 }
 
 /// An Elastic request built, and whether the rule's techniques include one
@@ -689,23 +768,36 @@ pub fn google_secops_request(
     let (operation, stored) = operation_of(action, strategy);
     let body =
         serde_json::to_vec(&payload).map_err(|error| BuildError::Encode(error.to_string()))?;
-    Ok(DeployRequest::new(
-        stored.unwrap_or_default(),
-        operation,
-        body,
-    ))
+    let request = DeployRequest::new(stored.unwrap_or_default(), operation, body);
+    Ok(for_action(request, rule, action, operation))
 }
 
 /// The request a SentinelOne rule sends, from the compiled *body*: the stored
-/// id addresses an update or a delete.
+/// id addresses an update or a delete. An adoption is the body under the
+/// rule's UUID, its operation the *strategy*'s ([`for_action`]).
 #[must_use]
 pub fn sentinel_one_request(
     rule: &opentide_compile::Rule,
     action: &Planned,
+    strategy: StatusStrategy,
     body: &Json,
 ) -> DeployRequest {
     let compiled = || body.to_compact().into_bytes();
     match action {
+        Planned::Adopt => {
+            let (operation, _) = operation_of(action, strategy);
+            let bytes = if operation == Operation::Delete {
+                Vec::new()
+            } else {
+                compiled()
+            };
+            for_action(
+                DeployRequest::new(rule.uuid.clone(), operation, bytes),
+                rule,
+                action,
+                operation,
+            )
+        }
         Planned::Delete(id) => DeployRequest::delete(id.clone()),
         Planned::Update(id) => DeployRequest::new(id.clone(), Operation::Update, compiled()),
         Planned::Create => DeployRequest::new(rule.uuid.clone(), Operation::Create, compiled()),
@@ -777,7 +869,12 @@ mod tests {
     fn a_crowdstrike_update_is_a_one_rule_list_that_holds_the_id() {
         let rule = rule();
         let body = Json::object([("name", "n".into())]);
-        let update = crowdstrike_request(&rule, &Planned::Update("id1".into()), &body);
+        let update = crowdstrike_request(
+            &rule,
+            &Planned::Update("id1".into()),
+            StatusStrategy::Release,
+            &body,
+        );
         assert_eq!(update.operation, Operation::Update);
         assert_eq!(update.rule_id, "id1");
         // Unset tactic and technique are sent empty, to clear the tenant's.
@@ -787,22 +884,114 @@ mod tests {
         );
         // Ones the rule sets are sent as written.
         let set = Json::object([("tactic", "TA0002".into()), ("technique", "T1059".into())]);
-        let update = crowdstrike_request(&rule, &Planned::Update("id1".into()), &set);
+        let update = crowdstrike_request(
+            &rule,
+            &Planned::Update("id1".into()),
+            StatusStrategy::Release,
+            &set,
+        );
         assert_eq!(
             update.body,
             br#"[{"tactic":"TA0002","technique":"T1059","id":"id1"}]"#
         );
-        let create = crowdstrike_request(&rule, &Planned::Create, &body);
+        let create = crowdstrike_request(&rule, &Planned::Create, StatusStrategy::Release, &body);
         assert_eq!(
             (create.operation, create.rule_id.as_str()),
             (Operation::Create, UUID)
         );
         assert_eq!(create.body, br#"{"name":"n"}"#);
-        let delete = crowdstrike_request(&rule, &Planned::Delete("id1".into()), &body);
+        let delete = crowdstrike_request(
+            &rule,
+            &Planned::Delete("id1".into()),
+            StatusStrategy::Release,
+            &body,
+        );
         assert_eq!(
             (delete.operation, delete.rule_id.as_str()),
             (Operation::Delete, "id1")
         );
         assert!(delete.body.is_empty());
+    }
+
+    const STRATEGIES: [(StatusStrategy, Operation); 4] = [
+        (StatusStrategy::Preview, Operation::Create),
+        (StatusStrategy::Release, Operation::Create),
+        (StatusStrategy::Disablement, Operation::Disable),
+        (StatusStrategy::Deletion, Operation::Delete),
+    ];
+
+    #[test]
+    fn an_adoption_sends_what_its_strategy_does_and_names_no_id() {
+        for (strategy, operation) in STRATEGIES {
+            assert_eq!(
+                operation_of(&Planned::Adopt, strategy),
+                (operation, None),
+                "{strategy:?}"
+            );
+            assert_eq!(
+                deletes(&Planned::Adopt, strategy),
+                strategy == StatusStrategy::Deletion
+            );
+            // A planned delete deletes whatever the strategy; a create or an
+            // update never does.
+            assert!(deletes(&Planned::Delete("7".into()), strategy));
+            assert!(!deletes(&Planned::Create, strategy));
+            assert!(!deletes(&Planned::Update("7".into()), strategy));
+        }
+    }
+
+    #[test]
+    fn only_an_adoption_is_addressed_to_the_uuid_and_looked_up() {
+        let rule = rule();
+        let sent = || DeployRequest::new("id1", Operation::Update, b"{}".to_vec());
+        assert!(!sent().adopt);
+        for action in [
+            Planned::Create,
+            Planned::Update("id1".into()),
+            Planned::Delete("id1".into()),
+        ] {
+            assert_eq!(
+                for_action(sent(), &rule, &action, Operation::Delete),
+                sent(),
+                "{action:?}"
+            );
+        }
+        let adopted = for_action(sent(), &rule, &Planned::Adopt, Operation::Disable);
+        assert!(adopted.adopt);
+        assert_eq!(
+            (adopted.rule_id.as_str(), adopted.operation),
+            (UUID, Operation::Disable)
+        );
+        assert_eq!(adopted.body, b"{}");
+    }
+
+    #[test]
+    fn a_crowdstrike_or_sentinel_one_adoption_sends_the_create_body_under_the_uuid() {
+        let rule = rule();
+        let body = Json::object([("name", "n".into())]);
+        for (strategy, operation) in STRATEGIES {
+            let expected: &[u8] = if operation == Operation::Delete {
+                b""
+            } else {
+                br#"{"name":"n"}"#
+            };
+            for request in [
+                crowdstrike_request(&rule, &Planned::Adopt, strategy, &body),
+                sentinel_one_request(&rule, &Planned::Adopt, strategy, &body),
+            ] {
+                assert!(request.adopt, "{strategy:?}");
+                assert_eq!(
+                    (request.rule_id.as_str(), request.operation),
+                    (UUID, operation),
+                    "{strategy:?}"
+                );
+                assert_eq!(request.body, expected, "{strategy:?}");
+            }
+        }
+        // Neither looks up a rule it has an id for, or one it creates.
+        for action in [Planned::Create, Planned::Update("7".into())] {
+            assert!(!crowdstrike_request(&rule, &action, StatusStrategy::Release, &body).adopt);
+            assert!(!sentinel_one_request(&rule, &action, StatusStrategy::Release, &body).adopt);
+        }
     }
 }

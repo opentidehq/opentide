@@ -1100,6 +1100,8 @@ fn row_style(action: &str) -> (&'static str, &'static str, Style) {
             AnsiColor::Magenta.on_default().bold(),
         ),
         "delete" => ("×", "delete", AnsiColor::Red.on_default().bold()),
+        // Looked up by its marker at deploy time (#4228).
+        "adopt" => ("+", "create or adopt", AnsiColor::Green.on_default().bold()),
         // A Falco definition's own actions (#3457).
         "replace" => ("~", "replace", AnsiColor::Yellow.on_default().bold()),
         "retire" => ("×", "retire", AnsiColor::Red.on_default().bold()),
@@ -1398,6 +1400,10 @@ mod tests {
         assert_eq!(
             row_style("delete"),
             ("×", "delete", AnsiColor::Red.on_default().bold())
+        );
+        assert_eq!(
+            row_style("adopt"),
+            ("+", "create or adopt", AnsiColor::Green.on_default().bold())
         );
         assert_eq!(
             row_style("upsert"),
