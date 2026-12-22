@@ -11641,6 +11641,21 @@ impl SysdigPolicies {
         rules.keys().cloned().collect()
     }
 
+    /// The names of the rules held, by id.
+    fn names(&self) -> Vec<(String, String)> {
+        let held = self.0.lock().unwrap();
+        let Json::Object(rules) = &held.0 else {
+            return Vec::new();
+        };
+        rules
+            .iter()
+            .filter_map(|(id, rule)| {
+                let name = rule.get("name").and_then(Json::as_str)?;
+                Some((id.clone(), name.to_owned()))
+            })
+            .collect()
+    }
+
     /// The ids of the policies holding *name*.
     fn holding(&self, name: &str) -> Vec<String> {
         let held = self.0.lock().unwrap();
@@ -12023,9 +12038,10 @@ fn sysdig_a_renamed_rule_is_replaced_and_a_partial_replacement_finished() {
 /// persist state, and `lab` names no strategies, so it accepts `RELEASE`. The
 /// block renamed its rule, so the run creates the new rule 43 and adds it to
 /// the rule's policy, as any replacement does. It does not retire rule 42,
-/// which the shard binds: 42 stays in its policy, is not deleted, and nothing
-/// records 43 as replacing it. The row warns `deployment_state_shard_kept`;
-/// the production run that commits the shard finishes the rename.
+/// which the shard binds: 42 stays in its policy, is not deleted, and the
+/// binding of 43 records that it replaces 42 (this CI names no pull request,
+/// so the run writes it in the shard). The row warns
+/// `deployment_state_shard_kept`; the production run finishes the rename.
 #[test]
 fn sysdig_a_pull_request_rename_keeps_the_rule_the_shard_binds() {
     use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
@@ -12086,7 +12102,13 @@ fn sysdig_a_pull_request_rename_keeps_the_rule_the_shard_binds() {
     assert_eq!(stand.holding("Recorded rule"), ["102"]);
     assert_eq!(stand.holding("Old rule"), ["102"]);
     let shard = shard_of(ws.path(), uuid);
-    assert!(!shard.contains("replaces"), "{shard}");
+    for bound in [
+        r#""id": "43""#,
+        r#""replaces": "42""#,
+        r#""replaces_name": "Old rule""#,
+    ] {
+        assert!(shard.contains(bound), "{bound}: {shard}");
+    }
 }
 
 /// Row 3c, rerun (#4232): the pull request's run is repeated from the shard as
@@ -12222,6 +12244,116 @@ fn sysdig_a_renamed_rule_or_tuning_reads_update_not_recreated() {
             update(true, true)
         ]
     );
+}
+
+/// Row 3c, a renamed tuning: a tuning carries no marker, so only a recorded
+/// id finds the one a pull request's run created. The first run creates the
+/// tuning of the new base rule and records it in the inflight id record with
+/// the rule it replaces, the shard as committed; a rerun updates that one by
+/// the record's binding and keeps the old one; the production run after the
+/// merge leaves it alone bound, in the shard.
+#[test]
+fn sysdig_a_renamed_tuning_is_created_once_across_pull_request_reruns() {
+    renamed_tuning_reruns(false);
+}
+
+/// The same, then the production run after the merge.
+#[test]
+#[ignore = "needs the production fold (#4314) and its replaces case"]
+fn sysdig_a_renamed_tuning_is_created_once_across_pull_request_reruns_and_production() {
+    renamed_tuning_reruns(true);
+}
+
+/// A pull request's run of a renamed tuning and its rerun, then, when
+/// *production*, the production run.
+fn renamed_tuning_reruns(production: bool) {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old base", &[]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000314";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Old base", "policies": [], "tuning": true}"#,
+    );
+    // The block tunes another rule than the one rule 42 was deployed under.
+    std::fs::write(
+        ws.path().join("objects/rules/a.yaml"),
+        rule(
+            "Recorded rule",
+            uuid,
+            "Recorded.",
+            "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    \
+             append_to_rule: New base\n    condition: and not proc.name in (sh)\n",
+        ),
+    )
+    .unwrap();
+    let committed = shard_of(ws.path(), uuid);
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("sysdig".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    };
+    let held = [
+        ("42".to_owned(), "Old base".to_owned()),
+        ("43".to_owned(), "New base".to_owned()),
+    ];
+    let posts = || {
+        rt.block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .filter(|request| request.method.as_str() == "POST")
+            .count()
+    };
+    // The pull request's run, then its rerun.
+    // The rerun finds rule 43 as compiled, so it writes nothing.
+    for action in ["update", "unchanged"] {
+        let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        assert_eq!(actions(&sent), [action]);
+        let Json::Array(results) = value(&sent, "results") else {
+            panic!("no results")
+        };
+        assert_eq!(
+            results[0].get("reason").and_then(Json::as_str),
+            None,
+            "{err}"
+        );
+        assert_eq!(stand.names(), held);
+        assert_eq!(posts(), 1);
+        let record = record_of(ws.path(), uuid);
+        for bound in [
+            r#""id": "43""#,
+            r#""replaces": "42""#,
+            r#""replaces_name": "Old base""#,
+            r#""replaces_tuning": true"#,
+        ] {
+            assert!(record.contains(bound), "{bound}: {record}");
+        }
+        assert_eq!(shard_of(ws.path(), uuid), committed);
+    }
+    if !production {
+        return;
+    }
+
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        ..args
+    };
+    let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(posts(), 1);
+    assert_eq!(stand.names(), [("43".to_owned(), "New base".to_owned())]);
+    let shard = shard_of(ws.path(), uuid);
+    assert!(shard.contains("\"id\": \"43\""), "{shard}");
+    assert!(!shard.contains("replaces"), "{shard}");
+    assert_eq!(record_of(ws.path(), uuid), "");
 }
 
 /// #3509: a real run reads the rule as the tenant is sent it, its

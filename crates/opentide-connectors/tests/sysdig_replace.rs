@@ -1408,8 +1408,9 @@ fn sysdig_a_tenant_failure_while_finishing_stops_the_tenant() {
 
 /// Row 3c: a run that cannot persist state, on a tenant that accepts
 /// RELEASE, keeps the rule deployment state binds. A rename creates the new
-/// rule and joins its policies, records it replacing nothing, and leaves the
-/// old rule where it is (in its policies, not deleted), warning
+/// rule and joins its policies, records it with the rule it replaces (so a
+/// rerun takes it), and leaves the old rule where it is (in its policies, not
+/// deleted), warning
 /// `deployment_state_shard_kept`. A pending replacement is not finished
 /// either.
 #[test]
@@ -1447,7 +1448,7 @@ fn sysdig_a_rename_that_must_keep_the_bound_rule_retires_nothing() {
     );
     let binding = done.sysdig().unwrap();
     assert_eq!(binding.id, "43");
-    assert_eq!(binding.recorded.replaces, None);
+    assert_eq!(binding.recorded.replaces, Some(old()));
     // Both rules on the tenant; the old one still in its policies.
     assert_eq!(stand.rules(), [42, 43]);
     assert_eq!(stand.names(7), json!([OLD, NEW]));
@@ -1481,4 +1482,47 @@ fn sysdig_a_rename_that_must_keep_the_bound_rule_retires_nothing() {
         !sent.iter().any(|line| line.starts_with("DELETE")),
         "{sent:?}"
     );
+}
+
+/// Row 3c, renamed again in the same change: the replacement still names the
+/// rule deployment state binds (42), not the one between, and a block back
+/// under that rule's name takes the rule again, replacing nothing. Neither
+/// writes a `DELETE`.
+#[test]
+fn sysdig_a_kept_rename_renamed_again_or_taken_back_still_names_the_bound_rule() {
+    const NEWER: &str = "opentide-scratch rule renamed twice";
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for (name, id, replaces, posts) in [(NEWER, "44", Some(old()), 1), (OLD, "42", None, 0)] {
+        let stand = Stand::new(&[OLD, NEW], &[OLD]);
+        stand.hold(42, OLD, false).hold(43, NEW, false);
+        stand.0.lock().unwrap().next_id = 44;
+        let request = DeployRequest::new(
+            "43",
+            Operation::Update,
+            serde_json::to_vec(&body(name, false)).unwrap(),
+        )
+        .with_policies(Some(vec!["7".to_owned()]))
+        .with_recorded(Some(pending(&[7])))
+        .keeping_bound(opentide_connectors::connector::DeployWarning::new(
+            "deployment_state_shard_kept",
+            "this run cannot persist state: the bound rule is kept",
+        ));
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        let done = done.unwrap();
+        let binding = done.sysdig().unwrap();
+        assert_eq!(
+            (binding.id.as_str(), &binding.recorded.replaces),
+            (id, &replaces),
+            "{name}: {sent:?}"
+        );
+        let count = |method: &str| sent.iter().filter(|line| line.starts_with(method)).count();
+        assert_eq!(
+            (count("POST"), count("DELETE")),
+            (posts, 0),
+            "{name}: {sent:?}"
+        );
+    }
 }

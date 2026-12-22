@@ -972,6 +972,22 @@ fn a_renamed_rule_to_disable_leaves_the_policies_of_the_rule_it_takes() {
     assert!(stand.rule(42).is_none());
 }
 
+/// A marked rule of the new name that the request excludes (bound elsewhere,
+/// or under a record's `displaced` or `duplicates`, as a version-only fold
+/// leaves the rule a pull request's run created) is never taken: the rename
+/// finds its name taken and writes nothing.
+#[test]
+fn a_rename_never_takes_an_excluded_marked_rule() {
+    let stand = Stand::new();
+    old_rule(&stand);
+    stand.hold(43, NAME, &[MARK], json!({}));
+    let request = renaming(Operation::Update).marked(UUID, vec!["43".to_owned()]);
+    let ran = run(&stand, request);
+    assert_eq!(ran.failure().code, sysdig::RULE_NAME_TAKEN);
+    assert!(ran.writes().is_empty(), "{:?}", ran.calls);
+    assert!(stand.rule(42).is_some());
+}
+
 #[test]
 fn a_rename_with_two_marked_rules_or_a_failed_lookup_writes_nothing() {
     let stand = Stand::new();

@@ -1131,6 +1131,22 @@ impl DeploymentRecord {
         (held == id).then(|| sysdig::SysdigBinding::new(held, recorded))
     }
 
+    /// Whether the record's binding of *platform* and *tenant* replaces the
+    /// one *shard* holds: a Sysdig binding whose `replaces` is the shard's
+    /// id, the rule a run that keeps it created under a new name. A run that
+    /// records then sees the record's binding, not the shard's, so its rerun
+    /// takes that rule instead of renaming the shard's again. A shard that
+    /// binds anything else wins.
+    #[must_use]
+    pub fn replaces_shards(&self, shard: &Shard, platform: &str, tenant: &str) -> bool {
+        platform == sysdig::PLATFORM
+            && shard.get(platform, tenant).is_some_and(|bound| {
+                self.sysdig_binding(tenant)
+                    .and_then(|binding| binding.recorded.replaces)
+                    .is_some_and(|replaced| replaced.id == bound)
+            })
+    }
+
     /// Removes the binding of *platform* and *tenant* and its changes (and a
     /// Sysdig one's object), then an empty platform map; the id removed.
     pub fn unbind(&mut self, platform: &str, tenant: &str) -> Option<String> {
@@ -1215,7 +1231,9 @@ fn read_platforms(
 /// The id a run sees for the rule *uuid* on *platform* and *tenant*
 /// (deployment-state "Who writes it and who reads it"): the shard's binding,
 /// else, when the run *records* (a pull or merge request run that does not
-/// persist state), the inflight id record's. Every reader of a binding goes
+/// persist state), the inflight id record's. A run that records sees the
+/// record's also where it replaces the shard's
+/// ([`DeploymentRecord::replaces_shards`]). Every reader of a binding goes
 /// through here (or [`seen_sysdig`]), so none plans from the shard alone what
 /// the record binds.
 ///
@@ -1236,8 +1254,12 @@ pub fn seen_id(
         .then(|| DeploymentRecord::load(fs, workspace, uuid))
         .transpose()?;
     let shard = Shard::load(fs, workspace, uuid)?;
-    Ok(shard
-        .get(platform, tenant)
+    let replacing = record
+        .as_ref()
+        .filter(|record| record.replaces_shards(&shard, platform, tenant));
+    Ok(replacing
+        .and_then(|record| record.get(platform, tenant))
+        .or_else(|| shard.get(platform, tenant))
         .or_else(|| record.as_ref()?.get(platform, tenant))
         .map(str::to_owned))
 }
@@ -1259,7 +1281,10 @@ pub fn seen_sysdig(
         .then(|| DeploymentRecord::load(fs, workspace, uuid))
         .transpose()?;
     let shard = Shard::load(fs, workspace, uuid)?;
-    if shard.get(sysdig::PLATFORM, tenant).is_some() {
+    let replacing = record
+        .as_ref()
+        .is_some_and(|record| record.replaces_shards(&shard, sysdig::PLATFORM, tenant));
+    if !replacing && shard.get(sysdig::PLATFORM, tenant).is_some() {
         return Ok(shard.sysdig_binding(tenant));
     }
     Ok(record.and_then(|record| record.sysdig_binding(tenant)))

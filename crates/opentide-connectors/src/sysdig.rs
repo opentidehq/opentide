@@ -1556,6 +1556,11 @@ impl Client<'_> {
         self.take_landed();
         let ran = run(self, rule, stance, &mut outcome).await;
         outcome.landed = self.take_landed();
+        // A run that keeps the old rule can come back to it (a rename taken
+        // back): a rule replaces nothing of its own id.
+        if let IdChange::Record(id) = &outcome.state {
+            outcome.replaces.take_if(|old| old.id == *id);
+        }
         // The pending replacement travels in the binding: one the deploy
         // finished or began changes the binding even when nothing else did.
         if outcome.binding.is_none()
@@ -2224,7 +2229,18 @@ async fn replace(
     // base rule's name).
     let wanted = policy_refs(joins(rule))?;
     check_policies(client, rule, &wanted, outcome).await?;
-    let copy = marked_copy(client, rule, &old.id, outcome).await?;
+    // Row 3c: the rule the pending replacement keeps, when the block is back
+    // under its name, is the one taken again.
+    let back = outcome
+        .replaces
+        .as_ref()
+        .filter(|_| client.kept.is_some())
+        .filter(|kept| kept.name == rule.name && kept.tuning == rule.tuning)
+        .map(|kept| kept.id.clone());
+    let copy = match back {
+        Some(id) => Some(id),
+        None => marked_copy(client, rule, &old.id, outcome).await?,
+    };
     if copy.is_none() {
         check_name(client, rule, Some(&old.id), true).await?;
     }
@@ -2248,9 +2264,13 @@ async fn replace(
     // fails leaves a binding the next deploy finishes from.
     outcome.state = IdChange::Record(new_id);
     outcome.binding = Some(binding(rule, BTreeSet::new()));
-    // Row 3c: the old rule stays bound where it is, so the new one replaces
-    // nothing.
-    outcome.replaces = client.kept.is_none().then(|| old.clone());
+    // Row 3c: the old rule stays bound where it is, and the binding names it,
+    // so a rerun takes the new one. One already pending is the rule the shard
+    // binds: it stays the one named, whatever this run renames since. (A run
+    // that persists finished it before this, so none is pending there.)
+    if client.kept.is_none() || outcome.replaces.is_none() {
+        outcome.replaces = Some(old.clone());
+    }
     // A rule found may be in policies already: one to disable leaves them.
     if copy.is_some() && rule.disable {
         let recorded = rule
@@ -2369,22 +2389,30 @@ impl Switch<'_> {
             outcome.binding = Some(binding_named(self.name, rule, self.held.clone()));
         }
         // Row 3c: a run that cannot persist state keeps the rule deployment
-        // state binds on a tenant that accepts RELEASE; production retires it.
+        // state binds on a tenant that accepts RELEASE, and the replacement
+        // stays pending; production retires it.
         if let Some(event) = client.kept {
-            outcome.warnings.push(Warning {
-                event,
-                detail: format!(
-                    "the rule is renamed to '{}', and this run cannot persist state, so it \
-                     keeps rule {} ('{}'), which deployment state binds: the rule '{}' {} \
-                     beside it, and the production run retires the old one after merge",
-                    self.name,
-                    self.old.id,
-                    self.old.name,
-                    self.name,
-                    if self.found { "stays" } else { "was created" }
-                ),
-            });
-            outcome.replaces = None;
+            let kept = outcome.replaces.as_ref();
+            // None is pending once the block is back under its name.
+            if let Some(kept) = kept.filter(|kept| kept.name != self.name) {
+                outcome.warnings.push(Warning {
+                    event,
+                    detail: format!(
+                        "the rule is renamed to '{}', and this run cannot persist state, so it \
+                         keeps rule {} ('{}'), which deployment state binds: the rule '{}' {} \
+                         beside it, and the production run retires the old one after merge",
+                        self.name,
+                        kept.id,
+                        kept.name,
+                        self.name,
+                        if self.found || self.resuming {
+                            "stays"
+                        } else {
+                            "was created"
+                        }
+                    ),
+                });
+            }
             return Ok(());
         }
         // Every join has landed and been read back: the old rule may leave

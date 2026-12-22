@@ -311,6 +311,13 @@ impl Settings<'_> {
             {
                 return Err(error);
             }
+            // Unless the record's binding replaces it: the rule an earlier
+            // run of the change created in its place is the one taken.
+            let id = record
+                .as_ref()
+                .filter(|record| record.replaces_shards(&shard, platform, tenant))
+                .and_then(|record| record.get(platform, tenant))
+                .unwrap_or(id);
             return Ok(Planning {
                 action: if strategy == StatusStrategy::Deletion {
                     Planned::Delete(id.to_owned())
