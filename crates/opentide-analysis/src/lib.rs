@@ -1671,4 +1671,23 @@ detection_model: 00000000-0000-4000-8002-000000000001
         let at = other.find("corp_m").unwrap_or_default() + 2;
         assert_eq!(splunk_macro_entry(&host, &other, at), None);
     }
+
+    /// A Splunk rule's query is SPL under the `splunk` block: SPL under another platform, and
+    /// another language under `splunk`, resolve no macro.
+    #[test]
+    fn a_splunk_rule_query_is_spl_on_the_splunk_block() {
+        let rule = "name: r\nconfigurations:\n  splunk:\n    query: '`corp_m` | head 1'\n";
+        let at = rule.find("corp_m").unwrap_or_default();
+        let (inj, _) = crate::tide::injection_at_offset(rule, at).unwrap();
+        assert!(splunk_rule_query(&inj));
+        let mut other = inj.clone();
+        other.platform = "sentinel".to_owned();
+        assert!(!splunk_rule_query(&other));
+        let mut other = inj.clone();
+        other.language = LanguageId::Kql;
+        assert!(!splunk_rule_query(&other));
+        let mut other = inj;
+        other.field_path = vec!["response".to_owned(), "query".to_owned()];
+        assert!(!splunk_rule_query(&other));
+    }
 }

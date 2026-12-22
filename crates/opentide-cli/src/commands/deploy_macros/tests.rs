@@ -665,6 +665,28 @@ fn the_rows_of_the_plan_are_replaced_by_the_macros_own_and_only_for_its_ids() {
     assert_eq!(untouched.len(), 1);
 }
 
+#[test]
+fn a_run_for_another_platform_writes_no_macro() {
+    let (workspace, owned) = open(fs_with(CHAIN));
+    let env = env();
+    let rules = IndexMap::new();
+    let search = |platform: Option<&'static str>| {
+        plan(&Search {
+            workspace: &workspace,
+            owned: &owned,
+            runs: &[StatusStrategy::Release],
+            platform,
+            retire: false,
+            selecting: false,
+            keys: &[],
+            rules: &rules,
+            env: &env,
+        })
+    };
+    assert!(search(Some("sentinel")).is_empty());
+    assert_eq!(search(Some("splunk")).items.len(), 5);
+}
+
 /// A macro of the snapshot calls the one that left the file when it sees it:
 /// a macro shared in its app only is seen from that app alone.
 #[test]

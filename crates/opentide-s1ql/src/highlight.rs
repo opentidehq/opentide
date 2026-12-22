@@ -19,7 +19,9 @@ pub(crate) fn capture(token: &SyntaxToken, parent: K) -> Option<Capture> {
         K::COMMENT => Capture::COMMENT,
         K::IDENT if parent == K::FIELD => Capture::PROPERTY,
         K::BACKTICK_NAME => Capture::PROPERTY,
-        K::IDENT if parent == K::CALL => call_name(token.text()),
+        // The parser bumps a name into a field or a call and nothing else (an error's is its own
+        // node's, above): a name that is no field's is a call's.
+        K::IDENT => call_name(token.text()),
         K::ANY_KW | K::ALL_KW => Capture::FUNCTION_BUILTIN,
         K::SHORTCUT => Capture::VARIABLE,
         K::AND_KW
