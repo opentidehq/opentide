@@ -1510,7 +1510,7 @@ exit: 0
     },
     {
       "code": "harfanglab_rule_leftover",
-      "meaning": "A HarfangLab tenant still holds a Sigma rule under the uuid of a YARA rule that opentide deploys there: a change of kind left the old rule live."
+      "meaning": "A HarfangLab tenant still holds a rule of the other kind under the uuid of a rule that opentide deploys there: a change of kind left the old rule live, a Sigma rule beside a YARA rule or a YARA file beside a Sigma rule."
     },
     {
       "code": "harfanglab_rule_lookup_failed",

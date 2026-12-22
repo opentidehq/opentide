@@ -15,6 +15,10 @@ use opentide_cli::commands::deploy_retire_staging::{Args, Context, report};
 use opentide_cli::commands::result::{ExitCode, Status};
 use opentide_cli::env::Env;
 use opentide_cli::json::Json;
+use opentide_connectors::connector::{
+    BoxFuture, DeployError, DeployOutcome, DeployRequest, Deployer, TenantContext,
+};
+use opentide_connectors::{Platform, Registry};
 
 const UUID: &str = "00000000-0000-4000-8099-000000000201";
 const OTHER: &str = "00000000-0000-4000-8099-000000000202";
@@ -157,6 +161,11 @@ impl Tenant {
 
 /// Runs the command in *ws* with *args* and *env* (the key set).
 fn retire(ws: &Path, args: &Args, env: &[(&str, &str)]) -> Report {
+    retire_with(ws, args, env, &opentide_connectors::builtin())
+}
+
+/// [`retire`] against *registry*.
+fn retire_with(ws: &Path, args: &Args, env: &[(&str, &str)], registry: &Registry) -> Report {
     let mut pairs = vec![
         ("GRAVITYZONE_API_KEY".to_owned(), "key".to_owned()),
         ("OPENTIDE_DEFAULT_BRANCH".to_owned(), "main".to_owned()),
@@ -166,7 +175,6 @@ fn retire(ws: &Path, args: &Args, env: &[(&str, &str)]) -> Report {
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
     );
     let env = Env::from_pairs(pairs);
-    let registry = opentide_connectors::builtin();
     report(
         args,
         &Context {
@@ -175,7 +183,7 @@ fn retire(ws: &Path, args: &Args, env: &[(&str, &str)]) -> Report {
             cwd: ws,
             proxy: None,
             interrupted: &|| false,
-            registry: &registry,
+            registry,
         },
     )
 }
@@ -420,7 +428,13 @@ fn a_platform_without_the_check_keeps_its_entry_and_opens_no_tenant() {
          \"inflight.deployment::1.0\"}}\n"
     );
     std::fs::write(&record, &text).unwrap();
-    let report = retire(ws.path(), &closed_41(), &[]);
+    // A connector that keeps the trait's default: no ownership check.
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Unchecked(Arc::clone(&opened))))
+        .unwrap();
+    let report = retire_with(ws.path(), &closed_41(), &[], &registry);
     assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
     let retired = entries(&report, "staging_retired");
     assert_eq!(field(&retired[0], "outcome"), "left");
@@ -432,6 +446,38 @@ fn a_platform_without_the_check_keeps_its_entry_and_opens_no_tenant() {
     let kept = std::fs::read_to_string(&record).unwrap();
     assert!(kept.contains("\"1234\""), "{kept}");
     assert!(kept.contains("\"number\": 41"), "{kept}");
+    assert_eq!(*opened.lock().unwrap(), Vec::<String>::new());
+}
+
+/// A SentinelOne stand-in that keeps [`Deployer::retires_staged`]'s
+/// default: it records any call the command makes on it, which must be none.
+struct Unchecked(Arc<Mutex<Vec<String>>>);
+
+impl Platform for Unchecked {
+    fn id(&self) -> &'static str {
+        "sentinel_one"
+    }
+
+    fn deployer(&self) -> Option<&dyn Deployer> {
+        Some(self)
+    }
+}
+
+impl Deployer for Unchecked {
+    fn open<'a>(&'a self, _cx: TenantContext<'a>) -> BoxFuture<'a, Result<(), DeployError>> {
+        self.0.lock().unwrap().push("open".to_owned());
+        Box::pin(async { Ok(()) })
+    }
+
+    fn deploy<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        request: &'a DeployRequest,
+    ) -> BoxFuture<'a, Result<DeployOutcome, DeployError>> {
+        self.0.lock().unwrap().push("deploy".to_owned());
+        let operation = request.operation;
+        Box::pin(async move { Ok(DeployOutcome::new(None, operation)) })
+    }
 }
 
 /// A checkout that is not the fetched default-branch tip is refused before
@@ -782,101 +828,4 @@ fn a_tenant_failure_fails_its_other_deletes_unsent() {
         "{report:?}"
     );
     assert!(first.exists() && second.exists());
-}
-
-/// Datadog makes the ownership check (datadog-1.0, Retiring a closed pull
-/// request): a closed change's two copies are read by id; the one whose tags
-/// hold its rule's marker is deleted, the one that holds another rule's is
-/// left and never sent a `DELETE`, and both records, left holding nothing,
-/// removed.
-#[test]
-fn datadog_deletes_a_marked_copy_and_leaves_an_unmarked_one() {
-    use wiremock::matchers::{method, path};
-    const MARKED: &str = "q7x-2mf-k9d";
-    const UNMARKED: &str = "k2p-8vn-4cx";
-    const RULES: &str = "/api/v2/security_monitoring/rules";
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let server = rt.block_on(wiremock::MockServer::start());
-    rt.block_on(async {
-        // Both copies carry UUID's marker: OTHER's copy is not OTHER's.
-        for id in [MARKED, UNMARKED] {
-            wiremock::Mock::given(method("GET"))
-                .and(path(format!("{RULES}/{id}")))
-                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
-                    serde_json::json!({
-                        "id": id, "name": "Staged rule", "isDefault": false,
-                        "tags": [format!("opentide_uuid:{UUID}")],
-                    }),
-                ))
-                .expect(1)
-                .mount(&server)
-                .await;
-        }
-        wiremock::Mock::given(method("DELETE"))
-            .and(path(format!("{RULES}/{MARKED}")))
-            .respond_with(wiremock::ResponseTemplate::new(204))
-            .expect(1)
-            .mount(&server)
-            .await;
-        wiremock::Mock::given(method("DELETE"))
-            .and(path(format!("{RULES}/{UNMARKED}")))
-            .respond_with(wiremock::ResponseTemplate::new(204))
-            .expect(0)
-            .mount(&server)
-            .await;
-    });
-    let dir = tempfile::tempdir().unwrap();
-    let ws = dir.path();
-    let platforms = ws.join(".opentide/configurations/platforms");
-    std::fs::create_dir_all(&platforms).unwrap();
-    std::fs::write(
-        platforms.join("datadog.toml"),
-        format!(
-            "[platform]\nenabled = true\nname = \"Stand-in\"\n\n[[tenants]]\nname = \
-             \"lab\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nsite = \
-             \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \"$DD_APP_KEY\"\napi_url = \
-             \"{}/\"\n",
-            server.uri()
-        ),
-    )
-    .unwrap();
-    std::fs::create_dir_all(ws.join("objects/rules")).unwrap();
-    git(ws, &["init", "-q", "-b", "main"]);
-    commit_tip(ws);
-    let records = ws.join(".opentide/inflight/deployment");
-    std::fs::create_dir_all(&records).unwrap();
-    for (uuid, id) in [(UUID, MARKED), (OTHER, UNMARKED)] {
-        std::fs::write(
-            records.join(format!("{uuid}.json")),
-            format!(
-                "{{\"changes\": {{\"datadog\": {{\"lab\": [{{\"number\": 41, \"platform\": \
-                 \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
-                 \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
-                 \"{uuid}\", \"platforms\": {{\"datadog\": {{\"lab\": \"{id}\"}}}}, \"schema\": \
-                 \"inflight.deployment::1.0\"}}\n"
-            ),
-        )
-        .unwrap();
-    }
-    let report = retire(
-        ws,
-        &closed_41(),
-        &[("DD_API_KEY", "api"), ("DD_APP_KEY", "app")],
-    );
-    rt.block_on(server.verify());
-    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
-    let mut retired: Vec<(&str, &str)> = entries(&report, "staging_retired")
-        .iter()
-        .map(|entry| (field(entry, "id"), field(entry, "outcome")))
-        .collect();
-    retired.sort_unstable();
-    assert_eq!(retired, [(UNMARKED, "left"), (MARKED, "deleted")]);
-    let left = entries(&report, "staging_retired")
-        .iter()
-        .find(|entry| field(entry, "id") == UNMARKED)
-        .unwrap();
-    assert!(field(left, "reason").contains("marker"), "{left:?}");
-    for uuid in [UUID, OTHER] {
-        assert!(!records.join(format!("{uuid}.json")).exists(), "{uuid}");
-    }
 }

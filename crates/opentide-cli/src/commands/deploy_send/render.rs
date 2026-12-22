@@ -592,6 +592,7 @@ impl Sender<'_, '_> {
                 definition_id = field("definition_id"),
                 changed = field("changed"),
                 sigma_rule = field("sigma_rule"),
+                yara_file = field("yara_file"),
                 "{}",
                 event.name
             );

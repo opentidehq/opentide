@@ -1,0 +1,526 @@
+//! `opentide deploy retire-staging` end to end on SentinelOne, CrowdStrike,
+//! Google SecOps and Datadog (#4228, #4232, #4233): a git workspace at its
+//! default-branch tip, an inflight id record, and a stand-in tenant of the
+//! platform that makes the ownership check. SentinelOne, Google SecOps and
+//! Datadog are wiremock servers;
+//! CrowdStrike talks only to its region's URL, so it is replayed through the
+//! cassette proxy. Every answer is synthetic.
+
+#![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use opentide_cassette::cassette::Body;
+use opentide_cassette::{Cassette, Mode, Proxy, Redaction};
+use opentide_cli::commands::Report;
+use opentide_cli::commands::deploy_retire_staging::{Args, Context, report};
+use opentide_cli::commands::result::ExitCode;
+use opentide_cli::env::Env;
+use opentide_cli::json::Json;
+use serde_json::{Value, json};
+use wiremock::matchers::any;
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+const UUID: &str = "00000000-0000-4000-8099-000000000201";
+const OTHER: &str = "00000000-0000-4000-8099-000000000202";
+/// The SentinelOne staging copy.
+const S1_COPY: &str = "1900000000000000101";
+/// The Google SecOps staging copy.
+const SECOPS_COPY: &str = "ru_00000000-0000-4000-8000-0000000000b1";
+/// The CrowdStrike staging copy.
+const CS_COPY: &str = "cs-staged-0001";
+
+const S1_RULES: &str = "/web/api/v2.1/cloud-detection/rules";
+const SECOPS_RULES: &str = "/v1/projects/acme/locations/eu/instances/i-1/rules";
+const CS_RULES: &str = "https://api.eu-1.crowdstrike.com/correlation-rules/entities/rules/v1";
+/// The CrowdStrike client secret of the replay, redacted in its requests.
+const CS_SECRET: &str = "replayed-credential-value";
+
+fn git(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+/// A workspace whose `platform` tenant `lab`, of `setup`, takes PREVIEW runs,
+/// committed, its `origin/main` at `HEAD`.
+fn workspace(platform: &str, setup: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let platforms = dir.path().join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&platforms).unwrap();
+    std::fs::write(
+        platforms.join(format!("{platform}.toml")),
+        format!(
+            "[platform]\nenabled = true\nname = \"Stand-in\"\n\n[[tenants]]\nname = \
+             \"lab\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\n{setup}"
+        ),
+    )
+    .unwrap();
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "tip"]);
+    git(
+        dir.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    dir
+}
+
+/// The record of [`UUID`]: its `platform` binding on `lab`, *id*, held by
+/// change 41.
+fn write_record(ws: &Path, platform: &str, id: &str) -> PathBuf {
+    let dir = ws.join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{UUID}.json"));
+    std::fs::write(
+        &path,
+        format!(
+            "{{\"changes\": {{\"{platform}\": {{\"lab\": [{{\"number\": 41, \"platform\": \
+             \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+             \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
+             \"{UUID}\", \"platforms\": {{\"{platform}\": {{\"lab\": \"{id}\"}}}}, \"schema\": \
+             \"inflight.deployment::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    path
+}
+
+/// Runs `retire-staging --forge github --closed-unmerged 41` in *ws* with
+/// *env*.
+fn retire(ws: &Path, env: &[(String, String)]) -> Report {
+    let mut pairs = vec![("OPENTIDE_DEFAULT_BRANCH".to_owned(), "main".to_owned())];
+    pairs.extend_from_slice(env);
+    let env = Env::from_pairs(pairs);
+    let registry = opentide_connectors::builtin_with(
+        &opentide_connectors::Environment::from_pairs(env.iter()),
+    );
+    report(
+        &Args {
+            closed_unmerged: vec![41],
+            forge: Some("github".to_owned()),
+            change_states: None,
+        },
+        &Context {
+            repo: Some(ws.to_str().unwrap()),
+            env: &env,
+            cwd: ws,
+            proxy: None,
+            interrupted: &|| false,
+            registry: &registry,
+        },
+    )
+}
+
+fn entries<'r>(report: &'r Report, key: &str) -> &'r [Json] {
+    match report.outcome.data.get(key) {
+        Some(Json::Array(entries)) => entries,
+        other => panic!("{key}: {other:?}"),
+    }
+}
+
+fn field<'j>(entry: &'j Json, key: &str) -> &'j str {
+    match entry {
+        Json::Object(members) => match members.get(key) {
+            Some(Json::Str(text)) => text,
+            other => panic!("{key}: {other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The run succeeded, reports `id` deleted and removed the record.
+fn assert_deleted(report: &Report, id: &str, record: &Path) {
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    let retired = entries(report, "staging_retired");
+    assert_eq!(retired.len(), 1, "{report:?}");
+    assert_eq!(field(&retired[0], "outcome"), "deleted");
+    assert_eq!(field(&retired[0], "id"), id);
+    assert_eq!(field(&retired[0], "held"), "binding");
+    assert!(!record.exists());
+    assert_eq!(
+        entries(report, "removed"),
+        [Json::str(format!(
+            ".opentide/inflight/deployment/{UUID}.json"
+        ))]
+    );
+}
+
+/// The run succeeded, reports `id` left for its marker and removed the record.
+fn assert_left(report: &Report, id: &str, record: &Path) {
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    let retired = entries(report, "staging_retired");
+    assert_eq!(retired.len(), 1, "{report:?}");
+    assert_eq!(field(&retired[0], "outcome"), "left");
+    assert_eq!(field(&retired[0], "id"), id);
+    let reason = field(&retired[0], "reason");
+    assert!(reason.contains("marker"), "{reason}");
+    assert!(!record.exists());
+}
+
+/// A wiremock tenant and every request it saw.
+struct Tenant {
+    rt: tokio::runtime::Runtime,
+    server: MockServer,
+}
+
+impl Tenant {
+    fn new(respond: impl Fn(&Request) -> ResponseTemplate + Send + Sync + 'static) -> Self {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(Mock::given(any()).respond_with(respond).mount(&server));
+        Self { rt, server }
+    }
+
+    /// The requests received, as `METHOD path[?query]`.
+    fn calls(&self) -> Vec<String> {
+        self.rt
+            .block_on(self.server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let query = request
+                    .url
+                    .query()
+                    .map_or_else(String::new, |query| format!("?{query}"));
+                format!("{} {}{query}", request.method, request.url.path())
+            })
+            .collect()
+    }
+}
+
+fn ok(body: &Value) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(body)
+}
+
+/// A SentinelOne console holding [`S1_COPY`], its marker *marker*, until it
+/// is deleted.
+fn sentinel_one(marker: &str) -> Tenant {
+    let rule = json!({"id": S1_COPY, "siteId": "77", "accountId": "4242",
+        "description": format!("Finds X.\nopentide: {marker}\n")});
+    let deleted = std::sync::atomic::AtomicBool::new(false);
+    Tenant::new(move |request| {
+        use std::sync::atomic::Ordering::SeqCst;
+        match request.method.as_str() {
+            "GET" => {
+                let held: Vec<&Value> = (!deleted.load(SeqCst))
+                    .then_some(&rule)
+                    .into_iter()
+                    .collect();
+                ok(&json!({"data": held, "pagination": {"nextCursor": null}}))
+            }
+            "DELETE" => {
+                deleted.store(true, SeqCst);
+                ok(&json!({"data": {"affected": 1}}))
+            }
+            _ => ResponseTemplate::new(599),
+        }
+    })
+}
+
+/// Runs the command on a SentinelOne record against *console*.
+fn retire_sentinel_one(console: &Tenant) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace(
+        "sentinel_one",
+        &format!(
+            "ssl = false\nurl = \"{}\"\naccount_id = 4242\nsite_id = 77\napi_token = \
+             \"$S1_API_TOKEN\"\n",
+            console.server.uri()
+        ),
+    );
+    let record = write_record(ws.path(), "sentinel_one", S1_COPY);
+    let report = retire(
+        ws.path(),
+        &[("S1_API_TOKEN".to_owned(), "token".to_owned())],
+    );
+    (report, record, ws)
+}
+
+/// A SentinelOne copy that carries the rule's marker is read, deleted and
+/// read back, and its record removed.
+#[test]
+fn sentinel_one_deletes_a_closed_changes_marked_copy() {
+    let console = sentinel_one(UUID);
+    let (report, record, _ws) = retire_sentinel_one(&console);
+    assert_deleted(&report, S1_COPY, &record);
+    let read = format!("GET {S1_RULES}?ids={S1_COPY}");
+    assert_eq!(
+        console.calls(),
+        [read.clone(), format!("DELETE {S1_RULES}"), read]
+    );
+    let requests = console
+        .rt
+        .block_on(console.server.received_requests())
+        .unwrap();
+    let body: Value = serde_json::from_slice(&requests[1].body).unwrap();
+    assert_eq!(
+        body["filter"]["ids"],
+        json!([S1_COPY.parse::<i64>().unwrap()])
+    );
+}
+
+/// A SentinelOne copy with another rule's marker is only read: left, and the
+/// record forgets it.
+#[test]
+fn sentinel_one_leaves_a_copy_with_another_rules_marker() {
+    let console = sentinel_one(OTHER);
+    let (report, record, _ws) = retire_sentinel_one(&console);
+    assert_left(&report, S1_COPY, &record);
+    assert_eq!(console.calls(), [format!("GET {S1_RULES}?ids={S1_COPY}")]);
+}
+
+/// A Google SecOps instance holding [`SECOPS_COPY`], its `opentide_uuid`
+/// *marker*, with the token endpoint of its credentials.
+fn google_secops(marker: &str) -> Tenant {
+    let text = format!(
+        "rule r {{\n  meta:\n    opentide_uuid = \"{marker}\"\n  events:\n    \
+         $e.metadata.event_type = \"X\"\n  condition:\n    $e\n}}\n"
+    );
+    Tenant::new(move |request| {
+        let rule = format!("{SECOPS_RULES}/{SECOPS_COPY}");
+        match (request.method.as_str(), request.url.path()) {
+            ("POST", "/token") => ok(&json!({"access_token": "ya29.test", "expires_in": 3600})),
+            ("GET", path) if path == rule => {
+                ok(&json!({"name": rule.trim_start_matches("/v1/"), "text": text}))
+            }
+            ("DELETE", path) if path == rule => ok(&json!({})),
+            _ => ResponseTemplate::new(599),
+        }
+    })
+}
+
+/// Runs the command on a Google SecOps record against *instance*.
+fn retire_google_secops(instance: &Tenant) -> (Report, PathBuf, tempfile::TempDir) {
+    let uri = instance.server.uri();
+    let ws = workspace(
+        "google_secops",
+        &format!(
+            "ssl = false\nproject = \"acme\"\nlocation = \"eu\"\ninstance = \
+             \"i-1\"\nendpoint = \"{uri}\"\n"
+        ),
+    );
+    let record = write_record(ws.path(), "google_secops", SECOPS_COPY);
+    // Outside the workspace, which holds only what is committed.
+    let credentials = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(
+        credentials.path(),
+        json!({"type": "authorized_user", "client_id": "c", "client_secret": "s",
+            "refresh_token": "r", "token_uri": format!("{uri}/token")})
+        .to_string(),
+    )
+    .unwrap();
+    let report = retire(
+        ws.path(),
+        &[(
+            "GOOGLE_APPLICATION_CREDENTIALS".to_owned(),
+            credentials.path().to_str().unwrap().to_owned(),
+        )],
+    );
+    (report, record, ws)
+}
+
+/// A Google SecOps copy whose `meta:` carries the rule's `opentide_uuid` is
+/// read and deleted, without `force`, and its record removed.
+#[test]
+fn google_secops_deletes_a_closed_changes_marked_copy() {
+    let instance = google_secops(UUID);
+    let (report, record, _ws) = retire_google_secops(&instance);
+    assert_deleted(&report, SECOPS_COPY, &record);
+    assert_eq!(
+        instance.calls(),
+        [
+            "POST /token".to_owned(),
+            format!("GET {SECOPS_RULES}/{SECOPS_COPY}?view=FULL"),
+            format!("DELETE {SECOPS_RULES}/{SECOPS_COPY}"),
+        ]
+    );
+}
+
+/// A Google SecOps copy with another rule's `opentide_uuid` is only read:
+/// left, and the record forgets it.
+#[test]
+fn google_secops_leaves_a_copy_with_another_rules_marker() {
+    let instance = google_secops(OTHER);
+    let (report, record, _ws) = retire_google_secops(&instance);
+    assert_left(&report, SECOPS_COPY, &record);
+    assert_eq!(
+        instance.calls(),
+        [
+            "POST /token".to_owned(),
+            format!("GET {SECOPS_RULES}/{SECOPS_COPY}?view=FULL"),
+        ]
+    );
+}
+
+/// What a CrowdStrike replay came to.
+struct Replayed {
+    report: Report,
+    record: PathBuf,
+    /// The requests the proxy received, as `METHOD url`.
+    calls: Vec<String>,
+    mismatches: usize,
+    _ws: tempfile::TempDir,
+}
+
+/// Runs the command on a CrowdStrike record against a replay of the sign-in
+/// of `crowdstrike/deploy`, the read of [`CS_COPY`], its marker *marker*,
+/// and, when `delete`, its `DELETE` answered `200`.
+fn retire_crowdstrike(marker: &str, delete: bool) -> Replayed {
+    let cassette =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cassettes/crowdstrike/deploy.json");
+    let mut cassette = Cassette::parse(&std::fs::read_to_string(cassette).unwrap()).unwrap();
+    let token = cassette.interactions[0].clone();
+    let mut read = cassette.interactions[7].clone();
+    read.request.method = "GET".into();
+    read.request.url = format!("{CS_RULES}?ids={CS_COPY}");
+    read.response.status = 200;
+    read.response.body = Body::Text(
+        json!({"meta": {}, "errors": [], "resources": [{"id": CS_COPY, "rule_id": CS_COPY,
+            "description": format!("Finds X.\nopentide: {marker}")}]})
+        .to_string(),
+    );
+    let mut deleted = read.clone();
+    deleted.request.method = "DELETE".into();
+    deleted.response.body = Body::Text(r#"{"meta":{},"resources":[],"errors":[]}"#.to_owned());
+    cassette.interactions = vec![token, read];
+    if delete {
+        cassette.interactions.push(deleted);
+    }
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([CS_SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let mut env = proxy.client_env(ca.path().to_str().unwrap());
+    env.push(("CROWDSTRIKE_CLIENT_SECRET".to_owned(), CS_SECRET.to_owned()));
+    let ws = workspace(
+        "crowdstrike",
+        "ssl = true\napi = \"EU-1\"\nclient_id = \"opentide-client\"\nclient_secret = \
+         \"$CROWDSTRIKE_CLIENT_SECRET\"\ncustomer_id = \"0123456789ABCDEF-12\"\n",
+    );
+    let record = write_record(ws.path(), "crowdstrike", CS_COPY);
+    let report = retire(ws.path(), &env);
+    Replayed {
+        report,
+        record,
+        calls: proxy
+            .requests()
+            .iter()
+            .map(|request| format!("{} {}", request.method, request.url))
+            .collect(),
+        mismatches: proxy.verify().len(),
+        _ws: ws,
+    }
+}
+
+/// A CrowdStrike copy that carries the rule's marker is read and deleted (a
+/// `200` is not read back), and its record removed.
+#[test]
+fn crowdstrike_deletes_a_closed_changes_marked_copy() {
+    let run = retire_crowdstrike(UUID, true);
+    assert_deleted(&run.report, CS_COPY, &run.record);
+    assert_eq!(
+        run.calls,
+        [
+            "POST https://api.eu-1.crowdstrike.com/oauth2/token".to_owned(),
+            format!("GET {CS_RULES}?ids={CS_COPY}"),
+            format!("DELETE {CS_RULES}?ids={CS_COPY}"),
+        ]
+    );
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A CrowdStrike copy with another rule's marker is only read: left, and the
+/// record forgets it.
+#[test]
+fn crowdstrike_leaves_a_copy_with_another_rules_marker() {
+    let run = retire_crowdstrike(OTHER, false);
+    assert_left(&run.report, CS_COPY, &run.record);
+    assert_eq!(
+        run.calls,
+        [
+            "POST https://api.eu-1.crowdstrike.com/oauth2/token".to_owned(),
+            format!("GET {CS_RULES}?ids={CS_COPY}"),
+        ]
+    );
+    assert_eq!(run.mismatches, 0);
+}
+
+/// The Datadog staging copy.
+const DATADOG_COPY: &str = "q7x-2mf-k9d";
+const DATADOG_RULE: &str = "/api/v2/security_monitoring/rules/q7x-2mf-k9d";
+
+/// A Datadog org holding the custom rule [`DATADOG_COPY`], its marker the
+/// tag `opentide_uuid:<marker>`.
+fn datadog(marker: &str) -> Tenant {
+    let rule = json!({"id": DATADOG_COPY, "name": "Staged rule", "isDefault": false,
+        "isDeleted": false, "tags": [format!("opentide_uuid:{marker}")]});
+    Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path()) {
+            ("GET", DATADOG_RULE) => ok(&rule),
+            ("DELETE", DATADOG_RULE) => ResponseTemplate::new(204),
+            _ => ResponseTemplate::new(599),
+        },
+    )
+}
+
+/// Runs the command on a Datadog record against *org*.
+fn retire_datadog(org: &Tenant) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace(
+        "datadog",
+        &format!(
+            "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \
+             \"$DD_APP_KEY\"\napi_url = \"{}/\"\n",
+            org.server.uri()
+        ),
+    );
+    let record = write_record(ws.path(), "datadog", DATADOG_COPY);
+    let report = retire(
+        ws.path(),
+        &[
+            ("DD_API_KEY".to_owned(), "api".to_owned()),
+            ("DD_APP_KEY".to_owned(), "app".to_owned()),
+        ],
+    );
+    (report, record, ws)
+}
+
+/// A Datadog copy whose tags hold the rule's marker is read by its id, then
+/// deleted, and its record removed.
+#[test]
+fn datadog_deletes_a_closed_changes_marked_copy() {
+    let org = datadog(UUID);
+    let (report, record, _ws) = retire_datadog(&org);
+    assert_deleted(&report, DATADOG_COPY, &record);
+    assert_eq!(
+        org.calls(),
+        [
+            format!("GET {DATADOG_RULE}"),
+            format!("DELETE {DATADOG_RULE}")
+        ]
+    );
+}
+
+/// A Datadog copy with another rule's marker is only read: left, and the
+/// record forgets it.
+#[test]
+fn datadog_leaves_a_copy_with_another_rules_marker() {
+    let org = datadog(OTHER);
+    let (report, record, _ws) = retire_datadog(&org);
+    assert_left(&report, DATADOG_COPY, &record);
+    assert_eq!(org.calls(), [format!("GET {DATADOG_RULE}")]);
+}
