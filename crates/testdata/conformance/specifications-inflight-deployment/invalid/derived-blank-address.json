@@ -1,0 +1,217 @@
+{
+  "changes": {
+    "bitdefender": {
+      "gravityzone-staging": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.com/example/detections/pull/41",
+          "version": 2
+        }
+      ]
+    },
+    "carbon_black_cloud": {
+      "cbc-staging": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.com/example/detections/pull/41",
+          "version": 2
+        }
+      ]
+    },
+    "crowdstrike": {
+      "falcon-staging": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.com/example/detections/pull/41",
+          "version": 2
+        }
+      ]
+    },
+    "datadog": {
+      "datadog-staging": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.com/example/detections/pull/41",
+          "version": 2
+        }
+      ]
+    },
+    "elastic": {
+      "elastic-staging": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.com/example/detections/pull/41",
+          "version": 2
+        }
+      ]
+    },
+    "exabeam": {
+      "exabeam-staging": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.com/example/detections/pull/41",
+          "version": 2
+        }
+      ]
+    },
+    "google_secops": {
+      "secops-staging": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.com/example/detections/pull/41",
+          "version": 2
+        }
+      ]
+    },
+    "graylog": {
+      "graylog-staging": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.com/example/detections/pull/41",
+          "version": 2
+        }
+      ]
+    },
+    "harfanglab": {
+      "harfanglab-staging": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.com/example/detections/pull/41",
+          "version": 2
+        }
+      ]
+    },
+    "microsoft_defender": {
+      "defender-staging": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.com/example/detections/pull/41",
+          "version": 2
+        }
+      ]
+    },
+    "sentinel": {
+      "sentinel-staging": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.com/example/detections/pull/41",
+          "version": 2
+        }
+      ]
+    },
+    "sentinel_one": {
+      "s1-staging": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.com/example/detections/pull/41",
+          "version": 2
+        },
+        {
+          "number": 57,
+          "platform": "github",
+          "recorded_at": "2026-12-21T11:02:00+00:00",
+          "url": "https://github.com/example/detections/pull/57",
+          "version": 3
+        }
+      ]
+    },
+    "splunk": {
+      "splunk-staging": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.com/example/detections/pull/41",
+          "version": 2
+        }
+      ]
+    },
+    "sysdig": {
+      "sysdig-staging": [
+        {
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.com/example/detections/pull/41",
+          "version": 2
+        }
+      ]
+    }
+  },
+  "object_uuid": "00000000-0000-4000-8003-000000000041",
+  "platforms": {
+    "bitdefender": {
+      "gravityzone-staging": "6372b7a3897aaa77ee021699"
+    },
+    "carbon_black_cloud": {
+      "cbc-staging": "00000000-0000-4000-8003-000000000041"
+    },
+    "crowdstrike": {
+      "falcon-staging": "c5e1b2a0e4c84f0a9d3b7e6a1c8f0d41"
+    },
+    "datadog": {
+      "datadog-staging": "x4k-9qa-m2p"
+    },
+    "elastic": {
+      "elastic-staging": "00000000-0000-4000-8003-000000000041"
+    },
+    "exabeam": {
+      "exabeam-staging": "2a7c0f8e-61d4-4b9e-a0c3-5f1e7d2b9c41"
+    },
+    "google_secops": {
+      "secops-staging": "ru_5b1d2c3e-4f50-4a61-b728-39c4d5e6f741"
+    },
+    "graylog": {
+      "graylog-staging": "65f1c0de2a3b4c5d6e7f8041"
+    },
+    "harfanglab": {
+      "harfanglab-staging": "00000000-0000-4000-8003-000000000041"
+    },
+    "microsoft_defender": {
+      "defender-staging": "opentide-00000000-0000-4000-8003-000000000041"
+    },
+    "sentinel": {
+      "sentinel-staging": "00000000-0000-4000-8003-000000000041"
+    },
+    "sentinel_one": {
+      "s1-staging": "4241"
+    },
+    "splunk": {
+      "splunk-staging": "  "
+    },
+    "sysdig": {
+      "sysdig-staging": {
+        "id": "20541",
+        "name": "Suspicious shell spawned by web server",
+        "policies": [
+          104
+        ]
+      }
+    }
+  },
+  "schema": "inflight.deployment::1.0"
+}

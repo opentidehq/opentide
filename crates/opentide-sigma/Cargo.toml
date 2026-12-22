@@ -20,6 +20,8 @@ opentide-highlight.workspace = true
 opentide-parse.workspace = true
 foldhash.workspace = true
 regex.workspace = true
+# HarfangLab's regular expressions are the `regex` crate's syntax (#4202): parsed, not compiled.
+regex-syntax.workspace = true
 rowan.workspace = true
 serde.workspace = true
 # The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
