@@ -394,6 +394,34 @@ fn buckets(entries: &[LogsourceEntry]) -> Vec<(Option<String>, Vec<usize>)> {
     buckets
 }
 
+/// A HarfangLab category's fields: its own, then the listed members of the families it names
+/// (a member it already has is not added twice), with the prefixes of those families. An empty
+/// prefix would accept every name, so it is dropped; the catalogue's tests hold that none is
+/// written and that every family named exists.
+fn with_families(
+    mut own: Vec<Field>,
+    names: &[String],
+    field_sets: &[DialectFieldSet],
+    set_fields: &[SetField],
+) -> FieldSet {
+    let mut seen: BTreeSet<String> = own.iter().map(|f| f.name.clone()).collect();
+    let mut prefixes = Vec::new();
+    for set in names {
+        for member in set_fields.iter().filter(|m| &m.set == set) {
+            if seen.insert(member.name.clone()) {
+                own.push(Field {
+                    name: member.name.clone(),
+                    summary: Some(member.summary.clone()),
+                });
+            }
+        }
+        if let Some(family) = field_sets.iter().find(|f| &f.name == set) {
+            prefixes.extend(family.prefixes.iter().filter(|p| !p.is_empty()).cloned());
+        }
+    }
+    FieldSet::with_prefixes(own, prefixes)
+}
+
 /// The log sources and fields of one dialect, and the modifiers it accepts.
 #[derive(Debug)]
 pub struct Catalog {
@@ -522,25 +550,7 @@ impl Catalog {
                 // that lists no field of its own stays open, whatever families it names.
                 let fields = by_category
                     .remove(&(category.product.as_str(), category.name.as_str()))
-                    .map(|mut own| {
-                        let mut seen: BTreeSet<String> =
-                            own.iter().map(|f| f.name.clone()).collect();
-                        let mut prefixes = Vec::new();
-                        for set in &category.field_sets {
-                            for member in set_fields.iter().filter(|m| &m.set == set) {
-                                if seen.insert(member.name.clone()) {
-                                    own.push(Field {
-                                        name: member.name.clone(),
-                                        summary: Some(member.summary.clone()),
-                                    });
-                                }
-                            }
-                            if let Some(family) = field_sets.iter().find(|f| &f.name == set) {
-                                prefixes.extend(family.prefixes.iter().cloned());
-                            }
-                        }
-                        FieldSet::with_prefixes(own, prefixes)
-                    });
+                    .map(|own| with_families(own, &category.field_sets, &field_sets, &set_fields));
                 let summary = if category.documented {
                     category.summary.clone()
                 } else {
@@ -1289,6 +1299,88 @@ mod tests {
             .unwrap();
         assert!(standard.prefixes().is_empty());
         assert!(!standard.contains("AgentVersion"));
+    }
+
+    /// Every family a category names, and every member's family, is one of `[[field_sets]]`;
+    /// family names are unique and no prefix is empty, which would accept every field.
+    #[test]
+    fn harfanglab_field_families_are_well_formed() {
+        let (_, categories, _, field_sets, set_fields, _) = harfanglab_model();
+        let names: BTreeSet<&str> = field_sets.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names.len(), field_sets.len(), "a family is named twice");
+        for category in &categories {
+            for set in &category.field_sets {
+                assert!(names.contains(set.as_str()), "{}: {set}", category.name);
+            }
+        }
+        for member in &set_fields {
+            assert!(names.contains(member.set.as_str()), "{}", member.name);
+        }
+        for family in &field_sets {
+            assert!(!family.prefixes.is_empty() || set_fields.iter().any(|m| m.set == family.name));
+            assert!(
+                family.prefixes.iter().all(|p| !p.is_empty()),
+                "{}",
+                family.name
+            );
+        }
+    }
+
+    fn field(name: &str, summary: &str) -> Field {
+        Field {
+            name: name.to_owned(),
+            summary: Some(summary.to_owned()),
+        }
+    }
+
+    /// A listed member becomes a field with its summary, one the category already has is not added
+    /// twice, members leave the prefixes as they are, an empty prefix and an unnamed family add
+    /// nothing.
+    #[test]
+    fn a_familys_members_join_the_categorys_fields() {
+        let family = |name: &str, prefixes: &[&str]| DialectFieldSet {
+            name: name.to_owned(),
+            summary: String::new(),
+            prefixes: prefixes.iter().map(|p| (*p).to_owned()).collect(),
+        };
+        let member = |set: &str, name: &str, summary: &str| SetField {
+            set: set.to_owned(),
+            name: name.to_owned(),
+            summary: summary.to_owned(),
+        };
+        let sets = [
+            family("agent", &["Agent"]),
+            family("odd", &[""]),
+            family("other", &["Other"]),
+        ];
+        let members = [
+            member("agent", "AgentVersion", "the version"),
+            member("agent", "Image", "not this one"),
+            member("other", "OtherName", "unnamed family"),
+        ];
+        let fields = with_families(
+            vec![field("Image", "own")],
+            &["agent".to_owned(), "odd".to_owned()],
+            &sets,
+            &members,
+        );
+        let listed: Vec<(&str, Option<&str>)> = fields
+            .iter()
+            .map(|f| (f.name.as_str(), f.summary.as_deref()))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("Image", Some("own")),
+                ("AgentVersion", Some("the version"))
+            ]
+        );
+        assert_eq!(fields.prefixes(), ["Agent"]);
+        assert!(fields.contains("AgentHostname") && !fields.contains("OtherName"));
+        assert!(!fields.contains("Anything"));
+        let none = with_families(vec![field("Image", "own")], &[], &sets, &members);
+        assert_eq!(none.len(), 1);
+        assert!(none.prefixes().is_empty());
     }
 
     #[test]

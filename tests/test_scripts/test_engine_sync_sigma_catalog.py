@@ -190,7 +190,8 @@ def test_an_overlay_that_contradicts_the_catalogue_stops_the_run(
 
 def test_the_reader_checks_each_tables_keys(sync: ModuleType, tmp_path: Path) -> None:
     read = sync.read_overlay
-    assert read(write(tmp_path, "")) == overlay()
+    empty = read(write(tmp_path, ""))
+    assert empty == overlay()
     with pytest.raises(sync.SourceChanged, match=r"unknown tables \['modifierz'\]"):
         read(write(tmp_path, '[[modifierz]]\nname = "x"\n'))
     with pytest.raises(sync.SourceChanged, match="lacks"):
