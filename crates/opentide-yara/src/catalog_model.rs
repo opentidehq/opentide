@@ -4,6 +4,8 @@
 //! parses the two catalog files once and stores them pre-parsed: this file depends on `serde` and
 //! on nothing else of the crate.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// Whether the platform takes syntax only YARA-X has (`with`, digit
@@ -75,4 +77,8 @@ pub struct ProfileData {
     /// (`pe.signatures[].verified`): using one is `yara_unknown_module_member`.
     #[serde(default)]
     pub absent_members: Vec<String>,
+    /// The external variables the platform's agents define, by name, with their type
+    /// (`filepath = "string"`): a rule may use them as identifiers.
+    #[serde(default)]
+    pub variables: BTreeMap<String, Kind>,
 }

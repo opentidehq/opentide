@@ -443,6 +443,15 @@ impl<'a> Checker<'a> {
                 format!("`{name}` is a YARA keyword and cannot name a rule"),
                 name_at,
             );
+        } else if self.external(name).is_some() {
+            self.error(
+                codes::YARA_RULE_IDENTIFIER_CONFLICT,
+                format!(
+                    "a rule cannot be named like `{name}`, an external variable {} agents define",
+                    self.ctx.profile.map_or("", |p| p.display())
+                ),
+                name_at,
+            );
         }
         if let Some(tags) = &rule.tags {
             let mut seen = BTreeSet::new();
@@ -1851,6 +1860,9 @@ impl<'a> Checker<'a> {
         if self.earlier_rules.contains(name) {
             return Ty::Bool;
         }
+        if let Some(kind) = self.external(name) {
+            return scalar(kind);
+        }
         if self.catalog.known_modules.contains(name) {
             self.error(
                 codes::YARA_MODULE_NOT_IMPORTED,
@@ -1865,6 +1877,16 @@ impl<'a> Checker<'a> {
             );
         }
         Ty::Unknown
+    }
+
+    /// The type of the profile's external variable `name` (`filepath` on
+    /// HarfangLab), if the profile defines one.
+    fn external(&self, name: &str) -> Option<Kind> {
+        let profile = self.ctx.profile?;
+        self.catalog.profiles[profile.key()]
+            .variables
+            .get(name)
+            .copied()
     }
 
     fn member(&mut self, base: Ty, name: &str, at: (usize, usize)) -> Ty {
