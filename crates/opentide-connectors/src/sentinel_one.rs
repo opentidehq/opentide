@@ -18,8 +18,8 @@ use serde::Deserialize;
 use crate::answer::Answer;
 use crate::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DeployError,
-    DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope, DeployWarning, Deployer,
-    LiveCheck, LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest,
+    DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer, LiveCheck,
+    LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest,
     QueryRunner, Row, TenantContext, TimeWindow, probe_verdict, quoted_code, utc_z,
 };
 use crate::deploy::adopt::{self, Codes, Listing, Sent, Target};
@@ -45,9 +45,6 @@ pub const RULE_DUPLICATED: &str = "sentinel_one_rule_duplicated";
 /// look it up by its opentide marker (#4228): nothing is written, never a
 /// create.
 pub const RULE_LOOKUP_FAILED: &str = "sentinel_one_rule_lookup_failed";
-/// The warning of a disable of a recorded rule the console no longer holds,
-/// whose id is forgotten (#4228).
-pub const RULE_MISSING: &str = "sentinel_one_rule_missing";
 /// What adoption by marker raises on SentinelOne.
 pub const CODES: Codes = Codes {
     product: "SentinelOne",
@@ -1866,16 +1863,14 @@ impl SentinelOne {
                     }
                     Err(SentinelOneError::NotFound { .. }) => {
                         // Nothing written: the seam looks the rule up.
+                        // A disable's binding is forgotten whatever the seam
+                        // finds; with nothing found it fails `external_id_missing`.
                         let gone = if request.operation == Operation::Disable {
                             DeployOutcome::with_id_change(
                                 IdChange::Forget,
                                 &rule,
                                 request.operation,
                             )
-                            .with_warnings(vec![DeployWarning::new(
-                                RULE_MISSING,
-                                "the recorded rule no longer exists on the tenant",
-                            )])
                         } else {
                             DeployOutcome::new(None, request.operation)
                         };

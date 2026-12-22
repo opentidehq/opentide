@@ -398,7 +398,7 @@ fn a_disable_or_delete_that_finds_none_is_the_missing_id() {
         assert_eq!(
             error.failure.message,
             format!(
-                "rule {UUID} has no SentinelOne id recorded for this tenant, and no rule there \
+                "rule {UUID}: it has no SentinelOne id recorded for this tenant, and no rule there \
                  carries its opentide marker, so there is nothing to {verb}. If a remote copy \
                  exists without the marker, it must be removed by hand."
             )
@@ -531,14 +531,6 @@ fn a_run_lists_each_tenant_once_for_its_adoptions() {
 
 // --- a recorded rule the console lost (row 3b) -----------------------------------------------
 
-/// The warning of a disable of a recorded rule the console lost.
-fn missing() -> DeployWarning {
-    DeployWarning::new(
-        sentinel_one::RULE_MISSING,
-        "the recorded rule no longer exists on the tenant",
-    )
-}
-
 /// The failure of a rule listed with the marker that the console then
 /// answered not found.
 fn adopted_gone(id: &str) -> String {
@@ -550,9 +542,9 @@ fn adopted_gone(id: &str) -> String {
 
 #[test]
 fn a_recorded_rule_the_console_lost_is_replaced_by_the_one_that_carries_its_marker() {
-    for (operation, status, warnings) in [
-        (Operation::Update, "Active", vec![]),
-        (Operation::Disable, "Disabled", vec![missing()]),
+    for (operation, status) in [
+        (Operation::Update, "Active"),
+        (Operation::Disable, "Disabled"),
     ] {
         let run = Run::new();
         run.console.hold(HELD, UUID);
@@ -569,7 +561,7 @@ fn a_recorded_rule_the_console_lost_is_replaced_by_the_one_that_carries_its_mark
         assert_eq!(outcome.remote_id.as_deref(), Some(HELD));
         assert_eq!(outcome.operation, operation);
         assert_eq!(outcome.events, [adopted(HELD)]);
-        assert_eq!(outcome.warnings, warnings);
+        assert_eq!(outcome.warnings, []);
     }
 }
 
@@ -594,17 +586,27 @@ fn a_lost_recorded_rule_with_no_other_marked_rule_is_created_again_by_the_seam_o
 }
 
 #[test]
-fn a_lost_recorded_rule_with_no_other_marked_rule_is_forgotten_on_a_disable() {
+fn a_lost_recorded_rule_with_no_other_marked_rule_fails_a_disable_as_missing() {
     let run = Run::new();
     run.console.hold(STALE, UUID);
     run.console.state().put_status.insert(STALE.to_owned(), 404);
     run.console.hold(TWIN, OTHER_UUID);
-    let outcome = run.send(&recorded(STALE, Operation::Disable)).unwrap();
+    let error = run.send(&recorded(STALE, Operation::Disable)).unwrap_err();
     assert_eq!(calls(&run), strings(&[&format!("PUT {STALE}"), "LIST"]));
-    assert_eq!(outcome.remote_id, None);
-    assert_eq!(outcome.operation, Operation::Disable);
-    assert_eq!(outcome.events, []);
-    assert_eq!(outcome.warnings, [missing()]);
+    assert_eq!(error.failure.code, "external_id_missing");
+    let message = format!(
+        "rule {UUID}: its recorded SentinelOne rule {STALE} is gone from this tenant, and no \
+         rule there carries its opentide marker, so there is nothing to disable. If a remote \
+         copy exists without the marker, it must be removed by hand."
+    );
+    assert_eq!(error.failure.message, message);
+    let partial = error.partial.as_deref().unwrap();
+    assert_eq!(partial.remote_id, None);
+    assert_eq!(partial.operation, Operation::Disable);
+    assert_eq!(
+        partial.warnings,
+        [DeployWarning::new("external_id_missing", message)]
+    );
 }
 
 #[test]

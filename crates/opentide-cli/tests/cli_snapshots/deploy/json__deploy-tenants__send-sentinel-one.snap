@@ -92,7 +92,7 @@ exit: 0
       "id": "00000000-0000-4000-8047-000000000013",
       "name": "SentinelOne disable rule never deployed",
       "platform": "sentinel_one",
-      "reason": "rule 00000000-0000-4000-8047-000000000013 has no SentinelOne id recorded for this tenant, and no rule there carries its opentide marker, so there is nothing to disable. If a remote copy exists without the marker, it must be removed by hand.",
+      "reason": "rule 00000000-0000-4000-8047-000000000013: it has no SentinelOne id recorded for this tenant, and no rule there carries its opentide marker, so there is nothing to disable. If a remote copy exists without the marker, it must be removed by hand.",
       "seconds": 0.0,
       "status": "skipped",
       "tenant": "lab",
@@ -140,7 +140,7 @@ exit: 0
 ━━━ stderr · json, 1 lines
 {
   "code": "external_id_missing",
-  "detail": "rule 00000000-0000-4000-8047-000000000013 has no SentinelOne id recorded for this tenant, and no rule there carries its opentide marker, so there is nothing to disable. If a remote copy exists without the marker, it must be removed by hand.",
+  "detail": "rule 00000000-0000-4000-8047-000000000013: it has no SentinelOne id recorded for this tenant, and no rule there carries its opentide marker, so there is nothing to disable. If a remote copy exists without the marker, it must be removed by hand.",
   "event": "external_id_missing",
   "level": "warning",
   "platform": "sentinel_one",
