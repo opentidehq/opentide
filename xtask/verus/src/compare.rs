@@ -445,6 +445,10 @@ fn expand(tree: &Path, target: &Path, krate: &str) -> Result<String> {
         // The workspace's own toolchain (rust-toolchain.toml), not Verus's.
         .env_remove("RUSTUP_TOOLCHAIN")
         .env("RUSTC_BOOTSTRAP", "1")
+        // No compiler cache: an expansion is printed, not written, and sccache fails on it
+        // ("failed to zip up compiler outputs"). Empty overrides a wrapper set in a config file.
+        .env("RUSTC_WRAPPER", "")
+        .env("RUSTC_WORKSPACE_WRAPPER", "")
         .env("CARGO_TARGET_DIR", target)
         .args([
             "rustc",
