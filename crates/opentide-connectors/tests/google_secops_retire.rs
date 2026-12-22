@@ -391,17 +391,33 @@ fn a_copy_without_the_exact_marker_alone_is_left_and_nothing_is_deleted() {
 }
 
 #[test]
-fn a_copy_with_no_text_is_left() {
-    runtime().block_on(async {
-        let api = server().await;
-        let bare = answer(200, json!({"name": format!("{RESOURCE}/rules/{HELD}")}));
-        serve(&api, on("GET", &rule(HELD)), bare, 1).await;
-        assert!(matches!(
-            retire(&api, &marked()).await.unwrap(),
-            Retired::Left(_)
-        ));
-        api.verify().await;
-    });
+fn a_read_with_no_rule_text_fails_the_lookup_and_nothing_is_deleted() {
+    // A 2xx that holds no `text` (no body, `{}`, a list, a text that is not
+    // a string) is unreadable: the binding is kept, never dropped as left.
+    for body in [
+        json!({"name": format!("{RESOURCE}/rules/{HELD}")}),
+        json!({}),
+        json!([]),
+        json!({"name": format!("{RESOURCE}/rules/{HELD}"), "text": 7}),
+    ] {
+        runtime().block_on(async {
+            let api = server().await;
+            serve(&api, on("GET", &rule(HELD)), answer(200, body.clone()), 1).await;
+            let error = retire(&api, &marked()).await.unwrap_err();
+            assert_eq!(error.scope, DeployScope::Rule, "{body}");
+            assert_eq!(error.failure.code, LOOKUP_FAILED, "{body}");
+            assert!(
+                error
+                    .failure
+                    .message
+                    .contains("the answer holds no rule text"),
+                "{}",
+                error.failure.message
+            );
+            assert_eq!(calls(&api).await, [format!("GET {}", rule(HELD))]);
+            api.verify().await;
+        });
+    }
 }
 
 #[test]

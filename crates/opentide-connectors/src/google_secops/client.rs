@@ -67,8 +67,10 @@ pub fn names_rule(name: &str, rule_id: &str) -> bool {
 }
 
 /// The section headers of a YARA-L rule.
-const SECTIONS: [&str; 7] = [
+const SECTIONS: [&str; 9] = [
     "meta:",
+    "setup:",
+    "export:",
     "events:",
     "match:",
     "outcome:",
@@ -81,13 +83,14 @@ const SECTIONS: [&str; 7] = [
 /// `meta:` section of a rule's *text*, as written (a marker is compared
 /// exactly): from the `meta:` line to the next
 /// section header. A comment line, another key (`opentide_uuid_old`), a
-/// value that is not exactly a UUID, and the same text in another section
-/// or in another meta value are not markers.
+/// value that is not exactly a UUID, the same text in another section or in
+/// another meta value, and the same text inside a `/* … */` block comment
+/// are not markers.
 #[must_use]
 pub fn meta_uuids(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut in_meta = false;
-    for line in text.lines() {
+    for line in without_block_comments(text).lines() {
         let line = line.trim();
         if line.starts_with("//") {
             continue;
@@ -117,6 +120,49 @@ pub fn meta_uuids(text: &str) -> Vec<String> {
         }
     }
     found
+}
+
+/// *text* with each `/* … */` block comment replaced by a space, keeping its
+/// line breaks, so the lines around it keep their places. A `/*` inside a
+/// string or after `//` opens nothing; an unclosed block runs to the end.
+fn without_block_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let (mut string, mut line_comment) = (false, false);
+    while let Some(c) = chars.next() {
+        if string {
+            out.push(c);
+            if c == '\\' {
+                out.extend(chars.next());
+            } else if c == '"' || c == '\n' {
+                string = false;
+            }
+        } else if line_comment {
+            out.push(c);
+            line_comment = c != '\n';
+        } else if c == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            out.push(' ');
+            let mut star = false;
+            for c in chars.by_ref() {
+                if c == '\n' {
+                    out.push('\n');
+                }
+                if star && c == '/' {
+                    break;
+                }
+                star = c == '*';
+            }
+        } else {
+            out.push(c);
+            if c == '"' {
+                string = true;
+            } else if c == '/' && chars.peek() == Some(&'/') {
+                line_comment = true;
+            }
+        }
+    }
+    out
 }
 
 /// A listed rule as [`Marked`]: the `ru_<uuid>` id its `name` ends with
@@ -922,6 +968,55 @@ mod tests {
         assert_ne!(upper, hex);
         let crlf = line(&format!("    opentide_uuid = \"{U}\"")).replace('\n', "\r\n");
         assert_eq!(meta_uuids(&crlf), want);
+    }
+
+    #[test]
+    fn a_marker_in_a_block_comment_is_not_one() {
+        use super::meta_uuids;
+        let ev = "    $e.x = \"1\"";
+        let none = Vec::<String>::new();
+        for meta in [
+            format!("    /* opentide_uuid = \"{U}\" */"),
+            format!("    /*\n    opentide_uuid = \"{U}\"\n    */"),
+            format!("    /* a ** b\n    opentide_uuid = \"{U}\"\n    **/"),
+            format!("    /*\n    opentide_uuid = \"{U}\""),
+            format!("    opentide_/**/uuid = \"{U}\""),
+            // A `/` alone does not close the block.
+            format!("    /* a / b\n    opentide_uuid = \"{U}\"\n    */"),
+            // A `//` comment ends with its line.
+            format!("    // note\n    /*\n    opentide_uuid = \"{U}\"\n    */"),
+            // An unclosed string ends with its line.
+            format!("    a = \"open\n    /*\n    opentide_uuid = \"{U}\"\n    */"),
+        ] {
+            assert_eq!(meta_uuids(&rule_with(&meta, ev)), none, "{meta}");
+        }
+        let want = vec![U.to_owned()];
+        for meta in [
+            // A closed block before or after the marker leaves it a marker.
+            format!("    /* note */ opentide_uuid = \"{U}\""),
+            format!("    opentide_uuid = \"{U}\" /* note */"),
+            format!("    /* one\n    two */\n    opentide_uuid = \"{U}\""),
+            // A `/*` inside a string or after `//` opens nothing.
+            format!("    description = \"a /* b\"\n    opentide_uuid = \"{U}\""),
+            format!("    description = \"a \\\" /* b\"\n    opentide_uuid = \"{U}\""),
+            format!("    // see /*\n    opentide_uuid = \"{U}\""),
+            // The block keeps its line breaks: the marker stays on a line of
+            // its own.
+            format!("    a = \"b\" /* c\n    */ opentide_uuid = \"{U}\""),
+        ] {
+            assert_eq!(meta_uuids(&rule_with(&meta, ev)), want, "{meta}");
+        }
+    }
+
+    #[test]
+    fn setup_and_export_end_the_meta_section() {
+        use super::meta_uuids;
+        for section in ["setup:", "export:"] {
+            let text = format!(
+                "rule r {{\n  meta:\n    a = \"b\"\n  {section}\n    opentide_uuid = \"{U}\"\n  condition:\n    $e\n}}\n"
+            );
+            assert_eq!(meta_uuids(&text), Vec::<String>::new(), "{section}");
+        }
     }
 
     #[test]

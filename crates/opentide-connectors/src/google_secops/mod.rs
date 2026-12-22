@@ -698,11 +698,12 @@ impl GoogleSecops {
                 }
                 Err(Failure::Api(error)) => return Err(unread(error.short())),
             };
-            let markers = rule
-                .get("text")
-                .and_then(Json::as_str)
-                .map(client::meta_uuids)
-                .unwrap_or_default();
+            // An answer with no rule text (an empty body, `{}`, a list) is
+            // unreadable, not unmarked: the binding is kept for the next run.
+            let Some(text) = rule.get("text").and_then(Json::as_str) else {
+                return Err(unread("the answer holds no rule text".to_owned()));
+            };
+            let markers = client::meta_uuids(text);
             if markers.is_empty() || markers.iter().any(|uuid| uuid != request.uuid()) {
                 return Ok(Retired::Left(format!(
                     "Google SecOps rule {id} does not carry the marker opentide_uuid = \"{}\" \
