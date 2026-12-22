@@ -726,6 +726,9 @@ def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
         < int(shards["env"]["MUTANTS_TEST_AS_MB"]) * int(shards["env"]["NEXTEST_TEST_THREADS"])
         <= 16 * 1024
     )
+    # Each rustc has one too: a mutant that loops in the compiler loops in two at once, the
+    # crate's and its unit tests'.
+    assert 0 < int(shards["env"]["MUTANTS_RUSTC_AS_MB"]) * 2 <= 16 * 1024
     nextest = (ROOT / ".config" / "nextest.toml").read_text(encoding="utf-8")
     assert "[profile.mutants]" in nextest and 'run-wrapper = "mutants-cap"' in nextest
     assert shards["permissions"] == {"contents": "read"}

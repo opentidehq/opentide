@@ -17,12 +17,14 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "ci" / "mutants-shard.sh"
+RUSTC_WRAPPER = ROOT / "scripts" / "ci" / "mutants-rustc-wrapper.sh"
 
 FAKE_CARGO = """#!/bin/sh
 # Stand-in for `cargo mutants`: records what it saw, then does what the case says.
 {
   echo "GITHUB_OUTPUT=${GITHUB_OUTPUT-unset}"
   echo "GITHUB_STEP_SUMMARY=${GITHUB_STEP_SUMMARY-unset}"
+  echo "RUSTC_WRAPPER=${RUSTC_WRAPPER-unset}"
   echo "ARGS=$*"
 } > "$FAKE_SEEN"
 # What a test that writes the step's outputs would do, were the variable set.
@@ -132,6 +134,54 @@ def test_the_shard_runs_cargo_mutants_on_the_plans_scope(sandbox: dict[str, Path
     seen = files["seen"].read_text(encoding="utf-8")
     assert "--package opentide-core" in seen and "--profile=mutants" in seen
     assert "--in-diff mutants-plan/mutants.diff" in seen
+
+
+def test_every_rustc_runs_under_the_memory_cap(sandbox: dict[str, Path]) -> None:
+    _, files = run_shard(sandbox, 0)
+    seen = files["seen"].read_text(encoding="utf-8")
+    assert f"RUSTC_WRAPPER={sandbox['work']}/scripts/ci/mutants-rustc-wrapper.sh" in seen
+    # A loop that allocates nothing never meets the cap: the build has a time limit too.
+    assert "--build-timeout 600" in seen
+
+
+def run_rustc(tmp_path: Path, source: str, cap: str | None) -> subprocess.CompletedProcess[str]:
+    """rustc on `source` under the wrapper, with the lints capped as `cap_lints` caps them."""
+    file = tmp_path / "lib.rs"
+    file.write_text(source, encoding="utf-8")
+    env = {key: value for key, value in os.environ.items() if key != "MUTANTS_RUSTC_AS_MB"}
+    if cap is not None:
+        env["MUTANTS_RUSTC_AS_MB"] = cap
+    args = ["--crate-type=lib", "--emit=metadata", "--cap-lints=warn", "--out-dir", str(tmp_path)]
+    return subprocess.run(
+        [str(RUSTC_WRAPPER), "rustc", *args, str(file)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=100,
+    )
+
+
+@pytest.mark.skipif(
+    shutil.which("rustc") is None or shutil.which("prlimit") is None, reason="needs rustc, prlimit"
+)
+def test_a_const_fn_that_never_ends_fails_its_build_under_the_cap(tmp_path: Path) -> None:
+    """Run 50943077015, shard 7: rustc evaluated a mutated loop until the runner died. The
+    borrows are what grows: rustc keeps a record of every place a constant borrowed."""
+    loop = (
+        "const fn len(kinds: &[u8]) -> usize { kinds.len() }\n"
+        "const fn n() -> usize {\n"
+        "    let mut i = 0;\n"
+        "    while i < len(&[0; 9]) { let one = 1; i STEP *(&one); }\n"
+        "    i\n"
+        "}\n"
+        "pub const N: usize = n();\n"
+    )
+    for cap in ("512", None):
+        done = run_rustc(tmp_path, loop.replace("STEP", "+="), cap)
+        assert done.returncode == 0, done.stderr
+    done = run_rustc(tmp_path, loop.replace("STEP", "*="), "512")
+    assert done.returncode != 0 and "memory allocation" in done.stderr, done.stderr
 
 
 def test_a_baseline_that_fails_once_and_passes_is_a_warning_naming_the_test(

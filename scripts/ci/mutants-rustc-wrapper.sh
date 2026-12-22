@@ -1,0 +1,13 @@
+#!/bin/sh
+# RUSTC_WRAPPER of the nightly's mutation testing (scripts/ci/mutants-shard.sh sets it;
+# docs/internal/test-strength.md, "Every night"): runs one rustc, and the linker it starts, with
+# a cap on its address space. A mutant of a `const fn` can loop while rustc evaluates it
+# (`replace += with *= in SyntaxKind::set`), and the lint that stops that,
+# `long_running_const_eval`, is only a warning under `cap_lints` (.cargo/mutants.toml): rustc
+# then grows until the runner is killed and the shard's outcomes are lost (run 50943077015,
+# shard 7, twice). Under the cap its allocation fails, the build fails, and the mutant is
+# unviable. MUTANTS_RUSTC_AS_MB is the cap in MiB; unset, rustc runs uncapped.
+if [ -n "${MUTANTS_RUSTC_AS_MB:-}" ]; then
+  exec prlimit --as="$((MUTANTS_RUSTC_AS_MB * 1024 * 1024))" -- "$@"
+fi
+exec "$@"
