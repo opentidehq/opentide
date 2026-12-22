@@ -245,8 +245,11 @@ fn into_shard(
 /// branch tip, `None` when the tip does not hold the rule.
 ///
 /// A change counts as confirmed by the forge only when *ask* answers
-/// [`Merged::MergedIntoDefault`] now: the record does not say how an earlier
-/// `merged` was set, so one the forge is not asked about never displaces.
+/// [`Merged::MergedIntoDefault`] now: the record keeps no provenance for
+/// `merged`, so a stored `merged: true` cannot be told apart from one the
+/// version fallback set, and one the forge is not asked about never
+/// displaces. If that leaves too many ids under `duplicates`, the remedy is
+/// recording where `merged` came from (a spec erratum), not loosening this.
 ///
 /// `displaced` and `duplicates` entries already there are left as they are.
 ///
