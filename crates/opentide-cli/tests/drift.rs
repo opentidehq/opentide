@@ -1048,6 +1048,68 @@ fn the_dry_run_plans_only_the_platforms_asked_for() {
     assert_eq!(named(&compare(&["elastic"])), ["elastic"]);
 }
 
+/// A rule that does not compile, where no finding can carry it, stops the run as a failed plan,
+/// exit 2, never `passed` or `skipped` (#4223): on a platform with no tenant, or left out by
+/// `--kind`.
+#[test]
+fn a_rule_not_compiled_that_no_finding_carries_fails_the_plan() {
+    let tenantless = three_platform_workspace();
+    let config = tenantless
+        .path()
+        .join(".opentide/configurations/platforms/microsoft_defender.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let (platform, _) = text.split_once("[[tenants]]").unwrap();
+    std::fs::write(&config, platform).unwrap();
+    let report = run(tenantless.path(), &Args::default(), &Registry::new());
+    assert_eq!(
+        report.outcome.exit_code,
+        ExitCode::Usage,
+        "{:?}",
+        report.outcome
+    );
+    assert_ne!(report.outcome.status, Status::Passed);
+    let filtered = three_platform_workspace();
+    let report = run(
+        filtered.path(),
+        &Args {
+            kinds: vec!["sysdig_policy_membership".into()],
+            ..Args::default()
+        },
+        &Registry::new(),
+    );
+    assert_eq!(
+        report.outcome.exit_code,
+        ExitCode::Usage,
+        "{:?}",
+        report.outcome
+    );
+    assert_ne!(report.outcome.status, Status::Skipped);
+}
+
+/// A rule refused before it was planned (`external_id_in_rule`) beside one that does not
+/// compile fails the plan, exit 2: only rules that did not compile let the comparison run.
+#[test]
+fn a_refused_rule_beside_one_not_compiled_fails_the_plan() {
+    let ws = three_platform_workspace();
+    let refused = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../tests/golden/fixtures/deploy-tenants/objects/rules/microsoft-defender-a-create.yaml",
+    ))
+    .unwrap()
+    .replace("0000000000d1", "0000000000d2")
+    .replace(
+        "    status: STAGING\n",
+        "    status: STAGING\n    rule_id: 7\n",
+    );
+    std::fs::write(ws.path().join("objects/rules/refused.yaml"), refused).unwrap();
+    let report = run(ws.path(), &Args::default(), &Registry::new());
+    assert_eq!(
+        report.outcome.exit_code,
+        ExitCode::Usage,
+        "{:?}",
+        report.outcome
+    );
+}
+
 /// A rule that does not compile for its platform is reported on each of its tenants as not
 /// compiled, with the compiler's code, and every other rule is still read back (#4223): the run is
 /// never in sync with it, and exits 1, not 2.
@@ -1095,6 +1157,12 @@ fn a_rule_that_does_not_compile_is_reported_and_the_rest_is_compared() {
         })
         .collect();
     assert!(!defender.is_empty());
+    // The compiler's message, with the rule's file, is a warning: the reason is fixed.
+    let warnings = format!("{:?}", report.warnings);
+    assert!(
+        warnings.contains("objects/rules/microsoft-defender-a-create.yaml: rule not compiled"),
+        "{warnings}"
+    );
     for (state, reason) in &defender {
         assert_eq!(*state, "unreadable");
         assert!(reason.starts_with("rule not compiled ("), "{reason}");

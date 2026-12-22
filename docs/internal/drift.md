@@ -192,7 +192,7 @@ both plans.
 | 0 | `skipped` (every expectation `unsupported`) | |
 | 1 | `issues` | `drift_found` (`--allow-drift`: exit 0) |
 | 1 | `failed` | `drift_incomplete` |
-| 2 | `failed` | `usage_*`, and every cause that is not drift: the configuration does not load, the plan fails, `output_not_written` |
+| 2 | `failed` | `usage_*`, and every cause that is not drift: the configuration does not load, the plan fails for a reason other than rules that do not compile, a rule that does not compile where no finding can carry it (no tenant, or left out by `--tenant` or `--kind`), `output_not_written` |
 
 Exit 1 always means a finished comparison with its report. An unread rule is never reported as in
 sync, and the Markdown title says "N objects could not be read". The CI templates read this: the

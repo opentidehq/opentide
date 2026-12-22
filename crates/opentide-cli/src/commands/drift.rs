@@ -696,6 +696,8 @@ pub fn compare(
         |rule| in_scope(args, &platforms, rule),
         |rule| with_compiled(rule, &workspace, &owned, registry, &versions),
     );
+    let (not_compiled_findings, mut warnings) =
+        carried(&outcome, compares(&args.kinds, RULE), not_compiled_findings)?;
     // The shards of open pull requests, on the tenants that accept only
     // PREVIEW: each rule with one is expected a second time.
     let plan = inflight::Plan {
@@ -724,9 +726,7 @@ pub fn compare(
     );
     let mut findings = audit_all(&rules, &owned, &root, cx, registry, &shards, &versions);
     settle_added(&mut findings, &shards);
-    if compares(&args.kinds, RULE) {
-        findings.extend(not_compiled_findings);
-    }
+    findings.extend(not_compiled_findings);
     // A stale shard is said beside the finding of its rule, whatever the
     // state (a rule never deployed has one too).
     for finding in &mut findings {
@@ -761,9 +761,10 @@ pub fn compare(
         findings.extend(kinds::audit(&others, &owned, cx, registry));
     }
     crate::app::release(workspace);
+    warnings.extend(shards.warnings);
     Ok(Comparison {
         findings,
-        warnings: shards.warnings,
+        warnings,
         policy,
     })
 }
@@ -1085,11 +1086,76 @@ fn split_selection(
     (expected, not_compiled_findings)
 }
 
+/// The not-compiled findings the run reports (none when it does not compare rules) and their
+/// warnings, or the failed plan when a rule did not compile and no finding carries it.
+///
+/// The run may be in sync only when no change of the whole plan failed to compile and no rule
+/// was refused ([`split::Split::may_be_in_sync`]), whatever the selection: a failure no finding
+/// carries (a rule with no tenant, or one `--tenant` or `--kind` leaves out) stops the run as a
+/// failed plan, exit 2, instead of letting it pass (#4223).
+fn carried(
+    outcome: &dry_run::Outcome,
+    compares_rules: bool,
+    findings: Vec<Finding>,
+) -> Result<(Vec<Finding>, Vec<String>), Box<Report>> {
+    let findings = if compares_rules { findings } else { Vec::new() };
+    if !split::split(&plan_fails(&outcome.payload)).may_be_in_sync(outcome.refused.len())
+        && findings.is_empty()
+    {
+        return Err(Box::new(plan_failure(outcome)));
+    }
+    let warnings = not_compiled_warnings(&outcome.payload, &findings);
+    Ok((findings, warnings))
+}
+
+/// Whether each change of the plan's *payload*, in its order, failed to compile (`fails`).
+fn plan_fails(payload: &Object) -> Vec<bool> {
+    payload
+        .get("changes")
+        .and_then(Json::as_array)
+        .map(|changes| {
+            changes
+                .iter()
+                .map(|change| change.get("fails").is_some_and(Json::is_true))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The compiler's message for each rule *reported* not compiled, with the rule's file, from the
+/// plan's diagnostics: a finding's reason is the fixed `rule not compiled (<code>)`.
+fn not_compiled_warnings(payload: &Object, reported: &[Finding]) -> Vec<String> {
+    let empty = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    for diagnostic in payload
+        .get("diagnostics")
+        .and_then(Json::as_array)
+        .unwrap_or(&empty)
+    {
+        let Some(uuid) = text(diagnostic, "uuid") else {
+            continue;
+        };
+        if !reported.iter().any(|finding| finding.expected.uuid == uuid) {
+            continue;
+        }
+        let warning = format!(
+            "{}: rule not compiled for {}: {}",
+            text(diagnostic, "path").unwrap_or(uuid),
+            text(diagnostic, "platform").unwrap_or_default(),
+            text(diagnostic, "message").unwrap_or_default(),
+        );
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
+    warnings
+}
+
 /// Whether a plan that failed failed only because rules did not compile for their platform: each
 /// such rule's change is marked `fails`, and no rule was refused before it was planned. Drift then
 /// reports those rules and compares the rest (#4223); any other failure keeps the comparison from
 /// running.
-fn only_rules_failed(outcome: &dry_run::Outcome) -> bool {
+pub(crate) fn only_rules_failed(outcome: &dry_run::Outcome) -> bool {
     outcome.refused.is_empty()
         && outcome
             .payload
