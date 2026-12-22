@@ -619,3 +619,268 @@ fn the_facade_s_readme_and_crate_docs_name_the_platforms_opentide_deploys_to() {
     }
     check(&wrong);
 }
+
+/// The names a page may give a registry platform in prose, any of which will
+/// do.
+fn prose_names(platform: &str) -> &'static [&'static str] {
+    match platform {
+        "sentinel" => &["Microsoft Sentinel", "Sentinel"],
+        "microsoft_defender" => &["Microsoft Defender", "Defender"],
+        "splunk" => &["Splunk"],
+        "sentinel_one" => &["SentinelOne"],
+        "crowdstrike" => &["CrowdStrike"],
+        "harfanglab" => &["HarfangLab"],
+        "carbon_black_cloud" => &["Carbon Black Cloud", "Carbon Black"],
+        "elastic" => &["Elastic"],
+        "sysdig" => &["Sysdig"],
+        "bitdefender" => &["Bitdefender"],
+        "graylog" => &["Graylog"],
+        "exabeam" => &["Exabeam"],
+        "google_secops" => &["Google SecOps", "Google Security Operations"],
+        "datadog" => &["Datadog"],
+        other => panic!("no prose name for the registry platform {other:?}: add one here"),
+    }
+}
+
+/// The registry platform a prose `name` is, whole: `Sentinel` is not
+/// `SentinelOne`.
+fn platform_named(name: &str) -> Option<&'static str> {
+    PLATFORMS
+        .iter()
+        .find(|p| prose_names(p.id).contains(&name))
+        .map(|p| p.id)
+}
+
+/// The phrases that introduce a prose list of the platforms that keep vendor
+/// ids, each followed by the list's `(`.
+const LIST_OPENERS: [&str; 4] = [
+    "keep vendor ids (",
+    "keeps vendor ids (",
+    "keep ids (",
+    "keeps ids (",
+];
+
+/// Each parenthesised list `text` gives after a phrase of [`LIST_OPENERS`],
+/// up to its first `)`, with line breaks read as spaces. A parenthesis that
+/// starts `see ` points to a page and is no list.
+fn vendor_id_lists(text: &str) -> Vec<String> {
+    let text = text.replace('\n', " ");
+    let mut found = Vec::new();
+    for opener in LIST_OPENERS {
+        for (at, _) in text.match_indices(opener) {
+            let rest = &text[at + opener.len()..];
+            // `(see [Deployment state](...))` is a pointer, not a list.
+            if let Some(end) = rest.find(')').filter(|_| !rest.starts_with("see ")) {
+                found.push((at, rest[..end].to_owned()));
+            }
+        }
+    }
+    found.sort();
+    found.into_iter().map(|(_, list)| list).collect()
+}
+
+/// The items of a prose `list` (`A, B and C, and platform plugins`) that name
+/// a platform: the plugin item and empty ones dropped.
+fn list_items(list: &str) -> Vec<String> {
+    list.replace(" and ", ",")
+        .split(',')
+        .map(|item| item.trim().trim_start_matches("and ").trim())
+        .filter(|item| !item.is_empty() && *item != "platform plugins")
+        .map(str::to_owned)
+        .collect()
+}
+
+/// What is wrong with the `list` of platforms that keep vendor ids on `page`
+/// against the `expected` platform ids: the names that are no platform, and
+/// the platforms it lists wrongly or leaves out.
+fn vendor_id_list_wrong(page: &str, list: &str, expected: &BTreeSet<&str>) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let mut named = BTreeSet::new();
+    for item in list_items(list) {
+        match platform_named(&item) {
+            Some(id) => {
+                named.insert(id);
+            }
+            None => wrong.push(format!(
+                "{page}: the list of platforms that keep vendor ids ({list}) names {item:?}, which is no platform"
+            )),
+        }
+    }
+    for id in named.difference(expected) {
+        wrong.push(format!(
+            "{page}: the list of platforms that keep vendor ids ({list}) names `{id}`, which keeps none"
+        ));
+    }
+    for id in expected.difference(&named) {
+        wrong.push(format!(
+            "{page}: the list of platforms that keep vendor ids ({list}) leaves out `{id}`"
+        ));
+    }
+    wrong
+}
+
+/// Every `.md` file under `dir` (relative to the repository root), as
+/// root-relative paths.
+fn markdown_pages(dir: &str, found: &mut Vec<String>) {
+    let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+    let entries = std::fs::read_dir(root.join(dir)).unwrap_or_else(|err| panic!("{dir}: {err}"));
+    for entry in entries {
+        let name = entry
+            .unwrap_or_else(|err| panic!("{dir}: {err}"))
+            .file_name()
+            .to_string_lossy()
+            .into_owned();
+        let relative = format!("{dir}/{name}");
+        if root.join(&relative).is_dir() {
+            markdown_pages(&relative, found);
+        } else if std::path::Path::new(&name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        {
+            found.push(relative);
+        }
+    }
+}
+
+#[test]
+fn every_prose_list_of_the_platforms_that_keep_vendor_ids_is_the_registry_s() {
+    let expected: BTreeSet<&str> = opentide_schema::platforms::state_platforms()
+        .into_iter()
+        .collect();
+    let mut pages = vec!["AGENTS.md".to_owned()];
+    markdown_pages("docs", &mut pages);
+    let mut wrong = Vec::new();
+    let mut lists = 0;
+    for page in &pages {
+        for list in vendor_id_lists(&read(page)) {
+            lists += 1;
+            wrong.extend(vendor_id_list_wrong(page, &list, &expected));
+        }
+    }
+    if lists == 0 {
+        wrong.push(
+            "no page has a list of the platforms that keep vendor ids: the phrases this test looks for are gone, or the test is blind"
+                .to_owned(),
+        );
+    }
+    check(&wrong);
+}
+
+/// The ids of the eight platforms that keep vendor ids, as a unit test's
+/// given registry.
+fn eight() -> BTreeSet<&'static str> {
+    [
+        "sentinel_one",
+        "crowdstrike",
+        "sysdig",
+        "bitdefender",
+        "graylog",
+        "exabeam",
+        "google_secops",
+        "datadog",
+    ]
+    .into_iter()
+    .collect()
+}
+
+const GOOD_LIST: &str = "SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog, and platform plugins";
+
+#[test]
+fn a_vendor_id_list_is_held_to_the_platforms_it_is_given_in_both_directions() {
+    assert_eq!(
+        vendor_id_list_wrong("page", GOOD_LIST, &eight()),
+        Vec::<String>::new()
+    );
+    // The serial comma and the long name of Google SecOps are the same list.
+    assert_eq!(
+        vendor_id_list_wrong(
+            "page",
+            "SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google Security Operations, Datadog, and platform plugins",
+            &eight()
+        ),
+        Vec::<String>::new()
+    );
+
+    // Microsoft Defender keeps no ids, and Datadog is missing.
+    let list = "Microsoft Defender, SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam and Google SecOps";
+    assert_eq!(
+        vendor_id_list_wrong("page", list, &eight()),
+        vec![
+            format!(
+                "page: the list of platforms that keep vendor ids ({list}) names `microsoft_defender`, which keeps none"
+            ),
+            format!(
+                "page: the list of platforms that keep vendor ids ({list}) leaves out `datadog`"
+            ),
+        ]
+    );
+
+    // A name that is no platform.
+    let list = format!("{GOOD_LIST}, Acme");
+    assert_eq!(
+        vendor_id_list_wrong("page", &list, &eight()),
+        vec![format!(
+            "page: the list of platforms that keep vendor ids ({list}) names \"Acme\", which is no platform"
+        )]
+    );
+}
+
+#[test]
+fn sentinel_is_not_sentinel_one_in_a_vendor_id_list() {
+    assert_eq!(platform_named("SentinelOne"), Some("sentinel_one"));
+    assert_eq!(platform_named("Sentinel"), Some("sentinel"));
+    assert_eq!(platform_named("Microsoft Sentinel"), Some("sentinel"));
+    assert_eq!(platform_named("Sentinel One"), None);
+    // A list of SentinelOne alone leaves out the others and names no `sentinel`.
+    let wrong = vendor_id_list_wrong("page", "SentinelOne", &["sentinel_one"].into());
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let wrong = vendor_id_list_wrong("page", "Sentinel", &["sentinel_one"].into());
+    assert_eq!(wrong.len(), 2, "{wrong:?}");
+    assert!(
+        wrong[0].contains("`sentinel`, which keeps none"),
+        "{wrong:?}"
+    );
+    assert!(wrong[1].contains("leaves out `sentinel_one`"), "{wrong:?}");
+}
+
+#[test]
+fn the_vendor_id_lists_of_a_page_are_found_by_their_openers() {
+    let text = "a platform that keeps vendor ids (A, B and\nC, and platform plugins) here, and\nplatforms that keep ids (D and E) and the eight that keep vendor ids (F) and one that keeps ids (G).\nNo list: keep vendor ids without one, or keeps ids [H].";
+    assert_eq!(
+        vendor_id_lists(text),
+        vec!["A, B and C, and platform plugins", "D and E", "F", "G"]
+    );
+    assert!(vendor_id_lists("keep vendor ids (never closed").is_empty());
+    assert!(vendor_id_lists("keep vendor ids (see [A](b#c)) and more").is_empty());
+    assert!(vendor_id_lists("").is_empty());
+}
+
+#[test]
+fn the_items_of_a_vendor_id_list_drop_the_plugins_and_the_ands() {
+    assert_eq!(
+        list_items(GOOD_LIST),
+        vec![
+            "SentinelOne",
+            "CrowdStrike",
+            "Sysdig",
+            "Bitdefender",
+            "Graylog",
+            "Exabeam",
+            "Google SecOps",
+            "Datadog"
+        ]
+    );
+    assert_eq!(list_items("A and B"), vec!["A", "B"]);
+    assert_eq!(list_items("A, and platform plugins"), vec!["A"]);
+    assert!(list_items("").is_empty());
+}
+
+#[test]
+fn every_registry_platform_has_prose_names() {
+    for p in PLATFORMS {
+        assert!(!prose_names(p.id).is_empty(), "{}", p.id);
+        for name in prose_names(p.id) {
+            assert_eq!(platform_named(name), Some(p.id), "{name}");
+        }
+    }
+}

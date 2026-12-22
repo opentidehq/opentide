@@ -103,7 +103,7 @@ pub(crate) fn read_word(source: &str, i: usize, end: usize) -> Option<(usize, us
 /// text.
 #[verus_spec(r => ensures r == stop_at(bytes@, end as int))]
 fn within(bytes: &[u8], end: usize) -> usize {
-    if end < bytes.len() { end } else { bytes.len() }
+    core::cmp::min(end, bytes.len())
 }
 
 /// The end of the hidden text (a comment, a quoted string, a macro) that
@@ -147,7 +147,10 @@ pub(crate) fn skip_hidden(source: &str, i: usize, end: usize) -> Option<usize> {
 pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> Option<usize> {
     let bytes = source.as_bytes();
     let stop = within(bytes, end);
-    if i < stop && stop - i >= 3 && bytes[i] == b'`' && bytes[i + 1] == b'`' && bytes[i + 2] == b'`'
+    if stop.saturating_sub(i) >= 3
+        && bytes[i] == b'`'
+        && bytes[i + 1] == b'`'
+        && bytes[i + 2] == b'`'
     {
         let mut j = i + 3;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -316,7 +319,7 @@ pub(crate) fn macro_end(bytes: &[u8], start: usize, end: usize) -> Option<usize>
     while j < stop && bytes[j] != b'`' {
         j += 1;
     }
-    if j >= stop || j <= open + 1 || bytes[j - 1] != b')' {
+    if j >= stop || bytes[j - 1] != b')' {
         return None;
     }
     Some(j + 1)
@@ -1371,6 +1374,152 @@ impl<S> Walker<S> {
     }
 }
 
+/// The memo of [`quote_scan`] over the window `..stop` of a text: one
+/// [`Miss`] per quote kind, and, as a ghost, the bytes its scans have read and
+/// how far they have read (`work`).
+#[verus_verify]
+pub(crate) struct NoClose {
+    stop: usize,
+    double: Miss,
+    single: Miss,
+    #[cfg(verus_keep_ghost_body)]
+    reads: Ghost<int>,
+    #[cfg(verus_keep_ghost_body)]
+    front: Ghost<int>,
+}
+
+#[verus_verify]
+impl NoClose {
+    /// The memo of the window `..end` of `bytes` (the text, when `end` is past
+    /// it), which says nothing.
+    #[verus_spec(r =>
+        ensures
+            r.wf(bytes@),
+            r.stop() == stop_at(bytes@, end as int),
+            r.work() == no_work(),
+    )]
+    pub(crate) fn new(bytes: &[u8], end: usize) -> Self {
+        let stop = within(bytes, end);
+        proof_with! { reads: Ghost(0), front: Ghost(0) }
+        NoClose {
+            stop,
+            double: Miss { lo: 0, hi: 0 },
+            single: Miss { lo: 0, hi: 0 },
+        }
+    }
+}
+
+/// The string from the quote at `start`, inside the memo's window: the quote
+/// kernel (`opentide_parse::quoted_body`) under SPL's rule of the quote
+/// (`lexer::DOUBLE`, `lexer::SINGLE`), over the window, so the lexer's
+/// reading of a string cut at the window's end (#2916): `Ok` with the end
+/// after its closing quote, `Err` with where it is left unclosed (`Err` with
+/// the window's end for a start past it). A scan that finds no closing quote
+/// records the starts it stepped over and where it failed
+/// (`lemma_fails_at`: each later quote of its kind before where it failed is
+/// escaped in it, so its string fails there too), and a start in them is
+/// answered without reading: a text of many unclosed quotes is read once,
+/// not once per quote. A scan reads at most to where it answers, and two
+/// bytes past where it fails: from a start at or past the front (less one),
+/// what the front moves (`paid`, as the kernel's `Skip`).
+#[verus_spec(r =>
+    requires
+        old(memo).wf(bytes@),
+        start < bytes@.len(),
+        bytes@[start as int] == 0x22u8 || bytes@[start as int] == 0x27u8,
+    ensures
+        final(memo).wf(bytes@),
+        final(memo).stop() == old(memo).stop(),
+        start < old(memo).stop() ==> res(r) == kernel_quoted_ref(
+            window(bytes@, old(memo).stop()),
+            rule_of(bytes@[start as int]),
+            start + 1,
+        ),
+        start >= old(memo).stop() ==> res(r) == Result::<int, int>::Err(old(memo).stop()),
+        old(memo).work().front <= start + 1 ==> paid(
+            2,
+            old(memo).work(),
+            final(memo).work(),
+            start as int,
+            start as int + 1,
+        ),
+        old(memo).work().reads <= final(memo).work().reads,
+)]
+pub(crate) fn quote_scan(bytes: &[u8], start: usize, memo: &mut NoClose) -> Result<usize, usize> {
+    let stop = memo.stop;
+    if start >= stop {
+        return Err(stop);
+    }
+    let quote = bytes[start];
+    let m = if quote == b'"' {
+        memo.double
+    } else {
+        memo.single
+    };
+    if m.lo <= start && start < m.hi {
+        proof! {
+            assert(bytes@[start as int] == quote);
+        }
+        return Err(m.hi);
+    }
+    let rule = if quote == b'"' {
+        crate::lexer::DOUBLE
+    } else {
+        crate::lexer::SINGLE
+    };
+    proof! {
+        lemma_rule(quote);
+    }
+    let w = vstd::slice::slice_subrange(bytes, 0, stop);
+    proof! { assert(w@ == window(bytes@, stop as int)); }
+    proof_decl! { let tracked mut scanned: Ghost<int> = Ghost(0); }
+    proof_with! { Tracked(&mut scanned) }
+    let found = opentide_parse::quoted_body(w, start + 1, rule);
+    proof! {
+        lemma_quoted(w@, rule, start as int + 1);
+    }
+    proof_decl! { let ghost reached = reach(stop as int, res(found)); }
+    proof! { memo.reads = Ghost(memo.reads@ + scanned@); }
+    proof! {
+        memo.front = Ghost(
+            if memo.front@ < reached {
+                reached
+            } else {
+                memo.front@
+            },
+        );
+    }
+    match found {
+        Ok(end) => Ok(end),
+        Err(failed) => {
+            proof! {
+                lemma_fails_at(w@, rule, start as int + 1, failed as int);
+            }
+            let miss = Miss {
+                lo: start,
+                hi: failed,
+            };
+            proof! {
+                assert forall|k: int|
+                    miss.lo <= k < miss.hi && #[trigger] bytes@[k]
+                        == quote implies kernel_quoted_ref(
+                    window(bytes@, stop as int),
+                    rule_of(quote),
+                    k + 1,
+                ) == Result::<int, int>::Err(miss.hi as int) by {
+                    assert(w@[k] == bytes@[k]);
+                }
+            }
+            if quote == b'"' {
+                memo.double = miss;
+            } else {
+                memo.single = miss;
+            }
+            Err(failed)
+        }
+    }
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -1754,17 +1903,6 @@ pub proof fn lemma_skip_ref(b: Seq<u8>, i: int, end: int)
     }
 }
 
-/// The memo of [`quote_scan`] over the window `..stop` of a text: one
-/// [`Miss`] per quote kind, and, as a ghost, the bytes its scans have read and
-/// how far they have read (`work`).
-pub(crate) struct NoClose {
-    stop: usize,
-    double: Miss,
-    single: Miss,
-    reads: Ghost<int>,
-    front: Ghost<int>,
-}
-
 /// The window `..stop` of the text `b`.
 pub open spec fn window(b: Seq<u8>, stop: int) -> Seq<u8> {
     b.subrange(0, stop)
@@ -1801,131 +1939,6 @@ impl NoClose {
         &&& miss_ok(b, self.stop as int, 0x27u8, self.single)
         &&& 0 <= self.reads@
         &&& 0 <= self.front@ <= self.stop
-    }
-
-    /// The memo of the window `..end` of `bytes` (the text, when `end` is past
-    /// it), which says nothing.
-    pub(crate) fn new(bytes: &[u8], end: usize) -> (r: Self)
-        ensures
-            r.wf(bytes@),
-            r.stop() == stop_at(bytes@, end as int),
-            r.work() == no_work(),
-    {
-        let stop = within(bytes, end);
-        NoClose {
-            stop,
-            double: Miss { lo: 0, hi: 0 },
-            single: Miss { lo: 0, hi: 0 },
-            reads: Ghost(0),
-            front: Ghost(0),
-        }
-    }
-}
-
-/// The string from the quote at `start`, inside the memo's window: the quote
-/// kernel (`opentide_parse::quoted_body`) under SPL's rule of the quote
-/// (`lexer::DOUBLE`, `lexer::SINGLE`), over the window, so the lexer's
-/// reading of a string cut at the window's end (#2916): `Ok` with the end
-/// after its closing quote, `Err` with where it is left unclosed (`Err` with
-/// the window's end for a start past it). A scan that finds no closing quote
-/// records the starts it stepped over and where it failed
-/// (`lemma_fails_at`: each later quote of its kind before where it failed is
-/// escaped in it, so its string fails there too), and a start in them is
-/// answered without reading: a text of many unclosed quotes is read once,
-/// not once per quote. A scan reads at most to where it answers, and two
-/// bytes past where it fails: from a start at or past the front (less one),
-/// what the front moves (`paid`, as the kernel's `Skip`).
-pub(crate) fn quote_scan(bytes: &[u8], start: usize, memo: &mut NoClose) -> (r: Result<
-    usize,
-    usize,
->)
-    requires
-        old(memo).wf(bytes@),
-        start < bytes@.len(),
-        bytes@[start as int] == 0x22u8 || bytes@[start as int] == 0x27u8,
-    ensures
-        final(memo).wf(bytes@),
-        final(memo).stop() == old(memo).stop(),
-        start < old(memo).stop() ==> res(r) == kernel_quoted_ref(
-            window(bytes@, old(memo).stop()),
-            rule_of(bytes@[start as int]),
-            start + 1,
-        ),
-        start >= old(memo).stop() ==> res(r) == Result::<int, int>::Err(old(memo).stop()),
-        old(memo).work().front <= start + 1 ==> paid(
-            2,
-            old(memo).work(),
-            final(memo).work(),
-            start as int,
-            start as int + 1,
-        ),
-        old(memo).work().reads <= final(memo).work().reads,
-{
-    let stop = memo.stop;
-    if start >= stop {
-        return Err(stop);
-    }
-    let quote = bytes[start];
-    let m = if quote == b'"' {
-        memo.double
-    } else {
-        memo.single
-    };
-    if m.lo <= start && start < m.hi {
-        proof {
-            assert(bytes@[start as int] == quote);
-        }
-        return Err(m.hi);
-    }
-    let rule = if quote == b'"' {
-        crate::lexer::DOUBLE
-    } else {
-        crate::lexer::SINGLE
-    };
-    proof {
-        lemma_rule(quote);
-    }
-    let w = vstd::slice::slice_subrange(bytes, 0, stop);
-    assert(w@ == window(bytes@, stop as int));
-    let mut scanned: Ghost<int> = Ghost(0);
-    let found = opentide_parse::quoted_body(w, start + 1, rule, &mut scanned);
-    proof {
-        lemma_quoted(w@, rule, start as int + 1);
-    }
-    let ghost reached = reach(stop as int, res(found));
-    memo.reads = Ghost(memo.reads@ + scanned@);
-    memo.front = Ghost(
-        if memo.front@ < reached {
-            reached
-        } else {
-            memo.front@
-        },
-    );
-    match found {
-        Ok(end) => Ok(end),
-        Err(failed) => {
-            proof {
-                lemma_fails_at(w@, rule, start as int + 1, failed as int);
-            }
-            let miss = Miss { lo: start, hi: failed };
-            proof {
-                assert forall|k: int|
-                    miss.lo <= k < miss.hi && #[trigger] bytes@[k]
-                        == quote implies kernel_quoted_ref(
-                    window(bytes@, stop as int),
-                    rule_of(quote),
-                    k + 1,
-                ) == Result::<int, int>::Err(miss.hi as int) by {
-                    assert(w@[k] == bytes@[k]);
-                }
-            }
-            if quote == b'"' {
-                memo.double = miss;
-            } else {
-                memo.single = miss;
-            }
-            Err(failed)
-        },
     }
 }
 
@@ -3219,6 +3232,20 @@ mod plan_tests {
         // The same bytes at another address.
         let copy = source.to_owned();
         assert!(scans(&copy, whole, HiddenRule::Scan).0 > 0);
+    }
+
+    /// A plan scans each pipeline's text into stages once, and each stage once for its
+    /// subsearches: a pipeline of `n` stages costs `n + 1` scans, its subsearches theirs.
+    #[test]
+    fn a_plan_scans_each_pipeline_and_each_stage_once() {
+        let scans = |source: &str| {
+            let before = top_levels();
+            let _ = Plan::new(source, (0, source.len()), HiddenRule::Scan);
+            top_levels() - before
+        };
+        assert_eq!(scans("search a"), 2);
+        assert_eq!(scans("search a | stats count"), 3);
+        assert_eq!(scans("search a [search b | head 1] | stats count"), 6);
     }
 
     /// An analysis scans its pipelines once, for every walk that reads them
