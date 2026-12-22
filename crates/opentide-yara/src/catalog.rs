@@ -76,14 +76,9 @@ impl ProfileData {
     /// when none is recorded or one does not read as `major.minor`.
     #[must_use]
     pub fn oldest_engine(&self) -> Option<(u32, u32)> {
-        let mut oldest = None;
-        for engine in &self.engines {
-            let version = engine_version(engine)?;
-            if oldest.is_none_or(|o| version < o) {
-                oldest = Some(version);
-            }
-        }
-        oldest
+        let versions: Option<Vec<(u32, u32)>> =
+            self.engines.iter().map(|e| engine_version(e)).collect();
+        versions?.into_iter().min()
     }
 }
 
