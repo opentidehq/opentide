@@ -4637,12 +4637,16 @@ pub mod codes {
             => "A decomposed HarfangLab YARA fragment contains a strings:, condition: or rule header, which deploy writes itself.";
         HARFANGLAB_YARA_IMPORT = "harfanglab_yara_import"
             => "A decomposed HarfangLab YARA imports entry is not a module the YARA language knows.";
+        HARFANGLAB_YARA_OS = "harfanglab_yara_os"
+            => "A decomposed HarfangLab YARA meta.os list is empty or names a system twice.";
+        HARFANGLAB_YARA_SCORE = "harfanglab_yara_score"
+            => "A decomposed HarfangLab YARA meta.score number is outside 0 to 100.";
         HARFANGLAB_YARA_RULE_NAME = "harfanglab_yara_rule_name"
             => "The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore.";
         HARFANGLAB_SIGMA_EMPTY = "harfanglab_sigma_empty"
             => "A HarfangLab Sigma block's logsource.service is the empty string, which names no event log.";
         HARFANGLAB_SIGMA_NAME = "harfanglab_sigma_name"
-            => "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores.";
+            => "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule.";
         HARFANGLAB_YARA_CONTEXT = "harfanglab_yara_context"
             => "A HarfangLab YARA rule's meta context is not a comma-joined list, without blanks, of file, memory, file.pe, file.elf, file.macho, file.pdf, process and thread.";
         HARFANGLAB_BLOCK_NOT_STABLE = "harfanglab_block_not_stable"
