@@ -1,0 +1,40 @@
+{
+  "at": [
+    1,
+    5,
+    10
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "a:1 and b >= 2",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:1-0:2 operator",
+      "0:2-0:3 number",
+      "0:4-0:7 keyword",
+      "0:8-0:9 property",
+      "0:10-0:12 operator",
+      "0:13-0:14 number"
+    ],
+    "at": [
+      {
+        "offset": 1,
+        "hover": "**`:`** (KQL)\n\n`field:value` matches a value; `field:*` matches documents that have the field; `field:{ ... }` queries a nested field.\n\n[Elastic docs](https://www.elastic.co/docs/reference/query-languages/kql)"
+      },
+      {
+        "offset": 5,
+        "hover": "**`and`** (KQL)\n\nBoth clauses must match. Case-insensitive; binds tighter than `or`.\n\n[Elastic docs](https://www.elastic.co/docs/reference/query-languages/kql)"
+      },
+      {
+        "offset": 10,
+        "hover": "**`>=`** (KQL)\n\nRange: greater than or equal.\n\n[Elastic docs](https://www.elastic.co/docs/reference/query-languages/kql)"
+      }
+    ],
+    "complete": []
+  }
+}

@@ -308,6 +308,187 @@ fn harfanglab_judges_fields_by_its_6_3_catalogue() {
     );
 }
 
+/// HarfangLab's `version` compares version strings: accepted in its dialect with a comparison
+/// on a version value, an unknown modifier elsewhere (#4201).
+#[test]
+fn harfanglab_accepts_its_version_modifier() {
+    let rule = |key: &str, value: &str| {
+        format!(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    {key}: {value}\n  condition: selection\n"
+        )
+    };
+    let codes_of = |source: &str, dialect: Dialect| -> Vec<&'static str> {
+        crate::findings(source, dialect)
+            .iter()
+            .map(|f| f.code)
+            .collect()
+    };
+    for (key, value) in [
+        ("AgentVersion|gte|version", "'3.2.1'"),
+        ("AgentVersion|version|lt", "3.2.1"),
+        ("AgentVersion|version", "'24.12'"),
+        ("AgentVersion|lte|version", "3"),
+        // A float, which is not `sigma_comparison_decimal` beside `version`.
+        ("AgentVersion|gte|version", "3.2"),
+    ] {
+        let source = rule(key, value);
+        assert_eq!(
+            codes_of(&source, Dialect::HarfangLab),
+            Vec::<&str>::new(),
+            "{key}: {value}"
+        );
+        assert_eq!(
+            severity_of(&source, Dialect::Standard, codes::SIGMA_UNKNOWN_MODIFIER),
+            Some(Severity::Error),
+            "{key}"
+        );
+    }
+    // Without `version`, a comparison still takes a number.
+    assert_eq!(
+        severity_of(
+            &rule("AgentVersion|gte", "'3.2.1'"),
+            Dialect::HarfangLab,
+            codes::SIGMA_MODIFIER_COMBINATION
+        ),
+        Some(Severity::Error)
+    );
+    // A misspelt `version` is no modifier.
+    assert_eq!(
+        severity_of(
+            &rule("AgentVersion|gte|versoin", "'3.2.1'"),
+            Dialect::HarfangLab,
+            codes::SIGMA_UNKNOWN_MODIFIER
+        ),
+        Some(Severity::Error)
+    );
+}
+
+/// A modifier of the specification outside HarfangLab's list is an error under HarfangLab, since
+/// the tenant refuses the rule, and nothing under the standard dialect; one on the list passes
+/// (#4196).
+#[test]
+fn harfanglab_refuses_a_modifier_outside_its_list() {
+    let code = codes::SIGMA_MODIFIER_UNSUPPORTED;
+    let rule = |chain: &str, value: &str| {
+        format!(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    Image|{chain}: {value}\n  condition: selection\n"
+        )
+    };
+    let refused = [
+        ("neq", "x"),
+        ("re|i", "x"),
+        ("re|m", "x"),
+        ("re|s", "x"),
+        ("re|ignorecase", "x"),
+        ("minute", "5"),
+        ("hour", "5"),
+        ("day", "5"),
+        ("week", "5"),
+        ("month", "5"),
+        ("year", "5"),
+    ];
+    for (chain, value) in refused {
+        let source = rule(chain, value);
+        let found = crate::findings(&source, Dialect::HarfangLab);
+        let unsupported: Vec<_> = found.iter().filter(|f| f.code == code).collect();
+        assert_eq!(unsupported.len(), 1, "{chain}: {found:?}");
+        assert_eq!(unsupported[0].severity, Severity::Error, "{chain}");
+        let last = chain.rsplit('|').next().unwrap_or(chain);
+        assert!(
+            unsupported[0].message.contains(&format!("`{last}`")),
+            "{chain}: {}",
+            unsupported[0].message
+        );
+        assert_eq!(
+            severity_of(&source, Dialect::Standard, code),
+            None,
+            "{chain}"
+        );
+    }
+    let message = crate::findings(&rule("re|i", "x"), Dialect::HarfangLab)
+        .into_iter()
+        .find(|f| f.code == code)
+        .map(|f| f.message);
+    assert_eq!(
+        message.as_deref(),
+        Some(
+            "HarfangLab's Sigma engine does not accept the modifier `i`: the tenant refuses the rule"
+        )
+    );
+    for (chain, value) in [
+        ("contains", "x"),
+        ("re", "x"),
+        ("cidr", "'10.0.0.0/8'"),
+        ("gte", "5"),
+        ("windash|contains", "' -e'"),
+        ("base64offset|contains", "x"),
+        ("exists", "true"),
+    ] {
+        assert_eq!(
+            severity_of(&rule(chain, value), Dialect::HarfangLab, code),
+            None,
+            "{chain}"
+        );
+    }
+}
+
+/// `count()` after a condition is an error under HarfangLab, which refuses it; another Sigma 1
+/// aggregation stays a warning there; the standard dialect refuses every one (#4196).
+#[test]
+fn harfanglab_refuses_count_and_warns_on_other_aggregations() {
+    let code = codes::SIGMA_AGGREGATION;
+    let rule = |condition: &str| {
+        format!(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    Image: x\n  condition: {condition}\n"
+        )
+    };
+    for (condition, harfanglab) in [
+        ("selection | count() > 5", Severity::Error),
+        ("selection | count(Image) by User > 5", Severity::Error),
+        ("selection |count ( Image ) > 5", Severity::Error),
+        // YAML reads a quoted condition before the grammar does: a line break, an escape.
+        ("\"selection |\n    count() > 5\"", Severity::Error),
+        ("\"selection | \\x63ount() > 5\"", Severity::Error),
+        ("'selection | count() > 5'", Severity::Error),
+        (">-\n    selection | count() > 5", Severity::Error),
+        // The word without its parenthesis is not `count()`.
+        ("selection | count > 5", Severity::Warning),
+        ("selection | max(Size) > 5", Severity::Warning),
+        ("selection | sum(Size) by User > 5", Severity::Warning),
+        ("selection | min(Size) > 5", Severity::Warning),
+    ] {
+        let source = rule(condition);
+        assert_eq!(
+            severity_of(&source, Dialect::HarfangLab, code),
+            Some(harfanglab),
+            "{condition}"
+        );
+        assert_eq!(
+            severity_of(&source, Dialect::Standard, code),
+            Some(Severity::Error),
+            "{condition}"
+        );
+    }
+    let message = |condition: &str| {
+        crate::findings(&rule(condition), Dialect::HarfangLab)
+            .into_iter()
+            .find(|f| f.code == code)
+            .map(|f| f.message)
+    };
+    assert_eq!(
+        message("selection | count() > 5").as_deref(),
+        Some(
+            "an aggregation after a condition is Sigma 1 syntax: Sigma 2 removed it, and HarfangLab refuses `count()`"
+        )
+    );
+    assert_eq!(
+        message("selection | max(Size) > 5").as_deref(),
+        Some(
+            "an aggregation after a condition is Sigma 1 syntax: Sigma 2 removed it, and HarfangLab does not publish its support"
+        )
+    );
+}
+
 /// A tag with no namespace is an error pySigma refuses, and a warning under HarfangLab, whose
 /// model takes free-form tags (`ransomware`).
 #[test]
@@ -866,6 +1047,70 @@ fn a_regular_expression_is_read_as_re2_reads_it() {
     ] {
         assert_eq!(crate::search::regex_error(pattern), None, "{pattern}");
     }
+}
+
+/// Only RE2's own script names are scripts (#4299): `regex` also takes ISO aliases (`Latn`),
+/// run-together names (`Olditalic`) and scripts newer than RE2's (`Garay`), which RE2 refuses
+/// plain, negated and in a class, in these words. Each case is google-re2's answer.
+#[test]
+fn only_re2s_script_names_are_taken() {
+    for name in [
+        "Latin",
+        "Han",
+        "Old_Italic",
+        "Tai_Tham",
+        "Nko",
+        "SignWriting",
+        "Greek",
+    ] {
+        for pattern in [
+            format!(r"\p{{{name}}}"),
+            format!(r"\p{{^{name}}}"),
+            format!(r"\P{{{name}}}"),
+            format!(r"[\p{{{name}}}]"),
+        ] {
+            assert_eq!(crate::search::regex_error(&pattern), None, "{pattern}");
+        }
+    }
+    for name in [
+        "Latn",
+        "Hani",
+        "Olditalic",
+        "Taitham",
+        "N_Ko",
+        "Garay",
+        "Signwriting",
+        "latin",
+        "Qaac",
+    ] {
+        for (pattern, quoted) in [
+            (format!(r"\p{{{name}}}"), format!(r"\p{{{name}}}")),
+            (format!(r"\p{{^{name}}}"), format!(r"\p{{^{name}}}")),
+            (format!(r"\P{{{name}}}"), format!(r"\P{{{name}}}")),
+            (format!(r"[\p{{{name}}}]"), format!(r"\p{{{name}}}")),
+        ] {
+            assert_eq!(
+                crate::search::regex_error(&pattern).as_deref(),
+                Some(format!("invalid character class range: {quoted}").as_str()),
+                "{pattern}"
+            );
+        }
+    }
+    // What a user sees: `sigma_invalid_regex` on the rule.
+    let rule = |pattern: &str| {
+        format!(
+            "title: t\nlogsource:\n  product: linux\ndetection:\n  s:\n    A|re: '{pattern}'\n  condition: s\n"
+        )
+    };
+    let code = codes::SIGMA_INVALID_REGEX;
+    assert_eq!(
+        severity_of(&rule(r"\p{Latn}+"), Dialect::Standard, code),
+        Some(Severity::Error)
+    );
+    assert_eq!(
+        severity_of(&rule(r"\p{Latin}+"), Dialect::Standard, code),
+        None
+    );
 }
 
 /// The other direction: RE2 refuses these and `regex` does not (or says something else).

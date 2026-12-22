@@ -519,7 +519,7 @@ fn plan_block(
         for (index, piece) in pieces.into_iter().enumerate() {
             let target = match piece.dest {
                 Dest::Main => {
-                    moved += usize::from(index == 0 || piece.dest == Dest::Main);
+                    moved += 1;
                     &mut main
                 }
                 Dest::Stay => &mut stay,

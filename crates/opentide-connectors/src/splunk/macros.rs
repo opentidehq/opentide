@@ -1736,6 +1736,19 @@ fn settle(
 mod tests {
     use super::*;
 
+    /// An error's code reads back as the spec's code it is, and a code of no spec as none.
+    #[test]
+    fn an_errors_code_is_the_specs_when_it_is_one() {
+        for code in MacroCode::ALL {
+            let error = MacroError::new(code.as_str(), None, String::new());
+            assert_eq!(error.macro_code(), Some(code));
+        }
+        assert_eq!(
+            MacroError::new("other", None, String::new()).macro_code(),
+            None
+        );
+    }
+
     #[test]
     fn an_identity_displays_its_stanza_and_app() {
         assert_eq!(
