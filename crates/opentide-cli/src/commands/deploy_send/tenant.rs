@@ -186,7 +186,8 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                 .collect();
             let request = request
                 .marked(uuid.clone(), elsewhere)
-                .with_retiring(self.bound.retiring.clone());
+                .with_retiring(self.bound.retiring.clone())
+                .with_tunings_bound(self.bound.tunings.clone());
             match &self.bound.unknown {
                 Some(why) => request.bound_unknown(why.clone()),
                 None => request,
@@ -394,17 +395,19 @@ fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> Bound {
     use opentide_workspace::state::shard::tenant_key;
     let tenant = tenant_key(tenant);
     let (bindings, unusable) = opentide_workspace::state::bindings_whole(&OsFs, root);
-    let mut ids: Vec<(String, String)> = bindings
-        .into_iter()
-        .flat_map(|(uuid, bindings)| {
-            bindings
-                .into_iter()
-                .filter(|binding| {
-                    binding.platform == platform && tenant_key(&binding.tenant) == tenant
-                })
-                .map(move |binding| (uuid.clone(), binding.rule_id))
-        })
-        .collect();
+    let mut tunings = Vec::new();
+    let mut ids: Vec<(String, String)> = Vec::new();
+    for (uuid, bindings) in bindings {
+        for binding in bindings {
+            if binding.platform != platform || tenant_key(&binding.tenant) != tenant {
+                continue;
+            }
+            if binding.tuning {
+                tunings.push(binding.rule_id.clone());
+            }
+            ids.push((uuid.clone(), binding.rule_id));
+        }
+    }
     // The inflight id records bind ids too (deployment-state, "Adoption":
     // whichever file binds it): another rule's, and those `staging_cleanup`
     // deletes, which no rule adopts.
@@ -414,6 +417,9 @@ fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> Bound {
         if bound.platform != platform || tenant_key(&bound.tenant) != tenant {
             continue;
         }
+        if bound.tuning {
+            tunings.push(bound.id.clone());
+        }
         match bound.owner {
             RecordOwner::Rule(uuid) => ids.push((uuid, bound.id)),
             RecordOwner::Retiring => retiring.push(bound.id),
@@ -422,6 +428,8 @@ fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> Bound {
     ids.sort();
     retiring.sort();
     retiring.dedup();
+    tunings.sort();
+    tunings.dedup();
     let mut why = Vec::new();
     if !unusable.is_empty() {
         why.push(format!(
@@ -439,6 +447,7 @@ fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> Bound {
     Bound {
         ids,
         retiring,
+        tunings,
         unknown,
     }
 }
@@ -452,6 +461,10 @@ struct Bound {
     /// The ids under a record's `displaced` or `duplicates`: no rule adopts
     /// them.
     retiring: Vec<String>,
+    /// The ids a shard's or a record's binding names as a Sysdig tuning,
+    /// every rule's (this one's included): a binding names its tuning
+    /// (sysdig-1.1, line 591), so none takes a tuning's name.
+    tunings: Vec<String>,
     /// Why they are not known to be whole: shards that cannot be read.
     unknown: Option<String>,
 }

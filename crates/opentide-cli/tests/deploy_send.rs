@@ -13464,17 +13464,37 @@ fn refuse_the_unconfirmed_rename(
     );
 }
 
-/// A renamed tuning beside another rule's tuning of the new base rule, 43:
-/// a binding of that rule names it, so the two coexist; listed under its
-/// record's `duplicates`, which is no binding, it holds the name
-/// (sysdig-1.1, line 591).
+/// Where tuning 43 of the new base rule is held, in [`sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+    /// Another rule's shard binds it as a tuning.
+    OtherShard,
+    /// Another rule's record lists it under `duplicates`.
+    OtherDuplicates,
+    /// This rule's own record binds it as a tuning (a pull request's copy).
+    OwnRecord,
+    /// Another rule's shard binds it, but not as a tuning.
+    OtherShardNotTuning,
+}
+
+/// A renamed tuning beside a tuning of the new base rule, 43: a binding of
+/// any rule, this one's own record's included, names it, so the two coexist;
+/// listed under a record's `duplicates`, which is no binding, or bound by a
+/// binding that is not a tuning's, it holds the name (sysdig-1.1, line 591).
 #[test]
+#[expect(clippy::too_many_lines, reason = "four placements of one tuning")]
 fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let uuid = "00000000-0000-4000-8099-000000000315";
     let other = "00000000-0000-4000-8099-000000000316";
+    let tuning = r#"{"id": "43", "name": "New base", "policies": [], "tuning": true}"#;
     let mut read = Vec::new();
-    for listed in [false, true] {
+    for held in [
+        Held::OtherShard,
+        Held::OtherDuplicates,
+        Held::OwnRecord,
+        Held::OtherShardNotTuning,
+    ] {
         let stand = SysdigPolicies::new("Old base", &[]);
         stand.add_tuning("43", "New base");
         let server = stand.mount(&rt);
@@ -13495,28 +13515,48 @@ fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
             ),
         )
         .unwrap();
-        let (folder, text) = if listed {
-            (
-                ".opentide/inflight/deployment",
-                format!(
-                    r#"{{"object_uuid": "{other}", "platforms": {{}}, "changes": {{}}, "duplicates": {{"sysdig": {{"lab": [{{"id": "43", "name": "New base", "policies": [], "tuning": true}}]}}}}, "schema": "inflight.deployment::1.0"}}"#
-                ),
-            )
-        } else {
-            (
+        let (folder, owner, text) = match held {
+            Held::OtherShard => (
                 ".opentide/states/deployment",
+                other,
                 format!(
-                    r#"{{"object_uuid": "{other}", "platforms": {{"sysdig": {{"lab": {{"id": "43", "name": "New base", "policies": [], "tuning": true}}}}}}, "schema": "deployment.state::1.0"}}"#
+                    r#"{{"object_uuid": "{other}", "platforms": {{"sysdig": {{"lab": {tuning}}}}}, "schema": "deployment.state::1.0"}}"#
                 ),
-            )
+            ),
+            Held::OtherDuplicates => (
+                ".opentide/inflight/deployment",
+                other,
+                format!(
+                    r#"{{"object_uuid": "{other}", "platforms": {{}}, "changes": {{}}, "duplicates": {{"sysdig": {{"lab": [{tuning}]}}}}, "schema": "inflight.deployment::1.0"}}"#
+                ),
+            ),
+            Held::OwnRecord => (
+                ".opentide/inflight/deployment",
+                uuid,
+                format!(
+                    r#"{{"object_uuid": "{uuid}", "platforms": {{"sysdig": {{"lab": {tuning}}}}}, "changes": {{"sysdig": {{"lab": [{{"platform": "github", "number": 41, "url": "https://github.com/acme/rules/pull/41", "version": 1, "recorded_at": "2026-12-21T10:00:00+00:00"}}]}}}}, "schema": "inflight.deployment::1.0"}}"#
+                ),
+            ),
+            Held::OtherShardNotTuning => (
+                ".opentide/states/deployment",
+                other,
+                format!(
+                    r#"{{"object_uuid": "{other}", "platforms": {{"sysdig": {{"lab": {{"id": "43", "name": "New base", "policies": []}}}}}}, "schema": "deployment.state::1.0"}}"#
+                ),
+            ),
         };
         std::fs::create_dir_all(ws.path().join(folder)).unwrap();
-        std::fs::write(ws.path().join(folder).join(format!("{other}.json")), text).unwrap();
-        let (_, unusable) = opentide_workspace::state::inflight::record_bindings(
+        std::fs::write(ws.path().join(folder).join(format!("{owner}.json")), text).unwrap();
+        let (bound, unusable) = opentide_workspace::state::inflight::record_bindings(
             &opentide_workspace::OsFs,
             ws.path(),
         );
         assert_eq!(unusable, Vec::<String>::new());
+        assert_eq!(
+            bound.iter().any(|binding| binding.tuning),
+            held == Held::OwnRecord,
+            "{held:?}"
+        );
         let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
         let args = Args {
             strategies: vec!["PREVIEW".into(), "RELEASE".into()],
@@ -13526,13 +13566,13 @@ fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
             ..Args::default()
         };
         let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
-        read.push((listed, rows(&sent).remove(0).0, stand.rules(), err));
+        read.push((held, rows(&sent).remove(0).0, stand.rules(), err));
     }
-    let read: Vec<(bool, &str, Vec<&str>)> = read
+    let read: Vec<(Held, &str, Vec<&str>)> = read
         .iter()
-        .map(|(listed, status, rules, _)| {
+        .map(|(held, status, rules, _)| {
             (
-                *listed,
+                *held,
                 status.as_str(),
                 rules.iter().map(String::as_str).collect(),
             )
@@ -13541,8 +13581,10 @@ fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
     assert_eq!(
         read,
         [
-            (false, "deployed", vec!["43", "44"]),
-            (true, "failed", vec!["42", "43"]),
+            (Held::OtherShard, "deployed", vec!["43", "44"]),
+            (Held::OtherDuplicates, "failed", vec!["42", "43"]),
+            (Held::OwnRecord, "deployed", vec!["43", "44"]),
+            (Held::OtherShardNotTuning, "failed", vec!["42", "43"]),
         ]
     );
 }
@@ -13588,6 +13630,11 @@ fn finish_the_merged_rename(
         || "12:00:00".to_owned(),
     );
     let (sent, err) = tracing::subscriber::with_default(subscriber(layer), || {
+        // Under `cargo test`, another test's thread may have registered the
+        // `inflight_folded` callsite while no subscriber wanted it, and
+        // cached that: rebuilt now, the interest includes this scope's
+        // subscriber, so the line is captured whatever runs beside it.
+        tracing::callsite::rebuild_interest_cache();
         deploy_with(ws, &args, &env, &opentide_connectors::builtin(), 0)
     });
     assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");

@@ -62,6 +62,11 @@ pub struct Binding {
     pub deployed: bool,
     /// The platform's id of the rule.
     pub rule_id: String,
+    /// Whether the binding names a Sysdig tuning (its object's `tuning`):
+    /// a binding names its tuning, so no other tuning of that name is
+    /// created (sysdig-1.1, line 591). `false` on any other platform.
+    #[serde(skip)]
+    pub tuning: bool,
 }
 
 /// Whether `text` is a UUID in lowercase canonical form
@@ -100,14 +105,15 @@ fn parse(stem: &str, text: &str) -> Option<Vec<Binding>> {
             return None;
         }
         for (tenant, id) in tenants {
-            let id = if platform == sysdig::PLATFORM {
+            let (id, tuning) = if platform == sysdig::PLATFORM {
                 // A Sysdig binding is an object; a bare id is out of shape.
-                sysdig::read(&id).ok()?.0
+                let (id, recorded) = sysdig::read(&id).ok()?;
+                (id, recorded.tuning)
             } else {
                 let serde_json::Value::String(id) = id else {
                     return None;
                 };
-                id
+                (id, false)
             };
             if tenant.trim().is_empty()
                 || tenant != tenant.trim()
@@ -121,6 +127,7 @@ fn parse(stem: &str, text: &str) -> Option<Vec<Binding>> {
                 tenant,
                 deployed: true,
                 rule_id: id,
+                tuning,
             });
         }
     }
@@ -218,7 +225,7 @@ mod tests {
         fs.write(
             dir.join(format!("{UUID}.json")),
             format!(
-                r#"{{"schema": "deployment.state::1.0", "object_uuid": "{UUID}", "platforms": {{"sysdig": {{"eu": {{"id": "20482", "name": "Shell", "policies": [7]}}, "us": {{"id": "5", "name": "Other", "policies": []}}}}}}}}"#
+                r#"{{"schema": "deployment.state::1.0", "object_uuid": "{UUID}", "platforms": {{"sysdig": {{"eu": {{"id": "20482", "name": "Shell", "policies": [7]}}, "us": {{"id": "5", "name": "Other", "policies": [], "tuning": true}}}}}}}}"#
             ),
         );
         fs.write(
@@ -233,6 +240,12 @@ mod tests {
             .map(|binding| (binding.tenant.as_str(), binding.rule_id.as_str()))
             .collect();
         assert_eq!(ids, [("eu", "20482"), ("us", "5")]);
+        // A binding names its tuning (sysdig-1.1, line 591); the catalogue's
+        // JSON is unchanged by it.
+        let tunings: Vec<bool> = found[UUID].iter().map(|binding| binding.tuning).collect();
+        assert_eq!(tunings, [false, true]);
+        let listed = serde_json::to_value(&found[UUID][1]).unwrap();
+        assert!(listed.get("tuning").is_none(), "{listed}");
         assert!(!found.contains_key(other));
         fs.write(
             dir.join(format!("{other}.json")),
