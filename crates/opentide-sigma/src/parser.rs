@@ -24,7 +24,6 @@ use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{
     CompletedMarker, Event, Grammar, Input, Lexeme, Marker, Parse, Parser, TokenSet, build,
 };
-use std::borrow::Cow;
 use std::collections::HashSet;
 
 /// Nesting deeper than this is one error, for YAML collections and condition parentheses alike:
@@ -531,14 +530,26 @@ fn block_scalar(p: &mut P<'_>, m: Marker) {
     p.complete(m, K::BLOCK_SCALAR);
 }
 
-/// A mapping key: a `KEY`, or a `FIELD_KEY` in a search identifier. Returns the key's text, for
-/// the context of its value: its quotes removed and its escapes read, as the model reads it
-/// (`model::key_of`), so that `"\x63ondition"` is the condition here as in the checks.
-fn key<'a>(p: &mut P<'a>, ctx: Ctx) -> Cow<'a, str> {
+/// The wrap and context of the value of the key scalar `text` of `kind` (`child_ctx`), its
+/// quotes removed and a double-quoted key's escapes read (`model::unquote`). A single-quoted
+/// key's doubled quote is not read: no key `child_ctx` names holds a quote.
+fn key_ctx(ctx: Ctx, kind: K, text: &str) -> (Option<K>, Ctx) {
+    match kind {
+        K::DQUOTED => child_ctx(ctx, &model::unquote(kind, text)),
+        K::SQUOTED => child_ctx(ctx, text.get(1..text.len() - 1).unwrap_or(text)),
+        _ => child_ctx(ctx, text),
+    }
+}
+
+/// A mapping key: a `KEY`, or a `FIELD_KEY` in a search identifier. Returns the node that wraps
+/// its value and the value's context (`child_ctx`), chosen by the key's text as the model reads
+/// it (`model::key_of`): quotes removed and escapes read, so that `"\x63ondition"` is the
+/// condition here as in the checks.
+fn key(p: &mut P<'_>, ctx: Ctx) -> (Option<K>, Ctx) {
     let m = p.start();
     p.properties();
     let fields = ctx == Ctx::Search;
-    let mut text = Cow::Borrowed("");
+    let mut value = child_ctx(ctx, "");
     match p.k(0) {
         K::PLAIN | K::SQUOTED | K::DQUOTED if fields => {
             p.record(SplitKind::Key);
@@ -552,7 +563,7 @@ fn key<'a>(p: &mut P<'a>, ctx: Ctx) -> Cow<'a, str> {
             }
         }
         K::PLAIN | K::SQUOTED | K::DQUOTED => {
-            text = model::unquote(p.k(0), p.text(0));
+            value = key_ctx(ctx, p.k(0), p.text(0));
             p.bump();
         }
         K::ALIAS => p.alias(),
@@ -566,7 +577,7 @@ fn key<'a>(p: &mut P<'a>, ctx: Ctx) -> Cow<'a, str> {
         }
     }
     p.complete(m, if fields { K::FIELD_KEY } else { K::KEY });
-    text
+    value
 }
 
 /// A block mapping whose first key is at the current token; `m` is open before any
@@ -620,8 +631,7 @@ fn more_entries(p: &mut P<'_>, ctx: Ctx, column: i64) -> bool {
 /// `key: value`, in a block mapping at `column`.
 fn entry(p: &mut P<'_>, ctx: Ctx, column: i64) {
     let m = p.start();
-    let name = key(p, ctx);
-    let (wrap, vctx) = child_ctx(ctx, &name);
+    let (wrap, vctx) = key(p, ctx);
     if p.at(K::COLON) {
         let colon_line = p.line(0);
         p.bump();
@@ -770,8 +780,7 @@ fn flow_collection(p: &mut P<'_>, m: Marker, ctx: Ctx, sequence: bool) {
 /// `key: value` in a flow collection; the colon and the value may be missing.
 fn flow_entry(p: &mut P<'_>, ctx: Ctx) {
     let m = p.start();
-    let name = key(p, ctx);
-    let (wrap, vctx) = child_ctx(ctx, &name);
+    let (wrap, vctx) = key(p, ctx);
     if p.at(K::COLON) {
         p.bump();
         if !p.boundary() && !matches!(p.k(0), K::COMMA | K::R_BRACK | K::R_BRACE) {
