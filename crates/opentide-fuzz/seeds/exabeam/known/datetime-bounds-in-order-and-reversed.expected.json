@@ -1,0 +1,46 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "approxLogTime:[2000-03-01T00:30:00+01:00 TO 2000-02-29T23:45:00Z] AND approxLogTime:[2026-02-28T00:00:00Z TO 2026-03-01T00:00:00Z] AND approxLogTime:[2026-03-01T00:00:00Z TO 2026-02-28T00:00:00Z]",
+    "diagnostics": [
+      {
+        "code": "exabeam_range",
+        "severity": "error",
+        "range": "0:150-0:194",
+        "message": "the low bound is greater than the high bound"
+      }
+    ],
+    "tokens": [
+      "0:0-0:13 property",
+      "0:13-0:14 operator",
+      "0:14-0:15 punctuation.bracket",
+      "0:15-0:40 constant",
+      "0:41-0:43 keyword",
+      "0:44-0:64 constant",
+      "0:64-0:65 punctuation.bracket",
+      "0:66-0:69 keyword",
+      "0:70-0:83 property",
+      "0:83-0:84 operator",
+      "0:84-0:85 punctuation.bracket",
+      "0:85-0:105 constant",
+      "0:106-0:108 keyword",
+      "0:109-0:129 constant",
+      "0:129-0:130 punctuation.bracket",
+      "0:131-0:134 keyword",
+      "0:135-0:148 property",
+      "0:148-0:149 operator",
+      "0:149-0:150 punctuation.bracket",
+      "0:150-0:170 constant",
+      "0:171-0:173 keyword",
+      "0:174-0:194 constant",
+      "0:194-0:195 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

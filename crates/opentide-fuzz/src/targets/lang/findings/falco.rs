@@ -13,16 +13,27 @@
 //!   AST, where it is read, is that parse. An expansion that loses the
 //!   block's lists answers `None` or the parse of a text without the item.
 //!   (The expanded text need not parse: a default list with no items leaves
-//!   `in` with nothing after it, as Falco's own expansion does.)
+//!   `in` with nothing after it, as Falco's own expansion does.) An expansion
+//!   read off the AST is of a text that parses: the item holds spaces, so one
+//!   written without its quotes is a syntax error.
+//! - `order`: under two block lists that name each other, the condition's first
+//!   and [`OTHER`], whose name sorts before any word, the expansion leaves
+//!   [`OTHER`] (#4294): each list is read in block order, and an item names a
+//!   list only when that list is loaded before it. Read in name order, the
+//!   second would give the first's name back.
 
 use opentide_analysis::HighlightToken;
 use opentide_falco::expr::Expr;
 
 use crate::known;
 
-/// The one item of the block list the expansion is asked under: a word no
-/// default list and no condition of the corpora has.
-const ITEM: &str = "opentide_fuzz_item";
+/// The one item of the block list the expansion is asked under: words no
+/// default list and no condition of the corpora has, which Falco quotes.
+const ITEM: &str = "opentide fuzz item";
+
+/// The second block list of the `order` check: a name that sorts before every
+/// name [`bare_list_name`] gives, which starts with a letter or `_`.
+const OTHER: &str = "0_opentide_fuzz_list";
 
 /// The checks of the module's header on `text` and its analysis's `tokens`.
 pub fn exercise(text: &str, tokens: &[HighlightToken]) {
@@ -38,16 +49,23 @@ pub fn exercise(text: &str, tokens: &[HighlightToken]) {
     let Some(name) = bare_list_name(text) else {
         return;
     };
-    let lists = [(name.clone(), vec![ITEM.to_owned()])];
-    let answer = opentide_falco::debug_expansion(text, &lists);
-    if let Some(fault) = expansion_fault(&name, answer.as_ref()) {
-        known::fail(
-            "falco_expansion",
-            &format!(
-                "falco_expansion: `{}` with the block list {name:?}: {fault}",
-                text.escape_debug()
-            ),
-        );
+    let other = (OTHER.to_owned(), vec![name.clone()]);
+    for (check, item, second) in [
+        ("falco_expansion", ITEM, None),
+        ("falco_order", OTHER, Some(other)),
+    ] {
+        let mut lists = vec![(name.clone(), vec![item.to_owned()])];
+        lists.extend(second);
+        let answer = opentide_falco::debug_expansion(text, &lists);
+        if let Some(fault) = expansion_fault(&name, item, answer.as_ref()) {
+            known::fail(
+                check,
+                &format!(
+                    "{check}: `{}` with the block lists {lists:?}: {fault}",
+                    text.escape_debug()
+                ),
+            );
+        }
     }
 }
 
@@ -113,10 +131,10 @@ fn bare_items<'a>(e: &'a Expr, text: &str, out: &mut Vec<&'a str>) {
 
 /// The first bare item of a list of `text`'s AST that a list can be named:
 /// letters, digits and `_`, starting with a letter or `_`. `None` when the
-/// text has [`ITEM`] already: the parse would have it whatever the expansion
-/// did.
+/// text has [`ITEM`] or [`OTHER`] already: the parse would have it whatever the
+/// expansion did.
 fn bare_list_name(text: &str) -> Option<String> {
-    if text.contains(ITEM) {
+    if text.contains(ITEM) || text.contains(OTHER) {
         return None;
     }
     let ast = opentide_falco::debug_lower(text, true).ok()?;
@@ -134,14 +152,16 @@ fn bare_list_name(text: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Whether `e` has [`ITEM`] among the items of a list.
-fn has_item(e: &Expr) -> bool {
+/// Whether `e` has `item` among the items of a list.
+fn has_item(e: &Expr, item: &str) -> bool {
     match e {
-        Expr::And(c, _) | Expr::Or(c, _) | Expr::TransformerList(c, _) => c.iter().any(has_item),
-        Expr::Not(c, _) => has_item(c),
-        Expr::Binary { left, right, .. } => has_item(left) || has_item(right),
-        Expr::Unary { left, .. } => has_item(left),
-        Expr::List(values, _) => values.iter().any(|(value, _)| value == ITEM),
+        Expr::And(c, _) | Expr::Or(c, _) | Expr::TransformerList(c, _) => {
+            c.iter().any(|c| has_item(c, item))
+        }
+        Expr::Not(c, _) => has_item(c, item),
+        Expr::Binary { left, right, .. } => has_item(left, item) || has_item(right, item),
+        Expr::Unary { left, .. } => has_item(left, item),
+        Expr::List(values, _) => values.iter().any(|(value, _)| value == item),
         _ => false,
     }
 }
@@ -150,19 +170,24 @@ fn has_item(e: &Expr) -> bool {
 /// parse of the expanded text.
 type Expansion = (Option<Expr>, Result<Expr, String>);
 
-/// What the expansion of the list `name` to [`ITEM`] says wrong, if it does.
-fn expansion_fault(name: &str, answer: Option<&Expansion>) -> Option<String> {
+/// What the expansion of the list `name` to `item` says wrong, if it does.
+fn expansion_fault(name: &str, item: &str, answer: Option<&Expansion>) -> Option<String> {
     let Some((in_place, parsed)) = answer else {
         return Some(format!("`{name}` is not expanded"));
     };
     // An expanded text that does not parse is Falco's answer too: nothing to
-    // hold the AST's reading to.
-    let Ok(parsed) = parsed else {
-        return None;
+    // hold it to, and no reading of the AST to give.
+    let parsed = match parsed {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return in_place.as_ref().map(|in_place| {
+                format!("read off the AST {in_place:?}, the expanded text does not parse: {error}")
+            });
+        }
     };
-    if !has_item(parsed) {
+    if !has_item(parsed, item) {
         return Some(format!(
-            "the expanded text has no `{ITEM}` in a list: {parsed:?}"
+            "the expanded text has no `{item}` in a list: {parsed:?}"
         ));
     }
     match in_place {
@@ -265,12 +290,12 @@ mod tests {
         );
         assert_eq!(bare_list_name("proc.name = shells"), None);
         assert_eq!(bare_list_name("proc.name in (\"shells\")"), None);
-        assert_eq!(bare_list_name(&format!("proc.name in ({ITEM})")), None);
+        assert_eq!(bare_list_name(&format!("proc.name in (\"{ITEM}\")")), None);
         assert_eq!(bare_list_name("proc.name in ("), None);
         // Falco does not expand a name beside a vertical tab or a form feed.
         assert_eq!(bare_list_name("proc.name in (\x0bfoo)"), None);
         assert_eq!(
-            bare_list_name(&format!("proc.name in (shells) or fd.name in ({ITEM})")),
+            bare_list_name(&format!("proc.name in (shells) or fd.name in (\"{ITEM}\")")),
             None
         );
     }
@@ -295,35 +320,64 @@ mod tests {
         assert_eq!(name, "sh");
         let answer = opentide_falco::debug_expansion(text, &[(name.clone(), vec![ITEM.into()])]);
         assert!(answer.as_ref().is_some_and(|(ast, _)| ast.is_some()));
-        assert_eq!(expansion_fault(&name, answer.as_ref()), None);
+        assert_eq!(expansion_fault(&name, ITEM, answer.as_ref()), None);
     }
 
     #[test]
     fn an_expansion_that_lost_the_block_list_is_reported() {
         let text = "proc.name in (shells) and evt.type = open";
         let parse = |t: &str| opentide_falco::debug_lower(t, true).map_err(|(m, _)| m);
-        let right = parse(&format!("proc.name in ({ITEM}) and evt.type = open"));
+        let right = parse(&format!("proc.name in (\"{ITEM}\") and evt.type = open"));
         let unexpanded = parse(text);
         assert_eq!(
-            expansion_fault("shells", None).as_deref(),
+            expansion_fault("shells", ITEM, None).as_deref(),
             Some("`shells` is not expanded")
         );
         // Expanded under the defaults alone: the name is still there.
-        let fault = expansion_fault("shells", Some(&(None, unexpanded.clone())));
-        assert!(fault.is_some_and(|f| f.contains("has no `opentide_fuzz_item`")));
+        let fault = expansion_fault("shells", ITEM, Some(&(None, unexpanded.clone())));
+        assert!(fault.is_some_and(|f| f.contains("has no `opentide fuzz item`")));
         // Falco's expansion of an empty default list leaves `in` with
         // nothing: no parse to hold the reading to.
         assert_eq!(
-            expansion_fault("shells", Some(&(None, Err("bad".into())))),
+            expansion_fault("shells", ITEM, Some(&(None, Err("bad".into())))),
             None
         );
+        // Read off the AST, of a text that does not parse.
+        let fault = expansion_fault(
+            "shells",
+            ITEM,
+            Some(&(right.clone().ok(), Err("bad".into()))),
+        );
+        assert!(fault.is_some_and(|f| f.ends_with("the expanded text does not parse: bad")));
         // Read off the AST otherwise than parsed.
-        let fault = expansion_fault("shells", Some(&(unexpanded.ok(), right.clone())));
+        let fault = expansion_fault("shells", ITEM, Some(&(unexpanded.ok(), right.clone())));
         assert!(fault.is_some_and(|f| f.starts_with("read off the AST")));
         assert_eq!(
-            expansion_fault("shells", Some(&(right.clone().ok(), right.clone()))),
+            expansion_fault("shells", ITEM, Some(&(right.clone().ok(), right.clone()))),
             None
         );
-        assert_eq!(expansion_fault("shells", Some(&(None, right))), None);
+        assert_eq!(expansion_fault("shells", ITEM, Some(&(None, right))), None);
+    }
+
+    #[test]
+    fn lists_that_name_each_other_expand_in_block_order() {
+        let text = "proc.name in (shells) and evt.type = open";
+        let list = |name: &str, item: &str| (name.to_owned(), vec![item.to_owned()]);
+        let (first, second) = (list("shells", OTHER), list(OTHER, "shells"));
+        let answer = opentide_falco::debug_expansion(text, &[first.clone(), second.clone()]);
+        assert_eq!(expansion_fault("shells", OTHER, answer.as_ref()), None);
+        // The other order gives the name back.
+        let answer = opentide_falco::debug_expansion(text, &[second, first]);
+        let fault = expansion_fault("shells", OTHER, answer.as_ref());
+        assert!(
+            fault
+                .as_deref()
+                .is_some_and(|f| f.starts_with(&format!("the expanded text has no `{OTHER}`"))),
+            "{fault:?}"
+        );
+        assert_eq!(
+            bare_list_name(&format!("proc.name in (shells, {OTHER})")),
+            None
+        );
     }
 }
