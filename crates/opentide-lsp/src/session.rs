@@ -1665,6 +1665,11 @@ impl Session {
     /// carries its own workspace's datasets (`opentide_analysis::Datasets`,
     /// #1142).
     fn activate(&self, root: Option<usize>) {
+        #[cfg(test)]
+        assert!(
+            installation::is_mine(),
+            "a test whose session installs datasets takes `installation::turn()` first"
+        );
         if self.active.get() == Some(root) {
             return;
         }
@@ -3722,6 +3727,46 @@ impl Session {
     }
 }
 
+/// The turns this crate's unit tests take to install field catalogs and declared datasets
+/// ([`Session::activate`]). The installation is the process's, for one session at a time, and
+/// `cargo test` runs the tests as threads of one process: without a turn, a test's query is
+/// checked against the declarations of another's session (#4340).
+#[cfg(test)]
+mod installation {
+    use std::cell::Cell;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    static TURN: Mutex<()> = Mutex::new(());
+
+    thread_local! {
+        static MINE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// This thread's turn, until it drops.
+    #[must_use = "dropping it at once ends the turn at once"]
+    pub(super) struct Turn {
+        _held: MutexGuard<'static, ()>,
+    }
+
+    impl Drop for Turn {
+        fn drop(&mut self) {
+            MINE.set(false);
+        }
+    }
+
+    /// Waits for the turn, even after a test that held it failed.
+    pub(super) fn turn() -> Turn {
+        let held = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        MINE.set(true);
+        Turn { _held: held }
+    }
+
+    /// Whether this thread has the turn.
+    pub(super) fn is_mine() -> bool {
+        MINE.get()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// #3313: a lone `\r` ends the `metadata:` line, so its block is found.
@@ -3799,6 +3844,7 @@ mod tests {
     #[test]
     fn the_signal_scope_comes_from_the_configuration_before_the_workspace_loads() {
         use opentide_analysis::WorkspaceHost;
+        let _turn = super::installation::turn();
         let dir = std::env::temp_dir().join(format!(
             "opentide-lsp-scope-{}-{:?}",
             std::process::id(),
@@ -3878,6 +3924,7 @@ mod tests {
     /// reads it again.
     #[test]
     fn the_configuration_is_read_once_until_a_configuration_file_changes() {
+        let _turn = super::installation::turn();
         let (dir, session) = scoped_root("scope-cache");
         write_paths(
             &dir,
@@ -3931,6 +3978,7 @@ mod tests {
     /// the workspace read before.
     #[test]
     fn a_configuration_that_breaks_after_a_load_leaves_no_scope() {
+        let _turn = super::installation::turn();
         let (dir, session) = scoped_root("scope-broken");
         write_paths(
             &dir,
@@ -4241,6 +4289,7 @@ mod tests {
     /// or between two.
     #[test]
     fn catalogs_that_arrive_late_keep_the_declared_datasets() {
+        let _turn = super::installation::turn();
         let mut session = Session::default();
         session.supplied.visibility = Some(
             "[[logsources]]\nname = \"NTANetAnalytics\"\ndescription = \"x\"\nsystem = \"sentinel\"\n"

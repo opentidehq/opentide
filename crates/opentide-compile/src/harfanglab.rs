@@ -256,8 +256,14 @@ fn sigma(
         document.insert("tags".into(), tags);
     }
     let mut source = Object::new();
-    source.insert("category".into(), sigma.logsource.category.as_str().into());
+    // category, product, service, each when set (harfanglab-1.0 1.13, #4205).
+    if let Some(category) = &sigma.logsource.category {
+        source.insert("category".into(), category.as_str().into());
+    }
     source.insert("product".into(), sigma.logsource.product.as_str().into());
+    if let Some(service) = &sigma.logsource.service {
+        source.insert("service".into(), service.as_str().into());
+    }
     document.insert("logsource".into(), Json::Object(source));
     let mut detection = Object::new();
     for selection in &sigma.selections {

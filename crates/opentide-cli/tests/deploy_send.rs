@@ -12208,3 +12208,396 @@ fn sysdig_policy_holding(
             .await;
     });
 }
+
+/// A pull request run's CI: GitHub Actions on pull request 41, its event
+/// file in *dir*, and *secrets*.
+fn pull_request_env(dir: &Path, secrets: &[(&str, &str)]) -> Env {
+    let event = dir.join("event.json");
+    std::fs::write(
+        &event,
+        "{\"pull_request\": {\"number\": 41, \"html_url\": \"https://github.com/o/r/pull/41\"}}",
+    )
+    .unwrap();
+    Env::from_pairs(
+        secrets
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .chain([
+                ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+                ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+                (
+                    "GITHUB_EVENT_PATH".to_owned(),
+                    event.to_str().unwrap().to_owned(),
+                ),
+            ]),
+    )
+}
+
+/// [`sysdig_bound`], but the binding is in the rule's inflight id record, as
+/// an earlier run of pull request 41 wrote it, and the shard holds none.
+fn sysdig_record_bound(
+    server: &wiremock::MockServer,
+    uuid: &str,
+    binding: &str,
+) -> tempfile::TempDir {
+    let ws = sysdig_bound(server, uuid, Some("STAGING"), binding);
+    std::fs::remove_file(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{uuid}.json")),
+    )
+    .unwrap();
+    write_record(ws.path(), uuid, "sysdig", "lab", binding);
+    ws
+}
+
+/// The Sysdig token of a stand-in tenant.
+const SYSDIG_TOKEN: &[(&str, &str)] = &[("SYSDIG_SECURE_API_TOKEN", "token")];
+
+/// Writes *uuid*'s inflight id record: *binding* (JSON) on *tenant* of
+/// *platform*, as pull request 41 recorded it.
+fn write_record(ws: &Path, uuid: &str, platform: &str, tenant: &str, binding: &str) {
+    let records = ws.join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::write(
+        records.join(format!("{uuid}.json")),
+        format!(
+            "{{\"changes\": {{\"{platform}\": {{\"{tenant}\": [{{\"number\": 41, \"platform\": \
+             \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+             \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
+             \"{uuid}\", \"platforms\": {{\"{platform}\": {{\"{tenant}\": {binding}}}}}, \"schema\": \
+             \"inflight.deployment::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// The rule's inflight id record, as written.
+fn record_of(ws: &Path, uuid: &str) -> String {
+    std::fs::read_to_string(ws.join(format!(".opentide/inflight/deployment/{uuid}.json")))
+        .unwrap_or_default()
+}
+
+/// A pull request rerun goes by the binding its record holds, whole: the
+/// policies it recorded, so a rule moved from 101 to 102 leaves 101, and the
+/// record, not the shard, records 102.
+#[test]
+fn sysdig_a_pull_request_rerun_leaves_the_policy_its_record_records() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Recorded rule", &[(101, &["Recorded rule"]), (102, &[])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000311";
+    let ws = sysdig_record_bound(
+        &server,
+        uuid,
+        r#"{"id": "42", "name": "Recorded rule", "policies": [101]}"#,
+    );
+    let events = tempfile::tempdir().unwrap();
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &pull_request_env(events.path(), SYSDIG_TOKEN),
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.holding("Recorded rule"), ["102"]);
+    assert_eq!(stand.rules(), ["42"]);
+    let record = record_of(ws.path(), uuid);
+    assert!(record.contains("\"id\": \"42\""), "{record}");
+    assert!(!record.contains("101"), "{record}");
+    assert_eq!(shard_of(ws.path(), uuid), "");
+}
+
+/// A pull request rerun finishes the replacement its record holds pending:
+/// rule 42, which the earlier run's rename could not delete, goes.
+#[test]
+fn sysdig_a_pull_request_rerun_finishes_the_replacement_its_record_holds() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &[])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000312";
+    let ws = sysdig_record_bound(
+        &server,
+        uuid,
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    // The first run renames: rule 43 replaces 42, whose delete fails.
+    stand.fail_deletes(1);
+    deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(stand.rules(), ["42", "43"]);
+    let record = record_of(ws.path(), uuid);
+    assert!(record.contains("\"replaces\": \"42\""), "{record}");
+    // The rerun reads the pending replacement from the record and ends it.
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.rules(), ["43"]);
+    let record = record_of(ws.path(), uuid);
+    assert!(!record.contains("replaces"), "{record}");
+    assert_eq!(shard_of(ws.path(), uuid), "");
+}
+
+/// A pull request rerun of a rule whose `from: signals` query names another
+/// rule: both bound in their inflight id records by an earlier run of the
+/// pull request, not the shard. The rule naming the other filters on the id
+/// the named rule's record binds.
+#[test]
+fn datadog_a_pull_request_rerun_filters_on_the_id_a_record_binds() {
+    use wiremock::matchers::{body_partial_json, method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, _) = datadog_stand(&server);
+    let named = "00000000-0000-4000-8099-0000000000e3";
+    let naming = "00000000-0000-4000-8099-0000000000e4";
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[
+            (
+                "a.yaml",
+                rule(
+                    "Correlated",
+                    naming,
+                    "Correlated.",
+                    &datadog_signals_block(named),
+                ),
+            ),
+            (
+                "b.yaml",
+                rule("Failed logins", named, "Failed logins.", DATADOG_BLOCK),
+            ),
+        ],
+    );
+    write_record(ws.path(), named, "datadog", "eu", "\"id-named\"");
+    write_record(ws.path(), naming, "datadog", "eu", "\"id-naming\"");
+    rt.block_on(async {
+        for id in ["id-named", "id-naming"] {
+            wiremock::Mock::given(method("GET"))
+                .and(path(format!("/api/v2/security_monitoring/rules/{id}")))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"id": id, "version": 1, "name": "Before", "isDefault": false}),
+                ))
+                .mount(&server)
+                .await;
+        }
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("PUT"))
+            .and(path("/api/v2/security_monitoring/rules/id-naming"))
+            .and(body_partial_json(serde_json::json!({
+                "queries": [{"query": "@workflow.rule.id:(id-named)", "dataSource": "security_signals"}],
+            })))
+            .respond_with(|request: &wiremock::Request| {
+                let mut stored: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                stored["id"] = "id-naming".into();
+                stored["version"] = 2.into();
+                wiremock::ResponseTemplate::new(200).set_body_json(stored)
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("PUT"))
+            .and(path("/api/v2/security_monitoring/rules/id-named"))
+            .respond_with(|request: &wiremock::Request| {
+                let mut stored: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                stored["id"] = "id-named".into();
+                stored["version"] = 2.into();
+                wiremock::ResponseTemplate::new(200).set_body_json(stored)
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(
+        events.path(),
+        &[("DD_API_KEY", "api"), ("DD_APP_KEY", "app")],
+    );
+    let (sent, _) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    assert!(
+        rows(&sent).iter().all(|(status, _)| status == "deployed"),
+        "{:?}",
+        rows(&sent)
+    );
+    assert_eq!(shard_of(ws.path(), named), "");
+}
+
+/// A pull request run whose rule's `from: signals` query names a rule whose
+/// inflight id record does not read: the rule fails with the state's code,
+/// not as a named rule with no id, and nothing is sent for it. A push run,
+/// which does not read the record, says the named rule has no id.
+#[test]
+fn datadog_a_named_rules_unreadable_record_fails_with_the_states_code() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, _) = datadog_stand(&server);
+    let named = "00000000-0000-4000-8099-0000000000e5";
+    let naming = "00000000-0000-4000-8099-0000000000e6";
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[(
+            "a.yaml",
+            rule(
+                "Correlated",
+                naming,
+                "Correlated.",
+                &datadog_signals_block(named),
+            ),
+        )],
+    );
+    // The naming rule is bound (a rerun); the named rule's record is torn.
+    write_record(ws.path(), naming, "datadog", "eu", "\"id-naming\"");
+    let folder = ws.path().join(".opentide/inflight/deployment");
+    std::fs::write(folder.join(format!("{named}.json")), "{").unwrap();
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(
+        events.path(),
+        &[("DD_API_KEY", "api"), ("DD_APP_KEY", "app")],
+    );
+    let (sent, _) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let rows = rows(&sent);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let (status, error) = &rows[0];
+    let error = error.as_deref().unwrap_or_default();
+    assert_eq!(status, "failed", "{rows:?}");
+    assert!(error.starts_with("deployment_state_"), "{error}");
+    assert!(error.contains(named), "{error}");
+    // Nothing was sent for the rule: the stand saw no write.
+    let written = rt
+        .block_on(server.received_requests())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|request| request.method.as_str() != "GET")
+        .count();
+    assert_eq!(written, 0);
+}
+
+/// A merge request run whose CI metadata does not name the change (GitLab
+/// gave no `CI_PROJECT_URL`) says which value is missing, once, rather than
+/// fall back in silence.
+#[test]
+fn a_merge_request_run_that_cannot_name_its_change_says_what_is_missing() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Recorded rule", &[(102, &["Recorded rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000313";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Recorded rule", "policies": [102]}"#,
+    );
+    let env = [
+        ("SYSDIG_SECURE_API_TOKEN", "token".to_owned()),
+        ("CI", "true".to_owned()),
+        ("CI_PIPELINE_SOURCE", "merge_request_event".to_owned()),
+        ("CI_MERGE_REQUEST_IID", "4".to_owned()),
+    ];
+    let argv = [
+        "deploy",
+        "--platform",
+        "sysdig",
+        "--strategy",
+        "PREVIEW",
+        "--all",
+    ];
+    let (_, _, err) = cli(ws.path(), &argv, &env);
+    assert_eq!(err.matches("missing CI_PROJECT_URL").count(), 1, "{err}");
+    assert!(!err.contains("missing CI_MERGE_REQUEST_IID"), "{err}");
+    // A run that names its change says nothing of it.
+    let mut named = env.to_vec();
+    named.push(("CI_PROJECT_URL", "https://gitlab.test/g/p".to_owned()));
+    let (_, _, err) = cli(ws.path(), &argv, &named);
+    assert!(!err.contains("names no change"), "{err}");
+}
+
+/// A pull request run's `deploy --dry-run --json` plans a rule its inflight
+/// id record binds as an `update` of that id, as its deploy sends it; a push
+/// run, which does not read the record, does not.
+#[test]
+fn a_pull_requests_dry_run_plans_a_record_bound_rule_as_an_update() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Recorded rule", &[(102, &["Recorded rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000314";
+    let ws = sysdig_record_bound(
+        &server,
+        uuid,
+        r#"{"id": "42", "name": "Recorded rule", "policies": [102]}"#,
+    );
+    let events = tempfile::tempdir().unwrap();
+    let event = events.path().join("event.json");
+    std::fs::write(
+        &event,
+        "{\"pull_request\": {\"number\": 41, \"html_url\": \"https://github.com/o/r/pull/41\"}}",
+    )
+    .unwrap();
+    let run = |event_name: &str, persist: bool| {
+        let env = [
+            ("SYSDIG_SECURE_API_TOKEN", "token".to_owned()),
+            ("GITHUB_ACTIONS", "true".to_owned()),
+            ("GITHUB_EVENT_NAME", event_name.to_owned()),
+            ("GITHUB_EVENT_PATH", event.to_str().unwrap().to_owned()),
+        ];
+        let mut argv = vec![
+            "--json",
+            "deploy",
+            "--dry-run",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "PREVIEW",
+            "--all",
+        ];
+        if persist {
+            argv.push("--persist-state-externally");
+        }
+        let (code, out, err) = cli(ws.path(), &argv, &env);
+        assert_eq!(code, 0, "{err}{out}");
+        let payload = Json::parse(&out).unwrap();
+        let Some(Json::Array(changes)) = payload.get("changes").cloned() else {
+            panic!("no changes in {out}")
+        };
+        changes[0]
+            .get("action")
+            .and_then(Json::as_str)
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(run("pull_request", false), "update");
+    assert_ne!(run("push", false), "update");
+    // A run that persists state writes the shard: it reads no record.
+    assert_ne!(run("pull_request", true), "update");
+}

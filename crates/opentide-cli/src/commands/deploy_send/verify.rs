@@ -223,10 +223,12 @@ impl Verification {
 
 /// The ids of the rules the plan deletes, read from deployment state before
 /// anything is sent: a delete drops its state entry, so the id to ask the
-/// tenant for is gone after it. Keyed by platform, tenant and rule.
+/// tenant for is gone after it. A pull or merge request run (*records*) reads
+/// the inflight id record after the shard. Keyed by platform, tenant and rule.
 pub(super) fn captured(
     changes: &[Change],
     root: &Path,
+    records: bool,
 ) -> HashMap<(String, String, String), String> {
     changes
         .iter()
@@ -234,12 +236,13 @@ pub(super) fn captured(
         .filter(|change| opentide_workspace::state::stores_ids(&change.platform))
         .filter_map(|change| {
             let tenant = change.tenant.as_deref()?;
-            let id = opentide_compile::plan::state_id(
+            let id = opentide_compile::plan::bound_id(
                 &OsFs,
                 root,
                 &change.uuid,
                 &change.platform,
                 tenant,
+                records,
             )?;
             Some((
                 (
@@ -423,6 +426,13 @@ fn plan_of(
     }
     let cx = v.cx;
     let request = Request {
+        // The ids the deploy went by: a pull or merge request run's record.
+        records_inflight: super::records_inflight(
+            v.workspace.root(),
+            v.runs,
+            v.args.persist_state_externally,
+            cx.env,
+        ),
         strategies: v.runs.iter().map(|run| run.name().to_owned()).collect(),
         all: false,
         uuids,
@@ -985,6 +995,7 @@ mod tests {
                 argument: None,
                 suggestion: None,
             }),
+            refused: Vec::new(),
         }
     }
 

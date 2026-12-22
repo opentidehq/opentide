@@ -107,6 +107,179 @@ fn garde_and_the_rule_name_check_hold_a_block_built_in_memory() {
     assert_eq!(super::rule_name("Condition", None), None);
 }
 
+/// The messages the conversion reports on a `sigma` block whose `logsource` is `logsource`.
+fn logsource_messages(logsource: &str) -> (Option<HarfangLabSigma>, Vec<String>) {
+    let yaml = format!(
+        "logsource:\n{logsource}selections:\n  - name: s\n    field: EventID\n    value: 4625\ncondition: s\n"
+    );
+    let document = crate::node::load(&yaml).unwrap();
+    let mut cx = Context::new();
+    let built = HarfangLabSigma::from_node(document.root_node().unwrap(), &mut cx);
+    (
+        built,
+        cx.into_errors()
+            .into_iter()
+            .map(|error| error.message)
+            .collect(),
+    )
+}
+
+/// A log source names a `category`, a `service`, or both (harfanglab-1.0 1.13, #4205), and
+/// the model keeps each as written; neither, or an empty `service`, is refused in the conversion
+/// and in garde alike, the empty one with `harfanglab_sigma_empty`.
+#[test]
+fn a_logsource_takes_a_service_with_or_without_a_category() {
+    for (logsource, category, service) in [
+        (
+            "  product: windows\n  service: security\n",
+            None,
+            Some("security"),
+        ),
+        (
+            "  category: process_creation\n  product: windows\n  service: sysmon\n",
+            Some("process_creation"),
+            Some("sysmon"),
+        ),
+        (
+            "  category: process_creation\n  product: windows\n",
+            Some("process_creation"),
+            None,
+        ),
+        // A `null` key (empty, `~`, `null`) is unset, as one left out is.
+        (
+            "  category:\n  product: windows\n  service: security\n",
+            None,
+            Some("security"),
+        ),
+        (
+            "  category: ~\n  product: windows\n  service: security\n",
+            None,
+            Some("security"),
+        ),
+        (
+            "  category: process_creation\n  product: windows\n  service: null\n",
+            Some("process_creation"),
+            None,
+        ),
+    ] {
+        let (built, errors) = logsource_messages(logsource);
+        assert!(errors.is_empty(), "{logsource}: {errors:?}");
+        let built = built.unwrap();
+        assert_eq!(built.logsource.category.as_deref(), category, "{logsource}");
+        assert_eq!(built.logsource.service.as_deref(), service, "{logsource}");
+        assert_eq!(built.logsource.product, "windows");
+        assert!(built.validate_with(&Pins::default()).is_ok(), "{logsource}");
+        assert!(
+            built.logsource.validate_with(&Pins::default()).is_ok(),
+            "{logsource}"
+        );
+        assert_eq!(super::logsource_problem(&built.logsource), None);
+    }
+    let neither = "a Sigma logsource sets category, service, or both";
+    let empty = "HarfangLabSigmaLogSource validation failed with code(s): harfanglab_sigma_empty \
+                 (logsource.service is empty: name the Windows event log, or remove the key)";
+    for (logsource, message) in [
+        ("  product: windows\n", neither),
+        ("  product: windows\n  service: ''\n", empty),
+        (
+            "  category: process_creation\n  product: windows\n  service: \"\"\n",
+            empty,
+        ),
+    ] {
+        let (built, errors) = logsource_messages(logsource);
+        assert!(built.is_none(), "{logsource}");
+        assert_eq!(errors, [message], "{logsource}");
+    }
+    // garde holds a log source built in memory to the same rule.
+    let source = |category: Option<&str>, service: Option<&str>| super::HarfangLabSigmaLogSource {
+        category: category.map(str::to_owned),
+        product: "windows".to_owned(),
+        service: service.map(str::to_owned),
+    };
+    let garde = |value: &super::HarfangLabSigmaLogSource| {
+        value
+            .validate_with(&Pins::default())
+            .map_err(|report| report.to_string())
+    };
+    assert!(garde(&source(None, Some("system"))).is_ok());
+    assert!(garde(&source(Some("process_creation"), None)).is_ok());
+    assert!(garde(&source(None, None)).unwrap_err().contains(neither));
+    assert!(
+        garde(&source(None, Some("")))
+            .unwrap_err()
+            .contains(super::SIGMA_EMPTY)
+    );
+    assert!(
+        garde(&source(Some("c"), Some("")))
+            .unwrap_err()
+            .contains(super::SIGMA_EMPTY)
+    );
+    // A blank service is not empty: which services HarfangLab knows is the dialect's warning.
+    assert_eq!(super::logsource_problem(&source(None, Some(" "))), None);
+}
+
+/// A block with `sigma`, built in memory.
+fn sigma_config() -> super::HarfangLabConfig {
+    serde_json::from_value(serde_json::json!({
+        "enabled": true,
+        "schema": "platform::harfanglab::1.0",
+        "status": "STAGING",
+        "sigma": {
+            "logsource": {"category": "process_creation", "product": "windows"},
+            "selections": [{"name": "selection", "field": "Image", "value": "cmd.exe"}],
+            "condition": "selection",
+        },
+    }))
+    .unwrap()
+}
+
+/// #4219: a Sigma rule's name is sent as the `SigmaRule` name, and the tenant answers one of
+/// more than 100 characters with an HTTP 500 page. 100 characters pass, 101 are refused with the
+/// code, the rule and the count; characters, not bytes, are counted; a YARA block or no block
+/// has no such limit here.
+#[test]
+fn a_sigma_rule_name_is_at_most_100_characters() {
+    let sigma = sigma_config();
+    assert_eq!(super::MAX_SIGMA_NAME, 100);
+    assert_eq!(super::sigma_name(&"a".repeat(100), Some(&sigma)), None);
+    assert_eq!(super::sigma_name(&"é".repeat(100), Some(&sigma)), None);
+    assert_eq!(super::sigma_name("", Some(&sigma)), None);
+    let long = "a".repeat(101);
+    assert_eq!(
+        super::sigma_name(&long, Some(&sigma)).unwrap(),
+        format!(
+            "DetectionRule validation failed with code(s): harfanglab_sigma_name (rule \"{long}\": \
+             HarfangLab takes a Sigma rule name of at most 100 characters, and this one has 101; \
+             shorten the rule's name)"
+        )
+    );
+    let accented = "é".repeat(101);
+    assert!(
+        super::sigma_name(&accented, Some(&sigma))
+            .unwrap()
+            .contains("this one has 101;")
+    );
+    let decomposed = yara_config(&serde_json::json!({
+        "strings": "$a = \"x\"",
+        "condition": "$a",
+    }));
+    assert_eq!(super::sigma_name(&long, Some(&decomposed)), None);
+    assert_eq!(super::sigma_name(&long, None), None);
+    // `rule_problem`: the YARA rule-name finding for a YARA block, the Sigma one for a Sigma
+    // block, and nothing for a name that fits either.
+    assert_eq!(
+        super::rule_problem(&long, Some(&sigma)),
+        super::sigma_name(&long, Some(&sigma))
+    );
+    assert_eq!(
+        super::rule_problem("Condition", Some(&decomposed)),
+        super::rule_name("Condition", Some(&decomposed))
+    );
+    assert!(super::rule_problem("Condition", Some(&decomposed)).is_some());
+    assert_eq!(super::rule_problem(&long, Some(&decomposed)), None);
+    assert_eq!(super::rule_problem("Loader", Some(&sigma)), None);
+}
+
 /// The advisories of a rule whose HarfangLab block is `block`.
 fn block_advisories_of(block: &serde_json::Value) -> Vec<crate::objects::platform::Advisory> {
     let rule = serde_json::json!({"name": "r", "configurations": {"harfanglab": block}});
