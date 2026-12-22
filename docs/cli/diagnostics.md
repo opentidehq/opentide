@@ -135,9 +135,11 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_rate_limited`](#datadog_rate_limited) | Datadog's rate limit held after the waits a deploy allows. |
 | [`datadog_regex`](#datadog_regex) | A Datadog search term holds `~` or `^`: the search syntax has no regular expression, fuzzy or boost operator. |
 | [`datadog_request_failed`](#datadog_request_failed) | Datadog answered a rule's request with an error other than a refusal of the rule. |
+| [`datadog_rule_adopted`](#datadog_rule_adopted) | A Datadog rule with no recorded id was found on the tenant by its `opentide_uuid` tag, and adopted: its id is recorded. |
 | [`datadog_rule_default`](#datadog_rule_default) | The id a deployment state names is a Datadog default rule, which opentide never changes. |
-| [`datadog_rule_duplicated`](#datadog_rule_duplicated) | A Datadog create went unconfirmed, and more than one of the org's rules holds the rule's uuid tag. |
+| [`datadog_rule_duplicated`](#datadog_rule_duplicated) | More than one of the org's rules holds a rule's `opentide_uuid` tag: deploy cannot tell which one is the rule, and writes nothing. |
 | [`datadog_rule_invalid`](#datadog_rule_invalid) | Datadog refused the rule: its validation, or a write, answered `400`. |
+| [`datadog_rule_lookup_failed`](#datadog_rule_lookup_failed) | Listing the org's rules to find a Datadog rule by its `opentide_uuid` tag failed, so nothing was created. |
 | [`datadog_rule_missing`](#datadog_rule_missing) | The rule a deployment state names no longer exists on the Datadog tenant. |
 | [`datadog_rule_recreated`](#datadog_rule_recreated) | The rule a deployment state names was gone, and deploy created it again. |
 | [`datadog_rule_reference`](#datadog_rule_reference) | A Datadog signals query's `rules` names no rule of the workspace with a `datadog` block, the rule itself, or a rule with no Datadog id on the tenant; or `rules` is on a query that is not `from: signals`. |
@@ -3050,6 +3052,22 @@ datadog_request_failed: PUT /api/v2/security_monitoring/rules/abc-def-ghi: HTTP 
 
 Deploy again; if it persists, check Datadog's status page.
 
+## datadog_rule_adopted
+
+A Datadog rule with no recorded id was found on the tenant by its `opentide_uuid` tag, and adopted: its id is recorded.
+
+Severity: warning, logged only: it does not raise the warnings exit code. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`), in every run, when deployment state (and, in a pull or merge request run, the inflight id record) holds no id for the rule on the tenant. Before creating anything, deploy lists the org's custom rules (one listing per tenant per run) and looks for the tag `opentide_uuid:<uuid>` with the rule's uuid. Exactly one rule held it, so deploy took that rule as the rule's: it was read, updated when it differed (or disabled, or deleted, as the strategy says), and its id recorded as a create's. A staging run of a pull request whose recorded id was lost (a fork, a rerun before the record was published) therefore updates the rule it created before instead of creating a second one. A recorded rule gone from the tenant is looked up the same way before it is created again.
+
+### Example
+
+```text illustrative
+datadog_rule_adopted rule_id=abc-def-ghi
+```
+
+### How to fix
+
+Nothing to fix. If the rule found is not this rule's (someone copied the tag onto another rule), remove the tag `opentide_uuid:<uuid>` from that rule in Datadog, forget its id in `.opentide/states/deployment/<uuid>.json`, and deploy again.
+
 ## datadog_rule_default
 
 The id a deployment state names is a Datadog default rule, which opentide never changes.
@@ -3068,19 +3086,19 @@ Remove the id from `.opentide/states/deployment/<uuid>.json`: the next deploy cr
 
 ## datadog_rule_duplicated
 
-A Datadog create went unconfirmed, and more than one of the org's rules holds the rule's uuid tag.
+More than one of the org's rules holds a rule's `opentide_uuid` tag: deploy cannot tell which one is the rule, and writes nothing.
 
-Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). The create timed out, the connection was reset, or Datadog answered `5xx`. Deploy then listed the org's custom rules and found several tagged `opentide_uuid:<uuid>` with the rule's uuid, so it cannot tell which one is the rule. It records none, and sends nothing again.
+Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`) in two cases. Before a create: the rule has no recorded id on the tenant, and the org's custom rules hold several tagged `opentide_uuid:<uuid>` with its uuid (the lookup that `datadog_rule_adopted` reports when it finds one). After a create that went unconfirmed (the create timed out, the connection was reset, or Datadog answered `5xx`): the listing taken after it found several. Either way it records none, and sends nothing.
 
 ### Example
 
 ```text illustrative
-datadog_rule_duplicated: the create of 'Okta brute force followed by a successful login' was not confirmed, and the org's rules hold 2 tagged opentide_uuid:2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11: abc-def-ghi, jkl-mno-pqr. Delete all but one in Datadog and record its id in .opentide/states/deployment/, or delete them all and deploy again
+datadog_rule_duplicated: 2 Datadog rules on this tenant carry the opentide marker of rule 2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11: abc-def-ghi, jkl-mno-pqr. Nothing was written. Delete all but one of them, or all of them, and deploy again.
 ```
 
 ### How to fix
 
-In Datadog, delete every rule the message names but one, and record that one's id under `platforms.datadog.<tenant>` in `.opentide/states/deployment/<uuid>.json`. Or delete them all and deploy again.
+In Datadog, delete every rule the message names but one and deploy again: deploy adopts the one left and records its id. Or delete them all and deploy again.
 
 ## datadog_rule_invalid
 
@@ -3097,6 +3115,22 @@ datadog_rule_invalid: POST /api/v2/security_monitoring/rules/validation: HTTP 40
 ### How to fix
 
 Fix what Datadog names, then run `opentide validate query --live --platform datadog` before deploying.
+
+## datadog_rule_lookup_failed
+
+Listing the org's rules to find a Datadog rule by its `opentide_uuid` tag failed, so nothing was created.
+
+Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`) for a rule with no recorded id on the tenant, or a recorded rule gone from it. Deploy looks the rule up by its tag before it creates it (`datadog_rule_adopted`), with `GET /api/v2/security_monitoring/rules`, every page of 100. The listing was refused (a non-2xx answer other than a refused key), stayed rate limited, answered something that is not a list of rules, or held more than 100 000 rules. Deploy never reads a failed listing as "no rule holds the tag", so the rule fails and nothing is written: a create then could make a second copy of a rule an earlier run made.
+
+### Example
+
+```text illustrative
+datadog_rule_lookup_failed: listing the org's rules to find the rule tagged opentide_uuid:2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11 failed, so it is not known whether Datadog already holds it; nothing was created: GET /api/v2/security_monitoring/rules?page%5Bsize%5D=100&page%5Bnumber%5D=0: HTTP 400
+```
+
+### How to fix
+
+Read the listing's error at the end of the message. A rate limit passes: deploy again. Check that the application key can read detection rules (`security_monitoring_rules_read`). Once the listing answers, deploy again.
 
 ## datadog_rule_missing
 

@@ -964,8 +964,14 @@ impl<'a> Session<'a> {
 
     /// `GET /security_monitoring/rules`, page after page: the org's custom
     /// rules (a default rule or one deleted is left out), with their tags.
+    ///
+    /// The listing ends when the rules read reach the answer's
+    /// `meta.page.total_count`, never on a short page alone: a page that comes
+    /// back short before that total, or an answer without it, fails, as does an
+    /// org of more than [`LISTING_PAGE`] times [`LISTING_PAGES`] rules.
     pub async fn list_rules(&self) -> Result<Vec<Listed>, Failure> {
         let mut rules = Vec::new();
+        let mut read = 0_u64;
         for number in 0..LISTING_PAGES {
             let path =
                 format!("{RULES_PATH}?page%5Bsize%5D={LISTING_PAGE}&page%5Bnumber%5D={number}");
@@ -976,22 +982,35 @@ impl<'a> Session<'a> {
             if reply.answer.status >= 300 {
                 return Err(api_error(&action, &reply.answer).into());
             }
-            let page = match reply.answer.json() {
-                Some(Json::Object(mut page)) => page.shift_remove("data"),
-                _ => None,
+            let status = reply.answer.status;
+            let failed =
+                |why: String| -> Failure { ApiError::new(action.clone(), status, why).into() };
+            let Some(Json::Object(mut page)) = reply.answer.json() else {
+                return Err(failed("the answer is not a list of rules".to_owned()));
             };
-            let Some(Json::Array(data)) = page else {
-                return Err(ApiError::new(
-                    action,
-                    reply.answer.status,
-                    "the answer is not a list of rules",
-                )
-                .into());
+            let Some(Json::Array(data)) = page.shift_remove("data") else {
+                return Err(failed("the answer is not a list of rules".to_owned()));
             };
-            let read = data.len();
+            let Some(total) = page
+                .get("meta")
+                .and_then(|meta| meta.get("page"))
+                .and_then(|paging| paging.get("total_count"))
+                .and_then(Json::as_u64)
+            else {
+                return Err(failed(
+                    "the answer has no meta.page.total_count to end the listing on".to_owned(),
+                ));
+            };
+            let count = data.len();
+            read += count as u64;
             rules.extend(data.into_iter().filter_map(listed));
-            if read < LISTING_PAGE {
+            if read >= total {
                 return Ok(rules);
+            }
+            if count < LISTING_PAGE {
+                return Err(failed(format!(
+                    "the listing read {read} rules of the {total} its answer counts"
+                )));
             }
         }
         Err(ApiError::new(
@@ -1070,6 +1089,9 @@ fn listed(rule: Json) -> Option<Listed> {
 pub struct Listings {
     ticks: std::sync::atomic::AtomicU64,
     taken: std::sync::Mutex<Taken>,
+    /// One listing of a tenant at a time: rules sent together that each need
+    /// one wait for the first and read it, so a run lists a tenant once.
+    listing: std::sync::Mutex<std::collections::BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// The listings kept, by tenant: the tick each began at, and its rules.
@@ -1101,6 +1123,14 @@ impl Listings {
     where
         F: std::future::Future<Output = Result<Vec<Listed>, Failure>>,
     {
+        let turn = Arc::clone(
+            self.listing
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(key.to_owned())
+                .or_default(),
+        );
+        let _turn = turn.lock().await;
         if let Some((begun, rules)) = self.taken().get(key)
             && *begun > sent
         {
@@ -1931,19 +1961,15 @@ fn uuid_tag(body: &Json) -> Option<String> {
 }
 
 /// The ids of the *listed* rules that hold the tag *tag* (`opentide_uuid:<uuid>`),
-/// in listing order: a tag held equal to it, trimmed and in any case. A tag
-/// that only starts with it (another UUID, a longer value) is no match.
+/// in listing order: a whole tag held equal to it once trimmed, exact case (deploy
+/// writes it in lower case). A tag that only starts with it (another UUID, a
+/// longer value) or differs in case is no match.
 #[must_use]
 pub fn marked_ids(listed: &[Listed], tag: &str) -> Vec<String> {
     let tag = tag.trim();
     listed
         .iter()
-        .filter(|listed| {
-            listed
-                .tags
-                .iter()
-                .any(|held| held.trim().eq_ignore_ascii_case(tag))
-        })
+        .filter(|listed| listed.tags.iter().any(|held| held.trim() == tag))
         .map(|listed| listed.id.clone())
         .collect()
 }
@@ -3033,8 +3059,10 @@ mod tests {
             tagged("a", &["env:prod"]),
             tagged(
                 "b",
-                &[" OPENTIDE_UUID:0B4D0E4E-1C33-4F53-8A6B-4C5B6E7F8A9B "],
+                &[" opentide_uuid:0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b "],
             ),
+            // The same tag in another case: no case folding.
+            tagged("g", &["OPENTIDE_UUID:0B4D0E4E-1C33-4F53-8A6B-4C5B6E7F8A9B"]),
             // Another UUID that starts with ours, and a longer value.
             tagged(
                 "c",

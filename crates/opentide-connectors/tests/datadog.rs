@@ -706,6 +706,8 @@ async fn a_rule_gone_is_created_again_and_its_new_id_recorded() {
         .expect(1)
         .mount(&stand.server)
         .await;
+        // Looked up by its tag first (RFC 0041): no other rule holds it.
+        stand.page(0, other_rule()).await;
         stand.validation(204, 1).await;
         let mut created = stored(1);
         created["id"] = "new-id0-abc".into();
@@ -718,6 +720,10 @@ async fn a_rule_gone_is_created_again_and_its_new_id_recorded() {
         let outcome = deploy_rule(&stand.session(), &update()).await.unwrap();
         assert_eq!(warnings(&outcome), ["datadog_rule_recreated"], "{gone:?}");
         assert_eq!(outcome.state, IdChange::Record("new-id0-abc".to_owned()));
+        assert_eq!(
+            outcome.calls,
+            ["GET", "GET rules", "POST validation", "POST"]
+        );
     }
 }
 
@@ -880,7 +886,7 @@ async fn a_404_the_listing_does_not_confirm_fails_and_keeps_the_id() {
                     "the org's rule listing still holds the rule".to_owned()
                 }
                 1 => {
-                    stand.page(0, full.clone()).await;
+                    stand.page_of(0, full.clone(), 101).await;
                     Mock::given(method("GET"))
                         .and(path(RULES))
                         .and(query_param("page[number]", "1"))
@@ -1162,14 +1168,22 @@ impl Stand {
     }
 
     /// Answers the listing's page `number` with `rules`.
+    /// Page *number* of the listing, the last: the org's total is the rules of
+    /// the full pages before it and its own.
     async fn page(&self, number: usize, rules: Vec<serde_json::Value>) {
+        let total = number * 100 + rules.len();
+        self.page_of(number, rules, total).await;
+    }
+
+    /// Page *number* of the listing, the answer counting *total* rules.
+    async fn page_of(&self, number: usize, rules: Vec<serde_json::Value>, total: usize) {
         Mock::given(method("GET"))
             .and(path(RULES))
             .and(query_param("page[size]", "100"))
             .and(query_param("page[number]", number.to_string()))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "data": rules,
-                "meta": {"page": {"total_count": 0}},
+                "meta": {"page": {"total_count": total}},
             })))
             .expect(1)
             .mount(&self.server)
@@ -1283,14 +1297,14 @@ async fn a_create_unconfirmed_and_listed_once_records_that_rule() {
     let full: Vec<serde_json::Value> = (0..100)
         .map(|at| listed(&format!("rule-{at}"), &["source:okta"]))
         .collect();
-    stand.page(0, full).await;
-    // Datadog's tags are lower case; the match ignores case and spaces.
+    stand.page_of(0, full, 101).await;
+    // The match is the whole tag, trimmed, in the case deploy writes.
     stand
         .page(
             1,
             vec![listed(
                 "found-id",
-                &["source:okta", &UUID_TAG.to_uppercase()],
+                &["source:okta", &format!(" {UUID_TAG} ")],
             )],
         )
         .await;
@@ -2829,6 +2843,88 @@ async fn an_adoption_whose_listing_fails_creates_nothing() {
     assert_eq!(field(&error.failure.fields, "tenant"), Some("datadog-eu"));
 }
 
+/// The listing ends on the answer's `meta.page.total_count`, never on a short
+/// page alone: a page short of the total, an empty one, or an answer that
+/// carries no total is a failed lookup, and nothing is created.
+#[tokio::test]
+async fn an_adoption_whose_listing_falls_short_of_its_total_creates_nothing() {
+    for (rules, total, shown) in [
+        (
+            vec![listed("other", &[])],
+            Some(2),
+            "the listing read 1 rules of the 2",
+        ),
+        (Vec::new(), Some(1), "the listing read 0 rules of the 1"),
+        (vec![listed("other", &[])], None, "no meta.page.total_count"),
+    ] {
+        let stand = Stand::start().await;
+        let mut answer = serde_json::json!({"data": rules});
+        if let Some(total) = total {
+            answer["meta"] = serde_json::json!({"page": {"total_count": total}});
+        }
+        Mock::given(method("GET"))
+            .and(path(RULES))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .expect(1)
+            .mount(&stand.server)
+            .await;
+        stand.no_writes().await;
+        let error = Datadog::new()
+            .deployer()
+            .unwrap()
+            .deploy(stand.cx(), &adopting(Operation::Create))
+            .await
+            .unwrap_err();
+        assert_eq!(error.failure.code, "datadog_rule_lookup_failed");
+        assert_eq!(error.scope, DeployScope::Rule);
+        assert!(error.failure.message.contains(shown), "{error:?}");
+    }
+}
+
+/// A full page that reaches the total ends the listing: no second page is
+/// asked for, and a rule on it is adopted.
+#[tokio::test]
+async fn a_listing_that_reaches_its_total_on_a_full_page_reads_no_more() {
+    let stand = Stand::start().await;
+    let mut full: Vec<serde_json::Value> = (0..99)
+        .map(|at| listed(&format!("rule-{at}"), &["source:okta"]))
+        .collect();
+    full.push(listed(ID, &[UUID_TAG]));
+    stand.page_of(0, full, 100).await;
+    Mock::given(method("GET"))
+        .and(path(format!("{RULES}/{ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(stored(3)))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    stand.no_writes().await;
+    let done = Datadog::new()
+        .deployer()
+        .unwrap()
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some(ID));
+}
+
+/// The tag in another case is not the marker: no case folding.
+#[tokio::test]
+async fn a_tag_in_another_case_is_not_adopted() {
+    let stand = Stand::start().await;
+    stand
+        .page(0, vec![listed("upper", &[&UUID_TAG.to_uppercase()])])
+        .await;
+    stand.validation(204, 1).await;
+    stand.creates(&[200], "new-id").await;
+    let done = Datadog::new()
+        .deployer()
+        .unwrap()
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some("new-id"));
+}
+
 /// A listing that is not a list of rules is a failed lookup, never "none".
 #[tokio::test]
 async fn an_adoption_whose_listing_is_not_a_list_creates_nothing() {
@@ -2900,7 +2996,7 @@ async fn the_lookups_of_a_run_share_one_listing_of_the_tenant() {
     let full: Vec<serde_json::Value> = (0..100)
         .map(|at| listed(&format!("rule-{at}"), &["source:okta"]))
         .collect();
-    stand.page(0, full).await;
+    stand.page_of(0, full, 101).await;
     stand.page(1, vec![listed(ID, &[UUID_TAG])]).await;
     Mock::given(method("GET"))
         .and(path(format!("{RULES}/{ID}")))

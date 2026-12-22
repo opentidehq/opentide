@@ -3039,6 +3039,29 @@ fn datadog_stand(server: &wiremock::MockServer) -> (String, Env) {
     (setup, env)
 }
 
+/// Mounts the adoption listing a Datadog run takes before it creates a rule
+/// with no id recorded (#4228): page 0 of the org's custom rules, holding
+/// *rules* (fewer than a hundred, so the last page), asked for *times*
+/// times. One a tenant and run, whatever the number of new rules and however
+/// many are sent at once; none when every rule has its id recorded.
+async fn datadog_listing(
+    server: &wiremock::MockServer,
+    rules: serde_json::Value,
+    times: impl Into<wiremock::Times>,
+) {
+    use wiremock::matchers::{method, path, query_param};
+    let total = rules.as_array().map_or(0, Vec::len);
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/v2/security_monitoring/rules"))
+        .and(query_param("page[number]", "0"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({"data": rules, "meta": {"page": {"total_count": total}}}),
+        ))
+        .expect(times)
+        .mount(server)
+        .await;
+}
+
 const DATADOG_BLOCK: &str = "  datadog:\n    schema: platform::datadog::1.0\n    status: \
                              PRODUCTION\n    queries:\n      - query: source:okta \
                              @evt.outcome:FAILURE\n    cases:\n      - condition: a > 5\n        \
@@ -3068,6 +3091,8 @@ fn datadog_records_a_created_rule_and_leaves_an_unchanged_one_alone() {
         std::sync::Arc::default();
     let kept = std::sync::Arc::clone(&body);
     rt.block_on(async {
+        // One adoption listing, which holds no rule of this one's tag.
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
             .and(header("DD-API-KEY", "api"))
@@ -3117,6 +3142,8 @@ fn datadog_records_a_created_rule_and_leaves_an_unchanged_one_alone() {
     stored["isDefault"] = false.into();
     rt.block_on(async {
         server.reset().await;
+        // The id is recorded: no adoption listing.
+        datadog_listing(&server, serde_json::json!([]), 0).await;
         wiremock::Mock::given(method("GET"))
             .and(path("/api/v2/security_monitoring/rules/abc-def-ghi"))
             .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(stored))
@@ -3156,8 +3183,12 @@ fn datadog_records_a_created_rule_and_leaves_an_unchanged_one_alone() {
 /// it with the tag, and a rerun whose record was lost finds it by that tag,
 /// adopts it, and sends no second create.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "two runs of one scenario, mounts included"
+)]
 fn datadog_a_pull_request_run_creates_a_new_rule_and_a_rerun_adopts_it() {
-    use wiremock::matchers::{method, path, query_param};
+    use wiremock::matchers::{method, path};
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
     let (setup, _) = datadog_stand(&server);
@@ -3174,7 +3205,10 @@ fn datadog_a_pull_request_run_creates_a_new_rule_and_a_rerun_adopts_it() {
         "datadog",
         "eu",
         &setup,
-        &[("a.yaml", rule("Failed logins", uuid, "Failed logins.", &block))],
+        &[(
+            "a.yaml",
+            rule("Failed logins", uuid, "Failed logins.", &block),
+        )],
     );
     let args = Args {
         strategies: vec!["PREVIEW".into()],
@@ -3183,21 +3217,11 @@ fn datadog_a_pull_request_run_creates_a_new_rule_and_a_rerun_adopts_it() {
         keep_deprecated: Some(true),
         ..Args::default()
     };
-    let listing = |rules: serde_json::Value| {
-        wiremock::Mock::given(method("GET"))
-            .and(path("/api/v2/security_monitoring/rules"))
-            .and(query_param("page[number]", "0"))
-            .respond_with(
-                wiremock::ResponseTemplate::new(200)
-                    .set_body_json(serde_json::json!({"data": rules})),
-            )
-            .expect(1)
-    };
     let created: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>> =
         std::sync::Arc::default();
     let kept = std::sync::Arc::clone(&created);
     rt.block_on(async {
-        listing(serde_json::json!([])).mount(&server).await;
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
             .respond_with(wiremock::ResponseTemplate::new(204))
@@ -3218,13 +3242,7 @@ fn datadog_a_pull_request_run_creates_a_new_rule_and_a_rerun_adopts_it() {
             .mount(&server)
             .await;
     });
-    let (sent, stderr) = deploy_with(
-        ws.path(),
-        &args,
-        &env,
-        &opentide_connectors::builtin(),
-        0,
-    );
+    let (sent, stderr) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
     rt.block_on(server.verify());
     assert!(!stderr.contains("deployment_state_unpersisted"), "{stderr}");
     assert_eq!(rows(&sent), [("deployed".to_owned(), None)]);
@@ -3249,11 +3267,14 @@ fn datadog_a_pull_request_run_creates_a_new_rule_and_a_rerun_adopts_it() {
     stored["isDefault"] = false.into();
     rt.block_on(async {
         server.reset().await;
-        listing(serde_json::json!([
-            {"id": "other", "tags": ["opentide_uuid:00000000-0000-4000-8099-0000000000d8"]},
-            {"id": "dd-1", "tags": [tag]},
-        ]))
-        .mount(&server)
+        datadog_listing(
+            &server,
+            serde_json::json!([
+                {"id": "other", "tags": ["opentide_uuid:00000000-0000-4000-8099-0000000000d8"]},
+                {"id": "dd-1", "tags": [tag]},
+            ]),
+            1,
+        )
         .await;
         wiremock::Mock::given(method("GET"))
             .and(path("/api/v2/security_monitoring/rules/dd-1"))
@@ -3269,13 +3290,7 @@ fn datadog_a_pull_request_run_creates_a_new_rule_and_a_rerun_adopts_it() {
                 .await;
         }
     });
-    let (sent, _) = deploy_with(
-        ws.path(),
-        &args,
-        &env,
-        &opentide_connectors::builtin(),
-        0,
-    );
+    let (sent, _) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
     rt.block_on(server.verify());
     let Json::Array(results) = value(&sent, "results") else {
         panic!("no results")
@@ -3344,6 +3359,8 @@ fn datadog_deploys_a_named_rule_first_and_filters_on_its_id() {
     let order: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
     let kept = std::sync::Arc::clone(&order);
     rt.block_on(async {
+        // Both rules are new on the tenant: one listing serves them both.
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
             .respond_with(wiremock::ResponseTemplate::new(204))
@@ -3432,6 +3449,8 @@ fn datadog_refuses_a_rule_naming_one_with_no_id_before_any_request() {
         ],
     );
     rt.block_on(async {
+        // The tenant's one adoption listing is the run's, not the rule's own.
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         // Only the named rule is validated and sent; Datadog refuses it.
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
@@ -3496,6 +3515,14 @@ fn datadog_creates_again_a_lost_rule_and_its_row_says_create() {
             .expect(1)
             .mount(&server)
             .await;
+        // The lost rule is looked up by its tag before it is created again:
+        // the tenant holds only an unrelated rule.
+        datadog_listing(
+            &server,
+            serde_json::json!([{"id": "other", "tags": ["opentide_uuid:00000000-0000-4000-8099-0000000000ff"]}]),
+            1,
+        )
+        .await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
             .respond_with(wiremock::ResponseTemplate::new(204))
@@ -3607,6 +3634,9 @@ fn datadog_sends_four_rules_at_once_and_reports_them_in_plan_order() {
     let received: Arc<Mutex<Vec<(std::time::Instant, Duration)>>> = Arc::default();
     let seen = Arc::clone(&received);
     rt.block_on(async {
+        // Six new rules, one tenant, four sent at once: one listing serves
+        // them all.
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
             .respond_with(wiremock::ResponseTemplate::new(204))
@@ -3759,6 +3789,7 @@ fn a_datadog_rule_that_fails_before_it_is_sent_is_reported_in_its_turn() {
         ],
     );
     rt.block_on(async {
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
             .respond_with(wiremock::ResponseTemplate::new(204))
@@ -3839,7 +3870,9 @@ fn datadog_one(server: &wiremock::MockServer, uuid: &str) -> (tempfile::TempDir,
 
 /// Mounts what an unconfirmed create meets on *server*: validation, a
 /// create answered 503 then `then` (none: no second create expected), and
-/// one page of the org's rules holding *listed* (id, tag).
+/// the org's rules listed twice, one page each: empty for the adoption
+/// listing before the create, then holding *listed* (id, tag) for the one
+/// taken after it.
 async fn unconfirmed_create(
     server: &wiremock::MockServer,
     then: Option<&str>,
@@ -3890,12 +3923,27 @@ async fn unconfirmed_create(
         .iter()
         .map(|(id, tag)| serde_json::json!({"id": id, "isDefault": false, "tags": [tag]}))
         .collect();
+    // Two listings: the adoption one, before the create, finds nothing (the
+    // rule does not exist yet); the one begun after the unanswered create
+    // holds *listed*.
     wiremock::Mock::given(method("GET"))
         .and(path("/api/v2/security_monitoring/rules"))
         .respond_with(
-            wiremock::ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({"data": rules, "meta": {}})),
+            wiremock::ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"data": [], "meta": {"page": {"total_count": 0}}}),
+            ),
         )
+        .up_to_n_times(1)
+        .with_priority(1)
+        .expect(1)
+        .mount(server)
+        .await;
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/v2/security_monitoring/rules"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({"data": rules, "meta": {"page": {"total_count": rules.len()}}}),
+        ))
+        .with_priority(2)
         .expect(1)
         .mount(server)
         .await;
@@ -4128,6 +4176,7 @@ fn a_datadog_create_sent_with_a_rule_that_stops_the_tenant_keeps_its_id() {
     let server = rt.block_on(wiremock::MockServer::start());
     let (ws, env) = datadog_two(&server);
     rt.block_on(async {
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
             .and(body_partial_json(serde_json::json!({"name": "First"})))
@@ -4198,6 +4247,7 @@ fn a_datadog_create_that_answered_before_ctrl_c_keeps_its_id() {
     let waiting: Arc<Mutex<Option<std::time::Instant>>> = Arc::default();
     let seen = Arc::clone(&waiting);
     rt.block_on(async {
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
             .respond_with(wiremock::ResponseTemplate::new(204))
@@ -5716,6 +5766,7 @@ fn a_datadog_deploy_sends_the_body_its_dry_run_shows() {
     let server = rt.block_on(wiremock::MockServer::start());
     let (setup, env) = datadog_stand(&server);
     rt.block_on(async {
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         wiremock::Mock::given(method("POST"))
             .and(path(VALIDATION))
             .respond_with(wiremock::ResponseTemplate::new(204))

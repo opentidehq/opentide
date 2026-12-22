@@ -1,5 +1,6 @@
 - **A pull request's staging run creates new Datadog rules** ([#4232](https://github.com/opentidehq/opentide/issues/4232), part of [#4228](https://github.com/opentidehq/opentide/issues/4228)). `opentide deploy --strategy PREVIEW` in a pull or merge request no longer refuses a Datadog rule with no recorded id (`deployment_state_unpersisted`). Before any create, in every run, deploy looks the rule up by its `opentide_uuid:<uuid>` tag in the org's custom rules (one listing a tenant a run), so a rerun never makes a second copy.
   - `datadog_rule_adopted`: one rule holds the tag; it is updated, disabled or deleted as a recorded rule, and its id recorded. A `--json` row says `"adopted": true`.
   - `datadog_rule_duplicated`: several rules hold it; nothing is written. The code also covered an unconfirmed create before.
-  - `datadog_rule_lookup_failed`: the listing failed; nothing is created.
+  - `datadog_rule_lookup_failed`: the listing failed, or read fewer rules than its answer counts; nothing is created.
+  - The org's listing now ends on the total Datadog's answer counts rather than on a short page, and the tag is matched in exact case; an unconfirmed create is looked for the same way.
   - A recorded rule gone from the tenant is looked up by its tag before it is created again.
