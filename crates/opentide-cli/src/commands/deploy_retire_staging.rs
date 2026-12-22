@@ -37,7 +37,7 @@ use opentide_workspace::Workspace;
 use opentide_workspace::state::fold::{ChangeStates, Merged};
 use opentide_workspace::state::inflight::{Change, DeploymentRecord, Forge, record_dir};
 use opentide_workspace::state::retire::{self, Action, Answer, Facts, Held, Left, Outcome};
-use opentide_workspace::state::shard::{Shard, recorded_uuids};
+use opentide_workspace::state::shard::{Shard, canonical, state_dir};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -62,6 +62,10 @@ pub const FORGE_UNKNOWN: &str = "change_forge_unknown";
 /// nothing is read or deleted, since its copies may be production's before
 /// the fold reaches the tip.
 pub const CHANGE_MERGED: &str = "change_merged";
+
+/// `--closed-unmerged` named a change `--change-states` says is still open:
+/// nothing is read or deleted.
+pub const CHANGE_OPEN: &str = "change_open";
 
 /// A copy that could not be deleted (or a record that could not be read or
 /// written): its entry is kept for the next run.
@@ -176,6 +180,13 @@ impl Entry {
 
     fn log(&self) {
         let reason = self.reason.as_deref().unwrap_or_default();
+        let changes = self
+            .changes
+            .iter()
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let changes = changes.as_str();
         if self.outcome == "failed" {
             tracing::error!(
                 code = RETIRE_FAILED,
@@ -184,6 +195,7 @@ impl Entry {
                 id = self.id,
                 object_uuid = self.object_uuid,
                 held = held_name(self.held),
+                change = changes,
                 cause = reason,
                 "{RETIRE_FAILED}"
             );
@@ -194,6 +206,7 @@ impl Entry {
                 id = self.id,
                 object_uuid = self.object_uuid,
                 held = held_name(self.held),
+                change = changes,
                 outcome = self.outcome,
                 reason,
                 "{RETIRED}"
@@ -358,6 +371,51 @@ fn forge_of(args: &Args, env: &Env) -> Result<Option<Forge>, (&'static str, Stri
     Ok(forge)
 }
 
+/// Refuses a `--closed-unmerged` number the forge's answers
+/// (`--change-states`) say merged or is still open: the flag never
+/// overrides the forge.
+fn forge_agrees(
+    args: &Args,
+    forge: Option<Forge>,
+    states: &ChangeStates,
+) -> Result<(), (&'static str, String)> {
+    let Some(forge) = forge else {
+        return Ok(());
+    };
+    for number in &args.closed_unmerged {
+        let change = Change {
+            forge,
+            number: *number,
+            url: String::new(),
+            version: None,
+            recorded_at: String::new(),
+            merged: false,
+        };
+        match states.ask(&change) {
+            Merged::MergedIntoDefault => {
+                return Err((
+                    CHANGE_MERGED,
+                    format!(
+                        "change {number} merged, by --change-states: it did not close without \
+                         merging, and nothing is retired for it"
+                    ),
+                ));
+            }
+            Merged::Open => {
+                return Err((
+                    CHANGE_OPEN,
+                    format!(
+                        "change {number} is open, by --change-states: it did not close, and \
+                         nothing is retired for it"
+                    ),
+                ));
+            }
+            Merged::Closed | Merged::Unknown => {}
+        }
+    }
+    Ok(())
+}
+
 /// Whether *change* closed without merging: named with `--closed-unmerged`, or so
 /// reported by the forge (`--change-states`).
 fn closed(change: &Change, forge: Option<Forge>, numbers: &[u64], states: &ChangeStates) -> bool {
@@ -458,6 +516,13 @@ impl Owners {
     }
 }
 
+/// The folders the run reads its facts from, relative to the workspace: a
+/// change there that is not committed would stand in for the tip.
+const STATES: &str = ".opentide/states";
+const CONFIGURATIONS: &str = ".opentide/configurations";
+/// The records the run itself writes: not a fact it reads from the tip.
+const INFLIGHT: &str = ".opentide/inflight";
+
 /// The record files of the workspace at *root*, in name order.
 fn record_paths(root: &Path) -> Result<Vec<std::path::PathBuf>, String> {
     let dir = record_dir(root);
@@ -467,8 +532,13 @@ fn record_paths(root: &Path) -> Result<Vec<std::path::PathBuf>, String> {
         Err(error) => return Err(format!("{} could not be read ({error})", dir.display())),
     };
     let mut paths: Vec<_> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
+        .map(|entry| {
+            entry
+                .map(|entry| entry.path())
+                .map_err(|error| format!("{} could not be read ({error})", dir.display()))
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
         .filter(|path| {
             path.is_file()
                 && path
@@ -495,16 +565,32 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
     let forge = forge_of(args, cx.env)?;
     let states = super::deploy_send::change_states(args.change_states.as_deref(), cx.cwd)
         .map_err(|message| ("change_states_invalid", message))?;
+    forge_agrees(args, forge, &states)?;
     let (_, options) = super::placement(cx.repo, cx.env, cx.cwd);
     let workspace = super::open(options).map_err(|message| (super::COMMAND_FAILED, message))?;
     let root = workspace.root().to_path_buf();
     let lookup = |name: &str| cx.env.get(name).map(str::to_owned);
-    opentide_compile::git::head_is_default_tip(&root, &lookup).map_err(|why| {
-        (
-            TIP_UNREAD,
-            format!("The default-branch tip cannot be read: {why}"),
-        )
-    })?;
+    let (_, rules_folder) = opentide_compile::dry_run::rules_folder(&workspace);
+    opentide_compile::git::head_is_default_tip(&root, &lookup)
+        .and_then(|()| {
+            if Path::new(&rules_folder).is_absolute() {
+                return Err(format!(
+                    "the rules folder {rules_folder} is outside the workspace"
+                ));
+            }
+            opentide_compile::git::tree_matches_head(
+                &root,
+                &lookup,
+                &[STATES, CONFIGURATIONS, &rules_folder],
+                &[INFLIGHT],
+            )
+        })
+        .map_err(|why| {
+            (
+                TIP_UNREAD,
+                format!("The default-branch tip cannot be read: {why}"),
+            )
+        })?;
     let owned = opentide_compile::Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
@@ -554,7 +640,11 @@ fn read_all(
         ids: HashMap::new(),
         unread: None,
     };
-    for uuid in recorded_uuids(&OsFs, root) {
+    let uuids = shard_uuids(root).unwrap_or_else(|why| {
+        owners.unread.get_or_insert(why);
+        Vec::new()
+    });
+    for uuid in uuids {
         match Shard::load(&OsFs, root, &uuid) {
             Ok(shard) => owners.add_shard(&shard),
             Err(error) => {
@@ -582,10 +672,45 @@ fn read_all(
     (owners, records, unread)
 }
 
+/// The rules whose shards the workspace at *root* holds, by canonical UUID,
+/// sorted; a missing folder holds none.
+///
+/// # Errors
+///
+/// The folder cannot be listed: a shard left out would bind nothing.
+fn shard_uuids(root: &Path) -> Result<Vec<String>, String> {
+    let dir = state_dir(root);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("{} could not be read ({error})", dir.display())),
+    };
+    let mut uuids = Vec::new();
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| format!("{} could not be read ({error})", dir.display()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(stem) = name.len().checked_sub(".json".len()).and_then(|cut| {
+            name.get(cut..)
+                .filter(|ext| ext.eq_ignore_ascii_case(".json"))
+                .and_then(|_| name.get(..cut))
+        }) else {
+            continue;
+        };
+        if let Some(uuid) = canonical(stem) {
+            uuids.push(uuid);
+        }
+    }
+    uuids.sort();
+    uuids.dedup();
+    Ok(uuids)
+}
+
 /// What every record's plan is read against.
 struct Retiring<'r> {
     compile: opentide_compile::Context<'r>,
-    rules: Vec<Rule>,
+    /// The tip's rules, or why one of them cannot be read.
+    rules: Result<Vec<Rule>, String>,
     root: &'r Path,
     forge: Option<Forge>,
     numbers: &'r [u64],
@@ -618,7 +743,8 @@ impl Retiring<'_> {
                 ))
             };
             let deploys = |platform: &str, tenant: &str| {
-                tip_deploys(&self.compile, &self.rules, uuid, platform, tenant)
+                let rules = self.rules.as_ref().map_err(Clone::clone)?;
+                tip_deploys(&self.compile, rules, uuid, platform, tenant)
             };
             let derives = |platform: &str, tenant: &str, address: &str| {
                 self.derives(platform, tenant, address)
@@ -694,11 +820,8 @@ impl Retiring<'_> {
     /// Whether the tip derives *address* on *tenant* of *platform*.
     fn derives(&self, platform: &str, tenant: &str, address: &str) -> Answer {
         let deployed = self.derived.get_or_init(|| {
-            super::deploy_send::derived_production(
-                &self.compile,
-                &self.rules,
-                &[StatusStrategy::Release],
-            )
+            let rules = self.rules.as_ref().map_err(Clone::clone)?;
+            super::deploy_send::derived_production(&self.compile, rules, &[StatusStrategy::Release])
         });
         match deployed {
             Ok(deployed) => Ok(deployed
@@ -710,16 +833,46 @@ impl Retiring<'_> {
 }
 
 /// The rules of the workspace, as the run reads them.
-fn rules_of(workspace: &Workspace) -> Vec<Rule> {
-    workspace
-        .index()
+///
+/// # Errors
+///
+/// A rule file does not load: what the tip deploys cannot be told, and the
+/// `RELEASE` guard fails closed.
+fn rules_of(workspace: &Workspace) -> Result<Vec<Rule>, String> {
+    let index = workspace.index();
+    if let Some(error) = index
+        .load_errors
+        .iter()
+        .find(|error| error.family == "rule")
+    {
+        return Err(format!(
+            "the rule file {} at the tip does not load ({})",
+            error.path.display(),
+            error.error
+        ));
+    }
+    if let Some(folder) = index
+        .skipped_folders
+        .iter()
+        .find(|folder| folder.family == "rule")
+    {
+        return Err(format!(
+            "the rules folder at the tip was not read ({:?})",
+            folder.problem
+        ));
+    }
+    index
         .rules()
-        .filter_map(|object| {
-            let root = object.root()?;
-            Some(Rule::new(
-                root,
-                Some(object.path.to_string_lossy().into_owned()),
-            ))
+        .map(|object| {
+            object
+                .root()
+                .map(|root| Rule::new(root, Some(object.path.to_string_lossy().into_owned())))
+                .ok_or_else(|| {
+                    format!(
+                        "the rule {} at the tip does not load",
+                        object.path.display()
+                    )
+                })
         })
         .collect()
 }

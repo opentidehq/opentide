@@ -576,3 +576,210 @@ fn a_pull_request_the_event_says_merged_is_refused() {
     assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
     assert!(!record.exists());
 }
+
+/// Commits everything and moves `origin/main` to it.
+fn commit_tip(ws: &Path) {
+    git(ws, &["add", "-A"]);
+    git(ws, &["commit", "-q", "-m", "tip"]);
+    git(ws, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+}
+
+/// The shard of *uuid*, binding *id* on Bitdefender's `lab`.
+fn write_shard(ws: &Path, uuid: &str, id: &str) {
+    let dir = ws.join(".opentide/states/deployment");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("{uuid}.json")),
+        format!(
+            "{{\"schema\": \"deployment.state::1.0\", \"object_uuid\": \"{uuid}\", \
+             \"platforms\": {{\"bitdefender\": {{\"lab\": \"{id}\"}}}}}}\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// Moves the record at *path* from change 41 to *number*.
+fn held_by(path: &Path, number: u64) {
+    let text = std::fs::read_to_string(path)
+        .unwrap()
+        .replace("\"number\": 41", &format!("\"number\": {number}"))
+        .replace("pull/41", &format!("pull/{number}"));
+    std::fs::write(path, text).unwrap();
+}
+
+/// A shard, configuration or rule the working tree changed, added or
+/// deleted since `HEAD` would stand in for the tip: refused before a record
+/// is read. The records the command writes are not looked at.
+#[test]
+fn uncommitted_changes_to_what_the_run_reads_are_refused() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    type Change = fn(&Path);
+    let changes: [(&str, Change); 4] = [
+        ("a rule edited", |ws| {
+            let path = ws.join(format!("objects/rules/{OTHER}.yaml"));
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(path, text.replace("evil.exe", "good.exe")).unwrap();
+        }),
+        ("a rule deleted", |ws| {
+            std::fs::remove_file(ws.join(format!("objects/rules/{OTHER}.yaml"))).unwrap();
+        }),
+        ("a shard deleted", |ws| {
+            std::fs::remove_file(ws.join(format!(".opentide/states/deployment/{OTHER}.json")))
+                .unwrap();
+        }),
+        ("a configuration added", |ws| {
+            std::fs::write(ws.join(".opentide/configurations/extra.toml"), "").unwrap();
+        }),
+    ];
+    for (what, change) in changes {
+        let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[(OTHER, "STAGING")]);
+        write_shard(ws.path(), OTHER, "bbbbbbbbbbbbbbbbbbbbbbbb");
+        commit_tip(ws.path());
+        let record = write_record(ws.path(), UUID, COPY, false, "");
+        let before = std::fs::read_to_string(&record).unwrap();
+        change(ws.path());
+        let report = retire(ws.path(), &closed_41(), &[]);
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{what}");
+        assert_eq!(code(&report), "staging_tip_unread", "{what}");
+        assert!(
+            report.outcome.message.contains("uncommitted changes"),
+            "{what}: {}",
+            report.outcome.message
+        );
+        assert_eq!(std::fs::read_to_string(&record).unwrap(), before, "{what}");
+    }
+    assert!(gz.calls().is_empty());
+    // An uncommitted record (the command's own output) is not a change of
+    // the tip: retired.
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(!record.exists());
+}
+
+/// `--closed-unmerged` never overrides the forge: a flagged change
+/// `--change-states` says merged or open refuses the run, and nothing is
+/// sent or written.
+#[test]
+fn a_flagged_change_the_forge_says_merged_or_open_is_refused() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let before = std::fs::read_to_string(&record).unwrap();
+    let states = ws.path().join("states.json");
+    for (state, expected) in [("merged", "change_merged"), ("open", "change_open")] {
+        std::fs::write(&states, format!("{{\"github\": {{\"41\": \"{state}\"}}}}")).unwrap();
+        let args = Args {
+            change_states: Some(states.to_str().unwrap().to_owned()),
+            ..closed_41()
+        };
+        let report = retire(ws.path(), &args, &[]);
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{state}");
+        assert_eq!(code(&report), expected);
+        assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+    }
+    assert!(gz.calls().is_empty());
+}
+
+/// A rule file at the tip that does not load leaves what the tip deploys
+/// unknown: on a tenant that accepts `RELEASE`, nothing is deleted.
+#[test]
+fn a_rule_the_tip_cannot_load_deletes_nothing_on_a_release_tenant() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\", \"RELEASE\"]", &gz.server.uri(), &[]);
+    std::fs::write(
+        ws.path().join(format!("objects/rules/{UUID}.yaml")),
+        "name: [\n",
+    )
+    .unwrap();
+    commit_tip(ws.path());
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(gz.calls().is_empty());
+    assert!(record.exists());
+}
+
+/// A shards folder that cannot be listed leaves every owner unknown:
+/// nothing is deleted.
+#[test]
+fn an_unlistable_shards_folder_deletes_nothing() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    std::fs::create_dir_all(ws.path().join(".opentide/states")).unwrap();
+    std::fs::write(ws.path().join(".opentide/states/deployment"), "").unwrap();
+    commit_tip(ws.path());
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(gz.calls().is_empty());
+    assert!(record.exists());
+}
+
+/// An id a shard binds is production's: left, never deleted.
+#[test]
+fn an_id_a_shard_binds_is_left() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    write_shard(ws.path(), OTHER, COPY);
+    commit_tip(ws.path());
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(gz.calls().is_empty());
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(field(&retired[0], "outcome"), "left");
+    assert_eq!(field(&retired[0], "reason"), "bound elsewhere");
+    assert!(!record.exists());
+}
+
+/// A copy a closed change's record and an open change's record both name
+/// is kept, whichever record is read first.
+#[test]
+fn a_copy_an_open_change_also_names_is_kept_in_either_order() {
+    let gz = tenant(&[(COPY, UUID), (COPY, OTHER)], None);
+    for open in [UUID, OTHER] {
+        let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+        let first = write_record(ws.path(), UUID, COPY, false, "");
+        let second = write_record(ws.path(), OTHER, COPY, false, "");
+        held_by(if open == UUID { &first } else { &second }, 42);
+        let kept = if open == UUID { &first } else { &second };
+        let before = std::fs::read_to_string(kept).unwrap();
+        let report = retire(ws.path(), &closed_41(), &[]);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+        assert_eq!(std::fs::read_to_string(kept).unwrap(), before, "{open}");
+        let retired = entries(&report, "staging_retired");
+        assert_eq!(retired.len(), 1, "{report:?}");
+        assert_eq!(field(&retired[0], "outcome"), "left");
+    }
+    assert!(gz.calls().is_empty());
+}
+
+/// A tenant that refuses the key fails the rest of its deletes without
+/// sending them: each kept for the next run.
+#[test]
+fn a_tenant_failure_fails_its_other_deletes_unsent() {
+    const SECOND: &str = "cccccccccccccccccccccccc";
+    let gz = tenant(
+        &[(COPY, UUID), (SECOND, OTHER)],
+        Some(serde_json::json!({"code": -32001, "message": "no"})),
+    );
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let first = write_record(ws.path(), UUID, COPY, false, "");
+    let second = write_record(ws.path(), OTHER, SECOND, false, "");
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    let deletes = gz
+        .calls()
+        .iter()
+        .filter(|call| *call == "deleteCustomRule")
+        .count();
+    assert_eq!(deletes, 1, "{:?}", gz.calls());
+    assert_eq!(
+        entries(&report, "staging_retire_failed").len(),
+        2,
+        "{report:?}"
+    );
+    assert!(first.exists() && second.exists());
+}
