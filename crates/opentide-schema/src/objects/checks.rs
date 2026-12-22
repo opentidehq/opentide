@@ -172,6 +172,26 @@ pub fn check_reviewed(text: &str) -> Result<(), Violation> {
     check_instant("metadata.reviewed", text)
 }
 
+/// The `YYYY-MM-DD` part of a `metadata.created` or `metadata.modified` that is a datetime
+/// (`2026-01-01T10:00:00Z`, `2026-01-01 10:00:00`), which [`check_instant`] accepts and a Sigma
+/// document's `date` and `modified` cannot hold; any other text, a date among them, unchanged.
+#[must_use]
+pub fn calendar_day(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    let datetime = matches!(bytes.get(10), Some(b'T' | b' '))
+        && bytes.iter().take(10).enumerate().all(|(index, byte)| {
+            if index == 4 || index == 7 {
+                *byte == b'-'
+            } else {
+                byte.is_ascii_digit()
+            }
+        });
+    match text.get(..10) {
+        Some(day) if datetime => day,
+        _ => text,
+    }
+}
+
 /// [`check_reviewed`]'s test for the date or datetime at `field`
 /// (`metadata.created`): its messages name the field.
 pub fn check_instant(field: &str, text: &str) -> Result<(), Violation> {
@@ -499,6 +519,25 @@ pub fn garde_single_vocab_name(value: &str, _pins: &Pins) -> garde::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_datetime_gives_its_calendar_day_and_any_other_text_is_kept() {
+        for (text, day) in [
+            ("2026-01-01T10:00:00Z", "2026-01-01"),
+            ("2026-01-01 10:00:00", "2026-01-01"),
+            ("2026-01-01T10:00:00.5+02:00", "2026-01-01"),
+            ("2026-01-01", "2026-01-01"),
+            ("2026-01-01X10", "2026-01-01X10"),
+            ("2026/01/01T10", "2026/01/01T10"),
+            ("2026-01-0aT10", "2026-01-0aT10"),
+            ("20260-1-01T10", "20260-1-01T10"),
+            ("2026-01-01T", "2026-01-01"),
+            ("é026-01-01T10", "é026-01-01T10"),
+            ("", ""),
+        ] {
+            assert_eq!(calendar_day(text), day, "{text}");
+        }
+    }
 
     #[test]
     fn reviewed_accepts_a_date_and_a_datetime_with_an_offset() {
