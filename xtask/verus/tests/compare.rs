@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use xtask_verus::compare::{
-    Counts, callsite_lines_erased, disagreements, item_differences, items_of, parse_results,
+    Counts, Plan, callsite_lines_erased, disagreements, item_differences, items_of, parse_results,
 };
 
 fn counts(verified: u64, errors: u64) -> Counts {
@@ -268,4 +268,22 @@ fn an_event_name_with_no_line_after_its_colon_is_kept() {
         ),
         "Metadata::new(\"event src/a.rs:0\", Option::Some(\"src/a.rs\"), Option::Some(0u32))"
     );
+}
+
+#[test]
+fn a_rev_that_is_no_commit_stops_the_comparison() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(manifest.join("../verus.toml")).unwrap();
+    let pin = xtask_verus::pin::Pin::parse(&text).unwrap();
+    let target = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("compare-no-commit");
+    let plan = Plan {
+        root: manifest,
+        target: &target,
+        pin: &pin,
+        crates: &["opentide-core"],
+        rev: "refs/heads/no-such-branch-of-compare-tests",
+        erased: false,
+    };
+    let error = xtask_verus::compare::run(&plan).unwrap_err();
+    assert!(error.to_string().contains("is not a commit"), "{error:#}");
 }
