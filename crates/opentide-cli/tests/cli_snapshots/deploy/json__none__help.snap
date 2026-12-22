@@ -56,6 +56,9 @@ Options:
       --persist-state-externally
           Allow creates on the platforms that keep vendor ids in a CI run other than a RELEASE run on a push; this pipeline must commit .opentide/states/deployment/ itself
 
+      --change-states <FILE>
+          A JSON file of what the forge says of each pull or merge request, {"github": {"41": "merged"}}: merged (into the default branch), open or closed. A RELEASE run on a push reads it to fold the inflight id records; the generated CI jobs will write it (planned, #4228). Without it, a change counts as merged only when the rule's version says so, and never displaces
+
       --allow-bulk
           Deploy even when a tenant would have more rules changed than max_changed_rules allows ([deployment] in deployment.toml, 50 by default). Also set by OPENTIDE_ALLOW_BULK=1. --all is exempt, but not its --prune retirements
 

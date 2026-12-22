@@ -230,6 +230,47 @@ pub struct HarfangLabSigma {
     pub false_positives: Option<Vec<String>>,
 }
 
+/// The systems a decomposed YARA rule is for: one, or a list of them (`HarfangLabYaraOs`,
+/// harfanglab-1.0 1.14, #4222).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, FromNode)]
+#[serde(untagged)]
+#[schemars(rename = "HarfangLabYaraOs")]
+#[from_node(union)]
+pub enum HarfangLabYaraOs {
+    /// One system.
+    #[schemars(description = "")]
+    One(String),
+    /// Several systems, each once.
+    #[schemars(description = "")]
+    Several(Vec<String>),
+}
+
+impl HarfangLabYaraOs {
+    /// The systems, in the order written.
+    #[must_use]
+    pub fn names(&self) -> Vec<&str> {
+        match self {
+            Self::One(name) => vec![name.as_str()],
+            Self::Several(names) => names.iter().map(String::as_str).collect(),
+        }
+    }
+}
+
+/// A decomposed YARA rule's score: a severity word, or a number from 0 to 100
+/// (`HarfangLabYaraScore`, harfanglab-1.0 1.14, #4222).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, FromNode)]
+#[serde(untagged)]
+#[schemars(rename = "HarfangLabYaraScore")]
+#[from_node(union)]
+pub enum HarfangLabYaraScore {
+    /// `Informational`, `Low`, `Medium`, `High`, or `Critical`.
+    #[schemars(description = "")]
+    Word(String),
+    /// A number from 0 to 100, written as the meta `score`.
+    #[schemars(description = "")]
+    Number(i64),
+}
+
 /// Scan context, OS, and optional score override (`HarfangLabYaraMeta`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
 #[serde(deny_unknown_fields)]
@@ -238,19 +279,21 @@ pub struct HarfangLabSigma {
 #[schemars(rename = "HarfangLabYaraMeta", description = "")]
 #[from_node(model = "HarfangLabYaraMeta")]
 pub struct HarfangLabYaraMeta {
-    /// Scan contexts. The value `file` is rewritten from `os`: `Windows` → `file.pe`, `MacOS` →
-    /// `file.macho`, `Linux` → `file.elf`. Other context values are kept.
+    /// Scan contexts. The value `file` is rewritten from `os`, each OS in the order written:
+    /// `Windows` → `file.pe`, `MacOS` → `file.macho`, `Linux` → `file.elf`, so `os: [Windows,
+    /// Linux]` writes `file.pe,file.elf`. Other context values are kept in place.
     pub context: Vec<String>,
-    /// `Windows`, `MacOS`, or `Linux`. Also written to meta `os`.
-    pub os: String,
+    /// `Windows`, `MacOS`, or `Linux`, or a non-empty list of them without duplicates. Written to
+    /// meta `os`, a list joined with commas (`os = "Windows,Linux"`).
+    pub os: HarfangLabYaraOs,
     /// Architectures, joined with commas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arch: Option<Vec<String>>,
-    /// `Informational`, `Low`, `Medium`, `High`, or `Critical`. A known value overrides the score
-    /// taken from `response.alert_severity`. An unknown value falls back to that severity, then to
-    /// 50.
+    /// `Informational`, `Low`, `Medium`, `High`, or `Critical`, or a number from 0 to 100. A
+    /// number is written as the meta `score`; a known word overrides the score taken from
+    /// `response.alert_severity`. An unknown word falls back to that severity, then to 50.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub score: Option<String>,
+    pub score: Option<HarfangLabYaraScore>,
     /// Free-form classification written to meta.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub classification: Option<String>,
@@ -275,7 +318,7 @@ pub struct HarfangLabYara {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<HarfangLabYaraMeta>,
     /// Decomposed form: YARA string section body, one definition per line, without the
-    /// `strings:` header. Required without `signature`.
+    /// `strings:` header. Optional: without it, the rule has no `strings:` section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strings: Option<String>,
     /// Decomposed form: YARA condition body, without the `condition:` header. Required without
@@ -290,7 +333,7 @@ pub struct HarfangLabYara {
 /// The message when a decomposed `yara` object leaves keys out ([`decomposed_form`]).
 fn decomposed_form_message(missing: &[&str]) -> String {
     format!(
-        "a yara object sets signature, or the decomposed meta, strings and condition; missing {}",
+        "a yara object sets signature, or the decomposed meta and condition; missing {}",
         missing.join(", ")
     )
 }
@@ -303,7 +346,6 @@ fn missing_keys(value: &HarfangLabYara) -> Vec<&'static str> {
     }
     [
         ("meta", value.meta.is_none()),
-        ("strings", value.strings.is_none()),
         ("condition", value.condition.is_none()),
     ]
     .into_iter()
@@ -311,8 +353,8 @@ fn missing_keys(value: &HarfangLabYara) -> Vec<&'static str> {
     .collect()
 }
 
-/// After the fields: a `yara` object without `signature` sets `meta`,
-/// `strings` and `condition`. It runs only once the fields validated.
+/// After the fields: a `yara` object without `signature` sets `meta` and
+/// `condition` (`strings` is optional, harfanglab-1.0 1.14). It runs only once the fields validated.
 fn decomposed_form(value: &HarfangLabYara, node: Node<'_>, cx: &mut Context) -> bool {
     let missing = missing_keys(value);
     if missing.is_empty() {
@@ -500,4 +542,111 @@ pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
             crate::vocab::quote(maturity),
         ),
     }]
+}
+
+/// Two rules of one kind with one `name` (`harfanglab_rule_name_duplicate`), a workspace check.
+pub const NAME_DUPLICATE: &str = "harfanglab_rule_name_duplicate";
+
+/// The kind of rule a HarfangLab block deploys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    /// A `sigma` block: a `SigmaRule`.
+    Sigma,
+    /// A `yara` block: a `YaraFile`.
+    Yara,
+}
+
+impl Kind {
+    /// The block's key for this kind.
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Sigma => "sigma",
+            Self::Yara => "yara",
+        }
+    }
+}
+
+/// The kind and the `name` a rule is sent under to HarfangLab: its block's kind (`sigma`
+/// before `yara`, a null key left out) and the rule's `name` as written. `None` when the rule
+/// has no HarfangLab block of either kind or no string `name`.
+#[must_use]
+pub fn sent_name(rule: Node<'_>) -> Option<(Kind, &str)> {
+    let block = super::field(rule, "configurations").and_then(|c| super::field(c, "harfanglab"))?;
+    let kind = [Kind::Sigma, Kind::Yara]
+        .into_iter()
+        .find(|kind| super::field(block, kind.key()).is_some())?;
+    Some((kind, super::text(super::field(rule, "name"))?))
+}
+
+/// A rule whose kind and `name` an earlier rule already has ([`NameTable`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameDuplicate {
+    /// The shared `name`.
+    pub name: String,
+    /// The kind both rules deploy.
+    pub kind: Kind,
+    /// The UUID of the first rule of that kind and name.
+    pub earlier: String,
+}
+
+impl NameDuplicate {
+    /// The finding's message, `earlier` the first rule's file.
+    #[must_use]
+    pub fn message(&self, earlier: &str) -> String {
+        format!(
+            "HarfangLab: the {} rule name {} is already the name of {earlier}'s {} rule; the \
+             tenant keeps both and nothing tells them apart",
+            self.kind.key(),
+            crate::vocab::quote(&self.name),
+            self.kind.key()
+        )
+    }
+
+    /// What to do about it.
+    pub const SUGGESTION: &'static str = "Give one of the two rules another name.";
+}
+
+/// The rules by kind and `name` ([`sent_name`]), compared exactly as written: each rule after
+/// the first of its kind and name, by UUID, with the first's UUID.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct NameTable {
+    later: std::collections::HashMap<String, NameDuplicate>,
+}
+
+impl NameTable {
+    /// Groups `rules` (UUID and document), in index order.
+    pub fn new<'n>(rules: impl IntoIterator<Item = (&'n str, Node<'n>)>) -> Self {
+        let mut first: std::collections::HashMap<(Kind, &str), &str> =
+            std::collections::HashMap::new();
+        let mut later = std::collections::HashMap::new();
+        for (uuid, rule) in rules {
+            let Some((kind, name)) = sent_name(rule) else {
+                continue;
+            };
+            match first.get(&(kind, name)) {
+                Some(earlier) if *earlier != uuid => {
+                    later.insert(
+                        uuid.to_owned(),
+                        NameDuplicate {
+                            name: name.to_owned(),
+                            kind,
+                            earlier: (*earlier).to_owned(),
+                        },
+                    );
+                }
+                Some(_) => {}
+                None => {
+                    first.insert((kind, name), uuid);
+                }
+            }
+        }
+        Self { later }
+    }
+
+    /// The rule `uuid`'s duplicate, when an earlier rule has its kind and name.
+    #[must_use]
+    pub fn duplicate(&self, uuid: &str) -> Option<&NameDuplicate> {
+        self.later.get(uuid)
+    }
 }

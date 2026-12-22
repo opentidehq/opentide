@@ -3743,6 +3743,62 @@ mod validate {
     }
 
     #[test]
+    fn two_harfanglab_rules_of_one_kind_and_name_warn_on_the_later() {
+        const U4: &str = "44444444-4444-4444-8444-444444444444";
+        let fs = workspace();
+        let sigma = "    enabled: true\n    sigma: {}\n";
+        let yara = "    enabled: true\n    yara: {}\n";
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            rule_with(U1, "Shell", "harfanglab", sigma),
+        );
+        fs.write(
+            "/ws/objects/rules/b.yaml",
+            rule_with(U2, "Shell", "harfanglab", sigma),
+        );
+        fs.write(
+            "/ws/objects/rules/c.yaml",
+            rule_with(U3, "Shell", "harfanglab", yara),
+        );
+        fs.write(
+            "/ws/objects/rules/d.yaml",
+            rule_with(U4, "shell", "harfanglab", sigma),
+        );
+        let validation = run(&fs, &Options::default());
+        let code = "harfanglab_rule_name_duplicate";
+        assert_eq!(on(&validation, code), [U2]);
+        in_own_file(&validation, code, &FILES);
+        let finding = with_code(&validation, code)[0];
+        assert_eq!(finding.severity, Severity::Warning);
+        assert_eq!(finding.field_path, ["name"]);
+        assert!(
+            finding.message.contains("objects/rules/a.yaml"),
+            "{}",
+            finding.message
+        );
+        assert!(!finding.message.contains("/ws/"), "{}", finding.message);
+        // A run scoped to the later rule reports it; one scoped to the
+        // earlier reports nothing.
+        let later = only(U2);
+        let scoped = |selection: &Selection| {
+            run(
+                &fs,
+                &Options {
+                    selection: Some(selection),
+                    ..Options::default()
+                },
+            )
+        };
+        assert_eq!(on(&scoped(&later), code), [U2]);
+        assert!(on(&scoped(&only(U1)), code).is_empty());
+        fs.write(
+            "/ws/objects/rules/b.yaml",
+            rule_with(U2, "Shell 2", "harfanglab", sigma),
+        );
+        assert!(on(&run(&fs, &Options::default()), code).is_empty());
+    }
+
+    #[test]
     fn every_check_is_named_as_check_takes_it_and_parsed_back() {
         for check in Check::ALL {
             assert!(!check.name().is_empty());

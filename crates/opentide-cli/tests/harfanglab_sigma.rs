@@ -412,3 +412,63 @@ fn validate_fails_a_sigma_rule_name_over_100_characters() {
         "{message}"
     );
 }
+
+/// #4224: `validate` warns `harfanglab_rule_name_duplicate` on the later of two Sigma rules with
+/// one `name`, at `name`, naming the earlier rule's file; a run narrowed to the later rule's file
+/// still finds its namesake outside the run, and the run passes: a warning fails nothing.
+#[test]
+fn validate_warns_on_the_later_of_two_sigma_rules_with_one_name() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".opentide/configurations")).unwrap();
+    let folder = dir.path().join("objects/rules");
+    std::fs::create_dir_all(&folder).unwrap();
+    let named = |n: u8, name: &str| {
+        variant(n, ENDSWITH, "", "selection").replacen(
+            "name: HarfangLab Sigma platform block",
+            &format!("name: {name}"),
+            1,
+        )
+    };
+    std::fs::write(folder.join("a.yaml"), named(51, "Command shell started")).unwrap();
+    std::fs::write(folder.join("b.yaml"), named(52, "Command shell started")).unwrap();
+    std::fs::write(folder.join("c.yaml"), named(53, "command shell started")).unwrap();
+    let duplicates = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_opentide-cli"))
+            .args(args)
+            .current_dir(dir.path())
+            .env_clear()
+            .envs(isolate::env())
+            .env("OPENTIDE_OUTPUT", "plain")
+            .output()
+            .unwrap();
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(json["ok"], true, "{json}");
+        assert_eq!(out.status.code(), Some(0));
+        json["report"]["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|warning| warning["code"] == "harfanglab_rule_name_duplicate")
+            .map(|warning| {
+                (
+                    file(&warning["file_path"]),
+                    warning["field_path"].clone(),
+                    warning["message"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = vec![(
+        "b.yaml".to_owned(),
+        serde_json::json!(["name"]),
+        "HarfangLab: the sigma rule name \"Command shell started\" is already the name of \
+         objects/rules/a.yaml's sigma rule; the tenant keeps both and nothing tells them apart"
+            .to_owned(),
+    )];
+    assert_eq!(duplicates(&["--json", "validate"]), expected);
+    assert_eq!(
+        duplicates(&["--json", "validate", "--file", "objects/rules/b.yaml"]),
+        expected
+    );
+    assert!(duplicates(&["--json", "validate", "--file", "objects/rules/a.yaml"]).is_empty());
+}

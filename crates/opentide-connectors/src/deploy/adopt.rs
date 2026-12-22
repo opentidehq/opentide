@@ -22,12 +22,14 @@
 //!   is written: a failed lookup never falls through to a create;
 //! - a request sent to its recorded id that the tenant answers not found
 //!   (row 3b) is looked up the same way, the stale id excluded: none found, an
-//!   update creates the rule again and a disable or a delete reports the
-//!   connector's own answer for a rule gone; one found is adopted. When state
-//!   cannot record a new id ([`DeployRequest::recreate_refusal`]), the rule
-//!   fails with that refusal instead, and a delete reports the rule gone; a
-//!   request that names no marker ([`DeployRequest::uuid`]) reports it gone
-//!   unlooked;
+//!   update creates the rule again, a disable fails [`MISSING`] (the stale id
+//!   forgotten) and a delete reports the connector's own answer for a rule
+//!   gone; one found is adopted. When state cannot record a new id
+//!   ([`DeployRequest::recreate_refusal`]), the rule fails with that refusal
+//!   instead, and a delete reports the rule gone. A request that names no
+//!   marker ([`DeployRequest::uuid`]: an SDK caller's) is not looked up and
+//!   is decided as one none carries: a gone rule is never a success with
+//!   nothing done;
 //! - an adopted rule has the request's operation applied to it (a create or
 //!   an update updates it, a disable disables it, a delete deletes it), its
 //!   id is recorded as a create's ([`IdChange::Record`]), and
@@ -345,18 +347,23 @@ where
         Sent::Gone(gone) => gone,
     };
     // Row 3b (deployment-state 1.22): the recorded rule is gone, so the rule
-    // has no binding. A request that names no marker (a retirement of a rule
-    // the workspace no longer has) is not looked up.
-    if request.uuid.is_none() {
-        return Ok(gone);
-    }
+    // has no binding.
     if let Some(refusal) = request.recreate_refusal.clone() {
         if request.operation == Operation::Delete {
             return Ok(gone);
         }
         return Err(DeployError::rule(refusal).with_partial(gone));
     }
-    match candidate(codes, request, Some(&request.rule_id), find().await)? {
+    // A request that names no marker (an SDK caller's, or a retirement of a
+    // rule the workspace no longer has) is not looked up: no rule can be
+    // found carrying it, so it is decided as one that none carries. A gone
+    // rule is never an answer on its own: an update creates the rule again,
+    // a disable is [`MISSING`], and only a delete is done.
+    let found = match request.uuid {
+        Some(_) => candidate(codes, request, Some(&request.rule_id), find().await)?,
+        None => None,
+    };
+    match found {
         Some(id) => Ok(after(gone, adopt(codes, request, id, &mut apply).await?)),
         None if request.operation == Operation::Update => {
             Ok(after(gone, created(apply(Target::Create).await?)?))
