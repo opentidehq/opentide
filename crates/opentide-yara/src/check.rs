@@ -247,19 +247,20 @@ impl<'a> Checker<'a> {
     }
 
     /// `e`'s range as written: from its leftmost operand to its rightmost
-    /// ([`start_of`], [`end_of`]), widened to the enclosing parentheses it
-    /// cuts through. The pairs are the parser's own `(` and `)` tokens, so a
-    /// parenthesis in a string, a regexp or a comment is none, and a range
-    /// only ever widens to a pair that matches.
+    /// ([`start_of`]; the parser's span ends where the rightmost one does),
+    /// widened to the enclosing parentheses it cuts through. The pairs are the
+    /// parser's own `(` and `)` tokens, so a parenthesis in a string, a regexp
+    /// or a comment is none, and a range only ever widens to a pair that
+    /// matches.
     fn written(&self, e: &Expr) -> (usize, usize) {
-        self.widened(start_of(e), end_of(e))
+        self.widened(start_of(e), e.span().end())
     }
 
     /// The range from where `first` starts to where `last` ends as written,
     /// widened as [`Checker::written`] does: `((1) - 5) .. ((1) - 7)` holds
     /// both bounds' own parentheses, not half of them.
     fn written_between(&self, first: &Expr, last: &Expr) -> (usize, usize) {
-        self.widened(start_of(first), end_of(last))
+        self.widened(start_of(first), last.span().end())
     }
 
     fn widened(&self, mut start: usize, mut end: usize) -> (usize, usize) {
@@ -2341,46 +2342,6 @@ fn start_of(e: &Expr) -> usize {
         _ => None,
     };
     left.map_or(own, |l| l.min(own))
-}
-
-/// Where `e` ends as written: the mirror of [`start_of`], through the
-/// right operand.
-fn end_of(e: &Expr) -> usize {
-    let own = e.span().end();
-    let right = match e {
-        Expr::FieldAccess(access) => access.operands().last().map(end_of),
-        Expr::And(n)
-        | Expr::Or(n)
-        | Expr::Add(n)
-        | Expr::Sub(n)
-        | Expr::Mul(n)
-        | Expr::Div(n)
-        | Expr::Mod(n) => n.operands().last().map(end_of),
-        Expr::Eq(b)
-        | Expr::Ne(b)
-        | Expr::Lt(b)
-        | Expr::Gt(b)
-        | Expr::Le(b)
-        | Expr::Ge(b)
-        | Expr::Shl(b)
-        | Expr::Shr(b)
-        | Expr::BitwiseAnd(b)
-        | Expr::BitwiseOr(b)
-        | Expr::BitwiseXor(b)
-        | Expr::Contains(b)
-        | Expr::IContains(b)
-        | Expr::StartsWith(b)
-        | Expr::IStartsWith(b)
-        | Expr::EndsWith(b)
-        | Expr::IEndsWith(b)
-        | Expr::IEquals(b)
-        | Expr::Matches(b) => Some(end_of(&b.rhs)),
-        Expr::Not(u) | Expr::Defined(u) | Expr::Minus(u) | Expr::BitwiseNot(u) => {
-            Some(end_of(&u.operand))
-        }
-        _ => None,
-    };
-    right.map_or(own, |r| r.max(own))
 }
 
 fn element_ty(module: String, path: String, element: Kind) -> Ty {
