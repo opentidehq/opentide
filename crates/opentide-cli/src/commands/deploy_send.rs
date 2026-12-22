@@ -574,6 +574,57 @@ fn splunk_macros_pending(
             .map_or(true, |run| !run.is_empty())
 }
 
+/// Row 3c (deployment-state 1.22) for a planned *change*: the
+/// `deployment_state_shard_kept` warning when it is a delete of a rule
+/// deployment state binds on a tenant that accepts `RELEASE`, in a run
+/// (*runs*; *persist*: `--persist-state-externally`, which
+/// [`PERSIST_EXTERNALLY_ENV`] also sets) that cannot persist state. Such a delete is never
+/// sent, so the bulk guard does not count it, and a dry run shows it kept.
+/// The predicate planning, `--prune` and [`DeployRequest::keep_bound`]
+/// use ([`opentide_compile::state_plan::Settings::bound_kept`]).
+///
+/// [`DeployRequest::keep_bound`]: opentide_connectors::connector::DeployRequest::keep_bound
+pub(crate) fn kept_delete(
+    change: &plan::Change,
+    root: &Path,
+    runs: &[StatusStrategy],
+    persist: bool,
+    env: &Env,
+    config: &opentide_compile::config::Config,
+) -> Option<StateError> {
+    let tenant = change
+        .tenant
+        .as_deref()
+        .filter(|_| change.action == "delete")?;
+    let release_tenant = retire::accepts_release(
+        plan::tenants(config, &PlatformKey::new(&change.platform)),
+        tenant,
+    );
+    if !release_tenant {
+        return None;
+    }
+    let text = |name: &str| env.get(name).map(str::to_owned);
+    let os = env.os_lookup();
+    let settings = opentide_compile::state_plan::Settings {
+        root,
+        runs,
+        persist: persist
+            || env
+                .get(PERSIST_EXTERNALLY_ENV)
+                .is_some_and(|v| !v.is_empty()),
+        env: &text,
+        os_env: &os,
+        adopting: &|_| false,
+    };
+    settings.bound_kept(
+        &OsFs,
+        &change.uuid,
+        &change.platform,
+        tenant,
+        release_tenant,
+    )
+}
+
 /// A run that would change more rules on a tenant than `max_changed_rules`
 /// allows stops before it sends anything (`deploy_bulk_refused`, exit 2),
 /// unless it is asked to go on: a migration, rename or reformat that touches
@@ -720,12 +771,23 @@ fn deploy(
             .iter()
             .map(super::deploy_retire::Retirement::change),
     );
-    let guarded = [
-        changes.clone(),
-        definitions.bulk_changes(),
-        macros.bulk_changes(),
-    ]
-    .concat();
+    // A delete row 3c keeps is never sent: the guard does not count it.
+    let sent: Vec<plan::Change> = changes
+        .iter()
+        .filter(|change| {
+            kept_delete(
+                change,
+                workspace.root(),
+                &runs,
+                args.persist_state_externally,
+                cx.env,
+                &owned.config,
+            )
+            .is_none()
+        })
+        .cloned()
+        .collect();
+    let guarded = [sent, definitions.bulk_changes(), macros.bulk_changes()].concat();
     changes.extend(definitions.changes());
     changes.extend(macros.changes());
     // The ids a delete will drop from deployment state, for the read-back that

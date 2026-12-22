@@ -1,0 +1,13 @@
+{
+  "changes": {},
+  "displaced": {
+    "sentinel_one": {
+      "s1-staging": [
+        "4199"
+      ]
+    }
+  },
+  "object_uuid": "00000000-0000-4000-8003-000000000043",
+  "platforms": {},
+  "schema": "inflight.deployment::1.0"
+}
