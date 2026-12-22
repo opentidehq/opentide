@@ -187,6 +187,7 @@ fn audited(tenant: &Replayed) -> Audit {
         .into_iter()
         .collect();
     let request = AuditRequest {
+        uuid: None,
         rule_id: "id".into(),
         expect: Expect::Present,
         disabled: false,

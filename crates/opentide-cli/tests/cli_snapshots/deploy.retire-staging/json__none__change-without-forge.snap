@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy.retire-staging/json/none/change-without-forge
+---
+args: opentide --json deploy retire-staging --closed-unmerged 41
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "command": "deploy retire-staging",
+  "duration_ms": 0,
+  "error": "--closed-unmerged needs --forge outside CI: the forge its numbers belong to",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "change_forge_unknown",
+    "crash_log": null,
+    "message": "--closed-unmerged needs --forge outside CI: the forge its numbers belong to",
+    "suggestion": null
+  },
+  "message": "--closed-unmerged needs --forge outside CI: the forge its numbers belong to",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {}
+}
+
+━━━ stderr · empty

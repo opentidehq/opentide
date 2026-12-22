@@ -1012,6 +1012,7 @@ fn audit_reading(
         &sentinel::http_settings(Duration::from_secs(60)),
     );
     let request = AuditRequest {
+        uuid: None,
         rule_id,
         expect,
         disabled,

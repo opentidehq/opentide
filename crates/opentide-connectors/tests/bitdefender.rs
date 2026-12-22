@@ -2338,16 +2338,26 @@ fn retire_leaves_an_untagged_copy_and_an_id_it_cannot_name() {
         assert!(run.methods().is_empty(), "{id:?}");
     }
 
-    let run = Run::new();
-    run.hold(HELD_ID, "staged", &[marker(UUID)]);
-    let platform = bitdefender::Bitdefender::default();
-    let padded = format!(" {HELD_ID}\n");
-    let retired = run.retire_bitdefender(&platform, &StagedDelete::new(padded, UUID));
-    assert_eq!(retired.unwrap(), Retired::Deleted);
-    assert_eq!(
-        run.state().calls[1]["params"],
-        json!({"ruleId": HELD_ID, "type": 1})
-    );
+    // Exactly the id passed: a padded or upper-case form of a held id is
+    // not trimmed or lower-cased into it (the caller checked the string it
+    // passed, not that one), with or without the marker check.
+    for id in [
+        format!(" {HELD_ID}\n"),
+        format!("{HELD_ID} "),
+        HELD_ID.to_uppercase(),
+    ] {
+        let run = Run::new();
+        run.hold(HELD_ID, "staged", &[marker(UUID)]);
+        let platform = bitdefender::Bitdefender::default();
+        for request in [
+            StagedDelete::new(id.clone(), UUID),
+            StagedDelete::displaced(id.clone(), UUID),
+        ] {
+            let left = run.retire_bitdefender(&platform, &request);
+            assert!(matches!(left, Ok(Retired::Left(_))), "{id:?}: {left:?}");
+        }
+        assert!(run.methods().is_empty(), "{id:?}");
+    }
 }
 
 /// A listing page with no `total` is read whole on `pagesCount` alone

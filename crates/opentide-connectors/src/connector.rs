@@ -1440,7 +1440,8 @@ pub trait Deployer: Send + Sync {
     /// whose shard proved it), and passes the platform's other checks (not
     /// vendor-managed, of the kind it was deployed as). A rule the read does
     /// not find counts as deleted ([`Retired::Gone`]); one that fails a check
-    /// is left ([`Retired::Left`]).
+    /// is left ([`Retired::Left`]). It acts on exactly the id passed; an id
+    /// not in the platform's canonical form is [`Retired::Left`].
     ///
     /// **The caller makes the rest of the check first**, and calls this only
     /// for an id it passed: no shard, no other record's binding and no
@@ -1469,6 +1470,14 @@ pub trait Deployer: Send + Sync {
     ) -> BoxFuture<'a, Result<Retired, DeployError>> {
         let _ = (cx, request);
         Box::pin(async { Ok(Retired::Unavailable) })
+    }
+
+    /// Whether [`Deployer::retire_staged`] makes the ownership check on this
+    /// platform: `false` by default, when it only answers
+    /// [`Retired::Unavailable`]. `opentide deploy retire-staging` connects to
+    /// no tenant of a platform that cannot, and keeps its entries.
+    fn retires_staged(&self) -> bool {
+        false
     }
 }
 
@@ -1729,6 +1738,11 @@ pub struct AuditRequest {
     /// retire, anything). `None` where the platform does not need it, and where
     /// the compile found none. A report never prints it.
     pub compiled: Option<opentide_compile::Json>,
+    /// The rule's `metadata.uuid`, which `opentide drift` always sets: a
+    /// platform that finds a rule by its marker looks it up by this uuid
+    /// when `rule_id` is not an id the tenant gave (HarfangLab's YARA
+    /// files). `None` where the caller has none to give.
+    pub uuid: Option<String>,
 }
 
 /// What the tenant holds of a rule, against what was expected.
@@ -1806,6 +1820,10 @@ pub struct Audit {
     /// What the tenant held, for [`AuditState::Drifted`]: the body each
     /// difference's path resolves in. Never part of a report.
     pub held: Option<Held>,
+    /// The tenant's id of the rule read, when the request named no binding and the platform
+    /// found it another way (a HarfangLab YARA file, by its marker); `None` otherwise. A report
+    /// names the rule by it (drift.md, "Remote id").
+    pub found: Option<String>,
 }
 
 impl Audit {
@@ -1856,6 +1874,7 @@ impl Audit {
             (Expect::Present, Some(_)) => (AuditState::InSync, Vec::new()),
         };
         Self {
+            found: None,
             state,
             differences,
             held: None,
@@ -1869,6 +1888,7 @@ impl Audit {
         differences: Vec<crate::drift::Difference>,
     ) -> Self {
         Self {
+            found: None,
             state,
             differences,
             held: None,
@@ -1894,6 +1914,10 @@ pub struct AuditError {
     pub class: AuditFailure,
     /// The HTTP status the tenant answered, when it did.
     pub status: Option<u16>,
+    /// The platform's code for the failure, when its spec names one
+    /// (HarfangLab's `harfanglab_rule_duplicated`): the reason a report
+    /// prints, in place of the class's.
+    pub code: Option<&'static str>,
 }
 
 /// The classes of [`AuditError`].
@@ -1930,6 +1954,7 @@ impl AuditError {
         Self {
             class,
             status: None,
+            code: None,
         }
     }
 
@@ -1938,12 +1963,27 @@ impl AuditError {
         Self {
             class,
             status: Some(status),
+            code: None,
         }
     }
 
-    /// The reason a report prints: the class and the status, with a fixed
-    /// message (`refused (HTTP 403)`).
+    /// An `unreadable` read-back the platform names by *code*, its reason
+    /// (HarfangLab's lookup by marker: `harfanglab_rule_duplicated`).
+    pub const fn coded(code: &'static str) -> Self {
+        Self {
+            class: AuditFailure::Unreadable,
+            status: None,
+            code: Some(code),
+        }
+    }
+
+    /// The reason a report prints: the platform's code when it names one,
+    /// else the class and the status, with a fixed message
+    /// (`refused (HTTP 403)`).
     pub fn reason(self) -> String {
+        if let Some(code) = self.code {
+            return code.to_owned();
+        }
         let class = match self.class {
             AuditFailure::Cancelled => "interrupted",
             AuditFailure::Unreachable => "tenant unreachable",
