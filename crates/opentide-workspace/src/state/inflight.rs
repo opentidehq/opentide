@@ -12,9 +12,11 @@
 //! one trailing newline, root keys this version does not know kept as
 //! written ([`DeploymentRecord::render`]).
 
+use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 use super::shard::{
@@ -254,6 +256,55 @@ pub fn render_changes(list: &[Change], with_version: bool) -> Value {
     )
 }
 
+/// *change* as the deployment record's reader requires it: a number and a
+/// version of at least 1, a non-empty `url` and `recorded_at`.
+fn check_change(path: &Path, at: &str, change: &Change) -> Result<(), StateError> {
+    if change.number < 1 {
+        return Err(StateError::shape(
+            path,
+            &format!("{at}.number is not an integer of at least 1"),
+        ));
+    }
+    match change.version {
+        Some(version) if version >= 1 => {}
+        _ => {
+            return Err(StateError::shape(
+                path,
+                &format!("{at}.version is not an integer of at least 1"),
+            ));
+        }
+    }
+    for (key, text) in [("url", &change.url), ("recorded_at", &change.recorded_at)] {
+        if text.is_empty() {
+            return Err(StateError::shape(
+                path,
+                &format!("{at}.{key} is not a non-empty string"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A tenant's changes as the reader requires them: non-empty, each change
+/// well formed, sorted by forge and number with no repeats.
+fn check_change_list(path: &Path, at: &str, list: &[Change]) -> Result<(), StateError> {
+    if list.is_empty() {
+        return Err(StateError::shape(path, &format!("{at} is an empty list")));
+    }
+    for (index, change) in list.iter().enumerate() {
+        check_change(path, &format!("{at}[{index}]"), change)?;
+        if index > 0 && list[index - 1].key() >= change.key() {
+            let problem = if list[index - 1].key() == change.key() {
+                "repeats a change"
+            } else {
+                "is out of order (sorted by platform, then number)"
+            };
+            return Err(StateError::shape(path, &format!("{at}[{index}] {problem}")));
+        }
+    }
+    Ok(())
+}
+
 /// Adds *change* to *list*, keeping it sorted. A change already there (same
 /// forge and number) takes *change*'s `url`, `version` and `recorded_at`, and
 /// stays merged if either was.
@@ -271,8 +322,9 @@ pub fn add(list: &mut Vec<Change>, change: Change) {
 }
 
 /// The sorted union of *a* and *b*. A change in both is the newer: the
-/// higher `version`, then the later `recorded_at` (compared as text); it is
-/// merged if either side has it merged.
+/// higher `version`, then the later `recorded_at` (compared as instants, so
+/// `Z` and `+00:00` agree; text that is not RFC 3339 falls back to a text
+/// comparison); it is merged if either side has it merged.
 #[must_use]
 pub fn union(a: &[Change], b: &[Change]) -> Vec<Change> {
     let mut out: Vec<Change> = a.to_vec();
@@ -281,7 +333,12 @@ pub fn union(a: &[Change], b: &[Change]) -> Vec<Change> {
             Ok(at) => {
                 let held = &mut out[at];
                 let merged = held.merged || change.merged;
-                if (change.version, &change.recorded_at) > (held.version, &held.recorded_at) {
+                let newer = change
+                    .version
+                    .cmp(&held.version)
+                    .then_with(|| compare_instants(&change.recorded_at, &held.recorded_at))
+                    == Ordering::Greater;
+                if newer {
                     *held = change.clone();
                 }
                 held.merged = merged;
@@ -290,6 +347,14 @@ pub fn union(a: &[Change], b: &[Change]) -> Vec<Change> {
         }
     }
     out
+}
+
+/// *a* against *b* as instants; as text when either is not RFC 3339.
+fn compare_instants(a: &str, b: &str) -> Ordering {
+    match (a.parse::<Timestamp>(), b.parse::<Timestamp>()) {
+        (Ok(a), Ok(b)) => a.cmp(&b),
+        _ => a.cmp(b),
+    }
 }
 
 /// One rule's inflight id record.
@@ -428,52 +493,96 @@ fn section<'a>(path: &Path, name: &str, value: &'a Value) -> Result<Vec<Platform
     Ok(out)
 }
 
+/// A platform that `displaced` or `duplicates` may name: one that keeps a
+/// vendor id (the others derive their address, so they have none to lose).
+fn check_keeps_ids(path: &Path, name: &str, platform: &str) -> Result<(), StateError> {
+    kind_of(path, platform)?;
+    if stores_ids(platform) {
+        return Ok(());
+    }
+    Err(StateError::shape(
+        path,
+        &format!("{name}.{platform} names a platform that keeps no id"),
+    ))
+}
+
+/// One tenant's list of `displaced` or `duplicates`: non-empty, each a
+/// binding of *platform*, sorted by id with no repeats; the bindings as the
+/// record keeps them.
+fn read_binding_list(
+    path: &Path,
+    name: &str,
+    platform: &str,
+    tenant: &str,
+    items: &[Value],
+) -> Result<Vec<Value>, StateError> {
+    if let Some(error) = tenant_name_problem(path, &format!("{name}.{platform}"), tenant) {
+        return Err(error);
+    }
+    let at = format!("{name}.{platform}.{tenant}");
+    if items.is_empty() {
+        return Err(StateError::shape(path, &format!("{at} is an empty list")));
+    }
+    let mut bindings: Vec<Value> = Vec::with_capacity(items.len());
+    let mut last: Option<String> = None;
+    for (index, item) in items.iter().enumerate() {
+        let (id, kept) = read_binding(path, &format!("{at}[{index}]"), platform, item)?;
+        if let Some(last) = &last
+            && *last >= id
+        {
+            let problem = if *last == id {
+                "repeats an id"
+            } else {
+                "is out of order (sorted by id)"
+            };
+            return Err(StateError::shape(path, &format!("{at}[{index}] {problem}")));
+        }
+        last = Some(id);
+        bindings.push(kept);
+    }
+    Ok(bindings)
+}
+
 /// `displaced` or `duplicates`: platform to tenant to a non-empty list of
-/// bindings of that platform, sorted by id.
+/// bindings of that platform, sorted by id; no empty object at any level.
 fn read_bindings_section(
     path: &Path,
     name: &str,
     value: &Value,
 ) -> Result<IndexMap<String, IndexMap<String, Vec<Value>>>, StateError> {
     let mut out: IndexMap<String, IndexMap<String, Vec<Value>>> = IndexMap::new();
-    for (platform, tenants) in section(path, name, value)? {
+    let platforms = section(path, name, value)?;
+    if platforms.is_empty() {
+        return Err(StateError::shape(
+            path,
+            &format!("{name} is an empty object"),
+        ));
+    }
+    for (platform, tenants) in platforms {
+        check_keeps_ids(path, name, platform)?;
+        if tenants.is_empty() {
+            return Err(StateError::shape(
+                path,
+                &format!("{name}.{platform} is an empty object"),
+            ));
+        }
         let mut by_tenant: IndexMap<String, Vec<Value>> = IndexMap::new();
         for (tenant, list) in tenants {
-            if let Some(error) = tenant_name_problem(path, &format!("{name}.{platform}"), tenant) {
-                return Err(error);
-            }
-            let at = format!("{name}.{platform}.{tenant}");
             let Value::Array(items) = list else {
                 return Err(StateError::shape(
                     path,
-                    &format!("{at} is {}, not a list", json_kind(list)),
+                    &format!(
+                        "{name}.{platform}.{tenant} is {}, not a list",
+                        json_kind(list)
+                    ),
                 ));
             };
-            if items.is_empty() {
-                return Err(StateError::shape(path, &format!("{at} is an empty list")));
-            }
-            let mut bindings: Vec<Value> = Vec::with_capacity(items.len());
-            let mut last: Option<String> = None;
-            for (index, item) in items.iter().enumerate() {
-                let (id, kept) = read_binding(path, &format!("{at}[{index}]"), platform, item)?;
-                if let Some(last) = &last
-                    && *last >= id
-                {
-                    let problem = if *last == id {
-                        "repeats an id"
-                    } else {
-                        "is out of order (sorted by id)"
-                    };
-                    return Err(StateError::shape(path, &format!("{at}[{index}] {problem}")));
-                }
-                last = Some(id);
-                bindings.push(kept);
-            }
-            by_tenant.insert(tenant.clone(), bindings);
+            by_tenant.insert(
+                tenant.clone(),
+                read_binding_list(path, name, platform, tenant, items)?,
+            );
         }
-        if !by_tenant.is_empty() {
-            out.insert(platform.clone(), by_tenant);
-        }
+        out.insert(platform.clone(), by_tenant);
     }
     Ok(out)
 }
@@ -627,9 +736,24 @@ impl DeploymentRecord {
     ///
     /// # Errors
     ///
-    /// When the payload does not serialise, or a Sysdig id has no binding
-    /// object to write.
+    /// When the record is one [`load`](Self::load) would refuse
+    /// ([`Self::validate`]; `deployment_state_shape` in the message, kind
+    /// `InvalidData`), when it holds nothing, when the payload does not
+    /// serialise, or when a Sysdig id has no binding object to write.
     pub fn render(&self) -> std::io::Result<String> {
+        self.validate().map_err(|error| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
+        })?;
+        if self.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "deployment_state_shape: {} holds no binding, displaced or duplicate id: \
+                     a record with none is deleted",
+                    self.path.display()
+                ),
+            ));
+        }
         let mut payload = self.extra.clone();
         payload.insert("schema".into(), DEPLOYMENT_SCHEMA.into());
         payload.insert("object_uuid".into(), self.object_uuid.clone().into());
@@ -671,6 +795,176 @@ impl DeploymentRecord {
         let mut text = pretty_state(&Value::Object(payload))?;
         text.push('\n');
         Ok(text)
+    }
+
+    /// Whether what [`render`](Self::render) would write is a record
+    /// [`load`](Self::load) takes back as it is: every rule the reader holds a
+    /// file to, held to the record in memory. Every writer ([`Self::bind`],
+    /// [`Self::bind_sysdig`], the `set_` methods, [`Self::save`]) goes through
+    /// it, so a record that cannot be read back is never written.
+    ///
+    /// # Errors
+    ///
+    /// `deployment_state_shape` (`deployment_state_platform` for a platform
+    /// the record does not take) naming the part out of shape.
+    pub fn validate(&self) -> Result<(), StateError> {
+        let path = &self.path;
+        for (platform, tenants) in &self.platforms {
+            kind_of(path, platform)?;
+            if tenants.is_empty() {
+                return Err(StateError::shape(
+                    path,
+                    &format!("platforms.{platform} has no tenant"),
+                ));
+            }
+            for (tenant, id) in tenants {
+                if let Some(error) =
+                    tenant_name_problem(path, &format!("platforms.{platform}"), tenant)
+                {
+                    return Err(error);
+                }
+                let at = format!("platforms.{platform}.{tenant}");
+                let value = self
+                    .binding_json(platform, tenant, id)
+                    .map_err(|error| StateError::shape(path, &format!("{at}: {error}")))?;
+                let (read, _) = read_binding(path, &at, platform, &value)?;
+                if stores_ids(platform) {
+                    let stored = normalise_external_id(platform, &ExternalId::Text(read.clone()))
+                        .map_err(|error| {
+                        StateError::shape(path, &format!("{at}: {}", error.message))
+                    })?;
+                    if stored != *id {
+                        return Err(StateError::shape(
+                            path,
+                            &format!("{at} is not in its stored form ({stored:?})"),
+                        ));
+                    }
+                }
+            }
+        }
+        for (platform, tenants) in &self.changes {
+            kind_of(path, platform)?;
+            if tenants.is_empty() {
+                return Err(StateError::shape(
+                    path,
+                    &format!("changes.{platform} has no tenant"),
+                ));
+            }
+            for (tenant, list) in tenants {
+                if let Some(error) =
+                    tenant_name_problem(path, &format!("changes.{platform}"), tenant)
+                {
+                    return Err(error);
+                }
+                check_change_list(path, &format!("changes.{platform}.{tenant}"), list)?;
+            }
+        }
+        check_same_keys(path, &self.platforms, &self.changes)?;
+        for (name, held) in [
+            ("displaced", &self.displaced),
+            ("duplicates", &self.duplicates),
+        ] {
+            for (platform, tenants) in held {
+                check_keeps_ids(path, name, platform)?;
+                if tenants.is_empty() {
+                    return Err(StateError::shape(
+                        path,
+                        &format!("{name}.{platform} is an empty object"),
+                    ));
+                }
+                for (tenant, list) in tenants {
+                    let kept = read_binding_list(path, name, platform, tenant, list)?;
+                    if kept != *list {
+                        return Err(StateError::shape(
+                            path,
+                            &format!(
+                                "{name}.{platform}.{tenant} is not in the form the record keeps"
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets the bindings the fold took out of *platform*'s *tenant*: a bare
+    /// id each, or a Sysdig object; sorted by id with no repeats. An empty
+    /// list clears the tenant (and then an empty platform).
+    ///
+    /// # Errors
+    ///
+    /// *platform* keeps no id (`deployment_state_shape`), is not one the
+    /// record takes (`deployment_state_platform`), or *bindings* are out of
+    /// shape; the record is left as it was.
+    pub fn set_displaced(
+        &mut self,
+        platform: &str,
+        tenant: &str,
+        bindings: Vec<Value>,
+    ) -> Result<(), StateError> {
+        Self::set_bindings(
+            &self.path,
+            &mut self.displaced,
+            "displaced",
+            platform,
+            tenant,
+            bindings,
+        )
+    }
+
+    /// Sets the bindings found in conflict on *platform*'s *tenant*, as
+    /// [`Self::set_displaced`] does.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::set_displaced`].
+    pub fn set_duplicates(
+        &mut self,
+        platform: &str,
+        tenant: &str,
+        bindings: Vec<Value>,
+    ) -> Result<(), StateError> {
+        Self::set_bindings(
+            &self.path,
+            &mut self.duplicates,
+            "duplicates",
+            platform,
+            tenant,
+            bindings,
+        )
+    }
+
+    fn set_bindings(
+        path: &Path,
+        held: &mut IndexMap<String, IndexMap<String, Vec<Value>>>,
+        name: &str,
+        platform: &str,
+        tenant: &str,
+        bindings: Vec<Value>,
+    ) -> Result<(), StateError> {
+        check_keeps_ids(path, name, platform)?;
+        let tenant = tenant_key(tenant);
+        if bindings.is_empty() {
+            if let Some(tenants) = held.get_mut(platform) {
+                tenants.shift_remove(tenant);
+                if tenants.is_empty() {
+                    held.shift_remove(platform);
+                }
+            }
+            return Ok(());
+        }
+        let kept = read_binding_list(path, name, platform, tenant, &bindings)?;
+        if kept != bindings {
+            return Err(StateError::shape(
+                path,
+                &format!("{name}.{platform}.{tenant} is not in the form the record keeps"),
+            ));
+        }
+        held.entry(platform.to_owned())
+            .or_default()
+            .insert(tenant.to_owned(), kept);
+        Ok(())
     }
 
     /// The tenant's binding as the file writes it (as `Shard::binding_json`).
@@ -729,6 +1023,11 @@ impl DeploymentRecord {
         change: Change,
     ) -> Result<String, StateError> {
         let tenant = tenant_key(tenant);
+        check_change(
+            &self.path,
+            &format!("changes.{platform}.{tenant}[0]"),
+            &change,
+        )?;
         let stored = match kind_of(&self.path, platform)? {
             Kind::Stored if platform == sysdig::PLATFORM => {
                 return Err(StateError::shape(
@@ -774,6 +1073,11 @@ impl DeploymentRecord {
         binding: &SysdigBinding,
         change: Change,
     ) -> Result<String, StateError> {
+        check_change(
+            &self.path,
+            &format!("changes.{}.{}[0]", sysdig::PLATFORM, tenant_key(tenant)),
+            &change,
+        )?;
         let mut scratch = self.scratch();
         let stored = scratch.set_sysdig(tenant, binding)?;
         let key = tenant_key(tenant);
@@ -844,7 +1148,9 @@ impl DeploymentRecord {
     ///
     /// # Errors
     ///
-    /// The file cannot be written or removed.
+    /// The record is one [`load`](Self::load) would refuse
+    /// ([`Self::validate`]; nothing is written then), or the file cannot be
+    /// written or removed.
     pub fn save(&mut self, fs: &dyn WriteFs) -> std::io::Result<()> {
         if self.is_empty() {
             fs.remove_durable(&self.path)?;

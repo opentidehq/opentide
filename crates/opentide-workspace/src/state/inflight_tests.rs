@@ -448,12 +448,143 @@ fn displaced_and_duplicates_render_when_they_hold_something() {
         .insert("t".into(), vec![json!("2"), json!("3")]);
     record
         .duplicates
-        .entry("splunk".into())
+        .entry("datadog".into())
         .or_default()
-        .insert("t".into(), vec![json!("a")]);
+        .insert("t".into(), vec![json!("x4k-9qa-m2p")]);
     let back = read(&record.render().expect("renders")).expect("reads back");
     assert_eq!(back.displaced, record.displaced);
     assert_eq!(back.duplicates, record.duplicates);
+}
+
+#[test]
+fn displaced_and_duplicates_take_only_the_platforms_that_keep_an_id() {
+    for name in ["displaced", "duplicates"] {
+        for platform in [
+            "splunk",
+            "sentinel",
+            "elastic",
+            "microsoft_defender",
+            "harfanglab",
+        ] {
+            let error = read(&record_text(|d| {
+                d[name] = json!({platform: {"t": ["x"]}});
+            }))
+            .expect_err(platform);
+            assert_eq!(error.code, "deployment_state_shape", "{name} {platform}");
+            assert!(error.message.contains("keeps no id"), "{error}");
+        }
+        for platform in [
+            "sentinel_one",
+            "crowdstrike",
+            "bitdefender",
+            "graylog",
+            "exabeam",
+            "google_secops",
+            "datadog",
+        ] {
+            let kept = IndexMap::from([("t".to_owned(), vec![json!("1")])]);
+            let mut record = read(&record_text(|_| {})).expect("reads");
+            let held = if name == "displaced" {
+                &mut record.displaced
+            } else {
+                &mut record.duplicates
+            };
+            held.insert(platform.to_owned(), kept);
+            // Whether the id is in the platform's shape is another rule: only
+            // the platform's admission is under test, so a refusal names it.
+            if let Err(error) = record.validate() {
+                assert!(
+                    !error.message.contains("keeps no id"),
+                    "{platform}: {error}"
+                );
+            }
+        }
+    }
+    // The writers refuse such a platform, and change nothing.
+    let mut record = read(&record_text(|_| {})).expect("reads");
+    let before = record.clone();
+    assert_eq!(
+        record
+            .set_displaced("splunk", "t", vec![json!("a")])
+            .expect_err("derived")
+            .code,
+        "deployment_state_shape"
+    );
+    assert_eq!(
+        record
+            .set_duplicates("splunk", "t", vec![json!("a")])
+            .expect_err("derived")
+            .code,
+        "deployment_state_shape"
+    );
+    assert_eq!(record, before);
+    // A record that holds one directly is not written.
+    record
+        .duplicates
+        .entry("splunk".into())
+        .or_default()
+        .insert("t".into(), vec![json!("a")]);
+    let error = record.render().expect_err("refused");
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert!(
+        error.to_string().contains("deployment_state_shape"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_empty_displaced_or_duplicates_object_is_refused_on_load() {
+    for name in ["displaced", "duplicates"] {
+        for value in [json!({}), json!({"sentinel_one": {}})] {
+            let error = read(&record_text(|d| d[name] = value.clone())).expect_err(name);
+            assert_eq!(error.code, "deployment_state_shape", "{name} {value}");
+            assert!(error.message.contains("empty object"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn the_set_methods_check_what_they_keep_and_an_empty_list_clears() {
+    let mut record = read(&record_text(|_| {})).expect("reads");
+    record
+        .set_displaced("sentinel_one", " t ", vec![json!("2"), json!("3")])
+        .expect("sets");
+    record
+        .set_duplicates("sentinel_one", "t", vec![json!("4")])
+        .expect("sets");
+    assert_eq!(record.displaced["sentinel_one"]["t"].len(), 2);
+    let before = record.clone();
+    let bad: Vec<Vec<serde_json::Value>> = vec![
+        vec![json!("3"), json!("2")],
+        vec![json!("2"), json!("2")],
+        vec![json!("01")],
+        vec![json!(5)],
+    ];
+    for list in bad {
+        let error = record
+            .set_displaced("sentinel_one", "t", list.clone())
+            .expect_err("refused");
+        assert_eq!(error.code, "deployment_state_shape", "{list:?}");
+        assert_eq!(record, before);
+    }
+    assert!(
+        record
+            .set_displaced("sentinel_one", " ", vec![json!("2")])
+            .is_err()
+    );
+    assert_eq!(
+        record
+            .set_displaced("acme", "t", vec![json!("2")])
+            .expect_err("unknown")
+            .code,
+        "deployment_state_platform"
+    );
+    assert_eq!(record, before);
+    record
+        .set_displaced("sentinel_one", "t", vec![])
+        .expect("clears");
+    assert!(record.displaced.is_empty());
+    assert_eq!(record.duplicates["sentinel_one"]["t"], [json!("4")]);
 }
 
 #[test]
@@ -694,7 +825,6 @@ fn add_inserts_in_order_and_refreshes_a_change_already_there() {
         "a later run of the open change keeps merged"
     );
     assert_eq!(list[2].version, Some(1), "and still refreshes the rest");
-    // A refresh with an older version still overwrites: the run is newest.
 }
 
 #[test]
@@ -732,6 +862,29 @@ fn union_is_sorted_and_keeps_the_newer_change() {
     assert!(one(&new, &merged)[0].merged);
     assert_eq!(one(&new, &merged)[0].version, Some(3));
     assert!(!one(&old, &new)[0].merged);
+}
+
+#[test]
+fn union_compares_recorded_at_as_instants() {
+    let one = |a: &Change, b: &Change| union(std::slice::from_ref(a), std::slice::from_ref(b));
+    let zulu = change(Forge::GitHub, 1, 1, "2026-01-01T00:00:00Z");
+    let numeric = change(Forge::GitHub, 1, 1, "2026-01-01T00:00:00+00:00");
+    // The same instant is no newer: the held change stays, whichever side.
+    assert_eq!(one(&zulu, &numeric), vec![zulu.clone()]);
+    assert_eq!(one(&numeric, &zulu), vec![numeric.clone()]);
+    // 01:00 at +02:00 is 23:00 the day before: earlier than midnight Z, which
+    // is later as text.
+    let offset = change(Forge::GitHub, 1, 1, "2026-01-01T01:00:00+02:00");
+    assert_eq!(one(&offset, &zulu), vec![zulu.clone()]);
+    assert_eq!(one(&zulu, &offset), vec![zulu.clone()]);
+    // `Z` sorts after `+` as text, so the text order said the other thing.
+    let later = change(Forge::GitHub, 1, 1, "2026-01-01T00:00:01+00:00");
+    assert_eq!(one(&zulu, &later), vec![later.clone()]);
+    assert_eq!(one(&later, &zulu), vec![later.clone()]);
+    // Text that is no instant falls back to a text comparison.
+    let a = change(Forge::GitHub, 1, 1, "a");
+    let b = change(Forge::GitHub, 1, 1, "b");
+    assert_eq!(one(&a, &b), vec![b.clone()]);
 }
 
 // ---- Bind, unbind and save ----
@@ -913,4 +1066,284 @@ fn the_constants_and_the_folder() {
         record_dir(Path::new("/w")),
         Path::new("/w/.opentide/inflight/deployment")
     );
+}
+
+// ---- Writers never write what `load` refuses ----
+
+fn invalid_changes() -> Vec<(&'static str, Change)> {
+    let mut no_version = pr(1);
+    no_version.version = None;
+    let mut zero_version = pr(1);
+    zero_version.version = Some(0);
+    let mut zero_number = pr(1);
+    zero_number.number = 0;
+    let mut no_url = pr(1);
+    no_url.url.clear();
+    let mut no_time = pr(1);
+    no_time.recorded_at.clear();
+    vec![
+        ("version None", no_version),
+        ("version 0", zero_version),
+        ("number 0", zero_number),
+        ("empty url", no_url),
+        ("empty recorded_at", no_time),
+    ]
+}
+
+#[test]
+fn bind_and_bind_sysdig_refuse_a_change_load_would_refuse_and_change_nothing() {
+    let fs = MemoryFs::new();
+    let mut record = empty_record(&fs);
+    record
+        .bind("sentinel_one", "t", &text("7"), pr(3))
+        .expect("binds");
+    let before = record.clone();
+    let binding = SysdigBinding::new("20541", sysdig::Recorded::new("Shell", vec![104]));
+    for (what, bad) in invalid_changes() {
+        let error = record
+            .bind("sentinel_one", "t", &text("8"), bad.clone())
+            .expect_err(what);
+        assert_eq!(error.code, "deployment_state_shape", "{what}");
+        let error = record
+            .bind("splunk", "t", &text("a"), bad.clone())
+            .expect_err(what);
+        assert_eq!(error.code, "deployment_state_shape", "{what}");
+        let error = record.bind_sysdig("t", &binding, bad).expect_err(what);
+        assert_eq!(error.code, "deployment_state_shape", "{what}");
+        assert_eq!(record, before, "{what}");
+    }
+}
+
+type Build = Box<dyn Fn(&mut DeploymentRecord)>;
+
+fn base(fs: &MemoryFs) -> DeploymentRecord {
+    let mut record = empty_record(fs);
+    record
+        .bind("sentinel_one", "t", &text("7"), pr(3))
+        .expect("binds");
+    record
+}
+
+fn put_displaced(record: &mut DeploymentRecord, platform: &str, list: Vec<serde_json::Value>) {
+    record
+        .displaced
+        .entry(platform.into())
+        .or_default()
+        .insert("t".into(), list);
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of cases")]
+fn save_writes_what_load_reads_back_and_refuses_the_rest_before_writing() {
+    let valid: Vec<(&str, Build)> = vec![
+        ("one binding", Box::new(|_| {})),
+        (
+            "several platforms and changes",
+            Box::new(|r| {
+                r.bind("sentinel_one", "t", &text("8"), pr(1))
+                    .expect("binds");
+                r.bind("splunk", "s", &text("A rule"), pr(2))
+                    .expect("binds");
+                r.bind(
+                    "crowdstrike",
+                    "c",
+                    &text("c5e1b2a0e4c84f0a9d3b7e6a1c8f0d41"),
+                    pr(2),
+                )
+                .expect("binds");
+                r.bind(
+                    "sentinel_one",
+                    "u",
+                    &ExternalId::Int(9),
+                    change(Forge::GitLab, 4, 2, "2026-01-01T00:00:00Z"),
+                )
+                .expect("binds");
+            }),
+        ),
+        (
+            "a sysdig binding",
+            Box::new(|r| {
+                let binding =
+                    SysdigBinding::new("20541", sysdig::Recorded::new("Shell", vec![104]));
+                r.bind_sysdig("sd", &binding, pr(5)).expect("binds");
+            }),
+        ),
+        (
+            "displaced and duplicates",
+            Box::new(|r| {
+                r.set_displaced("sentinel_one", "t", vec![json!("2"), json!("3")])
+                    .expect("sets");
+                r.set_duplicates("datadog", "d", vec![json!("a-b-c")])
+                    .expect("sets");
+            }),
+        ),
+        (
+            "a merged change",
+            Box::new(|r| {
+                let mut merged = pr(3);
+                merged.merged = true;
+                r.bind("sentinel_one", "t", &text("7"), merged)
+                    .expect("binds");
+            }),
+        ),
+        (
+            "displaced only",
+            Box::new(|r| {
+                r.unbind("sentinel_one", "t");
+                r.set_displaced("sentinel_one", "t", vec![json!("2")])
+                    .expect("sets");
+            }),
+        ),
+    ];
+    let invalid: Vec<(&str, Build)> = vec![
+        (
+            "version None",
+            Box::new(|r| r.changes["sentinel_one"]["t"][0].version = None),
+        ),
+        (
+            "version 0",
+            Box::new(|r| r.changes["sentinel_one"]["t"][0].version = Some(0)),
+        ),
+        (
+            "number 0",
+            Box::new(|r| r.changes["sentinel_one"]["t"][0].number = 0),
+        ),
+        (
+            "empty url",
+            Box::new(|r| r.changes["sentinel_one"]["t"][0].url.clear()),
+        ),
+        (
+            "empty recorded_at",
+            Box::new(|r| r.changes["sentinel_one"]["t"][0].recorded_at.clear()),
+        ),
+        ("no changes at all", Box::new(|r| r.changes.clear())),
+        (
+            "a change with no binding",
+            Box::new(|r| {
+                r.changes
+                    .entry("splunk".into())
+                    .or_default()
+                    .insert("x".into(), vec![pr(1)]);
+            }),
+        ),
+        (
+            "an empty change list",
+            Box::new(|r| r.changes["sentinel_one"]["t"].clear()),
+        ),
+        (
+            "changes out of order",
+            Box::new(|r| r.changes["sentinel_one"]["t"].push(pr(1))),
+        ),
+        (
+            "a repeated change",
+            Box::new(|r| r.changes["sentinel_one"]["t"].push(pr(3))),
+        ),
+        (
+            "an empty platform map",
+            Box::new(|r| {
+                r.platforms.insert("splunk".into(), IndexMap::new());
+            }),
+        ),
+        (
+            "a padded tenant name",
+            Box::new(|r| {
+                r.platforms["sentinel_one"].insert(" u".into(), "1".into());
+            }),
+        ),
+        (
+            "an id not in its stored form",
+            Box::new(|r| r.platforms["sentinel_one"]["t"] = "07".into()),
+        ),
+        (
+            "a blank derived address",
+            Box::new(|r| {
+                r.platforms
+                    .entry("splunk".into())
+                    .or_default()
+                    .insert("s".into(), " ".into());
+            }),
+        ),
+        (
+            "displaced on a derived platform",
+            Box::new(|r| put_displaced(r, "splunk", vec![json!("a")])),
+        ),
+        (
+            "duplicates on a derived platform",
+            Box::new(|r| {
+                r.duplicates
+                    .entry("elastic".into())
+                    .or_default()
+                    .insert("t".into(), vec![json!("a")]);
+            }),
+        ),
+        (
+            "displaced out of order",
+            Box::new(|r| put_displaced(r, "sentinel_one", vec![json!("3"), json!("2")])),
+        ),
+        (
+            "displaced repeating an id",
+            Box::new(|r| put_displaced(r, "sentinel_one", vec![json!("2"), json!("2")])),
+        ),
+        (
+            "displaced empty list",
+            Box::new(|r| put_displaced(r, "sentinel_one", vec![])),
+        ),
+        (
+            "displaced bad id",
+            Box::new(|r| put_displaced(r, "sentinel_one", vec![json!("abc")])),
+        ),
+        (
+            "displaced empty platform map",
+            Box::new(|r| {
+                r.displaced.insert("sentinel_one".into(), IndexMap::new());
+            }),
+        ),
+        (
+            "a sysdig id with no object",
+            Box::new(|r| {
+                r.platforms
+                    .entry("sysdig".into())
+                    .or_default()
+                    .insert("sd".into(), "5".into());
+                r.changes
+                    .entry("sysdig".into())
+                    .or_default()
+                    .insert("sd".into(), vec![pr(1)]);
+            }),
+        ),
+    ];
+    for (what, build) in &valid {
+        let fs = MemoryFs::new();
+        let mut record = base(&fs);
+        build(&mut record);
+        record
+            .save(&fs)
+            .unwrap_or_else(|error| panic!("{what}: {error}"));
+        let back = empty_record(&fs);
+        assert!(back.exists, "{what}");
+        assert_eq!(back.platforms, record.platforms, "{what}");
+        assert_eq!(back.changes, record.changes, "{what}");
+        assert_eq!(back.displaced, record.displaced, "{what}");
+        assert_eq!(back.duplicates, record.duplicates, "{what}");
+        assert_eq!(back.sysdig, record.sysdig, "{what}");
+        assert_eq!(
+            back.render().expect("text"),
+            record.render().expect("text"),
+            "{what}"
+        );
+    }
+    for (what, build) in &invalid {
+        let fs = MemoryFs::new();
+        let mut record = base(&fs);
+        build(&mut record);
+        let error = record.save(&fs).expect_err(what);
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{what}");
+        assert!(
+            error.to_string().contains("deployment_state_shape"),
+            "{what}: {error}"
+        );
+        assert!(!fs.is_file(&record.path), "{what}: nothing is written");
+        assert!(!record.exists, "{what}");
+        assert!(record.render().is_err(), "{what}");
+    }
 }
