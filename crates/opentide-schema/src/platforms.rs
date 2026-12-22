@@ -660,7 +660,10 @@ pub exec const PLATFORMS: &[Platform]
                     },
                 ),
             },
-            adopts_by_marker: false,
+            // The last non-empty line of the rule's description, `opentide: <uuid>`,
+            // found in the tenant's unfiltered rule listing (exabeam-1.0 1.3,
+            // "Pull-request staging").
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: true,
             live_check: true,
@@ -1390,6 +1393,7 @@ mod tests {
                 "sentinel_one",
                 "crowdstrike",
                 "bitdefender",
+                "exabeam",
                 "google_secops",
                 "datadog"
             ]
