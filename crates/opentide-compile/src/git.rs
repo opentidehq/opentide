@@ -1783,42 +1783,58 @@ pub fn request_target_branch(env: Env<'_>) -> Option<String> {
     }
 }
 
-/// The text of the file *relative* (to `workspace`, as `/`) at the tip of
-/// the branch the pull or merge request targets, `origin/<branch>`
-/// ([`request_target_branch`]): what production deploys from now.
-/// `Ok(None)` when the tip holds no such file (a rule the change adds).
+/// Every regular file under *folder* (relative to `workspace`, as `/`) at
+/// the tip of the branch the pull or merge request targets,
+/// `refs/remotes/origin/<branch>` ([`request_target_branch`]): what
+/// production deploys from now. Each is its path relative to `workspace`
+/// and its text, sorted by path. The full remote ref is resolved, so a tag
+/// or a local branch named `origin/<branch>` never stands in for it.
 ///
 /// # Errors
 ///
 /// Why the tip cannot be read, in the reader's words: no target branch in
-/// the CI's variables, no checkout, `origin/<branch>` not fetched (a shallow
-/// or single-branch checkout), or the file is not a regular file there.
-pub fn target_tip_text(
+/// the CI's variables, no checkout, the remote branch not fetched (a shallow
+/// or single-branch checkout), a workspace outside its repository, or a link
+/// or submodule under *folder*.
+pub fn target_tip_files(
     workspace: &Path,
     env: Env<'_>,
-    relative: &str,
-) -> Result<Option<String>, String> {
+    folder: &str,
+) -> Result<Vec<(String, String)>, String> {
     let branch =
         request_target_branch(env).ok_or_else(|| "the CI names no target branch".to_owned())?;
     let os = os_env(env);
     let repo = open_with(workspace, &os).map_err(|error| error.message())?;
-    let tip_name = format!("origin/{branch}");
+    let tip_name = format!("refs/remotes/origin/{branch}");
     let tip = commit_id(&repo, &tip_name)
-        .ok_or_else(|| format!("{tip_name} is not in the checkout (fetch it)"))?;
+        .ok_or_else(|| format!("{tip_name} is not in the checkout (fetch origin/{branch})"))?;
     let (top, _) = discover_with(workspace, &os)
         .ok_or_else(|| GitError::MissingCheckout(workspace.to_path_buf()).message())?;
     let top = std::fs::canonicalize(&top).unwrap_or(top);
     let root = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
     let prefix = root
         .strip_prefix(&top)
-        .map(|inner| inner.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_default();
-    let relative = relative.trim_start_matches('/');
-    let wanted = if prefix.is_empty() {
-        relative.to_owned()
+        .map_err(|_| {
+            format!(
+                "the workspace {} is not inside its repository {}",
+                root.display(),
+                top.display()
+            )
+        })?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let prefix = if prefix.is_empty() {
+        String::new()
     } else {
-        format!("{prefix}/{relative}")
+        format!("{prefix}/")
     };
+    let folder = folder.trim_matches('/');
+    let wanted = if folder.is_empty() {
+        prefix.clone()
+    } else {
+        format!("{prefix}{folder}/")
+    };
+    let mut files = Vec::new();
     for change in tree_changes(&repo, None, tip).map_err(|error| error.message())? {
         let gix_diff::tree::recorder::Change::Addition {
             entry_mode,
@@ -1829,17 +1845,19 @@ pub fn target_tip_text(
         else {
             continue;
         };
-        if path.as_slice() != wanted.as_bytes() {
+        let path = String::from_utf8_lossy(&path).into_owned();
+        if entry_mode.is_tree() || !path.starts_with(&wanted) {
             continue;
         }
         if !entry_mode.is_blob() {
-            return Err(format!("{wanted} is not a regular file at {tip_name}"));
+            return Err(format!("{path} is a link or a submodule at {tip_name}"));
         }
-        return blob_text(&repo, &oid)
-            .map(Some)
-            .map_err(|error| error.message());
+        let text = blob_text(&repo, &oid).map_err(|error| error.message())?;
+        let relative = path.strip_prefix(&prefix).unwrap_or(&path).to_owned();
+        files.push((relative, text));
     }
-    Ok(None)
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(files)
 }
 
 /// The blob `oid` as text.

@@ -493,11 +493,15 @@ fn section<'a>(path: &Path, name: &str, value: &'a Value) -> Result<Vec<Platform
     Ok(out)
 }
 
-/// A platform that `displaced` or `duplicates` may name: one that keeps a
-/// vendor id (the others derive their address, so they have none to lose).
+/// A platform that `displaced` or `duplicates` may name: any for
+/// `duplicates` (a platform that keeps no id lists the derived addresses a
+/// later run replaced), and for `displaced` only one that keeps a vendor id.
 fn check_keeps_ids(path: &Path, name: &str, platform: &str) -> Result<(), StateError> {
     kind_of(path, platform)?;
-    if stores_ids(platform) {
+    // A derived address a later run replaced goes to `duplicates`
+    // (deployment-state 1.25); nothing is displaced on a platform that keeps
+    // no id, since the fold only removes its bindings.
+    if stores_ids(platform) || name == "duplicates" {
         return Ok(());
     }
     Err(StateError::shape(

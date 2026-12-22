@@ -17,7 +17,7 @@ use crate::{microsoft_defender, splunk};
 /// | `sentinel` | the analytics rule id, the rule's uuid |
 /// | `microsoft_defender` | the detection-rule id ([`microsoft_defender::rule_id`]) |
 /// | `splunk` | the saved-search name ([`splunk::saved_search_name`]) |
-/// | `harfanglab` | the rule id, the rule's uuid |
+/// | `harfanglab` | a Sigma rule's id, the rule's uuid (a YARA file has none: its id is kept in state) |
 /// | `carbon_black_cloud` | the IOC id, the rule's uuid |
 /// | `elastic` | the `rule_id`, the rule's uuid |
 ///
@@ -38,10 +38,13 @@ pub fn derived_address(platform: &str, rule: &Rule, tenant: &Tenant) -> Option<S
     let block = rule.block(platform).filter(|block| block.is_filled())?;
     let uuid = || Some(rule.uuid.clone()).filter(|uuid| !uuid.trim().is_empty());
     match id {
-        PlatformId::Sentinel
-        | PlatformId::Harfanglab
-        | PlatformId::CarbonBlackCloud
-        | PlatformId::Elastic => uuid(),
+        PlatformId::Sentinel | PlatformId::CarbonBlackCloud | PlatformId::Elastic => uuid(),
+        // A YARA file's id is HarfangLab's own, kept in state (deployment-state
+        // 1.24): only a Sigma rule's id is its uuid.
+        PlatformId::Harfanglab => (crate::harfanglab::Kind::of(rule)
+            == Some(crate::harfanglab::Kind::Sigma))
+        .then(uuid)
+        .flatten(),
         PlatformId::MicrosoftDefender => uuid().map(|_| microsoft_defender::rule_id(rule)),
         PlatformId::Splunk => {
             if rule.name.trim().is_empty() {
@@ -78,7 +81,15 @@ mod tests {
     fn rule(name: &str, uuid: &str, platforms: &[&str]) -> Rule {
         let blocks: String = platforms
             .iter()
-            .map(|platform| ["  ", platform, ":\n    status: STAGING\n"].concat())
+            .map(|platform| {
+                // A HarfangLab block names its kind: a Sigma rule here.
+                let kind = if *platform == "harfanglab" {
+                    "    sigma: 'title: Loader'\n"
+                } else {
+                    ""
+                };
+                ["  ", platform, ":\n    status: STAGING\n", kind].concat()
+            })
             .collect();
         rule_of(&format!(
             "name: '{name}'\nmetadata:\n  uuid: '{uuid}'\nconfigurations:\n{blocks}"
@@ -109,6 +120,23 @@ mod tests {
             format!("opentide-{UUID}")
         );
         assert_eq!(address("splunk", &rule).unwrap(), "Loader");
+    }
+
+    /// A HarfangLab YARA file's id is the platform's own, kept in state: it
+    /// has no derived address. A block of neither kind has none either.
+    #[test]
+    fn only_a_harfanglab_sigma_rule_has_a_derived_address() {
+        for (kind, expected) in [
+            ("    sigma: 'title: Loader'\n", Some(UUID)),
+            ("    yara: 'rule Loader { condition: true }'\n", None),
+            ("", None),
+        ] {
+            let rule = rule_of(&format!(
+                "name: Loader\nmetadata:\n  uuid: {UUID}\nconfigurations:\n  harfanglab:\n    \
+                 status: STAGING\n{kind}"
+            ));
+            assert_eq!(address("harfanglab", &rule).as_deref(), expected, "{kind}");
+        }
     }
 
     #[test]

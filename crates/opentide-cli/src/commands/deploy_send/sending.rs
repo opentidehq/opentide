@@ -72,7 +72,10 @@ pub(super) fn sender<'s, 'c>(
     workspace: &'s Workspace,
     compile: &'s opentide_compile::Context<'s>,
     runs: &'s [StatusStrategy],
-    sentinel_warned: &'s std::sync::Mutex<std::collections::HashSet<String>>,
+    (sentinel_warned, tip): (
+        &'s std::sync::Mutex<std::collections::HashSet<String>>,
+        &'s super::derived::Tip,
+    ),
     (definitions, macros): (
         &'s super::super::deploy_definitions::Run,
         &'s super::super::deploy_macros::Run,
@@ -95,6 +98,7 @@ pub(super) fn sender<'s, 'c>(
         stopped_tenants: Vec::new(),
         warned: false,
         sentinel_warned,
+        tip,
         environment: Environment::from_pairs(cx.env.iter()),
         cancel: CancellationToken::new(),
         definitions,

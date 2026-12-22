@@ -872,13 +872,14 @@ fn deploy(
     let mut log = DeployLog::new(&cx.lines, &log_plan);
     log_unrouted(workspace, &unrouted, &mut log);
     let sentinel_warned = std::sync::Mutex::new(std::collections::HashSet::new());
+    let tip = derived::Tip::new();
     let mut sender = sender(
         args,
         cx,
         workspace,
         &compile_cx,
         &runs,
-        &sentinel_warned,
+        (&sentinel_warned, &tip),
         (&definitions, &macros),
     );
     let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
@@ -968,6 +969,10 @@ struct Sender<'s, 'c> {
     /// The Sentinel and Microsoft Defender rules whose technique warnings
     /// were logged, shared by every tenant's sender ([`Sender::fork`]).
     sentinel_warned: &'s std::sync::Mutex<std::collections::HashSet<String>>,
+    /// What production deploys on each tenant, read from the target
+    /// branch's tip at most once per run and shared by every tenant's sender
+    /// ([`derived::Tip`]).
+    tip: &'s derived::Tip,
     environment: Environment,
     cancel: CancellationToken,
     /// The workspace's `[[macros]]` and `[[lists]]` of `sysdig.toml` the run deploys (#3457),
@@ -1047,6 +1052,7 @@ impl Sender<'_, '_> {
             stopped_tenants: Vec::new(),
             warned: false,
             sentinel_warned: self.sentinel_warned,
+            tip: self.tip,
             environment: self.environment.clone(),
             cancel: self.cancel.clone(),
             definitions: self.definitions,

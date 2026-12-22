@@ -457,22 +457,47 @@ fn displaced_and_duplicates_render_when_they_hold_something() {
 }
 
 #[test]
-fn displaced_and_duplicates_take_only_the_platforms_that_keep_an_id() {
-    for name in ["displaced", "duplicates"] {
-        for platform in [
-            "splunk",
-            "sentinel",
-            "elastic",
-            "microsoft_defender",
-            "harfanglab",
+fn displaced_takes_only_the_platforms_that_keep_an_id_and_duplicates_every_one() {
+    const DERIVED: [&str; 6] = [
+        "splunk",
+        "sentinel",
+        "elastic",
+        "microsoft_defender",
+        "harfanglab",
+        "carbon_black_cloud",
+    ];
+    for platform in DERIVED {
+        let error = read(&record_text(|d| {
+            d["displaced"] = json!({platform: {"t": ["x"]}});
+        }))
+        .expect_err(platform);
+        assert_eq!(error.code, "deployment_state_shape", "displaced {platform}");
+        assert!(error.message.contains("keeps no id"), "{error}");
+        // A derived address a later run replaced is listed under
+        // `duplicates` (deployment-state 1.25): sorted, distinct, non-blank.
+        let record = read(&record_text(|d| {
+            d["duplicates"] = json!({platform: {"t": ["a b", "x"]}});
+        }))
+        .expect(platform);
+        assert_eq!(
+            record.duplicates[platform]["t"],
+            [json!("a b"), json!("x")],
+            "{platform}"
+        );
+        for (list, says) in [
+            (json!(["x", "a"]), "out of order"),
+            (json!(["x", "x"]), "repeats an id"),
+            (json!([" "]), "blank address"),
+            (json!([]), "empty list"),
         ] {
             let error = read(&record_text(|d| {
-                d[name] = json!({platform: {"t": ["x"]}});
+                d["duplicates"] = json!({platform: {"t": list.clone()}});
             }))
             .expect_err(platform);
-            assert_eq!(error.code, "deployment_state_shape", "{name} {platform}");
-            assert!(error.message.contains("keeps no id"), "{error}");
+            assert!(error.message.contains(says), "{platform} {list}: {error}");
         }
+    }
+    for name in ["displaced", "duplicates"] {
         for platform in [
             "sentinel_one",
             "crowdstrike",
@@ -500,7 +525,8 @@ fn displaced_and_duplicates_take_only_the_platforms_that_keep_an_id() {
             }
         }
     }
-    // The writers refuse such a platform, and change nothing.
+    // The writer refuses `displaced` on a derived platform, and changes
+    // nothing; `duplicates` it takes.
     let mut record = read(&record_text(|_| {})).expect("reads");
     let before = record.clone();
     assert_eq!(
@@ -510,17 +536,13 @@ fn displaced_and_duplicates_take_only_the_platforms_that_keep_an_id() {
             .code,
         "deployment_state_shape"
     );
-    assert_eq!(
-        record
-            .set_duplicates("splunk", "t", vec![json!("a")])
-            .expect_err("derived")
-            .code,
-        "deployment_state_shape"
-    );
     assert_eq!(record, before);
-    // A record that holds one directly is not written.
     record
-        .duplicates
+        .set_duplicates("splunk", "t", vec![json!("a")])
+        .expect("derived duplicates");
+    // A record that holds a displaced one directly is not written.
+    record
+        .displaced
         .entry("splunk".into())
         .or_default()
         .insert("t".into(), vec![json!("a")]);
@@ -1268,9 +1290,9 @@ fn save_writes_what_load_reads_back_and_refuses_the_rest_before_writing() {
             Box::new(|r| put_displaced(r, "splunk", vec![json!("a")])),
         ),
         (
-            "duplicates on a derived platform",
+            "displaced on a derived platform",
             Box::new(|r| {
-                r.duplicates
+                r.displaced
                     .entry("elastic".into())
                     .or_default()
                     .insert("t".into(), vec![json!("a")]);
