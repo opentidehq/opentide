@@ -220,6 +220,10 @@ pub struct Outcome {
     pub outcome_line: Option<String>,
     /// A usage failure (exit 2).
     pub usage: Option<Usage>,
+    /// The rules refused before they were planned (`external_id_in_rule`), by uuid: the run
+    /// fails, and they have no change, so a reader of the plan that goes on past a failed run
+    /// (`opentide drift`, #4223) must not.
+    pub refused: Vec<String>,
 }
 
 impl Outcome {
@@ -234,6 +238,7 @@ impl Outcome {
             outcome_kind: None,
             outcome_line: None,
             usage: None,
+            refused: Vec::new(),
         }
     }
 
@@ -609,6 +614,7 @@ fn plan_outcome(
         outcome_kind: Some("plan"),
         outcome_line: None,
         usage: None,
+        refused: selection.refused.clone(),
     };
     finish(
         &mut outcome,
@@ -1365,6 +1371,7 @@ fn nothing(
         outcome_kind: None,
         outcome_line: None,
         usage: None,
+        refused: selection.refused.clone(),
     };
     let mut own = Vec::new();
     finish(

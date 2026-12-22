@@ -995,6 +995,7 @@ mod tests {
                 argument: None,
                 suggestion: None,
             }),
+            refused: Vec::new(),
         }
     }
 
