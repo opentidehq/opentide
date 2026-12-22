@@ -177,13 +177,13 @@ fn cases() -> Vec<(&'static str, &'static str, String, String)> {
             .to_owned(),
         ),
         (
-            "yara_unknown_score_and_os",
+            "yara_unknown_score",
             "STAGING",
             HIGH.to_owned(),
             r#"    yara:
       meta:
         context: [file]
-        os: Plan9
+        os: MacOS
         score: Huge
         classification: ''
       strings: '$a = "x"'
@@ -205,7 +205,8 @@ fn cases() -> Vec<(&'static str, &'static str, String, String)> {
 /// typed read (#1951): its method, URL and body. No body sends `overwrite` (#4192),
 /// a YARA file asks for both agent flags (#4195), and an override is sent only for a
 /// severity or confidence the rule sets (#4210). The Sigma document carries the rule's
-/// dates and public references (#4218).
+/// dates and public references (#4218). An unknown `meta.os` is refused (#4372), so the
+/// unknown score's case names `MacOS`.
 const EXPECTED: [(&str, &str); 8] = [
     (
         "sigma_minimal",
@@ -232,8 +233,8 @@ const EXPECTED: [(&str, &str); 8] = [
         r##"PUT https://hl.example/api/data/threat_intelligence/YaraFile/00000000-0000-4000-8005-0000000007e1/ {"id":"00000000-0000-4000-8005-0000000007e1","name":"HL Rule","content":"import \"pe\"\nimport \"math\"\n\nrule hl_rule {\n    meta:\n        id = \"00000000-0000-4000-8005-0000000007e1\"\n        title = \"HL Rule\"\n        description = \"A rule.\"\n        author = \"Team\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        references = \"https://example.org/a\\nhttps://example.org/b\"\n        tags = \"loader;x y\"\n        context = \"file.pe,memory\"\n        os = \"Windows\"\n        arch = \"x64,x86\"\n        classification = \"Loader \\\"family\\\"\"\n        score = 90\n        confidence = \"moderate\"\n    strings:\n        $a = \"loader\" ascii\n        $b = { 4D 5A }\n    condition:\n        $a and $b\n}","source_id":"src-1","global_state":"alert","hl_status":"experimental","block_on_agent":false,"quarantine_on_agent":false,"rule_level_override":"high"}"##,
     ),
     (
-        "yara_unknown_score_and_os",
-        r##"PUT https://hl.example/api/data/threat_intelligence/YaraFile/00000000-0000-4000-8005-0000000007e1/ {"id":"00000000-0000-4000-8005-0000000007e1","name":"HL Rule","content":"rule hl_rule {\n    meta:\n        id = \"00000000-0000-4000-8005-0000000007e1\"\n        title = \"HL Rule\"\n        description = \"A rule.\"\n        author = \"Team\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        context = \"file\"\n        os = \"Plan9\"\n        score = 70\n        confidence = \"moderate\"\n    strings:\n        $a = \"x\"\n    condition:\n        $a\n}","source_id":"src-1","global_state":"alert","hl_status":"experimental","block_on_agent":false,"quarantine_on_agent":false,"rule_level_override":"high"}"##,
+        "yara_unknown_score",
+        r##"PUT https://hl.example/api/data/threat_intelligence/YaraFile/00000000-0000-4000-8005-0000000007e1/ {"id":"00000000-0000-4000-8005-0000000007e1","name":"HL Rule","content":"rule hl_rule {\n    meta:\n        id = \"00000000-0000-4000-8005-0000000007e1\"\n        title = \"HL Rule\"\n        description = \"A rule.\"\n        author = \"Team\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        context = \"file.macho\"\n        os = \"MacOS\"\n        score = 70\n        confidence = \"moderate\"\n    strings:\n        $a = \"x\"\n    condition:\n        $a\n}","source_id":"src-1","global_state":"alert","hl_status":"experimental","block_on_agent":false,"quarantine_on_agent":false,"rule_level_override":"high"}"##,
     ),
     (
         "yara_signature",
