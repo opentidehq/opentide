@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use opentide_compile::Json;
 use opentide_compile::google_secops::{self as compile, Request, RunState};
+use opentide_compile::marker::{Marked, is_uuid};
 use serde::Deserialize;
 
 use crate::answer::Answer;
@@ -63,6 +64,89 @@ pub fn names_rule(name: &str, rule_id: &str) -> bool {
         && name
             .strip_suffix(rule_id)
             .is_some_and(|head| head.ends_with("/rules/"))
+}
+
+/// The section headers of a YARA-L rule.
+const SECTIONS: [&str; 7] = [
+    "meta:",
+    "events:",
+    "match:",
+    "outcome:",
+    "condition:",
+    "options:",
+    "rule_variables:",
+];
+
+/// The UUIDs of the `opentide_uuid = "<uuid>"` entries in the
+/// `meta:` section of a rule's *text*, as written (a marker is compared
+/// exactly): from the `meta:` line to the next
+/// section header. A comment line, another key (`opentide_uuid_old`), a
+/// value that is not exactly a UUID, and the same text in another section
+/// or in another meta value are not markers.
+#[must_use]
+pub fn meta_uuids(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut in_meta = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with("//") {
+            continue;
+        }
+        if let Some(section) = SECTIONS.iter().find(|name| line.starts_with(**name)) {
+            in_meta = *section == "meta:";
+            continue;
+        }
+        if !in_meta {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "opentide_uuid" {
+            continue;
+        }
+        let Some(uuid) = value
+            .trim()
+            .strip_prefix('"')
+            .and_then(|value| value.strip_suffix('"'))
+        else {
+            continue;
+        };
+        if is_uuid(uuid) {
+            found.push(uuid.to_owned());
+        }
+    }
+    found
+}
+
+/// A listed rule as [`Marked`]: the `ru_<uuid>` id its `name` ends with
+/// ([`super::deploy::returned_rule_id`], the id deploy records) and the
+/// markers of its `text`. `Ok(None)` for a rule whose id is not a `ru_` one,
+/// which deploy never records (google-secops-1.0, Scope: ignored); the
+/// reason when it has no text `name`, a malformed `ru_` id, or no `text`.
+fn marked_of(rule: &Json) -> Result<Option<Marked>, &'static str> {
+    let name = rule
+        .get("name")
+        .and_then(Json::as_str)
+        .ok_or("a rule has no `name`")?;
+    if !name
+        .trim()
+        .rsplit('/')
+        .next()
+        .is_some_and(|id| id.starts_with("ru_"))
+    {
+        return Ok(None);
+    }
+    let id = super::deploy::returned_rule_id(rule.get("name"))
+        .ok_or("a rule's `name` ends with a malformed ru_ id")?;
+    let text = rule
+        .get("text")
+        .and_then(Json::as_str)
+        .ok_or("a rule has no `text`")?;
+    Ok(Some(Marked {
+        id,
+        uuids: meta_uuids(text),
+    }))
 }
 
 /// One request that failed: Google's HTTP status, `error.status` and
@@ -690,6 +774,43 @@ impl<'a> Client<'a> {
     /// page token seen before on this listing, or more than [`LIST_PAGES`]
     /// pages, as an [`ApiError`] of that page's `200`.
     pub async fn rule_listed(&self, rule_id: &str) -> Result<bool, Failure> {
+        self.walk_rules(None, |rule| {
+            let Some(name) = rule.get("name").and_then(Json::as_str) else {
+                return Err("a rule has no `name`");
+            };
+            Ok(names_rule(name, rule_id))
+        })
+        .await
+    }
+
+    /// Every rule of the instance's list (`GET rules?view=FULL&pageSize=1000`,
+    /// every page) as its vendor id and the opentide markers its text's
+    /// `meta:` carries ([`meta_uuids`]). A rule whose id is not a `ru_` one is
+    /// left out; one without a text `name`, with a malformed `ru_` id, or
+    /// without a `text` fails the listing.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::rule_listed`]: a failed or unreadable page, a repeated
+    /// page token, more than [`LIST_PAGES`] pages.
+    pub async fn list_marked(&self) -> Result<Vec<Marked>, Failure> {
+        let mut found = Vec::new();
+        self.walk_rules(Some("FULL"), |rule| {
+            found.extend(marked_of(rule)?);
+            Ok(false)
+        })
+        .await?;
+        Ok(found)
+    }
+
+    /// Reads the rule list page by page, handing each rule to `visit`
+    /// until it answers `Ok(true)` (the walk then ends with `true`); an
+    /// `Err(why)` is an unreadable list. `false`: every page was read.
+    async fn walk_rules(
+        &self,
+        view: Option<&str>,
+        mut visit: impl FnMut(&Json) -> Result<bool, &'static str>,
+    ) -> Result<bool, Failure> {
         let mut token: Option<String> = None;
         let mut seen = std::collections::HashSet::new();
         let unreadable = |why: &str| {
@@ -702,7 +823,11 @@ impl<'a> Client<'a> {
             })
         };
         for _ in 0..LIST_PAGES {
-            let mut query = vec![("pageSize", LIST_PAGE_SIZE.to_owned())];
+            let mut query = Vec::new();
+            if let Some(view) = view {
+                query.push(("view", view.to_owned()));
+            }
+            query.push(("pageSize", LIST_PAGE_SIZE.to_owned()));
             if let Some(token) = &token {
                 query.push(("pageToken", token.clone()));
             }
@@ -724,18 +849,16 @@ impl<'a> Client<'a> {
                 Some(_) => return Err(unreadable("`rules` is not a list")),
             };
             for rule in rules {
-                let Some(name) = rule.get("name").and_then(Json::as_str) else {
-                    return Err(unreadable("a rule has no `name`"));
-                };
-                if names_rule(name, rule_id) {
+                if visit(rule).map_err(unreadable)? {
                     return Ok(true);
                 }
             }
-            let next = page
-                .get("nextPageToken")
-                .and_then(Json::as_str)
-                .filter(|next| !next.is_empty())
-                .map(str::to_owned);
+            let next = match page.get("nextPageToken") {
+                None | Some(Json::Null) => None,
+                Some(Json::Str(next)) if next.is_empty() => None,
+                Some(Json::Str(next)) => Some(next.clone()),
+                Some(_) => return Err(unreadable("`nextPageToken` is not text")),
+            };
             match next {
                 None => return Ok(false),
                 Some(next) if !seen.insert(next.clone()) => {
@@ -766,6 +889,173 @@ impl<'a> Client<'a> {
 
 #[cfg(test)]
 mod tests {
+    const U: &str = "00000000-0000-4000-8003-000000000051";
+
+    fn rule_with(meta: &str, rest: &str) -> String {
+        format!("rule r {{\n  meta:\n{meta}\n  events:\n{rest}\n  condition:\n    $e\n}}\n")
+    }
+
+    #[test]
+    fn a_meta_marker_is_found_with_any_spacing() {
+        use super::meta_uuids;
+        let line = |l: &str| rule_with(l, "    $e.x = \"1\"");
+        let want = vec![U.to_owned()];
+        assert_eq!(
+            meta_uuids(&line(&format!("    opentide_uuid = \"{U}\""))),
+            want
+        );
+        assert_eq!(
+            meta_uuids(&line(&format!("    opentide_uuid=\"{U}\""))),
+            want
+        );
+        assert_eq!(
+            meta_uuids(&line(&format!("\topentide_uuid  =  \"{U}\"  "))),
+            want
+        );
+        let hex = "abcdef01-0000-4000-8003-00000000000b";
+        let upper = hex.to_ascii_uppercase();
+        // Compared exactly: an upper-case value stays upper case.
+        assert_eq!(
+            meta_uuids(&line(&format!("    opentide_uuid = \"{upper}\""))),
+            vec![upper.clone()]
+        );
+        assert_ne!(upper, hex);
+        let crlf = line(&format!("    opentide_uuid = \"{U}\"")).replace('\n', "\r\n");
+        assert_eq!(meta_uuids(&crlf), want);
+    }
+
+    #[test]
+    fn two_meta_entries_are_both_markers_in_order() {
+        use super::meta_uuids;
+        let other = "00000000-0000-4000-8003-000000000052";
+        let meta = format!(
+            "    opentide_uuid = \"{U}\"\n    severity = \"High\"\n    opentide_uuid = \"{other}\""
+        );
+        assert_eq!(
+            meta_uuids(&rule_with(&meta, "    $e.x = \"1\"")),
+            vec![U.to_owned(), other.to_owned()]
+        );
+    }
+
+    #[test]
+    fn what_is_not_a_meta_marker_is_not_one() {
+        use super::meta_uuids;
+        let none = Vec::<String>::new();
+        let ev = "    $e.x = \"1\"";
+        for meta in [
+            format!("    opentide_uuid_old = \"{U}\""),
+            format!("    my_opentide_uuid = \"{U}\""),
+            format!("    opentide_uuid = \"{U}x\""),
+            format!("    opentide_uuid = \"x{U}\""),
+            format!("    opentide_uuid = \" {U}\""),
+            format!("    opentide_uuid = \"{}\"", U.trim_start_matches('0')),
+            format!("    opentide_uuid = {U}"),
+            format!("    opentide_uuid = \"{U}"),
+            "    opentide_uuid".to_owned(),
+            format!("    description = \"copy of {U}\""),
+            format!("    description = \"opentide_uuid = \\\"{U}\\\"\""),
+            format!("    // opentide_uuid = \"{U}\""),
+        ] {
+            assert_eq!(meta_uuids(&rule_with(&meta, ev)), none, "{meta}");
+        }
+        // In another section, whatever it says.
+        let text = rule_with(
+            "    severity = \"High\"",
+            &format!("    opentide_uuid = \"{U}\""),
+        );
+        assert_eq!(meta_uuids(&text), none);
+        let text = format!(
+            "rule r {{\n  events:\n    opentide_uuid = \"{U}\"\n  meta:\n    severity = \"x\"\n  \
+             condition:\n    opentide_uuid = \"{U}\"\n}}\n"
+        );
+        assert_eq!(meta_uuids(&text), none);
+        assert_eq!(meta_uuids(""), none);
+        // Meta after the other sections, each header ends it.
+        for header in ["match:", "outcome:", "condition:", "options:"] {
+            let text = format!(
+                "rule r {{\n  meta:\n    a = \"b\"\n  {header}\n    opentide_uuid = \"{U}\"\n}}\n"
+            );
+            assert_eq!(meta_uuids(&text), none, "{header}");
+        }
+    }
+
+    #[test]
+    fn a_listed_rule_is_its_ru_id_and_its_text_markers() {
+        use super::{Marked, marked_of};
+        use opentide_compile::Json;
+        let rule = |v: serde_json::Value| -> Json { serde_json::from_value(v).unwrap() };
+        let text = rule_with(&format!("    opentide_uuid = \"{U}\""), "    $e.x = \"1\"");
+        assert_eq!(
+            marked_of(&rule(
+                serde_json::json!({"name": "projects/p/rules/ru_00000000-0000-4000-8000-0000000000a1", "text": text})
+            )),
+            Ok(Some(Marked {
+                id: "ru_00000000-0000-4000-8000-0000000000a1".into(),
+                uuids: vec![U.into()]
+            }))
+        );
+        assert_eq!(
+            marked_of(&rule(
+                serde_json::json!({"name": " ru_00000000-0000-4000-8000-0000000000a2 ", "text": "rule r {}"})
+            )),
+            Ok(Some(Marked {
+                id: "ru_00000000-0000-4000-8000-0000000000a2".into(),
+                uuids: vec![]
+            }))
+        );
+        let no_name = Err("a rule has no `name`");
+        let malformed = Err("a rule's `name` ends with a malformed ru_ id");
+        let no_text = Err("a rule has no `text`");
+        assert_eq!(marked_of(&rule(serde_json::json!({"text": text}))), no_name);
+        assert_eq!(
+            marked_of(&rule(serde_json::json!({"name": 5, "text": text}))),
+            no_name
+        );
+        assert_eq!(marked_of(&rule(serde_json::json!("ru_1"))), no_name);
+        // An id that is not a ru_ one is no rule deploy records: left out
+        // (google-secops-1.0, Scope), whatever its text, even none.
+        for other in [
+            "projects/p/rules/",
+            "projects/p/rules/curated_1",
+            "projects/p/rules/00000000-0000-4000-8000-0000000000a1",
+        ] {
+            assert_eq!(
+                marked_of(&rule(serde_json::json!({"name": other, "text": text}))),
+                Ok(None),
+                "{other}"
+            );
+            assert_eq!(
+                marked_of(&rule(serde_json::json!({"name": other}))),
+                Ok(None),
+                "{other}"
+            );
+        }
+        assert_eq!(
+            marked_of(&rule(
+                serde_json::json!({"name": "a/ru_00000000-0000-4000-8000-0000000000a1"})
+            )),
+            no_text
+        );
+        assert_eq!(
+            marked_of(&rule(
+                serde_json::json!({"name": "a/ru_00000000-0000-4000-8000-0000000000a1", "text": 3})
+            )),
+            no_text
+        );
+        // A ru_ id that is not the ru_<uuid> deploy records fails.
+        for broken in [
+            "a/ru_1",
+            "a/ru_",
+            "a/ru_00000000-0000-4000-8000-0000000000A1",
+        ] {
+            assert_eq!(
+                marked_of(&rule(serde_json::json!({"name": broken, "text": text}))),
+                malformed,
+                "{broken}"
+            );
+        }
+    }
+
     /// A rule resource name is a rule's when it ends in `/rules/<id>`: not
     /// a longer id, not the id elsewhere, never an empty id.
     #[test]

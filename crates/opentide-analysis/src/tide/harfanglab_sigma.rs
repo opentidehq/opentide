@@ -43,7 +43,7 @@
 //! mapping, YAML deploy cannot load) is not assembled: the schema check reports it.
 
 use crate::tide::parts;
-use crate::tide::yaml::number_text;
+use crate::tide::yaml::sigma_number;
 use crate::tide::yaml_scalar::{YamlKey, scalar_at};
 use crate::tide::yaml_write::{Style, escape_of, key_style_of, style_of};
 use crate::tide::yara::{
@@ -293,7 +293,18 @@ impl Assembly<'_> {
             };
             out.push(match item.value() {
                 Value::Str(_) | Value::Datetime(_) => ListItem::Text(read()?),
-                Value::Int(_) | Value::Float(_) => ListItem::Raw(read()?),
+                value @ (Value::Int(_) | Value::Float(_)) => {
+                    // The text deploy's writer gives the number (#4365); a spelling other than the
+                    // file's stands on the item's first byte, as the list reads a re-spelled item.
+                    let mut piece = read()?;
+                    let text = sigma_number(value)?;
+                    if piece.text != text {
+                        let start = piece.map.first().copied().unwrap_or(self.host);
+                        piece.map = vec![start; text.len()];
+                        piece.text = text;
+                    }
+                    ListItem::Raw(piece)
+                }
                 Value::Null => {
                     // A list item has no key of its own: its `null` stands on the list's key.
                     let host = find(self.keys, p).map_or(self.host, |key| key.key_start);
@@ -350,7 +361,7 @@ impl Assembly<'_> {
                 Value::Str(_) | Value::Datetime(_) => Val::Text(self.scalar(&value_path, true)?),
                 Value::Seq(seq) => Val::List(self.list_items(&value_path, seq)?),
                 value @ (Value::Int(_) | Value::Float(_)) => {
-                    let text = number_text(value)?;
+                    let text = sigma_number(value)?;
                     Val::Raw(self.spelled(&value_path, text, true)?)
                 }
                 Value::Bool(flag) => Val::Raw(self.spelled(&value_path, flag.to_string(), true)?),
