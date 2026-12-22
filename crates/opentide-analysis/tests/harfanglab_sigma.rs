@@ -141,6 +141,25 @@ fn a_clean_block_has_no_finding() {
     assert_eq!(sigma(&source), []);
 }
 
+/// #4286's review: a datetime `created` or `modified`, which the rule's schema accepts, is sent
+/// as its day, so the Sigma engine finds nothing in its `date` or `modified`.
+#[test]
+fn a_datetime_created_or_modified_is_no_finding() {
+    for dates in [
+        "  created: 2026-01-01T10:00:00Z\n  modified: 2026-01-02 10:00:00\n",
+        "  created: 2026-01-01\n",
+        "  created: ''\n",
+    ] {
+        let source = rule(&block(
+            PROCESS,
+            &[["selection", "Image", "", "x.exe"]],
+            "selection",
+        ))
+        .replace("  author: Me\n", &format!("  author: Me\n{dates}"));
+        assert_eq!(sigma(&source), [], "{dates:?}");
+    }
+}
+
 #[test]
 fn a_condition_names_a_selection_the_block_lacks() {
     let source = rule(&block(

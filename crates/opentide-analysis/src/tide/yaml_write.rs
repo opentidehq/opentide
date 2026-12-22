@@ -191,9 +191,9 @@ fn is_digit_run(s: &str, radix: u32, strict_underscores: bool) -> bool {
         && bytes.iter().enumerate().all(|(i, &b)| {
             is_digit(b)
                 || (b == b'_'
+                    // At 0 the byte before is the `_` itself, which is no digit.
                     && (!strict_underscores
-                        || (i > 0
-                            && is_digit(bytes[i.saturating_sub(1)])
+                        || (is_digit(bytes[i.saturating_sub(1)])
                             && bytes.get(i + 1).is_some_and(|&next| is_digit(next)))))
         })
 }
@@ -591,6 +591,8 @@ mod tests {
         assert_eq!(escape_of('\u{1}').as_deref(), Some("\\x01"));
         assert_eq!(escape_of('\u{FFFF}').as_deref(), Some("\\uFFFF"));
         assert_eq!(escape_of('\u{2028}').as_deref(), Some("\\L"));
+        assert_eq!(escape_of('\u{2029}').as_deref(), Some("\\P"));
+        assert_eq!(escape_of('\u{85}').as_deref(), Some("\\N"));
         // Each control character with a short escape has it.
         assert_eq!(escape_of('\u{8}').as_deref(), Some("\\b"));
         assert_eq!(escape_of('\u{b}').as_deref(), Some("\\v"));
@@ -616,6 +618,15 @@ mod tests {
         assert!(!is_numeric("0x+1", false));
     }
 
+    /// A YAML 1.1 reader drops every `_` before it reads a number; a 1.2 reader keeps them, so a
+    /// run of two is no number to it.
+    #[test]
+    fn only_a_yaml_1_1_reader_drops_the_underscores_of_a_number() {
+        assert!(is_numeric("1__0", false));
+        assert!(!is_numeric("1__0", true));
+        assert!(is_numeric("1_0", true));
+    }
+
     #[test]
     fn a_strict_digit_run_has_an_underscore_only_between_two_digits() {
         assert!(is_digit_run("1_0", 10, true));
@@ -636,5 +647,21 @@ mod tests {
         assert!(!is_sexagesimal("1a:30"));
         assert!(is_sexagesimal("1:30.5_0"));
         assert!(!is_sexagesimal("1:30.5x"));
+        // A later part of one digit is a digit.
+        assert!(is_sexagesimal("1:5"));
+        assert!(!is_sexagesimal("1:x"));
+    }
+
+    /// A time's zone is `Z`, or a sign and its digits.
+    #[test]
+    fn a_timestamps_zone_has_a_sign_and_digits() {
+        for zone in ["", "Z", " Z", " +5", " -05:30", "+05"] {
+            let text = format!("2001-01-01 00:00:00{zone}");
+            assert!(is_timestamp(&text), "{text:?}");
+        }
+        for zone in [" x", " 5", " +", " +x", " -05:3", " -05:30x"] {
+            let text = format!("2001-01-01 00:00:00{zone}");
+            assert!(!is_timestamp(&text), "{text:?}");
+        }
     }
 }
