@@ -92,8 +92,12 @@ fn clip(message: String) -> String {
 mod tests {
     use super::translate;
 
-    /// The reader before it moved to `opentide_core::re2` (#4121), kept to check it against.
+    /// The reader before it moved to `opentide_core::re2` (#4121), kept to check it against. It
+    /// still asks `regex` about script names, which RE2 reads more strictly (#4299): the corpus
+    /// holds only names both agree on, and `only_re2s_script_names_are_taken` holds the rest.
     mod before {
+        use std::collections::HashMap;
+
         /// The most a counted repetition may repeat, alone or in the product of the ones it nests in
         /// (RE2's `kMaxRepeat`).
         const MAX_REPEAT: u64 = 1000;
@@ -120,6 +124,7 @@ mod tests {
                 out: String::with_capacity(pattern.len()),
                 frames: vec![Frame::new()],
                 flags: String::new(),
+                scripts: HashMap::new(),
             };
             reader.run().map_err(clip)?;
             Ok(reader.out)
@@ -176,6 +181,8 @@ mod tests {
             /// Flag groups read and not yet written: a repetition after `(?i)` repeats what came before
             /// it (RE2), where `regex` has nothing for it to repeat, so the flags follow the repetition.
             flags: String,
+            /// Whether a name is a script `regex` knows, per name.
+            scripts: HashMap<String, bool>,
         }
 
         /// The text of `chars[from..to]`.
@@ -703,14 +710,19 @@ mod tests {
                 if name == "Any" || CATEGORIES.contains(&name) {
                     return true;
                 }
-                // A script: one of RE2's, spelled as RE2 spells it (#4299).
-                let chars: Vec<char> = name.chars().collect();
-                opentide_core::re2::Scripts::known(
-                    &mut opentide_core::re2::Re2Scripts,
-                    &chars,
-                    0,
-                    chars.len(),
-                )
+                // A script: a name `regex` knows as one. `regex` matches names loosely (`IsLatin`,
+                // `latin`, `OldItalic`), RE2 exactly: words of one capital and lower-case letters, joined
+                // by `_` (and `SignWriting`).
+                let shaped = name == "SignWriting"
+                    || name.split('_').all(|word| {
+                        let mut chars = word.chars();
+                        chars.next().is_some_and(|c| c.is_ascii_uppercase())
+                            && chars.all(|c| c.is_ascii_lowercase())
+                    });
+                shaped
+                    && *self.scripts.entry(name.to_owned()).or_insert_with(|| {
+                        regex::Regex::new(&format!("\\p{{Script={name}}}")).is_ok()
+                    })
             }
 
             /// After `[`: items are literals, ranges, `\d`-style classes and `[:alpha:]`.

@@ -664,8 +664,8 @@ pub(super) fn known_property<S: Scripts>(
     if is_category(chars, from, to) {
         return true;
     }
-    // A script: a name the host knows as one. `regex` matches names loosely (`IsLatin`,
-    // `latin`, `OldItalic`), RE2 exactly.
+    // A script: a name of a script's shape (a cheap gate) that the host knows as one
+    // (`Re2Scripts`: RE2's own list, exact).
     shaped(chars, from, to) && scripts.known(chars, from, to)
 }
 
