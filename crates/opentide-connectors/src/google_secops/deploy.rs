@@ -751,6 +751,8 @@ async fn settle(
 /// forgotten (`IdChange::Forget`, and the command line's deployment state
 /// follows, [`crate::deploy::outcome::StateChange::of_partial`]).
 pub const RULE_MISSING: &str = "google_secops_rule_missing";
+/// The warning of a recorded rule found gone and created again.
+pub const RULE_RECREATED: &str = "google_secops_rule_recreated";
 
 /// The event a rule adopted by its opentide marker is logged with.
 pub const RULE_ADOPTED: &str = "google_secops_rule_adopted";
@@ -833,10 +835,15 @@ async fn gone(
     outcome: &mut Traced,
 ) -> Result<(), CodedError> {
     if rule.adopting {
-        // A retired rule's binding is forgotten; with nothing found the seam
-        // fails a disable `external_id_missing`.
+        // The seam looks the rule up. A retired rule's binding is forgotten
+        // with `google_secops_rule_missing` (the spec's Errors row); a create
+        // the seam makes is said `google_secops_rule_recreated` there.
         outcome.missing = true;
         if rule.retiring {
+            outcome.warn(
+                RULE_MISSING,
+                "the recorded rule no longer exists on the instance; its id is removed",
+            );
             outcome.state = IdChange::Forget;
         }
         return Ok(());
@@ -850,7 +857,7 @@ async fn gone(
         return Ok(());
     }
     outcome.warn(
-        "google_secops_rule_recreated",
+        RULE_RECREATED,
         "the recorded rule no longer exists on the instance; creating it again",
     );
     if let Some((code, message)) = &rule.recreate_refusal {

@@ -23,6 +23,7 @@ pub mod diagnostics;
 pub mod search;
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use opentide_compile::Json;
@@ -571,8 +572,17 @@ impl Deployer for GoogleSecops {
                     Err(error) => Err(tenant_failure(error)),
                 }
             };
+            let lost = AtomicBool::new(false);
             let apply = |target: Target| {
-                Self::apply(cx, &authorizer, &instance, request, rule.clone(), target)
+                Self::apply_after(
+                    cx,
+                    &authorizer,
+                    &instance,
+                    request,
+                    rule.clone(),
+                    target,
+                    &lost,
+                )
             };
             crate::deploy::adopt::deploy(&CODES, request, find, apply).await
         })
@@ -580,6 +590,30 @@ impl Deployer for GoogleSecops {
 }
 
 impl GoogleSecops {
+    /// [`GoogleSecops::apply`], minding whether the recorded rule answered
+    /// gone (row 3b, *lost*): a create the seam then makes is the rule created
+    /// again, said with `google_secops_rule_recreated` as the spec's Errors
+    /// row asks.
+    async fn apply_after(
+        cx: TenantContext<'_>,
+        authorizer: &Authorizer,
+        instance: &Instance,
+        request: &DeployRequest,
+        rule: deploy::RuleDeploy,
+        target: Target,
+        lost: &AtomicBool,
+    ) -> Result<Sent, DeployError> {
+        let create = matches!(target, Target::Create);
+        let sent = Self::apply(cx, authorizer, instance, request, rule, target).await;
+        if matches!(sent, Ok(Sent::Gone(_))) {
+            lost.store(true, Ordering::Relaxed);
+        }
+        if create && lost.load(Ordering::Relaxed) {
+            return recreated(sent);
+        }
+        sent
+    }
+
     /// *request*'s *rule* sent to *target* (the recorded rule, the rule found
     /// by its marker, or a create): the outcome [`Deployer::deploy`] reports,
     /// the outcome's id the target's, [`Sent::Gone`] when the rule addressed
@@ -628,6 +662,31 @@ impl GoogleSecops {
                 Sent::Done(done)
             }
         })
+    }
+}
+
+/// *sent*, the create of a recorded rule found gone: it leads with the
+/// `google_secops_rule_recreated` warning, on the outcome or on what a failed
+/// create did.
+fn recreated(sent: Result<Sent, DeployError>) -> Result<Sent, DeployError> {
+    let warning = DeployWarning::new(
+        deploy::RULE_RECREATED,
+        "the recorded rule no longer exists on the instance; creating it again",
+    );
+    match sent {
+        Ok(Sent::Done(mut done)) => {
+            done.warnings.insert(0, warning);
+            Ok(Sent::Done(done))
+        }
+        Err(mut error) => {
+            let mut partial = error
+                .partial
+                .take()
+                .map_or_else(|| DeployOutcome::new(None, Operation::Create), |done| *done);
+            partial.warnings.insert(0, warning);
+            Err(error.with_partial(partial))
+        }
+        other => other,
     }
 }
 
@@ -776,6 +835,11 @@ fn planned_run_state(state: &Json) -> Option<opentide_compile::google_secops::Ru
 }
 
 impl Platform for GoogleSecops {
+    /// Deploy looks a rule up by its opentide marker (#4228), as the
+    /// registry row says.
+    fn adopts_by_marker(&self) -> bool {
+        true
+    }
     fn id(&self) -> &'static str {
         PLATFORM
     }

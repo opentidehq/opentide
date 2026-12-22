@@ -6229,7 +6229,7 @@ Run the deploy again. If it keeps failing, check that the credentials may list r
 
 The Google SecOps rule a binding names no longer exists, and the rule is being retired.
 
-Severity: warning. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Under `DELETION`, its `DELETE`, or the archive's read and writes, answered `404` with `NOT_FOUND` in Google's error envelope, and the instance's rule list (`GET rules`, every page) answered without the rule; the rule's row is `skipped`, `already gone from the tenant`. Deploy created nothing and removed the binding. Under `DISABLEMENT` the connector's `deploy_rule` (the SDK) raises it too; `opentide deploy` instead looks the rule up by its `opentide_uuid`, disables the one rule found (`google_secops_rule_adopted`), or skips the rule with `external_id_missing` and removes the binding. A project, location or instance that does not exist answers `NOT_FOUND` too, and its rule list fails: that is not this warning, nor a list that still names the rule, nor a `404` without Google's `NOT_FOUND` (a proxy's page, an endpoint that is not the Chronicle API). Each fails the rule and keeps the binding.
+Severity: warning. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Under `DELETION`, its `DELETE`, or the archive's read and writes, answered `404` with `NOT_FOUND` in Google's error envelope, and the instance's rule list (`GET rules`, every page) answered without the rule; the rule's row is `skipped`, `already gone from the tenant`. Deploy created nothing and removed the binding. Under `DISABLEMENT`, reading or updating the recorded rule answered 404: deploy creates nothing, removes the binding and raises this warning. `opentide deploy` then looks the rule up by its `opentide_uuid`: it disables the one rule found (`google_secops_rule_adopted`) and records its id, or, when none carries it, skips the rule with `external_id_missing`. A project, location or instance that does not exist answers `NOT_FOUND` too, and its rule list fails: that is not this warning, nor a list that still names the rule, nor a `404` without Google's `NOT_FOUND` (a proxy's page, an endpoint that is not the Chronicle API). Each fails the rule and keeps the binding.
 
 ### Example
 
@@ -6263,9 +6263,7 @@ Write the name with letters, digits and underscores (`password_spray`), or remov
 
 The Google SecOps rule a binding names no longer exists, so it was created again.
 
-Severity: warning. Raised by the Google SecOps connector when reading or updating the recorded rule answers 404 for a request that names no rule UUID (the SDK's `deploy_rule`, among others). The connector verifies and creates the rule again, and replaces the binding with the new id. Detections of the old rule are not carried over.
-
-`opentide deploy` does not raise this code. It first lists the instance's rules for one whose `meta:` holds the rule's `opentide_uuid`, and adopts it (`google_secops_rule_adopted`). Only when none does is the rule created again, and its row is then noted `recreated: missing on tenant`.
+Severity: warning. Raised when reading or updating the recorded rule answers 404 (google-secops-1.0, Errors). `opentide deploy` first lists the instance's rules for one whose `meta:` holds the rule's `opentide_uuid`, leaving out the recorded id and ids bound to other rules. One found is adopted instead (`google_secops_rule_adopted`, not this warning). When none is, the rule is verified and created again, the binding is replaced with the new id, and this warning is raised. A request that names no rule UUID (the SDK's `deploy_rule`) creates it again without the lookup. Detections of the old rule are not carried over.
 
 ### Example
 

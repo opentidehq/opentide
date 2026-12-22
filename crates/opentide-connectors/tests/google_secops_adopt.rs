@@ -526,8 +526,14 @@ fn a_recorded_rule_the_instance_lost_with_none_marked_is_created_again() {
         let done = deploy(&api, &marked_update(&[])).await.unwrap();
         assert_eq!(done.remote_id.as_deref(), Some(NEW));
         assert_eq!(events(&done), [named("google_secops_rule_created", NEW)]);
-        // The command line notes the row `recreated: missing on tenant`.
-        assert_eq!(warnings(&done), []);
+        // The spec's Errors row: created again, with the recreated warning.
+        assert_eq!(
+            warnings(&done),
+            [(
+                "google_secops_rule_recreated",
+                "the recorded rule no longer exists on the instance; creating it again"
+            )]
+        );
         api.verify().await;
     });
 }
@@ -620,9 +626,9 @@ fn a_disabled_rule_the_instance_lost_with_none_marked_is_missing() {
         assert_eq!(error.failure.code, "external_id_missing");
         let partial = error.partial.as_deref().unwrap();
         assert_eq!(partial.remote_id, None);
-        // The seam's warning alone: the connector adds none of its own.
+        // The spec's `google_secops_rule_missing`, then the seam's.
         let codes: Vec<&str> = partial.warnings.iter().map(|w| w.code.as_str()).collect();
-        assert_eq!(codes, ["external_id_missing"]);
+        assert_eq!(codes, ["google_secops_rule_missing", "external_id_missing"]);
         api.verify().await;
     });
 }
