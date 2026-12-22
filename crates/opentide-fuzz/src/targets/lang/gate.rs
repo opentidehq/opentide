@@ -10,6 +10,8 @@
 //! - `root`: the kinds of a parse are not empty, and the first is the root, a kind
 //!   the grammar declares as a node (`debug_node_kinds`, `production_names`).
 //! - `errors`: the parse says it has an error exactly when it lists one.
+//! - `parses`: ES|QL's `parses`, the parse alone, says so exactly when the parse has
+//!   no error.
 //! - `within`: each error was recorded in nodes, root first, each a node kind the
 //!   grammar declares or its error node.
 //! - `cover`: ES|QL's kinds name every node of the root and of its query (the
@@ -41,6 +43,8 @@ pub struct Read {
     /// holds and each node its `QUERY` holds, and the comments among them
     /// (none for the other languages).
     pub at_least: usize,
+    /// What ES|QL's `parses` answers (not read for the other languages).
+    pub parses: Option<bool>,
     /// Kibana KQL's tree as text (`debug_parse`), for the languages that print one.
     pub tree: Option<String>,
 }
@@ -84,6 +88,7 @@ pub fn read(language: LanguageId, text: &str) -> Option<Read> {
             kinds: opentide_kuery::debug_kinds(text),
             within: opentide_kuery::debug_error_kinds(text),
             at_least: 0,
+            parses: None,
             tree: Some(opentide_kuery::debug_parse(text)),
         },
         LanguageId::Eql => Read {
@@ -92,6 +97,7 @@ pub fn read(language: LanguageId, text: &str) -> Option<Read> {
             kinds: opentide_eql::debug_kinds(text),
             within: opentide_eql::debug_error_kinds(text),
             at_least: 0,
+            parses: None,
             tree: None,
         },
         LanguageId::Spl => Read {
@@ -100,6 +106,7 @@ pub fn read(language: LanguageId, text: &str) -> Option<Read> {
             kinds: opentide_spl::debug_kinds(text),
             within: opentide_spl::debug_error_kinds(text),
             at_least: 0,
+            parses: None,
             tree: None,
         },
         LanguageId::Esql => {
@@ -116,6 +123,7 @@ pub fn read(language: LanguageId, text: &str) -> Option<Read> {
                     .map(owned)
                     .collect(),
                 at_least: esql_cover(text),
+                parses: Some(opentide_esql::parses(text)),
                 tree: None,
             }
         }
@@ -147,6 +155,12 @@ pub fn fault(text: &str, read: &Read) -> Option<String> {
             "errors: the parse says {} error and lists {}",
             if *has_error { "it has an" } else { "it has no" },
             read.within.len()
+        ));
+    }
+    if read.parses == Some(*has_error) {
+        return Some(format!(
+            "parses: `parses` says {has_error}, and the parse has {} error",
+            if *has_error { "an" } else { "no" },
         ));
     }
     let node = |name: &String| read.nodes.contains(name) || name == read.error;
@@ -256,6 +270,13 @@ mod tests {
             let mut wrong = fine.clone();
             wrong.kinds.0 = true;
             assert!(fault(good, &wrong).is_some_and(|f| f.starts_with("errors:")));
+            assert_eq!(base.parses.is_some(), language == LanguageId::Esql);
+            if base.parses.is_some() {
+                assert!(says(&|r| r.parses = Some(true), broken).starts_with("parses:"));
+                wrong = fine.clone();
+                wrong.parses = Some(false);
+                assert!(fault(good, &wrong).is_some_and(|f| f.starts_with("parses:")));
+            }
             if base.tree.is_some() {
                 assert!(says(&|r| r.tree = Some("xyzzy".to_owned()), broken).starts_with("tree:"));
                 // The tree of another text does not span this one.

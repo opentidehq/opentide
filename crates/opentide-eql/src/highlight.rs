@@ -174,10 +174,10 @@ fn leaf_capture(leaf: &SyntaxNode) -> Option<&'static str> {
         K::IDENTIFIER | K::STRING if parent == Some(K::EVENT_CATEGORY) => "type",
         K::ANY => "type",
         K::IDENTIFIER | K::CASE_INSENSITIVE_NAME if call_name => "function",
-        K::IDENTIFIER | K::QUOTED_IDENTIFIER if parent == Some(K::FIELD) => "property",
+        // Every other name is a part of a field: the parser puts a name nowhere else.
+        K::IDENTIFIER | K::QUOTED_IDENTIFIER => "property",
         K::INDEX | K::NUMBER => "number",
         K::OPTIONAL_MARKER | K::MISSING_EVENT_OPEN => "operator",
-        K::IDENTIFIER | K::QUOTED_IDENTIFIER => "variable",
         K::STRING => "string",
         K::NULL => "constant",
         _ => return None,

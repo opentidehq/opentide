@@ -1,0 +1,24 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file",
+      "stack": "9.5"
+    },
+    "text": "FROM logs/a, b/*c*/ METADATA _id",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:11 type",
+      "0:11-0:12 punctuation.delimiter",
+      "0:13-0:14 type",
+      "0:14-0:19 comment",
+      "0:20-0:28 keyword",
+      "0:29-0:32 constant"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
