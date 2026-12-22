@@ -768,6 +768,9 @@ mod tests {
         );
         assert!(relations(&none, "rule").unwrap().is_empty());
         assert!(relations(&none, "threat").unwrap().is_empty());
+        // An empty detection model names none.
+        let empty = rule("''");
+        assert_eq!(relations(&empty, "rule"), Ok(Vec::new()));
     }
 
     fn cluster(

@@ -363,6 +363,132 @@ fn harfanglab_accepts_its_version_modifier() {
     );
 }
 
+/// A modifier of the specification outside HarfangLab's list is an error under HarfangLab, since
+/// the tenant refuses the rule, and nothing under the standard dialect; one on the list passes
+/// (#4196).
+#[test]
+fn harfanglab_refuses_a_modifier_outside_its_list() {
+    let code = codes::SIGMA_MODIFIER_UNSUPPORTED;
+    let rule = |chain: &str, value: &str| {
+        format!(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    Image|{chain}: {value}\n  condition: selection\n"
+        )
+    };
+    let refused = [
+        ("neq", "x"),
+        ("re|i", "x"),
+        ("re|m", "x"),
+        ("re|s", "x"),
+        ("re|ignorecase", "x"),
+        ("minute", "5"),
+        ("hour", "5"),
+        ("day", "5"),
+        ("week", "5"),
+        ("month", "5"),
+        ("year", "5"),
+    ];
+    for (chain, value) in refused {
+        let source = rule(chain, value);
+        let found = crate::findings(&source, Dialect::HarfangLab);
+        let unsupported: Vec<_> = found.iter().filter(|f| f.code == code).collect();
+        assert_eq!(unsupported.len(), 1, "{chain}: {found:?}");
+        assert_eq!(unsupported[0].severity, Severity::Error, "{chain}");
+        let last = chain.rsplit('|').next().unwrap_or(chain);
+        assert!(
+            unsupported[0].message.contains(&format!("`{last}`")),
+            "{chain}: {}",
+            unsupported[0].message
+        );
+        assert_eq!(
+            severity_of(&source, Dialect::Standard, code),
+            None,
+            "{chain}"
+        );
+    }
+    let message = crate::findings(&rule("re|i", "x"), Dialect::HarfangLab)
+        .into_iter()
+        .find(|f| f.code == code)
+        .map(|f| f.message);
+    assert_eq!(
+        message.as_deref(),
+        Some(
+            "HarfangLab's Sigma engine does not accept the modifier `i`: the tenant refuses the rule"
+        )
+    );
+    for (chain, value) in [
+        ("contains", "x"),
+        ("re", "x"),
+        ("cidr", "'10.0.0.0/8'"),
+        ("gte", "5"),
+        ("windash|contains", "' -e'"),
+        ("base64offset|contains", "x"),
+        ("exists", "true"),
+    ] {
+        assert_eq!(
+            severity_of(&rule(chain, value), Dialect::HarfangLab, code),
+            None,
+            "{chain}"
+        );
+    }
+}
+
+/// `count()` after a condition is an error under HarfangLab, which refuses it; another Sigma 1
+/// aggregation stays a warning there; the standard dialect refuses every one (#4196).
+#[test]
+fn harfanglab_refuses_count_and_warns_on_other_aggregations() {
+    let code = codes::SIGMA_AGGREGATION;
+    let rule = |condition: &str| {
+        format!(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    Image: x\n  condition: {condition}\n"
+        )
+    };
+    for (condition, harfanglab) in [
+        ("selection | count() > 5", Severity::Error),
+        ("selection | count(Image) by User > 5", Severity::Error),
+        ("selection |count ( Image ) > 5", Severity::Error),
+        // YAML reads a quoted condition before the grammar does: a line break, an escape.
+        ("\"selection |\n    count() > 5\"", Severity::Error),
+        ("\"selection | \\x63ount() > 5\"", Severity::Error),
+        ("'selection | count() > 5'", Severity::Error),
+        (">-\n    selection | count() > 5", Severity::Error),
+        // The word without its parenthesis is not `count()`.
+        ("selection | count > 5", Severity::Warning),
+        ("selection | max(Size) > 5", Severity::Warning),
+        ("selection | sum(Size) by User > 5", Severity::Warning),
+        ("selection | min(Size) > 5", Severity::Warning),
+    ] {
+        let source = rule(condition);
+        assert_eq!(
+            severity_of(&source, Dialect::HarfangLab, code),
+            Some(harfanglab),
+            "{condition}"
+        );
+        assert_eq!(
+            severity_of(&source, Dialect::Standard, code),
+            Some(Severity::Error),
+            "{condition}"
+        );
+    }
+    let message = |condition: &str| {
+        crate::findings(&rule(condition), Dialect::HarfangLab)
+            .into_iter()
+            .find(|f| f.code == code)
+            .map(|f| f.message)
+    };
+    assert_eq!(
+        message("selection | count() > 5").as_deref(),
+        Some(
+            "an aggregation after a condition is Sigma 1 syntax: Sigma 2 removed it, and HarfangLab refuses `count()`"
+        )
+    );
+    assert_eq!(
+        message("selection | max(Size) > 5").as_deref(),
+        Some(
+            "an aggregation after a condition is Sigma 1 syntax: Sigma 2 removed it, and HarfangLab does not publish its support"
+        )
+    );
+}
+
 /// A tag with no namespace is an error pySigma refuses, and a warning under HarfangLab, whose
 /// model takes free-form tags (`ransomware`).
 #[test]

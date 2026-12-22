@@ -233,9 +233,9 @@ impl opentide_highlight::QueryEngine for Engine {
         &self,
         source: &str,
         offset: usize,
-        _setting: &opentide_highlight::Setting<'_>,
+        setting: &opentide_highlight::Setting<'_>,
     ) -> Vec<opentide_core::CompletionItem> {
-        assist::completions(source, offset)
+        assist::completions_for(source, offset, Dialect::for_platform(setting.platform))
     }
 
     fn signature_help(
@@ -525,6 +525,26 @@ pub fn debug_node_kinds() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The engine completes under the profile its platform names (#4315).
+    #[test]
+    fn the_engine_completes_under_the_platform_s_profile() {
+        use opentide_highlight::{QueryEngine, Setting};
+        let src = "import \"pe\"\nrule a { condition: pe.";
+        let offers = |platform: &str| {
+            let setting = Setting {
+                platform,
+                ..Setting::default()
+            };
+            Engine
+                .completions(src, src.len(), &setting)
+                .into_iter()
+                .any(|c| c.label == "is_signed")
+        };
+        assert!(!offers("harfanglab"));
+        assert!(offers("bitdefender"));
+        assert!(offers(""));
+    }
 
     fn codes_of(source: &str) -> Vec<String> {
         analyze(source)

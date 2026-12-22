@@ -197,7 +197,9 @@ fn listed_values<'m>(
 
 #[cfg(test)]
 mod tests {
-    use super::literal_after;
+    use super::{listed_values, literal_after};
+    use crate::catalog_model::DatamodelRow;
+    use crate::cim::Model;
 
     /// The literal of `= value`, without its quotes; an opening quote alone is none.
     ///
@@ -211,5 +213,70 @@ mod tests {
         assert_eq!(literal_after("=ab", 0, 3), Some((1, 3)));
         assert_eq!(literal_after("= \"", 0, 3), None);
         assert_eq!(literal_after("=\"", 0, 2), None);
+    }
+
+    /// A dataset of the model `M` under the root `R`, at *lineage*, that lists *values* for the
+    /// field `f` (none when empty).
+    fn row(lineage: &str, values: &[&str]) -> &'static DatamodelRow {
+        let object = lineage.rsplit('.').next().unwrap_or(lineage);
+        Box::leak(Box::new(DatamodelRow {
+            name: format!("M.{object}"),
+            prefix: "R".to_owned(),
+            model: Some("M".to_owned()),
+            lineage: Some(lineage.to_owned()),
+            docs: None,
+            fields: vec!["f".to_owned()],
+            values: if values.is_empty() {
+                std::collections::BTreeMap::new()
+            } else {
+                std::iter::once((
+                    "f".to_owned(),
+                    values.iter().map(|v| (*v).to_owned()).collect(),
+                ))
+                .collect()
+            },
+            complete: true,
+            citation: None,
+        }))
+    }
+
+    fn model(datasets: Vec<&'static DatamodelRow>) -> Model {
+        Model {
+            name: "M".to_owned(),
+            complete: true,
+            datasets,
+            trees: std::sync::OnceLock::new(),
+            objects: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// The values of a field are the nearest dataset's, from the target up, that lists some:
+    /// a child's own list wins over its root's, whichever row comes first, and a grandchild
+    /// with none reads its parent's. The catalogue has no such pair yet, so the rule is held
+    /// here.
+    #[test]
+    fn the_nearest_ancestor_that_lists_values_gives_them() {
+        fn listed(model: &Model, target: &str) -> Option<(String, Vec<String>)> {
+            listed_values(model, target, "R", "f")
+                .map(|(d, values)| (d.lineage().to_owned(), values.to_vec()))
+        }
+        let root = row("R", &["root"]);
+        let child = row("R.C", &["child"]);
+        let grandchild = row("R.C.G", &[]);
+        let want = Some(("R.C".to_owned(), vec!["child".to_owned()]));
+        for order in [vec![root, child, grandchild], vec![grandchild, child, root]] {
+            let model = model(order);
+            assert_eq!(listed(&model, "C"), want);
+            assert_eq!(listed(&model, "G"), want);
+            assert_eq!(
+                listed(&model, "R"),
+                Some(("R".to_owned(), vec!["root".to_owned()]))
+            );
+        }
+        // A target outside the root reads the root's.
+        assert_eq!(
+            listed(&model(vec![root, child]), "Nope"),
+            Some(("R".to_owned(), vec!["root".to_owned()]))
+        );
     }
 }
