@@ -2430,10 +2430,19 @@ fn tenant_setup(subject: &str, found: &[SetupFinding]) -> Check {
         status,
         format!("{subject}: {}", listed.join("; ")),
     )
-    .fix(format!(
-        "change the tenant setup to name what the tenant holds (opentide explain {})",
-        found[0].code
-    ))
+    .fix(setup_fix(found[0].code))
+}
+
+/// What fixes the `tenant_setup` finding of *code*: a permission of the token for HarfangLab's
+/// (#4217), a change of the tenant setup for the others.
+fn setup_fix(code: &str) -> String {
+    if code == opentide_core::codes::HARFANGLAB_WRITE_UNCONFIRMED {
+        return format!(
+            "give the API token write permission on Sigma rules and YARA files, or confirm it in \
+             the HarfangLab console (opentide explain {code})"
+        );
+    }
+    format!("change the tenant setup to name what the tenant holds (opentide explain {code})")
 }
 
 /// What fixes a tenant `doctor --live` could not reach, by the failure's

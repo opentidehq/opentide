@@ -4430,6 +4430,9 @@ pub mod codes {
             => "A block list names itself: Falco keeps the name as a literal item, which on Sysdig resolves against a tenant list of that name, not this one.";
         // The language server's checks of `policies` against the tenants'
         // snapshots (`opentide sync sysdig`, #3453): the editor's, not validate's.
+        // `doctor --live`'s read of a HarfangLab token's write permission (#4217).
+        HARFANGLAB_WRITE_UNCONFIRMED = "harfanglab_write_unconfirmed"
+            => "`doctor --live` could not confirm the HarfangLab API token may write Sigma rules or YARA files: the endpoint's OPTIONS answer lists no POST action.";
         SYSDIG_POLICY_MISSING = "sysdig_policy_missing"
             => "A desired Sysdig policy id is not on the tenant: deploy's preflight and `doctor --live` read the tenant, the editor a snapshot (`opentide sync sysdig`), which may predate the policy.";
         SYSDIG_POLICY_TYPE_MISMATCH = "sysdig_policy_type_mismatch"

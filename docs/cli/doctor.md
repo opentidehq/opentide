@@ -42,7 +42,7 @@ Every check has a code that keeps its meaning. A check that repeats per platform
 | `analysis_engine` | The analysis engine compiled into opentide loads, and the language-server version it was built from: what `validate`, `validate query`, `lint` and `opentide lsp` run | It does not | | |
 | `credentials` | Per configured tenant of an enabled platform, whether every `$VARIABLE` its setup names is set | | A variable is unset or empty | The platform has no tenant |
 | `connectivity` | With `--live`, each tenant whose credential variables are all set can be reached with them ([Connectivity](#connectivity)) | A tenant with its credentials set refuses them or does not answer | | A tenant without its credentials, a platform with no read-only request, or no `--live` |
-| `tenant_setup` | With `--live`, after a tenant's `connectivity` passed, what its setup names is on the tenant, for a platform that checks it: Sysdig's runtime policies ([Tenant setup](#tenant-setup)). No row for another platform, or a tenant not reached | A policy is missing, of a type no custom rule joins, or Sysdig-managed; or the checks could not read the tenant | A policy is disabled | |
+| `tenant_setup` | With `--live`, after a tenant's `connectivity` passed, what its setup names is on the tenant, for a platform that checks it: Sysdig's runtime policies, and HarfangLab's write permission ([Tenant setup](#tenant-setup)). No row for another platform, or a tenant not reached | A policy is missing, of a type no custom rule joins, or Sysdig-managed; or the checks could not read the tenant | A policy is disabled; a HarfangLab token's write permission is not confirmed | |
 | `proxy` | The proxy opentide's requests go through accepts a connection: the one an `https://` request uses, chosen as every command chooses it ([proxy precedence](../usage/configuration.md#proxy)), else the `http://` one | It does not | | No proxy is set, or `--offline` |
 | `gitlab_resource_group` | Only when the workspace's `.gitlab-ci.yml` is the one `setup ci gitlab` writes (it has `resource_group: opentide-production`, or `opentide-deploy` where the deploy jobs share one group): the production resource group's process mode, read from GitLab ([GitLab resource group](#gitlab-resource-group)) | | `process_mode` is not `oldest_first`; the token is refused; GitLab does not answer | `--offline`, no `OPENTIDE_GITLAB_TOKEN`, no project to read, or the group does not exist yet |
 | `vscode_settings` | `.vscode/extensions.json` recommends the opentide VS Code extension under both its ids (`opentide.opentide-vscode`, `opentidehq.opentide`), and `.vscode/settings.json` maps no object files to opentide's schemas in `yaml.schemas` | | `settings.json` maps objects to opentide's schemas (a YAML extension would report them a second time), `extensions.json` does not recommend the extension or names only one of its ids, or either is not valid JSON | No `.vscode/extensions.json`, or it lists either id under `unwantedRecommendations` |
@@ -114,7 +114,7 @@ The requests go through the tenant's own HTTP client, as a deploy's do: its `ssl
 
 ### Tenant setup
 
-After a tenant's `connectivity` passed, `doctor --live` checks what its setup names against the tenant, reading only, as the `tenant_setup` check (one line per tenant, `subject` `sysdig/eu3`). Only Sysdig has such checks (sysdig-1.1, Tenant setup): from one `GET /api/v2/policies`, each policy of the setup's `[[tenants.setup.policies]]`
+After a tenant's `connectivity` passed, `doctor --live` checks what its setup names against the tenant, reading only, as the `tenant_setup` check (one line per tenant, `subject` `sysdig/eu3`). Sysdig and HarfangLab have such checks. Sysdig's (sysdig-1.1, Tenant setup): from one `GET /api/v2/policies`, each policy of the setup's `[[tenants.setup.policies]]`
 
 | Finding | `status` |
 |---------|----------|
@@ -126,6 +126,10 @@ After a tenant's `connectivity` passed, `doctor --live` checks what its setup na
 
 When the checks cannot read the tenant's policies (an answer that is no list), the line fails with that error's code, and `connectivity` still passes: the tenant was reached. The message names every finding with its code (`sysdig/eu3: sysdig_policy_missing: policy 102 is not on the tenant; …`), and `opentide explain <code>` says how to fix each. With none, the line passes. These are the checks [`deploy`](./deploy.md) makes before it writes a Sysdig rule, so a tenant that passes here is not refused by them there.
 
+HarfangLab's check is the API token's write permission, read without writing: an `OPTIONS` request to the Sigma rules endpoint (`/api/data/threat_intelligence/SigmaRule/`) and one to the YARA files endpoint (`/api/data/threat_intelligence/YaraFile/`). An answer whose `actions` list a `POST` confirms the token may create rules of that kind. An answer without it is the warning `harfanglab_write_unconfirmed`, one for each kind, and never a failure: a tenant may not list its actions, and `deploy` is what finds out (a token that may not write is refused there with HTTP 403). A write is never sent to check, since a write would change the tenant. The sources a tenant setup names are not checked yet.
+
+The token's user needs a HarfangLab role that may, for both Sigma rules and YARA files, read them (`doctor --live`, drift), create and update them (`deploy`) and delete them (a deletion, `deploy --prune`), and read the telemetry for `opentide query`. HarfangLab 6.3's names for those permissions are to be confirmed; a role with read access alone passes `connectivity` and warns at `tenant_setup`.
+
 The sign-in and the request for each platform:
 
 | Platform | Sign-in | Read-only request |
@@ -135,7 +139,7 @@ The sign-in and the request for each platform:
 | `splunk` | None: the token | `GET /services/server/info` |
 | `sentinel_one` | None: the API token | `GET` one STAR rule (`cloud-detection/rules?limit=1`) |
 | `crowdstrike` | OAuth2 token | `GET` one correlation rule id (`limit=1`) |
-| `harfanglab` | None: the API token | `GET` one Sigma rule (`limit=1`) |
+| `harfanglab` | None: the API token | `GET` one Sigma rule, then one YARA file (`limit=1` each); then, for `tenant_setup`, `OPTIONS` on each endpoint |
 | `carbon_black_cloud` | None: the API token | `GET` the organisation's watchlists |
 | `elastic` | None: the API key | `GET` one detection rule from Kibana (`per_page=1`) |
 | `sysdig` | None: the API token | `GET /api/v2/policies`; then, for `tenant_setup`, the same listing once more |

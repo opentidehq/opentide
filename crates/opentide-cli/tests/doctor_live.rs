@@ -1222,3 +1222,58 @@ fn a_real_metadata_server_supplies_the_credentials() {
         wire.seen()
     );
 }
+
+const HARFANGLAB: &str = r#"
+[platform]
+enabled = true
+name = "HarfangLab"
+
+[[tenants]]
+name = "lab"
+strategies = ["PREVIEW"]
+[tenants.setup]
+url = "https://harfanglab.stand-in.invalid"
+api_token = "$STAND_IN_HARFANGLAB_TOKEN"
+"#;
+
+/// #4217: `doctor --live` reads one Sigma rule and one YARA file, then reads each endpoint's
+/// write permission with `OPTIONS`, never a write: an answer that lists no `POST` action is a
+/// warning, one that does passes.
+#[test]
+fn a_harfanglab_token_is_checked_on_both_kinds_and_for_writes() {
+    let token = [("STAND_IN_HARFANGLAB_TOKEN", "stand-in-token-value")];
+    let (_scratch, ws) = workspace();
+    platform(&ws, "harfanglab", HARFANGLAB);
+    let wire = Wire::new(Read::Body(r#"{"results": []}"#));
+    let ran = doctor(&ws, &["--live"], &token, Some(&wire));
+    assert_eq!(ran.code, 0, "{}", ran.document);
+    assert_eq!(ran.status("connectivity", "harfanglab/lab"), "pass");
+    assert_eq!(ran.status("tenant_setup", "harfanglab/lab"), "warn");
+    assert_eq!(
+        ran.message("tenant_setup", "harfanglab/lab"),
+        "harfanglab/lab: harfanglab_write_unconfirmed: the API token's permission to write Sigma \
+         rules is not confirmed: the tenant's OPTIONS answer (HTTP 200) lists no POST action; \
+         harfanglab_write_unconfirmed: the API token's permission to write YARA files is not \
+         confirmed: the tenant's OPTIONS answer (HTTP 200) lists no POST action"
+    );
+    assert_eq!(
+        ran.check("tenant_setup", "harfanglab/lab")["fix"],
+        "give the API token write permission on Sigma rules and YARA files, or confirm it in the \
+         HarfangLab console (opentide explain harfanglab_write_unconfirmed)"
+    );
+    assert_eq!(
+        wire.seen(),
+        [
+            "GET harfanglab.stand-in.invalid/api/data/threat_intelligence/SigmaRule/",
+            "GET harfanglab.stand-in.invalid/api/data/threat_intelligence/YaraFile/",
+            "OPTIONS harfanglab.stand-in.invalid/api/data/threat_intelligence/SigmaRule/",
+            "OPTIONS harfanglab.stand-in.invalid/api/data/threat_intelligence/YaraFile/",
+        ],
+        "two reads, then two OPTIONS; nothing written"
+    );
+
+    let wire = Wire::new(Read::Body(r#"{"results": [], "actions": {"POST": {}}}"#));
+    let ran = doctor(&ws, &["--live"], &token, Some(&wire));
+    assert_eq!(ran.code, 0, "{}", ran.document);
+    assert_eq!(ran.status("tenant_setup", "harfanglab/lab"), "pass");
+}

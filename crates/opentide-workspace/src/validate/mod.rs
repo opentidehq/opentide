@@ -3972,6 +3972,9 @@ mod tests {
         // check reads a tenant.
         ("sysdig_policy_managed", "deploy and editor"),
         ("sysdig_policy_disabled", "deploy and editor"),
+        // doctor --live's read of a HarfangLab token's write permission (#4217): no workspace
+        // check reads a tenant.
+        ("harfanglab_write_unconfirmed", "doctor"),
         ("harfanglab_rule_kind", "schema_validation"),
         ("harfanglab_yara_form", "schema_validation"),
         ("harfanglab_yara_section_header", "schema_validation"),

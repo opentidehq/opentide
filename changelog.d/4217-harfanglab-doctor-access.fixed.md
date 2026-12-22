@@ -1,0 +1,3 @@
+- **HarfangLab: `opentide doctor --live` checks YARA access and write permission** ([#4217](https://github.com/opentidehq/opentide/issues/4217)). It read one Sigma rule only, so a token that could not read YARA files, or could not write at all, passed.
+  - `connectivity` reads one Sigma rule and one YARA file, and fails naming the read the tenant refused
+  - `tenant_setup` reads each endpoint's write permission with `OPTIONS`, never a write; a permission the answer does not confirm is the warning `harfanglab_write_unconfirmed`
