@@ -886,6 +886,12 @@ mod tests {
             ("&x \"a\" # c", "&x \"a\""),
             ("&x !!str 'a' # c", "&x !!str 'a'"),
             ("'a\n  b'  # c", "'a\n  b'"),
+            // A quote that ends the text, and an escape or a doubled quote at each place.
+            ("'a'", "'a'"),
+            ("\"\\\"b\" # c", "\"\\\"b\""),
+            ("\"abc\\\"b\" # c", "\"abc\\\"b\""),
+            ("'''b' # c", "'''b'"),
+            ("'abc''b' # c", "'abc''b'"),
         ];
         for (text, scalar) in cases {
             assert_eq!(
@@ -897,6 +903,10 @@ mod tests {
         // A plain scalar, or a quote that never closes, keeps the end given.
         assert_eq!(scalar_end("plain # c", 0, 5), 5);
         assert_eq!(scalar_end("'open", 0, 5), 5);
+        assert_eq!(scalar_end("\"open\\", 0, 6), 6);
+        // Nothing to read: a start at the end given, or past the text.
+        assert_eq!(scalar_end("'a'", 0, 0), 0);
+        assert_eq!(scalar_end("'a'", 3, 9), 9);
         // Byte offsets: `é` and `ü` are two bytes each.
         let text = "é: 'ü' # c";
         assert_eq!(text.get(4..scalar_end(text, 4, text.len())).unwrap(), "'ü'");

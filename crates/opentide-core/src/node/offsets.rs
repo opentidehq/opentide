@@ -32,11 +32,12 @@ pub fn value_start(source: &str, start: usize, end: usize) -> usize {
     ))]
     while at < stop && (bytes[at] == b'!' || bytes[at] == b'&') {
         proof_decl! { let ghost from = at; }
-        at += 1;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 stop <= bytes@.len(),
-                start <= from < at <= stop,
+                start <= from <= at <= stop,
+                from < stop,
+                bytes@[from as int] == b'!' || bytes@[from as int] == b'&',
             decreases stop - at,
         ))]
         while at < stop && !matches!(bytes[at], b' ' | b'\t' | b'\r' | b'\n') {
@@ -97,17 +98,14 @@ pub fn scalar_end(source: &str, start: usize, end: usize) -> usize {
             n == bytes@.len(),
             bytes@ == encode_utf8(t),
             n == opentide_spec::utf8_len(t),
-            start <= at < i,
+            start <= at < i <= n + 1,
             quote == 34 || quote == 39,
-        decreases n - i,
+        decreases n + 1 - i,
     ))]
     while i < n {
         if quote == b'"' && bytes[i] == b'\\' {
             // An escape: the next byte is not the closing quote.
-            if i + 1 >= n {
-                return end;
-            }
-            i += 2;
+            i = i.saturating_add(2);
         } else if bytes[i] == quote {
             if quote == b'\'' && i + 1 < n && bytes[i + 1] == b'\'' {
                 // `''`: a quote inside single quotes.
