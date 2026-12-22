@@ -992,6 +992,23 @@ mod tests {
     }
 
     #[test]
+    fn a_misspelt_modifier_is_suggested_by_its_closest_name() {
+        let spec = Spec::cached();
+        assert_eq!(
+            spec.suggest_modifier("contans").map(|m| m.name.as_str()),
+            Some("contains")
+        );
+        assert_eq!(
+            spec.suggest_modifier("endwith").map(|m| m.name.as_str()),
+            Some("endswith")
+        );
+        assert_eq!(
+            spec.suggest_modifier("zzzzzzzzzz").map(|m| m.name.as_str()),
+            None
+        );
+    }
+
+    #[test]
     fn modifiers_know_their_prerequisites() {
         let spec = Spec::cached();
         let re = spec.modifier("re").unwrap();
