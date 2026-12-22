@@ -159,6 +159,8 @@ struct Run {
     console: Console,
     api: MockServer,
     platform: SentinelOne,
+    /// The tenant's scope lines: a site's (the default) or the account's.
+    scope: String,
 }
 
 impl Run {
@@ -177,13 +179,23 @@ impl Run {
             console,
             api,
             platform: SentinelOne::default(),
+            scope: format!("account_id = 4242\nsite_id = {SITE}\n"),
+        }
+    }
+
+    /// A run whose tenant is scoped to the account (no `site_id`).
+    fn account_scoped() -> Self {
+        Self {
+            scope: "account_id = 4242\n".to_owned(),
+            ..Self::new()
         }
     }
 
     fn with_tenant<T>(&self, body: impl FnOnce(TenantContext<'_>) -> T) -> T {
         let setup: opentide_core::json::Object = toml::from_str(&format!(
-            "url = \"{}\"\napi_token = \"$S1_TOKEN\"\naccount_id = 4242\nsite_id = {SITE}\n",
-            self.api.uri()
+            "url = \"{}\"\napi_token = \"$S1_TOKEN\"\n{}",
+            self.api.uri(),
+            self.scope
         ))
         .unwrap();
         let env = Environment::from_pairs([("S1_TOKEN", TOKEN)]);
@@ -583,4 +595,37 @@ fn a_gone_displaced_copy_leaves_the_runs_listing() {
         &Retired::Gone,
         true,
     );
+}
+
+/// An account-scoped tenant: a copy of the account (`siteId` null) that
+/// carries the marker is deleted; one a site of the account holds is outside
+/// the scope, and left with nothing deleted.
+#[test]
+fn an_account_scoped_tenant_retires_only_the_accounts_copy() {
+    let marker = format!("Finds X.\nopentide: {UUID}");
+    let run = Run::account_scoped();
+    run.console.state().rules.insert(
+        HELD.to_owned(),
+        json!({"id": HELD, "siteId": null, "accountId": "4242", "description": marker}),
+    );
+    assert_eq!(
+        run.retire(&StagedDelete::new(HELD, UUID)).unwrap(),
+        Retired::Deleted
+    );
+    assert!(!run.console.holds(HELD));
+
+    let run = Run::account_scoped();
+    run.console.state().rules.insert(
+        HELD.to_owned(),
+        json!({"id": HELD, "siteId": SITE, "accountId": "4242", "description": marker}),
+    );
+    let Retired::Left(reason) = run.retire(&StagedDelete::new(HELD, UUID)).unwrap() else {
+        panic!("a site's copy was not left");
+    };
+    assert_eq!(
+        reason,
+        format!("SentinelOne rule {HELD} is not in the tenant's scope 4242")
+    );
+    assert!(run.console.holds(HELD));
+    assert_eq!(run.calls(), strings(&[&read(HELD)]));
 }

@@ -3,4 +3,4 @@
   - `staging_retire_failed`: a delete the tenant refused, or a record that could not be read; the entry is kept for the next run, exit `1`
   - `staging_tip_unread`: the checkout is not the default-branch tip, or has uncommitted changes to the shards, configuration or rules; nothing is read or deleted
   - `change_merged`, `change_open`: the GitHub Actions event or `--change-states` says a `--closed-unmerged` change merged or is open; nothing is read or deleted
-  - Only Bitdefender GravityZone makes the ownership check for now: the other platforms' entries are kept and logged as left (`ownership check not available`)
+  - Bitdefender GravityZone, SentinelOne, CrowdStrike Falcon and Google Security Operations make the ownership check for now: the other platforms' entries are kept and logged as left (`ownership check not available`)
