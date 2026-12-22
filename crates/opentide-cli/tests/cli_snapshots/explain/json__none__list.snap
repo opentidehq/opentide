@@ -3009,13 +3009,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "746 diagnostic codes",
+  "message": "749 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 746
+    "codes": 749
   }
 }
 
