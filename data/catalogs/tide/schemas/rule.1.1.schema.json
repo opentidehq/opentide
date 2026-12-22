@@ -4739,8 +4739,8 @@
         },
         "logsource": {
           "$ref": "#/$defs/HarfangLabSigmaLogSource",
-          "description": "Sigma logsource: category and product.",
-          "markdownDescription": "Sigma logsource: `category` and `product`."
+          "description": "Sigma logsource: product, and category, service, or both.",
+          "markdownDescription": "Sigma logsource: `product`, and `category`, `service`, or both."
         },
         "selections": {
           "description": "Named selections.",
@@ -4761,18 +4761,28 @@
       "additionalProperties": false,
       "properties": {
         "category": {
-          "description": "Sigma logsource category (process_creation).",
-          "markdownDescription": "Sigma logsource category (`process_creation`).",
-          "type": "string"
+          "description": "Sigma logsource category (process_creation). Required unless service is set.",
+          "markdownDescription": "Sigma logsource category (`process_creation`). Required unless `service` is set.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "product": {
           "description": "Sigma logsource product (windows).",
           "markdownDescription": "Sigma logsource product (`windows`).",
           "type": "string"
+        },
+        "service": {
+          "description": "Sigma logsource service: a Windows event log channel (security, system). Not empty.",
+          "markdownDescription": "Sigma logsource service: a Windows event log channel (`security`, `system`). Not empty.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "category",
         "product"
       ],
       "type": "object"
@@ -4803,7 +4813,8 @@
         },
         "value": {
           "$ref": "#/$defs/SelectionValue",
-          "description": "Match value. A list is a Sigma list."
+          "description": "Match value: a string, a number, a boolean, null, or a Sigma list of strings, numbers and null. An unquoted number is sent as a number (3.10 as 3.1): quote a number whose spelling matters.",
+          "markdownDescription": "Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers\nand `null`. An unquoted number is sent as a number (`3.10` as `3.1`): quote a number\nwhose spelling matters."
         }
       },
       "required": [
@@ -5610,6 +5621,23 @@
       "description": "A savedsearches.conf value in a Splunk block's advanced table: str | int | float | bool, or null. Splunk stores every value as text, so a list or a table has no meaning there.",
       "markdownDescription": "A `savedsearches.conf` value in a Splunk block's `advanced` table:\n`str | int | float | bool`, or `null`. Splunk stores every value as text,\nso a list or a table has no meaning there."
     },
+    "SelectionItem": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "format": "int64",
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "SelectionValue": {
       "anyOf": [
         {
@@ -5617,7 +5645,7 @@
         },
         {
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/SelectionItem"
           },
           "type": "array"
         },
@@ -5630,10 +5658,13 @@
         },
         {
           "type": "number"
+        },
+        {
+          "type": "null"
         }
       ],
-      "description": "A selection's match value: str | list[str] | bool | int | float.",
-      "markdownDescription": "A selection's match value: `str | list[str] | bool | int | float`."
+      "description": "A selection's match value: str | list[str | int | float | null] | bool | int | float | null.",
+      "markdownDescription": "A selection's match value: `str | list[str | int | float | null] | bool | int | float | null`."
     },
     "SentinelAlert": {
       "additionalProperties": false,

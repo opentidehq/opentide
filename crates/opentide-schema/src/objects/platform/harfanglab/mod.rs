@@ -8,6 +8,7 @@
 //! | the block's shape (before the fields) | [`yara::block_codes`], the named check `harfanglab_rule_shape` |
 //! | a decomposed YARA rule is complete (after) | `decomposed_form`, the model's `after` |
 //! | the YARA rule name deploy derives from the rule's `name` (after) | [`rule_name`], the rule model's `after` |
+//! | a Sigma log source sets `category`, `service`, or both, and no empty `service` (after) | [`logsource_problem`], the log source model's `after` |
 //! | the Sigma rule name deploy sends is at most [`MAX_SIGMA_NAME`] characters (after) | [`sigma_name`], the rule model's `after` |
 //!
 //! A `sigma` block's `condition`, modifiers, fields and log source are not checked here: the
@@ -36,16 +37,132 @@ use crate::tree::Node;
 #[serde(deny_unknown_fields)]
 #[garde(context(Pins))]
 #[garde(allow_unvalidated)]
+#[garde(custom(garde_logsource))]
 #[schemars(rename = "HarfangLabSigmaLogSource", description = "")]
-#[from_node(model = "HarfangLabSigmaLogSource")]
+#[from_node(model = "HarfangLabSigmaLogSource", after = "logsource")]
 pub struct HarfangLabSigmaLogSource {
-    /// Sigma logsource category (`process_creation`).
-    pub category: String,
+    /// Sigma logsource category (`process_creation`). Required unless `service` is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
     /// Sigma logsource product (`windows`).
     pub product: String,
+    /// Sigma logsource service: a Windows event log channel (`security`, `system`). Not empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
 }
 
-/// A selection's match value: `str | list[str] | bool | int | float`.
+/// The code of an empty selection `group` or `logsource.service` (harfanglab-1.0 1.14).
+pub const SIGMA_EMPTY: &str = "harfanglab_sigma_empty";
+
+/// What is wrong with a Sigma log source, `None` when nothing is: it names a `category`, a
+/// `service`, or both (harfanglab-1.0 1.14, #4205), and a `service` is not the empty string
+/// ([`SIGMA_EMPTY`]). Which services HarfangLab knows is the Sigma dialect's warning, not this.
+#[must_use]
+pub fn logsource_problem(value: &HarfangLabSigmaLogSource) -> Option<String> {
+    if value.service.as_deref() == Some("") {
+        return Some(format!(
+            "HarfangLabSigmaLogSource validation failed with code(s): {SIGMA_EMPTY} \
+             (logsource.service is empty: name the Windows event log, or remove the key)"
+        ));
+    }
+    if value.category.is_none() && value.service.is_none() {
+        return Some("a Sigma logsource sets category, service, or both".to_owned());
+    }
+    None
+}
+
+/// After the fields: [`logsource_problem`].
+fn logsource(value: &HarfangLabSigmaLogSource, node: Node<'_>, cx: &mut Context) -> bool {
+    match logsource_problem(value) {
+        Some(message) => {
+            Violation::value_error(message).report(node, cx);
+            false
+        }
+        None => true,
+    }
+}
+
+/// garde: [`logsource_problem`] on a value built in memory.
+fn garde_logsource(value: &HarfangLabSigmaLogSource, _pins: &Pins) -> garde::Result {
+    match logsource_problem(value) {
+        Some(message) => Err(garde::Error::new(message)),
+        None => Ok(()),
+    }
+}
+
+/// YAML `null`: in Sigma, a field that is empty or absent (#4220). It reads only `null` and
+/// writes `null`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Null;
+
+impl Serialize for Null {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_unit()
+    }
+}
+
+impl<'de> Deserialize<'de> for Null {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        <()>::deserialize(deserializer).map(|()| Self)
+    }
+}
+
+impl JsonSchema for Null {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Null".into()
+    }
+
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({"type": "null"})
+    }
+}
+
+impl FromNode for Null {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+        if matches!(node.value(), crate::tree::Value::Null) {
+            return Some(Self);
+        }
+        cx.error(
+            crate::error::ErrorKind::InvalidType(crate::error::ExpectedType::Variant),
+            "expected null",
+            node,
+        );
+        None
+    }
+
+    fn shape() -> crate::from_node::Shape {
+        crate::from_node::Shape::Null
+    }
+}
+
+/// An item of a selection's Sigma list: `str | int | float | null` (#4220).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, FromNode)]
+#[serde(untagged)]
+#[from_node(union)]
+#[schemars(description = "")]
+pub enum SelectionItem {
+    /// A string.
+    #[schemars(description = "")]
+    Text(String),
+    /// An integer.
+    #[schemars(description = "")]
+    Int(i64),
+    /// A number.
+    #[schemars(
+        description = "",
+        schema_with = "crate::objects::platform::number_schema"
+    )]
+    Float(f64),
+    /// `null`: the field is empty or absent.
+    #[schemars(description = "")]
+    Null(Null),
+}
+
+/// A selection's match value: `str | list[str | int | float | null] | bool | int | float | null`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, FromNode)]
 #[serde(untagged)]
 #[from_node(union)]
@@ -53,9 +170,9 @@ pub enum SelectionValue {
     /// A string.
     #[schemars(description = "")]
     Text(String),
-    /// A Sigma list.
+    /// A Sigma list: an OR of its items, or an AND with the `all` modifier.
     #[schemars(description = "")]
-    List(Vec<String>),
+    List(Vec<SelectionItem>),
     /// A boolean.
     #[schemars(description = "")]
     Bool(bool),
@@ -68,6 +185,9 @@ pub enum SelectionValue {
         schema_with = "crate::objects::platform::number_schema"
     )]
     Float(f64),
+    /// `null`: the field is empty or absent.
+    #[schemars(description = "")]
+    Null(Null),
 }
 
 /// A named selection (`HarfangLabSigmaSelection`).
@@ -82,7 +202,9 @@ pub struct HarfangLabSigmaSelection {
     pub name: String,
     /// Event field (`Image`, `CommandLine`).
     pub field: String,
-    /// Match value. A list is a Sigma list.
+    /// Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers
+    /// and `null`. An unquoted number is sent as a number (`3.10` as `3.1`): quote a number
+    /// whose spelling matters.
     pub value: SelectionValue,
     /// Sigma modifiers (`contains`, `endswith`). Empty when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,7 +219,7 @@ pub struct HarfangLabSigmaSelection {
 #[schemars(rename = "HarfangLabSigma", description = "")]
 #[from_node(model = "HarfangLabSigma")]
 pub struct HarfangLabSigma {
-    /// Sigma logsource: `category` and `product`.
+    /// Sigma logsource: `product`, and `category`, `service`, or both.
     pub logsource: HarfangLabSigmaLogSource,
     /// Named selections.
     pub selections: Vec<HarfangLabSigmaSelection>,

@@ -55,7 +55,7 @@ plain! {
     schema::objects::platform::google_secops::RunFrequency => hint::STR,
     schema::objects::platform::google_secops::Severity => hint::STR,
     schema::objects::platform::graylog::StringOrList => type_hint_union!(hint::STR, hint::STRS),
-    schema::objects::platform::harfanglab::SelectionValue => type_hint_union!(hint::STR, hint::STRS, hint::BOOL, hint::INT, hint::FLOAT),
+    schema::objects::platform::harfanglab::SelectionValue => type_hint_union!(hint::STR, hint::SELECTION_ITEMS, hint::BOOL, hint::INT, hint::FLOAT, hint::NONE),
     schema::objects::platform::microsoft_defender::DefenderGrouping => hint::STR,
     schema::objects::platform::microsoft_defender::DefenderIsolationType => hint::STR,
     schema::objects::platform::sentinel::SentinelTechnique => hint::STR,
@@ -1318,8 +1318,9 @@ py_model! {
     schema_alias = ;
     rule = ;
     fields {
-        category: String = "Sigma logsource category (`process_creation`).",
+        category: Option<String> = "Sigma logsource category (`process_creation`). Required unless `service` is set.",
         product: String = "Sigma logsource product (`windows`).",
+        service: Option<String> = "Sigma logsource service: a Windows event log channel (`security`, `system`). Not empty.",
     }
 }
 
@@ -1331,7 +1332,7 @@ py_model! {
     fields {
         name: String = "Selection name used by `condition`.",
         field: String = "Event field (`Image`, `CommandLine`).",
-        value: schema::objects::platform::harfanglab::SelectionValue = "Match value. A list is a Sigma list.",
+        value: schema::objects::platform::harfanglab::SelectionValue = "Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers\nand `null`. An unquoted number is sent as a number (`3.10` as `3.1`): quote a number\nwhose spelling matters.",
         modifiers: Option<Vec<String>> = "Sigma modifiers (`contains`, `endswith`). Empty when omitted.",
     }
 }
@@ -1342,7 +1343,7 @@ py_model! {
     schema_alias = ;
     rule = ;
     fields {
-        logsource: schema::objects::platform::harfanglab::HarfangLabSigmaLogSource = "Sigma logsource: `category` and `product`.",
+        logsource: schema::objects::platform::harfanglab::HarfangLabSigmaLogSource = "Sigma logsource: `product`, and `category`, `service`, or both.",
         selections: Vec<schema::objects::platform::harfanglab::HarfangLabSigmaSelection> = "Named selections.",
         condition: String = "Sigma condition expression (`selection`, `selection1 and selection2`).",
         false_positives: Option<Vec<String>> = "Sigma false-positive notes.",
