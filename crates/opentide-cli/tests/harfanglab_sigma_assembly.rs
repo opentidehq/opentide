@@ -193,6 +193,7 @@ fn rules() -> Vec<(&'static str, String)> {
             ),
         ),
     ];
+    rules.extend(value_rules());
     rules.extend(logsource_rules(plain, desc));
     rules
 }
@@ -241,6 +242,23 @@ fn logsource_rules(plain: &str, desc: &str) -> Vec<(&'static str, String)> {
             ),
         ),
     ]
+}
+
+/// #4220: `null`, however the file spells it, and lists of strings, numbers and `null`.
+fn value_rules() -> Vec<(&'static str, String)> {
+    let desc = "description: A rule.\n";
+    vec![(
+        "null values and number lists",
+        rule(
+            "",
+            desc,
+            &sigma(
+                "        - name: s\n          field: Image\n          value: null\n        - name: s\n          field: CommandLine\n          value: ~\n        - name: s\n          field: User\n          value:\n        - name: t\n          field: EventID\n          value: [4624, 4625, 1.5, null, x, '7', ~]\n        - name: t\n          field: LogonType\n          value:\n            - 3\n            - Null\n            - -10\n",
+                "s and t",
+                "",
+            ),
+        ),
+    )]
 }
 
 /// #4346: rules whose references and metadata take other YAML forms (a flow mapping, an alias):
@@ -310,6 +328,18 @@ fn the_analysed_document_is_the_one_deploy_sends() {
         // equal keys, and the analysed document keeps both so the engine can report it.
         let deployed = without_status(&deployed(&text));
         let analysed = analysed(&text);
+        if name == "null values and number lists" {
+            // Deploy writes `null` and the numbers as they are, and a numeric string quoted.
+            assert!(
+                deployed.contains(
+                    "    s:\n        Image: null\n        CommandLine: null\n        User: null\n    \
+                     t:\n        EventID:\n            - 4624\n            - 4625\n            - 1.5\n            \
+                     - null\n            - x\n            - \"7\"\n            - null\n        LogonType:\n            \
+                     - 3\n            - null\n            - -10\n"
+                ),
+                "{deployed}"
+            );
+        }
         if name == "a repeated field" {
             assert_eq!(
                 analysed,
