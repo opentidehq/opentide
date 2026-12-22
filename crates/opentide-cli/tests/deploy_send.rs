@@ -11804,6 +11804,76 @@ fn sysdig_a_renamed_rule_is_replaced_and_a_partial_replacement_finished() {
     );
 }
 
+/// Row 3c through `opentide deploy` (#4232): a pull request's run cannot
+/// persist state, and `lab` names no strategies, so it accepts `RELEASE`. The
+/// block renamed its rule, so the run creates the new rule 43 and adds it to
+/// the rule's policy, as any replacement does. It does not retire rule 42,
+/// which the shard binds: 42 stays in its policy, is not deleted, and nothing
+/// records 43 as replacing it. The row warns `deployment_state_shard_kept`;
+/// the production run that commits the shard finishes the rename.
+#[test]
+fn sysdig_a_pull_request_rename_keeps_the_rule_the_shard_binds() {
+    use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
+    use opentide_cli::redact::Redactor;
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000307";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let env = Env::from_pairs([
+        ("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned()),
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+    ]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("sysdig".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    };
+    let captured = Buffer::default();
+    let sink: Sink = Arc::new(Mutex::new(captured.clone()));
+    let layer = LogLayer::new(
+        Config {
+            debug: false,
+            quiet: false,
+            json_lines: true,
+        },
+        sink,
+        Redactor::new(Vec::new(), Vec::new()),
+        || "12:00:00".to_owned(),
+    );
+    let (sent, err) = tracing::subscriber::with_default(subscriber(layer), || {
+        deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0)
+    });
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let kept: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("deployment_state_shard_kept"))
+        .collect();
+    assert_eq!(kept.len(), 1, "{log}");
+    assert!(kept[0].contains("keeps rule 42"), "{log}");
+    assert_eq!(
+        sent.result.warnings,
+        ["Some rules reported deployment warnings"]
+    );
+    // Both rules run: the new one joined policy 102, the old one is still in
+    // it, and nothing was deleted.
+    assert_eq!(stand.rules(), ["42", "43"]);
+    assert_eq!(stand.holding("Recorded rule"), ["102"]);
+    assert_eq!(stand.holding("Old rule"), ["102"]);
+    let shard = shard_of(ws.path(), uuid);
+    assert!(!shard.contains("replaces"), "{shard}");
+}
+
 /// #3509: a real run reads the rule as the tenant is sent it, its
 /// `[[modifiers]]` applied, as the dry run does: `lab`'s modifier renames the
 /// rule bound under its file's name, so the run replaces it.

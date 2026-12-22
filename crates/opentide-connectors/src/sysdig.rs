@@ -540,6 +540,10 @@ pub struct Client<'a> {
     /// its rule's marker ([`DeployRequest::bound_elsewhere`]); `None` for one
     /// that does not, whose tuning is not looked for by name.
     elsewhere: Option<BTreeSet<String>>,
+    /// Row 3c ([`DeployRequest::keep_bound`]): the rule deployment state binds
+    /// stays as it is, so a rename does not retire it; the warning's code.
+    /// `None` otherwise.
+    kept: Option<&'static str>,
 }
 
 impl std::fmt::Debug for Client<'_> {
@@ -564,7 +568,16 @@ impl<'a> Client<'a> {
             unanswered: Arc::default(),
             raw_refusals: false,
             elsewhere: None,
+            kept: None,
         }
+    }
+
+    /// The same client for a run that keeps the rule deployment state binds
+    /// (row 3c, the request's [`DeployRequest::keep_bound`]).
+    #[must_use]
+    fn keeping(mut self) -> Self {
+        self.kept = Some(SHARD_KEPT);
+        self
     }
 
     /// The same client for a request that names its rule's marker: *bound*
@@ -2009,14 +2022,18 @@ async fn replace(
         .iter()
         .map(|(id, name)| format!("add the new rule to policy '{name}' ({id})"))
         .collect();
-    todo.extend(retire_steps(&old));
+    if client.kept.is_none() {
+        todo.extend(retire_steps(&old));
+    }
     let mut steps = Steps::new(todo);
     let new_id = create_rule_id(client, rule).await?;
     // Recorded at once, in no policy, the old rule pending: a step that
     // fails leaves a binding the next deploy finishes from.
     outcome.state = IdChange::Record(new_id);
     outcome.binding = Some(binding(rule, BTreeSet::new()));
-    outcome.replaces = Some(old.clone());
+    // Row 3c: the old rule stays bound where it is, so the new one replaces
+    // nothing.
+    outcome.replaces = client.kept.is_none().then(|| old.clone());
     let switched = Switch {
         name: &rule.name,
         targets: &targets,
@@ -2047,7 +2064,12 @@ async fn finish(
     };
     // The preflight again (sysdig-1.1, Replacement): a desired policy that
     // became Sysdig-managed or of another type is refused before any write.
-    let pending = Steps::new(retire_steps(&old));
+    let retiring = if client.kept.is_none() {
+        retire_steps(&old)
+    } else {
+        Vec::new()
+    };
+    let pending = Steps::new(retiring.clone());
     let targets = async {
         let wanted = policy_refs(joins(rule))?;
         check_policies(client, rule, &wanted, outcome).await?;
@@ -2059,7 +2081,7 @@ async fn finish(
         .iter()
         .map(|(id, policy)| format!("add '{name}' to policy '{policy}' ({id})"))
         .collect();
-    todo.extend(retire_steps(&old));
+    todo.extend(retiring);
     let mut steps = Steps::new(todo);
     let recorded = rule
         .recorded
@@ -2114,6 +2136,21 @@ impl Switch<'_> {
             steps.next();
             self.held.insert(*id);
             outcome.binding = Some(binding_named(self.name, rule, self.held.clone()));
+        }
+        // Row 3c: a run that cannot persist state keeps the rule deployment
+        // state binds on a tenant that accepts RELEASE; production retires it.
+        if let Some(event) = client.kept {
+            outcome.warnings.push(Warning {
+                event,
+                detail: format!(
+                    "the rule is renamed to '{}', and this run cannot persist state, so it \
+                     keeps rule {} ('{}'), which deployment state binds: the rule '{}' was \
+                     created beside it, and the production run retires the old one after merge",
+                    self.name, self.old.id, self.old.name, self.name
+                ),
+            });
+            outcome.replaces = None;
+            return Ok(());
         }
         // Every join has landed and been read back: the old rule may leave
         // its policies now, and never before.
@@ -2776,6 +2813,9 @@ impl Deployer for Sysdig {
             if marked {
                 client = client.marked(&request.bound_elsewhere);
             }
+            if request.keep_bound.is_some() {
+                client = client.keeping();
+            }
             let mut body: Option<Json> = serde_json::from_slice(&request.body).ok();
             let delete = request.operation == Operation::Delete;
             let (name, tuning) = match &request.recorded {
@@ -3124,6 +3164,10 @@ pub const POLICY_UNRECORDED: &str = "sysdig_policy_unrecorded";
 /// A rule to run that names no runtime policy, the block's or the tenant's
 /// (sysdig-1.1, Policy resolution): refused before any write.
 pub const POLICY_REQUIRED: &str = "sysdig_policy_required";
+
+/// The warning of a rename that kept the rule deployment state binds (row 3c,
+/// [`DeployRequest::keep_bound`]).
+const SHARD_KEPT: &str = "deployment_state_shard_kept";
 
 /// The warning of a recorded rule the tenant lost, created again.
 pub const RULE_RECREATED: &str = "sysdig_rule_recreated";
@@ -3725,6 +3769,13 @@ impl Platform for Sysdig {
 
     fn kind_auditor(&self) -> Option<&dyn crate::connector::KindAuditor> {
         Some(self)
+    }
+
+    /// A rule with no recorded id is looked up by its `opentide_uuid:<uuid>`
+    /// tag, listed by its name, before a create (sysdig-1.1, Pull-request
+    /// staging).
+    fn adopts_by_marker(&self) -> bool {
+        true
     }
 }
 

@@ -1370,3 +1370,80 @@ fn sysdig_a_tenant_failure_while_finishing_stops_the_tenant() {
     );
     assert_eq!(stand.rules(), [42, 43]);
 }
+
+/// Row 3c: a run that cannot persist state, on a tenant that accepts
+/// RELEASE, keeps the rule deployment state binds. A rename creates the new
+/// rule and joins its policies, records it replacing nothing, and leaves the
+/// old rule where it is (in its policies, not deleted), warning
+/// `deployment_state_shard_kept`. A pending replacement is not finished
+/// either.
+#[test]
+fn sysdig_a_rename_that_must_keep_the_bound_rule_retires_nothing() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    let kept = opentide_connectors::connector::DeployWarning::new(
+        "deployment_state_shard_kept",
+        "this run cannot persist state: the bound rule is kept",
+    );
+    let stand = Stand::new(&[OLD], &[OLD]);
+    stand.hold(42, OLD, false);
+    let request = DeployRequest::new(
+        "42",
+        Operation::Update,
+        serde_json::to_vec(&body(NEW, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["7".to_owned()]))
+    .keeping_bound(kept.clone());
+    let (done, sent) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    let done = done.unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some("43"));
+    let notes: Vec<&str> = done
+        .warnings
+        .iter()
+        .filter(|w| w.code == "deployment_state_shard_kept")
+        .map(|w| w.message.as_str())
+        .collect();
+    assert_eq!(notes.len(), 1, "{:?}", done.warnings);
+    assert!(
+        notes[0].contains(&format!("keeps rule 42 ('{OLD}')")),
+        "{notes:?}"
+    );
+    let binding = done.sysdig().unwrap();
+    assert_eq!(binding.id, "43");
+    assert_eq!(binding.recorded.replaces, None);
+    // Both rules on the tenant; the old one still in its policies.
+    assert_eq!(stand.rules(), [42, 43]);
+    assert_eq!(stand.names(7), json!([OLD, NEW]));
+    assert_eq!(stand.names(9), json!([OLD]));
+    assert!(
+        !sent.iter().any(|line| line.starts_with("DELETE")),
+        "{sent:?}"
+    );
+
+    // A pending replacement in the bound rule's binding is left pending on
+    // the tenant: the old rule is neither left nor deleted.
+    let stand = Stand::new(&[OLD, NEW], &[OLD]);
+    stand.hold(42, OLD, false).hold(43, NEW, false);
+    let request = DeployRequest::new(
+        "43",
+        Operation::Update,
+        serde_json::to_vec(&body(NEW, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["7".to_owned()]))
+    .with_recorded(Some(pending(&[7])))
+    .keeping_bound(kept);
+    let (done, sent) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    let done = done.unwrap();
+    let codes: Vec<&str> = done.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert!(codes.contains(&"deployment_state_shard_kept"), "{codes:?}");
+    assert_eq!(stand.rules(), [42, 43]);
+    assert_eq!(stand.names(9), json!([OLD]));
+    assert!(
+        !sent.iter().any(|line| line.starts_with("DELETE")),
+        "{sent:?}"
+    );
+}
