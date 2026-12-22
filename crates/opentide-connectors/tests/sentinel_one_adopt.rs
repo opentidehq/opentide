@@ -56,6 +56,8 @@ struct State {
     list_status: Option<u16>,
     /// A listing answered 200 with a body that is not a list of rules.
     list_garbage: bool,
+    /// The `pagination.totalItems` the listing gives, when it gives one.
+    list_total: Option<u64>,
 }
 
 #[derive(Clone, Default)]
@@ -119,7 +121,11 @@ impl Respond for Console {
                 }
                 assert_eq!(query, format!("siteIds={SITE}&isLegacy=false&limit=100"));
                 let items: Vec<Value> = state.rules.values().cloned().collect();
-                ok(&json!({"data": items, "errors": [], "pagination": {"nextCursor": null}}))
+                let mut pagination = json!({"nextCursor": null});
+                if let Some(total) = state.list_total {
+                    pagination["totalItems"] = json!(total);
+                }
+                ok(&json!({"data": items, "errors": [], "pagination": pagination}))
             }
             ("POST", "") => {
                 state.calls.push("POST".to_owned());
@@ -406,23 +412,27 @@ fn a_disable_or_delete_that_finds_none_is_the_missing_id() {
     }
 }
 
+/// An adoption whose rule id is not a UUID names no marker: it fails the
+/// lookup and writes nothing, never a create.
 #[test]
-fn an_adoption_that_is_not_a_uuid_is_not_looked_up() {
+fn an_adoption_that_is_not_a_uuid_fails_the_lookup() {
     let run = Run::new();
     run.console.hold(HELD, UUID);
-    let created = run
-        .send(&adopting("not-a-uuid", Operation::Create))
-        .unwrap();
-    assert_eq!(created.remote_id.as_deref(), Some(CREATED));
-    let error = run
-        .send(&adopting("not-a-uuid", Operation::Delete))
-        .unwrap_err();
-    assert_eq!(error.failure.code, "external_id_missing");
-    assert_eq!(calls(&run), strings(&["POST"]));
+    for operation in [Operation::Create, Operation::Delete] {
+        let error = run.send(&adopting("not-a-uuid", operation)).unwrap_err();
+        assert_eq!(error.scope, DeployScope::Rule);
+        assert_eq!(error.failure.code, sentinel_one::RULE_LOOKUP_FAILED);
+        assert_eq!(
+            error.failure.message,
+            "the lookup of rule not-a-uuid by its opentide marker failed, so nothing was \
+             written: \"not-a-uuid\" is not a UUID, so no marker can name it"
+        );
+    }
+    assert_eq!(calls(&run), Vec::<String>::new());
 }
 
 #[test]
-fn a_listing_that_fails_fails_the_rule_and_the_next_rule_meets_the_same_failure() {
+fn a_listing_that_fails_fails_the_rule_and_the_next_rule_lists_again() {
     let run = Run::new();
     run.console.state().list_status = Some(500);
     let first = run.send(&adoption(Operation::Create)).unwrap_err();
@@ -438,8 +448,8 @@ fn a_listing_that_fails_fails_the_rule_and_the_next_rule_meets_the_same_failure(
              refused the listing of the STAR rules on s1 (HTTP 500))"
         )
     );
-    // Another rule of the run, even a recorded one that is refused, meets the
-    // failure that was kept, and the console is not asked again.
+    // A failed listing is not kept: another rule of the run lists again, and
+    // here meets the same failure.
     let second = run
         .send(&adopting(OTHER_UUID, Operation::Delete))
         .unwrap_err();
@@ -448,7 +458,53 @@ fn a_listing_that_fails_fails_the_rule_and_the_next_rule_meets_the_same_failure(
         second.failure.message,
         first.failure.message.replace(UUID, OTHER_UUID)
     );
+    assert_eq!(calls(&run), strings(&["LIST", "LIST"]));
+}
+
+/// A rule this run created is in the run's listing from then on: a second
+/// adoption of it updates it rather than creating it twice, without listing
+/// again. A new run (`Deployer::begin`) lists the tenant afresh.
+#[test]
+fn a_rule_created_in_the_run_is_found_by_its_marker_until_the_next_run() {
+    use opentide_connectors::connector::Deployer;
+    let run = Run::new();
+    let created = run.send(&adoption(Operation::Create)).unwrap();
+    assert_eq!(created.remote_id.as_deref(), Some(CREATED));
+    let again = run.send(&adoption(Operation::Create)).unwrap();
+    assert_eq!(again.remote_id.as_deref(), Some(CREATED));
+    assert_eq!(again.events, [adopted(CREATED)]);
+    let put = format!("PUT {CREATED}");
+    assert_eq!(calls(&run), strings(&["LIST", "POST", &put]));
+    with_tenant(&run.api, "s1", |cx| block_on(run.platform.begin(cx)))
+        .unwrap()
+        .unwrap();
+    run.send(&adoption(Operation::Create)).unwrap();
+    assert_eq!(calls(&run), strings(&["LIST", "POST", &put, "LIST", &put]));
+}
+
+/// A listing that ends short of the `totalItems` SentinelOne counts is not
+/// the whole scope: the lookup fails and nothing is written.
+#[test]
+fn a_listing_short_of_its_total_fails_the_lookup() {
+    let run = Run::new();
+    run.console.hold(TWIN, OTHER_UUID);
+    run.console.state().list_total = Some(5);
+    let error = run.send(&adoption(Operation::Create)).unwrap_err();
+    assert_eq!(error.scope, DeployScope::Rule);
+    assert_eq!(error.failure.code, sentinel_one::RULE_LOOKUP_FAILED);
+    assert!(
+        error.failure.message.ends_with(
+            "(the listing of the STAR rules on s1 ended after 1 rules of the 5 SentinelOne \
+             counts)"
+        ),
+        "{}",
+        error.failure.message
+    );
     assert_eq!(calls(&run), strings(&["LIST"]));
+    // A total the listing reaches is whole.
+    run.console.state().list_total = Some(1);
+    let created = run.send(&adoption(Operation::Create)).unwrap();
+    assert_eq!(created.remote_id.as_deref(), Some(CREATED));
 }
 
 #[test]

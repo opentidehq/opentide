@@ -203,10 +203,10 @@ pub struct SentinelOne {
 /// while it lists the tenant: `None` until listed.
 type MarkedSlot = std::sync::Arc<tokio::sync::Mutex<Option<MarkedListing>>>;
 
-/// What a listing of a tenant's marked rules came to for this run: the
-/// rules, or why they could not be listed (a rule's failure, the reason the
-/// [`RULE_LOOKUP_FAILED`] message gives). A failure that stops the tenant is
-/// never kept: it ends the tenant's run.
+/// What a listing of a tenant's marked rules came to: the rules, or why they
+/// could not be listed (a rule's failure, the reason the
+/// [`RULE_LOOKUP_FAILED`] message gives). Only the rules are kept for the
+/// run.
 type MarkedListing = Result<std::sync::Arc<Vec<Marked>>, String>;
 
 /// The lookup by opentide marker of one rule on one tenant, over the run's
@@ -221,14 +221,14 @@ struct Lookup<'s> {
 
 impl Lookup<'_> {
     /// The ids of the rules that carry the marker, in listing order, but the
-    /// ids bound to other rules. The run's listing is read once and kept.
+    /// ids bound to other rules. The run's listing is read once and kept; a
+    /// listing that failed is not, so the next lookup lists again.
     ///
     /// # Errors
     ///
     /// The tenant's failure when the listing fails the way that stops the
     /// tenant; otherwise, for a listing that failed for the rule, a
-    /// [`RULE_LOOKUP_FAILED`] rule failure (the same, from the kept listing,
-    /// for every rule that looks it up after).
+    /// [`RULE_LOOKUP_FAILED`] rule failure.
     async fn ids(
         &self,
         platform: &SentinelOne,
@@ -250,7 +250,11 @@ impl Lookup<'_> {
                         Err(reason)
                     }
                 };
-                *held = Some(listing.clone());
+                // A listing that failed is never kept: the next rule lists
+                // again.
+                if listing.is_ok() {
+                    *held = Some(listing.clone());
+                }
                 listing
             }
         };
@@ -271,6 +275,20 @@ impl Lookup<'_> {
                 .with_field("platform", PLATFORM)
                 .with_field("tenant", tenant),
             )),
+        }
+    }
+
+    /// Adds the rule this run just created, *id*, to the kept listing under
+    /// the lookup's marker, so a later lookup of the rule in the run finds it
+    /// rather than creating it again. Nothing is kept when the tenant has not
+    /// been listed yet: its listing will hold the rule.
+    async fn created(&self, id: &str) {
+        let mut held = self.slot.lock().await;
+        if let Some(Ok(listing)) = held.as_mut() {
+            std::sync::Arc::make_mut(listing).push(Marked {
+                id: id.to_owned(),
+                uuids: vec![self.uuid.to_owned()],
+            });
         }
     }
 }
@@ -1599,12 +1617,26 @@ fn marked_item(item: &Json, scope_id: &str) -> Result<Option<Marked>, ()> {
     Ok(Some(Marked { id, uuids }))
 }
 
+/// One page of the listing.
+#[derive(Debug, PartialEq)]
+struct ListedPage {
+    /// The rules of the tenant's scope.
+    marked: Vec<Marked>,
+    /// The ids of every rule on the page, whatever its scope.
+    ids: Vec<String>,
+    /// The cursor of the next page: `None` for the last.
+    next: Option<String>,
+    /// `pagination.totalItems`, when the page gives it as a whole number.
+    total: Option<u64>,
+}
+
 /// What one page of the listing holds: the rules of the scope `scope_id`,
-/// and the cursor of the next page (`None` for the last: a `null` or
-/// missing `nextCursor`). `None` when the body is not `{"data": [...]}` with
-/// no `errors`, no `pagination` object, a cursor that is neither non-empty
-/// text nor `null`, or an item without a readable id.
-fn listed_page(body: &Json, scope_id: &str) -> Option<(Vec<Marked>, Option<String>)> {
+/// the ids of every rule on it, the cursor of the next page (`None` for the
+/// last: a `null` or missing `nextCursor`) and the total the console counts.
+/// `None` when the body is not `{"data": [...]}` with no `errors`, no
+/// `pagination` object, a cursor that is neither non-empty text nor `null`,
+/// or an item without a readable id.
+fn listed_page(body: &Json, scope_id: &str) -> Option<ListedPage> {
     let body = body.as_object()?;
     let items = body.get("data")?.as_array()?;
     match body.get("errors") {
@@ -1612,16 +1644,29 @@ fn listed_page(body: &Json, scope_id: &str) -> Option<(Vec<Marked>, Option<Strin
         Some(Json::Array(errors)) if errors.is_empty() => {}
         Some(_) => return None,
     }
-    let cursor = match body.get("pagination")?.as_object()?.get("nextCursor") {
+    let pagination = body.get("pagination")?.as_object()?;
+    let next = match pagination.get("nextCursor") {
         None | Some(Json::Null) => None,
         Some(Json::Str(text)) if !text.is_empty() => Some(text.clone()),
         Some(_) => return None,
     };
+    let total = match pagination.get("totalItems") {
+        Some(Json::Int(total)) => u64::try_from(*total).ok(),
+        Some(Json::UInt(total)) => Some(*total),
+        _ => None,
+    };
     let mut marked = Vec::new();
+    let mut ids = Vec::new();
     for item in items {
+        ids.push(item.get("id").and_then(id_text)?);
         marked.extend(marked_item(item, scope_id).ok()?);
     }
-    Some((marked, cursor))
+    Some(ListedPage {
+        marked,
+        ids,
+        next,
+        total,
+    })
 }
 
 impl SentinelOne {
@@ -1636,7 +1681,9 @@ impl SentinelOne {
     ///
     /// A request that fails, a page answered other than 2xx, a body that is
     /// not `{"data": [...]}`, one with `errors`, an item without a readable
-    /// id, a cursor that comes back, or a next cursor after 100 pages.
+    /// id, a cursor that comes back, a next cursor after 100 pages, or a last
+    /// page that leaves the distinct rules read short of the largest
+    /// `pagination.totalItems` a page gave.
     pub async fn list_marked(&self, cx: TenantContext<'_>) -> Result<Vec<Marked>, ConnectorError> {
         let setup = setup(cx)?;
         let scope_id = scope_of(&setup).1.to_owned();
@@ -1645,6 +1692,8 @@ impl SentinelOne {
             ConnectorError::refused(PLATFORM, tenant, status, message, detail)
         };
         let mut marked = Vec::new();
+        let mut listed = std::collections::BTreeSet::new();
+        let mut total = 0;
         let mut cursor: Option<String> = None;
         let mut pages = crate::paging::Pages::new(LIST_PAGE_CAP);
         let mut seen = crate::paging::Seen::new();
@@ -1671,7 +1720,7 @@ impl SentinelOne {
                     Some(text).filter(|text| !text.is_empty()),
                 ));
             }
-            let Some((page, next)) = answer
+            let Some(page) = answer
                 .json()
                 .as_ref()
                 .and_then(|body| listed_page(body, &scope_id))
@@ -1685,8 +1734,24 @@ impl SentinelOne {
                     answer.not_json_detail(),
                 ));
             };
-            marked.extend(page);
-            let Some(next) = next else {
+            listed.extend(page.ids);
+            total = total.max(page.total.unwrap_or(0));
+            marked.extend(page.marked);
+            let Some(next) = page.next else {
+                // A listing that ends short of the total the console counts
+                // is not the whole scope: a rule it left out could carry the
+                // marker (deployment-state, the end of a listing).
+                if total > listed.len() as u64 {
+                    return Err(failed(
+                        Some(answer.status),
+                        format!(
+                            "the listing of the STAR rules on {tenant} ended after {} rules of \
+                             the {total} SentinelOne counts",
+                            listed.len()
+                        ),
+                        None,
+                    ));
+                }
                 return Ok(marked);
             };
             let (held, fresh) = seen.first_time(next.clone());
@@ -1751,6 +1816,25 @@ impl Deployer for SentinelOne {
         crate::connector::opening(async move { setup(cx).map(|_| ()) })
     }
 
+    /// A run of deploys to the tenant starts: its marker listing from an
+    /// earlier run is forgotten, so this run lists the tenant afresh (an SDK
+    /// connection begins again once its tenant state is stale); then
+    /// [`Deployer::open`].
+    fn begin<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<crate::connector::TenantState, crate::connector::DeployError>> {
+        self.marked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&cx.tenant.label.tenant);
+        Box::pin(async move {
+            self.open(cx)
+                .await
+                .map(|()| crate::connector::TenantState::none())
+        })
+    }
+
     /// A request that adopts ([`DeployRequest::adopt`], #4228) looks the rule
     /// up by its opentide marker first, over one listing of the tenant's scope
     /// per tenant per run ([`adopt::deploy`]): the one rule found is updated
@@ -1783,13 +1867,45 @@ impl Deployer for SentinelOne {
             let find = || async {
                 match &lookup {
                     Some(lookup) => lookup.ids(self, cx).await.map(Listing::Complete),
-                    None => Ok(Listing::Complete(Vec::new())),
+                    None => unmarked(request, &cx.tenant.label.tenant),
                 }
             };
-            let apply = |target: Target| self.apply(cx, request, target);
+            let apply = |target: Target| async {
+                let create = matches!(target, Target::Create);
+                let sent = self.apply(cx, request, target).await;
+                // The rule this run created is found by its marker for the
+                // rest of the run.
+                if create
+                    && let Ok(Sent::Done(done)) = &sent
+                    && let (Some(id), Some(lookup)) = (&done.remote_id, &lookup)
+                {
+                    lookup.created(id).await;
+                }
+                sent
+            };
             adopt::deploy(&CODES, request, find, apply).await
         })
     }
+}
+
+/// The listing of a request whose UUID names no marker: an adoption must be
+/// looked up, so it fails [`RULE_LOOKUP_FAILED`] and nothing is written; any
+/// other request has nothing to find.
+fn unmarked(request: &DeployRequest, tenant: &str) -> Result<Listing, DeployError> {
+    if request.adopt {
+        return Err(DeployError::rule(
+            DeployFailure::new(
+                RULE_LOOKUP_FAILED,
+                format!(
+                    "{:?} is not a UUID, so no marker can name it",
+                    request.rule_id
+                ),
+            )
+            .with_field("platform", PLATFORM)
+            .with_field("tenant", tenant),
+        ));
+    }
+    Ok(Listing::Complete(Vec::new()))
 }
 
 impl SentinelOne {
@@ -3071,13 +3187,18 @@ mod tests {
         let page = listed_page(
             &json(
                 r#"{"data":[{"id":"1","siteId":"77"},{"id":"9","siteId":"78"},{"id":2,"siteId":77}],
-                "errors":[],"pagination":{"nextCursor":"c1"}}"#,
+                "errors":[],"pagination":{"nextCursor":"c1","totalItems":7}}"#,
             ),
             "77",
         );
         assert_eq!(
             page,
-            Some((vec![marked("1", &[]), marked("2", &[])], Some("c1".into())))
+            Some(ListedPage {
+                marked: vec![marked("1", &[]), marked("2", &[])],
+                ids: vec!["1".into(), "9".into(), "2".into()],
+                next: Some("c1".into()),
+                total: Some(7),
+            })
         );
         for last in [
             r#"{"data":[],"pagination":{}}"#,
@@ -3086,7 +3207,12 @@ mod tests {
         ] {
             assert_eq!(
                 listed_page(&json(last), "77"),
-                Some((vec![], None)),
+                Some(ListedPage {
+                    marked: vec![],
+                    ids: vec![],
+                    next: None,
+                    total: None,
+                }),
                 "{last}"
             );
         }
