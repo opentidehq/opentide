@@ -6,6 +6,7 @@
 //! lists indented under their key, a multi-line string as a `|` block, no
 //! folding), and reads back to the same document.
 
+use opentide_schema::objects::checks;
 use opentide_schema::objects::platform::harfanglab::{
     HarfangLabConfig, HarfangLabSigma, HarfangLabYara, SelectionValue,
 };
@@ -241,11 +242,13 @@ fn sigma(
     if let Some(author) = deploy::rule_text(rule, &["metadata", "author"]) {
         document.insert("author".into(), author.into());
     }
-    // The rule's dates, as the YARA meta writes them (#4218).
+    // The rule's dates, as the YARA meta writes them (#4218); a datetime as its day, the form a
+    // Sigma `date` holds.
     for (key, field) in [("created", "date"), ("modified", "modified")] {
         if let Some(value) = deploy::rule_value(rule, &["metadata", key]).filter(|v| v.is_filled())
         {
-            document.insert(field.into(), Json::to_text(value).into());
+            let text = Json::to_text(value);
+            document.insert(field.into(), checks::calendar_day(&text).into());
         }
     }
     document.insert("status".into(), settings.status.into());
@@ -1019,6 +1022,18 @@ mod tests {
         assert!(!partial.contains("references:"), "{partial}");
         assert!(partial.contains("\ndate: \"2026-01-01\"\n"), "{partial}");
         assert!(!partial.contains("modified:"), "{partial}");
+        // A datetime is sent as its day (#4286's review), with or without its offset.
+        let datetime = sigma_document(
+            "  created: 2026-01-01T10:00:00Z\n  modified: 2026-02-03 04:05:06\n",
+            "",
+        );
+        assert!(
+            datetime.contains("\ndate: \"2026-01-01\"\nmodified: \"2026-02-03\"\n"),
+            "{datetime}"
+        );
+        // An empty date is none.
+        let empty = sigma_document("  created: ''\n", "");
+        assert!(!empty.contains("date:"), "{empty}");
     }
 
     /// An override the author wrote empty is none.

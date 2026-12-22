@@ -53,6 +53,7 @@ use crate::tide::{InjectedQuery, ScalarStyle};
 use opentide_core::tree::{Node, Value};
 use opentide_core::{ByteSpan, Diagnostic, LanguageId};
 use opentide_highlight::HighlightToken;
+use opentide_schema::objects::checks::calendar_day;
 
 /// The block, from the rule's root.
 const BLOCK: [&str; 3] = ["configurations", "harfanglab", "sigma"];
@@ -489,11 +490,15 @@ impl Assembly<'_> {
         {
             self.entry(0, "author", &[author], block);
         }
+        // A datetime as its day, as deploy sends it: the source map keeps its first ten bytes.
         for (key, field) in [("date", "created"), ("modified", "modified")] {
-            if let Some(value) = self
+            if let Some(mut value) = self
                 .scalar(&["metadata", field], false)
                 .filter(|p| !p.text.is_empty())
             {
+                let day = calendar_day(&value.text).len();
+                value.text.truncate(day);
+                value.map.truncate(day);
                 self.entry(0, key, &[value], block);
             }
         }
@@ -1017,6 +1022,41 @@ mod tests {
         let source = rule(BASIC).replace("High", "Weird");
         let inj = assemble(&source).unwrap();
         assert!(inj.inner.ends_with("level: medium\n"), "{}", inj.inner);
+    }
+
+    /// #4286's review: a datetime `created` or `modified` is sent as its day, which maps onto the
+    /// first ten bytes of the file's value; an empty or missing date is no key.
+    #[test]
+    fn a_date_is_its_day_and_an_empty_or_missing_date_is_none() {
+        let with =
+            |dates: &str| rule(BASIC).replace("  author: Me\n", &format!("  author: Me\n{dates}"));
+        let source = with("  created: 2026-01-01T10:00:00Z\n  modified: 2026-02-03 04:05:06\n");
+        let inj = assemble(&source).unwrap();
+        assert!(
+            inj.inner
+                .contains("\ndate: \"2026-01-01\"\nmodified: \"2026-02-03\"\n"),
+            "{}",
+            inj.inner
+        );
+        assert_eq!(source_of(&source, &inj, "2026-01-01", 0), "2026-01-01");
+        assert_eq!(source_of(&source, &inj, "2026-02-03", 0), "2026-02-03");
+        assert!(!inj.inner.contains("10:00"), "{}", inj.inner);
+        // A date is kept whole.
+        let source = with("  created: 2026-01-01\n");
+        let inj = assemble(&source).unwrap();
+        assert!(
+            inj.inner.contains("\ndate: \"2026-01-01\"\n"),
+            "{}",
+            inj.inner
+        );
+        assert!(!inj.inner.contains("modified:"), "{}", inj.inner);
+        // Empty, or missing: neither key.
+        for dates in ["  created: ''\n  modified: \"\"\n", ""] {
+            let inj = assemble(&with(dates)).unwrap();
+            for key in ["\ndate:", "\nmodified:"] {
+                assert!(!inj.inner.contains(key), "{dates:?}: {}", inj.inner);
+            }
+        }
     }
 
     #[test]
