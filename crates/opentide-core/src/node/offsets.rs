@@ -123,6 +123,81 @@ pub fn scalar_end(source: &str, start: usize, end: usize) -> usize {
     end
 }
 
+/// The bytes of the text of the block scalar written at `start..end` in `source` (`end` the
+/// parser's end mark, `start` its value's, [`value_start`]): from its first character that is not
+/// a blank to its last, past the header (`|-`, `>2 # why`), the header's comment and the
+/// indentation, without the line breaks and blanks after it. `None` for a scalar that is not a
+/// block, or a block without text.
+///
+/// Proved (#4324): what lies before the text, from `start`, is a `|` or a `>`, the rest of its
+/// line, a line break and blanks; what lies after it, up to `end`, is blanks; the text starts and
+/// ends with a byte that is neither a blank nor a line break.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        r matches Some((from, to)) ==> {
+            let s = encode_utf8(source@);
+            &&& start < from < to <= end
+            &&& to <= s.len()
+            &&& s[start as int] == 0x7c || s[start as int] == 0x3e
+            &&& exists|line: int| start < line < from && is_line_break(#[trigger] s[line])
+                && (forall|k: int| start <= k < line ==> !is_line_break(#[trigger] s[k]))
+                && (forall|k: int| line <= k < from ==> is_space(#[trigger] s[k]))
+            &&& !is_space(s[from as int])
+            &&& !is_space(s[to - 1])
+            &&& forall|k: int| to <= k < end && k < s.len() ==> is_space(#[trigger] s[k])
+        },
+)]
+pub fn block_text(source: &str, start: usize, end: usize) -> Option<(usize, usize)> {
+    let bytes = source.as_bytes();
+    let stop = std::cmp::min(end, bytes.len());
+    if start >= stop || (bytes[start] != b'|' && bytes[start] != b'>') {
+        return None;
+    }
+    let mut from = start;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            stop <= bytes@.len(),
+            start <= from <= stop,
+            forall|k: int| start <= k < from ==> !is_line_break(#[trigger] bytes@[k]),
+        decreases stop - from,
+    ))]
+    while from < stop && !matches!(bytes[from], b'\r' | b'\n') {
+        from += 1;
+    }
+    proof_decl! { let ghost line = from as int; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            stop <= bytes@.len(),
+            line <= from <= stop,
+            forall|k: int| line <= k < from ==> is_space(#[trigger] bytes@[k]),
+        decreases stop - from,
+    ))]
+    while from < stop && matches!(bytes[from], b' ' | b'\t' | b'\r' | b'\n') {
+        from += 1;
+    }
+    if from >= stop {
+        return None;
+    }
+    let mut to = stop;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from < to <= stop,
+            stop <= bytes@.len(),
+            !is_space(bytes@[from as int]),
+            forall|k: int| to <= k < stop ==> is_space(#[trigger] bytes@[k]),
+        decreases to,
+    ))]
+    while matches!(bytes[to - 1], b' ' | b'\t' | b'\r' | b'\n') {
+        to -= 1;
+    }
+    proof! {
+        assert(is_line_break(bytes@[line]));
+        assert(start < line < from);
+    }
+    Some((from, to))
+}
+
 /// The byte offset of each char of a text, and of its end: a mark's char
 /// index as a byte offset, always on a char boundary.
 #[verus_verify]
@@ -241,6 +316,16 @@ verus! {
 /// Whether byte `b` is a quote that opens a YAML flow scalar.
 pub open spec fn is_quote_byte(b: u8) -> bool {
     b == 34 || b == 39
+}
+
+/// Whether byte `b` ends a line.
+pub open spec fn is_line_break(b: u8) -> bool {
+    b == 0x0d || b == 0x0a
+}
+
+/// Whether byte `b` is a blank or ends a line.
+pub open spec fn is_space(b: u8) -> bool {
+    b == 0x20 || b == 0x09 || is_line_break(b)
 }
 
 impl CharOffsets {
