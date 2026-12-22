@@ -2163,6 +2163,21 @@ pub fn generated_artifacts_stale_for(
 
 #[cfg(test)]
 mod tests {
+    /// S1QL's grammar reads `//` to the end of the line as a comment, and no block comment.
+    #[test]
+    fn s1ql_has_a_line_comment_and_no_block_comment() {
+        let spec = super::HighlightSpec::load().expect("spec");
+        let tm = super::generate_tm_language(opentide_core::LanguageId::S1ql, &spec);
+        let comments: Vec<&serde_json::Value> = tm["patterns"]
+            .as_array()
+            .expect("patterns")
+            .iter()
+            .filter(|p| p["comment"] == "capture:comment")
+            .collect();
+        assert_eq!(comments.len(), 1, "{tm}");
+        assert_eq!(comments[0]["match"], "//.*$");
+    }
+
     /// The encoding reserves its five `u32` per token up front, so pushing never
     /// reallocates: filtered to nothing, the buffer still holds the room.
     #[test]
