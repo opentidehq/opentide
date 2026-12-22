@@ -783,3 +783,104 @@ fn a_tenant_failure_fails_its_other_deletes_unsent() {
     );
     assert!(first.exists() && second.exists());
 }
+
+/// Graylog makes the ownership check (graylog-1.0, Pull-request staging): a
+/// closed change's two copies are read by id; the one that carries its
+/// rule's marker is deleted, the one that carries another rule's is left and
+/// never sent a `DELETE`, and both records, left holding nothing, removed.
+#[test]
+fn graylog_deletes_a_marked_copy_and_leaves_an_unmarked_one() {
+    use wiremock::matchers::{method, path};
+    const MARKED: &str = "65f1c0de2a3b4c5d6e7f8091";
+    const UNMARKED: &str = "65f1c0de2a3b4c5d6e7f8092";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let definition = |id: &str, marker: &str| {
+        serde_json::json!({
+            "id": id, "title": "Staged rule", "description": "Staged.",
+            "tags": [format!("opentide.{marker}")], "_scope": "DEFAULT",
+        })
+    };
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"version": "7.2.0"})),
+            )
+            .mount(&server)
+            .await;
+        // UUID's copy carries UUID's marker; OTHER's copy carries UUID's too.
+        for id in [MARKED, UNMARKED] {
+            wiremock::Mock::given(method("GET"))
+                .and(path(format!("/api/events/definitions/{id}")))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(200).set_body_json(definition(id, UUID)),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        wiremock::Mock::given(method("DELETE"))
+            .and(path(format!("/api/events/definitions/{MARKED}")))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("DELETE"))
+            .and(path(format!("/api/events/definitions/{UNMARKED}")))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(0)
+            .mount(&server)
+            .await;
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path();
+    let platforms = ws.join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&platforms).unwrap();
+    std::fs::write(
+        platforms.join("graylog.toml"),
+        format!(
+            "[platform]\nenabled = true\nname = \"Stand-in\"\n\n[[tenants]]\nname = \
+             \"lab\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nurl = \"{}\"\ntoken = \
+             \"$GRAYLOG_TOKEN\"\n",
+            server.uri()
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(ws.join("objects/rules")).unwrap();
+    git(ws, &["init", "-q", "-b", "main"]);
+    commit_tip(ws);
+    let records = ws.join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&records).unwrap();
+    for (uuid, id) in [(UUID, MARKED), (OTHER, UNMARKED)] {
+        std::fs::write(
+            records.join(format!("{uuid}.json")),
+            format!(
+                "{{\"changes\": {{\"graylog\": {{\"lab\": [{{\"number\": 41, \"platform\": \
+                 \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+                 \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
+                 \"{uuid}\", \"platforms\": {{\"graylog\": {{\"lab\": \"{id}\"}}}}, \"schema\": \
+                 \"inflight.deployment::1.0\"}}\n"
+            ),
+        )
+        .unwrap();
+    }
+    let report = retire(ws, &closed_41(), &[("GRAYLOG_TOKEN", "token")]);
+    rt.block_on(server.verify());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    let mut retired: Vec<(&str, &str)> = entries(&report, "staging_retired")
+        .iter()
+        .map(|entry| (field(entry, "id"), field(entry, "outcome")))
+        .collect();
+    retired.sort_unstable();
+    assert_eq!(retired, [(MARKED, "deleted"), (UNMARKED, "left")]);
+    let left = entries(&report, "staging_retired")
+        .iter()
+        .find(|entry| field(entry, "id") == UNMARKED)
+        .unwrap();
+    assert!(field(left, "reason").contains("marker"), "{left:?}");
+    for uuid in [UUID, OTHER] {
+        assert!(!records.join(format!("{uuid}.json")).exists(), "{uuid}");
+    }
+}
