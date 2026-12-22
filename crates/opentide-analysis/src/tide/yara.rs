@@ -1128,6 +1128,22 @@ mod tests {
         );
     }
 
+    /// The model's HarfangLab scan contexts (copied, as the modules are) are the
+    /// HarfangLab profile's `context_values` (#4211).
+    #[test]
+    fn the_model_knows_the_catalog_s_harfanglab_contexts() {
+        use opentide_schema::objects::platform::harfanglab::yara::HARFANGLAB_CONTEXTS;
+        use opentide_yara::catalog::Catalog;
+        let model: std::collections::BTreeSet<&str> = HARFANGLAB_CONTEXTS.iter().copied().collect();
+        let catalog: std::collections::BTreeSet<&str> = Catalog::cached().profiles["harfanglab"]
+            .context_values
+            .iter()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(model, catalog);
+        assert_eq!(model.len(), HARFANGLAB_CONTEXTS.len());
+    }
+
     #[test]
     fn section_headers() {
         assert!(section_header("$a = \"x\"\ncondition:\n  $a").is_some());

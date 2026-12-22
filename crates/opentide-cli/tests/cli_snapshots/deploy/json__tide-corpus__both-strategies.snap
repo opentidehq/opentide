@@ -330,7 +330,7 @@ exit: 0
           {
             "body": {
               "block_on_agent": false,
-              "content": "title: HarfangLab Deploy Rule\nid: 00000000-0000-4000-8003-000000000007\ndescription: |\n    Simulated HarfangLab rule for CLI E2E corpus (deploy-only).\nstatus: experimental\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    selection:\n        Image: cmd.exe\n    condition: selection\nlevel: high\n",
+              "content": "title: HarfangLab Deploy Rule\nid: 00000000-0000-4000-8003-000000000007\ndescription: |\n    Simulated HarfangLab rule for CLI E2E corpus (deploy-only).\ndate: \"2026-01-01\"\nmodified: \"2026-01-02\"\nstatus: experimental\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    selection:\n        Image: cmd.exe\n    condition: selection\nlevel: high\n",
               "enabled": true,
               "global_state": "alert",
               "hl_status": "experimental",

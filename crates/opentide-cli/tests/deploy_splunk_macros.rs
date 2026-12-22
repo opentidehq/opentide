@@ -750,6 +750,72 @@ fn a_caller_the_file_the_snapshot_and_the_tenant_hold_is_named_once() {
     assert!(stand.stanza("search", "inner").is_some());
 }
 
+/// A tenant no rule of the run reaches still gets its macros, in a batch of
+/// its own, and a tenant a rule reaches gets them once, in the rule's.
+#[test]
+fn a_tenant_no_rule_reaches_gets_its_macros_in_a_batch_of_its_own() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    let ws = workspace(
+        "[[macros]]\nname = \"inner\"\ndefinition = 'index=main'\n\
+         tenants = [\"prod\", \"stage\"]\n",
+    );
+    let path = ws
+        .path()
+        .join(".opentide/configurations/platforms/splunk.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    // `stage` (app `staging`) takes no RELEASE: the rule's batch is `prod`'s alone.
+    std::fs::write(
+        &path,
+        text.replacen(
+            MACROS,
+            &format!(
+                "[[tenants]]\nname = \"stage\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\n\
+                 url = \"splunk.invalid\"\napp = \"staging\"\ntoken = \"$SPLUNK_TOKEN\"\n\n{MACROS}"
+            ),
+            1,
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        ws.path().join("objects/rules/rule.yaml"),
+        "name: A search\nmetadata:\n  uuid: 00000000-0000-4000-8047-000000000b01\n  \
+         schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  \
+         tlp: clear\ndescription: A search detects it.\nresponse:\n  alert_severity: High\n\
+         configurations:\n  splunk:\n    status: PRODUCTION\n    query: 'index=main'\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.path().join(".opentide/configurations/deployment.toml"),
+        "[[statuses]]\nname = \"PRODUCTION\"\ndescription = \"d\"\nstrategy = \"RELEASE\"\n",
+    )
+    .unwrap();
+    let (_, document, err) = json_run(&stand, ws.path(), &[]);
+    let macros: Vec<_> = results(&document)
+        .into_iter()
+        .filter(|(id, _, _)| id.starts_with("splunk_macro/"))
+        .collect();
+    assert_eq!(
+        macros,
+        [
+            (
+                "splunk_macro/search/inner".into(),
+                "deployed".into(),
+                "create".into()
+            ),
+            (
+                "splunk_macro/staging/inner".into(),
+                "deployed".into(),
+                "create".into()
+            ),
+        ],
+        "{}\n{err}",
+        document.to_compact()
+    );
+    assert!(stand.stanza("search", "inner").is_some());
+    assert!(stand.stanza("staging", "inner").is_some());
+}
+
 #[test]
 fn a_dropped_macro_is_retirable_then_retired_with_a_snapshot_and_the_flag() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
@@ -794,6 +860,25 @@ fn a_dropped_macro_is_retirable_then_retired_with_a_snapshot_and_the_flag() {
     );
     assert!(err.contains("splunk_macro_retirable"), "{err}");
     assert!(stand.stanza("search", "outer(1)").is_some());
+    // The retirable row names its callers (none); a written one has no such list.
+    let row_of = |document: &Json, name: &str| {
+        let Some(Json::Array(raw)) = document.get("results") else {
+            panic!("{}", document.to_compact())
+        };
+        raw.iter()
+            .find(|row| {
+                row.get("id").and_then(Json::as_str) == Some(&format!("splunk_macro/search/{name}"))
+            })
+            .cloned()
+            .unwrap_or_else(|| panic!("{name}: {}", document.to_compact()))
+    };
+    let outer = row_of(&document, "outer(1)");
+    assert!(
+        matches!(outer.get("callers"), Some(Json::Array(callers)) if callers.is_empty()),
+        "{}",
+        outer.to_compact()
+    );
+    assert_eq!(row_of(&document, "inner").get("callers"), None);
     // Retiring without a snapshot is refused.
     let (code, document, _) = json_run(&stand, ws.path(), &["--retire-definitions"]);
     assert_eq!(code, 1);
@@ -819,6 +904,9 @@ fn a_dropped_macro_is_retirable_then_retired_with_a_snapshot_and_the_flag() {
             &"DELETE /servicesNS/nobody/search/configs/conf-macros/outer%281%29".to_owned()
         )
     );
+    // The retired row has no list of callers: only a retirable one names them.
+    let retired = row_of(&document, "outer(1)");
+    assert_eq!(retired.get("callers"), None, "{}", retired.to_compact());
     let recorded = state(ws.path()).unwrap();
     assert_eq!(recorded["entries"].as_array().unwrap().len(), 1);
 }
