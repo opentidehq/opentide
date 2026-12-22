@@ -2182,22 +2182,9 @@ fn after_gone(
             }
             Ok(done)
         }
-        Err(mut error) => {
-            if operation == Operation::Update
-                && let Some(partial) = error.partial.as_mut()
-                && partial.events.is_empty()
-                && !partial
-                    .warnings
-                    .iter()
-                    .any(|warning| warning.code == "graylog_definition_recreated")
-            {
-                partial.warnings.push(DeployWarning::new(
-                    "graylog_definition_recreated",
-                    "the recorded definition no longer exists on the tenant; creating it again",
-                ));
-            }
-            Err(error)
-        }
+        // A failed rule was not created again (a refusal, a duplicate, a
+        // failed lookup): nothing says it was.
+        Err(error) => Err(error),
     }
 }
 

@@ -1979,14 +1979,9 @@ fn a_lost_definition_is_not_created_again_under_a_refusal() {
     let error = outcome.unwrap_err();
     assert_eq!(error.scope, DeployScope::Rule);
     assert_eq!(error.failure.code, "deployment_state_ignored");
-    let codes: Vec<String> = error
-        .partial
-        .unwrap()
-        .warnings
-        .into_iter()
-        .map(|w| w.code)
-        .collect();
-    assert_eq!(codes, ["graylog_definition_recreated"]);
+    // Nothing is created again, so nothing says it is.
+    let partial = error.partial.unwrap();
+    assert!(partial.warnings.is_empty(), "{:?}", partial.warnings);
     assert_eq!(
         listings_read(&requests),
         0,

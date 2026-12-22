@@ -6124,14 +6124,12 @@ fn graylog_does_not_create_again_a_lost_definition_and_stops_on_a_refused_token(
     let (code, err) = graylog_deploy(ws.path());
     rt.block_on(server.verify());
     assert_eq!(code, 1, "{err}");
-    // The warning, then the state's refusal, and nothing created.
-    let warned = err
-        .find("warning: Graylog definition recreated")
-        .expect(&err);
-    let refused = err
-        .find("✗ failed    Recorded rule  git ignores")
-        .expect(&err);
-    assert!(warned < refused, "{err}");
+    // The state's refusal, and nothing created, so nothing says it was.
+    assert!(
+        err.contains("✗ failed    Recorded rule  git ignores"),
+        "{err}"
+    );
+    assert!(!err.contains("Graylog definition recreated"), "{err}");
     // Logged as the request it stopped.
     assert!(
         err.contains("code: graylog_request_failed · error: git ignores"),
@@ -6620,6 +6618,10 @@ fn sentinel_one_stops_a_tenant_refusing_the_key() {
 /// looks deployed. The rule it came on is `failed`, and the tenant's other
 /// rules are not attempted, naming the tenant.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one stand-in Graylog, its listing and two rules, read in order"
+)]
 fn a_platform_whose_every_tenant_failed_on_a_rule_is_not_deployed() {
     use wiremock::matchers::{method, path};
     let rt = tokio::runtime::Runtime::new().unwrap();
