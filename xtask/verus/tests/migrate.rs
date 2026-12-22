@@ -1285,6 +1285,7 @@ fn a_call_with_ghost_arguments_that_may_change_what_its_statement_read_first_sta
         "let w = s.a + s.step(&mut reads);\n    w",
         "let w = (&mut v, count(x, &mut reads));\n    w.1",
         "let w = (v += 1, count(x, &mut reads));\n    w.1",
+        "let w = (*&mut v, count(x, &mut reads));\n    w.1",
     ] {
         let migrated = caller(body);
         let text = &migrated.text;
@@ -1321,6 +1322,18 @@ fn a_call_with_ghost_arguments_after_reads_it_cannot_change_is_taken_out_into_a_
         (
             "let w = (v + 1, count(x, &mut reads));\n    w.1",
             "let call_1 = count(x);\n    let w = (v + 1, call_1);",
+        ),
+        (
+            "let w = x.clamp(x, count(x, &mut reads));\n    w",
+            "let call_1 = count(x);\n    let w = x.clamp(x, call_1);",
+        ),
+        (
+            "let w = T { a: x, b: count(x, &mut reads) };\n    w.b",
+            "let call_1 = count(x);\n    let w = T { a: x, b: call_1 };",
+        ),
+        (
+            "let w = !count(x, &mut reads);\n    w",
+            "let call_1 = count(x);\n    let w = !call_1;",
         ),
     ] {
         let migrated = caller(body);
@@ -1397,6 +1410,22 @@ fn an_assignment_to_a_ghost_field_goes_in_a_proof() {
     assert!(
         text.ends_with("#[verus_verify]\nfn set(t: &mut T) {\n    proof! { t.g = Ghost(1); }\n}\n"),
         "{text}"
+    );
+}
+
+#[test]
+fn a_ghost_result_s_own_value_is_not_read_as_exec_code() {
+    // `hasnt` in exec code keeps its function: in the ghost value, it is spec code.
+    let migrated = run(
+        "fn three(s: Set<u8>, x: u8) -> (r: (u8, u8, Ghost<bool>))\n    ensures r.0 == x,\n{\n    (x, x, Ghost(s hasnt 1))\n}\n",
+    );
+    assert!(migrated.findings.is_empty(), "{}", migrated.text);
+    assert!(
+        migrated.text.contains(
+            "    proof_decl! { let ghost ghost_out = s hasnt 1; }\n    proof_with! { |= Ghost(ghost_out) }\n    (x, x)\n}\n"
+        ),
+        "{}",
+        migrated.text
     );
 }
 

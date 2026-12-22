@@ -376,7 +376,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`interrupted`](#interrupted) | The command was stopped before it finished: an `opentide serve` client cancelled the run. |
 | [`invalid_cve`](#invalid_cve) | A threat lists CVE identifiers Vulnerability-Lookup does not know. |
 | [`invalid_ref`](#invalid_ref) | A reference names an object that does not exist. |
-| [`invalid_uuid`](#invalid_uuid) | An object's `metadata.uuid` is not a UUID v4. |
+| [`invalid_uuid`](#invalid_uuid) | An object's `metadata.uuid` is not a UUID v4, or, for a rule, not a UUID of a version from 1 to 8. |
 | [`invalid_value`](#invalid_value) | A `sharing.toml` value has the wrong type. |
 | [`issues_found`](#issues_found) | The command ran and failed on what it found. |
 | [`kql_asim_parameter`](#kql_asim_parameter) | An ASIM parser is called with a misspelling of one of its parameters, or with a value of the wrong type. |
@@ -537,6 +537,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sigma_aggregation`](#sigma_aggregation) | A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect, a warning under HarfangLab's, whose support is not documented. |
 | [`sigma_all_of_them`](#sigma_all_of_them) | A Sigma condition says `all of them`, which the specification discourages: downstream users cannot filter unwanted matches; use `all of <pattern>`. |
 | [`sigma_attribute_type`](#sigma_attribute_type) | A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, or a `timespan` that is not `<n>[smhdMy]`. |
+| [`sigma_comparison_decimal`](#sigma_comparison_decimal) | A Sigma `gt`, `gte`, `lt` or `lte` value is a decimal, which HarfangLab's tenant refuses (HarfangLab dialect only). |
 | [`sigma_duplicate_key`](#sigma_duplicate_key) | A Sigma mapping repeats a key: YAML 1.2 forbids it and PyYAML silently keeps the last, so a selection loses a test. |
 | [`sigma_invalid_cidr`](#sigma_invalid_cidr) | A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block. |
 | [`sigma_invalid_regex`](#sigma_invalid_regex) | A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning). |
@@ -7042,7 +7043,7 @@ Change the file where the frame points, then run `opentide validate` again.
 
 A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses.
 
-Severity: warning. Reported by `opentide lint` (its `queries` check) on a HarfangLab rule (`harfanglab`). In the signature form, a rule that is not `private` sets meta `context` to something other than a comma-joined list, without blanks, of `file`, `memory`, `file.pe`, `file.elf`, and `file.macho` (`file,memory` and `file.pe,memory` are lists), or to a value that is not a string (`context = 1`). In the decomposed form, the `context` deploy writes from `meta.context` and `meta.os` is checked the same way. `opentide validate` does not fail on it. `file`, `memory`, and `file,memory` are the values HarfangLab's published rules use; `file.pe`, `file.elf`, and `file.macho` are what the decomposed form writes for `file`. No HarfangLab document defines the key, so another value may be accepted and never scanned.
+Severity: warning. Reported by `opentide lint` (its `queries` check) on a HarfangLab rule (`harfanglab`). In the signature form, a rule that is not `private` sets meta `context` to something other than a comma-joined list, without blanks, of `file`, `memory`, `file.pe`, `file.elf`, `file.macho`, `file.pdf`, `process`, and `thread` (`file,memory` and `file.pe,memory` are lists), or to a value that is not a string (`context = 1`). In the decomposed form, the `context` deploy writes from `meta.context` and `meta.os` is checked the same way. `opentide validate` does not fail on it. `process` and `thread` are the defaults HarfangLab 6.3.25's documentation gives; `file`, `memory`, `file,memory` and `file.pdf` are values HarfangLab's published rules use; `file.pe`, `file.elf`, and `file.macho` are what the decomposed form writes for `file`. Another value may be accepted and never scanned.
 
 ### Example
 
@@ -7063,7 +7064,7 @@ configurations:
 
 ### How to fix
 
-Set `context` to where the agent should scan: `file`, `memory`, or both (`file,memory`), or a file type (`file.pe`, `file.elf`, `file.macho`), joined with commas and no spaces. In the decomposed form, list them under `meta.context`. Then run `opentide lint --check queries` again.
+Set `context` to where the agent should scan: `process`, `thread`, `file`, `memory`, or several (`file,memory`), or a file type (`file.pe`, `file.elf`, `file.macho`, `file.pdf`), joined with commas and no spaces. In the decomposed form, list them under `meta.context`. Then run `opentide lint --check queries` again.
 
 ```yaml
           meta:
@@ -7204,9 +7205,9 @@ Point the field at an object that exists: `detection_model` takes an objective o
 
 ## invalid_uuid
 
-An object's `metadata.uuid` is not a UUID v4.
+An object's `metadata.uuid` is not a UUID v4, or, for a rule, not a UUID of a version from 1 to 8.
 
-Severity: error. Reported by `opentide validate` (uuid-format check). On an `objective::1.1`, a signal binding's `reuse`, and a signal definition's `uuid`, that is not a UUID v4 is reported by the same check, at `objective.signals[i].reuse` or `objective.signals[i].uuid`. A binding that already has another error (`binding_requires_1_1`, `signal_entry_mixed` or an unknown key) is reported for that error only.
+Severity: error. Reported by `opentide validate` (uuid-format check). A rule may keep the id it was imported with, such as a Sigma rule's `id` (HarfangLab's stock rules include version 1 UUIDs): its `metadata.uuid` is any UUID of version 1 to 8 written `8-4-4-4-12`, never the nil or the max UUID. Every other object's is a UUID v4. On an `objective::1.1`, a signal binding's `reuse`, and a signal definition's `uuid`, that is not a UUID v4 is reported by the same check, at `objective.signals[i].reuse` or `objective.signals[i].uuid`. A binding that already has another error (`binding_requires_1_1`, `signal_entry_mixed` or an unknown key) is reported for that error only.
 
 ### Example
 
@@ -7223,7 +7224,7 @@ objective:
 
 ### How to fix
 
-Replace it with a UUID v4 (`objective::1.0` does not check a definition's `uuid`); a binding's `reuse` is the UUID of the signal it reuses. If other objects already point at the old value, update those references in the same change.
+Replace it with a UUID v4, or, for a rule, any UUID of version 1 to 8, such as the id it was imported with (`objective::1.0` does not check a definition's `uuid`); a binding's `reuse` is the UUID of the signal it reuses. If other objects already point at the old value, update those references in the same change.
 
 ## invalid_value
 
@@ -10118,6 +10119,22 @@ Change the query where the frame points, then run `opentide validate query` (`--
 ## sigma_attribute_type
 
 A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, or a `timespan` that is not `<n>[smhdMy]`.
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_comparison_decimal
+
+A Sigma `gt`, `gte`, `lt` or `lte` value is a decimal, which HarfangLab's tenant refuses (HarfangLab dialect only).
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 

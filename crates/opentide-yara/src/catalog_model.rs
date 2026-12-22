@@ -82,6 +82,10 @@ pub struct ProfileData {
     /// missing here is named by its version alone.
     #[serde(default)]
     pub engine_agents: BTreeMap<String, String>,
+    /// Members of confirmed modules the platform's agents lack, as `module.path`
+    /// (`pe.signatures[].verified`): using one is `yara_unknown_module_member`.
+    #[serde(default)]
+    pub absent_members: Vec<String>,
     /// The external variables the platform's agents define, by name, with their type
     /// (`filepath = "string"`): a rule may use them as identifiers.
     #[serde(default)]

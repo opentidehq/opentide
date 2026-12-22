@@ -430,8 +430,70 @@ fn finish(
     with_macros(dry, args, cx, workspace, owned);
     super::deploy_replace::with_replacements(dry, workspace);
     super::deploy_bindings::with_policies(dry, workspace, owned);
+    with_kept(dry, args, cx, workspace, owned);
     with_bulk(dry, args, cx, owned);
     super::deploy_read::with_stored(dry, cx, owned);
+}
+
+/// Row 3c (deployment-state 1.22): each planned delete a real run would
+/// keep, because deployment state binds the rule on a tenant that accepts
+/// `RELEASE` and the run cannot persist state, is marked `kept: true` with
+/// the warning's message as its `reason`. Its `action` stays `delete`. It
+/// renders as kept, and the bulk guard does not count it
+/// ([`counts_toward_bulk`]).
+fn with_kept(
+    dry: &mut DryRun,
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &opentide_workspace::Workspace,
+    owned: &Owned,
+) {
+    let Some(Json::Array(rows)) = dry.result.get("changes") else {
+        return;
+    };
+    let Ok(runs) = opentide_compile::strategy::parse_strategies(
+        &args.strategies,
+        &owned.statuses,
+        "--strategy",
+    ) else {
+        return;
+    };
+    let mut touched = false;
+    let rows: Vec<Json> = rows
+        .iter()
+        .map(|row| {
+            let kept = change_of(row).and_then(|change| {
+                super::deploy_send::kept_delete(
+                    &change,
+                    workspace.root(),
+                    &runs,
+                    false,
+                    cx.env,
+                    &owned.config,
+                )
+            });
+            match (kept, row) {
+                (Some(kept), Json::Object(members)) => {
+                    touched = true;
+                    let mut members = members.clone();
+                    members.insert("kept".to_owned(), Json::Bool(true));
+                    members.insert("reason".to_owned(), Json::str(&kept.message));
+                    Json::Object(members)
+                }
+                _ => row.clone(),
+            }
+        })
+        .collect();
+    if !touched {
+        return;
+    }
+    let changes = Json::Array(rows);
+    dry.outcome
+        .data
+        .insert("changes".to_owned(), changes.clone());
+    if let Json::Object(members) = &mut dry.result {
+        members.insert("changes".to_owned(), changes);
+    }
 }
 
 /// The tenants the plan changes more rules on than `max_changed_rules`
@@ -471,6 +533,7 @@ fn with_bulk(dry: &mut DryRun, args: &Args, cx: &Context<'_>, owned: &Owned) {
 /// not it differs).
 fn counts_toward_bulk(row: &Json) -> bool {
     !(row.get("kind").is_some() && row.get("action").and_then(Json::as_str) == Some("update"))
+        && row.get("kept") != Some(&Json::Bool(true))
 }
 
 /// `--prune` needs a RELEASE run and no selection; an unknown strategy is
@@ -1100,6 +1163,8 @@ fn row_style(action: &str) -> (&'static str, &'static str, Style) {
             AnsiColor::Magenta.on_default().bold(),
         ),
         "delete" => ("×", "delete", AnsiColor::Red.on_default().bold()),
+        // Looked up by its marker at deploy time (#4228).
+        "adopt" => ("+", "create or adopt", AnsiColor::Green.on_default().bold()),
         // A Falco definition's own actions (#3457).
         "replace" => ("~", "replace", AnsiColor::Yellow.on_default().bold()),
         "retire" => ("×", "retire", AnsiColor::Red.on_default().bold()),
@@ -1173,6 +1238,10 @@ fn plan_row(row: &Json, payloads: Option<&Json>, names: &Names) -> Vec<Text> {
     if let Some((replacing, _)) = replace.as_ref().filter(|_| action == "update") {
         label = replacing;
     }
+    // A delete row 3c leaves to the production run.
+    if row.get("kept") == Some(&Json::Bool(true)) {
+        (glyph, label, style) = (glyphs::SKIP, "kept", Style::new().dimmed());
+    }
     if row.get("fails") == Some(&Json::Bool(true)) {
         // Its frame prints below; the row must not promise a create.
         (glyph, label, style) = (
@@ -1197,6 +1266,13 @@ fn plan_row(row: &Json, payloads: Option<&Json>, names: &Names) -> Vec<Text> {
         }
         _ => String::new(),
     };
+    // Row 3c: the production run deletes it after merge.
+    if row.get("kept") == Some(&Json::Bool(true)) {
+        if !status.is_empty() {
+            status.push_str(&format!(" {} ", glyphs::SEPARATOR));
+        }
+        status.push_str("bound in deployment state, left to the production run");
+    }
     // What a write would replace on the tenant (#3437).
     if let Some(Json::Array(paths)) = row.get("changed") {
         let paths: Vec<String> = paths.iter().map(|path| json_text(Some(path))).collect();
@@ -1400,6 +1476,10 @@ mod tests {
             ("×", "delete", AnsiColor::Red.on_default().bold())
         );
         assert_eq!(
+            row_style("adopt"),
+            ("+", "create or adopt", AnsiColor::Green.on_default().bold())
+        );
+        assert_eq!(
             row_style("upsert"),
             (
                 "+",
@@ -1422,6 +1502,13 @@ mod tests {
             r#"{"kind":"list","action":"delete"}"#
         )));
         assert!(counts_toward_bulk(&row(r#"{"action":"update"}"#)));
+        // A delete row 3c keeps is never sent.
+        assert!(!counts_toward_bulk(&row(
+            r#"{"action":"delete","kept":true}"#
+        )));
+        assert!(counts_toward_bulk(&row(
+            r#"{"action":"delete","kept":false}"#
+        )));
         assert!(counts_toward_bulk(&row(r#"{"uuid":"u"}"#)));
     }
 
