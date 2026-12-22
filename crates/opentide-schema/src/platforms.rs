@@ -523,7 +523,7 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "Crowdstrike Falcon Correlation Rules",
             config_class: "CrowdstrikeConfig",
             external_id: ExternalId::Text { pattern: None },
-            adopts_by_marker: false,
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: false,
             live_check: false,
@@ -1386,7 +1386,13 @@ mod tests {
         // Each connector's pull request adds its own platform here (#4228).
         assert_eq!(
             super::ids_where(|platform| platform.adopts_by_marker),
-            ["sentinel_one", "bitdefender", "google_secops", "datadog"]
+            [
+                "sentinel_one",
+                "crowdstrike",
+                "bitdefender",
+                "google_secops",
+                "datadog"
+            ]
         );
         for platform in super::PLATFORMS {
             assert_eq!(

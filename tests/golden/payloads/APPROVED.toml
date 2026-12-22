@@ -65,6 +65,28 @@ changelog = "**Modifiers are typed edits of the rule's block**"
 
 [[diff]]
 corpus = "payloads"
+uuid = "00000000-0000-4000-8005-000000000501"
+platform = "crowdstrike"
+what = "tenant:us"
+recorded = '''[{"method":"POST","url":"https://api.crowdstrike.com/correlation-rules/entities/rules/v1","body":{"name":"CS Override","description":"Overridden description","customer_id":"fedcba9876","severity":70,"search":{"outcome":"detection","filter":"#event_simpleName=ProcessRollup2 | CommandLine=/-enc/i","lookback":"2h","trigger_mode":"verbose"},"operation":{"schedule":{"definition":"@every 1h"},"start_on":"2025-04-15T19:00:00Z","stop_on":"2026-01-01T10:00:00Z"},"status":"active","tactic":"TA0002","technique":"T1059","comment":"Updated by opentide Crowdstrike Deployer - Author(s) : Analyst One, Analyst Two"}}]'''
+candidate = '''[{"method":"POST","url":"https://api.crowdstrike.com/correlation-rules/entities/rules/v1","body":{"name":"CS Override","description":"Overridden description\nopentide: 00000000-0000-4000-8005-000000000501","customer_id":"fedcba9876","severity":70,"search":{"outcome":"detection","filter":"#event_simpleName=ProcessRollup2 | CommandLine=/-enc/i","lookback":"2h","trigger_mode":"verbose"},"operation":{"schedule":{"definition":"@every 1h"},"start_on":"2025-04-15T19:00:00Z","stop_on":"2026-01-01T10:00:00Z"},"status":"active","tactic":"TA0002","technique":"T1059","comment":"Updated by opentide Crowdstrike Deployer - Author(s) : Analyst One, Analyst Two"}}]'''
+reason = "A CrowdStrike rule's description ends with the line `opentide: <uuid>` (opentide#4233, RFC 0041), by which a deploy finds on the tenant the rule it created; opentide 0.23.0 sent the description alone."
+issue = "https://github.com/opentidehq/opentide/issues/4233"
+changelog = "**CrowdStrike: a rule's description ends with an opentide marker line**"
+
+[[diff]]
+corpus = "payloads"
+uuid = "00000000-0000-4000-8005-000000000501"
+platform = "crowdstrike"
+what = "tenant:eu"
+recorded = '''[{"method":"PATCH","url":"https://api.eu-1.crowdstrike.com/correlation-rules/entities/rules/v1","body":[{"name":"CS Override","description":"Overridden description","customer_id":"abcdef0123","severity":70,"search":{"outcome":"detection","filter":"#event_simpleName=ProcessRollup2 | CommandLine=/-enc/i","lookback":"2h","trigger_mode":"verbose"},"operation":{"schedule":{"definition":"@every 1h"},"start_on":"2025-04-15T19:00:00Z","stop_on":"2026-01-01T10:00:00Z"},"status":"active","tactic":"TA0002","technique":"T1059","comment":"Updated by opentide Crowdstrike Deployer - Author(s) : Analyst One, Analyst Two","id":"abc123"}]}]'''
+candidate = '''[{"method":"PATCH","url":"https://api.eu-1.crowdstrike.com/correlation-rules/entities/rules/v1","body":[{"name":"CS Override","description":"Overridden description\nopentide: 00000000-0000-4000-8005-000000000501","customer_id":"abcdef0123","severity":70,"search":{"outcome":"detection","filter":"#event_simpleName=ProcessRollup2 | CommandLine=/-enc/i","lookback":"2h","trigger_mode":"verbose"},"operation":{"schedule":{"definition":"@every 1h"},"start_on":"2025-04-15T19:00:00Z","stop_on":"2026-01-01T10:00:00Z"},"status":"active","tactic":"TA0002","technique":"T1059","comment":"Updated by opentide Crowdstrike Deployer - Author(s) : Analyst One, Analyst Two","id":"abc123"}]}]'''
+reason = "A CrowdStrike rule's description ends with the line `opentide: <uuid>` (opentide#4233, RFC 0041), by which a deploy finds on the tenant the rule it created; opentide 0.23.0 sent the description alone."
+issue = "https://github.com/opentidehq/opentide/issues/4233"
+changelog = "**CrowdStrike: a rule's description ends with an opentide marker line**"
+
+[[diff]]
+corpus = "payloads"
 uuid = "00000000-0000-4000-8005-000000000106"
 platform = "sysdig"
 what = "preview"
@@ -686,8 +708,8 @@ uuid = "00000000-0000-4000-8005-000000000502"
 platform = "crowdstrike"
 what = "tenant:us"
 recorded = '''[{"method":"PATCH","url":"https://api.crowdstrike.com/correlation-rules/entities/rules/v1","body":[{"name":"CrowdStrike Minimal","description":"CrowdStrike Minimal for the compile corpus.","customer_id":"fedcba9876","severity":10,"search":{"outcome":"incident","filter":"#event_simpleName=DnsRequest","lookback":"1h","trigger_mode":"summary"},"operation":{"schedule":{"definition":"@every 30m"}},"status":"inactive","comment":"Updated by opentide Crowdstrike Deployer - Author(s) : Solo Author","id":"def456"}]}]'''
-candidate = '''[{"method":"PATCH","url":"https://api.crowdstrike.com/correlation-rules/entities/rules/v1","body":[{"name":"CrowdStrike Minimal","description":"CrowdStrike Minimal for the compile corpus.","customer_id":"fedcba9876","severity":10,"search":{"outcome":"incident","filter":"#event_simpleName=DnsRequest","lookback":"1h","trigger_mode":"summary"},"operation":{"schedule":{"definition":"@every 30m"}},"status":"inactive","comment":"Updated by opentide Crowdstrike Deployer - Author(s) : Solo Author","tactic":"","technique":"","id":"def456"}]}]'''
-reason = "A CrowdStrike update is a PATCH, which leaves a field it omits as the tenant holds it, so a tactic or technique the block no longer sets stayed on the tenant. opentide 0.23.0 left them out; an update now sends them as empty strings to clear them. A create is unchanged."
+candidate = '''[{"method":"PATCH","url":"https://api.crowdstrike.com/correlation-rules/entities/rules/v1","body":[{"name":"CrowdStrike Minimal","description":"CrowdStrike Minimal for the compile corpus.\nopentide: 00000000-0000-4000-8005-000000000502","customer_id":"fedcba9876","severity":10,"search":{"outcome":"incident","filter":"#event_simpleName=DnsRequest","lookback":"1h","trigger_mode":"summary"},"operation":{"schedule":{"definition":"@every 30m"}},"status":"inactive","comment":"Updated by opentide Crowdstrike Deployer - Author(s) : Solo Author","tactic":"","technique":"","id":"def456"}]}]'''
+reason = "A CrowdStrike update is a PATCH, which leaves a field it omits as the tenant holds it, so a tactic or technique the block no longer sets stayed on the tenant. opentide 0.23.0 left them out; an update now sends them as empty strings to clear them. A create is unchanged. The description also ends with the line `opentide: <uuid>` (opentide#4233, RFC 0041), by which a deploy finds on the tenant the rule it created."
 issue = "https://github.com/opentidehq/opentide/issues/3576"
 changelog = "**A CrowdStrike redeploy clears a tactic or technique removed from the rule**"
 

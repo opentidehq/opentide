@@ -21,6 +21,9 @@ use opentide_workspace::sysdig_falco::{Key, Kind, StateEntry};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+/// A tenant address nothing listens on: binding port 1 takes root.
+const CLOSED: &str = "http://127.0.0.1:1";
+
 const TOKEN: (&str, &str) = ("SYSDIG_SECURE_API_TOKEN", "sysdig-test-token-only");
 
 /// A failure armed on the stand-in: method, path and query as sent, status
@@ -1195,6 +1198,15 @@ fn apply_with_replies(
         }
         seen
     });
+    let result = apply_at(&url, def);
+    (result, served.join().unwrap())
+}
+
+/// Applies `def` to the tenant at `url`.
+fn apply_at(
+    url: &str,
+    def: &DefinitionDeploy,
+) -> Result<DefinitionOutcome, opentide_connectors::ConnectorError> {
     let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
     let setup: opentide_core::json::Object = toml::from_str(&format!(
         "url = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n"
@@ -1219,8 +1231,7 @@ fn apply_with_replies(
     };
     let policies = PolicyIndex::default();
     let client = Client::new(cx, &policies);
-    let result = block_on(async { client.apply_definition(def).await }).unwrap();
-    (result, served.join().unwrap())
+    block_on(async { client.apply_definition(def).await }).unwrap()
 }
 
 #[test]
@@ -1253,8 +1264,17 @@ fn a_tenant_that_is_gone_before_any_write_is_the_tenants_failure() {
         "7",
         Some(3),
     )));
-    let (result, _) = apply_with_replies(Vec::new(), &def);
-    assert!(result.is_err());
+    // Nothing listens on port 1 (binding it takes root), so the connection
+    // is always refused. A stand-in that drops its listener at once would
+    // free a port another test running alongside can bind and answer on.
+    let result = apply_at(CLOSED, &def);
+    assert!(
+        matches!(
+            result,
+            Err(opentide_connectors::ConnectorError::Unreachable { .. })
+        ),
+        "{result:?}"
+    );
 }
 
 #[test]
