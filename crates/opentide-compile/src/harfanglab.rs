@@ -21,6 +21,7 @@ use crate::rule::{CompileCode, CompileError, Rule};
 use crate::sigma_groups;
 use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
+use opentide_schema::configuration::models::{SigmaSourceId, YaraSourceId};
 // A string inside a YARA `meta` value.
 use opentide_core::yara::escape_string as escape;
 
@@ -227,6 +228,47 @@ fn selection_item(item: &SelectionItem) -> Json {
     }
 }
 
+/// The tenant's setup value at `key` as a source id: a string, or any other
+/// scalar as its text; `None` when absent or `null`.
+fn source_text(tenant: &Tenant, key: &str) -> Option<String> {
+    deploy::setup(tenant, key)
+        .map(|value| match value {
+            Json::Str(text) => text.clone(),
+            other => other.to_text(),
+        })
+        // An empty or blank key is not set: HarfangLab files no rule under it.
+        .filter(|text| !text.trim().is_empty())
+}
+
+/// A kind's source, or the error naming the key that is missing: a tenant
+/// that takes a rule of a kind needs that kind's source (#4207).
+fn kind_source<T>(found: Option<T>, kind: &str, key: &str) -> Result<T, CompileError> {
+    found.ok_or_else(|| {
+        CompileError::new(
+            CompileCode::MissingField,
+            format!("the tenant has no source for {kind}: neither `{key}` nor the deprecated `source_id` is set"),
+            Some(&format!("set `{key}` in the tenant's setup")),
+        )
+    })
+}
+
+/// The source Sigma rules go to: the tenant's `sigma_source_id`, else the
+/// deprecated `source_id`. Never `yara_source_id`: HarfangLab answers 404 for a
+/// source of the other kind.
+fn sigma_source(tenant: &Tenant) -> Option<SigmaSourceId> {
+    source_text(tenant, "sigma_source_id")
+        .or_else(|| source_text(tenant, "source_id"))
+        .map(SigmaSourceId::new)
+}
+
+/// The source YARA files go to: the tenant's `yara_source_id`, else the
+/// deprecated `source_id`. Never `sigma_source_id`.
+fn yara_source(tenant: &Tenant) -> Option<YaraSourceId> {
+    source_text(tenant, "yara_source_id")
+        .or_else(|| source_text(tenant, "source_id"))
+        .map(YaraSourceId::new)
+}
+
 /// The Sigma rule body (`SigmaRule`): one body for a create and an update, with no `overwrite`
 /// (#4192: a create that sends it drops every setting the body asks for).
 fn sigma(
@@ -289,11 +331,10 @@ fn sigma(
     let mut body = Object::new();
     body.insert("name".into(), rule.name.clone().into());
     body.insert("content".into(), content.into());
+    // `compile` refuses a Sigma rule with no source first ([`kind_source`]).
     body.insert(
         "source_id".into(),
-        deploy::setup(tenant, "source_id")
-            .cloned()
-            .unwrap_or(Json::Null),
+        sigma_source(tenant).map_or(Json::Null, |id| id.as_str().into()),
     );
     body.insert("enabled".into(), Json::Bool(settings.response.enabled));
     insert_settings(&mut body, &settings);
@@ -599,11 +640,10 @@ fn yara(
     body.insert("id".into(), rule.uuid.clone().into());
     body.insert("name".into(), rule.name.clone().into());
     body.insert("content".into(), content.into());
+    // `compile` refuses a YARA file with no source first ([`kind_source`]).
     body.insert(
         "source_id".into(),
-        deploy::setup(tenant, "source_id")
-            .cloned()
-            .unwrap_or(Json::Null),
+        yara_source(tenant).map_or(Json::Null, |id| id.as_str().into()),
     );
     insert_settings(&mut body, &settings);
     Json::Object(body)
@@ -824,12 +864,16 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Wri
     let block: HarfangLabConfig = typed::read_block(block, PLATFORM, DISPLAY)?;
     refuse_sigma_name(rule, &block)?;
     Ok(vec![match (&block.sigma, &block.yara) {
-        (Some(sigma_block), _) => Write::new(
-            "PUT",
-            format!("{endpoint}{}/", rule.uuid),
-            sigma(rule, &block, sigma_block, tenant, strategy)?,
-        ),
+        (Some(sigma_block), _) => {
+            kind_source(sigma_source(tenant), "Sigma rules", "sigma_source_id")?;
+            Write::new(
+                "PUT",
+                format!("{endpoint}{}/", rule.uuid),
+                sigma(rule, &block, sigma_block, tenant, strategy)?,
+            )
+        }
         (None, Some(yara_block)) => {
+            kind_source(yara_source(tenant), "YARA files", "yara_source_id")?;
             if let Some(refused) = yara_meta_refused(yara_block) {
                 return Err(refused);
             }
@@ -1552,5 +1596,49 @@ mod tests {
             sigma_yaml(&Json::Object(object)).unwrap().lines().count(),
             1
         );
+    }
+
+    /// A tenant whose setup is `setup` (a JSON object).
+    fn tenant(setup: &str) -> Tenant {
+        Tenant {
+            setup: serde_json::from_str::<Json>(setup).unwrap(),
+            ..Tenant::default()
+        }
+    }
+
+    #[test]
+    fn a_kinds_own_source_wins_over_the_deprecated_one() {
+        let all = tenant(r#"{"sigma_source_id":"s","yara_source_id":"y","source_id":"old"}"#);
+        assert_eq!(sigma_source(&all), Some(SigmaSourceId::new("s")));
+        assert_eq!(yara_source(&all), Some(YaraSourceId::new("y")));
+    }
+
+    #[test]
+    fn the_deprecated_source_serves_a_kind_with_no_key_of_its_own() {
+        let old = tenant(r#"{"source_id":"old"}"#);
+        assert_eq!(sigma_source(&old).unwrap().as_str(), "old");
+        assert_eq!(yara_source(&old).unwrap().as_str(), "old");
+        let sigma_only = tenant(r#"{"sigma_source_id":"s","source_id":"old"}"#);
+        assert_eq!(sigma_source(&sigma_only).unwrap().as_str(), "s");
+        assert_eq!(yara_source(&sigma_only).unwrap().as_str(), "old");
+    }
+
+    #[test]
+    fn no_source_is_none_and_a_null_counts_as_none() {
+        assert_eq!(sigma_source(&Tenant::default()), None);
+        assert_eq!(yara_source(&Tenant::default()), None);
+        let null = tenant(r#"{"sigma_source_id":null,"yara_source_id":null,"source_id":null}"#);
+        assert_eq!(sigma_source(&null), None);
+        assert_eq!(yara_source(&null), None);
+    }
+
+    #[test]
+    fn a_kind_never_reads_the_other_kinds_key() {
+        let only_yara = tenant(r#"{"yara_source_id":"y"}"#);
+        assert_eq!(sigma_source(&only_yara), None);
+        assert_eq!(yara_source(&only_yara), Some(YaraSourceId::new("y")));
+        let only_sigma = tenant(r#"{"sigma_source_id":"s"}"#);
+        assert_eq!(sigma_source(&only_sigma), Some(SigmaSourceId::new("s")));
+        assert_eq!(yara_source(&only_sigma), None);
     }
 }

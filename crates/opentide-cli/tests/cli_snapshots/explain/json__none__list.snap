@@ -1477,6 +1477,10 @@ exit: 0
       "meaning": "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule."
     },
     {
+      "code": "harfanglab_source_id_deprecated",
+      "meaning": "A HarfangLab tenant's `[tenants.setup]` still sets `source_id`, which `sigma_source_id` and `yara_source_id` replace."
+    },
+    {
       "code": "harfanglab_write_unconfirmed",
       "meaning": "`opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files."
     },
@@ -2937,13 +2941,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "731 diagnostic codes",
+  "message": "732 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 731
+    "codes": 732
   }
 }
 
