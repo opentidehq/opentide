@@ -4011,6 +4011,23 @@ mod tests {
         Config::from_tree(&json(yaml)).unwrap()
     }
 
+    #[test]
+    fn a_runs_strategies_are_named_in_order() {
+        let named = |runs: &[StatusStrategy]| {
+            run_names(&SelectOptions {
+                runs,
+                wide: false,
+                keep_deprecated: false,
+                enabled: &[],
+                folder: "rules",
+                log: false,
+            })
+        };
+        assert_eq!(named(&[]), "none");
+        assert_eq!(named(&[Preview]), "PREVIEW");
+        assert_eq!(named(&[Preview, Release]), "PREVIEW, RELEASE");
+    }
+
     /// The limit is the configuration's, 50 when it names none, and an unusable
     /// value is not read as "no limit": the configuration does not load.
     #[test]
@@ -4459,6 +4476,32 @@ mod tests {
         for tenants in [r#"{"t": "42", " u": "43"}"#, r#"{"t": "42", "": "43"}"#] {
             fs.write(&path, shard(tenants));
             assert_eq!(state_ids(&fs, root, uuid), None, "{tenants}");
+        }
+    }
+
+    /// A state file is read only when both its schema and its uuid are the
+    /// expected ones.
+    #[test]
+    fn a_state_of_another_schema_or_object_is_unusable() {
+        let fs = opentide_workspace::MemoryFs::new();
+        let uuid = "0000000a-0000-4000-8000-00000000000d";
+        let path = format!("/ws/.opentide/states/deployment/{uuid}.json");
+        let root = Path::new("/ws");
+        let shard = |schema: &str, object: &str| {
+            format!(
+                "{{\"schema\": \"{schema}\", \"object_uuid\": \"{object}\", \
+                 \"platforms\": {{\"crowdstrike\": {{\"t\": \"42\"}}}}}}"
+            )
+        };
+        fs.write(&path, shard("deployment.state::1.0", uuid));
+        assert!(state_ids(&fs, root, uuid).is_some());
+        let other = "0000000a-0000-4000-8000-00000000000e";
+        for (schema, object) in [
+            ("deployment.state::2.0", uuid),
+            ("deployment.state::1.0", other),
+        ] {
+            fs.write(&path, shard(schema, object));
+            assert_eq!(state_ids(&fs, root, uuid), None, "{schema} {object}");
         }
     }
 

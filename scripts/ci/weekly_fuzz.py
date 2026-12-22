@@ -134,11 +134,12 @@ class Unreached:
 #: What the sample leaves out, each with its reason. Only code no target reaches: each
 #: function was checked against every caller outside a test (`opentide-fuzz`'s targets and
 #: generators, and the crates they call). Kept, because a target calls them: Kibana KQL's,
-#: SPL's, ES|QL's and EQL's `debug_kinds`, `debug_error_kinds` and `debug_node_kinds` and
-#: Kibana KQL's `debug_parse` (the `gate` check, `targets/lang/gate.rs`), so `opentide-parse`'s
-#: `debug_kinds`, `debug_error_kinds`, `debug_tree` and `debug_errors` under them; each
+#: SPL's, ES|QL's, EQL's and Exabeam's `debug_kinds`, `debug_error_kinds` and
+#: `debug_node_kinds` and Kibana KQL's `debug_parse` (the `gate` check,
+#: `targets/lang/gate.rs`), so `opentide-parse`'s `debug_kinds`, `debug_error_kinds`,
+#: `debug_tree` and `debug_errors` under them; each
 #: `debug_lex` and `debug_roundtrip` (the lexeme tiling and the lossless tree, `targets/lang.rs`);
-#: Datadog's `debug_syntax`; Exabeam's `debug_kinds` (the connectors' backtest calls it).
+#: Datadog's `debug_syntax`.
 #: A renamed function lapses its entry: `test_weekly_fuzz.py` fails on an entry whose file or
 #: function no longer exists, and on one that a non-test caller in another crate reaches.
 UNREACHED: tuple[Unreached, ...] = (
@@ -203,9 +204,9 @@ UNREACHED: tuple[Unreached, ...] = (
     ),
     Unreached(
         "crates/opentide-exabeam/src/lib.rs",
-        ("debug_error_kinds", "debug_node_kinds", "debug_conformance", "debug_accessor_visits"),
-        "the corpus gate, the conformance tests and `#[cfg(test)]` code; `debug_kinds` is "
-        "kept (the connectors' backtest calls it)",
+        ("debug_conformance", "debug_accessor_visits"),
+        "the conformance tests; `debug_kinds`, `debug_error_kinds` and `debug_node_kinds` are "
+        "kept (the `gate` check calls them)",
     ),
     Unreached(
         "crates/opentide-exabeam/src/parser.rs",

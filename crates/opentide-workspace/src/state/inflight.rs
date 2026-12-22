@@ -350,7 +350,7 @@ pub fn union(a: &[Change], b: &[Change]) -> Vec<Change> {
 }
 
 /// *a* against *b* as instants; as text when either is not RFC 3339.
-fn compare_instants(a: &str, b: &str) -> Ordering {
+pub(super) fn compare_instants(a: &str, b: &str) -> Ordering {
     match (a.parse::<Timestamp>(), b.parse::<Timestamp>()) {
         (Ok(a), Ok(b)) => a.cmp(&b),
         _ => a.cmp(b),
@@ -968,7 +968,12 @@ impl DeploymentRecord {
     }
 
     /// The tenant's binding as the file writes it (as `Shard::binding_json`).
-    fn binding_json(&self, platform: &str, tenant: &str, id: &str) -> std::io::Result<Value> {
+    pub(super) fn binding_json(
+        &self,
+        platform: &str,
+        tenant: &str,
+        id: &str,
+    ) -> std::io::Result<Value> {
         if platform != sysdig::PLATFORM {
             return Ok(Value::String(id.to_owned()));
         }

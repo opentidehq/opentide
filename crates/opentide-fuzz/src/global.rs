@@ -3,10 +3,11 @@
 //!
 //! `cargo test` runs a binary's tests on threads of one process, so a target
 //! that installs catalogs for the whole process would show them to another
-//! target running at the same time. [`Target::call`](crate::Target::call), the
+//! target running at the same time, and one that breaks a grammar on purpose
+//! would move the count of repairs a language target holds still (#4294). [`Target::call`](crate::Target::call), the
 //! one path the replay and the random runs take, holds [`GLOBAL_STATE`] shared
 //! around every target, and exclusively around a target in [`WRITERS`]: it runs
-//! alone, and puts the state back before it lets go.
+//! alone, and puts the catalogs back before it lets go (the count only grows).
 
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
@@ -14,7 +15,7 @@ use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 pub static GLOBAL_STATE: RwLock<()> = RwLock::new(());
 
 /// The targets that change process-wide state.
-pub const WRITERS: &[&str] = &["catalogs"];
+pub const WRITERS: &[&str] = &["catalogs", "toolkit"];
 
 /// Held while a target runs.
 pub enum Held {

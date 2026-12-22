@@ -180,6 +180,9 @@ impl Walker<'_> {
     fn node(&mut self, node: &SyntaxNode, above: &[Frame]) {
         match node.kind() {
             K::QUERY => with_ast(node, |n: ast::Query| self.query(&n)),
+            // Every `or` and `||` of a query that parses is the operator of one. One of a query
+            // that does not parse can sit in an ERROR node instead, but the walk's findings of
+            // such a query are dropped (`lib.rs`: a syntax error is the only finding).
             K::OR_EXPR => self.saw_or = true,
             K::COMPARISON => with_ast(node, |n: ast::Comparison| self.comparison(&n)),
             K::PREFIX_EXPR => with_ast(node, |n: ast::PrefixExpr| self.prefix(&n)),
@@ -204,7 +207,6 @@ impl Walker<'_> {
     /// The checks of a token, as the walk meets it.
     fn token(&mut self, token: &SyntaxToken) {
         match token.kind() {
-            K::OR_KW | K::PIPE_PIPE => self.saw_or = true,
             K::BACKTICK_NAME => self.backtick(token),
             K::LEGACY_OPERATOR => self.error(
                 codes::S1QL_LEGACY_OPERATOR,
@@ -1160,9 +1162,6 @@ fn bounded_osa(left: &[u8], right: &[u8], limit: usize) -> bool {
     if rows.abs_diff(cols) > limit {
         return false;
     }
-    if rows == 0 || cols == 0 {
-        return rows.max(cols) <= limit;
-    }
     // Values are kept at `over`, one past the limit: all that matters is whether one is within it.
     let over = u8::try_from(limit + 1).unwrap_or(u8::MAX);
     let step = |value: u8| value.saturating_add(1).min(over);
@@ -1323,6 +1322,20 @@ fn count_visit() {
 #[cfg(test)]
 pub(crate) fn visits() -> usize {
     VISITS.get()
+}
+
+#[cfg(test)]
+mod regex_dot_tests {
+    use super::has_regex_dot;
+
+    /// An escaped character is read as itself: `\[` opens no class, `\.` is no dot.
+    #[test]
+    fn an_escaped_character_is_no_class_and_no_dot() {
+        assert!(has_regex_dot("\\[a.b"));
+        assert!(!has_regex_dot("[a.b]"));
+        assert!(!has_regex_dot("a\\.b"));
+        assert!(has_regex_dot("[x]a.b"));
+    }
 }
 
 #[cfg(test)]

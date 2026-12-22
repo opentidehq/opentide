@@ -655,6 +655,16 @@ enabled = true
     }
 
     #[test]
+    fn each_objective_revision_has_its_own_template() {
+        let (old, new) = (rendered("objective::1.0"), rendered("objective::1.1"));
+        assert!(old.contains("objective::1.0"), "{old}");
+        assert!(new.contains("objective::1.1"), "{new}");
+        assert_ne!(old, new);
+        let options = Options::default();
+        assert_eq!(object_template("objective::1.2", &options).unwrap(), None);
+    }
+
+    #[test]
     fn a_family_without_a_configured_template_writes_none() {
         let tree = config("[paths.metaschemas]\nrule = \"rule\"\nvisibility = \"v\"\n");
         assert!(templates(tree.node()).unwrap().is_empty());
