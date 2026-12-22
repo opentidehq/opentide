@@ -51,9 +51,10 @@ fn deployed(text: &str) -> String {
     .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
+    // The uuid after `uuid: `, in a block or a flow mapping.
     let uuid = text
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("uuid: "))
+        .split_once("uuid: ")
+        .and_then(|(_, rest)| rest.split([',', '}', '\n']).next())
         .unwrap();
     let object = index
         .get("rule", &uuid.to_ascii_lowercase())
@@ -105,7 +106,7 @@ fn rules() -> Vec<(&'static str, String)> {
     let high = "response:\n  alert_severity: High\n";
     let references = "references:\n  public:\n    1: https://example.com/a\n    2: \"https://example.com/b?c=d\"\n";
     let desc = "description: A rule.\n";
-    vec![
+    let mut rules = vec![
         ("minimal", rule("", desc, &sigma(plain, "s", ""))),
         (
             "full",
@@ -191,6 +192,124 @@ fn rules() -> Vec<(&'static str, String)> {
                 ),
             ),
         ),
+    ];
+    rules.extend(value_rules());
+    rules.extend(logsource_rules(plain, desc));
+    rules
+}
+
+/// The rules whose log source takes a `service` (harfanglab-1.0 1.14, #4205).
+fn logsource_rules(plain: &str, desc: &str) -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "a service without a category",
+            rule(
+                "",
+                desc,
+                &format!(
+                    "    sigma:\n      logsource:\n        product: windows\n        service: security\n      selections:\n{plain}      condition: s\n"
+                ),
+            ),
+        ),
+        (
+            "a category and a service",
+            rule(
+                "",
+                desc,
+                &format!(
+                    "    sigma:\n      logsource:\n        service: 'a: b'\n        category: process_creation\n        product: windows\n      selections:\n{plain}      condition: s\n"
+                ),
+            ),
+        ),
+        (
+            "an empty category and a service",
+            rule(
+                "",
+                desc,
+                &format!(
+                    "    sigma:\n      logsource:\n        category:\n        product: windows\n        service: security\n      selections:\n{plain}      condition: s\n"
+                ),
+            ),
+        ),
+        (
+            "a category and a null service",
+            rule(
+                "",
+                desc,
+                &format!(
+                    "    sigma:\n      logsource:\n        category: process_creation\n        product: windows\n        service: ~\n      selections:\n{plain}      condition: s\n"
+                ),
+            ),
+        ),
+    ]
+}
+
+/// #4220: `null`, however the file spells it, and lists of strings, numbers and `null`.
+fn value_rules() -> Vec<(&'static str, String)> {
+    let desc = "description: A rule.\n";
+    vec![(
+        "null values and number lists",
+        rule(
+            "",
+            desc,
+            &sigma(
+                "        - name: s\n          field: Image\n          value: null\n        - name: s\n          field: CommandLine\n          value: ~\n        - name: s\n          field: User\n          value:\n        - name: t\n          field: EventID\n          value: [4624, 4625, 1.5, null, x, '7', ~]\n        - name: t\n          field: LogonType\n          value:\n            - 3\n            - Null\n            - -10\n",
+                "s and t",
+                "",
+            ),
+        ),
+    )]
+}
+
+/// #4346: rules whose references and metadata take other YAML forms (a flow mapping, an alias):
+/// the document is deploy's.
+fn forms() -> Vec<(&'static str, String)> {
+    let plain = "        - name: s\n          field: Image\n          value: x.exe\n";
+    let desc = "description: A rule.\n";
+    vec![
+        (
+            "references as a flow mapping",
+            rule(
+                "references:\n  public: {1: https://example.com/a, 2: 'https://example.com/b'}\n",
+                desc,
+                &sigma(plain, "s", ""),
+            ),
+        ),
+        (
+            "references through aliases",
+            rule(
+                "x-links:\n  first: &a https://example.com/a\n  all: &p\n    1: *a\n    2: https://example.com/b\n\
+                 references:\n  public: *p\n",
+                desc,
+                &sigma(plain, "s", ""),
+            ),
+        ),
+        (
+            "an aliased reference value",
+            rule(
+                "x-links:\n  first: &a https://example.com/a\nreferences:\n  public:\n    1: *a\n    2: https://example.com/b\n",
+                desc,
+                &sigma(plain, "s", ""),
+            ),
+        ),
+        (
+            "metadata in a flow mapping",
+            rule("", desc, &sigma(plain, "s", "")).replace(
+                "metadata:\n  uuid: 00000000-0000-4000-8005-0000000007e1\n  schema: rule::1.0\n  \
+                 version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n  author: Team\n",
+                "metadata: {uuid: 00000000-0000-4000-8005-0000000007e1, schema: 'rule::1.0', version: 1, \
+                 created: 2026-01-01T10:00:00Z, modified: 2026-01-02, tlp: clear, author: Team}\n",
+            ),
+        ),
+        (
+            "a severity and a name through aliases",
+            format!(
+                "x-words:\n  n: &n 'HL: aliased'\n  sev: &s High\nname: *n\n{}",
+                rule("response: {alert_severity: *s}\n", desc, &sigma(plain, "s", ""))
+                    .strip_prefix("name: HL Rule\n")
+                    .unwrap()
+            ),
+        ),
     ]
 }
 
@@ -204,11 +323,23 @@ fn without_status(content: &str) -> String {
 
 #[test]
 fn the_analysed_document_is_the_one_deploy_sends() {
-    for (name, text) in rules() {
+    for (name, text) in rules().into_iter().chain(forms()) {
         // The repeated field is the one document that differs: deploy keeps the last of two
         // equal keys, and the analysed document keeps both so the engine can report it.
         let deployed = without_status(&deployed(&text));
         let analysed = analysed(&text);
+        if name == "null values and number lists" {
+            // Deploy writes `null` and the numbers as they are, and a numeric string quoted.
+            assert!(
+                deployed.contains(
+                    "    s:\n        Image: null\n        CommandLine: null\n        User: null\n    \
+                     t:\n        EventID:\n            - 4624\n            - 4625\n            - 1.5\n            \
+                     - null\n            - x\n            - \"7\"\n            - null\n        LogonType:\n            \
+                     - 3\n            - null\n            - -10\n"
+                ),
+                "{deployed}"
+            );
+        }
         if name == "a repeated field" {
             assert_eq!(
                 analysed,
@@ -609,4 +740,38 @@ fn analysed_or_none(text: &str) -> Option<String> {
         .into_iter()
         .find(|query| query.language == LanguageId::Sigma)
         .map(|query| query.inner)
+}
+
+/// Deploy writes `logsource` as `category`, `product`, then `service`, each when set, whatever
+/// order the block writes them in (harfanglab-1.0 1.14, #4205).
+#[test]
+fn a_service_is_written_after_the_product() {
+    let rules = rules();
+    let text = |name: &str| &rules.iter().find(|(n, _)| *n == name).unwrap().1;
+    for (name, lines) in [
+        (
+            "a service without a category",
+            "logsource:\n    product: windows\n    service: security\ndetection:\n",
+        ),
+        (
+            "a category and a service",
+            "logsource:\n    category: process_creation\n    product: windows\n    service: \"a: b\"\ndetection:\n",
+        ),
+        (
+            "minimal",
+            "logsource:\n    category: process_creation\n    product: windows\ndetection:\n",
+        ),
+        // A `null` key is unset: deploy leaves it out.
+        (
+            "an empty category and a service",
+            "logsource:\n    product: windows\n    service: security\ndetection:\n",
+        ),
+        (
+            "a category and a null service",
+            "logsource:\n    category: process_creation\n    product: windows\ndetection:\n",
+        ),
+    ] {
+        let content = deployed(text(name));
+        assert!(content.contains(lines), "{name}:\n{content}");
+    }
 }

@@ -2867,6 +2867,8 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     seconds: crate::drift::no_seconds,
     sets: &["tags"],
     trim_end: true,
+    final_newlines: &[],
+    kept: &[],
     // A message carries the notification handles (`@slack-...`, an address,
     // a pager service) of whoever edited it: a report says only that it
     // changed.
