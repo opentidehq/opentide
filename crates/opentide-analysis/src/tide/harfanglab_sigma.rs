@@ -1162,7 +1162,10 @@ mod tests {
             source_of(&block, &inj, "https://a.example/z", 0),
             "https://a.example/z"
         );
-        // A value that is no string is not sent; nor is a `public` that is no mapping.
+        // A value that is no string is not sent; nor is a `public` that is no mapping. Deploy's
+        // `public_references` would write `7` as text, but the schema refuses a reference that is
+        // no string (`string_type`, opentide-schema's
+        // `a_public_reference_that_is_no_string_is_refused`), so such a rule never deploys.
         for references in [
             "references:\n  public:\n    1: 7\n",
             "references:\n  public: [https://a.example/x]\n",
