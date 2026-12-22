@@ -54,6 +54,7 @@ use crate::connector::{
     DeployWarning, Deployer, Operation, Platform, Prober, RULE_UNCHANGED, TenantContext,
     TenantState,
 };
+use crate::deploy::adopt;
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::{Clock, SystemClock};
@@ -76,8 +77,8 @@ pub use definitions::{
 pub use opentide_workspace::sysdig_falco::identifiers;
 
 pub use preflight::{
-    Finding, NameLookup, POLICY_DISABLED, POLICY_MANAGED, POLICY_MISSING, POLICY_RENAMED,
-    POLICY_TYPE_MISMATCH, RULE_NAME_TAKEN, SetupPolicy, audit,
+    Finding, POLICY_DISABLED, POLICY_MANAGED, POLICY_MISSING, POLICY_RENAMED, POLICY_TYPE_MISMATCH,
+    RULE_NAME_TAKEN, SetupPolicy, audit,
 };
 
 /// The platform's identifier.
@@ -361,7 +362,9 @@ pub struct PolicyIndex {
     read: Mutex<std::collections::BTreeMap<String, Option<Object>>>,
     /// The answers of the rule-name lookups (`GET
     /// /api/secure/rules/groups?name=`) that were lists of rules, by name,
-    /// once a tenant run; a failed lookup is not kept.
+    /// once a tenant run (sysdig-1.1, Pull-request staging: two rules that
+    /// share a name read it once); a failed lookup is not kept, and a delete
+    /// of the run drops them all, since it may free a name.
     lookups: Mutex<std::collections::BTreeMap<String, Arc<Json>>>,
 }
 
@@ -370,6 +373,15 @@ impl PolicyIndex {
     fn looked_up(&self, name: &str) -> Option<Arc<Json>> {
         let lookups = self.lookups.lock().unwrap_or_else(PoisonError::into_inner);
         lookups.get(name).cloned()
+    }
+
+    /// Forgets every kept lookup: a rule was deleted, which may have freed a
+    /// name.
+    fn forget_lookups(&self) {
+        self.lookups
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 
     /// Keeps *answer* as the lookup of *name*, unless another rule kept one
@@ -524,6 +536,10 @@ pub struct Client<'a> {
     /// tenant's refusal: the read-back reports its status
     /// ([`Client::auditing`]).
     raw_refusals: bool,
+    /// The ids on the tenant bound to other rules, for a request that names
+    /// its rule's marker ([`DeployRequest::bound_elsewhere`]); `None` for one
+    /// that does not, whose tuning is not looked for by name.
+    elsewhere: Option<BTreeSet<String>>,
 }
 
 impl std::fmt::Debug for Client<'_> {
@@ -547,7 +563,17 @@ impl<'a> Client<'a> {
             landed: Arc::default(),
             unanswered: Arc::default(),
             raw_refusals: false,
+            elsewhere: None,
         }
+    }
+
+    /// The same client for a request that names its rule's marker: *bound*
+    /// are the ids bound to other rules on the tenant, which no tuning is
+    /// taken by.
+    #[must_use]
+    fn marked(mut self, bound: &[String]) -> Self {
+        self.elsewhere = Some(bound.iter().cloned().collect());
+        self
     }
 
     /// The same client for a read-back, which keeps a `401` or `403` as an
@@ -800,9 +826,10 @@ impl<'a> Client<'a> {
             code: CREATE_UNCONFIRMED,
             status,
             message: format!(
-                "{action}: {why}; Sysdig may have created the rule, so it is not sent again. \
-                 If it did, the next create of this name fails with sysdig_rule_name_taken: \
-                 delete that rule in Sysdig, or record its id in deployment state"
+                "{action}: {why}; Sysdig may have created the rule, so it is not sent again \
+                 (the lookup before the create cannot see it). If it did, the next deploy \
+                 finds it by its opentide marker tag and adopts it: there is nothing to \
+                 delete or record by hand"
             ),
         };
         let answer = match self
@@ -941,6 +968,7 @@ impl<'a> Client<'a> {
         if answer.status != 404 && answer.status >= 300 {
             return Err(http_failure(&action, &answer).into());
         }
+        self.policies.forget_lookups();
         self.landed(format!("rule {rule_id} deleted"));
         Ok(())
     }
@@ -1386,6 +1414,27 @@ pub struct RuleOutcome {
     /// `404` and the rule-name lookup lists no rule of its id) and wrote
     /// nothing (#3849): its deploy is [`RULE_GONE`](crate::connector::RULE_GONE).
     pub gone: bool,
+    /// The recorded rule is not on the tenant (its read answered `404`) and
+    /// nothing was written, for a deploy made with [`Stance::Probe`]: the
+    /// caller looks the rule up by its marker before creating it again.
+    pub lost: bool,
+}
+
+/// What a deploy does with a recorded rule the tenant lost (its read answers
+/// `404`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stance {
+    /// As a request that names no marker always has: create it again (a rule
+    /// to disable is forgotten), raising [`RULE_RECREATED`].
+    Plain,
+    /// Write nothing and say so ([`RuleOutcome::lost`]): sysdig-1.1, Lifecycle,
+    /// looks the rule up by its marker first. A pending replacement keeps
+    /// [`Stance::Plain`]'s order, which retires its old rule.
+    Probe,
+    /// Create the rule again after that lookup found no copy: the rule of
+    /// the lost id (the one held) does not hold the name, and the policies
+    /// recorded for it are reconciled.
+    Again(String),
 }
 
 /// Deploys one rule, listing the tenant's policies for it alone ([`Client`]
@@ -1408,6 +1457,19 @@ impl Client<'_> {
     ///
     /// The tenant's failure: a refused token, an unreachable tenant.
     pub async fn deploy(&self, rule: &RuleDeploy) -> Result<RuleOutcome, ConnectorError> {
+        self.deploy_as(rule, &Stance::Plain).await
+    }
+
+    /// [`Client::deploy`], with *stance* on a recorded rule the tenant lost.
+    ///
+    /// # Errors
+    ///
+    /// The tenant's failure, as [`Client::deploy`].
+    pub async fn deploy_as(
+        &self,
+        rule: &RuleDeploy,
+        stance: &Stance,
+    ) -> Result<RuleOutcome, ConnectorError> {
         let pending = rule
             .recorded
             .as_ref()
@@ -1420,9 +1482,10 @@ impl Client<'_> {
             replaces: pending.clone(),
             landed: Vec::new(),
             gone: false,
+            lost: false,
         };
         self.take_landed();
-        let ran = run(self, rule, &mut outcome).await;
+        let ran = run(self, rule, stance, &mut outcome).await;
         outcome.landed = self.take_landed();
         // The pending replacement travels in the binding: one the deploy
         // finished or began changes the binding even when nothing else did.
@@ -1485,9 +1548,14 @@ async fn with_policies_by_type(
     }))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the lifecycle's rows (sysdig-1.1, Lifecycle), read in order"
+)]
 async fn run(
     client: &Client<'_>,
     rule: &RuleDeploy,
+    stance: &Stance,
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     // An update reads the rule first: a rule the tenant lost to disable
@@ -1497,6 +1565,12 @@ async fn run(
         Action::Update(rule_id) => Some(client.get_rule(rule_id).await?),
         _ => None,
     };
+    // A recorded rule the tenant lost, to be looked up by its marker before
+    // anything is written (sysdig-1.1, Lifecycle).
+    if *stance == Stance::Probe && matches!(remote, Some(None)) && outcome.replaces.is_none() {
+        outcome.lost = true;
+        return Ok(());
+    }
     let resolved = with_policies_by_type(client, rule).await?;
     let rule = resolved.as_ref().unwrap_or(rule);
     // A policy that is no id is refused before any write (sysdig-1.1).
@@ -1543,6 +1617,22 @@ async fn run(
             retire(client, rule_id, &rule.name, rule.tuning).await?;
             outcome.state = IdChange::Forget;
             return Ok(());
+        }
+        Action::Create if matches!(stance, Stance::Again(_)) => {
+            outcome.warnings.push(Warning {
+                event: RULE_RECREATED,
+                detail: "the recorded rule no longer exists on the tenant; creating it again"
+                    .to_owned(),
+            });
+            let recorded = rule
+                .recorded
+                .as_ref()
+                .map_or(&[][..], |recorded| recorded.policies.as_slice());
+            let bound = match stance {
+                Stance::Again(lost) => Some(lost.as_str()),
+                _ => None,
+            };
+            return create(client, rule, &wanted, bound, recorded, outcome).await;
         }
         Action::Create => return create(client, rule, &wanted, None, &[], outcome).await,
         Action::Update(rule_id) => rule_id,
@@ -1664,17 +1754,21 @@ async fn check_policies(
 }
 
 /// The preflight's name check ([`preflight::check_name`]) before *rule* is
-/// created; the rule *bound* in deployment state does not count. A tuning
-/// shares its base rule's name, which is no clash: it is not checked.
+/// created; the rule *bound* in deployment state does not count. The lookup is
+/// the run's, kept by name ([`named_answer`]). A tuning shares its base rule's
+/// name, which is no clash: it is not checked, but, for a request that names
+/// its marker and a create (not a *replacing* one), against the custom
+/// tunings of its name no binding names ([`preflight::check_tuning_name`]).
 async fn check_name(
     client: &Client<'_>,
     rule: &RuleDeploy,
     bound: Option<&str>,
+    replacing: bool,
 ) -> Result<(), Failure> {
-    if rule.tuning {
+    if rule.tuning && (replacing || client.elsewhere.is_none()) {
         return Ok(());
     }
-    let answer = client.rules_named(&rule.name).await?;
+    let answer = named_answer(client, &rule.name).await?;
     let Some(rules) = preflight::rules_of(&answer) else {
         return Err(ApiError::request(
             None,
@@ -1685,6 +1779,15 @@ async fn check_name(
         )
         .into());
     };
+    if rule.tuning {
+        let elsewhere = client.elsewhere.clone().unwrap_or_default();
+        return Ok(preflight::check_tuning_name(
+            &rules,
+            &rule.name,
+            &elsewhere,
+            client.tenant(),
+        )?);
+    }
     Ok(preflight::check_name(
         &rules,
         &rule.name,
@@ -1693,78 +1796,56 @@ async fn check_name(
     )?)
 }
 
-/// What the tenant holds for the block named *name* ([`NameLookup`]), from
-/// one `GET /api/secure/rules/groups?name=` a run, kept by name in
-/// *client*'s [`PolicyIndex`]. An answer that is not a list of objects that
-/// each have an `id` and a `tags` list is a failure ([`RULE_LOOKUP_FAILED`]),
-/// never "no match", and a failed lookup is not kept.
-async fn rules_by_name(
+/// The answer of `GET /api/secure/rules/groups?name=` for *name*, one request
+/// a run and name, kept in *client*'s [`PolicyIndex`] (sysdig-1.1, Pull-request
+/// staging). Only a 2xx answer that is JSON is kept; what is in it is for the
+/// caller to read.
+async fn named_answer(client: &Client<'_>, name: &str) -> Result<Arc<Json>, Failure> {
+    if let Some(kept) = client.policies.looked_up(name) {
+        return Ok(kept);
+    }
+    let answer = client.rules_named(name).await?;
+    // Only a list is kept: any other answer is a failed lookup.
+    if matches!(answer, Json::Array(_)) {
+        return Ok(client.policies.keep_lookup(name, answer));
+    }
+    Ok(Arc::new(answer))
+}
+
+/// The lookup by marker of a rule with no binding ([`adopt::deploy`]'s
+/// `find`): the ids of the rules named *name* that carry *marker*
+/// ([`preflight::candidates`]). A tuning carries no marker and is never
+/// adopted: *marker* `None` finds none, and sends nothing (its create checks
+/// the name by itself, [`check_name`]).
+///
+/// # Errors
+///
+/// The tenant's failure, or the rule's: a failed request, or an answer that
+/// is not a list of objects each with an `id` and a `tags` list (never read as
+/// "none"), which [`adopt::deploy`] reports as [`RULE_LOOKUP_FAILED`].
+async fn find_marked(
     client: &Client<'_>,
     name: &str,
     marker: Option<&str>,
-    bound_elsewhere: &std::collections::BTreeSet<String>,
-) -> Result<NameLookup, Failure> {
-    let lookup_failed = |error: ApiError| ApiError {
-        code: RULE_LOOKUP_FAILED,
-        ..error
+) -> Result<adopt::Listing, Failure> {
+    let Some(marker) = marker else {
+        return Ok(adopt::Listing::Complete(Vec::new()));
     };
-    let answer = match client.policies.looked_up(name) {
-        Some(answer) => answer,
-        None => {
-            let answer = match client.rules_named(name).await {
-                Ok(answer) => answer,
-                Err(Failure::Rule(error)) => return Err(lookup_failed(error).into()),
-                Err(tenant) => return Err(tenant),
-            };
-            if preflight::identified_rules(&answer).is_none() {
-                return Err(lookup_failed(ApiError::request(
-                    None,
-                    format!(
-                        "look up rule name '{name}': the response is not a list of rules, \
-                         each with an id and tags"
-                    ),
-                ))
-                .into());
-            }
-            client.policies.keep_lookup(name, answer)
-        }
+    let answer = named_answer(client, name).await?;
+    let Some(rules) = preflight::identified_rules(&answer) else {
+        return Err(ApiError::request(
+            None,
+            format!(
+                "look up rule name '{name}': the response is not a list of rules, each with an \
+                 id and tags"
+            ),
+        )
+        .into());
     };
-    let rules = preflight::identified_rules(&answer).unwrap_or_default();
-    Ok(preflight::lookup(&rules, name, marker, bound_elsewhere))
-}
-
-impl Client<'_> {
-    /// What the tenant holds for the block named *name* ([`NameLookup`]):
-    /// the custom rules an adoption may take, and the other custom rules of
-    /// the name that hold it against the block. *marker* is the block's
-    /// marker tag (`opentide_uuid:<uuid>`), `None` for a tuning, which has
-    /// none and is never adopted. *bound_elsewhere* holds the ids bound to
-    /// other rules on this tenant; they are in neither list. *name* is the
-    /// Falco rule name, or a tuning's `append_to_rule`, as
-    /// [`RuleDeploy::name`] holds it.
-    ///
-    /// One request, `GET /api/secure/rules/groups?name=`, per name and
-    /// tenant run: the answer is kept in the run's [`PolicyIndex`], and a
-    /// failed lookup is not. Nothing is written.
-    ///
-    /// # Errors
-    ///
-    /// The tenant's failure (a refused token, an unreachable tenant) is the
-    /// `Err`, as for [`Client::deploy`]; the lookup's own failure (an HTTP
-    /// error, or an answer that is not a list of objects each with an `id`
-    /// and `tags`) is the inner `Err`, coded [`RULE_LOOKUP_FAILED`].
-    pub async fn rules_by_name(
-        &self,
-        name: &str,
-        marker: Option<&str>,
-        bound_elsewhere: &std::collections::BTreeSet<String>,
-    ) -> Result<Result<NameLookup, ApiError>, ConnectorError> {
-        match rules_by_name(self, name, marker, bound_elsewhere).await {
-            Ok(found) => Ok(Ok(found)),
-            Err(Failure::Rule(error)) => Ok(Err(error)),
-            Err(Failure::Tenant(error)) => Err(error),
-        }
-    }
+    let elsewhere = client.elsewhere.clone().unwrap_or_default();
+    Ok(adopt::Listing::Complete(preflight::candidates(
+        &rules, name, marker, &elsewhere,
+    )))
 }
 
 /// The `source` of a compiled rule *body* (`details.source`), else
@@ -1795,7 +1876,7 @@ async fn create(
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     check_policies(client, rule, wanted, outcome).await?;
-    check_name(client, rule, bound).await?;
+    check_name(client, rule, bound, false).await?;
     let id = create_rule_id(client, rule).await?;
     // Recorded at once, in no policy: a join that fails leaves a binding the
     // next deploy updates (sysdig-1.1, Lifecycle).
@@ -1922,7 +2003,7 @@ async fn replace(
     // base rule's name).
     let wanted = policy_refs(joins(rule))?;
     check_policies(client, rule, &wanted, outcome).await?;
-    check_name(client, rule, Some(&old.id)).await?;
+    check_name(client, rule, Some(&old.id), true).await?;
     let targets = replacement_targets(client, rule).await?;
     let mut todo: Vec<String> = targets
         .iter()
@@ -2350,7 +2431,7 @@ async fn recreate(
         return Ok(());
     }
     outcome.warnings.push(Warning {
-        event: "sysdig_rule_recreated",
+        event: RULE_RECREATED,
         detail: "the recorded rule no longer exists on the tenant; creating it again".to_owned(),
     });
     if let Some(refusal) = &rule.recreate_refusal {
@@ -2676,6 +2757,10 @@ impl Deployer for Sysdig {
     /// after a create: the rule is on the tenant, so it fails as a
     /// [`DEPLOY_PARTIAL`] whose `cause` is the tenant's code, keeping its id
     /// (the next rule's request stops the tenant).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one request's identity, its lookup and its apply, read in order"
+    )]
     fn deploy<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -2686,7 +2771,15 @@ impl Deployer for Sysdig {
             // The run's one listing (`begin`), else one for this rule alone.
             let own = PolicyIndex::default();
             let index = request.state.get::<PolicyIndex>().unwrap_or(&own);
-            let client = Client::new(cx, index).with_clock(Arc::clone(&self.clock));
+            // A request that names its rule's marker (`opentide deploy`'s)
+            // is found by it before it is created, and a rule it lost is
+            // looked up before it is created again (sysdig-1.1, Pull-request
+            // staging); any other is sent to its id, or created, as ever.
+            let marked = request.adopt || request.uuid.is_some();
+            let mut client = Client::new(cx, index).with_clock(Arc::clone(&self.clock));
+            if marked {
+                client = client.marked(&request.bound_elsewhere);
+            }
             let mut body: Option<Json> = serde_json::from_slice(&request.body).ok();
             let delete = request.operation == Operation::Delete;
             let (name, tuning) = match &request.recorded {
@@ -2698,6 +2791,26 @@ impl Deployer for Sysdig {
                 Some(recorded) if delete => (recorded.name.clone(), recorded.tuning),
                 _ => {
                     if delete && identity(body.as_ref()).0.is_empty() {
+                        // A request addressed to the rule's uuid names its
+                        // rule by its body alone: there is no id to read.
+                        if request.adopt {
+                            return Err(rule_failure(
+                                (
+                                    ApiError {
+                                        code: RULE_LOOKUP_FAILED,
+                                        status: None,
+                                        message: format!(
+                                            "the request to remove rule {} carries no body, so \
+                                             the name to look it up by is not known; nothing was \
+                                             written",
+                                            request.rule_id
+                                        ),
+                                    },
+                                    None,
+                                ),
+                                tenant,
+                            ));
+                        }
                         // A delete with no binding and no body (the SDK's)
                         // reads the rule for its name and whether it is a
                         // tuning.
@@ -2716,41 +2829,207 @@ impl Deployer for Sysdig {
             // type (sysdig-1.1, Policy resolution).
             let kind = policy_type_of(body.as_ref());
             let (policies, by_type) = requested_policies(cx.tenant, request, kind, &name);
-            let action = match request.operation {
-                Operation::Create => Action::Create,
-                Operation::Update | Operation::Disable => Action::Update(request.rule_id.clone()),
-                Operation::Delete => Action::Delete(request.rule_id.clone()),
-            };
             let refusal = request
                 .recreate_refusal
                 .as_ref()
                 .filter(|refusal| !refusal.message.is_empty());
-            let rule = RuleDeploy {
-                action,
-                body: request.body.clone(),
+            let sender = Sender {
+                cx,
+                request,
+                client,
+                index,
                 name,
                 tuning,
-                disable: request.operation == Operation::Disable,
                 policies,
                 by_type,
-                recorded: request.recorded.clone(),
-                recreate_refusal: refusal.map(|refusal| refusal.message.clone()),
+                kind,
+                refusal,
+                tenant,
+                lost: std::sync::atomic::AtomicBool::new(false),
             };
-            let outcome = client.deploy(&rule).await.map_err(tenant_failure)?;
-            let recorded = match &outcome.state {
-                IdChange::Record(id) => Some(id.clone()),
-                IdChange::Keep | IdChange::Forget => None,
+            if !marked {
+                let target = match request.operation {
+                    Operation::Create => adopt::Target::Create,
+                    _ => adopt::Target::Existing(request.rule_id.clone()),
+                };
+                return match sender.apply(target).await? {
+                    adopt::Sent::Done(done) | adopt::Sent::Gone(done) => Ok(done),
+                };
+            }
+            let find = || async {
+                let tag = (!sender.tuning).then(|| {
+                    opentide_compile::sysdig::marker_tag(if request.adopt {
+                        &request.rule_id
+                    } else {
+                        request.uuid.as_deref().unwrap_or(&request.rule_id)
+                    })
+                });
+                match find_marked(&sender.client, &sender.name, tag.as_deref()).await {
+                    Ok(listing) => Ok(listing),
+                    Err(Failure::Tenant(error)) => Err(tenant_failure(error)),
+                    Err(Failure::Rule(error)) => Err(rule_failure((error, None), tenant)),
+                }
             };
-            let bound = match &outcome.state {
-                IdChange::Record(id) => Some(id.clone()),
-                IdChange::Keep => Some(request.rule_id.clone()),
-                IdChange::Forget => None,
-            };
-            let mut done = DeployOutcome::with_id_change(
-                outcome.state.clone(),
-                &request.rule_id,
-                request.operation,
+            let apply = |target: adopt::Target| sender.apply(target);
+            let mut result = adopt::deploy(&ADOPTION, request, find, apply).await;
+            // A recorded rule the tenant lost, refused a new id: its warning
+            // is still raised, before the refusal ([`DeployRequest::recreate_refusal`]).
+            if let (Err(error), Some(refusal)) = (&mut result, refusal)
+                && !request.adopt
+                && request.operation == Operation::Update
+                && error.failure.code == refusal.code
+                && error.failure.message == refusal.message
+            {
+                let mut partial = error
+                    .partial
+                    .take()
+                    .map_or_else(|| DeployOutcome::new(None, request.operation), |p| *p);
+                partial.warnings.insert(
+                    0,
+                    DeployWarning::new(
+                        RULE_RECREATED,
+                        "the recorded rule no longer exists on the tenant; creating it again",
+                    ),
+                );
+                error.partial = Some(Box::new(partial));
+            }
+            result
+        })
+    }
+}
+
+/// One rule's request to one tenant, which [`adopt::deploy`] applies to the
+/// targets it decides.
+struct Sender<'a, 'r> {
+    cx: TenantContext<'a>,
+    request: &'r DeployRequest,
+    client: Client<'a>,
+    index: &'a PolicyIndex,
+    /// The rule's name on Sysdig (a tuning's `append_to_rule`).
+    name: String,
+    tuning: bool,
+    policies: Vec<String>,
+    by_type: Option<ByType>,
+    /// The policy type the rule's source joins.
+    kind: &'static str,
+    refusal: Option<&'r DeployFailure>,
+    tenant: &'r str,
+    /// Whether the rule the request was sent to is not on the tenant: the
+    /// create that follows it creates the rule again.
+    lost: std::sync::atomic::AtomicBool,
+}
+
+impl Sender<'_, '_> {
+    /// The request applied to *target*: [`Sent::Gone`](adopt::Sent::Gone)
+    /// when a rule it was sent to by id is not on the tenant and nothing was
+    /// written.
+    async fn apply(&self, target: adopt::Target) -> Result<adopt::Sent, DeployError> {
+        use std::sync::atomic::Ordering;
+        let request = self.request;
+        let sent_to_recorded = matches!(&target, adopt::Target::Existing(id)
+            if !request.adopt && *id == request.rule_id);
+        let (action, rule_id, operation, stance) = match target {
+            adopt::Target::Create => {
+                let again = self.lost.load(Ordering::SeqCst);
+                (
+                    Action::Create,
+                    request.rule_id.clone(),
+                    Operation::Create,
+                    if again {
+                        Stance::Again(request.rule_id.clone())
+                    } else {
+                        Stance::Plain
+                    },
+                )
+            }
+            adopt::Target::Existing(id) if request.operation == Operation::Delete => (
+                Action::Delete(id.clone()),
+                id,
+                Operation::Delete,
+                Stance::Plain,
+            ),
+            adopt::Target::Existing(id) => {
+                // A create sent to a rule found updates it.
+                let operation = match request.operation {
+                    Operation::Create => Operation::Update,
+                    other => other,
+                };
+                let stance = if self.client.elsewhere.is_some() {
+                    Stance::Probe
+                } else {
+                    Stance::Plain
+                };
+                (Action::Update(id.clone()), id, operation, stance)
+            }
+        };
+        let rule = RuleDeploy {
+            action,
+            body: request.body.clone(),
+            name: self.name.clone(),
+            tuning: self.tuning,
+            disable: request.operation == Operation::Disable,
+            policies: self.policies.clone(),
+            by_type: self.by_type.clone(),
+            recorded: request.recorded.clone(),
+            recreate_refusal: self.refusal.map(|refusal| refusal.message.clone()),
+        };
+        let outcome = self
+            .client
+            .deploy_as(&rule, &stance)
+            .await
+            .map_err(tenant_failure)?;
+        if outcome.lost {
+            if sent_to_recorded && request.operation == Operation::Update {
+                self.lost.store(true, Ordering::SeqCst);
+            }
+            let missing = operation == Operation::Disable;
+            let gone = DeployOutcome::with_id_change(
+                if missing {
+                    IdChange::Forget
+                } else {
+                    IdChange::Keep
+                },
+                &rule_id,
+                operation,
             )
+            .with_warnings(if missing {
+                vec![DeployWarning::new(
+                    "sysdig_rule_missing",
+                    "the recorded rule no longer exists on the tenant; its id is removed",
+                )]
+            } else {
+                Vec::new()
+            });
+            return Ok(adopt::Sent::Gone(gone));
+        }
+        // A delete that finds its rule gone is done (sysdig-1.1, Lifecycle: a
+        // `DELETE` that answers `404` succeeds and removes the binding): its
+        // read and the lookup by name that confirmed it already looked.
+        self.reported(outcome, &rule_id, operation)
+            .map(adopt::Sent::Done)
+    }
+
+    /// What a deploy to the rule *rule_id* (the id it was sent to, or the
+    /// rule's uuid for a create) came to: its outcome, or its failure with
+    /// what it did before.
+    fn reported(
+        &self,
+        outcome: RuleOutcome,
+        rule_id: &str,
+        operation: Operation,
+    ) -> Result<DeployOutcome, DeployError> {
+        let request = self.request;
+        let (cx, tenant) = (self.cx, self.tenant);
+        let recorded = match &outcome.state {
+            IdChange::Record(id) => Some(id.clone()),
+            IdChange::Keep | IdChange::Forget => None,
+        };
+        let bound = match &outcome.state {
+            IdChange::Record(id) => Some(id.clone()),
+            IdChange::Keep => Some(rule_id.to_owned()),
+            IdChange::Forget => None,
+        };
+        let mut done = DeployOutcome::with_id_change(outcome.state.clone(), rule_id, operation)
             .with_warnings({
                 let mut warnings: Vec<DeployWarning> = outcome
                     .warnings
@@ -2758,30 +3037,29 @@ impl Deployer for Sysdig {
                     .map(|warning| DeployWarning::new(warning.event, warning.detail.clone()))
                     .collect();
                 if request.policies.is_none() {
-                    warnings.extend(renamed(cx.tenant, kind, index));
+                    warnings.extend(renamed(cx.tenant, self.kind, self.index));
                 }
                 warnings
             })
-            .with_events(events(request, &outcome, recorded.as_deref()));
-            done.sysdig = bound
-                .zip(outcome.binding)
-                .map(|(id, recorded)| SysdigBinding::new(id, recorded));
-            let Some(failure) = outcome.failure else {
-                return Ok(done);
-            };
-            let error = match refusal {
-                Some(refusal) if refusal.message == failure.message => DeployError::rule(
-                    refusal
-                        .clone()
-                        .with_field("platform", PLATFORM)
-                        .with_field("tenant", tenant),
-                ),
-                _ => rule_failure(partial_failure(failure, &outcome.landed), tenant),
-            };
-            let mut partial = done;
-            partial.remote_id = recorded;
-            Err(error.with_partial(partial))
-        })
+            .with_events(events(request, rule_id, &outcome, recorded.as_deref()));
+        done.sysdig = bound
+            .zip(outcome.binding)
+            .map(|(id, recorded)| SysdigBinding::new(id, recorded));
+        let Some(failure) = outcome.failure else {
+            return Ok(done);
+        };
+        let error = match self.refusal {
+            Some(refusal) if refusal.message == failure.message => DeployError::rule(
+                refusal
+                    .clone()
+                    .with_field("platform", PLATFORM)
+                    .with_field("tenant", tenant),
+            ),
+            _ => rule_failure(partial_failure(failure, &outcome.landed), tenant),
+        };
+        let mut partial = done;
+        partial.remote_id = recorded;
+        Err(error.with_partial(partial))
     }
 }
 
@@ -2791,6 +3069,7 @@ impl Deployer for Sysdig {
 /// for a delete that found it gone (#3849).
 fn events(
     request: &DeployRequest,
+    rule_id: &str,
     outcome: &RuleOutcome,
     recorded: Option<&str>,
 ) -> Vec<DeployEvent> {
@@ -2798,10 +3077,11 @@ fn events(
         .iter()
         .map(|id| DeployEvent::new(RULE_CREATED).with_field("rule_id", *id))
         .chain(held_as_requested(request, outcome).then(|| DeployEvent::new(RULE_UNCHANGED)))
-        .chain(outcome.gone.then(|| {
-            DeployEvent::new(crate::connector::RULE_GONE)
-                .with_field("rule_id", request.rule_id.as_str())
-        }))
+        .chain(
+            outcome.gone.then(|| {
+                DeployEvent::new(crate::connector::RULE_GONE).with_field("rule_id", rule_id)
+            }),
+        )
         .collect()
 }
 
@@ -2878,8 +3158,12 @@ pub const POLICY_UNRECORDED: &str = "sysdig_policy_unrecorded";
 /// (sysdig-1.1, Policy resolution): refused before any write.
 pub const POLICY_REQUIRED: &str = "sysdig_policy_required";
 
-/// The code (a warning) of a rule with no binding that deploy found on the
-/// tenant by its name and adopted instead of creating.
+/// The warning of a recorded rule the tenant lost, created again.
+pub const RULE_RECREATED: &str = "sysdig_rule_recreated";
+
+/// The event of a rule with no binding that deploy found on the tenant by its
+/// name and marker tag and adopted instead of creating (raised by
+/// [`adopt::deploy`], logged at `WARNING` without raising the run's warnings).
 pub const RULE_ADOPTED: &str = "sysdig_rule_adopted";
 
 /// The code of a rule that adoption found several candidates for on the
@@ -2890,6 +3174,14 @@ pub const RULE_DUPLICATED: &str = "sysdig_rule_duplicated";
 /// that is not a list of objects each with an `id`): the rule fails with
 /// nothing written, never a create.
 pub const RULE_LOOKUP_FAILED: &str = "sysdig_rule_lookup_failed";
+
+/// What adoption by marker raises on Sysdig ([`adopt`]).
+pub const ADOPTION: adopt::Codes = adopt::Codes {
+    product: "Sysdig",
+    adopted: RULE_ADOPTED,
+    duplicated: RULE_DUPLICATED,
+    lookup_failed: RULE_LOOKUP_FAILED,
+};
 
 /// The code of a create that got no answer, or a `5xx`: Sysdig may have
 /// created the rule, so it is not sent again.
@@ -3555,6 +3847,7 @@ mod tests {
             replaces: None,
             landed: Vec::new(),
             gone: false,
+            lost: false,
         };
         let update = request(Operation::Update, Some(recorded.clone()));
         assert!(held_as_requested(&update, &held));

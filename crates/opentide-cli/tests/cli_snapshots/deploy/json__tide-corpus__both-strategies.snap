@@ -82,7 +82,7 @@ exit: 0
       "uuid": "00000000-0000-4000-8003-000000000009"
     },
     {
-      "action": "create",
+      "action": "adopt",
       "name": "Sysdig Falco Rule",
       "platform": "sysdig",
       "policies": {
@@ -108,7 +108,7 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "Plan: 3 to create, 0 to update, 7 to create or update, 0 to disable, 0 to delete",
+  "message": "Plan: 2 to create, 0 to update, 7 to create or update, 0 to disable, 0 to delete, 1 to create or adopt",
   "missing_tenants": {
     "carbon_black_cloud": ".opentide/configurations/platforms/carbon_black_cloud.toml",
     "crowdstrike": ".opentide/configurations/platforms/crowdstrike.toml",
@@ -645,7 +645,8 @@ exit: 0
             "T1059.004",
             "T1059",
             "mitre_execution",
-            "maturity_incubating"
+            "maturity_incubating",
+            "opentide_uuid:00000000-0000-4000-8003-0000005d1a90"
           ]
         },
         "bodies": {
@@ -669,7 +670,8 @@ exit: 0
               "T1059.004",
               "T1059",
               "mitre_execution",
-              "maturity_incubating"
+              "maturity_incubating",
+              "opentide_uuid:00000000-0000-4000-8003-0000005d1a90"
             ]
           }
         },
@@ -716,7 +718,8 @@ exit: 0
     "RELEASE"
   ],
   "summary": {
-    "create": 3,
+    "adopt": 1,
+    "create": 2,
     "delete": 0,
     "disable": 0,
     "platforms": 9,

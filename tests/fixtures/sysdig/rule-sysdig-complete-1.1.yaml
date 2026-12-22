@@ -1,0 +1,62 @@
+# Every key platform::sysdig::1.1 defines for a new rule, filled in (illustrative).
+# Converted from the Falco default rule "Terminal shell in container"
+# (falcosecurity/rules, rules/falco_rules.yaml, Apache-2.0), and renamed:
+# Sysdig already has a rule of that name, and rule names are unique on a tenant.
+name: Terminal shell in container
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000140
+  schema: rule::1.0
+  version: 1
+  created: '2026-12-10'
+  modified: '2026-12-10'
+  tlp: clear
+  author: Detection Engineering
+description: |
+  A shell was used as the entrypoint or exec point into a container with an
+  attached terminal. Common when using kubectl exec in Kubernetes.
+techniques:
+- T1059.004
+response:
+  alert_severity: Low
+configurations:
+  sysdig:
+    enabled: true
+    schema: platform::sysdig::1.1
+    status: STAGING
+    name: Terminal shell in container (opentide)
+    flags: [container]
+    tenants: [sysdig-eu3]
+    contributors: [Detection Engineering]
+    source: syscall
+    condition: >
+      spawned_process
+      and container
+      and shell_procs
+      and proc.tty != 0
+      and container_entrypoint
+      and not container.image.repository in (allowed_debug_images)
+      and not ci_shell
+    output: >
+      A shell was spawned in a container with an attached terminal |
+      user=%user.name process=%proc.name parent=%proc.pname
+      command=%proc.cmdline terminal=%proc.tty container_id=%container.id
+      image=%container.image.repository
+    priority: WARNING
+    tags: [container, shell]
+    exceptions:
+    - name: known_shell_parents
+      fields: [proc.pname, container.image.repository]
+      comps: ['=', startswith]
+      values:
+      - [kubectl, registry.example.com/ops/]
+    macros:
+    - name: ci_shell
+      condition: proc.pname in (ci_runners)
+    lists:
+    - name: allowed_debug_images
+      items: [busybox, registry.example.com/ops/toolbox]
+    - name: ci_runners
+      items: [gitlab-runner, buildkite-agent]
+    policies:
+    - 103  # opentide container detections
+    minimum_engine_version: 17

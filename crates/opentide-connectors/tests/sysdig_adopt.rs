@@ -1,0 +1,835 @@
+//! Sysdig finds a rule with no binding by its marker tag before it creates it
+//! (sysdig-1.1, Pull-request staging; #4228), on a stateful stand-in of the
+//! tenant: `GET /api/secure/rules/groups?name=` lists the rules of the name
+//! asked, and a candidate is named exactly, carries `opentide_uuid:<uuid>` as
+//! a whole trimmed tag in exact case, is not Sysdig's own and no tuning.
+
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use opentide_connectors::Platform as _;
+use opentide_connectors::connector::{
+    DeployError, DeployFailure, DeployOutcome, DeployRequest, Operation, TenantContext,
+};
+use opentide_connectors::runtime::block_on;
+use opentide_connectors::sysdig::{self, PolicyIndex};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+const TOKEN: (&str, &str) = ("SYSDIG_SECURE_API_TOKEN", "sysdig-test-token-only");
+const UUID: &str = "00000000-0000-4000-8003-0000000000aa";
+const MARK: &str = "opentide_uuid:00000000-0000-4000-8003-0000000000aa";
+const NAME: &str = "Rule R";
+
+#[derive(Default)]
+struct Held {
+    rules: BTreeMap<i64, Value>,
+    next_id: i64,
+    policy_names: Vec<String>,
+    /// An answer to every lookup by name, instead of the rules held.
+    lookup: Option<(u16, String)>,
+    /// The status a create is answered with, instead of `201`.
+    create: Option<u16>,
+}
+
+#[derive(Clone)]
+struct Stand(Arc<Mutex<Held>>);
+
+impl Stand {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(Held {
+            next_id: 500,
+            ..Held::default()
+        })))
+    }
+
+    /// Holds a custom rule *id* named *name* with *tags*.
+    fn hold(&self, id: i64, name: &str, tags: &[&str], extra: Value) {
+        let mut rule = json!({
+            "id": id, "version": 1, "name": name, "origin": "Secure UI", "tags": tags,
+            "description": "d",
+            "details": {
+                "ruleType": "FALCO", "append": false, "source": "syscall", "output": "old",
+                "priority": "warning",
+                "condition": {"condition": "proc.name = x", "components": []},
+            },
+        });
+        merge(&mut rule, &extra);
+        self.0.lock().unwrap().rules.insert(id, rule);
+    }
+
+    fn hold_tuning(&self, id: i64, name: &str, tags: &[&str]) {
+        self.hold(id, name, tags, json!({"details": {"append": true}}));
+    }
+
+    fn arm(&self, arm: impl FnOnce(&mut Held)) {
+        arm(&mut self.0.lock().unwrap());
+    }
+
+    fn policy_names(&self) -> Vec<String> {
+        self.0.lock().unwrap().policy_names.clone()
+    }
+
+    fn rule(&self, id: i64) -> Option<Value> {
+        self.0.lock().unwrap().rules.get(&id).cloned()
+    }
+
+    fn serve(&self) -> (tokio::runtime::Runtime, wiremock::MockServer) {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(wiremock::MockServer::start());
+        rt.block_on(
+            wiremock::Mock::given(wiremock::matchers::any())
+                .respond_with(self.clone())
+                .mount(&server),
+        );
+        (rt, server)
+    }
+}
+
+fn merge(into: &mut Value, from: &Value) {
+    match (into, from) {
+        (Value::Object(into), Value::Object(from)) => {
+            for (key, value) in from {
+                merge(into.entry(key.clone()).or_insert(Value::Null), value);
+            }
+        }
+        (into, from) => *into = from.clone(),
+    }
+}
+
+impl wiremock::Respond for Stand {
+    fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
+        use wiremock::ResponseTemplate;
+        let mut held = self.0.lock().unwrap();
+        let path = request.url.path().to_owned();
+        let body = || request.body_json::<Value>().unwrap();
+        let id = path
+            .strip_prefix("/api/secure/rules/")
+            .and_then(|id| id.parse::<i64>().ok());
+        let policy = |held: &Held| {
+            json!({"id": 7, "name": "managed", "type": "falco", "version": 2,
+                   "ruleNames": held.policy_names, "rules": []})
+        };
+        match (request.method.as_str(), path.as_str(), id) {
+            ("GET", "/api/secure/rules/groups", _) => {
+                if let Some((status, text)) = &held.lookup {
+                    return ResponseTemplate::new(*status).set_body_string(text.clone());
+                }
+                let name = request
+                    .url
+                    .query_pairs()
+                    .find(|(key, _)| key == "name")
+                    .map(|(_, value)| value.into_owned())
+                    .unwrap();
+                let listed: Vec<&Value> = held
+                    .rules
+                    .values()
+                    .filter(|rule| rule["name"] == name.as_str())
+                    .collect();
+                ResponseTemplate::new(200).set_body_json(listed)
+            }
+            ("POST", "/api/secure/rules", _) => {
+                if let Some(status) = held.create {
+                    return ResponseTemplate::new(status).set_body_string("boom");
+                }
+                let id = held.next_id;
+                held.next_id += 1;
+                let mut rule = body();
+                rule["id"] = id.into();
+                rule["version"] = 1.into();
+                rule["origin"] = "Secure UI".into();
+                held.rules.insert(id, rule);
+                ResponseTemplate::new(201).set_body_json(json!({"id": id, "version": 1}))
+            }
+            ("GET", _, Some(id)) => held.rules.get(&id).map_or_else(
+                || ResponseTemplate::new(404).set_body_string(r#"{"message":"not found"}"#),
+                |rule| ResponseTemplate::new(200).set_body_json(rule),
+            ),
+            ("PUT", _, Some(id)) => {
+                let mut rule = body();
+                let version = held.rules[&id]["version"].as_i64().unwrap() + 1;
+                rule["version"] = version.into();
+                rule["origin"] = "Secure UI".into();
+                held.rules.insert(id, rule.clone());
+                ResponseTemplate::new(200).set_body_json(rule)
+            }
+            ("DELETE", _, Some(id)) => {
+                let name = held.rules[&id]["name"].as_str().unwrap().to_owned();
+                if held.policy_names.contains(&name) {
+                    return ResponseTemplate::new(400)
+                        .set_body_string(r#"{"message":"still being used by policies"}"#);
+                }
+                held.rules.remove(&id);
+                ResponseTemplate::new(200)
+            }
+            ("GET", "/api/v2/policies", _) => {
+                ResponseTemplate::new(200).set_body_json(vec![policy(&held)])
+            }
+            ("GET", "/api/v2/policies/7", _) => {
+                ResponseTemplate::new(200).set_body_json(policy(&held))
+            }
+            ("PUT", "/api/v2/policies/7", _) => {
+                let sent = body();
+                held.policy_names = sent["ruleNames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|name| name.as_str().unwrap().to_owned())
+                    .collect();
+                let mut answer = policy(&held);
+                answer["version"] = 3.into();
+                ResponseTemplate::new(200).set_body_json(answer)
+            }
+            other => panic!("unexpected request {other:?}"),
+        }
+    }
+}
+
+/// The compiled body of rule *name*: a tuning when *append*.
+fn body(name: &str, append: bool) -> Vec<u8> {
+    let mut rule = json!({
+        "name": name, "description": "d", "tags": [],
+        "details": {"ruleType": "FALCO", "append": append,
+                    "condition": {"condition": "proc.name = x", "components": []}},
+    });
+    if !append {
+        rule["tags"] = json!(["maturity_stable", MARK]);
+        rule["details"]["source"] = "syscall".into();
+        rule["details"]["output"] = "out".into();
+        rule["details"]["priority"] = "warning".into();
+    }
+    serde_json::to_vec(&rule).unwrap()
+}
+
+fn request(operation: Operation, id: &str, name: &str, append: bool) -> DeployRequest {
+    DeployRequest::new(id, operation, body(name, append)).with_policies(Some(vec!["7".into()]))
+}
+
+/// A rule with no id: its uuid names it.
+fn adopting(operation: Operation) -> DeployRequest {
+    request(operation, UUID, NAME, false)
+        .adopting()
+        .marked(UUID, Vec::new())
+}
+
+/// A rule bound to *id*, its marker known.
+fn bound(operation: Operation, id: &str) -> DeployRequest {
+    request(operation, id, NAME, false).marked(UUID, Vec::new())
+}
+
+struct Ran {
+    result: Result<DeployOutcome, DeployError>,
+    /// `METHOD path?query` of what the tenant received.
+    calls: Vec<String>,
+}
+
+impl Ran {
+    fn done(&self) -> &DeployOutcome {
+        self.result
+            .as_ref()
+            .unwrap_or_else(|e| panic!("{:?}", e.failure))
+    }
+
+    fn failure(&self) -> &DeployFailure {
+        &self.result.as_ref().unwrap_err().failure
+    }
+
+    fn partial(&self) -> &DeployOutcome {
+        self.result
+            .as_ref()
+            .unwrap_err()
+            .partial
+            .as_deref()
+            .unwrap()
+    }
+
+    /// How many calls start with *prefix*.
+    fn count(&self, prefix: &str) -> usize {
+        self.calls
+            .iter()
+            .filter(|call| call.starts_with(prefix))
+            .count()
+    }
+
+    fn lookups(&self) -> usize {
+        self.count("GET /api/secure/rules/groups")
+    }
+
+    fn writes(&self) -> Vec<&String> {
+        self.calls
+            .iter()
+            .filter(|call| !call.starts_with("GET"))
+            .collect()
+    }
+
+    fn events(&self) -> Vec<String> {
+        self.done()
+            .events
+            .iter()
+            .map(|event| event.name.clone())
+            .collect()
+    }
+
+    fn warnings(&self) -> Vec<String> {
+        self.done()
+            .warnings
+            .iter()
+            .map(|w| w.code.clone())
+            .collect()
+    }
+}
+
+/// Deploys *requests* in turn on *stand*, in one tenant run when *shared*.
+fn run_all(stand: &Stand, requests: &[DeployRequest], shared: bool) -> Vec<Ran> {
+    let (rt, server) = stand.serve();
+    let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+        server.uri()
+    ))
+    .unwrap();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        "sysdig",
+        "staging",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &sysdig::http_defaults(),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let platform = sysdig::Sysdig::default();
+    let state = opentide_connectors::connector::TenantState::of(PolicyIndex::default());
+    let mut ran = Vec::new();
+    let mut seen = 0;
+    for request in requests {
+        let request = if shared {
+            request.clone().with_state(state.clone())
+        } else {
+            request.clone()
+        };
+        let result = block_on(async { platform.deployer().unwrap().deploy(cx, &request).await });
+        let received = rt.block_on(server.received_requests()).unwrap();
+        let calls = received[seen..]
+            .iter()
+            .map(|r| {
+                format!(
+                    "{} {}{}",
+                    r.method,
+                    r.url.path(),
+                    r.url.query().map(|q| format!("?{q}")).unwrap_or_default()
+                )
+            })
+            .collect();
+        seen = received.len();
+        ran.push(Ran {
+            result: result.unwrap(),
+            calls,
+        });
+    }
+    ran
+}
+
+fn run(stand: &Stand, request: DeployRequest) -> Ran {
+    run_all(stand, &[request], false).pop().unwrap()
+}
+
+fn adopt_event(ran: &Ran, id: &str) {
+    let first = &ran.done().events[0];
+    assert_eq!(first.name, sysdig::RULE_ADOPTED);
+    assert_eq!(first.fields, [("rule_id".to_owned(), id.to_owned())]);
+}
+
+#[test]
+fn none_found_creates_the_rule_with_the_marker_tag_last() {
+    let stand = Stand::new();
+    let ran = run(&stand, adopting(Operation::Create));
+    let done = ran.done();
+    assert_eq!(done.remote_id.as_deref(), Some("500"));
+    assert_eq!(done.remote_id.as_deref(), Some("500"));
+    assert_eq!(ran.events(), ["sysdig_rule_created"]);
+    assert!(ran.warnings().is_empty(), "{:?}", ran.warnings());
+    assert_eq!(ran.lookups(), 1);
+    assert_eq!(
+        ran.calls
+            .iter()
+            .find(|c| c.starts_with("GET /api/secure/rules/groups"))
+            .unwrap(),
+        "GET /api/secure/rules/groups?name=Rule+R"
+    );
+    assert_eq!(ran.count("POST /api/secure/rules"), 1);
+    assert_eq!(
+        stand.rule(500).unwrap()["tags"],
+        json!(["maturity_stable", MARK])
+    );
+    let binding = done.sysdig().unwrap();
+    assert_eq!(
+        (binding.id.as_str(), binding.recorded.name.as_str()),
+        ("500", NAME)
+    );
+    assert_eq!(stand.policy_names(), [NAME]);
+}
+
+#[test]
+fn one_candidate_is_adopted_updated_and_reconciled_with_no_create() {
+    let stand = Stand::new();
+    stand.hold(7, NAME, &["x", MARK], json!({}));
+    let ran = run(&stand, adopting(Operation::Create));
+    let done = ran.done();
+    adopt_event(&ran, "7");
+    assert_eq!(done.remote_id.as_deref(), Some("7"));
+    assert_eq!(done.remote_id.as_deref(), Some("7"));
+    // `sysdig_rule_adopted` is the seam's event, never a warning that raises.
+    assert!(ran.warnings().is_empty(), "{:?}", ran.warnings());
+    assert_eq!(ran.count("POST"), 0);
+    assert_eq!(ran.count("PUT /api/secure/rules/7"), 1, "{:?}", ran.calls);
+    assert_eq!(stand.rule(7).unwrap()["details"]["output"], "out");
+    // Reconcile with nothing recorded: the desired policy gets a join.
+    assert_eq!(stand.policy_names(), [NAME]);
+    assert_eq!(ran.lookups(), 1);
+    let binding = done.sysdig().unwrap();
+    assert_eq!(binding.id, "7");
+    assert_eq!(binding.recorded.name, NAME);
+    assert_eq!(binding.recorded.policies, [7]);
+    assert!(!binding.recorded.tuning);
+}
+
+#[test]
+fn each_disqualifier_alone_is_no_candidate() {
+    // (the rule held, whether the create then fails name_taken)
+    let cases: Vec<(&str, Value, &[&str], Option<&str>)> = vec![
+        (
+            "tag missing",
+            json!({}),
+            &["other"],
+            Some(sysdig::RULE_NAME_TAKEN),
+        ),
+        (
+            "tag in another case",
+            json!({}),
+            &["OPENTIDE_UUID:00000000-0000-4000-8003-0000000000aa"],
+            Some(sysdig::RULE_NAME_TAKEN),
+        ),
+        (
+            "tag with a longer value",
+            json!({}),
+            &["opentide_uuid:00000000-0000-4000-8003-0000000000aa0"],
+            Some(sysdig::RULE_NAME_TAKEN),
+        ),
+        (
+            "another rule's tag",
+            json!({}),
+            &["opentide_uuid:00000000-0000-4000-8003-0000000000ab"],
+            Some(sysdig::RULE_NAME_TAKEN),
+        ),
+        (
+            "origin Sysdig",
+            json!({"origin": "Sysdig"}),
+            &[MARK],
+            Some(sysdig::RULE_NAME_TAKEN),
+        ),
+        // A tuning is no rule of the name: nothing holds the name, a create goes ahead.
+        (
+            "a tuning",
+            json!({"details": {"append": true}}),
+            &[MARK],
+            None,
+        ),
+    ];
+    for (why, extra, tags, taken) in cases {
+        let stand = Stand::new();
+        stand.hold(7, NAME, tags, extra);
+        let ran = run(&stand, adopting(Operation::Create));
+        assert_eq!(ran.count("PUT /api/secure/rules"), 0, "{why}");
+        match taken {
+            Some(code) => {
+                assert_eq!(ran.failure().code, code, "{why}");
+                assert!(ran.failure().message.contains("rule 7"), "{why}");
+                assert_eq!(ran.writes().len(), 0, "{why}: {:?}", ran.calls);
+            }
+            None => {
+                assert_eq!(ran.count("POST"), 1, "{why}");
+                assert_eq!(ran.done().remote_id.as_deref(), Some("500"));
+            }
+        }
+        assert!(
+            !ran.events_or_empty()
+                .contains(&"sysdig_rule_adopted".to_owned()),
+            "{why}"
+        );
+    }
+}
+
+impl Ran {
+    fn events_or_empty(&self) -> Vec<String> {
+        match &self.result {
+            Ok(done) => done.events.iter().map(|e| e.name.clone()).collect(),
+            Err(error) => error
+                .partial
+                .iter()
+                .flat_map(|p| p.events.iter().map(|e| e.name.clone()))
+                .collect(),
+        }
+    }
+}
+
+#[test]
+fn a_name_that_differs_by_case_or_space_is_no_candidate() {
+    for other in ["rule r", "Rule R ", " Rule R", "Rule  R"] {
+        let stand = Stand::new();
+        stand.arm(|held| {
+            held.lookup = Some((
+                200,
+                json!([{"id": 7, "name": other, "origin": "Secure UI", "tags": [MARK]}])
+                    .to_string(),
+            ));
+        });
+        let ran = run(&stand, adopting(Operation::Create));
+        assert_eq!(ran.count("POST"), 1, "{other:?}");
+        assert_eq!(ran.count("PUT /api/secure/rules"), 0, "{other:?}");
+        assert_eq!(ran.done().remote_id.as_deref(), Some("500"));
+    }
+}
+
+#[test]
+fn a_tag_is_a_whole_element_trimmed() {
+    let stand = Stand::new();
+    stand.hold(
+        7,
+        NAME,
+        &["  opentide_uuid:00000000-0000-4000-8003-0000000000aa\t"],
+        json!({}),
+    );
+    let ran = run(&stand, adopting(Operation::Create));
+    adopt_event(&ran, "7");
+}
+
+#[test]
+fn two_candidates_fail_duplicated_with_their_ids_and_write_nothing() {
+    let stand = Stand::new();
+    stand.hold(9, NAME, &[MARK], json!({}));
+    stand.hold(3, NAME, &[MARK], json!({}));
+    for operation in [Operation::Create, Operation::Disable, Operation::Delete] {
+        let ran = run(&stand, adopting(operation));
+        let failure = ran.failure();
+        assert_eq!(failure.code, sysdig::RULE_DUPLICATED, "{operation:?}");
+        assert!(
+            failure
+                .fields
+                .contains(&("ids".to_owned(), "3,9".to_owned())),
+            "{:?}",
+            failure.fields
+        );
+        assert!(failure.message.contains("3, 9"), "{}", failure.message);
+        assert_eq!(ran.writes().len(), 0, "{operation:?}: {:?}", ran.calls);
+        assert!(
+            !ran.calls.iter().any(|c| c.contains("/api/v2/policies/")),
+            "{:?}",
+            ran.calls
+        );
+    }
+}
+
+#[test]
+fn a_failed_or_unreadable_lookup_fails_the_rule_and_creates_nothing() {
+    let answers = [
+        (500, r#"{"message":"boom"}"#),
+        (200, r#"{"id": 1}"#),
+        (200, r#"[{"id": 1, "name": "Rule R"}]"#),
+        (200, r#"[{"name": "Rule R", "tags": []}]"#),
+        (200, "not json"),
+    ];
+    for (status, text) in answers {
+        let stand = Stand::new();
+        stand.arm(|held| held.lookup = Some((status, text.to_owned())));
+        let ran = run(&stand, adopting(Operation::Create));
+        assert_eq!(
+            ran.failure().code,
+            sysdig::RULE_LOOKUP_FAILED,
+            "{status} {text}"
+        );
+        assert_eq!(ran.writes().len(), 0, "{status} {text}: {:?}", ran.calls);
+    }
+}
+
+#[test]
+fn a_lookup_is_read_once_for_rules_that_share_a_name() {
+    let stand = Stand::new();
+    stand.hold(7, NAME, &[MARK], json!({}));
+    let other = "00000000-0000-4000-8003-0000000000ab";
+    let second = request(Operation::Create, other, NAME, false)
+        .adopting()
+        .marked(other, Vec::new());
+    let ran = run_all(&stand, &[adopting(Operation::Create), second], true);
+    adopt_event(&ran[0], "7");
+    assert_eq!(ran[0].lookups(), 1);
+    // The second reads the answer kept: 7 carries the first's marker, so it
+    // is not its candidate, and holds the name.
+    assert_eq!(ran[1].lookups(), 0, "{:?}", ran[1].calls);
+    assert_eq!(ran[1].failure().code, sysdig::RULE_NAME_TAKEN);
+    // With no shared run each reads its own.
+    let ran = run_all(
+        &stand,
+        &[adopting(Operation::Create), adopting(Operation::Create)],
+        false,
+    );
+    assert_eq!((ran[0].lookups(), ran[1].lookups()), (1, 1));
+}
+
+#[test]
+fn a_create_checks_the_name_with_the_lookup_it_made() {
+    let stand = Stand::new();
+    let ran = run(&stand, adopting(Operation::Create));
+    assert_eq!(
+        ran.lookups(),
+        1,
+        "the name check adds no request: {:?}",
+        ran.calls
+    );
+}
+
+#[test]
+fn a_recorded_id_is_updated_with_no_lookup() {
+    let stand = Stand::new();
+    stand.hold(42, NAME, &[MARK], json!({}));
+    let ran = run(&stand, bound(Operation::Update, "42"));
+    assert_eq!(ran.lookups(), 0, "{:?}", ran.calls);
+    assert_eq!(ran.count("PUT /api/secure/rules/42"), 1);
+    assert!(
+        ran.events_or_empty()
+            .iter()
+            .all(|e| e != "sysdig_rule_adopted")
+    );
+    assert_eq!(ran.done().remote_id.as_deref(), Some("42"));
+}
+
+#[test]
+fn an_adopted_disable_leaves_the_policies_and_records_the_id() {
+    let stand = Stand::new();
+    stand.hold(7, NAME, &[MARK], json!({}));
+    stand.arm(|held| held.policy_names = vec![NAME.to_owned(), "keep".to_owned()]);
+    let ran = run(&stand, adopting(Operation::Disable));
+    adopt_event(&ran, "7");
+    assert_eq!(ran.done().remote_id.as_deref(), Some("7"));
+    assert_eq!(stand.policy_names(), ["keep"]);
+    assert_eq!(
+        ran.done().sysdig().unwrap().recorded.policies,
+        Vec::<i64>::new()
+    );
+    assert_eq!(ran.count("POST"), 0);
+}
+
+#[test]
+fn an_adopted_delete_leaves_the_policies_deletes_the_rule_and_forgets_the_id() {
+    let stand = Stand::new();
+    stand.hold(7, NAME, &[MARK], json!({}));
+    stand.arm(|held| held.policy_names = vec![NAME.to_owned()]);
+    let ran = run(&stand, adopting(Operation::Delete));
+    adopt_event(&ran, "7");
+    assert_eq!(ran.done().remote_id, None);
+    assert!(stand.rule(7).is_none());
+    assert_eq!(stand.policy_names(), Vec::<String>::new());
+    assert_eq!(ran.count("DELETE /api/secure/rules/7"), 1);
+}
+
+#[test]
+fn a_disable_or_delete_that_finds_none_is_external_id_missing_and_writes_nothing() {
+    for operation in [Operation::Disable, Operation::Delete] {
+        let stand = Stand::new();
+        stand.hold(7, NAME, &["other"], json!({}));
+        let ran = run(&stand, adopting(operation));
+        assert_eq!(ran.failure().code, "external_id_missing", "{operation:?}");
+        assert_eq!(ran.lookups(), 1);
+        assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
+    }
+}
+
+#[test]
+fn a_recorded_rule_the_tenant_lost_is_created_again_after_the_lookup() {
+    let stand = Stand::new();
+    let ran = run(&stand, bound(Operation::Update, "42"));
+    let done = ran.done();
+    assert_eq!(ran.warnings(), ["sysdig_rule_recreated"]);
+    assert_eq!(done.remote_id.as_deref(), Some("500"));
+    assert_eq!(ran.events(), ["sysdig_rule_created"]);
+    assert_eq!((ran.lookups(), ran.count("POST")), (1, 1));
+    // The read came first, the lookup before the create.
+    let at = |prefix: &str| {
+        ran.calls
+            .iter()
+            .position(|c| c.starts_with(prefix))
+            .unwrap()
+    };
+    assert!(at("GET /api/secure/rules/42") < at("GET /api/secure/rules/groups"));
+    assert!(at("GET /api/secure/rules/groups") < at("POST"));
+}
+
+#[test]
+fn a_recorded_rule_the_tenant_lost_adopts_a_copy_and_replaces_the_id() {
+    let stand = Stand::new();
+    stand.hold(9, NAME, &[MARK], json!({}));
+    let ran = run(&stand, bound(Operation::Update, "42"));
+    adopt_event(&ran, "9");
+    assert_eq!(ran.done().remote_id.as_deref(), Some("9"));
+    assert_eq!(ran.done().sysdig().unwrap().id, "9");
+    assert!(!ran.warnings().contains(&"sysdig_rule_recreated".to_owned()));
+    assert_eq!(ran.count("POST"), 0);
+}
+
+#[test]
+fn the_stale_id_is_never_its_own_copy() {
+    let stand = Stand::new();
+    // The tenant lists 42 by name though reading it answers 404 (never both
+    // in practice): excluded, so the rule is created again.
+    stand.arm(|held| {
+        held.lookup = Some((
+            200,
+            json!([{"id": 42, "name": NAME, "origin": "Secure UI", "tags": [MARK]}]).to_string(),
+        ));
+    });
+    let ran = run(&stand, bound(Operation::Update, "42"));
+    assert_eq!(ran.count("POST"), 1);
+    assert_eq!(ran.warnings(), ["sysdig_rule_recreated"]);
+}
+
+#[test]
+fn a_recorded_rule_to_disable_the_tenant_lost_is_missing_and_forgotten() {
+    let stand = Stand::new();
+    let ran = run(&stand, bound(Operation::Disable, "42"));
+    assert_eq!(ran.warnings(), ["sysdig_rule_missing"]);
+    assert_eq!(ran.done().remote_id, None);
+    assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
+    assert_eq!(ran.lookups(), 1);
+}
+
+#[test]
+fn a_recorded_rule_the_tenant_lost_is_not_created_when_state_cannot_record_it() {
+    let stand = Stand::new();
+    let refusal = DeployFailure::new("deployment_state_ignored", "no shard");
+    let ran = run(
+        &stand,
+        bound(Operation::Update, "42").refusing_recreate(refusal),
+    );
+    assert_eq!(ran.failure().code, "deployment_state_ignored");
+    assert_eq!(ran.lookups(), 0);
+    assert_eq!(ran.count("POST"), 0);
+    let warnings: Vec<&str> = ran
+        .partial()
+        .warnings
+        .iter()
+        .map(|w| w.code.as_str())
+        .collect();
+    assert_eq!(warnings, ["sysdig_rule_recreated"]);
+}
+
+#[test]
+fn a_delete_of_a_recorded_rule_the_tenant_lost_is_gone() {
+    let stand = Stand::new();
+    let recorded = opentide_workspace::state::sysdig::Recorded::new(NAME, Vec::<i64>::new());
+    let request = bound(Operation::Delete, "42").with_recorded(Some(recorded));
+    let ran = run(&stand, request);
+    assert_eq!(ran.done().remote_id, None);
+    assert_eq!(ran.events(), ["rule_gone"]);
+    assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
+}
+
+#[test]
+fn a_tuning_is_never_adopted_and_is_created_when_no_custom_tuning_holds_the_name() {
+    let stand = Stand::new();
+    // A rule of the name, and a Sysdig tuning: neither is a custom tuning.
+    stand.hold(1, NAME, &[MARK], json!({}));
+    stand.hold(
+        2,
+        NAME,
+        &[],
+        json!({"origin": "Sysdig", "details": {"append": true}}),
+    );
+    let tuning = request(Operation::Create, UUID, NAME, true)
+        .adopting()
+        .marked(UUID, Vec::new());
+    let ran = run(&stand, tuning);
+    assert_eq!(ran.count("POST"), 1);
+    assert_eq!(ran.done().remote_id.as_deref(), Some("500"));
+    assert_eq!(ran.lookups(), 1);
+    assert!(ran.done().sysdig().unwrap().recorded.tuning);
+    assert_eq!(
+        stand.rule(500).unwrap()["tags"],
+        json!([]),
+        "a tuning carries no marker"
+    );
+}
+
+#[test]
+fn a_tuning_with_a_custom_tuning_of_its_name_fails_name_taken_unless_a_binding_names_it() {
+    let tuning = |elsewhere: Vec<String>| {
+        request(Operation::Create, UUID, NAME, true)
+            .adopting()
+            .marked(UUID, elsewhere)
+    };
+    // A tuning with the marker is still no candidate: it is taken.
+    let stand = Stand::new();
+    stand.hold_tuning(5, NAME, &[MARK]);
+    stand.hold_tuning(6, NAME, &[]);
+    let ran = run(&stand, tuning(Vec::new()));
+    assert_eq!(ran.failure().code, sysdig::RULE_NAME_TAKEN);
+    assert!(
+        ran.failure().message.contains("5, 6"),
+        "{}",
+        ran.failure().message
+    );
+    assert_eq!(ran.writes().len(), 0);
+    let ran = run(&stand, tuning(vec!["5".into()]));
+    assert_eq!(ran.failure().code, sysdig::RULE_NAME_TAKEN);
+    assert!(ran.failure().message.contains('6') && !ran.failure().message.contains('5'));
+    let ran = run(&stand, tuning(vec!["5".into(), "6".into()]));
+    assert_eq!(ran.count("POST"), 1);
+}
+
+#[test]
+fn a_tuning_to_disable_or_delete_with_no_binding_finds_nothing_to_remove() {
+    let stand = Stand::new();
+    stand.hold_tuning(5, NAME, &[MARK]);
+    for operation in [Operation::Disable, Operation::Delete] {
+        let tuning = request(operation, UUID, NAME, true)
+            .adopting()
+            .marked(UUID, Vec::new());
+        let ran = run(&stand, tuning);
+        assert_eq!(ran.failure().code, "external_id_missing", "{operation:?}");
+        assert_eq!(ran.lookups(), 0);
+        assert_eq!(ran.writes().len(), 0);
+    }
+}
+
+#[test]
+fn an_unconfirmed_create_is_not_resent_and_says_the_next_lookup_adopts_it() {
+    let stand = Stand::new();
+    stand.arm(|held| held.create = Some(502));
+    let ran = run(&stand, adopting(Operation::Create));
+    assert_eq!(ran.failure().code, sysdig::CREATE_UNCONFIRMED);
+    assert!(
+        ran.failure().message.contains("adopts it"),
+        "{}",
+        ran.failure().message
+    );
+    assert!(!ran.failure().message.contains("name_taken"));
+    assert_eq!(ran.count("POST"), 1);
+}
+
+#[test]
+fn a_request_with_no_marker_is_sent_as_ever() {
+    // No uuid, no adopt: a recorded rule the tenant lost is created again by
+    // the connector itself, with no lookup beyond the name check.
+    let stand = Stand::new();
+    let ran = run(&stand, request(Operation::Update, "42", NAME, false));
+    assert_eq!(ran.warnings(), ["sysdig_rule_recreated"]);
+    assert_eq!(ran.count("POST"), 1);
+}

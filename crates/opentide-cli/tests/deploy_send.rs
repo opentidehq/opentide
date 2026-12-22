@@ -2014,7 +2014,31 @@ fn sysdig_forgets_a_rule_to_disable_the_tenant_lost_and_stops_on_a_refused_read(
     );
     // Rule 99 is gone (404); the token may not read rule 401 (403), which
     // stops the tenant: rule 402 is never sent.
-    let (proxy, env, _ca) = replay("sysdig/deploy", &[37, 36, 43], "SYSDIG_SECURE_API_TOKEN");
+    // The lost rule to disable is looked up by its name and marker before it
+    // is forgotten (sysdig-1.1, Lifecycle): no rule holds the name.
+    let text = std::fs::read_to_string(repo().join("tests/cassettes/sysdig/deploy.json")).unwrap();
+    let mut cassette = Cassette::parse(&text).unwrap();
+    let mut lookup = cassette.interactions[1].clone();
+    lookup.request.url =
+        "https://sysdig-tenant.invalid/api/secure/rules/groups?name=Recorded+rule".to_owned();
+    cassette.interactions = [37, 36, 43]
+        .iter()
+        .map(|index| cassette.interactions[*index].clone())
+        .collect();
+    cassette.interactions.insert(2, lookup);
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let env = Env::from_pairs(
+        proxy
+            .client_env(ca.path().to_str().unwrap())
+            .into_iter()
+            .chain([("SYSDIG_SECURE_API_TOKEN".to_owned(), SECRET.to_owned())]),
+    );
     let (sent, _) = deploy(
         ws.path(),
         "sysdig",
@@ -2704,6 +2728,8 @@ fn sysdig_a_rule_that_would_join_no_policy_fails_its_row_by_code() {
             ))
             .mount(&server),
     );
+    // The rule has no id, so it is looked up by its name first (read only).
+    rt.block_on(mount_name_free(&server));
     let uuid = "00000000-0000-4000-8099-0000000000b8";
     let block = "  sysdig:\n    schema: platform::sysdig::1.1\n    status: STAGING\n    condition: \
                  spawned_process and container\n    tags: [container]\n";
@@ -3146,6 +3172,163 @@ fn datadog_records_a_created_rule_and_leaves_an_unchanged_one_alone() {
         results[0].get("action").and_then(Json::as_str),
         Some("unchanged"),
         "{results:?}"
+    );
+}
+
+/// #4228, contract item 7, through the command line, on Sysdig: a pull
+/// request's staging run (`--strategy PREVIEW` under GitHub Actions on a
+/// `pull_request` event) with no id recorded no longer fails
+/// `deployment_state_unpersisted`: it looks the rule up by name, creates it
+/// with the `opentide_uuid` tag last, and a rerun whose record was lost finds
+/// it by that tag, adopts it (`"adopted": true`, its id recorded) and sends no
+/// second create.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "two runs of one scenario, mounts included"
+)]
+fn sysdig_a_pull_request_run_creates_a_new_rule_and_a_rerun_adopts_it() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let setup = format!(
+        "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [{{ id = 7 }}]\n",
+        server.uri()
+    );
+    let env = Env::from_pairs([
+        (
+            "SYSDIG_SECURE_API_TOKEN".to_owned(),
+            "sysdig-token-0123456789".to_owned(),
+        ),
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+    ]);
+    let uuid = "00000000-0000-4000-8099-0000000000e7";
+    let tag = format!("opentide_uuid:{uuid}");
+    let block = "  sysdig:\n    schema: platform::sysdig::1.1\n    status: STAGING\n    \
+                 condition: spawned_process and container\n    tags: [container]\n";
+    let ws = workspace(
+        "sysdig",
+        "eu3",
+        &setup,
+        &[("a.yaml", rule("Staged rule", uuid, "Staged.", block))],
+    );
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("sysdig".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    };
+    let created: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>> =
+        std::sync::Arc::default();
+    let kept = std::sync::Arc::clone(&created);
+    rt.block_on(async {
+        // The one lookup by name: nothing of that name yet.
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/groups"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/secure/rules"))
+            .respond_with(move |request: &wiremock::Request| {
+                *kept.lock().unwrap() = Some(serde_json::from_slice(&request.body).unwrap());
+                wiremock::ResponseTemplate::new(201).set_body_string(r#"{"id": 43, "version": 1}"#)
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+        serve_policy_seven(&server, None).await;
+    });
+    let (sent, stderr) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    rt.block_on(server.verify());
+    assert!(!stderr.contains("deployment_state_unpersisted"), "{stderr}");
+    assert_eq!(rows(&sent), [("deployed".to_owned(), None)]);
+    assert_eq!(sent.result.exit, ExitCode::Success);
+    let body = created.lock().unwrap().clone().unwrap();
+    let tags = body["tags"].as_array().unwrap();
+    assert_eq!(
+        tags.last().unwrap(),
+        &serde_json::Value::from(tag.clone()),
+        "{body}"
+    );
+    assert!(tags.contains(&"container".into()), "{body}");
+    let shard = ws
+        .path()
+        .join(format!(".opentide/states/deployment/{uuid}.json"));
+    assert!(
+        std::fs::read_to_string(&shard)
+            .unwrap()
+            .contains("\"id\": \"43\"")
+    );
+
+    // The rerun: no id recorded anywhere, and the tenant holds the rule the
+    // first run made, tagged.
+    std::fs::remove_file(&shard).unwrap();
+    let mut stored = body;
+    stored["id"] = 43.into();
+    stored["version"] = 1.into();
+    stored["origin"] = "Secure UI".into();
+    rt.block_on(async {
+        server.reset().await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/groups"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {"id": 44, "name": "Staged rule", "origin": "Secure UI", "tags": ["opentide_uuid:other"]},
+                stored.clone(),
+            ])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/43"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(stored.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        for verb in ["POST", "DELETE"] {
+            wiremock::Mock::given(method(verb))
+                .and(path("/api/secure/rules"))
+                .respond_with(wiremock::ResponseTemplate::new(500))
+                .expect(0)
+                .mount(&server)
+                .await;
+        }
+        serve_policy_seven(&server, None).await;
+    });
+    let (sent, stderr) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    rt.block_on(server.verify());
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert_eq!(
+        results[0].get("adopted").and_then(Json::as_bool),
+        Some(true),
+        "{results:?}"
+    );
+    assert_ne!(
+        results[0].get("action").and_then(Json::as_str),
+        Some("create"),
+        "{results:?}"
+    );
+    assert_eq!(
+        results[0].get("external_id").and_then(Json::as_str),
+        Some("43"),
+        "{results:?}"
+    );
+    // Adopting is logged at WARNING and raises nothing.
+    assert!(
+        stderr.contains("adopted: found on tenant by its opentide marker"),
+        "{stderr}"
+    );
+    assert_eq!(sent.result.exit, ExitCode::Success, "{stderr}");
+    assert!(
+        std::fs::read_to_string(&shard)
+            .unwrap()
+            .contains("\"id\": \"43\"")
     );
 }
 
@@ -10719,9 +10902,10 @@ fn tenants_deploying_at_once_report_and_record_in_the_plans_order() {
         value(&sent, "error"),
         &Json::str(
             "Deployment to sysdig failed on First: sysdig_create_unconfirmed: create rule: HTTP \
-             500: {\"id\": 10}; Sysdig may have created the rule, so it is not sent again. If it \
-             did, the next create of this name fails with sysdig_rule_name_taken: delete that \
-             rule in Sysdig, or record its id in deployment state (and 3 more failures)"
+             500: {\"id\": 10}; Sysdig may have created the rule, so it is not sent again (the \
+             lookup before the create cannot see it). If it did, the next deploy finds it by its \
+             opentide marker tag and adopts it: there is nothing to delete or record by hand \
+             (and 3 more failures)"
         )
     );
     for (uuid, name) in uuids.iter().zip(["First", "Second"]) {

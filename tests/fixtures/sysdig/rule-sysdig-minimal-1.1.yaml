@@ -1,0 +1,21 @@
+# The smallest platform::sysdig::1.1 block. Its policies come from the
+# tenant setup: tenants.setup.policies.falco, the policy type of syscall.
+name: Netcat started
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000141
+  schema: rule::1.0
+  version: 1
+  created: '2026-12-10'
+  modified: '2026-12-10'
+  tlp: clear
+  author: Detection Engineering
+description: |
+  The netcat binary was started.
+response:
+  alert_severity: Medium
+configurations:
+  sysdig:
+    enabled: true
+    schema: platform::sysdig::1.1
+    status: PRODUCTION
+    condition: evt.type in (execve, execveat) and evt.dir = < and proc.name = nc

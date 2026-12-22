@@ -277,65 +277,84 @@ pub(super) fn identified_rules(answer: &Json) -> Option<Vec<&Object>> {
         .collect()
 }
 
-/// Whether *rule* carries the marker tag *marker*: the one place that says
-/// "this is our rule", apart from the rest of the candidate filter. *marker*
-/// is a whole element of the rule's `tags`, compared after trimming and
-/// ASCII case-insensitively (a longer or shorter value is not it).
+/// Whether *rule* carries the marker tag *marker*: a whole element of its
+/// `tags`, equal to it once trimmed, in exact case (deploy writes the uuid in
+/// lower case; sysdig-1.1, Pull-request staging). A longer or a shorter value,
+/// another case, and a marker inside another tag are not it.
 fn carries(rule: &Object, marker: &str) -> bool {
     matches!(rule.get("tags"), Some(Json::Array(tags))
-        if tags.iter().filter_map(Json::as_str)
-            .any(|tag| tag.trim().eq_ignore_ascii_case(marker)))
+        if tags.iter().filter_map(Json::as_str).any(|tag| tag.trim() == marker))
 }
 
-/// What a rule-name lookup found for one block (sysdig-1.1, Pull-request
-/// staging), each list in answer order.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct NameLookup {
-    /// The ids of the rules that may be adopted: custom (`origin` not
-    /// `Sysdig`), named exactly as the block, carrying the block's marker,
-    /// not a tuning, and bound to no other rule. Never filled for a tuning,
-    /// which carries no marker.
-    pub candidates: Vec<String>,
-    /// The ids of the other custom rules of that name that hold it against
-    /// this block, bound to no other rule: for a rule, those of its name that
-    /// are not tunings and lack its marker (none, or another rule's); for a
-    /// tuning, every custom tuning of the name. A create is
-    /// `sysdig_rule_name_taken` for them, naming these ids.
-    pub taken: Vec<String>,
+/// Whether *rule* is a rule of Sysdig's own (`origin` `Sysdig`).
+fn sysdig_own(rule: &Object) -> bool {
+    rule.get("origin").and_then(Json::as_str) == Some("Sysdig")
 }
 
-/// What *rules* hold for the block named *name*: [`NameLookup`]. *marker*
-/// is the block's marker tag, `None` for a tuning (`details.append`), which
-/// has none. *bound_elsewhere* holds the ids bound to other rules on the
-/// tenant, which are neither candidates nor taken. A Sysdig-managed rule
-/// (`origin` `Sysdig`) is in neither list: the name check reports it.
-pub(super) fn lookup(
+/// The ids of the rules of a rule-name answer that deploy may adopt for the
+/// block named *name* whose marker tag is *marker* (sysdig-1.1, Pull-request
+/// staging, "What is adopted"), in answer order: named exactly as the block
+/// (case and white space included), carrying the marker, not Sysdig's own
+/// (`origin`), not a tuning (`details.append`), and not bound to another rule
+/// (*elsewhere*, the ids bound on the tenant in any shard or record).
+pub(super) fn candidates(
     rules: &[&Object],
     name: &str,
-    marker: Option<&str>,
-    bound_elsewhere: &BTreeSet<String>,
-) -> NameLookup {
-    let mut found = NameLookup::default();
-    for rule in rules {
-        if rule.get("name").and_then(Json::as_str) != Some(name)
-            || rule.get("origin").and_then(Json::as_str) == Some("Sysdig")
-            || appends(rule) != marker.is_none()
-        {
-            continue;
-        }
-        let Some(id) = rule.get("id").map(Json::to_text) else {
-            continue;
-        };
-        if bound_elsewhere.contains(&id) {
-            continue;
-        }
-        if marker.is_some_and(|marker| carries(rule, marker)) {
-            found.candidates.push(id);
-        } else {
-            found.taken.push(id);
-        }
+    marker: &str,
+    elsewhere: &BTreeSet<String>,
+) -> Vec<String> {
+    rules
+        .iter()
+        .filter(|rule| {
+            rule.get("name").and_then(Json::as_str) == Some(name)
+                && carries(rule, marker)
+                && !sysdig_own(rule)
+                && !appends(rule)
+        })
+        .filter_map(|rule| rule.get("id").map(Json::to_text))
+        .filter(|id| !elsewhere.contains(id))
+        .collect()
+}
+
+/// The preflight of a tuning with no binding (sysdig-1.1, Pull-request
+/// staging, "A tuning carries no marker and is never adopted"): `Ok` when no
+/// custom tuning (`details.append`, `origin` not `Sysdig`) is named *name*
+/// that no binding names (*elsewhere*), since by name alone deploy cannot tell
+/// its own earlier tuning from a hand-made one.
+///
+/// # Errors
+///
+/// [`RULE_NAME_TAKEN`], naming the ids of those tunings.
+pub(super) fn check_tuning_name(
+    rules: &[&Object],
+    name: &str,
+    elsewhere: &BTreeSet<String>,
+    tenant: &str,
+) -> Result<(), ApiError> {
+    let holders: Vec<String> = rules
+        .iter()
+        .filter(|rule| {
+            rule.get("name").and_then(Json::as_str) == Some(name)
+                && appends(rule)
+                && !sysdig_own(rule)
+        })
+        .filter_map(|rule| rule.get("id").map(Json::to_text))
+        .filter(|id| !elsewhere.contains(id))
+        .collect();
+    if holders.is_empty() {
+        return Ok(());
     }
-    found
+    Err(ApiError {
+        code: RULE_NAME_TAKEN,
+        status: None,
+        message: format!(
+            "preflight on tenant {tenant}: the tuning of rule '{name}' cannot be told from the \
+             custom tuning(s) {} of that name, which no deployment state binds, and a tuning \
+             carries no opentide marker; nothing was written. Record the right id in deployment \
+             state, or delete the tuning in Sysdig",
+            holders.join(", ")
+        ),
+    })
 }
 
 /// One policy a tenant setup lists, and its `name` label.
@@ -452,132 +471,110 @@ mod tests {
 
     const MARK: &str = "opentide_uuid:aaaa";
 
-    /// The lookup of rule `r` (marker [`MARK`], or a tuning's none) in *value*.
-    fn held(value: serde_json::Value, marker: Option<&str>, elsewhere: &[&str]) -> NameLookup {
+    /// The candidates for rule `r` (marker [`MARK`]) in *value*, *elsewhere*
+    /// bound to other rules.
+    fn adoptable(value: serde_json::Value, elsewhere: &[&str]) -> Vec<String> {
         let owned = rules(value);
         let refs: Vec<&Object> = owned.iter().collect();
         let bound = elsewhere.iter().map(|id| (*id).to_owned()).collect();
-        lookup(&refs, "r", marker, &bound)
+        candidates(&refs, "r", MARK, &bound)
     }
 
-    fn ids(candidates: &[&str], taken: &[&str]) -> NameLookup {
-        let owned = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
-        NameLookup {
-            candidates: owned(candidates),
-            taken: owned(taken),
-        }
+    /// The preflight of a tuning of `r` in *value*: the ids it names, if it
+    /// fails.
+    fn tuning_taken(value: serde_json::Value, elsewhere: &[&str]) -> Option<String> {
+        let owned = rules(value);
+        let refs: Vec<&Object> = owned.iter().collect();
+        let bound = elsewhere.iter().map(|id| (*id).to_owned()).collect();
+        check_tuning_name(&refs, "r", &bound, "eu3")
+            .err()
+            .map(|error| {
+                assert_eq!(error.code, RULE_NAME_TAKEN);
+                error.message
+            })
     }
 
     #[test]
-    fn a_lookup_finds_no_candidate_one_or_several_in_answer_order() {
-        assert_eq!(held(serde_json::json!([]), Some(MARK), &[]), ids(&[], &[]));
+    fn a_lookup_finds_none_one_or_several_in_answer_order() {
+        assert!(adoptable(serde_json::json!([]), &[]).is_empty());
         let one = serde_json::json!([{"id": 7, "name": "r", "tags": [MARK]}]);
-        assert_eq!(held(one, Some(MARK), &[]), ids(&["7"], &[]));
+        assert_eq!(adoptable(one, &[]), ["7"]);
         let two = serde_json::json!([
             {"id": 9, "name": "r", "tags": ["x", MARK]},
             {"id": 3, "name": "r", "tags": [MARK]},
         ]);
-        assert_eq!(held(two, Some(MARK), &[]), ids(&["9", "3"], &[]));
+        assert_eq!(adoptable(two, &[]), ["9", "3"]);
     }
 
     #[test]
-    fn a_rule_of_the_name_without_the_marker_is_taken_not_a_candidate() {
+    fn the_marker_is_a_whole_trimmed_tag_in_exact_case() {
         let listed = serde_json::json!([
-            {"id": 1, "name": "r", "tags": []},
-            {"id": 2, "name": "r", "tags": ["opentide_uuid:bbbb"]},
-            {"id": 3, "name": "r", "tags": [MARK]},
-        ]);
-        assert_eq!(held(listed, Some(MARK), &[]), ids(&["3"], &["1", "2"]));
-    }
-
-    #[test]
-    fn the_marker_is_a_whole_trimmed_case_insensitive_tag() {
-        let listed = serde_json::json!([
-            {"id": 1, "name": "r", "tags": [" Opentide_UUID:AAAA "]},
+            {"id": 1, "name": "r", "tags": ["  opentide_uuid:aaaa\t"]},
             {"id": 2, "name": "r", "tags": ["opentide_uuid:aaaa-extra"]},
             {"id": 3, "name": "r", "tags": ["xopentide_uuid:aaaa"]},
             {"id": 4, "name": "r", "tags": ["opentide_uuid:aaa"]},
             {"id": 5, "name": "r", "tags": ["opentide_uuid:aaaa opentide_uuid:bbbb"]},
+            {"id": 6, "name": "r", "tags": ["Opentide_UUID:AAAA"]},
+            {"id": 7, "name": "r", "tags": ["opentide_uuid:AAAA"]},
+            {"id": 8, "name": "r", "tags": ["opentide_uuid:bbbb"]},
+            {"id": 9, "name": "r", "tags": []},
         ]);
-        assert_eq!(
-            held(listed, Some(MARK), &[]),
-            ids(&["1"], &["2", "3", "4", "5"])
-        );
+        assert_eq!(adoptable(listed, &[]), ["1"]);
     }
 
     #[test]
-    fn a_sysdig_managed_rule_is_neither_a_candidate_nor_taken() {
+    fn each_disqualifier_alone_is_no_candidate() {
+        // Each rule carries the marker and fails one test.
         let listed = serde_json::json!([
-            {"id": 1, "name": "r", "origin": "Sysdig", "tags": [MARK]},
-            {"id": 2, "name": "r", "origin": "Sysdig", "tags": []},
-            {"id": 3, "name": "r", "origin": "Secure UI", "tags": [MARK]},
+            {"id": 1, "name": "R", "tags": [MARK]},
+            {"id": 2, "name": "r ", "tags": [MARK]},
+            {"id": 3, "name": " r", "tags": [MARK]},
+            {"id": 4, "name": "r2", "tags": [MARK]},
+            {"id": 5, "name": "r", "origin": "Sysdig", "tags": [MARK]},
+            {"id": 6, "name": "r", "details": {"append": true}, "tags": [MARK]},
+            {"id": 7, "name": "r", "origin": "Secure UI", "details": {"append": false}, "tags": [MARK]},
         ]);
-        assert_eq!(held(listed, Some(MARK), &[]), ids(&["3"], &[]));
-        let tuning = serde_json::json!([
-            {"id": 1, "name": "r", "origin": "Sysdig", "details": {"append": true}, "tags": []},
-        ]);
-        assert_eq!(held(tuning, None, &[]), ids(&[], &[]));
+        assert_eq!(adoptable(listed, &[]), ["7"]);
     }
 
     #[test]
-    fn a_rule_never_takes_a_tuning_and_a_tuning_never_takes_a_rule() {
-        let listed = serde_json::json!([
-            {"id": 1, "name": "r", "tags": [MARK]},
-            {"id": 2, "name": "r", "tags": [MARK], "details": {"append": true}},
-            {"id": 3, "name": "r", "tags": [], "details": {"append": false}},
-            {"id": 4, "name": "r", "tags": []},
-            {"id": 5, "name": "r", "tags": [], "details": {"append": true}},
-        ]);
-        // A rule: the tuning 2 and 5 are outside its lookup.
-        assert_eq!(
-            held(listed.clone(), Some(MARK), &[]),
-            ids(&["1"], &["3", "4"])
-        );
-        // A tuning: never a candidate, even carrying the marker; every
-        // custom tuning of its name is taken.
-        assert_eq!(held(listed, None, &[]), ids(&[], &["2", "5"]));
-    }
-
-    #[test]
-    fn a_tuning_with_no_custom_tuning_of_its_name_finds_nothing() {
-        let listed = serde_json::json!([{"id": 1, "name": "r", "tags": [MARK]}]);
-        assert_eq!(held(listed, None, &[]), ids(&[], &[]));
-    }
-
-    #[test]
-    fn the_name_is_compared_exactly() {
-        let listed = serde_json::json!([
-            {"id": 1, "name": "r2", "tags": [MARK]},
-            {"id": 2, "name": "xr", "tags": [MARK]},
-            {"id": 3, "name": "R", "tags": [MARK]},
-            {"id": 4, "name": "r ", "tags": [MARK]},
-            {"id": 5, "name": "r", "tags": [MARK]},
-        ]);
-        assert_eq!(held(listed, Some(MARK), &[]), ids(&["5"], &[]));
-    }
-
-    #[test]
-    fn ids_bound_to_other_rules_are_left_out_of_both_lists() {
+    fn ids_bound_to_other_rules_are_no_candidates() {
         let listed = serde_json::json!([
             {"id": 1, "name": "r", "tags": [MARK]},
             {"id": 2, "name": "r", "tags": [MARK]},
-            {"id": 3, "name": "r", "tags": []},
-            {"id": 4, "name": "r", "tags": [], "details": {"append": true}},
+        ]);
+        assert_eq!(adoptable(listed.clone(), &["1"]), ["2"]);
+        assert!(adoptable(listed.clone(), &["1", "2"]).is_empty());
+        assert_eq!(adoptable(listed, &["9"]), ["1", "2"]);
+    }
+
+    #[test]
+    fn a_tuning_is_taken_by_the_custom_tunings_of_its_name_no_binding_names() {
+        let listed = serde_json::json!([
+            {"id": 1, "name": "r", "tags": [MARK], "details": {"append": false}},
+            {"id": 2, "name": "other", "tags": [], "details": {"append": true}},
+            {"id": 3, "name": "r", "origin": "Sysdig", "tags": [], "details": {"append": true}},
+            {"id": 4, "name": "r", "tags": []},
         ]);
         assert_eq!(
-            held(listed.clone(), Some(MARK), &["1"]),
-            ids(&["2"], &["3"])
+            tuning_taken(listed, &[]),
+            None,
+            "no custom tuning of the name"
         );
-        assert_eq!(
-            held(listed.clone(), Some(MARK), &["1", "2", "3"]),
-            ids(&[], &[])
+        let listed = serde_json::json!([
+            {"id": 5, "name": "r", "tags": [], "details": {"append": true}},
+            {"id": 6, "name": "r", "origin": "Secure UI", "tags": [], "details": {"append": true}},
+            {"id": 7, "name": "r", "tags": [], "details": {"append": true}},
+        ]);
+        let message = tuning_taken(listed.clone(), &[]).unwrap_or_default();
+        assert!(message.contains("tenant eu3"), "{message}");
+        assert!(message.contains("5, 6, 7"), "{message}");
+        let message = tuning_taken(listed.clone(), &["6"]).unwrap_or_default();
+        assert!(
+            message.contains("5, 7") && !message.contains('6'),
+            "{message}"
         );
-        assert_eq!(
-            held(listed.clone(), Some(MARK), &["9"]),
-            ids(&["1", "2"], &["3"])
-        );
-        assert_eq!(held(listed.clone(), None, &["4"]), ids(&[], &[]));
-        assert_eq!(held(listed, None, &[]), ids(&[], &["4"]));
+        assert_eq!(tuning_taken(listed, &["5", "6", "7"]), None, "all bound");
     }
 
     #[test]

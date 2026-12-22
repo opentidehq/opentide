@@ -589,7 +589,8 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "Sysdig Secure",
             config_class: "SysdigConfig",
             external_id: ExternalId::Int,
-            adopts_by_marker: false,
+            // Rules found by their marker tag before a create (sysdig-1.1, Pull-request staging).
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: true,
             live_check: false,
@@ -1378,7 +1379,7 @@ mod tests {
         // Each connector's pull request adds its own platform here (#4228).
         assert_eq!(
             super::ids_where(|platform| platform.adopts_by_marker),
-            Vec::<&str>::new()
+            ["sysdig"]
         );
         for platform in super::PLATFORMS {
             assert_eq!(

@@ -9,7 +9,7 @@ exit: 0
 {
   "changes": [
     {
-      "action": "create",
+      "action": "adopt",
       "name": "Sysdig create rule",
       "platform": "sysdig",
       "status": "STAGING",

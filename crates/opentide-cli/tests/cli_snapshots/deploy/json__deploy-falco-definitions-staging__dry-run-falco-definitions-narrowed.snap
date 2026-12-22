@@ -18,7 +18,7 @@ exit: 0
       "tenant": "eu3"
     },
     {
-      "action": "create",
+      "action": "adopt",
       "name": "Tune the terminal shell rule",
       "platform": "sysdig",
       "policies": {
@@ -40,7 +40,7 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "Plan: 1 to create, 1 to update, 0 to disable, 0 to delete",
+  "message": "Plan: 0 to create, 1 to update, 0 to disable, 0 to delete, 1 to create or adopt",
   "next_actions": [],
   "ok": true,
   "payloads": {
@@ -91,7 +91,8 @@ exit: 0
     "PREVIEW"
   ],
   "summary": {
-    "create": 1,
+    "adopt": 1,
+    "create": 0,
     "delete": 0,
     "disable": 0,
     "platforms": 1,

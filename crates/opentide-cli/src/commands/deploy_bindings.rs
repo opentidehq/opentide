@@ -124,7 +124,19 @@ fn moves(
     cx: &opentide_compile::Context<'_>,
 ) -> Option<Moves> {
     let text = |key: &str| row.get(key).and_then(Json::as_str);
-    let action = text("action")?;
+    let mut action = text("action")?;
+    // A rule with no id is planned `adopt` whatever its status does; what it
+    // would do to its policies is what its status does (a create joins, a
+    // disable leaves, a delete moves none).
+    if action == "adopt" {
+        action = opentide_compile::plan::action(
+            cx.statuses,
+            PLATFORM,
+            true,
+            text("status").unwrap_or_default(),
+            &|| None,
+        );
+    }
     if text("platform") != Some(PLATFORM)
         || row.get("kind").is_some()
         || row.get("fails") == Some(&Json::Bool(true))
