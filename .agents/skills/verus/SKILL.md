@@ -235,10 +235,39 @@ exec code moves in the migration of the epic (#4114), not by hand in an unrelate
   naming it again is an error.
 - **Proof code:** `proof! { ... }` for a proof block and for an `assert` in exec code,
   `proof_decl! { let ghost x = ...; }` for a ghost local, `#[verus_spec(with Ghost(x))]` for a ghost
-  argument (not on a trait). A call with ghost arguments is a statement or the right side of a
+  argument (not on a trait, see below). A call with ghost arguments is a statement or the right side of a
   `let` (`proof_with! { Ghost(x) }` goes before it), so bind it first when it sits in a `match` or
   `if` condition (`let n = f(x); match n { .. }`); one after a `&&` cannot be hoisted and keeps
   its function in `verus!`.
+- **Two attributes, where `verus_verify` refuses the pair:** it takes `external_body` or `external`
+  alone or with the recursive-type modifiers, never with `rlimit`, `spinoff_prover`,
+  `external_derive` or `ext_equal`. Write the second on its own:
+  `#[verus_verify(external_body)]` and
+  `#[cfg_attr(verus_keep_ghost, verifier::external_derive)]` (`opentide-core`'s `json::Object`).
+- **`hide`** is a header, which `proof!` cannot hold. The body's **first** statement is
+  `verus_exec_expr! { { hide(a); hide(b); } };` (`opentide-kql`'s `scope_walk`), with a comment
+  saying why; after any other statement Verus refuses it.
+- **A closure with a contract,** passed straight to a call, takes it as an attribute on the closure:
+  `#[cfg_attr(verus_keep_ghost, verus_spec(k => ensures ..))] |t: &E| -> T { .. }`
+  (`opentide-lucene`'s `finish_state`). **The result type stays on the closure**, never in the
+  attribute (`k: T =>`): a normal build does not see the attribute, would infer a type of its own,
+  and can compile other code than what was proved (`{ 1 << x.0 }` proved as `u64` becomes `i32`,
+  and sorts differently). Verus needs `-> T` here even where `verus!` did without. Bound by `let`, that attribute does not compile on stable
+  (E0658), and no proof can name an inline closure: where the proof reads the key
+  (`key.ensures(..)`, `key_le(key, ..)`), write a named `fn` with its `#[verus_spec]` contract
+  beside the caller and pass it (`token_key`, `point_code`). The sort stays as it was.
+- **A result that is a `Ghost<T>` alone** stays the return type: `-> Ghost<T>`, the value named in
+  `#[verus_spec(r => ..)]`, and each value the body builds written
+  `verus_exec_expr!(Ghost(..))` (`opentide-compile`'s `walk_folders_logged`). A result that is a
+  tuple ending in `Ghost(..)` is returned by `with` instead (below).
+- **Trait methods with ghost parameters stay in `verus!`:** Verus refuses `#[verus_spec(with ..)]`
+  on them, on the trait and on its impls. Moved code calls one in Verus syntax,
+  `verus_exec_expr!(objects.read(at, Tracked(&mut *log)))`, each ghost argument marked: a normal
+  build has no variable a bare ghost name would read. Do not give another function the name and
+  parameter count of such a method: the tool cannot tell their calls apart. Wrap the single call, statement or
+  `Ghost(..)` value, never a larger block: what is inside is Verus syntax, which `rustfmt` leaves
+  alone and `cargo mutants` does not read. A function that would take more of this than the
+  `verus!` form reads worse, and stays there.
 - **A `with` function called from another module or crate:** a call under `proof_with!` names
   the twin `#[verus_spec]` writes, `_VERUS_VERIFIED_<fn>`, so the caller imports it beside the
   function (`#[cfg(verus_keep_ghost)] use opentide_parse::_VERUS_VERIFIED_quoted_body;`) and a

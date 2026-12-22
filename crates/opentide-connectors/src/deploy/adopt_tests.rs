@@ -6,8 +6,10 @@ use std::cell::{Cell, RefCell};
 
 use super::*;
 use crate::ConnectorError;
-use crate::connector::{DeployScope, DeployWarning};
-use crate::deploy::outcome::{IdKind, Keeps, Plan, RemoteId, RuleOutcome, StateChange, settle};
+use crate::connector::{DeployScope, DeployWarning, RULE_GONE};
+use crate::deploy::outcome::{
+    Applied, IdKind, Keeps, Plan, RemoteId, RuleOutcome, StateChange, settle,
+};
 
 const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
 
@@ -476,6 +478,23 @@ fn a_recorded_rule_that_is_gone_is_replaced_by_the_one_that_carries_the_marker()
     let done = result.unwrap();
     assert_eq!(done.id_change, Some(IdChange::Forget));
     assert_eq!(done.events, [adopted_event("r-7")]);
+    // The recorded rule's own "no such rule" comes first, and the adopted
+    // copy was still deleted: not gone, a delete.
+    let recorded_gone = gone(Operation::Delete).with_events(vec![DeployEvent::new(RULE_GONE)]);
+    let deleted = DeployOutcome::with_id_change(IdChange::Forget, "r-7", Operation::Delete);
+    let (result, _, _) = run_all(
+        &recorded(Operation::Delete),
+        ids(&["r-7"]),
+        vec![Ok(Sent::Gone(recorded_gone)), Ok(Sent::Done(deleted))],
+    );
+    let done = result.unwrap();
+    assert_eq!(
+        done.events,
+        [DeployEvent::new(RULE_GONE), adopted_event("r-7")]
+    );
+    assert!(done.adopted());
+    assert!(!done.gone(), "the adopted copy was deleted");
+    assert_eq!(Applied::of(&done), Applied::Deleted);
 }
 
 #[test]
