@@ -4640,7 +4640,7 @@ pub mod codes {
         HARFANGLAB_YARA_RULE_NAME = "harfanglab_yara_rule_name"
             => "The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore.";
         HARFANGLAB_SIGMA_NAME = "harfanglab_sigma_name"
-            => "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores.";
+            => "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule.";
         HARFANGLAB_YARA_CONTEXT = "harfanglab_yara_context"
             => "A HarfangLab YARA rule's meta context is not a comma-joined list, without blanks, of file, memory, file.pe, file.elf, file.macho, file.pdf, process and thread.";
         HARFANGLAB_BLOCK_NOT_STABLE = "harfanglab_block_not_stable"

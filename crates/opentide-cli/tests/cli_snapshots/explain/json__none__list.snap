@@ -1446,7 +1446,7 @@ exit: 0
     },
     {
       "code": "harfanglab_sigma_name",
-      "meaning": "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores."
+      "meaning": "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule."
     },
     {
       "code": "harfanglab_write_unconfirmed",

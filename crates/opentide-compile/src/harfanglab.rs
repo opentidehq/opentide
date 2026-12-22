@@ -8,7 +8,7 @@
 
 use opentide_schema::objects::checks;
 use opentide_schema::objects::platform::harfanglab::{
-    HarfangLabConfig, HarfangLabSigma, HarfangLabYara, SelectionValue,
+    self, HarfangLabConfig, HarfangLabSigma, HarfangLabYara, SelectionValue,
 };
 use std::collections::HashMap;
 
@@ -638,6 +638,7 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Wri
         )]);
     }
     let block: HarfangLabConfig = typed::read_block(block, PLATFORM, DISPLAY)?;
+    refuse_sigma_name(rule, &block)?;
     Ok(vec![match (&block.sigma, &block.yara) {
         (Some(sigma_block), _) => Write::new(
             "PUT",
@@ -651,6 +652,24 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Wri
         ),
         (None, None) => return Ok(Vec::new()),
     }])
+}
+
+/// A Sigma rule whose `name` the tenant would refuse (`harfanglab_sigma_name`, over
+/// [`harfanglab::MAX_SIGMA_NAME`] characters): the rule has no body, and fails the dry run as it
+/// fails the deploy, at `name` (harfanglab-1.0 1.14, RFC 0043 §9). `validate` reports the same
+/// finding, from the rule's model; compile reads only the block, so it checks the name itself.
+fn refuse_sigma_name(rule: &Rule, block: &HarfangLabConfig) -> Result<(), CompileError> {
+    match harfanglab::sigma_name(&rule.name, Some(block)) {
+        Some(problem) => {
+            let mut error = CompileError::failed(DISPLAY, &problem);
+            error.hint = Some(format!(
+                "shorten the rule's `name` to at most {} characters",
+                harfanglab::MAX_SIGMA_NAME
+            ));
+            Err(error.at(&["name"]))
+        }
+        None => Ok(()),
+    }
 }
 
 /// A rule compiled for one tenant ([`crate::compiler::Harfanglab`]): the
