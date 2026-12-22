@@ -17,7 +17,7 @@ use opentide_exabeam::check::Checked;
 use opentide_exabeam::{Profile, check, highlight_captures};
 
 /// The digest of the checks over [`common::all_texts`].
-const DIGEST: u64 = 0x2737_f835_64f3_99cb;
+const DIGEST: u64 = 0x07aa_970c_21c0_b8c3;
 
 /// FNV-1a, 64 bits: a digest that does not depend on the platform.
 fn fnv(hash: u64, bytes: &[u8]) -> u64 {

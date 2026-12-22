@@ -1012,3 +1012,26 @@ fn window_bounds_are_highlighted_as_constants() {
         .expect("a token at window_start");
     assert_eq!(token.capture, "constant");
 }
+
+/// What a user sees for a script name RE2 lacks: one `yaral_regex`, naming the escape.
+#[test]
+fn a_script_name_re2_lacks_is_reported() {
+    let text = rule(
+        &format!("{EVENTS}\n    $e.principal.hostname = /\\p{{Latn}}/"),
+        CONDITION,
+    );
+    let found: Vec<_> = analyze(&text)
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.code == codes::YARAL_REGEX)
+        .map(|d| d.message)
+        .collect();
+    assert_eq!(
+        found,
+        [r"not a valid RE2 regular expression: invalid character class range: \p{Latn}"]
+    );
+    assert_clean(&rule(
+        &format!("{EVENTS}\n    $e.principal.hostname = /\\p{{Latin}}/"),
+        CONDITION,
+    ));
+}

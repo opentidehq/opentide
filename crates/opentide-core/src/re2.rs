@@ -122,6 +122,175 @@ pub const POSIX_CLASSES: [&str; 14] = [
     "space", "upper", "word", "xdigit",
 ];
 
+/// RE2's script names, spelled as RE2 spells them, in byte order (`is_re2_script` searches
+/// it). The list is google-re2's: it matches names exactly, so `Latin` is one and `latin`, `Latn`,
+/// `Olditalic` and a script newer than RE2's Unicode (`Garay`) are not.
+const RE2_SCRIPTS: &[&str] = &[
+    "Adlam",
+    "Ahom",
+    "Anatolian_Hieroglyphs",
+    "Arabic",
+    "Armenian",
+    "Avestan",
+    "Balinese",
+    "Bamum",
+    "Bassa_Vah",
+    "Batak",
+    "Bengali",
+    "Bhaiksuki",
+    "Bopomofo",
+    "Brahmi",
+    "Braille",
+    "Buginese",
+    "Buhid",
+    "Canadian_Aboriginal",
+    "Carian",
+    "Caucasian_Albanian",
+    "Chakma",
+    "Cham",
+    "Cherokee",
+    "Chorasmian",
+    "Common",
+    "Coptic",
+    "Cuneiform",
+    "Cypriot",
+    "Cypro_Minoan",
+    "Cyrillic",
+    "Deseret",
+    "Devanagari",
+    "Dives_Akuru",
+    "Dogra",
+    "Duployan",
+    "Egyptian_Hieroglyphs",
+    "Elbasan",
+    "Elymaic",
+    "Ethiopic",
+    "Georgian",
+    "Glagolitic",
+    "Gothic",
+    "Grantha",
+    "Greek",
+    "Gujarati",
+    "Gunjala_Gondi",
+    "Gurmukhi",
+    "Han",
+    "Hangul",
+    "Hanifi_Rohingya",
+    "Hanunoo",
+    "Hatran",
+    "Hebrew",
+    "Hiragana",
+    "Imperial_Aramaic",
+    "Inherited",
+    "Inscriptional_Pahlavi",
+    "Inscriptional_Parthian",
+    "Javanese",
+    "Kaithi",
+    "Kannada",
+    "Katakana",
+    "Kawi",
+    "Kayah_Li",
+    "Kharoshthi",
+    "Khitan_Small_Script",
+    "Khmer",
+    "Khojki",
+    "Khudawadi",
+    "Lao",
+    "Latin",
+    "Lepcha",
+    "Limbu",
+    "Linear_A",
+    "Linear_B",
+    "Lisu",
+    "Lycian",
+    "Lydian",
+    "Mahajani",
+    "Makasar",
+    "Malayalam",
+    "Mandaic",
+    "Manichaean",
+    "Marchen",
+    "Masaram_Gondi",
+    "Medefaidrin",
+    "Meetei_Mayek",
+    "Mende_Kikakui",
+    "Meroitic_Cursive",
+    "Meroitic_Hieroglyphs",
+    "Miao",
+    "Modi",
+    "Mongolian",
+    "Mro",
+    "Multani",
+    "Myanmar",
+    "Nabataean",
+    "Nag_Mundari",
+    "Nandinagari",
+    "New_Tai_Lue",
+    "Newa",
+    "Nko",
+    "Nushu",
+    "Nyiakeng_Puachue_Hmong",
+    "Ogham",
+    "Ol_Chiki",
+    "Old_Hungarian",
+    "Old_Italic",
+    "Old_North_Arabian",
+    "Old_Permic",
+    "Old_Persian",
+    "Old_Sogdian",
+    "Old_South_Arabian",
+    "Old_Turkic",
+    "Old_Uyghur",
+    "Oriya",
+    "Osage",
+    "Osmanya",
+    "Pahawh_Hmong",
+    "Palmyrene",
+    "Pau_Cin_Hau",
+    "Phags_Pa",
+    "Phoenician",
+    "Psalter_Pahlavi",
+    "Rejang",
+    "Runic",
+    "Samaritan",
+    "Saurashtra",
+    "Sharada",
+    "Shavian",
+    "Siddham",
+    "SignWriting",
+    "Sinhala",
+    "Sogdian",
+    "Sora_Sompeng",
+    "Soyombo",
+    "Sundanese",
+    "Syloti_Nagri",
+    "Syriac",
+    "Tagalog",
+    "Tagbanwa",
+    "Tai_Le",
+    "Tai_Tham",
+    "Tai_Viet",
+    "Takri",
+    "Tamil",
+    "Tangsa",
+    "Tangut",
+    "Telugu",
+    "Thaana",
+    "Thai",
+    "Tibetan",
+    "Tifinagh",
+    "Tirhuta",
+    "Toto",
+    "Ugaritic",
+    "Vai",
+    "Vithkuqi",
+    "Wancho",
+    "Warang_Citi",
+    "Yezidi",
+    "Yi",
+    "Zanabazar_Square",
+];
+
 /// Why RE2 refuses a pattern, as [`rewrite`] finds it, with the spans of the names a message
 /// quotes (character offsets into the pattern).
 #[verus_verify]
@@ -171,38 +340,53 @@ pub fn posix_class(chars: &[char], from: usize, to: usize) -> bool {
 }
 
 /// Whether `chars[from..to]`, the text between the braces of `\p{..}` or after `\p`, is a property
-/// RE2 takes, with an optional leading `^` (`property`'s reading, at an offset).
+/// RE2 takes: `Any`, one of its general categories (`L`, `Lu`, …) or one of its scripts
+/// (`RE2_SCRIPTS`), with an optional leading `^`. Not `Letter`, `Alphabetic`, `sc=Greek`, `greek`
+/// or `Latn`.
+///
+/// Proved: total on every name (the body is `strict::known_property`'s, a verified function),
+/// and a name it takes is not empty.
 #[verus_spec(r =>
     requires
         from <= to <= chars@.len(),
     ensures
         r ==> from < to,
 )]
-fn name_known<S: Scripts>(chars: &[char], from: usize, to: usize, scripts: &mut S) -> bool {
+fn name_known(chars: &[char], from: usize, to: usize) -> bool {
     let from = if from < to && chars[from] == '^' {
         from + 1
     } else {
         from
     };
-    strict::known_property(chars, from, to, scripts)
+    strict::known_property(chars, from, to, &mut Re2Scripts)
 }
 
-/// Whether `name`, the text between the braces of `\p{..}` or after `\p`, is a property RE2
-/// takes: `Any`, one of its general categories (`L`, `Lu`, …) or a script the host knows by a
-/// name of RE2's shape (`Greek`, `Old_Italic`), with an optional leading `^`. Not `Letter`,
-/// `Alphabetic`, `sc=Greek` or `greek`, which `regex-syntax` takes and RE2 refuses. The host's
-/// `known` still takes a four-letter ISO alias (`Hani`) or a script newer than RE2's Unicode:
-/// the shape is RE2's, the list of names is the host's.
-///
-/// Proved: total on every name (the body is `strict::known_property`'s, a verified function),
-/// and a name it takes is not empty.
-#[must_use]
-#[verus_spec(r =>
-    ensures
-        r ==> name@.len() > 0,
-)]
-pub fn property<S: Scripts>(name: &[char], scripts: &mut S) -> bool {
-    name_known(name, 0, name.len(), scripts)
+/// RE2's scripts, as `strict::known_property` asks for them.
+#[verus_verify]
+struct Re2Scripts;
+
+#[verus_verify]
+impl Scripts for Re2Scripts {
+    fn known(&mut self, chars: &[char], from: usize, to: usize) -> bool {
+        is_re2_script(chars, from, to)
+    }
+}
+
+/// Whether `chars[from..to]` is one of `RE2_SCRIPTS`: a lookup in a table, uninterpreted in the
+/// proofs (its answer only picks whether a name is refused).
+#[verus_verify(external_body)]
+fn is_re2_script(chars: &[char], from: usize, to: usize) -> bool {
+    chars.get(from..to).is_some_and(|name| {
+        RE2_SCRIPTS
+            .binary_search_by(|script| script.chars().cmp(name.iter().copied()))
+            .is_ok()
+    })
+}
+
+/// [`name_known`] of a whole name.
+#[cfg(test)]
+fn property(name: &[char]) -> bool {
+    name_known(name, 0, name.len())
 }
 
 /// Where a `\Q` run ends: the index after the first `\E` at or after `from`, or the length when
@@ -231,12 +415,13 @@ fn after_quote(chars: &[char], from: usize) -> usize {
     len
 }
 
-/// The first `\p{..}`, `\P{..}` or `\pX` of `chars` whose name RE2 lacks ([`property`]), as the
-/// span `(from, to)` of the escape as written (character offsets). An escaped backslash and a
-/// `\Q..\E` run hold none; a `\p{` without its `}` and a `\p` that ends the pattern are left to
+/// The first `\p{..}`, `\P{..}` or `\pX` of `chars` whose name RE2 lacks, as the
+/// span `(from, to)` of the escape as written (character offsets). RE2's names are `Any`, its
+/// general categories and its scripts, each spelled exactly as RE2 spells it, with an optional
+/// leading `^`. An escaped backslash and a `\Q..\E` run hold none; a `\p{` without its `}` and a `\p` that ends the pattern are left to
 /// the host's parser.
 ///
-/// Proved, for every pattern and every host: no panic or overflow, one pass, and a span is
+/// Proved, for every pattern: no panic or overflow, one pass, and a span is
 /// `from < to <= chars.len()`, starts at the backslash of a `\p` or `\P`, and is at least three
 /// characters (`\pX`).
 #[must_use]
@@ -246,7 +431,7 @@ fn after_quote(chars: &[char], from: usize) -> usize {
             && chars@[span.0 as int] == '\\'
             && (chars@[span.0 as int + 1] == 'p' || chars@[span.0 as int + 1] == 'P'),
 )]
-pub fn unknown_property<S: Scripts>(chars: &[char], scripts: &mut S) -> Option<(usize, usize)> {
+pub fn unknown_property(chars: &[char]) -> Option<(usize, usize)> {
     let len = chars.len();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -282,7 +467,7 @@ pub fn unknown_property<S: Scripts>(chars: &[char], scripts: &mut S) -> Option<(
                 to = i + 3;
                 end = i + 3;
             }
-            if !name_known(chars, from, to, scripts) {
+            if !name_known(chars, from, to) {
                 return Some((i, end));
             }
             i = end;
@@ -1977,29 +2162,36 @@ mod tests {
         assert_eq!(at(r"\8(a{500}){3}"), None);
     }
 
-    /// A host that knows two scripts.
-    struct Greek;
-
-    impl Scripts for Greek {
-        fn known(&mut self, chars: &[char], from: usize, to: usize) -> bool {
-            let name: String = chars[from..to].iter().collect();
-            name == "Greek" || name == "Latin"
-        }
-    }
-
     fn known(name: &str) -> bool {
-        property(&name.chars().collect::<Vec<_>>(), &mut Greek)
+        property(&name.chars().collect::<Vec<_>>())
     }
 
     #[test]
-    fn a_property_is_any_a_category_or_a_script_the_host_knows() {
-        // `Any`; a one-letter and a two-letter category; a script the host knows; each with `^`.
+    fn a_property_is_any_a_category_or_a_script_of_re2() {
+        // `Any`; a one-letter and a two-letter category; a script; each with `^`.
         for name in [
-            "Any", "L", "N", "Lu", "Nd", "Zs", "Greek", "Latin", "^Greek", "^L", "^Lu", "^Any",
+            "Any",
+            "L",
+            "N",
+            "Lu",
+            "Nd",
+            "Zs",
+            "Greek",
+            "Latin",
+            "Old_Italic",
+            "Tai_Tham",
+            "Nko",
+            "SignWriting",
+            "Nag_Mundari",
+            "^Greek",
+            "^L",
+            "^Lu",
+            "^Any",
         ] {
             assert!(known(name), "{name}");
         }
-        // Empty, `^` alone, a doubled `^`, a name RE2 lacks, a misshaped name, an unknown script.
+        // Empty, `^` alone, a doubled `^`, names RE2 lacks (ISO aliases, names `regex-syntax`
+        // normalises, a newer script) and other spellings of names it has.
         for name in [
             "",
             "^",
@@ -2012,8 +2204,19 @@ mod tests {
             "any",
             "l",
             "LL",
-            "Cyrillic",
-            "Old_Italic",
+            "Latn",
+            "Hani",
+            "Olditalic",
+            "Taitham",
+            "N_Ko",
+            "Qaac",
+            "latin",
+            "Garay",
+            "Todhri",
+            "Unknown",
+            "Katakana_Or_Hiragana",
+            "Signwriting",
+            "^Latn",
             "X",
             "Greek ",
             " L",
@@ -2022,9 +2225,20 @@ mod tests {
         }
     }
 
+    /// The table is google-re2's 163 names, sorted and unique for the binary search, and each
+    /// is taken (the shape `strict::known_property` asks of a script holds for all).
+    #[test]
+    fn the_script_table_is_re2s() {
+        assert_eq!(RE2_SCRIPTS.len(), 163);
+        assert!(RE2_SCRIPTS.windows(2).all(|pair| pair[0] < pair[1]));
+        for name in RE2_SCRIPTS {
+            assert!(known(name), "{name}");
+        }
+    }
+
     fn unknown(pattern: &str) -> Option<String> {
         let chars: Vec<char> = pattern.chars().collect();
-        unknown_property(&chars, &mut Greek).map(|(from, to)| chars[from..to].iter().collect())
+        unknown_property(&chars).map(|(from, to)| chars[from..to].iter().collect())
     }
 
     #[test]

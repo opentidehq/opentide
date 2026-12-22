@@ -1154,24 +1154,11 @@ pub fn re2_refusal(pattern: &str) -> Option<String> {
             // `regex-syntax` takes `\p{Letter}`, `\p{Alphabetic}`, `\p{sc=Greek}` and
             // `\p{greek}`; RE2 has none of them.
             let chars: Vec<char> = pattern.chars().collect();
-            re2::unknown_property(&chars, &mut Scripts).map(|(from, to)| {
+            re2::unknown_property(&chars).map(|(from, to)| {
                 Re2Refusal::Property(chars[from..to].iter().collect()).to_string()
             })
         }
         Err(err) => Some(re2_message(&err)),
-    }
-}
-
-/// The scripts `regex-syntax` knows, the one question the RE2 reader asks of its host.
-struct Scripts;
-
-impl re2::Scripts for Scripts {
-    fn known(&mut self, chars: &[char], from: usize, to: usize) -> bool {
-        let name: String = chars.get(from..to).unwrap_or_default().iter().collect();
-        regex_syntax::ParserBuilder::new()
-            .build()
-            .parse(&format!("\\p{{Script={name}}}"))
-            .is_ok()
     }
 }
 
@@ -3629,28 +3616,88 @@ mod unit {
         );
     }
 
-    /// RE2 multiplies nested counts and refuses a product over 1000, as it refuses a lone
-    /// count over 1000 (#4148): `(a{500}){3}` is 1500. Checked against google-re2.
-    /// A `\E` that closes no `\Q` is an error in RE2 (`invalid escape sequence: \E`), whatever
-    /// follows it, so `\E\p{Letter}` and `\E\p{Greek}` are both refused.
-    /// What is still taken: the script list is `regex-syntax`'s, not RE2's. RE2 refuses the
-    /// four-letter ISO 15924 aliases (`Hani`, `Latn`, `Zyyy`), `Signwriting` (RE2 spells it
-    /// `SignWriting`) and the scripts of a Unicode newer than its own (`Garay`, `Todhri`), and
-    /// `regex-syntax` takes them. Checked against google-re2; a fix drops the name from here.
+    /// RE2's script names are its own list, exact and case-sensitive: the ISO 15924 aliases,
+    /// the names `regex-syntax` normalises and the scripts of a newer Unicode are refused,
+    /// negated or not. Checked against google-re2.
     #[test]
-    fn the_scripts_regex_syntax_knows_beyond_re2_are_still_taken() {
-        for name in ["Hani", "Latn", "Zyyy", "Signwriting", "Garay", "Todhri"] {
+    fn only_re2s_script_names_are_taken() {
+        for name in [
+            "Latin",
+            "Old_Italic",
+            "Tai_Tham",
+            "Nko",
+            "SignWriting",
+            "Nag_Mundari",
+        ] {
             assert_eq!(re2_refusal(&format!(r"\p{{{name}}}")), None, "{name}");
         }
+        for name in [
+            "Latn",
+            "Hani",
+            "Zyyy",
+            "Olditalic",
+            "Taitham",
+            "N_Ko",
+            "Qaac",
+            "latin",
+            "Garay",
+            "Todhri",
+            "Signwriting",
+        ] {
+            let escape = format!(r"\p{{{name}}}");
+            let message = format!("{escape} is not an RE2 character property");
+            assert_eq!(re2_refusal(&escape), Some(message), "{name}");
+        }
+        // Names `regex-syntax` refuses too, so they are refused in its words.
+        for (name, why) in [
+            ("Unknown", "Unicode property value not found"),
+            ("Katakana_Or_Hiragana", "Unicode property value not found"),
+        ] {
+            assert_eq!(
+                re2_refusal(&format!(r"\p{{{name}}}")).as_deref(),
+                Some(why),
+                "{name}"
+            );
+        }
+        for (bad, escape) in [
+            (r"\p{^Latn}", r"\p{^Latn}"),
+            (r"\P{^Adlm}", r"\P{^Adlm}"),
+            (r"[^\p{^Olditalic}]", r"\p{^Olditalic}"),
+        ] {
+            assert_eq!(
+                re2_refusal(bad),
+                Some(format!("{escape} is not an RE2 character property")),
+                "{bad}"
+            );
+        }
+        for ok in [r"\p{^Greek}", r"\P{^Adlam}"] {
+            assert_eq!(re2_refusal(ok), None, "{ok}");
+        }
+        let text = r#"process_command_line: RGX("\\p{Latn}")"#;
+        let findings = check(text, Profile::Rule).findings;
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].code, codes::EXABEAM_REGEX);
+        assert_eq!(
+            findings[0].message,
+            r"invalid RE2 pattern: \p{Latn} is not an RE2 character property"
+        );
     }
 
+    /// A `\E` that closes no `\Q` is an error in RE2 (`invalid escape sequence: \E`), whatever
+    /// follows it, so `\E\p{Letter}` and `\E\p{Greek}` are both refused.
     #[test]
     fn a_lone_end_of_quote_is_refused_before_the_property() {
         for pattern in [r"\E\p{Letter}", r"\E\p{Greek}"] {
-            assert!(re2_refusal(pattern).is_some(), "{pattern}");
+            assert_eq!(
+                re2_refusal(pattern).as_deref(),
+                Some("unrecognized escape sequence"),
+                "{pattern}"
+            );
         }
     }
 
+    /// RE2 multiplies nested counts and refuses a product over 1000, as it refuses a lone
+    /// count over 1000 (#4148): `(a{500}){3}` is 1500. Checked against google-re2.
     #[test]
     fn nested_counts_past_1000_are_refused() {
         for bad in [

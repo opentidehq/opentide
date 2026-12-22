@@ -715,20 +715,6 @@ fn refusal_message(refused: re2::Refusal, chars: &[char]) -> String {
     }
 }
 
-/// The scripts `regex-syntax` knows, the one question the RE2 reader asks of its host
-/// (`opentide_core::re2::property`).
-struct Scripts;
-
-impl re2::Scripts for Scripts {
-    fn known(&mut self, chars: &[char], from: usize, to: usize) -> bool {
-        let name: String = chars.get(from..to).unwrap_or_default().iter().collect();
-        regex_syntax::ParserBuilder::new()
-            .build()
-            .parse(&format!("\\p{{Script={name}}}"))
-            .is_ok()
-    }
-}
-
 /// Why RE2 refuses `pattern`, if it does: the reader's refusals, else whatever `regex-syntax`
 /// refuses of the rewrite (with `\p{^X}` read as RE2 reads it, `\P{X}`), else a `\p{..}` of a
 /// name `regex-syntax` takes and RE2 lacks (`\p{Letter}`).
@@ -756,7 +742,7 @@ pub(crate) fn regex_problem(pattern: &str) -> Option<String> {
         Ok(_) if !pattern.contains(r"\p") && !pattern.contains(r"\P") => None,
         Ok(_) => {
             let chars: Vec<char> = pattern.chars().collect();
-            re2::unknown_property(&chars, &mut Scripts).map(|(from, to)| {
+            re2::unknown_property(&chars).map(|(from, to)| {
                 let name: String = chars[from..to].iter().collect();
                 format!("invalid character class range: {name}")
             })
@@ -999,18 +985,70 @@ mod tests {
     #[test]
     fn a_lone_end_of_quote_is_refused_before_the_property() {
         for pattern in [r"\E\p{Letter}", r"\E\p{Greek}"] {
-            assert!(regex_problem(pattern).is_some(), "{pattern}");
+            assert_eq!(
+                regex_problem(pattern).as_deref(),
+                Some("unrecognized escape sequence"),
+                "{pattern}"
+            );
         }
     }
 
-    /// What is still taken: the script list is `regex-syntax`'s, not RE2's. RE2 refuses the
-    /// four-letter ISO 15924 aliases (`Hani`, `Latn`, `Zyyy`), `Signwriting` (RE2 spells it
-    /// `SignWriting`) and the scripts of a Unicode newer than its own (`Garay`, `Todhri`), and
-    /// `regex-syntax` takes them. Checked against google-re2; a fix drops the name from here.
+    /// RE2's script names are its own list, exact and case-sensitive: the ISO 15924 aliases,
+    /// the names `regex-syntax` normalises and the scripts of a newer Unicode are refused,
+    /// negated or not. Checked against google-re2.
     #[test]
-    fn the_scripts_regex_syntax_knows_beyond_re2_are_still_taken() {
-        for name in ["Hani", "Latn", "Zyyy", "Signwriting", "Garay", "Todhri"] {
+    fn only_re2s_script_names_are_taken() {
+        for name in [
+            "Latin",
+            "Old_Italic",
+            "Tai_Tham",
+            "Nko",
+            "SignWriting",
+            "Nag_Mundari",
+        ] {
             assert_eq!(regex_problem(&format!(r"\p{{{name}}}")), None, "{name}");
+        }
+        for name in [
+            "Latn",
+            "Hani",
+            "Zyyy",
+            "Olditalic",
+            "Taitham",
+            "N_Ko",
+            "Qaac",
+            "latin",
+            "Garay",
+            "Todhri",
+            "Signwriting",
+        ] {
+            let escape = format!(r"\p{{{name}}}");
+            let message = format!("invalid character class range: {escape}");
+            assert_eq!(regex_problem(&escape), Some(message), "{name}");
+        }
+        // Names `regex-syntax` refuses too, so they are refused in its words.
+        for (name, why) in [
+            ("Unknown", "Unicode property value not found"),
+            ("Katakana_Or_Hiragana", "Unicode property value not found"),
+        ] {
+            assert_eq!(
+                regex_problem(&format!(r"\p{{{name}}}")).as_deref(),
+                Some(why),
+                "{name}"
+            );
+        }
+        for (bad, escape) in [
+            (r"\p{^Latn}", r"\p{^Latn}"),
+            (r"\P{^Adlm}", r"\P{^Adlm}"),
+            (r"[^\p{^Olditalic}]", r"\p{^Olditalic}"),
+        ] {
+            assert_eq!(
+                regex_problem(bad),
+                Some(format!("invalid character class range: {escape}")),
+                "{bad}"
+            );
+        }
+        for ok in [r"\p{^Greek}", r"\P{^Adlam}"] {
+            assert_eq!(regex_problem(ok), None, "{ok}");
         }
     }
 
