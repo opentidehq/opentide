@@ -1,0 +1,25 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "process\\-name",
+    "diagnostics": [
+      {
+        "code": "kuery_parse_error",
+        "severity": "error",
+        "range": "0:7-0:8",
+        "message": "KQL syntax error near `\\`; expected `or`, `and`, `:`, a range operator, or end of input"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 string",
+      "0:8-0:13 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

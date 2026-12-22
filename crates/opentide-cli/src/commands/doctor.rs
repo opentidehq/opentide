@@ -2430,10 +2430,51 @@ fn tenant_setup(subject: &str, found: &[SetupFinding]) -> Check {
         status,
         format!("{subject}: {}", listed.join("; ")),
     )
-    .fix(format!(
-        "change the tenant setup to name what the tenant holds (opentide explain {})",
-        found[0].code
-    ))
+    .fix(setup_fixes(found))
+}
+
+/// What fixes the codes *found* names, joined with `; `: each HarfangLab token's fix once, in the
+/// order found (a token that may read no YARA files and has no confirmed write permission needs
+/// both, #4217), and one change of the tenant setup, named by the first other code.
+fn setup_fixes(found: &[SetupFinding]) -> String {
+    use opentide_core::codes::{HARFANGLAB_WRITE_UNCONFIRMED, HARFANGLAB_YARA_UNREADABLE};
+    let mut codes: Vec<&str> = Vec::new();
+    let mut generic = false;
+    for finding in found {
+        let code = finding.code;
+        let token = matches!(
+            code,
+            HARFANGLAB_WRITE_UNCONFIRMED | HARFANGLAB_YARA_UNREADABLE
+        );
+        if codes.contains(&code) || (!token && generic) {
+            continue;
+        }
+        generic |= !token;
+        codes.push(code);
+    }
+    codes
+        .into_iter()
+        .map(setup_fix)
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// What fixes the `tenant_setup` finding of *code*: a permission of the token for HarfangLab's
+/// two (#4217), a change of the tenant setup for the others.
+fn setup_fix(code: &str) -> String {
+    if code == opentide_core::codes::HARFANGLAB_WRITE_UNCONFIRMED {
+        return format!(
+            "give the API token write permission on Sigma rules and YARA files, or confirm it in \
+             the HarfangLab console (opentide explain {code})"
+        );
+    }
+    if code == opentide_core::codes::HARFANGLAB_YARA_UNREADABLE {
+        return format!(
+            "give the API token read and write permission on YARA files, or leave it for a \
+             workspace with no YARA rules (opentide explain {code})"
+        );
+    }
+    format!("change the tenant setup to name what the tenant holds (opentide explain {code})")
 }
 
 /// What fixes a tenant `doctor --live` could not reach, by the failure's
@@ -2455,6 +2496,73 @@ pub(crate) const DATADOG_KEYS_FIX: &str = "check the tenant's API key and applic
 
 #[cfg(test)]
 mod tests {
+    /// #4217: each HarfangLab finding names the permission it lacks; any other code, the
+    /// tenant setup.
+    #[test]
+    fn a_setup_finding_is_fixed_by_what_its_code_names() {
+        use opentide_core::codes::{HARFANGLAB_WRITE_UNCONFIRMED, HARFANGLAB_YARA_UNREADABLE};
+        let write = super::setup_fix(HARFANGLAB_WRITE_UNCONFIRMED);
+        assert!(
+            write.starts_with("give the API token write permission"),
+            "{write}"
+        );
+        assert!(
+            write.ends_with("(opentide explain harfanglab_write_unconfirmed)"),
+            "{write}"
+        );
+        let read = super::setup_fix(HARFANGLAB_YARA_UNREADABLE);
+        assert!(
+            read.starts_with("give the API token read and write permission on YARA files"),
+            "{read}"
+        );
+        assert!(
+            read.ends_with("(opentide explain harfanglab_yara_unreadable)"),
+            "{read}"
+        );
+        assert_eq!(
+            super::setup_fix("sysdig_policy_missing"),
+            "change the tenant setup to name what the tenant holds (opentide explain \
+             sysdig_policy_missing)"
+        );
+    }
+
+    #[test]
+    fn every_code_found_names_its_fix_once() {
+        use opentide_core::codes::{HARFANGLAB_WRITE_UNCONFIRMED, HARFANGLAB_YARA_UNREADABLE};
+        let finding = |code| super::SetupFinding {
+            code,
+            error: false,
+            message: String::new(),
+        };
+        let found = [
+            finding(HARFANGLAB_WRITE_UNCONFIRMED),
+            finding(HARFANGLAB_YARA_UNREADABLE),
+            finding(HARFANGLAB_WRITE_UNCONFIRMED),
+        ];
+        assert_eq!(
+            super::setup_fixes(&found),
+            format!(
+                "{}; {}",
+                super::setup_fix(HARFANGLAB_WRITE_UNCONFIRMED),
+                super::setup_fix(HARFANGLAB_YARA_UNREADABLE)
+            )
+        );
+        // Other codes name one change of the tenant setup, by the first.
+        let sysdig = [
+            finding("sysdig_policy_missing"),
+            finding("sysdig_policy_managed"),
+        ];
+        assert_eq!(
+            super::setup_fixes(&sysdig),
+            super::setup_fix("sysdig_policy_missing")
+        );
+        let check = super::tenant_setup("hl/eu", &found[1..2]);
+        assert_eq!(
+            check.fix.as_deref(),
+            Some(super::setup_fix(HARFANGLAB_YARA_UNREADABLE).as_str())
+        );
+    }
+
     #[test]
     fn a_datadog_tenant_that_refused_its_keys_is_told_the_scopes() {
         let fix = super::connectivity_fix("datadog", "eu", "authentication_failed");

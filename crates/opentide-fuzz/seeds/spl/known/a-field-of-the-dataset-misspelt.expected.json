@@ -1,0 +1,37 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "| tstats count from datamodel=Endpoint.Processes where Processes.proces_name=\"a.exe\" by Processes.dest",
+    "diagnostics": [
+      {
+        "code": "spl_unknown_datamodel_field",
+        "severity": "error",
+        "range": "0:55-0:76",
+        "message": "`proces_name` is not a field of the CIM Endpoint.Processes dataset; did you mean `Processes.process_name`?",
+        "suggestion": "Processes.process_name"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 operator.pipe",
+      "0:2-0:8 keyword",
+      "0:9-0:14 function.builtin",
+      "0:15-0:19 keyword",
+      "0:20-0:29 keyword",
+      "0:29-0:30 operator",
+      "0:30-0:48 type",
+      "0:49-0:54 keyword",
+      "0:55-0:76 property",
+      "0:76-0:77 operator",
+      "0:77-0:84 string",
+      "0:85-0:87 keyword",
+      "0:88-0:102 property"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

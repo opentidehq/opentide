@@ -342,11 +342,21 @@ fn hover_value(ctx: &Ctx, token: &SyntaxToken, scalar: &SyntaxNode) -> Option<St
     let (what, summary) = match path.as_str() {
         "logsource.product" => ("product", ctx.catalog.product_summary(&value)),
         "logsource.category" => ("category", ctx.catalog.category_summary(product, &value)),
+        "logsource.service" if ctx.dialect == Dialect::HarfangLab => (
+            "service",
+            logsource::HARFANGLAB_SERVICES
+                .contains(&value.as_str())
+                .then_some(HARFANGLAB_SERVICE),
+        ),
         "logsource.service" => ("service", ctx.catalog.service_summary(product, &value)),
         _ => return None,
     };
     Some(format!("**`{value}`** · {what}\n\n{}", summary?))
 }
+
+/// What a HarfangLab service is: the catalogue transcribes no service, and HarfangLab
+/// documents none one by one, so every listed service says the same.
+const HARFANGLAB_SERVICE: &str = "A Windows event log service HarfangLab's Sigma is known to take. With no `category`, no (product, category) pair applies, and the rule's fields are not checked.";
 
 fn describe_identifier(name: &str, definition: &ast::MappingEntry) -> String {
     let mut out = format!("**`{name}`** · search identifier");
@@ -845,6 +855,12 @@ impl Site<'_> {
     }
 
     fn services(&self) -> Vec<CompletionItem> {
+        if self.ctx.dialect == Dialect::HarfangLab {
+            return logsource::HARFANGLAB_SERVICES
+                .iter()
+                .map(|s| item(*s, "enum", Some(HARFANGLAB_SERVICE)))
+                .collect();
+        }
         let mut seen = foldhash::HashSet::default();
         let mut items = Vec::new();
         for product in self.scope() {
@@ -1011,6 +1027,35 @@ mod tests {
                 "**`N of`** · condition keyword\n\nSelects search identifiers: `1 of selection_*` needs one of those the pattern matches, `all of` needs every one."
             )
         );
+    }
+
+    #[test]
+    fn harfanglab_offers_and_explains_its_services() {
+        let source = "title: t\nlogsource:\n  product: windows\n  service: ";
+        let offered = completions(source, source.len(), Dialect::HarfangLab);
+        assert_eq!(
+            offered.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
+            ["security", "system", "powershell", "windefend"]
+        );
+        assert!(offered.iter().all(|c| c.documentation.as_deref()
+            == Some("A Windows event log service HarfangLab's Sigma is known to take. With no `category`, no (product, category) pair applies, and the rule's fields are not checked.")));
+        let on =
+            |rule: &str, needle: &str| hover(rule, rule.find(needle)? + 1, Dialect::HarfangLab);
+        assert_eq!(
+            on(RULE, "security").as_deref(),
+            Some(
+                "**`security`** · service\n\nA Windows event log service HarfangLab's Sigma is known to take. With no `category`, no (product, category) pair applies, and the rule's fields are not checked."
+            )
+        );
+        // A service HarfangLab's Sigma is not known to take says nothing.
+        let other = RULE.replace("service: security", "service: sysmon");
+        assert_eq!(on(&other, "sysmon"), None);
+        // The standard dialect keeps the taxonomy's services.
+        let standard = labels(source);
+        assert!(standard.contains(&"sysmon".to_owned()));
+        assert!(standard.contains(&"windefend".to_owned()));
+        // HarfangLab offers its four alone.
+        assert!(!offered.iter().any(|c| c.label == "sysmon"));
     }
 
     const PROCESS: &str =

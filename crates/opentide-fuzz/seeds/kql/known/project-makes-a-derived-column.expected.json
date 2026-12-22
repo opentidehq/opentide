@@ -1,0 +1,36 @@
+{
+  "at": [
+    48
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "sentinel",
+      "profile": "file"
+    },
+    "text": "SecurityEvent\n| project strlen(Account)\n| where strlen_Account > 5",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:13 type",
+      "1:0-1:1 operator.pipe",
+      "1:2-1:9 keyword",
+      "1:10-1:16 function.builtin",
+      "1:16-1:17 punctuation.bracket",
+      "1:17-1:24 property",
+      "1:24-1:25 punctuation.bracket",
+      "2:0-2:1 operator.pipe",
+      "2:2-2:7 keyword",
+      "2:8-2:22 variable",
+      "2:23-2:24 operator",
+      "2:25-2:26 number"
+    ],
+    "at": [
+      {
+        "offset": 48,
+        "hover": "**strlen_Account** column (`long`)\n\nMade by `project`.",
+        "signature": "where(Predicate) [0]"
+      }
+    ],
+    "complete": []
+  }
+}

@@ -856,6 +856,23 @@ mod tests {
         }
     }
 
+    /// `yara_engine_version` is warning-only too, but its page is a file of
+    /// its own (it names the engines and the agents, #4214), so it says so in
+    /// its own words.
+    #[test]
+    fn the_engine_version_page_says_it_only_warns() {
+        let code = "yara_engine_version";
+        assert!(opentide_yara::always_warning(code));
+        let page = page(code).unwrap_or_else(|| panic!("{code}: no page"));
+        assert!(page.markdown.contains("Severity: warning."));
+        assert!(
+            page.markdown
+                .contains("`opentide validate` does not fail on it")
+        );
+        assert!(!page.markdown.contains("as an error"));
+        assert!(page.markdown.contains("`opentide lint --check queries`"));
+    }
+
     /// `entrypoint` is a warning that names the replacement, but YARA-X
     /// refuses it: the error `yara_undefined_identifier` comes with it, so
     /// its page must not say `opentide validate` passes (#1405 review).

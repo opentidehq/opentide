@@ -1,0 +1,38 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "a:[\"x\ty\" TO z] AND b:[1 TO\n5]",
+    "diagnostics": [
+      {
+        "code": "lucene_parse_error",
+        "severity": "error",
+        "range": "0:26-1:0",
+        "message": "Lucene allows only spaces inside a range; a tab or newline joins `TO` to a bound"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:1-0:2 operator",
+      "0:2-0:3 punctuation.bracket",
+      "0:3-0:8 string",
+      "0:9-0:11 keyword",
+      "0:12-0:13 number",
+      "0:13-0:14 punctuation.bracket",
+      "0:15-0:18 keyword",
+      "0:19-0:20 property",
+      "0:20-0:21 operator",
+      "0:21-0:22 punctuation.bracket",
+      "0:22-0:23 number",
+      "0:24-0:26 keyword",
+      "0:26-1:1 number",
+      "1:1-1:2 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
