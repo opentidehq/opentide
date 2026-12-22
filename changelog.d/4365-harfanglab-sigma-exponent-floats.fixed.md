@@ -1,0 +1,1 @@
+- **The editor spells an exponent float in a HarfangLab Sigma value as deploy sends it** ([#4365](https://github.com/opentidehq/opentide/issues/4365)). A selection `value` written `1e-7` or `1e16`, alone or in a list, is now `1.0e-7` and `1.0e+16` in the document the editor checks, as in the one deploy sends, so the checked document is the deployed one byte for byte.
