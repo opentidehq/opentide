@@ -469,6 +469,25 @@ impl Deployer for GoogleSecops {
         })
     }
 
+    /// A run of deploys to the instance starts: its marker listing from an
+    /// earlier run is forgotten, so this run lists the instance afresh (an
+    /// SDK connection begins again once its tenant state is stale); then
+    /// [`Deployer::open`].
+    fn begin<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<crate::connector::TenantState, crate::connector::DeployError>> {
+        self.marked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&cx.tenant.label);
+        Box::pin(async move {
+            self.open(cx)
+                .await
+                .map(|()| crate::connector::TenantState::none())
+        })
+    }
+
     /// One rule from its plan payload: the `rules.create` body's `text`,
     /// with the `name`, `sections`, `run_state` (`mask`, `body`) and
     /// `run_frequency` that `opentide deploy`'s plan compiles beside it
@@ -560,7 +579,8 @@ impl Deployer for GoogleSecops {
             };
             let find = || async {
                 let Some(lookup) = &lookup else {
-                    return Ok(Listing::Complete(Vec::new()));
+                    return unmarked(request)
+                        .map_err(|failure| DeployError::rule(located(failure)));
                 };
                 let client = Client::new(cx, &authorizer, &instance.endpoint, &instance.resource);
                 match lookup.ids(&client).await {
@@ -574,7 +594,8 @@ impl Deployer for GoogleSecops {
             };
             let lost = AtomicBool::new(false);
             let apply = |target: Target| {
-                Self::apply_after(
+                let create = matches!(target, Target::Create);
+                let sent = Self::apply_after(
                     cx,
                     &authorizer,
                     &instance,
@@ -582,7 +603,8 @@ impl Deployer for GoogleSecops {
                     rule.clone(),
                     target,
                     &lost,
-                )
+                );
+                noted(sent, create, lookup.as_ref())
             };
             crate::deploy::adopt::deploy(&CODES, request, find, apply).await
         })
@@ -663,6 +685,40 @@ impl GoogleSecops {
             }
         })
     }
+}
+
+/// *sent*, and when it created the rule (*create*), the new id noted in
+/// the run's listing under the rule's marker, so the rest of the run finds
+/// it.
+async fn noted(
+    sent: impl Future<Output = Result<Sent, DeployError>>,
+    create: bool,
+    lookup: Option<&deploy::Lookup<'_>>,
+) -> Result<Sent, DeployError> {
+    let sent = sent.await;
+    if create
+        && let Ok(Sent::Done(done)) = &sent
+        && let (Some(id), Some(lookup)) = (&done.remote_id, lookup)
+    {
+        lookup.created(id).await;
+    }
+    sent
+}
+
+/// The listing of a request whose UUID names no marker: an adoption must
+/// be looked up, so it fails `google_secops_rule_lookup_failed` and nothing
+/// is written; any other request has nothing to find.
+fn unmarked(request: &DeployRequest) -> Result<Listing, DeployFailure> {
+    if request.adopt {
+        return Err(DeployFailure::new(
+            deploy::RULE_LOOKUP_FAILED,
+            format!(
+                "{:?} is not a UUID, so no marker can name it",
+                request.rule_id
+            ),
+        ));
+    }
+    Ok(Listing::Complete(Vec::new()))
 }
 
 /// *sent*, the create of a recorded rule found gone: it leads with the

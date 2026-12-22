@@ -788,10 +788,9 @@ pub struct Lookup<'s> {
 impl Lookup<'_> {
     /// The ids of the instance's rules that carry the marker, but those
     /// bound to other rules, in listing order; `Ok(Err(message))` when the
-    /// listing failed (kept for the run, so the tenant's other rules fail
-    /// without listing again). A
-    /// tenant's failure (refused credentials, an instance that cannot be
-    /// reached) is the `Err`, and is not kept.
+    /// listing failed. A failed listing is never kept: the next lookup lists
+    /// again. A tenant's failure (refused credentials, an instance that
+    /// cannot be reached) is the `Err`, and is not kept either.
     ///
     /// # Errors
     ///
@@ -809,7 +808,9 @@ impl Lookup<'_> {
                     Err(Failure::Tenant(error)) => return Err(error),
                     Err(Failure::Api(error)) => Err(error.to_string()),
                 };
-                *held = Some(listing.clone());
+                if listing.is_ok() {
+                    *held = Some(listing.clone());
+                }
                 listing
             }
         };
@@ -823,6 +824,20 @@ impl Lookup<'_> {
                 "the rules of the instance could not be listed ({reason})"
             )),
         })
+    }
+
+    /// Adds the rule this run just created, *id*, to the kept listing under
+    /// the lookup's marker, so a later lookup of the same rule in the run
+    /// finds it rather than creating it again. Nothing is kept when the
+    /// tenant has not been listed yet: its listing will hold the rule.
+    pub async fn created(&self, id: &str) {
+        let mut held = self.slot.lock().await;
+        if let Some(Ok(listing)) = held.as_mut() {
+            Arc::make_mut(listing).push(Marked {
+                id: id.to_owned(),
+                uuids: vec![self.uuid.to_owned()],
+            });
+        }
     }
 }
 
