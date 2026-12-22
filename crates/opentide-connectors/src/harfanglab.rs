@@ -296,6 +296,10 @@ pub fn settle(http: u16, entry: Option<Entry>) -> Settled {
     }
 }
 
+/// The longest text of a refused entry a deploy result quotes: longer than the 500 characters of an
+/// answer's head, so a compiler's message survives, and bounded however large the entry is.
+pub const ENTRY_CHARS: usize = 2_000;
+
 /// The entry a write's answer (a create's `POST` or an update's `PUT`) gives [`settle`], decoded
 /// at the edge; `None` when there is none to read:
 ///
@@ -309,7 +313,13 @@ pub fn settle(http: u16, entry: Option<Entry>) -> Settled {
 /// 3. Anything else (not JSON, a list, an object with no `id`): none, so never stored.
 ///
 /// Which members the tenant's answer uses is not documented: rule 2 and the entry's layout are
-/// what the issue records (#4193), to be checked against a tenant's recorded answers.
+/// what the issue records (#4193), to be checked against a tenant's recorded answers. Any
+/// top-level `status` member decides, so `{"id": "x", "status": null}` is none: a choice,
+/// stricter than rule 2 and unconfirmed on a tenant, which the body sent (no top-level `status`)
+/// never echoes back.
+///
+/// The entry's text is quoted as every quoted answer is, the request's credentials masked, and
+/// cut to its first [`ENTRY_CHARS`] characters.
 pub fn status_entry(answer: &Answer) -> Option<Entry> {
     let body = answer.json()?;
     let Some(status) = body.get("status") else {
@@ -326,7 +336,14 @@ pub fn status_entry(answer: &Answer) -> Option<Entry> {
     let ok = first.get("status")?.as_bool()?;
     Some(Entry {
         ok,
-        text: Some(first.to_compact()),
+        text: Some(
+            answer
+                .quoted(first)
+                .to_compact()
+                .chars()
+                .take(ENTRY_CHARS)
+                .collect(),
+        ),
     })
 }
 
@@ -1064,6 +1081,38 @@ mod tests {
         assert_eq!(
             read(r#"{"id":"sigma-1","status":[{"status":false}]}"#),
             entry(false, Some(r#"{"status":false}"#))
+        );
+        // The entry is quoted with the request's credentials masked, and bounded.
+        let echoed = format!(
+            r#"{{"status":[{{"status":false,"error":"bad header Bearer {}"}}]}}"#,
+            crate::answer::TEST_BEARER
+        );
+        assert_eq!(
+            read(&echoed),
+            entry(
+                false,
+                Some(r#"{"status":false,"error":"bad header Bearer ***"}"#)
+            )
+        );
+        let long = format!(
+            r#"{{"status":[{{"status":false,"content":"{}"}}]}}"#,
+            "x".repeat(5_000)
+        );
+        let text = read(&long).and_then(|entry| entry.text).unwrap();
+        assert_eq!(text.chars().count(), ENTRY_CHARS);
+        assert!(
+            text.starts_with(r#"{"status":false,"content":"xxx"#),
+            "{text}"
+        );
+        let exact = format!(
+            r#"{{"status":[{{"status":false,"e":"{}"}}]}}"#,
+            "y".repeat(ENTRY_CHARS - r#"{"status":false,"e":""}"#.len())
+        );
+        assert_eq!(
+            read(&exact)
+                .and_then(|entry| entry.text)
+                .map(|text| text.chars().count()),
+            Some(ENTRY_CHARS)
         );
         for body in [
             r#"{"status":[]}"#,
