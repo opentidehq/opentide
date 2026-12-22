@@ -347,7 +347,7 @@ pub fn anchored(s: &[u8], start: usize, stop: usize) -> bool {
         (r != end && r != plain) ==> start < r <= s@.len() && (s@[r - 1] == 0x22 || s@[r - 1] == 0x27),
 )]
 pub fn scalar_end_at(s: &[u8], start: usize, end: usize, plain: usize) -> usize {
-    let stop = if end < s.len() { end } else { s.len() };
+    let stop = std::cmp::min(end, s.len());
     let at = value_start_at(s, start, stop);
     if at < stop && s[at] == b'"' {
         proof! {
@@ -592,12 +592,8 @@ pub fn plan_spans(
         proof! { assert(after.drop_last() =~= before); }
         proof! { assert(after.last() == fact); }
         if fact.promoted {
-            let end = if fact.node_end < fact.start {
-                fact.start
-            } else {
-                fact.node_end
-            };
-            let stop = if end < src.len() { end } else { src.len() };
+            let end = std::cmp::max(fact.start, fact.node_end);
+            let stop = std::cmp::min(end, src.len());
             if fact.repeated || anchored(src, fact.start, stop) {
                 proof! {
                     assert(!admitted(src@, facts@)) by {
