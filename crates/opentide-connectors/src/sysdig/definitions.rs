@@ -469,6 +469,21 @@ fn refusal_code(message: &str) -> &'static str {
     }
 }
 
+/// What `retire-staging` made of one staged entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StagedRetire {
+    /// Deleted on the tenant.
+    Deleted,
+    /// Sysdig no longer has it (404 on the read, or on the delete).
+    Gone,
+    /// Left on the tenant: the ownership check failed (why).
+    Left(String),
+    /// Sysdig refused the delete, or a base still has an append not in
+    /// `own_appends`: kept for the next run (code, message).
+    Failed(&'static str, String),
+}
+
 impl Client<'_> {
     pub(super) fn entry_path(&self, kind: EntryKind, id: &str) -> Result<String, ConnectorError> {
         Ok(format!(
@@ -597,9 +612,10 @@ impl Client<'_> {
         Ok(entry)
     }
 
-    /// Deletes the entry; one already gone (`404`) is not an error. A `400`
-    /// that says `Undefined macro` is [`IN_USE`]: a rule names the macro.
-    async fn delete_entry(&self, kind: EntryKind, id: &str) -> Result<(), Failure> {
+    /// Deletes the entry; one already gone (`404`) is not an error, and is
+    /// `false`. A `400` that says `Undefined macro` is [`IN_USE`]: a rule
+    /// names the macro.
+    async fn delete_entry(&self, kind: EntryKind, id: &str) -> Result<bool, Failure> {
         let action = format!("delete {} {id}", kind.as_str());
         let answer = self
             .send(&Method::DELETE, &self.entry_path(kind, id)?, None, &action)
@@ -621,7 +637,7 @@ impl Client<'_> {
             return Err(http_failure(&action, &answer).into());
         }
         self.landed(format!("{} {id} deleted", kind.as_str()));
-        Ok(())
+        Ok(answer.status != 404)
     }
 
     /// Creates or updates the entry on the tenant, as sysdig-falco-1.0's
@@ -658,6 +674,85 @@ impl Client<'_> {
         let ran = self.finish(finish, &mut outcome).await;
         outcome.landed = self.take_landed();
         settle(ran, outcome, &finish.recorded.name)
+    }
+
+    /// Deletes an entry a closed pull request's staging run created, after
+    /// the ownership check: Sysdig reads it by id and finds the recorded
+    /// name and append, and does not manage it. A base is kept while an
+    /// append not in *`own_appends`* is on it. An entry that fails a check
+    /// is left on the tenant.
+    ///
+    /// # Errors
+    ///
+    /// The tenant's failure.
+    pub async fn retire_staged_definition(
+        &self,
+        recorded: &StateEntry,
+        own_appends: &[String],
+    ) -> Result<StagedRetire, ConnectorError> {
+        self.take_landed();
+        let ran = self.retire_staged(recorded, own_appends).await;
+        self.take_landed();
+        match ran {
+            Ok(retired) => Ok(retired),
+            Err(Failure::Rule(error)) => Ok(StagedRetire::Failed(error.code, error.message)),
+            Err(Failure::Tenant(error)) => Err(error),
+        }
+    }
+
+    async fn retire_staged(
+        &self,
+        recorded: &StateEntry,
+        own_appends: &[String],
+    ) -> Result<StagedRetire, Failure> {
+        let id = &recorded.id;
+        let Some(key) = recorded.key() else {
+            return Ok(StagedRetire::Left(format!(
+                "the state records id {id} with the unknown kind '{}'",
+                recorded.kind
+            )));
+        };
+        let kind = key.kind.as_str();
+        let Some(held) = self.get_entry(key.kind, id).await? else {
+            return Ok(StagedRetire::Gone);
+        };
+        if held.name != key.name || held.append != key.append {
+            return Ok(StagedRetire::Left(format!(
+                "{kind} id {id} is '{}' (append: {}) on the tenant, but the state records '{}' \
+                 (append: {})",
+                held.name, held.append, key.name, key.append
+            )));
+        }
+        if held.managed() {
+            return Ok(StagedRetire::Left(format!(
+                "Sysdig manages the {kind} '{}' (id {id})",
+                key.name
+            )));
+        }
+        if !key.append {
+            let foreign: Vec<String> = self
+                .entries_named(key.kind, &key.name)
+                .await?
+                .iter()
+                .filter(|entry| entry.append && !own_appends.contains(&entry.id_text()))
+                .map(|entry| format!("append {}", entry.id_text()))
+                .collect();
+            if !foreign.is_empty() {
+                return Ok(StagedRetire::Failed(
+                    IN_USE,
+                    format!(
+                        "the base {kind} '{}' (id {id}) still has {}; it is not deleted",
+                        key.name,
+                        foreign.join(", ")
+                    ),
+                ));
+            }
+        }
+        Ok(if self.delete_entry(key.kind, id).await? {
+            StagedRetire::Deleted
+        } else {
+            StagedRetire::Gone
+        })
     }
 
     async fn apply(
@@ -1004,5 +1099,281 @@ fn settle(
             Ok(outcome)
         }
         Err(Failure::Tenant(error)) => Err(error),
+    }
+}
+
+#[cfg(test)]
+#[cfg(not(target_os = "wasi"))]
+mod tests {
+    use serde_json::{Value, json};
+    use tokio_util::sync::CancellationToken;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::connector::TenantContext;
+    use crate::sysdig::PolicyIndex;
+
+    /// The answer to one request: method, path, status and body.
+    type Route = (&'static str, &'static str, u16, Value);
+
+    const MACRO: &str = "/api/secure/falco/macros/7";
+    const GROUPS: &str = "/api/secure/falco/macros/groups";
+    const LIST: &str = "/api/secure/falco/lists/7";
+
+    /// Retires *recorded* against a tenant that answers *routes* (anything
+    /// else is a `404`); what it was asked, as `METHOD path?query`.
+    fn retire(
+        routes: Vec<Route>,
+        recorded: &StateEntry,
+        own_appends: &[&str],
+    ) -> (Result<StagedRetire, ConnectorError>, Vec<String>) {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+        for (method, path, status, body) in routes {
+            rt.block_on(
+                Mock::given(wiremock::matchers::method(method))
+                    .and(wiremock::matchers::path(path))
+                    .respond_with(ResponseTemplate::new(status).set_body_json(body))
+                    .mount(&server),
+            );
+        }
+        let env = crate::Environment::from_pairs([("TOKEN", "sysdig-test-token-only")]);
+        let setup: Object = toml::from_str(&format!(
+            "url = \"{}\"\napi_token = \"$TOKEN\"\n",
+            server.uri()
+        ))
+        .unwrap();
+        let tenant = crate::Tenant::from_setup(
+            "sysdig",
+            "staging",
+            &setup,
+            &env,
+            crate::credentials::Mode::Required,
+            &crate::sysdig::http_defaults(),
+        )
+        .unwrap();
+        let http = crate::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        let cancel = CancellationToken::new();
+        let policies = PolicyIndex::default();
+        let client = Client::new(
+            TenantContext {
+                tenant: &tenant,
+                http: &http,
+                cancel: &cancel,
+            },
+            &policies,
+        );
+        let own: Vec<String> = own_appends.iter().map(|id| (*id).to_owned()).collect();
+        let result = crate::runtime::block_on(async {
+            client.retire_staged_definition(recorded, &own).await
+        })
+        .unwrap();
+        assert!(!client.has_landed(), "no write is left for the next call");
+        let requests = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| match request.url.query() {
+                Some(query) => format!("{} {}?{query}", request.method, request.url.path()),
+                None => format!("{} {}", request.method, request.url.path()),
+            })
+            .collect();
+        (result, requests)
+    }
+
+    fn recorded(kind: EntryKind, append: bool) -> StateEntry {
+        StateEntry::new(
+            &Key {
+                kind,
+                name: "m".to_owned(),
+                append,
+            },
+            "7",
+            Some(1),
+        )
+    }
+
+    fn entry(id: u64, name: &str, append: bool, origin: &str) -> Value {
+        json!({"id": id, "name": name, "append": append, "origin": origin, "version": 1})
+    }
+
+    fn held(append: bool) -> Value {
+        entry(7, "m", append, "Secure UI")
+    }
+
+    fn read(path: &'static str, body: Value) -> Route {
+        ("GET", path, 200, body)
+    }
+
+    fn deleted(path: &'static str) -> Route {
+        ("DELETE", path, 204, Value::Null)
+    }
+
+    fn left(result: Result<StagedRetire, ConnectorError>) -> String {
+        match result.unwrap() {
+            StagedRetire::Left(why) => why,
+            other => panic!("not left: {other:?}"),
+        }
+    }
+
+    fn failed(result: Result<StagedRetire, ConnectorError>) -> (&'static str, String) {
+        match result.unwrap() {
+            StagedRetire::Failed(code, message) => (code, message),
+            other => panic!("not failed: {other:?}"),
+        }
+    }
+
+    const READ: &str = "GET /api/secure/falco/macros/7";
+    const LOOKUP: &str = "GET /api/secure/falco/macros/groups?name=m";
+    const DELETE: &str = "DELETE /api/secure/falco/macros/7";
+
+    #[test]
+    fn a_staged_entry_of_an_unknown_kind_is_left_without_a_request() {
+        let mut entry = recorded(EntryKind::Macro, false);
+        entry.kind = "rule".to_owned();
+        let (result, requests) = retire(Vec::new(), &entry, &[]);
+        assert!(left(result).contains("unknown kind 'rule'"));
+        assert!(requests.is_empty(), "{requests:?}");
+    }
+
+    #[test]
+    fn a_staged_entry_sysdig_no_longer_has_is_gone() {
+        let routes = vec![("GET", MACRO, 404, json!({})), deleted(MACRO)];
+        let (result, requests) = retire(routes, &recorded(EntryKind::Macro, true), &[]);
+        assert_eq!(result.unwrap(), StagedRetire::Gone);
+        assert_eq!(requests, [READ]);
+    }
+
+    #[test]
+    fn a_staged_entry_gone_before_its_delete_is_gone() {
+        let routes = vec![read(MACRO, held(true)), ("DELETE", MACRO, 404, json!({}))];
+        let (result, requests) = retire(routes, &recorded(EntryKind::Macro, true), &[]);
+        assert_eq!(result.unwrap(), StagedRetire::Gone);
+        assert_eq!(requests, [READ, DELETE]);
+    }
+
+    #[test]
+    fn a_staged_entry_under_another_name_is_left() {
+        let routes = vec![
+            read(MACRO, entry(7, "other", true, "Secure UI")),
+            deleted(MACRO),
+        ];
+        let (result, requests) = retire(routes, &recorded(EntryKind::Macro, true), &[]);
+        let why = left(result);
+        assert!(why.contains("id 7 is 'other' (append: true)"), "{why}");
+        assert!(why.contains("records 'm' (append: true)"), "{why}");
+        assert_eq!(requests, [READ]);
+    }
+
+    #[test]
+    fn a_staged_entry_with_another_append_flag_is_left() {
+        for append in [false, true] {
+            let routes = vec![
+                read(MACRO, held(!append)),
+                read(GROUPS, json!([])),
+                deleted(MACRO),
+            ];
+            let (result, requests) = retire(routes, &recorded(EntryKind::Macro, append), &[]);
+            let why = left(result);
+            assert!(why.contains(&format!("(append: {})", !append)), "{why}");
+            assert_eq!(requests, [READ]);
+        }
+    }
+
+    #[test]
+    fn a_staged_entry_sysdig_manages_is_left() {
+        let routes = vec![read(MACRO, entry(7, "m", true, "Sysdig")), deleted(MACRO)];
+        let (result, requests) = retire(routes, &recorded(EntryKind::Macro, true), &[]);
+        assert!(left(result).contains("Sysdig manages"));
+        assert_eq!(requests, [READ]);
+    }
+
+    #[test]
+    fn a_staged_base_with_a_foreign_append_is_kept() {
+        let named = json!([
+            held(false),
+            entry(8, "m", true, "Secure UI"),
+            entry(9, "m", true, "Secure UI"),
+        ]);
+        let routes = vec![
+            read(MACRO, held(false)),
+            read(GROUPS, named),
+            deleted(MACRO),
+        ];
+        let (result, requests) = retire(routes, &recorded(EntryKind::Macro, false), &["8"]);
+        let (code, message) = failed(result);
+        assert_eq!(code, IN_USE);
+        assert!(message.contains("still has append 9;"), "{message}");
+        assert_eq!(requests, [READ, LOOKUP]);
+    }
+
+    #[test]
+    fn a_staged_base_whose_appends_are_the_runs_own_is_deleted() {
+        let named = json!([held(false), entry(8, "m", true, "Secure UI")]);
+        let routes = vec![
+            read(MACRO, held(false)),
+            read(GROUPS, named),
+            deleted(MACRO),
+        ];
+        let (result, requests) = retire(routes, &recorded(EntryKind::Macro, false), &["8"]);
+        assert_eq!(result.unwrap(), StagedRetire::Deleted);
+        assert_eq!(requests, [READ, LOOKUP, DELETE]);
+    }
+
+    #[test]
+    fn a_staged_append_is_deleted_without_a_lookup() {
+        let routes = vec![read(LIST, held(true)), deleted(LIST)];
+        let (result, requests) = retire(routes, &recorded(EntryKind::List, true), &[]);
+        assert_eq!(result.unwrap(), StagedRetire::Deleted);
+        assert_eq!(
+            requests,
+            [
+                "GET /api/secure/falco/lists/7",
+                "DELETE /api/secure/falco/lists/7"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refused_delete_keeps_the_staged_entry() {
+        let routes = vec![
+            read(MACRO, held(true)),
+            (
+                "DELETE",
+                MACRO,
+                400,
+                json!({"message": "Undefined macro 'm' used in filter"}),
+            ),
+        ];
+        let (result, requests) = retire(routes, &recorded(EntryKind::Macro, true), &[]);
+        let (code, message) = failed(result);
+        assert_eq!(code, IN_USE);
+        assert!(message.contains("Undefined macro"), "{message}");
+        assert_eq!(requests, [READ, DELETE]);
+    }
+
+    #[test]
+    fn a_failed_read_or_lookup_keeps_the_staged_entry() {
+        let routes = vec![("GET", MACRO, 500, json!({})), deleted(MACRO)];
+        let (result, requests) = retire(routes, &recorded(EntryKind::Macro, true), &[]);
+        failed(result);
+        assert_eq!(requests, [READ]);
+
+        let routes = vec![
+            read(MACRO, held(false)),
+            ("GET", GROUPS, 500, json!({})),
+            deleted(MACRO),
+        ];
+        let (result, requests) = retire(routes, &recorded(EntryKind::Macro, false), &[]);
+        failed(result);
+        assert_eq!(requests, [READ, LOOKUP]);
+    }
+
+    #[test]
+    fn a_refused_token_is_the_tenants_failure() {
+        let routes = vec![("GET", MACRO, 401, json!({})), deleted(MACRO)];
+        let (result, requests) = retire(routes, &recorded(EntryKind::Macro, true), &[]);
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(requests, [READ]);
     }
 }

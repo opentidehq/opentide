@@ -20,6 +20,7 @@ pub mod inflight;
 pub mod lock;
 pub mod migrate;
 pub mod retire;
+pub mod retire_named;
 pub mod shard;
 pub mod sysdig;
 mod write;
