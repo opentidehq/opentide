@@ -849,11 +849,7 @@ fn class_item(
             find_posix_end(chars, i + 2)
         };
         if let Some(end) = found {
-            let from = if end > i + 2 && chars[i + 2] == '^' {
-                i + 3
-            } else {
-                i + 2
-            };
+            let from = if chars[i + 2] == '^' { i + 3 } else { i + 2 };
             if d.refuse && all_lower(chars, from, end) && !is_posix_class(chars, from, end) {
                 return Err(Refusal::PosixClass(from, end));
             }
@@ -993,7 +989,7 @@ fn group(
     while j < len && (chars[j].is_ascii_alphabetic() || chars[j] == '-') {
         j += 1;
     }
-    if j > i + 2 && j < len && (chars[j] == ':' || chars[j] == ')') && chars[i + 2] != 'P' {
+    if j < len && (chars[j] == ':' || chars[j] == ')') && chars[i + 2] != 'P' {
         if let Some(bad) = bad_flag(chars, i + 2, j) {
             return Err(Refusal::Flag(bad));
         }
@@ -1799,6 +1795,189 @@ mod tests {
             let chars: Vec<char> = pattern.chars().collect();
             assert_eq!(counts_a_group(&chars), found, "{pattern}");
         }
+    }
+
+    fn strict(pattern: &str) -> Result<String, Fault> {
+        let chars: Vec<char> = pattern.chars().collect();
+        let mut out = String::new();
+        read(&chars, &mut AnyScript, &mut out).map(|()| out)
+    }
+
+    fn chars(text: &str) -> Vec<char> {
+        text.chars().collect()
+    }
+
+    /// RE2's flags are `i`, `m`, `s` and `U` (and `-` before the ones turned off): each passes,
+    /// and the first other letter is the refusal.
+    #[test]
+    fn re2_flags_pass_and_the_first_other_letter_is_refused() {
+        for d in [Dialect::EXABEAM, Dialect::YARAL] {
+            for pattern in [
+                "(?i)a", "(?m)a", "(?s)a", "(?U)a", "(?i-s)a", "(?im:a)", "(?)a",
+            ] {
+                assert_eq!(checked(pattern, d).as_deref(), Ok(pattern), "{pattern}");
+            }
+            assert_eq!(checked("(?x)a", d), Err(Refusal::Flag('x')));
+            assert_eq!(checked("(?ix:a)", d), Err(Refusal::Flag('x')));
+            assert_eq!(checked("(?>a)", d), Err(Refusal::AtomicGroup));
+        }
+        // Flags are checked only in a group seen to close (`:` or `)`) that is no `(?P`: the
+        // rest is left to the host's parser.
+        for d in [Dialect::EXABEAM, Dialect::YARAL] {
+            assert_eq!(checked("(?i", d).as_deref(), Ok("(?i"));
+            assert_eq!(checked("(?x", d).as_deref(), Ok("(?x"));
+            assert_eq!(checked("(?x>a)", d).as_deref(), Ok("(?x>a)"));
+            assert_eq!(checked("a(?P)", d).as_deref(), Ok("a(?P)"));
+        }
+        assert_eq!(bad_flag(&chars("imsU-"), 0, 5), None);
+        assert_eq!(bad_flag(&chars("imsU-x"), 0, 6), Some('x'));
+        assert_eq!(bad_flag(&chars("xi"), 1, 2), None);
+    }
+
+    /// A group's name, as this module reads it: ASCII letters, digits and `_`, at least one (the
+    /// strict reader takes any alphanumeric character).
+    #[test]
+    fn group_names_take_letters_digits_and_underscores() {
+        assert!(is_group_name(&chars("a_1Z"), 0, 4));
+        assert!(is_group_name(&chars("_"), 0, 1));
+        assert!(!is_group_name(&chars("a-b"), 0, 3));
+        assert!(!is_group_name(&chars("ab"), 1, 1));
+        assert_eq!(
+            checked("(?P<a_1>x)", Dialect::EXABEAM).as_deref(),
+            Ok("(?P<n_a_1>x)")
+        );
+        assert_eq!(
+            checked("(?<_b>x)", Dialect::YARAL).as_deref(),
+            Ok("(?P<n__b>x)")
+        );
+        assert_eq!(strict("(?P<a_é>x)").as_deref(), Ok("(x)"));
+        assert_eq!(strict("(?<n_1>x)").as_deref(), Ok("(x)"));
+        assert_eq!(strict("(?<n-1>x)"), Err(Fault::NamedGroup(0, 7)));
+    }
+
+    /// The digits at a position: where they end and their value, `u32::MAX` once it overflows.
+    #[test]
+    fn digits_read_their_value_up_to_u32_max() {
+        assert_eq!(digits(&chars("x"), 0), (0, None));
+        assert_eq!(digits(&chars("a12b"), 1), (3, Some(12)));
+        assert_eq!(digits(&chars("4294967290"), 0), (10, Some(4_294_967_290)));
+        assert_eq!(digits(&chars("4294967295"), 0), (10, Some(u32::MAX)));
+        assert_eq!(digits(&chars("4294967296"), 0), (10, Some(u32::MAX)));
+        assert_eq!(digits(&chars("42949672950"), 0), (11, Some(u32::MAX)));
+        assert_eq!(digits(&chars("429496730"), 0), (9, Some(429_496_730)));
+        assert_eq!(digits(&chars("4294967300"), 0), (10, Some(u32::MAX)));
+    }
+
+    /// `{n}`, `{n,}` and `{n,m}`: the index after `}` and the counts; anything else is no
+    /// repetition.
+    #[test]
+    fn repetitions_read_their_counts() {
+        assert_eq!(repetition_at(&chars("a{2}"), 1), Some((4, 2, Some(2))));
+        assert_eq!(repetition_at(&chars("a{2,}b"), 1), Some((5, 2, None)));
+        assert_eq!(repetition_at(&chars("a{2,3}"), 1), Some((6, 2, Some(3))));
+        assert_eq!(repetition_at(&chars("a{2;3}"), 1), None);
+        assert_eq!(repetition_at(&chars("a{2,3"), 1), None);
+        assert_eq!(repetition_at(&chars("a{,3}"), 1), None);
+        for d in [Dialect::EXABEAM, Dialect::YARAL] {
+            for pattern in ["a{2}", "a{2,}", "a{2,3}", "a{1,1000}", "a{2}?"] {
+                assert_eq!(checked(pattern, d).as_deref(), Ok(pattern), "{pattern}");
+            }
+            assert_eq!(checked("a{1,1001}", d), Err(Refusal::RepetitionTooLarge));
+            assert_eq!(checked("a{1001,}", d), Err(Refusal::RepetitionTooLarge));
+        }
+    }
+
+    /// RE2's octal escapes: `\0`, and `\1`-`\7` before another octal digit, are code points;
+    /// any other digit is a back-reference.
+    #[test]
+    fn octal_escapes_are_code_points_and_other_digits_back_references() {
+        assert_eq!(checked(r"\0", Dialect::EXABEAM).as_deref(), Ok(r"\x{0}"));
+        assert_eq!(checked(r"\12", Dialect::EXABEAM).as_deref(), Ok(r"\x{A}"));
+        assert_eq!(checked(r"\12", Dialect::YARAL).as_deref(), Ok(r"\x{a}"));
+        assert_eq!(checked(r"\101", Dialect::YARAL).as_deref(), Ok(r"\x{41}"));
+        assert_eq!(checked(r"\1", Dialect::YARAL), Err(Refusal::BackReference));
+        assert_eq!(checked(r"\18", Dialect::YARAL), Err(Refusal::BackReference));
+    }
+
+    /// Exabeam reads RE2's braced escapes whole, as YARA-L does.
+    #[test]
+    fn exabeam_reads_braced_escapes_whole() {
+        for pattern in [r"\p{Greek}", r"\P{L}", r"\x{263a}"] {
+            assert_eq!(
+                checked(pattern, Dialect::EXABEAM).as_deref(),
+                Ok(pattern),
+                "{pattern}"
+            );
+        }
+        assert_eq!(
+            checked(r"\p{L", Dialect::EXABEAM),
+            Err(Refusal::MissingBrace)
+        );
+    }
+
+    /// Inside a class: `[:name:]` is one of RE2's POSIX classes (or its negation, `[:^name:]`),
+    /// a lower-case name RE2 lacks is refused, and `[]` starts with a literal `]`.
+    #[test]
+    fn posix_classes_inside_a_class() {
+        for d in [Dialect::EXABEAM, Dialect::YARAL] {
+            for pattern in ["[[:alpha:]]", "[[:^digit:]x]", "[^[:space:]]"] {
+                assert_eq!(checked(pattern, d).as_deref(), Ok(pattern), "{pattern}");
+            }
+            assert_eq!(checked("[[:foo:]]", d), Err(Refusal::PosixClass(3, 6)));
+            assert_eq!(checked("[[:^foo:]]", d), Err(Refusal::PosixClass(4, 7)));
+        }
+        assert_eq!(checked("[]a]", Dialect::EXABEAM).as_deref(), Ok(r"[\]a]"));
+        assert_eq!(checked("[^]a]", Dialect::EXABEAM).as_deref(), Ok(r"[^\]a]"));
+        assert_eq!(
+            checked("[[a]", Dialect::EXABEAM).as_deref(),
+            Ok(r"[\x{5B}a]")
+        );
+        assert_eq!(strict("[[:^alpha:]]").as_deref(), Ok("[[:^alpha:]]"));
+        assert_eq!(strict("[[:^foo:]]"), Err(Fault::BadClassName(3, 7)));
+    }
+
+    /// A repetition operator after another is refused, `?` among them; `(` and `)` count the
+    /// depth, which only an open group adds to.
+    #[test]
+    fn repeated_operators_and_depth() {
+        for d in [Dialect::EXABEAM, Dialect::YARAL] {
+            assert_eq!(checked("a?*", d), Err(Refusal::BadRepetition('*')));
+            assert_eq!(checked("a+?", d).as_deref(), Ok("a+?"));
+            assert_eq!(checked("a*+", d), Err(Refusal::PossessiveQuantifier));
+            let siblings = "()".repeat(1001);
+            assert_eq!(checked(&siblings, d).as_deref(), Ok(siblings.as_str()));
+            let mut nested = "(".repeat(1000);
+            nested.push_str(&")".repeat(1000));
+            assert!(checked(&nested, d).is_ok());
+            assert_eq!(checked(&"(".repeat(1001), d), Err(Refusal::TooDeep));
+        }
+    }
+
+    /// A dialect that reads no classes still reads repetitions outside one: only `]` ends the
+    /// class it thinks it is in.
+    #[test]
+    fn a_dialect_without_classes_reads_operators() {
+        let d = Dialect {
+            class_machine: false,
+            ..Dialect::YARAL
+        };
+        assert_eq!(checked("a**", d), Err(Refusal::BadRepetition('*')));
+        assert_eq!(checked("[a]**", d), Err(Refusal::BadRepetition('*')));
+        assert_eq!(checked("[a]b*", d).as_deref(), Ok("[a]b*"));
+    }
+
+    /// The strict reader's flags: `i`, `m`, `s` and `U` on and off, set aside until the next
+    /// literal, or a group of their own; a look-around is refused whole.
+    #[test]
+    fn strict_flags_and_look_arounds() {
+        assert_eq!(strict("(?m:a)").as_deref(), Ok("(?m:a)"));
+        assert_eq!(strict("(?s:a)").as_deref(), Ok("(?s:a)"));
+        assert_eq!(strict("(?i)a").as_deref(), Ok("(?i)a"));
+        assert_eq!(strict("(?-i)a").as_deref(), Ok("(?-i)a"));
+        assert_eq!(strict("(?=a)"), Err(Fault::LookAround(2, 4)));
+        assert_eq!(strict("(?!a)"), Err(Fault::LookAround(2, 4)));
+        assert_eq!(strict("(?<=a)b"), Err(Fault::LookAround(2, 4)));
+        assert_eq!(strict("(?<!a)b"), Err(Fault::LookAround(2, 4)));
     }
 
     /// `nested_counts` reports products only: a lone count over the bound and a descending
