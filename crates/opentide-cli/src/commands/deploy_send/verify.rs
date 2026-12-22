@@ -426,6 +426,13 @@ fn plan_of(
     }
     let cx = v.cx;
     let request = Request {
+        // The ids the deploy went by: a pull or merge request run's record.
+        records_inflight: super::records_inflight(
+            v.workspace.root(),
+            v.runs,
+            v.args.persist_state_externally,
+            cx.env,
+        ),
         strategies: v.runs.iter().map(|run| run.name().to_owned()).collect(),
         all: false,
         uuids,

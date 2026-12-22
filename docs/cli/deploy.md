@@ -484,6 +484,10 @@ A pull or merge request run in CI that does not persist state (no `--persist-sta
 
 The run reads the record after the shard: the shard's binding for a platform and tenant wins, and the record's is used only when the shard has none, so a rerun of the pull request updates the rule it created without a lookup by marker. The pull request comes from the CI platform's metadata, as the inflight shards' `change` (GitHub's event file, GitLab's `CI_MERGE_REQUEST_IID` and `CI_PROJECT_URL`, Azure's `SYSTEM_PULLREQUEST_*`); a run whose metadata gives no number or URL writes the shard, as a push or local run does. The id is logged as `external_id_recorded`, wherever it is written.
 
+The dry run of a pull or merge request run (`deploy --dry-run` in the same CI) reads the record the same way, so a rule the record binds is planned an `update` (or a `delete`), never `adopt`.
+
+A lookup by marker never adopts an id any record binds to another rule, as it never adopts one another rule's shard binds; nor an id under a record's `displaced` or `duplicates`, which the staging cleanup deletes, for any rule. A record that cannot be read fails the lookup (the rule's row is `failed` and names the file), as an unreadable shard does: the run cannot know the id found is not another rule's.
+
 ### Splunk's renamed rules
 
 Splunk names a saved search after its rule's title, with ` - Rule` for a correlation search, so a renamed rule, or one that gains or loses ` - Rule`, is written under a new name. Its `search` is the block's `query` as written, with nothing appended, and its `description` is the rule's, with a last line `opentide rule <uuid>` that names the rule.

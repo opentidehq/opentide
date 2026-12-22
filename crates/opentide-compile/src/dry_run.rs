@@ -24,6 +24,11 @@ use crate::{Context, Owned};
 /// What the run was asked.
 #[derive(Debug, Clone, Default)]
 pub struct Request {
+    /// Whether the run reads the inflight id record after the shard, as a
+    /// pull or merge request run's deploy does
+    /// ([`crate::state_plan::Settings::records_inflight`]): a rule the record
+    /// binds is planned an update or a delete by that id, never `adopt`.
+    pub records_inflight: bool,
     /// `--strategy` values, as typed.
     pub strategies: Vec<String>,
     /// `--all`: every rule file under the rules folder, not only the changed
@@ -558,7 +563,13 @@ fn plan_outcome(
         runs,
         request.wide,
     );
-    let mut planned = planned_changes(workspace, owned, &deployment, &targets);
+    let mut planned = planned_changes(
+        workspace,
+        owned,
+        &deployment,
+        &targets,
+        request.records_inflight,
+    );
     let tenant_count: usize = targets.values().map(IndexMap::len).sum();
     let Previews {
         payloads,
@@ -1069,6 +1080,7 @@ fn planned_changes(
     owned: &Owned,
     deployment: &IndexMap<String, Vec<String>>,
     targets: &IndexMap<String, IndexMap<String, Vec<String>>>,
+    records: bool,
 ) -> Vec<Change> {
     let fs = workspace.fs().as_ref();
     let index = workspace.index();
@@ -1102,7 +1114,9 @@ fn planned_changes(
                 .and_then(crate::deploy::status)
                 .unwrap_or_default();
             let known = || match &tenant {
-                Some(tenant) => plan::state_id(fs, &workspace_root, &uuid, platform, tenant),
+                Some(tenant) => {
+                    plan::bound_id(fs, &workspace_root, &uuid, platform, tenant, records)
+                }
                 None => None,
             };
             let action = plan::action(&owned.statuses, platform, tenant.is_some(), &status, &known);

@@ -14,6 +14,7 @@ use opentide_connectors::deploy::driver::{
 use opentide_connectors::deploy::outcome::{IdKind, Keeps, keeps};
 use opentide_schema::platforms::PlatformId;
 use opentide_workspace::OsFs;
+use opentide_workspace::state::inflight::RecordOwner;
 
 use super::{At, Connection, DeployLog, Planned, Raised, RuleResult, Sender};
 use crate::commands::deploy_state::StateError;
@@ -181,6 +182,7 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                 .iter()
                 .filter(|(bound, _)| bound != uuid)
                 .map(|(_, id)| id.clone())
+                .chain(self.bound.retiring.iter().cloned())
                 .collect();
             let request = request.marked(uuid.clone(), elsewhere);
             match &self.bound.unknown {
@@ -392,21 +394,53 @@ fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> Bound {
                 .map(move |binding| (uuid.clone(), binding.rule_id))
         })
         .collect();
+    // The inflight id records bind ids too (deployment-state, "Adoption":
+    // whichever file binds it): another rule's, and those `staging_cleanup`
+    // deletes, which no rule adopts.
+    let (records, unreadable) = opentide_workspace::state::inflight::record_bindings(&OsFs, root);
+    let mut retiring = Vec::new();
+    for bound in records {
+        if bound.platform != platform || tenant_key(&bound.tenant) != tenant {
+            continue;
+        }
+        match bound.owner {
+            RecordOwner::Rule(uuid) => ids.push((uuid, bound.id)),
+            RecordOwner::Retiring => retiring.push(bound.id),
+        }
+    }
     ids.sort();
-    let unknown = (!unusable.is_empty()).then(|| {
-        format!(
+    retiring.sort();
+    retiring.dedup();
+    let mut why = Vec::new();
+    if !unusable.is_empty() {
+        why.push(format!(
             ".opentide/states/deployment/ holds {} that cannot be read as a shard",
             unusable.join(", ")
-        )
-    });
-    Bound { ids, unknown }
+        ));
+    }
+    if !unreadable.is_empty() {
+        why.push(format!(
+            ".opentide/inflight/deployment/ holds {} that cannot be read as an inflight id record",
+            unreadable.join(", ")
+        ));
+    }
+    let unknown = (!why.is_empty()).then(|| why.join("; "));
+    Bound {
+        ids,
+        retiring,
+        unknown,
+    }
 }
 
 /// The ids other rules bind on a tenant ([`bound_on`]).
 #[derive(Default)]
 struct Bound {
-    /// Each id with its rule's UUID.
+    /// Each id with its rule's UUID, from the shards and the inflight id
+    /// records.
     ids: Vec<(String, String)>,
+    /// The ids under a record's `displaced` or `duplicates`: no rule adopts
+    /// them.
+    retiring: Vec<String>,
     /// Why they are not known to be whole: shards that cannot be read.
     unknown: Option<String>,
 }

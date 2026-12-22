@@ -305,6 +305,13 @@ fn planned(
     )
 }
 
+/// Whether the dry run reads the inflight id record after the shard: a pull
+/// or merge request run does, as its deploy does; the strategies do not
+/// change that.
+fn records_inflight(workspace: &opentide_workspace::Workspace, cx: &Context<'_>) -> bool {
+    super::deploy_send::records_inflight(workspace.root(), &[], false, cx.env)
+}
+
 /// Runs `deploy --dry-run`.
 pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
     if let Some(refused) = refusal(args) {
@@ -348,6 +355,7 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
         Some(super::promotion_preview::Preview::Nothing) | None => (workspace, None, None),
     };
     let request = Request {
+        records_inflight: records_inflight(&workspace, cx),
         strategies: args.strategies.clone(),
         all: args.all,
         uuids: args.uuids.clone(),

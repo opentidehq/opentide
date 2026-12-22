@@ -1207,6 +1207,85 @@ fn read_platforms(
     Ok(platforms)
 }
 
+/// Who binds an id in the inflight id records ([`record_bindings`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecordOwner {
+    /// A record's binding: the rule of that UUID owns it.
+    Rule(String),
+    /// An id under a record's `displaced` or `duplicates`: `staging_cleanup`
+    /// deletes it, so no rule, its own included, may adopt it.
+    Retiring,
+}
+
+/// An id an inflight id record binds ([`record_bindings`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordBinding {
+    /// The platform (`sentinel_one`).
+    pub platform: String,
+    /// The tenant's name, as the record keys it.
+    pub tenant: String,
+    /// The platform's id.
+    pub id: String,
+    /// Who binds it.
+    pub owner: RecordOwner,
+}
+
+/// Every id the inflight id records of *workspace* bind, in file then
+/// binding order, and the file
+/// names of the records that could not be used, in name order: when there
+/// are any, the ids are not known to be whole. A lookup by marker never
+/// adopts an id another rule's record binds (deployment-state, "Adoption":
+/// whichever file binds it).
+#[must_use]
+pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBinding>, Vec<String>) {
+    let dir = record_dir(workspace);
+    let mut names = shard_entries(fs, &dir);
+    names.sort_unstable();
+    let mut ids = Vec::new();
+    let mut unusable = Vec::new();
+    for name in names {
+        let path = dir.join(&name);
+        if !fs.is_file(&path) {
+            continue;
+        }
+        let Ok(record) = DeploymentRecord::from_file(fs, &path, None) else {
+            unusable.push(name);
+            continue;
+        };
+        for (platform, tenants) in &record.platforms {
+            for (tenant, id) in tenants {
+                ids.push(RecordBinding {
+                    platform: platform.clone(),
+                    tenant: tenant.clone(),
+                    id: id.clone(),
+                    owner: RecordOwner::Rule(record.object_uuid.clone()),
+                });
+            }
+        }
+        for held in [&record.displaced, &record.duplicates] {
+            for (platform, tenants) in held {
+                for (tenant, list) in tenants {
+                    for binding in list {
+                        let id = binding
+                            .as_str()
+                            .or_else(|| binding.get("id").and_then(Value::as_str))
+                            .unwrap_or_default();
+                        if !id.is_empty() {
+                            ids.push(RecordBinding {
+                                platform: platform.clone(),
+                                tenant: tenant.clone(),
+                                id: id.to_owned(),
+                                owner: RecordOwner::Retiring,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (ids, unusable)
+}
+
 /// A platform that keeps no id: each tenant's derived address.
 fn read_derived(
     path: &Path,

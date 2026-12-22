@@ -671,6 +671,7 @@ pub fn compare(
     // `changes` and `payloads`). Should drift ever show the plan's warnings,
     // set it: an empty `cwd` would show their paths whole.
     let request = Request {
+        records_inflight: false,
         strategies: run_strategies(args),
         all: true,
         platforms: platforms.clone(),

@@ -1380,3 +1380,74 @@ fn only_a_pull_request_run_writes_the_record() {
         assert!(shard(ws.path()).contains(CREATED), "{place}");
     }
 }
+
+/// Another rule's inflight id record binds an id on the tenant: no run
+/// adopts it, whichever file binds it. Ids under a record's `displaced` or
+/// `duplicates`, which the staging cleanup deletes, are never adopted, by
+/// their own rule either; another tenant's are not excluded.
+#[test]
+fn an_id_another_rules_record_binds_or_a_record_retires_is_never_adopted() {
+    for (place, env) in PLACES {
+        let ws = workspace("STAGING", None);
+        let dir = ws.path().join(".opentide/inflight/deployment");
+        std::fs::create_dir_all(&dir).unwrap();
+        let change = "[{\"number\": 7, \"platform\": \"github\", \"recorded_at\": \
+                      \"2026-12-21T10:15:00+00:00\", \"url\": \"https://github.com/o/r/pull/7\", \
+                      \"version\": 1}]";
+        std::fs::write(
+            dir.join(format!("{ELSEWHERE_UUID}.json")),
+            format!(
+                "{{\"changes\": {{\"sentinel_one\": {{\"lab\": {change}, \"other\": {change}}}}}, \
+                 \"object_uuid\": \"{ELSEWHERE_UUID}\", \"platforms\": {{\"sentinel_one\": \
+                 {{\"lab\": \"{OTHER}\", \"other\": \"{FOUND}\"}}}}, \"schema\": \
+                 \"inflight.deployment::1.0\"}}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(format!("{UUID}.json")),
+            format!(
+                "{{\"changes\": {{}}, \"displaced\": {{\"sentinel_one\": {{\"lab\": \
+                 [\"{GONE}\"]}}}}, \"object_uuid\": \"{UUID}\", \"platforms\": {{}}, \"schema\": \
+                 \"inflight.deployment::1.0\"}}\n"
+            ),
+        )
+        .unwrap();
+        let (registry, seen) = fake(true, vec![ids(&[OTHER, GONE])]);
+        let (sent, _, _) = deploy(ws.path(), "PREVIEW", &env_of(env), &registry);
+        assert_eq!(
+            *seen.marked.lock().unwrap(),
+            [(
+                Some(UUID.to_owned()),
+                vec![OTHER.to_owned(), GONE.to_owned()]
+            )],
+            "{place}"
+        );
+        assert_eq!(text(row(&sent), "action"), Some("create"), "{place}");
+        assert_eq!(row(&sent).get("adopted"), None, "{place}");
+    }
+}
+
+/// An inflight id record that cannot be read may bind the rule found: the
+/// lookup fails, as for an unreadable shard.
+#[test]
+fn an_unreadable_record_fails_the_lookup_rather_than_adopt() {
+    let ws = workspace("STAGING", None);
+    let other = "1b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+    let dir = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{other}.json")), "{ not json").unwrap();
+    let (registry, seen) = fake(true, vec![ids(&[FOUND])]);
+    let (sent, _, _) = deploy(ws.path(), "PREVIEW", &env_of(PLACES[0].1), &registry);
+    assert_eq!(applied(&seen), []);
+    let row = row(&sent);
+    assert_eq!(text(row, "status"), Some("failed"), "{row:?}");
+    let error = text(row, "error").unwrap();
+    assert!(
+        error.contains(&format!(
+            "{other}.json that cannot be read as an inflight id record"
+        )),
+        "{error}"
+    );
+    assert!(!shard(ws.path()).contains(FOUND));
+}
