@@ -532,8 +532,9 @@ fn an_unanswered_question_stops_the_run() {
     assert_eq!(report.outcome.failure.unwrap().code, USAGE_NEEDS_INPUT);
 }
 
-/// A rule with a block for every platform loads as YAML: the pre-RC smoke run found `--platform google_secops` writing a
-/// file `validate` could not parse (#1617).
+/// A rule with a block for every platform passes `validate`'s `schema` check: the pre-RC smoke
+/// run found `--platform google_secops` writing a file `validate` could not parse (#1617), and
+/// `--platform harfanglab` wrote a log source with neither `category` nor `service` (#4353).
 #[test]
 fn a_rule_with_every_platform_block_is_valid() {
     let dir = prompted_workspace();
@@ -561,6 +562,15 @@ fn a_rule_with_every_platform_block_is_valid() {
             "{platform}: {text}"
         );
     }
-    let document = opentide_schema::node::load(&text);
-    assert!(document.is_ok(), "{text}");
+    let env = Env::from_pairs([("TZ", "UTC")]);
+    let (_, root) =
+        crate::commands::placement(Some(&dir.path().to_string_lossy()), &env, dir.path());
+    let workspace = crate::commands::open_for("validate", root)
+        .unwrap_or_else(|report| panic!("{:?}", report.outcome));
+    let validation = workspace.validate(&opentide_workspace::validate::Options {
+        check: Some(opentide_workspace::validate::Check::Schema),
+        ..Default::default()
+    });
+    assert_eq!(validation.summary.objects, 1);
+    assert_eq!(validation.summary.errors, 0, "{validation:?}\n{text}");
 }
