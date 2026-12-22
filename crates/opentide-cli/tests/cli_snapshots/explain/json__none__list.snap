@@ -501,16 +501,24 @@ exit: 0
       "meaning": "Datadog answered a rule's request with an error other than a refusal of the rule."
     },
     {
+      "code": "datadog_rule_adopted",
+      "meaning": "A Datadog rule with no recorded id was found on the tenant by its `opentide_uuid` tag, and adopted: its id is recorded."
+    },
+    {
       "code": "datadog_rule_default",
       "meaning": "The id a deployment state names is a Datadog default rule, which opentide never changes."
     },
     {
       "code": "datadog_rule_duplicated",
-      "meaning": "A Datadog create went unconfirmed, and more than one of the org's rules holds the rule's uuid tag."
+      "meaning": "More than one of the org's rules holds a rule's `opentide_uuid` tag: deploy cannot tell which one is the rule, and writes nothing."
     },
     {
       "code": "datadog_rule_invalid",
       "meaning": "Datadog refused the rule: its validation, or a write, answered `400`."
+    },
+    {
+      "code": "datadog_rule_lookup_failed",
+      "meaning": "Listing the org's rules to find a Datadog rule by its `opentide_uuid` tag failed, so nothing was created."
     },
     {
       "code": "datadog_rule_missing",
@@ -2865,13 +2873,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "713 diagnostic codes",
+  "message": "715 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 713
+    "codes": 715
   }
 }
 

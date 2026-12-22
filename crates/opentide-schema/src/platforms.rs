@@ -1367,7 +1367,7 @@ mod tests {
         // Each connector's pull request adds its own platform here (#4228).
         assert_eq!(
             super::ids_where(|platform| platform.adopts_by_marker),
-            Vec::<&str>::new()
+            ["datadog"]
         );
         for platform in super::PLATFORMS {
             assert_eq!(
