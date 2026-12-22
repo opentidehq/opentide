@@ -1,9 +1,11 @@
 //! HarfangLab Sigma through the console script (harfanglab-1.0, #1561):
 //! the Sigma engine checks the block in the `queries` check. `validate` fails
 //! a `condition` that names a selection the block does not define
-//! (`sigma_unknown_identifier`, `sigma_pattern_matches_none`) and a modifier
-//! outside the Sigma specification (`sigma_unknown_modifier`); `lint` adds the
-//! advisories (`sigma_modifier_unsupported`, `sigma_aggregation`, ...); a set
+//! (`sigma_unknown_identifier`, `sigma_pattern_matches_none`), a modifier
+//! outside the Sigma specification (`sigma_unknown_modifier`), and what the
+//! tenant refuses: a modifier outside HarfangLab's list
+//! (`sigma_modifier_unsupported`) and `count()` (`sigma_aggregation`, #4196);
+//! `lint` adds the advisories (another aggregation, `all of them`, ...); a set
 //! of valid rules is failed by neither. The #1703 schema codes
 //! (`harfanglab_sigma_*`) are retired.
 
@@ -49,7 +51,7 @@ const ENDSWITH: &str = "          modifiers:\n            - endswith\n";
 
 /// A second selection, `filter`, and a third, `selection_two`, with the
 /// modifiers a rule uses.
-const MORE: &str = "        - name: filter\n          field: ParentImage\n          value: explorer.exe\n        - name: selection_two\n          field: CommandLine\n          value: [a, b]\n          modifiers:\n            - contains\n            - all\n        - name: selection_two\n          field: CommandLine\n          value: x\n          modifiers:\n            - re\n            - i\n";
+const MORE: &str = "        - name: filter\n          field: ParentImage\n          value: explorer.exe\n        - name: selection_two\n          field: CommandLine\n          value: [a, b]\n          modifiers:\n            - contains\n            - all\n        - name: selection_two\n          field: CommandLine\n          value: x\n          modifiers:\n            - re\n";
 
 /// `(file name, text)`: each rule is its own file, named after its use.
 fn rules() -> Vec<(&'static str, String)> {
@@ -70,7 +72,7 @@ fn rules() -> Vec<(&'static str, String)> {
         ),
         (
             "v-aggregation.yaml",
-            variant(5, ENDSWITH, MORE, "selection | count() by Image > 5"),
+            variant(5, ENDSWITH, MORE, "selection | max(Size) > 5"),
         ),
         // Faults.
         (
@@ -89,6 +91,20 @@ fn rules() -> Vec<(&'static str, String)> {
                 "",
                 "selection",
             ),
+        ),
+        // What HarfangLab's tenant refuses (#4196).
+        (
+            "x-unsupported.yaml",
+            variant(
+                9,
+                "          modifiers:\n            - re\n            - i\n",
+                "",
+                "selection",
+            ),
+        ),
+        (
+            "x-count.yaml",
+            variant(10, ENDSWITH, "", "selection | count() by Image > 5"),
         ),
     ]
 }
@@ -179,6 +195,16 @@ fn validate_fails_an_undefined_selection_and_a_misspelt_modifier() {
                 "w-modifier.yaml",
                 "configurations.harfanglab.sigma.selections.0.modifiers.0"
             ),
+            row(
+                "sigma_modifier_unsupported",
+                "x-unsupported.yaml",
+                "configurations.harfanglab.sigma.selections.0.modifiers.1"
+            ),
+            row(
+                "sigma_aggregation",
+                "x-count.yaml",
+                "configurations.harfanglab.sigma.condition"
+            ),
         ]),
         "{report:#}"
     );
@@ -192,8 +218,14 @@ fn validate_fails_an_undefined_selection_and_a_misspelt_modifier() {
         assert_eq!(issue["context"]["language"], "sigma");
         assert_eq!(issue["context"]["platform"], "harfanglab");
         assert!(
-            ["x-undefined.yaml", "x-pattern.yaml", "w-modifier.yaml"]
-                .contains(&file(&issue["file_path"]).as_str()),
+            [
+                "x-undefined.yaml",
+                "x-pattern.yaml",
+                "w-modifier.yaml",
+                "x-unsupported.yaml",
+                "x-count.yaml"
+            ]
+            .contains(&file(&issue["file_path"]).as_str()),
             "{issue:#}"
         );
     }
@@ -247,7 +279,6 @@ fn valid_rules_are_not_failed_by_validate() {
         BTreeSet::from([
             "sigma_aggregation",
             "sigma_all_of_them",
-            "sigma_modifier_unsupported",
             "sigma_unused_identifier",
         ])
     );
@@ -264,15 +295,6 @@ fn lint_reports_the_engines_advisories_on_the_rules_own_text() {
     let dir = workspace();
     let lint = run(dir.path(), "lint");
     let advisories = found(&lint["findings"]);
-    // `i` after `re`: HarfangLab's modifier list lacks the flag.
-    assert!(
-        advisories.contains(&row(
-            "sigma_modifier_unsupported",
-            "v-filter.yaml",
-            "configurations.harfanglab.sigma.selections.3.modifiers.1"
-        )),
-        "{advisories:?}"
-    );
     // The aggregation is the condition's, the unused `filter` the entry's name.
     assert!(advisories.contains(&row(
         "sigma_aggregation",
@@ -288,7 +310,7 @@ fn lint_reports_the_engines_advisories_on_the_rules_own_text() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|finding| finding["code"] == "sigma_modifier_unsupported")
+        .find(|finding| finding["code"] == "sigma_aggregation")
         .unwrap();
     assert_eq!(finding["severity"], "warning");
     assert_eq!(finding["check"], "queries");

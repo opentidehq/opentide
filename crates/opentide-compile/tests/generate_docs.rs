@@ -1624,3 +1624,30 @@ fn two_threats_draw_the_threat_landscape_on_the_overview() {
     assert!(section.contains("Simulated Actor"), "{section}");
     assert!(section.contains("Second Actor"), "{section}");
 }
+
+/// A reference no object of the workspace has is its UUID, as code, and links nowhere.
+#[test]
+fn a_reference_to_no_object_is_its_uuid_as_code() {
+    let unknown = "00000000-0000-4000-8001-0000000000ff";
+    let (_dir, workspace) = open_edited("tide-corpus", |ws| {
+        let file = ws.join("objects/threats/threat-0001-simulated-actor.yaml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let chained = text.replacen(
+            "  mitre_attack:\n",
+            &format!(
+                "  chaining:\n    - vector: {unknown}\n      relation: sequence::precedes\n  mitre_attack:\n"
+            ),
+            1,
+        );
+        assert_ne!(chained, text);
+        std::fs::write(&file, chained).unwrap();
+    });
+    let written = render(&workspace, Some("generic")).unwrap();
+    let page = page_at(&written, "docs/threats/simulated-actor.md");
+    let row = page
+        .lines()
+        .find(|line| line.starts_with("| ") && line.contains(unknown))
+        .unwrap_or_else(|| panic!("{page}"));
+    let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+    assert_eq!(cells[2], format!("`{unknown}`"), "{row}");
+}
