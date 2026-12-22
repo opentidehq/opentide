@@ -2172,7 +2172,7 @@ impl StateError {
         }
     }
 
-    fn shape(path: &Path, detail: &str) -> Self {
+    pub(crate) fn shape(path: &Path, detail: &str) -> Self {
         Self::new(
             "deployment_state_shape",
             format!("{} {detail}", path.display()),
@@ -2210,7 +2210,7 @@ pub fn canonical_uuid(value: &str) -> Result<String, StateError> {
 }
 
 /// `deployment_state_shape`: *value* names no shard.
-fn not_a_uuid(value: &str) -> StateError {
+pub(crate) fn not_a_uuid(value: &str) -> StateError {
     StateError::new(
         "deployment_state_shape",
         format!("{value:?} is not a UUID, so it cannot name a deployment state shard"),
@@ -2229,7 +2229,7 @@ impl ExternalId {
 
 /// The UUID a shard file is named after, which must be a lowercase canonical
 /// one, and `expected` when that is given.
-fn shard_stem(path: &Path, expected: Option<&str>) -> Result<String, StateError> {
+pub(crate) fn shard_stem(path: &Path, expected: Option<&str>) -> Result<String, StateError> {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -2299,7 +2299,7 @@ fn read_platforms(
 /// One platform's tenants and their external ids, in the order the file
 /// writes them (`order`, when the file's own order could be read). A Sysdig
 /// binding in the object form goes to *objects* too, by tenant.
-fn read_tenants(
+pub(crate) fn read_tenants(
     path: &Path,
     platform: &str,
     tenants: &serde_json::Map<String, serde_json::Value>,
@@ -2369,7 +2369,7 @@ fn read_tenants(
 
 /// What a JSON value is, as a message names it: `null`, `a boolean`,
 /// `a number`, `a string`, `an array`, `an object`.
-fn json_kind(value: &serde_json::Value) -> &'static str {
+pub(crate) fn json_kind(value: &serde_json::Value) -> &'static str {
     match value {
         serde_json::Value::Null => "null",
         serde_json::Value::Bool(_) => "a boolean",
@@ -2382,7 +2382,7 @@ fn json_kind(value: &serde_json::Value) -> &'static str {
 
 /// The file names directly in *dir* that look like shards (`*.json`, any
 /// case).
-fn shard_entries(fs: &dyn FileSystem, dir: &Path) -> Vec<String> {
+pub(crate) fn shard_entries(fs: &dyn FileSystem, dir: &Path) -> Vec<String> {
     let Ok(entries) = fs.read_dir(dir) else {
         return Vec::new();
     };
@@ -2427,7 +2427,7 @@ pub fn recorded_uuids(fs: &dyn FileSystem, workspace: &Path) -> Vec<String> {
 }
 
 /// The stem of a `*.json` name, whatever the extension's case.
-fn json_stem(name: &str) -> &str {
+pub(crate) fn json_stem(name: &str) -> &str {
     let cut = name.len().saturating_sub(".json".len());
     name.get(..cut).unwrap_or(name)
 }
@@ -2577,7 +2577,9 @@ impl Shard {
 
 /// The shard's platforms and tenants in the file's order (serde_json's map
 /// sorts its keys; a shard keeps them as written).
-fn ordered_platforms(text: &str) -> Option<IndexMap<String, IndexMap<String, serde_json::Value>>> {
+pub(crate) fn ordered_platforms(
+    text: &str,
+) -> Option<IndexMap<String, IndexMap<String, serde_json::Value>>> {
     #[derive(serde::Deserialize)]
     struct Ordered {
         platforms: IndexMap<String, IndexMap<String, serde_json::Value>>,
@@ -2587,7 +2589,7 @@ fn ordered_platforms(text: &str) -> Option<IndexMap<String, IndexMap<String, ser
 }
 
 /// The platforms in the file's order, any the ordered read missed after.
-fn ordered_keys(
+pub(crate) fn ordered_keys(
     ordered: &IndexMap<String, IndexMap<String, serde_json::Value>>,
     raw: &serde_json::Map<String, serde_json::Value>,
 ) -> Vec<String> {
@@ -2603,7 +2605,7 @@ fn ordered_keys(
 /// *value* pretty-printed: serde_json's map sorts its keys, and its pretty
 /// printer indents by two spaces with `": "` and `","` between items. A failure is
 /// an error, never an empty text that would replace the state.
-fn pretty_state(value: &serde_json::Value) -> std::io::Result<String> {
+pub(crate) fn pretty_state(value: &serde_json::Value) -> std::io::Result<String> {
     serde_json::to_string_pretty(value).map_err(std::io::Error::other)
 }
 
@@ -2677,6 +2679,37 @@ mod tests {
             normalise_external_id("crowdstrike", &ExternalId::Int(12)).unwrap(),
             "12"
         );
+    }
+
+    /// Removing one of a platform's tenants keeps the platform and its other tenants; removing
+    /// the last drops the platform.
+    #[test]
+    fn a_platform_stays_while_it_has_a_tenant() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+        for tenant in ["lab", "prod"] {
+            shard
+                .set(
+                    "crowdstrike",
+                    tenant,
+                    &ExternalId::Text(format!("{tenant}-id")),
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            shard.remove("crowdstrike", "lab").as_deref(),
+            Some("lab-id")
+        );
+        let tenants: Vec<(&str, &str)> = shard.platforms["crowdstrike"]
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(tenants, [("prod", "prod-id")]);
+        assert_eq!(
+            shard.remove("crowdstrike", "prod").as_deref(),
+            Some("prod-id")
+        );
+        assert!(shard.platforms.is_empty());
     }
 
     #[test]

@@ -631,23 +631,16 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> Op
                         encode_utf8_valid_utf8(s@);
                         lemma_ascii_char(bs, end as int - 1);
                     }
-                    proof_decl! {
-                        let ghost stop: int = if end < len && bs[end as int] != 0x22u8 {
-                            end + 1
-                        } else {
-                            end as int
-                        };
-                    }
-                    scans::count_reads(
-                        (if end < len && b[end] != b'"' {
-                            end + 1
-                        } else {
-                            end
-                        }) - start,
-                    );
+                    // Where the scan stopped reading: the runtime count and the ghost one.
+                    let stop = if end < len && b[end] != b'"' {
+                        end + 1
+                    } else {
+                        end
+                    };
+                    scans::count_reads(stop - start);
                     proof_decl! { let ghost grown = triple.bytes_read@ + (stop - start); }
                     proof! { triple.bytes_read = Ghost(grown); }
-                    proof! { triple.front = Ghost(stop); }
+                    proof! { triple.front = Ghost(stop as int); }
                     proof! { triple.gate = Ghost(end as int); }
                     proof_with! { Ghost(end as int) }
                     memo.pass();
@@ -672,17 +665,12 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> Op
                             lemma_triple_none_from(bs, start + 3, k + 3);
                         }
                     }
-                    proof_decl! {
-                        let ghost stop: int = if line < len {
-                            line + 1
-                        } else {
-                            line as int
-                        };
-                    }
-                    scans::count_reads((if line < len { line + 1 } else { line }) - start);
+                    // Where the scan stopped reading: the runtime count and the ghost one.
+                    let stop = if line < len { line + 1 } else { line };
+                    scans::count_reads(stop - start);
                     proof_decl! { let ghost grown = triple.bytes_read@ + (stop - start); }
                     proof! { triple.bytes_read = Ghost(grown); }
-                    proof! { triple.front = Ghost(stop); }
+                    proof! { triple.front = Ghost(stop as int); }
                     proof! { triple.gate = Ghost(line as int); }
                     triple.lo = start;
                     triple.hi = line;

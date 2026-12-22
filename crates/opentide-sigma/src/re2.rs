@@ -44,9 +44,18 @@ impl Scripts for Host {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many patterns reached the proved reader through its one entry, [`translate`]: what
+    /// the test that the HarfangLab dialect never reaches it counts (#4202). Test builds only.
+    pub(crate) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The pattern as the `regex` crate reads it with RE2's meaning, or what RE2 says is wrong with
 /// it.
 pub(crate) fn translate(pattern: &str) -> Result<String, String> {
+    #[cfg(test)]
+    READS.with(|reads| reads.set(reads.get() + 1));
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::with_capacity(pattern.len());
     match re2::read(&chars, &mut Host::default(), &mut out) {
