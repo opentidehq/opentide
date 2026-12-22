@@ -339,3 +339,10 @@ id = "sigma-harfanglab-aggregation"
 check = "pysigma_stricter"
 reason = "A Sigma 1 aggregation other than `count()` (`| max(x) > 5`) is a warning under the harfanglab dialect (sigma_aggregation), whose support HarfangLab does not document; pySigma 2 refuses the pipe syntax in a condition (SigmaConditionError). `count()`, which HarfangLab's tenant refuses, is an error there too (#4196), as is every aggregation under the standard dialect."
 paths = ["crates/testdata/conformance/sigma/invalid/sigma_aggregation.harfanglab.warning.sigma"]
+
+[[sigma]]
+id = "sigma-harfanglab-modifier-outside-list"
+check = "engine_stricter"
+error_codes = ["sigma_modifier_unsupported"]
+reason = "A modifier of the Sigma specification that HarfangLab's closed list leaves out (`neq`) is an error under the harfanglab dialect, because HarfangLab's tenant refuses the rule (#4196); pySigma, which knows no dialect, loads it."
+paths = ["crates/testdata/conformance/sigma/invalid/sigma_modifier_unsupported.harfanglab.sigma"]

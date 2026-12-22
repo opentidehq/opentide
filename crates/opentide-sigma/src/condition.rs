@@ -73,11 +73,13 @@ pub(crate) fn scanned() -> usize {
     SCANNED.get()
 }
 
-/// Whether an aggregation's text (`| count(field) by group > 5`) is a `count`.
-fn is_count(text: &str) -> bool {
-    let body = text.trim_start_matches(|c: char| c == '|' || c.is_whitespace());
-    body.strip_prefix("count")
-        .is_some_and(|rest| rest.trim_start().starts_with('('))
+/// Whether an aggregation is a `count`: the word, read as YAML reads it (`\x63ount` is
+/// `count`), and its parenthesis.
+fn is_count(aggregation: &ast::Aggregation) -> bool {
+    aggregation.l_paren_token().is_some()
+        && aggregation
+            .function()
+            .is_some_and(|function| model::word(function.text()) == "count")
 }
 
 /// The condition checks of a detection rule or a filter.
@@ -92,7 +94,7 @@ pub(crate) fn check(ctx: &Ctx, kind: Document, top: &[Top], doc: &Doc, sink: &mu
             ),
             // A HarfangLab tenant refuses `count()` (#4196); the other aggregations are not
             // documented either way.
-            Dialect::HarfangLab if is_count(&aggregation.syntax().text().to_string()) => (
+            Dialect::HarfangLab if is_count(aggregation) => (
                 Severity::Error,
                 "Sigma 2 removed it, and HarfangLab refuses `count()`",
             ),
@@ -484,33 +486,5 @@ mod tests {
             found(&[&name], &format!("1 of {pattern}")),
             [none(&pattern), unused(&name)]
         );
-    }
-}
-
-#[cfg(test)]
-mod count_tests {
-    use super::is_count;
-
-    /// `count` followed by its parenthesis, with or without the pipe and spaces; nothing else.
-    #[test]
-    fn a_count_is_the_word_and_its_parenthesis() {
-        for text in [
-            "| count() > 5",
-            "|count (x) by y > 1",
-            "count(x)",
-            "  |  count\t()",
-        ] {
-            assert!(is_count(text), "{text}");
-        }
-        for text in [
-            "| counter(x) > 5",
-            "| max(x) > 5",
-            "| count > 5",
-            "| near x",
-            "",
-            "|",
-        ] {
-            assert!(!is_count(text), "{text}");
-        }
     }
 }

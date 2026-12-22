@@ -403,6 +403,16 @@ fn harfanglab_refuses_a_modifier_outside_its_list() {
             "{chain}"
         );
     }
+    let message = crate::findings(&rule("re|i", "x"), Dialect::HarfangLab)
+        .into_iter()
+        .find(|f| f.code == code)
+        .map(|f| f.message);
+    assert_eq!(
+        message.as_deref(),
+        Some(
+            "HarfangLab's Sigma engine does not accept the modifier `i`: the tenant refuses the rule"
+        )
+    );
     for (chain, value) in [
         ("contains", "x"),
         ("re", "x"),
@@ -434,6 +444,13 @@ fn harfanglab_refuses_count_and_warns_on_other_aggregations() {
         ("selection | count() > 5", Severity::Error),
         ("selection | count(Image) by User > 5", Severity::Error),
         ("selection |count ( Image ) > 5", Severity::Error),
+        // YAML reads a quoted condition before the grammar does: a line break, an escape.
+        ("\"selection |\n    count() > 5\"", Severity::Error),
+        ("\"selection | \\x63ount() > 5\"", Severity::Error),
+        ("'selection | count() > 5'", Severity::Error),
+        (">-\n    selection | count() > 5", Severity::Error),
+        // The word without its parenthesis is not `count()`.
+        ("selection | count > 5", Severity::Warning),
         ("selection | max(Size) > 5", Severity::Warning),
         ("selection | sum(Size) by User > 5", Severity::Warning),
         ("selection | min(Size) > 5", Severity::Warning),
@@ -450,6 +467,24 @@ fn harfanglab_refuses_count_and_warns_on_other_aggregations() {
             "{condition}"
         );
     }
+    let message = |condition: &str| {
+        crate::findings(&rule(condition), Dialect::HarfangLab)
+            .into_iter()
+            .find(|f| f.code == code)
+            .map(|f| f.message)
+    };
+    assert_eq!(
+        message("selection | count() > 5").as_deref(),
+        Some(
+            "an aggregation after a condition is Sigma 1 syntax: Sigma 2 removed it, and HarfangLab refuses `count()`"
+        )
+    );
+    assert_eq!(
+        message("selection | max(Size) > 5").as_deref(),
+        Some(
+            "an aggregation after a condition is Sigma 1 syntax: Sigma 2 removed it, and HarfangLab does not publish its support"
+        )
+    );
 }
 
 /// A tag with no namespace is an error pySigma refuses, and a warning under HarfangLab, whose
