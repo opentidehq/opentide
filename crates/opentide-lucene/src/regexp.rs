@@ -3691,8 +3691,8 @@ fn intersection(a1: &Automaton, a2: &Automaton, work: &mut u64) -> Built {
                             r
                         }
                     };
-                    let lo = if min1 > min2 { min1 } else { min2 };
-                    let hi = if max1 < max2 { max1 } else { max2 };
+                    let lo = std::cmp::max(min1, min2);
+                    let hi = std::cmp::min(max1, max2);
                     c.add(s, r, lo, hi, work);
                 }
                 n += 1;

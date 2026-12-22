@@ -472,7 +472,7 @@ fn epoch_ms(text: &str) -> Option<i128> {
             opentide_spec::lemma_decimal_push(b@.take(i as int), b@[i as int]);
         }
         let digit = i128::from(b[i] - b'0');
-        value = if value > EPOCH_MS_CAP / 10 || value * 10 + digit > EPOCH_MS_CAP {
+        value = if value >= EPOCH_MS_CAP / 10 {
             EPOCH_MS_CAP
         } else {
             value * 10 + digit

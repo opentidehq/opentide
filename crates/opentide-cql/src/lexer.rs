@@ -1481,9 +1481,11 @@ fn regex_body_end(s: &str, i: usize, memo: &mut Memo) -> Option<usize> {
             if j + 1 < len {
                 proof_with! { Tracked(reads) }
                 add_reads(1);
-            }
-            if j + 1 < len && bytes[j + 1] != b'\r' && bytes[j + 1] != b'\n' {
-                j += 2;
+                if bytes[j + 1] != b'\r' && bytes[j + 1] != b'\n' {
+                    j += 2;
+                } else {
+                    stopped = true;
+                }
             } else {
                 stopped = true;
             }
@@ -1748,7 +1750,8 @@ fn index_tail(s: &str, from: usize) -> usize {
             ),
         decreases len - i,
     ))]
-    while i < len {
+    loop {
+        // 0 at the end of the source, which is no `[`.
         proof_with! { Tracked(reads) }
         let call_1 = byte_at(s, i);
         if call_1 != b'[' {
@@ -5384,5 +5387,21 @@ mod tests {
         let texts: Vec<_> = tokens.iter().map(|(_, t)| *t).collect();
         assert_eq!(texts, ["a", "=", "b", "|", "count", "(", "x", ")"]);
         assert_eq!(tokens[4].0, K::FUNCTION_NAME_TOKEN);
+    }
+
+    /// Only `and`, `or` and `not` before a `(` are no function's name: a word
+    /// that shares some of their letters is one.
+    #[test]
+    fn only_the_keywords_before_a_parenthesis_are_no_function() {
+        for name in [
+            "now", "nit", "cot", "cut", "ant", "add", "end", "any", "on", "ar", "nots",
+        ] {
+            let call = format!("{name}(x)");
+            assert_eq!(kinds(&call)[0], (K::FUNCTION_NAME_TOKEN, name), "{call}");
+        }
+        for keyword in ["and", "or", "not"] {
+            let group = format!("{keyword}(x)");
+            assert_ne!(kinds(&group)[0].0, K::FUNCTION_NAME_TOKEN, "{group}");
+        }
     }
 }
