@@ -439,8 +439,11 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   `cap_lints` turns the lint that would stop it (`long_running_const_eval`) into a warning. Run
   50943077015's shard 7 died of `replace += with *= in SyntaxKind::set` twice, the second time on a
   re-run. Capped, the build fails and the mutant is **unviable**. A loop that
-  allocates nothing never meets the cap, so a mutant's build also has ten minutes
-  (`--build-timeout 600`, a timeout in the report). The time limit alone would not do:
+  allocates little never meets the cap, so a mutant's build also has ten minutes
+  (`--build-timeout 600`; it counts as a timeout, so as detected). The largest ordinary rustc,
+  `opentide-cli`'s unit tests, takes about 4.5 GiB; one that outgrows the cap fails the baseline's
+  build (`cargo mutants exited 4`), so raise the cap then. The weekly replay
+  (`engine-fuzz-weekly.yml`) has the same two limits. The time limit alone would not do:
   `opentide-cli`'s ordinary rebuilds take up to 206 s, longer than the runner lasted. The shard also prints every outcome (`--caught --unviable`: a lost shard's log names
   what it tested, and the mutant after the last line was the one in flight), a memory and disk
   line every five minutes, and the free space before and after the same clean-up of the image

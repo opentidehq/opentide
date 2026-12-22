@@ -136,6 +136,7 @@ jobs:
       NEXTEST_TEST_THREADS: "8"
       MUTANTS_MINUTES: "100"
       MUTANTS_TEST_AS_MB: "2048"
+      MUTANTS_RUSTC_AS_MB: "6144"
       SHARD: ${{ matrix.shard }}
       # The corpus the replay reads besides the seeds: set only when there is one.
       OPENTIDE_FUZZ_CORPUS: ${{ needs.plan.outputs.corpus-run != '' && format('{0}/fuzz-carried', github.workspace) || '' }}
@@ -203,10 +204,13 @@ jobs:
             > "${RUNNER_TEMP}/replay-scope.txt"
           mapfile -t scope < "${RUNNER_TEMP}/replay-scope.txt"
           # Without the step's output and summary files, as the nightly's shards
-          # (a line a test appends there fails the step; #2584).
+          # (a line a test appends there fails the step; #2584). Each rustc is capped and
+          # each mutant's build limited as there too (a `const fn` that loops in the compiler).
           env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY \
+            "RUSTC_WRAPPER=${PWD}/scripts/ci/mutants-rustc-wrapper.sh" \
             timeout --signal=INT --kill-after=10m "${MUTANTS_MINUTES}m" \
             cargo mutants --in-place "${scope[@]}" --baseline skip --shuffle --timeout 900 \
+              --build-timeout 600 --jobserver false \
               --caught --unviable --cargo-test-arg=--profile=mutants \
               --output replay-shard -- --test replay -E "${REPLAY_FILTER}" || status=$?
           echo "${status}" > replay-shard/status

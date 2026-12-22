@@ -7,7 +7,12 @@
 # then grows until the runner is killed and the shard's outcomes are lost (run 50943077015,
 # shard 7, twice). Under the cap its allocation fails, the build fails, and the mutant is
 # unviable. MUTANTS_RUSTC_AS_MB is the cap in MiB; unset, rustc runs uncapped.
+# A test that compiles has the tests' cap already (mutants-test-wrapper.sh), a hard limit that no
+# process may raise: a lower one stays.
 if [ -n "${MUTANTS_RUSTC_AS_MB:-}" ]; then
-  exec prlimit --as="$((MUTANTS_RUSTC_AS_MB * 1024 * 1024))" -- "$@"
+  hard="$(ulimit -H -v)"
+  if [ "${hard}" = unlimited ] || [ "${hard}" -gt "$((MUTANTS_RUSTC_AS_MB * 1024))" ]; then
+    exec prlimit --as="$((MUTANTS_RUSTC_AS_MB * 1024 * 1024))" -- "$@"
+  fi
 fi
 exec "$@"

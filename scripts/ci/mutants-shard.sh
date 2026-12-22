@@ -74,13 +74,14 @@ fi
 # Every rustc runs under an address-space cap (MUTANTS_RUSTC_AS_MB), as every test does
 # (MUTANTS_TEST_AS_MB): a mutated `const fn` can loop in the compiler and take the runner's memory.
 # One that loops without allocating would hold the shard until the box ends: a mutant's build has
-# ten minutes (the slowest ordinary rebuild took 206 s; the baseline's build has no limit).
+# ten minutes (the slowest ordinary rebuild took 206 s; the baseline's build has no limit). No jobserver:
+# one mutant runs at a time, and a build killed at its limit would keep the shared one's tokens.
 mutants() {
   env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STATE \
     "RUSTC_WRAPPER=${PWD}/scripts/ci/mutants-rustc-wrapper.sh" \
     timeout --signal=INT --kill-after=10m "$1" \
     "${runner[@]}" --in-place --in-diff mutants-plan/mutants.diff \
-      "${scope[@]}" ${proved[@]+"${proved[@]}"} --shuffle --timeout-multiplier 3 --build-timeout 600 \
+      "${scope[@]}" ${proved[@]+"${proved[@]}"} --shuffle --timeout-multiplier 3 --build-timeout 600 --jobserver false \
       --caught --unviable --cargo-test-arg=--profile=mutants \
       --output mutants-shard
 }

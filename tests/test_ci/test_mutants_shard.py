@@ -140,8 +140,8 @@ def test_every_rustc_runs_under_the_memory_cap(sandbox: dict[str, Path]) -> None
     _, files = run_shard(sandbox, 0)
     seen = files["seen"].read_text(encoding="utf-8")
     assert f"RUSTC_WRAPPER={sandbox['work']}/scripts/ci/mutants-rustc-wrapper.sh" in seen
-    # A loop that allocates nothing never meets the cap: the build has a time limit too.
-    assert "--build-timeout 600" in seen
+    # A loop that allocates little never meets the cap: the build has a time limit too.
+    assert "--build-timeout 600" in seen and "--jobserver false" in seen
 
 
 def run_rustc(tmp_path: Path, source: str, cap: str | None) -> subprocess.CompletedProcess[str]:
@@ -154,6 +154,9 @@ def run_rustc(tmp_path: Path, source: str, cap: str | None) -> subprocess.Comple
     args = ["--crate-type=lib", "--emit=metadata", "--cap-lints=warn", "--out-dir", str(tmp_path)]
     return subprocess.run(
         [str(RUSTC_WRAPPER), "rustc", *args, str(file)],
+        # Outside the checkout: its rust-toolchain.toml names a toolchain that the job of these
+        # tests does not install; the runner's default one is there.
+        cwd=tmp_path,
         env=env,
         capture_output=True,
         text=True,
@@ -162,12 +165,19 @@ def run_rustc(tmp_path: Path, source: str, cap: str | None) -> subprocess.Comple
     )
 
 
-@pytest.mark.skipif(
-    shutil.which("rustc") is None or shutil.which("prlimit") is None, reason="needs rustc, prlimit"
-)
+def rustc_runs(cwd: Path) -> bool:
+    """Whether `rustc` is there and has its toolchain (rustup's proxy alone is not enough)."""
+    if shutil.which("rustc") is None or shutil.which("prlimit") is None:
+        return False
+    probe = subprocess.run(["rustc", "-vV"], cwd=cwd, capture_output=True, check=False, timeout=60)
+    return probe.returncode == 0
+
+
 def test_a_const_fn_that_never_ends_fails_its_build_under_the_cap(tmp_path: Path) -> None:
     """Run 50943077015, shard 7: rustc evaluated a mutated loop until the runner died. The
     borrows are what grows: rustc keeps a record of every place a constant borrowed."""
+    if not rustc_runs(tmp_path):
+        pytest.skip("needs prlimit and a rustc with its toolchain")
     loop = (
         "const fn len(kinds: &[u8]) -> usize { kinds.len() }\n"
         "const fn n() -> usize {\n"
@@ -177,11 +187,27 @@ def test_a_const_fn_that_never_ends_fails_its_build_under_the_cap(tmp_path: Path
         "}\n"
         "pub const N: usize = n();\n"
     )
-    for cap in ("512", None):
+    for cap in ("1024", None):
         done = run_rustc(tmp_path, loop.replace("STEP", "+="), cap)
         assert done.returncode == 0, done.stderr
-    done = run_rustc(tmp_path, loop.replace("STEP", "*="), "512")
+    done = run_rustc(tmp_path, loop.replace("STEP", "*="), "1024")
     assert done.returncode != 0 and "memory allocation" in done.stderr, done.stderr
+
+
+@pytest.mark.skipif(shutil.which("prlimit") is None, reason="needs prlimit")
+def test_the_wrapper_keeps_a_lower_cap(tmp_path: Path) -> None:
+    """A test under its own cap that starts rustc: raising a hard limit is refused."""
+    limit = ["prlimit", f"--as={512 * 1024 * 1024}", "--", str(RUSTC_WRAPPER)]
+    for cap, expected in (("1024", 512 * 1024), ("256", 256 * 1024)):
+        done = subprocess.run(
+            [*limit, "sh", "-c", "ulimit -H -v"],
+            env={**os.environ, "MUTANTS_RUSTC_AS_MB": cap},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        assert done.stdout.strip() == str(expected), done.stderr
 
 
 def test_a_baseline_that_fails_once_and_passes_is_a_warning_naming_the_test(
@@ -252,6 +278,7 @@ FAKE_MUTANTS = """#!/bin/sh
 {
   echo "CARGO=${CARGO-unset}"
   echo "REAL=${OPENTIDE_REAL_CARGO-unset}"
+  echo "RUSTC_WRAPPER=${RUSTC_WRAPPER-unset}"
   echo "ARGS=$*"
 } > "$FAKE_SEEN"
 mkdir -p mutants-shard/mutants.out/log
@@ -288,6 +315,7 @@ def test_the_spec_gap_night_mutates_only_the_proved_functions_under_the_proof_wr
     seen = files["seen"].read_text(encoding="utf-8")
     assert f"CARGO={work}/scripts/ci/mutants-spec-cargo.sh" in seen
     assert f"REAL={sandbox['bin']}/cargo" in seen
+    assert f"RUSTC_WRAPPER={work}/scripts/ci/mutants-rustc-wrapper.sh" in seen
     assert seen.count("ARGS=mutants --in-place") == 1
     assert "--re " in seen and "--exclude-re" not in seen
     assert "one" in seen.split("--re ", 1)[1] and "plain" not in seen

@@ -20,7 +20,7 @@ skill is the working loop.
 | Outcome | Meaning | Counts as |
 |---|---|---|
 | **caught** | a test failed with the mutant | detected |
-| **timeout** | the tests ran past the time limit (a loop that no longer ends) | detected |
+| **timeout** | the tests, or the build (ten minutes in the nightly), ran past the time limit (a loop that no longer ends) | detected |
 | **missed** | the build passed and every test passed: a **survivor** | not detected |
 | **unviable** | the mutant does not build | not counted |
 
