@@ -578,3 +578,88 @@ fn the_advisory_is_part_of_every_platform_block_advisory() {
     assert_eq!(found[0].code, "harfanglab_block_not_stable");
     assert_eq!(super::ADVISORY_CODES, ["harfanglab_block_not_stable"]);
 }
+
+/// A rule named `name` whose HarfangLab block has the keys `keys` (each `{}`, or null).
+fn named_rule(name: &str, keys: &str) -> crate::node::Document {
+    crate::node::load(&format!(
+        "name: {name}\nconfigurations:\n  harfanglab:\n    enabled: true\n{keys}"
+    ))
+    .unwrap()
+}
+
+/// [`super::NameTable`] over `rules` (UUID, document), each rule's duplicate as
+/// `(uuid, kind, earlier)`.
+fn name_duplicates(
+    rules: &[(&str, &crate::node::Document)],
+) -> Vec<(String, &'static str, String)> {
+    let table = super::NameTable::new(
+        rules
+            .iter()
+            .map(|(uuid, document)| (*uuid, document.root_node().unwrap())),
+    );
+    rules
+        .iter()
+        .filter_map(|(uuid, _)| {
+            let found = table.duplicate(uuid)?;
+            Some(((*uuid).to_owned(), found.kind.key(), found.earlier.clone()))
+        })
+        .collect()
+}
+
+#[test]
+fn a_later_rule_of_the_same_kind_and_name_is_the_duplicate() {
+    let sigma = "    sigma: {}\n";
+    let yara = "    yara: {}\n";
+    let (a, b, c) = (
+        named_rule("Shell", sigma),
+        named_rule("Shell", sigma),
+        named_rule("Shell", sigma),
+    );
+    assert_eq!(
+        name_duplicates(&[("a", &a), ("b", &b), ("c", &c)]),
+        [
+            ("b".to_owned(), "sigma", "a".to_owned()),
+            ("c".to_owned(), "sigma", "a".to_owned()),
+        ]
+    );
+    let (y1, y2) = (named_rule("Shell", yara), named_rule("Shell", yara));
+    assert_eq!(
+        name_duplicates(&[("a", &a), ("y1", &y1), ("y2", &y2)]),
+        [("y2".to_owned(), "yara", "y1".to_owned())]
+    );
+}
+
+#[test]
+fn another_kind_another_case_or_a_blank_is_another_name() {
+    let sigma = "    sigma: {}\n";
+    let rules = [
+        named_rule("Shell", sigma),
+        named_rule("Shell", "    yara: {}\n"),
+        named_rule("shell", sigma),
+        named_rule("'Shell '", sigma),
+        named_rule("Shell", "    sigma: null\n"),
+    ];
+    let pairs: Vec<(&str, &crate::node::Document)> =
+        ["a", "b", "c", "d", "e"].into_iter().zip(&rules).collect();
+    assert!(name_duplicates(&pairs).is_empty());
+}
+
+#[test]
+fn one_rule_seen_twice_is_not_its_own_duplicate() {
+    let a = named_rule("Shell", "    sigma: {}\n");
+    assert!(name_duplicates(&[("a", &a), ("a", &a)]).is_empty());
+}
+
+#[test]
+fn the_message_names_the_kind_the_name_and_the_earlier_file() {
+    let found = super::NameDuplicate {
+        name: "Shell".to_owned(),
+        kind: super::Kind::Yara,
+        earlier: "a".to_owned(),
+    };
+    assert_eq!(
+        found.message("rules/a.yaml"),
+        "HarfangLab: the yara rule name \"Shell\" is already the name of rules/a.yaml's yara rule; \
+         the tenant keeps both and nothing tells them apart"
+    );
+}
