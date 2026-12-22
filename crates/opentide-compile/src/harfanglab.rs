@@ -654,6 +654,35 @@ pub fn deploy_body(compiled: &Compiled) -> Json {
 
 #[cfg(test)]
 mod tests {
+    /// The schema's `harfanglab_block_not_stable` advisory reads `action` and `maturity` with
+    /// its own predicates (the schema crate cannot see this one); they agree with what deploy
+    /// sends, on every word of the vocabularies and on words outside them (#4215).
+    #[test]
+    fn the_advisory_agrees_with_the_global_state_and_hl_status_deploy_sends() {
+        use opentide_schema::objects::platform::harfanglab::{deploys_blocking, deploys_stable};
+        for action in [
+            "Alert",
+            "Alert & Block",
+            "Alert, Block & Quarantine",
+            "alert & block",
+            "Block",
+            "",
+        ] {
+            assert_eq!(
+                deploys_blocking(action),
+                matches!(global_state(action), "block" | "quarantine"),
+                "{action:?}"
+            );
+        }
+        for maturity in ["Stable", "Testing", "Experimental", "stable", "Retired", ""] {
+            assert_eq!(
+                deploys_stable(maturity),
+                hl_status(maturity) == "stable",
+                "{maturity:?}"
+            );
+        }
+    }
+
     use super::*;
 
     /// The YARA file body of `rule`, its block read by the model.

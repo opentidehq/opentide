@@ -343,7 +343,7 @@ fn a_blocking_rule_that_is_not_stable_warns_without_failing_validate() {
     let message = |action: &str, maturity: &str, default: &str| {
         format!(
             "HarfangLab blocks or quarantines only with a stable rule: this rule's action is \
-             \"{action}\" and its maturity is \"{maturity}\"{default}, so the agent only alerts. \
+             \"{action}\" and its maturity is \"{maturity}\"{default}, so, while it is not stable, the agent only alerts. \
              Set maturity: Stable, or action: Alert."
         )
     };

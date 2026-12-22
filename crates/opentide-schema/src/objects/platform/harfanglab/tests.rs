@@ -117,7 +117,7 @@ fn block_advisories_of(block: &serde_json::Value) -> Vec<crate::objects::platfor
 fn not_stable_message(action: &str, maturity: &str, default: &str) -> String {
     format!(
         "HarfangLab blocks or quarantines only with a stable rule: this rule's action is \
-         \"{action}\" and its maturity is \"{maturity}\"{default}, so the agent only alerts. \
+         \"{action}\" and its maturity is \"{maturity}\"{default}, so, while it is not stable, the agent only alerts. \
          Set maturity: Stable, or action: Alert."
     )
 }

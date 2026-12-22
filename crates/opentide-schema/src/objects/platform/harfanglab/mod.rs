@@ -28,7 +28,7 @@ use crate::from_node::Context;
 use crate::objects::checks::Violation;
 use crate::objects::platform::platform_block;
 use crate::pins::Pins;
-use crate::tree::{Node, Value};
+use crate::tree::Node;
 
 /// Sigma logsource (`HarfangLabSigmaLogSource`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
@@ -311,7 +311,6 @@ pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
     let Some(block) = rule
         .get("configurations")
         .and_then(|configurations| configurations.get("harfanglab"))
-        .filter(|block| matches!(block.value(), Value::Map(_)))
     else {
         return Vec::new();
     };
@@ -340,7 +339,7 @@ pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
             .to_vec(),
         message: format!(
             "HarfangLab blocks or quarantines only with a stable rule: this rule's action is {} \
-             and its maturity is {}{default}, so the agent only alerts. Set maturity: Stable, or \
+             and its maturity is {}{default}, so, while it is not stable, the agent only alerts. Set maturity: Stable, or \
              action: Alert.",
             crate::vocab::quote(action),
             crate::vocab::quote(maturity),
