@@ -12539,15 +12539,17 @@ fn sysdig_a_renamed_tuning_is_created_once_across_pull_request_reruns() {
     renamed_tuning_reruns(false);
 }
 
-/// The same, then the production run after the merge.
+/// The same, then the push that merges pull request 41: the forge says it
+/// merged, so the run folds the record into the shard, rule 42 not
+/// `displaced`, and finishes the replacement, retiring 42 once. No second
+/// `POST`.
 #[test]
-#[ignore = "needs the production fold (#4314) and its replaces case"]
 fn sysdig_a_renamed_tuning_is_created_once_across_pull_request_reruns_and_production() {
     renamed_tuning_reruns(true);
 }
 
 /// A pull request's run of a renamed tuning and its rerun, then, when
-/// *production*, the production run.
+/// *production*, the production run of the merge.
 fn renamed_tuning_reruns(production: bool) {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let stand = SysdigPolicies::new("Old base", &[]);
@@ -12619,23 +12621,96 @@ fn renamed_tuning_reruns(production: bool) {
         }
         assert_eq!(shard_of(ws.path(), uuid), committed);
     }
-    if !production {
-        return;
+    if production {
+        finish_the_merged_rename(&rt, &server, &stand, ws.path(), uuid, args);
     }
+}
 
-    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+/// The push that merges [`renamed_tuning_reruns`]' pull request, which folds
+/// the record and finishes the replacement of rule 42 by rule 43.
+fn finish_the_merged_rename(
+    rt: &tokio::runtime::Runtime,
+    server: &wiremock::MockServer,
+    stand: &SysdigPolicies,
+    ws: &Path,
+    uuid: &str,
+    args: Args,
+) {
+    use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
+    use opentide_cli::redact::Redactor;
+
+    // The push of the merge: it folds, then deploys.
+    let forge = tempfile::tempdir().unwrap();
+    let states = forge.path().join("states.json");
+    std::fs::write(&states, r#"{"github": {"41": "merged"}}"#).unwrap();
+    let env = Env::from_pairs([
+        ("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned()),
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+    ]);
     let args = Args {
         strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        change_states: Some(states.to_str().unwrap().to_owned()),
         ..args
     };
-    let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    let captured = Buffer::default();
+    let sink: Sink = Arc::new(Mutex::new(captured.clone()));
+    let layer = LogLayer::new(
+        Config {
+            // `inflight_folded` is an info line.
+            debug: true,
+            quiet: false,
+            json_lines: true,
+        },
+        sink,
+        Redactor::new(Vec::new(), Vec::new()),
+        || "12:00:00".to_owned(),
+    );
+    let (sent, err) = tracing::subscriber::with_default(subscriber(layer), || {
+        deploy_with(ws, &args, &env, &opentide_connectors::builtin(), 0)
+    });
     assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
-    assert_eq!(posts(), 1);
+    // The fold moved the record's binding into the shard, displacing nothing.
+    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let folded: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("inflight_folded"))
+        .collect();
+    assert_eq!(folded.len(), 1, "{log}");
+    assert!(folded[0].contains("moved"), "{log}");
+    assert!(!log.contains("inflight_displaced"), "{log}");
+    assert!(!log.contains("inflight_duplicate"), "{log}");
+    // The replacement is finished: the row reads `update`, not `recreated`,
+    // and rule 42 is retired.
+    assert_eq!(actions(&sent), ["update"], "{err}");
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    assert_eq!(
+        results[0].get("reason").and_then(Json::as_str),
+        None,
+        "{err}"
+    );
     assert_eq!(stand.names(), [("43".to_owned(), "New base".to_owned())]);
-    let shard = shard_of(ws.path(), uuid);
+    let requests = rt.block_on(server.received_requests()).unwrap();
+    let sent_as = |method: &str| -> Vec<String> {
+        requests
+            .iter()
+            .filter(|request| request.method.as_str() == method)
+            .map(|request| request.url.path().to_owned())
+            .collect()
+    };
+    // Over all three runs: one `POST`, and one `DELETE`, rule 42's.
+    assert_eq!(sent_as("POST").len(), 1);
+    let deletes = sent_as("DELETE");
+    assert_eq!(deletes.len(), 1, "{deletes:?}");
+    assert!(deletes[0].ends_with("/42"), "{deletes:?}");
+    let shard = shard_of(ws, uuid);
     assert!(shard.contains("\"id\": \"43\""), "{shard}");
     assert!(!shard.contains("replaces"), "{shard}");
-    assert_eq!(record_of(ws.path(), uuid), "");
+    assert!(!shard.contains("displaced"), "{shard}");
+    // The record held only the binding: it is gone, with no `displaced`.
+    assert_eq!(record_of(ws, uuid), "");
 }
 
 /// #3509: a real run reads the rule as the tenant is sent it, its
