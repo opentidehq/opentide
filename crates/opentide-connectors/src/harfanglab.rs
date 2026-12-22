@@ -574,25 +574,28 @@ impl<'a> Client<'a> {
             .await
     }
 
-    /// What the setup check finds of the token's access to the endpoint of *kind* (#4217):
-    /// for the YARA files, a read first, refused (`401`, `403`) as the warning
-    /// `harfanglab_yara_unreadable`; then the `OPTIONS` answer ([`write_confirmed`]). A server
-    /// error (`5xx`) or a refused token (`401`) on `OPTIONS` fails the check; any other answer
-    /// without a `POST` action is the warning `harfanglab_write_unconfirmed`, worded by what
-    /// the tenant answered.
-    async fn access(&self, kind: Kind) -> Result<Option<SetupFinding>, ConnectorError> {
-        if kind == Kind::Yara {
-            let read = self.read_one(kind).await?;
-            if matches!(read.status, 401 | 403) {
-                return Ok(Some(yara_unreadable(read.status)));
-            }
-            probe_verdict(
-                PLATFORM,
-                &self.cx.tenant.label.tenant,
-                "reading the YARA files",
-                read.status,
-            )?;
+    /// Whether the token may read the YARA files (#4217): a read of one, refused (`401`,
+    /// `403`) as the warning `harfanglab_yara_unreadable`. Any other status that is not `2xx`
+    /// fails the check.
+    async fn yara_access(&self) -> Result<Option<SetupFinding>, ConnectorError> {
+        let read = self.read_one(Kind::Yara).await?;
+        if matches!(read.status, 401 | 403) {
+            return Ok(Some(yara_unreadable(read.status)));
         }
+        probe_verdict(
+            PLATFORM,
+            &self.cx.tenant.label.tenant,
+            "reading the YARA files",
+            read.status,
+        )?;
+        Ok(None)
+    }
+
+    /// What the `OPTIONS` answer of the endpoint of *kind* says of the token's permission to
+    /// write there (#4217, [`write_confirmed`]). A server error (`5xx`) or a refused token
+    /// (`401`) fails the check; any other answer without a `POST` action is the warning
+    /// `harfanglab_write_unconfirmed`, worded by what the tenant answered.
+    async fn write_access(&self, kind: Kind) -> Result<Option<SetupFinding>, ConnectorError> {
         let answer = self.options(kind).await?;
         if answer.status == 401 || answer.status >= 500 {
             return Err(self.http_error(
@@ -945,9 +948,10 @@ impl Prober for HarfangLab {
         })
     }
 
-    /// The token's access to each kind's endpoint: a read of the YARA
-    /// files (`.../YaraFile/?limit=1`) and an `OPTIONS` read of both endpoints, never a write,
-    /// so the check changes nothing on the tenant.
+    /// The token's access to each kind's endpoint: a read of the YARA files
+    /// (`.../YaraFile/?limit=1`) first, then an `OPTIONS` read of the Sigma rules' endpoint and,
+    /// unless the YARA read was refused, of the YARA files' endpoint. Nothing is written, so the
+    /// check changes nothing on the tenant.
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -955,15 +959,18 @@ impl Prober for HarfangLab {
     ) -> BoxFuture<'a, Result<Option<Vec<SetupFinding>>, crate::connector::DeployError>> {
         Box::pin(async move {
             let client = Client::new(cx);
-            let mut found = Vec::new();
-            for kind in [Kind::Sigma, Kind::Yara] {
-                if let Some(finding) = client
-                    .access(kind)
-                    .await
-                    .map_err(crate::connector::DeployError::from)?
-                {
-                    found.push(finding);
-                }
+            let fail = crate::connector::DeployError::from;
+            // The read comes first, so its failure never drops a warning already found.
+            let unreadable = client.yara_access().await.map_err(fail)?;
+            let mut found: Vec<SetupFinding> = client
+                .write_access(Kind::Sigma)
+                .await
+                .map_err(fail)?
+                .into_iter()
+                .collect();
+            match unreadable {
+                Some(finding) => found.push(finding),
+                None => found.extend(client.write_access(Kind::Yara).await.map_err(fail)?),
             }
             Ok(Some(found))
         })

@@ -1265,8 +1265,8 @@ fn a_harfanglab_token_is_checked_on_both_kinds_and_for_writes() {
         wire.seen(),
         [
             "GET harfanglab.stand-in.invalid/api/data/threat_intelligence/SigmaRule/",
-            "OPTIONS harfanglab.stand-in.invalid/api/data/threat_intelligence/SigmaRule/",
             "GET harfanglab.stand-in.invalid/api/data/threat_intelligence/YaraFile/",
+            "OPTIONS harfanglab.stand-in.invalid/api/data/threat_intelligence/SigmaRule/",
             "OPTIONS harfanglab.stand-in.invalid/api/data/threat_intelligence/YaraFile/",
         ],
         "the Sigma read (connectivity), then each kind's reads; nothing written"

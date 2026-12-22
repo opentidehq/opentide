@@ -278,7 +278,7 @@ async fn harfanglab_write_permission_is_read_from_the_options_answer() {
 async fn harfanglab_options_answering_a_server_error_or_401_fails_the_check() {
     for (status, code) in [(500, "tenant_refused"), (401, "authentication_failed")] {
         let server = MockServer::start().await;
-        read(&server, YARA_FILES, 200, 0).await;
+        read(&server, YARA_FILES, 200, 1).await;
         Mock::given(method("OPTIONS"))
             .and(path(SIGMA_RULES))
             .respond_with(ResponseTemplate::new(status).set_body_string("{}"))
@@ -321,12 +321,59 @@ async fn harfanglab_unreadable_yara_files_are_a_warning() {
             )]
         );
     }
+    // The read is sent first: refused, the Sigma rules' warning is kept beside it.
     let server = MockServer::start().await;
-    options(&server, SIGMA_RULES, 200, WRITABLE).await;
-    read(&server, YARA_FILES, 404, 1).await;
-    let failed = audited(&server.uri()).await.unwrap_err();
-    assert!(failed.starts_with("tenant_refused: "), "{failed}");
-    assert!(failed.contains("reading the YARA files"), "{failed}");
+    options(&server, SIGMA_RULES, 405, "").await;
+    read(&server, YARA_FILES, 403, 1).await;
+    let found = audit_at(&server.uri()).await;
+    assert_eq!(
+        found
+            .iter()
+            .map(|(code, _, _)| code.as_str())
+            .collect::<Vec<_>>(),
+        ["harfanglab_write_unconfirmed", "harfanglab_yara_unreadable"]
+    );
+    let seen = server.received_requests().await.unwrap();
+    assert_eq!(
+        seen.iter()
+            .map(|request| format!("{} {}", request.method, request.url.path()))
+            .collect::<Vec<_>>(),
+        [
+            format!("GET {YARA_FILES}"),
+            format!("OPTIONS {SIGMA_RULES}")
+        ]
+    );
+    for status in [404, 429] {
+        let server = MockServer::start().await;
+        // A `429` is sent again by the transport: no count is expected.
+        Mock::given(method("GET"))
+            .and(path(YARA_FILES))
+            .respond_with(ResponseTemplate::new(status).set_body_string("{}"))
+            .mount(&server)
+            .await;
+        let failed = audited(&server.uri()).await.unwrap_err();
+        assert!(failed.starts_with("tenant_refused: "), "{status}: {failed}");
+        assert!(failed.contains("reading the YARA files"), "{failed}");
+    }
+}
+
+/// #4217: a `429` on `OPTIONS`, once the transport's retries are spent, is the warning, worded
+/// by the status, never a failure.
+#[tokio::test]
+async fn harfanglab_options_answering_429_is_a_warning() {
+    let server = MockServer::start().await;
+    read(&server, YARA_FILES, 200, 1).await;
+    // The transport sends a `429` again: no count is expected.
+    Mock::given(method("OPTIONS"))
+        .and(path(SIGMA_RULES))
+        .respond_with(ResponseTemplate::new(429))
+        .mount(&server)
+        .await;
+    options(&server, YARA_FILES, 200, WRITABLE).await;
+    assert_eq!(
+        audit_at(&server.uri()).await,
+        [unconfirmed("Sigma rules", "OPTIONS answered HTTP 429")]
+    );
 }
 
 #[tokio::test]
