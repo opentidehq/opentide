@@ -616,6 +616,12 @@ fn class(
         decreases n - k,
     ))]
     while k < n && (first || chars[k] != ']') {
+        proof! {
+            // A `\` that ends the text escapes nothing: past it is the end.
+            if k + 1 == n {
+                assert(class_after(chars@, k + 2, false) == n);
+            }
+        }
         first = false;
         proof_decl! { let ghost before = work@; }
         proof! { *work = Ghost(work@ + 4); }
