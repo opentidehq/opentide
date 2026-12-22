@@ -104,7 +104,7 @@ fn rules() -> Vec<(&'static str, String)> {
     let plain = "        - name: s\n          field: Image\n          value: x.exe\n";
     let high = "response:\n  alert_severity: High\n";
     let desc = "description: A rule.\n";
-    vec![
+    let mut rules = vec![
         ("minimal", rule("", desc, &sigma(plain, "s", ""))),
         (
             "full",
@@ -187,6 +187,34 @@ fn rules() -> Vec<(&'static str, String)> {
                     "        - name: s\n          field: Image\n          value: a\n        - name: s\n          field: Image\n          value: b\n",
                     "s",
                     "",
+                ),
+            ),
+        ),
+    ];
+    rules.extend(logsource_rules(plain, desc));
+    rules
+}
+
+/// The rules whose log source takes a `service` (harfanglab-1.0 1.13, #4205).
+fn logsource_rules(plain: &str, desc: &str) -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "a service without a category",
+            rule(
+                "",
+                desc,
+                &format!(
+                    "    sigma:\n      logsource:\n        product: windows\n        service: security\n      selections:\n{plain}      condition: s\n"
+                ),
+            ),
+        ),
+        (
+            "a category and a service",
+            rule(
+                "",
+                desc,
+                &format!(
+                    "    sigma:\n      logsource:\n        service: 'a: b'\n        category: process_creation\n        product: windows\n      selections:\n{plain}      condition: s\n"
                 ),
             ),
         ),
@@ -608,4 +636,29 @@ fn analysed_or_none(text: &str) -> Option<String> {
         .into_iter()
         .find(|query| query.language == LanguageId::Sigma)
         .map(|query| query.inner)
+}
+
+/// Deploy writes `logsource` as `category`, `product`, then `service`, each when set, whatever
+/// order the block writes them in (harfanglab-1.0 1.13, #4205).
+#[test]
+fn a_service_is_written_after_the_product() {
+    let rules = rules();
+    let text = |name: &str| &rules.iter().find(|(n, _)| *n == name).unwrap().1;
+    for (name, lines) in [
+        (
+            "a service without a category",
+            "logsource:\n    product: windows\n    service: security\ndetection:\n",
+        ),
+        (
+            "a category and a service",
+            "logsource:\n    category: process_creation\n    product: windows\n    service: \"a: b\"\ndetection:\n",
+        ),
+        (
+            "minimal",
+            "logsource:\n    category: process_creation\n    product: windows\ndetection:\n",
+        ),
+    ] {
+        let content = deployed(text(name));
+        assert!(content.contains(lines), "{name}:\n{content}");
+    }
 }

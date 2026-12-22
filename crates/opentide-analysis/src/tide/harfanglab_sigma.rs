@@ -15,7 +15,7 @@
 //! | each modifier | `selections[i].modifiers[j]` | written |
 //! | each value, or item of a list | `selections[i].value`, `value[k]` | written |
 //! | the condition | `condition` | written |
-//! | `product`, `category` | `logsource.product`, `logsource.category` | written |
+//! | `category`, `product`, `service`, each when set | `logsource.category`, `logsource.product`, `logsource.service` | written |
 //! | the `falsepositives` items | `false_positives[k]` | written |
 //! | `title`, `id`, `description`, `author`, `tags` | the rule's `name`, `metadata.uuid`, `description`, `metadata.author`, the block's `tags` | synthetic, mapped byte for byte |
 //! | `level` | `response.alert_severity`, as deploy maps it | synthetic, on the field's value |
@@ -461,7 +461,7 @@ impl Assembly<'_> {
     }
 
     /// The whole document.
-    fn document(&mut self, entries: &[Entry], condition: &Piece, logsource: [&Piece; 2]) {
+    fn document(&mut self, entries: &[Entry], condition: &Piece, logsource: [Option<&Piece>; 3]) {
         let block = Ctx {
             host: self.host,
             path: path(&BLOCK),
@@ -502,8 +502,13 @@ impl Assembly<'_> {
             self.sequence(0, "tags", &tags, &block);
         }
         self.generated("logsource:\n", &block);
-        for (key, piece) in [("category", logsource[0]), ("product", logsource[1])] {
-            self.entry(1, key, std::slice::from_ref(piece), &block);
+        for (key, piece) in ["category", "product", "service"]
+            .into_iter()
+            .zip(logsource)
+        {
+            if let Some(piece) = piece {
+                self.entry(1, key, std::slice::from_ref(piece), &block);
+            }
         }
         self.generated("detection:\n", &block);
         let mut seen: Vec<&str> = Vec::new();
@@ -575,15 +580,31 @@ pub(crate) fn assembled_injection(source: &str, keys: &[YamlKey]) -> Option<Inje
     };
     let entries = assembly.entries()?;
     let condition = assembly.scalar(&[BLOCK[0], BLOCK[1], BLOCK[2], "condition"], true)?;
-    let category = assembly.scalar(
-        &[BLOCK[0], BLOCK[1], BLOCK[2], "logsource", "category"],
-        true,
-    )?;
+    // `category` and `service` are each optional, but one is set, and a `service` is not
+    // empty (harfanglab-1.0 1.13): a log source the model refuses is not assembled.
+    let optional = |key: &str| -> Option<Option<Piece>> {
+        let at = [BLOCK[0], BLOCK[1], BLOCK[2], "logsource", key];
+        if find(keys, &at).is_none() {
+            return Some(None);
+        }
+        assembly.scalar(&at, true).map(Some)
+    };
+    let category = optional("category")?;
+    let service = optional("service")?;
+    if (category.is_none() && service.is_none())
+        || service.as_ref().is_some_and(|piece| piece.text.is_empty())
+    {
+        return None;
+    }
     let product = assembly.scalar(
         &[BLOCK[0], BLOCK[1], BLOCK[2], "logsource", "product"],
         true,
     )?;
-    assembly.document(&entries, &condition, [&category, &product]);
+    assembly.document(
+        &entries,
+        &condition,
+        [category.as_ref(), Some(&product), service.as_ref()],
+    );
     let tokens = assembly.tokens.into_inner();
     let Builder { core, items } = assembly.b;
     let (text, map, parts) = core.into_parts();
@@ -997,6 +1018,30 @@ mod tests {
         assert!(assemble(&rule(no_logsource)).is_none());
         let null_value = "      logsource:\n        category: c\n        product: p\n      selections:\n        - name: a\n          field: F\n          value:\n      condition: a\n";
         assert!(assemble(&rule(null_value)).is_none());
+        // A log source with neither a category nor a service, or an empty service, is refused
+        // by the model (harfanglab-1.0 1.13); a service alone is assembled after the product.
+        let tail = "      selections:\n        - name: a\n          field: F\n          value: x\n      condition: a\n";
+        for logsource in [
+            "      logsource:\n        product: p\n",
+            "      logsource:\n        product: p\n        service: ''\n",
+            "      logsource:\n        category: c\n        product: p\n        service: \"\"\n",
+        ] {
+            assert!(
+                assemble(&rule(&format!("{logsource}{tail}"))).is_none(),
+                "{logsource}"
+            );
+        }
+        let service = assemble(&rule(&format!(
+            "      logsource:\n        service: security\n        product: p\n{tail}"
+        )))
+        .unwrap();
+        assert!(
+            service
+                .inner
+                .contains("logsource:\n    product: p\n    service: security\ndetection:\n"),
+            "{}",
+            service.inner
+        );
         assert!(
             assemble("name: x\nconfigurations:\n  harfanglab:\n    yara:\n      signature: a\n")
                 .is_none()
