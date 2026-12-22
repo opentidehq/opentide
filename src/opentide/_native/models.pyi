@@ -7663,6 +7663,15 @@ class HarfangLabSigmaSelection:
         """
         Event field (`Image`, `CommandLine`).
         """
+    @property
+    def group(self, /) -> str | None:
+        """
+        OR group within the selection `name`. The entries of one name that carry a group become
+        a Sigma list of maps, one map per group in the order each group first appears, which
+        matches when any map matches; the group names are not written. Either every entry of a
+        name has a group or none does (`harfanglab_sigma_group_mixed`). Not empty
+        (`harfanglab_sigma_empty`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> HarfangLabSigmaSelection:
         """
         A copy, with `update`'s fields replaced; the result is

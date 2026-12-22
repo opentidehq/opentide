@@ -1,0 +1,1 @@
+- **HarfangLab: a decomposed YARA `meta.os` other than `Windows`, `MacOS` or `Linux` is refused** ([#4372](https://github.com/opentidehq/opentide/issues/4372)). A rule that deployed with `os: windows`, `os: ''` or `os: 'Windows,Linux'` now fails `opentide validate` and the deploy with `harfanglab_yara_os`.
