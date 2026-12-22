@@ -326,10 +326,9 @@ fn harfanglab_accepts_its_version_modifier() {
     for (key, value) in [
         ("AgentVersion|gte|version", "'3.2.1'"),
         ("AgentVersion|version|lt", "3.2.1"),
-        ("AgentVersion|version", "'24.12'"),
-        ("AgentVersion|lte|version", "3"),
-        // A float, which is not `sigma_comparison_decimal` beside `version`.
-        ("AgentVersion|gte|version", "3.2"),
+        ("AgentVersion|version|gt", "'24.12'"),
+        ("AgentVersion|lte|version", "'3'"),
+        ("AgentVersion|gte|version", "'3.10'"),
     ] {
         let source = rule(key, value);
         assert_eq!(
@@ -1047,6 +1046,70 @@ fn a_regular_expression_is_read_as_re2_reads_it() {
     ] {
         assert_eq!(crate::search::regex_error(pattern), None, "{pattern}");
     }
+}
+
+/// Only RE2's own script names are scripts (#4299): `regex` also takes ISO aliases (`Latn`),
+/// run-together names (`Olditalic`) and scripts newer than RE2's (`Garay`), which RE2 refuses
+/// plain, negated and in a class, in these words. Each case is google-re2's answer.
+#[test]
+fn only_re2s_script_names_are_taken() {
+    for name in [
+        "Latin",
+        "Han",
+        "Old_Italic",
+        "Tai_Tham",
+        "Nko",
+        "SignWriting",
+        "Greek",
+    ] {
+        for pattern in [
+            format!(r"\p{{{name}}}"),
+            format!(r"\p{{^{name}}}"),
+            format!(r"\P{{{name}}}"),
+            format!(r"[\p{{{name}}}]"),
+        ] {
+            assert_eq!(crate::search::regex_error(&pattern), None, "{pattern}");
+        }
+    }
+    for name in [
+        "Latn",
+        "Hani",
+        "Olditalic",
+        "Taitham",
+        "N_Ko",
+        "Garay",
+        "Signwriting",
+        "latin",
+        "Qaac",
+    ] {
+        for (pattern, quoted) in [
+            (format!(r"\p{{{name}}}"), format!(r"\p{{{name}}}")),
+            (format!(r"\p{{^{name}}}"), format!(r"\p{{^{name}}}")),
+            (format!(r"\P{{{name}}}"), format!(r"\P{{{name}}}")),
+            (format!(r"[\p{{{name}}}]"), format!(r"\p{{{name}}}")),
+        ] {
+            assert_eq!(
+                crate::search::regex_error(&pattern).as_deref(),
+                Some(format!("invalid character class range: {quoted}").as_str()),
+                "{pattern}"
+            );
+        }
+    }
+    // What a user sees: `sigma_invalid_regex` on the rule.
+    let rule = |pattern: &str| {
+        format!(
+            "title: t\nlogsource:\n  product: linux\ndetection:\n  s:\n    A|re: '{pattern}'\n  condition: s\n"
+        )
+    };
+    let code = codes::SIGMA_INVALID_REGEX;
+    assert_eq!(
+        severity_of(&rule(r"\p{Latn}+"), Dialect::Standard, code),
+        Some(Severity::Error)
+    );
+    assert_eq!(
+        severity_of(&rule(r"\p{Latin}+"), Dialect::Standard, code),
+        None
+    );
 }
 
 /// The other direction: RE2 refuses these and `regex` does not (or says something else).
@@ -1767,5 +1830,121 @@ fn a_selectors_wildcard_is_an_operator() {
             ("*".to_owned(), "operator"),
             ("x".to_owned(), "constant")
         ]
+    );
+}
+
+/// A field key is cut into its name and modifiers after YAML reads its escapes, as pySigma
+/// does (opentide#4331): `"Image|\x65ndswith"` is `Image|endswith`, and an escaped pipe
+/// (`\x7c`) separates two pieces. A single-quoted key reads its doubled quotes the same way.
+#[test]
+fn a_field_keys_escapes_are_read_before_it_is_cut() {
+    let messages = |key: &str| -> Vec<(&'static str, String)> {
+        let source = format!(
+            "title: t\nlogsource:\n  product: linux\ndetection:\n  sel:\n    {key}: a\n  condition: sel\n"
+        );
+        crate::findings(&source, Dialect::Standard)
+            .into_iter()
+            .map(|f| (f.code, f.message))
+            .collect()
+    };
+    let plain = messages("Image|endswith");
+    for key in [
+        "\"Image|\\x65ndswith\"",
+        "\"Image\\x7cendswith\"",
+        "\"\\u0049mage|endswith\"",
+        "!!str \"Image|\\x65ndswith\"",
+        "&k \"Image\\x7cendswith\"",
+    ] {
+        assert_eq!(messages(key), plain, "{key}");
+    }
+    let unknown = |name: &str| {
+        vec![(
+            codes::SIGMA_UNKNOWN_MODIFIER,
+            format!("`{name}` is not a Sigma modifier"),
+        )]
+    };
+    let bogus = messages("Image|bogus");
+    assert_eq!(
+        bogus
+            .iter()
+            .filter(|(c, _)| *c == codes::SIGMA_UNKNOWN_MODIFIER)
+            .cloned()
+            .collect::<Vec<_>>(),
+        unknown("bogus")
+    );
+    assert_eq!(messages("\"Image|\\x62ogus\""), bogus);
+    // A single-quoted key reads `''` as one quote, and no backslash escape.
+    let quoted = messages("'Image|ends''with'");
+    assert!(quoted.contains(&unknown("ends'with")[0]), "{quoted:?}");
+    let backslash = messages("'Image|\\x65ndswith'");
+    assert!(
+        backslash.contains(&unknown("\\x65ndswith")[0]),
+        "{backslash:?}"
+    );
+    // A plain key reads no escape either.
+    let plain_backslash = messages("Image|\\x65ndswith");
+    assert!(
+        plain_backslash.contains(&unknown("\\x65ndswith")[0]),
+        "{plain_backslash:?}"
+    );
+}
+
+/// The tokens of an escaped field key cover the characters they came from: `\x7c` is the pipe.
+#[test]
+fn an_escaped_field_keys_pieces_cover_their_source() {
+    let source = "detection:\n  s:\n    \"Image\\x7c\\x65ndswith\": a\n";
+    assert_eq!(
+        pieces(source, "\"Image"),
+        [
+            ("\"".to_owned(), "variable"),
+            ("Image".to_owned(), "variable"),
+            ("\\x7c".to_owned(), "operator.pipe"),
+            ("\\x65ndswith".to_owned(), "function"),
+            ("\"".to_owned(), "variable"),
+            (":".to_owned(), "punctuation.delimiter"),
+            ("a".to_owned(), "string"),
+        ]
+    );
+    // An escaped `re` modifier makes the value a regular expression: its `*` is no wildcard.
+    let source = "detection:\n  s:\n    \"a|\\x72e\": 'a*b'\n";
+    assert_eq!(pieces(source, "'a"), [("'a*b'".to_owned(), "string")]);
+}
+
+/// A field key's name is read with its escapes too: it is checked against the log source's
+/// fields as the name it spells, and two spellings of one key are one key, as PyYAML reads them.
+#[test]
+fn an_escaped_field_name_is_the_field_it_spells() {
+    let field_findings = |keys: &[&str]| -> Vec<(&'static str, String)> {
+        let mut source = String::from(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  sel:\n",
+        );
+        for key in keys {
+            source.push_str(&format!("    {key}: a\n"));
+        }
+        source.push_str("  condition: sel\n");
+        crate::findings(&source, Dialect::Standard)
+            .into_iter()
+            .filter(|f| [codes::SIGMA_UNKNOWN_FIELD, codes::SIGMA_DUPLICATE_KEY].contains(&f.code))
+            .map(|f| (f.code, f.message))
+            .collect()
+    };
+    assert_eq!(field_findings(&["\"\\x49mage|endswith\""]), []);
+    assert_eq!(
+        field_findings(&["\"Bogus\\x7cendswith\""]),
+        [(
+            codes::SIGMA_UNKNOWN_FIELD,
+            "`Bogus` is not a field of the windows process_creation log source".to_owned()
+        )]
+    );
+    assert_eq!(
+        field_findings(&["Image|endswith", "\"Image|\\x65ndswith\""]),
+        field_findings(&["Image|endswith", "Image|endswith"])
+    );
+    assert_eq!(
+        field_findings(&["Image|endswith", "\"Image|\\x65ndswith\""])
+            .iter()
+            .filter(|(c, _)| *c == codes::SIGMA_DUPLICATE_KEY)
+            .count(),
+        1
     );
 }

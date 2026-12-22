@@ -1,0 +1,21 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "vendor:\"a\" LIMIT 10 ",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:6 property",
+      "0:6-0:7 operator",
+      "0:7-0:10 string",
+      "0:11-0:16 keyword",
+      "0:17-0:19 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

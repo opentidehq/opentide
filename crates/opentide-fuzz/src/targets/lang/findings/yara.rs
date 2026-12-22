@@ -31,10 +31,12 @@
 //! - `yara_eof`: a syntax error is never placed in the blanks and comments
 //!   after the last token: the end of a text that stops too early is the end
 //!   of its last token.
+//! - `yara_symbol`: a string defined alone on its line has that line, trimmed,
+//!   as its document symbol's detail.
 
 use opentide_analysis::HighlightToken;
 use opentide_core::{Diagnostic, LineIndex, Severity, codes};
-use opentide_yara::assist::{self, Span};
+use opentide_yara::assist::{self, Span, Symbol, SymbolKind};
 use yara_x_parser::ast::dfs::{DFSEvent, DFSIter};
 use yara_x_parser::ast::{AST, Expr, Ident, Pattern, WithSpan};
 use yara_x_parser::cst::{CST, Event, SyntaxKind};
@@ -162,6 +164,9 @@ fn tree_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<(&'static str, S
     if let Some(fault) = eof_fault(text, &lines, diagnostics) {
         return Some(("yara_eof", fault));
     }
+    if let Some(fault) = symbol_fault(text, &assist::symbols(text)) {
+        return Some(("yara_symbol", fault));
+    }
     let ast = AST::from(text);
     let pairs = paren_pairs(text);
     let labels = |at: usize| -> Vec<String> {
@@ -197,6 +202,44 @@ fn tree_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<(&'static str, S
             {
                 return Some(("yara_member", fault));
             }
+        }
+    }
+    None
+}
+
+/// The line of `text` around `offset`, trimmed.
+fn trimmed_line(text: &str, offset: usize) -> Option<&str> {
+    let (before, after) = text.split_at_checked(offset)?;
+    let start = before.rfind('\n').map_or(0, |at| at + 1);
+    let end = after.find('\n').map_or(text.len(), |at| offset + at);
+    text.get(start..end).map(str::trim)
+}
+
+/// One of the first [`NAMES`] strings of `symbols` that starts on a line no
+/// other starts on, and whose detail is not that line: an outline shows a
+/// string by its definition. Two on a line share it out, and are not held.
+fn symbol_fault(text: &str, symbols: &[Symbol]) -> Option<String> {
+    let strings: Vec<&Symbol> = symbols
+        .iter()
+        .filter(|s| s.kind == SymbolKind::String)
+        .collect();
+    let same_line = |a: &Symbol, b: Option<&&Symbol>| {
+        b.is_some_and(|b| {
+            text.get(a.span.0..b.span.0)
+                .is_some_and(|between| !between.contains('\n'))
+        })
+    };
+    for (i, string) in strings.iter().enumerate().take(NAMES) {
+        let shared = same_line(string, strings.get(i + 1))
+            || i.checked_sub(1)
+                .and_then(|before| strings.get(before))
+                .is_some_and(|before| same_line(before, Some(string)));
+        let line = trimmed_line(text, string.span.0);
+        if !shared && string.detail.as_deref() != line {
+            return Some(format!(
+                "the detail of `{}` is {:?}, its line {line:?}",
+                string.name, string.detail
+            ));
         }
     }
     None
@@ -694,6 +737,31 @@ mod tests {
             Some("a refused rename says nothing".to_owned())
         );
         assert_eq!(refusal_fault("why"), None);
+    }
+
+    /// The symbol check fails on a string alone on its line whose detail is
+    /// missing, another line or more than its line; two strings on one line
+    /// are not held; and the engine's own symbols pass it.
+    #[test]
+    fn a_string_symbol_that_does_not_show_its_line_is_reported() {
+        let text = "rule a {\n  strings:\n    $x = \"abc\" wide\n    $y = \"d\" $z = \"e\"\n  condition:\n    any of them\n}\n";
+        let real = assist::symbols(text);
+        assert_eq!(symbol_fault(text, &real), None);
+        let with = |name: &str, detail: Option<&str>| {
+            let mut symbols = real.clone();
+            let symbol = symbols.iter_mut().find(|s| s.name == name).unwrap();
+            symbol.detail = detail.map(str::to_owned);
+            symbol_fault(text, &symbols)
+        };
+        assert_eq!(with("$x", Some("$x = \"abc\" wide")), None);
+        assert!(with("$x", None).unwrap().contains("`$x` is None"));
+        assert!(with("$x", Some("strings:")).is_some());
+        assert!(with("$x", Some("$x = \"abc\" wide\n    $y")).is_some());
+        assert_eq!(with("$y", None), None, "the next is on its line");
+        assert_eq!(with("$z", None), None, "the one before is on its line");
+        assert_eq!(with("a", None), None, "a rule");
+        assert_eq!(trimmed_line(text, 0), Some("rule a {"));
+        assert_eq!(trimmed_line("a\n b", 3), Some("b"), "no line end");
     }
 
     /// The hover check fails on no hover and on one that does not name the

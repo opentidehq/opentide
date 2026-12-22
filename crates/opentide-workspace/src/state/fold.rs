@@ -1,0 +1,378 @@
+//! Verus: out of scope (rule 3): a finite table of decisions over one rule's record, held row by row by tests.
+//!
+//! The fold of one rule's inflight id record into its deployment shard
+//! (deployment-state "On merge (fold)"). [`fold`] does no I/O: the caller
+//! loads the record and the shard, answers what the forge and the
+//! configuration say, and writes what changed.
+
+use std::path::Path;
+
+use indexmap::IndexMap;
+use serde_json::Value;
+
+use super::inflight::{Change, DeploymentRecord, Forge, compare_instants};
+use super::shard::{ExternalId, Shard, StateError};
+use super::stores_ids;
+use super::sysdig::{self, SysdigBinding};
+
+/// What the forge says of a change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Merged {
+    /// Merged into the default branch.
+    MergedIntoDefault,
+    /// Still open.
+    Open,
+    /// Closed without merging, or merged into another base.
+    Closed,
+    /// The forge was not asked: the version fallback decides.
+    Unknown,
+}
+
+/// What became of one binding of the record.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    /// Written to the shard, which had no binding there.
+    Moved,
+    /// The shard already held the same id; the record's copy is removed.
+    Confirmed,
+    /// Written over the shard's binding, which is now under the record's
+    /// `displaced`: that former binding (a bare id, or a Sysdig object).
+    Displaced(Value),
+    /// Not allowed to replace the shard's binding without the forge: the
+    /// record's binding, now under `duplicates`.
+    Duplicate(Value),
+    /// A derived address on a `RELEASE` tenant: removed, production deploys
+    /// it.
+    Dropped,
+    /// Stays in the record: no merged change holds it, or its tenant is
+    /// `PREVIEW`-only.
+    Kept,
+    /// Every change that held it is closed: it stays, its changes unmerged,
+    /// for `retire-staging` to delete.
+    Abandoned,
+}
+
+/// What the fold did with one binding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoldedBinding {
+    /// The platform.
+    pub platform: String,
+    /// The tenant.
+    pub tenant: String,
+    /// What became of the binding.
+    pub outcome: Outcome,
+    /// The closed changes taken out of its list.
+    pub closed: Vec<(Forge, u64)>,
+}
+
+/// What [`fold`] did, one entry per binding the record held.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Folded {
+    /// Each binding, in the record's order.
+    pub bindings: Vec<FoldedBinding>,
+}
+
+/// A binding's list after step 1.
+struct Marked {
+    list: Vec<Change>,
+    closed: Vec<(Forge, u64)>,
+    /// Whether the forge itself reports one of the list's changes merged.
+    confirmed: bool,
+    /// Whether every change of the list was closed.
+    abandoned: bool,
+}
+
+/// Step 1 for one list: each change marked merged or not, the closed ones
+/// taken out unless that would leave none (the record holds no empty list).
+fn mark(list: &[Change], ask: &dyn Fn(&Change) -> Merged, tip_version: Option<u64>) -> Marked {
+    let mut held = Vec::with_capacity(list.len());
+    let mut closed = Vec::new();
+    let mut confirmed = false;
+    for change in list {
+        let mut change = change.clone();
+        match ask(&change) {
+            Merged::MergedIntoDefault => {
+                change.merged = true;
+                confirmed = true;
+            }
+            Merged::Open => change.merged = false,
+            Merged::Unknown => {
+                change.merged |= tip_version
+                    .zip(change.version)
+                    .is_some_and(|(tip, version)| tip >= version);
+            }
+            Merged::Closed => {
+                change.merged = false;
+                closed.push(change);
+                continue;
+            }
+        }
+        held.push(change);
+    }
+    let abandoned = held.is_empty();
+    let (list, closed) = if abandoned {
+        (closed, Vec::new())
+    } else {
+        (held, closed)
+    };
+    Marked {
+        list,
+        closed: closed.iter().map(|c| (c.forge, c.number)).collect(),
+        confirmed,
+        abandoned,
+    }
+}
+
+/// Of the merged changes, only the newest (the higher `version`, then the
+/// later `recorded_at`) is kept, with every open one.
+fn keep_newest_merged(list: &mut Vec<Change>) {
+    let newest = list
+        .iter()
+        .filter(|change| change.merged)
+        .max_by(|a, b| {
+            a.version
+                .cmp(&b.version)
+                .then_with(|| compare_instants(&a.recorded_at, &b.recorded_at))
+        })
+        .map(|change| (change.forge, change.number));
+    list.retain(|change| !change.merged || Some((change.forge, change.number)) == newest);
+}
+
+/// The id of a binding as `displaced` and `duplicates` hold it.
+fn id_of(binding: &Value) -> &str {
+    binding
+        .as_str()
+        .or_else(|| binding.get("id").and_then(Value::as_str))
+        .unwrap_or_default()
+}
+
+/// *held*'s list for the tenant with *binding* added, sorted by id, one per
+/// id: an entry already there for its id is kept as it is.
+fn with_binding(
+    held: &IndexMap<String, IndexMap<String, Vec<Value>>>,
+    platform: &str,
+    tenant: &str,
+    binding: Value,
+) -> Vec<Value> {
+    let mut list = held
+        .get(platform)
+        .and_then(|tenants| tenants.get(tenant))
+        .cloned()
+        .unwrap_or_default();
+    if let Err(at) = list.binary_search_by(|item| id_of(item).cmp(id_of(&binding))) {
+        list.insert(at, binding);
+    }
+    list
+}
+
+/// *held*'s list for the tenant without *id*: what the shard now binds is
+/// not retired with the record's `displaced` or `duplicates`.
+fn without_id(
+    held: &IndexMap<String, IndexMap<String, Vec<Value>>>,
+    platform: &str,
+    tenant: &str,
+    id: &str,
+) -> Option<Vec<Value>> {
+    let list = held.get(platform)?.get(tenant)?;
+    list.iter().any(|item| id_of(item) == id).then(|| {
+        list.iter()
+            .filter(|item| id_of(item) != id)
+            .cloned()
+            .collect()
+    })
+}
+
+/// Drops *id* from the record's `displaced` and `duplicates` on the tenant:
+/// the shard binds it now, and the staging cleanup must not delete it.
+fn release_bound(
+    record: &mut DeploymentRecord,
+    platform: &str,
+    tenant: &str,
+    id: &str,
+) -> Result<(), StateError> {
+    if let Some(list) = without_id(&record.displaced, platform, tenant, id) {
+        record.set_displaced(platform, tenant, list)?;
+    }
+    if let Some(list) = without_id(&record.duplicates, platform, tenant, id) {
+        record.set_duplicates(platform, tenant, list)?;
+    }
+    Ok(())
+}
+
+fn binding_error(path: &Path, platform: &str, tenant: &str, problem: &str) -> StateError {
+    StateError::shape(path, &format!("platforms.{platform}.{tenant} {problem}"))
+}
+
+/// Writes the record's binding into the shard.
+fn write(
+    record: &DeploymentRecord,
+    shard: &mut Shard,
+    platform: &str,
+    tenant: &str,
+    id: &str,
+) -> Result<(), StateError> {
+    if platform == sysdig::PLATFORM {
+        let object = record.sysdig.get(tenant).unwrap_or(&Value::Null);
+        let (held, recorded) = sysdig::read(object)
+            .map_err(|problem| binding_error(&record.path, platform, tenant, &problem))?;
+        shard.set_sysdig(tenant, &SysdigBinding::new(held, recorded))?;
+    } else {
+        shard.set(platform, tenant, &ExternalId::Text(id.to_owned()))?;
+    }
+    Ok(())
+}
+
+/// Step 2 for one binding a merged change holds, on a `RELEASE` tenant.
+fn into_shard(
+    record: &mut DeploymentRecord,
+    shard: &mut Shard,
+    platform: &str,
+    tenant: &str,
+    confirmed: bool,
+) -> Result<Outcome, StateError> {
+    let Some(id) = record.get(platform, tenant).map(str::to_owned) else {
+        return Ok(Outcome::Kept);
+    };
+    let outcome = if stores_ids(platform) {
+        match shard.get(platform, tenant).map(str::to_owned) {
+            None => {
+                write(record, shard, platform, tenant, &id)?;
+                Outcome::Moved
+            }
+            Some(former) if former == id => Outcome::Confirmed,
+            Some(former) if confirmed => {
+                let former = shard
+                    .binding_json(platform, tenant, &former)
+                    .map_err(|error| {
+                        binding_error(&shard.path, platform, tenant, &error.to_string())
+                    })?;
+                write(record, shard, platform, tenant, &id)?;
+                let list = with_binding(&record.displaced, platform, tenant, former.clone());
+                record.set_displaced(platform, tenant, list)?;
+                Outcome::Displaced(former)
+            }
+            Some(_) => {
+                let own = record
+                    .binding_json(platform, tenant, &id)
+                    .map_err(|error| {
+                        binding_error(&record.path, platform, tenant, &error.to_string())
+                    })?;
+                let list = with_binding(&record.duplicates, platform, tenant, own.clone());
+                record.set_duplicates(platform, tenant, list)?;
+                Outcome::Duplicate(own)
+            }
+        }
+    } else {
+        Outcome::Dropped
+    };
+    if matches!(
+        outcome,
+        Outcome::Moved | Outcome::Confirmed | Outcome::Displaced(_)
+    ) {
+        release_bound(record, platform, tenant, &id)?;
+    }
+    record.unbind(platform, tenant);
+    Ok(outcome)
+}
+
+/// Folds one rule's inflight id *record* into its *shard*.
+///
+/// *ask* says what the forge reports of a change; it is asked once for each
+/// change of each binding, merged ones included, so a caller keeps the
+/// answers. *`release_tenant`* says whether a `(platform, tenant)` accepts
+/// `RELEASE`. *`tip_version`* is the rule's `metadata.version` on the default
+/// branch tip, `None` when the tip does not hold the rule.
+///
+/// A change counts as confirmed by the forge only when *ask* answers
+/// [`Merged::MergedIntoDefault`] now: the record keeps no provenance for
+/// `merged`, so a stored `merged: true` cannot be told apart from one the
+/// version fallback set, and one the forge is not asked about never
+/// displaces. If that leaves too many ids under `duplicates`, the remedy is
+/// recording where `merged` came from (a spec erratum), not loosening this.
+///
+/// `displaced` and `duplicates` entries already there are left as they are,
+/// but for the id the fold binds in the shard, which leaves them: the
+/// staging cleanup deletes what they hold.
+///
+/// A binding whose changes were all closed keeps them (it is abandoned, not
+/// emptied). A later fold the forge answers [`Merged::Unknown`] for them
+/// marks one merged by the version fallback when the default branch tip
+/// holds its `metadata.version` or a later one, and the binding then fills an
+/// empty shard slot, though never displaces one.
+///
+/// Afterwards the caller saves the shard ([`Shard::save`]) and the record
+/// ([`DeploymentRecord::save`], which deletes an empty one) where each
+/// differs from what it loaded, and commits both together.
+///
+/// # Errors
+///
+/// *record* is one [`DeploymentRecord::validate`] refuses, *shard* is
+/// another rule's (`deployment_state_uuid_mismatch`), or a binding cannot be
+/// written; neither is changed then.
+pub fn fold(
+    record: &mut DeploymentRecord,
+    shard: &mut Shard,
+    ask: &dyn Fn(&Change) -> Merged,
+    release_tenant: &dyn Fn(&str, &str) -> bool,
+    tip_version: Option<u64>,
+) -> Result<Folded, StateError> {
+    record.validate()?;
+    if record.object_uuid != shard.object_uuid {
+        return Err(StateError::new(
+            "deployment_state_uuid_mismatch",
+            format!(
+                "{} is the record of rule {}, and {} the shard of rule {}",
+                record.path.display(),
+                record.object_uuid,
+                shard.path.display(),
+                shard.object_uuid
+            ),
+        ));
+    }
+    let mut next = record.clone();
+    let mut next_shard = shard.clone();
+    let mut folded = Folded::default();
+    for (platform, tenants) in &record.changes {
+        for (tenant, list) in tenants {
+            let mut marked = mark(list, ask, tip_version);
+            let release = release_tenant(platform, tenant);
+            if !release {
+                keep_newest_merged(&mut marked.list);
+            }
+            let merged = marked.list.iter().any(|change| change.merged);
+            if let Some(held) = next
+                .changes
+                .get_mut(platform)
+                .and_then(|tenants| tenants.get_mut(tenant))
+            {
+                *held = marked.list;
+            }
+            let outcome = if marked.abandoned {
+                Outcome::Abandoned
+            } else if release && merged {
+                into_shard(
+                    &mut next,
+                    &mut next_shard,
+                    platform,
+                    tenant,
+                    marked.confirmed,
+                )?
+            } else {
+                Outcome::Kept
+            };
+            folded.bindings.push(FoldedBinding {
+                platform: platform.clone(),
+                tenant: tenant.clone(),
+                outcome,
+                closed: marked.closed,
+            });
+        }
+    }
+    *record = next;
+    *shard = next_shard;
+    Ok(folded)
+}
+
+#[cfg(test)]
+#[path = "fold_tests.rs"]
+mod tests;
