@@ -2483,6 +2483,9 @@ pub struct PlatformConfiguration {
 
 /// The platform identifiers with a model of their own, in the table's order
 /// ([`crate::platforms::IDS`]).
+// Not in the proof docs (`cargo xtask verusdoc`): rustdoc evaluates each const it shows,
+// and in ghost mode this one reaches proof code, which no const may call (#4123).
+#[cfg_attr(verusdoc, doc(hidden))]
 pub const PLATFORMS: [&str; crate::platforms::COUNT] = crate::platforms::IDS;
 
 // --- visibility.toml -------------------------------------------------------------------

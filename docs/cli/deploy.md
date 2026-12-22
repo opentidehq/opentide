@@ -492,6 +492,7 @@ opentide retires only what it can show it deployed, from two kinds of evidence:
 | Platform | Retired by |
 |---|---|
 | Sentinel, Elastic | A delete of the rule's UUID, from the diff |
+| Microsoft Defender | A delete of `opentide-<uuid>`, the id opentide deployed the rule under, from the diff |
 | Splunk | A delete of the saved search under the deleted file's name (` - Rule` for a correlation search), then of every copy whose description carries `opentide rule <uuid>` ([Splunk's renamed rules](#splunks-renamed-rules)), from the diff |
 | HarfangLab | A delete of the rule's UUID, of the deleted block's kind (Sigma or YARA), from the diff |
 | The platforms that keep vendor ids | A delete of the id deployment state records, by the diff or by `--all`. On Sysdig, the rule is read, then leaves every runtime policy whose rule names hold it, those its deleted block named included, since Sysdig refuses to delete a rule a policy holds ([`sysdig_rule_in_use`](diagnostics.md#sysdig_rule_in_use)); a tuning leaves none, a rule Sysdig confirms gone leaves none and is skipped ([Unchanged rules](#unchanged-rules)), and a rule whose read answers `404` while the rule-name lookup still lists it fails with nothing written |
