@@ -278,7 +278,7 @@ pub fn builtin_with(environment: &Environment) -> Registry {
         Box::new(sentinel::Sentinel::new()),
         Box::new(microsoft_defender::MicrosoftDefender::new()),
         Box::new(splunk::Splunk::new()),
-        Box::new(sentinel_one::SentinelOne),
+        Box::new(sentinel_one::SentinelOne::default()),
         Box::new(crowdstrike::Crowdstrike::new()),
         Box::new(harfanglab::HarfangLab),
         Box::new(carbon_black::CarbonBlack::default()),

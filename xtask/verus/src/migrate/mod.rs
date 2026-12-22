@@ -315,6 +315,7 @@ fn report_refused(
                 why
             },
             by_design: ghost,
+            upstream: false,
         });
         // Ghost items alone read nothing that moves (`Refs` reads exec
         // code), and their names are not exec items a caller waits on.
@@ -769,7 +770,7 @@ fn report(name: &str, migrated: &Migrated, changed: bool, verbose: bool) -> Stri
         if changed { "" } else { " (unchanged)" }
     );
     for finding in &migrated.findings {
-        if finding.by_design && !verbose {
+        if finding.by_design && !finding.upstream && !verbose {
             continue;
         }
         let _ = writeln!(
@@ -778,14 +779,20 @@ fn report(name: &str, migrated: &Migrated, changed: bool, verbose: bool) -> Stri
             finding.line,
             finding.what,
             finding.why,
-            if finding.by_design {
+            if finding.upstream {
+                "stays: Verus"
+            } else if finding.by_design {
                 "ghost"
             } else {
                 "NOT CONVERTED"
             }
         );
     }
-    let ghost = migrated.findings.iter().filter(|f| f.by_design).count();
+    let ghost = migrated
+        .findings
+        .iter()
+        .filter(|f| f.by_design && !f.upstream)
+        .count();
     if ghost > 0 && !verbose {
         let _ = writeln!(
             out,
@@ -805,6 +812,7 @@ mod tests {
             what: what.into(),
             why: "why".into(),
             by_design,
+            upstream: false,
         }
     }
 
@@ -827,6 +835,18 @@ mod tests {
         assert_eq!(
             report("a.rs", &both, false, true),
             "a.rs: 2 item(s) moved out of verus!, 2 stay (unchanged)\n  a.rs:3: fn g: why [ghost]\n  a.rs:7: fn h: why [NOT CONVERTED]\n"
+        );
+    }
+
+    #[test]
+    fn a_report_lists_what_stays_for_verus_without_verbose() {
+        let upstream = Finding {
+            upstream: true,
+            ..finding(9, "fn T::f", true)
+        };
+        assert_eq!(
+            report("a.rs", &migrated(vec![upstream]), true, false),
+            "a.rs: 2 item(s) moved out of verus!, 1 stay\n  a.rs:9: fn T::f: why [stays: Verus]\n"
         );
     }
 

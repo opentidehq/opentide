@@ -478,10 +478,7 @@ fn again(error: &opentide_connectors::ConnectorError) -> opentide_connectors::Co
 fn echoed(adopts: bool, request: &DeployRequest, mut done: DeployOutcome) -> DeployOutcome {
     let on_purpose = adopts
         && (request.adopt
-            || done
-                .events
-                .iter()
-                .any(|event| event.name.ends_with("_rule_adopted"))
+            || done.adopted()
             || (request.operation == Operation::Update && done.operation == Operation::Create));
     if !on_purpose {
         done.operation = request.operation;

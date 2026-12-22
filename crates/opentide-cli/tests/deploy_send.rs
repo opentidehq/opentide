@@ -2023,7 +2023,7 @@ fn crowdstrike_a_removed_rule_the_tenant_no_longer_holds_is_skipped() {
 /// (`sentinel_one/deploy`), answered `400` "Could not find rule with id", as
 /// the console answers a filter naming an id it does not hold, then the read
 /// of that rule the deploy sends next (#3849), answered `200` with `data`.
-fn sentinel_one_delete_replay(data: &str) -> (Proxy, Env, tempfile::NamedTempFile) {
+fn sentinel_one_delete_replay(data: &str, listed: bool) -> (Proxy, Env, tempfile::NamedTempFile) {
     let text =
         std::fs::read_to_string(repo().join("tests/cassettes/sentinel_one/deploy.json")).unwrap();
     let mut cassette = Cassette::parse(&text).unwrap();
@@ -2042,7 +2042,20 @@ fn sentinel_one_delete_replay(data: &str) -> (Proxy, Env, tempfile::NamedTempFil
     read.response.body = opentide_cassette::cassette::Body::Text(format!(
         r#"{{"data": {data}, "pagination": {{"totalItems": 0, "nextCursor": null}}}}"#
     ));
-    cassette.interactions = vec![delete, read];
+    // A rule confirmed gone is looked up by its marker (the adoption seam, row
+    // 3b): the listing of the site's rules, with none carrying it.
+    let mut listing = read.clone();
+    listing.request.url = "https://s1.invalid/web/api/v2.1/cloud-detection/rules?siteIds=77&\
+                           isLegacy=false&limit=100"
+        .into();
+    listing.response.body = opentide_cassette::cassette::Body::Text(
+        r#"{"data": [], "pagination": {"totalItems": 0, "nextCursor": null}}"#.to_owned(),
+    );
+    cassette.interactions = if listed {
+        vec![delete, read, listing]
+    } else {
+        vec![delete, read]
+    };
     let proxy = Proxy::start(
         Mode::Replay { cassette },
         Redaction::new([SECRET.to_owned()]),
@@ -2076,7 +2089,7 @@ fn sentinel_one_a_removed_rule_the_console_no_longer_holds_is_skipped() {
         )
     };
     let ws = removed();
-    let (proxy, env, _ca) = sentinel_one_delete_replay("[]");
+    let (proxy, env, _ca) = sentinel_one_delete_replay("[]", true);
     let (sent, _) = deploy(
         ws.path(),
         "sentinel_one",
@@ -2098,7 +2111,7 @@ fn sentinel_one_a_removed_rule_the_console_no_longer_holds_is_skipped() {
     assert!(shard_of(ws.path(), uuid).is_empty());
 
     let ws = removed();
-    let (proxy, env, _ca) = sentinel_one_delete_replay(r#"[{"id": "1900000000000000001"}]"#);
+    let (proxy, env, _ca) = sentinel_one_delete_replay(r#"[{"id": "1900000000000000001"}]"#, false);
     let (sent, _) = deploy(
         ws.path(),
         "sentinel_one",
@@ -3168,6 +3181,29 @@ fn datadog_stand(server: &wiremock::MockServer) -> (String, Env) {
     (setup, env)
 }
 
+/// Mounts the adoption listing a Datadog run takes before it creates a rule
+/// with no id recorded (#4228): page 0 of the org's custom rules, holding
+/// *rules* (fewer than a hundred, so the last page), asked for *times*
+/// times. One a tenant and run, whatever the number of new rules and however
+/// many are sent at once; none when every rule has its id recorded.
+async fn datadog_listing(
+    server: &wiremock::MockServer,
+    rules: serde_json::Value,
+    times: impl Into<wiremock::Times>,
+) {
+    use wiremock::matchers::{method, path, query_param};
+    let total = rules.as_array().map_or(0, Vec::len);
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/v2/security_monitoring/rules"))
+        .and(query_param("page[number]", "0"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({"data": rules, "meta": {"page": {"total_count": total}}}),
+        ))
+        .expect(times)
+        .mount(server)
+        .await;
+}
+
 const DATADOG_BLOCK: &str = "  datadog:\n    schema: platform::datadog::1.0\n    status: \
                              PRODUCTION\n    queries:\n      - query: source:okta \
                              @evt.outcome:FAILURE\n    cases:\n      - condition: a > 5\n        \
@@ -3197,6 +3233,8 @@ fn datadog_records_a_created_rule_and_leaves_an_unchanged_one_alone() {
         std::sync::Arc::default();
     let kept = std::sync::Arc::clone(&body);
     rt.block_on(async {
+        // One adoption listing, which holds no rule of this one's tag.
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
             .and(header("DD-API-KEY", "api"))
@@ -3246,6 +3284,8 @@ fn datadog_records_a_created_rule_and_leaves_an_unchanged_one_alone() {
     stored["isDefault"] = false.into();
     rt.block_on(async {
         server.reset().await;
+        // The id is recorded: no adoption listing.
+        datadog_listing(&server, serde_json::json!([]), 0).await;
         wiremock::Mock::given(method("GET"))
             .and(path("/api/v2/security_monitoring/rules/abc-def-ghi"))
             .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(stored))
@@ -3276,6 +3316,144 @@ fn datadog_records_a_created_rule_and_leaves_an_unchanged_one_alone() {
         Some("unchanged"),
         "{results:?}"
     );
+}
+
+/// #4228, contract item 7, through the command line: a pull request's
+/// staging run (`--strategy PREVIEW` under GitHub Actions on a
+/// `pull_request` event) on a tenant with no id recorded no longer fails
+/// `deployment_state_unpersisted`: it looks the rule up by its tag, creates
+/// it with the tag, and a rerun whose record was lost finds it by that tag,
+/// adopts it, and sends no second create.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "two runs of one scenario, mounts included"
+)]
+fn datadog_a_pull_request_run_creates_a_new_rule_and_a_rerun_adopts_it() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, _) = datadog_stand(&server);
+    let env = Env::from_pairs([
+        ("DD_API_KEY".to_owned(), "api".to_owned()),
+        ("DD_APP_KEY".to_owned(), "app".to_owned()),
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+    ]);
+    let uuid = "00000000-0000-4000-8099-0000000000d7";
+    let tag = format!("opentide_uuid:{uuid}");
+    let block = DATADOG_BLOCK.replace("PRODUCTION", "STAGING");
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[(
+            "a.yaml",
+            rule("Failed logins", uuid, "Failed logins.", &block),
+        )],
+    );
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("datadog".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    };
+    let created: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>> =
+        std::sync::Arc::default();
+    let kept = std::sync::Arc::clone(&created);
+    rt.block_on(async {
+        datadog_listing(&server, serde_json::json!([]), 1).await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules"))
+            .respond_with(move |request: &wiremock::Request| {
+                let sent: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                *kept.lock().unwrap() = Some(sent.clone());
+                let mut stored = sent;
+                stored["id"] = "dd-1".into();
+                stored["version"] = 1.into();
+                wiremock::ResponseTemplate::new(200).set_body_json(stored)
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+    let (sent, stderr) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    rt.block_on(server.verify());
+    assert!(!stderr.contains("deployment_state_unpersisted"), "{stderr}");
+    assert_eq!(rows(&sent), [("deployed".to_owned(), None)]);
+    assert_eq!(sent.result.exit, ExitCode::Success);
+    let sent_body = created.lock().unwrap().clone().unwrap();
+    assert!(
+        sent_body["tags"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::Value::from(tag.clone())),
+        "{sent_body}"
+    );
+    // The rerun: no id recorded anywhere (the inflight record lost), and
+    // the tenant holds the rule the first run made, tagged.
+    let shard = ws
+        .path()
+        .join(format!(".opentide/states/deployment/{uuid}.json"));
+    let _ = std::fs::remove_file(&shard);
+    let mut stored = sent_body;
+    stored["id"] = "dd-1".into();
+    stored["version"] = 1.into();
+    stored["isDefault"] = false.into();
+    rt.block_on(async {
+        server.reset().await;
+        datadog_listing(
+            &server,
+            serde_json::json!([
+                {"id": "other", "tags": ["opentide_uuid:00000000-0000-4000-8099-0000000000d8"]},
+                {"id": "dd-1", "tags": [tag]},
+            ]),
+            1,
+        )
+        .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/security_monitoring/rules/dd-1"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(stored))
+            .expect(1)
+            .mount(&server)
+            .await;
+        for verb in ["PUT", "POST", "DELETE"] {
+            wiremock::Mock::given(method(verb))
+                .respond_with(wiremock::ResponseTemplate::new(500))
+                .expect(0)
+                .mount(&server)
+                .await;
+        }
+    });
+    let (sent, _) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    rt.block_on(server.verify());
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert_eq!(
+        results[0].get("adopted").and_then(Json::as_bool),
+        Some(true),
+        "{results:?}"
+    );
+    assert_eq!(
+        results[0].get("action").and_then(Json::as_str),
+        Some("unchanged"),
+        "{results:?}"
+    );
+    assert_eq!(
+        results[0].get("external_id").and_then(Json::as_str),
+        Some("dd-1"),
+        "{results:?}"
+    );
+    assert_eq!(sent.result.exit, ExitCode::Success);
 }
 
 /// A Datadog block whose signals query names rule `named` (datadog-1.2).
@@ -3323,6 +3501,8 @@ fn datadog_deploys_a_named_rule_first_and_filters_on_its_id() {
     let order: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
     let kept = std::sync::Arc::clone(&order);
     rt.block_on(async {
+        // Both rules are new on the tenant: one listing serves them both.
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
             .respond_with(wiremock::ResponseTemplate::new(204))
@@ -3411,6 +3591,8 @@ fn datadog_refuses_a_rule_naming_one_with_no_id_before_any_request() {
         ],
     );
     rt.block_on(async {
+        // The tenant's one adoption listing is the run's, not the rule's own.
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         // Only the named rule is validated and sent; Datadog refuses it.
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
@@ -3475,6 +3657,14 @@ fn datadog_creates_again_a_lost_rule_and_its_row_says_create() {
             .expect(1)
             .mount(&server)
             .await;
+        // The lost rule is looked up by its tag before it is created again:
+        // the tenant holds only an unrelated rule.
+        datadog_listing(
+            &server,
+            serde_json::json!([{"id": "other", "tags": ["opentide_uuid:00000000-0000-4000-8099-0000000000ff"]}]),
+            1,
+        )
+        .await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
             .respond_with(wiremock::ResponseTemplate::new(204))
@@ -3586,6 +3776,9 @@ fn datadog_sends_four_rules_at_once_and_reports_them_in_plan_order() {
     let received: Arc<Mutex<Vec<(std::time::Instant, Duration)>>> = Arc::default();
     let seen = Arc::clone(&received);
     rt.block_on(async {
+        // Six new rules, one tenant, four sent at once: one listing serves
+        // them all.
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
             .respond_with(wiremock::ResponseTemplate::new(204))
@@ -3738,6 +3931,7 @@ fn a_datadog_rule_that_fails_before_it_is_sent_is_reported_in_its_turn() {
         ],
     );
     rt.block_on(async {
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
             .respond_with(wiremock::ResponseTemplate::new(204))
@@ -3818,7 +4012,9 @@ fn datadog_one(server: &wiremock::MockServer, uuid: &str) -> (tempfile::TempDir,
 
 /// Mounts what an unconfirmed create meets on *server*: validation, a
 /// create answered 503 then `then` (none: no second create expected), and
-/// one page of the org's rules holding *listed* (id, tag).
+/// the org's rules listed twice, one page each: empty for the adoption
+/// listing before the create, then holding *listed* (id, tag) for the one
+/// taken after it.
 async fn unconfirmed_create(
     server: &wiremock::MockServer,
     then: Option<&str>,
@@ -3869,12 +4065,27 @@ async fn unconfirmed_create(
         .iter()
         .map(|(id, tag)| serde_json::json!({"id": id, "isDefault": false, "tags": [tag]}))
         .collect();
+    // Two listings: the adoption one, before the create, finds nothing (the
+    // rule does not exist yet); the one begun after the unanswered create
+    // holds *listed*.
     wiremock::Mock::given(method("GET"))
         .and(path("/api/v2/security_monitoring/rules"))
         .respond_with(
-            wiremock::ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({"data": rules, "meta": {}})),
+            wiremock::ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"data": [], "meta": {"page": {"total_count": 0}}}),
+            ),
         )
+        .up_to_n_times(1)
+        .with_priority(1)
+        .expect(1)
+        .mount(server)
+        .await;
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/v2/security_monitoring/rules"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({"data": rules, "meta": {"page": {"total_count": rules.len()}}}),
+        ))
+        .with_priority(2)
         .expect(1)
         .mount(server)
         .await;
@@ -4107,6 +4318,7 @@ fn a_datadog_create_sent_with_a_rule_that_stops_the_tenant_keeps_its_id() {
     let server = rt.block_on(wiremock::MockServer::start());
     let (ws, env) = datadog_two(&server);
     rt.block_on(async {
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
             .and(body_partial_json(serde_json::json!({"name": "First"})))
@@ -4177,6 +4389,7 @@ fn a_datadog_create_that_answered_before_ctrl_c_keeps_its_id() {
     let waiting: Arc<Mutex<Option<std::time::Instant>>> = Arc::default();
     let seen = Arc::clone(&waiting);
     rt.block_on(async {
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/v2/security_monitoring/rules/validation"))
             .respond_with(wiremock::ResponseTemplate::new(204))
@@ -5203,6 +5416,123 @@ fn yara_disables_with_no_recorded_id_are_left_out_of_the_limit() {
     }
 }
 
+/// One page of SentinelOne's rule listing for account 1001: the rule `held`,
+/// whose description ends with the marker of rule `staged`; a rule made by
+/// hand; and a rule of another account that carries the marker of `other`.
+fn s1_listing(held: &str, staged: &str, other: &str) -> serde_json::Value {
+    serde_json::json!({
+        "data": [
+            {"id": held, "accountId": "1001", "description": format!("Staged.\nopentide: {staged}")},
+            {"id": "1900000000000000009", "accountId": "1001", "description": "Hand-made."},
+            {
+                "id": "1900000000000000010",
+                "accountId": "2002",
+                "description": format!("Elsewhere.\nopentide: {other}"),
+            },
+        ],
+        "pagination": {"nextCursor": null, "totalItems": 3},
+    })
+}
+
+/// A PREVIEW run in a pull request's CI keeps no state, so a SentinelOne rule
+/// with no recorded id is looked up by the marker its description ends with
+/// (`opentide: <uuid>`) instead of refused as `deployment_state_unpersisted`
+/// (#4233): the rule a former run staged is adopted (updated by its id,
+/// `adopted: true`), another created.
+#[test]
+fn a_pull_request_preview_adopts_sentinel_one_rules_by_marker() {
+    use wiremock::{Request, ResponseTemplate};
+    const STAGED: &str = "00000000-0000-4000-8096-000000000001";
+    const FRESH: &str = "00000000-0000-4000-8096-000000000002";
+    const HELD_ID: &str = "1900000000000000007";
+    const NEW_ID: &str = "1900000000000000008";
+    let calls: Arc<Mutex<Vec<(String, String, String)>>> = Arc::default();
+    let seen = Arc::clone(&calls);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(move |request: &Request| {
+                let url = &request.url;
+                seen.lock().unwrap().push((
+                    request.method.to_string(),
+                    url.path().to_owned(),
+                    url.query().unwrap_or_default().to_owned(),
+                ));
+                let body = match request.method.as_str() {
+                    "GET" => s1_listing(HELD_ID, STAGED, FRESH),
+                    "PUT" => serde_json::json!({"data": {"id": HELD_ID}}),
+                    "POST" => serde_json::json!({"data": {"id": NEW_ID}}),
+                    other => panic!("unexpected {other}"),
+                };
+                ResponseTemplate::new(200).set_body_json(body)
+            })
+            .mount(&server),
+    );
+    let setup = format!(
+        "url = \"{}\"\naccount_id = 1001\napi_token = \"$S1_API_TOKEN\"\n",
+        server.uri()
+    );
+    let ws = workspace(
+        "sentinel_one",
+        "lab",
+        &setup,
+        &[
+            (
+                "a.yaml",
+                rule("Staged rule", STAGED, "Staged.", &s1_block("STAGING")),
+            ),
+            (
+                "b.yaml",
+                rule("Fresh rule", FRESH, "Fresh.", &s1_block("STAGING")),
+            ),
+        ],
+    );
+    let env = Env::from_pairs([
+        ("GITHUB_ACTIONS", "true"),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+        ("S1_API_TOKEN", "token"),
+        ("NO_PROXY", "*"),
+    ]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("sentinel_one".into()),
+        ..Args::default()
+    };
+    let (sent, text) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    assert_eq!(
+        rows(&sent),
+        vec![("deployed".to_owned(), None); 2],
+        "{text}"
+    );
+    assert!(!text.contains("deployment_state_unpersisted"), "{text}");
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let adopted: Vec<Option<&Json>> = results.iter().map(|row| row.get("adopted")).collect();
+    assert_eq!(adopted, [Some(&Json::Bool(true)), None], "{results:?}");
+    // One listing of the account's rules, then the staged rule updated by its
+    // id and the other created: the rule of another account is not a match.
+    let rules = "/web/api/v2.1/cloud-detection/rules";
+    assert_eq!(
+        calls.lock().unwrap().clone(),
+        [
+            (
+                "GET".to_owned(),
+                rules.to_owned(),
+                "accountIds=1001&isLegacy=false&limit=100".to_owned()
+            ),
+            (
+                "PUT".to_owned(),
+                format!("{rules}/{HELD_ID}"),
+                String::new()
+            ),
+            ("POST".to_owned(), rules.to_owned(), String::new()),
+        ]
+    );
+}
+
 /// A Graylog rule block of `status` whose query is `query`.
 fn graylog_block(status: &str, query: &str) -> String {
     format!(
@@ -5882,6 +6212,7 @@ fn a_datadog_deploy_sends_the_body_its_dry_run_shows() {
     let server = rt.block_on(wiremock::MockServer::start());
     let (setup, env) = datadog_stand(&server);
     rt.block_on(async {
+        datadog_listing(&server, serde_json::json!([]), 1).await;
         wiremock::Mock::given(method("POST"))
             .and(path(VALIDATION))
             .respond_with(wiremock::ResponseTemplate::new(204))
@@ -7019,10 +7350,11 @@ fn elastic_stops_a_tenant_refusing_the_key() {
     );
 }
 
-/// A SentinelOne tenant that refuses the key (401) on its first rule fails,
-/// as the SDK's `sentinel_one_unauthorized` (tenant scope) says, before any
-/// rule was sent: each rule is not attempted, and nothing more is sent to
-/// it (#1701).
+/// A SentinelOne tenant that refuses the key (401) on its first request, the
+/// listing of its rules that looks a rule up by its marker (#4233), fails as
+/// the SDK's `sentinel_one_unauthorized` (tenant scope) says, before any rule
+/// was sent: each rule is not attempted, and nothing more is sent to it
+/// (#1701).
 #[test]
 fn sentinel_one_stops_a_tenant_refusing_the_key() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -7082,7 +7414,8 @@ fn sentinel_one_stops_a_tenant_refusing_the_key() {
         &sent,
         "sentinel_one",
         "lab",
-        "sentinel_one_unauthorized: could not create the rule on tenant 'lab': ",
+        "sentinel_one_unauthorized: could not adopt the rule on tenant 'lab': SentinelOne \
+         refused the API token (HTTP 401): {\"errors\":[{\"title\":\"Unauthorized\"}]}",
     );
 }
 
@@ -9577,7 +9910,17 @@ fn a_defender_dry_run_shows_the_requests_the_tenant_receives() {
 fn a_sentinel_one_dry_run_shows_the_requests_the_tenant_receives() {
     let (planned, received) =
         golden_send("sentinel_one", "golden/deploy-sentinel-one", "S1_API_TOKEN");
-    assert_sent_as_planned(&planned, &received, 0);
+    // The tenant answers the update of the recorded rule 1800000000000000014
+    // not found: nothing more is written to it, the adoption seam looks the
+    // rule up by its marker (the run's one listing, none carrying it), and the
+    // rule is created again (#4233, row 3b), with the body of the update.
+    assert_eq!(planned.len(), 3);
+    assert_eq!(received.len(), 4);
+    assert_sent_as_planned(&planned, &received[..3], 0);
+    let (method, url, body) = &received[3];
+    assert_eq!(method, "POST");
+    assert_eq!(url, &received[0].1);
+    assert_eq!(body, &received[2].2);
 }
 
 #[test]
@@ -10136,15 +10479,26 @@ fn a_secops_tenant_signed_in_but_unreachable_fails_before_any_rule() {
 /// never `not attempted`, even as the tenant's first (#1701).
 #[test]
 fn a_first_write_whose_connection_dropped_stays_failed() {
-    use std::io::Read as _;
+    use std::io::{Read as _, Write as _};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { break };
-            // Read the request, then close without an answer.
+            // Read the request. The listing that looks a rule up by its marker
+            // (#4233) is answered, with an empty page; a write is closed
+            // without an answer.
             let mut buffer = vec![0_u8; 65536];
-            let _ = stream.read(&mut buffer);
+            let read = stream.read(&mut buffer).unwrap_or(0);
+            if buffer[..read].starts_with(b"GET ") {
+                let body = r#"{"data":[],"pagination":{"nextCursor":null}}"#;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\
+                     content-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+            }
         }
     });
     let setup =
@@ -10255,6 +10609,15 @@ fn a_tenant_failure_after_a_rule_was_sent_fails_its_rule() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(async {
+        // The listing that looks a rule up by its marker (#4233): no rule has one.
+        wiremock::Mock::given(method("GET"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"data": [], "pagination": {"nextCursor": null}}),
+                ),
+            )
+            .mount(&server)
+            .await;
         wiremock::Mock::given(method("POST"))
             .respond_with(
                 wiremock::ResponseTemplate::new(400)
@@ -12567,6 +12930,175 @@ fn datadog_a_pull_request_rerun_filters_on_the_id_a_record_binds() {
         rows(&sent)
     );
     assert_eq!(shard_of(ws.path(), named), "");
+}
+
+/// A pull request run creates a rule (its id goes to its inflight id
+/// record, not the shard) and, in the same run, the rule whose `from:
+/// signals` query names it: that query filters on the id the run just
+/// recorded. The rerun updates both by their records, the naming rule still
+/// filtering on that id.
+#[test]
+fn datadog_a_pull_request_run_creates_a_named_rule_and_filters_on_its_recorded_id() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, _) = datadog_stand(&server);
+    let named = "00000000-0000-4000-8099-0000000000e7";
+    let naming = "00000000-0000-4000-8099-0000000000e8";
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[
+            (
+                "a.yaml",
+                rule(
+                    "Correlated",
+                    naming,
+                    "Correlated.",
+                    &datadog_signals_block(named),
+                ),
+            ),
+            (
+                "b.yaml",
+                rule("Failed logins", named, "Failed logins.", DATADOG_BLOCK),
+            ),
+        ],
+    );
+    let filter = serde_json::json!({
+        "queries": [{"query": "@workflow.rule.id:(id-named)", "dataSource": "security_signals"}],
+    });
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(
+        events.path(),
+        &[("DD_API_KEY", "api"), ("DD_APP_KEY", "app")],
+    );
+
+    // The first run: neither rule has an id; one listing finds no copy, and
+    // both are created, the named one first.
+    rt.block_on(datadog_first_pull_request_run(&server, &filter));
+    let (sent, err) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    assert!(
+        rows(&sent).iter().all(|(status, _)| status == "deployed"),
+        "{:?} {err}",
+        rows(&sent)
+    );
+    assert!(record_of(ws.path(), named).contains("\"id-named\""));
+    assert!(record_of(ws.path(), naming).contains("\"id-naming\""));
+    assert_eq!(shard_of(ws.path(), named), "");
+    assert_eq!(shard_of(ws.path(), naming), "");
+
+    // The rerun: both are bound by their records, read and updated; no
+    // listing and no create.
+    rt.block_on(datadog_pull_request_rerun(&server, &filter));
+    let (sent, err) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    assert!(
+        rows(&sent).iter().all(|(status, _)| status == "deployed"),
+        "{:?} {err}",
+        rows(&sent)
+    );
+    let requests = rt.block_on(server.received_requests()).unwrap_or_default();
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.method.as_str() != "POST"
+                || request.url.path().ends_with("/validation")),
+        "the rerun creates nothing"
+    );
+}
+
+/// The stand's answer to a create or an update: the body sent, as rule *id*
+/// at *version*.
+fn datadog_stored_as(
+    id: &'static str,
+    version: i64,
+) -> impl Fn(&wiremock::Request) -> wiremock::ResponseTemplate {
+    move |request: &wiremock::Request| {
+        let mut stored: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        stored["id"] = id.into();
+        stored["version"] = version.into();
+        wiremock::ResponseTemplate::new(200).set_body_json(stored)
+    }
+}
+
+/// The first pull request run of [`datadog_a_pull_request_run_creates_a_named_rule_and_filters_on_its_recorded_id`]:
+/// one listing, and a create of each rule, the naming one filtering on
+/// `filter`.
+async fn datadog_first_pull_request_run(server: &wiremock::MockServer, filter: &serde_json::Value) {
+    use wiremock::matchers::{body_partial_json, method, path};
+    let answer = datadog_stored_as;
+    datadog_listing(server, serde_json::json!([]), 1).await;
+    wiremock::Mock::given(method("POST"))
+        .and(path("/api/v2/security_monitoring/rules/validation"))
+        .respond_with(wiremock::ResponseTemplate::new(204))
+        .mount(server)
+        .await;
+    wiremock::Mock::given(method("POST"))
+        .and(path("/api/v2/security_monitoring/rules"))
+        .and(body_partial_json(serde_json::json!({"name": "Correlated"})))
+        .and(body_partial_json(filter.clone()))
+        .respond_with(answer("id-naming", 1))
+        .expect(1)
+        .mount(server)
+        .await;
+    wiremock::Mock::given(method("POST"))
+        .and(path("/api/v2/security_monitoring/rules"))
+        .and(body_partial_json(
+            serde_json::json!({"name": "Failed logins"}),
+        ))
+        .respond_with(answer("id-named", 1))
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+/// The rerun of [`datadog_a_pull_request_run_creates_a_named_rule_and_filters_on_its_recorded_id`]:
+/// both rules read and updated by their records' ids, the naming one
+/// filtering on `filter`.
+async fn datadog_pull_request_rerun(server: &wiremock::MockServer, filter: &serde_json::Value) {
+    use wiremock::matchers::{body_partial_json, method, path};
+    let answer = datadog_stored_as;
+    server.reset().await;
+    for id in ["id-named", "id-naming"] {
+        wiremock::Mock::given(method("GET"))
+            .and(path(format!("/api/v2/security_monitoring/rules/{id}")))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"id": id, "version": 1, "name": "Before", "isDefault": false}),
+            ))
+            .mount(server)
+            .await;
+    }
+    wiremock::Mock::given(method("POST"))
+        .and(path("/api/v2/security_monitoring/rules/validation"))
+        .respond_with(wiremock::ResponseTemplate::new(204))
+        .mount(server)
+        .await;
+    wiremock::Mock::given(method("PUT"))
+        .and(path("/api/v2/security_monitoring/rules/id-naming"))
+        .and(body_partial_json(filter.clone()))
+        .respond_with(answer("id-naming", 2))
+        .expect(1)
+        .mount(server)
+        .await;
+    wiremock::Mock::given(method("PUT"))
+        .and(path("/api/v2/security_monitoring/rules/id-named"))
+        .respond_with(answer("id-named", 2))
+        .expect(1)
+        .mount(server)
+        .await;
 }
 
 /// A pull request run whose rule's `from: signals` query names a rule whose
