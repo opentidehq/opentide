@@ -45,6 +45,7 @@ files = [
   "crates/opentide-analysis/src/tide/parts.rs",
   "crates/opentide-analysis/src/tide/span_map.rs",
   "crates/opentide-cassette/src/replay.rs",
+  "crates/opentide-cli/src/commands/drift/split.rs",
   "crates/opentide-cli/src/commands/result.rs",
   "crates/opentide-cli/src/envelope.rs",
   "crates/opentide-cli/src/mcp/line.rs",

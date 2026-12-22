@@ -688,33 +688,14 @@ pub fn compare(
     if outcome.usage.is_some() || (outcome.exit_code != 0 && !only_rules_failed(&outcome)) {
         return Err(Box::new(plan_failure(&outcome)));
     }
-    let wanted = |rule: &Expected| in_scope(args, &platforms, rule);
     let versions = GraylogVersions::new(&owned, cx.host());
     // A rule that did not compile for its platform is reported on each of its tenants, and the
     // rest is compared (#4223): the selection is split before anything is read.
-    let selected: Vec<Expected> = expectations(&outcome.payload)
-        .into_iter()
-        .filter(wanted)
-        .collect();
-    let failures = not_compiled(&outcome.payload, &selected);
-    let fails: Vec<bool> = failures.iter().map(Option::is_some).collect();
-    let routed = split::split(&fails);
-    let mut selected: Vec<Option<Expected>> = selected.into_iter().map(Some).collect();
-    let not_compiled_findings: Vec<Finding> = routed
-        .failed
-        .iter()
-        .filter_map(|index| {
-            let rule = selected.get_mut(*index)?.take()?;
-            let code = failures.get(*index).cloned().flatten()?;
-            unchecked(&[&rule], "unreadable", &format!("rule not compiled ({code})")).pop()
-        })
-        .collect();
-    let expected: Vec<Expected> = routed
-        .compare
-        .iter()
-        .filter_map(|index| selected.get_mut(*index)?.take())
-        .map(|rule| with_compiled(rule, &workspace, &owned, registry, &versions))
-        .collect();
+    let (expected, not_compiled_findings) = split_selection(
+        &outcome.payload,
+        |rule| in_scope(args, &platforms, rule),
+        |rule| with_compiled(rule, &workspace, &owned, registry, &versions),
+    );
     // The shards of open pull requests, on the tenants that accept only
     // PREVIEW: each rule with one is expected a second time.
     let plan = inflight::Plan {
@@ -1064,6 +1045,46 @@ fn plan_failure(outcome: &dry_run::Outcome) -> Report {
     Report::failed(COMMAND, ExitCode::Usage, failure)
 }
 
+/// The rules of the plan's *payload* that are *wanted*, split before anything is read (#4223,
+/// [`split::split`]): those that compiled, to compare, in order and with what deploy compiles
+/// (*compiled*), and one `unreadable` finding ("rule not compiled (<code>)")
+/// for each pair that did not.
+fn split_selection(
+    payload: &Object,
+    wanted: impl Fn(&Expected) -> bool,
+    compiled: impl Fn(Expected) -> Expected,
+) -> (Vec<Expected>, Vec<Finding>) {
+    let selected: Vec<Expected> = expectations(payload)
+        .into_iter()
+        .filter(|rule| wanted(rule))
+        .collect();
+    let failures = not_compiled(payload, &selected);
+    let fails: Vec<bool> = failures.iter().map(Option::is_some).collect();
+    let routed = split::split(&fails);
+    let mut selected: Vec<Option<Expected>> = selected.into_iter().map(Some).collect();
+    let not_compiled_findings: Vec<Finding> = routed
+        .failed
+        .iter()
+        .filter_map(|index| {
+            let rule = selected.get_mut(*index)?.take()?;
+            let code = failures.get(*index).cloned().flatten()?;
+            unchecked(
+                &[&rule],
+                "unreadable",
+                &format!("rule not compiled ({code})"),
+            )
+            .pop()
+        })
+        .collect();
+    let expected = routed
+        .compare
+        .iter()
+        .filter_map(|index| selected.get_mut(*index)?.take())
+        .map(compiled)
+        .collect();
+    (expected, not_compiled_findings)
+}
+
 /// Whether a plan that failed failed only because rules did not compile for their platform: each
 /// such rule's change is marked `fails`, and no rule was refused before it was planned. Drift then
 /// reports those rules and compares the rest (#4223); any other failure keeps the comparison from
@@ -1094,7 +1115,6 @@ pub fn not_compiled(payload: &Object, selected: &[Expected]) -> Vec<Option<Strin
     selected
         .iter()
         .map(|rule| {
-            let text = |change: &Json, key: &str| change.get(key).and_then(Json::as_str);
             let fails = changes.iter().any(|change| {
                 text(change, "platform") == Some(rule.platform.as_str())
                     && text(change, "tenant") == Some(rule.tenant.as_str())
@@ -1118,6 +1138,11 @@ pub fn not_compiled(payload: &Object, selected: &[Expected]) -> Vec<Option<Strin
             })
         })
         .collect()
+}
+
+/// The text member *key* of *change*.
+fn text<'a>(change: &'a Json, key: &str) -> Option<&'a str> {
+    change.get(key).and_then(Json::as_str)
 }
 
 /// A run that kept the comparison from running exits 2, never with drift's
@@ -2103,6 +2128,59 @@ mod scope_tests {
 
     fn json(text: &str) -> Json {
         serde_json::from_str(text).expect("the test's JSON")
+    }
+
+    /// A rule the plan marks failed on a tenant is not compiled there, with the payload item's own
+    /// code (`compile_failed` when it names none); a rule on another tenant, another platform or
+    /// with another uuid, and a change that compiled, are compiled (#4223).
+    #[test]
+    fn a_rule_is_not_compiled_where_the_plan_marks_it_failed_with_its_code() {
+        let rule = |platform: &str, tenant: &str, uuid: &str| Expected {
+            platform: platform.into(),
+            tenant: tenant.into(),
+            uuid: uuid.into(),
+            name: "Rule".into(),
+            status: "PRODUCTION".into(),
+            action: "update".into(),
+            body: Json::Null,
+            compiled: None,
+            kind: RULE,
+            key: None,
+            policies: None,
+        };
+        let payload = Json::parse(
+            r#"{"changes": [
+                {"platform": "sentinel", "tenant": "prod", "uuid": "u1", "fails": true},
+                {"platform": "sentinel", "tenant": "prod", "uuid": "u2", "fails": false},
+                {"platform": "splunk", "tenant": "prod", "uuid": "u3", "fails": true}
+            ],
+            "payloads": {
+                "sentinel": [{"uuid": "u1", "status": "failed", "code": "compile_missing_field"}],
+                "splunk": [{"uuid": "u3", "status": "failed"}]
+            }}"#,
+        )
+        .unwrap();
+        let payload = payload.as_object().unwrap();
+        let found = not_compiled(
+            payload,
+            &[
+                rule("sentinel", "prod", "u1"),
+                rule("sentinel", "lab", "u1"),
+                rule("sentinel", "prod", "u2"),
+                rule("splunk", "prod", "u3"),
+                rule("splunk", "prod", "u1"),
+            ],
+        );
+        assert_eq!(
+            found,
+            [
+                Some("compile_missing_field".to_owned()),
+                None,
+                None,
+                Some("compile_failed".to_owned()),
+                None,
+            ]
+        );
     }
 
     /// A rule is on the platforms a run names, or on any when it names none.

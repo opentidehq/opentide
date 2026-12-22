@@ -55,6 +55,10 @@ pub fn split(fails: &[bool]) -> Split {
         proof! {
             lemma_push_keeps(compare@, failed@, fails@, i as int);
         }
+        proof_decl! {
+            let ghost before_compare = compare@;
+            let ghost before_failed = failed@;
+        }
         if fails[i] {
             failed.push(i);
         } else {
@@ -72,6 +76,15 @@ pub fn split(fails: &[bool]) -> Split {
                     } else {
                         assert(compare@[compare@.len() - 1] == j as usize);
                     }
+                } else if fails@[j] {
+                    // What was in the list before the push still is.
+                    let k = choose|k: int|
+                        0 <= k < before_failed.len() && before_failed[k] == j as usize;
+                    assert(failed@[k] == before_failed[k]);
+                } else {
+                    let k = choose|k: int|
+                        0 <= k < before_compare.len() && before_compare[k] == j as usize;
+                    assert(compare@[k] == before_compare[k]);
                 }
             }
         }
@@ -97,7 +110,8 @@ verus! {
 /// `flag`.
 pub open spec fn routed(fails: Seq<bool>, list: Seq<usize>, bound: int, flag: bool) -> bool {
     &&& bound <= fails.len()
-    &&& forall|k: int| 0 <= k < list.len() ==> (#[trigger] list[k] as int) < bound && fails[list[k] as int] == flag
+    &&& forall|k: int|
+        0 <= k < list.len() ==> (#[trigger] list[k] as int) < bound && fails[list[k] as int] == flag
     &&& forall|k: int, l: int| 0 <= k < l < list.len() ==> #[trigger] list[k] < #[trigger] list[l]
 }
 
@@ -140,14 +154,16 @@ proof fn lemma_push_keeps(compare: Seq<usize>, failed: Seq<usize>, fails: Seq<bo
             assert(c2[k] == compare[k]);
         }
     }
-    assert forall|k: int, l: int| 0 <= k < l < f2.len() implies #[trigger] f2[k] < #[trigger] f2[l] by {
+    assert forall|k: int, l: int| 0 <= k < l < f2.len() implies #[trigger] f2[k]
+        < #[trigger] f2[l] by {
         if l < failed.len() {
             assert(f2[k] == failed[k] && f2[l] == failed[l]);
         } else {
             assert(f2[k] == failed[k]);
         }
     }
-    assert forall|k: int, l: int| 0 <= k < l < c2.len() implies #[trigger] c2[k] < #[trigger] c2[l] by {
+    assert forall|k: int, l: int| 0 <= k < l < c2.len() implies #[trigger] c2[k]
+        < #[trigger] c2[l] by {
         if l < compare.len() {
             assert(c2[k] == compare[k] && c2[l] == compare[l]);
         } else {
@@ -182,6 +198,11 @@ pub proof fn theorem_exactly_once(fails: Seq<bool>, compare: Seq<usize>, failed:
         forall|k: int| 0 <= k < failed.len() ==> 0 <= #[trigger] failed[k] < fails.len(),
 {
     if 0 <= i < fails.len() {
+        assert(if fails[i] {
+            failed.contains(i as usize)
+        } else {
+            compare.contains(i as usize)
+        });
         if compare.contains(i as usize) && failed.contains(i as usize) {
             let a = choose|k: int| 0 <= k < compare.len() && compare[k] == i as usize;
             let b = choose|k: int| 0 <= k < failed.len() && failed[k] == i as usize;

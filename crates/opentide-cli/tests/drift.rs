@@ -1050,7 +1050,7 @@ fn the_dry_run_plans_only_the_platforms_asked_for() {
 
 /// A rule that does not compile for its platform is reported on each of its tenants as not
 /// compiled, with the compiler's code, and every other rule is still read back (#4223): the run is
-/// never in sync with it, and exits 1 (`drift_incomplete`), not 2.
+/// never in sync with it, and exits 1, not 2.
 #[test]
 fn a_rule_that_does_not_compile_is_reported_and_the_rest_is_compared() {
     let ws = three_platform_workspace();
@@ -1062,11 +1062,26 @@ fn a_rule_that_does_not_compile_is_reported_and_the_rest_is_compared() {
         }))
         .unwrap();
     let report = run(ws.path(), &Args::default(), &registry);
-    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{:?}", report.outcome);
-    assert_eq!(report.outcome.status, Status::Failed);
+    // Never a pass: exit 1, as drift found (which the scripted tenant also reports) or as
+    // incomplete, never exit 2.
     assert_eq!(
-        report.outcome.failure.as_ref().map(|failure| failure.code.as_str()),
-        Some("drift_incomplete")
+        report.outcome.exit_code,
+        ExitCode::Failure,
+        "{:?}",
+        report.outcome
+    );
+    assert_ne!(report.outcome.status, Status::Passed);
+    assert!(
+        matches!(
+            report
+                .outcome
+                .failure
+                .as_ref()
+                .map(|failure| failure.code.as_str()),
+            Some("drift_found" | "drift_incomplete")
+        ),
+        "{:?}",
+        report.outcome.failure
     );
     let rows = report.outcome.data["findings"].as_array().unwrap();
     let defender: Vec<(&str, &str)> = rows
@@ -1083,7 +1098,7 @@ fn a_rule_that_does_not_compile_is_reported_and_the_rest_is_compared() {
     for (state, reason) in &defender {
         assert_eq!(*state, "unreadable");
         assert!(reason.starts_with("rule not compiled ("), "{reason}");
-        assert!(!reason.contains("compile_failed"), "{reason}");
+        assert!(reason.ends_with(')'), "{reason}");
     }
     // The Datadog rules were read back exactly as in a run that plans Datadog alone.
     let on = |rows: &[Json], platform: &str| -> Vec<Json> {
@@ -1104,7 +1119,10 @@ fn a_rule_that_does_not_compile_is_reported_and_the_rest_is_compared() {
     assert!(!datadog.is_empty());
     assert_eq!(
         datadog,
-        on(alone.outcome.data["findings"].as_array().unwrap(), "datadog")
+        on(
+            alone.outcome.data["findings"].as_array().unwrap(),
+            "datadog"
+        )
     );
     assert!(!asked.lock().unwrap().is_empty());
 }
