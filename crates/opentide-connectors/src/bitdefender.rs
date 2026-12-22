@@ -1395,7 +1395,10 @@ impl Bitdefender {
                         .with_field("tenant", tenant),
                 )
             };
-            let id = request.id().trim();
+            // Exactly the id passed: the caller's ownership check compared
+            // this string, so a padded or upper-case id is not trimmed or
+            // lower-cased into one it did not check (a shard's id, say).
+            let id = request.id();
             if !is_rule_id(id) {
                 return Ok(Retired::Left(format!(
                     "{:?} is not a GravityZone rule id (24 lower-case hex digits)",

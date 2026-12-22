@@ -380,6 +380,9 @@ impl Sender<'_, '_> {
             RuleOutcome::Done { done, applied, .. } => {
                 self.log_done(at, &mut result, &done);
                 let adopted = Self::log_adopted(at, &done);
+                if platform == opentide_compile::harfanglab::PLATFORM {
+                    result.addressed.clone_from(&done.remote_id);
+                }
                 // The tenant already held the rule as requested: nothing
                 // was written (#1711); an `upsert` reads as what the tenant
                 // did (#1662, OT-3).

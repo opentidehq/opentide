@@ -538,8 +538,10 @@ pub exec const PLATFORMS: &[Platform]
             label: "HarfangLab",
             configuration_name: "HarfangLab",
             config_class: "HarfangLabConfig",
-            external_id: ExternalId::None,
-            adopts_by_marker: false,
+            // Per kind (harfanglab-1.0 1.18): a YARA file's id is the tenant's and is kept;
+            // a Sigma rule keeps none (`opentide_compile::plan::keeps_no_id`).
+            external_id: ExternalId::Text { pattern: None },
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: false,
             live_check: false,
@@ -592,7 +594,8 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "Sysdig Secure",
             config_class: "SysdigConfig",
             external_id: ExternalId::Int,
-            adopts_by_marker: false,
+            // Rules found by their marker tag before a create (sysdig-1.1, Pull-request staging).
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: true,
             live_check: false,
@@ -1324,6 +1327,7 @@ mod tests {
             [
                 "sentinel_one",
                 "crowdstrike",
+                "harfanglab",
                 "sysdig",
                 "bitdefender",
                 "graylog",
@@ -1395,6 +1399,8 @@ mod tests {
             [
                 "sentinel_one",
                 "crowdstrike",
+                "harfanglab",
+                "sysdig",
                 "bitdefender",
                 "graylog",
                 "exabeam",

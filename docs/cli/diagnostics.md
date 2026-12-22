@@ -384,8 +384,11 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_version_unsupported`](#graylog_version_unsupported) | A Graylog tenant runs a version opentide does not deploy to. |
 | [`graylog_version_vulnerable`](#graylog_version_vulnerable) | A Graylog tenant runs a version affected by the access-token revocation flaw. |
 | [`harfanglab_block_not_stable`](#harfanglab_block_not_stable) | A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts. |
+| [`harfanglab_rule_adopted`](#harfanglab_rule_adopted) | A HarfangLab YARA file that carries the rule's marker was found and adopted: its id is recorded. |
+| [`harfanglab_rule_duplicated`](#harfanglab_rule_duplicated) | Several HarfangLab YARA files carry the rule's marker, so deploy cannot tell which one is the rule. |
 | [`harfanglab_rule_kind`](#harfanglab_rule_kind) | A HarfangLab block sets both sigma and yara; a block is one kind. |
 | [`harfanglab_rule_leftover`](#harfanglab_rule_leftover) | A HarfangLab tenant still holds a Sigma rule under the uuid of a YARA rule that opentide deploys there: a change of kind left the old rule live. |
+| [`harfanglab_rule_lookup_failed`](#harfanglab_rule_lookup_failed) | What the tenant holds of the rule's YARA file is not known, so nothing was written. |
 | [`harfanglab_rule_name_duplicate`](#harfanglab_rule_name_duplicate) | Two HarfangLab rules of one kind share a `name`. |
 | [`harfanglab_sigma_empty`](#harfanglab_sigma_empty) | A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out. |
 | [`harfanglab_sigma_group_mixed`](#harfanglab_sigma_group_mixed) | A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does. |
@@ -661,8 +664,11 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_priority`](#sysdig_priority) | `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively. |
 | [`sysdig_rate_limited`](#sysdig_rate_limited) | Sysdig's rate limit held after the waits a deploy allows. |
 | [`sysdig_request_failed`](#sysdig_request_failed) | A Sysdig request failed for a reason no other Sysdig code names. |
+| [`sysdig_rule_adopted`](#sysdig_rule_adopted) | A Sysdig rule with no recorded id was found on the tenant by its `opentide_uuid` tag, and adopted: its id is recorded. |
+| [`sysdig_rule_duplicated`](#sysdig_rule_duplicated) | More than one rule on the Sysdig tenant carries a rule's `opentide_uuid` tag: deploy cannot tell which one is the rule, and writes nothing. |
 | [`sysdig_rule_in_use`](#sysdig_rule_in_use) | Sysdig refused to delete a rule because a runtime policy still holds it. |
 | [`sysdig_rule_invalid`](#sysdig_rule_invalid) | Sysdig's server-side validation refused the rule. |
+| [`sysdig_rule_lookup_failed`](#sysdig_rule_lookup_failed) | Looking up a Sysdig rule by its name and `opentide_uuid` tag failed, so nothing was created. |
 | [`sysdig_rule_name_taken`](#sysdig_rule_name_taken) | Another rule on the Sysdig tenant already has the name of the rule deploy would create. |
 | [`sysdig_rule_shape`](#sysdig_rule_shape) | A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both. |
 | [`sysdig_rule_write_dropped`](#sysdig_rule_write_dropped) | Sysdig answered a rule update without applying it. |
@@ -7400,6 +7406,40 @@ configurations:
     maturity: Stable
 ```
 
+## harfanglab_rule_adopted
+
+A HarfangLab YARA file that carries the rule's marker was found and adopted: its id is recorded.
+
+Severity: warning. Logged by `opentide deploy` on a `harfanglab` block with a `yara` rule (harfanglab-1.0). HarfangLab gives a YARA file its own id and ignores the one sent, so `.opentide/states/deployment/` records the id of each file. For a rule with none for the tenant, or whose recorded file is gone, deploy lists the tenant's YARA files (every page, once per tenant per run) and looks for the meta `id = "<uuid>"` of a rule in their `content`, among the files of the tenant's YARA source (`yara_source_id`, else `source_id`). A file whose id is bound to another rule never counts. Exactly one file carried it, so deploy updated it (or disabled or deleted it, as the status says) instead of creating another.
+
+A Sigma rule is addressed by its uuid and never adopted.
+
+### Example
+
+```text illustrative
+harfanglab_rule_adopted: rule_id 42
+```
+
+### How to fix
+
+Nothing to fix. Commit the updated deployment state where the run keeps it.
+
+## harfanglab_rule_duplicated
+
+Several HarfangLab YARA files carry the rule's marker, so deploy cannot tell which one is the rule.
+
+Severity: error. Reported by `opentide deploy` on a `harfanglab` block with a `yara` rule (harfanglab-1.0). Deploy looked the rule's file up by its meta `id = "<uuid>"` (a rule with no recorded id, or a recorded file that is gone) and more than one file of the tenant's YARA source held it. Nothing was written; the error's `ids` field lists them.
+
+### Example
+
+```text illustrative
+harfanglab_rule_duplicated: 2 HarfangLab rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000061: 41, 42. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In the HarfangLab console, delete every YARA file the message names but one, or all of them, and deploy again.
+
 ## harfanglab_rule_kind
 
 A HarfangLab block sets both sigma and yara; a block is one kind.
@@ -7431,6 +7471,28 @@ harfanglab_rule_leftover: HarfangLab tenant soc still holds the Sigma rule 00000
 ### How to fix
 
 If the YARA rule replaces the Sigma rule, delete the Sigma rule of that uuid in the HarfangLab console (Threat Intelligence, Sigma rules). If both should run, give them separate Tide rules: one uuid deploys one kind.
+
+## harfanglab_rule_lookup_failed
+
+What the tenant holds of the rule's YARA file is not known, so nothing was written.
+
+Severity: error. Reported by `opentide deploy` on a `harfanglab` block with a `yara` rule (harfanglab-1.0). One of:
+
+- The list of YARA files is not complete: a page failed or did not read, a file has no `id`, `content` or `source_id` member, fewer files were read than the list's `count`, or it passed 1000 pages. Deploy never creates a file it could not look up.
+- The recorded file answered `404`, but the tenant still lists it, in another source for instance. A `404` alone does not prove a file is gone: the recorded id is kept.
+- The tenant has no YARA source (`yara_source_id`, else `source_id`): nothing is looked up or proven gone, and no YARA file is deleted there.
+
+A refused token stops the tenant instead.
+
+### Example
+
+```text illustrative
+harfanglab_rule_lookup_failed: YARA file 42 answered 404, but the tenant lists it in source 7: check `yara_source_id`. Nothing was written and the recorded id is kept.
+```
+
+### How to fix
+
+Set the tenant's `yara_source_id` to the source that holds its YARA files, or run the deploy again if the list failed. Check that the API token may read `/api/data/threat_intelligence/YaraFile/`.
 
 ## harfanglab_rule_name_duplicate
 
@@ -11718,17 +11780,17 @@ Read the row's `error`. For a refused token, check `token` in `.opentide/configu
 
 A Sysdig rule create got no answer, or a server error, so whether the rule exists is unknown.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Failure handling). A create (`POST /api/secure/rules`) that timed out, whose connection was lost once the request was sent, whose answer could not be read, or that Sysdig answered `5xx` may have created the rule. Deploy never sends it again, which could make two rules, and never lists rules to find it. Nothing is recorded in deployment state.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Failure handling). A create (`POST /api/secure/rules`) that timed out, whose connection was lost once the request was sent, whose answer could not be read, or that Sysdig answered `5xx` may have created the rule. Deploy never sends it again, which could make two rules. The rule fails in this run and nothing is recorded in deployment state. The next run's lookup finds the rule by the `opentide_uuid` tag the create sent and adopts it (`sysdig_rule_adopted`). A tuning carries no tag and is not adopted: its next create is `sysdig_rule_name_taken`.
 
 ### Example
 
 ```text illustrative
-sysdig_create_unconfirmed: create rule: HTTP 503: Service Unavailable; Sysdig may have created the rule, so it is not sent again. If it did, the next create of this name fails with sysdig_rule_name_taken: delete that rule in Sysdig, or record its id in deployment state
+sysdig_create_unconfirmed: create rule: HTTP 503: Service Unavailable; Sysdig may have created the rule, so it is not sent again (the lookup before the create cannot see it). If it did, the next deploy finds it by its opentide marker tag and adopts it: there is nothing to delete or record by hand
 ```
 
 ### How to fix
 
-Look for the rule in Sysdig Secure (Policies > Rules). If it is there, record its id in the rule's deployment state, or delete it; then deploy again. If it is not, deploy again. While it is there and unrecorded, the next create fails with `sysdig_rule_name_taken`.
+Deploy again: the lookup finds a rule the create made by its `opentide_uuid` tag and adopts it, and creates the rule when there is none. Nothing is deleted or recorded by hand. A tuning that was created has no tag: find it in Sysdig Secure (Policies > Rules), record its id in the rule's deployment state or delete it, then deploy again.
 
 ## sysdig_definition_duplicate
 
@@ -12319,6 +12381,38 @@ sysdig_request_failed: read policy 'opentide runtime detections': HTTP 500: inte
 
 Read Sysdig's message, then deploy again.
 
+## sysdig_rule_adopted
+
+A Sysdig rule with no recorded id was found on the tenant by its `opentide_uuid` tag, and adopted: its id is recorded.
+
+Severity: warning, logged only: it does not raise the warnings exit code. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`), in every run, when deployment state (and, in a pull or merge request run, the inflight id record) holds no id for the rule on the tenant. Before creating anything, deploy looks the rule up with `GET /api/secure/rules/groups?name=<name>` (the call the name check sends; one a tenant and name per run). A rule of that name is the rule's when its `tags` hold `opentide_uuid:<uuid>` as a whole tag, in exact case, it is not Sysdig's own (`origin`), it is not a tuning (`details.append`), and no other rule's binding names its id. Exactly one rule qualified, so deploy took it as the rule's: it was read, updated when it differed (or disabled, or deleted, as the strategy says), joined to its policies, and its id and name recorded as a create's. A staging run of a pull request whose recorded id was lost therefore updates the rule it created before instead of failing `sysdig_rule_name_taken`. A recorded rule gone from the tenant is looked up the same way before it is created again. So is the new name of a renamed rule, before the replacement creates it: a pull or merge request run that cannot persist state leaves the rule it created unrecorded, so a rerun, and the production run after the merge, take that rule as the new one instead of creating another or failing `sysdig_rule_name_taken`. A tuning is never adopted.
+
+### Example
+
+```text illustrative
+sysdig_rule_adopted rule_id=20482
+```
+
+### How to fix
+
+Nothing to fix. If the rule found is not this rule's (someone copied the tag onto another rule), remove the tag `opentide_uuid:<uuid>` from it in Sysdig Secure, forget its id in `.opentide/states/deployment/<uuid>.json`, and deploy again.
+
+## sysdig_rule_duplicated
+
+More than one rule on the Sysdig tenant carries a rule's `opentide_uuid` tag: deploy cannot tell which one is the rule, and writes nothing.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`) for a rule with no recorded id on the tenant (or a recorded rule gone from it, or a renamed rule under its new name): the lookup by name (`GET /api/secure/rules/groups?name=<name>`) found several custom rules of that name, none a tuning, that hold the tag `opentide_uuid:<uuid>`. Sysdig keeps custom rule names unique, so this is a tenant where it did not, or two rules that carry one marker. Deploy records none of them, sends nothing, and the error's `ids` field lists them.
+
+### Example
+
+```text illustrative
+sysdig_rule_duplicated: 2 Sysdig rules on this tenant carry the opentide marker of rule 2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11: 20482, 20511. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In Sysdig Secure, delete every rule the message names but one (take it out of its policies first) and deploy again: deploy adopts the one left and records its id. Or delete them all and deploy again.
+
 ## sysdig_rule_in_use
 
 Sysdig refused to delete a rule because a runtime policy still holds it.
@@ -12351,11 +12445,27 @@ sysdig_rule_invalid: create rule: Sysdig refused the rule (HTTP 400): Error pars
 
 Read Sysdig's message and fix the block's condition, exceptions, macros or lists; `opentide validate` checks most of what Sysdig does offline. A field or syntax newer than the agent the tenant runs is refused here even when Falco upstream takes it.
 
+## sysdig_rule_lookup_failed
+
+Looking up a Sysdig rule by its name and `opentide_uuid` tag failed, so nothing was created.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`) for a rule with no recorded id on the tenant, a recorded rule gone from it, or a renamed rule before its new name is created. Deploy looks the rule up before it creates it (`sysdig_rule_adopted`), with `GET /api/secure/rules/groups?name=<name>`. The request was refused (a non-2xx answer other than a refused token), or its answer is not a list of objects that each have an `id` and a `tags` list. Deploy never reads a failed lookup as "no rule holds the tag": a create then could make a second copy of a rule an earlier run made. The rule fails and nothing is written.
+
+### Example
+
+```text illustrative
+sysdig_rule_lookup_failed: the lookup of rule 2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11 by its opentide marker failed, so nothing was written: look up rule name 'Terminal shell in container': HTTP 500: boom
+```
+
+### How to fix
+
+Read the lookup's error at the end of the message. A rate limit passes: deploy again. Check that the token's role can read rules. Once the lookup answers, deploy again.
+
 ## sysdig_rule_name_taken
 
 Another rule on the Sysdig tenant already has the name of the rule deploy would create.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before a create, a recreate, or the create of a replacement. Sysdig keeps rule names unique (a create of a taken name fails), and has no dry run, so deploy asks first: `GET /api/secure/rules/groups?name=<name>`, matched as written. A tuning (`append_to_rule`) shares its base rule's name, which is no clash, and the rule bound in deployment state does not count. Sysdig's own rules count: a custom rule cannot take the name of one of them.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before a create, a recreate, or the create of a replacement. Sysdig keeps rule names unique (a create of a taken name fails), and has no dry run, so deploy asks first: `GET /api/secure/rules/groups?name=<name>`, matched as written. A tuning (`append_to_rule`) shares its base rule's name, which is no clash, and the rule bound in deployment state does not count; a rule that carries the rule's own `opentide_uuid` tag is adopted (`sysdig_rule_adopted`) rather than refused, the new name of a renamed rule included. A rule the same run created holds its name against every other rule. A tuning with no binding is refused when a custom tuning of its name exists that no deployment state binds, since a tuning carries no tag and by name alone deploy cannot tell its own earlier tuning from a hand-made one; the message names their ids. Sysdig's own rules count: a custom rule cannot take the name of one of them.
 
 ### Example
 

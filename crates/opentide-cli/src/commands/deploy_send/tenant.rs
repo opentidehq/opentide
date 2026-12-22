@@ -184,7 +184,9 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                 .map(|(_, id)| id.clone())
                 .chain(self.bound.retiring.iter().cloned())
                 .collect();
-            let request = request.marked(uuid.clone(), elsewhere);
+            let request = request
+                .marked(uuid.clone(), elsewhere)
+                .with_retiring(self.bound.retiring.clone());
             match &self.bound.unknown {
                 Some(why) => request.bound_unknown(why.clone()),
                 None => request,
@@ -195,7 +197,18 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         Ok(Prepare::Send(Box::new(Prepared {
             request,
             stored: out.stored,
-            keeps: keeps_of(self.platform),
+            // A rule addressed by its uuid (a HarfangLab Sigma rule) keeps no id.
+            keeps: if opentide_compile::plan::keeps_no_id(
+                self.platform,
+                rule.rule().block(self.platform),
+            ) {
+                Keeps {
+                    id: IdKind::Nothing,
+                    gone_without_id: false,
+                }
+            } else {
+                keeps_of(self.platform)
+            },
             refusal: out
                 .refusal
                 .map(|refusal| DeployFailure::new(refusal.code, refusal.message)),
@@ -388,7 +401,7 @@ impl<'s, 'c> Sender<'s, 'c> {
 /// makes them not known to be whole: a lookup by marker then fails rather
 /// than adopt what that shard may bind. (The inflight records' bindings,
 /// `displaced` and `duplicates` join them in #4231.)
-fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> Bound {
+pub(super) fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> Bound {
     use opentide_workspace::state::shard::tenant_key;
     let tenant = tenant_key(tenant);
     let (bindings, unusable) = opentide_workspace::state::bindings_whole(&OsFs, root);
@@ -443,15 +456,15 @@ fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> Bound {
 
 /// The ids other rules bind on a tenant ([`bound_on`]).
 #[derive(Default)]
-struct Bound {
+pub(super) struct Bound {
     /// Each id with its rule's UUID, from the shards and the inflight id
     /// records.
-    ids: Vec<(String, String)>,
+    pub ids: Vec<(String, String)>,
     /// The ids under a record's `displaced` or `duplicates`: no rule adopts
     /// them.
-    retiring: Vec<String>,
+    pub retiring: Vec<String>,
     /// Why they are not known to be whole: shards that cannot be read.
-    unknown: Option<String>,
+    pub unknown: Option<String>,
 }
 
 /// The error of a window's sends, once more for each of its requests: an

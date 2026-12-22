@@ -300,16 +300,30 @@ struct Tenants<'a> {
     environment: Environment,
     registry: &'a Registry,
     versions: GraylogVersions<'a>,
+    /// The ids the run addressed HarfangLab's YARA files by, keyed as
+    /// [`captured`]'s.
+    addressed: HashMap<(String, String, String), String>,
     opened: HashMap<(String, String), Result<Opened, opentide_connectors::connector::AuditError>>,
 }
 
 impl<'a> Tenants<'a> {
-    fn new(v: &'a Verifying<'a>) -> Self {
+    fn new(v: &'a Verifying<'a>, results: &[RuleResult]) -> Self {
         Self {
             v,
             environment: Environment::from_pairs(v.cx.env.iter()),
             registry: v.cx.registry,
             versions: GraylogVersions::new(v.owned, host(v.cx)),
+            addressed: results
+                .iter()
+                .filter_map(|result| {
+                    let key = (
+                        result.platform.clone(),
+                        result.tenant.clone()?,
+                        result.id.clone(),
+                    );
+                    Some((key, result.addressed.clone()?))
+                })
+                .collect(),
             opened: HashMap::new(),
         }
     }
@@ -350,8 +364,15 @@ impl<'a> Tenants<'a> {
         };
         let root = v.workspace.root();
         let before = v.before;
+        let addressed = &self.addressed;
         let id_of = |rule: &Expected| -> Option<String> {
-            if rule.action == "delete" {
+            // A Sigma rule is at its uuid, whatever id a YARA file of the rule left.
+            let sigma = rule.platform == opentide_compile::harfanglab::PLATFORM
+                && matches!(
+                    opentide_connectors::harfanglab::expectation(&rule.body),
+                    Some((opentide_compile::harfanglab::Kind::Sigma, _))
+                );
+            if rule.action == "delete" && !sigma {
                 let key = (
                     rule.platform.clone(),
                     rule.tenant.clone(),
@@ -359,8 +380,9 @@ impl<'a> Tenants<'a> {
                 );
                 // The state no longer holds it; a platform that keeps no ids
                 // addresses the rule by its uuid.
-                before
+                addressed
                     .get(&key)
+                    .or_else(|| before.get(&key))
                     .cloned()
                     .or_else(|| drift::remote_id(root, rule))
             } else {
@@ -484,7 +506,7 @@ pub(super) fn run(v: &Verifying<'_>, results: &mut [RuleResult]) -> Verification
         return Verification::default();
     }
     let planned = plan_of(v, results, &at);
-    let mut tenants = Tenants::new(v);
+    let mut tenants = Tenants::new(v, results);
     let mut rows: Vec<Row> = at
         .iter()
         .map(|at| expectation(v, &mut tenants, &planned, &results[*at], *at))
@@ -544,7 +566,7 @@ fn expectation(
             name: result.name.clone(),
             status: String::new(),
             action: action.clone(),
-            body: Json::Null,
+            body: absent_body(v, result),
             compiled: None,
             kind: drift::RULE,
             key: None,
@@ -585,6 +607,28 @@ fn expectation(
         Err(reason) => row.verdict = Some(Verdict::Unreadable(reason)),
     }
     row
+}
+
+/// What a delete is held to: nothing. A HarfangLab rule is read back by its
+/// kind: a YARA file where the run addressed one or the rule's block is one,
+/// else a Sigma rule (a retired rule's file names no block).
+fn absent_body(v: &Verifying<'_>, result: &RuleResult) -> Json {
+    use opentide_compile::harfanglab::{Kind, PLATFORM, request_body};
+    if result.platform != PLATFORM {
+        return Json::Null;
+    }
+    let yara_block = || {
+        let object = v.workspace.index().get("rule", &result.id)?;
+        let rule = opentide_compile::Rule::new(object.root()?, None);
+        let block = rule.block(PLATFORM)?;
+        Some(!opentide_compile::plan::keeps_no_id(PLATFORM, Some(block)))
+    };
+    let kind = if result.addressed.is_some() || yara_block() == Some(true) {
+        Kind::Yara
+    } else {
+        Kind::Sigma
+    };
+    request_body(kind, None)
 }
 
 /// `begin_run` on the auditor of each platform of *rows*.

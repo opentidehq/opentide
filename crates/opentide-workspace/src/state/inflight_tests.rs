@@ -465,12 +465,11 @@ fn displaced_and_duplicates_render_when_they_hold_something() {
 
 #[test]
 fn displaced_takes_only_the_platforms_that_keep_an_id_and_duplicates_every_one() {
-    const DERIVED: [&str; 6] = [
+    const DERIVED: [&str; 5] = [
         "splunk",
         "sentinel",
         "elastic",
         "microsoft_defender",
-        "harfanglab",
         "carbon_black_cloud",
     ];
     for platform in DERIVED {
@@ -508,6 +507,7 @@ fn displaced_takes_only_the_platforms_that_keep_an_id_and_duplicates_every_one()
         for platform in [
             "sentinel_one",
             "crowdstrike",
+            "harfanglab",
             "bitdefender",
             "graylog",
             "exabeam",
@@ -1442,6 +1442,41 @@ fn a_run_sees_the_shards_binding_then_the_records_when_it_records() {
     assert_eq!(seen("sentinel_one", true).as_deref(), Some("7"));
     assert_eq!(seen("sentinel_one", false).as_deref(), Some("7"));
     assert_eq!(sysdig(true), Some(sysdig_bound("20", vec![])));
+}
+
+/// A run that records sees the record's Sysdig binding over the shard's where
+/// it replaces the shard's id (a kept rename's new rule), and only then.
+#[test]
+fn a_record_that_replaces_the_shards_sysdig_rule_wins_for_a_run_that_records() {
+    let replacing = |replaced: Option<&str>| {
+        let mut binding = sysdig_bound("43", vec![3]);
+        binding.recorded.replaces = replaced.map(|id| sysdig::Replaced::new(id, "Old"));
+        binding
+    };
+    let committed = sysdig_bound("42", vec![7]);
+    for (replaced, record_wins) in [(Some("42"), true), (Some("41"), false), (None, false)] {
+        let fs = MemoryFs::new();
+        let ws = Path::new(WS);
+        let mut shard = Shard::load(&fs, ws, UUID).unwrap();
+        shard.set_sysdig("lab", &committed).unwrap();
+        shard.save(&fs).unwrap();
+        let mut record = DeploymentRecord::load(&fs, ws, UUID).unwrap();
+        record
+            .bind_sysdig("lab", &replacing(replaced), pr(9))
+            .unwrap();
+        record.save(&fs).unwrap();
+        let (binding, id) = if record_wins {
+            (replacing(replaced), "43")
+        } else {
+            (committed.clone(), "42")
+        };
+        let seen = |records| seen_sysdig(&fs, ws, UUID, "lab", records).unwrap();
+        let seen_as = |records| seen_id(&fs, ws, UUID, "sysdig", "lab", records).unwrap();
+        assert_eq!(seen(true), Some(binding), "{replaced:?}");
+        assert_eq!(seen_as(true).as_deref(), Some(id), "{replaced:?}");
+        assert_eq!(seen(false), Some(committed.clone()), "{replaced:?}");
+        assert_eq!(seen_as(false).as_deref(), Some("42"), "{replaced:?}");
+    }
 }
 
 /// A run that records reads the record first: one that does not read is an

@@ -461,6 +461,34 @@ fn a_sysdig_binding_moves_and_displaces_as_an_object() {
     assert_eq!(record.displaced[sysdig::PLATFORM][T], [former]);
 }
 
+/// A pending replacement the record holds (a kept rename) reaches an empty
+/// shard whole, for the production run to finish.
+#[test]
+fn a_sysdig_replacement_moves_into_an_empty_shard_with_its_replaces() {
+    let binding = SysdigBinding::new(
+        "43",
+        Recorded::new("New", []).replacing(Some(Replaced::new("42", "Old").with_tuning(true))),
+    );
+    let mut record = record();
+    record
+        .bind_sysdig(T, &binding, change(1, 2))
+        .expect("binds");
+    let mut shard = shard();
+    let folded = run(
+        &mut record,
+        &mut shard,
+        &[(1, Merged::MergedIntoDefault)],
+        true,
+        None,
+    );
+    assert_eq!(outcome(&folded), Outcome::Moved);
+    assert_eq!(shard.sysdig_binding(T), Some(binding));
+    let object = &shard.sysdig[T];
+    assert_eq!(object["replaces"], json!("42"));
+    assert_eq!(object["replaces_name"], json!("Old"));
+    assert_eq!(object["replaces_tuning"], json!(true));
+}
+
 #[test]
 fn a_sysdig_duplicate_is_the_records_object() {
     let mut record = record();
@@ -903,4 +931,37 @@ fn the_specifications_change_states_fixtures_read_as_specified() {
     assert_eq!(on(Forge::Azure, 13), Merged::MergedIntoDefault);
     assert_eq!(on(Forge::GitHub, 57), Merged::Open);
     assert_eq!(on(Forge::GitLab, 9), Merged::MergedIntoDefault);
+}
+
+/// HarfangLab keeps an id for a YARA file alone (deployment-state 1.24): a binding that is the
+/// rule's own uuid is a Sigma rule's derived address, folded as one (here, production does not
+/// derive it, so it moves to `duplicates` and the shard stays empty), and any other id is the
+/// tenant's, which moves to the shard.
+#[test]
+fn a_harfanglab_binding_equal_to_the_uuid_folds_as_derived_and_another_as_stored() {
+    let mut record = bound("harfanglab", UUID, &[change(1, 2)]);
+    let mut shard = shard();
+    let folded = run_deriving(
+        &mut record,
+        &mut shard,
+        &[(1, Merged::Unknown)],
+        (true, Some(2)),
+        &|_, _, _| false,
+    );
+    assert_eq!(outcome(&folded), Outcome::Duplicate(json!(UUID)));
+    assert_eq!(shard.get("harfanglab", T), None);
+    assert_eq!(record.duplicates["harfanglab"][T], [json!(UUID)]);
+
+    let mut record = bound("harfanglab", "yara-7", &[change(1, 2)]);
+    let mut shard = self::shard();
+    let folded = run_deriving(
+        &mut record,
+        &mut shard,
+        &[(1, Merged::Unknown)],
+        (true, Some(2)),
+        &|_, _, _| false,
+    );
+    assert_eq!(outcome(&folded), Outcome::Moved);
+    assert_eq!(shard.get("harfanglab", T), Some("yara-7"));
+    assert_eq!(record.get("harfanglab", T), None);
 }

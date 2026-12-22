@@ -528,8 +528,10 @@ impl Applied {
 
 /// What an `upsert` did, from its events: a create after the tenant did not
 /// have the rule (Kibana's `elastic_rule_created`, ARM's, Graph's, and a
-/// Datadog or Sysdig update that created its lost rule again), or an update (a
-/// replace, or an Elastic rule created again); `None` when it raised none.
+/// Datadog or Sysdig update that created its lost rule again), or an update (an
+/// Elastic rule created again); `None` when it raised none. Sysdig raises its
+/// created event for a replacement too (a rename, the old rule still on the
+/// tenant), so it says a create only beside `sysdig_rule_recreated`.
 pub fn created_or_updated(done: &DeployOutcome) -> Option<Applied> {
     use crate::{microsoft_defender, sentinel};
     done.events
@@ -543,7 +545,15 @@ pub fn created_or_updated(done: &DeployOutcome) -> Option<Applied> {
             // created rule's event, which a recreate raises after its
             // `datadog_rule_recreated` (#3415) or `sysdig_rule_recreated`
             // (#3455) warning.
-            crate::datadog::RULE_CREATED | crate::sysdig::RULE_CREATED => Some(Applied::Created),
+            crate::datadog::RULE_CREATED => Some(Applied::Created),
+            crate::sysdig::RULE_CREATED
+                if done
+                    .warnings
+                    .iter()
+                    .any(|warning| warning.code == crate::sysdig::RULE_RECREATED) =>
+            {
+                Some(Applied::Created)
+            }
             _ => None,
         })
 }
@@ -1003,12 +1013,21 @@ mod tests {
         ]);
         assert_eq!(Applied::of(&updated), Applied::Updated);
         // A Sysdig update whose rule the console deleted, created again
-        // (#3455): its new id is the `sysdig_rule_created` event.
-        let recreated = done(Some("2"), Operation::Update).with_events(vec![
+        // (#3455): its new id is the `sysdig_rule_created` event, after the
+        // `sysdig_rule_recreated` warning.
+        let replaced = done(Some("2"), Operation::Update).with_events(vec![
             crate::connector::DeployEvent::new(crate::sysdig::RULE_CREATED)
                 .with_field("rule_id", "2"),
         ]);
+        let recreated = replaced
+            .clone()
+            .with_warnings(vec![crate::connector::DeployWarning::new(
+                crate::sysdig::RULE_RECREATED,
+                "gone",
+            )]);
         assert_eq!(Applied::of(&recreated), Applied::Created);
+        // Without it the rule was renamed: replaced, not lost.
+        assert_eq!(Applied::of(&replaced), Applied::Updated);
         assert_eq!(
             Applied::of(&done(Some("1"), Operation::Update)),
             Applied::Updated

@@ -275,7 +275,10 @@ fn into_shard(
     let Some(id) = record.get(platform, tenant).map(str::to_owned) else {
         return Ok(Outcome::Kept);
     };
-    let outcome = if stores_ids(platform) {
+    // A HarfangLab binding that is the rule's own uuid is a Sigma rule's derived address, never
+    // an id the tenant gave a YARA file (deployment-state 1.24).
+    let stored = stores_ids(platform) && !(platform == "harfanglab" && id == record.object_uuid);
+    let outcome = if stored {
         match shard.get(platform, tenant).map(str::to_owned) {
             None => {
                 write(record, shard, platform, tenant, &id)?;
