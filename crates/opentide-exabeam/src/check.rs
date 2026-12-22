@@ -472,7 +472,7 @@ fn epoch_ms(text: &str) -> Option<i128> {
             opentide_spec::lemma_decimal_push(b@.take(i as int), b@[i as int]);
         }
         let digit = i128::from(b[i] - b'0');
-        value = if value > EPOCH_MS_CAP / 10 || value * 10 + digit > EPOCH_MS_CAP {
+        value = if value >= EPOCH_MS_CAP / 10 {
             EPOCH_MS_CAP
         } else {
             value * 10 + digit
@@ -3169,9 +3169,7 @@ mod unit {
                         {
                             let name: String = chars[i + 2..end].iter().collect();
                             let name = name.strip_prefix('^').unwrap_or(&name);
-                            if name.chars().all(|c| c.is_ascii_lowercase())
-                                && !POSIX_CLASSES.contains(&name)
-                            {
+                            if !POSIX_CLASSES.contains(&name) {
                                 return Err(Re2Refusal::PosixClass(name.to_owned()));
                             }
                             out.extend(&chars[i..end + 2]);
@@ -3696,6 +3694,39 @@ mod unit {
         }
     }
 
+    /// RE2 refuses a POSIX class name it lacks whatever its letters, upper case and digits
+    /// included (#4285). Checked against google-re2.
+    #[test]
+    fn every_posix_class_name_re2_lacks_is_refused() {
+        for (pattern, name) in [
+            ("[[:FOO:]]", "FOO"),
+            ("[[:Alpha:]]", "Alpha"),
+            ("[[:a1:]]", "a1"),
+            ("[[:^Foo:]]", "Foo"),
+        ] {
+            assert_eq!(
+                re2_rewrite(pattern),
+                Err(Re2Refusal::PosixClass(name.into())),
+                "{pattern}"
+            );
+            // `re2_rewrite_as_before` refuses them too: it changed with this fix.
+            assert_eq!(re2_rewrite(pattern), re2_rewrite_as_before(pattern));
+        }
+        let text = r#"process_command_line: RGX("x[[:Alpha:]]y")"#;
+        let findings = check(text, Profile::Rule).findings;
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].code, codes::EXABEAM_REGEX);
+        assert_eq!(
+            findings[0].message,
+            "invalid RE2 pattern: [:Alpha:] is not an RE2 character class"
+        );
+        let findings = check(r#"process_command_line: RGX("[[:alpha:]]")"#, Profile::Rule).findings;
+        assert!(
+            findings.iter().all(|f| f.code != codes::EXABEAM_REGEX),
+            "{findings:?}"
+        );
+    }
+
     /// RE2 multiplies nested counts and refuses a product over 1000, as it refuses a lone
     /// count over 1000 (#4148): `(a{500}){3}` is 1500. Checked against google-re2.
     #[test]
@@ -3837,6 +3868,9 @@ mod unit {
         assert!(parse_ip("10.0.0.1").is_some());
         assert!(parse_ip("fe80::1%eth0").is_some());
         assert!(parse_ip("010.0.0.1").is_none());
+        // A scope is not empty, and is one.
+        assert!(parse_ip("fe80::1%").is_none());
+        assert!(parse_ip("fe80::1%a%b").is_none());
         assert_eq!(cidr_version("10.0.0.0/8"), Some(4));
         assert_eq!(cidr_version("10.0.0.0/33"), None);
         assert_eq!(cidr_version("fd00::/8"), Some(6));

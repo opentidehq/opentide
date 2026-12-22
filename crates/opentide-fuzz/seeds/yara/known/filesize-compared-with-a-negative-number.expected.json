@@ -1,0 +1,62 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  condition:\n    filesize == -1 or filesize > -1 or filesize < 0 or filesize == 10 or filesize > 10\n}\n",
+    "diagnostics": [
+      {
+        "code": "yara_suspicious_expression",
+        "severity": "warning",
+        "range": "2:4-2:18",
+        "message": "this comparison is always false: the rule can never match through it"
+      },
+      {
+        "code": "yara_suspicious_expression",
+        "severity": "warning",
+        "range": "2:22-2:35",
+        "message": "this comparison is always true: it does not depend on the scanned data"
+      },
+      {
+        "code": "yara_suspicious_expression",
+        "severity": "warning",
+        "range": "2:39-2:51",
+        "message": "this comparison is always false: the rule can never match through it"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:11 keyword",
+      "1:11-1:12 punctuation.delimiter",
+      "2:4-2:12 constant",
+      "2:13-2:15 operator",
+      "2:16-2:17 operator",
+      "2:17-2:18 number",
+      "2:19-2:21 keyword",
+      "2:22-2:30 constant",
+      "2:31-2:32 operator",
+      "2:33-2:34 operator",
+      "2:34-2:35 number",
+      "2:36-2:38 keyword",
+      "2:39-2:47 constant",
+      "2:48-2:49 operator",
+      "2:50-2:51 number",
+      "2:52-2:54 keyword",
+      "2:55-2:63 constant",
+      "2:64-2:66 operator",
+      "2:67-2:69 number",
+      "2:70-2:72 keyword",
+      "2:73-2:81 constant",
+      "2:82-2:83 operator",
+      "2:84-2:86 number",
+      "3:0-3:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

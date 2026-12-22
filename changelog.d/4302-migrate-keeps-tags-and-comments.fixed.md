@@ -1,0 +1,3 @@
+- **`opentide migrate` keeps the tag, the anchor and the comment around a plain or quoted value it re-prefixes** ([#4302](https://github.com/opentidehq/opentide/issues/4302)). It replaces the value alone.
+  - A tag or an anchor before the value (`!!str 'Process'`, `&a Process`) was removed, and with it the comment after a quoted value written on the next line.
+  - A field whose anchored value another entry of the field reads (`[&a Process, *a]`) was refused as unparseable; it now migrates.

@@ -1,0 +1,2 @@
+#### `opentide-sigma`
+- **Completion and hover offer HarfangLab's services under `Dialect::HarfangLab`** ([#4330](https://github.com/opentidehq/opentide/issues/4330)). After `service:`, `completions` offers the four services the check knows (`security`, `system`, `powershell`, `windefend`), and `hover` on one of them says what it is. A service outside the list gets no hover. The standard dialect keeps the SigmaHQ taxonomy's services.

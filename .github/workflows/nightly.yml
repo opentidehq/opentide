@@ -510,8 +510,10 @@ jobs:
   # shard's outcomes are lost. So each test process runs under an address-space
   # cap (nextest's `mutants` profile, scripts/ci/mutants-test-wrapper.sh): the
   # runaway mutant's allocation fails, its test fails, the mutant is caught.
-  # The cap wraps the tests only, never cargo-mutants, cargo, rustc or the
-  # linker. The log names every mutant's outcome (`--caught --unviable`) and
+  # A mutated `const fn` can loop in the compiler instead (run 50943077015,
+  # shard 7), so each rustc has a cap too (RUSTC_WRAPPER, set by the shard's
+  # script: scripts/ci/mutants-rustc-wrapper.sh): its build fails, the mutant is
+  # unviable. cargo-mutants and cargo run uncapped. The log names every mutant's outcome (`--caught --unviable`) and
   # carries a memory and disk line every five minutes, so a lost shard still
   # shows what it had done. No compiler cache: `cap_lints` (.cargo/mutants.toml)
   # changes RUSTFLAGS, so no family's copy would serve, and a family of its own
@@ -549,6 +551,10 @@ jobs:
       # workspace's crates, so that eight of them running into it at once stay
       # inside the runner's 16 GB.
       MUTANTS_TEST_AS_MB: "2048"
+      # The cap on each rustc's address space, in MiB, the linker it starts included: the
+      # largest ordinary one, opentide-cli's unit tests, takes about 4.5 GiB. A runaway
+      # mutant is two at once, the crate and its unit tests.
+      MUTANTS_RUSTC_AS_MB: "6144"
       SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -747,6 +753,7 @@ jobs:
       NEXTEST_TEST_THREADS: "8"
       MUTANTS_MINUTES: "100"
       MUTANTS_TEST_AS_MB: "2048"
+      MUTANTS_RUSTC_AS_MB: "6144"
       MUTANTS_KIND: spec
       SHARD: ${{ matrix.shard }}
     steps:

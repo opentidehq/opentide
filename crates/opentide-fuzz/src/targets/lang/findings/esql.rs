@@ -6,6 +6,9 @@
 //!   words by its first; a function by its name or the alias written, `to_dbl`
 //!   for `TO_DOUBLE`); one about a function is given only at a name a `(`
 //!   follows, comments between allowed.
+//! - `catalog`: the function (by its name or an alias) the bundled catalog's index
+//!   gives a token is the one a scan of the same rows gives, which a catalog of a
+//!   caller's own does.
 //! - `completion`: after a query that parses (and has no block comment, which
 //!   may still be open) and a new `|`, the commands are offered.
 //! - `suggestion`: no finding suggests an empty text; an unknown command or
@@ -34,9 +37,11 @@
 //!   than 300 `(` nests the expression that deep, and is said to (the parser's
 //!   limit, 1,100, is a syntax error).
 
+use std::sync::LazyLock;
+
 use opentide_analysis::HighlightToken;
 use opentide_core::{Diagnostic, LineIndex, codes};
-use opentide_esql::SyntaxKind;
+use opentide_esql::{Catalog, SyntaxKind};
 
 use crate::known;
 
@@ -47,6 +52,7 @@ pub fn exercise(text: &str, diagnostics: &[Diagnostic], tokens: &[HighlightToken
         .any(|d| d.code == codes::ESQL_PARSE_ERROR);
     let faults = [
         ("esql_hover", hover_fault(text, tokens)),
+        ("esql_catalog", catalog_fault(text, tokens)),
         (
             "esql_completion",
             // Past a block comment the new stage may be inside one (Elasticsearch nests them).
@@ -162,6 +168,30 @@ fn hover_fault(text: &str, tokens: &[HighlightToken]) -> Option<String> {
     tokens.iter().take(32).find_map(|t| {
         let answer = opentide_esql::hover(text, t.span.start)?;
         hover_answer_fault(text, t.span.start, &answer)
+    })
+}
+
+/// `catalog`: the index and the scan give each of the first tokens the same function.
+fn catalog_fault(text: &str, tokens: &[HighlightToken]) -> Option<String> {
+    /// The bundled functions in a catalog that is not the bundled one, which scans them.
+    static OWN: LazyLock<Catalog> = LazyLock::new(|| Catalog {
+        commands: Vec::new(),
+        functions: Catalog::cached().functions.clone(),
+        operators: Vec::new(),
+        types: Vec::new(),
+        branches: Vec::new(),
+    });
+    tokens.iter().take(32).find_map(|t| {
+        let word = text.get(t.span.start..t.span.end)?;
+        let name = |catalog: &'static Catalog| catalog.function(word).map(|f| f.name.as_str());
+        catalog_disagrees(word, name(Catalog::cached()), name(&OWN))
+    })
+}
+
+/// What `indexed` and `scanned`, the functions the two lookups give `word`, say wrong, if they do.
+fn catalog_disagrees(word: &str, indexed: Option<&str>, scanned: Option<&str>) -> Option<String> {
+    (indexed != scanned).then(|| {
+        format!("`{word}` is the function {indexed:?} by the index, {scanned:?} by the scan")
     })
 }
 
@@ -630,6 +660,17 @@ mod tests {
             let (diagnostics, tokens) = analysis(&text);
             exercise(&text, &diagnostics, &tokens);
         }
+    }
+
+    #[test]
+    fn the_index_and_the_scan_give_the_same_function() {
+        // By its name, by an alias, and none.
+        for text in ["ROW a = ABS(1)", "ROW a = to_dbl(1)", "ROW a = abss(1)"] {
+            assert_eq!(catalog_fault(text, &analysis(text).1), None, "{text}");
+        }
+        assert_eq!(catalog_disagrees("abs", Some("abs"), Some("abs")), None);
+        assert!(catalog_disagrees("abs", Some("abs"), None).is_some());
+        assert!(catalog_disagrees("to_dbl", None, Some("to_double")).is_some());
     }
 
     #[test]

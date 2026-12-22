@@ -2473,6 +2473,29 @@ mod tests {
             .collect()
     }
 
+    /// `WITH` ends the names of a `HIGHLIGHT`: `*` is part of a name before it, an operator after.
+    #[test]
+    fn with_ends_the_names_of_a_highlight() {
+        let source = "FROM a | HIGHLIGHT \"q\" ON b*2 WITH b*2";
+        let texts: Vec<&str> = kinds(source).into_iter().map(|(_, text)| text).collect();
+        assert_eq!(
+            texts,
+            [
+                "FROM",
+                "a",
+                "|",
+                "HIGHLIGHT",
+                "\"q\"",
+                "ON",
+                "b*2",
+                "WITH",
+                "b",
+                "*",
+                "2"
+            ]
+        );
+    }
+
     /// The bytes `white_space_at` reads are `char::is_whitespace`'s (Unicode's `White_Space`)
     /// for every `char`, alone and with a character after it.
     #[test]
@@ -2776,6 +2799,28 @@ mod tests {
         assert_eq!(kinds("FROM a | FROM b")[3].0, K::COMMAND_WORD);
         assert_eq!(kinds("SET a = 1; FROM a")[0].0, K::WORD);
         assert_eq!(kinds("FROM a, (SET b)")[4].0, K::COMMAND_WORD);
+    }
+
+    /// A `)` standing alone after an unknown command's text closes the
+    /// subquery it is in; at the top level it is the command's text.
+    #[test]
+    fn a_lone_parenthesis_closes_an_unknown_command_s_subquery() {
+        let got = kinds("FROM a, (FROM b | FOO x ) | WHERE y");
+        assert_eq!(
+            &got[8..],
+            [
+                (K::UNKNOWN_WORD, "x"),
+                (K::R_PAREN, ")"),
+                (K::PIPE, "|"),
+                (K::WORD, "WHERE"),
+                (K::WORD, "y")
+            ]
+        );
+        let got = kinds("FOO x ) | WHERE y");
+        assert_eq!(&got[1..3], [(K::UNKNOWN_WORD, "x"), (K::UNKNOWN_WORD, ")")]);
+        // Only a `)` alone: `(` is text there too.
+        let got = kinds("FROM a, (FROM b | FOO x ( | WHERE y)");
+        assert_eq!(got[9], (K::UNKNOWN_WORD, "("));
     }
 
     /// A `;` ends a query only at the top: inside parentheses the mode goes on.

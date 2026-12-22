@@ -952,8 +952,20 @@ fn strings_in_rule(source: &str, offset: usize) -> Vec<String> {
     out
 }
 
-/// Completion at `offset`.
+/// Completion at `offset`, in a raw file.
 pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
+    completions_for(source, offset, None)
+}
+
+/// Completion at `offset` under the profile `dialect` names (`None`: a raw
+/// file): a module member the profile's agents lack (`absent_members`), or one
+/// under it, is not offered (#4315), as the checker reports it
+/// (`yara_unknown_module_member`).
+pub fn completions_for(
+    source: &str,
+    offset: usize,
+    dialect: Option<crate::Dialect>,
+) -> Vec<CompletionItem> {
     let offset = offset.min(source.len());
     // An offset inside a character (a decoded escape) completes nothing.
     let Some(head) = source.get(..offset) else {
@@ -1009,23 +1021,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
         } else {
             return Vec::new();
         };
-        return catalog
-            .children(&module, &parent_path)
-            .map(|m| {
-                let label = leaf_name(&m.path).to_string();
-                let kind = if m.kind == Kind::Function {
-                    "function"
-                } else {
-                    "property"
-                };
-                item(
-                    &label,
-                    kind,
-                    Some(kind_name(m)),
-                    Some(member_hover(&module, m)),
-                )
-            })
-            .collect();
+        return member_items(catalog, &module, &parent_path, dialect);
     }
     // Anywhere else in a rule: keywords, readers, modules, rules.
     let mut out: Vec<CompletionItem> = KEYWORDS
@@ -1148,6 +1144,47 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
         signatures,
         active_signature: active,
         active_parameter: commas,
+    })
+}
+
+/// The members under `parent_path` of `module`, without those the profile
+/// `dialect` names lacks.
+fn member_items(
+    catalog: &Catalog,
+    module: &str,
+    parent_path: &str,
+    dialect: Option<crate::Dialect>,
+) -> Vec<CompletionItem> {
+    let absent: &[String] = dialect
+        .and_then(|d| catalog.profiles.get(d.key()))
+        .map_or(&[], |profile| profile.absent_members.as_slice());
+    catalog
+        .children(module, parent_path)
+        .filter(|m| !lacks(absent, module, &m.path))
+        .map(|m| {
+            let label = leaf_name(&m.path).to_string();
+            let kind = if m.kind == Kind::Function {
+                "function"
+            } else {
+                "property"
+            };
+            item(
+                &label,
+                kind,
+                Some(kind_name(m)),
+                Some(member_hover(module, m)),
+            )
+        })
+        .collect()
+}
+
+/// Whether `module.path` is one of `absent` or under one of them
+/// (`pe.signatures[].certificates[].issuer` under `pe.signatures[].certificates`).
+fn lacks(absent: &[String], module: &str, path: &str) -> bool {
+    let full = format!("{module}.{path}");
+    absent.iter().any(|a| {
+        full.strip_prefix(a.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']))
     })
 }
 
@@ -1297,6 +1334,86 @@ mod tests {
                 .unwrap()
                 .contains("YARA module `pe`")
         );
+    }
+
+    /// Under HarfangLab, completion offers no member its agents lack, nor one
+    /// under it (#4315); a raw file and Bitdefender are offered them all.
+    #[test]
+    fn completion_leaves_out_what_a_profile_lacks() {
+        use crate::Dialect;
+        let labels_for = |src: &str, dialect: Option<Dialect>| -> Vec<String> {
+            completions_for(src, src.len(), dialect)
+                .into_iter()
+                .map(|c| c.label)
+                .collect()
+        };
+        let pe = "import \"pe\"\nrule a { condition: pe.";
+        let signature = "import \"pe\"\nrule a { condition: pe.signatures[0].";
+        let certificate = "import \"pe\"\nrule a { condition: pe.signatures[0].certificates[0].";
+        for dialect in [None, Some(Dialect::Bitdefender)] {
+            assert!(labels_for(pe, dialect).contains(&"is_signed".to_string()));
+            let l = labels_for(signature, dialect);
+            for member in ["verified", "signer_info", "certificates", "issuer"] {
+                assert!(l.contains(&member.to_string()), "{dialect:?} {member}");
+            }
+            assert!(labels_for(certificate, dialect).contains(&"issuer".to_string()));
+        }
+        let hl = Some(Dialect::Harfanglab);
+        let l = labels_for(pe, hl);
+        assert!(!l.contains(&"is_signed".to_string()), "{l:?}");
+        assert!(l.contains(&"is_dll".to_string()), "{l:?}");
+        assert!(l.contains(&"signatures".to_string()), "{l:?}");
+        let l = labels_for(signature, hl);
+        for member in [
+            "verified",
+            "digest_alg",
+            "digest",
+            "file_digest",
+            "number_of_certificates",
+            "certificates",
+            "signer_info",
+            "number_of_countersignatures",
+            "countersignatures",
+        ] {
+            assert!(!l.contains(&member.to_string()), "{member}: {l:?}");
+        }
+        for member in ["issuer", "subject", "serial", "thumbprint", "valid_on"] {
+            assert!(l.contains(&member.to_string()), "{member}: {l:?}");
+        }
+        assert_eq!(labels_for(certificate, hl), Vec::<String>::new());
+        // A member's kind: a function is one, a field a property, under a
+        // profile as without one.
+        for dialect in [None, hl] {
+            let kinds: Vec<(String, String)> = completions_for(signature, signature.len(), dialect)
+                .into_iter()
+                .filter(|c| c.label == "valid_on" || c.label == "issuer")
+                .map(|c| (c.label, c.kind))
+                .collect();
+            assert_eq!(
+                kinds,
+                [
+                    ("issuer".to_string(), "property".to_string()),
+                    ("valid_on".to_string(), "function".to_string()),
+                ],
+                "{dialect:?}"
+            );
+        }
+        // A name that only starts like an absent one is kept.
+        assert!(!lacks(
+            &["pe.signatures[].digest".into()],
+            "pe",
+            "signatures[].digest_alg"
+        ));
+        assert!(lacks(
+            &["pe.signatures[].digest".into()],
+            "pe",
+            "signatures[].digest"
+        ));
+        assert!(lacks(
+            &["pe.signatures[].certificates".into()],
+            "pe",
+            "signatures[].certificates[].issuer"
+        ));
     }
 
     #[test]

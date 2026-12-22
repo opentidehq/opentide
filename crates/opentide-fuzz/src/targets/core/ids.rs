@@ -5,7 +5,9 @@
 //! reads, and every spelling reads as that UUID.
 
 use arbitrary::{Result, Unstructured};
-use opentide_core::ids::{Uuid, canonical, finder, is_canonical, is_hyphenated, is_v4, parse};
+use opentide_core::ids::{
+    Uuid, canonical, finder, is_canonical, is_hyphenated, is_v4, is_versioned, parse,
+};
 
 use crate::input::text;
 
@@ -44,7 +46,15 @@ fn relations(text: &str) {
             "{text:?}"
         );
     }
+    // A rule's id (#4225): exactly the hyphenated form with a version from 1 to 8.
+    assert_eq!(
+        is_versioned(text),
+        is_hyphenated(text)
+            && parse(text).is_some_and(|id| (1..=8).contains(&id.get_version_num())),
+        "{text:?}"
+    );
     if is_v4(text) {
+        assert!(is_versioned(text), "{text:?}");
         assert!(is_hyphenated(text), "{text:?}");
         assert_eq!(
             parse(text).map(|id| id.get_version_num()),
@@ -114,6 +124,10 @@ fn spelled(u: &mut Unstructured<'_>) -> Result<()> {
     relations(&canonical_text);
     assert!(is_canonical(&canonical_text));
     assert_eq!(is_v4(&canonical_text), id.get_version_num() == 4);
+    assert_eq!(
+        is_versioned(&canonical_text),
+        (1..=8).contains(&id.get_version_num())
+    );
     Ok(())
 }
 

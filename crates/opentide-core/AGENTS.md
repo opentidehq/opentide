@@ -39,8 +39,9 @@ crate depends on it.
   block's constraints are opentide-schema's alone: opentide-analysis's `tide::sysdig` keeps only
   `sysdig_list_self_reference`, so there is no second constraint engine to hold to the first.
 - `ids` is the one UUID rule (#1938): reading (`parse`, `canonical`: as Python's
-  `uuid.UUID(text.strip())`), the written forms (`is_hyphenated`, `is_canonical`, `is_v4`) and
-  finding UUIDs in text (`PATTERN`, `finder`). Never another regex, `is_uuid` or hand parse.
+  `uuid.UUID(text.strip())`), the written forms (`is_hyphenated`, `is_canonical`, `is_v4`, and
+  `is_versioned`, any version 1 to 8, for a rule's id: #4225) and finding UUIDs in text
+  (`PATTERN`, `finder`). Never another regex, `is_uuid` or hand parse.
 - `escape` is the one escape table (#2920): a writer that escapes user text by a table of
   one-character codes after an escape character (`\\`, `\"`, `\n`) uses `escape::write` with its
   language's `Escapes`, and proves the table well formed and its reader in agreement with
