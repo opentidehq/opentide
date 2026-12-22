@@ -563,3 +563,185 @@ impl<'ast> Visit<'ast> for Walker<'_> {
         visit::visit_expr_struct(self, node);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn items(text: &str) -> Vec<Item> {
+        verus_syn::parse_str::<verus_syn::File>(text)
+            .unwrap_or_else(|error| panic!("{error}: {text}"))
+            .items
+    }
+
+    fn indexed(text: &str) -> Ctx {
+        let mut ctx = Ctx::default();
+        ctx.index(&items(text));
+        ctx
+    }
+
+    fn names(set: &BTreeSet<String>) -> Vec<&str> {
+        set.iter().map(String::as_str).collect()
+    }
+
+    fn sig(text: &str) -> verus_syn::Signature {
+        match items(text).remove(0) {
+            Item::Fn(function) => function.sig,
+            other => panic!("not a fn: {}", quote::quote!(#other)),
+        }
+    }
+
+    /// A struct's exec fields are noted, its ghost ones (`Ghost` or `Tracked`) are not, and
+    /// make it a struct with ghost fields.
+    #[test]
+    fn a_struct_s_ghost_fields_are_kept_apart_from_its_exec_ones() {
+        let ctx = indexed(
+            "pub struct S { pub a: u8, g: Ghost<int>, t: Tracked<u8> }\nstruct P { b: u8 }\n",
+        );
+        assert_eq!(names(&ctx.exec_fields), ["a", "b"]);
+        assert_eq!(ctx.structs.len(), 1);
+        assert_eq!(names(&ctx.structs["S"]), ["g", "t"]);
+        let (public, whole) = &ctx.public_fields["S"];
+        assert_eq!((names(public), *whole), (vec!["a"], false));
+        assert!(ctx.is_only_ghost_field("g"));
+        assert!(ctx.is_only_ghost_field("t"));
+        assert!(!ctx.is_only_ghost_field("a"));
+        assert!(!ctx.is_only_ghost_field("z"));
+        // A ghost field of one struct that is an exec field of another is not only ghost.
+        let ctx = indexed("struct S { g: Ghost<int> }\nstruct T { g: u8 }\n");
+        assert!(ctx.is_ghost_field("g"));
+        assert!(!ctx.is_only_ghost_field("g"));
+    }
+
+    /// Only a function with ghost parameters or a ghost result is noted; two definitions of
+    /// one name and one arity that differ conflict, and two arities are two shapes.
+    #[test]
+    fn a_function_is_noted_by_its_ghost_parameters() {
+        let ctx = indexed("fn plain(x: u8) -> u8 { x }\nfn g(x: u8, Ghost(t): Ghost<int>) {}\n");
+        assert_eq!(ctx.with_fns.keys().collect::<Vec<_>>(), ["g"]);
+        assert!(ctx.conflicts.is_empty());
+        let ctx = indexed(concat!(
+            "fn f(x: u8, Ghost(t): Ghost<int>) {}\n",
+            "impl S { fn f(x: u8, reads: &mut Ghost<int>) {} }\n",
+        ));
+        assert_eq!(names(&ctx.conflicts), ["f"]);
+        let ctx = indexed(concat!(
+            "fn f(x: u8, Ghost(t): Ghost<int>) {}\n",
+            "impl S { fn f(x: u8, y: u8, Ghost(t): Ghost<int>) {} }\n",
+        ));
+        assert!(ctx.conflicts.is_empty());
+        let arities: Vec<usize> = ctx.with_fns["f"].iter().map(|s| s.arity).collect();
+        assert_eq!(arities, [2, 3]);
+        assert!(!has_ghost_params(&sig(
+            "fn h(x: u8) -> (u8, u8) { (x, x) }"
+        )));
+        assert!(has_ghost_params(&sig(
+            "fn h(x: u8) -> (u8, Ghost<int>) { (x, Ghost(0)) }"
+        )));
+    }
+
+    /// A method call leaves its receiver out of the arguments: the position moves by one only
+    /// for a method called as one.
+    #[test]
+    fn a_ghost_reference_argument_is_found_where_the_call_puts_it() {
+        let method = FnShape::of(&sig("fn m(self, a: u8, r: &mut Ghost<int>) {}"));
+        assert_eq!(method.refs.iter().copied().collect::<Vec<_>>(), [2]);
+        assert!(method.is_ref_arg(1, true));
+        assert!(!method.is_ref_arg(2, true));
+        assert!(method.is_ref_arg(2, false));
+        assert!(!method.is_ref_arg(1, false));
+        let free = FnShape::of(&sig("fn f(a: u8, r: &mut Ghost<int>) {}"));
+        assert!(free.is_ref_arg(1, true));
+        assert!(!free.is_ref_arg(0, true));
+    }
+
+    /// What an item defines: its functions and methods are calls, its structs and enums
+    /// literals.
+    #[test]
+    fn an_item_defines_its_names() {
+        let defined = |text: &str| {
+            let refs = Refs::defined_by(&items(text)[0]);
+            (
+                refs.calls.into_iter().collect::<Vec<_>>(),
+                refs.literals.into_iter().collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(defined("fn f() {}"), (vec!["f".to_owned()], vec![]));
+        assert_eq!(
+            defined("struct S { a: u8 }"),
+            (vec![], vec!["S".to_owned()])
+        );
+        assert_eq!(defined("enum E { A }"), (vec![], vec!["E".to_owned()]));
+        assert_eq!(
+            defined("impl S { fn a() {} fn b() {} }"),
+            (vec!["a".to_owned(), "b".to_owned()], vec![])
+        );
+        assert_eq!(defined("const C: u8 = 1;"), (vec![], vec![]));
+    }
+
+    fn read(text: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let mut refs = Refs::default();
+        for item in items(text) {
+            refs.merge(Refs::of_item(&item));
+        }
+        (
+            refs.calls.into_iter().collect(),
+            refs.literals.into_iter().collect(),
+            refs.fields.into_iter().collect(),
+        )
+    }
+
+    /// What exec code reads, wherever it stands in the body; nothing in its ghost parts.
+    #[test]
+    fn what_exec_code_reads_is_found_in_every_statement() {
+        let (calls, literals, fields) = read(concat!(
+            "fn f(x: u8) {\n",
+            "    let a = g(x);\n",
+            "    let ghost b = gh(x);\n",
+            "    let tracked c = tr(x);\n",
+            "    let n = !neg(x);\n",
+            "    while w(x) { body(x); }\n",
+            "    loop { inner(x); }\n",
+            "    let s = S { a: 1 };\n",
+            "    x.m(s.field);\n",
+            "    assert(asserted(x));\n",
+            "    proof { proved(x); }\n",
+            "}\n",
+        ));
+        assert_eq!(calls, ["body", "g", "inner", "m", "neg", "w"]);
+        assert_eq!(literals, ["S"]);
+        assert_eq!(fields, ["field"]);
+    }
+
+    /// `Self { .. }` builds the impl's own type.
+    #[test]
+    fn a_self_literal_is_the_impl_s_type() {
+        let (_, literals, _) = read("impl T { fn new() -> Self { Self { a: 1 } } }");
+        assert_eq!(literals, ["T"]);
+        let Item::Impl(block) =
+            items("impl T { fn new() -> Self { Self { a: 1 } } fn o() { U { b: 2 } } }").remove(0)
+        else {
+            panic!("not an impl");
+        };
+        let refs = Refs::of_impl(&block);
+        assert_eq!(names(&refs.literals), ["T", "U"]);
+    }
+
+    /// Only the exec members of an impl and exec consts are read: a spec function's body and
+    /// a spec const's value are ghost.
+    #[test]
+    fn spec_members_and_spec_consts_are_not_read() {
+        let (calls, _, _) = read(concat!(
+            "impl T {\n",
+            "    fn e(&self) -> u8 { exec_call() }\n",
+            "    spec fn s(&self) -> bool { spec_call() }\n",
+            "    const C: u8 = const_call();\n",
+            "    spec const D: int = spec_const_call();\n",
+            "}\n",
+            "const K: u8 = top_call();\n",
+            "spec const L: int = top_spec_call();\n",
+            "spec fn sf() -> int { spec_fn_call() }\n",
+        ));
+        assert_eq!(calls, ["const_call", "exec_call", "top_call"]);
+    }
+}

@@ -109,7 +109,6 @@ fn path_of(entry: &SyntaxNode) -> String {
                 }
             }
             K::SEQUENCE_ENTRY => parts.push("[]".to_owned()),
-            K::DOCUMENT => break,
             _ => {}
         }
     }
@@ -1022,5 +1021,143 @@ mod tests {
         assert_eq!(super::cut("  -"), (3, true, ""));
         assert_eq!(super::cut("  - - a"), (6, true, "a"));
         assert_eq!(super::cut("    key: v"), (4, false, "key: v"));
+    }
+
+    #[test]
+    fn a_field_is_described_when_the_catalogue_knows_it_or_its_summary() {
+        let rule = "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  sel:\n    Image: x\n    NotAField: y\n    QueryName: q\n  condition: sel\n";
+        // In the log source's fields, with a summary.
+        assert_eq!(
+            hover_on(rule, "Image").as_deref(),
+            Some(
+                "**`Image`** · field of `windows process_creation`\n\nFull path of the process image."
+            )
+        );
+        // Not the log source's, but the catalogue has a summary for it.
+        assert_eq!(
+            hover_on(rule, "QueryName").as_deref(),
+            Some("**`QueryName`** · field of `windows process_creation`\n\nThe DNS name queried.")
+        );
+        // Neither known nor summarised: nothing to say.
+        assert_eq!(hover_on(rule, "NotAField"), None);
+    }
+
+    #[test]
+    fn a_modifier_names_its_class_and_what_it_comes_after() {
+        let on = |modifier: &str| {
+            let rule = format!("detection:\n  sel:\n    a|{modifier}: x\n  condition: sel\n");
+            hover_on(&rule, &format!("|{modifier}"))
+        };
+        assert_eq!(
+            on("endswith").as_deref(),
+            Some("**`endswith`** · generic modifier\n\nThe value is at the end of the field.")
+        );
+        assert_eq!(
+            on("windash").as_deref(),
+            Some(
+                "**`windash`** · string modifier\n\nMatches every permutation of the dash characters - / – — ― in the value."
+            )
+        );
+        assert_eq!(
+            hover_on(
+                "detection:\n  sel:\n    a|re|i: x\n  condition: sel\n",
+                "|i"
+            )
+            .as_deref(),
+            Some(
+                "**`i`** · regular expression flag modifier\n\nRegular expression flag: case-insensitive matching.\n\nComes after: `re`."
+            )
+        );
+    }
+
+    #[test]
+    fn a_key_named_like_a_search_identifier_elsewhere_is_not_one() {
+        let rule = "title: t\ndetection:\n  sel:\n    a: 1\n  condition: sel\ncustom:\n  sel: 1\n";
+        let at = rule.rfind("sel: 1").map_or(0, |i| i + 1);
+        assert_eq!(hover(rule, at, Dialect::Standard), None);
+        assert_eq!(
+            hover_on(rule, "sel:").as_deref(),
+            Some("**`sel`** · search identifier\n\nAll of 1 field must match: `a`.")
+        );
+    }
+
+    #[test]
+    fn a_long_search_identifier_lists_eight_fields_and_counts_the_rest() {
+        let mut rule = String::from("detection:\n  sel:\n");
+        for i in 0..10 {
+            rule.push_str("    f");
+            rule.push_str(&i.to_string());
+            rule.push_str(": x\n");
+        }
+        rule.push_str("  condition: sel\n");
+        assert_eq!(
+            hover_on(&rule, "sel:").as_deref(),
+            Some(
+                "**`sel`** · search identifier\n\nAll of 10 fields must match: `f0`, `f1`, `f2`, `f3`, `f4`, `f5`, `f6`, `f7` and 2 more."
+            )
+        );
+        assert_eq!(super::more(8), "");
+        assert_eq!(super::more(9), " and 1 more");
+    }
+
+    #[test]
+    fn all_of_is_explained_as_itself() {
+        let rule = "detection:\n  sel:\n    a: 1\n  condition: all of them\n";
+        assert_eq!(
+            hover_on(rule, "all of").as_deref(),
+            Some(
+                "**`all of`** · condition keyword\n\nEvery search identifier the pattern (or `them`) selects has to match. Sigma discourages `all of them`: it stops a filter from being added later."
+            )
+        );
+    }
+
+    #[test]
+    fn a_quote_opens_only_at_the_start_of_a_key_or_after_a_pipe() {
+        use super::key_colon;
+        assert_eq!(key_colon("a: b"), Some(1));
+        // A quote inside a word is a character of it.
+        assert_eq!(key_colon("a'b: c"), Some(3));
+        // A quoted key's colon is past its closing quote.
+        assert_eq!(key_colon("'a: b': c"), Some(6));
+        assert_eq!(key_colon("a|'b: c': d"), Some(8));
+        assert_eq!(key_colon("'a: b"), None);
+    }
+
+    #[test]
+    fn a_document_marker_ends_the_path_above_and_a_comment_is_skipped() {
+        use super::{Here, path_above};
+        let path = |before: &str| path_above(before, &Here::of(before));
+        assert_eq!(path("detection:\n  sel:\n    "), ["detection", "sel"]);
+        // A comment is no key, wherever it is indented.
+        assert_eq!(
+            path("detection:\n  sel:\n# a: b\n\n    "),
+            ["detection", "sel"]
+        );
+        assert_eq!(path("detection:\n---\n  "), Vec::<String>::new());
+        assert_eq!(path("detection:\n...\n  "), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_list_under_detections_condition_offers_the_condition() {
+        assert_eq!(
+            labels("title: t\ndetection:\n  sel:\n    a: 1\n  condition:\n    - "),
+            ["sel", "not", "1 of", "all of", "any of"]
+        );
+        assert_eq!(
+            labels("title: t\ndetection:\n  sel:\n    a: 1\n  condition:\n    "),
+            ["sel", "not", "1 of", "all of", "any of"]
+        );
+    }
+
+    #[test]
+    fn a_key_in_a_sequence_is_described_at_its_list_path() {
+        let rule =
+            "title: t\nrelated:\n  - id: 929a690e-bef0-4204-a928-ef5e620d6fcc\n    type: derived\n";
+        let text = hover_on(rule, "type:");
+        assert!(
+            text.as_deref()
+                .is_some_and(|t| t.starts_with("**`related[].type`** · ")),
+            "{text:?}"
+        );
     }
 }
