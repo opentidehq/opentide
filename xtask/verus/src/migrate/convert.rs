@@ -16,6 +16,7 @@ use super::source::{Edit, Source, apply, remove_list_items};
 use super::validate::{Shape, plain_rust};
 use super::world::{
     Ctx, Refs, ghost_param, ghost_ref_param, ghost_result_tuple, is_ghost_type, type_name,
+    wrapper_of,
 };
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -23,6 +24,22 @@ use verus_syn::{
     Attribute, Block, FnMode, ImplItem, Item, ItemConst, ItemFn, ItemImpl, Publish, ReturnType,
     Signature, Visibility,
 };
+
+/// Why a trait method with ghost parts stays: a limit of Verus, not of the
+/// tool.
+pub const TRAIT_WITH: &str =
+    "a trait method with ghost parameters or a ghost result: Verus refuses `with` on trait methods";
+
+/// Why an item stays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    /// The tool cannot write it.
+    Tool,
+    /// It is ghost: it stays by design.
+    Ghost,
+    /// Verus has no plain-Rust form for it: it stays by design, and is listed.
+    Upstream,
+}
 
 /// Why an item is not outside `verus!`.
 #[derive(Debug, Clone)]
@@ -36,6 +53,9 @@ pub struct Finding {
     /// Whether it stays by design (it is ghost) rather than because the tool
     /// cannot write it.
     pub by_design: bool,
+    /// Whether it is exec code that stays by design because Verus has no
+    /// form for it outside `verus!`: listed with the items not converted.
+    pub upstream: bool,
 }
 
 /// Where a piece of output goes.
@@ -96,14 +116,14 @@ struct Attrs {
     first_other: Option<usize>,
 }
 
-type Stay = (String, bool);
+type Stay = (String, Kept);
 
 fn unhandled<T>(why: impl Into<String>) -> Result<T, Stay> {
-    Err((why.into(), false))
+    Err((why.into(), Kept::Tool))
 }
 
 fn ghost<T>(why: impl Into<String>) -> Result<T, Stay> {
-    Err((why.into(), true))
+    Err((why.into(), Kept::Ghost))
 }
 
 impl<'a> Converter<'a> {
@@ -121,17 +141,18 @@ impl<'a> Converter<'a> {
 
     /// Notes that `name` stayed for a reason of its own.
     fn failure(&mut self, name: &str, why: &Stay) {
-        if !why.1 {
+        if why.1 == Kept::Tool {
             self.failed.insert(name.to_string());
         }
     }
 
-    fn finding(&mut self, at: usize, what: String, (why, by_design): Stay) {
+    fn finding(&mut self, at: usize, what: String, (why, kept): Stay) {
         self.findings.push(Finding {
             line: self.src.line_of(at),
             what,
             why,
-            by_design,
+            by_design: kept != Kept::Tool,
+            upstream: kept == Kept::Upstream,
         });
     }
 
@@ -231,11 +252,11 @@ impl<'a> Converter<'a> {
             Item::Use(_) => self.stay(
                 range,
                 "use".into(),
-                ("a `use` stays beside what needs it".into(), true),
+                ("a `use` stays beside what needs it".into(), Kept::Ghost),
             ),
             other => {
                 let (what, why) = describe(other);
-                self.stay(range, what, (why, true))
+                self.stay(range, what, (why, Kept::Ghost))
             }
         }
     }
@@ -306,16 +327,22 @@ impl<'a> Converter<'a> {
                 }
             }
         }
-        let args: Vec<String> = verify.iter().map(|(arg, _)| arg.clone()).collect();
-        if args.iter().any(|v| attr::is_external(v))
-            && args
-                .iter()
-                .any(|v| !attr::is_external(v) && !attr::is_modifier(v))
-        {
-            return unhandled(
-                "`external_body` with `rlimit`, `spinoff_prover` or `external_derive` (verus_verify refuses the pair)",
-            );
+        // `verus_verify` refuses `external` or `external_body` beside
+        // `rlimit`, `spinoff_prover`, `external_derive` or `ext_equal`: those
+        // are written as `verifier` attributes of their own.
+        if verify.iter().any(|(arg, _)| attr::is_external(arg)) {
+            verify.retain(|(arg, range)| {
+                let apart = !attr::is_external(arg) && !attr::is_modifier(arg);
+                if apart {
+                    edits.push(Edit::replace(
+                        range.clone(),
+                        format!("#[cfg_attr(verus_keep_ghost, verifier::{arg})]"),
+                    ));
+                }
+                !apart
+            });
         }
+        let args: Vec<String> = verify.iter().map(|(arg, _)| arg.clone()).collect();
         let placed = !verify.is_empty();
         for (at, (_, range)) in verify.iter().enumerate() {
             if at == 0 {
@@ -555,13 +582,13 @@ impl<'a> Converter<'a> {
         {
             return unhandled("a tracked parameter or result");
         }
+        let bare_ghost =
+            matches!(&sig.output, ReturnType::Type(_, _, _, ty) if wrapper_of(ty) == Some("Ghost"));
         let ghost_params = ghost_params_of(sig)?;
         let mut ghost_names: Vec<String> = Vec::new();
         let result_tuple = ghost_result_tuple(sig);
         if parts.in_trait && (!ghost_params.is_empty() || result_tuple.is_some()) {
-            return unhandled(
-                "a trait method with ghost parameters or a ghost result (`with` does not support traits)",
-            );
+            return Err((TRAIT_WITH.into(), Kept::Upstream));
         }
         if (!ghost_params.is_empty() || result_tuple.is_some())
             && (self.ctx.conflicts.contains(&sig.ident.to_string())
@@ -760,6 +787,7 @@ impl<'a> Converter<'a> {
         let mut body = Body::new(src, self.ctx, parts.self_name.clone());
         body.ghost_names.extend(ghost_names);
         body.ghost_result = result_tuple.map(|tuple| tuple.elems.len());
+        body.ghost_value = bare_ghost;
         // The body of a trusted function is plain Rust, whatever it holds.
         if !read.verify.iter().any(|arg| attr::is_external(arg)) {
             body.rewrite(parts.block);
@@ -815,7 +843,7 @@ impl<'a> Converter<'a> {
         let what = format!("impl {}", impl_name(block));
         if block.defaultness.is_some() || block.unsafety.is_some() || block.constness.is_some() {
             self.stay_refs.merge(Refs::of_impl(block));
-            return self.stay(range, what, ("an unusual impl".into(), false));
+            return self.stay(range, what, ("an unusual impl".into(), Kept::Tool));
         }
         if block
             .attrs
@@ -826,16 +854,20 @@ impl<'a> Converter<'a> {
                 // Spec functions and type invariants (a `*SpecImpl` under
                 // `cfg(verus_keep_ghost)`, a lifetime named for Verus): ghost
                 // by nature, with whatever attributes they carry.
-                return self.stay(range, what, ("an impl of ghost items alone".into(), true));
+                return self.stay(
+                    range,
+                    what,
+                    ("an impl of ghost items alone".into(), Kept::Ghost),
+                );
             }
             self.stay_refs.merge(Refs::of_impl(block));
-            return self.stay(range, what, ("an impl with attributes".into(), false));
+            return self.stay(range, what, ("an impl with attributes".into(), Kept::Tool));
         }
         let Some(open) = src.span(block.brace_token.span.open()) else {
-            return self.stay(range, what, ("an impl with no position".into(), false));
+            return self.stay(range, what, ("an impl with no position".into(), Kept::Tool));
         };
         let Some(close) = src.span(block.brace_token.span.close()) else {
-            return self.stay(range, what, ("an impl with no position".into(), false));
+            return self.stay(range, what, ("an impl with no position".into(), Kept::Tool));
         };
 
         let findings_before = self.findings.len();
@@ -844,7 +876,11 @@ impl<'a> Converter<'a> {
         let mut cursor = open.end;
         for item in &block.items {
             let Some(item_range) = src.range(item) else {
-                return self.stay(range, what, ("an impl item with no position".into(), false));
+                return self.stay(
+                    range,
+                    what,
+                    ("an impl item with no position".into(), Kept::Tool),
+                );
             };
             let trivia = src.text[cursor..item_range.start].to_string();
             cursor = item_range.end;
@@ -870,7 +906,7 @@ impl<'a> Converter<'a> {
                         Ok(text) => Ok(text),
                         Err(why) => {
                             self.failure(&function.sig.ident.to_string(), &why);
-                            if why.1 {
+                            if why.1 == Kept::Ghost {
                                 // A spec or proof fn calls nothing that runs.
                             } else {
                                 self.stay_refs
@@ -889,7 +925,7 @@ impl<'a> Converter<'a> {
                 }
                 _ => Err((
                     format!("an item of impl {}", impl_name(block)),
-                    ("an associated type or macro".to_string(), true),
+                    ("an associated type or macro".to_string(), Kept::Ghost),
                 )),
             };
             match converted {
@@ -910,7 +946,7 @@ impl<'a> Converter<'a> {
                 what,
                 (
                     "a trait impl with an item that stays: it stays whole".into(),
-                    false,
+                    Kept::Tool,
                 ),
             );
         }
@@ -1076,13 +1112,15 @@ fn ghost_params_of(sig: &Signature) -> Result<Vec<usize>, Stay> {
             _ => "`Ghost` or `Tracked` inside a parameter's type",
         });
     }
+    // `(A, .., Ghost<T>)`, which a `with` clause returns, or a `Ghost<T>`
+    // alone, which stays the return type.
     let clean_result = ghost_result_tuple(sig).is_some_and(|tuple| {
         tuple
             .elems
             .iter()
             .take(tuple.elems.len() - 1)
             .all(|elem| find_ghost(elem.to_token_stream()).is_none())
-    });
+    }) || matches!(&sig.output, ReturnType::Type(_, _, _, ty) if wrapper_of(ty) == Some("Ghost"));
     if !clean_result && find_ghost(sig.output.to_token_stream()).is_some() {
         return unhandled(
             "a ghost result (`Ghost` or `Tracked` in the return type): no `with` form yet",

@@ -33,6 +33,10 @@ pub struct Ctx {
     /// in files that are read but never changed: a call to one cannot be
     /// written in plain Rust.
     pub stuck: BTreeMap<String, Vec<FnShape>>,
+    /// Trait methods with ghost parameters, by name and parameter count
+    /// (`self` included): they stay in `verus!`, so a call to one is written
+    /// in Verus syntax, inside `verus_exec_expr!`.
+    pub trait_fns: BTreeSet<(String, usize)>,
     /// The names of the exec fields of every struct read: a name that is a
     /// ghost field of one struct and an exec field of another cannot be told
     /// apart by name.
@@ -60,6 +64,7 @@ impl Ctx {
         self.with_fns.extend(other.with_fns.clone());
         self.stuck.extend(other.stuck.clone());
         self.structs.extend(other.structs.clone());
+        self.trait_fns.extend(other.trait_fns.iter().cloned());
         self.conflicts.extend(other.conflicts.iter().cloned());
         self.exec_fields.extend(other.exec_fields.iter().cloned());
     }
@@ -117,6 +122,23 @@ impl Ctx {
                 }
                 Item::Fn(function) if is_exec(&function.sig) => {
                     self.index_fn(&function.sig);
+                }
+                Item::Trait(declared) => {
+                    for member in &declared.items {
+                        if let verus_syn::TraitItem::Fn(function) = member
+                            && is_exec(&function.sig)
+                            && function
+                                .sig
+                                .inputs
+                                .iter()
+                                .any(|a| ghost_param(a).is_some() || ghost_ref_param(a).is_some())
+                        {
+                            self.trait_fns.insert((
+                                function.sig.ident.to_string(),
+                                function.sig.inputs.len(),
+                            ));
+                        }
+                    }
                 }
                 Item::Impl(block) if block.trait_.is_none() => {
                     for member in &block.items {
@@ -185,6 +207,7 @@ impl Ctx {
     pub fn index_world(&mut self, items: &[Item]) {
         let mut other = Self::default();
         other.index(items);
+        self.trait_fns.extend(other.trait_fns);
         for (name, shapes) in other.with_fns {
             let stuck = self.stuck.entry(name).or_default();
             for shape in shapes {

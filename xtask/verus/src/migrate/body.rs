@@ -22,7 +22,7 @@ use verus_syn::visit::{self, Visit};
 use verus_syn::{
     Assert, AssertForall, Assume, BigAnd, BigOr, Block, Expr, ExprClosure, ExprFinal, ExprForLoop,
     ExprGetField, ExprHas, ExprHasNot, ExprIs, ExprIsNot, ExprLoop, ExprMatches, ExprUnary,
-    ExprWhile, Local, RevealHide, Stmt, UnOp, View,
+    ExprWhile, Local, ReturnType, RevealHide, Stmt, UnOp, View,
 };
 use verus_syn::{ExprAssign, ExprCall, ExprField, ExprMethodCall, ExprStruct, Member, PatStruct};
 
@@ -56,6 +56,12 @@ pub struct Body<'a> {
     /// How many elements the function's result tuple has, when its last is
     /// a `Ghost<..>`.
     pub ghost_result: Option<usize>,
+    /// Whether the function returns a `Ghost<..>` alone, so each `Ghost(..)`
+    /// it builds goes in `verus_exec_expr!`.
+    pub ghost_value: bool,
+    /// The closures with a contract that are written where they are: the
+    /// arguments of a call, by where they start and end.
+    inline_closures: BTreeSet<(usize, usize)>,
     /// The result tuples at the function's exits (where each starts), and
     /// whether each is the last expression of a block.
     result_tuples: BTreeMap<usize, bool>,
@@ -78,6 +84,8 @@ impl<'a> Body<'a> {
             loops: false,
             ghost_names: BTreeSet::new(),
             ghost_result: None,
+            ghost_value: false,
+            inline_closures: BTreeSet::new(),
             result_tuples: BTreeMap::new(),
             hoisted: BTreeSet::new(),
             temps: 0,
@@ -90,7 +98,204 @@ impl<'a> Body<'a> {
             self.result_tail_block(block);
             ResultExits::find(self, block);
         }
-        self.visit_block(block);
+        let headers = self.hide_header(block);
+        for stmt in &block.stmts[headers..] {
+            self.stmt(stmt);
+        }
+    }
+
+    /// The `hide(f);` statements that start a body are Verus headers, which
+    /// `proof!` cannot hold (and `verus_syn` prints without their `hide`):
+    /// they stay as they are written, together, in one `verus_exec_expr!`
+    /// that is the first statement. How many statements it took.
+    fn hide_header(&mut self, block: &Block) -> usize {
+        let mut hides = Vec::new();
+        let mut whole: Option<std::ops::Range<usize>> = None;
+        for stmt in &block.stmts {
+            let Stmt::Expr(expr @ Expr::RevealHide(hidden), Some(semi)) = stmt else {
+                break;
+            };
+            // `verus_syn` prints a `hide` without its keyword, so the range
+            // of the statement starts at the keyword's own span.
+            let Some(keyword) = hidden.hide_token else {
+                break;
+            };
+            let (Some(rest), Some(keyword), Some(end)) = (
+                self.src.range(expr),
+                self.src.span(keyword.span),
+                self.src.span(semi.span),
+            ) else {
+                break;
+            };
+            let range = keyword.start..rest.end;
+            if let Some(before) = &whole
+                && !self.src.text[before.end..range.start].trim().is_empty()
+            {
+                self.block("a comment between two `hide` statements");
+            }
+            whole = Some(whole.map_or(range.start, |w| w.start)..end.end);
+            hides.push(self.src.slice(&(range.start..end.end)).to_string());
+        }
+        let Some(whole) = whole else {
+            return 0;
+        };
+        let text = if let [one] = hides.as_slice() {
+            format!("verus_exec_expr! {{ {{ {one} }} }};")
+        } else {
+            let indent = self.src.indent_of(whole.start);
+            let line = format!("\n{indent}    ");
+            let lines = hides.join(&line);
+            format!("verus_exec_expr! {{ {{{line}{lines}\n{indent}}} }};")
+        };
+        self.edits.push(Edit::replace(whole, text));
+        hides.len()
+    }
+
+    /// `expr`, which only Verus syntax can write, in `verus_exec_expr!`.
+    fn exec_expr(&mut self, expr: &Expr) {
+        let Some(range) = self.src.range(expr) else {
+            self.block("an expression with ghost parts that has no position");
+            return;
+        };
+        self.edits
+            .push(Edit::insert(range.start, "verus_exec_expr!("));
+        self.edits.push(Edit::insert(range.end, ")"));
+    }
+
+    /// Whether `expr` calls a trait method with ghost parameters and passes
+    /// them: the method stays in `verus!`, where no `with` clause exists.
+    fn is_trait_call(&self, expr: &Expr) -> bool {
+        let (name, arity, args): (String, usize, Vec<&Expr>) = match expr {
+            Expr::MethodCall(node) => (
+                node.method.to_string(),
+                node.args.len() + 1,
+                node.args.iter().collect(),
+            ),
+            Expr::Call(node) => {
+                let Expr::Path(path) = &*node.func else {
+                    return false;
+                };
+                let Some(last) = path.path.segments.last() else {
+                    return false;
+                };
+                (
+                    last.ident.to_string(),
+                    node.args.len(),
+                    node.args.iter().collect(),
+                )
+            }
+            _ => return false,
+        };
+        args.iter().any(|arg| Self::is_wrapper_call(arg))
+            && self.ctx.shape_of(&name, args.len(), true).is_none()
+            && self.ctx.trait_fns.contains(&(name, arity))
+    }
+
+    /// Notes the closures with a contract among a call's arguments and writes
+    /// each one's contract as an attribute on it.
+    fn closure_args(&mut self, expr: &Expr) {
+        let args: Vec<&Expr> = match expr {
+            Expr::Call(node) => node.args.iter().collect(),
+            Expr::MethodCall(node) => node.args.iter().collect(),
+            _ => return,
+        };
+        for arg in args {
+            if let Expr::Closure(closure) = arg
+                && (closure.requires.is_some() || closure.ensures.is_some())
+                && closure.invariants.is_none()
+                && closure.proof_fn.is_none()
+            {
+                self.closure_contract(closure);
+            }
+        }
+    }
+
+    /// `|a| -> (k: T) ensures .. { .. }` is
+    /// `#[cfg_attr(verus_keep_ghost, verus_spec(k: T => ensures ..))] |a| { .. }`.
+    fn closure_contract(&mut self, node: &ExprClosure) {
+        let (Some(whole), Some(params), Some(body)) = (
+            self.src.range(node),
+            self.src.span(node.or2_token.span),
+            self.src.range(&*node.body),
+        ) else {
+            self.block("a closure with no position");
+            return;
+        };
+        let clause_start = [
+            first(self.src, node.requires.as_ref()),
+            first(self.src, node.ensures.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        let Some(clause_start) = clause_start else {
+            self.block("a closure's contract with no position");
+            return;
+        };
+        // What the attribute names, and where the signature ends.
+        let (pattern, sig_end) = match &node.output {
+            ReturnType::Default => (None, params.end),
+            ReturnType::Type(_, tracked, named, ty) => {
+                let (Some(ty), None) = (self.src.range(&**ty), tracked) else {
+                    self.block("a closure with a `tracked` result");
+                    return;
+                };
+                match named {
+                    Some(named) => {
+                        let (paren, pat, _) = &**named;
+                        let (Some(pat), Some(close)) =
+                            (self.src.range(pat), self.src.span(paren.span.close()))
+                        else {
+                            self.block("a closure's result with no position");
+                            return;
+                        };
+                        (
+                            Some(format!("{}: {}", self.src.slice(&pat), self.src.slice(&ty))),
+                            close.end,
+                        )
+                    }
+                    None => (None, ty.end),
+                }
+            }
+        };
+        let text = self.src.text;
+        if !text[sig_end..clause_start].trim().is_empty() {
+            self.block("a comment between a closure and its contract");
+            return;
+        }
+        let end = clause_start + text[clause_start..body.start].trim_end().len();
+        let start = whole.start;
+        let indent = self.src.indent_of(start);
+        let region = if self.src.starts_line(clause_start) {
+            text[self.src.line_start(clause_start)..end].to_string()
+        } else {
+            format!("{indent}    {}", &text[clause_start..end])
+        };
+        let attribute = attr::contract_attr(
+            "#[cfg_attr(verus_keep_ghost, verus_spec(",
+            "))]",
+            pattern.as_deref(),
+            &region,
+            indent,
+        );
+        let attribute = if self.src.starts_line(start) {
+            format!("{attribute}\n{indent}")
+        } else if attribute.contains('\n') {
+            self.block("a closure with a long contract that does not start a line");
+            return;
+        } else {
+            format!("{attribute} ")
+        };
+        // A named result moves into the attribute; an unnamed one stays.
+        let from = if pattern.is_some() {
+            params.end
+        } else {
+            sig_end
+        };
+        self.edits.push(Edit::replace(from..body.start, " "));
+        self.edits.push(Edit::insert(start, attribute));
+        self.inline_closures.insert((whole.start, whole.end));
+        self.loops = true;
     }
 
     /// Notes the tuple an exit returns, or says why it cannot be written.
@@ -676,12 +881,14 @@ impl<'a> Body<'a> {
                         self.block("a ghost statement with no position");
                         return;
                     };
-                    // `hide(f)` is a Verus header: `proof!` cannot hold it (and
-                    // `verus_syn` prints it without its `hide`).
+                    // `hide(f)` is a Verus header: `proof!` cannot hold it, and
+                    // only the ones that start the body are kept (`hide_header`).
                     if let Expr::RevealHide(hidden) = expr
                         && hidden.hide_token.is_some()
                     {
-                        self.block("a `hide` statement, which `proof!` cannot hold");
+                        self.block(
+                            "a `hide` statement that does not start the body, which `proof!` cannot hold",
+                        );
                         return;
                     }
                     if let Some(semi) = semi
@@ -1045,6 +1252,9 @@ impl Body<'_> {
     }
 
     fn site_of(&mut self, expr: &Expr) -> Option<Site> {
+        if self.is_trait_call(expr) {
+            return None;
+        }
         match expr {
             Expr::Call(node) => self.call_site(node),
             Expr::MethodCall(node) => self.method_site(node),
@@ -1412,6 +1622,17 @@ impl<'ast> Visit<'ast> for Body<'_> {
     }
 
     fn visit_expr(&mut self, node: &'ast Expr) {
+        if self.is_trait_call(node) || (self.ghost_value && Self::is_wrapper_call(node)) {
+            if self.has_site_inside(node) {
+                self.block_at(
+                    node,
+                    "a call with ghost arguments inside an expression with ghost parts",
+                );
+            }
+            self.exec_expr(node);
+            return;
+        }
+        self.closure_args(node);
         match node {
             Expr::Tuple(tuple)
                 if self
@@ -1461,12 +1682,17 @@ impl<'ast> Visit<'ast> for Body<'_> {
     }
 
     fn visit_expr_closure(&mut self, node: &'ast ExprClosure) {
-        if node.requires.is_some()
-            || node.ensures.is_some()
-            || node.invariants.is_some()
-            || node.proof_fn.is_some()
-        {
-            self.block("a closure with a contract");
+        let inline = self
+            .src
+            .range(node)
+            .is_some_and(|r| self.inline_closures.contains(&(r.start, r.end)));
+        if node.invariants.is_some() || node.proof_fn.is_some() {
+            self.block("a closure with `invariant` or `proof_fn`");
+        } else if !inline && (node.requires.is_some() || node.ensures.is_some()) {
+            self.block_at(
+                node,
+                "a closure with a contract that is not a call's argument (an attribute there needs a nightly feature): pass it inline, or name it as a `fn`",
+            );
         }
         visit::visit_expr_closure(self, node);
     }

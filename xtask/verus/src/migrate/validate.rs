@@ -4,7 +4,7 @@
 //! `==>`, a `Ghost(..)` argument. Each converted item is read again by `syn`,
 //! which accepts what `rustc` does and nothing more, and its tokens are
 //! scanned for the ghost names that only `proof! { .. }`, `proof_decl! { .. }`
-//! and an attribute may hold. An item that fails either stays in `verus!`.
+//! `verus_exec_expr!` and an attribute may hold. An item that fails either stays in `verus!`.
 
 use proc_macro2::{TokenStream, TokenTree};
 use std::str::FromStr;
@@ -58,8 +58,21 @@ fn ghost_name(tokens: TokenStream) -> Option<String> {
                 at += 1;
                 continue;
             }
+            // A result that is a `Ghost<..>` alone: the type is in the
+            // signature of an exec function, as it is in a normal build.
+            TokenTree::Punct(dash)
+                if dash.as_char() == '-'
+                    && matches!(trees.get(at + 1), Some(TokenTree::Punct(to)) if to.as_char() == '>')
+                    && matches!(trees.get(at + 2), Some(TokenTree::Ident(name)) if name == "Ghost") =>
+            {
+                at += 3;
+                continue;
+            }
             TokenTree::Ident(name)
-                if (name == "proof" || name == "proof_decl" || name == "proof_with")
+                if (name == "proof"
+                    || name == "proof_decl"
+                    || name == "proof_with"
+                    || name == "verus_exec_expr")
                     && matches!(trees.get(at + 1), Some(TokenTree::Punct(bang)) if bang.as_char() == '!') =>
             {
                 at += 3;
