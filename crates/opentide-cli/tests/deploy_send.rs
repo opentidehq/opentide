@@ -12153,6 +12153,77 @@ fn sysdig_a_kept_rename_is_rerun_and_then_finished_by_production() {
     assert!(!shard.contains("replaces"), "{shard}");
 }
 
+/// A rename the tenant takes is an update: rule 42 is there, so no row says
+/// it was `recreated: missing on tenant`, although the replacement creates
+/// rule 43. Custom rule and tuning, a production run and a pull request's.
+#[test]
+fn sysdig_a_renamed_rule_or_tuning_reads_update_not_recreated() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let uuid = "00000000-0000-4000-8099-000000000313";
+    let mut read = Vec::new();
+    for (tuning, pull_request) in [(false, false), (false, true), (true, false), (true, true)] {
+        let stand = SysdigPolicies::new("Old name", &[(102, &[])]);
+        let server = stand.mount(&rt);
+        let flag = if tuning { r#", "tuning": true"# } else { "" };
+        let binding = format!(r#"{{"id": "42", "name": "Old name", "policies": []{flag}}}"#);
+        let ws = sysdig_bound(&server, uuid, Some("STAGING"), &binding);
+        if tuning {
+            // The block tunes another rule than the one 42 was deployed under.
+            std::fs::write(
+                ws.path().join("objects/rules/a.yaml"),
+                rule(
+                    "Recorded rule",
+                    uuid,
+                    "Recorded.",
+                    "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    \
+                     append_to_rule: New base\n    condition: and not proc.name in (sh)\n",
+                ),
+            )
+            .unwrap();
+        }
+        let events = tempfile::tempdir().unwrap();
+        let env = if pull_request {
+            pull_request_env(events.path(), SYSDIG_TOKEN)
+        } else {
+            Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())])
+        };
+        let args = Args {
+            strategies: if pull_request {
+                vec!["PREVIEW".into()]
+            } else {
+                vec!["PREVIEW".into(), "RELEASE".into()]
+            },
+            all: true,
+            platform: Some("sysdig".to_owned()),
+            keep_deprecated: Some(true),
+            ..Args::default()
+        };
+        let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        assert!(stand.rules().contains(&"43".to_owned()), "replaced: {err}");
+        let Json::Array(results) = value(&sent, "results") else {
+            panic!("no results")
+        };
+        let reason = results[0].get("reason").and_then(Json::as_str);
+        read.push((
+            tuning,
+            pull_request,
+            actions(&sent).remove(0),
+            reason.map(str::to_owned),
+        ));
+    }
+    let update = |tuning, pull_request| (tuning, pull_request, "update".to_owned(), None);
+    assert_eq!(
+        read,
+        [
+            update(false, false),
+            update(false, true),
+            update(true, false),
+            update(true, true)
+        ]
+    );
+}
+
 /// #3509: a real run reads the rule as the tenant is sent it, its
 /// `[[modifiers]]` applied, as the dry run does: `lab`'s modifier renames the
 /// rule bound under its file's name, so the run replaces it.

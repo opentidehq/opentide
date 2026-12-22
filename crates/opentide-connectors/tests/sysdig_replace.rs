@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use opentide_connectors::Platform as _;
 use opentide_connectors::connector::{DeployRequest, Operation, TenantContext};
+use opentide_connectors::deploy::outcome::Applied;
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::sysdig::{
     self, Action, IdChange, RuleDeploy, RuleOutcome, Warning, deploy_rule,
@@ -1063,6 +1064,38 @@ fn sysdig_the_generic_deployer_replaces_a_renamed_rule_and_finishes_a_pending_on
     let binding = partial.sysdig().unwrap();
     assert_eq!(binding.id, "43");
     assert_eq!(binding.recorded.replaces, Some(old()));
+}
+
+/// A rename creates a rule too, so it raises `sysdig_rule_created`; it
+/// reads as an update, since the old rule was there. Only a recorded rule the
+/// tenant lost reads as a create.
+#[test]
+fn sysdig_a_rename_applies_as_an_update_and_a_lost_rule_as_a_create() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for tuning in [false, true] {
+        for (held, expected) in [(true, Applied::Updated), (false, Applied::Created)] {
+            let stand = Stand::new(&[], &[]);
+            if held {
+                stand.hold(42, OLD, tuning);
+            }
+            let request = DeployRequest::new(
+                "42",
+                Operation::Update,
+                serde_json::to_vec(&body(NEW, tuning)).unwrap(),
+            )
+            .with_policies(Some(vec!["7".to_owned()]))
+            .with_recorded(Some(
+                Recorded::new(OLD, Vec::<i64>::new()).with_tuning(tuning),
+            ));
+            let (done, _) = deploy_with(&stand, |cx| {
+                block_on(deployer.deploy(cx, &request)).unwrap()
+            });
+            let done = done.unwrap();
+            assert_eq!(done.remote_id.as_deref(), Some("43"));
+            assert_eq!(Applied::of(&done), expected, "tuning {tuning}, held {held}");
+        }
+    }
 }
 
 /// A tenant that fails after the replacement's create (its token refused on
