@@ -34,7 +34,7 @@ The crate picks the dialect from the setting's `platform` through its one `Diale
 | `opentide validate query --platform harfanglab --file` | also `.yml` and `.yaml`, under `harfanglab`: but a file that names a Tide schema or does not read as Sigma (below) stays a rule file, as it always was, so `--file objects/rules/r.yaml` still selects a rule |
 | MCP `validate_query`, `platform: harfanglab` | `language: sigma`, or no language and a text that reads as Sigma (the default of HarfangLab stays `yara`) |
 | The language server, a YAML document | it does not read as Tide (no `metadata.schema` naming a Tide object, not under an `objects/` folder, not sent as `opentide-yaml`) **and** its top level has `detection` and `logsource`, or `correlation`, or `filter`: analysed as Sigma, `standard`. An editor language id of `sigma` selects it for any file. A Tide object is never taken for Sigma |
-| A Tide `configurations.harfanglab.sigma` block | assembled into one document and analysed under `harfanglab` |
+| A Tide `configurations.harfanglab.sigma` block | assembled into one document, as deploy writes it (a name's entries with a `group` become a list of maps, one per group), and analysed under `harfanglab` |
 
 "Reads as Sigma" is `opentide_core::text::names_sigma`: top-level keys at column 0, read line by line (so a half-typed document counts), per document (`---`). The registry carries the suffixes: `query_file_suffixes` of `harfanglab` is `yar`, `yara`, `sigma`, `yml`, `yaml`; `opentide_schema::platforms::TIDE_SUFFIXES` (`yml`, `yaml`) are left out of the platform-free list, and `query_file_suffixes_of(platform)` adds them for the platform that names them.
 
