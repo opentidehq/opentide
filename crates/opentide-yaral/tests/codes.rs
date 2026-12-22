@@ -559,18 +559,25 @@ fn regex() {
         r"/a{1000}/",
         r"/\p{^Greek}/",
         r"/[\P{^Greek}]/",
+        "/[[:alpha:]]/",
+        "/[[:^digit:]x]/",
     ] {
         assert_clean(&rule(
             &format!("{EVENTS}\n    $e.principal.hostname = {clean}"),
             CONDITION,
         ));
     }
+    // RE2 refuses these; a POSIX class it lacks whatever its letters (#4285).
     for refused in [
         "/a**/",
         "/(a{500}){3}/",
         "/a{1001}/",
         r"/\p{Letter}/",
         r"/[\p{sc=Greek}]/",
+        "/[[:foo:]]/",
+        "/[[:FOO:]]/",
+        "/[[:Alpha:]]/",
+        "/x[[:a1:]]y/",
     ] {
         assert_code(
             &rule(

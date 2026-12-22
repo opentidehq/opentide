@@ -22,7 +22,7 @@ use crate::model;
 use crate::resolve;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{
-    CompletedMarker, Event, Grammar, Input, Marker, Parse, Parser, TokenSet, build,
+    CompletedMarker, Event, Grammar, Input, Lexeme, Marker, Parse, Parser, TokenSet, build,
 };
 use std::collections::HashSet;
 
@@ -32,6 +32,10 @@ use std::collections::HashSet;
 /// search or the condition), plus ten for them. A level opens at most four nodes (a parenthesis
 /// under `or`, `and`, `not`), so these levels stay under the toolkit's `TREE_BUDGET`.
 pub(crate) const MAX_DEPTH: u32 = 1_010;
+
+/// The parent column of a node no block holds: a document's value, and an item of a flow
+/// collection (whose properties `properties_only` reads without a column).
+const NO_PARENT: i64 = -1;
 
 /// The toolkit's kinds for Sigma.
 pub(crate) const GRAMMAR: Grammar = Grammar {
@@ -336,13 +340,23 @@ pub(crate) fn parse(source: &str) -> (SyntaxNode, Parse) {
 /// How many of `parse`'s lexings (the first, and `splice`'s when the parse cuts scalars) the
 /// gate had to replace: none, while the scans tile. What `tests/lexer_corpus.rs` holds at 0.
 pub(crate) fn gate_repairs(source: &str) -> usize {
-    let lexemes = lexer::lex(source);
+    repairs_of(source, lexer::lex, lexer::splice)
+}
+
+/// [`gate_repairs`] with the two scans as arguments, so a test can hand it scans that do not
+/// tile and see them counted.
+fn repairs_of(
+    source: &str,
+    lex: fn(&str) -> Vec<Lexeme>,
+    splice: fn(&str, &[Lexeme], &[Split]) -> Vec<Lexeme>,
+) -> usize {
+    let lexemes = lex(source);
     let first = lexer::input(source, lexemes.clone(), GRAMMAR);
     let mut repairs = usize::from(first.lexemes() != lexemes.as_slice());
     let lay = layout(&first);
     let (_, splits) = run(&first, &lay);
     if !splits.is_empty() {
-        let spliced = lexer::splice(source, first.lexemes(), &splits);
+        let spliced = splice(source, first.lexemes(), &splits);
         let second = lexer::input(source, spliced.clone(), GRAMMAR);
         repairs += usize::from(second.lexemes() != spliced.as_slice());
     }
@@ -377,7 +391,7 @@ fn document(p: &mut P<'_>) {
         p.bump();
     }
     while !p.boundary() {
-        node(p, Ctx::Top, -1, How::Own);
+        node(p, Ctx::Top, NO_PARENT, How::Own);
         if !p.boundary() {
             // One error for the rest of the document, not one for each piece of it.
             let rest = p.p.start();
@@ -537,7 +551,9 @@ fn key<'a>(p: &mut P<'a>, ctx: Ctx) -> &'a str {
             p.record(SplitKind::Key);
             p.bump();
         }
-        K::FIELD_NAME | K::PIPE | K::MODIFIER | K::QUOTE if fields => {
+        // The pieces of a split key: `splice` cuts them only from a key the first parse read in
+        // a search identifier, where the second reads it again (`fields`).
+        K::FIELD_NAME | K::PIPE | K::MODIFIER | K::QUOTE => {
             while matches!(p.k(0), K::FIELD_NAME | K::PIPE | K::MODIFIER | K::QUOTE) {
                 p.bump();
             }
@@ -737,7 +753,7 @@ fn flow_collection(p: &mut P<'_>, m: Marker, ctx: Ctx, sequence: bool) {
         // (what follows it, a colon, is the separator's error).
         let nested = matches!(p.k(0), K::L_BRACE | K::L_BRACK);
         if nested || (sequence && !key_ahead(p, ctx == Ctx::Search, false)) {
-            node(p, item_ctx(ctx), -1, How::Flow);
+            node(p, item_ctx(ctx), NO_PARENT, How::Flow);
         } else {
             flow_entry(p, ctx);
         }
@@ -767,7 +783,7 @@ fn flow_entry(p: &mut P<'_>, ctx: Ctx) {
         p.bump();
         if !p.boundary() && !matches!(p.k(0), K::COMMA | K::R_BRACK | K::R_BRACE) {
             let w = wrap.map(|_| p.start());
-            node(p, vctx, -1, How::Flow);
+            node(p, vctx, NO_PARENT, How::Flow);
             if let (Some(w), Some(kind)) = (w, wrap) {
                 p.complete(w, kind);
             }
@@ -828,8 +844,7 @@ fn condition(p: &mut P<'_>, m: Marker) {
         }
         _ => {}
     }
-    let quoted = p.at(K::QUOTE);
-    if quoted {
+    if p.at(K::QUOTE) {
         p.bump();
     }
     if or_expr(p).is_none() {
@@ -846,7 +861,9 @@ fn condition(p: &mut P<'_>, m: Marker) {
         }
         p.complete(junk, K::ERROR);
     }
-    if quoted && p.at(K::QUOTE) {
+    // The closing quote: `splice` puts one after a quoted condition's pieces, and no other
+    // condition is followed by a quote mark.
+    if p.at(K::QUOTE) {
         p.bump();
     }
     p.complete(m, K::CONDITION);
@@ -1053,6 +1070,11 @@ fn aggregation(p: &mut P<'_>) {
 
 #[cfg(test)]
 mod tests {
+    use super::{Lexeme, Split, gate_repairs, parse, repairs_of};
+    use crate::lexer;
+    use crate::syntax::SyntaxNode;
+    use std::fmt::Write as _;
+
     /// The messages of `source`'s syntax errors.
     fn errors(source: &str) -> Vec<String> {
         crate::debug_errors(source)
@@ -1083,5 +1105,175 @@ mod tests {
         assert_eq!(super::unquoted("''"), "");
         assert_eq!(super::unquoted("'"), "'");
         assert_eq!(super::unquoted("a"), "a");
+    }
+
+    /// The tree's nodes, kinds only, nested in parentheses.
+    fn shape(source: &str) -> String {
+        fn walk(node: &SyntaxNode, out: &mut String) {
+            let _ = write!(out, "{:?}", node.kind());
+            let children: Vec<SyntaxNode> = node.children().collect();
+            if !children.is_empty() {
+                out.push('(');
+                for (n, child) in children.iter().enumerate() {
+                    if n > 0 {
+                        out.push(' ');
+                    }
+                    walk(child, out);
+                }
+                out.push(')');
+            }
+        }
+        let mut out = String::new();
+        walk(&parse(source).0, &mut out);
+        out
+    }
+
+    #[test]
+    fn a_byte_order_mark_takes_no_column() {
+        assert_eq!(errors("\u{feff}a: 1\nb: 2\n"), Vec::<String>::new());
+        assert_eq!(
+            shape("\u{feff}a: 1\nb: 2\n"),
+            shape("a: 1\nb: 2\n"),
+            "the mark is trivia of the same tree"
+        );
+        // Any other first token keeps its columns: an indented first key is deeper than the
+        // next line's.
+        assert_eq!(
+            errors("  a: 1\nb: 2\n"),
+            ["unexpected content after the document's value"]
+        );
+    }
+
+    /// A scan that does not tile: its last lexeme dropped.
+    fn short_lex(source: &str) -> Vec<Lexeme> {
+        let mut lexemes = lexer::lex(source);
+        lexemes.pop();
+        lexemes
+    }
+
+    /// A splice that does not tile: its last lexeme dropped.
+    fn short_splice(source: &str, lexemes: &[Lexeme], splits: &[Split]) -> Vec<Lexeme> {
+        let mut spliced = lexer::splice(source, lexemes, splits);
+        spliced.pop();
+        spliced
+    }
+
+    #[test]
+    fn the_gate_counts_each_lexing_it_replaces() {
+        const RULE: &str = "detection:\n  sel:\n    a|contains: x\n  condition: sel\n";
+        assert_eq!(gate_repairs(RULE), 0);
+        assert_eq!(repairs_of(RULE, lexer::lex, lexer::splice), 0);
+        // The first lexing replaced: the source is one error token, with no scalar to split.
+        assert_eq!(repairs_of(RULE, short_lex, lexer::splice), 1);
+        // The second replaced, after a first that tiled.
+        assert_eq!(repairs_of(RULE, lexer::lex, short_splice), 1);
+        // Both replaced: the first leaves nothing to split, so the second never runs.
+        assert_eq!(repairs_of(RULE, short_lex, short_splice), 1);
+        // Without a scalar to split there is no second lexing to count.
+        assert_eq!(repairs_of("a: b\n", lexer::lex, short_splice), 0);
+    }
+
+    #[test]
+    fn properties_alone_on_a_line_hold_the_next_lines_value() {
+        // The document's value: a mapping on the line after its anchor, at the margin.
+        assert_eq!(errors("&a\nb: 1\n"), Vec::<String>::new());
+        assert_eq!(
+            shape("&a\nb: 1\n"),
+            "SOURCE_FILE(DOCUMENT(BLOCK_MAPPING(MAPPING_ENTRY(KEY SCALAR))))"
+        );
+        // A key's: a sequence at the key's column is its value, a key at that column its
+        // sibling.
+        assert_eq!(errors("a: &x\n- 1\n"), Vec::<String>::new());
+        assert_eq!(
+            shape("a: &x\n- 1\n"),
+            "SOURCE_FILE(DOCUMENT(BLOCK_MAPPING(MAPPING_ENTRY(KEY BLOCK_SEQUENCE(SEQUENCE_ENTRY(SCALAR))))))"
+        );
+        assert_eq!(
+            shape("a: &x\nb: 1\n"),
+            "SOURCE_FILE(DOCUMENT(BLOCK_MAPPING(MAPPING_ENTRY(KEY SCALAR) MAPPING_ENTRY(KEY SCALAR))))"
+        );
+        // At the end of the text, and before a flow collection's separators.
+        assert_eq!(errors("a: &x\n"), Vec::<String>::new());
+        assert_eq!(errors("a: [&x, &y]\nb: {&z : 1}\n"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_key_takes_at_most_two_properties() {
+        // Two: the key is the mapping's first, at the first property's column.
+        assert_eq!(errors("&a !t k: 1\nz: 2\n"), Vec::<String>::new());
+        // Three: they are the mapping's, which starts at the key, so the next line's key at
+        // the margin is past the document's value.
+        assert_eq!(
+            errors("&a !t &b k: 1\nz: 2\n"),
+            ["unexpected content after the document's value"]
+        );
+    }
+
+    #[test]
+    fn an_unclosed_quote_as_a_flow_key_says_so() {
+        assert_eq!(
+            errors("a: {'b\n"),
+            [
+                "the quoted string is never closed",
+                "the flow mapping is never closed: missing `}`"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_dash_on_the_next_line_at_the_column_is_the_next_entry() {
+        assert_eq!(
+            shape("-\n- b\n"),
+            "SOURCE_FILE(DOCUMENT(BLOCK_SEQUENCE(SEQUENCE_ENTRY SEQUENCE_ENTRY(SCALAR))))"
+        );
+        assert_eq!(
+            shape("-\n  - b\n"),
+            "SOURCE_FILE(DOCUMENT(BLOCK_SEQUENCE(SEQUENCE_ENTRY(BLOCK_SEQUENCE(SEQUENCE_ENTRY(SCALAR))))))"
+        );
+    }
+
+    #[test]
+    fn a_flow_key_without_a_value_is_whole() {
+        assert_eq!(errors("x: {a:}\ny: {a:, b: 1}\n"), Vec::<String>::new());
+        assert_eq!(
+            shape("x: {a:}\n"),
+            "SOURCE_FILE(DOCUMENT(BLOCK_MAPPING(MAPPING_ENTRY(KEY FLOW_MAPPING(MAPPING_ENTRY(KEY))))))"
+        );
+    }
+
+    #[test]
+    fn a_conditions_flow_sequence_holds_conditions() {
+        let source = "detection:\n  sel:\n    a: b\n  condition: [sel, 'sel']\n";
+        assert_eq!(errors(source), Vec::<String>::new());
+        assert_eq!(
+            shape(source),
+            "SOURCE_FILE(DOCUMENT(BLOCK_MAPPING(MAPPING_ENTRY(KEY DETECTION(BLOCK_MAPPING(\
+             MAPPING_ENTRY(KEY SEARCH_IDENTIFIER(BLOCK_MAPPING(MAPPING_ENTRY(FIELD_KEY SCALAR)))) \
+             MAPPING_ENTRY(KEY FLOW_SEQUENCE(CONDITION(NAME_REF) CONDITION(NAME_REF)))))))))"
+        );
+    }
+
+    #[test]
+    fn an_unclosed_quoted_condition_says_so() {
+        assert_eq!(
+            errors("detection:\n  condition: 'sel\n"),
+            ["the quoted string is never closed"]
+        );
+    }
+
+    #[test]
+    fn and_and_or_are_no_operand() {
+        for word in ["and", "or"] {
+            assert_eq!(
+                errors(&format!("detection:\n  condition: {word}\n")),
+                ["expected a condition", "unexpected in a condition"],
+                "{word}"
+            );
+        }
+        // `not` is an operator with no operand.
+        assert_eq!(
+            errors("detection:\n  condition: not\n"),
+            ["expected a condition after `not`"]
+        );
     }
 }
