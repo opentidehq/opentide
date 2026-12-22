@@ -48,7 +48,7 @@ use crate::connector::{
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
     QueryRequest, QueryRunner, Row, TenantContext, columns_of, flatten,
 };
-use crate::deploy::adopt::Target;
+use crate::deploy::adopt::{Listing, Sent, Target};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::Pacer;
@@ -925,6 +925,10 @@ pub struct RuleOutcome {
     pub warnings: Vec<Event>,
     /// The rule's failure.
     pub failure: Option<Event>,
+    /// The recorded rule an update was sent to answered `404`, and nothing
+    /// was written: the deployer looks it up by its marker, then adopts a
+    /// copy or creates it again ([`crate::deploy::adopt::Sent::Gone`]).
+    pub gone: bool,
 }
 
 impl RuleOutcome {
@@ -934,6 +938,7 @@ impl RuleOutcome {
             done: None,
             warnings: Vec::new(),
             failure: None,
+            gone: false,
         }
     }
 }
@@ -1095,6 +1100,7 @@ pub const ADOPTION: crate::deploy::adopt::Codes = crate::deploy::adopt::Codes {
     product: "Exabeam",
     adopted: RULE_ADOPTED,
     duplicated: RULE_DUPLICATED,
+    lookup_failed: RULE_LOOKUP_FAILED,
 };
 
 /// The ids of the listed `rules` whose `description` holds the marker of
@@ -1360,18 +1366,8 @@ pub async fn deploy_rule(
     session: &Session<'_>,
     rule: &RuleDeploy,
 ) -> Result<RuleOutcome, TenantFailure> {
-    deploy_rule_with(session, rule, &Listings::default()).await
-}
-
-/// [`deploy_rule`], where a recorded rule the tenant lost is looked up by its
-/// marker in *listings*, the run's (one listing per tenant, [`Listings`]).
-pub async fn deploy_rule_with(
-    session: &Session<'_>,
-    rule: &RuleDeploy,
-    listings: &Listings,
-) -> Result<RuleOutcome, TenantFailure> {
     let mut outcome = RuleOutcome::new();
-    match run(session, rule, &mut outcome, listings).await {
+    match run(session, rule, &mut outcome).await {
         Ok(()) => Ok(outcome),
         Err(failure) => Err(TenantFailure::of(failure)),
     }
@@ -1381,7 +1377,6 @@ async fn run(
     session: &Session<'_>,
     rule: &RuleDeploy,
     outcome: &mut RuleOutcome,
-    listings: &Listings,
 ) -> Result<(), Failure> {
     let rule_id = match &rule.action {
         Action::Delete(rule_id) => {
@@ -1427,7 +1422,7 @@ async fn run(
     let stored = match session.update_rule(rule_id, &rule.body).await {
         Ok(stored) => stored,
         Err(Failure::Api(error)) if error.not_found() => {
-            return recreate(session, rule, rule_id, &error, outcome, listings).await;
+            return recreate(session, rule, rule_id, &error, outcome).await;
         }
         Err(Failure::Api(error)) => {
             outcome.failure = Some(failed(&error));
@@ -1586,19 +1581,16 @@ async fn create_unnamed(
 
 /// The bound rule *rule_id* answered `404` (*error*) to the `PUT`: under a
 /// DISABLEMENT, forget it once the tenant's rule list confirms it gone
-/// ([`unconfirmed_gone`], #3849). Otherwise look the rule up by its marker
-/// (RFC 0041, in *listings*, the id that is gone excluded): one rule found
-/// is adopted (updated, its id recorded, `exabeam_rule_adopted`), several
-/// fail `exabeam_rule_duplicated`, a failed lookup fails the rule
-/// (`exabeam_rule_lookup_failed`) and creates nothing; none found, the rule
-/// is created again (`exabeam_rule_recreated`).
+/// ([`unconfirmed_gone`], #3849). Otherwise report it gone
+/// ([`RuleOutcome::gone`]): the deployer looks the rule up by its marker
+/// (RFC 0041, row 3b), then adopts a copy or creates it again
+/// (`exabeam_rule_recreated`).
 async fn recreate(
     session: &Session<'_>,
     rule: &RuleDeploy,
     rule_id: &str,
     error: &ApiError,
     outcome: &mut RuleOutcome,
-    listings: &Listings,
 ) -> Result<(), Failure> {
     if rule.disable {
         if let Some(failure) = unconfirmed_gone(session, rule_id, error).await? {
@@ -1609,82 +1601,17 @@ async fn recreate(
         outcome.state = IdChange::Forget;
         return Ok(());
     }
-    let recreated = Event::new(
+    outcome.gone = true;
+    Ok(())
+}
+
+/// `exabeam_rule_recreated`: the recorded rule is gone and no other rule
+/// holds its marker, so it is created again.
+fn recreated() -> Event {
+    Event::new(
         "exabeam_rule_recreated",
         "the recorded rule no longer exists on the tenant; creating it again",
-    );
-    if let Some((code, message)) = &rule.recreate_refusal {
-        outcome.warnings.push(recreated);
-        outcome.failure = Some(Event::new(code, message.clone()));
-        return Ok(());
-    }
-    let marked = rule
-        .body
-        .get("description")
-        .and_then(Json::as_str)
-        .and_then(opentide_compile::marker::description_uuid);
-    if let Some(uuid) = marked {
-        let found = match rules_marked(session, listings, uuid).await {
-            Ok(found) => found,
-            Err(failure) => {
-                outcome.failure = Some(lookup_failed(failure, uuid)?);
-                return Ok(());
-            }
-        };
-        let found: Vec<String> = found.into_iter().filter(|id| id != rule_id).collect();
-        match found.as_slice() {
-            [] => {}
-            [adopted] => {
-                outcome.warnings.push(
-                    Event::new(
-                        RULE_ADOPTED,
-                        format!(
-                            "Exabeam rule {rule_id} no longer exists, and the tenant holds one \
-                             rule with the opentide marker of rule {uuid}: Exabeam rule {adopted}, \
-                             which is updated and whose id is recorded"
-                        ),
-                    )
-                    .with("rule_id", adopted.clone()),
-                );
-                // The rule adopted is never created again in its turn: if it
-                // is gone too, the rule fails.
-                let again = RuleDeploy {
-                    action: Action::Update(adopted.clone()),
-                    recreate_refusal: Some((
-                        crate::tenant_codes::EXABEAM.request_failed,
-                        format!(
-                            "Exabeam rule {adopted}, adopted by its marker after rule {rule_id} \
-                             was gone, is gone too: deploy again"
-                        ),
-                    )),
-                    ..rule.clone()
-                };
-                Box::pin(run(session, &again, outcome, listings)).await?;
-                if !matches!(outcome.state, IdChange::Record(_) | IdChange::Forget) {
-                    outcome.state = IdChange::Record(adopted.clone());
-                }
-                return Ok(());
-            }
-            many => {
-                outcome.failure = Some(
-                    Event::new(
-                        RULE_DUPLICATED,
-                        format!(
-                            "Exabeam rule {rule_id} no longer exists, and {} rules on this tenant \
-                             carry the opentide marker of rule {uuid}: {}. Nothing was written. \
-                             Delete all but one of them, or all of them, and deploy again",
-                            many.len(),
-                            many.join(", ")
-                        ),
-                    )
-                    .with("ids", many.join(",")),
-                );
-                return Ok(());
-            }
-        }
-    }
-    outcome.warnings.push(recreated);
-    create(session, rule, outcome).await
+    )
 }
 
 /// The failure of a lookup by marker that did not list the tenant's rules:
@@ -2334,12 +2261,11 @@ impl Deployer for Exabeam {
                 failed.connector = failure.error;
                 failed
             };
-            // A request that adopts names the rule by its uuid: it is looked
-            // up by its marker first (RFC 0041), in the run's listing.
-            let find = async {
-                match rules_marked(&session, &self.listings, &request.rule_id).await {
-                    Ok(ids) => Ok(ids),
-                    Err(failure) => match lookup_failed(failure, &request.rule_id) {
+            let uuid = marker_uuid(request);
+            let find = || async {
+                match rules_marked(&session, &self.listings, uuid).await {
+                    Ok(ids) => Ok(Listing::Complete(ids)),
+                    Err(failure) => match lookup_failed(failure, uuid) {
                         Ok(event) => Err(DeployError::rule(located(DeployFailure::new(
                             event.code,
                             event.message,
@@ -2348,26 +2274,45 @@ impl Deployer for Exabeam {
                     },
                 }
             };
-            let apply = |target: Target| async {
-                let (action, rule_id) = match target {
-                    Target::Create => (Action::Create, request.rule_id.clone()),
-                    Target::Existing(id) if request.operation == Operation::Delete => {
-                        (Action::Delete(id.clone()), id)
+            // A create after the recorded rule was found gone creates it again.
+            let was_gone = std::sync::atomic::AtomicBool::new(false);
+            let apply = |target: Target| {
+                let body = body.clone();
+                let name = name.clone();
+                let (session, was_gone, tenant_failed, located) =
+                    (&session, &was_gone, &tenant_failed, &located);
+                async move {
+                    let (action, rule_id) = match target {
+                        Target::Create => (Action::Create, request.rule_id.clone()),
+                        Target::Existing(id) if request.operation == Operation::Delete => {
+                            (Action::Delete(id.clone()), id)
+                        }
+                        Target::Existing(id) => (Action::Update(id.clone()), id),
+                    };
+                    let creating = matches!(action, Action::Create);
+                    let rule = RuleDeploy {
+                        action,
+                        body,
+                        name,
+                        disable: request.operation == Operation::Disable,
+                        recreate_refusal: refusal
+                            .map(|refusal| (refusal.code, refusal.message.clone())),
+                    };
+                    let mut outcome = deploy_rule(session, &rule).await.map_err(tenant_failed)?;
+                    if creating && was_gone.load(std::sync::atomic::Ordering::Relaxed) {
+                        outcome.warnings.insert(0, recreated());
                     }
-                    Target::Existing(id) => (Action::Update(id.clone()), id),
-                };
-                let rule = RuleDeploy {
-                    action,
-                    body,
-                    name,
-                    disable: request.operation == Operation::Disable,
-                    recreate_refusal: refusal
-                        .map(|refusal| (refusal.code, refusal.message.clone())),
-                };
-                let outcome = deploy_rule_with(&session, &rule, &self.listings)
-                    .await
-                    .map_err(tenant_failed)?;
-                reported(outcome, &rule_id, request.operation, refusal, &located)
+                    let gone = std::mem::take(&mut outcome.gone);
+                    if gone {
+                        was_gone.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    let done = reported(outcome, &rule_id, request.operation, refusal, located)?;
+                    Ok(if gone {
+                        Sent::Gone(done)
+                    } else {
+                        Sent::Done(done)
+                    })
+                }
             };
             let result = crate::deploy::adopt::deploy(&ADOPTION, request, find, apply).await;
             if let Some(token) = session.current_token().await {
@@ -2378,6 +2323,16 @@ impl Deployer for Exabeam {
             }
             result
         })
+    }
+}
+
+/// The rule's uuid, its marker: an adopting request names the rule by it, any
+/// other carries it beside the recorded id (RFC 0041).
+fn marker_uuid(request: &DeployRequest) -> &str {
+    if request.adopt {
+        &request.rule_id
+    } else {
+        request.uuid.as_deref().unwrap_or(&request.rule_id)
     }
 }
 
@@ -2397,16 +2352,7 @@ fn reported(
             outcome
                 .warnings
                 .into_iter()
-                .map(|warning| {
-                    let raised = DeployWarning::new(warning.code, warning.message);
-                    // An adoption is logged, as `external_id_recorded` is: it
-                    // does not raise the run's warnings.
-                    if warning.code == RULE_ADOPTED {
-                        raised.unraised()
-                    } else {
-                        raised
-                    }
-                })
+                .map(|warning| DeployWarning::new(warning.code, warning.message))
                 .collect(),
         )
         .with_events(

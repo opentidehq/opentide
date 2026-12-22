@@ -479,6 +479,30 @@ async fn a_failed_delete_keeps_the_binding() {
     assert_eq!(failure_code(&outcome), Some("exabeam_request_failed"));
 }
 
+/// An update whose recorded rule answers `404` writes nothing more and
+/// reports it gone: the deployer looks it up by its marker (row 3b).
+#[tokio::test]
+async fn an_update_of_a_rule_gone_reports_it_gone() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(404),
+        )
+        .await;
+    let outcome = deploy_rule(&stand.session(), &update_rule()).await.unwrap();
+    assert!(outcome.gone);
+    assert_eq!(outcome.state, IdChange::Keep);
+    assert_eq!(warnings(&outcome), Vec::<&str>::new());
+    assert_eq!(failure_code(&outcome), None);
+    assert_eq!(stand.routes().await.len(), 2);
+}
+
+/// A recorded rule gone, and no rule holding its marker: the deployer creates
+/// it again (`exabeam_rule_recreated`), after the unfiltered lookup and with
+/// the name check of any create.
 #[tokio::test]
 async fn an_update_of_a_rule_gone_creates_it_again() {
     let stand = Stand::start().await;
@@ -498,7 +522,11 @@ async fn an_update_of_a_rule_gone_creates_it_again() {
         )
         .await;
     stand.on("POST", RULES, created()).await;
-    let outcome = deploy_rule(&stand.session(), &update_rule()).await.unwrap();
+    let done = stand
+        .platform()
+        .deploy(stand.cx(), &recorded_update())
+        .await
+        .unwrap();
     assert_eq!(
         stand.routes().await[1..],
         [
@@ -518,26 +546,9 @@ async fn an_update_of_a_rule_gone_creates_it_again() {
             .unwrap()
             .starts_with("nameContains=")
     );
-    assert_eq!(outcome.state, IdChange::Record(FIRST_ID.to_owned()));
-    assert_eq!(warnings(&outcome), ["exabeam_rule_recreated"]);
-    // Deployment state that cannot take the new id refuses the create.
-    let stand = Stand::start().await;
-    stand.token().await;
-    stand
-        .on(
-            "PUT",
-            &format!("{RULES}/{FIRST_ID}"),
-            ResponseTemplate::new(404),
-        )
-        .await;
-    let mut refused = update_rule();
-    refused.recreate_refusal = Some((
-        "deployment_state_ignored",
-        ".opentide/states/deployment/ is ignored".to_owned(),
-    ));
-    let outcome = deploy_rule(&stand.session(), &refused).await.unwrap();
-    assert_eq!(failure_code(&outcome), Some("deployment_state_ignored"));
-    assert_eq!(stand.routes().await.len(), 2);
+    assert_eq!(done.remote_id.as_deref(), Some(FIRST_ID));
+    let codes: Vec<&str> = done.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(codes, ["exabeam_rule_recreated"]);
 }
 
 #[tokio::test]
@@ -2373,6 +2384,8 @@ fn recorded_update() -> DeployRequest {
         )))
         .unwrap(),
     )
+    // `opentide deploy` names the rule's marker beside its recorded id.
+    .marked(RULE_UUID, Vec::new())
 }
 
 impl Stand {
@@ -2403,12 +2416,14 @@ async fn a_recorded_rule_that_is_gone_adopts_the_one_holding_its_marker() {
         .await
         .unwrap();
     assert_eq!(done.remote_id.as_deref(), Some(ADOPTED_ID));
-    assert_eq!(event_names(&done), ["exabeam_rule_updated"]);
+    // The adoption is an event the CLI logs, never a warning.
+    assert_eq!(
+        event_names(&done),
+        ["exabeam_rule_adopted", "exabeam_rule_updated"]
+    );
     assert_eq!(event_field(&done.events[0], "rule_id"), Some(ADOPTED_ID));
-    let codes: Vec<&str> = done.warnings.iter().map(|w| w.code.as_str()).collect();
-    assert_eq!(codes, ["exabeam_rule_adopted"]);
-    assert!(!done.warnings[0].raised);
-    assert!(done.warnings[0].message.contains(ADOPTED_ID));
+    assert_eq!(event_field(&done.events[1], "rule_id"), Some(ADOPTED_ID));
+    assert!(done.warnings.is_empty(), "{:?}", done.warnings);
     assert_eq!(
         stand.writes().await,
         [
@@ -2513,9 +2528,16 @@ async fn a_recorded_rule_gone_whose_adopted_copy_is_gone_too_is_not_created() {
         .deploy(stand.cx(), &recorded_update())
         .await
         .unwrap_err();
-    assert_eq!(error.failure.code, "exabeam_request_failed");
-    assert!(error.failure.message.contains("is gone too"), "{error}");
-    assert!(error.failure.message.contains(ADOPTED_ID), "{error}");
+    assert_eq!(error.failure.code, "exabeam_rule_lookup_failed");
+    assert_eq!(
+        error
+            .failure
+            .fields
+            .iter()
+            .find(|(key, _)| key == "rule_id")
+            .map(|(_, value)| value.as_str()),
+        Some(ADOPTED_ID)
+    );
     assert_eq!(
         stand.writes().await,
         [
@@ -2542,7 +2564,6 @@ async fn a_recorded_rule_gone_under_a_refusal_is_not_looked_up() {
         .unwrap_err();
     assert_eq!(error.failure.code, "deployment_state_ignored");
     let partial = error.partial.unwrap();
-    let codes: Vec<&str> = partial.warnings.iter().map(|w| w.code.as_str()).collect();
-    assert_eq!(codes, ["exabeam_rule_recreated"]);
+    assert!(partial.warnings.is_empty(), "{:?}", partial.warnings);
     assert_eq!(stand.routes().await.len(), 2);
 }

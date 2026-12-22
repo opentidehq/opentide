@@ -4281,13 +4281,13 @@ fn exabeam_does_not_create_again_a_lost_rule_git_would_not_keep() {
     );
     rt.block_on(server.verify());
     assert_eq!(code, 1, "{err}");
-    // The warning raised before the refusal, then the state's refusal
-    // itself (`report_failure`'s `detail`), never a rule error.
-    let warned = err.find("code: exabeam_rule_recreated").expect(&err);
-    let refused = err
-        .find("error: Deployment state ignored · detail: git ignores")
-        .expect(&err);
-    assert!(warned < refused, "{err}");
+    // The state's refusal itself (`report_failure`'s `detail`), never a rule
+    // error; nothing is created again, so nothing says it was.
+    assert!(
+        err.contains("error: Deployment state ignored · detail: git ignores"),
+        "{err}"
+    );
+    assert!(!err.contains("code: exabeam_rule_recreated"), "{err}");
     assert!(!err.contains("· error: git ignores"), "{err}");
 }
 
