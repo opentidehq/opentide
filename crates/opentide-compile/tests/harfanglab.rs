@@ -503,6 +503,17 @@ fn no_source(block: &str, setup: &str) -> CompileError {
     compiled_for(&rule("STAGING", "", block), &tenant).unwrap_err()
 }
 
+/// A deletion needs no source: it addresses the rule by its id, so a tenant with no source for
+/// the kind still deletes it (#4207).
+#[test]
+fn a_deletion_needs_no_source() {
+    for block in [SIGMA, YARA] {
+        let tenant = r#"{"name":"t","setup":{"url":"https://hl.example/"}}"#;
+        let compiled = compiled_for(&rule("REMOVED", "", block), tenant);
+        assert!(compiled.is_ok(), "{compiled:?}");
+    }
+}
+
 /// A rule of a kind the tenant has no source for (neither the kind's key nor the deprecated
 /// `source_id`, the other kind's key never counting) fails to compile, naming the key to set
 /// (#4207): HarfangLab files a rule under a source.
