@@ -1253,7 +1253,10 @@ async fn a_sigma_rule_and_a_yara_file_are_each_read_by_uuid_with_one_get() {
         &stand,
         &yara_path(YARA_UUID),
         200,
-        as_value(&fixture("harfanglab", "held/yara_disabled_by_hand")),
+        as_value(&fixture(
+            "harfanglab",
+            "held/yara_global_state_edited_by_hand",
+        )),
     )
     .await;
     let audit = stand
@@ -1265,7 +1268,7 @@ async fn a_sigma_rule_and_a_yara_file_are_each_read_by_uuid_with_one_get() {
         .unwrap();
     assert_eq!(audit.state, AuditState::Drifted);
     assert_eq!(audit.differences.len(), 1);
-    assert_eq!(audit.differences[0].path, "enabled");
+    assert_eq!(audit.differences[0].path, "global_state");
     assert_eq!(
         stand.received().await,
         vec![format!("GET {}", yara_path(YARA_UUID))]
