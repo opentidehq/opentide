@@ -20,6 +20,7 @@
     "rules",
     "deploy",
     "drift",
+    "backtest",
     "share",
     "sync",
     "info",
