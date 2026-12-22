@@ -25,7 +25,7 @@ exit: 0
       "uuid": "00000000-0000-4000-8047-000000000012"
     },
     {
-      "action": "adopt",
+      "action": "disable",
       "name": "SentinelOne disable rule never deployed",
       "platform": "sentinel_one",
       "status": "DISABLED",
@@ -87,7 +87,7 @@ exit: 0
       "verified": null
     },
     {
-      "action": "adopt",
+      "action": "disable",
       "error": null,
       "id": "00000000-0000-4000-8047-000000000013",
       "name": "SentinelOne disable rule never deployed",

@@ -1921,6 +1921,11 @@ impl LiveValidator for SentinelOne {
 }
 
 impl Platform for SentinelOne {
+    /// Deploy looks a rule up by its opentide marker (#4228), as the
+    /// registry row says.
+    fn adopts_by_marker(&self) -> bool {
+        true
+    }
     fn id(&self) -> &'static str {
         PLATFORM
     }
