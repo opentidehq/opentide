@@ -2456,6 +2456,13 @@ impl Platform for Graylog {
     fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
         Some(crate::backtest::graylog::shared())
     }
+
+    /// A definition with no recorded id is looked up by its opentide marker
+    /// (the tag on 7.2 and later, the description line on any version)
+    /// before a create (graylog-1.1, Pull-request staging).
+    fn adopts_by_marker(&self) -> bool {
+        true
+    }
 }
 
 // ---------------------------------------------------------------------------
