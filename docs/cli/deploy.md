@@ -456,7 +456,7 @@ The other platforms still write each selected rule, each for its own reason:
 
 ### Rules found by their marker
 
-No built-in platform adopts by marker yet: each platform's own release turns it on, and its page in the platform specifications says how. A platform that keeps vendor ids can adopt by marker: deploy writes each rule's opentide marker into what it sends (its UUID, in a tag, a description line or a rule-text field, as the platform's specification says), and, before it creates a rule that has no id for the tenant in `.opentide/states/deployment/`, it lists the tenant's rules that carry the marker, whatever the run (a local one, the production job, or a pull request's staging job):
+Every built-in platform that keeps vendor ids adopts by marker, as its page in the platform specifications says (its "Pull-request staging" section); a platform plugin does not. On such a platform, deploy writes each rule's opentide marker into what it sends (its UUID, in a tag, a description line or a rule-text field, as the platform's specification says), and, before it creates a rule that has no id for the tenant in `.opentide/states/deployment/`, it lists the tenant's rules that carry the marker, whatever the run (a local one, the production job, or a pull request's staging job):
 
 | The tenant holds | What deploy does |
 |---|---|
