@@ -7,7 +7,9 @@
 //! meta entry `id = "<uuid>"`. The check never lists: with no complete listing in the run there
 //! is nothing to report.
 
-use super::yara::YaraFile;
+use super::RULE_LEFTOVER;
+use super::yara::{self, YaraFile};
+use crate::connector::{DeployEvent, DeployRequest, DeployWarning, TenantContext};
 
 /// A YARA file that carries a Sigma rule's marker.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +33,45 @@ pub fn left_yara_files(files: &[YaraFile], uuid: &str, yara_source: Option<&str>
             owned: yara_source.is_some() && file.source_id.as_deref() == yara_source,
         })
         .collect()
+}
+
+/// What a Sigma write of *request* reports: for each YARA file of the run's complete listing
+/// that carries the rule's marker, the warning [`RULE_LEFTOVER`] when it is in the tenant's YARA
+/// source, else an information event of that name with the file's id. Nothing when the run has
+/// no complete listing ([`yara::listed`] never lists), and nothing when the tenant's settings do
+/// not read: the check never fails the rule.
+#[must_use]
+pub fn report(
+    cx: TenantContext<'_>,
+    request: &DeployRequest,
+) -> (Vec<DeployWarning>, Vec<DeployEvent>) {
+    let Some(files) = yara::listed(&request.state) else {
+        return (Vec::new(), Vec::new());
+    };
+    let Ok(source) = yara::yara_source(cx) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut warnings = Vec::new();
+    let mut events = Vec::new();
+    for file in left_yara_files(&files, &request.rule_id, source.as_deref()) {
+        let id = file.id.unwrap_or_default();
+        if file.owned {
+            warnings.push(DeployWarning::new(
+                RULE_LEFTOVER,
+                format!(
+                    "HarfangLab tenant {} still holds the YARA file {}, which carries this Sigma \
+                     rule's uuid {}: a change of kind leaves the old file live. Delete it on the \
+                     tenant if the Sigma rule replaces it; opentide never deletes it",
+                    cx.tenant.label.tenant,
+                    if id.is_empty() { "with no id" } else { &id },
+                    request.rule_id
+                ),
+            ));
+        } else {
+            events.push(DeployEvent::new(RULE_LEFTOVER).with_field("yara_file", id));
+        }
+    }
+    (warnings, events)
 }
 
 #[cfg(test)]

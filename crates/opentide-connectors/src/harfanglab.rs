@@ -189,6 +189,11 @@ pub use opentide_compile::harfanglab::Kind;
 /// The code of a deploy request whose body is not `{"kind": .., "rule": ..}`.
 pub const REQUEST_INVALID: &str = "harfanglab_request_invalid";
 
+/// A Sigma rule of a YARA rule's uuid still live on the tenant: a change of kind left it
+/// (harfanglab-1.0 1.20, #4224). A deploy warning, or an information event for a rule of
+/// another source; a drift note.
+pub const RULE_LEFTOVER: &str = "harfanglab_rule_leftover";
+
 /// The path, after the tenant's URL, of the rule *rule_id* (its UUID) of *kind*: the one address a
 /// create's `PUT`, a delete and a read of it use, so that a caller that reads the rule back (a drift
 /// check) asks for the object a deploy wrote. Pure: nothing is sent.
@@ -1217,6 +1222,10 @@ impl Deployer for HarfangLab {
     /// Nothing is kept in deployment state. A YARA file is addressed by the id the tenant gave
     /// it, and found by its marker when the request has none ([`DeployRequest::adopt`]) or the
     /// recorded one is gone ([`yara`]).
+    ///
+    /// After a Sigma write that is not a delete, the run's complete YARA listing, when there is
+    /// one, names the files that carry the rule's marker ([`leftover_yara::report`]). It never
+    /// lists, never fails the rule and never deletes (harfanglab-1.0 1.23, #4369).
     fn deploy<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -1231,10 +1240,14 @@ impl Deployer for HarfangLab {
             // A delete of a rule the tenant does not hold deleted nothing:
             // the sender skips it ([`RULE_GONE`]), it is not a delete.
             let mut gone = false;
+            let mut warnings = Vec::new();
+            let mut left = Vec::new();
             if request.operation == Operation::Delete {
                 gone = !client.delete_rule(kind, &request.rule_id).await?;
             } else {
                 client.put_sigma_rule(&request.rule_id, &rule).await?;
+                // A YARA file of this uuid in the run's listing (harfanglab-1.0 1.23, #4369).
+                (warnings, left) = leftover_yara::report(cx, request);
             }
             Ok(DeployOutcome {
                 id_change: None,
@@ -1244,11 +1257,11 @@ impl Deployer for HarfangLab {
                         crate::connector::RULE_GONE,
                     )]
                 } else {
-                    Vec::new()
+                    left
                 },
                 remote_id: None,
                 operation: request.operation,
-                warnings: Vec::new(),
+                warnings,
             })
         })
     }

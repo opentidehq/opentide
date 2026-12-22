@@ -248,7 +248,7 @@ fn file_of(item: &Json) -> Result<YaraFile, Stopped> {
 
 /// The source the tenant's YARA files go to, as compile picks it: `yara_source_id`, else the
 /// deprecated `source_id`; a blank one is not set.
-fn yara_source(cx: TenantContext<'_>) -> Result<Option<String>, ConnectorError> {
+pub(crate) fn yara_source(cx: TenantContext<'_>) -> Result<Option<String>, ConnectorError> {
     for key in ["yara_source_id", "source_id"] {
         if let Some(value) = cx.tenant.optional_secret(key)?
             && !value.expose().trim().is_empty()
