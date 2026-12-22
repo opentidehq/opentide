@@ -1299,7 +1299,7 @@ impl<'a> Checker<'a> {
         }
         // The access is what its last part is: a field or a call
         // YARA-X types as boolean.
-        let last_call_bool = match last_part(access) {
+        let last_call_bool = match access.operands().last() {
             Some(Expr::FuncCall(call)) => self.yara_x_bool.contains(&span(&call.span())),
             _ => false,
         };
@@ -3146,15 +3146,6 @@ fn hex_fragments(sub: &HexSubPattern) -> Vec<Vec<Vec<MaskedByte>>> {
         fragments.last_mut().unwrap().push(current);
     }
     fragments
-}
-
-/// The last part of a field access, through the access yara-x-parser nests
-/// after an index (`pe.s[0].a.b`: `b`).
-fn last_part<'e, 'src>(access: &'e NAryExpr<'src>) -> Option<&'e Expr<'src>> {
-    match access.operands().last()? {
-        Expr::FieldAccess(inner) => last_part(inner),
-        other => Some(other),
-    }
 }
 
 #[cfg(test)]
