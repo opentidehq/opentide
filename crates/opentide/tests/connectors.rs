@@ -283,7 +283,11 @@ async fn a_deploy_sends_the_compiled_body() {
     Mock::given(method("POST"))
         .and(path("/api/data/threat_intelligence/SigmaRule/"))
         .and(body_string(sigma))
-        .respond_with(ResponseTemplate::new(201))
+        // A write is deployed only when its answer says it stored the rule (#4193): the
+        // Sigma answer with a true `status` entry, the YARA one with the file echoed back.
+        .respond_with(
+            ResponseTemplate::new(201).set_body_string(r#"{"status": [{"status": true}]}"#),
+        )
         .expect(1)
         .mount(&server)
         .await;
@@ -299,7 +303,7 @@ async fn a_deploy_sends_the_compiled_body() {
     Mock::given(method("POST"))
         .and(path("/api/data/threat_intelligence/YaraFile/"))
         .and(body_string(yara.clone()))
-        .respond_with(ResponseTemplate::new(201))
+        .respond_with(ResponseTemplate::new(201).set_body_string(format!(r#"{{"id": "{rule}"}}"#)))
         .expect(1)
         .mount(&server)
         .await;
