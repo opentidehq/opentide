@@ -453,6 +453,10 @@ fn carbon_black_updates_the_report_with_the_documented_requests() {
     assert_eq!(sent.result.status, Status::Completed);
 }
 
+/// A HarfangLab write's answer that says it stored the rule: its `status` list's first entry
+/// is `true` (#4193). An answer without one is a refusal, not a deploy.
+const HARFANGLAB_STORED: &str = r#"{"status": [{"status": true}]}"#;
+
 #[test]
 fn harfanglab_deletes_a_yara_file_with_the_documented_requests() {
     let ws = workspace(
@@ -553,7 +557,9 @@ fn harfanglab_deploys_sigma_and_yara_to_one_tenant() {
         ] {
             wiremock::Mock::given(method(verb))
                 .and(path(at))
-                .respond_with(wiremock::ResponseTemplate::new(status).set_body_string("{}"))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(status).set_body_string(HARFANGLAB_STORED),
+                )
                 .expect(1)
                 .mount(&server)
                 .await;
@@ -621,7 +627,7 @@ fn harfanglab_refuses_two_yara_rules_of_one_name_and_deploys_the_rest() {
     rt.block_on(
         wiremock::Mock::given(method("POST"))
             .and(path("/api/data/threat_intelligence/YaraFile/"))
-            .respond_with(wiremock::ResponseTemplate::new(201).set_body_string("{}"))
+            .respond_with(wiremock::ResponseTemplate::new(201).set_body_string(HARFANGLAB_STORED))
             .expect(1)
             .mount(&server),
     );
@@ -9148,7 +9154,7 @@ fn a_harfanglab_dry_run_shows_the_requests_the_tenant_receives() {
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(
         wiremock::Mock::given(any())
-            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("{}"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(HARFANGLAB_STORED))
             .mount(&server),
     );
     let sigma = |status: &str| {
@@ -10510,7 +10516,7 @@ fn harfanglab_source(
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(
         wiremock::Mock::given(any())
-            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("{}"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(HARFANGLAB_STORED))
             .mount(&server),
     );
     let block = "  harfanglab:\n    status: STAGING\n    sigma:\n      logsource:\n        \
