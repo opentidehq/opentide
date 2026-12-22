@@ -1253,6 +1253,13 @@ mod tests {
             shape("\"\\x64etection\":\n  sel:\n    a: 1\n"),
             detection(search)
         );
+        // In a flow mapping too.
+        assert_eq!(
+            shape("detection: {sel: {a: 1}, \"\\x63ondition\": sel}\n"),
+            "SOURCE_FILE(DOCUMENT(BLOCK_MAPPING(MAPPING_ENTRY(KEY DETECTION(FLOW_MAPPING(\
+             MAPPING_ENTRY(KEY SEARCH_IDENTIFIER(FLOW_MAPPING(MAPPING_ENTRY(FIELD_KEY SCALAR)))) \
+             MAPPING_ENTRY(KEY CONDITION(NAME_REF))))))))"
+        );
         // A single-quoted key reads no backslash escape: this one is a search identifier.
         assert_eq!(
             shape("detection:\n  '\\x63ondition': sel\n"),
