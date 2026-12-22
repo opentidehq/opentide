@@ -169,8 +169,8 @@ fn refusal(error: &ConnectorError, status: Option<u16>) -> bool {
 #[tokio::test]
 async fn a_full_page_then_a_short_one_are_read_by_page_at_exact_offsets() {
     let server = server().await;
-    page(&server, 0, 100, None).await;
-    page(&server, 100, 102, None).await;
+    page(&server, 0, 100, Some(102)).await;
+    page(&server, 100, 102, Some(102)).await;
     rules(&server, |id| {
         if id == "rule-0007" || id == "rule-0101" {
             marked(id)
@@ -193,13 +193,36 @@ async fn a_full_page_then_a_short_one_are_read_by_page_at_exact_offsets() {
     );
 }
 
+/// A page that names no total, or a negative one, leaves the listing's end
+/// unknown (crowdstrike-1.0, Paging: never on a short page alone): it fails,
+/// and no rule is read.
 #[tokio::test]
-async fn a_page_of_99_without_a_total_is_the_only_page() {
+async fn a_page_without_a_total_or_with_a_negative_one_fails_the_listing() {
     let server = server().await;
     page(&server, 0, 99, None).await;
     rules(&server, plain).await;
-    assert_eq!(listed(&server).await.unwrap().len(), 99);
-    assert_eq!(requests(&server).await, vec![list(0), read(0, 99)]);
+    let error = listed(&server).await.unwrap_err();
+    assert!(refusal(&error, Some(200)), "{error:?}");
+    assert!(
+        error
+            .to_string()
+            .contains("no readable meta.pagination.total"),
+        "{error}"
+    );
+    assert_eq!(requests(&server).await, vec![list(0)]);
+    let server = self::server().await;
+    Mock::given(method("GET"))
+        .and(path(IDS))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "resources": ["rule-0000"],
+            "meta": {"pagination": {"offset": 0, "limit": 100, "total": -1}},
+        })))
+        .mount(&server)
+        .await;
+    rules(&server, plain).await;
+    let error = listed(&server).await.unwrap_err();
+    assert!(refusal(&error, Some(200)), "{error:?}");
+    assert_eq!(requests(&server).await, vec![list(0)]);
 }
 
 #[tokio::test]
@@ -260,7 +283,7 @@ async fn a_marker_only_on_the_last_page_is_found() {
 
 #[tokio::test]
 async fn an_empty_tenant_is_an_empty_listing_after_one_request() {
-    for total in [None, Some(0)] {
+    for total in [Some(0)] {
         let server = server().await;
         page(&server, 0, 0, total).await;
         assert_eq!(listed(&server).await.unwrap(), vec![]);
@@ -270,7 +293,7 @@ async fn an_empty_tenant_is_an_empty_listing_after_one_request() {
 
 #[tokio::test]
 async fn the_hundredth_page_may_reach_the_end_and_hold_the_match() {
-    for total in [None, Some(9_999), Some(10_000)] {
+    for total in [Some(9_999), Some(10_000)] {
         let server = server().await;
         for n in 0..99 {
             page(&server, n * 100, n * 100 + 100, total).await;
@@ -294,7 +317,7 @@ async fn the_hundredth_page_may_reach_the_end_and_hold_the_match() {
 
 #[tokio::test]
 async fn a_hundredth_page_not_at_the_end_fails_without_a_101st_request() {
-    for total in [None, Some(10_001)] {
+    for total in [Some(10_001)] {
         let server = server().await;
         for n in 0..100 {
             page(&server, n * 100, n * 100 + 100, total).await;
@@ -322,7 +345,7 @@ async fn a_refused_request_fails_the_listing() {
     assert!(refusal(&error, Some(500)), "{error:?}");
     // The read of the rules.
     let server = self::server().await;
-    page(&server, 0, 3, None).await;
+    page(&server, 0, 3, Some(3)).await;
     Mock::given(method("GET"))
         .and(path(RULES))
         .respond_with(ResponseTemplate::new(403).set_body_string("no"))
@@ -359,12 +382,9 @@ async fn an_unreadable_or_incomplete_entities_answer_fails_the_listing() {
         serde_json::json!({"resources": [{"rule_id": 7}]}),
         // Missing the id asked for: rule-0002.
         serde_json::json!({"resources": [{"rule_id": "rule-0000"}, {"rule_id": "rule-0001"}]}),
-        // The version `id` is not the id asked for.
-        serde_json::json!({"resources": [
-            {"id": "rule-0000", "rule_id": "x"}, {"rule_id": "rule-0001"}, {"rule_id": "rule-0002"}]}),
     ] {
         let server = server().await;
-        page(&server, 0, 3, None).await;
+        page(&server, 0, 3, Some(3)).await;
         Mock::given(method("GET"))
             .and(path(RULES))
             .respond_with(ResponseTemplate::new(200).set_body_json(body.clone()))
@@ -373,6 +393,27 @@ async fn an_unreadable_or_incomplete_entities_answer_fails_the_listing() {
         let error = listed(&server).await.unwrap_err();
         assert!(refusal(&error, Some(200)), "{body}: {error:?}");
     }
+}
+
+/// A rule asked for is read when an item names it by its `rule_id` or by its
+/// `id`, as the read of one rule is: the item is listed under its `rule_id`.
+#[tokio::test]
+async fn a_rule_asked_for_is_read_by_its_rule_id_or_its_id() {
+    let server = server().await;
+    page(&server, 0, 2, Some(2)).await;
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"resources": [
+                {"id": "rule-0000", "rule_id": "x", "description": format!("opentide: {OURS}")},
+                {"rule_id": "rule-0001"},
+            ]})),
+        )
+        .mount(&server)
+        .await;
+    let listing = listed(&server).await.unwrap();
+    assert_eq!(ids_marked(&listing, OURS), vec!["x"]);
+    assert_eq!(listing.len(), 2);
 }
 
 /// What the listing finds is only a description whose last line is exactly
@@ -386,9 +427,10 @@ async fn ids_marked_finds_one_two_or_none_and_only_a_whole_lowercase_last_line()
     let ids: Vec<&str> = kinds.to_vec();
     Mock::given(method("GET"))
         .and(path(IDS))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(serde_json::json!({"resources": ids})),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "resources": ids,
+            "meta": {"pagination": {"offset": 0, "limit": 100, "total": ids.len()}},
+        })))
         .mount(&server)
         .await;
     Mock::given(method("GET"))

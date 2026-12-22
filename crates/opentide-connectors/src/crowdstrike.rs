@@ -899,43 +899,42 @@ fn listed_ids(body: &Json) -> Option<(Vec<String>, Option<i64>)> {
 /// Whether the listing ends with a page of *taken* ids, *read* ids read in
 /// all: `Some(true)` it ends, `Some(false)` it goes on, `None` it cannot be
 /// read to its end (a short page, or an empty one, before the *total* the
-/// tenant reports).
-fn listing_ends(taken: usize, read: usize, total: Option<i64>) -> Option<bool> {
-    match total {
-        Some(total) => {
-            if i64::try_from(read).is_ok_and(|read| read >= total) {
-                Some(true)
-            } else if taken < LIST_PAGE {
-                None
-            } else {
-                Some(false)
-            }
-        }
-        None => Some(taken < LIST_PAGE),
+/// tenant reports). The listing ends on the total, never on a short page
+/// alone (crowdstrike-1.0, Paging): a `limit` the tenant capped silently
+/// would otherwise read as the whole listing.
+fn listing_ends(taken: usize, read: usize, total: u64) -> Option<bool> {
+    if u64::try_from(read).is_ok_and(|read| read >= total) {
+        Some(true)
+    } else if taken < LIST_PAGE {
+        None
+    } else {
+        Some(false)
     }
 }
 
 /// The rules of an answer to a read of rules (`resources`), each with its
 /// `rule_id` (what a deploy records) and the opentide marker its description
-/// ends with. `None` when the answer has no `resources` list or an item has
+/// ends with, beside its version `id` when it has one. `None` when the answer has no `resources` list or an item has
 /// no text `rule_id`.
-fn marked_rules(body: &Json) -> Option<Vec<Marked>> {
+fn marked_rules(body: &Json) -> Option<Vec<(Marked, Option<String>)>> {
     body.get("resources")?
         .as_array()?
         .iter()
         .map(|resource| {
             let id = resource.get("rule_id").and_then(Json::as_str)?;
+            let version = resource.get("id").and_then(Json::as_str).map(str::to_owned);
             let description = resource
                 .get("description")
                 .and_then(Json::as_str)
                 .unwrap_or_default();
-            Some(Marked {
+            let marked = Marked {
                 id: id.to_owned(),
                 uuids: opentide_compile::marker::description_uuid(description)
                     .map(str::to_owned)
                     .into_iter()
                     .collect(),
-            })
+            };
+            Some((marked, version))
         })
         .collect()
 }
@@ -1093,15 +1092,16 @@ impl<'a> Session<'a> {
     /// (`GET queries/rules/v1?limit=100&offset=<n>`, no filter), `n` the ids
     /// read so far, and each page's rules are read
     /// (`GET entities/rules/v1?ids=…`). The listing ends when the ids read
-    /// reach `meta.pagination.total`, or, when the tenant names no total, at
-    /// the first page of fewer than 100. Nothing is written.
+    /// reach `meta.pagination.total`, never on a short page alone. Nothing
+    /// is written.
     ///
     /// # Errors
     ///
     /// A request that fails or is answered other than 2xx; an answer
     /// without a `resources` list, a rule without a text `rule_id`, or one
     /// that lacks an id asked for; a page short of the reported total; a
-    /// listing not at its end after 100 pages.
+    /// listing not at its end after 100 pages; a page that names no
+    /// `meta.pagination.total`, or a negative one.
     pub async fn list_marked(&self) -> Result<Vec<Marked>, ConnectorError> {
         let tenant = &self.cx.tenant.label.tenant;
         let mut read = 0_usize;
@@ -1117,13 +1117,24 @@ impl<'a> Session<'a> {
                 .and_then(listed_ids)
                 .ok_or_else(|| self.unreadable(&answer, what))?;
             read += ids.len();
+            // No total, or a negative one, leaves the listing's end unknown.
+            let Some(total) = total.and_then(|total| u64::try_from(total).ok()) else {
+                return Err(refused(
+                    self.cx,
+                    Some(answer.status),
+                    format!(
+                        "The listing of the correlation rule ids of tenant {tenant} named no \
+                         readable meta.pagination.total, so its end is unknown"
+                    ),
+                    Some(answer.text()),
+                ));
+            };
             let ends = listing_ends(ids.len(), read, total).ok_or_else(|| {
                 refused(
                     self.cx,
                     Some(answer.status),
                     format!(
-                        "The listing of the correlation rule ids of tenant {tenant} ended at {read} of {} ids",
-                        total.unwrap_or_default()
+                        "The listing of the correlation rule ids of tenant {tenant} ended at {read} of {total} ids"
                     ),
                     Some(answer.text()),
                 )
@@ -1148,10 +1159,13 @@ impl<'a> Session<'a> {
                     .as_ref()
                     .and_then(marked_rules)
                     .ok_or_else(|| self.unreadable(&answer, what))?;
-                if let Some(missing) = batch
-                    .iter()
-                    .find(|id| !rules.iter().any(|rule| rule.id == **id))
-                {
+                // A rule asked for is read when an item names it, by its
+                // `rule_id` or its `id`, as [`held_rule`] reads one rule.
+                if let Some(missing) = batch.iter().find(|id| {
+                    !rules
+                        .iter()
+                        .any(|(rule, version)| rule.id == **id || version.as_deref() == Some(id))
+                }) {
                     return Err(refused(
                         self.cx,
                         Some(answer.status),
@@ -1161,7 +1175,7 @@ impl<'a> Session<'a> {
                         Some(answer.text()),
                     ));
                 }
-                marked.extend(rules);
+                marked.extend(rules.into_iter().map(|(rule, _)| rule));
             }
             if ends {
                 return Ok(marked);
@@ -1771,6 +1785,18 @@ impl Deployer for Crowdstrike {
                     // again in the run (a delete then a create of the same
                     // rule on one SDK connection).
                     (Some(id), Ok(Sent::Gone(_))) => forget(&slot, id).await,
+                    // A rule recreated (a stop bound the block no longer sets,
+                    // [`recreation`]) is deleted and made again under a new
+                    // id: the run finds the new one, never the deleted.
+                    (Some(id), Ok(Sent::Done(done))) if matches!(&done.id_change, Some(IdChange::Record(new)) if new != id) =>
+                    {
+                        forget(&slot, id).await;
+                        if let (Some(IdChange::Record(new)), Some(lookup)) =
+                            (&done.id_change, &lookup)
+                        {
+                            lookup.created(new).await;
+                        }
+                    }
                     (Some(id), Ok(Sent::Done(_))) if request.operation == Operation::Delete => {
                         forget(&slot, id).await;
                     }
@@ -2214,8 +2240,13 @@ mod tests {
             id: id.to_owned(),
             uuids: uuids.iter().map(|u| (*u).to_owned()).collect(),
         };
+        let rules: Vec<Marked> = marked_rules(&body)
+            .unwrap()
+            .into_iter()
+            .map(|(rule, _)| rule)
+            .collect();
         assert_eq!(
-            marked_rules(&body).unwrap(),
+            rules,
             vec![
                 m("a", &[MARKED]),
                 m("b", &[]),
@@ -2228,6 +2259,21 @@ mod tests {
         assert_eq!(
             marked_rules(&parsed(r#"{"resources":[]}"#)).unwrap(),
             vec![]
+        );
+        // The version `id` is kept beside the rule, for the check that every
+        // id asked for was read.
+        assert_eq!(
+            marked_rules(&parsed(
+                r#"{"resources":[{"id":"v1","rule_id":"r1"},{"rule_id":"r2"}]}"#
+            ))
+            .unwrap()
+            .into_iter()
+            .map(|(rule, version)| (rule.id, version))
+            .collect::<Vec<_>>(),
+            vec![
+                ("r1".to_owned(), Some("v1".to_owned())),
+                ("r2".to_owned(), None)
+            ]
         );
         for bad in [
             r#"{"resources":{}}"#,
@@ -2262,23 +2308,17 @@ mod tests {
         assert_eq!(listed_ids(&parsed(r#"{"meta":{}}"#)), None);
     }
 
-    /// The listing ends on the total when one is named, never on a short page
-    /// alone; with none, on a page of fewer than 100.
+    /// The listing ends on the total, never on a short page alone.
     #[test]
-    fn a_listing_ends_on_the_total_or_else_on_a_short_page() {
-        // No total.
-        assert_eq!(listing_ends(100, 100, None), Some(false));
-        assert_eq!(listing_ends(99, 99, None), Some(true));
-        assert_eq!(listing_ends(0, 0, None), Some(true));
-        // A total.
-        assert_eq!(listing_ends(100, 100, Some(101)), Some(false));
-        assert_eq!(listing_ends(100, 100, Some(100)), Some(true));
-        assert_eq!(listing_ends(100, 200, Some(199)), Some(true));
-        assert_eq!(listing_ends(2, 102, Some(102)), Some(true));
-        assert_eq!(listing_ends(2, 102, Some(103)), None);
-        assert_eq!(listing_ends(99, 99, Some(100)), None);
-        assert_eq!(listing_ends(0, 0, Some(0)), Some(true));
-        assert_eq!(listing_ends(0, 0, Some(1)), None);
+    fn a_listing_ends_on_the_total_never_on_a_short_page_alone() {
+        assert_eq!(listing_ends(100, 100, 101), Some(false));
+        assert_eq!(listing_ends(100, 100, 100), Some(true));
+        assert_eq!(listing_ends(100, 200, 199), Some(true));
+        assert_eq!(listing_ends(2, 102, 102), Some(true));
+        assert_eq!(listing_ends(2, 102, 103), None);
+        assert_eq!(listing_ends(99, 99, 100), None);
+        assert_eq!(listing_ends(0, 0, 0), Some(true));
+        assert_eq!(listing_ends(0, 0, 1), None);
     }
 
     /// The reads take at most 100 ids: 101 are a batch of 100 and one.

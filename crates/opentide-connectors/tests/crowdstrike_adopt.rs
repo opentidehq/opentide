@@ -58,6 +58,9 @@ struct State {
     patch_status: Option<u16>,
     /// The bodies of the `PATCH`es and `POST`s, in order.
     written: Vec<(String, Value)>,
+    /// The ids of the rules held with a `stop_on` bound set, which an update
+    /// that sets none deletes and creates again.
+    stopped: Vec<String>,
 }
 
 struct Fake(Arc<Mutex<State>>);
@@ -102,12 +105,16 @@ impl Respond for Fake {
                     .iter()
                     .filter(|(id, _)| asked.contains(id))
                     .map(|(id, description)| {
-                        json!({
+                        let mut rule = json!({
                             "id": format!("version-{id}"),
                             "rule_id": id,
                             "name": "Renamed on the console",
                             "description": description,
-                        })
+                        });
+                        if state.stopped.contains(id) {
+                            rule["operation"] = json!({"stop_on": "2027-01-01T00:00:00Z"});
+                        }
+                        rule
                     })
                     .collect();
                 ResponseTemplate::new(200).set_body_json(json!({"resources": resources}))
@@ -406,6 +413,47 @@ async fn an_adoption_updates_the_one_marked_rule_and_records_its_id() {
         assert_eq!(outcome.events, [adopted(HELD)]);
         assert_eq!(outcome.warnings, []);
     }
+}
+
+/// An adoption whose rule holds a `stop_on` the block no longer sets: the
+/// rule found (X) is adopted, then deleted and created again (Y), both
+/// events in that order, and Y recorded. The run's listing drops X and
+/// holds Y: a second adoption of the rule in the run updates Y and never
+/// addresses the deleted X.
+#[tokio::test]
+async fn an_adopted_rule_recreated_for_its_stop_is_found_by_its_new_id() {
+    let run = Run::new().await;
+    run.hold(HELD, &described(UUID));
+    run.state.lock().unwrap().stopped.push(HELD.to_owned());
+    let platform = run.platform();
+    let outcome = run
+        .send(&platform, &adoption(Operation::Update))
+        .await
+        .unwrap();
+    assert_eq!(outcome.remote_id.as_deref(), Some(CREATED));
+    let codes: Vec<&str> = outcome
+        .events
+        .iter()
+        .map(|event| event.name.as_str())
+        .collect();
+    assert_eq!(
+        codes,
+        [crowdstrike::RULE_ADOPTED, crowdstrike::RULE_RECREATED]
+    );
+    let again = run
+        .send(&platform, &adoption(Operation::Update))
+        .await
+        .unwrap();
+    assert_eq!(again.remote_id.as_deref(), Some(CREATED));
+    assert_eq!(again.events, [adopted(CREATED)]);
+    let calls = run.calls().await;
+    let count = |what: &str| calls.iter().filter(|call| *call == what).count();
+    assert_eq!(
+        (count("LIST"), count("POST"), count("PATCH")),
+        (1, 1, 1),
+        "{calls:?}"
+    );
+    assert_eq!(run.patched()[0]["id"], CREATED);
 }
 
 #[tokio::test]
