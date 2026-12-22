@@ -29,12 +29,14 @@ use serde::Deserialize;
 use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober, QueryOutcome,
-    QueryRequest, QueryRunner, Row, TenantContext, TimeWindow, columns_of, flatten, probe_verdict,
+    QueryRequest, QueryRunner, Row, SetupFinding, TenantContext, TimeWindow, columns_of, flatten,
+    probe_verdict,
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::reply::{Lenient, Member, lenient};
 use crate::retry::RetryPolicy;
+use vstd::prelude::*;
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "harfanglab";
@@ -339,6 +341,104 @@ fn held_rule(answer: &Answer) -> Option<Json> {
     (text("name") && text("content")).then_some(held)
 }
 
+/// The first entry of a HarfangLab write's answer (`status[0]`), as [`status_entry`] decodes it
+/// at the edge: whether the tenant says it stored the rule, and its text.
+#[verus_verify]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// `status[0].status`: `true` when the tenant stored the rule.
+    pub ok: bool,
+    /// The tenant's text of the entry, its compiler's message when it refused the rule.
+    pub text: Option<String>,
+}
+
+/// How a HarfangLab write settled: the tenant stored the rule, or it did not, with its text.
+#[verus_verify]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Settled {
+    /// The tenant said it stored the rule.
+    Stored(Option<String>),
+    /// The tenant refused the rule, or did not say it stored it.
+    Refused(Option<String>),
+}
+
+/// How a create settled, from its HTTP status *http* and the answer's first entry *entry*
+/// (`None` when the answer holds no readable `status[0]`): "deployed" is said only when the
+/// tenant said stored (#4193). HarfangLab answers a rule its compiler refuses with HTTP 200 and
+/// `status[0].status: false`, so the status alone never stores a rule.
+#[verus_spec(r =>
+    ensures
+        r is Stored ==> (http == 200 || http == 201) && entry is Some && entry->Some_0.ok,
+        (http == 200 || http == 201) && entry is Some && entry->Some_0.ok ==> r is Stored,
+        entry is Some && !entry->Some_0.ok ==> r is Refused,
+        entry is None ==> r is Refused,
+        entry is Some ==> settled_text(r) == entry->Some_0.text,
+        entry is None ==> settled_text(r) is None,
+)]
+pub fn settle(http: u16, entry: Option<Entry>) -> Settled {
+    match entry {
+        Some(entry) => {
+            if entry.ok && (http == 200 || http == 201) {
+                Settled::Stored(entry.text)
+            } else {
+                Settled::Refused(entry.text)
+            }
+        }
+        None => Settled::Refused(None),
+    }
+}
+
+/// The longest text of a refused entry a deploy result quotes: longer than the 500 characters of an
+/// answer's head, so a compiler's message survives, and bounded however large the entry is.
+pub const ENTRY_CHARS: usize = 2_000;
+
+/// The entry a write's answer (a create's `POST` or an update's `PUT`) gives [`settle`], decoded
+/// at the edge; `None` when there is none to read:
+///
+/// 1. An answer with a `status` member: the first entry of that list, `ok` its boolean `status`
+///    and its text the entry itself, as the tenant wrote it, so its message is kept whatever
+///    member holds it. An empty list, a `status` that is not a list, or a first entry without a
+///    boolean `status` is none.
+/// 2. An answer with no `status` member that is the rule echoed back, a JSON object with a
+///    non-empty text `id`: the tenant holds the rule under that id, an entry that says stored,
+///    with no text.
+/// 3. Anything else (not JSON, a list, an object with no `id`): none, so never stored.
+///
+/// Which members the tenant's answer uses is not documented: rule 2 and the entry's layout are
+/// what the issue records (#4193), to be checked against a tenant's recorded answers. Any
+/// top-level `status` member decides, so `{"id": "x", "status": null}` is none: a choice,
+/// stricter than rule 2 and unconfirmed on a tenant, which the body sent (no top-level `status`)
+/// never echoes back.
+///
+/// The entry's text is quoted as every quoted answer is, the request's credentials masked, and
+/// cut to its first [`ENTRY_CHARS`] characters.
+pub fn status_entry(answer: &Answer) -> Option<Entry> {
+    let body = answer.json()?;
+    let Some(status) = body.get("status") else {
+        let echoed = body
+            .get("id")
+            .and_then(Json::as_str)
+            .is_some_and(|id| !id.trim().is_empty());
+        return echoed.then_some(Entry {
+            ok: true,
+            text: None,
+        });
+    };
+    let first = status.as_array()?.first()?;
+    let ok = first.get("status")?.as_bool()?;
+    Some(Entry {
+        ok,
+        text: Some(
+            answer
+                .quoted(first)
+                .to_compact()
+                .chars()
+                .take(ENTRY_CHARS)
+                .collect(),
+        ),
+    })
+}
+
 /// Whether a `404` answers for the rule: the JSON document `{"detail": "..."}` of a REST framework
 /// that found no such object. Any other `404` (a page, an empty answer) is the route's, which
 /// every rule of the tenant would read alike.
@@ -487,7 +587,10 @@ impl<'a> Client<'a> {
     }
 
     /// Puts the rule *rule_id* of *kind* at its own address, and creates it
-    /// with `POST` to the kind's endpoint when the tenant answers 404.
+    /// with `POST` to the kind's endpoint when the tenant answers 404. The rule is deployed
+    /// only when the answer says the tenant stored it ([`settle`] of [`status_entry`], for the
+    /// `PUT` and the `POST` alike): a `200` whose `status[0]` says `false` is the tenant's
+    /// refusal, with its text (#4193).
     async fn put_rule(&self, kind: Kind, rule_id: &str, body: &[u8]) -> Result<(), ConnectorError> {
         let endpoint = self.endpoint(kind)?;
         let put = self
@@ -499,31 +602,50 @@ impl<'a> Client<'a> {
                 .body(body.to_vec()),
             )
             .await?;
-        if put.status == 200 {
-            return Ok(());
-        }
         let answer = if put.status == 404 {
-            let posted = self
-                .send(
-                    self.request(crate::transport::Method::POST, &endpoint)?
-                        .body(body.to_vec()),
-                )
-                .await?;
-            if matches!(posted.status, 200 | 201) {
-                return Ok(());
-            }
-            posted
+            self.send(
+                self.request(crate::transport::Method::POST, &endpoint)?
+                    .body(body.to_vec()),
+            )
+            .await?
         } else {
             put
         };
-        Err(self.http_error(
-            &answer,
-            if kind == Kind::Sigma {
-                "Could not create or update the Sigma rule"
-            } else {
-                "Could not create or update the YARA file"
-            },
-        ))
+        let settled = settle(answer.status, status_entry(&answer));
+        let what = if kind == Kind::Sigma {
+            "the Sigma rule"
+        } else {
+            "the YARA file"
+        };
+        match settled {
+            Settled::Stored(_) => Ok(()),
+            // A refusal of the transport's own (a 401, a 403, a 400) is told as such.
+            Settled::Refused(_) if !matches!(answer.status, 200 | 201) => {
+                Err(self.http_error(&answer, &format!("Could not create or update {what}")))
+            }
+            Settled::Refused(text) => Err(self.not_stored(&answer, what, text)),
+        }
+    }
+
+    /// The error of a `200` or `201` that does not say the tenant stored the rule: its
+    /// `status[0]` refused it (*text*, the entry), or the answer holds no such entry.
+    fn not_stored(&self, answer: &Answer, what: &str, text: Option<String>) -> ConnectorError {
+        let tenant = &self.cx.tenant.label.tenant;
+        let message = if text.is_some() {
+            format!(
+                "HarfangLab tenant {tenant} refused {what} (HTTP {}): its answer's status[0] \
+                 is false",
+                answer.status
+            )
+        } else {
+            format!(
+                "HarfangLab tenant {tenant} did not say it stored {what} (HTTP {}): its answer \
+                 has no status[0] entry",
+                answer.status
+            )
+        };
+        let detail = text.or_else(|| Some(answer.text_head(500)).filter(|text| !text.is_empty()));
+        refused(self.cx, Some(answer.status), message, detail)
     }
 
     /// Reads the rule *rule_id* of *kind* at its own address ([`rule_path`]): the one request a
@@ -552,19 +674,65 @@ impl<'a> Client<'a> {
         Err(self.http_error(&answer, &format!("Could not delete rule {rule_id}")))
     }
 
-    /// One read of the Sigma rules, a page of one (`opentide doctor --live`):
-    /// the token's credentials are what the tenant checks, nothing is written.
+    /// One read of the Sigma rules, a page of one (`opentide doctor --live`, #4217): the
+    /// tenant's `connectivity`. The YARA files are read by the setup check
+    /// ([`Prober::audit`]), where a token that may not read them is a warning: a workspace may
+    /// deploy Sigma rules alone (until a check per source, #4207). Nothing is written.
     pub async fn probe(&self) -> Result<(), ConnectorError> {
-        let url = format!("{}?limit=1", self.endpoint(Kind::Sigma)?);
-        let answer = self
-            .send(self.request(crate::transport::Method::GET, &url)?)
-            .await?;
+        let answer = self.read_one(Kind::Sigma).await?;
         probe_verdict(
             PLATFORM,
             &self.cx.tenant.label.tenant,
             "reading the Sigma rules",
             answer.status,
         )
+    }
+
+    /// A read of a page of one rule of *kind*.
+    async fn read_one(&self, kind: Kind) -> Result<Answer, ConnectorError> {
+        let url = format!("{}?limit=1", self.endpoint(kind)?);
+        self.send(self.request(crate::transport::Method::GET, &url)?)
+            .await
+    }
+
+    /// Whether the token may read the YARA files (#4217): a read of one, refused (`401`,
+    /// `403`) as the warning `harfanglab_yara_unreadable`. Any other status that is not `2xx`
+    /// fails the check.
+    async fn yara_access(&self) -> Result<Option<SetupFinding>, ConnectorError> {
+        let read = self.read_one(Kind::Yara).await?;
+        if matches!(read.status, 401 | 403) {
+            return Ok(Some(yara_unreadable(read.status)));
+        }
+        probe_verdict(
+            PLATFORM,
+            &self.cx.tenant.label.tenant,
+            "reading the YARA files",
+            read.status,
+        )?;
+        Ok(None)
+    }
+
+    /// What the `OPTIONS` answer of the endpoint of *kind* says of the token's permission to
+    /// write there (#4217, [`write_confirmed`]). A server error (`5xx`) or a refused token
+    /// (`401`) fails the check; any other answer without a `POST` action is the warning
+    /// `harfanglab_write_unconfirmed`, worded by what the tenant answered.
+    async fn write_access(&self, kind: Kind) -> Result<Option<SetupFinding>, ConnectorError> {
+        let answer = self.options(kind).await?;
+        if answer.status == 401 || answer.status >= 500 {
+            return Err(self.http_error(
+                &answer,
+                &format!("Could not read the OPTIONS of the {}", kind_rules(kind)),
+            ));
+        }
+        Ok((!write_confirmed(&answer)).then(|| write_unconfirmed(kind, &answer)))
+    }
+
+    /// The `OPTIONS` answer of the endpoint of *kind*: a read, which lists the methods the
+    /// token may use there (#4217). Nothing is written.
+    pub async fn options(&self, kind: Kind) -> Result<Answer, ConnectorError> {
+        let url = self.endpoint(kind)?;
+        self.send(self.request(crate::transport::Method::OPTIONS, &url)?)
+            .await
     }
 
     /// A telemetry search: the source's filters, the window, newest first, one row past
@@ -693,6 +861,59 @@ impl<'a> Client<'a> {
                 names.join(", ")
             )],
         })
+    }
+}
+
+/// Whether an endpoint's `OPTIONS` *answer* confirms the token may write there: a `2xx` whose
+/// JSON object has an `actions` object with a `POST` member, which Django REST Framework's
+/// metadata lists only for a user allowed to create (#4217). Anything else confirms nothing,
+/// and denies nothing either.
+pub fn write_confirmed(answer: &Answer) -> bool {
+    (200..300).contains(&answer.status)
+        && answer.json().is_some_and(|body| match body.get("actions") {
+            Some(Json::Object(actions)) => actions.contains_key("POST"),
+            _ => false,
+        })
+}
+
+/// The rules of *kind* as a sentence names them.
+fn kind_rules(kind: Kind) -> &'static str {
+    if kind == Kind::Sigma {
+        "Sigma rules"
+    } else {
+        "YARA files"
+    }
+}
+
+/// The finding of a write permission the tenant's `OPTIONS` *answer* on the endpoint of *kind*
+/// does not confirm: a warning, since a tenant may not list its actions at all. A `2xx` lists
+/// no `POST` action; any other answer is named by its status.
+fn write_unconfirmed(kind: Kind, answer: &Answer) -> SetupFinding {
+    let rules = kind_rules(kind);
+    let status = answer.status;
+    let why = if (200..300).contains(&status) {
+        format!("the tenant's OPTIONS answer (HTTP {status}) lists no POST action")
+    } else {
+        format!("OPTIONS answered HTTP {status}")
+    };
+    SetupFinding {
+        code: opentide_core::codes::HARFANGLAB_WRITE_UNCONFIRMED,
+        error: false,
+        message: format!("the API token's permission to write {rules} is not confirmed: {why}"),
+    }
+}
+
+/// The finding of a token that may not read the YARA files (*status* `401` or `403`): a
+/// warning, since a workspace may deploy Sigma rules alone; a deploy of YARA rules with it is
+/// refused.
+fn yara_unreadable(status: u16) -> SetupFinding {
+    SetupFinding {
+        code: opentide_core::codes::HARFANGLAB_YARA_UNREADABLE,
+        error: false,
+        message: format!(
+            "the API token may not read YARA files (HTTP {status}): a deploy of YARA rules with \
+             it would be refused"
+        ),
     }
 }
 
@@ -835,9 +1056,9 @@ pub fn sources_detail() -> String {
 pub struct HarfangLab;
 
 impl Prober for HarfangLab {
-    /// Resolves the console's `url` and `api_token` as a deploy does, then
-    /// reads one Sigma rule (`GET <url>/api/data/threat_intelligence/SigmaRule/?limit=1`).
-    /// HarfangLab has no sign-in of its own: the token is the credential.
+    /// Resolves the console's `url` and `api_token` as a deploy does, then reads one Sigma rule
+    /// (`GET <url>/api/data/threat_intelligence/SigmaRule/?limit=1`). HarfangLab has no sign-in
+    /// of its own: the token is the credential. The YARA files are the setup check's.
     fn probe<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -845,6 +1066,34 @@ impl Prober for HarfangLab {
         crate::connector::probing(async move {
             resolve(cx)?;
             Client::new(cx).probe().await
+        })
+    }
+
+    /// The token's access to each kind's endpoint: a read of the YARA files
+    /// (`.../YaraFile/?limit=1`) first, then an `OPTIONS` read of the Sigma rules' endpoint and,
+    /// unless the YARA read was refused, of the YARA files' endpoint. Nothing is written, so the
+    /// check changes nothing on the tenant.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        _sources: &'a [String],
+    ) -> BoxFuture<'a, Result<Option<Vec<SetupFinding>>, crate::connector::DeployError>> {
+        Box::pin(async move {
+            let client = Client::new(cx);
+            let fail = crate::connector::DeployError::from;
+            // The read comes first, so its failure never drops a warning already found.
+            let unreadable = client.yara_access().await.map_err(fail)?;
+            let mut found: Vec<SetupFinding> = client
+                .write_access(Kind::Sigma)
+                .await
+                .map_err(fail)?
+                .into_iter()
+                .collect();
+            match unreadable {
+                Some(finding) => found.push(finding),
+                None => found.extend(client.write_access(Kind::Yara).await.map_err(fail)?),
+            }
+            Ok(Some(found))
         })
     }
 }
@@ -1023,6 +1272,20 @@ pub fn audit_held(
     )
 }
 
+// The contract: what `settle` is proved against. Ghost only, erased from a
+// normal build.
+verus! {
+
+/// The tenant's text a settled write carries, either way.
+pub open spec fn settled_text(settled: Settled) -> Option<String> {
+    match settled {
+        Settled::Stored(text) => text,
+        Settled::Refused(text) => text,
+    }
+}
+
+} // verus!
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1046,6 +1309,128 @@ mod tests {
         );
         for refused in ["", ".", ".."] {
             assert!(rule_path(Kind::Yara, refused).is_err(), "{refused:?}");
+        }
+    }
+
+    fn entry(ok: bool, text: Option<&str>) -> Option<Entry> {
+        Some(Entry {
+            ok,
+            text: text.map(str::to_owned),
+        })
+    }
+
+    /// #4193: a create is stored only for a `200` or `201` whose `status[0]` says `true`; an
+    /// entry that says `false` is refused whatever the status, an answer with none is never
+    /// stored, and the tenant's text is kept either way. Every row written out.
+    #[test]
+    fn a_create_is_stored_only_when_its_entry_says_so() {
+        let stored = |text: &str| Settled::Stored(Some(text.to_owned()));
+        let refused = |text: &str| Settled::Refused(Some(text.to_owned()));
+        for http in [200, 201] {
+            assert_eq!(settle(http, entry(true, Some("t"))), stored("t"), "{http}");
+            assert_eq!(
+                settle(http, entry(true, None)),
+                Settled::Stored(None),
+                "{http}"
+            );
+            assert_eq!(
+                settle(http, entry(false, Some("e"))),
+                refused("e"),
+                "{http}"
+            );
+            assert_eq!(
+                settle(http, entry(false, None)),
+                Settled::Refused(None),
+                "{http}"
+            );
+            assert_eq!(settle(http, None), Settled::Refused(None), "{http}");
+        }
+        for http in [0, 199, 202, 204, 299, 400, 404, 500, u16::MAX] {
+            assert_eq!(settle(http, entry(true, Some("t"))), refused("t"), "{http}");
+            assert_eq!(
+                settle(http, entry(false, Some("e"))),
+                refused("e"),
+                "{http}"
+            );
+            assert_eq!(settle(http, None), Settled::Refused(None), "{http}");
+        }
+    }
+
+    /// The first entry of `status`, its text the entry as the tenant wrote it; the rule echoed
+    /// back as stored; nothing for any other answer.
+    #[test]
+    fn a_status_entry_is_the_first_of_the_list() {
+        let read = |body: &str| {
+            let mut answer = crate::answer::answer_to_bearer(body);
+            answer.status = 200;
+            status_entry(&answer)
+        };
+        assert_eq!(
+            read(r#"{"status":[{"status":false,"error":"no condition"}]}"#),
+            entry(false, Some(r#"{"status":false,"error":"no condition"}"#))
+        );
+        assert_eq!(
+            read(r#"{"status":[{"status":true},{"status":false}],"id":"x"}"#),
+            entry(true, Some(r#"{"status":true}"#))
+        );
+        // The rule echoed back, with no `status`: stored, no text.
+        assert_eq!(read(r#"{"id":"sigma-1","name":"R"}"#), entry(true, None));
+        // A `status` list decides, an `id` beside it notwithstanding.
+        assert_eq!(
+            read(r#"{"id":"sigma-1","status":[{"status":false}]}"#),
+            entry(false, Some(r#"{"status":false}"#))
+        );
+        // The entry is quoted with the request's credentials masked, and bounded.
+        let echoed = format!(
+            r#"{{"status":[{{"status":false,"error":"bad header Bearer {}"}}]}}"#,
+            crate::answer::TEST_BEARER
+        );
+        assert_eq!(
+            read(&echoed),
+            entry(
+                false,
+                Some(r#"{"status":false,"error":"bad header Bearer ***"}"#)
+            )
+        );
+        let long = format!(
+            r#"{{"status":[{{"status":false,"content":"{}"}}]}}"#,
+            "x".repeat(5_000)
+        );
+        let text = read(&long).and_then(|entry| entry.text).unwrap();
+        assert_eq!(text.chars().count(), ENTRY_CHARS);
+        assert!(
+            text.starts_with(r#"{"status":false,"content":"xxx"#),
+            "{text}"
+        );
+        let exact = format!(
+            r#"{{"status":[{{"status":false,"e":"{}"}}]}}"#,
+            "y".repeat(ENTRY_CHARS - r#"{"status":false,"e":""}"#.len())
+        );
+        assert_eq!(
+            read(&exact)
+                .and_then(|entry| entry.text)
+                .map(|text| text.chars().count()),
+            Some(ENTRY_CHARS)
+        );
+        for body in [
+            r#"{"status":[]}"#,
+            r#"{"status":[{"status":"false"}]}"#,
+            r#"{"status":[{"status":null}]}"#,
+            r#"{"status":[{"error":"x"}]}"#,
+            r#"{"status":[false]}"#,
+            r#"{"status":{"status":false}}"#,
+            r#"{"status":false}"#,
+            r#"{"status":null,"id":"sigma-1"}"#,
+            r#"{"id":"","name":"R"}"#,
+            r#"{"id":"  ","name":"R"}"#,
+            r#"{"id":7,"name":"R"}"#,
+            r#"{"name":"R"}"#,
+            "[]",
+            "null",
+            "<html>",
+            "",
+        ] {
+            assert_eq!(read(body), None, "{body}");
         }
     }
 
@@ -1410,6 +1795,46 @@ mod tests {
                 message,
                 "{query}"
             );
+        }
+    }
+
+    /// #4217: only a `2xx` JSON object with an `actions` object holding `POST` confirms a write.
+    #[test]
+    fn a_write_is_confirmed_by_a_post_action_alone() {
+        let answer = |status: u16, body: &str| {
+            let mut answer = crate::answer::answer_to_bearer(body);
+            answer.status = status;
+            answer
+        };
+        for status in [200, 204, 299] {
+            assert!(
+                write_confirmed(&answer(status, r#"{"actions":{"POST":{}}}"#)),
+                "{status}"
+            );
+        }
+        assert!(write_confirmed(&answer(
+            200,
+            r#"{"name":"x","actions":{"PUT":{},"POST":null}}"#
+        )));
+        for status in [199, 300, 401, 403, 405] {
+            assert!(
+                !write_confirmed(&answer(status, r#"{"actions":{"POST":{}}}"#)),
+                "{status}"
+            );
+        }
+        for body in [
+            r#"{"actions":{"PUT":{}}}"#,
+            r#"{"actions":{"post":{}}}"#,
+            r#"{"actions":["POST"]}"#,
+            r#"{"actions":"POST"}"#,
+            r#"{"actions":null}"#,
+            r#"{"POST":{}}"#,
+            r#"[{"actions":{"POST":{}}}]"#,
+            "{}",
+            "",
+            "<html>",
+        ] {
+            assert!(!write_confirmed(&answer(200, body)), "{body}");
         }
     }
 
