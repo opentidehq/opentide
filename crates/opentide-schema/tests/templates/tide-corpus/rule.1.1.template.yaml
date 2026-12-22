@@ -411,6 +411,7 @@ configurations:
       #logsource:
         #category: 
         #product: 
+        #service: 
       #selections:
         #- name: 
           #field: 

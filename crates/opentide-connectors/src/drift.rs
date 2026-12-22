@@ -160,6 +160,15 @@ pub struct Profile {
     /// Whether trailing whitespace of a string is the server's (it trims
     /// it).
     pub trim_end: bool,
+    /// Text members whose final newlines are the server's (it answers the text
+    /// without them): compared without them, and only them. A path is a
+    /// pattern ([`path::matches_text`]).
+    pub final_newlines: &'static [&'static str],
+    /// Owned members a deploy that leaves them out (or sends them `null`) does
+    /// not set, so that whatever the tenant holds there is no difference
+    /// (HarfangLab's overrides, #4208). Every other owned member left out must
+    /// hold its default on the tenant (Datadog: a member left out is reset).
+    pub kept: &'static [&'static str],
     /// Paths whose values a report never prints (a webhook URL, a token, a
     /// notification handle): a difference there says only that the value
     /// changed. A path is a pattern ([`path::covers`]): `[]` for any list index,
@@ -193,6 +202,8 @@ impl Default for Profile {
             seconds: no_seconds,
             sets: &[],
             trim_end: false,
+            final_newlines: &[],
+            kept: &[],
             secrets: &[],
         }
     }
@@ -277,7 +288,7 @@ fn profile_of(platform: PlatformId) -> Option<&'static Profile> {
         PlatformId::MicrosoftDefender => Some(&crate::microsoft_defender::DRIFT),
         PlatformId::Splunk => Some(&crate::splunk::DRIFT),
         PlatformId::SentinelOne => Some(&crate::sentinel_one::DRIFT),
-        PlatformId::Harfanglab => Some(&crate::harfanglab::DRIFT),
+        PlatformId::Harfanglab => Some(&crate::harfanglab::SIGMA_DRIFT),
         PlatformId::CarbonBlackCloud => Some(&crate::carbon_black::DRIFT),
         PlatformId::Elastic => Some(&crate::elastic::DRIFT),
         PlatformId::Sysdig => Some(&crate::sysdig::DRIFT),
@@ -450,7 +461,12 @@ pub fn diff(expected: &Json, observed: &Json, profile: &Profile) -> Vec<Differen
     match (expected.as_object(), observed.as_object()) {
         (Some(ours), Some(theirs)) => {
             let owned = |key: &str| profile.owned.is_none_or(|owned| owned.contains(&key));
-            for (key, value) in ours.iter().filter(|(key, _)| owned(key)) {
+            // A kept member the deploy sends `null` is left out too: not set.
+            let sent = |key: &str, value: &Json| !(value.is_null() && profile.kept.contains(&key));
+            for (key, value) in ours
+                .iter()
+                .filter(|(key, value)| owned(key) && sent(key, value))
+            {
                 member(
                     profile,
                     &below_key(&[], key),
@@ -461,8 +477,11 @@ pub fn diff(expected: &Json, observed: &Json, profile: &Profile) -> Vec<Differen
             }
             if let Some(owned) = profile.owned {
                 // An owned member the deploy leaves out must hold its
-                // default on the tenant.
-                for key in owned.iter().filter(|key| !ours.contains_key(**key)) {
+                // default on the tenant, unless the tenant keeps it.
+                for key in owned
+                    .iter()
+                    .filter(|key| !ours.contains_key(**key) && !profile.kept.contains(key))
+                {
                     if let Some(held) = theirs.get(*key) {
                         added(profile, &below_key(&[], key), held, &mut found);
                     }
@@ -605,6 +624,13 @@ fn same_scalar(profile: &Profile, at: &[Segment], sent: &Json, held: &Json) -> b
             && let (Some(ours), Some(theirs)) = ((profile.seconds)(ours), (profile.seconds)(theirs))
         {
             return ours == theirs;
+        }
+        if profile
+            .final_newlines
+            .iter()
+            .any(|member| path::matches_text(member, at))
+        {
+            return ours.trim_end_matches('\n') == theirs.trim_end_matches('\n');
         }
         if profile.trim_end {
             return ours.trim_end() == theirs.trim_end();

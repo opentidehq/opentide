@@ -271,8 +271,8 @@ fn harfanglab_drift_is_the_deploys_check_and_explains_it() {
         "harfanglab",
         |request, held| harfanglab::audit_held(request, Some(held)),
         |request, held| {
-            let (_, rule) = harfanglab::expectation(&request.body).unwrap();
-            !harfanglab::unchanged(held, &resolve_placeholders(&rule, held))
+            let (kind, rule) = harfanglab::expectation(&request.body).unwrap();
+            !harfanglab::unchanged(kind, held, &resolve_placeholders(&rule, held))
         },
     );
 }

@@ -351,6 +351,7 @@ objective:
     #logsource:
       #category: 
       #product: 
+      #service: 
     #selections:
       #- name: 
         #field: 
@@ -358,6 +359,7 @@ objective:
           #- 
         #modifiers:
           #- 
+        #group: 
     #condition: 
     #false_positives:
       #- 
@@ -1152,6 +1154,7 @@ configurations:
       #logsource:
         #category: 
         #product: 
+        #service: 
       #selections:
         #- name: 
           #field: 
@@ -1159,6 +1162,7 @@ configurations:
             #- 
           #modifiers:
             #- 
+          #group: 
       #condition: 
       #false_positives:
         #- 
@@ -2017,6 +2021,7 @@ configurations:
       #logsource:
         #category: 
         #product: 
+        #service: 
       #selections:
         #- name: 
           #field: 
@@ -2024,6 +2029,7 @@ configurations:
             #- 
           #modifiers:
             #- 
+          #group: 
       #condition: 
       #false_positives:
         #- 
@@ -3119,6 +3125,7 @@ threat:
             "      #logsource:",
             "        #category: ",
             "        #product: ",
+            "        #service: ",
             "      #selections:",
             "        #- name: ",
             "          #field: ",
@@ -3126,6 +3133,7 @@ threat:
             "            #- ",
             "          #modifiers:",
             "            #- ",
+            "          #group: ",
             "      #condition: ",
             "      #false_positives:",
             "        #- ",
@@ -3782,6 +3790,7 @@ threat:
             "    #logsource:",
             "      #category: ",
             "      #product: ",
+            "      #service: ",
             "    #selections:",
             "      #- name: ",
             "        #field: ",
@@ -3789,6 +3798,7 @@ threat:
             "          #- ",
             "        #modifiers:",
             "          #- ",
+            "        #group: ",
             "    #condition: ",
             "    #false_positives:",
             "      #- ",

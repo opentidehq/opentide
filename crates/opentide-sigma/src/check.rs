@@ -312,7 +312,7 @@ fn has_regex(entry: &SyntaxNode) -> bool {
         .is_some_and(|key| {
             key.children_with_tokens()
                 .filter_map(NodeOrToken::into_token)
-                .any(|t| t.kind() == K::MODIFIER && t.text() == "re")
+                .any(|t| t.kind() == K::MODIFIER && crate::model::piece(&t) == "re")
         })
 }
 

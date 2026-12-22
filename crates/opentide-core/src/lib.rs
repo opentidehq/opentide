@@ -4642,7 +4642,7 @@ pub mod codes {
         HARFANGLAB_SIGMA_GROUP_MIXED = "harfanglab_sigma_group_mixed"
             => "A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does.";
         HARFANGLAB_SIGMA_EMPTY = "harfanglab_sigma_empty"
-            => "A HarfangLab Sigma block's value that names something (a selection's group) is empty; write it, or leave the key out.";
+            => "A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out.";
         HARFANGLAB_SIGMA_NAME = "harfanglab_sigma_name"
             => "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores.";
         HARFANGLAB_YARA_CONTEXT = "harfanglab_yara_context"
