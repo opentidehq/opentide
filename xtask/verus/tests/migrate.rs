@@ -1285,7 +1285,7 @@ fn a_call_with_ghost_arguments_that_may_change_what_its_statement_read_first_sta
         "let w = s.a + s.step(&mut reads);\n    w",
         "let w = (&mut v, count(x, &mut reads));\n    w.1",
         "let w = (v += 1, count(x, &mut reads));\n    w.1",
-        "let w = (-(v += 1), count(x, &mut reads));\n    w.1",
+        "let w = (*&mut v, count(x, &mut reads));\n    w.1",
     ] {
         let migrated = caller(body);
         let text = &migrated.text;
