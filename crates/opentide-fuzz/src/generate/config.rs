@@ -176,7 +176,19 @@ fn setup(draw: &mut Draw<'_, '_>, platform: &str) -> Json {
         "harfanglab" => {
             entries.push(("url", Json::Str(draw.url())));
             entries.push(("api_token", secret(draw, "HARFANGLAB_API_TOKEN")));
-            entries.push(("sigma_source_id", Json::Str(draw.slug())));
+            // #4207: a source per kind, the deprecated fallback for both, all three, or none
+            // (which `validate` refuses).
+            let keys: &[&str] = choose!(*draw;
+                3 => &["sigma_source_id"],
+                2 => &["yara_source_id"],
+                3 => &["sigma_source_id", "yara_source_id"],
+                1 => &["source_id"],
+                1 => &["sigma_source_id", "yara_source_id", "source_id"],
+                else 1 => &[],
+            );
+            for key in keys {
+                entries.push((*key, Json::Str(draw.slug())));
+            }
         }
         "carbon_black_cloud" => {
             entries.push(("url", secret(draw, "CBC_URL")));
@@ -610,7 +622,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("config.rs"),
-            0xc5cb_07dc_6c1e_0d20,
+            0xee14_9ff0_6730_d95e,
             |written| {
                 for seed in 0..3_000 {
                     let data = seeded(seed);

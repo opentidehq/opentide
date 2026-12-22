@@ -633,15 +633,53 @@ pub fn visibility_cross_issues(config: &VisibilityConfig) -> Vec<Finding> {
         .collect()
 }
 
+/// Whether a source key is set: present and not empty or blank.
+fn source_set(value: Option<&str>) -> bool {
+    value.is_some_and(|text| !text.trim().is_empty())
+}
+
 /// A HarfangLab tenant whose setup still sets `source_id` gets a warning: the key
 /// still serves both kinds as the fallback, but a source takes one kind and
-/// HarfangLab answers 404 for the other.
+/// HarfangLab answers 404 for the other. A tenant that sets none of the three
+/// source keys is an error (`missing_field`): HarfangLab files every rule under a
+/// source, so no rule of either kind would compile for it (#4207).
 pub fn harfanglab_cross_issues(config: &HarfangLabConfiguration) -> Vec<Finding> {
-    config
+    let missing = config
         .tenants
         .iter()
         .enumerate()
-        .filter(|(_, tenant)| tenant.setup.source_id.is_some())
+        .filter(|(_, tenant)| {
+            let setup = &tenant.setup;
+            !source_set(setup.sigma_source_id.as_deref())
+                && !source_set(setup.yara_source_id.as_deref())
+                && !source_set(setup.source_id.as_deref())
+        })
+        .map(|(index, tenant)| {
+            let name = tenant.name.0.clone();
+            Finding::new(
+                codes::MISSING_FIELD,
+                Severity::Error,
+                vec![
+                    "tenants".to_owned(),
+                    index.to_string(),
+                    "setup".to_owned(),
+                    "sigma_source_id".to_owned(),
+                ],
+                format!(
+                    "tenant {} sets no source: HarfangLab files each rule under a source of its \
+                     kind. Set `sigma_source_id` for Sigma rules and `yara_source_id` for YARA \
+                     files.",
+                    repr::quote(&name)
+                ),
+                None,
+            )
+            .with("tenant", name)
+        });
+    let deprecated = config
+        .tenants
+        .iter()
+        .enumerate()
+        .filter(|(_, tenant)| source_set(tenant.setup.source_id.as_deref()))
         .map(|(index, tenant)| {
             let name = tenant.name.0.clone();
             Finding::new(
@@ -662,8 +700,8 @@ pub fn harfanglab_cross_issues(config: &HarfangLabConfiguration) -> Vec<Finding>
                 None,
             )
             .with("tenant", name)
-        })
-        .collect()
+        });
+    missing.chain(deprecated).collect()
 }
 
 /// Every `backtest.toml` finding for `layers`, folded by entry name in order

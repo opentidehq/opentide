@@ -524,6 +524,13 @@ fn a_kind_with_no_source_on_the_tenant_fails_naming_its_key() {
         (SIGMA, "", "sigma_source_id"),
         (YARA, r#","sigma_source_id":"sig-1""#, "yara_source_id"),
         (YARA, r#","source_id":null"#, "yara_source_id"),
+        // An empty or blank key is not set.
+        (
+            SIGMA,
+            r#","sigma_source_id":"","source_id":"  ""#,
+            "sigma_source_id",
+        ),
+        (YARA, r#","yara_source_id":" ""#, "yara_source_id"),
     ] {
         let error = no_source(block, setup);
         assert_eq!(error.code, CompileCode::MissingField, "{setup}");

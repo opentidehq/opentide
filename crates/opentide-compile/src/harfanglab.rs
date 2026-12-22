@@ -220,10 +220,13 @@ fn selection_value(value: &SelectionValue) -> Json {
 /// The tenant's setup value at `key` as a source id: a string, or any other
 /// scalar as its text; `None` when absent or `null`.
 fn source_text(tenant: &Tenant, key: &str) -> Option<String> {
-    deploy::setup(tenant, key).map(|value| match value {
-        Json::Str(text) => text.clone(),
-        other => other.to_text(),
-    })
+    deploy::setup(tenant, key)
+        .map(|value| match value {
+            Json::Str(text) => text.clone(),
+            other => other.to_text(),
+        })
+        // An empty or blank key is not set: HarfangLab files no rule under it.
+        .filter(|text| !text.trim().is_empty())
 }
 
 /// A kind's source, or the error naming the key that is missing: a tenant

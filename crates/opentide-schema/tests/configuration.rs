@@ -1001,15 +1001,39 @@ fn harfanglab_setup_issues(setup: &str) -> Vec<Finding> {
 
 #[test]
 fn a_harfanglab_tenant_takes_a_source_of_each_kind() {
-    // #4207: none, either or both of the two keys, and no key is required.
+    // #4207: either or both of the two keys.
     for setup in [
-        "",
         "sigma_source_id = \"s\"\n",
         "yara_source_id = \"y\"\n",
         "sigma_source_id = \"s\"\nyara_source_id = \"y\"\n",
     ] {
         assert_eq!(harfanglab_setup_issues(setup), [], "{setup}");
     }
+}
+
+/// A tenant that sets no source key, or only empty or blank ones, is an error at
+/// `sigma_source_id`: no rule of either kind compiles for it (#4207).
+#[test]
+fn a_harfanglab_tenant_with_no_source_is_an_error() {
+    for setup in [
+        "",
+        "sigma_source_id = \"\"\n",
+        "sigma_source_id = \"  \"\nyara_source_id = \"\"\nsource_id = \" \"\n",
+    ] {
+        let issues = harfanglab_setup_issues(setup);
+        assert_eq!(issues.len(), 1, "{setup:?}: {issues:?}");
+        assert_eq!(issues[0].code, "missing_field", "{setup:?}");
+        assert_eq!(
+            issues[0].field_path,
+            ["tenants", "0", "setup", "sigma_source_id"],
+            "{setup:?}"
+        );
+    }
+    // A blank deprecated key is unset too: no deprecation warning beside a kind's key.
+    assert_eq!(
+        harfanglab_setup_issues("sigma_source_id = \"s\"\nsource_id = \"\"\n"),
+        []
+    );
 }
 
 #[test]
@@ -1036,7 +1060,7 @@ fn a_harfanglab_source_id_is_deprecated_but_read() {
     let issues = checks::buffer_issues(
         "/w/.opentide/configurations/platforms/harfanglab.toml",
         "[[tenants]]\nname = \"a\"\n[tenants.setup]\nurl = \"u\"\napi_token = \"t\"\n\
-         [[tenants]]\nname = \"b\"\n[tenants.setup]\nurl = \"u\"\napi_token = \"t\"\nsource_id = \"s\"\n",
+         sigma_source_id = \"s\"\n[[tenants]]\nname = \"b\"\n[tenants.setup]\nurl = \"u\"\napi_token = \"t\"\nsource_id = \"s\"\n",
         &checks::BufferContext::default(),
     );
     assert_eq!(issues.len(), 1, "{issues:?}");
