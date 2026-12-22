@@ -188,7 +188,7 @@ impl Assembly<'_> {
         } else {
             self.tokens
                 .borrow_mut()
-                .push(ByteSpan::new(at, source.end().max(at + 1)));
+                .push(ByteSpan::new(at, source.end()));
             vec![at; text.len()]
         };
         Some(Piece {
@@ -650,7 +650,7 @@ pub(crate) fn tokens_on_assembled(
             let end = token.span.end.min(inj.inner.len());
             let start = (token.span.start..end).find(|&i| !inj.is_synthetic(i))?;
             let part_end = inj.part_at(start).map_or(end, |p| p.end);
-            token.span = ByteSpan::new(start, end.min(part_end).max(start + 1));
+            token.span = ByteSpan::new(start, end.min(part_end));
             Some(token)
         })
         .collect()
@@ -762,6 +762,33 @@ mod tests {
         );
         // The level is deploy's word for `alert_severity`: on its value.
         assert_eq!(source_of(&source, &inj, "high", 0), "High");
+    }
+
+    /// The text deploy writes before a piece points at the piece's first byte.
+    #[test]
+    fn the_text_before_a_piece_points_at_the_pieces_first_byte() {
+        let source = rule(BASIC);
+        let inj = assemble(&source).unwrap();
+        let title = inj.inner.find("title: ").unwrap();
+        assert_eq!(inj.host_map[title], source.find("Whoami").unwrap());
+        let pipe = inj.inner.find("|endswith").unwrap();
+        assert_eq!(inj.host_map[pipe], source.find("endswith").unwrap());
+    }
+
+    /// The scan reads no text for a value under a comment that a tab indents: its token is empty,
+    /// and a range on the value is still one byte of the file.
+    #[test]
+    fn a_number_the_scan_reads_no_text_for_maps_onto_one_byte() {
+        let source = rule(&BASIC.replace(
+            "          value: SYSTEM\n",
+            "          value:\n            \t# five\n            5\n",
+        ));
+        let inj = assemble(&source).unwrap();
+        let at = inj.inner.find("User: 5").unwrap() + "User: ".len();
+        let tab = source.find('\t').unwrap();
+        assert!(inj.escapes.contains(&ByteSpan::new(tab, tab)));
+        let span = remap_span(&inj, ByteSpan::new(at, at + 1));
+        assert_eq!((span.start, span.end), (tab, tab + 1));
     }
 
     /// The block's span runs from its first written byte to its last: deploy's text and the
@@ -1022,5 +1049,40 @@ mod tests {
         );
         let span = remap_span(&inj, kept[0].span);
         assert_eq!(&source[span.start..span.end], "*\\cmd.exe");
+    }
+
+    /// The analysis of the block's query keeps the token of a value deploy quotes, on the
+    /// value's own text: its first byte is the quote deploy writes, so the token as the engine
+    /// gives it starts in no text of the block and would be dropped.
+    #[test]
+    fn the_analysis_keeps_a_quoted_values_token_on_the_blocks_text() {
+        let source = rule(&BASIC.replace("'\\whoami.exe'", "'a: b'"));
+        let queries = crate::tide::analyze_queries(&source, &[]);
+        let texts: Vec<&str> = queries
+            .iter()
+            .flat_map(|query| &query.tokens)
+            .map(|t| &source[t.span.start..t.span.end])
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "process_creation",
+                "windows",
+                "selection",
+                "Image",
+                "endswith",
+                "a: b",
+                "ParentImage",
+                "cmd.exe",
+                "filter",
+                "User",
+                "SYSTEM",
+                "selection",
+                "and",
+                "not",
+                "filter",
+                "admins"
+            ]
+        );
     }
 }

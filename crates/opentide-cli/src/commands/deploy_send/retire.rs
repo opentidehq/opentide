@@ -2,6 +2,7 @@
 //! whose file is gone, tenant by tenant.
 
 use opentide_compile::plan;
+use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 
@@ -46,6 +47,7 @@ impl Sender<'_, '_> {
                 .copied()
                 .filter(|retirement| retirement.tenant == tenant)
                 .collect();
+            let mine = self.unless_kept(mine, platform, accepts_release(&tables, tenant), log);
             let row = |retirement: &super::deploy_retire::Retirement| {
                 let mut result =
                     RuleResult::new(platform, Some(tenant), &retirement.uuid, &retirement.name);
@@ -122,6 +124,56 @@ impl Sender<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// Row 3c: *retirements* of *platform* without those a run that cannot
+    /// persist state leaves to the production run. A retirement by an id
+    /// deployment state binds, on a tenant that accepts `RELEASE`
+    /// (*release_tenant*), is skipped with the
+    /// [`SHARD_KEPT`](opentide_compile::state_plan::SHARD_KEPT) warning, and
+    /// its binding stays.
+    fn unless_kept<'r>(
+        &mut self,
+        retirements: Vec<&'r super::deploy_retire::Retirement>,
+        platform: &str,
+        release_tenant: bool,
+        log: &mut DeployLog<'_>,
+    ) -> Vec<&'r super::deploy_retire::Retirement> {
+        use super::deploy_retire::Request;
+        let mut sendable = Vec::new();
+        for retirement in retirements {
+            let binds = matches!(retirement.request, Request::Delete { state: true, .. });
+            let kept = binds
+                .then(|| {
+                    self.with_planning(|planning| {
+                        planning.bound_kept(
+                            &opentide_workspace::OsFs,
+                            &retirement.uuid,
+                            platform,
+                            &retirement.tenant,
+                            release_tenant,
+                        )
+                    })
+                })
+                .flatten();
+            let Some(error) = kept else {
+                sendable.push(retirement);
+                continue;
+            };
+            self.report_failure(&error, &retirement.uuid, platform, &retirement.tenant);
+            let mut result = RuleResult::new(
+                platform,
+                Some(&retirement.tenant),
+                &retirement.uuid,
+                &retirement.name,
+            );
+            result.action = Some("delete".to_owned());
+            result.retired = true;
+            result.skip(&error.message);
+            result.seconds = Some(0.0);
+            log.finished(result);
+        }
+        sendable
     }
 
     /// *request* for a Sysdig retirement: on the tenant's one policy
@@ -227,4 +279,18 @@ fn a_404_is_gone(platform: &str) -> bool {
             | PlatformId::Datadog,
         ) => false,
     }
+}
+
+/// Whether *tenant*, one of *tables*, accepts `RELEASE`: it names the
+/// strategy, or names none (a tenant the configuration lacks is read as
+/// [`tenant_batch`] reads it, as one that names none).
+pub(super) fn accepts_release(tables: &[opentide_compile::config::Tenant], tenant: &str) -> bool {
+    tables
+        .iter()
+        .find(|table| table.name == tenant)
+        .is_none_or(|table| {
+            plan::Tenant::from_config(table)
+                .strategies
+                .contains(&StatusStrategy::Release)
+        })
 }

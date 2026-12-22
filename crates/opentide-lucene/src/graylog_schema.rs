@@ -377,6 +377,22 @@ pub fn completions() -> Vec<CompletionItem> {
 mod tests {
     use super::*;
 
+    /// The entity's summary starts the hover's sentence: its first letter is upper-cased.
+    #[test]
+    fn capitalise_upper_cases_the_first_letter_only() {
+        assert_eq!(
+            capitalise("the source of a message"),
+            "The source of a message"
+        );
+        assert_eq!(capitalise("élan b"), "Élan b");
+        assert_eq!(capitalise(""), "");
+        let hover = markdown(field("source_ip").unwrap());
+        assert!(
+            hover.contains("`source` entity)\n\nThe source of a connection."),
+            "{hover}"
+        );
+    }
+
     /// The item-by-item read is field for field the whole-file parse (ADR 0013).
     #[test]
     fn the_catalog_read_item_by_item_is_the_whole_file() {
@@ -566,5 +582,17 @@ mod tests {
         let items = completions();
         assert_eq!(items.len(), fields().len());
         assert!(items.iter().any(|i| i.label == "source_ip"));
+    }
+
+    /// A pattern names many fields, and is a near miss of none.
+    #[test]
+    fn a_pattern_is_no_near_miss() {
+        assert_eq!(
+            near_miss("network_protocl").map(|f| f.name.as_str()),
+            Some("network_protocol")
+        );
+        for name in ["network_protoco*", "network_protoco?", "", "_exists_"] {
+            assert!(near_miss(name).is_none(), "{name:?}");
+        }
     }
 }

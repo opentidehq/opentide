@@ -53,18 +53,36 @@ pub(super) struct Module {
 
 #[cfg(test)]
 pub(super) fn modules_for_tests() -> &'static BTreeMap<String, Module> {
-    modules()
+    modules(None)
 }
 
-/// The modules a file may import, from the engine's catalogue.
-fn modules() -> &'static BTreeMap<String, Module> {
-    static MODULES: OnceLock<BTreeMap<String, Module>> = OnceLock::new();
-    MODULES.get_or_init(|| {
+/// The modules a file may import under the profile `dialect` names (`None`: a
+/// raw file), from the engine's catalogue: without the members the profile's
+/// agents lack (`absent_members`, #4213), which that profile refuses.
+fn modules(dialect: Option<Dialect>) -> &'static BTreeMap<String, Module> {
+    static RAW: OnceLock<BTreeMap<String, Module>> = OnceLock::new();
+    static HARFANGLAB: OnceLock<BTreeMap<String, Module>> = OnceLock::new();
+    static BITDEFENDER: OnceLock<BTreeMap<String, Module>> = OnceLock::new();
+    let slot = match dialect {
+        None => &RAW,
+        Some(Dialect::Harfanglab) => &HARFANGLAB,
+        Some(Dialect::Bitdefender) => &BITDEFENDER,
+    };
+    slot.get_or_init(|| {
         let catalog = Catalog::cached();
+        let absent: &[String] = dialect
+            .and_then(|d| catalog.profiles.get(d.key()))
+            .map_or(&[], |profile| profile.absent_members.as_slice());
         let mut out = BTreeMap::new();
         for name in &catalog.known_modules {
             let mut module = Module::default();
-            let children = |path: &str| catalog.children(name, path).cloned().collect();
+            let children = |path: &str| {
+                catalog
+                    .children(name, path)
+                    .filter(|m| !absent.iter().any(|a| *a == format!("{name}.{}", m.path)))
+                    .cloned()
+                    .collect()
+            };
             collect(&children, &catalog.keywords, "", &mut module);
             out.insert(name.clone(), module);
         }
@@ -366,6 +384,11 @@ fn unescaped_len(body: &str) -> usize {
 }
 
 impl File<'_, '_> {
+    /// The modules this file's profile takes ([`modules`]).
+    fn modules(&self) -> &'static BTreeMap<String, Module> {
+        modules(self.dialect)
+    }
+
     /// Writes a name no other rule of the file has.
     fn rule_name(&mut self) -> String {
         let word = *self.d.pick_ref(NAMES);
@@ -384,7 +407,7 @@ impl File<'_, '_> {
 
     fn file(&mut self) -> String {
         let mut out = String::new();
-        let names: Vec<&String> = modules().keys().collect();
+        let names: Vec<&String> = self.modules().keys().collect();
         let count = *weighted(&mut self.d, &[(5, 0usize), (6, 1), (3, 2), (1, 4)]);
         for _ in 0..count {
             let mut name = (*self.d.pick_ref(&names)).clone();
@@ -1058,7 +1081,7 @@ impl File<'_, '_> {
         let all: Vec<(String, String, usize)> = self
             .imports
             .iter()
-            .filter_map(|name| modules().get(name).map(|m| (name.clone(), m)))
+            .filter_map(|name| self.modules().get(name).map(|m| (name.clone(), m)))
             .flat_map(|(name, module)| {
                 module
                     .arrays
@@ -1071,7 +1094,7 @@ impl File<'_, '_> {
             return None;
         }
         let (module, path, at) = self.d.pick_ref(&all).clone();
-        let fields = &modules().get(&module)?.arrays.get(at)?.1;
+        let fields = &self.modules().get(&module)?.arrays.get(at)?.1;
         let var = format!("e{}", self.loops.len());
         let (field, kind) = self.d.pick_ref(fields).clone();
         let condition = if kind == Kind::String {
@@ -1239,7 +1262,7 @@ impl File<'_, '_> {
         let imported: Vec<String> = self.imports.clone();
         let mut options: Vec<String> = Vec::new();
         for name in &imported {
-            let Some(module) = modules().get(name) else {
+            let Some(module) = self.modules().get(name) else {
                 continue;
             };
             for path in &module.strings {
@@ -1267,7 +1290,7 @@ impl File<'_, '_> {
             return self.file_term();
         }
         let name = self.d.pick_ref(&self.imports.clone()).clone();
-        let Some(module) = modules().get(&name) else {
+        let Some(module) = self.modules().get(&name) else {
             // A module nothing defines (a flaw): use it as written.
             return format!("{name}.is_dll() and {}", self.file_term());
         };
@@ -1366,7 +1389,7 @@ impl File<'_, '_> {
         let imported = self.imports.clone();
         let integers: Vec<String> = imported
             .iter()
-            .filter_map(|n| modules().get(n).map(|m| (n, m)))
+            .filter_map(|n| self.modules().get(n).map(|m| (n, m)))
             .flat_map(|(n, m)| m.integers.iter().map(move |p| format!("{n}.{p}")))
             .collect();
         if integers.is_empty() {
@@ -1460,7 +1483,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("yara.rs"),
-            0x862d_7a14_ff62_f184,
+            0x9147_ea8e_0825_ffd8,
             |written| {
                 for dialect in [None, Some(Dialect::Harfanglab), Some(Dialect::Bitdefender)] {
                     for bytes in crate::generate::query::tests::buffers(3_000, 0x3165) {
@@ -1766,7 +1789,7 @@ mod tests {
     fn yara_array_fields_are_plain_integers_and_strings_that_are_no_keyword() {
         let catalog = Catalog::cached();
         let mut fields = 0;
-        for (name, module) in modules() {
+        for (name, module) in modules(None) {
             for (path, members) in &module.arrays {
                 for (leaf, kind) in members {
                     fields += 1;
@@ -1783,7 +1806,7 @@ mod tests {
     #[test]
     fn yara_catalog_overloads_never_take_a_bool_or_an_optional_argument() {
         let mut functions = 0;
-        for (name, module) in modules() {
+        for (name, module) in modules(None) {
             for (path, overloads) in &module.functions {
                 assert!(!overloads.is_empty(), "{name}.{path}");
                 for (args, _) in overloads {
@@ -1800,7 +1823,7 @@ mod tests {
 
     #[test]
     fn yara_string_operators_read_string_members_of_an_array() {
-        let integers: Vec<(String, String)> = modules()
+        let integers: Vec<(String, String)> = modules(None)
             .iter()
             .flat_map(|(name, module)| {
                 module.arrays.iter().flat_map(move |(path, fields)| {
@@ -1811,7 +1834,7 @@ mod tests {
                 })
             })
             .collect();
-        let strings = modules()
+        let strings = modules(None)
             .iter()
             .flat_map(|(name, module)| {
                 module.arrays.iter().flat_map(move |(path, fields)| {
@@ -1891,7 +1914,7 @@ mod tests {
     #[test]
     fn yara_module_terms_write_string_operators_only_for_modules_with_strings_or_arrays() {
         let mut checked = (0, 0, 0);
-        for (name, module) in modules() {
+        for (name, module) in modules(None) {
             let terms = module_terms(name);
             let operators = terms
                 .iter()
@@ -1919,7 +1942,7 @@ mod tests {
     #[test]
     fn yara_module_terms_compare_an_integer_and_write_a_boolean_bare() {
         let (mut integers, mut booleans) = (0, 0);
-        for (name, module) in modules() {
+        for (name, module) in modules(None) {
             let terms = module_terms(name);
             for path in &module.integers {
                 let head = format!("{name}.{path} ");

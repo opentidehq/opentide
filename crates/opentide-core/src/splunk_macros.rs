@@ -1252,13 +1252,10 @@ impl Expanded {
 #[verus_spec(r =>
     ensures
         from as int + by as int <= usize::MAX ==> r == from + by,
+        from as int + by as int > usize::MAX ==> r == usize::MAX,
 )]
 fn step_from(from: usize, by: usize) -> usize {
-    if by > usize::MAX - from {
-        usize::MAX
-    } else {
-        from + by
-    }
+    from.saturating_add(by)
 }
 
 /// The identity of a macro being expanded: (name, arity, app).
