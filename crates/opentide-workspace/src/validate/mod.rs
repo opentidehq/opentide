@@ -950,6 +950,43 @@ fn title_duplicates(index: &Index, groups: &NameGroups, work: &[Subject<'_>]) ->
         .collect()
 }
 
+/// `harfanglab_rule_name_duplicate`: each rule in scope whose HarfangLab
+/// block is of the kind and its `name` that of an earlier rule's
+/// (`harfanglab::NameTable`, kept in `groups`), naming the earlier rule's file
+/// relative to the workspace `root`.
+/// The earlier rule may lie outside the scope.
+fn harfanglab_name_duplicates(
+    index: &Index,
+    groups: &NameGroups,
+    work: &[Subject<'_>],
+    (fs, root): (&dyn FileSystem, &Path),
+) -> Vec<Diagnostic> {
+    use opentide_schema::objects::platform::harfanglab::{NAME_DUPLICATE, NameDuplicate};
+    let Some(rules) = index.objects.get("rule") else {
+        return Vec::new();
+    };
+    work.iter()
+        .filter(|subject| subject.family == "rule")
+        .filter_map(|subject| {
+            cross_rule_steps(1);
+            let duplicate = groups.harfanglab.duplicate(subject.uuid)?;
+            let earlier = rules.get(duplicate.earlier.as_str()).map_or_else(
+                || duplicate.earlier.clone(),
+                |object| annotate::relative_path(fs, &object.path, root),
+            );
+            let mut diagnostic = Diagnostic::warning(NAME_DUPLICATE, duplicate.message(&earlier))
+                .object(subject.uuid, "rule")
+                .file(subject.path)
+                .at(["name".to_owned()])
+                .suggest(Some(NameDuplicate::SUGGESTION.to_owned()))
+                .with("value", duplicate.name.as_str())
+                .with("earlier", earlier.as_str());
+            diagnostic.yaml_line = subject.document.locator().yaml_line(&diagnostic.field_path);
+            Some(diagnostic)
+        })
+        .collect()
+}
+
 /// The `[[modifiers]]` of `platforms/carbon_black_cloud.toml` that load
 /// (`platforms` the resolved configuration's table), for the tenants
 /// `tenants`: a modifier may set the block's `watchlist` per tenant.
@@ -2549,6 +2586,12 @@ impl<'a> Run<'a> {
         if !displaced.is_empty() || work.iter().any(|subject| subject.family == "rule") {
             let groups = self.ws.name_groups();
             warnings.extend(title_duplicates(index, groups, work));
+            warnings.extend(harfanglab_name_duplicates(
+                index,
+                groups,
+                work,
+                (self.fs, self.root),
+            ));
             issues.extend(exabeam_names(index, groups, work, &displaced));
             issues.extend(name_duplicates(index, groups, work));
             let platforms = self.ws.configuration().resolved.get("platforms");
@@ -3398,7 +3441,7 @@ mod tests {
         const KEY_OBJECTIVE: &str = include_str!("../../../testdata/objects/objective-1.0.yaml");
         const KEY_BLOCKS: &str = "  graylog:\n    enabled: true\n  exabeam:\n    enabled: true\n  \
                                   google_secops:\n    enabled: true\n  carbon_black_cloud:\n    \
-                                  query: process_name:cmd.exe\n";
+                                  query: process_name:cmd.exe\n  harfanglab:\n    sigma: {}\n";
 
         type Found = (Vec<Diagnostic>, Vec<Diagnostic>);
 
@@ -3539,12 +3582,12 @@ mod tests {
             let (_, found, steps) = k.edit("a keystroke in the open rule", &writes, &changes);
             assert_eq!(
                 (steps, key_codes(&found)),
-                (4, key_set(&[])),
+                (5, key_set(&[])),
                 "a keystroke in the open rule"
             );
             let (writes, changes) = key_write(1, key_rule(1).replace("typed", "typed é"));
             let (done, _, steps) = k.edit("a keystroke in another rule", &writes, &changes);
-            assert_eq!(steps, 4, "a keystroke in another rule");
+            assert_eq!(steps, 5, "a keystroke in another rule");
             assert!(!done.identity_changed && !done.cross_changed, "{done:?}");
         }
 
@@ -3600,6 +3643,32 @@ mod tests {
             let (writes, changes) = key_write(2, key_rule_with(2, "Règle é😀 2", &graylog(false)));
             let (_, found, _) = k.edit("a Graylog block turned off", &writes, &changes);
             assert_eq!(key_codes(&found), key_set(&[]));
+            // A HarfangLab block: rule 1 takes the open rule's name with a
+            // YARA block, then a Sigma block of the open rule's kind. The
+            // finding is on rule 1, outside the run; the kind alone changing
+            // is what the kept groups must see.
+            let yara = KEY_BLOCKS.replace(
+                "  harfanglab:\n    sigma: {}\n",
+                "  harfanglab:\n    yara: {}\n",
+            );
+            let (writes, changes) = key_write(1, key_rule_with(1, "Règle é😀 0", &yara));
+            k.edit(
+                "a HarfangLab YARA rule of the open rule's name",
+                &writes,
+                &changes,
+            );
+            let (writes, changes) = key_write(1, key_rule_with(1, "Règle é😀 0", KEY_BLOCKS));
+            let (done, _, _) = k.edit("a HarfangLab block of another kind", &writes, &changes);
+            assert!(!done.identity_changed && done.cross_changed, "{done:?}");
+            assert_eq!(
+                k.ws.name_groups()
+                    .harfanglab
+                    .duplicate("00000000-0000-4000-8003-000000000001")
+                    .map(|found| found.earlier.as_str()),
+                Some("00000000-0000-4000-8003-000000000000")
+            );
+            let (writes, changes) = key_write(1, key_rule(1));
+            k.edit("rule 1 renamed back", &writes, &changes);
         }
 
         fn text_names(k: &mut Keystroke) {
@@ -3690,11 +3759,11 @@ mod tests {
                 )],
                 &[Change::changed(&objective)],
             );
-            assert_eq!(steps, 4, "an objective's edit groups no rule");
+            assert_eq!(steps, 5, "an objective's edit groups no rule");
             let held = k.ws.clone();
             let (writes, changes) = key_write(5, key_rule(5).replace("typed", "typed again"));
             let (_, _, steps) = k.edit("a keystroke while the index is held", &writes, &changes);
-            assert_eq!(steps, 4, "a keystroke while the index is held");
+            assert_eq!(steps, 5, "a keystroke while the index is held");
             drop(held);
         }
 
