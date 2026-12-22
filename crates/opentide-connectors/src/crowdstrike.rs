@@ -40,8 +40,8 @@ use crate::answer::Answer;
 use crate::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DeployError,
     DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope, DeployWarning, Deployer,
-    Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner, RULE_UNCHANGED, Row,
-    TenantContext, columns_of, flatten, probe_verdict,
+    Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner, RULE_UNCHANGED, Retired,
+    Row, StagedDelete, TenantContext, columns_of, flatten, probe_verdict,
 };
 use crate::deploy::adopt::{self, Codes, Listing, Sent, Target};
 use crate::deploy::outcome::IdChange;
@@ -599,7 +599,7 @@ pub fn held_rule(
                     error
                         .get("message")
                         .and_then(Json::as_str)
-                        .is_some_and(|message| message.contains(rule_id))
+                        .is_some_and(|message| names_id(message, rule_id))
                 })
             });
             if names_the_rule {
@@ -610,6 +610,30 @@ pub fn held_rule(
         }
         other => Err(AuditError::answered(other)),
     }
+}
+
+/// Whether *text* names the rule *rule_id* as a whole: no letter, digit, `_`
+/// or `-` before or after it, so `rule ab-12 not found` does not name `b-1`.
+fn names_id(text: &str, rule_id: &str) -> bool {
+    let bytes = text.as_bytes();
+    let part = |byte: Option<&u8>| byte.is_some_and(|byte| is_id_byte(*byte));
+    !rule_id.is_empty()
+        && text.match_indices(rule_id).any(|(start, found)| {
+            !part(start.checked_sub(1).and_then(|at| bytes.get(at)))
+                && !part(bytes.get(start + found.len()))
+        })
+}
+
+/// A byte a Falcon rule id is made of: an ASCII letter or digit, `_`, `-`.
+fn is_id_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+}
+
+/// Whether *id* is a Falcon rule id as recorded: one or more letters,
+/// digits, `_` and `-`, nothing else (crowdstrike-1.0 keeps it verbatim and
+/// names no other shape; Falcon's are hex).
+fn is_rule_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(is_id_byte)
 }
 
 /// Whether an item of an answer's `errors` is CrowdStrike's "not found":
@@ -1807,6 +1831,132 @@ impl Deployer for Crowdstrike {
             adopt::deploy(&CODES, request, find, apply).await
         })
     }
+
+    /// A pull request's staging copy, deleted once its ownership is checked
+    /// (deployment-state "The ownership check", crowdstrike-1.0 "Inflight id
+    /// record"). An id that is not a Falcon rule id exactly as passed (one or
+    /// more letters, digits, `_` and `-`: no padding, no comma) is
+    /// [`Retired::Left`], with nothing sent. The tenant is then signed in, as
+    /// for a deploy. The rule is read by its id
+    /// (`GET entities/rules/v1?ids=<id>`, [`held_rule`]): one the read does
+    /// not find is [`Retired::Gone`]; one whose description's last non-empty
+    /// line is not the marker `opentide: <uuid>`, compared exactly, is
+    /// [`Retired::Left`]. Then the delete a deploy makes
+    /// ([`Session::delete_detection_rule`]): a `404` or `409` the read-back
+    /// confirms gone is [`Retired::Gone`]. A `displaced` copy
+    /// ([`StagedDelete::displaced`]) is deleted without the read. A copy
+    /// deleted or gone leaves the run's listing, so a later adoption in the
+    /// run never finds it.
+    ///
+    /// # Errors
+    ///
+    /// A read that fails or cannot be read ([`RULE_LOOKUP_FAILED`]: nothing is
+    /// deleted) or a delete the tenant refuses is the rule's failure; refused
+    /// credentials (a sign-in that fails, a `401` or `403` on the read or the
+    /// delete) or no answer stop the tenant.
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a StagedDelete,
+    ) -> BoxFuture<'a, Result<Retired, DeployError>> {
+        Box::pin(self.retire(cx, request))
+    }
+}
+
+impl Crowdstrike {
+    /// [`Deployer::retire_staged`].
+    async fn retire(
+        &self,
+        cx: TenantContext<'_>,
+        request: &StagedDelete,
+    ) -> Result<Retired, DeployError> {
+        let tenant = cx.tenant.label.tenant.as_str();
+        // Only the exact id the caller checked is acted on, and only one: an id
+        // that is padded, or holds anything but letters, digits, `_` and `-`
+        // (a comma would name a second rule in `?ids=`), is left, never
+        // normalised.
+        let id = request.id();
+        if !is_rule_id(id) {
+            return Ok(Retired::Left(format!(
+                "{id:?} is not a CrowdStrike rule id"
+            )));
+        }
+        self.sign_in(cx).await.map_err(|error| {
+            let mut failed = DeployError::from(error);
+            failed.scope = DeployScope::Tenant;
+            failed
+        })?;
+        let session = self.session(cx)?;
+        let slot = self.marked_slot(tenant);
+        if request.marker_required() {
+            let Some(rule) = read_staged(&session, id).await? else {
+                forget(&slot, id).await;
+                return Ok(Retired::Gone);
+            };
+            let description = rule.get("description").and_then(Json::as_str);
+            if !description.is_some_and(|text| marker::description_marks(text, request.uuid())) {
+                return Ok(Retired::Left(format!(
+                    "CrowdStrike rule {id} does not carry the marker \"{}{}\"",
+                    marker::DESCRIPTION_MARKER,
+                    request.uuid()
+                )));
+            }
+        }
+        let gone = session.delete_detection_rule(id).await.map_err(|error| {
+            // A `403` refuses the credentials; a `401` already did: it gets a
+            // new token and one resend, and a second is the credentials'
+            // refusal ([`ConnectorError::Authentication`]).
+            let credentials = matches!(
+                &error,
+                ConnectorError::Refused {
+                    status: Some(403),
+                    ..
+                }
+            );
+            let mut failed = DeployError::from(error);
+            if credentials {
+                failed.scope = DeployScope::Tenant;
+            }
+            failed
+        })?;
+        forget(&slot, id).await;
+        Ok(if gone {
+            Retired::Gone
+        } else {
+            Retired::Deleted
+        })
+    }
+}
+
+/// The rule *id* read by its id for a staging retire (`GET ?ids=<id>`,
+/// [`held_rule`]): `None` when the tenant does not hold it.
+///
+/// # Errors
+///
+/// [`RULE_LOOKUP_FAILED`], the rule's failure, for a read refused or that
+/// cannot be read; the tenant's for refused credentials (`401`, `403`), a
+/// `404` that is the route's, or no answer.
+async fn read_staged(session: &Session<'_>, id: &str) -> Result<Option<Json>, DeployError> {
+    let tenant = session.cx.tenant.label.tenant.as_str();
+    let answer = session.read_rule(id).await.map_err(DeployError::from)?;
+    held_rule(answer.status, answer.json().as_ref(), id).map_err(|error| {
+        let mut failure = DeployFailure::new(
+            RULE_LOOKUP_FAILED,
+            format!(
+                "CrowdStrike rule {id} of tenant {tenant:?} could not be read ({}); it is left \
+                 for the next run",
+                error.reason()
+            ),
+        )
+        .with_field("platform", PLATFORM)
+        .with_field("tenant", tenant);
+        failure.status = error.status;
+        if error.stops_the_tenant() {
+            DeployError::tenant(failure)
+        } else {
+            DeployError::rule(failure)
+        }
+    })
 }
 
 /// A tenant's [`MarkedListing`] for the run, behind a lock a lookup holds

@@ -46,6 +46,9 @@ pub(super) struct RuleResult {
     /// Whether the rule had no recorded id and was found on the tenant by
     /// its opentide marker, then adopted (#4228): `adopted: true` on the row.
     pub(super) adopted: bool,
+    /// The id a HarfangLab request addressed the rule's YARA file by, where
+    /// the tenant took it: verification reads it there, state or not.
+    pub(super) addressed: Option<String>,
     /// What a `[[macros]]` or `[[lists]]` entry's row adds (#3457): `macro` or `list`,
     /// whether it appends, and the names a retirable base still has.
     pub(super) definition: Option<Definition>,
@@ -94,6 +97,7 @@ impl RuleResult {
             changed: Vec::new(),
             external_id: None,
             adopted: false,
+            addressed: None,
             definition: None,
             splunk_macro: None,
             verification: None,

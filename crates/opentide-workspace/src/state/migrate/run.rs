@@ -540,11 +540,13 @@ mod tests {
     }
 
     /// Every built-in platform whose ids the deployment state keeps is migrated,
-    /// and no other (the registry's table, not a list of two).
+    /// and no other (the registry's table, not a list of two), but for
+    /// HarfangLab: no rule file ever held the id of one of its YARA files.
     #[test]
     fn the_migrated_platforms_are_the_ones_the_registry_says_keep_ids() {
         for platform in crate::state::state_platforms() {
-            assert!(super::super::migrated_platform(platform), "{platform}");
+            let migrated = super::super::migrated_platform(platform);
+            assert_eq!(migrated, platform != "harfanglab", "{platform}");
         }
         for platform in [
             "sentinel",
@@ -556,6 +558,6 @@ mod tests {
         ] {
             assert!(!super::super::migrated_platform(platform), "{platform}");
         }
-        assert_eq!(crate::state::state_platforms().len(), 8);
+        assert_eq!(crate::state::state_platforms().len(), 9);
     }
 }

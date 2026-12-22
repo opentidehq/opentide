@@ -245,11 +245,14 @@ fn shard_holds(shard: &Shard, (platform, tenant, id): (&str, &str, &str)) -> boo
 }
 
 /// Whether *id* on *platform* is a derived address: the platform keeps no
-/// id, but for a HarfangLab YARA binding, whose id HarfangLab gives (it is
-/// not the rule's UUID, which a HarfangLab Sigma rule's address is), and
-/// which takes the state-backed guard.
+/// id. HarfangLab keeps one for a YARA file alone (deployment-state 1.24): its
+/// binding is derived only when it is the rule's UUID, a Sigma rule's
+/// address; an id HarfangLab gives takes the state-backed guard.
 fn derived(record: &DeploymentRecord, platform: &str, id: &str) -> bool {
-    !stores_ids(platform) && (platform != "harfanglab" || id == record.object_uuid)
+    if platform == "harfanglab" {
+        return id == record.object_uuid;
+    }
+    !stores_ids(platform)
 }
 
 /// Whether the `RELEASE`-tenant guard protects *id* on *platform*'s

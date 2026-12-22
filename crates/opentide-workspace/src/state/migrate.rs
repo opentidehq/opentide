@@ -44,7 +44,10 @@ fn is_legacy_key(key: &str) -> bool {
 /// (the registry's [`state_platforms`](crate::state::state_platforms)), the
 /// ones a deploy reads the shard of. Any other platform's keys are dropped.
 pub fn migrated_platform(platform: &str) -> bool {
-    opentide_schema::platforms::get(platform).is_some_and(|row| row.external_id.is_stored())
+    // HarfangLab's rules were addressed by their uuid before 1.18: a legacy
+    // key never held the id of a file of theirs, so it is dropped.
+    platform != "harfanglab"
+        && opentide_schema::platforms::get(platform).is_some_and(|row| row.external_id.is_stored())
 }
 
 /// One vendor id found on a rule.

@@ -887,6 +887,31 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Wri
     }])
 }
 
+/// A YARA file's *writes* as the dry run shows them (harfanglab-1.0 1.18,
+/// "YARA files"): at *id*, the one deployment state records, else, for a rule
+/// with none, the create a lookup by marker that finds no file sends. A delete
+/// with no id sends nothing until that lookup.
+pub(crate) fn addressed(writes: &mut Vec<Write>, uuid: &str, id: Option<&str>) {
+    // A recorded id that is no path segment addresses nothing: the deploy refuses it.
+    let id = id.and_then(|id| crate::path::seg(id).ok());
+    if id.is_none() {
+        writes.retain(|write| write.method != "DELETE");
+    }
+    let suffix = format!("{uuid}/");
+    for write in writes {
+        let Some(endpoint) = write.url.strip_suffix(&suffix).map(str::to_owned) else {
+            continue;
+        };
+        match &id {
+            Some(id) => write.url = format!("{endpoint}{id}/"),
+            None => {
+                write.method = "POST";
+                write.url = endpoint;
+            }
+        }
+    }
+}
+
 /// A Sigma rule whose `name` the tenant would refuse (`harfanglab_sigma_name`, over
 /// [`harfanglab::MAX_SIGMA_NAME`] characters): the rule has no body, and fails the dry run as it
 /// fails the deploy, at `name` (harfanglab-1.0 1.14, RFC 0043 §9). `validate` reports the same

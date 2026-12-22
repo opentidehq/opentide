@@ -65,7 +65,10 @@ impl Sender<'_, '_> {
         rule: &Rule,
         outcome: &RuleOutcome,
     ) -> Option<StateEffect> {
-        if stores_ids(platform) {
+        // HarfangLab keeps a YARA file's id alone: a Sigma rule's address is its uuid.
+        if stores_ids(platform)
+            && !opentide_compile::plan::keeps_no_id(platform, rule.block(platform))
+        {
             return None;
         }
         let RuleOutcome::Done { done, .. } = outcome else {

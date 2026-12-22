@@ -1440,7 +1440,8 @@ pub trait Deployer: Send + Sync {
     /// whose shard proved it), and passes the platform's other checks (not
     /// vendor-managed, of the kind it was deployed as). A rule the read does
     /// not find counts as deleted ([`Retired::Gone`]); one that fails a check
-    /// is left ([`Retired::Left`]).
+    /// is left ([`Retired::Left`]). It acts on exactly the id passed; an id
+    /// not in the platform's canonical form is [`Retired::Left`].
     ///
     /// **The caller makes the rest of the check first**, and calls this only
     /// for an id it passed: no shard, no other record's binding and no

@@ -16,6 +16,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 /// `tests/fixtures/harfanglab/harfanglab-yara.yaml`'s uuid.
 const UUID: &str = "00000000-0000-4000-8003-000000000018";
 
+/// The id the tenant gave the YARA file, which deployment state records.
+const ID: &str = "41";
+
 /// A workspace with one HarfangLab tenant at `url`, whose Sigma source is `sigma-src`, and
 /// one YARA rule.
 fn workspace(url: &str) -> tempfile::TempDir {
@@ -40,16 +43,26 @@ fn workspace(url: &str) -> tempfile::TempDir {
         rules.join("loader.yaml"),
     )
     .unwrap();
+    let states = dir.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&states).unwrap();
+    std::fs::write(
+        states.join(format!("{UUID}.json")),
+        format!(
+            "{{\"object_uuid\": \"{UUID}\", \"platforms\": {{\"harfanglab\": {{\"soc\": \
+             \"{ID}\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
     dir
 }
 
-/// A tenant that holds no YARA file of the uuid, and answers its Sigma rule with `sigma`.
+/// A tenant that holds no YARA file at the recorded id, and answers its Sigma rule with `sigma`.
 fn tenant(runtime: &tokio::runtime::Runtime, sigma: (u16, Value)) -> MockServer {
     runtime.block_on(async {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path(format!(
-                "/api/data/threat_intelligence/YaraFile/{UUID}/"
+                "/api/data/threat_intelligence/YaraFile/{ID}/"
             )))
             .respond_with(ResponseTemplate::new(404).set_body_json(json!({"detail": "Not found."})))
             .mount(&server)
@@ -147,7 +160,7 @@ fn deployed(
     runtime.block_on(async {
         Mock::given(method("PUT"))
             .and(path(format!(
-                "/api/data/threat_intelligence/YaraFile/{UUID}/"
+                "/api/data/threat_intelligence/YaraFile/{ID}/"
             )))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(json!({"status": [{"status": true}]})),
@@ -218,7 +231,7 @@ fn an_in_sync_yara_rule_is_listed_with_the_note() {
         server.reset().await;
         Mock::given(method("GET"))
             .and(path(format!(
-                "/api/data/threat_intelligence/YaraFile/{UUID}/"
+                "/api/data/threat_intelligence/YaraFile/{ID}/"
             )))
             .respond_with(ResponseTemplate::new(200).set_body_json(held))
             .mount(&server)

@@ -457,25 +457,85 @@ fn carbon_black_updates_the_report_with_the_documented_requests() {
 /// is `true` (#4193). An answer without one is a refusal, not a deploy.
 const HARFANGLAB_STORED: &str = r#"{"status": [{"status": true}]}"#;
 
+const YARA_FILES: &str = "/api/data/threat_intelligence/YaraFile/";
+
+/// A HarfangLab tenant listing `files` (harfanglab-1.0 1.18; the list's form is assumed) and
+/// answering each create of a YARA file with the id `made`.
+async fn harfanglab_yara(server: &wiremock::MockServer, files: &[serde_json::Value], made: &str) {
+    use wiremock::matchers::{method, path};
+    wiremock::Mock::given(method("GET"))
+        .and(path(YARA_FILES))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "count": files.len(), "next": null, "results": files,
+            })),
+        )
+        .with_priority(1)
+        .mount(server)
+        .await;
+    wiremock::Mock::given(method("POST"))
+        .and(path(YARA_FILES))
+        .respond_with(
+            wiremock::ResponseTemplate::new(201)
+                .set_body_json(serde_json::json!({"id": made, "status": [{"status": true}]})),
+        )
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+/// The id `uuid`'s shard records on the HarfangLab tenant `lab`.
+fn harfanglab_id(ws: &Path, uuid: &str) -> Option<String> {
+    let shard = ws.join(format!(".opentide/states/deployment/{uuid}.json"));
+    let shard: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(shard).ok()?).unwrap();
+    shard["platforms"]["harfanglab"]["lab"]
+        .as_str()
+        .map(str::to_owned)
+}
+
 #[test]
 fn harfanglab_deletes_a_yara_file_with_the_documented_requests() {
+    use wiremock::matchers::{method, path};
+    const YARA: &str = "00000000-0000-4000-8003-000000000007";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(method("DELETE"))
+            .and(path(format!("{YARA_FILES}yara-7/")))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server),
+    );
     let ws = workspace(
         "harfanglab",
         "lab",
-        "ssl = true\nurl = \"https://hl-tenant.invalid/\"\napi_token = \
-         \"$HARFANGLAB_API_TOKEN\"\nsource_id = \"src-0001\"\n",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsource_id = \"src-0001\"\n",
+            server.uri()
+        ),
         &[(
             "a-loader.yaml",
             rule(
                 "HarfangLab YARA Loader",
-                "00000000-0000-4000-8003-000000000007",
+                YARA,
                 "Retired.",
                 "  harfanglab:\n    status: REMOVED\n    yara:\n      meta:\n        os: \
                  Windows\n      strings: '$a = \"loader\"'\n      condition: $a\n",
             ),
         )],
     );
-    let (proxy, env, _ca) = replay("harfanglab/deploy", &[13], "HARFANGLAB_API_TOKEN");
+    let states = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&states).unwrap();
+    std::fs::write(
+        states.join(format!("{YARA}.json")),
+        format!(
+            "{{\"object_uuid\": \"{YARA}\", \"platforms\": {{\"harfanglab\": {{\"lab\": \
+             \"yara-7\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    let env = Env::from_pairs([("HARFANGLAB_API_TOKEN".to_owned(), "token".to_owned())]);
     let (sent, _) = deploy(
         ws.path(),
         "harfanglab",
@@ -483,8 +543,9 @@ fn harfanglab_deletes_a_yara_file_with_the_documented_requests() {
         &opentide_connectors::builtin(),
         0,
     );
-    assert_eq!(proxy.verify(), Vec::new());
+    rt.block_on(server.verify());
     assert_eq!(rows(&sent), [("deployed".to_owned(), None)]);
+    assert_eq!(harfanglab_id(ws.path(), YARA), None, "the id is forgotten");
     assert_eq!(sent.result.exit, ExitCode::Success);
 }
 
@@ -506,14 +567,8 @@ fn harfanglab_beside_a_sigma_rule_with(
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(async {
-        wiremock::Mock::given(method("PUT"))
-            .and(path(format!(
-                "/api/data/threat_intelligence/YaraFile/{UUID}/"
-            )))
-            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(HARFANGLAB_STORED))
-            .expect(1)
-            .mount(&server)
-            .await;
+        // The file has no recorded id: it is looked up by its marker, then created.
+        harfanglab_yara(&server, &[], "41").await;
         wiremock::Mock::given(method("GET"))
             .and(path(format!(
                 "/api/data/threat_intelligence/SigmaRule/{UUID}/"
@@ -662,6 +717,7 @@ fn harfanglab_refuses_a_tenant_that_still_sets_type() {
 /// block's kind, created, updated or deleted there; nothing is skipped for
 /// its kind.
 #[test]
+#[expect(clippy::too_many_lines, reason = "one tenant, two runs, both kinds")]
 fn harfanglab_deploys_sigma_and_yara_to_one_tenant() {
     use wiremock::matchers::{method, path};
     const SIGMA: &str = "00000000-0000-4000-8003-0000000000a1";
@@ -674,19 +730,25 @@ fn harfanglab_deploys_sigma_and_yara_to_one_tenant() {
     rt.block_on(async {
         for (verb, at, status) in [
             ("PUT", format!("{endpoint}/SigmaRule/{SIGMA}/"), 200),
-            ("PUT", format!("{endpoint}/YaraFile/{YARA}/"), 200),
             ("DELETE", format!("{endpoint}/SigmaRule/{GONE_SIGMA}/"), 204),
-            ("DELETE", format!("{endpoint}/YaraFile/{GONE_YARA}/"), 204),
+            // The file found by its marker, and the one this run creates, put by the second.
+            ("DELETE", format!("{endpoint}/YaraFile/old-yara/"), 204),
+            ("PUT", format!("{endpoint}/YaraFile/yara-1/"), 200),
         ] {
             wiremock::Mock::given(method(verb))
                 .and(path(at))
                 .respond_with(
                     wiremock::ResponseTemplate::new(status).set_body_string(HARFANGLAB_STORED),
                 )
-                .expect(1)
                 .mount(&server)
                 .await;
         }
+        let marked = serde_json::json!({
+            "id": "old-yara",
+            "source_id": "src-0001",
+            "content": format!("rule r {{ meta: id = \"{GONE_YARA}\" condition: true }}"),
+        });
+        harfanglab_yara(&server, &[marked], "yara-1").await;
     });
     let sigma = |status: &str| {
         format!(
@@ -730,9 +792,51 @@ fn harfanglab_deploys_sigma_and_yara_to_one_tenant() {
         &opentide_connectors::builtin(),
         0,
     );
-    rt.block_on(server.verify());
     assert_eq!(rows(&sent), vec![("deployed".to_owned(), None); 4]);
     assert_eq!(sent.result.status, Status::Completed);
+    // A YARA file's id is the tenant's and is kept; a Sigma rule keeps none.
+    assert_eq!(harfanglab_id(ws.path(), YARA).as_deref(), Some("yara-1"));
+    assert_eq!(harfanglab_id(ws.path(), GONE_YARA), None);
+    assert_eq!(harfanglab_id(ws.path(), SIGMA), None);
+    let lines = || -> Vec<String> {
+        rt.block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| format!("{} {}", request.method, request.url.path()))
+            .collect()
+    };
+    let first = lines();
+    assert_eq!(
+        first
+            .iter()
+            .filter(|line| **line == format!("GET {YARA_FILES}"))
+            .count(),
+        1,
+        "{first:?}"
+    );
+    assert!(first.contains(&format!("POST {YARA_FILES}")), "{first:?}");
+    assert!(
+        first.contains(&format!("DELETE {YARA_FILES}old-yara/")),
+        "{first:?}"
+    );
+    // The next run addresses the file by the recorded id.
+    let (again, _) = deploy(
+        ws.path(),
+        "harfanglab",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(again.result.status, Status::Completed, "{:?}", rows(&again));
+    let second = lines().split_off(first.len());
+    assert!(
+        second.contains(&format!("PUT {YARA_FILES}yara-1/")),
+        "{second:?}"
+    );
+    assert!(
+        !second.contains(&format!("POST {YARA_FILES}")),
+        "{second:?}"
+    );
 }
 
 /// Two HarfangLab YARA rules that are one YARA rule name (`a b`, `a-b`) fail
@@ -740,20 +844,13 @@ fn harfanglab_deploys_sigma_and_yara_to_one_tenant() {
 /// deployed (#3267).
 #[test]
 fn harfanglab_refuses_two_yara_rules_of_one_name_and_deploys_the_rest() {
-    use wiremock::matchers::{method, path};
     const A: &str = "00000000-0000-4000-8003-0000000000b1";
     const B: &str = "00000000-0000-4000-8003-0000000000b2";
     const C: &str = "00000000-0000-4000-8003-0000000000b3";
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
-    // The one deployed rule is the only request the platform gets.
-    rt.block_on(
-        wiremock::Mock::given(method("POST"))
-            .and(path("/api/data/threat_intelligence/YaraFile/"))
-            .respond_with(wiremock::ResponseTemplate::new(201).set_body_string(HARFANGLAB_STORED))
-            .expect(1)
-            .mount(&server),
-    );
+    // The one deployed rule is the only write the platform gets.
+    rt.block_on(harfanglab_yara(&server, &[], "yara-1"));
     let yara = "  harfanglab:\n    status: STAGING\n    yara:\n      meta:\n        context: [file]\n        \
                 os: Windows\n      strings: '$a = \"loader\"'\n      condition: $a\n";
     let ws = workspace(
@@ -777,7 +874,13 @@ fn harfanglab_refuses_two_yara_rules_of_one_name_and_deploys_the_rest() {
         &opentide_connectors::builtin(),
         0,
     );
-    rt.block_on(server.verify());
+    let writes = rt
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .filter(|request| request.method.as_str() == "POST")
+        .count();
+    assert_eq!(writes, 1);
     let rows = rows(&sent);
     let mut statuses: Vec<&str> = rows.iter().map(|(status, _)| status.as_str()).collect();
     statuses.sort_unstable();
@@ -10559,6 +10662,7 @@ fn a_harfanglab_dry_run_shows_the_requests_the_tenant_receives() {
             .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(HARFANGLAB_STORED))
             .mount(&server),
     );
+    rt.block_on(harfanglab_yara(&server, &[], "yara-1"));
     let sigma = |status: &str| {
         format!(
             "  harfanglab:\n    status: {status}\n    sigma:\n      logsource:\n        \
@@ -10620,6 +10724,8 @@ fn a_harfanglab_dry_run_shows_the_requests_the_tenant_receives() {
         .block_on(server.received_requests())
         .unwrap()
         .into_iter()
+        // The lookup by marker is a read: the dry run plans writes.
+        .filter(|request| request.method.as_str() != "GET")
         .map(|request| {
             (
                 request.method.as_str().to_owned(),
@@ -15314,6 +15420,205 @@ fn the_fold_asks_what_the_push_deploys_under_its_own_strategies() {
             );
         }
     }
+}
+
+/// `deploy --verify` of one HarfangLab rule to remove (`block` its `yara` or `sigma` body), on a
+/// tenant listing `files` where nothing is at any id once deleted; `bound` is the id state
+/// records. What the tenant received.
+fn harfanglab_verified_delete(
+    block: &str,
+    files: &[serde_json::Value],
+    bound: Option<&str>,
+) -> Vec<String> {
+    use wiremock::matchers::method;
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        harfanglab_yara(&server, files, "made").await;
+        wiremock::Mock::given(method("DELETE"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(wiremock::matchers::path_regex(
+                "/(SigmaRule|YaraFile)/[^/]+/$",
+            ))
+            .respond_with(
+                wiremock::ResponseTemplate::new(404)
+                    .set_body_json(serde_json::json!({"detail": "Not found."})),
+            )
+            .mount(&server)
+            .await;
+    });
+    let ws = workspace(
+        "harfanglab",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsource_id = \"src-0001\"\n",
+            server.uri()
+        ),
+        &[("a.yaml", rule("Loader", VERIFIED, "Retired.", block))],
+    );
+    if let Some(id) = bound {
+        let states = ws.path().join(".opentide/states/deployment");
+        std::fs::create_dir_all(&states).unwrap();
+        std::fs::write(
+            states.join(format!("{VERIFIED}.json")),
+            format!(
+                "{{\"object_uuid\": \"{VERIFIED}\", \"platforms\": {{\"harfanglab\": \
+                 {{\"lab\": \"{id}\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+            ),
+        )
+        .unwrap();
+    }
+    let env = Env::from_pairs([("HARFANGLAB_API_TOKEN".to_owned(), "token".to_owned())]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        all: true,
+        platform: Some("harfanglab".to_owned()),
+        keep_deprecated: Some(true),
+        verify: true,
+        ..Args::default()
+    };
+    let (sent, text) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    assert_eq!(sent.result.status, Status::Completed, "{text}");
+    rt.block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .filter(|line| *line != format!("GET {YARA_FILES}"))
+        .collect()
+}
+
+const VERIFIED: &str = "00000000-0000-4000-8003-0000000000d1";
+
+#[test]
+fn a_yara_file_deleted_by_its_marker_is_verified_at_its_id() {
+    let marked = serde_json::json!({
+        "id": "42",
+        "source_id": "src-0001",
+        "content": format!("rule r {{ meta: id = \"{VERIFIED}\" condition: true }}"),
+    });
+    let received = harfanglab_verified_delete(
+        "  harfanglab:\n    status: REMOVED\n    yara:\n      meta:\n        os: Windows\n      \
+         strings: '$a = \"loader\"'\n      condition: $a\n",
+        &[marked],
+        None,
+    );
+    assert_eq!(
+        received,
+        [
+            format!("DELETE {YARA_FILES}42/"),
+            format!("GET {YARA_FILES}42/")
+        ]
+    );
+}
+
+#[test]
+fn a_sigma_delete_beside_a_yara_binding_is_verified_at_the_uuid() {
+    let received = harfanglab_verified_delete(
+        "  harfanglab:\n    status: REMOVED\n    sigma:\n      logsource:\n        category: \
+         process_creation\n        product: windows\n      selections:\n        - name: \
+         selection\n          field: Image\n          value: cmd.exe\n      condition: \
+         selection\n",
+        &[],
+        Some("41"),
+    );
+    let at = format!("/api/data/threat_intelligence/SigmaRule/{VERIFIED}/");
+    assert_eq!(received, [format!("DELETE {at}"), format!("GET {at}")]);
+}
+
+/// deployment-state 1.23 and 1.24: HarfangLab keeps an id for a YARA file alone, so a pull
+/// request run records a HarfangLab **Sigma** rule's derived address (its uuid) in the rule's
+/// inflight id record, as for the platforms that keep no id (#4362), and never records a YARA
+/// file's uuid as one: the id its create answers is the tenant's.
+#[test]
+fn a_pull_request_records_a_harfanglab_sigma_rule_s_uuid_as_derived_and_not_a_yara_file_s() {
+    use wiremock::matchers::any;
+    const SIGMA: &str = "00000000-0000-4000-8099-000000000731";
+    const YARA: &str = "00000000-0000-4000-8099-000000000732";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(harfanglab_yara(&server, &[], "yara-9"));
+    rt.block_on(
+        wiremock::Mock::given(any())
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(HARFANGLAB_STORED))
+            .with_priority(5)
+            .mount(&server),
+    );
+    let sigma = "  harfanglab:\n    status: STAGING\n    sigma:\n      logsource:\n        \
+                 category: process_creation\n        product: windows\n      selections:\n        \
+                 - name: selection\n          field: Image\n          value: cmd.exe\n      \
+                 condition: selection\n";
+    let yara = "  harfanglab:\n    status: STAGING\n    yara:\n      meta:\n        context: [file]\n        \
+                os: Windows\n      strings: '$a = \"loader\"'\n      condition: $a\n";
+    let ws = workspace(
+        "harfanglab",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HL_TOKEN\"\nsigma_source_id = \"sig-1\"\n\
+             yara_source_id = \"yar-1\"\n",
+            server.uri()
+        ),
+        &[
+            ("a.yaml", rule("HarfangLab sigma", SIGMA, "A.", sigma)),
+            ("b.yaml", rule("HarfangLab YARA", YARA, "B.", yara)),
+        ],
+    );
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/harfanglab.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        text.replace("[\"PREVIEW\", \"RELEASE\"]", "[\"PREVIEW\"]"),
+    )
+    .unwrap();
+    let events = tempfile::tempdir().unwrap();
+    let event = events.path().join("event.json");
+    std::fs::write(
+        &event,
+        "{\"pull_request\": {\"number\": 41, \"html_url\": \"https://github.com/o/r/pull/41\"}}",
+    )
+    .unwrap();
+    let env = Env::from_pairs([
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+        (
+            "GITHUB_EVENT_PATH".to_owned(),
+            event.to_str().unwrap().to_owned(),
+        ),
+        ("HL_TOKEN".to_owned(), SECRET.to_owned()),
+    ]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("harfanglab".into()),
+        ..Args::default()
+    };
+    let (sent, text) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    assert!(
+        rows(&sent).iter().all(|(status, _)| status == "deployed"),
+        "{text}"
+    );
+    let record = |uuid: &str| {
+        std::fs::read_to_string(
+            ws.path()
+                .join(format!(".opentide/inflight/deployment/{uuid}.json")),
+        )
+        .unwrap_or_default()
+    };
+    let sigma_record = record(SIGMA);
+    assert!(
+        sigma_record.contains(&format!("\"lab\": \"{SIGMA}\"")),
+        "{sigma_record}"
+    );
+    assert!(sigma_record.contains("\"number\": 41"), "{sigma_record}");
+    let yara_record = record(YARA);
+    assert!(
+        !yara_record.contains(&format!("\"lab\": \"{YARA}\"")),
+        "{yara_record}"
+    );
 }
 
 /// A push whose own rules cannot all be routed cannot tell which derived
