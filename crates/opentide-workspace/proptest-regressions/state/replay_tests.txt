@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 20107525367dd72e26c2ae84ead631ba7e23ab3dfa9756716fcbdd2682ed9215 # shrinks to base = [Change { forge: GitHub, number: 4, url: "https://example.test/4", version: Some(1), recorded_at: "2026-12-21T10:00:00+00:00", merged: false }], one = [], two = [Change { forge: GitHub, number: 4, url: "https://example.test/4/again", version: Some(1), recorded_at: "2026-12-21T10:00:00+00:00", merged: false }]
+cc 17cd6e5a304a7559edc5c2becdf9d8607596ec9b4b5011d144bd420915d366d6 # shrinks to base = [Change { forge: GitHub, number: 1, url: "https://example.test/1", version: Some(1), recorded_at: "2026-12-21T10:00:00+00:00", merged: true }], tip = [Change { forge: GitHub, number: 1, url: "https://example.test/1", version: Some(1), recorded_at: "2026-12-21T10:00:00+00:00", merged: false }]

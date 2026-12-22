@@ -898,9 +898,15 @@ fn union_compares_recorded_at_as_instants() {
     let one = |a: &Change, b: &Change| union(std::slice::from_ref(a), std::slice::from_ref(b));
     let zulu = change(Forge::GitHub, 1, 1, "2026-01-01T00:00:00Z");
     let numeric = change(Forge::GitHub, 1, 1, "2026-01-01T00:00:00+00:00");
-    // The same instant is no newer: the held change stays, whichever side.
+    // The same instant is no newer: the tie goes to the later text, so the
+    // union is the same whichever side came first.
     assert_eq!(one(&zulu, &numeric), vec![zulu.clone()]);
-    assert_eq!(one(&numeric, &zulu), vec![numeric.clone()]);
+    assert_eq!(one(&numeric, &zulu), vec![zulu.clone()]);
+    // Then to the greater url.
+    let mut elsewhere = zulu.clone();
+    elsewhere.url.push_str("/again");
+    assert_eq!(one(&zulu, &elsewhere), vec![elsewhere.clone()]);
+    assert_eq!(one(&elsewhere, &zulu), vec![elsewhere.clone()]);
     // 01:00 at +02:00 is 23:00 the day before: earlier than midnight Z, which
     // is later as text.
     let offset = change(Forge::GitHub, 1, 1, "2026-01-01T01:00:00+02:00");

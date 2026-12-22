@@ -35,6 +35,15 @@ use crate::json::{Json, Object};
 /// The deployment-state folder, relative to the repository root.
 pub const DEPLOYMENT_STATES: &str = ".opentide/states/deployment";
 
+/// The inflight id records' folder, relative to the repository root.
+pub const RECORDS: &str = ".opentide/inflight/deployment";
+
+/// The Sysdig Falco definitions' inflight records' folder.
+pub const FALCO_RECORDS: &str = ".opentide/inflight/sysdig-falco";
+
+/// The Splunk search macros' inflight records' folder.
+pub const MACROS_RECORDS: &str = ".opentide/inflight/splunk-macros";
+
 /// What the replay changed.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Replayed {
@@ -44,6 +53,17 @@ pub struct Replayed {
     pub removed: Vec<String>,
     /// One `deployment_state_conflict` line per binding a concurrent run changed too.
     pub conflicts: Vec<String>,
+}
+
+impl Replayed {
+    /// Notes *path* as written, or removed when *empty*.
+    fn note(&mut self, path: &str, empty: bool) {
+        if empty {
+            self.removed.push(path.to_owned());
+        } else {
+            self.written.push(path.to_owned());
+        }
+    }
 }
 
 /// Why the replay could not run.
@@ -261,7 +281,140 @@ pub fn replay(root: &Path, env: &Env, state_commit: &str) -> Result<Replayed, Re
     }
     replay_falco(root, &lookup, state_commit, &mut result)?;
     replay_splunk_macros(root, &lookup, state_commit, &mut result)?;
+    replay_records(root, &lookup, state_commit, &scratch, &mut result)?;
     Ok(result)
+}
+
+/// The inflight records (`.opentide/inflight/deployment/`,
+/// `.opentide/inflight/sysdig-falco/`, `.opentide/inflight/splunk-macros/`,
+/// deployment-state "Concurrency"): each file *state_commit* changed is
+/// replayed per binding and per change onto the tip's
+/// ([`opentide_workspace::state::replay`]). A side that does not read fails
+/// the replay: nothing is guessed.
+fn replay_records(
+    root: &Path,
+    lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    state_commit: &str,
+    scratch: &Scratch,
+    result: &mut Replayed,
+) -> Result<(), ReplayError> {
+    use opentide_workspace::MemoryFs;
+    use opentide_workspace::state::inflight::{DeploymentRecord, FalcoRecord, MacrosRecord};
+    use opentide_workspace::state::replay;
+    let changed = |folder: &str| json_changes(root, lookup, state_commit, folder);
+    let stem = |path: &str| {
+        Path::new(path)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let text = |bytes: &[u8], path: &str| {
+        String::from_utf8(bytes.to_vec()).map_err(|_| {
+            ReplayError::State(StateError::new(
+                "deployment_state_shape",
+                format!("{path} is not UTF-8"),
+            ))
+        })
+    };
+    let mut conflicts = Vec::new();
+    for change in changed(RECORDS)? {
+        let path = change.path.as_str();
+        let uuid = stem(path);
+        let side = |bytes: Option<&[u8]>, name: &str| -> Result<DeploymentRecord, ReplayError> {
+            let Some(bytes) = bytes else {
+                return DeploymentRecord::load(&MemoryFs::new(), root, &uuid)
+                    .map_err(ReplayError::State);
+            };
+            let dir = scratch.path().join(name).join(RECORDS);
+            std::fs::create_dir_all(&dir).map_err(ReplayError::Io)?;
+            let target = dir.join(format!("{uuid}.json"));
+            std::fs::write(&target, bytes).map_err(ReplayError::Io)?;
+            DeploymentRecord::from_file(&OsFs, &target, None).map_err(ReplayError::State)
+        };
+        let base = side(change.before.as_deref(), "record-base")?;
+        let ours = side(change.after.as_deref(), "record-ours")?;
+        let mut tip = DeploymentRecord::load(&OsFs, root, &uuid).map_err(ReplayError::State)?;
+        conflicts.extend(
+            replay::replay_deployment(&base, &ours, &mut tip, path).map_err(ReplayError::State)?,
+        );
+        save(&tip.path.clone(), || tip.save(&OsFs))?;
+        result.note(path, tip.is_empty());
+    }
+    for change in changed(FALCO_RECORDS)? {
+        let path = change.path.as_str();
+        let tenant = stem(path);
+        let side = |bytes: Option<&[u8]>| -> Result<FalcoRecord, ReplayError> {
+            match bytes {
+                Some(bytes) => FalcoRecord::from_file(&root.join(path), &text(bytes, path)?)
+                    .map_err(ReplayError::State),
+                None => {
+                    FalcoRecord::load(&MemoryFs::new(), root, &tenant).map_err(ReplayError::State)
+                }
+            }
+        };
+        let (base, ours) = (
+            side(change.before.as_deref())?,
+            side(change.after.as_deref())?,
+        );
+        let mut tip = FalcoRecord::load(&OsFs, root, &tenant).map_err(ReplayError::State)?;
+        conflicts.extend(
+            replay::replay_falco(&base, &ours, &mut tip, path).map_err(ReplayError::State)?,
+        );
+        save(&tip.path.clone(), || tip.save(&OsFs))?;
+        result.note(path, tip.is_empty());
+    }
+    for change in changed(MACROS_RECORDS)? {
+        let path = change.path.as_str();
+        let tenant = stem(path);
+        let side = |bytes: Option<&[u8]>| -> Result<MacrosRecord, ReplayError> {
+            match bytes {
+                Some(bytes) => MacrosRecord::from_file(&root.join(path), &text(bytes, path)?)
+                    .map_err(ReplayError::State),
+                None => {
+                    MacrosRecord::load(&MemoryFs::new(), root, &tenant).map_err(ReplayError::State)
+                }
+            }
+        };
+        let (base, ours) = (
+            side(change.before.as_deref())?,
+            side(change.after.as_deref())?,
+        );
+        let mut tip = MacrosRecord::load(&OsFs, root, &tenant).map_err(ReplayError::State)?;
+        replay::replay_macros(&base, &ours, &mut tip).map_err(ReplayError::State)?;
+        save(&tip.path.clone(), || tip.save(&OsFs))?;
+        result.note(path, tip.is_empty());
+    }
+    result.conflicts.extend(conflicts);
+    Ok(())
+}
+
+/// The JSON files *state_commit* changed under *folder*.
+#[expect(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "a record is named <uuid>.json or <tenant>.json in lower case; git lists the paths as committed"
+)]
+fn json_changes(
+    root: &Path,
+    lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    state_commit: &str,
+    folder: &str,
+) -> Result<Vec<opentide_compile::git::CommitChange>, ReplayError> {
+    opentide_compile::git::commit_changes(root, lookup, state_commit, folder)
+        .map(|changes| {
+            changes
+                .into_iter()
+                .filter(|change| change.path.ends_with(".json"))
+                .collect()
+        })
+        .map_err(|error| ReplayError::Git(error.message()))
+}
+
+/// Writes a record with *write*, its folder created first.
+fn save(path: &Path, write: impl FnOnce() -> std::io::Result<()>) -> Result<(), ReplayError> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(ReplayError::Io)?;
+    }
+    write().map_err(ReplayError::Io)
 }
 
 /// The Sysdig Falco definitions' state files (`.opentide/states/sysdig-falco/`,
@@ -779,6 +932,147 @@ mod tests {
             tip.sysdig_recorded("old").map(|recorded| recorded.name),
             Some("Old".to_owned())
         );
+    }
+
+    /// Each inflight record a commit changed replays per binding and per
+    /// change (deployment-state "Concurrency"): two ids for one binding keep
+    /// this run's and list the tip's under `duplicates`; a change another run
+    /// added stays; an entry this run retired goes, the tip's others stay.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one commit's replay across the three record kinds, side by side"
+    )]
+    fn the_inflight_records_replay_per_binding_and_change() {
+        use opentide_workspace::MemoryFs;
+        use opentide_workspace::state::inflight::{
+            Change, DeploymentRecord, FalcoRecord, Forge, MacroKey, MacrosRecord,
+        };
+        use opentide_workspace::state::shard::ExternalId;
+        use opentide_workspace::sysdig_falco::{Key, Kind};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let pr = |number: u64, version: Option<u64>| Change {
+            forge: Forge::GitHub,
+            number,
+            url: format!("https://example.test/{number}"),
+            version,
+            recorded_at: "2026-12-21T10:00:00+00:00".to_owned(),
+            merged: false,
+        };
+        let record = |bindings: &[(&str, &[u64])]| {
+            let mut record = DeploymentRecord::load(&MemoryFs::new(), root, UUID).unwrap();
+            for (id, numbers) in bindings {
+                for number in *numbers {
+                    record
+                        .bind(
+                            "sentinel_one",
+                            "lab",
+                            &ExternalId::Text((*id).to_owned()),
+                            pr(*number, Some(1)),
+                        )
+                        .unwrap();
+                }
+            }
+            record
+        };
+        let key = |name: &str| Key {
+            kind: Kind::Macro,
+            name: name.to_owned(),
+            append: false,
+        };
+        let falco = |entries: &[(&str, &str, u64)]| {
+            let mut record = FalcoRecord::load(&MemoryFs::new(), root, "eu3").unwrap();
+            for (name, id, number) in entries {
+                record
+                    .bind(&key(name), id, None, pr(*number, None))
+                    .unwrap();
+            }
+            record
+        };
+        let macro_key = MacroKey {
+            app: "search".to_owned(),
+            name: "corp".to_owned(),
+            arity: 0,
+        };
+        let macros = |numbers: &[u64]| {
+            let mut record = MacrosRecord::load(&MemoryFs::new(), root, "lab").unwrap();
+            for number in numbers {
+                record
+                    .bind(
+                        &macro_key,
+                        opentide_core::splunk_macros::Sharing::App,
+                        None,
+                        pr(*number, None),
+                    )
+                    .unwrap();
+            }
+            record
+        };
+        let put = |path: &Path, text: Option<String>| match text {
+            Some(text) => {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            }
+            None => {
+                let _ = std::fs::remove_file(path);
+            }
+        };
+        let record_path = root.join(RECORDS).join(format!("{UUID}.json"));
+        let falco_path = root.join(FALCO_RECORDS).join("eu3.json");
+        let macros_path = root.join(MACROS_RECORDS).join("lab.json");
+        git_in(root, &["init", "-q"]);
+        put(&falco_path, Some(falco(&[("m", "7", 1)]).render().unwrap()));
+        put(&macros_path, Some(macros(&[1]).render().unwrap()));
+        git_in(root, &["add", "-A"]);
+        git_in(root, &["commit", "-qm", "base"]);
+        // This run bound 100 for change 1, retired the Falco macro and added
+        // change 3 to the Splunk macro.
+        put(
+            &record_path,
+            Some(record(&[("100", &[1])]).render().unwrap()),
+        );
+        put(&falco_path, None);
+        put(&macros_path, Some(macros(&[1, 3]).render().unwrap()));
+        git_in(root, &["add", "-A"]);
+        git_in(root, &["commit", "-qm", "ours"]);
+        // The tip: another run bound 200 for change 2, kept the Falco macro
+        // and added a list, and added change 2 to the Splunk macro.
+        put(
+            &record_path,
+            Some(record(&[("200", &[2])]).render().unwrap()),
+        );
+        put(
+            &falco_path,
+            Some(falco(&[("m", "7", 1), ("n", "8", 2)]).render().unwrap()),
+        );
+        put(&macros_path, Some(macros(&[1, 2]).render().unwrap()));
+        let result = replay(root, &no_env(), "HEAD").unwrap();
+        assert_eq!(
+            result.conflicts,
+            [format!(
+                "deployment_state_conflict {RECORDS}/{UUID}.json sentinel_one/lab: kept \"100\", \
+                 the default branch had \"200\" (moved to duplicates)"
+            )]
+        );
+        let tip = DeploymentRecord::load(&OsFs, root, UUID).unwrap();
+        assert_eq!(tip.get("sentinel_one", "lab"), Some("100"));
+        let numbers = |list: &[Change]| list.iter().map(|change| change.number).collect::<Vec<_>>();
+        assert_eq!(numbers(tip.changes_of("sentinel_one", "lab")), [1, 2]);
+        assert_eq!(
+            tip.duplicates["sentinel_one"]["lab"],
+            [serde_json::json!("200")]
+        );
+        let tip = FalcoRecord::load(&OsFs, root, "eu3").unwrap();
+        assert!(tip.get(&key("m")).is_none());
+        assert_eq!(tip.get(&key("n")).unwrap().id, "8");
+        let tip = MacrosRecord::load(&OsFs, root, "lab").unwrap();
+        assert_eq!(numbers(&tip.get(&macro_key).unwrap().changes), [1, 2, 3]);
+        assert_eq!(result.written.len(), 3, "{result:?}");
+        // A side that does not read fails the replay; nothing is guessed.
+        put(&record_path, Some("{}".to_owned()));
+        let error = replay(root, &no_env(), "HEAD").unwrap_err();
+        assert!(error.to_string().contains("deployment_state"), "{error}");
     }
 
     /// The same binding changed both ways: this run's id is kept, and the
