@@ -1341,6 +1341,21 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_scalar_in_a_flow_goes_on_over_a_line_that_starts_with_text() {
+        assert!(lexed("a: [b\n  c]\n").contains(&(K::PLAIN, "b\n  c")));
+        // A line that starts with a flow indicator ends it.
+        assert!(lexed("a: [b\n  ]\n").contains(&(K::PLAIN, "b")));
+    }
+
+    #[test]
+    fn a_key_with_blanks_before_its_colon_sets_the_column_of_its_value() {
+        // `a`'s column (2) bounds its value: the next line at 2 is no continuation of `b`.
+        let key = lexed("x:\n  a : b\n  c\n");
+        assert!(key.contains(&(K::PLAIN, "b")), "{key:?}");
+        assert!(!key.contains(&(K::PLAIN, "b\n  c")), "{key:?}");
+    }
+
+    #[test]
     fn a_document_marker_ends_a_block_scalar_at_the_margin() {
         for (source, marker, kind) in [
             ("--- |\nfoo\n---\nbar\n", "---", K::DOC_START),

@@ -1121,6 +1121,9 @@ mod tests {
         assert_eq!(key_colon("'a: b': c"), Some(6));
         assert_eq!(key_colon("a|'b: c': d"), Some(8));
         assert_eq!(key_colon("'a: b"), None);
+        // A colon before a character other than a blank is a character of the key.
+        assert_eq!(key_colon("a:b: c"), Some(3));
+        assert_eq!(key_colon("a:b"), None);
     }
 
     #[test]
