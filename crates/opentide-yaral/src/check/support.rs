@@ -752,6 +752,8 @@ pub(crate) fn regex_problem(pattern: &str) -> Option<String> {
                     }),
             )
         }
+        // Only a pattern with a `\p` or `\P` can name a property: the others are not copied.
+        Ok(_) if !pattern.contains(r"\p") && !pattern.contains(r"\P") => None,
         Ok(_) => {
             let chars: Vec<char> = pattern.chars().collect();
             re2::unknown_property(&chars, &mut Scripts).map(|(from, to)| {

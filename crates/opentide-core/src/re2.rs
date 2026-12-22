@@ -296,9 +296,13 @@ pub fn unknown_property<S: Scripts>(chars: &[char], scripts: &mut S) -> Option<(
 /// `rust` with each `\p{^X}` written `\P{X}` and each `\P{^X}` `\p{X}`: RE2 negates a property
 /// that way, `regex-syntax` does not read the `^`. An escaped backslash is skipped, and so is a
 /// `\Q..\E` run. Not proved: it indexes nothing (it copies a character at a time and
-/// computes no offset), and what it writes is a test's to hold.
+/// computes no offset), and what it writes is a test's to hold. A pattern with no `{^` is
+/// returned as it is, without a copy.
 #[must_use]
-pub fn negations_flipped(rust: &str) -> String {
+pub fn negations_flipped(rust: &str) -> std::borrow::Cow<'_, str> {
+    if !rust.contains("{^") {
+        return std::borrow::Cow::Borrowed(rust);
+    }
     let mut out = String::with_capacity(rust.len());
     let mut chars = rust.chars().peekable();
     while let Some(c) = chars.next() {
@@ -325,7 +329,7 @@ pub fn negations_flipped(rust: &str) -> String {
             out.push(next);
         }
     }
-    out
+    std::borrow::Cow::Owned(out)
 }
 
 /// Whether `chars[from..to]` names one of RE2's ASCII classes: a lookup in a table,
@@ -2090,5 +2094,23 @@ mod tests {
         ] {
             assert_eq!(negations_flipped(rust), flipped, "{rust}");
         }
+    }
+
+    /// A pattern with no `{^` is handed back, not copied: the checks read every pattern.
+    #[test]
+    fn a_pattern_with_no_negation_is_not_copied() {
+        for rust in [r"\p{Greek}", r"a+b", "", r"\P{L}{^", r"{^"] {
+            let out = negations_flipped(rust);
+            assert_eq!(
+                matches!(out, std::borrow::Cow::Borrowed(_)),
+                !rust.contains("{^"),
+                "{rust}"
+            );
+            assert_eq!(out, rust, "{rust}");
+        }
+        assert!(matches!(
+            negations_flipped(r"\p{^Greek}"),
+            std::borrow::Cow::Owned(ref s) if s == r"\P{Greek}"
+        ));
     }
 }
