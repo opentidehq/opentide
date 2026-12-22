@@ -1727,6 +1727,32 @@ fn a_recorded_rule_gone_without_a_named_uuid_is_created_again_unlooked() {
     );
 }
 
+/// A disable whose recorded rule is gone, with no rule carrying the marker:
+/// nothing to disable, the seam's `external_id_missing`, and no warning of
+/// the connector's own besides.
+#[test]
+fn a_disabled_rule_gone_with_none_marked_is_missing() {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    let run = Run::new();
+    let request =
+        DeployRequest::new(GONE, Operation::Disable, create_body()).marked(UUID, Vec::new());
+    let error = run
+        .send(&bitdefender::Bitdefender::default(), &request)
+        .unwrap_err();
+    assert_eq!(run.methods(), ["updateCustomRule", "getCustomRulesList"]);
+    assert_eq!(error.failure.code, "external_id_missing");
+    let partial = error.partial.as_deref().unwrap();
+    assert_eq!(partial.remote_id, None);
+    assert_eq!(
+        partial
+            .warnings
+            .iter()
+            .map(|warning| warning.code.as_str())
+            .collect::<Vec<_>>(),
+        ["external_id_missing"]
+    );
+}
+
 #[test]
 fn a_recorded_rule_gone_with_none_or_several_marked() {
     use opentide_connectors::connector::{DeployRequest, Operation};

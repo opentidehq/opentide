@@ -162,7 +162,7 @@ exit: 0
     },
     {
       "code": "bitdefender_rule_missing",
-      "meaning": "The recorded GravityZone rule a disable was sent to is gone."
+      "meaning": "The recorded GravityZone rule a disable was sent to is gone, so its id was removed."
     },
     {
       "code": "bitdefender_rule_recreated",

@@ -50,7 +50,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`bitdefender_rule_duplicated`](#bitdefender_rule_duplicated) | Several GravityZone rules carry the rule's opentide marker, so deploy cannot tell which one is the rule. |
 | [`bitdefender_rule_kind`](#bitdefender_rule_kind) | A Bitdefender block sets both `detection` and `yara`, or neither. |
 | [`bitdefender_rule_lookup_failed`](#bitdefender_rule_lookup_failed) | The tenant's GravityZone rules could not be listed to look the rule up by its opentide marker, so nothing was written. |
-| [`bitdefender_rule_missing`](#bitdefender_rule_missing) | The recorded GravityZone rule a disable was sent to is gone. |
+| [`bitdefender_rule_missing`](#bitdefender_rule_missing) | The recorded GravityZone rule a disable was sent to is gone, so its id was removed. |
 | [`bitdefender_rule_recreated`](#bitdefender_rule_recreated) | The recorded GravityZone rule was gone, so it was created again. |
 | [`bitdefender_severity`](#bitdefender_severity) | The block `severity` is not `Low`, `Medium` or `High`. |
 | [`bitdefender_severity_collapsed`](#bitdefender_severity_collapsed) | `response.alert_severity` is `Critical` or `Informational`, which GravityZone sends as `High` or `Low`. |
@@ -1540,14 +1540,16 @@ Run the deploy again. If it keeps failing, check that the API key may call `getC
 
 ## bitdefender_rule_missing
 
-The recorded GravityZone rule a disable was sent to is gone.
+The recorded GravityZone rule a disable was sent to is gone, so its id was removed.
 
-Severity: warning. Reported by `opentide deploy` under `DISABLEMENT` on a `bitdefender` block (bitdefender-1.0). `updateCustomRule` answered `-32002`. Deploy lists the company's custom rules for one tagged with the rule's opentide marker (`opentide:<uuid>`), leaving out the recorded id and ids bound to other rules. When exactly one is tagged, deploy disables it and records its id (`bitdefender_rule_adopted`), and this warning comes before that adoption. Otherwise nothing exists to disable: deploy creates nothing and forgets the binding.
+Severity: warning. Raised by the Bitdefender connector's own `deploy_rule` (the SDK) under `DISABLEMENT`, when `updateCustomRule` answers `-32002`: nothing exists to disable, so the connector creates nothing and forgets the binding.
+
+`opentide deploy` does not raise this code. It first looks the rule up by its opentide marker (`opentide:<uuid>`), leaving out the recorded id and ids bound to other rules, and disables the one rule that carries it (`bitdefender_rule_adopted`). When none does, the rule is skipped with `external_id_missing` and its binding is forgotten.
 
 ### Example
 
 ```text illustrative
-bitdefender_rule_missing: the recorded rule no longer exists on the tenant
+bitdefender_rule_missing: the recorded rule no longer exists on the tenant; its id is removed
 ```
 
 ### How to fix

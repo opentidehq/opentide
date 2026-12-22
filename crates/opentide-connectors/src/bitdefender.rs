@@ -1356,18 +1356,12 @@ impl Bitdefender {
             .collect();
         if outcome.missing {
             // Nothing written: the seam looks the rule up, then adopts, creates
-            // or reports the rule gone with this outcome.
+            // or reports the rule gone with this outcome. A disable's binding
+            // is forgotten; with nothing found the seam fails it
+            // `external_id_missing`.
             let gone = if rule.disable {
                 DeployOutcome::with_id_change(IdChange::Forget, &addressed, request.operation)
-                    .with_warnings(
-                        warnings
-                            .into_iter()
-                            .chain([DeployWarning::new(
-                                RULE_MISSING,
-                                "the recorded rule no longer exists on the tenant",
-                            )])
-                            .collect(),
-                    )
+                    .with_warnings(warnings)
             } else {
                 DeployOutcome::new(None, request.operation).with_warnings(warnings)
             };

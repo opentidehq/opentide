@@ -4258,8 +4258,8 @@ fn bitdefender_records_created_rules_and_fails_one_whose_name_is_taken() {
     );
 }
 
-/// Bitdefender through the command line: a disabled rule the tenant lost is
-/// forgotten (a warning); a tenant that refuses the key fails at its first
+/// Bitdefender through the command line: a disabled rule the tenant lost,
+/// with no rule carrying its marker, is skipped and forgotten; a tenant that refuses the key fails at its first
 /// rule and no other request is sent to it.
 #[test]
 fn bitdefender_forgets_a_lost_rule_to_disable_and_stops_a_tenant_refusing_the_key() {
@@ -4305,12 +4305,15 @@ fn bitdefender_forgets_a_lost_rule_to_disable_and_stops_a_tenant_refusing_the_ke
         &opentide_connectors::builtin(),
         0,
     );
-    assert_eq!(rows(&sent)[0].0, "deployed", "{:?}", rows(&sent));
+    // Nothing to disable (the seam's `external_id_missing`): skipped, and
+    // the stale binding forgotten.
+    assert_eq!(rows(&sent)[0].0, "skipped", "{:?}", rows(&sent));
     assert!(
         !ws.path()
             .join(format!(".opentide/states/deployment/{lost}.json"))
             .exists()
     );
+    // The seam's `external_id_missing` warning, on the partial.
     assert_eq!(
         sent.result.warnings,
         ["Some rules reported deployment warnings"]
