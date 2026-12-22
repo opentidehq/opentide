@@ -969,8 +969,20 @@ exit: 0
       "meaning": "An Exabeam query has more than three RGX_EXTRACT calls."
     },
     {
+      "code": "exabeam_rule_adopted",
+      "meaning": "An Exabeam rule with no recorded id was found on the tenant by its `opentide:` marker, and adopted: its id is recorded."
+    },
+    {
       "code": "exabeam_rule_auto_disabled",
       "meaning": "Exabeam has stopped the rule on its own."
+    },
+    {
+      "code": "exabeam_rule_duplicated",
+      "meaning": "More than one rule of the tenant carries a rule's `opentide:` marker: deploy cannot tell which one is the rule, and writes nothing."
+    },
+    {
+      "code": "exabeam_rule_lookup_failed",
+      "meaning": "Listing the tenant's rules to find an Exabeam rule by its `opentide:` marker failed, so nothing was created."
     },
     {
       "code": "exabeam_rule_missing",

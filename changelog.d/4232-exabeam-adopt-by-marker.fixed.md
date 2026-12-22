@@ -1,0 +1,6 @@
+- **A pull request's staging run creates new Exabeam rules** ([#4232](https://github.com/opentidehq/opentide/issues/4232), part of [#4228](https://github.com/opentidehq/opentide/issues/4228)). `opentide deploy --strategy PREVIEW` in a pull or merge request no longer refuses an Exabeam rule with no recorded id (`deployment_state_unpersisted`). Before any create, in every run, deploy looks the rule up by the `opentide: <uuid>` line that ends its description in the tenant's unfiltered rule list (one listing a tenant a run), so a rerun never makes a second copy.
+  - `exabeam_rule_adopted`: one rule holds the marker; it is updated, disabled or deleted as a recorded rule, with no name check, and its id recorded. A `--json` row says `"adopted": true`.
+  - `exabeam_rule_duplicated`: several rules hold it; nothing is written.
+  - `exabeam_rule_lookup_failed`: the listing failed, held rules with no `description`, carried a paging member, or counted another number of rules than it listed; nothing is created.
+  - A rule that holds the block's name but not the marker is still `exabeam_name_conflict`.
+  - A recorded rule whose `PUT` answers `404` is looked up by its marker before it is created again.
