@@ -20,7 +20,7 @@ skill is the working loop.
 | Outcome | Meaning | Counts as |
 |---|---|---|
 | **caught** | a test failed with the mutant | detected |
-| **timeout** | the tests ran past the time limit (a loop that no longer ends) | detected |
+| **timeout** | the tests, or the build (ten minutes in the nightly), ran past the time limit (a loop that no longer ends) | detected |
 | **missed** | the build passed and every test passed: a **survivor** | not detected |
 | **unviable** | the mutant does not build | not counted |
 
@@ -171,7 +171,10 @@ under an address-space cap: nextest's `mutants` profile (`.config/nextest.toml`,
 `--cargo-test-arg=--profile=mutants`) wraps every test in `scripts/ci/mutants-test-wrapper.sh` with
 `MUTANTS_TEST_AS_MB` (2048), so a runaway mutant fails its test and is caught. The baseline runs
 under the cap too: a test that needs more fails the baseline (exit 4) and so the whole shard, and
-gets its own wrapper in that profile (opentide-lucene's million-field test has 4096 MiB). The shard
+gets its own wrapper in that profile (opentide-lucene's million-field test has 4096 MiB). Each rustc
+is capped as well (`MUTANTS_RUSTC_AS_MB`, 6144, `scripts/ci/mutants-rustc-wrapper.sh`): a mutated
+`const fn` can loop in the compiler, and its failed build makes it unviable. By hand, pass
+`--cap-lints false`, under which rustc's `long_running_const_eval` lint stops such a mutant. The shard
 log names every outcome (`--caught --unviable`) and prints memory and disk every five minutes, so a
 lost shard still shows how far it got. The report recovers either way, because the base stays put.
 
