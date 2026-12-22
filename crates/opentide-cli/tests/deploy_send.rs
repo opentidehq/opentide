@@ -5039,6 +5039,41 @@ fn a_pull_request_preview_counts_yara_adoptions_against_the_limit() {
     }
 }
 
+/// A YARA rule under DISABLEMENT with no recorded id never creates (a disable
+/// that finds no marked rule has nothing to disable), so it does not count
+/// against GravityZone's 50: past the limit, it is still sent (#4228).
+#[test]
+fn yara_disables_with_no_recorded_id_are_left_out_of_the_limit() {
+    let block = bitdefender_block(true).replace("status: STAGING", "status: DISABLED");
+    let files: Vec<(String, String)> = (0..51)
+        .map(|i| {
+            let uuid = format!("00000000-0000-4000-8095-{i:012}");
+            (
+                format!("r{i}.yaml"),
+                rule("YARA rule", &uuid, "A YARA rule.", &block),
+            )
+        })
+        .collect();
+    let refs: Vec<(&str, String)> = files.iter().map(|(f, t)| (f.as_str(), t.clone())).collect();
+    let ws = workspace("bitdefender", "lab", BITDEFENDER_SETUP, &refs);
+    let env = Env::from_pairs([("GITHUB_ACTIONS", "true")]);
+    let (sent, text) = deploy(
+        ws.path(),
+        "bitdefender",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let rows = rows_for(&sent, 51);
+    for (_, message) in &rows {
+        let message = message.as_deref().unwrap_or_default();
+        assert!(
+            !message.contains("YARA rules on tenant"),
+            "{message}\n{text}"
+        );
+    }
+}
+
 /// A Graylog rule block of `status` whose query is `query`.
 fn graylog_block(status: &str, query: &str) -> String {
     format!(

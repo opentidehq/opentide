@@ -137,9 +137,10 @@ impl Sender<'_, '_> {
     /// GravityZone's cap on YARA rules per company: when the YARA rules
     /// deployment state records on the tenant plus those the run creates pass
     /// the limit, each YARA create is refused before anything is sent.
-    /// An adoption by marker that does not delete counts as a create: it
+    /// An adoption by marker that creates or updates counts as a create: it
     /// adopts a rule deployment state does not record, or creates one, so
     /// either way the tenant holds one YARA rule more than `recorded` says.
+    /// One that deletes or disables never creates, so it is not counted.
     /// Updates and deletes go on; a deletion makes no room in the same run,
     /// since the rules are sent in plan order. A recorded rule is counted by
     /// the kind its workspace block has now; one the workspace no longer
@@ -158,9 +159,12 @@ impl Sender<'_, '_> {
             Planned::Create => is_yara(rule),
             Planned::Adopt => {
                 is_yara(rule)
-                    && self
-                        .strategy_of(rule, PLATFORM)
-                        .is_ok_and(|strategy| strategy != StatusStrategy::Deletion)
+                    && self.strategy_of(rule, PLATFORM).is_ok_and(|strategy| {
+                        !matches!(
+                            strategy,
+                            StatusStrategy::Deletion | StatusStrategy::Disablement
+                        )
+                    })
             }
             Planned::Update(_) | Planned::Delete(_) => false,
         };

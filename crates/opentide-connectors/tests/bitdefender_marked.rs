@@ -294,6 +294,43 @@ fn a_short_page_does_not_end_the_listing_only_pages_count_does() {
     );
 }
 
+/// One page `{items, pagesCount: 1, total}`.
+fn totalled(items: &[Value], total: u64) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({
+        "jsonrpc": "2.0",
+        "id": "x",
+        "result": {"page": 1, "pagesCount": 1, "perPage": 100, "total": total, "items": items}
+    }))
+}
+
+/// A listing that ends with fewer rules than the `total` the console
+/// reports is not complete, so the lookup fails rather than finding no
+/// marker (deployment-state, "Page caps and the end of a listing"); the
+/// same rule twice counts once. One that reaches the total is whole.
+#[test]
+fn a_listing_short_of_its_total_is_unreadable() {
+    let (result, _) = listed(|_| totalled(&[], 120));
+    assert_eq!(result.unwrap_err().class, AuditFailure::Unreadable);
+    let twice = [
+        rule("aaaaaaaaaaaaaaaaaaaaaaaa", &[]),
+        rule("aaaaaaaaaaaaaaaaaaaaaaaa", &[]),
+    ];
+    let (result, _) = listed(move |_| totalled(&twice, 2));
+    assert_eq!(result.unwrap_err().class, AuditFailure::Unreadable);
+    let whole = [
+        rule("aaaaaaaaaaaaaaaaaaaaaaaa", &[&tag(A)]),
+        rule("bbbbbbbbbbbbbbbbbbbbbbbb", &[]),
+    ];
+    let (result, _) = listed(move |_| totalled(&whole, 2));
+    assert_eq!(
+        result.unwrap(),
+        vec![
+            marked("aaaaaaaaaaaaaaaaaaaaaaaa", &[A]),
+            marked("bbbbbbbbbbbbbbbbbbbbbbbb", &[]),
+        ]
+    );
+}
+
 #[test]
 fn a_padded_marker_tag_matches_as_held() {
     let items = vec![rule(

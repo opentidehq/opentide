@@ -795,7 +795,9 @@ impl Lookup<'_> {
     /// the ids bound to other rules; `Ok(Err)` is a listing that failed for the rule, `Err` the
     /// tenant's failure. The run's listing is read once and kept, unless
     /// *fresh* asks for the tenant to be listed again (the listing it
-    /// replaces may predate a rule this run created).
+    /// replaces may predate a rule this run created). A listing that fails
+    /// is never kept: the next lookup lists again, and a failed listing
+    /// again leaves the one before it in place.
     async fn ids(
         &self,
         client: &Client<'_>,
@@ -811,7 +813,9 @@ impl Lookup<'_> {
                     Err(ListError::Call(error)) => return Err(error),
                     Err(ListError::Read(error)) => Err(error.reason()),
                 };
-                *held = Some(listing.clone());
+                if listing.is_ok() {
+                    *held = Some(listing.clone());
+                }
                 listing
             }
         };
@@ -1106,10 +1110,44 @@ async fn recreate(
     create(client, rule, outcome, None).await
 }
 
+/// The listing of a request whose UUID names no marker: an adoption must
+/// be looked up, so it fails [`RULE_LOOKUP_FAILED`] and nothing is written;
+/// any other request has nothing to find.
+fn unmarked(request: &DeployRequest) -> Result<crate::deploy::adopt::Listing, DeployFailure> {
+    if request.adopt {
+        return Err(DeployFailure::new(
+            RULE_LOOKUP_FAILED,
+            format!(
+                "{:?} is not a UUID, so no marker can name it",
+                request.rule_id
+            ),
+        ));
+    }
+    Ok(crate::deploy::adopt::Listing::Complete(Vec::new()))
+}
+
+impl Lookup<'_> {
+    /// Adds the rule this run just created, *id*, to the kept listing under
+    /// the lookup's marker, so a later lookup of the same rule in the run
+    /// finds it rather than creating it again (a rule renamed meanwhile
+    /// would not meet GravityZone's name check). Nothing is kept when the
+    /// tenant has not been listed yet: its listing will hold the rule.
+    async fn created(&self, id: &str) {
+        let mut held = self.slot.lock().await;
+        if let Some(Ok(listing)) = held.as_mut() {
+            std::sync::Arc::make_mut(listing).push(Marked {
+                id: id.to_owned(),
+                uuids: vec![self.uuid.to_owned()],
+            });
+        }
+    }
+}
+
 /// *sent*, minding whether the recorded rule answered gone (row 3b, *lost*):
 /// a *create* the seam then makes is the rule created again, and leads with
 /// [`RULE_RECREATED`] (bitdefender-1.0, Errors), on the outcome or on what a
-/// failed create did.
+/// failed create did. A create that adopted the rule carrying the marker
+/// instead (its name was taken) created nothing: [`RULE_ADOPTED`] alone.
 fn after_lost(
     sent: Result<Sent, DeployError>,
     create: bool,
@@ -1126,6 +1164,9 @@ fn after_lost(
         "the recorded rule no longer exists on the tenant; creating it again",
     );
     match sent {
+        Ok(Sent::Done(done)) if done.events.iter().any(|event| event.name == RULE_ADOPTED) => {
+            Ok(Sent::Done(done))
+        }
         Ok(Sent::Done(mut done)) => {
             done.warnings.insert(0, warning);
             Ok(Sent::Done(done))
@@ -1194,6 +1235,25 @@ impl Deployer for Bitdefender {
         crate::connector::opening(async move {
             cx.tenant.secret("url")?;
             cx.tenant.secret("api_key").map(|_| ())
+        })
+    }
+
+    /// A run of deploys to the tenant starts: its marker listing from an
+    /// earlier run is forgotten, so this run lists the tenant afresh (an SDK
+    /// connection begins again once its tenant state is stale). Nothing is
+    /// sent.
+    fn begin<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<crate::connector::TenantState, crate::connector::DeployError>> {
+        self.marked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&cx.tenant.label.tenant);
+        Box::pin(async move {
+            self.open(cx)
+                .await
+                .map(|()| crate::connector::TenantState::none())
         })
     }
 
@@ -1303,7 +1363,8 @@ impl Bitdefender {
             });
             let find = || async {
                 let Some(lookup) = &lookup else {
-                    return Ok(crate::deploy::adopt::Listing::Complete(Vec::new()));
+                    return unmarked(request)
+                        .map_err(|failure| DeployError::rule(located(failure)));
                 };
                 match lookup.ids(&client, false).await {
                     Ok(Ok(ids)) => Ok(crate::deploy::adopt::Listing::Complete(ids)),
@@ -1328,8 +1389,18 @@ impl Bitdefender {
                     lookup.as_ref(),
                     located,
                 );
-                let lost = &lost;
-                async move { after_lost(sent.await, create, lost) }
+                let (lost, lookup) = (&lost, lookup.as_ref());
+                async move {
+                    let sent = sent.await;
+                    if create
+                        && let Ok(Sent::Done(done)) = &sent
+                        && let (Some(IdChange::Record(id)), Some(lookup)) =
+                            (&done.id_change, lookup)
+                    {
+                        lookup.created(id).await;
+                    }
+                    after_lost(sent, create, lost)
+                }
             };
             crate::deploy::adopt::deploy(&CODES, request, find, apply).await
         })
@@ -1760,6 +1831,7 @@ enum ListError {
 /// [`list_rules`], its failed call kept as it is.
 async fn list_rules_calls(client: &Client<'_>) -> Result<Vec<Json>, ListError> {
     let mut rules = Vec::new();
+    let mut total = 0_u64;
     let mut page = 1;
     loop {
         let result = client
@@ -1768,14 +1840,47 @@ async fn list_rules_calls(client: &Client<'_>) -> Result<Vec<Json>, ListError> {
             .map_err(ListError::Call)?;
         let (items, pages) = list_page(&result).map_err(ListError::Read)?;
         rules.extend(items);
+        total = total.max(listed_total(&result));
         if page >= pages {
-            return Ok(rules);
+            // A listing that ends short of the total the console reports is
+            // not complete: a rule missing from it must never read as no rule.
+            return if total > distinct(&rules) {
+                Err(ListError::Read(AuditError::new(AuditFailure::Unreadable)))
+            } else {
+                Ok(rules)
+            };
         }
         if page >= LIST_PAGE_LIMIT {
             return Err(ListError::Read(AuditError::new(AuditFailure::Unreadable)));
         }
         page += 1;
     }
+}
+
+/// The `total` a `getCustomRulesList` result reports, `0` when it names none.
+fn listed_total(result: &Json) -> u64 {
+    match result.get("total") {
+        Some(Json::Int(total)) => u64::try_from(*total).unwrap_or(0),
+        Some(Json::UInt(total)) => *total,
+        _ => 0,
+    }
+}
+
+/// How many rules *rules* holds, each id once (an item without a textual id
+/// counts on its own).
+fn distinct(rules: &[Json]) -> u64 {
+    let mut ids = std::collections::BTreeSet::new();
+    let unnamed = rules
+        .iter()
+        .filter(|rule| match rule.get("id").and_then(Json::as_str) {
+            Some(id) => {
+                ids.insert(id.trim());
+                false
+            }
+            None => true,
+        })
+        .count();
+    u64::try_from(ids.len() + unnamed).unwrap_or(u64::MAX)
 }
 
 /// [`list_marked`], its failed call kept as it is.
