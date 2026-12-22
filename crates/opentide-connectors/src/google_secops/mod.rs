@@ -689,17 +689,24 @@ impl GoogleSecops {
 
 /// *sent*, and when it created the rule (*create*), the new id noted in
 /// the run's listing under the rule's marker, so the rest of the run finds
-/// it.
+/// it. A create that failed after the rule was made (its run state could
+/// not be set) is noted too: the instance holds the rule all the same, and
+/// a retry in the run must adopt it, never make a second.
 async fn noted(
     sent: impl Future<Output = Result<Sent, DeployError>>,
     create: bool,
     lookup: Option<&deploy::Lookup<'_>>,
 ) -> Result<Sent, DeployError> {
     let sent = sent.await;
-    if create
-        && let Ok(Sent::Done(done)) = &sent
-        && let (Some(id), Some(lookup)) = (&done.remote_id, lookup)
-    {
+    let made = match &sent {
+        Ok(Sent::Done(done)) => done.remote_id.as_deref(),
+        Err(error) => error
+            .partial
+            .as_deref()
+            .and_then(|partial| partial.remote_id.as_deref()),
+        Ok(Sent::Gone(_)) => None,
+    };
+    if create && let (Some(id), Some(lookup)) = (made, lookup) {
         lookup.created(id).await;
     }
     sent

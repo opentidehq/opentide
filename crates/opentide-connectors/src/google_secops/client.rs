@@ -121,19 +121,32 @@ pub fn meta_uuids(text: &str) -> Vec<String> {
 
 /// A listed rule as [`Marked`]: the `ru_<uuid>` id its `name` ends with
 /// ([`super::deploy::returned_rule_id`], the id deploy records) and the
-/// markers of its `text`; the reason when its `name` ends with no such id or
-/// it has no `text`.
-fn marked_of(rule: &Json) -> Result<Marked, &'static str> {
+/// markers of its `text`. `Ok(None)` for a rule whose id is not a `ru_` one,
+/// which deploy never records (google-secops-1.0, Scope: ignored); the
+/// reason when it has no text `name`, a malformed `ru_` id, or no `text`.
+fn marked_of(rule: &Json) -> Result<Option<Marked>, &'static str> {
+    let name = rule
+        .get("name")
+        .and_then(Json::as_str)
+        .ok_or("a rule has no `name`")?;
+    if !name
+        .trim()
+        .rsplit('/')
+        .next()
+        .is_some_and(|id| id.starts_with("ru_"))
+    {
+        return Ok(None);
+    }
     let id = super::deploy::returned_rule_id(rule.get("name"))
-        .ok_or("a rule's `name` does not end with a ru_ id")?;
+        .ok_or("a rule's `name` ends with a malformed ru_ id")?;
     let text = rule
         .get("text")
         .and_then(Json::as_str)
         .ok_or("a rule has no `text`")?;
-    Ok(Marked {
+    Ok(Some(Marked {
         id,
         uuids: meta_uuids(text),
-    })
+    }))
 }
 
 /// One request that failed: Google's HTTP status, `error.status` and
@@ -772,8 +785,9 @@ impl<'a> Client<'a> {
 
     /// Every rule of the instance's list (`GET rules?view=FULL&pageSize=1000`,
     /// every page) as its vendor id and the opentide markers its text's
-    /// `meta:` carries ([`meta_uuids`]). A rule without a `name` or a `text` fails
-    /// the listing.
+    /// `meta:` carries ([`meta_uuids`]). A rule whose id is not a `ru_` one is
+    /// left out; one without a text `name`, with a malformed `ru_` id, or
+    /// without a `text` fails the listing.
     ///
     /// # Errors
     ///
@@ -782,7 +796,7 @@ impl<'a> Client<'a> {
     pub async fn list_marked(&self) -> Result<Vec<Marked>, Failure> {
         let mut found = Vec::new();
         self.walk_rules(Some("FULL"), |rule| {
-            found.push(marked_of(rule)?);
+            found.extend(marked_of(rule)?);
             Ok(false)
         })
         .await?;
@@ -839,11 +853,12 @@ impl<'a> Client<'a> {
                     return Ok(true);
                 }
             }
-            let next = page
-                .get("nextPageToken")
-                .and_then(Json::as_str)
-                .filter(|next| !next.is_empty())
-                .map(str::to_owned);
+            let next = match page.get("nextPageToken") {
+                None | Some(Json::Null) => None,
+                Some(Json::Str(next)) if next.is_empty() => None,
+                Some(Json::Str(next)) => Some(next.clone()),
+                Some(_) => return Err(unreadable("`nextPageToken` is not text")),
+            };
             match next {
                 None => return Ok(false),
                 Some(next) if !seen.insert(next.clone()) => {
@@ -974,33 +989,47 @@ mod tests {
             marked_of(&rule(
                 serde_json::json!({"name": "projects/p/rules/ru_00000000-0000-4000-8000-0000000000a1", "text": text})
             )),
-            Ok(Marked {
+            Ok(Some(Marked {
                 id: "ru_00000000-0000-4000-8000-0000000000a1".into(),
                 uuids: vec![U.into()]
-            })
+            }))
         );
         assert_eq!(
             marked_of(&rule(
                 serde_json::json!({"name": " ru_00000000-0000-4000-8000-0000000000a2 ", "text": "rule r {}"})
             )),
-            Ok(Marked {
+            Ok(Some(Marked {
                 id: "ru_00000000-0000-4000-8000-0000000000a2".into(),
                 uuids: vec![]
-            })
+            }))
         );
-        let no_name = Err("a rule's `name` does not end with a ru_ id");
+        let no_name = Err("a rule has no `name`");
+        let malformed = Err("a rule's `name` ends with a malformed ru_ id");
         let no_text = Err("a rule has no `text`");
         assert_eq!(marked_of(&rule(serde_json::json!({"text": text}))), no_name);
         assert_eq!(
             marked_of(&rule(serde_json::json!({"name": 5, "text": text}))),
             no_name
         );
-        assert_eq!(
-            marked_of(&rule(
-                serde_json::json!({"name": "projects/p/rules/", "text": text})
-            )),
-            no_name
-        );
+        assert_eq!(marked_of(&rule(serde_json::json!("ru_1"))), no_name);
+        // An id that is not a ru_ one is no rule deploy records: left out
+        // (google-secops-1.0, Scope), whatever its text, even none.
+        for other in [
+            "projects/p/rules/",
+            "projects/p/rules/curated_1",
+            "projects/p/rules/00000000-0000-4000-8000-0000000000a1",
+        ] {
+            assert_eq!(
+                marked_of(&rule(serde_json::json!({"name": other, "text": text}))),
+                Ok(None),
+                "{other}"
+            );
+            assert_eq!(
+                marked_of(&rule(serde_json::json!({"name": other}))),
+                Ok(None),
+                "{other}"
+            );
+        }
         assert_eq!(
             marked_of(&rule(
                 serde_json::json!({"name": "a/ru_00000000-0000-4000-8000-0000000000a1"})
@@ -1013,12 +1042,18 @@ mod tests {
             )),
             no_text
         );
-        assert_eq!(marked_of(&rule(serde_json::json!("ru_1"))), no_name);
-        // Not the ru_<uuid> id deploy records.
-        assert_eq!(
-            marked_of(&rule(serde_json::json!({"name": "a/ru_1", "text": text}))),
-            no_name
-        );
+        // A ru_ id that is not the ru_<uuid> deploy records fails.
+        for broken in [
+            "a/ru_1",
+            "a/ru_",
+            "a/ru_00000000-0000-4000-8000-0000000000A1",
+        ] {
+            assert_eq!(
+                marked_of(&rule(serde_json::json!({"name": broken, "text": text}))),
+                malformed,
+                "{broken}"
+            );
+        }
     }
 
     /// A rule resource name is a rule's when it ends in `/rules/<id>`: not

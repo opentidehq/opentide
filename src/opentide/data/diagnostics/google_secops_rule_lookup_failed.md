@@ -7,11 +7,13 @@ Severity: error. Reported by `opentide deploy` on a `google_secops` tenant (goog
 Deploy lists the instance's rules (`GET rules?view=FULL`) to find the one whose `meta:` holds `opentide_uuid = "<uuid>"`. It does so before it creates a rule with no binding, and before it creates again a recorded rule that answered `404`. The listing failed, for one of these reasons:
 
 - Google refused a page;
-- a page could not be read (a rule whose `name` does not end with a `ru_` id, or that has no `text`);
+- a page could not be read (a rule with no `name`, a `name` that ends with a malformed `ru_` id, a rule with no `text`, or a `nextPageToken` that is not text); a rule whose id is not a `ru_` one is left out, not a failure;
 - a page token repeated;
 - the listing passed its page limit.
 
-Deploy never creates a rule it could not look up, so a copy is never doubled. Credentials the instance refuses, or an instance that cannot be reached, stop the tenant instead (`google_secops_tenant_unauthorized`, `google_secops_tenant_unreachable`). The failure is kept for the run, so the tenant's other rules fail with it and do not list again.
+An adoption whose rule id is not a UUID fails the same way: no marker can name it.
+
+Deploy never creates a rule it could not look up, so a copy is never doubled. Credentials the instance refuses, or an instance that cannot be reached, stop the tenant instead (`google_secops_tenant_unauthorized`, `google_secops_tenant_unreachable`). A listing that failed is not kept: the tenant's next rule lists again.
 
 ## Example
 

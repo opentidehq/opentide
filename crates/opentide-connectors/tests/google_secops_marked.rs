@@ -352,24 +352,27 @@ fn an_upper_case_marker_is_not_a_match() {
     });
 }
 
+/// A rule with no text `name`, a malformed `ru_` id, or no `text` fails the
+/// listing; so does a page whose `nextPageToken` is not text.
 #[test]
-fn a_rule_without_a_ru_id_or_a_text_fails_the_listing() {
-    const NO_ID: &str = "a rule's `name` does not end with a ru_ id";
+fn a_rule_without_a_name_a_good_ru_id_or_a_text_fails_the_listing() {
+    const NO_NAME: &str = "a rule has no `name`";
+    const MALFORMED: &str = "a rule's `name` ends with a malformed ru_ id";
     runtime().block_on(async {
         let ok = named(rid("1"), &marker(US));
         for (item, why) in [
-            (json!({"text": marker(US)}), NO_ID),
-            (json!({"name": 5, "text": marker(US)}), NO_ID),
+            (json!({"text": marker(US)}), NO_NAME),
+            (json!({"name": 5, "text": marker(US)}), NO_NAME),
+            (json!("ru-3-not-an-object"), NO_NAME),
             // Not the ru_<uuid> id deploy records.
             (
                 json!({"name": format!("{RESOURCE}/rules/ru_2"), "text": marker(US)}),
-                NO_ID,
+                MALFORMED,
             ),
             (
                 json!({"name": format!("{RESOURCE}/rules/{}x", rid("2")), "text": marker(US)}),
-                NO_ID,
+                MALFORMED,
             ),
-            (json!({"name": "", "text": marker(US)}), NO_ID),
             (
                 json!({"name": format!("{RESOURCE}/rules/{}", rid("2"))}),
                 "a rule has no `text`",
@@ -378,7 +381,6 @@ fn a_rule_without_a_ru_id_or_a_text_fails_the_listing() {
                 json!({"name": format!("{RESOURCE}/rules/{}", rid("2")), "text": null}),
                 "a rule has no `text`",
             ),
-            (json!("ru-3-not-an-object"), NO_ID),
         ] {
             let api = server().await;
             serve(&api, first(), page(&[ok.clone(), item], None), 1).await;
@@ -386,6 +388,44 @@ fn a_rule_without_a_ru_id_or_a_text_fails_the_listing() {
             assert_eq!((status, code.as_str()), (200, ""));
             assert_eq!(message, format!("the rule list cannot be read: {why}"));
         }
+        for token in [json!(5), json!(true), json!(["p2"])] {
+            let api = server().await;
+            let body = json!({"rules": [ok.clone()], "nextPageToken": token});
+            serve(&api, first(), answer(200, body), 1).await;
+            let (_, _, message) = refused(list_marked(&api).await.unwrap_err());
+            assert_eq!(
+                message, "the rule list cannot be read: `nextPageToken` is not text",
+                "{token}"
+            );
+        }
+    });
+}
+
+/// A rule whose id is not a `ru_` one (a curated rule, an empty or another
+/// id) is never one deploy records: the listing leaves it out
+/// (google-secops-1.0, Scope) and reads on, even when its text carries the
+/// marker.
+#[test]
+fn a_rule_without_a_ru_id_is_left_out_of_the_listing() {
+    runtime().block_on(async {
+        let ok = named(rid("1"), &marker(US));
+        let api = server().await;
+        let others = [
+            json!({"name": "", "text": marker(US)}),
+            json!({"name": format!("{RESOURCE}/rules/curated_7"), "text": marker(US)}),
+            json!({"name": format!("{RESOURCE}/rules/")}),
+        ];
+        let mut rules = vec![ok];
+        rules.extend(others);
+        serve(&api, first(), page(&rules, None), 1).await;
+        let listed = list_marked(&api).await.unwrap();
+        assert_eq!(
+            listed,
+            [Marked {
+                id: rid("1").to_owned(),
+                uuids: vec![US.to_owned()]
+            }]
+        );
     });
 }
 

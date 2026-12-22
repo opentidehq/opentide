@@ -526,6 +526,59 @@ fn a_rule_created_in_the_run_is_found_by_its_marker_until_the_next_run() {
     });
 }
 
+/// A create that made the rule and then failed to set its run state leaves
+/// the rule on the instance: it is noted in the run's listing all the same,
+/// so a retry in the run adopts it (updates it) instead of creating a twin.
+#[test]
+fn a_create_that_failed_after_making_the_rule_is_adopted_by_a_retry() {
+    runtime().block_on(async {
+        let api = server().await;
+        serve(&api, listing(), page(&[]), 1).await;
+        let verified = answer(200, json!({"success": true}));
+        serve(&api, on("POST", ":verifyRuleText"), verified, ..).await;
+        let created = answer(200, json!({"name": format!("{RESOURCE}/rules/{NEW}")}));
+        serve(&api, on("POST", "/rules"), created, 1).await;
+        let deployment = format!("/rules/{NEW}/deployment");
+        on("PATCH", &deployment)
+            .respond_with(answer(
+                500,
+                json!({"error": {"status": "INTERNAL", "message": "backend error"}}),
+            ))
+            .up_to_n_times(1)
+            .mount(&api)
+            .await;
+        serve(&api, on("PATCH", &deployment), ok(), ..).await;
+        let held = answer(200, json!({"text": "rule old {}", "etag": "e1"}));
+        serve(&api, on("GET", &format!("/rules/{NEW}")), held, ..).await;
+        let state = answer(200, json!({"enabled": false, "alerting": false}));
+        serve(&api, on("GET", &deployment), state, ..).await;
+        serve(&api, on("PATCH", &format!("/rules/{NEW}")), ok(), ..).await;
+        with_tenant(&api, "", async |cx, connector| {
+            let failed = connector
+                .deploy(cx, &adoption(Operation::Create))
+                .await
+                .unwrap_err();
+            let partial = failed.partial.as_deref().unwrap();
+            assert_eq!(partial.remote_id.as_deref(), Some(NEW));
+            let retried = connector
+                .deploy(cx, &adoption(Operation::Create))
+                .await
+                .unwrap();
+            assert_eq!(retried.remote_id.as_deref(), Some(NEW));
+            assert_eq!(events(&retried), [named("google_secops_rule_adopted", NEW)]);
+        })
+        .await;
+        let calls = calls(&api).await;
+        let count = |what: &str| calls.iter().filter(|call| *call == what).count();
+        assert_eq!(
+            (count("GET /rules"), count("POST /rules")),
+            (1, 1),
+            "{calls:?}"
+        );
+        api.verify().await;
+    });
+}
+
 /// An adoption whose rule id is not a UUID names no marker: it fails the
 /// lookup and writes nothing, never a create.
 #[test]
@@ -744,6 +797,131 @@ fn a_disabled_rule_the_instance_lost_with_none_marked_is_missing() {
         let codes: Vec<&str> = partial.warnings.iter().map(|w| w.code.as_str()).collect();
         assert_eq!(codes, ["google_secops_rule_missing", "external_id_missing"]);
         api.verify().await;
+    });
+}
+
+/// A recorded rule the instance lost, disabled, with exactly one rule
+/// carrying its marker: that rule is disabled and adopted (row 3b).
+#[test]
+fn a_disabled_rule_the_instance_lost_with_one_marked_disables_that_one() {
+    runtime().block_on(async {
+        let api = server().await;
+        lost(&api).await;
+        serve(&api, listing(), page(&[(HELD, text(UUID))]), 1).await;
+        let held = json!({"text": text(UUID), "etag": "e1"});
+        serve(
+            &api,
+            on("GET", &format!("/rules/{HELD}")),
+            answer(200, held),
+            1,
+        )
+        .await;
+        let state = json!({"enabled": true, "alerting": true});
+        let deployment = format!("/rules/{HELD}/deployment");
+        serve(&api, on("GET", &deployment), answer(200, state), 1).await;
+        serve(&api, on("PATCH", &deployment), ok(), 1).await;
+        creates(&api, 0).await;
+        let disable =
+            DeployRequest::new(ID, Operation::Disable, body(UUID)).marked(UUID, Vec::new());
+        let done = deploy(&api, &disable).await.unwrap();
+        assert_eq!(done.remote_id.as_deref(), Some(HELD));
+        assert_eq!(events(&done), [named("google_secops_rule_adopted", HELD)]);
+        // The spec's `google_secops_rule_missing` for the lost binding, then
+        // the rule found in its place.
+        assert_eq!(
+            warnings(&done),
+            [(
+                "google_secops_rule_missing",
+                "the recorded rule no longer exists on the instance; its id is removed"
+            )]
+        );
+        assert_eq!(
+            calls(&api).await,
+            [
+                format!("GET /rules/{ID}"),
+                "GET /rules".to_owned(),
+                format!("GET /rules/{HELD}"),
+                format!("GET /rules/{HELD}/deployment"),
+                format!("PATCH /rules/{HELD}/deployment"),
+            ]
+        );
+        api.verify().await;
+    });
+}
+
+/// A recorded rule the instance lost, deleted, with exactly one rule
+/// carrying its marker: that rule is deleted (row 3b).
+#[test]
+fn a_deleted_rule_the_instance_lost_with_one_marked_deletes_that_one() {
+    runtime().block_on(async {
+        let api = server().await;
+        serve(&api, on("DELETE", &format!("/rules/{ID}")), not_found(), 1).await;
+        // The listing that confirms the recorded rule gone (no view), then
+        // the seam's lookup by marker.
+        let confirm = on("GET", "/rules").and(wiremock::matchers::query_param_is_missing("view"));
+        serve(&api, confirm, page(&[(HELD, text(UUID))]), 1).await;
+        serve(&api, listing(), page(&[(HELD, text(UUID))]), 1).await;
+        serve(&api, on("DELETE", &format!("/rules/{HELD}")), ok(), 1).await;
+        creates(&api, 0).await;
+        let delete = DeployRequest::new(ID, Operation::Delete, body(UUID)).marked(UUID, Vec::new());
+        let done = with_tenant(&api, "deletion = \"delete\"\n", async |cx, connector| {
+            connector.deploy(cx, &delete).await
+        })
+        .await
+        .unwrap();
+        assert_eq!(done.remote_id, None);
+        // The recorded rule gone, then the marked rule found and deleted.
+        assert_eq!(
+            events(&done),
+            [
+                named("rule_gone", ID),
+                named("google_secops_rule_adopted", HELD)
+            ]
+        );
+        assert_eq!(
+            calls(&api).await,
+            [
+                format!("DELETE /rules/{ID}"),
+                "GET /rules".to_owned(),
+                "GET /rules".to_owned(),
+                format!("DELETE /rules/{HELD}"),
+            ]
+        );
+        api.verify().await;
+    });
+}
+
+/// A request that names no rule UUID (the SDK's) whose text does carry a
+/// marker: a recorded rule the instance lost is created again here, as
+/// before, without the seam's lookup.
+#[test]
+fn a_lost_rule_named_by_no_uuid_but_marked_in_its_text_is_created_again() {
+    runtime().block_on(async {
+        let api = server().await;
+        lost(&api).await;
+        serve(&api, listing(), page(&[(HELD, text(UUID))]), ..).await;
+        creates(&api, 1).await;
+        let update = DeployRequest::new(ID, Operation::Update, body(UUID));
+        let done = deploy(&api, &update).await.unwrap();
+        assert_eq!(done.remote_id.as_deref(), Some(NEW));
+        assert_eq!(events(&done), [named("google_secops_rule_created", NEW)]);
+        assert_eq!(
+            warnings(&done),
+            [(
+                "google_secops_rule_recreated",
+                "the recorded rule no longer exists on the instance; creating it again"
+            )]
+        );
+        // Never listed: the marked rule HELD is not adopted.
+        assert_eq!(
+            calls(&api).await,
+            [
+                format!("GET /rules/{ID}"),
+                "POST :verifyRuleText".to_owned(),
+                "POST /rules".to_owned(),
+                format!("PATCH /rules/{NEW}/deployment"),
+            ]
+        );
     });
 }
 
