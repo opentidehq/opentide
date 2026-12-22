@@ -371,6 +371,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_version_vulnerable`](#graylog_version_vulnerable) | A Graylog tenant runs a version affected by the access-token revocation flaw. |
 | [`harfanglab_block_not_stable`](#harfanglab_block_not_stable) | A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts. |
 | [`harfanglab_rule_kind`](#harfanglab_rule_kind) | A HarfangLab block sets both sigma and yara; a block is one kind. |
+| [`harfanglab_rule_name_duplicate`](#harfanglab_rule_name_duplicate) | Two HarfangLab rules of one kind share a `name`. |
 | [`harfanglab_sigma_empty`](#harfanglab_sigma_empty) | A HarfangLab Sigma block's logsource.service is the empty string, which names no event log. |
 | [`harfanglab_sigma_name`](#harfanglab_sigma_name) | A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores. |
 | [`harfanglab_write_unconfirmed`](#harfanglab_write_unconfirmed) | `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files. |
@@ -7124,6 +7125,35 @@ opentide validate
 ### How to fix
 
 Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_rule_name_duplicate
+
+Two HarfangLab rules of one kind share a `name`.
+
+Severity: warning. Reported by `opentide validate` on the later rule's `name`, in index order (harfanglab-1.0); never fails a rule. Two rules whose `harfanglab` blocks are both `sigma`, or both `yara`, have the same `name`, compared exactly as written. HarfangLab lets two rules of one kind share a name, so both live on the tenant and nothing tells them apart. A Sigma rule and a YARA file of one name do not count. The check reads the whole workspace, so a run narrowed to one rule reports it when the earlier rule is outside the run.
+
+### Example
+
+```yaml
+# rules/a.yaml and rules/b.yaml, both:
+name: Command shell started
+configurations:
+  harfanglab:
+    sigma:
+      logsource:
+        category: process_creation
+        product: windows
+      selections:
+        - name: selection
+          field: Image
+          value: cmd.exe
+          modifiers: [endswith]
+      condition: selection
+```
+
+### How to fix
+
+Rename one of the two rules.
 
 ## harfanglab_sigma_empty
 

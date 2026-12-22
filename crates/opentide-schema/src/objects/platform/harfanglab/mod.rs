@@ -424,3 +424,110 @@ pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
         ),
     }]
 }
+
+/// Two rules of one kind with one `name` (`harfanglab_rule_name_duplicate`), a workspace check.
+pub const NAME_DUPLICATE: &str = "harfanglab_rule_name_duplicate";
+
+/// The kind of rule a HarfangLab block deploys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    /// A `sigma` block: a `SigmaRule`.
+    Sigma,
+    /// A `yara` block: a `YaraFile`.
+    Yara,
+}
+
+impl Kind {
+    /// The block's key for this kind.
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Sigma => "sigma",
+            Self::Yara => "yara",
+        }
+    }
+}
+
+/// The kind and the `name` a rule is sent under to HarfangLab: its block's kind (`sigma`
+/// before `yara`, a null key left out) and the rule's `name` as written. `None` when the rule
+/// has no HarfangLab block of either kind or no string `name`.
+#[must_use]
+pub fn sent_name(rule: Node<'_>) -> Option<(Kind, &str)> {
+    let block = super::field(rule, "configurations").and_then(|c| super::field(c, "harfanglab"))?;
+    let kind = [Kind::Sigma, Kind::Yara]
+        .into_iter()
+        .find(|kind| super::field(block, kind.key()).is_some())?;
+    Some((kind, super::text(super::field(rule, "name"))?))
+}
+
+/// A rule whose kind and `name` an earlier rule already has ([`NameTable`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameDuplicate {
+    /// The shared `name`.
+    pub name: String,
+    /// The kind both rules deploy.
+    pub kind: Kind,
+    /// The UUID of the first rule of that kind and name.
+    pub earlier: String,
+}
+
+impl NameDuplicate {
+    /// The finding's message, `earlier` the first rule's file.
+    #[must_use]
+    pub fn message(&self, earlier: &str) -> String {
+        format!(
+            "HarfangLab: the {} rule name {} is already the name of {earlier}'s {} rule; the \
+             tenant keeps both and nothing tells them apart",
+            self.kind.key(),
+            crate::vocab::quote(&self.name),
+            self.kind.key()
+        )
+    }
+
+    /// What to do about it.
+    pub const SUGGESTION: &'static str = "Give one of the two rules another name.";
+}
+
+/// The rules by kind and `name` ([`sent_name`]), compared exactly as written: each rule after
+/// the first of its kind and name, by UUID, with the first's UUID.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct NameTable {
+    later: std::collections::HashMap<String, NameDuplicate>,
+}
+
+impl NameTable {
+    /// Groups `rules` (UUID and document), in index order.
+    pub fn new<'n>(rules: impl IntoIterator<Item = (&'n str, Node<'n>)>) -> Self {
+        let mut first: std::collections::HashMap<(Kind, &str), &str> =
+            std::collections::HashMap::new();
+        let mut later = std::collections::HashMap::new();
+        for (uuid, rule) in rules {
+            let Some((kind, name)) = sent_name(rule) else {
+                continue;
+            };
+            match first.get(&(kind, name)) {
+                Some(earlier) if *earlier != uuid => {
+                    later.insert(
+                        uuid.to_owned(),
+                        NameDuplicate {
+                            name: name.to_owned(),
+                            kind,
+                            earlier: (*earlier).to_owned(),
+                        },
+                    );
+                }
+                Some(_) => {}
+                None => {
+                    first.insert((kind, name), uuid);
+                }
+            }
+        }
+        Self { later }
+    }
+
+    /// The rule `uuid`'s duplicate, when an earlier rule has its kind and name.
+    #[must_use]
+    pub fn duplicate(&self, uuid: &str) -> Option<&NameDuplicate> {
+        self.later.get(uuid)
+    }
+}
