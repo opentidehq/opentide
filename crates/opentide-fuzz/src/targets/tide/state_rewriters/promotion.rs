@@ -207,6 +207,10 @@ fn promote(target: &str, statuses: &[String], text: &str) -> bool {
                     );
                 }
             }
+            assert!(
+                keeps_comments(text, &promoted, statuses, target),
+                "a comment was lost:\n{text:?}\n{promoted:?}"
+            );
             let after = node::load(&promoted).unwrap_or_else(|error| {
                 panic!("the promoted text does not read: {error}\n{promoted:?}")
             });
@@ -241,6 +245,18 @@ fn promote(target: &str, statuses: &[String], text: &str) -> bool {
 /// there are as many, and no block scalar status took lines with it.
 fn lines_are_comparable(before: usize, now: usize, block_status: bool) -> bool {
     before == now && !block_status
+}
+
+/// Whether `promoted` has every comment of `text`, by the count of `#` (#4325).
+/// Not checked where a `#` may be rewritten: in a status, the target or a tag.
+fn keeps_comments(text: &str, promoted: &str, statuses: &[String], target: &str) -> bool {
+    let hashes = |text: &str| text.matches('#').count();
+    let rewritten = hashes(target) > 0
+        || statuses.iter().any(|status| hashes(status) > 0)
+        || text
+            .split_whitespace()
+            .any(|word| word.contains('!') && hashes(word) > 0);
+    rewritten || hashes(text) == hashes(promoted)
 }
 
 /// Whether promoting what is promoted moves nothing: not when the target is
@@ -404,6 +420,10 @@ const STATUS_FORMS: &[&str] = &[
     "!!str {s}",
     "|\n      {s}\n",
     ">-\n      {s}\n",
+    "!!str\n      '{s}' # keep",
+    "!!str # why\n      {s} # keep",
+    "!!str # why\n      &anchor {s}",
+    "|- # keep\n      {s}\n",
 ];
 
 /// One of `pool`, or a short string from the bytes.
@@ -522,7 +542,6 @@ mod tests {
     fn a_block_scalar_status_is_a_status_key_with_a_header() {
         assert!(block_scalar_status("s:\n  status: |-\n    A\n"));
         assert!(block_scalar_status("- status: >2+\n"));
-        // A comment, or a word that only holds status and ends in `-`.
         // Past a tag, a comment and a line break (#4325).
         for status in ["!!str |-", "# c\n    |-", "!!str # c\r\n    >- # k"] {
             assert!(block_scalar_status(&format!(
@@ -530,9 +549,23 @@ mod tests {
             )));
         }
         assert!(!block_scalar_status("s:\n  status: !!str # |\n    A\n"));
+        // A comment, or a word that only holds status and ends in `-`.
         assert!(!block_scalar_status("# status: |\ns:\n  status: A\n"));
         assert!(!block_scalar_status("description: the status is -\n"));
         assert!(!block_scalar_status("s:\n  status: A-\n"));
+    }
+
+    #[test]
+    fn a_lost_comment_is_seen() {
+        let kept = |text: &str, promoted: &str, status: &str, target: &str| {
+            keeps_comments(text, promoted, &[status.to_owned()], target)
+        };
+        assert!(kept("s: A # c", "s: B # c", "A", "B"));
+        assert!(!kept("s: A # c", "s: B", "A", "B"));
+        // A `#` of the status, the target or a tag is not a comment.
+        assert!(kept("s: a#", "s: B", "a#", "B"));
+        assert!(kept("s: A", "s: '#'", "A", "#"));
+        assert!(kept("s: !a#b A", "s: B", "A", "B"));
     }
 
     #[test]

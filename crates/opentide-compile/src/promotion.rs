@@ -336,7 +336,7 @@ pub fn anchored(s: &[u8], start: usize, stop: usize) -> bool {
 /// trailing blanks.
 ///
 /// Proved (#2620): it is `scalar_end_spec`, the reference scan, so the
-/// replacement covers the whole scalar, tag and quotes included: a quoted
+/// replacement covers the whole scalar, quotes included: a quoted
 /// one up to its closing quote (the byte before the end), which is the
 /// first that closes it, and nothing past it. A byte scan finds what the
 /// character scan found: no byte of a multi-byte character is a quote, a
@@ -1524,10 +1524,11 @@ mod tests {
         }
     }
 
-    /// A target written quoted cannot go in a block scalar: a block kept for the comment on its
-    /// header is refused, and one without a comment is replaced whole.
+    /// A block scalar kept for the comment on its header is refused where its text would not read
+    /// as the target: a target written quoted, or a status that a line break starts or ends. One
+    /// without a comment is replaced whole.
     #[test]
-    fn a_quoted_target_is_refused_in_a_block_scalar_with_a_comment() {
+    fn a_block_scalar_with_a_comment_that_cannot_hold_the_target_is_refused() {
         let rule = |status: &str| format!("configurations:\n  splunk:\n    status: {status}\n");
         assert_eq!(
             promote(&rule("|- # keep\n      STAGING"), &["STAGING"], "yes"),
@@ -1539,6 +1540,43 @@ mod tests {
             promote(&rule("|-\n      STAGING"), &["STAGING"], "yes"),
             Ok(Some(rule("\"yes\"")))
         );
+        for (header, status) in [
+            ("|", "STAGING\n"),
+            (">", "STAGING\n"),
+            ("|+", "STAGING\n"),
+            ("!!str |", "STAGING\n"),
+            ("|-", "\nSTAGING"),
+        ] {
+            let blank = if status.starts_with('\n') { "\n" } else { "" };
+            let commented = rule(&format!("{header} # keep\n{blank}      STAGING"));
+            assert_eq!(
+                promote(&commented, &[status], "PRODUCTION"),
+                Err(Error::Refused(
+                    "promotion would change more than the platform statuses".into()
+                )),
+                "{commented}"
+            );
+            assert_eq!(
+                promote(&commented.replace(" # keep", ""), &[status], "PRODUCTION"),
+                Ok(Some(rule("PRODUCTION"))),
+                "{commented}"
+            );
+        }
+    }
+
+    /// The scan stops at the node's end: the key after an empty tagged status is not its value.
+    #[test]
+    fn an_empty_tagged_status_is_not_the_next_key() {
+        for next in ["\"query\": x", "'query': x", "&a query: x", "*a : x"] {
+            let rule = |status: &str| {
+                format!("a: &a k\nconfigurations:\n  splunk:\n    status: {status}\n    {next}\n")
+            };
+            assert_eq!(
+                promote(&rule("!!str"), &[""], "PRODUCTION"),
+                Ok(Some(rule("PRODUCTION"))),
+                "{next}"
+            );
+        }
     }
 
     #[test]

@@ -1,3 +1,3 @@
 - **Status promotion keeps every comment around a status** ([#4325](https://github.com/opentidehq/opentide/issues/4325)). A status written on a line after its tag (`!!str`, then `'STAGING' # keep`) lost the comments after both; it is now replaced alone, and the tag stays.
-  - The comment on a block scalar's header (`|- # keep`) stays, and so does the block. A promotion target that needs quotes (`yes`) cannot go in such a block: the file is left as it is, with the `rule_not_promoted` warning.
+  - The comment on a block scalar's header (`|- # keep`) stays, and so does the block. A block that would not read as the target (a `|` or `>` one, whose text ends with a line break, or any when the target needs quotes, like `yes`) is left as it is, with the `rule_not_promoted` warning.
   - An anchor or an alias on a line after its tag was rewritten; it is now left as it is, with the same warning.
