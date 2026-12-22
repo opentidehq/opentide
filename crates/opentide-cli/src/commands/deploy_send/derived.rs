@@ -36,7 +36,7 @@ use super::Sender;
 pub(super) type Tip = std::sync::OnceLock<Result<Deployed, String>>;
 
 /// (platform, tenant) to the derived addresses production deploys there.
-pub(super) type Deployed = HashMap<(String, String), HashSet<String>>;
+pub(crate) type Deployed = HashMap<(String, String), HashSet<String>>;
 
 /// The platforms whose address a deploy derives.
 const DERIVED: [&str; 6] = [
@@ -243,7 +243,7 @@ fn address_of(
 /// A rule that cannot be routed: a status that maps to no strategy, or a
 /// modifier that does not apply to it. The caller cannot say what
 /// production deploys, so it fails closed.
-pub(super) fn production<'r>(
+pub(crate) fn production<'r>(
     compile: &opentide_compile::Context<'_>,
     rules: impl IntoIterator<Item = &'r Rule>,
     strategies: &[StatusStrategy],

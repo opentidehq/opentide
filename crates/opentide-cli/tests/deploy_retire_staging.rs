@@ -1,0 +1,578 @@
+//! `opentide deploy retire-staging` end to end (deployment-state, "Closed
+//! without merging"): a git workspace at its default-branch tip, inflight id
+//! records, and a stand-in GravityZone tenant for the platform that makes
+//! the ownership check.
+
+#![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+use std::path::Path;
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+use opentide_cli::commands::Report;
+use opentide_cli::commands::deploy_retire_staging::{Args, Context, report};
+use opentide_cli::commands::result::{ExitCode, Status};
+use opentide_cli::env::Env;
+use opentide_cli::json::Json;
+
+const UUID: &str = "00000000-0000-4000-8099-000000000201";
+const OTHER: &str = "00000000-0000-4000-8099-000000000202";
+const COPY: &str = "aaaaaaaaaaaaaaaaaaaaaaaa";
+
+fn git(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+/// A rule of one Bitdefender block at *status*.
+fn rule(uuid: &str, status: &str) -> String {
+    format!(
+        "name: Staged rule\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n  version: 1\n  \
+         created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: A \
+         rule.\nresponse:\n  alert_severity: High\nconfigurations:\n  bitdefender:\n    enabled: \
+         true\n    schema: platform::bitdefender::1.0\n    status: {status}\n    detection:\n      \
+         target: process\n      criteria:\n        - field: Process.Name\n          is: evil.exe\n"
+    )
+}
+
+/// A workspace whose Bitdefender tenant `lab` takes *strategies* at *url*,
+/// holding *rules* (uuid, status), committed, its `origin/main` at `HEAD`.
+fn workspace(strategies: &str, url: &str, rules: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let platforms = dir.path().join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&platforms).unwrap();
+    std::fs::write(
+        platforms.join("bitdefender.toml"),
+        format!(
+            "[platform]\nenabled = true\nname = \"Stand-in\"\n\n[[tenants]]\nname = \
+             \"lab\"\nstrategies = {strategies}\n[tenants.setup]\nssl = false\nurl = \
+             \"{url}/api\"\napi_key = \"$GRAVITYZONE_API_KEY\"\n"
+        ),
+    )
+    .unwrap();
+    let rules_dir = dir.path().join("objects/rules");
+    std::fs::create_dir_all(&rules_dir).unwrap();
+    for (uuid, status) in rules {
+        std::fs::write(rules_dir.join(format!("{uuid}.yaml")), rule(uuid, status)).unwrap();
+    }
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "tip"]);
+    git(
+        dir.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    dir
+}
+
+/// The record of *uuid*: its Bitdefender binding on `lab`, *id*, held by
+/// change 41 (`merged` as given), and *extra* top-level members.
+fn write_record(ws: &Path, uuid: &str, id: &str, merged: bool, extra: &str) -> std::path::PathBuf {
+    let merged = if merged { "\"merged\": true, " } else { "" };
+    let dir = ws.join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{uuid}.json"));
+    std::fs::write(
+        &path,
+        format!(
+            "{{\"changes\": {{\"bitdefender\": {{\"lab\": [{{{merged}\"number\": 41, \"platform\": \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+             \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, {extra}\"object_uuid\": \
+             \"{uuid}\", \"platforms\": {{\"bitdefender\": {{\"lab\": \"{id}\"}}}}, \"schema\": \
+             \"inflight.deployment::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    path
+}
+
+/// A stand-in GravityZone: its listing holds *held* (id, marker uuid), and
+/// it answers `deleteCustomRule` with *delete* (`None`: deleted). The
+/// methods it was called with.
+struct Tenant {
+    _rt: tokio::runtime::Runtime,
+    server: wiremock::MockServer,
+    calls: Arc<Mutex<Vec<String>>>,
+}
+
+fn tenant(held: &[(&str, &str)], delete: Option<serde_json::Value>) -> Tenant {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&calls);
+    let items: Vec<serde_json::Value> = held
+        .iter()
+        .map(|(id, uuid)| {
+            serde_json::json!({"id": id, "name": "Staged rule", "tags": [format!("opentide:{uuid}")]})
+        })
+        .collect();
+    let respond = move |request: &wiremock::Request| {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        let call = body["method"].as_str().unwrap_or_default().to_owned();
+        let id = body["id"].clone();
+        let answer = match call.as_str() {
+            "getCustomRulesList" => serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "result": {"items": items, "pagesCount": 1}
+            }),
+            "deleteCustomRule" => match &delete {
+                None => serde_json::json!({"jsonrpc": "2.0", "id": id, "result": true}),
+                Some(error) => serde_json::json!({"jsonrpc": "2.0", "id": id, "error": error}),
+            },
+            _ => serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}
+            }),
+        };
+        seen.lock().unwrap().push(call);
+        wiremock::ResponseTemplate::new(200).set_body_json(answer)
+    };
+    rt.block_on(
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v1.0/jsonrpc/incidents"))
+            .respond_with(respond)
+            .mount(&server),
+    );
+    Tenant {
+        _rt: rt,
+        server,
+        calls,
+    }
+}
+
+impl Tenant {
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+/// Runs the command in *ws* with *args* and *env* (the key set).
+fn retire(ws: &Path, args: &Args, env: &[(&str, &str)]) -> Report {
+    let mut pairs = vec![
+        ("GRAVITYZONE_API_KEY".to_owned(), "key".to_owned()),
+        ("OPENTIDE_DEFAULT_BRANCH".to_owned(), "main".to_owned()),
+    ];
+    pairs.extend(
+        env.iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+    );
+    let env = Env::from_pairs(pairs);
+    let registry = opentide_connectors::builtin();
+    report(
+        args,
+        &Context {
+            repo: Some(ws.to_str().unwrap()),
+            env: &env,
+            cwd: ws,
+            proxy: None,
+            interrupted: &|| false,
+            registry: &registry,
+        },
+    )
+}
+
+/// `--forge github --closed-unmerged 41`.
+fn closed_41() -> Args {
+    Args {
+        closed_unmerged: vec![41],
+        forge: Some("github".to_owned()),
+        change_states: None,
+    }
+}
+
+fn entries<'r>(report: &'r Report, key: &str) -> &'r [Json] {
+    match report.outcome.data.get(key) {
+        Some(Json::Array(entries)) => entries,
+        other => panic!("{key}: {other:?}"),
+    }
+}
+
+fn field<'j>(entry: &'j Json, key: &str) -> &'j str {
+    match entry {
+        Json::Object(members) => match members.get(key) {
+            Some(Json::Str(text)) => text,
+            other => panic!("{key}: {other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+fn code(report: &Report) -> &str {
+    report
+        .outcome
+        .failure
+        .as_ref()
+        .map_or("", |failure| failure.code.as_str())
+}
+
+/// A closed change's copy on a PREVIEW-only tenant carries the rule's
+/// marker: it is deleted, and the record, left holding nothing, removed.
+#[test]
+fn a_closed_changes_copy_is_deleted_and_its_record_removed() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(gz.calls(), ["getCustomRulesList", "deleteCustomRule"]);
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(retired.len(), 1);
+    assert_eq!(field(&retired[0], "outcome"), "deleted");
+    assert_eq!(field(&retired[0], "id"), COPY);
+    assert_eq!(field(&retired[0], "held"), "binding");
+    assert!(!record.exists());
+    assert_eq!(
+        entries(&report, "removed"),
+        [Json::str(format!(
+            ".opentide/inflight/deployment/{UUID}.json"
+        ))]
+    );
+}
+
+/// A delete the tenant refuses keeps the binding, its list the closed
+/// change, for the next run: `staging_retire_failed`, exit 1.
+#[test]
+fn a_refused_delete_keeps_the_binding_and_fails_the_run() {
+    let gz = tenant(
+        &[(COPY, UUID)],
+        Some(serde_json::json!({"code": -32602, "message": "Invalid params"})),
+    );
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.status, Status::Failed);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(code(&report), "staging_retire_failed");
+    let failed = entries(&report, "staging_retire_failed");
+    assert_eq!(failed.len(), 1);
+    assert_eq!(field(&failed[0], "outcome"), "failed");
+    let kept = std::fs::read_to_string(&record).unwrap();
+    assert!(kept.contains(COPY), "{kept}");
+    assert!(kept.contains("\"number\": 41"), "{kept}");
+}
+
+/// A copy without the rule's marker fails the check: it is left on the
+/// tenant, and the record forgets it.
+#[test]
+fn a_copy_without_the_marker_is_left_and_forgotten() {
+    let gz = tenant(&[(COPY, OTHER)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(gz.calls(), ["getCustomRulesList"]);
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(field(&retired[0], "outcome"), "left");
+    assert!(field(&retired[0], "reason").contains("marker"));
+    assert!(!record.exists());
+}
+
+/// A change that did not close keeps its binding: nothing is sent, and the
+/// record is not written.
+#[test]
+fn an_open_changes_binding_is_kept_and_nothing_is_sent() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let before = std::fs::read_to_string(&record).unwrap();
+    let report = retire(ws.path(), &Args::default(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(gz.calls().is_empty());
+    assert!(entries(&report, "staging_retired").is_empty());
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+    // Named by another forge, the number is another change.
+    let other_forge = Args {
+        forge: Some("gitlab".to_owned()),
+        ..closed_41()
+    };
+    let report = retire(ws.path(), &other_forge, &[]);
+    assert!(entries(&report, "staging_retired").is_empty(), "{report:?}");
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+}
+
+/// The forge's answers close a change as `--closed-unmerged` does; a change
+/// they report merged is never retired.
+#[test]
+fn a_change_the_forge_reports_closed_is_retired() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let states = ws.path().join("states.json");
+    std::fs::write(&states, "{\"github\": {\"41\": \"closed\"}}").unwrap();
+    let args = Args {
+        change_states: Some("states.json".to_owned()),
+        ..Args::default()
+    };
+    std::fs::write(&states, "{\"github\": {\"41\": \"merged\"}}").unwrap();
+    let before = std::fs::read_to_string(&record).unwrap();
+    let report = retire(ws.path(), &args, &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(gz.calls().is_empty());
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+    std::fs::write(&states, "{\"github\": {\"41\": \"closed\"}}").unwrap();
+    let report = retire(ws.path(), &args, &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(gz.calls(), ["getCustomRulesList", "deleteCustomRule"]);
+    assert!(!record.exists());
+}
+
+/// On a tenant that accepts RELEASE, a rule the tip deploys there is
+/// production's: left, and the binding removed, with nothing sent.
+#[test]
+fn a_rule_the_tip_deploys_on_a_release_tenant_is_left() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace(
+        "[\"PREVIEW\", \"RELEASE\"]",
+        &gz.server.uri(),
+        &[(UUID, "PRODUCTION")],
+    );
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "record"]);
+    git(
+        ws.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(gz.calls().is_empty());
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(field(&retired[0], "outcome"), "left");
+    assert_eq!(
+        field(&retired[0], "reason"),
+        "deployed by the default branch"
+    );
+    assert!(!record.exists());
+    // A rule the tip holds at a status RELEASE does not deploy is the
+    // staging copy's: deleted.
+    let ws = workspace(
+        "[\"PREVIEW\", \"RELEASE\"]",
+        &gz.server.uri(),
+        &[(UUID, "STAGING")],
+    );
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(gz.calls(), ["getCustomRulesList", "deleteCustomRule"]);
+    assert!(!record.exists());
+}
+
+/// An id another record binds is not this record's: left and forgotten,
+/// never deleted; the other record keeps it.
+#[test]
+fn an_id_another_record_binds_is_left() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let other = write_record(ws.path(), OTHER, COPY, true, "");
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert!(gz.calls().is_empty(), "{:?}", gz.calls());
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(retired.len(), 1, "{report:?}");
+    assert_eq!(field(&retired[0], "reason"), "bound elsewhere");
+    assert!(!record.exists());
+    assert!(other.exists());
+}
+
+/// Two records naming one copy: the first forgets it as the other's, and
+/// the second, no longer sharing it, deletes it. Neither leaves it to the
+/// other.
+#[test]
+fn a_copy_two_closed_records_name_is_deleted_once() {
+    let gz = tenant(&[(COPY, OTHER)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let first = write_record(ws.path(), UUID, COPY, false, "");
+    let second = write_record(ws.path(), OTHER, COPY, false, "");
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(gz.calls(), ["getCustomRulesList", "deleteCustomRule"]);
+    let outcomes: Vec<_> = entries(&report, "staging_retired")
+        .iter()
+        .map(|entry| (field(entry, "object_uuid"), field(entry, "outcome")))
+        .collect();
+    assert_eq!(outcomes, [(UUID, "left"), (OTHER, "deleted")]);
+    assert!(!first.exists() && !second.exists());
+}
+
+/// A platform whose connector cannot make the ownership check keeps its
+/// entry, opens no tenant (its key is not even set), and exits 0
+/// (deployment-state 1.27).
+#[test]
+fn a_platform_without_the_check_keeps_its_entry_and_opens_no_tenant() {
+    let gz = tenant(&[], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let dir = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&dir).unwrap();
+    let record = dir.join(format!("{UUID}.json"));
+    let text = format!(
+        "{{\"changes\": {{\"sentinel_one\": {{\"lab\": [{{\"number\": 41, \"platform\": \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+         \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \"{UUID}\", \
+         \"platforms\": {{\"sentinel_one\": {{\"lab\": \"1234\"}}}}, \"schema\": \
+         \"inflight.deployment::1.0\"}}\n"
+    );
+    std::fs::write(&record, &text).unwrap();
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(field(&retired[0], "outcome"), "left");
+    assert_eq!(
+        field(&retired[0], "reason"),
+        "ownership check not available"
+    );
+    // Kept as it was: the binding and its change, for a later run.
+    let kept = std::fs::read_to_string(&record).unwrap();
+    assert!(kept.contains("\"1234\""), "{kept}");
+    assert!(kept.contains("\"number\": 41"), "{kept}");
+}
+
+/// A checkout that is not the fetched default-branch tip is refused before
+/// any record is read: nothing is sent or written.
+#[test]
+fn a_checkout_off_the_default_branch_tip_is_refused() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "ahead of the tip"]);
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(code(&report), "staging_tip_unread");
+    assert!(gz.calls().is_empty());
+    assert!(record.exists());
+    // The tip `origin/HEAD` points to serves when no default branch is
+    // named; a missing one is refused the same way.
+    git(
+        ws.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    git(
+        ws.path(),
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    let report = retire(ws.path(), &closed_41(), &[("OPENTIDE_DEFAULT_BRANCH", "")]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(!record.exists());
+    let report = retire(
+        ws.path(),
+        &closed_41(),
+        &[("OPENTIDE_DEFAULT_BRANCH", "trunk")],
+    );
+    assert_eq!(code(&report), "staging_tip_unread");
+}
+
+/// `--closed-unmerged` outside CI names no forge without `--forge`: refused.
+#[test]
+fn a_change_without_a_forge_is_refused_outside_ci() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let args = Args {
+        forge: None,
+        ..closed_41()
+    };
+    let report = retire(ws.path(), &args, &[]);
+    assert_eq!(code(&report), "change_forge_unknown");
+    assert!(record.exists());
+    // In GitHub Actions the number is a GitHub pull request's.
+    let report = retire(ws.path(), &args, &[("GITHUB_ACTIONS", "true")]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(!record.exists());
+}
+
+/// A record that does not read is kept, fails the run, and makes every
+/// other record's ownership unknown: no copy is deleted on its strength.
+#[test]
+fn an_unreadable_record_fails_the_run_and_deletes_nothing() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let broken = ws
+        .path()
+        .join(format!(".opentide/inflight/deployment/{OTHER}.json"));
+    std::fs::write(&broken, "{not json").unwrap();
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert!(gz.calls().is_empty());
+    // The broken record, and the readable one, whose ownership answers are
+    // errors while another record's ids are unknown.
+    assert_eq!(entries(&report, "records_unread").len(), 2);
+    assert!(record.exists() && broken.exists());
+}
+
+/// A `displaced` id is deleted whatever any change's state, without the
+/// marker check (the shard it came from proved it this rule's); the
+/// record's binding, whose change is open, stays.
+#[test]
+fn a_displaced_id_is_deleted_without_the_marker_check() {
+    const FORMER: &str = "bbbbbbbbbbbbbbbbbbbbbbbb";
+    let gz = tenant(&[(COPY, UUID), (FORMER, OTHER)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(
+        ws.path(),
+        UUID,
+        COPY,
+        false,
+        &format!("\"displaced\": {{\"bitdefender\": {{\"lab\": [\"{FORMER}\"]}}}}, "),
+    );
+    let report = retire(ws.path(), &Args::default(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(
+        gz.calls().ends_with(&["deleteCustomRule".to_owned()]),
+        "{:?}",
+        gz.calls()
+    );
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(retired.len(), 1, "{report:?}");
+    assert_eq!(field(&retired[0], "id"), FORMER);
+    assert_eq!(field(&retired[0], "held"), "displaced");
+    assert_eq!(field(&retired[0], "outcome"), "deleted");
+    let kept = std::fs::read_to_string(&record).unwrap();
+    assert!(kept.contains(COPY) && !kept.contains(FORMER), "{kept}");
+}
+
+/// A pull request the GitHub event says merged did not close without
+/// merging: its copies may be production's before the fold reaches the
+/// tip, so the run is refused, and nothing is sent or written.
+#[test]
+fn a_pull_request_the_event_says_merged_is_refused() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let before = std::fs::read_to_string(&record).unwrap();
+    let events = tempfile::tempdir().unwrap();
+    let event = events.path().join("event.json");
+    let path = event.to_str().unwrap();
+    std::fs::write(
+        &event,
+        "{\"action\": \"closed\", \"pull_request\": {\"number\": 41, \"merged\": true}}",
+    )
+    .unwrap();
+    let ci = [("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_PATH", path)];
+    let report = retire(ws.path(), &closed_41(), &ci);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(code(&report), "change_merged");
+    assert!(gz.calls().is_empty());
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+    // Closed without merging, by the same event: retired.
+    std::fs::write(
+        &event,
+        "{\"action\": \"closed\", \"pull_request\": {\"number\": 41, \"merged\": false}}",
+    )
+    .unwrap();
+    let report = retire(ws.path(), &closed_41(), &ci);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(!record.exists());
+}

@@ -1,0 +1,884 @@
+//! Verus: out of scope (rule 4): a command's I/O, over the workspace's files, git and the network.
+//!
+//! `opentide deploy retire-staging` (deployment-state, "Closed without
+//! merging"): deletes the staging copies of changes that closed without
+//! merging, and every `displaced` and `duplicates` id, on the staging
+//! tenants, then writes each inflight id record as the deletes leave it.
+//! What to retire is [`retire::plan`]'s; this reads the facts it asks for,
+//! sends the deletes in its order and writes what [`retire::settle`] leaves.
+//!
+//! Every fact is read from the checkout, which must be the fetched
+//! default-branch tip ([`opentide_compile::git::head_is_default_tip`]),
+//! never a pull request's merge ref: its shards, inflight records, rules and
+//! configuration. A tenant is opened, and begun once ([`Deployer::begin`]),
+//! only when the plan deletes on it. A platform whose connector cannot make
+//! the ownership check ([`Deployer::retires_staged`]) is never opened: its
+//! entries are kept and logged as left (deployment-state 1.27).
+//!
+//! Records are planned one after another, in name order, against an index
+//! of every shard's and record's ids that each settled record updates: an id
+//! one record forgot is no longer counted as another's, so two records that
+//! name one id do not both leave it for the other.
+
+use std::cell::OnceCell;
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+
+use opentide_compile::Rule;
+use opentide_compile::config::Tenant as TenantTable;
+use opentide_compile::strategy::StatusStrategy;
+use opentide_connectors::connector::{Deployer, Retired, StagedDelete, TenantContext};
+use opentide_connectors::credentials::Mode as Resolve;
+use opentide_connectors::{Environment, HttpClient, Registry, Tenant};
+use opentide_schema::platforms::PlatformKey;
+use opentide_schema::vocab::Vocabularies;
+use opentide_workspace::OsFs;
+use opentide_workspace::Workspace;
+use opentide_workspace::state::fold::{ChangeStates, Merged};
+use opentide_workspace::state::inflight::{Change, DeploymentRecord, Forge, record_dir};
+use opentide_workspace::state::retire::{self, Action, Answer, Facts, Held, Left, Outcome};
+use opentide_workspace::state::shard::{Shard, recorded_uuids};
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+use super::result::{ExitCode, Status};
+use super::{Report, counted};
+use crate::env::Env;
+use crate::envelope::Failure;
+use crate::json::{Json, Object};
+
+/// The command's name in its `--json` document.
+pub const COMMAND: &str = "deploy retire-staging";
+
+/// The checkout is not the fetched default-branch tip: nothing is read or
+/// deleted.
+pub const TIP_UNREAD: &str = "staging_tip_unread";
+
+/// `--closed-unmerged` was given, and neither `--forge` nor the CI names the
+/// forge its numbers belong to.
+pub const FORGE_UNKNOWN: &str = "change_forge_unknown";
+
+/// `--closed-unmerged` named a pull request the CI's event says merged:
+/// nothing is read or deleted, since its copies may be production's before
+/// the fold reaches the tip.
+pub const CHANGE_MERGED: &str = "change_merged";
+
+/// A copy that could not be deleted (or a record that could not be read or
+/// written): its entry is kept for the next run.
+pub const RETIRE_FAILED: &str = "staging_retire_failed";
+
+/// A copy deleted, or left on its tenant, and its entry handled.
+pub const RETIRED: &str = "staging_retired";
+
+/// Why a copy is left when its platform cannot check it (deployment-state
+/// 1.27).
+const UNAVAILABLE: &str = "ownership check not available";
+
+/// The command's options.
+#[derive(Debug, Default)]
+pub struct Args {
+    /// `--closed-unmerged`: the numbers of changes that closed without
+    /// merging.
+    pub closed_unmerged: Vec<u64>,
+    /// `--forge`: the forge those numbers belong to, else the CI's.
+    pub forge: Option<String>,
+    /// `--change-states`: the forge's answers, as `opentide deploy` reads
+    /// them; only `closed` closes a change.
+    pub change_states: Option<String>,
+}
+
+/// What the command runs with.
+pub struct Context<'a> {
+    /// `--repo`.
+    pub repo: Option<&'a str>,
+    /// The process's environment.
+    pub env: &'a Env,
+    /// The working directory.
+    pub cwd: &'a Path,
+    /// `--proxy`.
+    pub proxy: Option<&'a str>,
+    /// Whether Ctrl-C was pressed: no delete is sent after it.
+    pub interrupted: &'a (dyn Fn() -> bool + Sync),
+    /// The platforms' connectors.
+    pub registry: &'a Registry,
+}
+
+/// One retirement's result, as the document and the log name it.
+struct Entry {
+    platform: String,
+    tenant: String,
+    id: String,
+    object_uuid: String,
+    held: Held,
+    changes: Vec<u64>,
+    /// `deleted`, `left` or `failed`.
+    outcome: &'static str,
+    /// Why it was left, or why it failed.
+    reason: Option<String>,
+}
+
+impl Entry {
+    /// What came of *retirement* of the rule *uuid*.
+    fn new(
+        retirement: &retire::Retirement,
+        uuid: &str,
+        outcome: Outcome,
+        reason: Option<String>,
+    ) -> Self {
+        Self {
+            platform: retirement.platform.clone(),
+            tenant: retirement.tenant.clone(),
+            id: retirement.id.clone(),
+            object_uuid: uuid.to_owned(),
+            held: retirement.held,
+            changes: retirement
+                .closed
+                .iter()
+                .map(|change| change.number)
+                .collect(),
+            outcome: match outcome {
+                Outcome::Deleted => "deleted",
+                Outcome::Left | Outcome::Unavailable => "left",
+                Outcome::Failed => "failed",
+            },
+            reason,
+        }
+    }
+
+    fn json(&self) -> Json {
+        let mut members = Object::from([
+            ("platform".to_owned(), Json::str(&self.platform)),
+            ("tenant".to_owned(), Json::str(&self.tenant)),
+            ("id".to_owned(), Json::str(&self.id)),
+            ("object_uuid".to_owned(), Json::str(&self.object_uuid)),
+            ("held".to_owned(), Json::str(held_name(self.held))),
+            (
+                "changes".to_owned(),
+                Json::Array(
+                    self.changes
+                        .iter()
+                        .map(|number| Json::Int(i64::try_from(*number).unwrap_or(i64::MAX)))
+                        .collect(),
+                ),
+            ),
+            ("outcome".to_owned(), Json::str(self.outcome)),
+        ]);
+        if let Some(reason) = &self.reason {
+            let key = if self.outcome == "failed" {
+                "message"
+            } else {
+                "reason"
+            };
+            members.insert(key.to_owned(), Json::str(reason));
+        }
+        Json::Object(members)
+    }
+
+    fn log(&self) {
+        let reason = self.reason.as_deref().unwrap_or_default();
+        if self.outcome == "failed" {
+            tracing::error!(
+                code = RETIRE_FAILED,
+                platform = self.platform,
+                tenant = self.tenant,
+                id = self.id,
+                object_uuid = self.object_uuid,
+                held = held_name(self.held),
+                cause = reason,
+                "{RETIRE_FAILED}"
+            );
+        } else {
+            tracing::info!(
+                platform = self.platform,
+                tenant = self.tenant,
+                id = self.id,
+                object_uuid = self.object_uuid,
+                held = held_name(self.held),
+                outcome = self.outcome,
+                reason,
+                "{RETIRED}"
+            );
+        }
+    }
+}
+
+/// A record that could not be read, planned or written: kept as it is.
+struct Unread {
+    path: String,
+    message: String,
+}
+
+/// What the run did.
+#[derive(Default)]
+struct Ran {
+    entries: Vec<Entry>,
+    unread: Vec<Unread>,
+    written: Vec<String>,
+    removed: Vec<String>,
+}
+
+fn held_name(held: Held) -> &'static str {
+    match held {
+        Held::Binding => "binding",
+        Held::Displaced => "displaced",
+        Held::Duplicate => "duplicates",
+        Held::Replaced => "replaced",
+    }
+}
+
+fn left_reason(left: Left) -> &'static str {
+    match left {
+        Left::OwnedElsewhere => "bound elsewhere",
+        Left::Production => "deployed by the default branch",
+    }
+}
+
+/// Runs the command.
+pub fn report(args: &Args, cx: &Context<'_>) -> Report {
+    match run(args, cx) {
+        Ok(ran) => ran.report(),
+        Err((code, message)) => refused(code, &message),
+    }
+}
+
+/// A run that stopped before it read any record: nothing was deleted.
+fn refused(code: &str, message: &str) -> Report {
+    let mut report = Report::completed(COMMAND, []);
+    report.outcome.status = Status::Failed;
+    message.clone_into(&mut report.outcome.message);
+    report.outcome.exit_code = ExitCode::Failure;
+    report.outcome.failure = Some(Failure::new(code, message.to_owned()));
+    report
+}
+
+impl Ran {
+    fn report(self) -> Report {
+        let list = |outcome: &str| {
+            Json::Array(
+                self.entries
+                    .iter()
+                    .filter(|entry| (entry.outcome == "failed") == (outcome == "failed"))
+                    .map(Entry::json)
+                    .collect(),
+            )
+        };
+        let paths = |paths: &[String]| Json::Array(paths.iter().map(Json::str).collect());
+        let mut report = Report::completed(
+            COMMAND,
+            [
+                (RETIRED.to_owned(), list("retired")),
+                (RETIRE_FAILED.to_owned(), list("failed")),
+                (
+                    "records_unread".to_owned(),
+                    Json::Array(
+                        self.unread
+                            .iter()
+                            .map(|unread| {
+                                Json::Object(Object::from([
+                                    ("path".to_owned(), Json::str(&unread.path)),
+                                    ("message".to_owned(), Json::str(&unread.message)),
+                                ]))
+                            })
+                            .collect(),
+                    ),
+                ),
+                ("written".to_owned(), paths(&self.written)),
+                ("removed".to_owned(), paths(&self.removed)),
+            ],
+        );
+        let count = |outcome: &str| self.entries.iter().filter(|e| e.outcome == outcome).count();
+        let (deleted, left, failed) = (count("deleted"), count("left"), count("failed"));
+        let int = |count: usize| Json::Int(i64::try_from(count).unwrap_or(i64::MAX));
+        report.outcome.summary = Object::from([
+            ("deleted".to_owned(), int(deleted)),
+            ("left".to_owned(), int(left)),
+            ("failed".to_owned(), int(failed)),
+            ("records_unread".to_owned(), int(self.unread.len())),
+        ]);
+        let message =
+            format!("Retired staging copies · {deleted} deleted, {left} left, {failed} failed");
+        if failed > 0 || !self.unread.is_empty() {
+            report.outcome.status = Status::Failed;
+            report.outcome.exit_code = ExitCode::Failure;
+            let why = if self.unread.is_empty() {
+                format!("{failed} staging copies could not be deleted; kept for the next run")
+            } else {
+                format!(
+                    "{} could not be read or written; kept as they are",
+                    counted(self.unread.len(), "record")
+                )
+            };
+            report.outcome.failure = Some(Failure::new(RETIRE_FAILED, why));
+        }
+        report.outcome.message = message;
+        report
+    }
+}
+
+/// The forge `--closed-unmerged` numbers belong to: `--forge`, else the
+/// CI's. In GitHub Actions, a number whose `closed` event says it merged is
+/// refused: the fold may not have reached the tip yet, and its copies are
+/// then production's.
+fn forge_of(args: &Args, env: &Env) -> Result<Option<Forge>, (&'static str, String)> {
+    let lookup = |name: &str| env.get(name).map(str::to_owned);
+    let forge = match &args.forge {
+        Some(name) => Some(Forge::parse(name).ok_or_else(|| {
+            (
+                FORGE_UNKNOWN,
+                format!("--forge {name}: not github, gitlab or azure"),
+            )
+        })?),
+        None => match opentide_compile::git::ci(&lookup) {
+            opentide_compile::git::Ci::GitHub => Some(Forge::GitHub),
+            opentide_compile::git::Ci::GitLab => Some(Forge::GitLab),
+            opentide_compile::git::Ci::Azure => Some(Forge::Azure),
+            opentide_compile::git::Ci::Local => None,
+        },
+    };
+    if forge.is_none() && !args.closed_unmerged.is_empty() {
+        return Err((
+            FORGE_UNKNOWN,
+            "--closed-unmerged needs --forge outside CI: the forge its numbers belong to"
+                .to_owned(),
+        ));
+    }
+    let merged = args.closed_unmerged.iter().find(|number| {
+        forge == Some(Forge::GitHub)
+            && opentide_compile::git::github_pull_request_merged(&lookup, **number)
+    });
+    if let Some(number) = merged {
+        return Err((
+            CHANGE_MERGED,
+            format!(
+                "pull request {number} merged, by its event: it did not close without merging, \
+                 and nothing is retired for it"
+            ),
+        ));
+    }
+    Ok(forge)
+}
+
+/// Whether *change* closed without merging: named with `--closed-unmerged`, or so
+/// reported by the forge (`--change-states`).
+fn closed(change: &Change, forge: Option<Forge>, numbers: &[u64], states: &ChangeStates) -> bool {
+    (forge == Some(change.forge) && numbers.contains(&change.number))
+        || states.ask(change) == Merged::Closed
+}
+
+/// Who binds an id: a shard, or a record, by its rule's UUID.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Owner {
+    Shard(String),
+    Record(String),
+}
+
+/// Every id each shard and record binds on each platform and tenant, or why
+/// one of them could not be read (every answer is then an error: an id is
+/// never read as nobody's).
+struct Owners {
+    ids: HashMap<(String, String, String), BTreeSet<Owner>>,
+    unread: Option<String>,
+}
+
+impl Owners {
+    fn add(&mut self, platform: &str, tenant: &str, id: &str, owner: &Owner) {
+        if id.is_empty() {
+            return;
+        }
+        self.ids
+            .entry((platform.to_owned(), tenant.to_owned(), id.to_owned()))
+            .or_default()
+            .insert(owner.clone());
+    }
+
+    fn add_shard(&mut self, shard: &Shard) {
+        let owner = Owner::Shard(shard.object_uuid.clone());
+        for (platform, tenants) in &shard.platforms {
+            for (tenant, id) in tenants {
+                self.add(platform, tenant, id, &owner);
+            }
+        }
+        // A shard's Sysdig binding, and the rule it replaces, which the
+        // production run retires.
+        for (tenant, binding) in &shard.sysdig {
+            for key in ["id", "replaces"] {
+                if let Some(id) = binding.get(key).and_then(Value::as_str) {
+                    self.add(
+                        opentide_workspace::state::sysdig::PLATFORM,
+                        tenant,
+                        id,
+                        &owner,
+                    );
+                }
+            }
+        }
+    }
+
+    fn add_record(&mut self, record: &DeploymentRecord) {
+        let owner = Owner::Record(record.object_uuid.clone());
+        for (platform, tenants) in &record.platforms {
+            for (tenant, id) in tenants {
+                self.add(platform, tenant, id, &owner);
+            }
+        }
+        for held in [&record.displaced, &record.duplicates] {
+            for (platform, tenants) in held {
+                for (tenant, list) in tenants {
+                    for binding in list {
+                        let id = binding
+                            .as_str()
+                            .or_else(|| binding.get("id").and_then(Value::as_str))
+                            .unwrap_or_default();
+                        self.add(platform, tenant, id, &owner);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The record of *uuid* now holds *record*: its ids are counted again.
+    fn replace_record(&mut self, uuid: &str, record: &DeploymentRecord) {
+        let owner = Owner::Record(uuid.to_owned());
+        for owners in self.ids.values_mut() {
+            owners.remove(&owner);
+        }
+        self.add_record(record);
+    }
+
+    /// Whether anything but the record of *uuid* binds the id.
+    fn elsewhere(&self, uuid: &str, platform: &str, tenant: &str, id: &str) -> Answer {
+        if let Some(why) = &self.unread {
+            return Err(why.clone());
+        }
+        let own = Owner::Record(uuid.to_owned());
+        Ok(self
+            .ids
+            .get(&(platform.to_owned(), tenant.to_owned(), id.to_owned()))
+            .is_some_and(|owners| owners.iter().any(|owner| *owner != own)))
+    }
+}
+
+/// The record files of the workspace at *root*, in name order.
+fn record_paths(root: &Path) -> Result<Vec<std::path::PathBuf>, String> {
+    let dir = record_dir(root);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("{} could not be read ({error})", dir.display())),
+    };
+    let mut paths: Vec<_> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+        })
+        .collect();
+    paths.sort();
+    Ok(paths)
+}
+
+/// The workspace's path for *path*, relative to *root*, with `/`.
+fn relative(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// The run: refused (a code and why) before any record is read, or what it
+/// did.
+fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
+    let forge = forge_of(args, cx.env)?;
+    let states = super::deploy_send::change_states(args.change_states.as_deref(), cx.cwd)
+        .map_err(|message| ("change_states_invalid", message))?;
+    let (_, options) = super::placement(cx.repo, cx.env, cx.cwd);
+    let workspace = super::open(options).map_err(|message| (super::COMMAND_FAILED, message))?;
+    let root = workspace.root().to_path_buf();
+    let lookup = |name: &str| cx.env.get(name).map(str::to_owned);
+    opentide_compile::git::head_is_default_tip(&root, &lookup).map_err(|why| {
+        (
+            TIP_UNREAD,
+            format!("The default-branch tip cannot be read: {why}"),
+        )
+    })?;
+    let owned = opentide_compile::Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .map_err(|error| {
+        (
+            opentide_schema::configuration::codes::SCHEMA_VALIDATION,
+            error.to_string(),
+        )
+    })?;
+    let paths = record_paths(&root).map_err(|message| (super::COMMAND_FAILED, message))?;
+    let (mut owners, records, unread) = read_all(&root, &paths);
+    let retiring = Retiring {
+        compile: owned.context(workspace.index()),
+        rules: rules_of(&workspace),
+        root: &root,
+        forge,
+        numbers: &args.closed_unmerged,
+        states: &states,
+        derived: OnceCell::new(),
+    };
+    let mut tenants = Tenants {
+        cx,
+        environment: Environment::from_pairs(cx.env.iter()),
+        cancel: CancellationToken::new(),
+        opened: HashMap::new(),
+    };
+    let mut ran = Ran {
+        unread,
+        ..Ran::default()
+    };
+    for record in records {
+        retiring.record(&record, &mut owners, &mut tenants, &mut ran);
+    }
+    Ok(ran)
+}
+
+/// Every shard's and record's ids, the records that could be read, and
+/// those that could not. A shard or record that cannot be read makes every
+/// ownership answer an error: its ids are unknown, and no other record's
+/// copy is deleted on the strength of it.
+fn read_all(
+    root: &Path,
+    paths: &[std::path::PathBuf],
+) -> (Owners, Vec<DeploymentRecord>, Vec<Unread>) {
+    let mut owners = Owners {
+        ids: HashMap::new(),
+        unread: None,
+    };
+    for uuid in recorded_uuids(&OsFs, root) {
+        match Shard::load(&OsFs, root, &uuid) {
+            Ok(shard) => owners.add_shard(&shard),
+            Err(error) => {
+                owners.unread.get_or_insert(error.to_string());
+            }
+        }
+    }
+    let mut records = Vec::new();
+    let mut unread = Vec::new();
+    for path in paths {
+        match DeploymentRecord::from_file(&OsFs, path, None) {
+            Ok(record) => {
+                owners.add_record(&record);
+                records.push(record);
+            }
+            Err(error) => {
+                owners.unread.get_or_insert(error.to_string());
+                unread.push(Unread {
+                    path: relative(root, path),
+                    message: error.to_string(),
+                });
+            }
+        }
+    }
+    (owners, records, unread)
+}
+
+/// What every record's plan is read against.
+struct Retiring<'r> {
+    compile: opentide_compile::Context<'r>,
+    rules: Vec<Rule>,
+    root: &'r Path,
+    forge: Option<Forge>,
+    numbers: &'r [u64],
+    states: &'r ChangeStates,
+    /// What the tip derives on each tenant, read once, when first asked.
+    derived: OnceCell<Result<super::deploy_send::Deployed, String>>,
+}
+
+impl Retiring<'_> {
+    /// Plans *record*, sends its deletes, and writes what they leave; an
+    /// error keeps the record as it is (`records_unread`).
+    fn record(
+        &self,
+        record: &DeploymentRecord,
+        owners: &mut Owners,
+        tenants: &mut Tenants<'_>,
+        ran: &mut Ran,
+    ) {
+        let uuid = record.object_uuid.as_str();
+        let path = relative(self.root, &record.path);
+        let planned = {
+            let is_closed = |change: &Change| closed(change, self.forge, self.numbers, self.states);
+            let release_tenant = |platform: &str, tenant: &str| -> Answer {
+                Ok(super::deploy_send::accepts_release(
+                    opentide_compile::plan::tenants(
+                        self.compile.config,
+                        &PlatformKey::new(platform),
+                    ),
+                    tenant,
+                ))
+            };
+            let deploys = |platform: &str, tenant: &str| {
+                tip_deploys(&self.compile, &self.rules, uuid, platform, tenant)
+            };
+            let derives = |platform: &str, tenant: &str, address: &str| {
+                self.derives(platform, tenant, address)
+            };
+            let elsewhere = |platform: &str, tenant: &str, id: &str| {
+                owners.elsewhere(uuid, platform, tenant, id)
+            };
+            let facts = Facts {
+                closed: &is_closed,
+                release_tenant: &release_tenant,
+                tip_deploys: &deploys,
+                tip_derives: &derives,
+                owned_elsewhere: &elsewhere,
+            };
+            Shard::load(&OsFs, self.root, uuid)
+                .and_then(|shard| retire::plan(record, &shard, &facts))
+        };
+        let plan = match planned {
+            Ok(plan) => plan,
+            Err(error) => {
+                ran.unread.push(Unread {
+                    path,
+                    message: error.to_string(),
+                });
+                return;
+            }
+        };
+        for (platform, tenant, change) in &plan.merged {
+            tracing::info!(
+                object_uuid = uuid,
+                platform,
+                tenant,
+                change = change.number,
+                "staging_change_merged"
+            );
+        }
+        let outcomes: Vec<Outcome> = plan
+            .retirements
+            .iter()
+            .map(|retirement| {
+                let (outcome, reason) = match retirement.action {
+                    Action::Leave(left) => (Outcome::Left, Some(left_reason(left).to_owned())),
+                    Action::Delete => tenants.delete(&self.compile, retirement, uuid),
+                };
+                let entry = Entry::new(retirement, uuid, outcome, reason);
+                entry.log();
+                ran.entries.push(entry);
+                outcome
+            })
+            .collect();
+        let written = retire::settle(&plan, &outcomes)
+            .map_err(|error| error.to_string())
+            .and_then(|mut settled| {
+                if settled != *record {
+                    let empty = settled.is_empty();
+                    settled
+                        .save(&OsFs)
+                        .map_err(|error| format!("could not be written ({error})"))?;
+                    if empty {
+                        ran.removed.push(path.clone());
+                    } else {
+                        ran.written.push(path.clone());
+                    }
+                }
+                Ok(settled)
+            });
+        match written {
+            Ok(settled) => owners.replace_record(uuid, &settled),
+            Err(message) => ran.unread.push(Unread { path, message }),
+        }
+    }
+
+    /// Whether the tip derives *address* on *tenant* of *platform*.
+    fn derives(&self, platform: &str, tenant: &str, address: &str) -> Answer {
+        let deployed = self.derived.get_or_init(|| {
+            super::deploy_send::derived_production(
+                &self.compile,
+                &self.rules,
+                &[StatusStrategy::Release],
+            )
+        });
+        match deployed {
+            Ok(deployed) => Ok(deployed
+                .get(&(platform.to_owned(), tenant.to_owned()))
+                .is_some_and(|addresses| addresses.contains(address))),
+            Err(why) => Err(why.clone()),
+        }
+    }
+}
+
+/// The rules of the workspace, as the run reads them.
+fn rules_of(workspace: &Workspace) -> Vec<Rule> {
+    workspace
+        .index()
+        .rules()
+        .filter_map(|object| {
+            let root = object.root()?;
+            Some(Rule::new(
+                root,
+                Some(object.path.to_string_lossy().into_owned()),
+            ))
+        })
+        .collect()
+}
+
+/// Whether the tip deploys the rule *uuid* on *tenant* of *platform*: it
+/// holds the rule with a block for the platform whose status maps to a
+/// strategy a `RELEASE` run routes to that tenant.
+///
+/// # Errors
+///
+/// The rule's status maps to no strategy: the caller cannot tell, and fails
+/// closed.
+fn tip_deploys(
+    compile: &opentide_compile::Context<'_>,
+    rules: &[Rule],
+    uuid: &str,
+    platform: &str,
+    tenant: &str,
+) -> Answer {
+    for rule in rules.iter().filter(|rule| rule.uuid == uuid) {
+        let Some(block) = rule.block(platform) else {
+            continue;
+        };
+        let status = opentide_compile::deploy::status(block).unwrap_or_default();
+        let strategy = compile
+            .statuses
+            .strategy(&status)
+            .map_err(|_| format!("the {platform} status {status:?} maps to no strategy"))?;
+        let tables = opentide_compile::plan::tenants(compile.config, &PlatformKey::new(platform));
+        let routed: Vec<_> = tables
+            .iter()
+            .map(opentide_compile::plan::Tenant::from_config)
+            .collect();
+        let reached = opentide_compile::plan::rule_tenants(
+            &routed,
+            block,
+            strategy,
+            &[StatusStrategy::Release],
+            false,
+        );
+        if reached.iter().any(|reached| reached.name == tenant) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The tenants the run opened, each begun once, or why it could not be.
+struct Tenants<'a> {
+    cx: &'a Context<'a>,
+    environment: Environment,
+    cancel: CancellationToken,
+    opened: HashMap<(String, String), Result<(Tenant, HttpClient), String>>,
+}
+
+impl Tenants<'_> {
+    /// Deletes *retirement*'s copy of the rule *uuid*, after the platform's
+    /// own checks: what came of it, and why it was left or failed.
+    fn delete(
+        &mut self,
+        compile: &opentide_compile::Context<'_>,
+        retirement: &retire::Retirement,
+        uuid: &str,
+    ) -> (Outcome, Option<String>) {
+        let platform = retirement.platform.as_str();
+        let Some(deployer) = self
+            .cx
+            .registry
+            .get(platform)
+            .and_then(opentide_connectors::Platform::deployer)
+            .filter(|deployer| deployer.retires_staged())
+        else {
+            return (Outcome::Unavailable, Some(UNAVAILABLE.to_owned()));
+        };
+        if (self.cx.interrupted)() {
+            return (Outcome::Failed, Some("interrupted".to_owned()));
+        }
+        let key = (platform.to_owned(), retirement.tenant.clone());
+        if !self.opened.contains_key(&key) {
+            let opened = self.open(compile, deployer, platform, &retirement.tenant);
+            self.opened.insert(key.clone(), opened);
+        }
+        let (tenant, http) = match self.opened.get(&key) {
+            Some(Ok(opened)) => opened,
+            Some(Err(why)) => return (Outcome::Failed, Some(why.clone())),
+            None => return (Outcome::Failed, Some("not opened".to_owned())),
+        };
+        let request = if retirement.marker_required {
+            StagedDelete::new(&retirement.id, uuid)
+        } else {
+            StagedDelete::displaced(&retirement.id, uuid)
+        };
+        let cx = TenantContext {
+            tenant,
+            http,
+            cancel: &self.cancel,
+        };
+        match opentide_connectors::runtime::block_on(deployer.retire_staged(cx, &request)) {
+            Ok(Ok(Retired::Deleted | Retired::Gone)) => (Outcome::Deleted, None),
+            Ok(Ok(Retired::Left(reason))) => (Outcome::Left, Some(reason)),
+            Ok(Ok(Retired::Unavailable)) => (Outcome::Unavailable, Some(UNAVAILABLE.to_owned())),
+            Ok(Ok(_)) => (
+                Outcome::Failed,
+                Some("an answer this opentide cannot read".to_owned()),
+            ),
+            Ok(Err(error)) => {
+                let message = error.to_string();
+                if error.scope == opentide_connectors::connector::DeployScope::Tenant {
+                    // The tenant's failure: its other copies fail the same way.
+                    if let Some(opened) = self
+                        .opened
+                        .get_mut(&(platform.to_owned(), retirement.tenant.clone()))
+                    {
+                        *opened = Err(message.clone());
+                    }
+                }
+                (Outcome::Failed, Some(message))
+            }
+            Err(error) => (Outcome::Failed, Some(error.to_string())),
+        }
+    }
+
+    /// Opens *tenant* of *platform* and begins it.
+    fn open(
+        &self,
+        compile: &opentide_compile::Context<'_>,
+        deployer: &dyn Deployer,
+        platform: &str,
+        tenant: &str,
+    ) -> Result<(Tenant, HttpClient), String> {
+        let tables: &[TenantTable] =
+            opentide_compile::plan::tenants(compile.config, &PlatformKey::new(platform));
+        let table = tables
+            .iter()
+            .find(|table| table.name == tenant)
+            .ok_or_else(|| format!("the {platform} tenant {tenant} is not configured"))?;
+        let mode = if crate::plugins::is_plugin(platform) {
+            Resolve::Required
+        } else {
+            Resolve::Counting
+        };
+        let setup = table.setup.as_object().cloned().unwrap_or_default();
+        let (opened, http) = opentide_connectors::deploy_connection(
+            platform,
+            tenant,
+            &setup,
+            &self.environment,
+            mode,
+            self.cx.proxy,
+        )
+        .map_err(|error| error.to_string())?;
+        let cx = TenantContext {
+            tenant: &opened,
+            http: &http,
+            cancel: &self.cancel,
+        };
+        opentide_connectors::runtime::block_on(deployer.begin(cx))
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())?;
+        Ok((opened, http))
+    }
+}

@@ -1455,6 +1455,14 @@ pub trait Deployer: Send + Sync {
         let _ = (cx, request);
         Box::pin(async { Ok(Retired::Unavailable) })
     }
+
+    /// Whether [`Deployer::retire_staged`] makes the ownership check on this
+    /// platform: `false` by default, when it only answers
+    /// [`Retired::Unavailable`]. `opentide deploy retire-staging` connects to
+    /// no tenant of a platform that cannot, and keeps its entries.
+    fn retires_staged(&self) -> bool {
+        false
+    }
 }
 
 /// A pull request's staging copy that `opentide deploy retire-staging`

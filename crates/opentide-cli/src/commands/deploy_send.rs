@@ -77,6 +77,7 @@ mod sysdig;
 mod tenant;
 mod verify;
 
+pub(crate) use derived::{Deployed, production as derived_production};
 use ending::{Ran, ending, stopped_by};
 pub(crate) use fold::change_states;
 use log::{DeployLog, LogPlan, RuleResult, bounded, counts_text, outcome_message, run_summary};
@@ -87,6 +88,7 @@ use raised::{
 };
 use reading::{promote, promotion_warnings, scope, strategies};
 use render::At;
+pub(crate) use retire::accepts_release;
 pub(crate) use routing::dry_run_deprecated_note;
 use routing::{deployment, plan_payload, retirements, select, targets, tenant_count, tenantless};
 use sending::{header, log_unrouted, send_all, sender};

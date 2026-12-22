@@ -1783,6 +1783,60 @@ pub fn request_target_branch(env: Env<'_>) -> Option<String> {
     }
 }
 
+/// Whether the checkout of *workspace* is the fetched default-branch tip:
+/// `HEAD` is the commit `refs/remotes/origin/<branch>` names, the branch
+/// [`default_branch`] gives (`OPENTIDE_DEFAULT_BRANCH`, or the CI's), else
+/// the one `refs/remotes/origin/HEAD` points to. `opentide deploy
+/// retire-staging` reads its facts from the checkout, which must therefore
+/// be that tip, never a pull request's merge ref (deployment-state, "Closed
+/// without merging").
+///
+/// # Errors
+///
+/// Why it is not, in the reader's words: no checkout, no default branch
+/// named or fetched, or `HEAD` another commit.
+pub fn head_is_default_tip(workspace: &Path, env: Env<'_>) -> Result<(), String> {
+    let os = os_env(env);
+    let repo = open_with(workspace, &os).map_err(|error| match error {
+        GitError::MissingCheckout(_) => {
+            format!("no git checkout was found from {}", workspace.display())
+        }
+        other => other.message(),
+    })?;
+    let tip_name = default_branch(ci(env), env).map_or_else(
+        || "refs/remotes/origin/HEAD".to_owned(),
+        |branch| format!("refs/remotes/origin/{branch}"),
+    );
+    let tip = commit_id(&repo, &tip_name).ok_or_else(|| {
+        format!(
+            "{tip_name} is not in the checkout (fetch the default branch, or name it with \
+             {DEFAULT_BRANCH_ENV})"
+        )
+    })?;
+    let head = commit_id(&repo, "HEAD").ok_or_else(|| "HEAD names no commit".to_owned())?;
+    if head == tip {
+        Ok(())
+    } else {
+        Err(format!(
+            "HEAD is {head}, not the default-branch tip {tip_name} ({tip}): check out the \
+             default branch"
+        ))
+    }
+}
+
+/// Whether the GitHub Actions event (`GITHUB_EVENT_PATH`) is the pull
+/// request *number* and says it merged (`pull_request.merged`): the
+/// `closed` event of a merged pull request. `false` for any other event, or
+/// one that cannot be read.
+pub fn github_pull_request_merged(env: Env<'_>, number: u64) -> bool {
+    event(env)
+        .and_then(|event| event.get("pull_request").cloned())
+        .is_some_and(|pull| {
+            pull.get("number").and_then(serde_json::Value::as_u64) == Some(number)
+                && pull.get("merged").and_then(serde_json::Value::as_bool) == Some(true)
+        })
+}
+
 /// Every regular file under *folder* (relative to `workspace`, as `/`) at
 /// the tip of the branch the pull or merge request targets,
 /// `refs/remotes/origin/<branch>` ([`request_target_branch`]): what
