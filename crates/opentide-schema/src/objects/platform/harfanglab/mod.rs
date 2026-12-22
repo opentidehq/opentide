@@ -9,6 +9,7 @@
 //! | a decomposed YARA rule is complete (after) | `decomposed_form`, the model's `after` |
 //! | the YARA rule name deploy derives from the rule's `name` (after) | [`rule_name`], the rule model's `after` |
 //! | a Sigma log source sets `category`, `service`, or both, and no empty `service` (after) | [`logsource_problem`], the log source model's `after` |
+//! | the Sigma rule name deploy sends is at most [`MAX_SIGMA_NAME`] characters (after) | [`sigma_name`], the rule model's `after` |
 //!
 //! A `sigma` block's `condition`, modifiers, fields and log source are not checked here: the
 //! language server and `validate`'s `queries` check assemble the block into the Sigma document
@@ -320,6 +321,38 @@ pub fn rule_name(name: &str, block: Option<&HarfangLabConfig>) -> Option<String>
         yara::codes::RULE_NAME,
         crate::vocab::quote(name)
     ))
+}
+
+/// The longest Sigma rule name a HarfangLab tenant stores, in characters: a longer `name` is
+/// answered with an HTTP 500 page, not a validation error (HarfangLab 6.3.25, #4219).
+pub const MAX_SIGMA_NAME: usize = 100;
+
+/// The code of a Sigma rule name over [`MAX_SIGMA_NAME`] characters.
+pub const SIGMA_NAME: &str = "harfanglab_sigma_name";
+
+/// A HarfangLab Sigma rule is sent under the Tide rule `name` (the `SigmaRule` `name` and the
+/// document's `title`), and the tenant refuses one over [`MAX_SIGMA_NAME`] characters, counted
+/// as Unicode scalar values. `None` when the rule has no HarfangLab Sigma block or its name fits.
+#[must_use]
+pub fn sigma_name(name: &str, block: Option<&HarfangLabConfig>) -> Option<String> {
+    block?.sigma.as_ref()?;
+    let length = name.chars().count();
+    if length <= MAX_SIGMA_NAME {
+        return None;
+    }
+    Some(format!(
+        "DetectionRule validation failed with code(s): {SIGMA_NAME} (rule {}: HarfangLab takes a \
+         Sigma rule name of at most {MAX_SIGMA_NAME} characters, and this one has {length}; \
+         shorten the rule's name)",
+        crate::vocab::quote(name)
+    ))
+}
+
+/// The rule-level HarfangLab finding of a rule named `name`: [`rule_name`] for the decomposed
+/// YARA form, then [`sigma_name`]. `None` when neither applies.
+#[must_use]
+pub fn rule_problem(name: &str, block: Option<&HarfangLabConfig>) -> Option<String> {
+    rule_name(name, block).or_else(|| sigma_name(name, block))
 }
 
 /// A block that blocks or quarantines without a stable rule.

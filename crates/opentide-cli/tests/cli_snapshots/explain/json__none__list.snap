@@ -1445,8 +1445,8 @@ exit: 0
       "meaning": "A HarfangLab block sets both sigma and yara; a block is one kind."
     },
     {
-      "code": "harfanglab_sigma_empty",
-      "meaning": "A HarfangLab Sigma block's logsource.service is the empty string, which names no event log."
+      "code": "harfanglab_sigma_name",
+      "meaning": "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores."
     },
     {
       "code": "harfanglab_write_unconfirmed",
