@@ -1,8 +1,8 @@
 # bitdefender_rule_missing
 
-A rule to disable is gone from GravityZone, so its recorded id was removed.
+The recorded GravityZone rule a disable was sent to is gone, so its id was removed.
 
-Severity: warning. Reported by `opentide deploy` under `DISABLEMENT` on a `bitdefender` block (bitdefender-1.0). `updateCustomRule` answered `-32002`. Nothing exists to disable, so deploy creates nothing and forgets the binding.
+Severity: warning. Raised under `DISABLEMENT` when `updateCustomRule` answers `-32002` (bitdefender-1.0, Errors): nothing exists to disable, so deploy creates nothing and forgets the binding. `opentide deploy` then looks the rule up by its opentide marker (`opentide:<uuid>`), leaving out the recorded id and ids bound to other rules: it disables the one rule that carries it (`bitdefender_rule_adopted`) and records its id, or, when none does, skips the rule with `external_id_missing`.
 
 ## Example
 
@@ -12,4 +12,4 @@ bitdefender_rule_missing: the recorded rule no longer exists on the tenant; its 
 
 ## How to fix
 
-Commit the updated deployment state.
+Nothing to do: commit `.opentide/states/deployment/`. Delete rules through a `DELETION` status, not in the console.

@@ -273,10 +273,13 @@ fn field(ctx: &Ctx, ls: &Logsource, entry: &ast::MappingEntry, sink: &mut Sink) 
                 ctx.spec.suggest_modifier(written).map(|m| m.name.as_str()),
             );
         } else if ctx.dialect == Dialect::HarfangLab && !ctx.catalog.accepts_modifier(name) {
-            sink.warning(
+            // A HarfangLab tenant refuses a rule with a modifier outside its list (#4196).
+            sink.error(
                 codes::SIGMA_MODIFIER_UNSUPPORTED,
                 *span,
-                format!("HarfangLab's Sigma engine does not list the modifier `{written}`"),
+                format!(
+                    "HarfangLab's Sigma engine does not accept the modifier `{written}`: the tenant refuses the rule"
+                ),
             );
         }
     }
@@ -310,6 +313,12 @@ fn unknown_field(ctx: &Ctx, ls: &Logsource, key: &FieldKey, sink: &mut Sink) {
         return;
     };
     if fields.contains(name) {
+        return;
+    }
+    // A Windows event log member, under every pair (harfanglab-1.0 1.12, "Event data fields").
+    if ctx.dialect == Dialect::HarfangLab
+        && (name.starts_with("event_data.") || name.starts_with("user_data."))
+    {
         return;
     }
     let severity = match ctx.dialect {
@@ -643,8 +652,9 @@ fn has_lazy_quantifier(pattern: &str) -> bool {
         }
         match b {
             b'\\' => escaped = true,
-            b'[' if !in_class => in_class = true,
-            b']' if in_class => in_class = false,
+            // A `[` in a class or a `]` outside one leaves `in_class` as it is.
+            b'[' => in_class = true,
+            b']' => in_class = false,
             b'?' if !in_class && matches!(previous, b'*' | b'+' | b'?' | b'}') => return true,
             _ => {}
         }
