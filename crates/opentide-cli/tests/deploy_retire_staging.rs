@@ -783,3 +783,100 @@ fn a_tenant_failure_fails_its_other_deletes_unsent() {
     );
     assert!(first.exists() && second.exists());
 }
+
+/// Datadog makes the ownership check (datadog-1.0, Retiring a closed pull
+/// request): a closed change's two copies are read by id; the one whose tags
+/// hold its rule's marker is deleted, the one that holds another rule's is
+/// left and never sent a `DELETE`, and both records, left holding nothing,
+/// removed.
+#[test]
+fn datadog_deletes_a_marked_copy_and_leaves_an_unmarked_one() {
+    use wiremock::matchers::{method, path};
+    const MARKED: &str = "q7x-2mf-k9d";
+    const UNMARKED: &str = "k2p-8vn-4cx";
+    const RULES: &str = "/api/v2/security_monitoring/rules";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        // Both copies carry UUID's marker: OTHER's copy is not OTHER's.
+        for id in [MARKED, UNMARKED] {
+            wiremock::Mock::given(method("GET"))
+                .and(path(format!("{RULES}/{id}")))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({
+                        "id": id, "name": "Staged rule", "isDefault": false,
+                        "tags": [format!("opentide_uuid:{UUID}")],
+                    }),
+                ))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        wiremock::Mock::given(method("DELETE"))
+            .and(path(format!("{RULES}/{MARKED}")))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("DELETE"))
+            .and(path(format!("{RULES}/{UNMARKED}")))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(0)
+            .mount(&server)
+            .await;
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path();
+    let platforms = ws.join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&platforms).unwrap();
+    std::fs::write(
+        platforms.join("datadog.toml"),
+        format!(
+            "[platform]\nenabled = true\nname = \"Stand-in\"\n\n[[tenants]]\nname = \
+             \"lab\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nsite = \
+             \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \"$DD_APP_KEY\"\napi_url = \
+             \"{}/\"\n",
+            server.uri()
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(ws.join("objects/rules")).unwrap();
+    git(ws, &["init", "-q", "-b", "main"]);
+    commit_tip(ws);
+    let records = ws.join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&records).unwrap();
+    for (uuid, id) in [(UUID, MARKED), (OTHER, UNMARKED)] {
+        std::fs::write(
+            records.join(format!("{uuid}.json")),
+            format!(
+                "{{\"changes\": {{\"datadog\": {{\"lab\": [{{\"number\": 41, \"platform\": \
+                 \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+                 \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
+                 \"{uuid}\", \"platforms\": {{\"datadog\": {{\"lab\": \"{id}\"}}}}, \"schema\": \
+                 \"inflight.deployment::1.0\"}}\n"
+            ),
+        )
+        .unwrap();
+    }
+    let report = retire(
+        ws,
+        &closed_41(),
+        &[("DD_API_KEY", "api"), ("DD_APP_KEY", "app")],
+    );
+    rt.block_on(server.verify());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    let mut retired: Vec<(&str, &str)> = entries(&report, "staging_retired")
+        .iter()
+        .map(|entry| (field(entry, "id"), field(entry, "outcome")))
+        .collect();
+    retired.sort_unstable();
+    assert_eq!(retired, [(UNMARKED, "left"), (MARKED, "deleted")]);
+    let left = entries(&report, "staging_retired")
+        .iter()
+        .find(|entry| field(entry, "id") == UNMARKED)
+        .unwrap();
+    assert!(field(left, "reason").contains("marker"), "{left:?}");
+    for uuid in [UUID, OTHER] {
+        assert!(!records.join(format!("{uuid}.json")).exists(), "{uuid}");
+    }
+}

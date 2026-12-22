@@ -2791,6 +2791,10 @@ impl Deployer for Datadog {
     ) -> BoxFuture<'a, Result<Retired, DeployError>> {
         Box::pin(self.retire(cx, request))
     }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
 }
 
 /// A staging delete's failure on rule *id*: the rule's, or, for a refused
