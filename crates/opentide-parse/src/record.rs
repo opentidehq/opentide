@@ -356,12 +356,15 @@ impl Recorder {
         } else {
             top.peak
         };
-        if b as usize >= budget
-            || b as usize >= START_CAP
-            || m > START_CAP
-            || self.events.len() >= NONE as usize
-        {
+        if b as usize >= budget || b as usize >= START_CAP || self.events.len() >= NONE as usize {
             return Precede::Full;
+        }
+        proof! {
+            // No frame past `START_CAP` to check for: the top frame's peak, and its last node's,
+            // is at least its depth, and `b` is one of them.
+            reveal(peaks_ok);
+            assert(m - 1 <= self.frames@[m - 1].peak);
+            assert(self.frames@[m - 1].last != NONE ==> m <= self.frames@[m - 1].last_peak);
         }
         let n = self.events.len();
         proof_decl! { let ghost a = self.eff@[c as int]; }
