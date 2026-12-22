@@ -357,7 +357,7 @@ paths = ["crates/testdata/conformance/sigma/invalid/sigma_comparison_decimal.har
 [[sigma]]
 id = "sigma-harfanglab-misused-version"
 check = "pysigma_stricter"
-reason = "A value beside HarfangLab's `version` and a comparison that is not a version (`latest`) is a warning under the harfanglab dialect (sigma_modifier_combination, #4303) until HarfangLab documents what its tenant refuses; pySigma, which has no `version` modifier, refuses the rule (SigmaModifierError). Under the standard dialect both refuse it."
+reason = "A value beside HarfangLab's `version` and a comparison that is not a quoted version (an unquoted `3.10`, which YAML reads as `3.1`) is a warning under the harfanglab dialect (sigma_modifier_combination, #4303) until HarfangLab documents what its tenant refuses; pySigma, which has no `version` modifier, refuses the rule (SigmaModifierError). Under the standard dialect both refuse it."
 paths = ["crates/testdata/conformance/sigma/invalid/sigma_modifier_combination.harfanglab.warning.sigma"]
 
 [[sigma]]

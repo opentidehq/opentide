@@ -1,8 +1,8 @@
-title: A value under version that is not a version
+title: An unquoted version, which YAML reads as a number
 logsource:
     category: process_creation
     product: windows
 detection:
     selection:
-        AgentVersion|gte|version: latest
+        AgentVersion|gte|version: 3.10
     condition: selection
