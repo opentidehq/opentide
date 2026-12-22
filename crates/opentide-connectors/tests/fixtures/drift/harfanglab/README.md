@@ -55,7 +55,7 @@ Variants: `settings`. In `settings` the platform block sets its own `maturity` a
 
 ## Added by the spec
 
-Two cases were written in the specification first, for [RFC 0043](../../../rfcs/0043-harfanglab-rule-block-corrections.md) (harfanglab-1.0 1.14), and are both in opentide's copy ([opentide#4215](https://github.com/opentidehq/opentide/issues/4215)):
+Two cases are written here first, for [RFC 0043](../../../rfcs/0043-harfanglab-rule-block-corrections.md) (harfanglab-1.0 1.14), and are not yet in opentide's copy ([opentide#4215](https://github.com/opentidehq/opentide/issues/4215)):
 
-- `sigma_hl_status_promoted_to_stable`: the body sends `hl_status: testing` and the tenant holds `stable`, the promotion HarfangLab makes by itself; `in_sync` (`harfanglab::promoted`, [#4215](https://github.com/opentidehq/opentide/issues/4215)).
+- `sigma_hl_status_promoted_to_stable`: the body sends `hl_status: testing` and the tenant holds `stable`, the promotion HarfangLab makes by itself; `in_sync`. **Not copied into opentide yet**: the promotion is not implemented, and [#4215](https://github.com/opentidehq/opentide/issues/4215) adds this case with it.
 - `sigma_hl_status_demoted_to_testing` (`compiled/sigma-stable.json`, the same body with `hl_status: stable`): the tenant holds `testing`; `drifted` on `hl_status`.
