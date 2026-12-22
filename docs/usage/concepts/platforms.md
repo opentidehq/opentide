@@ -67,6 +67,8 @@ A `sigma` block is Sigma, checked by the Sigma engine under its `harfanglab` dia
 
 A `sigma` block's `logsource` sets `product` and a `category`, a `service`, or both ([harfanglab-1.0](https://github.com/opentidehq/specifications/blob/main/specs/platforms/harfanglab-1.0.md) 1.14). `service` names a Windows event log channel (`security`, `system`, `powershell`, `windefend` are the ones the `harfanglab` dialect knows; another is the warning `sigma_unknown_logsource`). A block with neither is a schema error, and an empty `service` is `harfanglab_sigma_empty`: it names no event log. A key left empty or set to `null` is unset, as one left out is. Deploy writes `category`, `product`, then `service`, each only when it is set, and the language server assembles the same document.
 
+A rule whose block changes kind keeps its uuid, and HarfangLab keeps the old rule beside the new one. After writing a YARA file, `opentide deploy` reads the Sigma rule of the same uuid once: one in the tenant's Sigma source is the warning [`harfanglab_rule_leftover`](../../cli/diagnostics.md#harfanglab_rule_leftover), which `opentide drift` also notes on the rule's finding. opentide never deletes it: remove it in the console if the YARA file replaces it. A YARA file that a change from `yara` to `sigma` leaves is not looked for yet.
+
 ### CrowdStrike: the offline CQL checks
 
 `opentide validate`, `validate query --platform crowdstrike`, `lint`, [`opentide lsp`](../../cli/lsp.md) and MCP `validate_query` parse `configurations.crowdstrike.query`, a hunt's query with `system: crowdstrike`, and a `.cql` file, following CrowdStrike's published grammar and function reference:
