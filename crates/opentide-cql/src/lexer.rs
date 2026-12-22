@@ -1481,9 +1481,11 @@ fn regex_body_end(s: &str, i: usize, memo: &mut Memo) -> Option<usize> {
             if j + 1 < len {
                 proof_with! { Tracked(reads) }
                 add_reads(1);
-            }
-            if j + 1 < len && bytes[j + 1] != b'\r' && bytes[j + 1] != b'\n' {
-                j += 2;
+                if bytes[j + 1] != b'\r' && bytes[j + 1] != b'\n' {
+                    j += 2;
+                } else {
+                    stopped = true;
+                }
             } else {
                 stopped = true;
             }
@@ -1730,12 +1732,10 @@ fn byte_at(s: &str, i: usize) -> u8 {
         ),
 )]
 fn index_tail(s: &str, from: usize) -> usize {
-    let len = text_len(s);
     let mut i = from;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            len == s.spec_bytes().len(),
-            from <= i <= len,
+            from <= i <= s.spec_bytes().len(),
             is_char_boundary(s.spec_bytes(), i as int),
             tail(s.spec_bytes(), i as int) == tail(s.spec_bytes(), from as int),
         invariant_except_break
@@ -1746,9 +1746,10 @@ fn index_tail(s: &str, from: usize) -> usize {
                 s.spec_bytes(),
                 i as int,
             ),
-        decreases len - i,
+        decreases s.spec_bytes().len() - i,
     ))]
-    while i < len {
+    loop {
+        // 0 at the end of the source, which is no `[`.
         proof_with! { Tracked(reads) }
         let call_1 = byte_at(s, i);
         if call_1 != b'[' {
@@ -5384,5 +5385,21 @@ mod tests {
         let texts: Vec<_> = tokens.iter().map(|(_, t)| *t).collect();
         assert_eq!(texts, ["a", "=", "b", "|", "count", "(", "x", ")"]);
         assert_eq!(tokens[4].0, K::FUNCTION_NAME_TOKEN);
+    }
+
+    /// Only `and`, `or` and `not` before a `(` are no function's name: a word
+    /// that shares some of their letters is one.
+    #[test]
+    fn only_the_keywords_before_a_parenthesis_are_no_function() {
+        for name in [
+            "now", "nit", "cot", "cut", "ant", "add", "end", "any", "on", "ar", "nots",
+        ] {
+            let call = format!("{name}(x)");
+            assert_eq!(kinds(&call)[0], (K::FUNCTION_NAME_TOKEN, name), "{call}");
+        }
+        for keyword in ["and", "or", "not"] {
+            let group = format!("{keyword}(x)");
+            assert_ne!(kinds(&group)[0].0, K::FUNCTION_NAME_TOKEN, "{group}");
+        }
     }
 }

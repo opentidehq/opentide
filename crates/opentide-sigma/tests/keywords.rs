@@ -28,6 +28,7 @@ detection:
 ",
     "title: t\ndetection:\n  condition: a | count() < 5\n",
     "title: t\ndetection:\n  condition: a | count() <= 5\n",
+    "title: t\ndetection:\n  condition: a AND b OR c\n",
     "title: t\ndetection:\n  condition: a | count() > 5\n",
     "title: t\ndetection:\n  condition: a | count() >= 5\n",
 ];

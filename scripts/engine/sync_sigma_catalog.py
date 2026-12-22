@@ -13,6 +13,10 @@ Reads three checkouts:
   Deployment/HarfangLab.yaml``, HarfangLab's products, categories per product, fields per
   (product, category) with their descriptions, and the 21 modifiers its engine accepts.
 
+and one file of this repository: ``scripts/engine/harfanglab_sigma_6_3.toml``, HarfangLab 6.3's
+additions (categories, fields and the field families many categories share), kept by hand since
+coretide is archived.
+
 and writes:
 
 - ``rule.toml``: the attributes of detection rules, correlation rules and filters (key, type,
@@ -38,6 +42,7 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import yaml
@@ -45,6 +50,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "data" / "catalogs" / "sigma"
 HARFANGLAB_YAML = "Framework/Meta Schemas/Sub Schemas/MDR Systems Deployment/HarfangLab.yaml"
+HARFANGLAB_OVERLAY = ROOT / "scripts" / "engine" / "harfanglab_sigma_6_3.toml"
 SCRIPT = "scripts/engine/sync_sigma_catalog.py"
 
 # ---------------------------------------------------------------------------------------------
@@ -1446,6 +1452,90 @@ def read_harfanglab(coretide: Path) -> dict:
     }
 
 
+OVERLAY_KEYS = {
+    "categories": ({"product", "name", "summary"}, {"documented"}),
+    "fields": ({"product", "category", "name", "summary"}, set()),
+    "field_sets": ({"name", "summary", "categories"}, {"prefixes"}),
+    "set_fields": ({"set", "name", "summary"}, set()),
+}
+
+
+def read_overlay(path: Path) -> dict[str, list[dict]]:
+    """HarfangLab 6.3's additions, each table checked for its keys."""
+    document = tomllib.loads(path.read_text(encoding="utf-8"))
+    unknown = set(document) - set(OVERLAY_KEYS)
+    expect(not unknown, f"{path.name}: unknown tables {sorted(unknown)}")
+    overlay: dict[str, list[dict]] = {}
+    for table, (required, optional) in OVERLAY_KEYS.items():
+        rows = document.get(table, [])
+        for row in rows:
+            keys = set(row)
+            expect(required <= keys, f"{path.name}: [[{table}]] {row} lacks {required - keys}")
+            expect(
+                keys <= required | optional,
+                f"{path.name}: [[{table}]] {row} has {sorted(keys - required - optional)}",
+            )
+        overlay[table] = rows
+    return overlay
+
+
+def merge_harfanglab(data: dict, overlay: dict[str, list[dict]]) -> dict:
+    """coretide's catalogue with the overlay's categories, fields and field families."""
+    products = data["products"]
+    categories = {
+        p: [(c, HARFANGLAB_CATEGORIES[c], True) for c in data["categories"][p]] for p in products
+    }
+    for row in overlay["categories"]:
+        product, name = row["product"], row["name"]
+        expect(product in categories, f"overlay: {product} is no HarfangLab product")
+        expect(
+            all(name != c for c, _, _ in categories[product]),
+            f"overlay: {product}/{name} is already a category",
+        )
+        categories[product].append((name, row["summary"], row.get("documented", True)))
+    fields = {key: list(rows) for key, rows in data["fields"].items()}
+    for row in overlay["fields"]:
+        key = (row["product"], row["category"])
+        expect(
+            any(key[1] == c for c, _, _ in categories.get(key[0], [])),
+            f"overlay: field {row['name']} of {key}, which is no category",
+        )
+        rows = fields.setdefault(key, [])
+        expect(all(row["name"] != n for n, _ in rows), f"overlay: {key} has {row['name']}")
+        rows.append((row["name"], row["summary"]))
+    sets = overlay["field_sets"]
+    names = [s["name"] for s in sets]
+    expect(len(set(names)) == len(names), "overlay: a field set is named twice")
+    attached: dict[tuple[str, str], list[str]] = {}
+    pairs = [(p, c) for p in products for c, _, _ in categories[p]]
+    for field_set in sets:
+        for target in field_set["categories"]:
+            if target == "*":
+                chosen = [key for key in pairs if key in fields]
+            else:
+                product, _, category = target.partition("/")
+                expect((product, category) in pairs, f"overlay: {target} is no category")
+                expect((product, category) in fields, f"overlay: {target} lists no field")
+                chosen = [(product, category)]
+            for key in chosen:
+                own = attached.setdefault(key, [])
+                expect(field_set["name"] not in own, f"overlay: {field_set['name']} twice on {key}")
+                own.append(field_set["name"])
+    for row in overlay["set_fields"]:
+        expect(row["set"] in names, f"overlay: {row['set']} is no field set")
+    members = [(row["set"], row["name"]) for row in overlay["set_fields"]]
+    expect(len(set(members)) == len(members), "overlay: a field set lists a member twice")
+    return {
+        "products": products,
+        "categories": categories,
+        "fields": fields,
+        "field_sets": sets,
+        "set_fields": overlay["set_fields"],
+        "attached": attached,
+        "modifiers": data["modifiers"],
+    }
+
+
 def write_harfanglab(coretide: Path, specification: Path, header: str) -> str:
     data = read_harfanglab(coretide)
     expect(
@@ -1462,33 +1552,53 @@ def write_harfanglab(coretide: Path, specification: Path, header: str) -> str:
         {name for name, _ in data["modifiers"]} <= set(MODIFIERS),
         "HarfangLab: a modifier the Sigma specification lacks",
     )
+    merged = merge_harfanglab(data, read_overlay(HARFANGLAB_OVERLAY))
     out = [
         header,
         "# HarfangLab's closed catalogue: products, categories per product, fields per",
-        "# (product, category) and the modifiers its engine accepts. Descriptions of fields and",
-        "# modifiers are HarfangLab's (transcribed in coretide); summaries are written here.",
+        "# (product, category), the field families many categories share and the modifiers its",
+        "# engine accepts. Descriptions of fields and modifiers are HarfangLab's (transcribed in",
+        "# coretide); summaries are written here. HarfangLab 6.3's additions come from",
+        "# scripts/engine/harfanglab_sigma_6_3.toml, which says what each table means.",
         "",
     ]
-    for product in data["products"]:
+    for product in merged["products"]:
         out.append(
             f"[[products]]\nname = {toml_str(product)}\n"
             f"summary = {toml_str(HARFANGLAB_PRODUCTS[product])}\ncommon = []\n"
         )
-    for product in data["products"]:
-        for category in data["categories"][product]:
-            out.append(
+    for product in merged["products"]:
+        for category, summary, documented in merged["categories"][product]:
+            text = (
                 f"[[categories]]\nproduct = {toml_str(product)}\nname = {toml_str(category)}\n"
-                f"summary = {toml_str(HARFANGLAB_CATEGORIES[category])}\n"
+                f"summary = {toml_str(summary)}\n"
             )
-    for product in data["products"]:
-        for category in data["categories"][product]:
-            for name, description in data["fields"][(product, category)]:
+            if not documented:
+                text += "documented = false\n"
+            sets = merged["attached"].get((product, category), [])
+            if sets:
+                text += f"field_sets = {toml_list(sets)}\n"
+            out.append(text)
+    for product in merged["products"]:
+        for category, _, _ in merged["categories"][product]:
+            for name, description in merged["fields"].get((product, category), []):
                 out.append(
                     f"[[fields]]\nproduct = {toml_str(product)}\n"
                     f"category = {toml_str(category)}\nname = {toml_str(name)}\n"
                     f"summary = {toml_str(description)}\n"
                 )
-    for name, description in data["modifiers"]:
+    for field_set in merged["field_sets"]:
+        out.append(
+            f"[[field_sets]]\nname = {toml_str(field_set['name'])}\n"
+            f"summary = {toml_str(field_set['summary'])}\n"
+            f"prefixes = {toml_list(field_set.get('prefixes', []))}\n"
+        )
+    for row in merged["set_fields"]:
+        out.append(
+            f"[[set_fields]]\nset = {toml_str(row['set'])}\nname = {toml_str(row['name'])}\n"
+            f"summary = {toml_str(row['summary'])}\n"
+        )
+    for name, description in merged["modifiers"]:
         out.append(f"[[modifiers]]\nname = {toml_str(name)}\nsummary = {toml_str(description)}\n")
     return "\n".join(out)
 
