@@ -347,27 +347,6 @@ fn find_posix_end(chars: &[char], from: usize) -> Option<usize> {
     None
 }
 
-/// Whether every character of `chars[from..to]` is an ASCII lower-case letter.
-#[verus_spec(
-    requires
-        to <= chars@.len(),
-)]
-fn all_lower(chars: &[char], from: usize, to: usize) -> bool {
-    let mut k = from;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            to <= chars@.len(),
-        decreases to - k,
-    ))]
-    while k < to {
-        if !chars[k].is_ascii_lowercase() {
-            return false;
-        }
-        k += 1;
-    }
-    true
-}
-
 /// Whether `chars[from..to]` is a name RE2 takes for a group: ASCII letters, digits and `_`,
 /// at least one.
 #[verus_spec(
@@ -850,7 +829,7 @@ fn class_item(
         };
         if let Some(end) = found {
             let from = if chars[i + 2] == '^' { i + 3 } else { i + 2 };
-            if d.refuse && all_lower(chars, from, end) && !is_posix_class(chars, from, end) {
+            if d.refuse && !is_posix_class(chars, from, end) {
                 return Err(Refusal::PosixClass(from, end));
             }
             push_chars(out, chars, i, end + 2);
@@ -1925,6 +1904,27 @@ mod tests {
             }
             assert_eq!(checked("[[:foo:]]", d), Err(Refusal::PosixClass(3, 6)));
             assert_eq!(checked("[[:^foo:]]", d), Err(Refusal::PosixClass(4, 7)));
+            // RE2 refuses every name it lacks, whatever its letters (#4285).
+            for (pattern, from, to) in [
+                ("[[:FOO:]]", 3, 6),
+                ("[[:Alpha:]]", 3, 8),
+                ("[[:a1:]]", 3, 5),
+                ("[[::]]", 3, 3),
+                ("[[:a b:]]", 3, 6),
+                ("[[:^:]]", 4, 4),
+                ("x[[:Foo:]]y", 4, 7),
+                ("[[:\u{e9}:]]", 3, 4),
+                ("[[:a]x:]]", 3, 6),
+            ] {
+                assert_eq!(
+                    checked(pattern, d),
+                    Err(Refusal::PosixClass(from, to)),
+                    "{pattern}"
+                );
+            }
+            for pattern in ["[[:foo]", "[a[:digit:]b]", "[[:word:]]", "[[:^ascii:]]"] {
+                assert!(checked(pattern, d).is_ok(), "{pattern}");
+            }
         }
         assert_eq!(checked("[]a]", Dialect::EXABEAM).as_deref(), Ok(r"[\]a]"));
         assert_eq!(checked("[^]a]", Dialect::EXABEAM).as_deref(), Ok(r"[^\]a]"));
@@ -1934,6 +1934,7 @@ mod tests {
         );
         assert_eq!(strict("[[:^alpha:]]").as_deref(), Ok("[[:^alpha:]]"));
         assert_eq!(strict("[[:^foo:]]"), Err(Fault::BadClassName(3, 7)));
+        assert_eq!(strict("[[:FOO:]]"), Err(Fault::BadClassName(3, 6)));
     }
 
     /// A repetition operator after another is refused, `?` among them; `(` and `)` count the

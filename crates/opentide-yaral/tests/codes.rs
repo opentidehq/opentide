@@ -552,13 +552,29 @@ fn regex() {
         CONDITION,
     ));
     // RE2 takes its braced escapes and refuses what `regex-syntax` takes (#4148).
-    for clean in [r"/\p{L}+/", r"/\x{263a}/", r"/(a{10}){3}/", r"/a{1000}/"] {
+    for clean in [
+        r"/\p{L}+/",
+        r"/\x{263a}/",
+        r"/(a{10}){3}/",
+        r"/a{1000}/",
+        "/[[:alpha:]]/",
+        "/[[:^digit:]x]/",
+    ] {
         assert_clean(&rule(
             &format!("{EVENTS}\n    $e.principal.hostname = {clean}"),
             CONDITION,
         ));
     }
-    for refused in ["/a**/", "/(a{500}){3}/", "/a{1001}/"] {
+    // A POSIX class RE2 lacks is refused whatever its letters (#4285).
+    for refused in [
+        "/a**/",
+        "/(a{500}){3}/",
+        "/a{1001}/",
+        "/[[:foo:]]/",
+        "/[[:FOO:]]/",
+        "/[[:Alpha:]]/",
+        "/x[[:a1:]]y/",
+    ] {
         assert_code(
             &rule(
                 &format!("{EVENTS}\n    $e.principal.hostname = {refused}"),
