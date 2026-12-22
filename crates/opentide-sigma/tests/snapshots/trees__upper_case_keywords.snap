@@ -1,0 +1,59 @@
+---
+source: crates/opentide-sigma/tests/trees.rs
+expression: "debug_tree(\"detection:\\n    a:\\n        x: 1\\n    condition: a AND b OR c and AND\\n\")"
+---
+SOURCE_FILE@0..67
+  DOCUMENT@0..66
+    BLOCK_MAPPING@0..66
+      MAPPING_ENTRY@0..66
+        KEY@0..9
+          PLAIN@0..9 "detection"
+        COLON@9..10 ":"
+        NEWLINE@10..11 "\n"
+        WHITESPACE@11..15 "    "
+        DETECTION@15..66
+          BLOCK_MAPPING@15..66
+            MAPPING_ENTRY@15..30
+              KEY@15..16
+                PLAIN@15..16 "a"
+              COLON@16..17 ":"
+              NEWLINE@17..18 "\n"
+              WHITESPACE@18..26 "        "
+              SEARCH_IDENTIFIER@26..30
+                BLOCK_MAPPING@26..30
+                  MAPPING_ENTRY@26..30
+                    FIELD_KEY@26..27
+                      FIELD_NAME@26..27 "x"
+                    COLON@27..28 ":"
+                    WHITESPACE@28..29 " "
+                    SCALAR@29..30
+                      INT@29..30 "1"
+            NEWLINE@30..31 "\n"
+            WHITESPACE@31..35 "    "
+            MAPPING_ENTRY@35..66
+              KEY@35..44
+                PLAIN@35..44 "condition"
+              COLON@44..45 ":"
+              WHITESPACE@45..46 " "
+              CONDITION@46..66
+                OR_EXPR@46..66
+                  AND_EXPR@46..53
+                    NAME_REF@46..47
+                      NAME@46..47 "a"
+                    WHITESPACE@47..48 " "
+                    AND_KW@48..51 "AND"
+                    WHITESPACE@51..52 " "
+                    NAME_REF@52..53
+                      NAME@52..53 "b"
+                  WHITESPACE@53..54 " "
+                  OR_KW@54..56 "OR"
+                  WHITESPACE@56..57 " "
+                  AND_EXPR@57..66
+                    NAME_REF@57..58
+                      NAME@57..58 "c"
+                    WHITESPACE@58..59 " "
+                    AND_KW@59..62 "and"
+                    WHITESPACE@62..63 " "
+                    NAME_REF@63..66
+                      NAME@63..66 "AND"
+  NEWLINE@66..67 "\n"

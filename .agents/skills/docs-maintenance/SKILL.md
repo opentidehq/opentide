@@ -134,7 +134,9 @@ document it the same way in Usage, CLI, MCP and SDK pages, and check a claim aga
 before writing it (`opentide info --json` prints only `can_deploy`, `can_validate` and `can_query`).
 `xtask/tests/platform_docs.rs` holds the tables of `AGENTS.md`, `docs/cli/new.md`,
 `docs/cli/validate.md`, `docs/cli/query.md`, `docs/cli/setup.md`, `docs/usage/installation.md` and
-`docs/usage/concepts/platforms.md` to the registry.
+`docs/usage/concepts/platforms.md` to the registry, and every list of the platforms that "keep vendor
+ids (…)" in `AGENTS.md` and `docs/` to `state_platforms()`: name them by product, in parentheses
+after that phrase, or say "the platforms that keep vendor ids" without a list.
 
 ## Cross-linking
 

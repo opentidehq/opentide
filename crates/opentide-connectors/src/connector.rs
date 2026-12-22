@@ -164,6 +164,41 @@ pub struct DeployRequest {
     /// logs it; the other platforms' carry no warning yet. `None` creates it
     /// again.
     pub recreate_refusal: Option<DeployFailure>,
+    /// Whether the rule has no recorded id on the tenant, on a platform that
+    /// adopts by marker (#4228): the deployer first looks the rule up there by
+    /// its opentide marker ([`crate::deploy::adopt`]). None found, `operation`
+    /// goes ahead as asked: a create is sent, a disable or a delete finds
+    /// nothing to remove (`external_id_missing`). One found, it is adopted:
+    /// a create updates it, a disable or a delete applies to it, and its id
+    /// is recorded as a create's. Several fail the rule
+    /// (`<platform>_rule_duplicated`), and a lookup that fails fails it too:
+    /// nothing is written either way. `rule_id` is then the rule's UUID,
+    /// never a vendor id. `false` for a rule with a recorded id, and on a
+    /// platform that does not adopt.
+    pub adopt: bool,
+    /// The rule's canonical `metadata.uuid`, its opentide marker, when
+    /// `rule_id` is a vendor id: a platform that adopts looks the rule up by
+    /// it when the rule it was sent to is gone
+    /// ([`crate::deploy::adopt`], row 3b). `None`: `rule_id` is the UUID
+    /// (an adoption), or the caller gave none.
+    pub uuid: Option<String>,
+    /// The ids on the tenant bound to other rules, in any deployment state
+    /// on this platform and tenant: a lookup by marker never adopts one,
+    /// whatever marker it carries ([`crate::deploy::adopt`]). Empty on a
+    /// platform that does not adopt.
+    pub bound_elsewhere: Vec<String>,
+    /// Why [`DeployRequest::bound_elsewhere`] is not known to be whole (a
+    /// deployment state file that cannot be read): a lookup by marker fails
+    /// `<platform>_rule_lookup_failed` with it rather than risk adopting a
+    /// rule another rule binds ([`crate::deploy::adopt`]). `None` otherwise.
+    pub bound_unknown: Option<String>,
+    /// Row 3c (deployment-state 1.22): the rule deployment state binds on
+    /// this tenant must stay as it is, because this run cannot persist state
+    /// and the tenant accepts `RELEASE`. A deployer that would delete or
+    /// replace the bound rule (a Sysdig rename) keeps it, records nothing of
+    /// the replacement, and returns this warning
+    /// (`deployment_state_shard_kept`) instead. `None` otherwise.
+    pub keep_bound: Option<DeployWarning>,
     /// What [`Deployer::begin`] returned for the tenant: a platform that
     /// read something of the tenant once (Graylog's version) uses it instead
     /// of reading it again. None when the caller did not begin the tenant.
@@ -185,8 +220,47 @@ impl DeployRequest {
             recorded: None,
             now: None,
             recreate_refusal: None,
+            adopt: false,
+            uuid: None,
+            bound_elsewhere: Vec::new(),
+            bound_unknown: None,
+            keep_bound: None,
             state: TenantState::none(),
         }
+    }
+
+    /// The same request, looked up on the tenant by the rule's marker before
+    /// anything is written ([`DeployRequest::adopt`]).
+    #[must_use]
+    pub fn adopting(mut self) -> Self {
+        self.adopt = true;
+        self
+    }
+
+    /// The same request with the rule's marker ([`DeployRequest::uuid`]) and
+    /// the ids bound to other rules on the tenant
+    /// ([`DeployRequest::bound_elsewhere`]).
+    #[must_use]
+    pub fn marked(mut self, uuid: impl Into<String>, bound_elsewhere: Vec<String>) -> Self {
+        self.uuid = Some(uuid.into());
+        self.bound_elsewhere = bound_elsewhere;
+        self
+    }
+
+    /// The same request, its [`DeployRequest::bound_elsewhere`] not known to
+    /// be whole, for *why* ([`DeployRequest::bound_unknown`]).
+    #[must_use]
+    pub fn bound_unknown(mut self, why: impl Into<String>) -> Self {
+        self.bound_unknown = Some(why.into());
+        self
+    }
+
+    /// The same request, its bound rule kept as it is with *warning*
+    /// ([`DeployRequest::keep_bound`]).
+    #[must_use]
+    pub fn keeping_bound(mut self, warning: DeployWarning) -> Self {
+        self.keep_bound = Some(warning);
+        self
     }
 
     /// The same request with the `body` of the create it falls back to
@@ -1982,6 +2056,28 @@ pub trait Platform: Send + Sync {
     fn is_plugin(&self) -> bool {
         false
     }
+    /// Whether its deployer looks a rule up by its opentide marker before it
+    /// creates one ([`DeployRequest::adopt`], #4228). `false` unless the
+    /// connector says so, next to the lookup it wires
+    /// ([`crate::deploy::adopt::deploy`]), and on a built-in platform exactly
+    /// when its registry row says `adopts_by_marker`. Read through [`adopts`],
+    /// which never lets a plugin adopt. An
+    /// extension point the facade does not yet promise, as
+    /// [`Platform::backtester`] is.
+    #[doc(hidden)]
+    fn adopts_by_marker(&self) -> bool {
+        false
+    }
+}
+
+/// Whether a deploy to *platform* adopts by marker (#4228): its connector
+/// declares the lookup ([`Platform::adopts_by_marker`]), and it is not a
+/// plugin, whatever a plugin declares. A built-in connector declares it
+/// exactly when its registry row says `adopts_by_marker` (the row the dry run
+/// reads), which a test of every built-in platform holds: a row turned on
+/// without the connector's lookup fails it.
+pub fn adopts(platform: &dyn Platform) -> bool {
+    !platform.is_plugin() && platform.adopts_by_marker()
 }
 
 /// The platforms a run knows: the built-in ones, then any registered.
@@ -2043,6 +2139,58 @@ impl Registry {
             .iter()
             .map(|platform| platform.id())
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod adopts_tests {
+    use super::{Platform, adopts};
+
+    struct Declared {
+        plugin: bool,
+        lookup: bool,
+    }
+
+    impl Platform for Declared {
+        fn id(&self) -> &'static str {
+            "sentinel_one"
+        }
+        fn is_plugin(&self) -> bool {
+            self.plugin
+        }
+        fn adopts_by_marker(&self) -> bool {
+            self.lookup
+        }
+    }
+
+    /// A platform adopts only when its connector declares the lookup and it is
+    /// not a plugin.
+    #[test]
+    fn adopting_needs_the_connectors_lookup_and_a_built_in() {
+        let declared = |plugin, lookup| Declared { plugin, lookup };
+        assert!(adopts(&declared(false, true)));
+        assert!(!adopts(&declared(false, false)), "no lookup wired");
+        assert!(!adopts(&declared(true, true)), "a plugin never adopts");
+        assert!(!adopts(&declared(true, false)));
+    }
+
+    /// Every built-in platform's connector declares the lookup exactly when
+    /// its registry row adopts: a row turned on without the connector's
+    /// lookup, or a lookup without its row, fails here.
+    #[test]
+    fn each_built_in_connector_declares_the_lookup_its_registry_row_turns_on() {
+        let registry = crate::builtin_with(&crate::Environment::default());
+        let ids = registry.ids();
+        assert_eq!(ids.len(), opentide_schema::platforms::PLATFORMS.len());
+        for id in ids {
+            let platform = registry.get(id).unwrap();
+            assert_eq!(
+                platform.adopts_by_marker(),
+                opentide_schema::platforms::adopts_by_marker(id),
+                "{id}: the connector's lookup and the registry row disagree"
+            );
+            assert_eq!(adopts(platform), platform.adopts_by_marker(), "{id}");
+        }
     }
 }
 

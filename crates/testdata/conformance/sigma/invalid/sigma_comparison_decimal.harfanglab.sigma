@@ -1,0 +1,8 @@
+title: Decimal in a comparison
+logsource:
+    category: remote_thread
+    product: windows
+detection:
+    selection:
+        SourceProcessId|gt: 1.5
+    condition: selection

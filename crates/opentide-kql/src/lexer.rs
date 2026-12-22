@@ -14,9 +14,12 @@
 use crate::syntax::{SyntaxKind as K, word_kind};
 use crate::syntax_util::slice;
 use logos::Logos;
-use opentide_parse::{ByteSet, Escape, Lexeme, QuoteRule, push_lexeme, quoted_body};
+#[cfg(verus_keep_ghost)]
+use opentide_parse::_VERUS_VERIFIED_quoted_body;
+use opentide_parse::{ByteSet, Escape, Lexeme, QuoteRule, lexeme_copy, push_lexeme, quoted_body};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{lemma_quoted, lexeme_span, quoted_ref as kernel_quoted_ref, tiled};
+#[cfg(verus_keep_ghost)]
 use opentide_spec::Work;
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{
@@ -398,13 +401,6 @@ fn span(l: &Lexeme) -> (usize, usize) {
     (usize::from(l.range.start()), usize::from(l.range.end()))
 }
 
-/// `l` itself. Trusted: a `Lexeme` is `Copy`.
-#[verus_verify(external_body)]
-#[verus_spec(r => ensures r == *l)]
-fn copied(l: &Lexeme) -> Lexeme {
-    *l
-}
-
 /// Whether `l` is blank or a comment. Trusted to return; the tiling holds
 /// whatever it answers.
 #[verus_verify(external_body)]
@@ -521,6 +517,793 @@ pub enum Made {
     DotDot,
 }
 
+/// Where `quoted` ends the token of `s` whose opening quote ends at `at`
+/// (after at least one byte of the token), and whether the string closed: `quoted_ref` from `at`.
+/// A closing quote is ASCII, so the end, which is after it or at the end of
+/// `s`, is a char boundary (`Lexer::bump` refuses any other); one pass, a byte
+/// or an escaped pair at a time, reading no byte past the end it returns.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the memo")
+)]
+#[verus_spec(r =>
+    requires
+        quote < 0x80u8,
+        quote != 0x5Cu8,
+        0 < at <= s.spec_bytes().len(),
+        memo_ok(*old(memo), s.spec_bytes()),
+    ensures
+        (r.0 as int, r.1) == quoted_ref(s.spec_bytes(), quote, at as int),
+        at <= r.0 <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), r.0 as int),
+        memo_ok(*final(memo), s.spec_bytes()),
+        typed_kept(*old(memo), *final(memo)),
+        paid(work_k(), old(memo).work(), final(memo).work(), at - 1, r.0 as int),
+)]
+fn quoted_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (usize, bool) {
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    // KQL's string for the toolkit's quote scanner (#2915): a backslash takes
+    // any byte but a line feed, and no byte stops it; unclosed, it takes the
+    // rest.
+    let rule = QuoteRule {
+        delim: quote,
+        escape: Escape::Backslash,
+        stops: ByteSet::none(),
+        unescaped: ByteSet::none().with(b'\n'),
+    };
+    proof! {
+        encode_utf8_valid_utf8(s@);
+        is_char_boundary_start_end_of_seq(s.spec_bytes());
+        assert(!rule.stops@.contains(quote));
+        lemma_quoted(bytes@, rule, at as int);
+        lemma_kql_kernel(bytes@, quote, rule, at as int);
+    }
+    proof_decl! { let ghost w0 = memo.work(); }
+    proof_decl! { let tracked mut read = Ghost(0int); }
+    // shortcut: the kernel counts its reads in ghost code only (`read`, bound
+    // by `quoted_body`'s ensures), so the test count adds the bytes the call
+    // spans, from its result: it catches a caller that scans a byte again,
+    // not a kernel that reads past its answer, which the proof rules out.
+    // Upgrade when the kernel gains a run-time read count.
+    proof_with! { Tracked(&mut read) }
+    let call_1 = quoted_body(bytes, at, rule);
+    let r = match call_1 {
+        Ok(end) => {
+            proof! {
+                lemma_ascii_char(bytes@, end as int - 1);
+            }
+            count_scan_reads(end - at);
+            (end, true)
+        }
+        Err(_) => {
+            count_scan_reads(len - at);
+            (len, false)
+        }
+    };
+    proof! {
+        lemma_paid_by_token(w0, Work { reads: w0.reads + read@, front: w0.front }, at - 1, at as int, r.0 as int);
+    }
+    proof! { memo.work = Ghost(Work { reads: w0.reads + read@, front: w0.front }); }
+    proof! {
+        lemma_reads_more(*old(memo), *memo, s.spec_bytes());
+    }
+    r
+}
+
+/// Where `verbatim` ends the token of `s` whose `@"` or `@'` ends at `at`,
+/// and whether the string closed: at the first
+/// quote not doubled, after it, or the end. The end is after an ASCII quote
+/// or the end, so a char boundary; one pass, reading at most one byte past
+/// the end it returns, the one after the closing quote.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the memo")
+)]
+#[verus_spec(r =>
+    requires
+        quote < 0x80u8,
+        0 < at <= s.spec_bytes().len(),
+        memo_ok(*old(memo), s.spec_bytes()),
+    ensures
+        at <= r.0 <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), r.0 as int),
+        memo_ok(*final(memo), s.spec_bytes()),
+        typed_kept(*old(memo), *final(memo)),
+        paid(work_k(), old(memo).work(), final(memo).work(), at - 1, r.0 as int),
+)]
+fn verbatim_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (usize, bool) {
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    proof! {
+        encode_utf8_valid_utf8(s@);
+        is_char_boundary_start_end_of_seq(s.spec_bytes());
+    }
+    proof_decl! { let ghost w0 = memo.work(); }
+    proof_decl! { let ghost mut read: int = 0; }
+    let mut i = at;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            quote < 0x80u8,
+            len == bytes@.len(),
+            bytes@ == s.spec_bytes(),
+            vstd::utf8::valid_utf8(bytes@),
+            at <= i <= len,
+            0 <= read <= i - at,
+            is_char_boundary(bytes@, len as int),
+            *memo == *old(memo),
+            memo_ok(*old(memo), s.spec_bytes()),
+            w0 == old(memo).work(),
+        decreases len - i,
+    ))]
+    while i < len {
+        let byte = bytes[i];
+        count_scan_reads(1);
+        proof! {
+            read = read + 1;
+        }
+        if byte == quote {
+            if i + 1 < len {
+                count_scan_reads(1);
+                proof! {
+                    read = read + 1;
+                }
+                if bytes[i + 1] == quote {
+                    i += 2;
+                    continue;
+                }
+            }
+            proof! {
+                lemma_ascii_char(bytes@, i as int);
+                lemma_paid_by_token(w0, Work { reads: w0.reads + read, front: w0.front }, at - 1, at as int, i + 1);
+            }
+            proof! { memo.work = Ghost(Work { reads: w0.reads + read, front: w0.front }); }
+            proof! {
+                lemma_reads_more(*old(memo), *memo, s.spec_bytes());
+            }
+            return (i + 1, true);
+        }
+        i += 1;
+    }
+    proof! {
+        lemma_paid_by_token(w0, Work { reads: w0.reads + read, front: w0.front }, at - 1, at as int, len as int);
+    }
+    proof! { memo.work = Ghost(Work { reads: w0.reads + read, front: w0.front }); }
+    proof! {
+        lemma_reads_more(*old(memo), *memo, s.spec_bytes());
+    }
+    (len, false)
+}
+
+/// Where `fenced` ends the token of `s` whose opening fence ends at `at`,
+/// and whether the string closed: after the first
+/// three `fence` in a row, or the end. The end is after an ASCII fence
+/// character or the end, so a char boundary; one pass, reading no byte past
+/// the end it returns.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the memo")
+)]
+#[verus_spec(r =>
+    requires
+        fence < 0x80u8,
+        0 < at <= s.spec_bytes().len(),
+        memo_ok(*old(memo), s.spec_bytes()),
+    ensures
+        at <= r.0 <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), r.0 as int),
+        memo_ok(*final(memo), s.spec_bytes()),
+        typed_kept(*old(memo), *final(memo)),
+        paid(work_k(), old(memo).work(), final(memo).work(), at - 1, r.0 as int),
+)]
+fn fenced_end(s: &str, at: usize, fence: u8, memo: &mut Memo) -> (usize, bool) {
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    proof! {
+        encode_utf8_valid_utf8(s@);
+        is_char_boundary_start_end_of_seq(s.spec_bytes());
+    }
+    proof_decl! { let ghost w0 = memo.work(); }
+    proof_decl! { let ghost mut read: int = 0; }
+    let mut run: usize = 0;
+    let mut i = at;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            fence < 0x80u8,
+            len == bytes@.len(),
+            bytes@ == s.spec_bytes(),
+            vstd::utf8::valid_utf8(bytes@),
+            at <= i <= len,
+            run <= 2,
+            0 <= read <= i - at,
+            is_char_boundary(bytes@, len as int),
+            *memo == *old(memo),
+            memo_ok(*old(memo), s.spec_bytes()),
+            w0 == old(memo).work(),
+        decreases len - i,
+    ))]
+    while i < len {
+        let byte = bytes[i];
+        count_scan_reads(1);
+        proof! {
+            read = read + 1;
+        }
+        run = if byte == fence { run + 1 } else { 0 };
+        if run == 3 {
+            proof! {
+                lemma_ascii_char(bytes@, i as int);
+                lemma_paid_by_token(w0, Work { reads: w0.reads + read, front: w0.front }, at - 1, at as int, i + 1);
+            }
+            proof! { memo.work = Ghost(Work { reads: w0.reads + read, front: w0.front }); }
+            proof! {
+                lemma_reads_more(*old(memo), *memo, s.spec_bytes());
+            }
+            return (i + 1, true);
+        }
+        i += 1;
+    }
+    proof! {
+        lemma_paid_by_token(w0, Work { reads: w0.reads + read, front: w0.front }, at - 1, at as int, len as int);
+    }
+    proof! { memo.work = Ghost(Work { reads: w0.reads + read, front: w0.front }); }
+    proof! {
+        lemma_reads_more(*old(memo), *memo, s.spec_bytes());
+    }
+    (len, false)
+}
+
+/// Where `white_space_run` ends the run of white space of `s` whose first
+/// character ends at `at`: at the first character
+/// from `at` that is not white space (Kusto's, read from its UTF-8
+/// bytes, `kql_white_space_at`, which a test holds to a list of characters for
+/// every `char`), or the end. Each white-space
+/// character starts with a lead byte, so the end is `at` or a char boundary;
+/// each probe reads at most three bytes, for a character of one or more.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the proof reads the memo")
+)]
+#[verus_spec(r =>
+    requires
+        0 < at <= s.spec_bytes().len(),
+        memo_ok(*old(memo), s.spec_bytes()),
+    ensures
+        at <= r <= s.spec_bytes().len(),
+        r == at || is_char_boundary(s.spec_bytes(), r as int),
+        r < s.spec_bytes().len() ==> !kql_white_space_at(s.spec_bytes(), r as int),
+        memo_ok(*final(memo), s.spec_bytes()),
+        typed_kept(*old(memo), *final(memo)),
+        paid(work_k(), old(memo).work(), final(memo).work(), at - 1, r as int),
+)]
+fn white_space_end(s: &str, at: usize, memo: &mut Memo) -> usize {
+    let b = s.as_bytes();
+    proof! {
+        encode_utf8_valid_utf8(s@);
+    }
+    proof_decl! { let ghost w0 = memo.work(); }
+    proof_decl! { let ghost mut read: int = 0; }
+    let mut i = at;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b@ == s.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            at <= i <= b@.len(),
+            i == at || is_char_boundary(b@, i as int),
+            0 <= read <= 3 * (i - at),
+            *memo == *old(memo),
+            memo_ok(*old(memo), s.spec_bytes()),
+            w0 == old(memo).work(),
+        decreases b@.len() - i,
+    ))]
+    loop {
+        let white = is_white_space_at(b, i);
+        count_scan_reads(3);
+        proof! {
+            read = read + 3;
+        }
+        if !white {
+            proof! {
+                lemma_paid_by_token(w0, Work { reads: w0.reads + read, front: w0.front }, at - 1, at as int, i as int);
+            }
+            proof! { memo.work = Ghost(Work { reads: w0.reads + read, front: w0.front }); }
+            proof! {
+                lemma_reads_more(*old(memo), *memo, s.spec_bytes());
+            }
+            return i;
+        }
+        let c = b[i];
+        proof! {
+            // A white-space character starts with a lead byte, never a
+            // continuation byte: a char boundary, and its character ends
+            // `lead_width` later.
+            assert(!is_continuation_byte(c));
+            is_char_boundary_iff_not_is_continuation_byte(b@, i as int);
+            lemma_char_end(b@, i as int);
+        }
+        let width: usize = if c < 0x80 {
+            1
+        } else if c < 0xE0 {
+            2
+        } else {
+            3
+        };
+        proof! {
+            assert(width == lead_width(c));
+        }
+        i += width;
+    }
+}
+
+/// What the scans remember, logos's `extras`: where the scan for a typed
+/// literal's `)` last found the end of a line first (a later `datetime(`
+/// before it cannot close either, so each line is scanned once, however many
+/// unclosed literals it holds), and, as ghosts, the work of every scan and
+/// where the last word ended. The memo is the interval `lo..miss`, whose every
+/// start the scan fails from (`misses`); the work's `reads` count the bytes
+/// every scan read, and its `front` where the typed literal's scans have
+/// read to.
+#[verus_verify]
+struct Memo {
+    lo: usize,
+    miss: usize,
+    #[cfg(verus_keep_ghost_body)]
+    work: Ghost<Work>,
+    #[cfg(verus_keep_ghost_body)]
+    last: Ghost<int>,
+}
+
+#[verus_verify]
+impl Memo {
+    /// The memo that says nothing: true of every source, and no work done.
+    #[verus_spec(r => ensures forall|b: Seq<u8>| #[trigger] memo_ok(r, b), r.work() == no_work())]
+    fn new() -> Self {
+        proof_with! { work: Ghost(no_work()), last: Ghost(0) }
+        let r = Memo { lo: 0, miss: 0 };
+        proof! {
+            assert forall|b: Seq<u8>| #[trigger] memo_ok(r, b) by {
+                reveal(misses);
+            }
+        }
+        r
+    }
+}
+
+/// The scan for a typed literal's `)` from the `(` at `at` of `s`: the index
+/// after the `)`. It is `typed_ref` whatever the memo says of the source, and
+/// the memo stays true: a scan that fails records the line it stopped at, so
+/// a later start before it is not scanned again. It is paid for without its
+/// token: every scan that reads starts at or after the front, which it moves
+/// to where it stopped, so each byte is read once (`paid` with nothing for the
+/// token). logos calls it at increasing word ends (`last`), which the callback
+/// above cannot state: it is trusted (docs/internal/proofs.md). The end is
+/// after a `)`, which is ASCII, so a char boundary.
+#[verus_spec(r =>
+    requires
+        memo_ok(*old(memo), s.spec_bytes()),
+        at < s.spec_bytes().len(),
+        s.spec_bytes()[at as int] == 0x28u8,
+        old(memo).last@ <= at,
+    ensures
+        memo_ok(*final(memo), s.spec_bytes()),
+        opt(r) == typed_ref(s.spec_bytes(), at as int),
+        r matches Some(e) ==> at < e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+        final(memo).last@ == match r {
+            Some(e) => e as int,
+            None => at as int,
+        },
+        paid(0, old(memo).work(), final(memo).work(), at as int, final(memo).last@),
+)]
+fn typed_scan(s: &str, at: usize, memo: &mut Memo) -> Option<usize> {
+    let b = s.as_bytes();
+    let len = b.len();
+    if memo.lo <= at && at < memo.miss {
+        proof! {
+            reveal(misses);
+        }
+        proof! { memo.last = Ghost(at as int); }
+        return None;
+    }
+    // Not skipped: `at` is past what the last scan read. Either that was no
+    // further than the last word's end, or it stopped at `miss`, which is not
+    // the `(` at `at`.
+    proof! {
+        reveal(misses);
+        assert(memo.work@.front <= at as int) by {
+            if !(memo.work@.front <= memo.last@) {
+                assert(memo.lo < memo.miss);
+                assert(at >= memo.miss);
+                assert(at != memo.miss);
+            }
+        }
+    }
+    proof_decl! { let ghost w0 = memo.work(); }
+    let mut j = at;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == b@.len(),
+            at <= j <= len,
+            stop_at(b@, j as int) == stop_at(b@, at as int),
+        decreases len - j,
+    ))]
+    while j < len && b[j] != b')' && b[j] != b'\r' && b[j] != b'\n' {
+        j += 1;
+    }
+    proof! {
+        lemma_stop_at(b@, at as int);
+        assert(stop_at(b@, at as int) == j);
+    }
+    // What the scan read: the text up to the stop, the stop included; the
+    // front moves to where it stopped.
+    proof_decl! {
+        let ghost read: int = if j < len {
+            j + 1 - at
+        } else {
+            len - at
+        };
+    }
+    count_typed_reads(if j < len { j + 1 - at } else { len - at });
+    if j < len && b[j] == b')' {
+        proof! {
+            encode_utf8_valid_utf8(s@);
+            lemma_ascii_char(b@, j as int);
+        }
+        proof! { memo.work = Ghost(Work { reads: w0.reads + read, front: (j + 1) as int }); }
+        proof! { memo.last = Ghost((j + 1) as int); }
+        return Some(j + 1);
+    }
+    // No `)` first: every start up to the stop fails the same way.
+    proof! {
+        reveal(misses);
+        lemma_stop_at(b@, at as int);
+        assert forall|k: int| at <= k < j implies #[trigger] typed_ref(b@, k) is None by {
+            lemma_stop_from(b@, at as int, k);
+        }
+    }
+    memo.lo = at;
+    memo.miss = j;
+    proof! { memo.work = Ghost(Work { reads: w0.reads + read, front: at + read }); }
+    proof! { memo.last = Ghost(at as int); }
+    None
+}
+
+/// Pushes `l` onto `out`, whose spans tile `b[0..pos]`, when `l` spans
+/// `pos..end`.
+#[verus_spec(
+    with
+        Ghost(b): Ghost<Seq<u8>>,
+        Ghost(pos): Ghost<int>
+    requires
+        tiles_between(spans_of(old(out)@), b, 0, pos),
+        lexeme_span(l).0 == pos,
+        lexeme_span(l).0 < lexeme_span(l).1,
+        is_char_boundary(b, lexeme_span(l).1),
+    ensures
+        tiles_between(spans_of(final(out)@), b, 0, lexeme_span(l).1),
+)]
+fn push_tiled(out: &mut Vec<Lexeme>, l: Lexeme) {
+    proof_decl! { let ghost before = spans_of(out@); }
+    out.push(l);
+    proof! {
+        assert(spans_of(out@) =~= before + seq![lexeme_span(l)]);
+        lemma_tiles_between_one(b, lexeme_span(l).0, lexeme_span(l).1);
+        lemma_tiles_between_append(before, seq![lexeme_span(l)], b, 0, pos, lexeme_span(l).1);
+    };
+}
+
+/// Pushes a new lexeme of `kind` over `pos..end` onto `out`, whose spans
+/// tile `b[0..pos]`.
+#[verus_spec(
+    with
+        Ghost(b): Ghost<Seq<u8>>
+    requires
+        tiles_between(spans_of(old(out)@), b, 0, pos as int),
+        pos < end,
+        is_char_boundary(b, end as int),
+    ensures
+        tiles_between(spans_of(final(out)@), b, 0, end as int),
+)]
+fn push_new(out: &mut Vec<Lexeme>, kind: rowan::SyntaxKind, pos: usize, end: usize) {
+    proof_decl! { let ghost before = spans_of(out@); }
+    push_lexeme(out, kind, pos, end);
+    proof! {
+        assert(out@ =~= old(out)@.push(out@.last()));
+        assert(spans_of(out@) =~= before + seq![(pos as int, end as int)]);
+        lemma_tiles_between_one(b, pos as int, end as int);
+        lemma_tiles_between_append(before, seq![(pos as int, end as int)], b, 0, pos as int, end as int);
+    };
+}
+
+/// Cuts the word at `start..end` at its hyphens: the non-empty pieces
+/// between them, each a keyword or a name, and each `-`. Gives the kind of
+/// the last lexeme.
+#[verus_spec(r =>
+    with
+        -> r_ghost: Ghost<int>
+    requires
+        b@ == source.spec_bytes(),
+        vstd::utf8::valid_utf8(b@),
+        start < end <= b@.len(),
+        is_char_boundary(b@, end as int),
+        tiles_between(spans_of(old(out)@), b@, 0, start as int),
+    ensures
+        tiles_between(spans_of(final(out)@), b@, 0, end as int),
+        0 <= r_ghost@ <= split_k() * (end - start),
+)]
+fn split_word(
+    source: &str,
+    b: &[u8],
+    start: usize,
+    end: usize,
+    out: &mut Vec<Lexeme>,
+) -> rowan::SyntaxKind {
+    let mut last = made_kind(Made::Ident);
+    let mut from = start;
+    // The bytes read: each byte of the word once looking for a `-`, the `-`
+    // once more, and each piece once more for its kind (`piece_kind`).
+    proof_decl! { let ghost mut read: int = 0; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b@ == source.spec_bytes(),
+            vstd::utf8::valid_utf8(b@),
+            start <= from <= end <= b@.len(),
+            is_char_boundary(b@, end as int),
+        invariant_except_break
+            tiles_between(spans_of(out@), b@, 0, from as int),
+            0 <= read <= 2 * (from - start),
+        ensures
+            tiles_between(spans_of(out@), b@, 0, end as int),
+            0 <= read <= split_k() * (end - start),
+        decreases end - from,
+    ))]
+    loop {
+        let mut cut = from;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                from <= cut <= end <= b@.len(),
+            decreases end - cut,
+        ))]
+        while cut < end && b[cut] != b'-' {
+            cut += 1;
+        }
+        count_fix_reads(cut - from);
+        if cut < end {
+            count_fix_reads(1);
+        }
+        proof! {
+            read = read + (cut - from) + if cut < end { 1int } else { 0 };
+        }
+        if cut < end {
+            proof! {
+                lemma_ascii_char(b@, cut as int);
+            };
+        }
+        if cut > from {
+            let kind = piece_kind(source, from, cut);
+            count_fix_reads(cut - from);
+            proof! {
+                read = read + (cut - from);
+            }
+            proof_with! { Ghost(b@) }
+            push_new(out, kind, from, cut);
+            last = kind;
+        }
+        if cut >= end {
+            proof! {
+                assert(2 * (end - start) <= split_k() * (end - start)) by (nonlinear_arith)
+                    requires
+                        split_k() == 2,
+                ;
+            }
+            break;
+        }
+        let kind = made_kind(if b[cut] == b'.' {
+            Made::Dot
+        } else {
+            Made::Minus
+        });
+        count_fix_reads(1);
+        proof! {
+            read = read + 1;
+        }
+        proof_with! { Ghost(b@) }
+        push_new(out, kind, cut, cut + 1);
+        last = kind;
+        from = cut + 1;
+    }
+    proof_with! { |= Ghost(read) }
+    last
+}
+
+/// [`fix_up`] over the lexemes' spans: when `lexemes` tile `source`, so do
+/// the lexemes it returns. It reads at most `fix_k` bytes of the source for
+/// each byte of it (the ghost count it returns): each lexeme is read by the
+/// question asked of the lexeme before it (`opens_name` reads the string
+/// after a `[`), by `splits`, and by `split_word`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "most of its lines are the proof's ghost steps"
+)]
+// Its own prover and 4x the default budget: the read count's nonlinear
+// invariant (`4 * pos` plus the lexeme ahead) is re-proved on each of the
+// three paths (trivia, quoted name, word) over the tiling's sequence facts,
+// which ran out of the default 10 in the shared prover.
+#[verus_verify(spinoff_prover, rlimit(40))]
+#[verus_spec(r =>
+    with
+        -> r_ghost: Ghost<int>
+    requires
+        tiled(lexemes@, source.spec_bytes()),
+    ensures
+        tiled(r@, source.spec_bytes()),
+        0 <= r_ghost@ <= fix_k() * source.spec_bytes().len(),
+)]
+fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> Vec<Lexeme> {
+    let b = source.as_bytes();
+    proof_decl! { let ghost bs = source.spec_bytes(); }
+    proof! {
+        encode_utf8_valid_utf8(source@);
+        assert(spans_of(lexemes@) =~= lexemes@.map_values(|l: Lexeme| lexeme_span(l)));
+    }
+    let n = lexemes.len();
+    let mut out: Vec<Lexeme> = Vec::with_capacity(n);
+    let mut previous: Option<rowan::SyntaxKind> = None;
+    // Since the last pipe, a `facet` came: its `with` may start an operator.
+    let mut in_facet = false;
+    let mut i: usize = 0;
+    proof_decl! { let ghost mut pos: int = 0; }
+    // The bytes read: at most `fix_k` a byte up to `pos`, and the lexeme at
+    // `pos`, which the question asked of the one before may have read.
+    proof_decl! { let ghost mut read: int = 0; }
+    proof! {
+        assert(spans_of(out@) =~= Seq::<(int, int)>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == lexemes@.len(),
+            b@ == bs,
+            bs == source.spec_bytes(),
+            vstd::utf8::valid_utf8(bs),
+            i <= n,
+            tiles_between(spans_of(lexemes@), bs, 0, bs.len() as int),
+            tiles_between(spans_of(out@), bs, 0, pos),
+            i < n ==> pos == lexeme_span(lexemes@[i as int]).0,
+            i == n ==> pos == bs.len(),
+            0 <= read,
+            i < n ==> read <= 4 * pos + (lexeme_span(lexemes@[i as int]).1 - pos),
+            i == n ==> read <= 4 * pos,
+        decreases n - i,
+    ))]
+    while i < n {
+        let l = lexeme_copy(&lexemes[i]);
+        let (start, end) = span(&l);
+        proof_decl! { let ghost sp = spans_of(lexemes@); }
+        proof! {
+            assert(sp[i as int] == lexeme_span(lexemes@[i as int]));
+            lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, i as int);
+        }
+        // The reads owed before this lexeme: at most 4 a byte before it, and
+        // it.
+        proof_decl! { let ghost read0 = read; }
+        proof_decl! { let ghost owed0 = 4 * pos + (sp[i as int].1 - pos); }
+        proof! { assert(read0 <= owed0); }
+        let mut taken: usize = 1;
+        if is_trivia(&l) {
+            proof_with! { Ghost(bs), Ghost(pos) }
+            push_tiled(&mut out, l);
+        } else {
+            let name = if n - i > 2 {
+                proof! {
+                    // `opens_name` reads the lexeme after this one.
+                    assert(sp[i as int + 1] == lexeme_span(lexemes@[i as int + 1]));
+                    lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, i as int + 1);
+                    read = read + (sp[i as int + 1].1 - sp[i as int + 1].0);
+                }
+                let (ahead_start, ahead_end) = span(&lexemes[i + 1]);
+                count_fix_reads(ahead_end - ahead_start);
+                opens_name(source, lexemes, i, previous, index_at)
+            } else {
+                false
+            };
+            if name {
+                // `['Display Name']`: three tokens that touch, a name.
+                let close_end = span(&lexemes[i + 2]).1;
+                proof! {
+                    assert(sp[i as int + 2] == lexeme_span(lexemes@[i as int + 2]));
+                    lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, i as int + 2);
+                    assert(sp[i as int + 1] == lexeme_span(lexemes@[i as int + 1]));
+                    assert(sp[i as int].1 == sp[i as int + 1].0);
+                    assert(sp[i as int + 1].1 == sp[i as int + 2].0);
+                    assert(sp[i as int + 1].0 < sp[i as int + 1].1);
+                }
+                proof_with! { Ghost(bs) }
+                push_new(&mut out, made_kind(Made::QuotedIdent), start, close_end);
+                previous = Some(made_kind(Made::QuotedIdent));
+                taken = 3;
+            } else {
+                in_facet = facet_after(&l, in_facet);
+                let split = splits(source, &l, previous, in_facet, index_at);
+                count_fix_reads(end - start);
+                proof! {
+                    // `splits` reads this lexeme.
+                    read = read + (end - start);
+                }
+                if split {
+                    proof_with! { => Ghost(more) }
+                    let last = split_word(source, b, start, end, &mut out);
+                    proof! {
+                        assert(more <= 2 * (end - start)) by (nonlinear_arith)
+                            requires
+                                more <= split_k() * (end - start),
+                                split_k() == 2,
+                        ;
+                        read = read + more;
+                    }
+                    previous = Some(last);
+                } else if is_number(&l)
+                    && end - start >= 3
+                    && b[end - 1] == b'.'
+                    && b[end - 2] == b'.'
+                {
+                    // `1..3`: the number the lexer read with the range's `..`
+                    // (#3464), cut in two. Its last two bytes read again.
+                    count_fix_reads(2);
+                    proof! {
+                        read = read + 2;
+                        lemma_ascii_char(bs, end - 2);
+                    }
+                    proof_with! { Ghost(bs) }
+                    push_new(&mut out, made_kind(Made::Number), start, end - 2);
+                    proof_with! { Ghost(bs) }
+                    push_new(&mut out, made_kind(Made::DotDot), end - 2, end);
+                    previous = Some(made_kind(Made::DotDot));
+                } else {
+                    proof_with! { Ghost(bs), Ghost(pos) }
+                    push_tiled(&mut out, l);
+                    previous = Some(kind_of_lexeme(&l));
+                }
+            }
+        }
+        proof! {
+            let last = (i + taken - 1) as int;
+            assert(sp[last] == lexeme_span(lexemes@[last]));
+            pos = sp[last].1;
+            let next = (i + taken) as int;
+            if next < n {
+                assert(sp[next] == lexeme_span(lexemes@[next]));
+                assert(sp[next - 1].1 == sp[next].0);
+                lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, next);
+            } else {
+                assert(sp.last() == sp[n - 1]);
+            }
+            if taken == 3 {
+                assert(sp[i as int].1 == sp[i as int + 1].0);
+            }
+            // What this lexeme read is paid for by its bytes, at 4 a byte,
+            // and the next lexeme's, which the question asked here read.
+            let ahead = if next < n {
+                sp[next].1 - sp[next].0
+            } else {
+                0
+            };
+            assert(read <= 4 * pos + ahead);
+        }
+        i += taken;
+    }
+    proof! {
+        assert(spans_of(out@) =~= out@.map_values(|l: Lexeme| lexeme_span(l)));
+        assert(4 * pos <= fix_k() * pos) by (nonlinear_arith)
+            requires
+                fix_k() == 4,
+                0 <= pos,
+        ;
+    }
+    proof_with! { |= Ghost(read) }
+    out
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -629,73 +1412,6 @@ pub open spec fn quoted_ref(b: Seq<u8>, quote: u8, i: int) -> (int, bool)
     }
 }
 
-/// Where `quoted` ends the token of `s` whose opening quote ends at `at`
-/// (after at least one byte of the token), and whether the string closed: `quoted_ref` from `at`.
-/// A closing quote is ASCII, so the end, which is after it or at the end of
-/// `s`, is a char boundary (`Lexer::bump` refuses any other); one pass, a byte
-/// or an escaped pair at a time, reading no byte past the end it returns.
-fn quoted_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (r: (usize, bool))
-    requires
-        quote < 0x80u8,
-        quote != 0x5Cu8,
-        0 < at <= s.spec_bytes().len(),
-        memo_ok(*old(memo), s.spec_bytes()),
-    ensures
-        (r.0 as int, r.1) == quoted_ref(s.spec_bytes(), quote, at as int),
-        at <= r.0 <= s.spec_bytes().len(),
-        is_char_boundary(s.spec_bytes(), r.0 as int),
-        memo_ok(*final(memo), s.spec_bytes()),
-        typed_kept(*old(memo), *final(memo)),
-        paid(work_k(), old(memo).work(), final(memo).work(), at - 1, r.0 as int),
-{
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    // KQL's string for the toolkit's quote scanner (#2915): a backslash takes
-    // any byte but a line feed, and no byte stops it; unclosed, it takes the
-    // rest.
-    let rule = QuoteRule {
-        delim: quote,
-        escape: Escape::Backslash,
-        stops: ByteSet::none(),
-        unescaped: ByteSet::none().with(b'\n'),
-    };
-    proof {
-        encode_utf8_valid_utf8(s@);
-        is_char_boundary_start_end_of_seq(s.spec_bytes());
-        assert(!rule.stops@.contains(quote));
-        lemma_quoted(bytes@, rule, at as int);
-        lemma_kql_kernel(bytes@, quote, rule, at as int);
-    }
-    let ghost w0 = memo.work();
-    let mut read = Ghost(0int);
-    // shortcut: the kernel counts its reads in ghost code only (`read`, bound
-    // by `quoted_body`'s ensures), so the test count adds the bytes the call
-    // spans, from its result: it catches a caller that scans a byte again,
-    // not a kernel that reads past its answer, which the proof rules out.
-    // Upgrade when the kernel gains a run-time read count.
-    let r = match quoted_body(bytes, at, rule, &mut read) {
-        Ok(end) => {
-            proof {
-                lemma_ascii_char(bytes@, end as int - 1);
-            }
-            count_scan_reads(end - at);
-            (end, true)
-        },
-        Err(_) => {
-            count_scan_reads(len - at);
-            (len, false)
-        },
-    };
-    proof {
-        lemma_paid_by_token(w0, Work { reads: w0.reads + read@, front: w0.front }, at - 1, at as int, r.0 as int);
-    }
-    memo.work = Ghost(Work { reads: w0.reads + read@, front: w0.front });
-    proof {
-        lemma_reads_more(*old(memo), *memo, s.spec_bytes());
-    }
-    r
-}
-
 /// The kernel's scan under KQL's rule for `quote` is `quoted_ref`: it closes
 /// after the same quote, and a string it leaves unclosed takes the rest.
 proof fn lemma_kql_kernel(b: Seq<u8>, quote: u8, rule: QuoteRule, i: int)
@@ -726,155 +1442,6 @@ proof fn lemma_kql_kernel(b: Seq<u8>, quote: u8, rule: QuoteRule, i: int)
     }
 }
 
-/// Where `verbatim` ends the token of `s` whose `@"` or `@'` ends at `at`,
-/// and whether the string closed: at the first
-/// quote not doubled, after it, or the end. The end is after an ASCII quote
-/// or the end, so a char boundary; one pass, reading at most one byte past
-/// the end it returns, the one after the closing quote.
-fn verbatim_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (r: (usize, bool))
-    requires
-        quote < 0x80u8,
-        0 < at <= s.spec_bytes().len(),
-        memo_ok(*old(memo), s.spec_bytes()),
-    ensures
-        at <= r.0 <= s.spec_bytes().len(),
-        is_char_boundary(s.spec_bytes(), r.0 as int),
-        memo_ok(*final(memo), s.spec_bytes()),
-        typed_kept(*old(memo), *final(memo)),
-        paid(work_k(), old(memo).work(), final(memo).work(), at - 1, r.0 as int),
-{
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    proof {
-        encode_utf8_valid_utf8(s@);
-        is_char_boundary_start_end_of_seq(s.spec_bytes());
-    }
-    let ghost w0 = memo.work();
-    let ghost mut read: int = 0;
-    let mut i = at;
-    while i < len
-        invariant
-            quote < 0x80u8,
-            len == bytes@.len(),
-            bytes@ == s.spec_bytes(),
-            vstd::utf8::valid_utf8(bytes@),
-            at <= i <= len,
-            0 <= read <= i - at,
-            is_char_boundary(bytes@, len as int),
-            *memo == *old(memo),
-            memo_ok(*old(memo), s.spec_bytes()),
-            w0 == old(memo).work(),
-        decreases len - i,
-    {
-        let byte = bytes[i];
-        count_scan_reads(1);
-        proof {
-            read = read + 1;
-        }
-        if byte == quote {
-            if i + 1 < len {
-                count_scan_reads(1);
-                proof {
-                    read = read + 1;
-                }
-                if bytes[i + 1] == quote {
-                    i += 2;
-                    continue;
-                }
-            }
-            proof {
-                lemma_ascii_char(bytes@, i as int);
-                lemma_paid_by_token(w0, Work { reads: w0.reads + read, front: w0.front }, at - 1, at as int, i + 1);
-            }
-            memo.work = Ghost(Work { reads: w0.reads + read, front: w0.front });
-            proof {
-                lemma_reads_more(*old(memo), *memo, s.spec_bytes());
-            }
-            return (i + 1, true);
-        }
-        i += 1;
-    }
-    proof {
-        lemma_paid_by_token(w0, Work { reads: w0.reads + read, front: w0.front }, at - 1, at as int, len as int);
-    }
-    memo.work = Ghost(Work { reads: w0.reads + read, front: w0.front });
-    proof {
-        lemma_reads_more(*old(memo), *memo, s.spec_bytes());
-    }
-    (len, false)
-}
-
-/// Where `fenced` ends the token of `s` whose opening fence ends at `at`,
-/// and whether the string closed: after the first
-/// three `fence` in a row, or the end. The end is after an ASCII fence
-/// character or the end, so a char boundary; one pass, reading no byte past
-/// the end it returns.
-fn fenced_end(s: &str, at: usize, fence: u8, memo: &mut Memo) -> (r: (usize, bool))
-    requires
-        fence < 0x80u8,
-        0 < at <= s.spec_bytes().len(),
-        memo_ok(*old(memo), s.spec_bytes()),
-    ensures
-        at <= r.0 <= s.spec_bytes().len(),
-        is_char_boundary(s.spec_bytes(), r.0 as int),
-        memo_ok(*final(memo), s.spec_bytes()),
-        typed_kept(*old(memo), *final(memo)),
-        paid(work_k(), old(memo).work(), final(memo).work(), at - 1, r.0 as int),
-{
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    proof {
-        encode_utf8_valid_utf8(s@);
-        is_char_boundary_start_end_of_seq(s.spec_bytes());
-    }
-    let ghost w0 = memo.work();
-    let ghost mut read: int = 0;
-    let mut run: usize = 0;
-    let mut i = at;
-    while i < len
-        invariant
-            fence < 0x80u8,
-            len == bytes@.len(),
-            bytes@ == s.spec_bytes(),
-            vstd::utf8::valid_utf8(bytes@),
-            at <= i <= len,
-            run <= 2,
-            0 <= read <= i - at,
-            is_char_boundary(bytes@, len as int),
-            *memo == *old(memo),
-            memo_ok(*old(memo), s.spec_bytes()),
-            w0 == old(memo).work(),
-        decreases len - i,
-    {
-        let byte = bytes[i];
-        count_scan_reads(1);
-        proof {
-            read = read + 1;
-        }
-        run = if byte == fence { run + 1 } else { 0 };
-        if run == 3 {
-            proof {
-                lemma_ascii_char(bytes@, i as int);
-                lemma_paid_by_token(w0, Work { reads: w0.reads + read, front: w0.front }, at - 1, at as int, i + 1);
-            }
-            memo.work = Ghost(Work { reads: w0.reads + read, front: w0.front });
-            proof {
-                lemma_reads_more(*old(memo), *memo, s.spec_bytes());
-            }
-            return (i + 1, true);
-        }
-        i += 1;
-    }
-    proof {
-        lemma_paid_by_token(w0, Work { reads: w0.reads + read, front: w0.front }, at - 1, at as int, len as int);
-    }
-    memo.work = Ghost(Work { reads: w0.reads + read, front: w0.front });
-    proof {
-        lemma_reads_more(*old(memo), *memo, s.spec_bytes());
-    }
-    (len, false)
-}
-
 /// Whether a white-space character starts at `i` of `b`, as Kusto's lexer
 /// reads it (#3054), as UTF-8 bytes: U+0009, U+000A, U+000C, U+000D, U+0020,
 /// U+00A0, U+1680, U+180E, U+2000 to U+200B, U+202F, U+205F, U+3000 and
@@ -890,87 +1457,11 @@ pub open spec fn kql_white_space_at(b: Seq<u8>, i: int) -> bool {
         ||| c == 0xC2u8 && i + 1 < b.len() && b[i + 1] == 0xA0u8
         ||| c == 0xE1u8 && i + 2 < b.len() && ((b[i + 1] == 0x9Au8 && b[i + 2] == 0x80u8) || (b[i
             + 1] == 0xA0u8 && b[i + 2] == 0x8Eu8))
-        ||| c == 0xE2u8 && i + 2 < b.len() && b[i + 1] == 0x80u8 && (0x80u8 <= b[i + 2]
-            <= 0x8Bu8 || b[i + 2] == 0xAFu8)
+        ||| c == 0xE2u8 && i + 2 < b.len() && b[i + 1] == 0x80u8 && (0x80u8 <= b[i + 2] <= 0x8Bu8
+            || b[i + 2] == 0xAFu8)
         ||| c == 0xE2u8 && i + 2 < b.len() && b[i + 1] == 0x81u8 && b[i + 2] == 0x9Fu8
         ||| c == 0xE3u8 && i + 2 < b.len() && b[i + 1] == 0x80u8 && b[i + 2] == 0x80u8
         ||| c == 0xEFu8 && i + 2 < b.len() && b[i + 1] == 0xBBu8 && b[i + 2] == 0xBFu8
-    }
-}
-
-/// Where `white_space_run` ends the run of white space of `s` whose first
-/// character ends at `at`: at the first character
-/// from `at` that is not white space (Kusto's, read from its UTF-8
-/// bytes, `kql_white_space_at`, which a test holds to a list of characters for
-/// every `char`), or the end. Each white-space
-/// character starts with a lead byte, so the end is `at` or a char boundary;
-/// each probe reads at most three bytes, for a character of one or more.
-fn white_space_end(s: &str, at: usize, memo: &mut Memo) -> (r: usize)
-    requires
-        0 < at <= s.spec_bytes().len(),
-        memo_ok(*old(memo), s.spec_bytes()),
-    ensures
-        at <= r <= s.spec_bytes().len(),
-        r == at || is_char_boundary(s.spec_bytes(), r as int),
-        r < s.spec_bytes().len() ==> !kql_white_space_at(s.spec_bytes(), r as int),
-        memo_ok(*final(memo), s.spec_bytes()),
-        typed_kept(*old(memo), *final(memo)),
-        paid(work_k(), old(memo).work(), final(memo).work(), at - 1, r as int),
-{
-    let b = s.as_bytes();
-    proof {
-        encode_utf8_valid_utf8(s@);
-    }
-    let ghost w0 = memo.work();
-    let ghost mut read: int = 0;
-    let mut i = at;
-    loop
-        invariant
-            b@ == s.spec_bytes(),
-            vstd::utf8::valid_utf8(b@),
-            at <= i <= b@.len(),
-            i == at || is_char_boundary(b@, i as int),
-            0 <= read <= 3 * (i - at),
-            *memo == *old(memo),
-            memo_ok(*old(memo), s.spec_bytes()),
-            w0 == old(memo).work(),
-        decreases b@.len() - i,
-    {
-        let white = is_white_space_at(b, i);
-        count_scan_reads(3);
-        proof {
-            read = read + 3;
-        }
-        if !white {
-            proof {
-                lemma_paid_by_token(w0, Work { reads: w0.reads + read, front: w0.front }, at - 1, at as int, i as int);
-            }
-            memo.work = Ghost(Work { reads: w0.reads + read, front: w0.front });
-            proof {
-                lemma_reads_more(*old(memo), *memo, s.spec_bytes());
-            }
-            return i;
-        }
-        let c = b[i];
-        proof {
-            // A white-space character starts with a lead byte, never a
-            // continuation byte: a char boundary, and its character ends
-            // `lead_width` later.
-            assert(!is_continuation_byte(c));
-            is_char_boundary_iff_not_is_continuation_byte(b@, i as int);
-            lemma_char_end(b@, i as int);
-        }
-        let width: usize = if c < 0x80 {
-            1
-        } else if c < 0xE0 {
-            2
-        } else {
-            3
-        };
-        proof {
-            assert(width == lead_width(c));
-        }
-        i += width;
     }
 }
 
@@ -1005,40 +1496,10 @@ pub open spec fn typed_ref(b: Seq<u8>, at: int) -> Option<int> {
     }
 }
 
-/// What the scans remember, logos's `extras`: where the scan for a typed
-/// literal's `)` last found the end of a line first (a later `datetime(`
-/// before it cannot close either, so each line is scanned once, however many
-/// unclosed literals it holds), and, as ghosts, the work of every scan and
-/// where the last word ended. The memo is the interval `lo..miss`, whose every
-/// start the scan fails from (`misses`); the work's `reads` count the bytes
-/// every scan read, and its `front` where the typed literal's scans have
-/// read to.
-struct Memo {
-    lo: usize,
-    miss: usize,
-    work: Ghost<Work>,
-    last: Ghost<int>,
-}
-
 impl Memo {
     /// The work of the scans so far.
     spec fn work(self) -> Work {
         self.work@
-    }
-
-    /// The memo that says nothing: true of every source, and no work done.
-    fn new() -> (r: Self)
-        ensures
-            forall|b: Seq<u8>| #[trigger] memo_ok(r, b),
-            r.work() == no_work(),
-    {
-        let r = Memo { lo: 0, miss: 0, work: Ghost(no_work()), last: Ghost(0) };
-        proof {
-            assert forall|b: Seq<u8>| #[trigger] memo_ok(r, b) by {
-                reveal(misses);
-            }
-        }
-        r
     }
 }
 
@@ -1080,7 +1541,8 @@ spec fn memo_ok(m: Memo, b: Seq<u8>) -> bool {
     &&& m.lo <= m.last@ <= b.len()
     &&& 0 <= m.work@.reads
     &&& 0 <= m.work@.front <= b.len()
-    &&& m.work@.front <= m.last@ || m.work@.front <= m.miss + 1
+    &&& m.work@.front <= m.last@ || m.work@.front <= m.miss
+        + 1
     // `miss` is where a failed scan stopped, at a line break or the end; with
     // no failed scan, the reading is no further than the last word.
     &&& m.lo < m.miss ==> m.miss == b.len() || stops(b[m.miss as int])
@@ -1118,103 +1580,6 @@ proof fn lemma_stop_at(b: Seq<u8>, j: int)
     }
 }
 
-/// The scan for a typed literal's `)` from the `(` at `at` of `s`: the index
-/// after the `)`. It is `typed_ref` whatever the memo says of the source, and
-/// the memo stays true: a scan that fails records the line it stopped at, so
-/// a later start before it is not scanned again. It is paid for without its
-/// token: every scan that reads starts at or after the front, which it moves
-/// to where it stopped, so each byte is read once (`paid` with nothing for the
-/// token). logos calls it at increasing word ends (`last`), which the callback
-/// above cannot state: it is trusted (docs/internal/proofs.md). The end is
-/// after a `)`, which is ASCII, so a char boundary.
-fn typed_scan(s: &str, at: usize, memo: &mut Memo) -> (r: Option<usize>)
-    requires
-        memo_ok(*old(memo), s.spec_bytes()),
-        at < s.spec_bytes().len(),
-        s.spec_bytes()[at as int] == 0x28u8,
-        old(memo).last@ <= at,
-    ensures
-        memo_ok(*final(memo), s.spec_bytes()),
-        opt(r) == typed_ref(s.spec_bytes(), at as int),
-        r matches Some(e) ==> at < e <= s.spec_bytes().len() && is_char_boundary(
-            s.spec_bytes(),
-            e as int,
-        ),
-        final(memo).last@ == match r {
-            Some(e) => e as int,
-            None => at as int,
-        },
-        paid(0, old(memo).work(), final(memo).work(), at as int, final(memo).last@),
-{
-    let b = s.as_bytes();
-    let len = b.len();
-    if memo.lo <= at && at < memo.miss {
-        proof {
-            reveal(misses);
-        }
-        memo.last = Ghost(at as int);
-        return None;
-    }
-    // Not skipped: `at` is past what the last scan read. Either that was no
-    // further than the last word's end, or it stopped at `miss`, which is not
-    // the `(` at `at`.
-    proof {
-        reveal(misses);
-        assert(memo.work@.front <= at as int) by {
-            if !(memo.work@.front <= memo.last@) {
-                assert(memo.lo < memo.miss);
-                assert(at >= memo.miss);
-                assert(at != memo.miss);
-            }
-        }
-    }
-    let ghost w0 = memo.work();
-    let mut j = at;
-    while j < len && b[j] != b')' && b[j] != b'\r' && b[j] != b'\n'
-        invariant
-            len == b@.len(),
-            at <= j <= len,
-            stop_at(b@, j as int) == stop_at(b@, at as int),
-        decreases len - j,
-    {
-        j += 1;
-    }
-    proof {
-        lemma_stop_at(b@, at as int);
-        assert(stop_at(b@, at as int) == j);
-    }
-    // What the scan read: the text up to the stop, the stop included; the
-    // front moves to where it stopped.
-    let ghost read: int = if j < len {
-        j + 1 - at
-    } else {
-        len - at
-    };
-    count_typed_reads(if j < len { j + 1 - at } else { len - at });
-    if j < len && b[j] == b')' {
-        proof {
-            encode_utf8_valid_utf8(s@);
-            lemma_ascii_char(b@, j as int);
-        }
-        memo.work = Ghost(Work { reads: w0.reads + read, front: (j + 1) as int });
-        memo.last = Ghost((j + 1) as int);
-        return Some(j + 1);
-    }
-    // No `)` first: every start up to the stop fails the same way.
-    proof {
-        reveal(misses);
-        lemma_stop_at(b@, at as int);
-        assert forall|k: int| at <= k < j implies #[trigger] typed_ref(b@, k) is None by {
-            lemma_stop_from(b@, at as int, k);
-        }
-    }
-    memo.lo = at;
-    memo.miss = j;
-    memo.work = Ghost(Work { reads: w0.reads + read, front: at + read });
-    memo.last = Ghost(at as int);
-    None
-}
-
 // `fix_up` is proved with Verus (#2639, `.agents/skills/verus/SKILL.md`) over
 // the lexemes' spans: when the lexemes it is given tile the source (as
 // `opentide_parse::lex`'s do, `lex_tokens`), so do the ones it gives back.
@@ -1224,13 +1589,11 @@ fn typed_scan(s: &str, at: usize, memo: &mut Memo) -> (r: Option<usize>)
 // cut is a char boundary. Which kinds the lexemes have and what the parser
 // asked for (`index_at`) only choose between cuts that each tile: the proof
 // holds whatever they answer.
-
 // The pass reads the source linearly too (#2711): `fix_spans` returns, as a
 // ghost, the bytes it read, at most `fix_k` a byte of the source. The
 // questions outside the proof below read what their comments say: `opens_name`
 // the string after a `[`, `splits` the word, `piece_kind` the piece; the
 // others a lexeme's kind or a flag, no byte of the source.
-
 /// The bytes `split_word` reads for each byte of the word, at most: each
 /// once looking for a `-` (the `-` once more), and each piece once more for
 /// its kind.
@@ -1250,418 +1613,11 @@ pub open spec fn spans_of(ls: Seq<Lexeme>) -> Seq<(int, int)> {
     ls.map_values(|l: Lexeme| lexeme_span(l))
 }
 
-/// Pushes `l` onto `out`, whose spans tile `b[0..pos]`, when `l` spans
-/// `pos..end`.
-fn push(out: &mut Vec<Lexeme>, l: Lexeme, Ghost(b): Ghost<Seq<u8>>, Ghost(pos): Ghost<int>)
-    requires
-        tiles_between(spans_of(old(out)@), b, 0, pos),
-        lexeme_span(l).0 == pos,
-        lexeme_span(l).0 < lexeme_span(l).1,
-        is_char_boundary(b, lexeme_span(l).1),
-    ensures
-        tiles_between(spans_of(final(out)@), b, 0, lexeme_span(l).1),
-{
-    let ghost before = spans_of(out@);
-    out.push(l);
-    proof {
-        assert(spans_of(out@) =~= before + seq![lexeme_span(l)]);
-        lemma_tiles_between_one(b, lexeme_span(l).0, lexeme_span(l).1);
-        lemma_tiles_between_append(before, seq![lexeme_span(l)], b, 0, pos, lexeme_span(l).1);
-    };
-}
-
-/// Pushes a new lexeme of `kind` over `pos..end` onto `out`, whose spans
-/// tile `b[0..pos]`.
-fn push_new(
-    out: &mut Vec<Lexeme>,
-    kind: rowan::SyntaxKind,
-    pos: usize,
-    end: usize,
-    Ghost(b): Ghost<Seq<u8>>,
-)
-    requires
-        tiles_between(spans_of(old(out)@), b, 0, pos as int),
-        pos < end,
-        is_char_boundary(b, end as int),
-    ensures
-        tiles_between(spans_of(final(out)@), b, 0, end as int),
-{
-    let ghost before = spans_of(out@);
-    push_lexeme(out, kind, pos, end);
-    proof {
-        assert(out@ =~= old(out)@.push(out@.last()));
-        assert(spans_of(out@) =~= before + seq![(pos as int, end as int)]);
-        lemma_tiles_between_one(b, pos as int, end as int);
-        lemma_tiles_between_append(before, seq![(pos as int, end as int)], b, 0, pos as int, end as int);
-    };
-}
-
-/// Cuts the word at `start..end` at its hyphens: the non-empty pieces
-/// between them, each a keyword or a name, and each `-`. Gives the kind of
-/// the last lexeme.
-fn split_word(
-    source: &str,
-    b: &[u8],
-    start: usize,
-    end: usize,
-    out: &mut Vec<Lexeme>,
-) -> (r: (rowan::SyntaxKind, Ghost<int>))
-    requires
-        b@ == source.spec_bytes(),
-        vstd::utf8::valid_utf8(b@),
-        start < end <= b@.len(),
-        is_char_boundary(b@, end as int),
-        tiles_between(spans_of(old(out)@), b@, 0, start as int),
-    ensures
-        tiles_between(spans_of(final(out)@), b@, 0, end as int),
-        0 <= r.1@ <= split_k() * (end - start),
-{
-    let mut last = made_kind(Made::Ident);
-    let mut from = start;
-    // The bytes read: each byte of the word once looking for a `-`, the `-`
-    // once more, and each piece once more for its kind (`piece_kind`).
-    let ghost mut read: int = 0;
-    loop
-        invariant
-            b@ == source.spec_bytes(),
-            vstd::utf8::valid_utf8(b@),
-            start <= from <= end <= b@.len(),
-            is_char_boundary(b@, end as int),
-            tiles_between(spans_of(out@), b@, 0, from as int),
-            0 <= read <= 2 * (from - start),
-        decreases end - from,
-    {
-        let mut cut = from;
-        while cut < end && b[cut] != b'-'
-            invariant
-                from <= cut <= end <= b@.len(),
-            decreases end - cut,
-        {
-            cut += 1;
-        }
-        count_fix_reads(cut - from);
-        if cut < end {
-            count_fix_reads(1);
-        }
-        proof {
-            read = read + (cut - from) + if cut < end { 1int } else { 0 };
-        }
-        if cut < end {
-            proof {
-                lemma_ascii_char(b@, cut as int);
-            };
-        }
-        if cut > from {
-            let kind = piece_kind(source, from, cut);
-            count_fix_reads(cut - from);
-            proof {
-                read = read + (cut - from);
-            }
-            push_new(out, kind, from, cut, Ghost(b@));
-            last = kind;
-        }
-        if cut >= end {
-            proof {
-                assert(2 * (end - start) <= split_k() * (end - start)) by (nonlinear_arith)
-                    requires
-                        split_k() == 2,
-                ;
-            }
-            return (last, Ghost(read));
-        }
-        let kind = made_kind(if b[cut] == b'.' { Made::Dot } else { Made::Minus });
-        count_fix_reads(1);
-        proof {
-            read = read + 1;
-        }
-        push_new(out, kind, cut, cut + 1, Ghost(b@));
-        last = kind;
-        from = cut + 1;
-    }
-}
-
-/// [`fix_up`] over the lexemes' spans: when `lexemes` tile `source`, so do
-/// the lexemes it returns. It reads at most `fix_k` bytes of the source for
-/// each byte of it (the ghost count it returns): each lexeme is read by the
-/// question asked of the lexeme before it (`opens_name` reads the string
-/// after a `[`), by `splits`, and by `split_word`.
-#[expect(clippy::too_many_lines, reason = "most of its lines are the proof's ghost steps")]
-// Its own prover and 4x the default budget: the read count's nonlinear
-// invariant (`4 * pos` plus the lexeme ahead) is re-proved on each of the
-// three paths (trivia, quoted name, word) over the tiling's sequence facts,
-// which ran out of the default 10 in the shared prover.
-#[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
-fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> (r: (Vec<Lexeme>, Ghost<int>))
-    requires
-        tiled(lexemes@, source.spec_bytes()),
-    ensures
-        tiled(r.0@, source.spec_bytes()),
-        0 <= r.1@ <= fix_k() * source.spec_bytes().len(),
-{
-    let b = source.as_bytes();
-    let ghost bs = source.spec_bytes();
-    proof {
-        encode_utf8_valid_utf8(source@);
-        assert(spans_of(lexemes@) =~= lexemes@.map_values(|l: Lexeme| lexeme_span(l)));
-    }
-    let n = lexemes.len();
-    let mut out: Vec<Lexeme> = Vec::with_capacity(n);
-    let mut previous: Option<rowan::SyntaxKind> = None;
-    // Since the last pipe, a `facet` came: its `with` may start an operator.
-    let mut in_facet = false;
-    let mut i: usize = 0;
-    let ghost mut pos: int = 0;
-    // The bytes read: at most `fix_k` a byte up to `pos`, and the lexeme at
-    // `pos`, which the question asked of the one before may have read.
-    let ghost mut read: int = 0;
-    proof {
-        assert(spans_of(out@) =~= Seq::<(int, int)>::empty());
-    }
-    while i < n
-        invariant
-            n == lexemes@.len(),
-            b@ == bs,
-            bs == source.spec_bytes(),
-            vstd::utf8::valid_utf8(bs),
-            i <= n,
-            tiles_between(spans_of(lexemes@), bs, 0, bs.len() as int),
-            tiles_between(spans_of(out@), bs, 0, pos),
-            i < n ==> pos == lexeme_span(lexemes@[i as int]).0,
-            i == n ==> pos == bs.len(),
-            0 <= read,
-            i < n ==> read <= 4 * pos + (lexeme_span(lexemes@[i as int]).1 - pos),
-            i == n ==> read <= 4 * pos,
-        decreases n - i,
-    {
-        let l = copied(&lexemes[i]);
-        let (start, end) = span(&l);
-        let ghost sp = spans_of(lexemes@);
-        proof {
-            assert(sp[i as int] == lexeme_span(lexemes@[i as int]));
-            lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, i as int);
-        }
-        // The reads owed before this lexeme: at most 4 a byte before it, and
-        // it.
-        let ghost read0 = read;
-        let ghost owed0 = 4 * pos + (sp[i as int].1 - pos);
-        assert(read0 <= owed0);
-        let mut taken: usize = 1;
-        if is_trivia(&l) {
-            push(&mut out, l, Ghost(bs), Ghost(pos));
-        } else {
-            let name = if n - i > 2 {
-                proof {
-                    // `opens_name` reads the lexeme after this one.
-                    assert(sp[i as int + 1] == lexeme_span(lexemes@[i as int + 1]));
-                    lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, i as int + 1);
-                    read = read + (sp[i as int + 1].1 - sp[i as int + 1].0);
-                }
-                let (ahead_start, ahead_end) = span(&lexemes[i + 1]);
-                count_fix_reads(ahead_end - ahead_start);
-                opens_name(source, lexemes, i, previous, index_at)
-            } else {
-                false
-            };
-            if name {
-                // `['Display Name']`: three tokens that touch, a name.
-                let close_end = span(&lexemes[i + 2]).1;
-                proof {
-                    assert(sp[i as int + 2] == lexeme_span(lexemes@[i as int + 2]));
-                    lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, i as int + 2);
-                    assert(sp[i as int + 1] == lexeme_span(lexemes@[i as int + 1]));
-                    assert(sp[i as int].1 == sp[i as int + 1].0);
-                    assert(sp[i as int + 1].1 == sp[i as int + 2].0);
-                    assert(sp[i as int + 1].0 < sp[i as int + 1].1);
-                }
-                push_new(&mut out, made_kind(Made::QuotedIdent), start, close_end, Ghost(bs));
-                previous = Some(made_kind(Made::QuotedIdent));
-                taken = 3;
-            } else {
-                in_facet = facet_after(&l, in_facet);
-                let split = splits(source, &l, previous, in_facet, index_at);
-                count_fix_reads(end - start);
-                proof {
-                    // `splits` reads this lexeme.
-                    read = read + (end - start);
-                }
-                if split {
-                    let (last, Ghost(more)) = split_word(source, b, start, end, &mut out);
-                    proof {
-                        assert(more <= 2 * (end - start)) by (nonlinear_arith)
-                            requires
-                                more <= split_k() * (end - start),
-                                split_k() == 2,
-                        ;
-                        read = read + more;
-                    }
-                    previous = Some(last);
-                } else if is_number(&l) && end - start >= 3 && b[end - 1] == b'.' && b[end - 2]
-                    == b'.' {
-                    // `1..3`: the number the lexer read with the range's `..`
-                    // (#3464), cut in two. Its last two bytes read again.
-                    count_fix_reads(2);
-                    proof {
-                        read = read + 2;
-                        lemma_ascii_char(bs, end - 2);
-                    }
-                    push_new(&mut out, made_kind(Made::Number), start, end - 2, Ghost(bs));
-                    push_new(&mut out, made_kind(Made::DotDot), end - 2, end, Ghost(bs));
-                    previous = Some(made_kind(Made::DotDot));
-                } else {
-                    push(&mut out, l, Ghost(bs), Ghost(pos));
-                    previous = Some(kind_of_lexeme(&l));
-                }
-            }
-        }
-        proof {
-            let last = (i + taken - 1) as int;
-            assert(sp[last] == lexeme_span(lexemes@[last]));
-            pos = sp[last].1;
-            let next = (i + taken) as int;
-            if next < n {
-                assert(sp[next] == lexeme_span(lexemes@[next]));
-                assert(sp[next - 1].1 == sp[next].0);
-                lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, next);
-            } else {
-                assert(sp.last() == sp[n - 1]);
-            }
-            if taken == 3 {
-                assert(sp[i as int].1 == sp[i as int + 1].0);
-            }
-            // What this lexeme read is paid for by its bytes, at 4 a byte,
-            // and the next lexeme's, which the question asked here read.
-            let ahead = if next < n {
-                sp[next].1 - sp[next].0
-            } else {
-                0
-            };
-            assert(read <= 4 * pos + ahead);
-        }
-        i += taken;
-    }
-    proof {
-        assert(spans_of(out@) =~= out@.map_values(|l: Lexeme| lexeme_span(l)));
-        assert(4 * pos <= fix_k() * pos) by (nonlinear_arith)
-            requires
-                fix_k() == 4,
-                0 <= pos,
-        ;
-    }
-    (out, Ghost(read))
-}
-
 } // verus!
 
 /// The driver's call and the post-pass, proved in a module of their own:
 /// `fix_spans`' proof is sensitive to what else its module declares.
-mod driver {
-    #[cfg(verus_keep_ghost)]
-    use super::fix_k;
-    use super::{Token, fix_spans, kind_of};
-    #[cfg(verus_keep_ghost)]
-    use opentide_parse::tiled;
-    use opentide_parse::{Grammar, Input, Lexeme, lex};
-    use rowan::TextSize;
-    use vstd::prelude::*;
-    #[cfg(verus_keep_ghost)]
-    use vstd::string::StringSliceAdditionalSpecFns;
-
-    /// The kind of a token, or of logos's error, and its text. Claims nothing:
-    /// the kind does not move a lexeme's span.
-    #[verus_verify(external_body)]
-    fn token_kind(token: Result<Token, ()>, text: &str) -> rowan::SyntaxKind {
-        kind_of(token, text).raw()
-    }
-
-    /// Lexes `source`: every byte is in one lexeme (whitespace and comments
-    /// are trivia, a character no token takes is an `ERROR_TOKEN`).
-    #[verus_spec(r => ensures tiled(r@, source.spec_bytes()))]
-    pub(crate) fn lex_kql(source: &str) -> Vec<Lexeme> {
-        lex_kql_indexing(source, &[])
-    }
-
-    /// The parser's input: `source`'s lexemes ([`lex_kql_indexing`]), which tile
-    /// it.
-    #[verus_verify]
-    pub(crate) fn input<'s>(source: &'s str, index_at: &[TextSize], grammar: Grammar) -> Input<'s> {
-        Input::new(source, lex_kql_indexing(source, index_at), grammar)
-    }
-
-    // The contract: what the code above is proved against. Ghost only, erased from a normal build.
-    verus! {
-
-    // The logos token, opaque to the proofs: the driver only names it.
-    #[cfg(verus_keep_ghost)]
-    #[verifier::external_type_specification]
-    #[verifier::external_body]
-    pub(super) struct ExToken(Token);
-
-    /// [`lex_kql`], reading the brackets that open at `index_at` (sorted) as an index
-    /// (`[`, a string, `]`), never as a quoted name: where the parser found a
-    /// quoted name right after an expression, which the old grammar read as
-    /// `step['x']`. A hyphen keyword that starts at one of `index_at` is split
-    /// into names and a minus: where the parser found it starting an expression
-    /// (`count(project-away)`), as the old grammar read it.
-    pub(crate) fn lex_kql_indexing(source: &str, index_at: &[TextSize]) -> (r: Vec<Lexeme>)
-        ensures
-            tiled(r@, source.spec_bytes()),
-    {
-        let mut reads: Ghost<int> = Ghost(0);
-        lex_kql_reading(source, index_at, &mut reads)
-    }
-
-    /// [`lex_kql_indexing`], counting in `reads` the bytes of the source its
-    /// post-pass reads ([`fix_up`]): at most `fix_k() = 4` for each byte. The
-    /// scans logos's callbacks make are counted in its `extras` (`Memo::work`),
-    /// which the driver does not hand back: their bound, at most `work_c() = 4`
-    /// a byte, is `lex_reads_linear`, over logos's run as trusted
-    /// (docs/internal/proofs.md).
-    fn lex_kql_reading(source: &str, index_at: &[TextSize], reads: &mut Ghost<int>) -> (r: Vec<Lexeme>)
-        ensures
-            tiled(r@, source.spec_bytes()),
-            old(reads)@ <= final(reads)@ <= old(reads)@ + fix_k() * source.spec_bytes().len(),
-    {
-        let lexemes = lex::<Token>(source, token_kind);
-        fix_up(source, lexemes, index_at, reads)
-    }
-
-    /// What the lexer cannot decide on one token, decided on its neighbours (the
-    /// tree-sitter lexer knew which tokens its grammar could take here):
-    ///
-    /// - a hyphen keyword (`parse-where`) that does not start an operator is a
-    ///   subtraction of names (`a - b`), so it is split; after a `(` or a `,`
-    ///   it may start one, unless the parser said it starts an expression;
-    /// - `['k']` after a value (`d['k']`, `d.['k']`) is an index, not a quoted
-    ///   name: split into `[`, the string and `]`.
-    ///
-    /// It reads at most `fix_k() = 4` bytes of the source for each byte of
-    /// it, added to `reads` (`fix_spans`).
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(unused_variables, reason = "ghost: only the proof reads the count")
-    )]
-    pub(super) fn fix_up(
-        source: &str,
-        lexemes: Vec<Lexeme>,
-        index_at: &[TextSize],
-        reads: &mut Ghost<int>,
-    ) -> (r: Vec<Lexeme>)
-        requires
-            tiled(lexemes@, source.spec_bytes()),
-        ensures
-            tiled(r@, source.spec_bytes()),
-            old(reads)@ <= final(reads)@ <= old(reads)@ + fix_k() * source.spec_bytes().len(),
-    {
-        let (out, Ghost(read)) = fix_spans(source, &lexemes, index_at);
-        proof {
-            *reads = Ghost(reads@ + read);
-        }
-        out
-    }
-
-    } // verus!
-}
+mod driver;
 
 #[cfg(test)]
 use driver::fix_up;
@@ -1835,7 +1791,7 @@ pub(crate) mod tests {
             let every: Vec<TextSize> = lexemes.iter().map(|l| l.range.start()).collect();
             for index_at in [&[][..], &every[..]] {
                 assert_eq!(
-                    fix_up(source, lexemes.clone(), index_at, &mut Ghost::assume_new()),
+                    fix_up(source, lexemes.clone(), index_at),
                     fix_up_as_before(source, lexemes.clone(), index_at),
                     "{source:?} {index_at:?}"
                 );
@@ -2318,6 +2274,33 @@ pub(crate) mod tests {
             [K::IDENT, K::DOT, K::L_BRACKET, K::STRING, K::R_BRACKET]
         );
         assert_eq!(kinds("a['x']['y']").len(), 7);
+        // A verbatim or obfuscated string is a string, never a name, and so is
+        // one a space keeps apart from either bracket.
+        for source in [
+            "project [@'a b']",
+            "project [h'a b']",
+            "project [ 'a b']",
+            "project ['a b' ]",
+        ] {
+            let got: Vec<K> = kinds(source).iter().map(|t| t.0).collect();
+            assert_eq!(
+                got,
+                [K::PROJECT_KW, K::L_BRACKET, K::STRING, K::R_BRACKET],
+                "{source}"
+            );
+        }
+    }
+
+    /// A number the lexer read with a range's `..` is cut in two; any other
+    /// token that ends in `..` stays whole.
+    #[test]
+    fn only_a_number_gives_up_a_trailing_range() {
+        assert_eq!(
+            kinds("1..3"),
+            [(K::NUMBER, "1"), (K::DOT_DOT, ".."), (K::NUMBER, "3")]
+        );
+        // An unclosed string that ends in `..`.
+        assert_eq!(kinds("\".."), [(K::ERROR_TOKEN, "\"..")]);
     }
 
     /// The lexemes feed the toolkit and come back as a lossless tree of this

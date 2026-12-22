@@ -2926,15 +2926,38 @@ fn union_9(list: &[Automaton], work: &mut u64) -> Built {
 }
 
 /// Some transition of `a` goes to its initial state.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == exists|s: int, k: int|
+            0 <= s < a.trans@.len() && 0 <= k < a.trans@[s]@.len() && #[trigger] a.trans@[s]@[k].2
+                == 0,
+)]
 fn to_initial(a: &Automaton) -> bool {
     let n = a.trans.len();
     let mut s = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(invariant n == a.trans.len(), decreases n - s))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == a.trans@.len(),
+            s <= n,
+            forall|s2: int, k: int|
+                0 <= s2 < s && 0 <= k < a.trans@[s2]@.len() ==> #[trigger] a.trans@[s2]@[k].2 != 0,
+        decreases n - s,
+    ))]
     while s < n {
         let ts = &a.trans[s];
         let mut k = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(decreases ts.len() - k))]
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n == a.trans@.len(),
+                s < n,
+                *ts == a.trans@[s as int],
+                k <= ts@.len(),
+                forall|s2: int, k2: int|
+                    0 <= s2 < s && 0 <= k2 < a.trans@[s2]@.len() ==> #[trigger] a.trans@[s2]@[k2].2
+                        != 0,
+                forall|k2: int| 0 <= k2 < k ==> #[trigger] ts@[k2].2 != 0,
+            decreases ts.len() - k,
+        ))]
         while k < ts.len() {
             if ts[k].2 == 0 {
                 return true;
@@ -3245,7 +3268,7 @@ fn copies(a: &Automaton, count: usize) -> Vec<Automaton> {
 #[verus_verify]
 fn repeat_size(a: &Automaton, count: u32) -> usize {
     let n = a.len();
-    let size = if n > 1 { n } else { 1 };
+    let size = core::cmp::max(n, 1);
     (count as usize).saturating_mul(size)
 }
 
@@ -3691,8 +3714,8 @@ fn intersection(a1: &Automaton, a2: &Automaton, work: &mut u64) -> Built {
                             r
                         }
                     };
-                    let lo = if min1 > min2 { min1 } else { min2 };
-                    let hi = if max1 < max2 { max1 } else { max2 };
+                    let lo = std::cmp::max(min1, min2);
+                    let hi = std::cmp::min(max1, max2);
                     c.add(s, r, lo, hi, work);
                 }
                 n += 1;

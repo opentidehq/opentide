@@ -172,7 +172,7 @@ impl Rate {
             }),
     )]
     pub fn decide(&self, calls: &mut Calls, now: u128) -> Option<u128> {
-        let at = if now < calls.last { calls.last } else { now };
+        let at = std::cmp::max(calls.last, now);
         proof_decl! { let ghost before = *calls; }
         proof! {
             // The counted calls are the latest grants, none after `at`.

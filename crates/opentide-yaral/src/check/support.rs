@@ -650,13 +650,15 @@ pub(crate) fn closest<'a>(
     opentide_core::suggest::closest_within(name, candidates, 2)
 }
 
-/// An RE2 pattern as Rust's `regex-syntax` reads it: a `{` that does not
-/// start a repetition is a literal in RE2 and must be escaped here
-/// (`opentide_core::re2::rewrite`, proved: it steps a character at a time).
+/// An RE2 pattern as Rust's `regex-syntax` reads it, or why RE2 refuses it
+/// (`opentide_core::re2::check` under `Dialect::YARAL`, proved: it steps a
+/// character at a time). A `{` that does not start a repetition is a literal
+/// in RE2 and is escaped here; what RE2 refuses and `regex-syntax` takes
+/// (`a**`, a count over 1000, alone or nested) is refused here (#4148).
 ///
 /// The characters go through one buffer per thread, so a pattern costs the
 /// output's allocation alone, as the byte rewrite before the proof did.
-fn as_rust_pattern(pattern: &str) -> String {
+fn as_rust_pattern(pattern: &str) -> Result<String, String> {
     thread_local! {
         static CHARS: std::cell::RefCell<Vec<char>> = const { std::cell::RefCell::new(Vec::new()) };
     }
@@ -665,28 +667,87 @@ fn as_rust_pattern(pattern: &str) -> String {
         let mut chars = chars.borrow_mut();
         chars.clear();
         chars.extend(pattern.chars());
-        // `Dialect::YARAL` refuses nothing: whatever `regex-syntax` refuses it says after.
-        let _ = re2::rewrite(&chars, Dialect::YARAL, &mut out);
-    });
-    out
+        match re2::check(&chars, Dialect::YARAL, &mut out) {
+            Ok(()) => Ok(out),
+            Err(refused) => Err(refusal_message(refused, &chars)),
+        }
+    })
 }
 
-/// Why RE2 refuses `pattern`, if it does.
+/// RE2's words for what the reader refused, quoting the text its spans name.
+fn refusal_message(refused: re2::Refusal, chars: &[char]) -> String {
+    use re2::Refusal;
+    let text = |from: usize, to: usize| -> String {
+        chars.get(from..to).unwrap_or_default().iter().collect()
+    };
+    let max = re2::MAX_REPEAT;
+    match refused {
+        Refusal::TrailingBackslash => "trailing \\".to_owned(),
+        Refusal::QuoteInClass => "invalid escape sequence: \\Q in a character class".to_owned(),
+        Refusal::BackReference => "invalid escape sequence: RE2 has no back-references".to_owned(),
+        Refusal::MissingBrace => "invalid escape sequence: missing }".to_owned(),
+        Refusal::PosixClass(from, to) => {
+            format!("invalid character class range: [:{}:]", text(from, to))
+        }
+        Refusal::PossessiveQuantifier => {
+            "bad repetition operator: RE2 has no possessive repetition".to_owned()
+        }
+        Refusal::BadRepetition(operator) => {
+            format!("bad repetition operator: `{operator}` repeats a repetition")
+        }
+        Refusal::RepetitionTooLarge => {
+            format!("invalid repetition size: counts are at most {max}")
+        }
+        Refusal::NestedRepetition(from, to) => format!(
+            "invalid repetition size: {}: nested counts multiply past {max}",
+            text(from, to)
+        ),
+        Refusal::LookAround => "invalid perl operator: RE2 has no look-around".to_owned(),
+        Refusal::AtomicGroup => "invalid perl operator: RE2 has no atomic groups".to_owned(),
+        Refusal::GroupName(from, to) => {
+            format!("invalid named capture group: `{}`", text(from, to))
+        }
+        Refusal::DuplicateGroupName(from, to) => {
+            format!("duplicate capture group name: `{}`", text(from, to))
+        }
+        Refusal::TooDeep => format!("groups nested deeper than {}", re2::MAX_DEPTH),
+        Refusal::Flag(flag) => format!("invalid perl operator: no flag `{flag}`"),
+    }
+}
+
+/// Why RE2 refuses `pattern`, if it does: the reader's refusals, else whatever `regex-syntax`
+/// refuses of the rewrite (with `\p{^X}` read as RE2 reads it, `\P{X}`), else a `\p{..}` of a
+/// name `regex-syntax` takes and RE2 lacks (`\p{Letter}`).
 pub(crate) fn regex_problem(pattern: &str) -> Option<String> {
-    let rust = as_rust_pattern(pattern);
-    regex_syntax::ParserBuilder::new()
+    let rust = match as_rust_pattern(pattern) {
+        Ok(rust) => rust,
+        Err(why) => return Some(why),
+    };
+    match regex_syntax::ParserBuilder::new()
         .build()
-        .parse(&rust)
-        .err()
-        .map(|e| {
+        .parse(&re2::negations_flipped(&rust))
+    {
+        Err(e) => {
             let text = e.to_string();
-            text.lines()
-                .rev()
-                .find(|l| l.starts_with("error:"))
-                .map_or(text.clone(), |l| {
-                    l.trim_start_matches("error:").trim().to_string()
-                })
-        })
+            Some(
+                text.lines()
+                    .rev()
+                    .find(|l| l.starts_with("error:"))
+                    .map_or(text.clone(), |l| {
+                        l.trim_start_matches("error:").trim().to_string()
+                    }),
+            )
+        }
+        // Only a pattern with a `\p` or `\P` can name a property: the others are not copied.
+        Ok(_) if !pattern.contains(r"\p") && !pattern.contains(r"\P") => None,
+        Ok(_) => {
+            let chars: Vec<char> = pattern.chars().collect();
+            re2::unknown_property(&chars).map(|(from, to)| {
+                let name: String = chars[from..to].iter().collect();
+                format!("invalid character class range: {name}")
+            })
+        }
+    }
 }
 
 /// A pattern that starts with `.*` and has no anchor.
@@ -736,12 +797,12 @@ mod tests {
         assert_eq!(duration("5é😀"), Some((0, "é😀")));
         assert_eq!(duration("é"), None);
         assert_eq!(duration("2h"), Some((120, "h")));
-        assert_eq!(as_rust_pattern("é{😀}"), r"é\{😀}");
-        assert_eq!(as_rust_pattern("é{2,3}😀"), "é{2,3}😀");
-        assert_eq!(as_rust_pattern(r"\é\😀\/"), r"\é\😀/");
-        assert_eq!(as_rust_pattern(r"\Qé😀\Eé"), "é😀é");
-        assert_eq!(as_rust_pattern(r"\Qé😀"), "é😀");
-        assert_eq!(as_rust_pattern(r"\012é"), r"\x{a}é");
+        assert_eq!(as_rust_pattern("é{😀}").as_deref(), Ok(r"é\{😀}"));
+        assert_eq!(as_rust_pattern("é{2,3}😀").as_deref(), Ok("é{2,3}😀"));
+        assert_eq!(as_rust_pattern(r"\é\😀\/").as_deref(), Ok(r"\é\😀/"));
+        assert_eq!(as_rust_pattern(r"\Qé😀\Eé").as_deref(), Ok("é😀é"));
+        assert_eq!(as_rust_pattern(r"\Qé😀").as_deref(), Ok("é😀"));
+        assert_eq!(as_rust_pattern(r"\012é").as_deref(), Ok(r"\x{a}é"));
         for pattern in ["é😀", r"(?é).*", r"\é\", r"\Q😀\", "{é", "é{😀,é}"] {
             for (i, _) in pattern.char_indices() {
                 let _ = regex_problem(pattern.get(i..).unwrap());
@@ -752,120 +813,6 @@ mod tests {
         assert!(!leading_wildcard("(?é).*"));
     }
 
-    /// The rewrite as it was before the proof (#2647): bytes, `cut` and
-    /// `utf8_extra`, a byte at a time.
-    fn as_rust_pattern_as_before(pattern: &str) -> String {
-        use crate::cut;
-        let bytes = pattern.as_bytes();
-        let mut out = String::with_capacity(pattern.len() + 4);
-        let mut i = 0;
-        let mut class = false;
-        while i < bytes.len() {
-            let c = bytes[i];
-            if c == b'\\' && i + 1 < bytes.len() {
-                let next = bytes[i + 1];
-                // RE2 octal escapes: `\0`, or two or three octal digits (`\12`).
-                // A single non-zero digit is a backreference, which RE2 refuses.
-                let octal = bytes[i + 1..]
-                    .iter()
-                    .take(3)
-                    .take_while(|b| (b'0'..=b'7').contains(b))
-                    .count();
-                if octal > 0 && (next == b'0' || octal > 1) {
-                    let digits = cut(pattern, i + 1, i + 1 + octal);
-                    let value = u32::from_str_radix(digits, 8).unwrap_or(0);
-                    out.push_str(&format!("\\x{{{value:x}}}"));
-                    i += 1 + octal;
-                    continue;
-                }
-                // RE2 `\Q…\E` quotes a literal run (to `\E` or the end).
-                if next == b'Q' {
-                    let rest = cut(pattern, i + 2, pattern.len());
-                    let (quoted, consumed) = match rest.split_once("\\E") {
-                        Some((quoted, _)) => (quoted, quoted.len() + 2),
-                        None => (rest, rest.len()),
-                    };
-                    out.push_str(&regex_syntax::escape(quoted));
-                    i += 2 + consumed;
-                    continue;
-                }
-                // RE2 `\C` is any byte; only the pattern's validity is checked here.
-                if next == b'C' {
-                    out.push('.');
-                    i += 2;
-                    continue;
-                }
-                // `\/` is a literal slash in a YARA-L regex literal.
-                if next == b'/' {
-                    out.push('/');
-                } else {
-                    out.push_str(cut(pattern, i, i + 2 + utf8_extra_as_before(bytes[i + 1])));
-                    i += utf8_extra_as_before(bytes[i + 1]);
-                }
-                i += 2;
-                continue;
-            }
-            if c == b'[' {
-                class = true;
-            } else if c == b']' {
-                class = false;
-            } else if c == b'{' && !class {
-                let rest = cut(pattern, i + 1, pattern.len());
-                let repetition = rest.split_once('}').is_some_and(|(inside, _)| {
-                    let (lo, hi) = inside.split_once(',').unwrap_or((inside, "0"));
-                    !lo.is_empty()
-                        && lo.bytes().all(|b| b.is_ascii_digit())
-                        && hi.bytes().all(|b| b.is_ascii_digit())
-                });
-                if !repetition {
-                    out.push_str("\\{");
-                    i += 1;
-                    continue;
-                }
-            }
-            let len = 1 + utf8_extra_as_before(c);
-            out.push_str(cut(pattern, i, i + len));
-            i += len;
-        }
-        out
-    }
-
-    fn utf8_extra_as_before(first: u8) -> usize {
-        match first {
-            0xF0..=0xFF => 3,
-            0xE0..=0xEF => 2,
-            0xC0..=0xDF => 1,
-            _ => 0,
-        }
-    }
-
-    #[test]
-    fn the_proved_rewrite_is_the_byte_rewrite() {
-        let alphabet = [
-            "\\", "Q", "E", "C", "/", "0", "1", "7", "8", "{", "}", ",", "[", "]", "2", "a", "é",
-            "😀",
-        ];
-        let mut patterns = vec![String::new()];
-        let mut frontier = vec![String::new()];
-        for _ in 0..4 {
-            let mut next = Vec::new();
-            for p in &frontier {
-                for a in alphabet {
-                    next.push(format!("{p}{a}"));
-                }
-            }
-            patterns.extend(next.iter().cloned());
-            frontier = next;
-        }
-        for pattern in &patterns {
-            assert_eq!(
-                as_rust_pattern(pattern),
-                as_rust_pattern_as_before(pattern),
-                "{pattern:?}"
-            );
-        }
-    }
-
     /// Every `char`, quoted by `\Q..\E`, is escaped as `regex-syntax` escapes it: the kernel's
     /// `meta` is `regex_syntax::is_meta_character` (it replaced an `external_body` that was).
     #[test]
@@ -874,16 +821,32 @@ mod tests {
             let pattern = format!(r"\Q{c}\E");
             assert_eq!(
                 as_rust_pattern(&pattern),
-                regex_syntax::escape(&c.to_string()),
+                Ok(regex_syntax::escape(&c.to_string())),
                 "{c:?}"
             );
         }
     }
 
-    /// The old rewrite and the kernel agree on a random corpus rich in syntax, and
-    /// `regex_problem` (the rewrite, then `regex-syntax`) with them.
+    /// The scripts `regex-syntax` knows, for `re2::read` (as Sigma's host answers).
+    struct Scripts;
+
+    impl re2::Scripts for Scripts {
+        fn known(&mut self, chars: &[char], from: usize, to: usize) -> bool {
+            let name: String = chars.get(from..to).unwrap_or_default().iter().collect();
+            regex_syntax::Parser::new()
+                .parse(&format!("\\p{{Script={name}}}"))
+                .is_ok()
+        }
+    }
+
+    /// `regex_problem` and RE2's own reader (`opentide_core::re2::read`, Sigma's) agree on a
+    /// random corpus rich in syntax (#4148), but where a flag group stands before a repetition
+    /// (`a(?i)+`): RE2 repeats what came before the flags, `regex-syntax` finds nothing to
+    /// repeat; and a property name RE2 does not have and `regex-syntax` reads loosely (`\\pp`
+    /// is `\\pP` to it). The corpus held the rewrite to the byte rewrite it replaced until #4148 moved it
+    /// to RE2.
     #[test]
-    fn the_kernel_rewrites_a_random_corpus_as_the_byte_rewrite_did() {
+    fn a_random_corpus_is_refused_as_re2_refuses_it() {
         let alphabet = [
             "\\",
             "Q",
@@ -942,23 +905,150 @@ mod tests {
             state ^= state << 17;
             state
         };
+        let mut differ = Vec::new();
         for _ in 0..30_000 {
             let len = usize::try_from(next() % 14).unwrap_or(0);
             let pattern: String = (0..len)
                 .map(|_| alphabet[usize::try_from(next() % 50).unwrap_or(0) % alphabet.len()])
                 .collect();
-            let before = as_rust_pattern_as_before(&pattern);
-            assert_eq!(as_rust_pattern(&pattern), before, "{pattern:?}");
-            let problem_before = regex_syntax::ParserBuilder::new()
-                .build()
-                .parse(&before)
-                .err()
-                .is_some();
+            let chars: Vec<char> = pattern.chars().collect();
+            let flags_repeated = ["(?i)*", "(?i)+", "(?i)?", "(?i){"]
+                .iter()
+                .any(|f| pattern.contains(f));
+            let read = re2::read(&chars, &mut Scripts, &mut String::new());
+            let property = matches!(read, Err(re2::Fault::BadProperty(..)));
+            if !flags_repeated && !property && regex_problem(&pattern).is_some() != read.is_err() {
+                differ.push(pattern);
+            }
+        }
+        assert!(differ.is_empty(), "{differ:?}");
+    }
+
+    /// RE2's properties: `Any`, its categories and its scripts, by name; `regex-syntax` takes
+    /// more (`Letter`, `sc=Greek`, `greek`), and RE2 refuses those; `\p{^X}` is `\P{X}`. Checked
+    /// against google-re2 (#4148).
+    #[test]
+    fn a_property_is_one_re2_has() {
+        for ok in [
+            r"\p{L}",
+            r"\pL",
+            r"\pN",
+            r"\p{Greek}",
+            r"\P{Greek}",
+            r"\p{^Greek}",
+            r"\P{^Greek}",
+            r"[\p{^Greek}]",
+            r"\p{Any}",
+            r"\p{Latin}",
+            r"\p{Lu}",
+            r"\\p{Letter}",
+            r"\Q\p{Letter}\E",
+            r"\Q\p{^Greek}\E",
+            r"\\p{^Greek}",
+            r"\Q\\\p{Letter}\E",
+            r"\Q\p{Letter}",
+            r"\Q\\E\p{Greek}",
+        ] {
+            assert_eq!(regex_problem(ok), None, "{ok}");
+        }
+        for (bad, name) in [
+            (r"\p{Letter}", r"\p{Letter}"),
+            (r"\P{Letter}", r"\P{Letter}"),
+            (r"\p{Alphabetic}", r"\p{Alphabetic}"),
+            (r"\p{sc=Greek}", r"\p{sc=Greek}"),
+            (r"\p{IsGreek}", r"\p{IsGreek}"),
+            (r"\p{greek}", r"\p{greek}"),
+            (r"[\p{Letter}]", r"\p{Letter}"),
+            (r"a\p{Letter}b", r"\p{Letter}"),
+            // `\\` inside `\Q..\E` is not a quoted backslash: `\E` ends the run.
+            (r"\Q\\E\p{Letter}", r"\p{Letter}"),
+        ] {
             assert_eq!(
-                regex_problem(&pattern).is_some(),
-                problem_before,
-                "{pattern:?}"
+                regex_problem(bad).as_deref(),
+                Some(format!("invalid character class range: {name}").as_str()),
+                "{bad}"
             );
+        }
+        // No brace: the name is the one character after `\p`, whatever it is. RE2 refuses each;
+        // `regex-syntax` refuses them first, in its own words.
+        for bad in [r"\p^", r"\p^L", r"\pé", r"\p{é}", r"[\p^]"] {
+            assert_eq!(
+                regex_problem(bad).as_deref(),
+                Some("Unicode property not found"),
+                "{bad}"
+            );
+        }
+    }
+
+    /// A `\E` that closes no `\Q` is an error in RE2 (`invalid escape sequence: \E`), whatever
+    /// follows it, so `\E\p{Letter}` and `\E\p{Greek}` are both refused.
+    #[test]
+    fn a_lone_end_of_quote_is_refused_before_the_property() {
+        for pattern in [r"\E\p{Letter}", r"\E\p{Greek}"] {
+            assert_eq!(
+                regex_problem(pattern).as_deref(),
+                Some("unrecognized escape sequence"),
+                "{pattern}"
+            );
+        }
+    }
+
+    /// RE2's script names are its own list, exact and case-sensitive: the ISO 15924 aliases,
+    /// the names `regex-syntax` normalises and the scripts of a newer Unicode are refused,
+    /// negated or not. Checked against google-re2.
+    #[test]
+    fn only_re2s_script_names_are_taken() {
+        for name in [
+            "Latin",
+            "Old_Italic",
+            "Tai_Tham",
+            "Nko",
+            "SignWriting",
+            "Nag_Mundari",
+        ] {
+            assert_eq!(regex_problem(&format!(r"\p{{{name}}}")), None, "{name}");
+        }
+        for name in [
+            "Latn",
+            "Hani",
+            "Zyyy",
+            "Olditalic",
+            "Taitham",
+            "N_Ko",
+            "Qaac",
+            "latin",
+            "Garay",
+            "Todhri",
+            "Signwriting",
+        ] {
+            let escape = format!(r"\p{{{name}}}");
+            let message = format!("invalid character class range: {escape}");
+            assert_eq!(regex_problem(&escape), Some(message), "{name}");
+        }
+        // Names `regex-syntax` refuses too, so they are refused in its words.
+        for (name, why) in [
+            ("Unknown", "Unicode property value not found"),
+            ("Katakana_Or_Hiragana", "Unicode property value not found"),
+        ] {
+            assert_eq!(
+                regex_problem(&format!(r"\p{{{name}}}")).as_deref(),
+                Some(why),
+                "{name}"
+            );
+        }
+        for (bad, escape) in [
+            (r"\p{^Latn}", r"\p{^Latn}"),
+            (r"\P{^Adlm}", r"\P{^Adlm}"),
+            (r"[^\p{^Olditalic}]", r"\p{^Olditalic}"),
+        ] {
+            assert_eq!(
+                regex_problem(bad),
+                Some(format!("invalid character class range: {escape}")),
+                "{bad}"
+            );
+        }
+        for ok in [r"\p{^Greek}", r"\P{^Adlam}"] {
+            assert_eq!(regex_problem(ok), None, "{ok}");
         }
     }
 
@@ -977,6 +1067,67 @@ mod tests {
         assert!(regex_problem(r"\Q.exe\E$").is_none());
         assert!(regex_problem(r"\Qa(b").is_none());
         assert!(regex_problem(r"a\Cb").is_none());
+    }
+
+    /// RE2's braced escapes, which the reader used to split (#4148): `\p{L}` and `\x{263a}`
+    /// were refused. Checked against google-re2.
+    #[test]
+    fn braced_escapes_are_re2s() {
+        for ok in [
+            r"\p{L}",
+            r"\P{L}",
+            r"\x{263a}",
+            r"a\p{Greek}+b",
+            r"[\x{263a}\p{L}]",
+            r"\pN",
+        ] {
+            assert!(regex_problem(ok).is_none(), "{ok}: {:?}", regex_problem(ok));
+        }
+        assert_eq!(as_rust_pattern(r"\p{L}").as_deref(), Ok(r"\p{L}"));
+        assert_eq!(as_rust_pattern(r"\x{263a}").as_deref(), Ok(r"\x{263a}"));
+        assert_eq!(
+            regex_problem(r"\x{263a"),
+            Some("invalid escape sequence: missing }".to_owned())
+        );
+    }
+
+    /// What RE2 refuses and `regex-syntax` takes is refused (#4148): a repetition of a
+    /// repetition, a count over 1000, alone or nested. Checked against google-re2.
+    #[test]
+    fn what_re2_refuses_is_refused() {
+        for (bad, why) in [
+            ("a**", "bad repetition operator: `*` repeats a repetition"),
+            ("a{2}*", "bad repetition operator: `*` repeats a repetition"),
+            (
+                "a{2}{3}",
+                "bad repetition operator: `{` repeats a repetition",
+            ),
+            (
+                "a*+",
+                "bad repetition operator: RE2 has no possessive repetition",
+            ),
+            (
+                "a{1001}",
+                "invalid repetition size: counts are at most 1000",
+            ),
+            (
+                "(a{500}){3}",
+                "invalid repetition size: {3}: nested counts multiply past 1000",
+            ),
+        ] {
+            assert_eq!(regex_problem(bad).as_deref(), Some(why), "{bad}");
+        }
+        for ok in [
+            "a*?",
+            "a??",
+            "[a**]",
+            "[a*+]",
+            "(a{10}){3}",
+            "a{1000}",
+            "[]a]",
+        ] {
+            assert!(regex_problem(ok).is_none(), "{ok}: {:?}", regex_problem(ok));
+        }
     }
 
     #[test]
