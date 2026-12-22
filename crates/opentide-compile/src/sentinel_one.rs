@@ -10,6 +10,7 @@ use crate::Context;
 use crate::config::Tenant;
 use crate::deploy::{self, Action, Write};
 use crate::json::{Json, Object};
+use crate::marker;
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
@@ -116,7 +117,10 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, Comp
     let mut data = Object::new();
     data.insert("expirationMode".into(), basics.expiration_mode.into());
     data.insert("name".into(), basics.name);
-    data.insert("description".into(), basics.description);
+    data.insert(
+        "description".into(),
+        Json::Str(marked_description(&basics.description, &rule.uuid)),
+    );
     let (s1ql, correlation_params) = condition_fields(condition, &mut data)?;
     data.insert("severity".into(), basics.severity);
     data.insert("status".into(), rule_status.into());
@@ -148,6 +152,28 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, Comp
     body.insert("data".into(), Json::Object(data));
     body.insert("filter".into(), Json::Object(filter));
     Ok(without_nulls(Json::Object(body)))
+}
+
+/// `description` with the opentide marker line (#4228) as its last line, so
+/// that deploy can find on the tenant the rule it created: the description
+/// without its trailing whitespace, one line break, then the marker; the
+/// marker alone for an empty description; the description as it is (less
+/// its trailing whitespace) when it already ends in the marker line of
+/// `uuid`.
+fn marked_description(description: &Json, uuid: &str) -> String {
+    let text = match description {
+        Json::Str(text) => text.trim_end(),
+        _ => "",
+    };
+    let line = marker::description_line(uuid);
+    if marker::description_marks(text, uuid) {
+        return text.to_owned();
+    }
+    if text.is_empty() {
+        line
+    } else {
+        format!("{text}\n{line}")
+    }
 }
 
 /// What a rule's `details` may override of its own name, description and

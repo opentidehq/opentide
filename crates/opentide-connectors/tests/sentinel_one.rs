@@ -46,7 +46,7 @@ fn sentinel_one_deploy_sends_the_documented_requests() {
     let validate = inputs.get("validate").unwrap();
     let now = window(validate.get("window").unwrap()).end;
     let tenant = replay("sentinel_one/deploy");
-    let connector = SentinelOne;
+    let connector = SentinelOne::default();
     let cx = tenant.cx();
     let seen = block_on(async {
         let first = connector
@@ -106,7 +106,7 @@ fn sentinel_one_a_single_byte_off_fails() {
     }
     let tenant = replay("sentinel_one/deploy");
     let _ = block_on(async {
-        SentinelOne
+        SentinelOne::default()
             .create_update_rule(tenant.cx(), &rule, None)
             .await
     });
@@ -127,7 +127,7 @@ fn sentinel_one_query_polls_until_the_job_finishes() {
             let mut request =
                 QueryRequest::new(text(item.get("text").unwrap()), "powerquery", window);
             request.limit = limit(item);
-            outcomes.push(SentinelOne.run(tenant.cx(), &request).await);
+            outcomes.push(SentinelOne::default().run(tenant.cx(), &request).await);
         }
         outcomes
     })
@@ -182,7 +182,8 @@ fn sentinel_one_query_gives_up_at_the_timeout() {
     request.limit = limit(first);
     request.timeout = std::time::Duration::from_millis(300);
     let tenant = replay("sentinel_one/query");
-    let outcome = block_on(async { SentinelOne.run(tenant.cx(), &request).await }).unwrap();
+    let outcome =
+        block_on(async { SentinelOne::default().run(tenant.cx(), &request).await }).unwrap();
     match outcome {
         Err(ConnectorError::QueryTimedOut {
             message, timeout, ..
@@ -206,7 +207,7 @@ fn sentinel_one_validate_checks_one_row_over_the_minute() {
     let rows = block_on(async {
         let mut rows = Vec::new();
         for query in items(validate.get("queries").unwrap()) {
-            let checked = SentinelOne
+            let checked = SentinelOne::default()
                 .check(
                     tenant.cx(),
                     &QueryRequest::new(text(query), "powerquery", window),
@@ -243,7 +244,8 @@ fn sentinel_one_query_and_check_run_through_the_framework_traits() {
     let query = inputs.get("query").unwrap();
     let span = window(query.get("window").unwrap());
     let tenant = replay("sentinel_one/query");
-    let runner = SentinelOne.query_runner().unwrap();
+    let platform = SentinelOne::default();
+    let runner = platform.query_runner().unwrap();
     let outcomes = block_on(async {
         let mut outcomes = Vec::new();
         for item in items(query.get("queries").unwrap()) {
@@ -268,7 +270,8 @@ fn sentinel_one_query_and_check_run_through_the_framework_traits() {
     let validate = inputs.get("validate").unwrap();
     let minute = window(validate.get("window").unwrap());
     let tenant = replay("sentinel_one/validate");
-    let validator = SentinelOne.live_validator().unwrap();
+    let platform = SentinelOne::default();
+    let validator = platform.live_validator().unwrap();
     let checks = block_on(async {
         let mut checks = Vec::new();
         for query in items(validate.get("queries").unwrap()) {
