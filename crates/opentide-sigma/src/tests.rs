@@ -1049,6 +1049,70 @@ fn a_regular_expression_is_read_as_re2_reads_it() {
     }
 }
 
+/// Only RE2's own script names are scripts (#4299): `regex` also takes ISO aliases (`Latn`),
+/// run-together names (`Olditalic`) and scripts newer than RE2's (`Garay`), which RE2 refuses
+/// plain, negated and in a class, in these words. Each case is google-re2's answer.
+#[test]
+fn only_re2s_script_names_are_taken() {
+    for name in [
+        "Latin",
+        "Han",
+        "Old_Italic",
+        "Tai_Tham",
+        "Nko",
+        "SignWriting",
+        "Greek",
+    ] {
+        for pattern in [
+            format!(r"\p{{{name}}}"),
+            format!(r"\p{{^{name}}}"),
+            format!(r"\P{{{name}}}"),
+            format!(r"[\p{{{name}}}]"),
+        ] {
+            assert_eq!(crate::search::regex_error(&pattern), None, "{pattern}");
+        }
+    }
+    for name in [
+        "Latn",
+        "Hani",
+        "Olditalic",
+        "Taitham",
+        "N_Ko",
+        "Garay",
+        "Signwriting",
+        "latin",
+        "Qaac",
+    ] {
+        for (pattern, quoted) in [
+            (format!(r"\p{{{name}}}"), format!(r"\p{{{name}}}")),
+            (format!(r"\p{{^{name}}}"), format!(r"\p{{^{name}}}")),
+            (format!(r"\P{{{name}}}"), format!(r"\P{{{name}}}")),
+            (format!(r"[\p{{{name}}}]"), format!(r"\p{{{name}}}")),
+        ] {
+            assert_eq!(
+                crate::search::regex_error(&pattern).as_deref(),
+                Some(format!("invalid character class range: {quoted}").as_str()),
+                "{pattern}"
+            );
+        }
+    }
+    // What a user sees: `sigma_invalid_regex` on the rule.
+    let rule = |pattern: &str| {
+        format!(
+            "title: t\nlogsource:\n  product: linux\ndetection:\n  s:\n    A|re: '{pattern}'\n  condition: s\n"
+        )
+    };
+    let code = codes::SIGMA_INVALID_REGEX;
+    assert_eq!(
+        severity_of(&rule(r"\p{Latn}+"), Dialect::Standard, code),
+        Some(Severity::Error)
+    );
+    assert_eq!(
+        severity_of(&rule(r"\p{Latin}+"), Dialect::Standard, code),
+        None
+    );
+}
+
 /// The other direction: RE2 refuses these and `regex` does not (or says something else).
 #[test]
 fn a_regular_expression_re2_refuses_is_refused() {
