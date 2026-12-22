@@ -89,8 +89,8 @@ fn is_reserved(source: &str, field: &str) -> bool {
 
 /// The query parameters of a search of *source*: the *filters* as given, in order, then the
 /// window (*gte*, *lte*) on the source's [`window_field`], newest first, and one row past
-/// *limit*. The caller has refused a reserved filter ([`is_reserved`]) before: every filter
-/// given is among the parameters, none is dropped.
+/// *limit*. The caller has refused a reserved filter (limit, offset, ordering or a window
+/// bound) before: every filter given is among the parameters, none is dropped.
 pub fn search_params(
     source: &str,
     filters: &[(String, String)],
