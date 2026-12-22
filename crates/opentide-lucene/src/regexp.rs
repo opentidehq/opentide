@@ -4821,11 +4821,8 @@ fn finish_state(ts: &mut [Edge]) -> Vec<Edge> {
 
     proof_decl! { let ghost before = ts@; }
     ts.sort_by_key(
-        #[cfg_attr(verus_keep_ghost, verus_spec(k: (usize, u32, u32) =>
-            ensures
-                k == (t.2, t.0, t.1),
-        ))]
-        |t: &Edge| (t.2, t.0, t.1),
+        #[cfg_attr(verus_keep_ghost, verus_spec(k => ensures k == (t.2, t.0, t.1)))]
+        |t: &Edge| -> (usize, u32, u32) { (t.2, t.0, t.1) },
     );
     proof! {
         assert forall|k: int| 0 <= k < ts@.len() implies edge(#[trigger] ts@[k], n) by {
