@@ -282,6 +282,24 @@ fn field(ctx: &Ctx, ls: &Logsource, entry: &ast::MappingEntry, sink: &mut Sink) 
     unknown_field(ctx, ls, &key, sink);
 }
 
+/// A decimal compared with `gt`, `gte`, `lt` or `lte`: HarfangLab's tenant refuses it (#4220).
+/// Whether it takes an integer the issue does not say, so an integer is left alone.
+fn comparison_decimal(mods: &[(&str, ByteSpan)], value: &Scalar, sink: &mut Sink) {
+    if let Some((name, _)) = mods
+        .iter()
+        .find(|(m, _)| matches!(*m, "gt" | "gte" | "lt" | "lte"))
+    {
+        sink.error(
+            codes::SIGMA_COMPARISON_DECIMAL,
+            value.span,
+            format!(
+                "HarfangLab's tenant refuses a decimal with `{name}`: `{}`",
+                value.text
+            ),
+        );
+    }
+}
+
 /// A field name outside the log source's fields.
 fn unknown_field(ctx: &Ctx, ls: &Logsource, key: &FieldKey, sink: &mut Sink) {
     let (Some((name, span)), Some(fields)) = (&key.name, ls.fields) else {
@@ -454,6 +472,9 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
                     s.ty.name()
                 ),
             );
+        }
+        if ctx.dialect == Dialect::HarfangLab && s.ty == Type::Float {
+            comparison_decimal(mods, s, sink);
         }
         if any_of(&["contains", "startswith", "endswith", "windash"]) && s.ty.is_number() {
             sink.error(
@@ -892,6 +913,102 @@ mod tests {
                 )],
                 "{dialect:?}"
             );
+        }
+    }
+
+    /// The `sigma_comparison_decimal` findings, message and text, of a process-creation rule
+    /// under `dialect` whose one field is `ProcessId|<modifiers>: <value>`.
+    fn decimal(dialect: Dialect, modifiers: &str, value: &str) -> Vec<(String, String)> {
+        let source = format!(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    ProcessId|{modifiers}: {value}\n  condition: selection\n"
+        );
+        findings(&source, dialect)
+            .into_iter()
+            .filter(|f| f.code == codes::SIGMA_COMPARISON_DECIMAL)
+            .map(|f| {
+                assert_eq!(f.severity, Severity::Error);
+                let at = source.get(f.span.start..f.span.end).unwrap_or("<no text>");
+                (f.message, at.to_owned())
+            })
+            .collect()
+    }
+
+    /// #4220: HarfangLab's tenant refuses a decimal with a comparison modifier; an integer, and
+    /// the standard dialect, are left as they were.
+    #[test]
+    fn harfanglab_refuses_a_decimal_in_a_comparison() {
+        for modifier in ["gt", "gte", "lt", "lte"] {
+            for value in [
+                "1.5", "-1.5", "+1.5", "0.0", "2.", "1.5e+3", ".inf", "-.inf", ".nan",
+            ] {
+                assert_eq!(
+                    decimal(Dialect::HarfangLab, modifier, value),
+                    one(
+                        &format!(
+                            "HarfangLab's tenant refuses a decimal with `{modifier}`: `{value}`"
+                        ),
+                        value
+                    ),
+                    "{modifier} {value}"
+                );
+                assert_eq!(
+                    decimal(Dialect::Standard, modifier, value),
+                    [],
+                    "{modifier} {value}"
+                );
+            }
+            for value in ["1", "-1", "0", "4294967295"] {
+                assert_eq!(
+                    decimal(Dialect::HarfangLab, modifier, value),
+                    [],
+                    "{modifier} {value}"
+                );
+                assert_eq!(
+                    decimal(Dialect::Standard, modifier, value),
+                    [],
+                    "{modifier} {value}"
+                );
+            }
+        }
+        // Each decimal of a list, once each.
+        assert_eq!(
+            decimal(Dialect::HarfangLab, "gt", "[1, 2.5, -3.25]"),
+            [
+                (
+                    "HarfangLab's tenant refuses a decimal with `gt`: `2.5`".to_owned(),
+                    "2.5".to_owned()
+                ),
+                (
+                    "HarfangLab's tenant refuses a decimal with `gt`: `-3.25`".to_owned(),
+                    "-3.25".to_owned()
+                ),
+            ]
+        );
+        // A decimal without a comparison is not this finding; a quoted one is a string.
+        assert_eq!(decimal(Dialect::HarfangLab, "contains", "'1.5'"), []);
+        assert_eq!(decimal(Dialect::HarfangLab, "gt", "'1.5'"), []);
+        // The other numeric modifiers are not the issue's.
+        assert_eq!(decimal(Dialect::HarfangLab, "minute", "1.5"), []);
+        // PyYAML reads an exponent without a sign (`1e3`, `1.0e3`) as a string: a comparison of a
+        // string, never a decimal.
+        for dialect in [Dialect::Standard, Dialect::HarfangLab] {
+            for value in ["1e3", "1.0e3"] {
+                let source = format!(
+                    "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    ProcessId|gt: {value}\n  condition: selection\n"
+                );
+                let codes_found: Vec<_> = findings(&source, dialect)
+                    .into_iter()
+                    .map(|f| f.code)
+                    .collect();
+                assert!(
+                    codes_found.contains(&codes::SIGMA_MODIFIER_COMBINATION),
+                    "{value}: {codes_found:?}"
+                );
+                assert!(
+                    !codes_found.contains(&codes::SIGMA_COMPARISON_DECIMAL),
+                    "{value}: {codes_found:?}"
+                );
+            }
         }
     }
 
