@@ -1495,8 +1495,9 @@ pub enum Stance {
     /// to disable is forgotten), raising [`RULE_RECREATED`].
     Plain,
     /// Write nothing and say so ([`RuleOutcome::lost`]): sysdig-1.1, Lifecycle,
-    /// looks the rule up by its marker first. A pending replacement keeps
-    /// [`Stance::Plain`]'s order, which retires its old rule.
+    /// looks the rule up by its marker first. A rule to disable whose
+    /// replacement is pending is looked up by the deploy itself, which then
+    /// retires the old rule.
     Probe,
     /// Create the rule again after that lookup found no copy: the rule of
     /// the lost id (the one held) does not hold the name, and the policies
@@ -1635,8 +1636,8 @@ async fn run(
     };
     // A recorded rule the tenant lost, to be looked up by its marker before
     // anything is written (sysdig-1.1, Lifecycle). A rule to disable whose
-    // replacement is pending keeps the order below, which retires the old
-    // rule: a disable that finds no copy sends nothing more.
+    // replacement is pending is looked up below, where the old rule is
+    // retired too.
     if *stance == Stance::Probe
         && matches!(remote, Some(None))
         && (outcome.replaces.is_none() || !rule.disable)
@@ -1725,6 +1726,18 @@ async fn run(
         // retires the old one too, else the rule created again takes the
         // policies, then the old one is retired.
         if rule.disable {
+            // Row 3b: a copy that carries the marker is disabled in its
+            // place, before the old rule is retired.
+            if let Some(copy) = marked_copy(client, rule, rule_id, outcome).await? {
+                update_copy(client, rule, &copy).await?;
+                outcome.state = IdChange::Record(copy);
+                let recorded = rule
+                    .recorded
+                    .as_ref()
+                    .map_or(&[][..], |recorded| recorded.policies.as_slice());
+                reconcile(client, rule, recorded, outcome).await?;
+                return finish(client, rule, &rule.name, outcome).await;
+            }
             finish(client, rule, &rule.name, outcome).await?;
             return recreate(client, rule, &wanted, rule_id, outcome).await;
         }
@@ -2309,7 +2322,7 @@ async fn finish(
         old: &old,
         held: recorded,
         resuming: true,
-        found: false,
+        found: !outcome.marked.is_empty(),
     };
     switched
         .run(client, rule, &mut steps, outcome)

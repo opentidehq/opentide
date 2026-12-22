@@ -1066,6 +1066,100 @@ fn a_lost_rule_with_a_replacement_pending_is_looked_up_and_finished() {
     assert_eq!(stand.policy_names(), [NAME]);
 }
 
+/// The request of a disable whose replacement of rule 42 is pending, the new
+/// rule bound as 43.
+fn disabling_pending() -> DeployRequest {
+    let pending = recorded(NAME).replacing(Some(opentide_workspace::state::sysdig::Replaced::new(
+        "42", OLD,
+    )));
+    bound(Operation::Disable, "43").with_recorded(Some(pending))
+}
+
+/// [`old_rule`], and a marked copy 9 of the new name in policy 7.
+fn old_rule_and_copy(stand: &Stand) {
+    old_rule(stand);
+    stand.hold(9, NAME, &[MARK], json!({}));
+    stand.arm(|held| held.policy_names.push(NAME.to_owned()));
+}
+
+#[test]
+fn a_lost_rule_to_disable_with_a_replacement_pending_disables_the_marked_copy() {
+    let stand = Stand::new();
+    old_rule_and_copy(&stand);
+    let ran = run(&stand, disabling_pending());
+    adopt_event(&ran, "9");
+    assert_eq!(ran.events(), [sysdig::RULE_ADOPTED]);
+    assert!(ran.warnings().is_empty(), "{:?}", ran.warnings());
+    assert_eq!(ran.done().remote_id.as_deref(), Some("9"));
+    let binding = ran.done().sysdig().unwrap();
+    assert_eq!(binding.id, "9");
+    assert_eq!(binding.recorded.policies, Vec::<i64>::new());
+    assert_eq!(binding.recorded.replaces, None);
+    assert_eq!(ran.count("PUT /api/secure/rules/9"), 1);
+    assert_eq!(stand.rule(9).unwrap()["details"]["output"], "out");
+    assert!(
+        stand.policy_names().is_empty(),
+        "{:?}",
+        stand.policy_names()
+    );
+    assert!(stand.rule(42).is_none());
+    assert_eq!(ran.count("POST"), 0, "{:?}", ran.calls);
+}
+
+#[test]
+fn a_kept_disable_with_a_replacement_pending_keeps_the_old_rule_beside_the_copy() {
+    let stand = Stand::new();
+    old_rule_and_copy(&stand);
+    let ran = run(&stand, disabling_pending().keeping_bound(kept()));
+    assert_eq!(ran.warnings(), ["deployment_state_shard_kept"]);
+    assert!(
+        ran.done().warnings[0].message.contains("stays beside it"),
+        "{}",
+        ran.done().warnings[0].message
+    );
+    assert_eq!(ran.done().remote_id.as_deref(), Some("9"));
+    assert_eq!(ran.count("DELETE"), 0, "{:?}", ran.calls);
+    assert_eq!(stand.policy_names(), [OLD]);
+    assert!(stand.rule(42).is_some());
+}
+
+#[test]
+fn a_lost_rule_to_disable_with_two_copies_or_a_failed_lookup_writes_nothing() {
+    let stand = Stand::new();
+    old_rule_and_copy(&stand);
+    stand.hold(10, NAME, &[MARK], json!({}));
+    let ran = run(&stand, disabling_pending());
+    assert_eq!(ran.failure().code, sysdig::RULE_DUPLICATED);
+    assert!(ran.failure().message.contains("9, 10"));
+    assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
+
+    stand.arm(|held| held.lookup = Some((500, "boom".into())));
+    let ran = run(&stand, disabling_pending());
+    assert_eq!(ran.failure().code, sysdig::RULE_LOOKUP_FAILED);
+    assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
+}
+
+#[test]
+fn a_lost_rule_to_disable_with_no_copy_or_no_marker_retires_the_old_rule_only() {
+    let unmarked =
+        request(Operation::Disable, "43", NAME, false).with_recorded(disabling_pending().recorded);
+    for (request, lookups) in [(disabling_pending(), 1), (unmarked, 0)] {
+        let stand = Stand::new();
+        old_rule(&stand);
+        // A rule of the name that carries no marker is no copy.
+        stand.hold(9, NAME, &[], json!({}));
+        let ran = run(&stand, request);
+        assert_eq!(ran.warnings(), ["sysdig_rule_missing"]);
+        assert!(ran.events().is_empty(), "{:?}", ran.events());
+        assert_eq!(ran.done().remote_id, None);
+        assert_eq!(ran.lookups(), lookups, "{:?}", ran.calls);
+        assert_eq!(ran.count("PUT /api/secure/rules/9"), 0);
+        assert_eq!(ran.count("DELETE /api/secure/rules/42"), 1);
+        assert_eq!(ran.count("POST"), 0);
+        assert!(stand.rule(42).is_none());
+    }
+}
+
 #[test]
 fn a_request_with_no_marker_recreates_a_lost_rule_and_forgets_one_to_disable() {
     let stand = Stand::new();
