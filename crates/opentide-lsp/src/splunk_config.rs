@@ -13,9 +13,8 @@
 //!
 //! The entries are read from the text the editor holds, and so are the
 //! tenants they name: the `[[tenants]]` of the same text, read in an
-//! in-memory workspace; a `splunk.toml` that cannot be used judges no
-//! tenant, and one that is no TOML has its `config_parse` and nothing from
-//! here.
+//! in-memory workspace; a `splunk.toml` that is no TOML has its
+//! `config_parse` and nothing from here.
 
 use std::path::Path;
 

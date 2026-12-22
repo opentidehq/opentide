@@ -775,6 +775,22 @@ mod tests {
         assert_eq!(inj.host_map[pipe], source.find("endswith").unwrap());
     }
 
+    /// The scan reads no text for a value under a comment that a tab indents: its token is empty,
+    /// and a range on the value is still one byte of the file.
+    #[test]
+    fn a_number_the_scan_reads_no_text_for_maps_onto_one_byte() {
+        let source = rule(&BASIC.replace(
+            "          value: SYSTEM\n",
+            "          value:\n            \t# five\n            5\n",
+        ));
+        let inj = assemble(&source).unwrap();
+        let at = inj.inner.find("User: 5").unwrap() + "User: ".len();
+        let tab = source.find('\t').unwrap();
+        assert!(inj.escapes.contains(&ByteSpan::new(tab, tab)));
+        let span = remap_span(&inj, ByteSpan::new(at, at + 1));
+        assert_eq!((span.start, span.end), (tab, tab + 1));
+    }
+
     /// The block's span runs from its first written byte to its last: deploy's text and the
     /// rule's other fields around it are not the block's.
     #[test]

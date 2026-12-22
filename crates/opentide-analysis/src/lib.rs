@@ -1181,6 +1181,30 @@ mod tests {
         }
     }
 
+    /// A Splunk rule's query is SPL, in the `splunk` block, of a rule: each of the three.
+    #[test]
+    fn a_splunk_rules_query_is_spl_in_the_splunk_block_of_a_rule() {
+        let is = |language, platform: &str, first: &str| {
+            splunk_rule_query(&crate::tide::InjectedQuery {
+                language,
+                platform: platform.to_owned(),
+                field_path: vec![first.to_owned(), platform.to_owned(), "query".to_owned()],
+                inner: "x".to_owned(),
+                host_map: vec![0],
+                escapes: Vec::new(),
+                host_span: opentide_core::ByteSpan::new(0, 1),
+                parts: Vec::new(),
+                style: crate::tide::ScalarStyle::Plain,
+                place: None,
+            })
+        };
+        assert!(is(LanguageId::Spl, "splunk", "configurations"));
+        assert!(!is(LanguageId::Kql, "sentinel", "configurations"));
+        assert!(!is(LanguageId::Kql, "splunk", "configurations"));
+        assert!(!is(LanguageId::Spl, "sentinel", "configurations"));
+        assert!(!is(LanguageId::Spl, "splunk", "hunt"));
+    }
+
     /// A host that names no object folders gives no scope: every object of
     /// its index counts.
     #[test]

@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use opentide_connectors::connector::{BoxFuture, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
+use opentide_connectors::retry::RetryPolicy;
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::splunk::macros::{
     self, Identity, Macro, MacroAction, MacroDeploy, MacroFinish, MacroOutcome, Retire, Sharing,
@@ -29,7 +30,7 @@ use opentide_connectors::transport::{
     self, HeaderMap, Request, Response, StatusCode, Transport, TransportFactory, TransportFailure,
     TransportSpec,
 };
-use opentide_connectors::{ConnectorError, Environment, HttpClient, Tenant};
+use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, Tenant};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -169,13 +170,11 @@ impl Stand {
         self
     }
 
-    /// The first `times` calls of `method` on `path` find no connection.
-    fn refuse(&self, method: &'static str, path: &str, times: usize) -> &Self {
-        for _ in 0..times {
-            self.fail(method, path, None, false);
-            if let Some(fault) = self.0.lock().unwrap().faults.last_mut() {
-                fault.refused = true;
-            }
+    /// The next call of `method` on `path` finds no connection.
+    fn refuse(&self, method: &'static str, path: &str) -> &Self {
+        self.fail(method, path, None, false);
+        if let Some(fault) = self.0.lock().unwrap().faults.last_mut() {
+            fault.refused = true;
         }
         self
     }
@@ -464,6 +463,14 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// *run* on the tenant `prod` (app `search`) served by *stand*.
 fn on_tenant<T>(stand: &Stand, run: impl AsyncFnOnce(&Splunk, TenantContext<'_>) -> T) -> T {
+    on_tenant_with(stand, &splunk::http_settings(Duration::from_secs(5)), run)
+}
+
+fn on_tenant_with<T>(
+    stand: &Stand,
+    http: &HttpSettings,
+    run: impl AsyncFnOnce(&Splunk, TenantContext<'_>) -> T,
+) -> T {
     let _one = ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -478,7 +485,7 @@ fn on_tenant<T>(stand: &Stand, run: impl AsyncFnOnce(&Splunk, TenantContext<'_>)
         &setup,
         &env,
         Resolve::Required,
-        &splunk::http_settings(Duration::from_secs(5)),
+        http,
     )
     .unwrap();
     let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
@@ -1037,12 +1044,16 @@ fn a_recorded_macro_the_tenant_lost_is_recreated() {
 }
 
 /// A create that never left has nothing to read back: it is the tenant's
-/// failure, not an unconfirmed write.
+/// failure, not an unconfirmed write. Sent once, so no resend is waited for.
 #[test]
 fn a_create_that_never_left_is_the_tenants_failure() {
     let stand = Stand::new();
-    stand.refuse("POST", COLLECTION, 20);
-    let result = on_tenant(&stand, async |splunk, cx| {
+    stand.refuse("POST", COLLECTION);
+    let once = HttpSettings {
+        retry: RetryPolicy::none(),
+        ..splunk::http_settings(Duration::from_secs(5))
+    };
+    let result = on_tenant_with(&stand, &once, async |splunk, cx| {
         splunk
             .apply_macro(cx, &MacroDeploy::new(args_macro()))
             .await
@@ -1051,14 +1062,7 @@ fn a_create_that_never_left_is_the_tenants_failure() {
         matches!(result, Err(ConnectorError::Unreachable { .. })),
         "{result:?}"
     );
-    let lines = stand.lines();
-    let (first, posts) = lines.split_first().unwrap();
-    assert_eq!(*first, get(ARGS_PATH));
-    assert!(!posts.is_empty());
-    assert!(
-        posts.iter().all(|line| *line == post(COLLECTION)),
-        "{lines:?}"
-    );
+    assert_eq!(stand.lines(), [get(ARGS_PATH), post(COLLECTION)]);
 }
 
 #[test]

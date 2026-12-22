@@ -326,7 +326,7 @@ mod tests {
     fn a_folder_that_names_no_tenant_is_no_snapshot() {
         let fs = with_fixture();
         let splunk = "/ws/.opentide/catalogs/splunk";
-        assert!(!is_folder_name("not/a:tenant"));
+        assert!(!is_folder_name("a:b"));
         fs.write(format!("{splunk}/a:b/meta.json"), fixture("meta.json"));
         fs.write(format!("{splunk}/readme"), "x");
         fs.create_dir(format!("{splunk}/empty"));

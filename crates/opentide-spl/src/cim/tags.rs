@@ -578,6 +578,12 @@ mod tests {
         );
     }
 
+    /// A comparison whose value is not written yet is a term, up to the end read.
+    #[test]
+    fn a_term_with_no_value_ends_the_source() {
+        assert_eq!(names("a=", &search_terms("a=", 0, 2)), ["a"]);
+    }
+
     /// The command word is not a name, and the end of the stage is where reading stops.
     #[test]
     fn the_where_command_word_is_no_name() {
