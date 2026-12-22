@@ -870,10 +870,159 @@ fn column_completion_documents_reference_columns() {
     );
     // With no table named, only the hand-written columns are offered, not
     // every documented column of the reference.
-    let src = "print x = 1 | where ";
+    let src = "Custom_CL | where ";
     let items = completions(src, src.len(), Dialect::Sentinel);
     assert!(items.iter().any(|i| i.label == "UserPrincipalName"));
     assert!(!items.iter().any(|i| i.label == "AppliedEventListeners"));
+}
+
+/// The columns completion offers at `^` in `marked`, with their details.
+fn offered(marked: &str) -> Vec<(String, String)> {
+    let at = marked.find('^').expect("a cursor");
+    let src = marked.replacen('^', "", 1);
+    completions(&src, at, Dialect::Sentinel)
+        .into_iter()
+        .filter(|i| i.kind == "column")
+        .map(|i| (i.label, i.detail.unwrap_or_default()))
+        .collect()
+}
+
+fn offered_names(marked: &str) -> Vec<String> {
+    offered(marked).into_iter().map(|(name, _)| name).collect()
+}
+
+/// #4394: completion offers the columns the steps before the cursor leave,
+/// not the source table's.
+#[test]
+fn column_completion_follows_the_pipeline() {
+    assert_eq!(
+        offered("DeviceEvents\n| summarize Opens = count() by DeviceName\n| where ^"),
+        [
+            ("DeviceName".to_owned(), "DeviceEvents (string)".to_owned()),
+            ("Opens".to_owned(), "summarize (long)".to_owned()),
+        ]
+    );
+    for (marked, want) in [
+        (
+            "DeviceEvents | project DeviceName | where ^",
+            &["DeviceName"][..],
+        ),
+        // A half-typed name, and the rest of the query after the cursor.
+        (
+            "DeviceEvents | project DeviceName | where Dev^\n| take 5",
+            &["DeviceName"],
+        ),
+        (
+            "DeviceEvents | project DeviceName | extend A = 1, B = ^",
+            &["DeviceName"],
+        ),
+        (
+            "DeviceEvents | project Host = DeviceName | sort by ^",
+            &["Host"],
+        ),
+        ("print x = 1 | where ^", &["x"]),
+        (
+            "let t = DeviceEvents | project FileName;\nt | where ^",
+            &["FileName"],
+        ),
+        // The step inside an open bracket is the inner pipeline's.
+        (
+            "SigninLogs | join (DeviceEvents | project FileName | where ^",
+            &["FileName"],
+        ),
+        // A closed one is not, nor is a `|` in a string or a comment.
+        (
+            "DeviceEvents | project FileName | where FileName in ((SigninLogs | project AppId)) and ^",
+            &["FileName"],
+        ),
+        (
+            "DeviceEvents | project FileName | where FileName matches regex \"a|b\" and ^",
+            &["FileName"],
+        ),
+        (
+            "DeviceEvents | project FileName // a | b\n| where ^",
+            &["FileName"],
+        ),
+        // An unknown source, narrowed to the columns the query names.
+        ("Custom_CL | project A, B | where ^", &["A", "B"]),
+    ] {
+        assert_eq!(offered_names(marked), want, "{marked}");
+    }
+}
+
+/// Where the source's columns are not known, the query's own come with the
+/// hand-written ones, without those an operator removed.
+#[test]
+fn column_completion_on_an_unknown_source_keeps_the_general_columns() {
+    let names =
+        offered_names("Custom_CL | extend Mine = 1 | project-away UserPrincipalName | where ^");
+    assert_eq!(names.first().map(String::as_str), Some("Mine"));
+    assert!(names.iter().any(|n| n == "TimeGenerated"), "{names:?}");
+    assert!(!names.iter().any(|n| n == "UserPrincipalName"), "{names:?}");
+    // A table's own columns, and only its own, where they are known.
+    let names = offered_names("DeviceEvents | project-away FileName | where ^");
+    assert!(names.iter().any(|n| n == "DeviceName"), "{names:?}");
+    assert!(!names.iter().any(|n| n == "FileName"), "{names:?}");
+    // ASIM parsers have columns too.
+    let asim = offered("_Im_NetworkSession | where ^");
+    assert!(
+        asim.contains(&("SrcIpAddr".into(), "ASIM NetworkSession (string)".into())),
+        "{asim:?}"
+    );
+}
+
+/// #4395: a half-typed word after a pipe completes to an operator.
+#[test]
+fn a_half_typed_operator_completes_to_the_operators() {
+    let labels = |src: &str| -> Vec<String> {
+        completions(src, src.len(), Dialect::Sentinel)
+            .into_iter()
+            .map(|i| i.label)
+            .collect()
+    };
+    let all = labels("DeviceEvents\n| ");
+    assert!(all.iter().any(|l| l == "where") && all.iter().any(|l| l == "summarize"));
+    assert!(!all.iter().any(|l| l == "substring"));
+    for typed in [
+        "DeviceEvents\n|",
+        "DeviceEvents\n| wh",
+        "DeviceEvents\n|su",
+        "DeviceEvents\n| where",
+        "DeviceEvents\n| project-aw",
+        "DeviceEvents\n| evaluate",
+        "DeviceEvents | // a note\n wh",
+        "SigninLogs | join (DeviceEvents | wh",
+    ] {
+        assert_eq!(labels(typed), all, "{typed}");
+    }
+    // Past the operator's name, in a string, in a comment, or before any pipe.
+    for typed in [
+        "DeviceEvents | take ",
+        "DeviceEvents | where FileName has \"a|b",
+        "DeviceEvents | // a note",
+        "Dev",
+        "DeviceEvents | take 1; Dev",
+    ] {
+        assert_ne!(labels(typed), all, "{typed}");
+    }
+    let plugins = labels("DeviceEvents | evaluate ");
+    assert!(plugins.iter().any(|l| l == "bag_unpack"), "{plugins:?}");
+}
+
+/// #4396: a column with a table's name is a column where a column is read.
+#[test]
+fn hover_reads_a_column_that_has_a_tables_name() {
+    let src = "OfficeActivity | where Operation == 'New-InboxRule'";
+    let md = hover_at(src, "Operation", 0);
+    assert!(md.starts_with("**Operation** column (`string`)"), "{md}");
+    assert!(md.contains("On `OfficeActivity`."), "{md}");
+    let src = "DeviceEvents | extend Operation = ActionType | where Operation == 'x'";
+    let md = hover_at(src, "Operation", 1);
+    assert!(md.contains("Made by `extend`."), "{md}");
+    // The table is still the table, as a source and where no column has its name.
+    assert!(hover_at("Operation | take 1", "Operation", 0).starts_with("**Operation** table"));
+    let src = "DeviceEvents | where FileName in (Operation)";
+    assert!(hover_at(src, "Operation", 0).starts_with("**Operation** table"));
 }
 
 #[test]

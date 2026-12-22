@@ -5,7 +5,7 @@
 //! highlight tokens, from one parse and one line index.
 
 use crate::highlight::highlight_span;
-use crate::parser::parse_once;
+use crate::parser::{parse, parse_once};
 use crate::syntax::SyntaxElement;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::syntax_util::{is_operator, legacy_kind, span, text, token_at};
@@ -276,6 +276,27 @@ pub(crate) fn columns(source: &str, catalog: &CatalogRef) -> Rc<schema::Analysis
         *last.borrow_mut() = Some((source.to_owned(), catalog.clone(), Rc::clone(&analysis)));
     });
     analysis
+}
+
+/// The columns the rows hold after `input`, the query up to a `|`: what the
+/// pipeline still open at its end returns. `None` where no pipeline reaches
+/// the end. The parse is not memoised: `input` is a part of the editor's
+/// text, whose own parse the memo keeps.
+pub(crate) fn schema_after(input: &str, catalog: &Catalog) -> Option<schema::Schema> {
+    let input = input.trim_end();
+    let root = SyntaxNode::new_root(parse(input).green);
+    let end = crate::lexer::lex_kql(input)
+        .iter()
+        .rev()
+        .find(|l| !matches!(K::from_raw(l.kind), K::WHITESPACE | K::COMMENT))
+        .map(|l| usize::from(l.range.end()))?;
+    schema::new_tree::analyze(&root, input, &LineIndex::new(input), catalog, false)
+        .pipelines
+        .into_iter()
+        .filter(|p| p.span.end >= end)
+        // The innermost: `T | join (U | project A` continues the inner one.
+        .max_by_key(|p| p.span.start)
+        .map(|mut p| p.stages.pop().map_or(p.source, |stage| stage.output))
 }
 
 /// The same catalog: the same static, or the same `Arc`.

@@ -1,0 +1,50 @@
+{
+  "id": 20482,
+  "name": "Terminal shell in container (opentide)",
+  "origin": "Secure UI",
+  "versionId": "0.0.0",
+  "description": "A shell was used as the entrypoint or exec point into a container with an attached terminal. Common when using kubectl exec in Kubernetes.",
+  "tags": [
+    "managed_by_opentide",
+    "maturity_incubating",
+    "mitre_execution",
+    "T1059.004",
+    "shell",
+    "container",
+    "opentide_uuid:00000000-0000-4000-8003-000000000140"
+  ],
+  "version": 3,
+  "createdOn": 1796000000000,
+  "modifiedOn": 1796100000000,
+  "details": {
+    "ruleType": "FALCO",
+    "append": false,
+    "condition": {
+      "condition": "spawned_process and container and shell_procs and proc.tty != 0 and container_entrypoint and not container.image.repository in ( busybox, registry.example.com/ops/toolbox ) and not (proc.pname in ( gitlab-runner, buildkite-agent ))\n",
+      "components": []
+    },
+    "output": "A shell was spawned in a container with an attached terminal | user=%user.name process=%proc.name parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id image=%container.image.repository",
+    "priority": "WARNING",
+    "minimumEngineVersion": 17,
+    "exceptions": [
+      {
+        "name": "known_shell_parents",
+        "fields": [
+          "proc.pname",
+          "container.image.repository"
+        ],
+        "comps": [
+          "=",
+          "startswith"
+        ],
+        "values": [
+          [
+            "kubectl",
+            "registry.example.com/ops/"
+          ]
+        ]
+      }
+    ],
+    "description": "A shell was used as the entrypoint or exec point into a container with an attached terminal. Common when using kubectl exec in Kubernetes."
+  }
+}
