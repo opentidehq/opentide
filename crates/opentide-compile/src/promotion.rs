@@ -208,43 +208,128 @@ fn plain_end(source: &str, start: usize, end: usize) -> usize {
     start + source.get(start..end).unwrap_or_default().trim_end().len()
 }
 
+/// The bytes a run ([`run_end_at`]) is made of.
+#[verus_verify]
+#[derive(Clone, Copy)]
+enum Run {
+    /// A tag: up to a blank or a line break.
+    Tag,
+    /// Blanks and line breaks.
+    Space,
+    /// The rest of a line, its break left out.
+    Line,
+    /// The rest of a line up to a `#`: a block scalar's header without its comment.
+    Header,
+}
+
+/// Where the run of `run` from `i` ends, no further than `stop` (`run_end`).
+#[verus_spec(r =>
+    requires
+        stop <= s@.len(),
+    ensures
+        r == run_end(s@, i as int, stop as int, run),
+        i <= r,
+        i <= stop ==> r <= stop,
+)]
+fn run_end_at(s: &[u8], i: usize, stop: usize, run: Run) -> usize {
+    let mut at = i;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            stop <= s@.len(),
+            i <= at,
+            i <= stop ==> at <= stop,
+            run_end(s@, i as int, stop as int, run) == run_end(s@, at as int, stop as int, run),
+        decreases stop - at,
+    ))]
+    while at < stop {
+        let b = s[at];
+        let line_break = b == b'\r' || b == b'\n';
+        let space = line_break || b == b' ' || b == b'\t';
+        let more = match run {
+            Run::Tag => !space,
+            Run::Space => space,
+            Run::Line => !line_break,
+            Run::Header => !line_break && b != b'#',
+        };
+        if !more {
+            return at;
+        }
+        at += 1;
+    }
+    at
+}
+
 /// Where the value written from `start` starts (`value_start`): past a tag
-/// and the blanks after it.
-#[verus_spec(r => ensures r == value_start(s@, start as int), start <= r)]
-fn value_start_at(s: &[u8], start: usize) -> usize {
-    if start < s.len() && s[start] == b'!' {
-        let mut i = start;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                start <= i <= s@.len(),
-                tag_len(s@, start as int) == (i - start) + tag_len(s@, i as int),
-            decreases s@.len() - i,
-        ))]
-        while i < s.len() && !(s[i] == b' ' || s[i] == b'\t' || s[i] == b'\r' || s[i] == b'\n') {
-            i += 1;
+/// and the blanks, line breaks and comments after it, no further than `stop`.
+#[verus_spec(r =>
+    requires
+        stop <= s@.len(),
+    ensures
+        r == value_start(s@, start as int, stop as int),
+        start <= r,
+        start <= stop ==> r <= stop,
+)]
+fn value_start_at(s: &[u8], start: usize, stop: usize) -> usize {
+    if start >= stop || s[start] != b'!' {
+        return start;
+    }
+    let mut at = run_end_at(s, start, stop, Run::Tag);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            stop <= s@.len(),
+            start <= at <= stop,
+            value_start(s@, start as int, stop as int) == gap_end(s@, at as int, stop as int),
+        decreases stop - at,
+    ))]
+    loop {
+        let next = run_end_at(s, at, stop, Run::Space);
+        if next >= stop || s[next] != b'#' {
+            return next;
         }
-        let mut j = i;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= j <= s@.len(),
-                blanks_len(s@, i as int) == (j - i) + blanks_len(s@, j as int),
-            decreases s@.len() - j,
-        ))]
-        while j < s.len() && (s[j] == b' ' || s[j] == b'\t') {
-            j += 1;
+        // A `#` here follows a blank or a line break: a comment.
+        proof! { lemma_run_end(s@, next as int, stop as int, Run::Line); }
+        at = run_end_at(s, next, stop, Run::Line);
+    }
+}
+
+/// Where the rewrite of the status written from `start` starts
+/// (`edit_start`), so that no comment is replaced: at its value, a tag on the
+/// same line included, or at the text of a block scalar whose header has a
+/// comment (#4325).
+#[verus_spec(r =>
+    requires
+        stop <= s@.len(),
+    ensures
+        r == edit_start(s@, start as int, stop as int),
+)]
+fn edit_start_at(s: &[u8], start: usize, stop: usize) -> usize {
+    let at = value_start_at(s, start, stop);
+    if at < stop && (s[at] == b'|' || s[at] == b'>') {
+        let header = run_end_at(s, at, stop, Run::Header);
+        if header < stop && s[header] == b'#' {
+            let line = run_end_at(s, header, stop, Run::Line);
+            return run_end_at(s, line, stop, Run::Space);
         }
-        j
+    }
+    if run_end_at(s, start, stop, Run::Line) < at {
+        at
     } else {
         start
     }
 }
 
-/// Whether the node written from `start` is an anchor or an alias
-/// (`anchored_at`): a `&` or a `*` once a tag is passed (#2620).
-#[verus_spec(r => ensures r == anchored_at(s@, start as int))]
-pub fn anchored(s: &[u8], start: usize) -> bool {
-    let at = value_start_at(s, start);
-    at < s.len() && (s[at] == b'&' || s[at] == b'*')
+/// Whether the node written from `start`, which ends no further than
+/// `stop`, is an anchor or an alias (`anchored_at`): a `&` or a `*` once a
+/// tag is passed (#2620), on its line or a later one (#4325).
+#[verus_spec(r =>
+    requires
+        stop <= s@.len(),
+    ensures
+        r == anchored_at(s@, start as int, stop as int),
+)]
+pub fn anchored(s: &[u8], start: usize, stop: usize) -> bool {
+    let at = value_start_at(s, start, stop);
+    at < stop && (s[at] == b'&' || s[at] == b'*')
 }
 
 /// `scalar_end` over the source's bytes, `plain` the parser's end without
@@ -262,8 +347,9 @@ pub fn anchored(s: &[u8], start: usize) -> bool {
         (r != end && r != plain) ==> start < r <= s@.len() && (s@[r - 1] == 0x22 || s@[r - 1] == 0x27),
 )]
 pub fn scalar_end_at(s: &[u8], start: usize, end: usize, plain: usize) -> usize {
-    let at = value_start_at(s, start);
-    if at < s.len() && s[at] == b'"' {
+    let stop = if end < s.len() { end } else { s.len() };
+    let at = value_start_at(s, start, stop);
+    if at < stop && s[at] == b'"' {
         proof! {
             lemma_double_close(s@, at + 1);
         }
@@ -272,7 +358,9 @@ pub fn scalar_end_at(s: &[u8], start: usize, end: usize, plain: usize) -> usize 
             invariant
                 at < i <= s@.len(),
                 start <= at,
-                at == value_start(s@, start as int),
+                at == value_start(s@, start as int, stop as int),
+                at < stop,
+                stop == if end < s@.len() { end as int } else { s@.len() as int },
                 s@[at as int] == 0x22,
                 double_close(s@, at + 1) == double_close(s@, i as int),
             decreases s@.len() + 1 - i,
@@ -294,7 +382,7 @@ pub fn scalar_end_at(s: &[u8], start: usize, end: usize, plain: usize) -> usize 
             }
         }
         end
-    } else if at < s.len() && s[at] == b'\'' {
+    } else if at < stop && s[at] == b'\'' {
         proof! {
             lemma_single_close(s@, at + 1);
         }
@@ -303,7 +391,9 @@ pub fn scalar_end_at(s: &[u8], start: usize, end: usize, plain: usize) -> usize 
             invariant
                 at < i <= s@.len(),
                 start <= at,
-                at == value_start(s@, start as int),
+                at == value_start(s@, start as int, stop as int),
+                at < stop,
+                stop == if end < s@.len() { end as int } else { s@.len() as int },
                 s@[at as int] == 0x27,
                 s@[at as int] != 0x22,
                 single_close(s@, at + 1) == single_close(s@, i as int),
@@ -502,7 +592,13 @@ pub fn plan_spans(
         proof! { assert(after.drop_last() =~= before); }
         proof! { assert(after.last() == fact); }
         if fact.promoted {
-            if fact.repeated || anchored(src, fact.start) {
+            let end = if fact.node_end < fact.start {
+                fact.start
+            } else {
+                fact.node_end
+            };
+            let stop = if end < src.len() { end } else { src.len() };
+            if fact.repeated || anchored(src, fact.start, stop) {
                 proof! {
                     assert(!admitted(src@, facts@)) by {
                         assert(facts@[i as int] == fact);
@@ -510,16 +606,14 @@ pub fn plan_spans(
                 }
                 return Err(Refusal::AnchorOrAlias);
             }
-            let end = if fact.node_end < fact.start {
-                fact.start
-            } else {
-                fact.node_end
-            };
-            spans.push((fact.start, scalar_end_at(src, fact.start, end, fact.plain)));
+            spans.push((
+                edit_start_at(src, fact.start, stop),
+                scalar_end_at(src, fact.start, end, fact.plain),
+            ));
         }
         proof! {
             assert forall|j: int| 0 <= j < after.len() && (#[trigger] after[j]).promoted implies !after[j].repeated
-                && !anchored_at(src@, after[j].start as int) by {
+                && !anchored_at(src@, after[j].start as int, stop_of(src@, after[j])) by {
                 if j < i {
                     assert(after[j] == before[j]);
                 }
@@ -539,27 +633,64 @@ pub open spec fn ends_tag(b: u8) -> bool {
     b == 0x20 || b == 0x09 || b == 0x0d || b == 0x0a
 }
 
-/// The bytes of the tag (`!!str`) that starts at `i`: up to a blank or a
-/// line break, or the end.
-pub open spec fn tag_len(s: Seq<u8>, i: int) -> int
-    decreases s.len() - i,
-{
-    if i < 0 || i >= s.len() || ends_tag(s[i]) {
-        0
-    } else {
-        1 + tag_len(s, i + 1)
+/// Whether `b` is a line break's byte.
+pub open spec fn is_break(b: u8) -> bool {
+    b == 0x0d || b == 0x0a
+}
+
+/// Whether `b` belongs to a run of `run`.
+spec fn in_run(run: Run, b: u8) -> bool {
+    match run {
+        Run::Tag => !ends_tag(b),
+        Run::Space => ends_tag(b),
+        Run::Line => !is_break(b),
+        Run::Header => !is_break(b) && b != 0x23,
     }
 }
 
-/// The spaces and tabs from `i`.
-pub open spec fn blanks_len(s: Seq<u8>, i: int) -> int
-    decreases s.len() - i,
+/// Where the run of `run` from `i` ends: at the first byte that is not of
+/// it, or `stop`.
+spec fn run_end(s: Seq<u8>, i: int, stop: int, run: Run) -> int
+    decreases stop - i,
 {
-    if i < 0 || i >= s.len() || !(s[i] == 0x20 || s[i] == 0x09) {
-        0
+    if i < stop && in_run(run, s[i]) {
+        run_end(s, i + 1, stop, run)
     } else {
-        1 + blanks_len(s, i + 1)
+        i
     }
+}
+
+/// A run never goes back, nor past `stop`, and goes on over a byte of it.
+proof fn lemma_run_end(s: Seq<u8>, i: int, stop: int, run: Run)
+    ensures
+        i <= run_end(s, i, stop, run),
+        i <= stop ==> run_end(s, i, stop, run) <= stop,
+        i < stop && in_run(run, s[i]) ==> i < run_end(s, i, stop, run),
+    decreases stop - i,
+{
+    if i < stop && in_run(run, s[i]) {
+        lemma_run_end(s, i + 1, stop, run);
+    }
+}
+
+/// Where the blanks, line breaks and comments from `i` end.
+spec fn gap_end(s: Seq<u8>, i: int, stop: int) -> int
+    decreases stop - i,
+    via gap_end_decreases
+{
+    let next = run_end(s, i, stop, Run::Space);
+    if next < stop && s[next] == 0x23 {
+        gap_end(s, run_end(s, next, stop, Run::Line), stop)
+    } else {
+        next
+    }
+}
+
+#[via_fn]
+proof fn gap_end_decreases(s: Seq<u8>, i: int, stop: int) {
+    let next = run_end(s, i, stop, Run::Space);
+    lemma_run_end(s, i, stop, Run::Space);
+    lemma_run_end(s, next, stop, Run::Line);
 }
 
 /// Where a double-quoted scalar whose text starts at `i` ends: after the
@@ -596,35 +727,56 @@ pub open spec fn single_close(s: Seq<u8>, i: int) -> Option<int>
     }
 }
 
-/// Where the value written from `start` starts once a tag and the blanks
-/// after it are passed.
-pub open spec fn value_start(s: Seq<u8>, start: int) -> int {
-    if 0 <= start < s.len() && s[start] == 0x21 {
-        start + tag_len(s, start) + blanks_len(s, start + tag_len(s, start))
+/// Where the value written from `start` starts, no further than `stop`, once
+/// a tag and the blanks, line breaks and comments after it are passed.
+spec fn value_start(s: Seq<u8>, start: int, stop: int) -> int {
+    if start < stop && s[start] == 0x21 {
+        gap_end(s, run_end(s, start, stop, Run::Tag), stop)
     } else {
         start
     }
 }
 
-/// Whether the node written from `start` is an anchor or an alias: past
-/// its tag and the blanks after it (`!!str &a STAGING`), a `&` or a `*`.
-pub open spec fn anchored_at(s: Seq<u8>, start: int) -> bool {
-    let at = value_start(s, start);
-    0 <= at < s.len() && (s[at] == 0x26 || s[at] == 0x2a)
+/// Whether the node written from `start` is an anchor or an alias: past its
+/// tag and what separates them (`!!str &a STAGING`), a `&` or a `*`.
+pub closed spec fn anchored_at(s: Seq<u8>, start: int, stop: int) -> bool {
+    let at = value_start(s, start, stop);
+    at < stop && (s[at] == 0x26 || s[at] == 0x2a)
+}
+
+/// Where the rewrite of the status written from `start` starts, so that it
+/// replaces no comment: at the first line of its text for a block scalar
+/// whose header has one; at its value when that is on a later line than its
+/// tag; else at `start`, the tag included.
+spec fn edit_start(s: Seq<u8>, start: int, stop: int) -> int {
+    let at = value_start(s, start, stop);
+    let header = run_end(s, at, stop, Run::Header);
+    if at < stop && (s[at] == 0x7c || s[at] == 0x3e) && header < stop && s[header] == 0x23 {
+        run_end(s, run_end(s, header, stop, Run::Line), stop, Run::Space)
+    } else if run_end(s, start, stop, Run::Line) < at {
+        at
+    } else {
+        start
+    }
 }
 
 /// Where the scalar written from `start` ends (`scalar_end`): past its tag,
 /// a double-quoted one after its closing `"`, a single-quoted one after its
 /// closing `'`, either `end` when it never closes; a plain one at `plain`
 /// (the parser's end without trailing blanks).
-pub open spec fn scalar_end_spec(s: Seq<u8>, start: int, end: int, plain: int) -> int {
-    let at = value_start(s, start);
-    if 0 <= at < s.len() && s[at] == 0x22 {
+pub closed spec fn scalar_end_spec(s: Seq<u8>, start: int, end: int, plain: int) -> int {
+    let stop = if end < s.len() {
+        end
+    } else {
+        s.len() as int
+    };
+    let at = value_start(s, start, stop);
+    if 0 <= at < stop && s[at] == 0x22 {
         match double_close(s, at + 1) {
             Some(close) => close,
             None => end,
         }
-    } else if 0 <= at < s.len() && s[at] == 0x27 {
+    } else if 0 <= at < stop && s[at] == 0x27 {
         match single_close(s, at + 1) {
             Some(close) => close,
             None => end,
@@ -951,19 +1103,35 @@ pub proof fn lemma_rebuilt_spliced(s: Seq<u8>, spans: Seq<(usize, usize)>, inser
     }
 }
 
-/// The bytes a promoted status's rewrite replaces: from its start to the
-/// end of its scalar (`scalar_end_spec`), tag and quotes included.
-pub open spec fn span_of(src: Seq<u8>, fact: StatusFacts) -> (usize, usize) {
-    let end = if fact.node_end < fact.start {
-        fact.start
+/// Where the parser's node of `fact` ends, never before it starts.
+spec fn end_of(fact: StatusFacts) -> int {
+    if fact.node_end < fact.start {
+        fact.start as int
     } else {
-        fact.node_end
-    };
-    (fact.start, scalar_end_spec(src, fact.start as int, end as int, fact.plain as int) as usize)
+        fact.node_end as int
+    }
+}
+
+/// `end_of`, within `src`.
+spec fn stop_of(src: Seq<u8>, fact: StatusFacts) -> int {
+    if end_of(fact) < src.len() {
+        end_of(fact)
+    } else {
+        src.len() as int
+    }
+}
+
+/// The bytes a promoted status's rewrite replaces: from `edit_start` to the
+/// end of its scalar (`scalar_end_spec`), quotes included.
+spec fn span_of(src: Seq<u8>, fact: StatusFacts) -> (usize, usize) {
+    (
+        edit_start(src, fact.start as int, stop_of(src, fact)) as usize,
+        scalar_end_spec(src, fact.start as int, end_of(fact), fact.plain as int) as usize,
+    )
 }
 
 /// The spans of the promoted statuses among `facts`, in order.
-pub open spec fn promoted_spans(src: Seq<u8>, facts: Seq<StatusFacts>) -> Seq<(usize, usize)>
+pub closed spec fn promoted_spans(src: Seq<u8>, facts: Seq<StatusFacts>) -> Seq<(usize, usize)>
     decreases facts.len(),
 {
     if facts.len() == 0 {
@@ -977,10 +1145,10 @@ pub open spec fn promoted_spans(src: Seq<u8>, facts: Seq<StatusFacts>) -> Seq<(u
 
 /// Whether no status to promote among `facts` is an alias (`repeated`) or
 /// an anchor (`anchored_at`, past a tag).
-pub open spec fn admitted(src: Seq<u8>, facts: Seq<StatusFacts>) -> bool {
+pub closed spec fn admitted(src: Seq<u8>, facts: Seq<StatusFacts>) -> bool {
     forall|i: int|
         0 <= i < facts.len() && (#[trigger] facts[i]).promoted ==> !facts[i].repeated
-            && !anchored_at(src, facts[i].start as int)
+            && !anchored_at(src, facts[i].start as int, stop_of(src, facts[i]))
 }
 
 } // verus!
@@ -1316,6 +1484,67 @@ mod tests {
         }
     }
 
+    /// #4325: a status on a later line than its tag is replaced alone, so the comments after the
+    /// tag and after the status stay, and so does the tag; the comment of a block scalar's header
+    /// stays with the header.
+    #[test]
+    fn a_comment_around_a_status_on_a_later_line_stays() {
+        for (status, after) in [
+            (
+                "!!str\n      'STAGING' # keep",
+                "!!str\n      PRODUCTION # keep",
+            ),
+            (
+                "!!str # why\n      'STAGING' # keep",
+                "!!str # why\n      PRODUCTION # keep",
+            ),
+            (
+                "!!str # why\n      STAGING # keep",
+                "!!str # why\n      PRODUCTION # keep",
+            ),
+            (
+                "!!str\t# &one\n\n      # 'two'\n      \"STAGING\"",
+                "!!str\t# &one\n\n      # 'two'\n      PRODUCTION",
+            ),
+            ("|- # keep\n      STAGING", "|- # keep\n      PRODUCTION"),
+            (
+                "!!str >- # keep\n      STAGING",
+                "!!str >- # keep\n      PRODUCTION",
+            ),
+            (
+                "!!str # why\n      |- # keep\n      STAGING",
+                "!!str # why\n      |- # keep\n      PRODUCTION",
+            ),
+            ("!!str |-\n      STAGING", "PRODUCTION"),
+        ] {
+            for eol in ["\n", "\r\n"] {
+                let text = format!(
+                    "name: R\nconfigurations:\n  splunk:\n    status: {status}\n    # next\n    query: x\n"
+                );
+                let promoted = promote(&text.replace('\n', eol), &["STAGING"], "PRODUCTION");
+                let expected = text.replace(status, after).replace('\n', eol);
+                assert_eq!(promoted, Ok(Some(expected)), "{status:?} {eol:?}");
+            }
+        }
+    }
+
+    /// A target written quoted cannot go in a block scalar: a block kept for the comment on its
+    /// header is refused, and one without a comment is replaced whole.
+    #[test]
+    fn a_quoted_target_is_refused_in_a_block_scalar_with_a_comment() {
+        let rule = |status: &str| format!("configurations:\n  splunk:\n    status: {status}\n");
+        assert_eq!(
+            promote(&rule("|- # keep\n      STAGING"), &["STAGING"], "yes"),
+            Err(Error::Refused(
+                "promotion would change more than the platform statuses".into()
+            ))
+        );
+        assert_eq!(
+            promote(&rule("|-\n      STAGING"), &["STAGING"], "yes"),
+            Ok(Some(rule("\"yes\"")))
+        );
+    }
+
     #[test]
     fn crlf_and_unicode_survive() {
         let text = "name: Règle 🦀\r\nconfigurations:\r\n  splunk:\r\n    status: STAGING\r\n    query: \"é\"\r\n";
@@ -1380,6 +1609,9 @@ mod tests {
             "!!str &s STAGING",
             "!!str  &s 'STAGING'",
             "&s !!str STAGING",
+            // On a later line than the tag, past its comment (#4325).
+            "!!str\n      &s STAGING # keep",
+            "!!str # why\n      &s 'STAGING'",
         ] {
             let alone = format!("name: R\nconfigurations:\n  splunk:\n    status: {status}\n");
             assert_eq!(

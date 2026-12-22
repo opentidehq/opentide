@@ -271,15 +271,19 @@ fn error_is_expected(error: &Error, document: &node::Document, target: &str, tex
 }
 
 /// The file has a block scalar status: a `status` key whose value starts
-/// with `|` or `>` (a header such as `|-` or `>2+`). The YAML node starts
-/// at the header, so the promotion replaces the whole block, header and
-/// text, with the target; a literal block's trailing line break is part of
+/// with `|` or `>` (a header such as `|-` or `>2+`), past a tag, line breaks
+/// and comments. The YAML node starts at the header, so the promotion
+/// replaces the whole block, header and text, with the target, or its text
+/// alone when the header has a comment (a quoted target is then refused,
+/// #4325); a literal block's trailing line break is part of
 /// the value. Where the result reads back as another value (or no YAML) the
 /// read-back check refuses, which is the check doing its work, so such a
 /// file may be refused.
 /// A comment line, or a word that only holds "status", is not one.
 fn block_scalar_status(text: &str) -> bool {
+    let mut next = 0;
     yaml_lines(text).any(|line| {
+        next += line.len();
         let line = line.trim_start();
         let line = line.strip_prefix("- ").unwrap_or(line).trim_start();
         let Some(rest) = ["status", "\"status\"", "'status'"]
@@ -292,7 +296,12 @@ fn block_scalar_status(text: &str) -> bool {
         let Some(rest) = rest.trim_start().strip_prefix(':') else {
             return false;
         };
-        rest.trim_start().starts_with(['|', '>'])
+        // `value_start` passes what follows a tag; a `!` alone is one, for a value with none.
+        let value = format!("! {rest}{}", text.get(next..).unwrap_or_default());
+        let at = node::value_start(&value, 0, value.len());
+        value
+            .get(at..)
+            .is_some_and(|value| value.starts_with(['|', '>']))
     })
 }
 
@@ -514,6 +523,13 @@ mod tests {
         assert!(block_scalar_status("s:\n  status: |-\n    A\n"));
         assert!(block_scalar_status("- status: >2+\n"));
         // A comment, or a word that only holds status and ends in `-`.
+        // Past a tag, a comment and a line break (#4325).
+        for status in ["!!str |-", "# c\n    |-", "!!str # c\r\n    >- # k"] {
+            assert!(block_scalar_status(&format!(
+                "s:\n  status: {status}\n    A\n"
+            )));
+        }
+        assert!(!block_scalar_status("s:\n  status: !!str # |\n    A\n"));
         assert!(!block_scalar_status("# status: |\ns:\n  status: A\n"));
         assert!(!block_scalar_status("description: the status is -\n"));
         assert!(!block_scalar_status("s:\n  status: A-\n"));
