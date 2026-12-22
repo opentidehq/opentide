@@ -22,7 +22,8 @@ use opentide_connectors::bitdefender::{
     deploy_rule_with,
 };
 use opentide_connectors::connector::{
-    BoxFuture, CodedError, DeployEvent, DeployScope, Deployer as _, TenantContext,
+    BoxFuture, CodedError, DeployEvent, DeployScope, Deployer as _, Retired, StagedDelete,
+    TenantContext,
 };
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::pace::{Clock, Pacer};
@@ -2032,4 +2033,188 @@ fn a_recorded_rule_gone_with_none_or_several_marked() {
         ["updateCustomRule", "getCustomRulesList"]
     );
     assert_eq!(failed.failure.code, bitdefender::RULE_LOOKUP_FAILED);
+}
+
+// --- retire-staging's ownership check (#4231) ------------------------------------------
+
+impl Run {
+    /// *request*, a staging copy, retired by *platform* on the run's pacer.
+    fn retire(
+        &self,
+        platform: &dyn opentide_connectors::connector::Deployer,
+        request: &StagedDelete,
+    ) -> Result<Retired, opentide_connectors::connector::DeployError> {
+        let (tenant, http) = self.tenant("", Duration::from_secs(5));
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        block_on(platform.retire_staged(cx, request)).unwrap()
+    }
+
+    /// As [`Run::retire`], by Bitdefender on the run's own pacer.
+    fn retire_bitdefender(
+        &self,
+        platform: &bitdefender::Bitdefender,
+        request: &StagedDelete,
+    ) -> Result<Retired, opentide_connectors::connector::DeployError> {
+        let (tenant, http) = self.tenant("", Duration::from_secs(5));
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        block_on(platform.retire_staged_with(cx, request, &self.pacer)).unwrap()
+    }
+}
+
+/// A copy carrying the rule's marker is deleted after one listing; one
+/// carrying another rule's marker, or a near miss (another case, a
+/// substring), is left and nothing is deleted; one the listing does not
+/// hold is gone, with no delete sent.
+#[test]
+fn retire_deletes_a_staging_copy_only_when_it_carries_the_marker() {
+    let run = Run::new();
+    run.hold(HELD_ID, "staged", &[marker(UUID)]);
+    run.hold(TWIN_ID, "another rule's", &[marker(OTHER_UUID)]);
+    let platform = bitdefender::Bitdefender::default();
+    let retired = run.retire_bitdefender(&platform, &StagedDelete::new(HELD_ID, UUID));
+    assert_eq!(retired.unwrap(), Retired::Deleted);
+    assert_eq!(run.methods(), ["getCustomRulesList", "deleteCustomRule"]);
+    assert_eq!(
+        run.state().calls[1]["params"],
+        json!({"ruleId": HELD_ID, "type": 1})
+    );
+    assert!(!run.state().rules.contains_key(HELD_ID));
+
+    // Another rule's marker: left, and the run's listing is not read again.
+    let left = run.retire_bitdefender(&platform, &StagedDelete::new(TWIN_ID, UUID));
+    let Ok(Retired::Left(reason)) = left else {
+        panic!("left: {left:?}");
+    };
+    assert!(
+        reason.contains(TWIN_ID) && reason.contains(UUID),
+        "{reason}"
+    );
+    assert_eq!(run.methods(), ["getCustomRulesList", "deleteCustomRule"]);
+    assert!(run.state().rules.contains_key(TWIN_ID));
+
+    // A marker in another case, or inside a longer tag, is not the marker.
+    const LETTERED: &str = "abcdef01-0000-4000-8003-00000000005a";
+    for tags in [
+        vec![marker(&LETTERED.to_uppercase())],
+        vec![format!("x{}", marker(LETTERED))],
+    ] {
+        let run = Run::new();
+        run.hold(HELD_ID, "near miss", &tags);
+        let platform = bitdefender::Bitdefender::default();
+        let left = run.retire_bitdefender(&platform, &StagedDelete::new(HELD_ID, LETTERED));
+        assert!(matches!(left, Ok(Retired::Left(_))), "{tags:?}: {left:?}");
+        assert_eq!(run.methods(), ["getCustomRulesList"], "{tags:?}");
+    }
+
+    // Not on the tenant: gone, with no delete sent.
+    let run = Run::new();
+    let platform = bitdefender::Bitdefender::default();
+    let gone = run.retire_bitdefender(&platform, &StagedDelete::new(HELD_ID, UUID));
+    assert_eq!(gone.unwrap(), Retired::Gone);
+    assert_eq!(run.methods(), ["getCustomRulesList"]);
+}
+
+/// A `displaced` copy, which the shard proved the rule's, is deleted with
+/// no listing and whatever its tags; one already gone (`-32002`) is gone.
+#[test]
+fn retire_deletes_a_displaced_copy_without_the_marker_check() {
+    let run = Run::new();
+    run.hold(HELD_ID, "displaced", &[]);
+    let platform = bitdefender::Bitdefender::default();
+    let request = StagedDelete::new(HELD_ID, UUID).unmarked();
+    assert_eq!(
+        run.retire_bitdefender(&platform, &request).unwrap(),
+        Retired::Deleted
+    );
+    assert_eq!(run.methods(), ["deleteCustomRule"]);
+    assert_eq!(
+        run.retire_bitdefender(&platform, &request).unwrap(),
+        Retired::Gone
+    );
+    assert_eq!(run.methods(), ["deleteCustomRule", "deleteCustomRule"]);
+}
+
+/// A listing that fails is the copy's failure (`bitdefender_rule_lookup_failed`),
+/// never "not on the tenant": nothing is deleted. A delete the console
+/// refuses is the copy's failure too.
+#[test]
+fn retire_fails_a_copy_it_cannot_check_or_delete() {
+    let run = Run::new();
+    run.hold(HELD_ID, "staged", &[marker(UUID)]);
+    run.script(|body| answer(200, &error(&body["id"], -32000, "Server error", None)));
+    let platform = bitdefender::Bitdefender::default();
+    let request = StagedDelete::new(HELD_ID, UUID);
+    let failed = run.retire_bitdefender(&platform, &request).unwrap_err();
+    assert_eq!(failed.failure.code, bitdefender::RULE_LOOKUP_FAILED);
+    assert_eq!(failed.scope, DeployScope::Rule);
+    assert_eq!(run.methods(), ["getCustomRulesList"]);
+    assert!(run.state().rules.contains_key(HELD_ID));
+
+    // The failed listing was not kept: the next retire lists again.
+    let retired = run.retire_bitdefender(&platform, &request);
+    assert_eq!(retired.unwrap(), Retired::Deleted);
+    assert_eq!(
+        run.methods(),
+        [
+            "getCustomRulesList",
+            "getCustomRulesList",
+            "deleteCustomRule"
+        ]
+    );
+
+    // A delete the console refuses.
+    let run = Run::new();
+    run.hold(HELD_ID, "displaced", &[]);
+    run.script(|body| answer(200, &error(&body["id"], -32000, "Server error", None)));
+    let refused = run
+        .retire_bitdefender(&platform, &StagedDelete::new(HELD_ID, UUID).unmarked())
+        .unwrap_err();
+    assert_eq!(refused.failure.code, bitdefender::REQUEST_FAILED);
+    assert_eq!(refused.scope, DeployScope::Rule);
+    assert_eq!(run.methods(), ["deleteCustomRule"]);
+}
+
+/// A platform whose connector cannot yet make the ownership check sends
+/// nothing and answers [`Retired::Unavailable`]: the caller keeps the entry
+/// (deployment-state 1.27).
+#[test]
+fn a_platform_without_the_check_leaves_the_copy_and_sends_nothing() {
+    struct NoCheck;
+    impl opentide_connectors::connector::Deployer for NoCheck {
+        fn deploy<'a>(
+            &'a self,
+            _cx: TenantContext<'a>,
+            _request: &'a opentide_connectors::connector::DeployRequest,
+        ) -> opentide_connectors::connector::BoxFuture<
+            'a,
+            Result<
+                opentide_connectors::connector::DeployOutcome,
+                opentide_connectors::connector::DeployError,
+            >,
+        > {
+            unreachable!("retire never deploys")
+        }
+    }
+    let run = Run::new();
+    run.hold(HELD_ID, "staged", &[marker(UUID)]);
+    for request in [
+        StagedDelete::new(HELD_ID, UUID),
+        StagedDelete::new(HELD_ID, UUID).unmarked(),
+    ] {
+        assert_eq!(
+            run.retire(&NoCheck, &request).unwrap(),
+            Retired::Unavailable
+        );
+    }
+    assert!(run.methods().is_empty());
 }

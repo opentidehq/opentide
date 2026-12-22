@@ -1402,6 +1402,85 @@ pub trait Deployer: Send + Sync {
         cx: TenantContext<'a>,
         request: &'a DeployRequest,
     ) -> BoxFuture<'a, Result<DeployOutcome, DeployError>>;
+
+    /// Deletes a pull request's staging copy, *request*, once the platform
+    /// has made the ownership check (`opentide deploy retire-staging`,
+    /// deployment-state "The ownership check"): the rule read by its id
+    /// carries the marker of the rule it was deployed for, unless
+    /// [`StagedDelete::marker_required`] is off (a `displaced` id, whose shard
+    /// proved it), and passes the platform's other checks (not
+    /// vendor-managed, of the kind it was deployed as). A rule the read does
+    /// not find counts as deleted ([`Retired::Gone`]); one that fails a check
+    /// is left ([`Retired::Left`]).
+    ///
+    /// By default the platform cannot make the check: [`Retired::Unavailable`],
+    /// so nothing is deleted and the caller keeps the entry for a later run
+    /// (deployment-state 1.27). A platform that can, says so by implementing
+    /// this.
+    ///
+    /// # Errors
+    ///
+    /// The delete the vendor refused, or an answer that cannot be read (a
+    /// rule's failure: the caller keeps the entry, `staging_retire_failed`),
+    /// or the tenant's failure, which stops the tenant.
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a StagedDelete,
+    ) -> BoxFuture<'a, Result<Retired, DeployError>> {
+        let _ = (cx, request);
+        Box::pin(async { Ok(Retired::Unavailable) })
+    }
+}
+
+/// A pull request's staging copy that `opentide deploy retire-staging`
+/// deletes ([`Deployer::retire_staged`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StagedDelete {
+    /// The platform's id of the copy (a derived platform's address).
+    pub id: String,
+    /// The UUID of the rule it was deployed for: the marker it must carry.
+    pub uuid: String,
+    /// Whether the copy must carry the marker: every id but a `displaced`
+    /// one, which the shard it came from proved this rule's.
+    pub marker_required: bool,
+}
+
+impl StagedDelete {
+    /// The copy *id* of the rule *uuid*, which must carry its marker.
+    pub fn new(id: impl Into<String>, uuid: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            uuid: uuid.into(),
+            marker_required: true,
+        }
+    }
+
+    /// The same copy, deleted without the marker check (a `displaced` id).
+    #[must_use]
+    pub fn unmarked(mut self) -> Self {
+        self.marker_required = false;
+        self
+    }
+}
+
+/// What [`Deployer::retire_staged`] did with a staging copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Retired {
+    /// The ownership check held, and the tenant deleted the copy.
+    Deleted,
+    /// The tenant has no such copy (its read or its delete answered not
+    /// found): counted as deleted.
+    Gone,
+    /// The copy failed a check (it does not carry the marker, it is
+    /// vendor-managed, of another kind): left on the tenant. The reason.
+    Left(String),
+    /// The platform cannot make the ownership check: nothing was asked, the
+    /// copy is left and its entry kept (deployment-state 1.27, `ownership
+    /// check not available`).
+    Unavailable,
 }
 
 /// [`Deployer::open`]'s future from a resolution whose failures are connector

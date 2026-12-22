@@ -50,7 +50,7 @@ use serde::Deserialize;
 use crate::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, CodedError, DeployError, DeployEvent,
     DeployFailure, DeployOutcome, DeployRequest, DeployWarning, Deployer, Operation, Platform,
-    RULE_GONE, TenantContext,
+    RULE_GONE, Retired, StagedDelete, TenantContext,
 };
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, Profile, shown};
@@ -803,21 +803,10 @@ impl Lookup<'_> {
         client: &Client<'_>,
         fresh: bool,
     ) -> Result<Result<Vec<String>, String>, CallError> {
-        let mut held = self.slot.lock().await;
-        let listing = match held.as_ref() {
-            Some(listing) if !fresh => listing.clone(),
-            _ => {
-                let listing = match list_marked_calls(client).await {
-                    Ok(listing) => Ok(std::sync::Arc::new(listing)),
-                    Err(ListError::Call(CallError::Api(error))) => Err(error.to_string()),
-                    Err(ListError::Call(error)) => return Err(error),
-                    Err(ListError::Read(error)) => Err(error.reason()),
-                };
-                if listing.is_ok() {
-                    *held = Some(listing.clone());
-                }
-                listing
-            }
+        let listing = if fresh {
+            list_into(&mut *self.slot.lock().await, client).await?
+        } else {
+            marked_listing(&self.slot, client).await?
         };
         Ok(match listing {
             Ok(listing) => Ok(marker::ids_marked(&listing, self.uuid)
@@ -831,6 +820,38 @@ impl Lookup<'_> {
             )),
         })
     }
+}
+
+/// The run's listing of the tenant's marked rules from *slot*, listed now
+/// when it holds none: `Ok(Err)` is a listing that failed for the rule, which
+/// is never kept, `Err` the tenant's failure.
+async fn marked_listing(
+    slot: &MarkedSlot,
+    client: &Client<'_>,
+) -> Result<MarkedListing, CallError> {
+    let mut held = slot.lock().await;
+    match held.as_ref() {
+        Some(listing) => Ok(listing.clone()),
+        None => list_into(&mut held, client).await,
+    }
+}
+
+/// The tenant listed afresh into *held*, which keeps the listing only when
+/// it was read whole (a failure leaves the one before it in place).
+async fn list_into(
+    held: &mut Option<MarkedListing>,
+    client: &Client<'_>,
+) -> Result<MarkedListing, CallError> {
+    let listing = match list_marked_calls(client).await {
+        Ok(listing) => Ok(std::sync::Arc::new(listing)),
+        Err(ListError::Call(CallError::Api(error))) => Err(error.to_string()),
+        Err(ListError::Call(error)) => return Err(error),
+        Err(ListError::Read(error)) => Err(error.reason()),
+    };
+    if listing.is_ok() {
+        *held = Some(listing.clone());
+    }
+    Ok(listing)
 }
 
 async fn run(
@@ -1317,9 +1338,88 @@ impl Deployer for Bitdefender {
     ) -> BoxFuture<'a, Result<DeployOutcome, DeployError>> {
         self.deploy_with(cx, request, pacer())
     }
+
+    /// A pull request's staging copy, deleted once its ownership is checked
+    /// (deployment-state "The ownership check"):
+    /// [`Bitdefender::retire_staged_with`] on the process's pacer.
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a StagedDelete,
+    ) -> BoxFuture<'a, Result<Retired, DeployError>> {
+        self.retire_staged_with(cx, request, pacer())
+    }
 }
 
 impl Bitdefender {
+    /// [`Deployer::retire_staged`] paced by *pacer*, on its clock.
+    ///
+    /// The copy is read from the run's listing of the tenant
+    /// (`getCustomRulesList`, read once a run and kept, as adoption reads
+    /// it): one the listing does not hold is [`Retired::Gone`]; one whose
+    /// `tags` do not hold the marker `opentide:<uuid>`, compared exactly, is
+    /// [`Retired::Left`]. Then `deleteCustomRule`, paced as a deploy's
+    /// delete; `-32002` counts as done ([`Retired::Gone`]). A `displaced`
+    /// copy ([`StagedDelete::marker_required`] off) is deleted without the
+    /// listing.
+    ///
+    /// # Errors
+    ///
+    /// A listing that fails ([`RULE_LOOKUP_FAILED`]) or a delete the console
+    /// refuses ([`REQUEST_FAILED`]) is the rule's failure: nothing is
+    /// deleted on a failed listing. A refused key or no answer stops the
+    /// tenant, as in a deploy.
+    pub fn retire_staged_with<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a StagedDelete,
+        pacer: &'a Pacer,
+    ) -> BoxFuture<'a, Result<Retired, DeployError>> {
+        Box::pin(async move {
+            let tenant = cx.tenant.label.tenant.as_str();
+            let failed = |code: &'static str, message: String| {
+                DeployError::rule(
+                    DeployFailure::new(code, message)
+                        .with_field("platform", PLATFORM)
+                        .with_field("tenant", tenant),
+                )
+            };
+            let client = Client::new(cx, pacer);
+            if request.marker_required {
+                let slot = self.marked_slot(tenant);
+                let listing = match marked_listing(&slot, &client).await {
+                    Ok(Ok(listing)) => listing,
+                    Ok(Err(reason)) => {
+                        return Err(failed(
+                            RULE_LOOKUP_FAILED,
+                            format!(
+                                "the GravityZone rules of tenant {tenant:?} could not be listed \
+                                 ({reason}); rule {} is left for the next run",
+                                request.id
+                            ),
+                        ));
+                    }
+                    Err(error) => return Err(tenant_failure(tenant_error(error, tenant))),
+                };
+                let Some(held) = listing.iter().find(|rule| rule.id == request.id) else {
+                    return Ok(Retired::Gone);
+                };
+                if !held.uuids.contains(&request.uuid) {
+                    return Ok(Retired::Left(format!(
+                        "GravityZone rule {} does not carry the marker {MARKER_TAG_PREFIX}{}",
+                        request.id, request.uuid
+                    )));
+                }
+            }
+            match client.call(DELETE, &delete_params(&request.id)).await {
+                Ok(_) => Ok(Retired::Deleted),
+                Err(CallError::Api(error)) if error.code == Some(NOT_FOUND) => Ok(Retired::Gone),
+                Err(CallError::Api(error)) => Err(failed(REQUEST_FAILED, error.to_string())),
+                Err(error) => Err(tenant_failure(tenant_error(error, tenant))),
+            }
+        })
+    }
+
     /// [`Deployer::deploy`] paced by *pacer*, on its clock.
     ///
     /// A request that adopts ([`DeployRequest::adopt`], #4228) looks the rule
