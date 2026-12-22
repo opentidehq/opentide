@@ -405,15 +405,16 @@ impl<'s, 'c> Sender<'s, 'c> {
 pub(super) fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> Bound {
     use opentide_workspace::state::shard::tenant_key;
     let tenant = tenant_key(tenant);
-    let (bindings, unusable) = opentide_workspace::state::bindings_whole(&OsFs, root);
+    let (bindings, unusable) = opentide_workspace::state::shard_bindings_whole(&OsFs, root);
     let mut tunings = Vec::new();
     let mut ids: Vec<(String, String)> = Vec::new();
     for (uuid, bindings) in bindings {
-        for binding in bindings {
+        for found in bindings {
+            let binding = found.binding;
             if binding.platform != platform || tenant_key(&binding.tenant) != tenant {
                 continue;
             }
-            if binding.tuning {
+            if found.tuning {
                 tunings.push(binding.rule_id.clone());
             }
             ids.push((uuid.clone(), binding.rule_id));
