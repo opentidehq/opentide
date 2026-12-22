@@ -607,7 +607,7 @@ impl GoogleSecops {
                 id
             }
         };
-        let outcome = deploy::deploy_rule(
+        let (outcome, missing) = deploy::deploy_traced(
             cx,
             authorizer,
             &instance.endpoint,
@@ -621,7 +621,6 @@ impl GoogleSecops {
             done.remote_id = recorded;
             tenant_failure(stopped.error).with_partial(done)
         })?;
-        let missing = outcome.missing;
         outcome_of(outcome, request, &addressed, tenant).map(|done| {
             if missing {
                 Sent::Gone(done)

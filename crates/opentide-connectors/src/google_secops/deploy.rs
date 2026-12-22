@@ -112,10 +112,29 @@ pub struct RuleOutcome {
     /// The tenant already held the rule as this deploy would write it
     /// ([`unchanged`]), so nothing was written.
     pub unchanged: bool,
-    /// The rule addressed was found gone from the instance and nothing took
-    /// its place here ([`RuleDeploy::adopting`]): the adoption seam looks it
-    /// up by its marker (row 3b).
-    pub missing: bool,
+}
+
+/// A rule's [`RuleOutcome`] as the deploy builds it, and whether the rule
+/// addressed was found gone from the instance with nothing taking its place
+/// here ([`RuleDeploy::adopting`]): the adoption seam then looks it up by
+/// its marker (row 3b). Crate-private, so [`RuleOutcome`] keeps its fields.
+#[derive(Debug)]
+pub(crate) struct Traced {
+    outcome: RuleOutcome,
+    missing: bool,
+}
+
+impl std::ops::Deref for Traced {
+    type Target = RuleOutcome;
+    fn deref(&self) -> &RuleOutcome {
+        &self.outcome
+    }
+}
+
+impl std::ops::DerefMut for Traced {
+    fn deref_mut(&mut self) -> &mut RuleOutcome {
+        &mut self.outcome
+    }
 }
 
 impl RuleOutcome {
@@ -370,12 +389,28 @@ pub async fn deploy_rule(
     instance: &str,
     rule: &RuleDeploy,
 ) -> Result<RuleOutcome, Stopped> {
+    deploy_traced(cx, auth, endpoint, instance, rule)
+        .await
+        .map(|(outcome, _)| outcome)
+}
+
+/// [`deploy_rule`], with whether the rule addressed was found gone and left
+/// to the adoption seam ([`Traced`]).
+pub(crate) async fn deploy_traced(
+    cx: TenantContext<'_>,
+    auth: &Authorizer,
+    endpoint: &str,
+    instance: &str,
+    rule: &RuleDeploy,
+) -> Result<(RuleOutcome, bool), Stopped> {
     let client = Client::new(cx, auth, endpoint, instance);
-    let mut outcome = RuleOutcome {
-        state: IdChange::Keep,
-        warnings: Vec::new(),
-        failures: Vec::new(),
-        unchanged: false,
+    let mut outcome = Traced {
+        outcome: RuleOutcome {
+            state: IdChange::Keep,
+            warnings: Vec::new(),
+            failures: Vec::new(),
+            unchanged: false,
+        },
         missing: false,
     };
     let run = match &rule.action {
@@ -384,8 +419,11 @@ pub async fn deploy_rule(
         Action::Update(rule_id) => update(&client, rule, rule_id, &mut outcome).await,
     };
     match run {
-        Ok(()) => Ok(outcome),
-        Err(error) => Err(Stopped { error, outcome }),
+        Ok(()) => Ok((outcome.outcome, outcome.missing)),
+        Err(error) => Err(Stopped {
+            error,
+            outcome: outcome.outcome,
+        }),
     }
 }
 
@@ -420,7 +458,7 @@ fn api(failure: Failure) -> Result<ApiError, CodedError> {
 async fn verify(
     client: &Client<'_>,
     assembled: &AssembledRule,
-    outcome: &mut RuleOutcome,
+    outcome: &mut Traced,
 ) -> Result<Option<VerifyOutcome>, CodedError> {
     let verified = match client.verify(&assembled.text).await {
         Ok(outcome) => outcome,
@@ -480,7 +518,7 @@ const UNCONFIRMED: &str = "so it may have succeeded with an id opentide does not
      does not send it again: find the rule in Google SecOps (Detection, Rules) and delete it, or \
      record its ru_ id in .opentide/states/deployment/";
 
-fn create_no_id(outcome: &mut RuleOutcome, assembled: &AssembledRule, answer: &str) {
+fn create_no_id(outcome: &mut Traced, assembled: &AssembledRule, answer: &str) {
     outcome.fail(
         "google_secops_create_no_id",
         format!(
@@ -494,7 +532,7 @@ fn create_no_id(outcome: &mut RuleOutcome, assembled: &AssembledRule, answer: &s
 async fn create(
     client: &Client<'_>,
     rule: &RuleDeploy,
-    outcome: &mut RuleOutcome,
+    outcome: &mut Traced,
 ) -> Result<(), CodedError> {
     let Some(verified) = verify(client, &rule.assembled, outcome).await? else {
         return Ok(());
@@ -574,7 +612,7 @@ async fn update(
     client: &Client<'_>,
     rule: &RuleDeploy,
     rule_id: &str,
-    outcome: &mut RuleOutcome,
+    outcome: &mut Traced,
 ) -> Result<(), CodedError> {
     let disabling = rule.disabling;
     let (remote, mut deployment) = match read_bound(client, rule_id).await {
@@ -674,7 +712,7 @@ async fn settle(
     client: &Client<'_>,
     rule: &RuleDeploy,
     rule_id: &str,
-    outcome: &mut RuleOutcome,
+    outcome: &mut Traced,
     remote: &Json,
     deployment: &Json,
     tag: Option<&str>,
@@ -792,7 +830,7 @@ impl Lookup<'_> {
 async fn gone(
     client: &Client<'_>,
     rule: &RuleDeploy,
-    outcome: &mut RuleOutcome,
+    outcome: &mut Traced,
 ) -> Result<(), CodedError> {
     if rule.adopting {
         // A retired rule's binding is forgotten; with nothing found the seam
@@ -835,7 +873,7 @@ fn rule_not_found(error: &ApiError) -> bool {
 /// The rule to retire is gone from the instance ([`rule_not_found`], then
 /// [`confirm_gone`]): forgotten and said with [`RULE_MISSING`]. Nothing was
 /// deleted, so the DELETION is gone already ([`deletion_found_gone`], #3849).
-fn retired_gone(outcome: &mut RuleOutcome) {
+fn retired_gone(outcome: &mut Traced) {
     outcome.missing = true;
     outcome.warn(
         RULE_MISSING,
@@ -854,7 +892,7 @@ async fn confirm_gone(
     client: &Client<'_>,
     rule_id: &str,
     error: &ApiError,
-    outcome: &mut RuleOutcome,
+    outcome: &mut Traced,
 ) -> Result<(), CodedError> {
     let shown = match client.rule_listed(rule_id).await {
         Ok(false) => {
@@ -893,7 +931,7 @@ async fn retire(
     client: &Client<'_>,
     rule: &RuleDeploy,
     rule_id: &str,
-    outcome: &mut RuleOutcome,
+    outcome: &mut Traced,
 ) -> Result<(), CodedError> {
     if !rule.delete {
         return archive(client, rule_id, outcome).await;
@@ -924,7 +962,7 @@ async fn retire(
 async fn archive(
     client: &Client<'_>,
     rule_id: &str,
-    outcome: &mut RuleOutcome,
+    outcome: &mut Traced,
 ) -> Result<(), CodedError> {
     let steps = async {
         let remote = client.get_deployment(rule_id).await?;
