@@ -478,29 +478,31 @@ fn yara(
     Json::Object(body)
 }
 
-/// The decomposed form's `meta.os` or `meta.score` that harfanglab-1.0 1.14 refuses
+/// The decomposed form's `meta.os` (harfanglab-1.0 1.21) or `meta.score` (1.14) that is refused
 /// (`harfanglab_yara_os`, `harfanglab_yara_score`): such a rule has no body, so a dry run fails
 /// as the deploy does (RFC 0043 §9, #4222).
 fn yara_meta_refused(yara: &HarfangLabYara) -> Option<CompileError> {
     use opentide_schema::objects::platform::harfanglab::HarfangLabYaraOs;
     let meta = yara.meta.as_ref().filter(|_| yara.signature.is_none())?;
-    if let HarfangLabYaraOs::Several(systems) = &meta.os {
-        let mut seen = std::collections::BTreeSet::new();
-        if systems.is_empty() || !systems.iter().all(|system| seen.insert(system)) {
-            return Some(
-                CompileError::new(
-                    CompileCode::InvalidValue,
-                    format!(
-                        "{DISPLAY} cannot compile this rule: {}: meta.os is an empty list or \
-                         names a system twice ({})",
-                        yara_meta::codes::YARA_OS,
-                        systems.join(", ")
-                    ),
-                    Some("list each of Windows, MacOS and Linux at most once"),
-                )
-                .at(&["configurations", PLATFORM, "yara", "meta", "os"]),
-            );
-        }
+    let (systems, empty_list) = match &meta.os {
+        HarfangLabYaraOs::One(name) => (vec![name.as_str()], false),
+        HarfangLabYaraOs::Several(names) => (
+            names.iter().map(String::as_str).collect::<Vec<_>>(),
+            names.is_empty(),
+        ),
+    };
+    if let Some(problem) = yara_meta::os_problem(&systems, empty_list) {
+        return Some(
+            CompileError::new(
+                CompileCode::InvalidValue,
+                format!(
+                    "{DISPLAY} cannot compile this rule: {}: {problem}",
+                    yara_meta::codes::YARA_OS,
+                ),
+                Some("write os as Windows, MacOS or Linux, or a list of them, each once"),
+            )
+            .at(&["configurations", PLATFORM, "yara", "meta", "os"]),
+        );
     }
     if let Some(HarfangLabYaraScore::Number(number)) = &meta.score
         && !yara_meta::SCORE_RANGE.contains(number)
@@ -1325,6 +1327,20 @@ mod tests {
         for (meta, code, field) in [
             ("        os: []\n", "harfanglab_yara_os", "os"),
             ("        os: [Linux, Linux]\n", "harfanglab_yara_os", "os"),
+            // #4372, harfanglab-1.0 1.21: a value that is not one of the three systems.
+            ("        os: Plan9\n", "harfanglab_yara_os", "os"),
+            ("        os: ''\n", "harfanglab_yara_os", "os"),
+            ("        os: windows\n", "harfanglab_yara_os", "os"),
+            (
+                "        os: 'Windows,Linux'\n",
+                "write several systems as a list",
+                "os",
+            ),
+            (
+                "        os: [Windows, Plan9]\n",
+                r#""Plan9" is not Windows"#,
+                "os",
+            ),
             (
                 "        os: Linux\n        score: 101\n",
                 "harfanglab_yara_score",
@@ -1347,6 +1363,9 @@ mod tests {
         }
         for meta in [
             "        os: Linux\n",
+            "        os: Windows\n",
+            "        os: MacOS\n",
+            "        os: [Windows, MacOS, Linux]\n",
             "        os: [Windows, Linux]\n        score: 0\n",
             "        os: [MacOS]\n        score: 100\n",
             "        os: Linux\n        score: Severe\n",
