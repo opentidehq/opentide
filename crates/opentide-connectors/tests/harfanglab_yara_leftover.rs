@@ -258,6 +258,31 @@ fn an_incomplete_listing_reports_nothing() {
     assert!(done.warnings.is_empty() && done.events.is_empty());
 }
 
+/// A Sigma write the tenant refuses fails the rule, and nothing is reported or read after it.
+#[test]
+fn a_failed_sigma_write_reports_nothing() {
+    let stand = Stand::new(SOURCE, |method, path, _| match method {
+        "GET" => (
+            200,
+            json!({"count": 1, "next": null, "results": [file("own", Some("yara-src"), SIGMA)]})
+                .to_string(),
+        ),
+        "PUT" if path.contains("/SigmaRule/") => (400, r#"{"detail": "refused"}"#.to_owned()),
+        _ => (200, json!({"id": "made"}).to_string()),
+    });
+    stand.deploy(yara_create()).unwrap();
+    assert!(yara::listed(&stand.state).is_some(), "the YARA rule listed");
+    stand.seen();
+    assert!(
+        stand.deploy(sigma(Operation::Update)).is_err(),
+        "the write failed"
+    );
+    assert!(
+        !stand.seen().iter().any(|line| line.starts_with("GET ")),
+        "nothing is read after a failed write"
+    );
+}
+
 /// A delete is not a write of the Sigma rule: no check.
 #[test]
 fn a_sigma_delete_reports_nothing() {
