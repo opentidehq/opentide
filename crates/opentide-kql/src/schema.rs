@@ -1614,6 +1614,43 @@ pub(crate) mod tests {
     use super::{Column, Columns, Known, Schema, Source, merge_union};
     use std::sync::Arc;
 
+    /// A literal of the wrong kind is named by what it is.
+    #[test]
+    fn an_argument_literal_is_described() {
+        use super::ArgLiteral;
+        assert_eq!(ArgLiteral::String.describe(), "a string");
+        assert_eq!(ArgLiteral::Number.describe(), "a number");
+        assert_eq!(ArgLiteral::Boolean.describe(), "a bool");
+    }
+
+    /// A parameter the parser has is no finding; a name within two edits of
+    /// one, and less than half of it, is a misspelling of it.
+    #[test]
+    fn an_asim_parameter_is_unknown_only_near_one_the_parser_has() {
+        let parser = crate::catalog::AsimParser {
+            name: "_Im_Test".to_owned(),
+            schema: "Test".to_owned(),
+            params: ["abc", "wxyz"]
+                .map(|name| crate::catalog::AsimParam {
+                    name: name.to_owned(),
+                    type_name: "string".to_owned(),
+                    default: None,
+                })
+                .to_vec(),
+            unifying: false,
+        };
+        let suggestion = |name: &str| {
+            let at = opentide_core::Position::new(0, 0);
+            super::unknown_asim_parameter(&parser, name, opentide_core::Range::new(at, at))
+                .and_then(|d| d.suggestion)
+        };
+        assert_eq!(suggestion("abc"), None);
+        assert_eq!(suggestion("wxyz"), None);
+        // One edit of three letters is less than half; two of four are not.
+        assert_eq!(suggestion("abd").as_deref(), Some("abc"));
+        assert_eq!(suggestion("wxab"), None);
+    }
+
     /// `print`'s items read one empty schema, shared: no allocation for each
     /// `print` (#3442).
     #[test]

@@ -339,3 +339,16 @@ id = "sigma-harfanglab-aggregation"
 check = "pysigma_stricter"
 reason = "A Sigma 1 aggregation (`| count() by x > 5`) is a warning under the harfanglab dialect (sigma_aggregation), which accepts the rule and ignores the aggregation; pySigma 2 refuses the pipe syntax in a condition (SigmaConditionError). Under the standard dialect both refuse it."
 paths = ["crates/testdata/conformance/sigma/invalid/sigma_aggregation.harfanglab.sigma"]
+
+[[sigma]]
+id = "sigma-harfanglab-comparison-decimal"
+check = "engine_stricter"
+error_codes = ["sigma_comparison_decimal"]
+reason = "HarfangLab's tenant refuses a decimal with a comparison modifier (#4220); pySigma, which has no dialect, loads it."
+paths = ["crates/testdata/conformance/sigma/invalid/sigma_comparison_decimal.harfanglab.sigma"]
+
+[[sigma]]
+id = "sigma-harfanglab-upper-case-keywords"
+check = "pysigma_stricter"
+reason = "HarfangLab's tenant reads an upper-case `AND` or `OR` between two operands as a keyword (#4206), so the harfanglab dialect reports nothing; pySigma, whose keywords are lower case, refuses the condition (SigmaConditionError). Under the standard dialect both refuse it."
+paths = ["crates/testdata/conformance/sigma/valid/upper-case-keywords.harfanglab.sigma"]

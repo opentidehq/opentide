@@ -426,3 +426,155 @@ fn an_invalid_limit_is_the_configurations_error() {
         ran.stderr
     );
 }
+
+/// A SentinelOne workspace whose tenant `lab` accepts `PREVIEW` and
+/// `RELEASE`, with `rules` rules in `REMOVED` (a `DELETION`), each bound to
+/// an id in its deployment state shard, and the guard at `limit`.
+fn bound_deletions(rules: usize, limit: usize) -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let root = std::env::temp_dir().join(format!(
+        "opentide-cli-bulk-kept-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        ".opentide/configurations/platforms/sentinel_one.toml",
+        "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\n\
+         strategies = [\"PREVIEW\", \"RELEASE\"]\n[tenants.setup]\n\
+         url = \"https://s1.example.org\"\nsite_id = \"1\"\napi_token = \"$S1_API_TOKEN\"\n",
+    );
+    write(
+        ".opentide/configurations/deployment.toml",
+        &format!("[deployment]\nmax_changed_rules = {limit}\n"),
+    );
+    for n in 1..=rules {
+        let uuid = uuid(n);
+        write(
+            &format!("objects/rules/rule-{n}.yaml"),
+            &format!(
+                "name: Rule {n}\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n  version: 1\n  \
+                 created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: Rule.\n\
+                 response:\n  alert_severity: High\nconfigurations:\n  sentinel_one:\n    \
+                 status: REMOVED\n    condition:\n      type: Single Event\n      single_event:\n        \
+                 query: src.process.name = 'cmd.exe'\n    response:\n      treat_as_threat: \
+                 Malicious\n      network_quarantine: false\n"
+            ),
+        );
+        write(
+            &format!(".opentide/states/deployment/{uuid}.json"),
+            &format!(
+                "{{\"object_uuid\": \"{uuid}\", \"platforms\": {{\"sentinel_one\": {{\"lab\": \
+                 \"19000000000000000{n:02}\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+            ),
+        );
+    }
+    root
+}
+
+const PULL_REQUEST: &[(&str, &str)] = &[
+    ("GITHUB_ACTIONS", "true"),
+    ("GITHUB_EVENT_NAME", "pull_request"),
+];
+
+/// `deploy --strategy RELEASE` on SentinelOne for the rules `1..=n` by
+/// UUID (`--all` would be exempt from the guard), then `more`.
+fn releasing(n: usize, more: &[&str]) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "deploy",
+        "--strategy",
+        "RELEASE",
+        "--platform",
+        "sentinel_one",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for rule in 1..=n {
+        args.push("--uuid".to_owned());
+        args.push(uuid(rule));
+    }
+    args.extend(more.iter().map(|word| (*word).to_owned()));
+    args
+}
+
+/// Row 3c and the guard: a pull request's dry run over more bound deletions
+/// than the limit shows each one kept, never as a delete it would send, and
+/// says no real deploy would stop. A push, which would send them, still
+/// trips the guard.
+#[test]
+fn a_pull_request_dry_run_shows_bound_deletions_kept_and_does_not_trip_the_guard() {
+    let ws = bound_deletions(3, 2);
+    let args = releasing(3, &["--dry-run"]);
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let ran = deploy(&ws, &words, PULL_REQUEST);
+    assert_eq!(ran.exit_code, 0, "{}{}", ran.stdout, ran.stderr);
+    let document = ran.document();
+    assert!(document.get("bulk").is_none(), "{}", ran.stdout);
+    assert!(
+        !ran.stdout.contains("a real deploy would stop"),
+        "{}",
+        ran.stdout
+    );
+    let Some(Json::Array(rows)) = document.get("changes") else {
+        panic!("no changes: {}", ran.stdout)
+    };
+    assert_eq!(rows.len(), 3, "{}", ran.stdout);
+    for row in rows {
+        assert_eq!(row.get("action").and_then(Json::as_str), Some("delete"));
+        assert_eq!(row.get("kept"), Some(&Json::Bool(true)), "{row:?}");
+        let reason = row.get("reason").and_then(Json::as_str).unwrap();
+        assert!(reason.contains("cannot persist state"), "{reason}");
+    }
+    // A push persists state: it would delete them, so the guard stops it.
+    let pushed = deploy(
+        &ws,
+        &words,
+        &[("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")],
+    );
+    assert!(pushed.document().get("bulk").is_some(), "{}", pushed.stdout);
+    let Some(Json::Array(rows)) = pushed.document().get("changes").cloned() else {
+        panic!("no changes: {}", pushed.stdout)
+    };
+    assert!(rows.iter().all(|row| row.get("kept").is_none()), "{rows:?}");
+}
+
+/// The same pull request, run for real: the deletions it would only keep do
+/// not count toward the guard, so the run is not refused.
+#[test]
+fn a_pull_request_that_only_keeps_bound_deletions_is_not_refused_as_bulk() {
+    let ws = bound_deletions(3, 2);
+    let args = releasing(3, &[]);
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let ran = deploy(&ws, &words, PULL_REQUEST);
+    assert_ne!(
+        ran.failure_code().as_deref(),
+        Some("deploy_bulk_refused"),
+        "{}{}",
+        ran.stdout,
+        ran.stderr
+    );
+    assert!(ran.reached_the_tenants(), "{}{}", ran.stdout, ran.stderr);
+    assert!(
+        ran.stderr.contains("deployment_state_shard_kept"),
+        "{}",
+        ran.stderr
+    );
+    // A push would delete them: refused as bulk.
+    let pushed = deploy(
+        &ws,
+        &words,
+        &[("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")],
+    );
+    assert_eq!(
+        pushed.failure_code().as_deref(),
+        Some("deploy_bulk_refused"),
+        "{}{}",
+        pushed.stdout,
+        pushed.stderr
+    );
+}

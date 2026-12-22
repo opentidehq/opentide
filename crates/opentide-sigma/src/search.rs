@@ -260,6 +260,10 @@ fn field(ctx: &Ctx, ls: &Logsource, entry: &ast::MappingEntry, sink: &mut Sink) 
     let mut unknown = false;
     for ((written, _), (name, span)) in key.modifiers.iter().zip(&mods) {
         if ctx.spec.modifier(name).is_none() {
+            // A dialect's own modifier (HarfangLab's `version`) is not the specification's.
+            if ctx.dialect == Dialect::HarfangLab && ctx.catalog.accepts_modifier(name) {
+                continue;
+            }
             unknown = true;
             sink.suggest(
                 codes::SIGMA_UNKNOWN_MODIFIER,
@@ -280,6 +284,24 @@ fn field(ctx: &Ctx, ls: &Logsource, entry: &ast::MappingEntry, sink: &mut Sink) 
         combinations(ctx, &mods, &vals, sink);
     }
     unknown_field(ctx, ls, &key, sink);
+}
+
+/// A decimal compared with `gt`, `gte`, `lt` or `lte`: HarfangLab's tenant refuses it (#4220).
+/// Whether it takes an integer the issue does not say, so an integer is left alone.
+fn comparison_decimal(mods: &[(&str, ByteSpan)], value: &Scalar, sink: &mut Sink) {
+    if let Some((name, _)) = mods
+        .iter()
+        .find(|(m, _)| matches!(*m, "gt" | "gte" | "lt" | "lte"))
+    {
+        sink.error(
+            codes::SIGMA_COMPARISON_DECIMAL,
+            value.span,
+            format!(
+                "HarfangLab's tenant refuses a decimal with `{name}`: `{}`",
+                value.text
+            ),
+        );
+    }
 }
 
 /// A field name outside the log source's fields.
@@ -434,9 +456,10 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
         );
     }
     // The values.
+    // HarfangLab's `version` compares version strings (`3.2.1`), not numbers (#4201).
     let numeric = any_of(&[
         "lt", "lte", "gt", "gte", "minute", "hour", "day", "week", "month", "year",
-    ]);
+    ]) && !has("version");
     for s in scalars() {
         if has("exists") && s.ty != Type::Bool {
             sink.error(
@@ -454,6 +477,10 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
                     s.ty.name()
                 ),
             );
+        }
+        // `3.2` beside `version` is a version, not a decimal.
+        if ctx.dialect == Dialect::HarfangLab && s.ty == Type::Float && !has("version") {
+            comparison_decimal(mods, s, sink);
         }
         if any_of(&["contains", "startswith", "endswith", "windash"]) && s.ty.is_number() {
             sink.error(
@@ -478,7 +505,7 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
         }
         if s.ty == Type::Str {
             if has("re") {
-                regex(s, sink);
+                regex(ctx.dialect, s, sink);
             }
             if has("cidr") && !is_network(&s.text) {
                 sink.error(
@@ -498,15 +525,22 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
 /// The longest regular expression the engine compiles to check it.
 const MAX_REGEX: usize = 64 * 1024;
 
-/// A `re` value: it has to be a regular expression RE2 takes (`re2`, which reads it as RE2
-/// does and hands `regex` the normalised pattern to build); an inline flag group and a lazy
-/// quantifier load but are not in the appendix's list.
-fn regex(value: &Scalar, sink: &mut Sink) {
+/// A `re` value: it has to be a regular expression the dialect's engine takes. Under the
+/// standard dialect that is RE2 (`re2`, which reads it as RE2 does and hands `regex` the
+/// normalised pattern to build), and an inline flag group and a lazy quantifier load but are not
+/// in the appendix's list. HarfangLab's engine is the `regex` crate's (#4202): its syntax is
+/// `regex-syntax`'s, RE2's reader is never asked, and an inline flag group draws no advice: the
+/// tenant takes `(?i)` and refuses `re|i` (#4203).
+fn regex(dialect: Dialect, value: &Scalar, sink: &mut Sink) {
     let pattern = value.text.as_str();
     if pattern.len() > MAX_REGEX {
         return;
     }
-    if let Some(message) = regex_error(pattern) {
+    let error = match dialect {
+        Dialect::Standard => regex_error(pattern),
+        Dialect::HarfangLab => rust_regex_error(pattern),
+    };
+    if let Some(message) = error {
         sink.error(
             codes::SIGMA_INVALID_REGEX,
             value.span,
@@ -514,7 +548,7 @@ fn regex(value: &Scalar, sink: &mut Sink) {
         );
         return;
     }
-    if has_inline_flags(pattern) {
+    if dialect == Dialect::Standard && has_inline_flags(pattern) {
         sink.warning(
             codes::SIGMA_INVALID_REGEX,
             value.span,
@@ -547,6 +581,23 @@ pub(crate) fn regex_error(pattern: &str) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// Why the `regex` crate refuses `pattern`, or `None` when it takes it: HarfangLab's engine
+/// (#4202). `regex-syntax`'s parser with its defaults is what `regex::Regex::new` parses with
+/// (Unicode, UTF-8 only, octal off, 250 levels of nesting), and it parses without compiling, so
+/// a pattern too big for `regex`'s compiled-size limit is not judged.
+pub(crate) fn rust_regex_error(pattern: &str) -> Option<String> {
+    let error = regex_syntax::Parser::new().parse(pattern).err()?;
+    let text = error.to_string();
+    Some(
+        text.lines()
+            .last()
+            .unwrap_or("")
+            .trim()
+            .trim_start_matches("error: ")
+            .to_owned(),
+    )
 }
 
 /// Whether the pattern has a group that sets flags: `(?i)`, `(?s:`, `(?-i)`.
@@ -592,8 +643,9 @@ fn has_lazy_quantifier(pattern: &str) -> bool {
         }
         match b {
             b'\\' => escaped = true,
-            b'[' if !in_class => in_class = true,
-            b']' if in_class => in_class = false,
+            // A `[` in a class or a `]` outside one leaves `in_class` as it is.
+            b'[' => in_class = true,
+            b']' => in_class = false,
             b'?' if !in_class && matches!(previous, b'*' | b'+' | b'?' | b'}') => return true,
             _ => {}
         }
@@ -627,11 +679,13 @@ pub(crate) fn is_network(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_REGEX, has_inline_flags, has_lazy_quantifier, regex};
+    use super::{
+        MAX_REGEX, has_inline_flags, has_lazy_quantifier, is_network, regex, rust_regex_error,
+    };
     use crate::check::Sink;
     use crate::model::{Scalar, Type};
     use crate::{Dialect, findings};
-    use opentide_core::{ByteSpan, codes};
+    use opentide_core::{ByteSpan, Severity, codes};
 
     /// The findings of `code` in a rule whose one search identifier is `search`.
     fn coded(search: &str, code: &str) -> Vec<(String, String)> {
@@ -715,6 +769,264 @@ mod tests {
         }
     }
 
+    /// Every finding of a process-creation rule, under `dialect`, whose one field is
+    /// `CommandLine|<modifiers>` with `pattern` as its single-quoted value: the code, the
+    /// severity, the message and the text it is at.
+    fn regex_rule(
+        dialect: Dialect,
+        modifiers: &str,
+        pattern: &str,
+    ) -> Vec<(&'static str, Severity, String, String)> {
+        let quoted = pattern.replace('\'', "''");
+        let source = format!(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    CommandLine|{modifiers}: '{quoted}'\n  condition: selection\n"
+        );
+        findings(&source, dialect)
+            .into_iter()
+            .map(|f| {
+                let at = source.get(f.span.start..f.span.end).unwrap_or("<no text>");
+                (f.code, f.severity, f.message, at.to_owned())
+            })
+            .collect()
+    }
+
+    fn harfanglab(pattern: &str) -> Vec<(&'static str, Severity, String, String)> {
+        regex_rule(Dialect::HarfangLab, "re", pattern)
+    }
+
+    fn invalid(message: &str, pattern: &str) -> Vec<(&'static str, Severity, String, String)> {
+        vec![(
+            codes::SIGMA_INVALID_REGEX,
+            Severity::Error,
+            format!("not a regular expression: {message}"),
+            format!("'{pattern}'"),
+        )]
+    }
+
+    /// #4202: what the `regex` crate takes and RE2 refuses is clean under HarfangLab, and is
+    /// still refused under the standard dialect (pySigma's RE2).
+    #[test]
+    fn harfanglab_takes_what_the_regex_crate_takes() {
+        for pattern in [
+            r"(?x)a b # c",
+            "(?i-u)abc",
+            r"\u2800",
+            "a{1,1001}",
+            "a{1001}",
+        ] {
+            assert_eq!(harfanglab(pattern), [], "{pattern}");
+            assert_eq!(
+                regex_rule(Dialect::Standard, "re", pattern)
+                    .into_iter()
+                    .map(|(code, severity, ..)| (code, severity))
+                    .collect::<Vec<_>>(),
+                [(codes::SIGMA_INVALID_REGEX, Severity::Error)],
+                "{pattern}"
+            );
+        }
+    }
+
+    /// #4202: what RE2 takes and the `regex` crate refuses is an error under HarfangLab, with
+    /// `regex-syntax`'s words, and is clean under the standard dialect.
+    #[test]
+    fn harfanglab_refuses_what_the_regex_crate_refuses() {
+        for (pattern, message) in [
+            (r"\Q.*\E", "unrecognized escape sequence"),
+            (r"\101", "backreferences are not supported"),
+            ("a{", "unclosed counted repetition"),
+            (
+                "(?=a)",
+                "look-around, including look-ahead and look-behind, is not supported",
+            ),
+            ("(a", "unclosed group"),
+        ] {
+            assert_eq!(harfanglab(pattern), invalid(message, pattern), "{pattern}");
+        }
+        for pattern in [r"\Q.*\E", r"\101", "a{"] {
+            assert_eq!(
+                regex_rule(Dialect::Standard, "re", pattern),
+                [],
+                "{pattern}"
+            );
+        }
+    }
+
+    /// `regex-syntax`'s nesting limit is `regex`'s own (250): past it the tenant's engine refuses.
+    #[test]
+    fn harfanglab_nests_as_deep_as_the_regex_crate() {
+        let nested = |depth: usize| format!("{}a{}", "(".repeat(depth), ")".repeat(depth));
+        assert_eq!(rust_regex_error(&nested(250)), None);
+        let refused = Some("exceed the maximum number of nested parentheses/brackets (250)");
+        assert_eq!(rust_regex_error(&nested(251)).as_deref(), refused);
+        // Thousands deep is the same refusal, not an overflow.
+        assert_eq!(rust_regex_error(&nested(5000)).as_deref(), refused);
+    }
+
+    /// #4202: RE2's reader (`opentide_core::re2`, proved for the standard dialect) is never
+    /// handed a HarfangLab pattern, whichever it is: the count is kept at the reader's one entry,
+    /// `re2::translate`. The patterns include ones both engines take (`a`, `[a-z]+\d`), so a
+    /// HarfangLab arm that asked RE2 after `regex-syntax` would be counted; the standard dialect
+    /// hands the reader each one.
+    #[test]
+    fn harfanglab_never_reaches_the_re2_reader() {
+        let reads = || crate::re2::READS.with(std::cell::Cell::get);
+        let patterns = [
+            "a",
+            r"[a-z]+\d",
+            "(?i)a",
+            "(?x)a",
+            r"\Q.*\E",
+            "a{1,1001}",
+            "(a",
+        ];
+        let before = reads();
+        for pattern in patterns {
+            let _ = harfanglab(pattern);
+            let _ = regex_rule(Dialect::HarfangLab, "re|contains", pattern);
+            let _ = rust_regex_error(pattern);
+        }
+        assert_eq!(reads(), before);
+        for pattern in patterns {
+            let _ = regex_rule(Dialect::Standard, "re", pattern);
+        }
+        assert_eq!(reads(), before + patterns.len());
+    }
+
+    /// #4203: under HarfangLab an inline flag group is how a flag is written, so it draws no
+    /// advice; the standard dialect still points to the modifiers.
+    #[test]
+    fn an_inline_flag_group_is_advice_under_the_standard_dialect_alone() {
+        for pattern in ["(?i)whoami", "(?s:a.b)", "(?-i)a"] {
+            assert_eq!(harfanglab(pattern), [], "{pattern}");
+            assert_eq!(
+                regex_rule(Dialect::Standard, "re", pattern),
+                [(
+                    codes::SIGMA_INVALID_REGEX,
+                    Severity::Warning,
+                    "an inline flag group such as `(?i)` is not in the appendix: use the `i`, `m` and `s` modifiers".to_owned(),
+                    format!("'{pattern}'"),
+                )],
+                "{pattern}"
+            );
+        }
+        // The lazy-quantifier advice is the appendix's, under both dialects.
+        let lazy = "a lazy quantifier (`.*?`) is not in the appendix's list of regular expression constructs";
+        for dialect in [Dialect::Standard, Dialect::HarfangLab] {
+            assert_eq!(
+                regex_rule(dialect, "re", "a.*?b"),
+                [(
+                    codes::SIGMA_INVALID_REGEX,
+                    Severity::Warning,
+                    lazy.to_owned(),
+                    "'a.*?b'".to_owned()
+                )],
+                "{dialect:?}"
+            );
+        }
+    }
+
+    /// The `sigma_comparison_decimal` findings, message and text, of a process-creation rule
+    /// under `dialect` whose one field is `ProcessId|<modifiers>: <value>`.
+    fn decimal(dialect: Dialect, modifiers: &str, value: &str) -> Vec<(String, String)> {
+        let source = format!(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    ProcessId|{modifiers}: {value}\n  condition: selection\n"
+        );
+        findings(&source, dialect)
+            .into_iter()
+            .filter(|f| f.code == codes::SIGMA_COMPARISON_DECIMAL)
+            .map(|f| {
+                assert_eq!(f.severity, Severity::Error);
+                let at = source.get(f.span.start..f.span.end).unwrap_or("<no text>");
+                (f.message, at.to_owned())
+            })
+            .collect()
+    }
+
+    /// #4220: HarfangLab's tenant refuses a decimal with a comparison modifier; an integer, and
+    /// the standard dialect, are left as they were.
+    #[test]
+    fn harfanglab_refuses_a_decimal_in_a_comparison() {
+        for modifier in ["gt", "gte", "lt", "lte"] {
+            for value in [
+                "1.5", "-1.5", "+1.5", "0.0", "2.", "1.5e+3", ".inf", "-.inf", ".nan",
+            ] {
+                assert_eq!(
+                    decimal(Dialect::HarfangLab, modifier, value),
+                    one(
+                        &format!(
+                            "HarfangLab's tenant refuses a decimal with `{modifier}`: `{value}`"
+                        ),
+                        value
+                    ),
+                    "{modifier} {value}"
+                );
+                assert_eq!(
+                    decimal(Dialect::Standard, modifier, value),
+                    [],
+                    "{modifier} {value}"
+                );
+            }
+            for value in ["1", "-1", "0", "4294967295"] {
+                assert_eq!(
+                    decimal(Dialect::HarfangLab, modifier, value),
+                    [],
+                    "{modifier} {value}"
+                );
+                assert_eq!(
+                    decimal(Dialect::Standard, modifier, value),
+                    [],
+                    "{modifier} {value}"
+                );
+            }
+        }
+        // Each decimal of a list, once each.
+        assert_eq!(
+            decimal(Dialect::HarfangLab, "gt", "[1, 2.5, -3.25]"),
+            [
+                (
+                    "HarfangLab's tenant refuses a decimal with `gt`: `2.5`".to_owned(),
+                    "2.5".to_owned()
+                ),
+                (
+                    "HarfangLab's tenant refuses a decimal with `gt`: `-3.25`".to_owned(),
+                    "-3.25".to_owned()
+                ),
+            ]
+        );
+        // A decimal without a comparison is not this finding; a quoted one is a string.
+        assert_eq!(decimal(Dialect::HarfangLab, "contains", "'1.5'"), []);
+        assert_eq!(decimal(Dialect::HarfangLab, "gt", "'1.5'"), []);
+        // `version` compares versions: an unquoted `3.2` beside it is one (#4201).
+        assert_eq!(decimal(Dialect::HarfangLab, "gte|version", "3.2"), []);
+        assert_eq!(
+            decimal(Dialect::HarfangLab, "version|lt", "[3.2, 4.10]"),
+            []
+        );
+        // The other numeric modifiers are not the issue's.
+        assert_eq!(decimal(Dialect::HarfangLab, "minute", "1.5"), []);
+        // PyYAML reads an exponent without a sign (`1e3`, `1.0e3`) as a string: a comparison of a
+        // string, never a decimal.
+        for dialect in [Dialect::Standard, Dialect::HarfangLab] {
+            for value in ["1e3", "1.0e3"] {
+                let source = format!(
+                    "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    ProcessId|gt: {value}\n  condition: selection\n"
+                );
+                let codes_found: Vec<_> = findings(&source, dialect)
+                    .into_iter()
+                    .map(|f| f.code)
+                    .collect();
+                assert!(
+                    codes_found.contains(&codes::SIGMA_MODIFIER_COMBINATION),
+                    "{value}: {codes_found:?}"
+                );
+                assert!(
+                    !codes_found.contains(&codes::SIGMA_COMPARISON_DECIMAL),
+                    "{value}: {codes_found:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_regular_expression_longer_than_the_limit_is_not_compiled() {
         let check = |pattern: String| {
@@ -724,7 +1036,7 @@ mod tests {
                 text: pattern,
                 span: ByteSpan::new(0, 1),
             };
-            regex(&value, &mut sink);
+            regex(Dialect::Standard, &value, &mut sink);
             sink.findings
                 .into_iter()
                 .map(|f| f.code)
@@ -733,5 +1045,117 @@ mod tests {
         let unclosed = |len: usize| format!("({}", "a".repeat(len - 1));
         assert_eq!(check(unclosed(MAX_REGEX)), [codes::SIGMA_INVALID_REGEX]);
         assert_eq!(check(unclosed(MAX_REGEX + 1)), Vec::<&str>::new());
+    }
+
+    /// The findings of a whole Sigma file, as `(code, message)`.
+    fn all_of(source: &str) -> Vec<(&'static str, String)> {
+        findings(source, Dialect::Standard)
+            .into_iter()
+            .map(|f| (f.code, f.message))
+            .collect()
+    }
+
+    #[test]
+    fn a_rule_reads_its_detection_section() {
+        let missing = "the rule has no `detection.condition`";
+        let source = "title: t\nlogsource:\n  product: linux\ndetection:\n  s: x\n";
+        assert_eq!(
+            all_of(source),
+            [(codes::SIGMA_MISSING_ATTRIBUTE, missing.to_owned())]
+        );
+        let scalar = "title: t\nlogsource:\n  product: linux\ndetection: x\n";
+        let found = all_of(scalar);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, codes::SIGMA_ATTRIBUTE_TYPE);
+        assert!(
+            found[0]
+                .1
+                .starts_with("`detection` must be a mapping, not "),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_null_search_identifier_has_no_value_and_a_string_is_a_keyword() {
+        let code = codes::SIGMA_ATTRIBUTE_TYPE;
+        assert_eq!(
+            coded(" null", code),
+            one("the search identifier `s` has no value", "s")
+        );
+        assert_eq!(coded(" x", code), []);
+        assert_eq!(coded(" 5", code), []);
+    }
+
+    #[test]
+    fn a_search_list_holding_an_empty_mapping_is_reported_at_it() {
+        let code = codes::SIGMA_ATTRIBUTE_TYPE;
+        assert_eq!(
+            coded(" [{}]", code),
+            one("the search identifier `s` holds an empty mapping", "{}")
+        );
+        assert_eq!(coded(" [{a: b}]", code), []);
+    }
+
+    #[test]
+    fn a_base64_value_with_a_wildcard_is_reported() {
+        let code = codes::SIGMA_MODIFIER_COMBINATION;
+        assert_eq!(
+            coded("\n    a|base64: x*", code),
+            one("a base64 value has no wildcard", "x*")
+        );
+        assert_eq!(coded("\n    a|base64: x", code), []);
+    }
+
+    #[test]
+    fn a_regular_expression_of_a_few_kilobytes_is_still_checked() {
+        let code = codes::SIGMA_INVALID_REGEX;
+        let pattern = format!("({}", "a".repeat(4_000));
+        let found = coded(&format!("\n    a|re: '{pattern}'"), code);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0]
+                .0
+                .starts_with("not a regular expression: missing )"),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_pattern_the_reader_passes_and_regex_refuses_is_refused_in_regex_s_words() {
+        // RE2's reader hands `(?i-i)` on; `regex` refuses a flag set twice in one group.
+        assert_eq!(
+            super::regex_error("(?i-i)a").as_deref(),
+            Some("error: duplicate flag")
+        );
+        assert_eq!(super::regex_error("(?i)a"), None);
+    }
+
+    #[test]
+    fn an_inline_flag_group_is_outside_a_class_and_unescaped() {
+        for (pattern, flags) in [
+            (r"\(?i)", false),
+            ("[(?i)]", false),
+            ("[a](?i)", true),
+            ("(xi)", false),
+            ("(?i)", true),
+        ] {
+            assert_eq!(has_inline_flags(pattern), flags, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn a_network_length_is_digits_up_to_the_family_s_width() {
+        for (text, network) in [
+            ("10.0.0.0/8", true),
+            ("10.0.0.0/32", true),
+            ("10.0.0.0/33", false),
+            ("10.0.0.0/+8", false),
+            ("10.0.0.0/", false),
+            ("fc00::/128", true),
+            ("fc00::/129", false),
+            ("10.0.0.1", true),
+        ] {
+            assert_eq!(is_network(text), network, "{text}");
+        }
     }
 }

@@ -935,13 +935,6 @@ fn profiles() {
         ),
         [("harfanglab_yara_context".to_string(), W)]
     );
-    assert_eq!(
-        codes(
-            "import \"dotnet\" rule a { meta: context = \"file\" condition: true }",
-            &hl
-        ),
-        [("yara_module_unconfirmed".to_string(), W)]
-    );
     // Bitdefender's confirmed modules are yara-1.0's (`pe`, `elf`, `math`,
     // `hash`, `time`): another known module is the warning (#1252).
     for module in ["pe", "elf", "math", "hash", "time"] {
@@ -982,6 +975,134 @@ fn profiles() {
     );
     assert_eq!(codes(&big, &bd), [("bitdefender_yara_size".to_string(), E)]);
     assert_eq!(codes(&big, &raw()), []);
+}
+
+/// HarfangLab's `pe` module lacks `pe.is_signed` and 9 of `pe.signatures[i]`'s
+/// members (HarfangLab 6.3.25's documentation, #4213): YARA 4.3's additions.
+/// Each is an error under HarfangLab, and only there.
+#[test]
+fn harfanglab_pe_lacks_yara_4_3_s_signature_members() {
+    let hl = Context::for_profile(Dialect::Harfanglab);
+    let bd = Context::for_profile(Dialect::Bitdefender);
+    let rule = |condition: &str| {
+        format!("import \"pe\" rule a {{ meta: context = \"file\" condition: {condition} }}")
+    };
+    let absent = [("yara_unknown_module_member".to_string(), E)];
+    for condition in [
+        "pe.is_signed",
+        "pe.signatures[0].verified",
+        "pe.signatures[0].digest_alg == \"sha256\"",
+        "pe.signatures[0].digest == \"x\"",
+        "pe.signatures[0].file_digest == \"x\"",
+        "pe.signatures[0].number_of_certificates > 1",
+        "pe.signatures[0].certificates[0].issuer == \"x\"",
+        "pe.signatures[0].signer_info",
+        "pe.signatures[0].number_of_countersignatures > 0",
+        "pe.signatures[0].countersignatures[0].sign_time > 0",
+        "for any s in pe.signatures : ( s.verified )",
+    ] {
+        // One finding, at the first member the agents lack.
+        assert_eq!(codes(&rule(condition), &hl), absent, "{condition}");
+        assert_eq!(codes(&rule(condition), &bd), [], "{condition}");
+        assert_eq!(codes(&rule(condition), &raw()), [], "{condition}");
+    }
+    // What YARA 4.2 has stays clean.
+    for condition in [
+        "pe.number_of_signatures > 0",
+        "pe.signatures[0].thumbprint == \"x\"",
+        "pe.signatures[0].issuer contains \"Microsoft\"",
+        "pe.signatures[0].subject == \"x\"",
+        "pe.signatures[0].version == 1",
+        "pe.signatures[0].algorithm == \"x\"",
+        "pe.signatures[0].algorithm_oid == \"x\"",
+        "pe.signatures[0].serial == \"x\"",
+        "pe.signatures[0].not_before < pe.signatures[0].not_after",
+        "pe.signatures[0].valid_on(1)",
+        "pe.is_dll()",
+    ] {
+        assert_eq!(codes(&rule(condition), &hl), [], "{condition}");
+    }
+    let message = analyze_with(&rule("pe.is_signed"), &hl)
+        .diagnostics
+        .into_iter()
+        .map(|d| d.message)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        message,
+        ["HarfangLab's `pe` module has no member `pe.is_signed`: its agents lack it"]
+    );
+    let message = analyze_with(
+        &rule("pe.signatures[0].certificates[0].issuer == \"x\""),
+        &hl,
+    )
+    .diagnostics
+    .into_iter()
+    .map(|d| d.message)
+    .collect::<Vec<_>>();
+    assert_eq!(
+        message,
+        [
+            "HarfangLab's `pe` module has no member `pe.signatures[i].certificates`: its agents lack it"
+        ]
+    );
+}
+
+/// HarfangLab 6.3.25's YARA vocabulary: its documented default contexts and
+/// the stock rules' `file.pdf` (#4211), and the modules its documentation
+/// lists (#4221).
+#[test]
+fn harfanglab_documented_contexts_and_modules() {
+    let hl = Context::for_profile(Dialect::Harfanglab);
+    for context in [
+        "process",
+        "thread",
+        "file.pdf",
+        "process,thread",
+        "file.pdf,memory",
+    ] {
+        assert_eq!(
+            codes(
+                &format!("rule a {{ meta: context = \"{context}\" condition: true }}"),
+                &hl
+            ),
+            [],
+            "{context}"
+        );
+    }
+    assert_eq!(
+        codes(
+            "rule a { meta: context = \"process,threads\" condition: true }",
+            &hl
+        ),
+        [("harfanglab_yara_context".to_string(), W)]
+    );
+    // yara-1.0's five and the three the documentation lists; every other
+    // known module is the warning.
+    let confirmed = [
+        "pe", "elf", "math", "hash", "time", "dotnet", "string", "macho",
+    ];
+    let catalog = opentide_yara::catalog::Catalog::cached();
+    assert_eq!(catalog.profiles["harfanglab"].confirmed_modules, confirmed);
+    let mut unconfirmed = 0;
+    for module in &catalog.known_modules {
+        let expected: &[(String, Severity)] = if confirmed.contains(&module.as_str()) {
+            &[]
+        } else {
+            unconfirmed += 1;
+            &[("yara_module_unconfirmed".to_string(), W)]
+        };
+        assert_eq!(
+            codes(
+                &format!(
+                    "import \"{module}\" rule a {{ meta: context = \"file\" condition: true }}"
+                ),
+                &hl
+            ),
+            expected,
+            "{module}"
+        );
+    }
+    assert_eq!(unconfirmed, catalog.known_modules.len() - confirmed.len());
 }
 
 /// HarfangLab's agents define the string external variable `filepath`, which

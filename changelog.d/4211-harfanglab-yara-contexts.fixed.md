@@ -1,0 +1,1 @@
+- **HarfangLab: `process`, `thread` and `file.pdf` are YARA scan contexts** ([#4211](https://github.com/opentidehq/opentide/issues/4211)). HarfangLab's documented defaults, and the `file.pdf` its stock rules use, no longer warn as `harfanglab_yara_context`, in a signature or in the decomposed form's `meta.context`.
