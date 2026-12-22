@@ -369,7 +369,8 @@ objective:
     #meta:
       #context:
         #- 
-      #os: 
+      #os:
+        #- 
       #arch:
         #- 
       #score: 
@@ -1172,7 +1173,8 @@ configurations:
       #meta:
         #context:
           #- 
-        #os: 
+        #os:
+          #- 
         #arch:
           #- 
         #score: 
@@ -2039,7 +2041,8 @@ configurations:
       #meta:
         #context:
           #- 
-        #os: 
+        #os:
+          #- 
         #arch:
           #- 
         #score: 
@@ -3143,7 +3146,8 @@ threat:
             "      #meta:",
             "        #context:",
             "          #- ",
-            "        #os: ",
+            "        #os:",
+            "          #- ",
             "        #arch:",
             "          #- ",
             "        #score: ",
@@ -3808,7 +3812,8 @@ threat:
             "    #meta:",
             "      #context:",
             "        #- ",
-            "      #os: ",
+            "      #os:",
+            "        #- ",
             "      #arch:",
             "        #- ",
             "      #score: ",
