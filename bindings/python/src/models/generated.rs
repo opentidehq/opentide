@@ -1331,7 +1331,7 @@ py_model! {
     fields {
         name: String = "Selection name used by `condition`.",
         field: String = "Event field (`Image`, `CommandLine`).",
-        value: schema::objects::platform::harfanglab::SelectionValue = "Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers\nand `null`.",
+        value: schema::objects::platform::harfanglab::SelectionValue = "Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers\nand `null`. An unquoted number is sent as a number (`3.10` as `3.1`): quote a number\nwhose spelling matters.",
         modifiers: Option<Vec<String>> = "Sigma modifiers (`contains`, `endswith`). Empty when omitted.",
     }
 }

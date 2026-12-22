@@ -690,6 +690,53 @@ pub fn deploy_body(compiled: &Compiled) -> Json {
 
 #[cfg(test)]
 mod tests {
+    /// #4220: `null` is written as JSON `null`, and numbers stay numbers (never strings), alone
+    /// and inside a list; a list keeps its items' order and kinds.
+    #[test]
+    fn a_selection_writes_null_and_numbers_as_json_values() {
+        use super::{Json, selection_item, selection_value};
+        use opentide_schema::objects::platform::harfanglab::{Null, SelectionItem, SelectionValue};
+        assert_eq!(selection_value(&SelectionValue::Null(Null)), Json::Null);
+        assert_eq!(selection_value(&SelectionValue::Int(4625)), Json::Int(4625));
+        assert_eq!(
+            selection_value(&SelectionValue::Float(3.1)),
+            Json::Float(3.1)
+        );
+        assert_eq!(
+            selection_value(&SelectionValue::Bool(false)),
+            Json::Bool(false)
+        );
+        assert_eq!(
+            selection_value(&SelectionValue::Text("4625".into())),
+            Json::from("4625")
+        );
+        assert_eq!(selection_item(&SelectionItem::Null(Null)), Json::Null);
+        assert_eq!(selection_item(&SelectionItem::Int(-1)), Json::Int(-1));
+        assert_eq!(selection_item(&SelectionItem::Float(0.5)), Json::Float(0.5));
+        assert_eq!(
+            selection_item(&SelectionItem::Text("a".into())),
+            Json::from("a")
+        );
+        assert_eq!(
+            selection_value(&SelectionValue::List(vec![
+                SelectionItem::Text("cmd.exe".into()),
+                SelectionItem::Int(7),
+                SelectionItem::Float(1.5),
+                SelectionItem::Null(Null),
+            ])),
+            Json::Array(vec![
+                Json::from("cmd.exe"),
+                Json::Int(7),
+                Json::Float(1.5),
+                Json::Null
+            ])
+        );
+        assert_eq!(
+            selection_value(&SelectionValue::List(vec![])),
+            Json::Array(vec![])
+        );
+    }
+
     /// The schema's `harfanglab_block_not_stable` advisory reads `action` and `maturity` with
     /// its own predicates (the schema crate cannot see this one); they agree with what deploy
     /// sends, on every word of the vocabularies and on words outside them (#4215).

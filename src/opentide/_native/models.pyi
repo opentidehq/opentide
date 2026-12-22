@@ -7705,7 +7705,8 @@ class HarfangLabSigmaSelection:
     def value(self, /) -> str | list[str | int | float | None] | bool | int | float | None:
         """
         Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers
-        and `null`.
+        and `null`. An unquoted number is sent as a number (`3.10` as `3.1`): quote a number
+        whose spelling matters.
         """
 
 @final

@@ -158,7 +158,8 @@ pub struct HarfangLabSigmaSelection {
     /// Event field (`Image`, `CommandLine`).
     pub field: String,
     /// Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers
-    /// and `null`.
+    /// and `null`. An unquoted number is sent as a number (`3.10` as `3.1`): quote a number
+    /// whose spelling matters.
     pub value: SelectionValue,
     /// Sigma modifiers (`contains`, `endswith`). Empty when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
