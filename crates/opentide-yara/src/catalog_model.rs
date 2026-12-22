@@ -73,6 +73,10 @@ pub struct ProfileData {
     pub recommended_meta: Vec<String>,
     #[serde(default)]
     pub context_values: Vec<String>,
+    /// Members of confirmed modules the platform's agents lack, as `module.path`
+    /// (`pe.signatures[].verified`): using one is `yara_unknown_module_member`.
+    #[serde(default)]
+    pub absent_members: Vec<String>,
     /// The external variables the platform's agents define, by name, with their type
     /// (`filepath = "string"`): a rule may use them as identifiers.
     #[serde(default)]
