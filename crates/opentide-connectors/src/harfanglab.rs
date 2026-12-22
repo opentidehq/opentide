@@ -1483,6 +1483,7 @@ impl HarfangLab {
         match yara::drift_find(client, &cache, source.as_deref(), uuid).await? {
             yara::Found::Nothing if request.expect == Expect::Present && request.disabled => {
                 Ok(Audit {
+                    found: None,
                     state: AuditState::InSync,
                     differences: Vec::new(),
                     held: None,
@@ -1493,10 +1494,22 @@ impl HarfangLab {
                 let answer = client.read_rule(Kind::Yara, &id).await?;
                 // Listed, then gone: which file holds the rule is not known.
                 let held = read(&answer)?.ok_or(AuditError::coded(yara::RULE_LOOKUP_FAILED))?;
-                Ok(audit_held(request, Some(&held)))
+                Ok(Audit {
+                    found: Some(id),
+                    ..audit_held(request, Some(&held))
+                })
             }
         }
     }
+}
+
+/// Whether the tenant names a YARA source: `yara_source_id`, or the deprecated `source_id`
+/// (`yara::yara_source`). A key that cannot be read counts as named: the read reports it.
+/// `opentide drift` skips a YARA rule to disable or delete with no recorded id on a tenant that
+/// names none, as deploy sends it nothing there (harfanglab-1.0, "YARA files").
+#[must_use]
+pub fn names_yara_source(cx: TenantContext<'_>) -> bool {
+    !matches!(yara::yara_source(cx), Ok(None))
 }
 
 impl crate::connector::Auditor for HarfangLab {
@@ -1508,8 +1521,8 @@ impl crate::connector::Auditor for HarfangLab {
     /// `GET` of the rule at its kind's endpoint ([`rule_path`]), and the verdict of
     /// [`unchanged`]: a Sigma rule by its uuid, a YARA file by its recorded id or its marker
     /// (`audit_yara`, which settles a YARA `404` by the listing). A Sigma `404` that names the
-    /// rule (`is_rule_not_found`) is a missing rule; any other is the route's. A `200` that is no rule (`held_rule`) is
-    /// unreadable.
+    /// rule (`is_rule_not_found`) is a missing rule; any other is the route's. A `200` that is
+    /// no rule (`held_rule`) is unreadable.
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,

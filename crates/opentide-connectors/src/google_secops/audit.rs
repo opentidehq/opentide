@@ -242,6 +242,7 @@ pub fn audit_held(
         )),
         // A disable creates nothing for a rule it does not find.
         Expect::Present if request.disabled && held.is_none() => Ok(Audit {
+            found: None,
             state: AuditState::InSync,
             differences: Vec::new(),
             held: None,

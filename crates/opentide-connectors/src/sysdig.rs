@@ -3151,6 +3151,7 @@ pub fn audit_held(
     // rule to disable that is gone is as the deploy would leave it.
     if request.disabled && held.is_none() {
         return Audit {
+            found: None,
             state: crate::connector::AuditState::InSync,
             differences: Vec::new(),
             held: None,

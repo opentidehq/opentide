@@ -1686,6 +1686,10 @@ pub struct Audit {
     /// What the tenant held, for [`AuditState::Drifted`]: the body each
     /// difference's path resolves in. Never part of a report.
     pub held: Option<Held>,
+    /// The tenant's id of the rule read, when the request named no binding and the platform
+    /// found it another way (a HarfangLab YARA file, by its marker); `None` otherwise. A report
+    /// names the rule by it (drift.md, "Remote id").
+    pub found: Option<String>,
 }
 
 impl Audit {
@@ -1736,6 +1740,7 @@ impl Audit {
             (Expect::Present, Some(_)) => (AuditState::InSync, Vec::new()),
         };
         Self {
+            found: None,
             state,
             differences,
             held: None,
@@ -1749,6 +1754,7 @@ impl Audit {
         differences: Vec<crate::drift::Difference>,
     ) -> Self {
         Self {
+            found: None,
             state,
             differences,
             held: None,
