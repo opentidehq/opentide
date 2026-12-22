@@ -133,7 +133,12 @@
   },
   {
    "row": "fields: [proc",
-   "text": "[proc.name, proc.pname]",
+   "text": "proc.name",
+   "type": "string"
+  },
+  {
+   "row": "fields: [proc",
+   "text": "proc.pname",
    "type": "string"
   },
   {
