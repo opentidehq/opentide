@@ -199,6 +199,13 @@ fn node_diagnostics(
 /// may list several names. A name on a remote cluster and one a `-` leaves out
 /// are not checked: Elasticsearch may take either.
 fn index_characters(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
+    // Most names have none: read the text before the tree.
+    if !text_of(node, source)
+        .trim_matches('"')
+        .contains(is_refused_in_index)
+    {
+        return None;
+    }
     if !node
         .parent()
         .is_some_and(|p| matches!(p.kind(), K::FROM_COMMAND | K::TS_COMMAND))
@@ -246,8 +253,12 @@ fn refused_character(name: &str) -> Option<char> {
     if date_math || name.starts_with('-') || name.contains(':') {
         return None;
     }
-    name.chars()
-        .find(|c| matches!(c, '\\' | '/' | '?' | '"' | '<' | '>' | '|' | ' ' | ','))
+    name.chars().find(|&c| is_refused_in_index(c))
+}
+
+/// Whether Elasticsearch refuses `c` in an index name.
+fn is_refused_in_index(c: char) -> bool {
+    matches!(c, '\\' | '/' | '?' | '"' | '<' | '>' | '|' | ' ' | ',')
 }
 
 /// `root` and the nodes below it in document order, but not the insides of
