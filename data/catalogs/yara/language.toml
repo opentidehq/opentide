@@ -38,6 +38,14 @@ context_values = ["file", "memory", "file.pe", "file.elf", "file.macho"]
 # documentation): 4.5 on agent 3.7 or later, else 4.3 or 4.2 (#4214).
 # What YARA added after the oldest is `yara_engine_version`.
 engines = ["4.5", "4.3", "4.2"]
+engine_agents = { "4.5" = "3.7 or later", "4.3" = "older than 3.7", "4.2" = "older than 3.7" }
+
+# The external variables HarfangLab's agents define: `filepath`, the scanned
+# file's path, which 8 of the rules HarfangLab ships use (#4212). HarfangLab
+# documents no other; one it defines and this table lacks is
+# `yara_undefined_identifier`.
+[profile.harfanglab.variables]
+filepath = "string"
 
 [profile.bitdefender]
 # Whether the platform is known to accept YARA-X-only syntax (`with`, digit

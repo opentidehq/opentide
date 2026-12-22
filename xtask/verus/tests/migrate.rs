@@ -948,6 +948,105 @@ fn a_hide_statement_keeps_its_function_in_verus() {
     assert!(text.contains("fn g(x: u8) -> u8 {\n    hide(f);"), "{text}");
 }
 
+#[test]
+fn an_impl_of_ghost_items_with_attributes_stays_by_design() {
+    let migrated = run(concat!(
+        "pub struct Index<'a> {\n    text: &'a str,\n}\n\n",
+        "#[expect(clippy::elidable_lifetime_names, reason = \"Verus names it\")]\n",
+        "impl<'a> Index<'a> {\n    #[verifier::type_invariant]\n    spec fn wf(self) -> bool {\n        true\n    }\n\n",
+        "    pub closed spec fn text(&self) -> Seq<char> {\n        self.text@\n    }\n}\n",
+    ));
+    let finding = migrated
+        .findings
+        .iter()
+        .find(|f| f.what.starts_with("impl"))
+        .unwrap();
+    assert!(finding.by_design, "{finding:?}");
+    assert_eq!(finding.why, "an impl of ghost items alone");
+}
+
+#[test]
+fn an_impl_with_attributes_and_an_exec_fn_stays_and_is_reported() {
+    let migrated = run(concat!(
+        "pub struct Index<'a> {\n    text: &'a str,\n}\n\n",
+        "#[expect(clippy::elidable_lifetime_names, reason = \"Verus names it\")]\n",
+        "impl<'a> Index<'a> {\n    spec fn wf(self) -> bool {\n        true\n    }\n\n",
+        "    pub fn len(&self) -> usize {\n        self.text.len()\n    }\n}\n",
+    ));
+    let finding = migrated
+        .findings
+        .iter()
+        .find(|f| f.what.starts_with("impl"))
+        .unwrap();
+    assert!(!finding.by_design, "{finding:?}");
+    assert_eq!(finding.why, "an impl with attributes");
+}
+
+/// A free fn written `exec` moves as a plain one does, without the keyword.
+#[test]
+fn a_free_fn_written_exec_moves() {
+    let migrated = run("pub exec fn len(x: u8) -> u8 {\n    x\n}\n");
+    assert_eq!(migrated.moved, 1, "{:?}", migrated.findings);
+    assert!(
+        migrated.text.contains("pub fn len(x: u8) -> u8 {"),
+        "{}",
+        migrated.text
+    );
+    assert!(!migrated.text.contains("exec fn"), "{}", migrated.text);
+}
+
+/// A method written `exec` in a plain impl moves as a plain one does.
+#[test]
+fn a_method_written_exec_in_a_plain_impl_moves() {
+    let migrated = run(concat!(
+        "pub struct S {\n    n: u8,\n}\n\n",
+        "impl S {\n    pub exec fn n(&self) -> u8 {\n        self.n\n    }\n}\n",
+    ));
+    assert!(migrated.findings.is_empty(), "{:?}", migrated.findings);
+    assert!(
+        migrated.text.contains("pub fn n(&self) -> u8 {"),
+        "{}",
+        migrated.text
+    );
+    assert!(!migrated.text.contains("exec fn"), "{}", migrated.text);
+}
+
+/// A fn written `exec` runs as a plain one does: an impl of them is not ghost.
+#[test]
+fn an_impl_with_attributes_of_explicit_exec_fns_is_reported() {
+    let migrated = run(concat!(
+        "pub struct Index<'a> {\n    text: &'a str,\n}\n\n",
+        "#[expect(clippy::elidable_lifetime_names, reason = \"Verus names it\")]\n",
+        "impl<'a> Index<'a> {\n    pub exec fn len(&self) -> usize {\n        self.text.len()\n    }\n}\n",
+    ));
+    let finding = migrated
+        .findings
+        .iter()
+        .find(|f| f.what.starts_with("impl"))
+        .unwrap();
+    assert!(!finding.by_design, "{finding:?}");
+    assert_eq!(finding.why, "an impl with attributes");
+}
+
+#[test]
+fn a_block_with_attributes_of_ghost_items_alone_stays_by_design() {
+    let text = format!(
+        "{PRELUDE}pub struct S;\n\n#[cfg(verus_keep_ghost)]\nverus! {{\n\n#[verifier::external_type_specification]\n#[verifier::external_body]\npub struct ExS(S);\n\npub open spec fn f() -> bool {{\n    true\n}}\n\n}} // verus!\n"
+    );
+    let migrated = migrate_source(&text).unwrap();
+    assert_eq!(migrated.findings.len(), 1, "{:?}", migrated.findings);
+    assert!(migrated.findings[0].by_design, "{:?}", migrated.findings);
+    let text = format!(
+        "{PRELUDE}#[cfg(verus_keep_ghost)]\nverus! {{\n\nfn g() -> u8 {{\n    1\n}}\n\n}} // verus!\n"
+    );
+    let migrated = migrate_source(&text).unwrap();
+    assert!(
+        migrated.findings.iter().any(|f| !f.by_design),
+        "{:?}",
+        migrated.findings
+    );
+}
+
 /// An `unsafe`, an `extern` and an `async` fn each stay, each on its own; a tracked parameter
 /// and a tracked result each stay, each on its own.
 #[test]

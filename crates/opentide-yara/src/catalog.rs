@@ -252,6 +252,20 @@ mod tests {
         assert_eq!(profile(&["4.5", "four"]).oldest_engine(), None);
     }
 
+    /// HarfangLab defines one external variable, `filepath`, a string
+    /// (#4212); Bitdefender documents none.
+    #[test]
+    fn external_variables_by_profile() {
+        let c = Catalog::cached();
+        let hl: Vec<(&str, Kind)> = c.profiles["harfanglab"]
+            .variables
+            .iter()
+            .map(|(name, kind)| (name.as_str(), *kind))
+            .collect();
+        assert_eq!(hl, [("filepath", Kind::String)]);
+        assert!(c.profiles["bitdefender"].variables.is_empty());
+    }
+
     /// The checker lets a YARA-X boolean through an argument where a YARA-X
     /// overload takes one (`console.log(pe.is_dll())`). These are every
     /// such place: a sync that drops or adds one changes what is reported.

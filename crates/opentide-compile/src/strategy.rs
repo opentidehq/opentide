@@ -90,6 +90,9 @@ pub struct ExStatusStrategy(StatusStrategy);
 
 /// What a run deploys, and what a tenant accepts: `--strategy` and a tenant's
 /// `strategies` take only these, in this order.
+// Not in the proof docs (`cargo xtask verusdoc`): rustdoc evaluates each const it shows,
+// and in ghost mode this one reaches proof code, which no const may call (#4123).
+#[cfg_attr(verusdoc, doc(hidden))]
 pub exec const DEPLOYABLE: [StatusStrategy; 2]
     ensures
         DEPLOYABLE@ == seq![StatusStrategy::Preview, StatusStrategy::Release],
@@ -100,6 +103,9 @@ pub exec const DEPLOYABLE: [StatusStrategy; 2]
 }
 
 /// The strategies a `RELEASE` run retires.
+// Not in the proof docs (`cargo xtask verusdoc`): rustdoc evaluates each const it shows,
+// and in ghost mode this one reaches proof code, which no const may call (#4123).
+#[cfg_attr(verusdoc, doc(hidden))]
 pub exec const RETIRING: [StatusStrategy; 2]
     ensures
         RETIRING@ == seq![StatusStrategy::Disablement, StatusStrategy::Deletion],

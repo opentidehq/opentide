@@ -5,7 +5,7 @@
 //! warnings follow libyara's and YARA-X's.
 
 use crate::atoms::{self, MaskedByte};
-use crate::catalog::{Catalog, Kind};
+use crate::catalog::{self, Catalog, Kind, ProfileData};
 use crate::{Context, Dialect, Finding, regexp};
 use opentide_core::{Severity, codes};
 use std::cell::RefCell;
@@ -330,19 +330,13 @@ impl<'a> Checker<'a> {
             return;
         };
         if predates(oldest, since) {
-            self.warn(
-                codes::YARA_ENGINE_VERSION,
-                format!(
-                    "{feature} needs YARA {}.{}: {} agents run YARA {}, and those on {}.{} do not load the rule",
-                    since.0,
-                    since.1,
-                    profile.display(),
-                    data.engines.join(", "),
-                    oldest.0,
-                    oldest.1
-                ),
-                at,
+            let message = format!(
+                "{feature} needs YARA {}.{}: {}",
+                since.0,
+                since.1,
+                lacking_agents(profile.display(), data, since)
             );
+            self.warn(codes::YARA_ENGINE_VERSION, message, at);
         }
     }
 
@@ -458,9 +452,9 @@ impl<'a> Checker<'a> {
 
     // --- Rule level ---
 
-    fn rule(&mut self, rule: &Rule) {
-        let name = rule.identifier.name;
-        let name_at = span(&rule.identifier.span());
+    /// A rule's name: not an imported module's, a keyword or an external
+    /// variable's.
+    fn rule_name(&mut self, name: &str, name_at: (usize, usize)) {
         if self.imports.contains(name) {
             self.error(
                 codes::YARA_RULE_IDENTIFIER_CONFLICT,
@@ -473,7 +467,21 @@ impl<'a> Checker<'a> {
                 format!("`{name}` is a YARA keyword and cannot name a rule"),
                 name_at,
             );
+        } else if self.external(name).is_some() {
+            self.error(
+                codes::YARA_RULE_IDENTIFIER_CONFLICT,
+                format!(
+                    "a rule cannot be named like `{name}`, an external variable {} agents define",
+                    self.ctx.profile.map_or("", |p| p.display())
+                ),
+                name_at,
+            );
         }
+    }
+
+    fn rule(&mut self, rule: &Rule) {
+        let name_at = span(&rule.identifier.span());
+        self.rule_name(rule.identifier.name, name_at);
         if let Some(tags) = &rule.tags {
             let mut seen = BTreeSet::new();
             for tag in tags {
@@ -1915,6 +1923,9 @@ impl<'a> Checker<'a> {
         if self.earlier_rules.contains(name) {
             return Ty::Bool;
         }
+        if let Some(kind) = self.external(name) {
+            return scalar(kind);
+        }
         if self.catalog.known_modules.contains(name) {
             self.error(
                 codes::YARA_MODULE_NOT_IMPORTED,
@@ -1929,6 +1940,16 @@ impl<'a> Checker<'a> {
             );
         }
         Ty::Unknown
+    }
+
+    /// The type of the profile's external variable `name` (`filepath` on
+    /// HarfangLab), if the profile defines one.
+    fn external(&self, name: &str) -> Option<Kind> {
+        let profile = self.ctx.profile?;
+        self.catalog.profiles[profile.key()]
+            .variables
+            .get(name)
+            .copied()
     }
 
     fn member(&mut self, base: Ty, name: &str, at: (usize, usize)) -> Ty {
@@ -2171,6 +2192,49 @@ pub(crate) const MEMBERS_SINCE: &[(&str, (u32, u32))] = &[
     ("pe.import_rva", (4, 3)),
     ("pe.delayed_import_rva", (4, 3)),
 ];
+
+/// Which of a profile's agents do not load a rule that needs YARA `since`:
+/// those whose engine predates it, named by the agent versions `engine_agents`
+/// records (`HarfangLab agents older than 3.7 run YARA 4.3 or 4.2 and do not
+/// load the rule`), or, when other agents of those versions run an engine that
+/// has it, `... older than 3.7 that run YARA 4.2 do not load the rule`. An
+/// engine with no agents recorded is named by its version alone.
+fn lacking_agents(display: &str, data: &ProfileData, since: (u32, u32)) -> String {
+    let mut lacking: Vec<(&str, (u32, u32))> = data
+        .engines
+        .iter()
+        .filter_map(|e| Some((e.as_str(), catalog::engine_version(e)?)))
+        .filter(|(_, v)| predates(*v, since))
+        .collect();
+    lacking.sort_by_key(|(_, v)| std::cmp::Reverse(*v));
+    let versions: Vec<&str> = lacking.iter().map(|(e, _)| *e).collect();
+    let mut agents: Vec<&str> = Vec::new();
+    for (engine, _) in &lacking {
+        let Some(label) = data.engine_agents.get(*engine) else {
+            return format!(
+                "{display} agents on YARA {} do not load the rule",
+                versions.join(" or ")
+            );
+        };
+        if !agents.contains(&label.as_str()) {
+            agents.push(label);
+        }
+    }
+    // Some agents of those versions run an engine that has the feature.
+    let some = data.engines.iter().any(|e| {
+        !versions.contains(&e.as_str())
+            && data
+                .engine_agents
+                .get(e)
+                .is_some_and(|label| agents.contains(&label.as_str()))
+    });
+    let (agents, versions) = (agents.join(" or "), versions.join(" or "));
+    if some {
+        format!("{display} agents {agents} that run YARA {versions} do not load the rule")
+    } else {
+        format!("{display} agents {agents} run YARA {versions} and do not load the rule")
+    }
+}
 
 /// Whether an engine of version `oldest` predates `since`, so lacks what it added.
 fn predates(oldest: (u32, u32), since: (u32, u32)) -> bool {
@@ -3442,6 +3506,46 @@ mod tests {
         assert!(!predates((4, 3), (4, 3)));
         assert!(!predates((4, 5), (4, 3)));
         assert!(!predates((5, 0), (4, 5)));
+    }
+
+    /// `yara_engine_version` names the agents whose engine predates the
+    /// feature: all of them, or those of an agent range that run the older one.
+    #[test]
+    fn the_agents_lacking_a_feature_are_named() {
+        let hl = &Catalog::cached().profiles["harfanglab"];
+        assert_eq!(
+            lacking_agents("HarfangLab", hl, (4, 3)),
+            "HarfangLab agents older than 3.7 that run YARA 4.2 do not load the rule"
+        );
+        assert_eq!(
+            lacking_agents("HarfangLab", hl, (4, 5)),
+            "HarfangLab agents older than 3.7 run YARA 4.3 or 4.2 and do not load the rule"
+        );
+        let profile = |agents: &str| {
+            toml::from_str::<ProfileData>(&format!(
+                "yara_x_syntax = \"refused\"\nascii_only = false\nconfirmed_modules = []\n\
+                 recommended_meta = []\nengines = [\"4.2\", \"4.5\", \"4.3\"]\n\
+                 engine_agents = {{ {agents} }}\n"
+            ))
+            .expect("profile")
+        };
+        // Newest first, whatever the order recorded.
+        let two = profile("\"4.5\" = \"2\", \"4.3\" = \"1\", \"4.2\" = \"1\"");
+        assert_eq!(
+            lacking_agents("P", &two, (4, 5)),
+            "P agents 1 run YARA 4.3 or 4.2 and do not load the rule"
+        );
+        let each = profile("\"4.5\" = \"3\", \"4.3\" = \"2\", \"4.2\" = \"1\"");
+        assert_eq!(
+            lacking_agents("P", &each, (4, 5)),
+            "P agents 2 or 1 run YARA 4.3 or 4.2 and do not load the rule"
+        );
+        // An engine with no agents recorded: its version alone.
+        let none = profile("\"4.5\" = \"2\"");
+        assert_eq!(
+            lacking_agents("P", &none, (4, 5)),
+            "P agents on YARA 4.3 or 4.2 do not load the rule"
+        );
     }
 
     /// The tables of what YARA added after 4.2 name modules and members the

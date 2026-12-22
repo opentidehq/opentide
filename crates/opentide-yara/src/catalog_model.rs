@@ -4,6 +4,8 @@
 //! parses the two catalog files once and stores them pre-parsed: this file depends on `serde` and
 //! on nothing else of the crate.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// Whether the platform takes syntax only YARA-X has (`with`, digit
@@ -75,4 +77,13 @@ pub struct ProfileData {
     /// (`["4.5", "4.3", "4.2"]`). Empty: not recorded, no engine check.
     #[serde(default)]
     pub engines: Vec<String>,
+    /// Which of the platform's agents run each engine of `engines`, by engine
+    /// (`"4.5" = "3.7 or later"`): what `yara_engine_version` names. An engine
+    /// missing here is named by its version alone.
+    #[serde(default)]
+    pub engine_agents: BTreeMap<String, String>,
+    /// The external variables the platform's agents define, by name, with their type
+    /// (`filepath = "string"`): a rule may use them as identifiers.
+    #[serde(default)]
+    pub variables: BTreeMap<String, Kind>,
 }
