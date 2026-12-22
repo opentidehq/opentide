@@ -410,6 +410,7 @@ configurations:
       #logsource:
         #category: 
         #product: 
+        #service: 
       #selections:
         #- name: 
           #field: 
@@ -426,7 +427,8 @@ configurations:
       #meta:
         #context:
           #- 
-        #os: 
+        #os:
+          #- 
         #arch:
           #- 
         #score: 

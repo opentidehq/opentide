@@ -6,7 +6,7 @@
     "tests/cassettes/harfanglab/client.py",
     "deploy"
   ],
-  "digest": "sha256:28f65db548082f9016f28794bba8f4858f92ef9c7f3c2e5b3072afb9e17db82b",
+  "digest": "sha256:23fcaa4736b43a00283ad8dab5b075bd9d7989a02be8e62d54092e3848634687",
   "interactions": [
     {
       "request": {
@@ -316,6 +316,37 @@
     },
     {
       "request": {
+        "method": "GET",
+        "url": "https://hl-tenant.invalid/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8003-000000000007/",
+        "headers": [
+          [
+            "authorization",
+            "Token REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 404,
+        "headers": [
+          [
+            "server",
+            "hl-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"detail\": \"Not found.\"}"
+      }
+    },
+    {
+      "request": {
         "method": "PUT",
         "url": "https://hl-tenant.invalid/api/data/threat_intelligence/YaraFile/00000000-0000-4000-8003-000000000007/",
         "headers": [
@@ -343,6 +374,37 @@
           ]
         ],
         "body": "{\"id\": \"00000000-0000-4000-8003-000000000007\", \"name\": \"HarfangLab YARA Loader\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://hl-tenant.invalid/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8003-000000000007/",
+        "headers": [
+          [
+            "authorization",
+            "Token REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "hl-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\": \"00000000-0000-4000-8003-000000000007\", \"name\": \"Mimikatz: sekurlsa\", \"source_id\": \"src-0001\", \"enabled\": true}"
       }
     },
     {

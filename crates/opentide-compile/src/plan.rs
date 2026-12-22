@@ -1812,6 +1812,27 @@ pub fn state_id(
         .cloned()
 }
 
+/// [`state_id`], or, for a run that records its bindings in the inflight id
+/// record (*records*: a pull or merge request run,
+/// [`crate::state_plan::Settings::records_inflight`]), the record's binding
+/// when the shard has none: the record is read after the shard
+/// (deployment-state 1.23, "Who reads it").
+pub fn bound_id(
+    fs: &dyn FileSystem,
+    workspace: &Path,
+    uuid: &str,
+    platform: &str,
+    tenant: &str,
+    records: bool,
+) -> Option<String> {
+    if !records {
+        return state_id(fs, workspace, uuid, platform, tenant);
+    }
+    opentide_workspace::state::inflight::seen_id(fs, workspace, uuid, platform, tenant, true)
+        .ok()
+        .flatten()
+}
+
 /// Every external id the deployment state holds for a rule, by platform
 /// then tenant, in the shard's order: `None` when the shard is absent or
 /// cannot be used (another spelling of it exists, its schema or UUID is
@@ -3990,6 +4011,23 @@ mod tests {
         Config::from_tree(&json(yaml)).unwrap()
     }
 
+    #[test]
+    fn a_runs_strategies_are_named_in_order() {
+        let named = |runs: &[StatusStrategy]| {
+            run_names(&SelectOptions {
+                runs,
+                wide: false,
+                keep_deprecated: false,
+                enabled: &[],
+                folder: "rules",
+                log: false,
+            })
+        };
+        assert_eq!(named(&[]), "none");
+        assert_eq!(named(&[Preview]), "PREVIEW");
+        assert_eq!(named(&[Preview, Release]), "PREVIEW, RELEASE");
+    }
+
     /// The limit is the configuration's, 50 when it names none, and an unusable
     /// value is not read as "no limit": the configuration does not load.
     #[test]
@@ -4441,6 +4479,32 @@ mod tests {
         }
     }
 
+    /// A state file is read only when both its schema and its uuid are the
+    /// expected ones.
+    #[test]
+    fn a_state_of_another_schema_or_object_is_unusable() {
+        let fs = opentide_workspace::MemoryFs::new();
+        let uuid = "0000000a-0000-4000-8000-00000000000d";
+        let path = format!("/ws/.opentide/states/deployment/{uuid}.json");
+        let root = Path::new("/ws");
+        let shard = |schema: &str, object: &str| {
+            format!(
+                "{{\"schema\": \"{schema}\", \"object_uuid\": \"{object}\", \
+                 \"platforms\": {{\"crowdstrike\": {{\"t\": \"42\"}}}}}}"
+            )
+        };
+        fs.write(&path, shard("deployment.state::1.0", uuid));
+        assert!(state_ids(&fs, root, uuid).is_some());
+        let other = "0000000a-0000-4000-8000-00000000000e";
+        for (schema, object) in [
+            ("deployment.state::2.0", uuid),
+            ("deployment.state::1.0", other),
+        ] {
+            fs.write(&path, shard(schema, object));
+            assert_eq!(state_ids(&fs, root, uuid), None, "{schema} {object}");
+        }
+    }
+
     /// Each legacy vendor-id key of a block is found, and no other key.
     #[test]
     fn the_legacy_keys_are_rule_id_its_bundle_and_its_namespaced_forms() {
@@ -4725,5 +4789,51 @@ mod tests {
         assert_eq!(summary(&with, 1, 1).get("adopt"), Some(&Json::Int(2)));
         assert_eq!(summary(&with, 1, 1).get("create"), Some(&Json::Int(1)));
         assert_eq!(tally(&with)["adopt"], 2);
+    }
+}
+
+#[cfg(test)]
+mod bound_id_tests {
+    use opentide_workspace::OsFs;
+    use opentide_workspace::state::inflight::{Change, DeploymentRecord, Forge};
+    use opentide_workspace::state::shard::{ExternalId, Shard};
+
+    use super::bound_id;
+
+    const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+
+    /// The shard's id wins; the record's is read only for a run that
+    /// records, and only where the shard has none.
+    #[test]
+    fn the_record_is_read_after_the_shard_and_only_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let id = |tenant: &str, records: bool| {
+            bound_id(&OsFs, ws, UUID, "sentinel_one", tenant, records)
+        };
+        assert_eq!(id("lab", true), None);
+        let mut record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        let change = Change {
+            forge: Forge::GitLab,
+            number: 3,
+            url: "https://gitlab.com/o/r/-/merge_requests/3".to_owned(),
+            version: Some(2),
+            recorded_at: "2026-12-21T10:15:00+00:00".to_owned(),
+            merged: false,
+        };
+        record
+            .bind("sentinel_one", "lab", &ExternalId::Int(41), change)
+            .unwrap();
+        record.save(&OsFs).unwrap();
+        assert_eq!(id("lab", true).as_deref(), Some("41"));
+        assert_eq!(id("lab", false), None);
+        assert_eq!(id("other", true), None);
+        let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+        shard
+            .set("sentinel_one", "lab", &ExternalId::Int(7))
+            .unwrap();
+        shard.save(&OsFs).unwrap();
+        assert_eq!(id("lab", true).as_deref(), Some("7"));
+        assert_eq!(id("lab", false).as_deref(), Some("7"));
     }
 }

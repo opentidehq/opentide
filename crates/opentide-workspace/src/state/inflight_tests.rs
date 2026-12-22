@@ -1347,3 +1347,123 @@ fn save_writes_what_load_reads_back_and_refuses_the_rest_before_writing() {
         assert!(record.render().is_err(), "{what}");
     }
 }
+
+/// A Sysdig binding of *id*, recording *policies* and nothing else.
+fn sysdig_bound(id: &str, policies: Vec<i64>) -> sysdig::SysdigBinding {
+    sysdig::SysdigBinding::new(
+        id,
+        sysdig::Recorded {
+            name: "Rule".to_owned(),
+            policies,
+            replaces: None,
+            tuning: false,
+        },
+    )
+}
+
+/// The binding a run sees: the shard's; the record's only when the run
+/// records and the shard has none, for an id and a whole Sysdig binding.
+#[test]
+fn a_run_sees_the_shards_binding_then_the_records_when_it_records() {
+    let fs = MemoryFs::new();
+    let ws = Path::new(WS);
+    let mut record = DeploymentRecord::load(&fs, ws, UUID).unwrap();
+    record
+        .bind("sentinel_one", "lab", &ExternalId::Int(41), pr(9))
+        .unwrap();
+    record
+        .bind_sysdig("lab", &sysdig_bound("10", vec![3]), pr(9))
+        .unwrap();
+    record.save(&fs).unwrap();
+    let seen = |platform, records| seen_id(&fs, ws, UUID, platform, "lab", records).unwrap();
+    assert_eq!(seen("sentinel_one", true).as_deref(), Some("41"));
+    assert_eq!(seen("sentinel_one", false), None);
+    assert_eq!(seen("crowdstrike", true), None);
+    let sysdig = |records| seen_sysdig(&fs, ws, UUID, "lab", records).unwrap();
+    assert_eq!(sysdig(true), Some(sysdig_bound("10", vec![3])));
+    assert_eq!(sysdig(false), None);
+    // The shard's binding wins, whole: the record's policies are not mixed in.
+    let mut shard = Shard::load(&fs, ws, UUID).unwrap();
+    shard
+        .set("sentinel_one", "lab", &ExternalId::Int(7))
+        .unwrap();
+    shard
+        .set_sysdig("lab", &sysdig_bound("20", vec![]))
+        .unwrap();
+    shard.save(&fs).unwrap();
+    assert_eq!(seen("sentinel_one", true).as_deref(), Some("7"));
+    assert_eq!(seen("sentinel_one", false).as_deref(), Some("7"));
+    assert_eq!(sysdig(true), Some(sysdig_bound("20", vec![])));
+}
+
+/// A run that records reads the record first: one that does not read is an
+/// error even where the shard binds the tenant. A run that does not record
+/// never reads it.
+#[test]
+fn an_unreadable_record_is_an_error_only_for_a_run_that_records() {
+    let fs = MemoryFs::new();
+    let ws = Path::new(WS);
+    let mut shard = Shard::load(&fs, ws, UUID).unwrap();
+    shard
+        .set("sentinel_one", "lab", &ExternalId::Int(7))
+        .unwrap();
+    shard.save(&fs).unwrap();
+    put(&fs, &format!("{UUID}.json"), "{ not json");
+    assert!(seen_id(&fs, ws, UUID, "sentinel_one", "lab", true).is_err());
+    assert!(seen_sysdig(&fs, ws, UUID, "lab", true).is_err());
+    assert_eq!(
+        seen_id(&fs, ws, UUID, "sentinel_one", "lab", false)
+            .unwrap()
+            .as_deref(),
+        Some("7")
+    );
+    assert!(seen_sysdig(&fs, ws, UUID, "lab", false).unwrap().is_none());
+}
+
+/// Every id a record binds, with who binds it: a rule's bindings, Sysdig's
+/// included, and the ids under `displaced` and `duplicates`, as text or a
+/// Sysdig object's `id`, which no rule owns; an unreadable record is named.
+#[test]
+fn record_bindings_lists_each_bound_and_retiring_id() {
+    let fs = MemoryFs::new();
+    let ws = Path::new(WS);
+    let mut record = DeploymentRecord::load(&fs, ws, UUID).unwrap();
+    record
+        .bind("sentinel_one", "lab", &ExternalId::Int(41), pr(9))
+        .unwrap();
+    record
+        .bind_sysdig("lab", &sysdig_bound("10", vec![]), pr(9))
+        .unwrap();
+    record
+        .duplicates
+        .entry("sentinel_one".to_owned())
+        .or_default()
+        .insert("lab".to_owned(), vec![json!("43")]);
+    record
+        .displaced
+        .entry("sysdig".to_owned())
+        .or_default()
+        .insert(
+            "lab".to_owned(),
+            vec![json!({"id": "12", "name": "Old", "policies": []})],
+        );
+    record.save(&fs).unwrap();
+    put(&fs, &format!("{OTHER}.json"), "{ not json");
+    let (ids, unusable) = record_bindings(&fs, ws);
+    let found: Vec<(&str, &str, &RecordOwner)> = ids
+        .iter()
+        .map(|bound| (bound.platform.as_str(), bound.id.as_str(), &bound.owner))
+        .collect();
+    let rule = RecordOwner::Rule(UUID.to_owned());
+    assert_eq!(
+        found,
+        [
+            ("sentinel_one", "41", &rule),
+            ("sysdig", "10", &rule),
+            ("sysdig", "12", &RecordOwner::Retiring),
+            ("sentinel_one", "43", &RecordOwner::Retiring),
+        ]
+    );
+    assert!(ids.iter().all(|bound| bound.tenant == "lab"));
+    assert_eq!(unusable, [format!("{OTHER}.json")]);
+}

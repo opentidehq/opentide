@@ -8,6 +8,8 @@
 //! | the block's shape (before the fields) | [`yara::block_codes`], the named check `harfanglab_rule_shape` |
 //! | a decomposed YARA rule is complete (after) | `decomposed_form`, the model's `after` |
 //! | the YARA rule name deploy derives from the rule's `name` (after) | [`rule_name`], the rule model's `after` |
+//! | a Sigma log source sets `category`, `service`, or both, and no empty `service` (after) | [`logsource_problem`], the log source model's `after` |
+//! | the Sigma rule name deploy sends is at most [`MAX_SIGMA_NAME`] characters (after) | [`sigma_name`], the rule model's `after` |
 //!
 //! A `sigma` block's `condition`, modifiers, fields and log source are not checked here: the
 //! language server and `validate`'s `queries` check assemble the block into the Sigma document
@@ -35,16 +37,132 @@ use crate::tree::Node;
 #[serde(deny_unknown_fields)]
 #[garde(context(Pins))]
 #[garde(allow_unvalidated)]
+#[garde(custom(garde_logsource))]
 #[schemars(rename = "HarfangLabSigmaLogSource", description = "")]
-#[from_node(model = "HarfangLabSigmaLogSource")]
+#[from_node(model = "HarfangLabSigmaLogSource", after = "logsource")]
 pub struct HarfangLabSigmaLogSource {
-    /// Sigma logsource category (`process_creation`).
-    pub category: String,
+    /// Sigma logsource category (`process_creation`). Required unless `service` is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
     /// Sigma logsource product (`windows`).
     pub product: String,
+    /// Sigma logsource service: a Windows event log channel (`security`, `system`). Not empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
 }
 
-/// A selection's match value: `str | list[str] | bool | int | float`.
+/// The code of an empty selection `group` or `logsource.service` (harfanglab-1.0 1.14).
+pub const SIGMA_EMPTY: &str = "harfanglab_sigma_empty";
+
+/// What is wrong with a Sigma log source, `None` when nothing is: it names a `category`, a
+/// `service`, or both (harfanglab-1.0 1.14, #4205), and a `service` is not the empty string
+/// ([`SIGMA_EMPTY`]). Which services HarfangLab knows is the Sigma dialect's warning, not this.
+#[must_use]
+pub fn logsource_problem(value: &HarfangLabSigmaLogSource) -> Option<String> {
+    if value.service.as_deref() == Some("") {
+        return Some(format!(
+            "HarfangLabSigmaLogSource validation failed with code(s): {SIGMA_EMPTY} \
+             (logsource.service is empty: name the Windows event log, or remove the key)"
+        ));
+    }
+    if value.category.is_none() && value.service.is_none() {
+        return Some("a Sigma logsource sets category, service, or both".to_owned());
+    }
+    None
+}
+
+/// After the fields: [`logsource_problem`].
+fn logsource(value: &HarfangLabSigmaLogSource, node: Node<'_>, cx: &mut Context) -> bool {
+    match logsource_problem(value) {
+        Some(message) => {
+            Violation::value_error(message).report(node, cx);
+            false
+        }
+        None => true,
+    }
+}
+
+/// garde: [`logsource_problem`] on a value built in memory.
+fn garde_logsource(value: &HarfangLabSigmaLogSource, _pins: &Pins) -> garde::Result {
+    match logsource_problem(value) {
+        Some(message) => Err(garde::Error::new(message)),
+        None => Ok(()),
+    }
+}
+
+/// YAML `null`: in Sigma, a field that is empty or absent (#4220). It reads only `null` and
+/// writes `null`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Null;
+
+impl Serialize for Null {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_unit()
+    }
+}
+
+impl<'de> Deserialize<'de> for Null {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        <()>::deserialize(deserializer).map(|()| Self)
+    }
+}
+
+impl JsonSchema for Null {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Null".into()
+    }
+
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({"type": "null"})
+    }
+}
+
+impl FromNode for Null {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+        if matches!(node.value(), crate::tree::Value::Null) {
+            return Some(Self);
+        }
+        cx.error(
+            crate::error::ErrorKind::InvalidType(crate::error::ExpectedType::Variant),
+            "expected null",
+            node,
+        );
+        None
+    }
+
+    fn shape() -> crate::from_node::Shape {
+        crate::from_node::Shape::Null
+    }
+}
+
+/// An item of a selection's Sigma list: `str | int | float | null` (#4220).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, FromNode)]
+#[serde(untagged)]
+#[from_node(union)]
+#[schemars(description = "")]
+pub enum SelectionItem {
+    /// A string.
+    #[schemars(description = "")]
+    Text(String),
+    /// An integer.
+    #[schemars(description = "")]
+    Int(i64),
+    /// A number.
+    #[schemars(
+        description = "",
+        schema_with = "crate::objects::platform::number_schema"
+    )]
+    Float(f64),
+    /// `null`: the field is empty or absent.
+    #[schemars(description = "")]
+    Null(Null),
+}
+
+/// A selection's match value: `str | list[str | int | float | null] | bool | int | float | null`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, FromNode)]
 #[serde(untagged)]
 #[from_node(union)]
@@ -52,9 +170,9 @@ pub enum SelectionValue {
     /// A string.
     #[schemars(description = "")]
     Text(String),
-    /// A Sigma list.
+    /// A Sigma list: an OR of its items, or an AND with the `all` modifier.
     #[schemars(description = "")]
-    List(Vec<String>),
+    List(Vec<SelectionItem>),
     /// A boolean.
     #[schemars(description = "")]
     Bool(bool),
@@ -67,6 +185,9 @@ pub enum SelectionValue {
         schema_with = "crate::objects::platform::number_schema"
     )]
     Float(f64),
+    /// `null`: the field is empty or absent.
+    #[schemars(description = "")]
+    Null(Null),
 }
 
 /// A named selection (`HarfangLabSigmaSelection`).
@@ -81,7 +202,9 @@ pub struct HarfangLabSigmaSelection {
     pub name: String,
     /// Event field (`Image`, `CommandLine`).
     pub field: String,
-    /// Match value. A list is a Sigma list.
+    /// Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers
+    /// and `null`. An unquoted number is sent as a number (`3.10` as `3.1`): quote a number
+    /// whose spelling matters.
     pub value: SelectionValue,
     /// Sigma modifiers (`contains`, `endswith`). Empty when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,7 +219,7 @@ pub struct HarfangLabSigmaSelection {
 #[schemars(rename = "HarfangLabSigma", description = "")]
 #[from_node(model = "HarfangLabSigma")]
 pub struct HarfangLabSigma {
-    /// Sigma logsource: `category` and `product`.
+    /// Sigma logsource: `product`, and `category`, `service`, or both.
     pub logsource: HarfangLabSigmaLogSource,
     /// Named selections.
     pub selections: Vec<HarfangLabSigmaSelection>,
@@ -107,6 +230,47 @@ pub struct HarfangLabSigma {
     pub false_positives: Option<Vec<String>>,
 }
 
+/// The systems a decomposed YARA rule is for: one, or a list of them (`HarfangLabYaraOs`,
+/// harfanglab-1.0 1.14, #4222).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, FromNode)]
+#[serde(untagged)]
+#[schemars(rename = "HarfangLabYaraOs")]
+#[from_node(union)]
+pub enum HarfangLabYaraOs {
+    /// One system.
+    #[schemars(description = "")]
+    One(String),
+    /// Several systems, each once.
+    #[schemars(description = "")]
+    Several(Vec<String>),
+}
+
+impl HarfangLabYaraOs {
+    /// The systems, in the order written.
+    #[must_use]
+    pub fn names(&self) -> Vec<&str> {
+        match self {
+            Self::One(name) => vec![name.as_str()],
+            Self::Several(names) => names.iter().map(String::as_str).collect(),
+        }
+    }
+}
+
+/// A decomposed YARA rule's score: a severity word, or a number from 0 to 100
+/// (`HarfangLabYaraScore`, harfanglab-1.0 1.14, #4222).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, FromNode)]
+#[serde(untagged)]
+#[schemars(rename = "HarfangLabYaraScore")]
+#[from_node(union)]
+pub enum HarfangLabYaraScore {
+    /// `Informational`, `Low`, `Medium`, `High`, or `Critical`.
+    #[schemars(description = "")]
+    Word(String),
+    /// A number from 0 to 100, written as the meta `score`.
+    #[schemars(description = "")]
+    Number(i64),
+}
+
 /// Scan context, OS, and optional score override (`HarfangLabYaraMeta`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
 #[serde(deny_unknown_fields)]
@@ -115,19 +279,21 @@ pub struct HarfangLabSigma {
 #[schemars(rename = "HarfangLabYaraMeta", description = "")]
 #[from_node(model = "HarfangLabYaraMeta")]
 pub struct HarfangLabYaraMeta {
-    /// Scan contexts. The value `file` is rewritten from `os`: `Windows` → `file.pe`, `MacOS` →
-    /// `file.macho`, `Linux` → `file.elf`. Other context values are kept.
+    /// Scan contexts. The value `file` is rewritten from `os`, each OS in the order written:
+    /// `Windows` → `file.pe`, `MacOS` → `file.macho`, `Linux` → `file.elf`, so `os: [Windows,
+    /// Linux]` writes `file.pe,file.elf`. Other context values are kept in place.
     pub context: Vec<String>,
-    /// `Windows`, `MacOS`, or `Linux`. Also written to meta `os`.
-    pub os: String,
+    /// `Windows`, `MacOS`, or `Linux`, or a non-empty list of them without duplicates. Written to
+    /// meta `os`, a list joined with commas (`os = "Windows,Linux"`).
+    pub os: HarfangLabYaraOs,
     /// Architectures, joined with commas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arch: Option<Vec<String>>,
-    /// `Informational`, `Low`, `Medium`, `High`, or `Critical`. A known value overrides the score
-    /// taken from `response.alert_severity`. An unknown value falls back to that severity, then to
-    /// 50.
+    /// `Informational`, `Low`, `Medium`, `High`, or `Critical`, or a number from 0 to 100. A
+    /// number is written as the meta `score`; a known word overrides the score taken from
+    /// `response.alert_severity`. An unknown word falls back to that severity, then to 50.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub score: Option<String>,
+    pub score: Option<HarfangLabYaraScore>,
     /// Free-form classification written to meta.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub classification: Option<String>,
@@ -152,7 +318,7 @@ pub struct HarfangLabYara {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<HarfangLabYaraMeta>,
     /// Decomposed form: YARA string section body, one definition per line, without the
-    /// `strings:` header. Required without `signature`.
+    /// `strings:` header. Optional: without it, the rule has no `strings:` section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strings: Option<String>,
     /// Decomposed form: YARA condition body, without the `condition:` header. Required without
@@ -167,7 +333,7 @@ pub struct HarfangLabYara {
 /// The message when a decomposed `yara` object leaves keys out ([`decomposed_form`]).
 fn decomposed_form_message(missing: &[&str]) -> String {
     format!(
-        "a yara object sets signature, or the decomposed meta, strings and condition; missing {}",
+        "a yara object sets signature, or the decomposed meta and condition; missing {}",
         missing.join(", ")
     )
 }
@@ -180,7 +346,6 @@ fn missing_keys(value: &HarfangLabYara) -> Vec<&'static str> {
     }
     [
         ("meta", value.meta.is_none()),
-        ("strings", value.strings.is_none()),
         ("condition", value.condition.is_none()),
     ]
     .into_iter()
@@ -188,8 +353,8 @@ fn missing_keys(value: &HarfangLabYara) -> Vec<&'static str> {
     .collect()
 }
 
-/// After the fields: a `yara` object without `signature` sets `meta`,
-/// `strings` and `condition`. It runs only once the fields validated.
+/// After the fields: a `yara` object without `signature` sets `meta` and
+/// `condition` (`strings` is optional, harfanglab-1.0 1.14). It runs only once the fields validated.
 fn decomposed_form(value: &HarfangLabYara, node: Node<'_>, cx: &mut Context) -> bool {
     let missing = missing_keys(value);
     if missing.is_empty() {
@@ -275,4 +440,106 @@ pub fn rule_name(name: &str, block: Option<&HarfangLabConfig>) -> Option<String>
         yara::codes::RULE_NAME,
         crate::vocab::quote(name)
     ))
+}
+
+/// The longest Sigma rule name a HarfangLab tenant stores, in characters: a longer `name` is
+/// answered with an HTTP 500 page, not a validation error (HarfangLab 6.3.25, #4219).
+pub const MAX_SIGMA_NAME: usize = 100;
+
+/// The code of a Sigma rule name over [`MAX_SIGMA_NAME`] characters.
+pub const SIGMA_NAME: &str = "harfanglab_sigma_name";
+
+/// A HarfangLab Sigma rule is sent under the Tide rule `name` (the `SigmaRule` `name` and the
+/// document's `title`), and the tenant refuses one over [`MAX_SIGMA_NAME`] characters, counted
+/// as Unicode scalar values. `None` when the rule has no HarfangLab Sigma block or its name fits.
+#[must_use]
+pub fn sigma_name(name: &str, block: Option<&HarfangLabConfig>) -> Option<String> {
+    block?.sigma.as_ref()?;
+    let length = name.chars().count();
+    if length <= MAX_SIGMA_NAME {
+        return None;
+    }
+    Some(format!(
+        "DetectionRule validation failed with code(s): {SIGMA_NAME} (rule {}: HarfangLab takes a \
+         Sigma rule name of at most {MAX_SIGMA_NAME} characters, and this one has {length}; \
+         shorten the rule's name)",
+        crate::vocab::quote(name)
+    ))
+}
+
+/// The rule-level HarfangLab finding of a rule named `name`: [`rule_name`] for the decomposed
+/// YARA form, then [`sigma_name`]. `None` when neither applies.
+#[must_use]
+pub fn rule_problem(name: &str, block: Option<&HarfangLabConfig>) -> Option<String> {
+    rule_name(name, block).or_else(|| sigma_name(name, block))
+}
+
+/// A block that blocks or quarantines without a stable rule.
+pub const BLOCK_NOT_STABLE: &str = "harfanglab_block_not_stable";
+
+/// The block-level advisory codes (`ADVISORY_CODES`); the YARA ones are
+/// [`yara::ADVISORY_CODES`].
+pub const ADVISORY_CODES: [&str; 1] = [BLOCK_NOT_STABLE];
+
+/// Whether deploy turns `action` into a `global_state` that blocks (`block`)
+/// or quarantines (`quarantine`): only these two spellings do, any other
+/// value deploys as `alert` (`opentide-compile`'s `global_state`).
+#[must_use]
+pub fn deploys_blocking(action: &str) -> bool {
+    matches!(action, "Alert & Block" | "Alert, Block & Quarantine")
+}
+
+/// Whether deploy turns `maturity` into `hl_status: stable`: only `Stable`
+/// does, any other value deploys as `experimental` (`opentide-compile`'s
+/// `hl_status`, which also maps `Testing`).
+#[must_use]
+pub fn deploys_stable(maturity: &str) -> bool {
+    maturity == "Stable"
+}
+
+/// `harfanglab_block_not_stable`, on `configurations.harfanglab.action`:
+/// HarfangLab blocks or quarantines only with a stable rule, so a block
+/// whose deployed `global_state` blocks while its deployed `hl_status` is not
+/// stable only alerts. A key left out or null is its default (`maturity:
+/// Experimental`, `action: Alert`); a value that is not a string is a type
+/// error the model reports, so it earns no advisory.
+#[must_use]
+pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
+    let Some(block) = rule
+        .get("configurations")
+        .and_then(|configurations| configurations.get("harfanglab"))
+    else {
+        return Vec::new();
+    };
+    let setting = |key: &str, default: &'static str| match super::field(block, key) {
+        None => Some(default),
+        Some(node) => super::text(Some(node)),
+    };
+    let (Some(action), Some(maturity)) = (
+        setting("action", "Alert"),
+        setting("maturity", "Experimental"),
+    ) else {
+        return Vec::new();
+    };
+    if !deploys_blocking(action) || deploys_stable(maturity) {
+        return Vec::new();
+    }
+    let default = if super::field(block, "maturity").is_none() {
+        " (the default)"
+    } else {
+        ""
+    };
+    vec![super::Advisory {
+        code: BLOCK_NOT_STABLE,
+        field_path: ["configurations", "harfanglab", "action"]
+            .map(str::to_owned)
+            .to_vec(),
+        message: format!(
+            "HarfangLab blocks or quarantines only with a stable rule: this rule's action is {} \
+             and its maturity is {}{default}, so, while it is not stable, the agent only alerts. Set maturity: Stable, or \
+             action: Alert.",
+            crate::vocab::quote(action),
+            crate::vocab::quote(maturity),
+        ),
+    }]
 }

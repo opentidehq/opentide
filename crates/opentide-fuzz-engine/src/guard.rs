@@ -4,13 +4,13 @@
 //! LibAFL's in-process handler saves the input that was running and ends the process
 //! (status 55), whatever failed. This module adds what it does not say:
 //!
-//! - a **panic hook** that writes the panic's message and location to `<sha>.json` beside
-//!   the input about to be saved (the name LibAFL gives the input, so the two sit side by
+//! - a **panic hook** that saves the input and writes the panic's message and location to
+//!   `<sha>.json` beside it (the name LibAFL gives the input, so the two sit side by
 //!   side), as a [`Failure`];
 //! - a **monitor thread** that polls every 25 ms for a run past its time (see below) and
 //!   for a resident set over the cap (4 GB, read from `/proc/self/status` as libFuzzer's
 //!   `-rss_limit_mb` does; not `RLIMIT_AS`, which counts the address space that thread stacks
-//!   reserve), writes the signature `timeout` or `out-of-memory`, saves the input itself and
+//!   reserve), saves the input itself, writes the signature `timeout` or `out-of-memory` and
 //!   ends the process with LibAFL's status (55). It cannot hand that to LibAFL's handler: the
 //!   handler expects to run on the thread that runs the target, and run from this one it dies
 //!   with a double crash and saves nothing.
@@ -309,35 +309,56 @@ fn write(config: &Config, signature: &Failure) {
     let Ok(text) = serde_json::to_string(signature) else {
         return;
     };
-    let partial = path.with_extension("partial");
-    if std::fs::write(&partial, text).is_ok() {
-        let _ = std::fs::rename(&partial, &path);
+    replace(&path, text.as_bytes());
+}
+
+/// The hidden file `path` is written under until it is whole. Hidden, because a process killed
+/// between making it and writing it leaves it behind, and what lists a crashes folder skips
+/// hidden files: a name in plain sight was collected as a crash of its own (#4347).
+pub(crate) fn partial_of(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default();
+    path.with_file_name(format!(".{name}.partial"))
+}
+
+/// Puts `bytes` at `path` whole or not at all.
+fn replace(path: &Path, bytes: &[u8]) {
+    let partial = partial_of(path);
+    if std::fs::write(&partial, bytes).is_ok() {
+        let _ = std::fs::rename(&partial, path);
     }
 }
 
-/// Records a failure of the run now going.
+/// Records a failure of a run on `bytes`: the input, when it goes beside its signature, and then
+/// the signature.
+///
+/// The input comes first. The process may be killed before the second (a run past its memory cap
+/// goes on while the disk takes the two files): an input with no signature is probed for one, a
+/// signature with no input is a crash lost (#4347). LibAFL then saves a panic's input again, over
+/// the same file.
 fn record(
     config: &Config,
+    bytes: &[u8],
     kind: Kind,
     message: &str,
     location: Option<&str>,
     origin: Option<&str>,
 ) {
-    let bytes = lock().clone();
-    let signature = Failure::new(kind, message, location, origin, &config.target, &bytes);
+    if let Sink::Beside(dir) = &config.sink {
+        replace(&dir.join(name_of(bytes)), bytes);
+    }
+    let signature = Failure::new(kind, message, location, origin, &config.target, bytes);
     write(config, &signature);
 }
 
 /// Ends the process after a limit was hit, the way the in-process handler would: the input is
 /// saved beside its signature and the status is 55. A probe has no folder to save to, and aborts.
-fn finish(config: &Config) -> ! {
-    if let Sink::Beside(dir) = &config.sink {
-        let bytes = lock().clone();
-        let path = dir.join(name_of(&bytes));
-        let partial = dir.join(format!(".{}.partial", name_of(&bytes)));
-        if std::fs::write(&partial, &bytes).is_ok() {
-            let _ = std::fs::rename(&partial, &path);
-        }
+fn finish(config: &Config, kind: Kind, message: &str) -> ! {
+    let bytes = lock().clone();
+    record(config, &bytes, kind, message, None, None);
+    if matches!(config.sink, Sink::Beside(_)) {
         std::process::exit(55);
     }
     std::process::abort();
@@ -373,8 +394,10 @@ pub fn install(config: Config) -> std::io::Result<()> {
         {
             let backtrace = std::backtrace::Backtrace::force_capture().to_string();
             let origin = first_own_frame(&backtrace);
+            let bytes = lock().clone();
             record(
                 config,
+                &bytes,
                 Kind::Panic,
                 &message_of(info),
                 location_of(info).as_deref(),
@@ -512,10 +535,7 @@ fn monitor() {
         config,
         POLL,
         || spent_now().map(|spent| (spent, resident_kb())),
-        |kind, message| {
-            record(config, kind, &message, None, None);
-            finish(config);
-        },
+        |kind, message| finish(config, kind, &message),
     );
 }
 
@@ -536,6 +556,45 @@ pub fn read(path: &Path) -> Option<Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #4347: a write that did not get as far as its rename leaves nothing that lists as a crash.
+    #[test]
+    fn a_write_cut_off_before_its_rename_leaves_a_hidden_file_only() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let target = dir.path().join("abc.json");
+        // A folder at the target: the rename fails, as if it never came.
+        std::fs::create_dir(&target).expect("a folder in the way");
+        replace(&target, b"{}");
+        let mut left: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("the folder")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, [".abc.json.partial", "abc.json"]);
+        assert!(
+            crate::crashes::inputs(dir.path())
+                .expect("reads")
+                .is_empty()
+        );
+    }
+
+    /// The input is saved with its signature, whatever failed: a panic's does not wait for LibAFL.
+    #[test]
+    fn a_recorded_failure_is_an_input_and_its_signature() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let config = Config {
+            target: "t".to_string(),
+            sink: Sink::Beside(dir.path().to_path_buf()),
+            rss_limit_mb: 0,
+            timeout: EXEC_TIMEOUT,
+        };
+        record(&config, b"input", Kind::Panic, "boom", None, None);
+        let input = dir.path().join(name_of(b"input"));
+        assert_eq!(std::fs::read(&input).expect("the input"), b"input");
+        let sidecar = sidecar_of(&input).and_then(|path| read(&path));
+        assert_eq!(sidecar.expect("its signature").message, "boom");
+    }
 
     #[test]
     fn numbers_and_strings_do_not_split_a_bug() {

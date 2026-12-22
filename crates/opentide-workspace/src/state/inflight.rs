@@ -382,7 +382,7 @@ pub fn union(a: &[Change], b: &[Change]) -> Vec<Change> {
 }
 
 /// *a* against *b* as instants; as text when either is not RFC 3339.
-fn compare_instants(a: &str, b: &str) -> Ordering {
+pub(super) fn compare_instants(a: &str, b: &str) -> Ordering {
     match (a.parse::<Timestamp>(), b.parse::<Timestamp>()) {
         (Ok(a), Ok(b)) => a.cmp(&b),
         _ => a.cmp(b),
@@ -1000,7 +1000,12 @@ impl DeploymentRecord {
     }
 
     /// The tenant's binding as the file writes it (as `Shard::binding_json`).
-    fn binding_json(&self, platform: &str, tenant: &str, id: &str) -> std::io::Result<Value> {
+    pub(super) fn binding_json(
+        &self,
+        platform: &str,
+        tenant: &str,
+        id: &str,
+    ) -> std::io::Result<Value> {
         if platform != sysdig::PLATFORM {
             return Ok(Value::String(id.to_owned()));
         }
@@ -1149,6 +1154,17 @@ impl DeploymentRecord {
         add(list, change);
     }
 
+    /// The tenant's Sysdig binding, whole, as [`Shard::sysdig_binding`]
+    /// reads it: `None` when the record holds none.
+    ///
+    /// [`Shard::sysdig_binding`]: super::shard::Shard::sysdig_binding
+    #[must_use]
+    pub fn sysdig_binding(&self, tenant: &str) -> Option<sysdig::SysdigBinding> {
+        let id = self.get(sysdig::PLATFORM, tenant)?;
+        let (held, recorded) = sysdig::read(self.sysdig.get(tenant_key(tenant))?).ok()?;
+        (held == id).then(|| sysdig::SysdigBinding::new(held, recorded))
+    }
+
     /// Removes the binding of *platform* and *tenant* and its changes (and a
     /// Sysdig one's object), then an empty platform map; the id removed.
     pub fn unbind(&mut self, platform: &str, tenant: &str) -> Option<String> {
@@ -1228,6 +1244,138 @@ fn read_platforms(
         }
     }
     Ok(platforms)
+}
+
+/// The id a run sees for the rule *uuid* on *platform* and *tenant*
+/// (deployment-state "Who writes it and who reads it"): the shard's binding,
+/// else, when the run *records* (a pull or merge request run that does not
+/// persist state), the inflight id record's. Every reader of a binding goes
+/// through here (or [`seen_sysdig`]), so none plans from the shard alone what
+/// the record binds.
+///
+/// # Errors
+///
+/// The shard does not read, or the run records and the record does not
+/// read: a run that records loads it first, so an unreadable record refuses
+/// the rule even where the shard binds it.
+pub fn seen_id(
+    fs: &dyn FileSystem,
+    workspace: &Path,
+    uuid: &str,
+    platform: &str,
+    tenant: &str,
+    records: bool,
+) -> Result<Option<String>, StateError> {
+    let record = records
+        .then(|| DeploymentRecord::load(fs, workspace, uuid))
+        .transpose()?;
+    let shard = Shard::load(fs, workspace, uuid)?;
+    Ok(shard
+        .get(platform, tenant)
+        .or_else(|| record.as_ref()?.get(platform, tenant))
+        .map(str::to_owned))
+}
+
+/// [`seen_id`] for Sysdig: the whole binding the run sees on *tenant*, the
+/// id with what it records (name, policies, a pending replacement).
+///
+/// # Errors
+///
+/// As [`seen_id`].
+pub fn seen_sysdig(
+    fs: &dyn FileSystem,
+    workspace: &Path,
+    uuid: &str,
+    tenant: &str,
+    records: bool,
+) -> Result<Option<SysdigBinding>, StateError> {
+    let record = records
+        .then(|| DeploymentRecord::load(fs, workspace, uuid))
+        .transpose()?;
+    let shard = Shard::load(fs, workspace, uuid)?;
+    if shard.get(sysdig::PLATFORM, tenant).is_some() {
+        return Ok(shard.sysdig_binding(tenant));
+    }
+    Ok(record.and_then(|record| record.sysdig_binding(tenant)))
+}
+
+/// Who binds an id in the inflight id records ([`record_bindings`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecordOwner {
+    /// A record's binding: the rule of that UUID owns it.
+    Rule(String),
+    /// An id under a record's `displaced` or `duplicates`: `staging_cleanup`
+    /// deletes it, so no rule, its own included, may adopt it.
+    Retiring,
+}
+
+/// An id an inflight id record binds ([`record_bindings`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordBinding {
+    /// The platform (`sentinel_one`).
+    pub platform: String,
+    /// The tenant's name, as the record keys it.
+    pub tenant: String,
+    /// The platform's id.
+    pub id: String,
+    /// Who binds it.
+    pub owner: RecordOwner,
+}
+
+/// Every id the inflight id records of *workspace* bind, in file then
+/// binding order, and the file
+/// names of the records that could not be used, in name order: when there
+/// are any, the ids are not known to be whole. A lookup by marker never
+/// adopts an id another rule's record binds (deployment-state, "Adoption":
+/// whichever file binds it).
+#[must_use]
+pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBinding>, Vec<String>) {
+    let dir = record_dir(workspace);
+    let mut names = shard_entries(fs, &dir);
+    names.sort_unstable();
+    let mut ids = Vec::new();
+    let mut unusable = Vec::new();
+    for name in names {
+        let path = dir.join(&name);
+        if !fs.is_file(&path) {
+            continue;
+        }
+        let Ok(record) = DeploymentRecord::from_file(fs, &path, None) else {
+            unusable.push(name);
+            continue;
+        };
+        for (platform, tenants) in &record.platforms {
+            for (tenant, id) in tenants {
+                ids.push(RecordBinding {
+                    platform: platform.clone(),
+                    tenant: tenant.clone(),
+                    id: id.clone(),
+                    owner: RecordOwner::Rule(record.object_uuid.clone()),
+                });
+            }
+        }
+        for held in [&record.displaced, &record.duplicates] {
+            for (platform, tenants) in held {
+                for (tenant, list) in tenants {
+                    for binding in list {
+                        let id = binding
+                            .as_str()
+                            .or_else(|| binding.get("id").and_then(Value::as_str))
+                            .unwrap_or_default();
+                        if !id.is_empty() {
+                            ids.push(RecordBinding {
+                                platform: platform.clone(),
+                                tenant: tenant.clone(),
+                                id: id.to_owned(),
+                                owner: RecordOwner::Retiring,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (ids, unusable)
 }
 
 /// A platform that keeps no id: each tenant's derived address.

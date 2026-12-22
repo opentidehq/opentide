@@ -429,6 +429,7 @@ pub(super) fn plan_changes(
     deployment: &IndexMap<String, Vec<String>>,
     targets: &IndexMap<String, IndexMap<String, Vec<String>>>,
     adopts: &dyn Fn(&str) -> bool,
+    records: bool,
 ) -> Vec<Change> {
     let fs = workspace.fs().as_ref();
     let index = workspace.index();
@@ -461,8 +462,10 @@ pub(super) fn plan_changes(
                 .and_then(|configurations| configurations.get(platform))
                 .and_then(opentide_compile::deploy::status)
                 .unwrap_or_default();
+            // A pull or merge request run reads the inflight id record after
+            // the shard (*records*), as its planning does.
             let known = || match &tenant {
-                Some(tenant) => plan::state_id(fs, &root, &uuid, platform, tenant),
+                Some(tenant) => plan::bound_id(fs, &root, &uuid, platform, tenant, records),
                 None => None,
             };
             let action = plan::action(&owned.statuses, platform, tenant.is_some(), &status, &known);

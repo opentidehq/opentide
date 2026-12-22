@@ -3,8 +3,8 @@
   "differences": [
     {
       "path": "quarantine_on_agent",
-      "kind": "added",
-      "expected": null,
+      "kind": "changed",
+      "expected": false,
       "observed": true
     }
   ]

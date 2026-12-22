@@ -351,6 +351,7 @@ objective:
     #logsource:
       #category: 
       #product: 
+      #service: 
     #selections:
       #- name: 
         #field: 
@@ -367,7 +368,8 @@ objective:
     #meta:
       #context:
         #- 
-      #os: 
+      #os:
+        #- 
       #arch:
         #- 
       #score: 
@@ -1152,6 +1154,7 @@ configurations:
       #logsource:
         #category: 
         #product: 
+        #service: 
       #selections:
         #- name: 
           #field: 
@@ -1168,7 +1171,8 @@ configurations:
       #meta:
         #context:
           #- 
-        #os: 
+        #os:
+          #- 
         #arch:
           #- 
         #score: 
@@ -2017,6 +2021,7 @@ configurations:
       #logsource:
         #category: 
         #product: 
+        #service: 
       #selections:
         #- name: 
           #field: 
@@ -2033,7 +2038,8 @@ configurations:
       #meta:
         #context:
           #- 
-        #os: 
+        #os:
+          #- 
         #arch:
           #- 
         #score: 
@@ -3119,6 +3125,7 @@ threat:
             "      #logsource:",
             "        #category: ",
             "        #product: ",
+            "        #service: ",
             "      #selections:",
             "        #- name: ",
             "          #field: ",
@@ -3135,7 +3142,8 @@ threat:
             "      #meta:",
             "        #context:",
             "          #- ",
-            "        #os: ",
+            "        #os:",
+            "          #- ",
             "        #arch:",
             "          #- ",
             "        #score: ",
@@ -3782,6 +3790,7 @@ threat:
             "    #logsource:",
             "      #category: ",
             "      #product: ",
+            "      #service: ",
             "    #selections:",
             "      #- name: ",
             "        #field: ",
@@ -3798,7 +3807,8 @@ threat:
             "    #meta:",
             "      #context:",
             "        #- ",
-            "      #os: ",
+            "      #os:",
+            "        #- ",
             "      #arch:",
             "        #- ",
             "      #score: ",

@@ -14,9 +14,13 @@
 use std::path::Path;
 
 use opentide_workspace::fs::WriteFs;
+use opentide_workspace::state::inflight::Change;
 use opentide_workspace::state::shard::{ExternalId, StateError};
 use opentide_workspace::state::sysdig::SysdigBinding;
-use opentide_workspace::state::{record_created, record_deleted, record_sysdig};
+use opentide_workspace::state::{
+    inflight_created, inflight_deleted, inflight_sysdig, inflight_used, record_created,
+    record_deleted, record_sysdig,
+};
 
 use super::outcome::{Keeps, Plan, RemoteId, RuleOutcome, StateChange, settle};
 use crate::connector::{
@@ -38,6 +42,11 @@ pub struct StateTarget<'a> {
     pub platform: &'a str,
     /// The tenant's name.
     pub tenant: &'a str,
+    /// The pull or merge request this run deploys for, when its bindings go
+    /// to the inflight id record (deployment-state 1.23, "Where a binding is
+    /// recorded"): a create, an adoption and a delete write the record, never
+    /// the shard. `None`: the shard, as before.
+    pub change: Option<&'a Change>,
 }
 
 /// What applying a [`StateChange`] did.
@@ -72,6 +81,9 @@ pub struct Driven {
 /// forgotten. `None` when the change leaves the state as it is.
 #[must_use]
 pub fn apply_state(target: &StateTarget<'_>, change: &StateChange) -> Option<StateEffect> {
+    if let Some(pull) = target.change {
+        return apply_inflight(target, change, pull);
+    }
     match change {
         StateChange::None | StateChange::Keep => None,
         StateChange::Forget => Some(
@@ -110,6 +122,65 @@ pub fn apply_state(target: &StateTarget<'_>, change: &StateChange) -> Option<Sta
     }
 }
 
+/// [`apply_state`] for a pull or merge request run: the inflight id record
+/// binds the id the tenant gave (a create, an adoption), lists *pull* on a
+/// binding the run used, and forgets one it deleted. The shard is never
+/// written.
+fn apply_inflight(
+    target: &StateTarget<'_>,
+    change: &StateChange,
+    pull: &Change,
+) -> Option<StateEffect> {
+    match change {
+        StateChange::None => None,
+        StateChange::Keep => match inflight_used(
+            target.fs,
+            target.root,
+            target.uuid,
+            target.platform,
+            target.tenant,
+            pull,
+        ) {
+            Ok(_) => None,
+            Err(error) => Some(StateEffect::Refused(error)),
+        },
+        StateChange::Forget => Some(
+            match inflight_deleted(
+                target.fs,
+                target.root,
+                target.uuid,
+                target.platform,
+                target.tenant,
+            ) {
+                Ok(()) => StateEffect::Forgotten,
+                Err(error) => StateEffect::Refused(error),
+            },
+        ),
+        StateChange::Record(id) => {
+            let id = match id {
+                RemoteId::Text(text) => ExternalId::Text(text.clone()),
+                RemoteId::Int(number) => ExternalId::Int(*number),
+            };
+            Some(
+                match inflight_created(
+                    target.fs,
+                    target.root,
+                    target.uuid,
+                    target.platform,
+                    target.tenant,
+                    &id,
+                    pull,
+                ) {
+                    Ok(stored) => StateEffect::Recorded(stored),
+                    Err(error) => StateEffect::Refused(error),
+                },
+            )
+        }
+        StateChange::NoId => Some(StateEffect::NoId),
+        StateChange::NotANumber(id) => Some(StateEffect::NotANumber(id.clone())),
+    }
+}
+
 /// Applies *change* with the Sysdig *binding* the deploy left (#3448): a
 /// forget forgets; an id recorded, kept or left as it was is written as the
 /// binding, in the object form, so the policies a failed deploy joined or
@@ -126,13 +197,44 @@ pub fn apply_binding(
             apply_state(target, change)
         }
         StateChange::Record(_) | StateChange::Keep | StateChange::None => {
-            match record_sysdig(target.fs, target.root, target.uuid, target.tenant, binding) {
+            // A pull or merge request run that used the shard's binding
+            // leaves the record alone; only a new rule goes there.
+            if target.change.is_some()
+                && !matches!(change, StateChange::Record(_))
+                && shard_binds_sysdig(target)
+            {
+                return None;
+            }
+            let written = match target.change {
+                Some(pull) => inflight_sysdig(
+                    target.fs,
+                    target.root,
+                    target.uuid,
+                    target.tenant,
+                    binding,
+                    pull,
+                ),
+                None => record_sysdig(target.fs, target.root, target.uuid, target.tenant, binding),
+            };
+            match written {
                 Ok(stored) => matches!(change, StateChange::Record(_))
                     .then_some(StateEffect::Recorded(stored)),
                 Err(error) => Some(StateEffect::Refused(error)),
             }
         }
     }
+}
+
+/// Whether the rule's shard binds the target's tenant on Sysdig. A shard
+/// that cannot be read binds nothing here: the run refused the rule first.
+fn shard_binds_sysdig(target: &StateTarget<'_>) -> bool {
+    opentide_workspace::state::shard::Shard::load(target.fs, target.root, target.uuid).is_ok_and(
+        |shard| {
+            shard
+                .get(opentide_workspace::state::sysdig::PLATFORM, target.tenant)
+                .is_some()
+        },
+    )
 }
 
 /// The Sysdig binding *outcome* carries: a deploy's, or a failed one's
@@ -197,6 +299,9 @@ pub struct Prepared {
     pub platform: String,
     /// The tenant's name.
     pub tenant: String,
+    /// The pull or merge request whose inflight id record the rule's state
+    /// goes to ([`StateTarget::change`]); `None`: the shard.
+    pub change: Option<Change>,
 }
 
 /// What the host made of one rule before it is sent.
@@ -424,6 +529,7 @@ impl Prepared {
             uuid: &self.uuid,
             platform: &self.platform,
             tenant: &self.tenant,
+            change: self.change.as_ref(),
         }
     }
 }
@@ -457,6 +563,7 @@ mod tests {
             uuid: UUID,
             platform,
             tenant: "lab",
+            change: None,
         }
     }
 
@@ -688,6 +795,7 @@ mod tests {
                     uuid: UUID.to_owned(),
                     platform: "graylog".to_owned(),
                     tenant: "lab".to_owned(),
+                    change: None,
                 }))),
             }
         }
@@ -1054,5 +1162,58 @@ mod tests {
         let created = Ok(DeployOutcome::new(None, Operation::Create));
         let driven = drive(created, &plan(None), &target(dir.path(), "graylog"));
         assert!(matches!(driven.effect, Some(StateEffect::NoId)));
+    }
+
+    /// A pull request run's Sysdig binding: a new rule (`Record`) goes to the
+    /// record; one the run kept goes there only when the shard does not bind
+    /// the tenant, whose binding the run used and leaves alone.
+    #[test]
+    fn a_pull_requests_sysdig_binding_skips_a_tenant_the_shard_binds() {
+        use opentide_workspace::state::inflight::{DeploymentRecord, Forge};
+        use opentide_workspace::state::shard::Shard;
+        use opentide_workspace::state::sysdig::{Recorded, SysdigBinding};
+        let binding = |id: &str| SysdigBinding::new(id, Recorded::new("Rule", [101]));
+        let pull = Change {
+            forge: Forge::GitHub,
+            number: 41,
+            url: "https://github.com/o/r/pull/41".to_owned(),
+            version: Some(1),
+            recorded_at: "2026-12-21T10:15:00+00:00".to_owned(),
+            merged: false,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut target = target(dir.path(), "sysdig");
+        target.change = Some(&pull);
+        let recorded = |root: &Path| {
+            DeploymentRecord::load(&OsFs, root, UUID)
+                .unwrap()
+                .sysdig_binding("lab")
+        };
+        // No shard binding: a kept binding is written to the record.
+        assert!(apply_binding(&target, &StateChange::Keep, &binding("42")).is_none());
+        assert_eq!(recorded(dir.path()), Some(binding("42")));
+        // The shard binds the tenant: a kept binding is the shard's.
+        let mut shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+        shard.set_sysdig("lab", &binding("50")).unwrap();
+        shard.save(&OsFs).unwrap();
+        for kept in [StateChange::Keep, StateChange::None] {
+            assert!(apply_binding(&target, &kept, &binding("43")).is_none());
+            assert_eq!(recorded(dir.path()), Some(binding("42")));
+        }
+        // A new rule is recorded whatever the shard holds.
+        assert!(matches!(
+            apply_binding(&target, &StateChange::Record(RemoteId::Text("44".into())), &binding("44")),
+            Some(StateEffect::Recorded(id)) if id == "44"
+        ));
+        assert_eq!(recorded(dir.path()), Some(binding("44")));
+        // A run without a change writes the shard, as before.
+        target.change = None;
+        assert!(apply_binding(&target, &StateChange::Keep, &binding("51")).is_none());
+        assert_eq!(
+            Shard::load(&OsFs, dir.path(), UUID)
+                .unwrap()
+                .sysdig_binding("lab"),
+            Some(binding("51"))
+        );
     }
 }

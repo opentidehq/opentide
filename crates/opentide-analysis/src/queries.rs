@@ -871,13 +871,12 @@ impl HarfangLabAdvisories {
         let Some(entry) = yara.get("meta").and_then(|meta| meta.entry("context")) else {
             return none;
         };
-        let os = yara
-            .get("meta")
-            .and_then(|meta| meta.get("os"))
-            .and_then(|os| os.as_str());
+        let os = opentide_schema::objects::platform::harfanglab::yara::os_names(
+            yara.get("meta").and_then(|meta| meta.get("os")),
+        );
         let found = opentide_schema::objects::platform::harfanglab::yara::decomposed_advisory(
             entry.value,
-            os,
+            &os,
         )
         .map(|(code, message)| {
             (
@@ -1837,6 +1836,7 @@ mod tests {
             ])
             .chain(graylog::ADVISORY_CODES)
             .chain(harfanglab::yara::ADVISORY_CODES)
+            .chain(harfanglab::ADVISORY_CODES)
             .chain(bitdefender::advisories::ADVISORY_CODES)
             .chain(exabeam::ADVISORY_CODES)
             .chain(google_secops::advisories::ADVISORY_CODES)

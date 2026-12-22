@@ -4739,8 +4739,8 @@
         },
         "logsource": {
           "$ref": "#/$defs/HarfangLabSigmaLogSource",
-          "description": "Sigma logsource: category and product.",
-          "markdownDescription": "Sigma logsource: `category` and `product`."
+          "description": "Sigma logsource: product, and category, service, or both.",
+          "markdownDescription": "Sigma logsource: `product`, and `category`, `service`, or both."
         },
         "selections": {
           "description": "Named selections.",
@@ -4761,18 +4761,28 @@
       "additionalProperties": false,
       "properties": {
         "category": {
-          "description": "Sigma logsource category (process_creation).",
-          "markdownDescription": "Sigma logsource category (`process_creation`).",
-          "type": "string"
+          "description": "Sigma logsource category (process_creation). Required unless service is set.",
+          "markdownDescription": "Sigma logsource category (`process_creation`). Required unless `service` is set.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "product": {
           "description": "Sigma logsource product (windows).",
           "markdownDescription": "Sigma logsource product (`windows`).",
           "type": "string"
+        },
+        "service": {
+          "description": "Sigma logsource service: a Windows event log channel (security, system). Not empty.",
+          "markdownDescription": "Sigma logsource service: a Windows event log channel (`security`, `system`). Not empty.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "category",
         "product"
       ],
       "type": "object"
@@ -4803,7 +4813,8 @@
         },
         "value": {
           "$ref": "#/$defs/SelectionValue",
-          "description": "Match value. A list is a Sigma list."
+          "description": "Match value: a string, a number, a boolean, null, or a Sigma list of strings, numbers and null. An unquoted number is sent as a number (3.10 as 3.1): quote a number whose spelling matters.",
+          "markdownDescription": "Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers\nand `null`. An unquoted number is sent as a number (`3.10` as `3.1`): quote a number\nwhose spelling matters."
         }
       },
       "required": [
@@ -4858,8 +4869,8 @@
           ]
         },
         "strings": {
-          "description": "Decomposed form: YARA string section body, one definition per line, without the strings: header. Required without signature.",
-          "markdownDescription": "Decomposed form: YARA string section body, one definition per line, without the\n`strings:` header. Required without `signature`.",
+          "description": "Decomposed form: YARA string section body, one definition per line, without the strings: header. Optional: without it, the rule has no strings: section.",
+          "markdownDescription": "Decomposed form: YARA string section body, one definition per line, without the\n`strings:` header. Optional: without it, the rule has no `strings:` section.",
           "type": [
             "string",
             "null"
@@ -4889,25 +4900,29 @@
           ]
         },
         "context": {
-          "description": "Scan contexts. The value file is rewritten from os: Windows → file.pe, MacOS → file.macho, Linux → file.elf. Other context values are kept.",
+          "description": "Scan contexts. The value file is rewritten from os, each OS in the order written: Windows → file.pe, MacOS → file.macho, Linux → file.elf, so os: [Windows, Linux] writes file.pe,file.elf. Other context values are kept in place.",
           "items": {
             "type": "string"
           },
-          "markdownDescription": "Scan contexts. The value `file` is rewritten from `os`: `Windows` → `file.pe`, `MacOS` →\n`file.macho`, `Linux` → `file.elf`. Other context values are kept.",
+          "markdownDescription": "Scan contexts. The value `file` is rewritten from `os`, each OS in the order written:\n`Windows` → `file.pe`, `MacOS` → `file.macho`, `Linux` → `file.elf`, so `os: [Windows,\nLinux]` writes `file.pe,file.elf`. Other context values are kept in place.",
           "type": "array"
         },
         "os": {
-          "description": "Windows, MacOS, or Linux. Also written to meta os.",
-          "markdownDescription": "`Windows`, `MacOS`, or `Linux`. Also written to meta `os`.",
-          "type": "string"
+          "$ref": "#/$defs/HarfangLabYaraOs",
+          "description": "Windows, MacOS, or Linux, or a non-empty list of them without duplicates. Written to meta os, a list joined with commas (os = \"Windows,Linux\").",
+          "markdownDescription": "`Windows`, `MacOS`, or `Linux`, or a non-empty list of them without duplicates. Written to\nmeta `os`, a list joined with commas (`os = \"Windows,Linux\"`)."
         },
         "score": {
-          "description": "Informational, Low, Medium, High, or Critical. A known value overrides the score taken from response.alert_severity. An unknown value falls back to that severity, then to 50.",
-          "markdownDescription": "`Informational`, `Low`, `Medium`, `High`, or `Critical`. A known value overrides the score\ntaken from `response.alert_severity`. An unknown value falls back to that severity, then to\n50.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HarfangLabYaraScore"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Informational, Low, Medium, High, or Critical, or a number from 0 to 100. A number is written as the meta score; a known word overrides the score taken from response.alert_severity. An unknown word falls back to that severity, then to 50.",
+          "markdownDescription": "`Informational`, `Low`, `Medium`, `High`, or `Critical`, or a number from 0 to 100. A\nnumber is written as the meta `score`; a known word overrides the score taken from\n`response.alert_severity`. An unknown word falls back to that severity, then to 50."
         }
       },
       "required": [
@@ -4915,6 +4930,34 @@
         "os"
       ],
       "type": "object"
+    },
+    "HarfangLabYaraOs": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "The systems a decomposed YARA rule is for: one, or a list of them (HarfangLabYaraOs, harfanglab-1.0 1.14, #4222).",
+      "markdownDescription": "The systems a decomposed YARA rule is for: one, or a list of them (`HarfangLabYaraOs`,\nharfanglab-1.0 1.14, #4222)."
+    },
+    "HarfangLabYaraScore": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "format": "int64",
+          "type": "integer"
+        }
+      ],
+      "description": "A decomposed YARA rule's score: a severity word, or a number from 0 to 100 (HarfangLabYaraScore, harfanglab-1.0 1.14, #4222).",
+      "markdownDescription": "A decomposed YARA rule's score: a severity word, or a number from 0 to 100\n(`HarfangLabYaraScore`, harfanglab-1.0 1.14, #4222)."
     },
     "IntegrationChoice": {
       "anyOf": [
@@ -5610,6 +5653,23 @@
       "description": "A savedsearches.conf value in a Splunk block's advanced table: str | int | float | bool, or null. Splunk stores every value as text, so a list or a table has no meaning there.",
       "markdownDescription": "A `savedsearches.conf` value in a Splunk block's `advanced` table:\n`str | int | float | bool`, or `null`. Splunk stores every value as text,\nso a list or a table has no meaning there."
     },
+    "SelectionItem": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "format": "int64",
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "SelectionValue": {
       "anyOf": [
         {
@@ -5617,7 +5677,7 @@
         },
         {
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/SelectionItem"
           },
           "type": "array"
         },
@@ -5630,10 +5690,13 @@
         },
         {
           "type": "number"
+        },
+        {
+          "type": "null"
         }
       ],
-      "description": "A selection's match value: str | list[str] | bool | int | float.",
-      "markdownDescription": "A selection's match value: `str | list[str] | bool | int | float`."
+      "description": "A selection's match value: str | list[str | int | float | null] | bool | int | float | null.",
+      "markdownDescription": "A selection's match value: `str | list[str | int | float | null] | bool | int | float | null`."
     },
     "SentinelAlert": {
       "additionalProperties": false,

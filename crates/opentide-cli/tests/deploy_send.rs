@@ -453,6 +453,10 @@ fn carbon_black_updates_the_report_with_the_documented_requests() {
     assert_eq!(sent.result.status, Status::Completed);
 }
 
+/// A HarfangLab write's answer that says it stored the rule: its `status` list's first entry
+/// is `true` (#4193). An answer without one is a refusal, not a deploy.
+const HARFANGLAB_STORED: &str = r#"{"status": [{"status": true}]}"#;
+
 #[test]
 fn harfanglab_deletes_a_yara_file_with_the_documented_requests() {
     let ws = workspace(
@@ -471,7 +475,7 @@ fn harfanglab_deletes_a_yara_file_with_the_documented_requests() {
             ),
         )],
     );
-    let (proxy, env, _ca) = replay("harfanglab/deploy", &[11], "HARFANGLAB_API_TOKEN");
+    let (proxy, env, _ca) = replay("harfanglab/deploy", &[13], "HARFANGLAB_API_TOKEN");
     let (sent, _) = deploy(
         ws.path(),
         "harfanglab",
@@ -482,6 +486,129 @@ fn harfanglab_deletes_a_yara_file_with_the_documented_requests() {
     assert_eq!(proxy.verify(), Vec::new());
     assert_eq!(rows(&sent), [("deployed".to_owned(), None)]);
     assert_eq!(sent.result.exit, ExitCode::Success);
+}
+
+/// #4224: deploys one HarfangLab YARA rule to a stub tenant whose `SigmaRule/{uuid}/` answers
+/// `status` with `body`, through the command line with `json` or not: the YARA PUT is sent once
+/// and the Sigma rule read once, never retried, and the run exits 0. Its stdout and stderr.
+fn harfanglab_beside_a_sigma_rule(status: u16, body: &str, json: bool) -> (String, String) {
+    harfanglab_beside_a_sigma_rule_with(status, body, if json { &["--json"] } else { &[] })
+}
+
+/// [`harfanglab_beside_a_sigma_rule`] with the global flags `flags`.
+fn harfanglab_beside_a_sigma_rule_with(
+    status: u16,
+    body: &str,
+    flags: &[&str],
+) -> (String, String) {
+    use wiremock::matchers::{method, path};
+    const UUID: &str = "00000000-0000-4000-8003-0000000000c1";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("PUT"))
+            .and(path(format!(
+                "/api/data/threat_intelligence/YaraFile/{UUID}/"
+            )))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(HARFANGLAB_STORED))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path(format!(
+                "/api/data/threat_intelligence/SigmaRule/{UUID}/"
+            )))
+            .respond_with(wiremock::ResponseTemplate::new(status).set_body_string(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+    let yara = "  harfanglab:\n    status: STAGING\n    yara:\n      meta:\n        context: [file]\n        \
+                os: Windows\n      strings: '$a = \"loader\"'\n      condition: $a\n";
+    let ws = workspace(
+        "harfanglab",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsource_id = \"src-0001\"\n",
+            server.uri()
+        ),
+        &[("a.yaml", rule("Loader", UUID, "A.", yara))],
+    );
+    let mut argv = flags.to_vec();
+    argv.extend([
+        "deploy",
+        "--platform",
+        "harfanglab",
+        "--strategy",
+        "PREVIEW",
+        "--all",
+    ]);
+    let (code, out, err) = cli(
+        ws.path(),
+        &argv,
+        &[("HARFANGLAB_API_TOKEN", "token".to_owned())],
+    );
+    rt.block_on(server.verify());
+    assert_eq!(code, 0, "{out}{err}");
+    (out, err)
+}
+
+const HARFANGLAB_HELD: &str =
+    r#"{"id": "00000000-0000-4000-8003-0000000000c1", "source_id": "src-0001"}"#;
+
+/// #4224: a YARA rule whose uuid the tenant's own Sigma source still holds deploys, and the run
+/// shows the warning `harfanglab_rule_leftover` with the rule; `--json` says the run warned.
+#[test]
+fn harfanglab_shows_the_sigma_rule_a_yara_rule_left() {
+    let (_, err) = harfanglab_beside_a_sigma_rule(200, HARFANGLAB_HELD, false);
+    let line = err
+        .lines()
+        .find(|line| line.contains("harfanglab_rule_leftover"))
+        .unwrap_or_else(|| panic!("no leftover warning in {err}"));
+    assert!(
+        line.contains("warning")
+            && line.contains("00000000-0000-4000-8003-0000000000c1")
+            && line.contains("still holds the Sigma rule"),
+        "{line}"
+    );
+    let (out, err) = harfanglab_beside_a_sigma_rule(200, HARFANGLAB_HELD, true);
+    let json: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|_| panic!("{out}"));
+    assert!(
+        json["warnings"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!(
+                "Some rules reported deployment warnings"
+            )),
+        "{out}"
+    );
+    assert!(err.contains("harfanglab_rule_leftover"), "{err}");
+}
+
+/// #4224: another source's Sigma rule is logged at information level (`--debug`) and warns
+/// nothing; a tenant that answers 503 is read once, never retried, and the rule still deploys.
+#[test]
+fn harfanglab_logs_another_sources_sigma_rule_and_reads_once() {
+    // The warning's code, or the event's title as the log writes it.
+    let leftover = |err: &str| {
+        err.lines()
+            .find(|line| {
+                line.contains("harfanglab_rule_leftover") || line.contains("rule leftover")
+            })
+            .map(str::to_owned)
+    };
+    let foreign = HARFANGLAB_HELD.replace("src-0001", "src-other");
+    let (_, err) = harfanglab_beside_a_sigma_rule(200, &foreign, false);
+    assert_eq!(leftover(&err), None, "{err}");
+    let (_, err) = harfanglab_beside_a_sigma_rule_with(200, &foreign, &["--debug"]);
+    let line = leftover(&err).unwrap_or_else(|| panic!("no leftover event in {err}"));
+    assert!(
+        line.contains(" info: ")
+            && line.contains("sigma_rule: 00000000-0000-4000-8003-0000000000c1"),
+        "{line}"
+    );
+    let (_, err) = harfanglab_beside_a_sigma_rule_with(503, "busy", &["--debug"]);
+    assert_eq!(leftover(&err), None, "{err}");
 }
 
 /// A HarfangLab tenant that still sets the removed `type` fails before
@@ -553,7 +680,9 @@ fn harfanglab_deploys_sigma_and_yara_to_one_tenant() {
         ] {
             wiremock::Mock::given(method(verb))
                 .and(path(at))
-                .respond_with(wiremock::ResponseTemplate::new(status).set_body_string("{}"))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(status).set_body_string(HARFANGLAB_STORED),
+                )
                 .expect(1)
                 .mount(&server)
                 .await;
@@ -621,7 +750,7 @@ fn harfanglab_refuses_two_yara_rules_of_one_name_and_deploys_the_rest() {
     rt.block_on(
         wiremock::Mock::given(method("POST"))
             .and(path("/api/data/threat_intelligence/YaraFile/"))
-            .respond_with(wiremock::ResponseTemplate::new(201).set_body_string("{}"))
+            .respond_with(wiremock::ResponseTemplate::new(201).set_body_string(HARFANGLAB_STORED))
             .expect(1)
             .mount(&server),
     );
@@ -4177,6 +4306,10 @@ fn bitdefender_records_created_rules_and_fails_one_whose_name_is_taken() {
             "createCustomRule" => {
                 serde_json::json!({"jsonrpc": "2.0", "id": id, "result": ids.lock().unwrap().pop()})
             }
+            // No rule carries a marker: each rule without an id is created.
+            "getCustomRulesList" => serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "result": {"items": [], "pagesCount": 1}
+            }),
             _ => serde_json::json!({
                 "jsonrpc": "2.0", "id": id, "error": {"code": -32002, "message": "Resource not found"}
             }),
@@ -4245,15 +4378,17 @@ fn bitdefender_records_created_rules_and_fails_one_whose_name_is_taken() {
     assert!(recorded.contains("aaaaaaaaaaaaaaaaaaaaaaaa"), "{recorded}");
     assert!(recorded.contains("bbbbbbbbbbbbbbbbbbbbbbbb"), "{recorded}");
     assert!(!recorded.contains("cccccccccccccccccccccccc"), "{recorded}");
-    // The lost rule's `bitdefender_rule_recreated` warning.
+    // The lost rule, found by no marker, is created again with the
+    // `bitdefender_rule_recreated` warning (bitdefender-1.0, Errors).
     assert_eq!(
         sent.result.warnings,
         ["Some rules reported deployment warnings"]
     );
 }
 
-/// Bitdefender through the command line: a disabled rule the tenant lost is
-/// forgotten (a warning); a tenant that refuses the key fails at its first
+/// Bitdefender through the command line: a disabled rule the tenant lost,
+/// with no rule carrying its marker, is skipped and forgotten (with
+/// `bitdefender_rule_missing`); a tenant that refuses the key fails at its first
 /// rule and no other request is sent to it.
 #[test]
 fn bitdefender_forgets_a_lost_rule_to_disable_and_stops_a_tenant_refusing_the_key() {
@@ -4266,6 +4401,18 @@ fn bitdefender_forgets_a_lost_rule_to_disable_and_stops_a_tenant_refusing_the_ke
             .and(body_partial_json(serde_json::json!({"method": "updateCustomRule"})))
             .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(
                 r#"{"jsonrpc": "2.0", "id": "1", "error": {"code": -32002, "message": "Resource not found"}}"#,
+            ))
+            .mount(&server),
+    );
+    // No other rule carries the lost rule's marker.
+    rt.block_on(
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v1.0/jsonrpc/incidents"))
+            .and(body_partial_json(
+                serde_json::json!({"method": "getCustomRulesList"}),
+            ))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(
+                r#"{"jsonrpc": "2.0", "id": "1", "result": {"items": [], "pagesCount": 1}}"#,
             ))
             .mount(&server),
     );
@@ -4287,12 +4434,15 @@ fn bitdefender_forgets_a_lost_rule_to_disable_and_stops_a_tenant_refusing_the_ke
         &opentide_connectors::builtin(),
         0,
     );
-    assert_eq!(rows(&sent)[0].0, "deployed", "{:?}", rows(&sent));
+    // Nothing to disable (the seam's `external_id_missing`): skipped, and
+    // the stale binding forgotten.
+    assert_eq!(rows(&sent)[0].0, "skipped", "{:?}", rows(&sent));
     assert!(
         !ws.path()
             .join(format!(".opentide/states/deployment/{lost}.json"))
             .exists()
     );
+    // `bitdefender_rule_missing`, then the seam's `external_id_missing`.
     assert_eq!(
         sent.result.warnings,
         ["Some rules reported deployment warnings"]
@@ -4885,6 +5035,172 @@ fn bitdefender_counts_the_yara_rules_deployment_state_records() {
         ),
         "{rows:?}"
     );
+}
+
+/// A PREVIEW run in a pull request's CI keeps no state, so a rule with no
+/// recorded id is looked up by its marker tag (`opentide:<uuid>`) instead of
+/// refused as `deployment_state_unpersisted` (#4228): the rule a former run
+/// staged is adopted (updated by its id, `adopted: true`), another created.
+#[test]
+fn a_pull_request_preview_adopts_bitdefender_rules_by_marker() {
+    use wiremock::{Request, ResponseTemplate};
+    const STAGED: &str = "00000000-0000-4000-8095-000000000001";
+    const FRESH: &str = "00000000-0000-4000-8095-000000000002";
+    const HELD_ID: &str = "6372b7a3897aaa77ee021650";
+    const NEW_ID: &str = "6372b7a3897aaa77ee021651";
+    let calls: Arc<Mutex<Vec<(String, Json)>>> = Arc::default();
+    let seen = Arc::clone(&calls);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/api/v1.0/jsonrpc/incidents"))
+            .respond_with(move |request: &Request| {
+                let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                let method = body["method"].as_str().unwrap().to_owned();
+                let result = match method.as_str() {
+                    "getCustomRulesList" => serde_json::json!({
+                        "items": [
+                            {"id": HELD_ID, "name": "Staged", "tags": [format!("opentide:{STAGED}")]},
+                            {"id": "6372b7a3897aaa77ee021652", "name": "Hand-made", "tags": []},
+                        ],
+                        "pagesCount": 1,
+                    }),
+                    "updateCustomRule" => serde_json::json!(true),
+                    "createCustomRule" => serde_json::json!(NEW_ID),
+                    other => panic!("unexpected {other}"),
+                };
+                seen.lock()
+                    .unwrap()
+                    .push((method, Json::from(body["params"]["ruleId"].as_str().unwrap_or(""))));
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"jsonrpc": "2.0", "id": body["id"], "result": result}))
+            })
+            .mount(&server),
+    );
+    let block = bitdefender_block(false);
+    let ws = workspace(
+        "bitdefender",
+        "lab",
+        &format!(
+            "ssl = false\nurl = \"{}/api\"\napi_key = \"$GRAVITYZONE_API_KEY\"\n",
+            server.uri()
+        ),
+        &[
+            ("a.yaml", rule("Staged rule", STAGED, "Staged.", &block)),
+            ("b.yaml", rule("Fresh rule", FRESH, "Fresh.", &block)),
+        ],
+    );
+    let env = Env::from_pairs([
+        ("GITHUB_ACTIONS", "true"),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+        ("GRAVITYZONE_API_KEY", "key"),
+        ("NO_PROXY", "*"),
+    ]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("bitdefender".into()),
+        ..Args::default()
+    };
+    let (sent, text) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    assert_eq!(
+        rows(&sent),
+        vec![("deployed".to_owned(), None); 2],
+        "{text}"
+    );
+    assert!(!text.contains("deployment_state_unpersisted"), "{text}");
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let adopted: Vec<Option<&Json>> = results.iter().map(|row| row.get("adopted")).collect();
+    assert_eq!(adopted, [Some(&Json::Bool(true)), None], "{results:?}");
+    // One listing for the tenant, then the staged rule updated by its id and
+    // the other created.
+    assert_eq!(
+        calls.lock().unwrap().clone(),
+        [
+            ("getCustomRulesList".to_owned(), Json::from("")),
+            ("updateCustomRule".to_owned(), Json::from(HELD_ID)),
+            ("createCustomRule".to_owned(), Json::from("")),
+        ]
+    );
+}
+
+/// In a pull request's CI, a YARA rule with no recorded id is adopted or
+/// created: either way the tenant holds it, so it counts against
+/// GravityZone's 50 as a create does (#4228).
+#[test]
+fn a_pull_request_preview_counts_yara_adoptions_against_the_limit() {
+    let block = bitdefender_block(true);
+    let files: Vec<(String, String)> = (0..51)
+        .map(|i| {
+            let uuid = format!("00000000-0000-4000-8094-{i:012}");
+            (
+                format!("r{i}.yaml"),
+                rule("YARA rule", &uuid, "A YARA rule.", &block),
+            )
+        })
+        .collect();
+    let refs: Vec<(&str, String)> = files.iter().map(|(f, t)| (f.as_str(), t.clone())).collect();
+    let ws = workspace("bitdefender", "lab", BITDEFENDER_SETUP, &refs);
+    let env = Env::from_pairs([
+        ("GITHUB_ACTIONS", "true"),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+    ]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("bitdefender".into()),
+        ..Args::default()
+    };
+    let (sent, text) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    for (status, message) in rows_for(&sent, 51) {
+        assert_eq!(status, "failed", "{text}");
+        let message = message.unwrap();
+        assert!(
+            message.starts_with(
+                "the deploy would leave 51 YARA rules on tenant \"lab\" (0 recorded in \
+                 deployment state, 51 to create)"
+            ),
+            "{message}"
+        );
+    }
+}
+
+/// A YARA rule under DISABLEMENT with no recorded id never creates (a disable
+/// that finds no marked rule has nothing to disable), so it does not count
+/// against GravityZone's 50: past the limit, it is still sent (#4228).
+#[test]
+fn yara_disables_with_no_recorded_id_are_left_out_of_the_limit() {
+    let block = bitdefender_block(true).replace("status: STAGING", "status: DISABLED");
+    let files: Vec<(String, String)> = (0..51)
+        .map(|i| {
+            let uuid = format!("00000000-0000-4000-8095-{i:012}");
+            (
+                format!("r{i}.yaml"),
+                rule("YARA rule", &uuid, "A YARA rule.", &block),
+            )
+        })
+        .collect();
+    let refs: Vec<(&str, String)> = files.iter().map(|(f, t)| (f.as_str(), t.clone())).collect();
+    let ws = workspace("bitdefender", "lab", BITDEFENDER_SETUP, &refs);
+    let env = Env::from_pairs([("GITHUB_ACTIONS", "true")]);
+    let (sent, text) = deploy(
+        ws.path(),
+        "bitdefender",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let rows = rows_for(&sent, 51);
+    for (_, message) in &rows {
+        let message = message.as_deref().unwrap_or_default();
+        assert!(
+            !message.contains("YARA rules on tenant"),
+            "{message}\n{text}"
+        );
+    }
 }
 
 /// A Graylog rule block of `status` whose query is `query`.
@@ -5825,6 +6141,14 @@ fn mount_secops_create(
             ))
             .mount(server)
             .await;
+        // A rule with no recorded id is looked up by its marker first
+        // (#4228): the instance holds no rule.
+        wiremock::Mock::given(method("GET"))
+            .and(path(rules))
+            .respond_with(ok(serde_json::json!({})))
+            .expect(1)
+            .mount(server)
+            .await;
         wiremock::Mock::given(method("POST"))
             .and(path(verify))
             .respond_with(ok(serde_json::json!({
@@ -5849,6 +6173,157 @@ fn mount_secops_create(
             .mount(server)
             .await;
     });
+}
+
+/// A Google SecOps instance at *server* whose listing holds the rule *held*,
+/// marked with *staged*, and a rule without a marker; it creates *new*.
+/// Each call but the token's is kept in *calls* as `METHOD path`.
+fn mount_secops_adopting(
+    rt: &tokio::runtime::Runtime,
+    server: &wiremock::MockServer,
+    calls: &Arc<Mutex<Vec<String>>>,
+    staged: &'static str,
+    held_id: &'static str,
+    new_id: &'static str,
+) {
+    use wiremock::{Request, ResponseTemplate};
+    let seen = Arc::clone(calls);
+    let name = |id: &str| format!("{}/rules/{id}", &SECOPS_INSTANCE[4..]);
+    let marked = |uuid: &str| {
+        format!(
+            "rule staged {{\n  meta:\n    opentide_uuid = \"{uuid}\"\n  condition:\n    $e\n}}\n"
+        )
+    };
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(move |request: &Request| {
+                let call = format!("{} {}", request.method, request.url.path());
+                let rules = format!("{SECOPS_INSTANCE}/rules");
+                let held = format!("{rules}/{held_id}");
+                let path = request.url.path();
+                let body = match (request.method.as_str(), path) {
+                    ("POST", "/token") => {
+                        serde_json::json!({"access_token": "t", "expires_in": 3600})
+                    }
+                    ("GET", p) if p == rules => serde_json::json!({"rules": [
+                        {"name": name(held_id), "text": marked(staged)},
+                        {"name": name("ru_00000000-0000-4000-8096-0000000000a3"),
+                         "text": "rule hand_made {\n  condition:\n    $e\n}\n"},
+                    ]}),
+                    ("GET", p) if p == held => {
+                        serde_json::json!({"name": name(held_id), "text": marked(staged), "etag": "e"})
+                    }
+                    ("GET", p) if p.ends_with("/deployment") => serde_json::json!({}),
+                    ("POST", p) if p.ends_with(":verifyRuleText") => serde_json::json!({
+                        "success": true,
+                        "allowedRunFrequencies": ["LIVE", "HOURLY", "DAILY"]
+                    }),
+                    ("POST", p) if p == rules => serde_json::json!({"name": name(new_id)}),
+                    ("PATCH", _) => serde_json::json!({}),
+                    _ => panic!("unexpected {call}"),
+                };
+                if path != "/token" {
+                    seen.lock().unwrap().push(call);
+                }
+                ResponseTemplate::new(200).set_body_json(body)
+            })
+            .mount(server),
+    );
+}
+
+/// A PREVIEW run in a pull request's CI keeps no state, so a rule with no
+/// recorded id is looked up by its marker (`opentide_uuid` in its `meta:`)
+/// instead of refused as `deployment_state_unpersisted` (#4228): the rule a
+/// former run staged is adopted (updated by its id, `adopted: true`), another
+/// created.
+#[test]
+fn a_pull_request_preview_adopts_google_secops_rules_by_marker() {
+    const STAGED: &str = "00000000-0000-4000-8096-000000000001";
+    const FRESH: &str = "00000000-0000-4000-8096-000000000002";
+    const HELD: &str = "ru_00000000-0000-4000-8096-0000000000a1";
+    const NEW: &str = "ru_00000000-0000-4000-8096-0000000000a2";
+    let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    mount_secops_adopting(&rt, &server, &calls, STAGED, HELD, NEW);
+    let fixture = std::fs::read_to_string(
+        repo().join("tests/fixtures/google_secops/rule-google-secops-process-1.0.yaml"),
+    )
+    .unwrap();
+    let fixture_uuid = "00000000-0000-4000-8003-000000000061";
+    let uri = server.uri();
+    let setup = format!(
+        "ssl = false\nproject = \"p\"\nlocation = \"eu\"\ninstance = \"i\"\nendpoint = \"{uri}\"\n"
+    );
+    let ws = workspace(
+        "google_secops",
+        "lab",
+        &setup,
+        &[
+            ("a.yaml", fixture.replace(fixture_uuid, STAGED)),
+            ("b.yaml", fixture.replace(fixture_uuid, FRESH)),
+        ],
+    );
+    let adc = ws.path().join("adc.json");
+    std::fs::write(
+        &adc,
+        format!(
+            r#"{{"type": "authorized_user", "client_id": "c", "client_secret": "s",
+                "refresh_token": "r", "token_uri": "{uri}/token"}}"#
+        ),
+    )
+    .unwrap();
+    let env = Env::from_pairs([
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+        (
+            "GOOGLE_APPLICATION_CREDENTIALS".to_owned(),
+            adc.display().to_string(),
+        ),
+    ]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("google_secops".into()),
+        ..Args::default()
+    };
+    let registry = opentide_connectors::builtin_with(
+        &opentide_connectors::Environment::from_pairs(env.iter()),
+    );
+    let (sent, text) = deploy_with(ws.path(), &args, &env, &registry, 0);
+    assert_eq!(
+        rows(&sent),
+        vec![("deployed".to_owned(), None); 2],
+        "{text}"
+    );
+    assert!(!text.contains("deployment_state_unpersisted"), "{text}");
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let adopted: Vec<Option<&Json>> = results.iter().map(|row| row.get("adopted")).collect();
+    assert_eq!(adopted, [Some(&Json::Bool(true)), None], "{results:?}");
+    let calls = calls.lock().unwrap().clone();
+    let rules = format!("{SECOPS_INSTANCE}/rules");
+    // One listing for the tenant, first; the staged rule is read and written
+    // by its id, the other created; nothing else is created.
+    assert_eq!(calls[0], format!("GET {rules}"), "{calls:?}");
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| **call == format!("GET {rules}"))
+            .count(),
+        1,
+        "{calls:?}"
+    );
+    assert!(calls.contains(&format!("GET {rules}/{HELD}")), "{calls:?}");
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| **call == format!("POST {rules}"))
+            .count(),
+        1,
+        "{calls:?}"
+    );
 }
 
 /// What a Google SecOps deploy sends is, byte for byte, what the dry run
@@ -5948,10 +6423,29 @@ fn a_bitdefender_deploy_sends_the_body_its_dry_run_shows() {
     rt.block_on(
         wiremock::Mock::given(method("POST"))
             .and(path(RPC))
+            .and(wiremock::matchers::body_partial_json(
+                serde_json::json!({"method": "createCustomRule"}),
+            ))
             .respond_with(|request: &wiremock::Request| {
                 let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
                 wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
                     "jsonrpc": "2.0", "id": body["id"], "result": "aaaaaaaaaaaaaaaaaaaaaaaa"
+                }))
+            })
+            .expect(1)
+            .mount(&server),
+    );
+    // The lookup by marker before the create: no rule carries it.
+    rt.block_on(
+        wiremock::Mock::given(method("POST"))
+            .and(path(RPC))
+            .and(wiremock::matchers::body_partial_json(
+                serde_json::json!({"method": "getCustomRulesList"}),
+            ))
+            .respond_with(|request: &wiremock::Request| {
+                let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "jsonrpc": "2.0", "id": body["id"], "result": {"items": [], "pagesCount": 1}
                 }))
             })
             .expect(1)
@@ -5988,7 +6482,10 @@ fn a_bitdefender_deploy_sends_the_body_its_dry_run_shows() {
     );
     rt.block_on(server.verify());
     assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
-    let posted = bodies_on(&rt, &server, &wiremock::http::Method::POST, RPC);
+    let posted: Vec<String> = bodies_on(&rt, &server, &wiremock::http::Method::POST, RPC)
+        .into_iter()
+        .filter(|body| body.contains("\"createCustomRule\""))
+        .collect();
     assert_eq!(posted.len(), 1, "{err}");
     let Json::Object(mut members) = Json::parse(&posted[0]).unwrap() else {
         panic!("not an object: {}", posted[0]);
@@ -9148,7 +9645,7 @@ fn a_harfanglab_dry_run_shows_the_requests_the_tenant_receives() {
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(
         wiremock::Mock::given(any())
-            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("{}"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(HARFANGLAB_STORED))
             .mount(&server),
     );
     let sigma = |status: &str| {
@@ -10510,7 +11007,7 @@ fn harfanglab_source(
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(
         wiremock::Mock::given(any())
-            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("{}"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(HARFANGLAB_STORED))
             .mount(&server),
     );
     let block = "  harfanglab:\n    status: STAGING\n    sigma:\n      logsource:\n        \
@@ -11833,4 +12330,397 @@ fn sysdig_policy_holding(
             .mount(server)
             .await;
     });
+}
+
+/// A pull request run's CI: GitHub Actions on pull request 41, its event
+/// file in *dir*, and *secrets*.
+fn pull_request_env(dir: &Path, secrets: &[(&str, &str)]) -> Env {
+    let event = dir.join("event.json");
+    std::fs::write(
+        &event,
+        "{\"pull_request\": {\"number\": 41, \"html_url\": \"https://github.com/o/r/pull/41\"}}",
+    )
+    .unwrap();
+    Env::from_pairs(
+        secrets
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .chain([
+                ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+                ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+                (
+                    "GITHUB_EVENT_PATH".to_owned(),
+                    event.to_str().unwrap().to_owned(),
+                ),
+            ]),
+    )
+}
+
+/// [`sysdig_bound`], but the binding is in the rule's inflight id record, as
+/// an earlier run of pull request 41 wrote it, and the shard holds none.
+fn sysdig_record_bound(
+    server: &wiremock::MockServer,
+    uuid: &str,
+    binding: &str,
+) -> tempfile::TempDir {
+    let ws = sysdig_bound(server, uuid, Some("STAGING"), binding);
+    std::fs::remove_file(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{uuid}.json")),
+    )
+    .unwrap();
+    write_record(ws.path(), uuid, "sysdig", "lab", binding);
+    ws
+}
+
+/// The Sysdig token of a stand-in tenant.
+const SYSDIG_TOKEN: &[(&str, &str)] = &[("SYSDIG_SECURE_API_TOKEN", "token")];
+
+/// Writes *uuid*'s inflight id record: *binding* (JSON) on *tenant* of
+/// *platform*, as pull request 41 recorded it.
+fn write_record(ws: &Path, uuid: &str, platform: &str, tenant: &str, binding: &str) {
+    let records = ws.join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::write(
+        records.join(format!("{uuid}.json")),
+        format!(
+            "{{\"changes\": {{\"{platform}\": {{\"{tenant}\": [{{\"number\": 41, \"platform\": \
+             \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+             \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
+             \"{uuid}\", \"platforms\": {{\"{platform}\": {{\"{tenant}\": {binding}}}}}, \"schema\": \
+             \"inflight.deployment::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// The rule's inflight id record, as written.
+fn record_of(ws: &Path, uuid: &str) -> String {
+    std::fs::read_to_string(ws.join(format!(".opentide/inflight/deployment/{uuid}.json")))
+        .unwrap_or_default()
+}
+
+/// A pull request rerun goes by the binding its record holds, whole: the
+/// policies it recorded, so a rule moved from 101 to 102 leaves 101, and the
+/// record, not the shard, records 102.
+#[test]
+fn sysdig_a_pull_request_rerun_leaves_the_policy_its_record_records() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Recorded rule", &[(101, &["Recorded rule"]), (102, &[])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000311";
+    let ws = sysdig_record_bound(
+        &server,
+        uuid,
+        r#"{"id": "42", "name": "Recorded rule", "policies": [101]}"#,
+    );
+    let events = tempfile::tempdir().unwrap();
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &pull_request_env(events.path(), SYSDIG_TOKEN),
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.holding("Recorded rule"), ["102"]);
+    assert_eq!(stand.rules(), ["42"]);
+    let record = record_of(ws.path(), uuid);
+    assert!(record.contains("\"id\": \"42\""), "{record}");
+    assert!(!record.contains("101"), "{record}");
+    assert_eq!(shard_of(ws.path(), uuid), "");
+}
+
+/// A pull request rerun finishes the replacement its record holds pending:
+/// rule 42, which the earlier run's rename could not delete, goes.
+#[test]
+fn sysdig_a_pull_request_rerun_finishes_the_replacement_its_record_holds() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &[])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000312";
+    let ws = sysdig_record_bound(
+        &server,
+        uuid,
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    // The first run renames: rule 43 replaces 42, whose delete fails.
+    stand.fail_deletes(1);
+    deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(stand.rules(), ["42", "43"]);
+    let record = record_of(ws.path(), uuid);
+    assert!(record.contains("\"replaces\": \"42\""), "{record}");
+    // The rerun reads the pending replacement from the record and ends it.
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.rules(), ["43"]);
+    let record = record_of(ws.path(), uuid);
+    assert!(!record.contains("replaces"), "{record}");
+    assert_eq!(shard_of(ws.path(), uuid), "");
+}
+
+/// A pull request rerun of a rule whose `from: signals` query names another
+/// rule: both bound in their inflight id records by an earlier run of the
+/// pull request, not the shard. The rule naming the other filters on the id
+/// the named rule's record binds.
+#[test]
+fn datadog_a_pull_request_rerun_filters_on_the_id_a_record_binds() {
+    use wiremock::matchers::{body_partial_json, method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, _) = datadog_stand(&server);
+    let named = "00000000-0000-4000-8099-0000000000e3";
+    let naming = "00000000-0000-4000-8099-0000000000e4";
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[
+            (
+                "a.yaml",
+                rule(
+                    "Correlated",
+                    naming,
+                    "Correlated.",
+                    &datadog_signals_block(named),
+                ),
+            ),
+            (
+                "b.yaml",
+                rule("Failed logins", named, "Failed logins.", DATADOG_BLOCK),
+            ),
+        ],
+    );
+    write_record(ws.path(), named, "datadog", "eu", "\"id-named\"");
+    write_record(ws.path(), naming, "datadog", "eu", "\"id-naming\"");
+    rt.block_on(async {
+        for id in ["id-named", "id-naming"] {
+            wiremock::Mock::given(method("GET"))
+                .and(path(format!("/api/v2/security_monitoring/rules/{id}")))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"id": id, "version": 1, "name": "Before", "isDefault": false}),
+                ))
+                .mount(&server)
+                .await;
+        }
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("PUT"))
+            .and(path("/api/v2/security_monitoring/rules/id-naming"))
+            .and(body_partial_json(serde_json::json!({
+                "queries": [{"query": "@workflow.rule.id:(id-named)", "dataSource": "security_signals"}],
+            })))
+            .respond_with(|request: &wiremock::Request| {
+                let mut stored: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                stored["id"] = "id-naming".into();
+                stored["version"] = 2.into();
+                wiremock::ResponseTemplate::new(200).set_body_json(stored)
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("PUT"))
+            .and(path("/api/v2/security_monitoring/rules/id-named"))
+            .respond_with(|request: &wiremock::Request| {
+                let mut stored: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                stored["id"] = "id-named".into();
+                stored["version"] = 2.into();
+                wiremock::ResponseTemplate::new(200).set_body_json(stored)
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(
+        events.path(),
+        &[("DD_API_KEY", "api"), ("DD_APP_KEY", "app")],
+    );
+    let (sent, _) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    assert!(
+        rows(&sent).iter().all(|(status, _)| status == "deployed"),
+        "{:?}",
+        rows(&sent)
+    );
+    assert_eq!(shard_of(ws.path(), named), "");
+}
+
+/// A pull request run whose rule's `from: signals` query names a rule whose
+/// inflight id record does not read: the rule fails with the state's code,
+/// not as a named rule with no id, and nothing is sent for it. A push run,
+/// which does not read the record, says the named rule has no id.
+#[test]
+fn datadog_a_named_rules_unreadable_record_fails_with_the_states_code() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, _) = datadog_stand(&server);
+    let named = "00000000-0000-4000-8099-0000000000e5";
+    let naming = "00000000-0000-4000-8099-0000000000e6";
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[(
+            "a.yaml",
+            rule(
+                "Correlated",
+                naming,
+                "Correlated.",
+                &datadog_signals_block(named),
+            ),
+        )],
+    );
+    // The naming rule is bound (a rerun); the named rule's record is torn.
+    write_record(ws.path(), naming, "datadog", "eu", "\"id-naming\"");
+    let folder = ws.path().join(".opentide/inflight/deployment");
+    std::fs::write(folder.join(format!("{named}.json")), "{").unwrap();
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(
+        events.path(),
+        &[("DD_API_KEY", "api"), ("DD_APP_KEY", "app")],
+    );
+    let (sent, _) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let rows = rows(&sent);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let (status, error) = &rows[0];
+    let error = error.as_deref().unwrap_or_default();
+    assert_eq!(status, "failed", "{rows:?}");
+    assert!(error.starts_with("deployment_state_"), "{error}");
+    assert!(error.contains(named), "{error}");
+    // Nothing was sent for the rule: the stand saw no write.
+    let written = rt
+        .block_on(server.received_requests())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|request| request.method.as_str() != "GET")
+        .count();
+    assert_eq!(written, 0);
+}
+
+/// A merge request run whose CI metadata does not name the change (GitLab
+/// gave no `CI_PROJECT_URL`) says which value is missing, once, rather than
+/// fall back in silence.
+#[test]
+fn a_merge_request_run_that_cannot_name_its_change_says_what_is_missing() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Recorded rule", &[(102, &["Recorded rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000313";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Recorded rule", "policies": [102]}"#,
+    );
+    let env = [
+        ("SYSDIG_SECURE_API_TOKEN", "token".to_owned()),
+        ("CI", "true".to_owned()),
+        ("CI_PIPELINE_SOURCE", "merge_request_event".to_owned()),
+        ("CI_MERGE_REQUEST_IID", "4".to_owned()),
+    ];
+    let argv = [
+        "deploy",
+        "--platform",
+        "sysdig",
+        "--strategy",
+        "PREVIEW",
+        "--all",
+    ];
+    let (_, _, err) = cli(ws.path(), &argv, &env);
+    assert_eq!(err.matches("missing CI_PROJECT_URL").count(), 1, "{err}");
+    assert!(!err.contains("missing CI_MERGE_REQUEST_IID"), "{err}");
+    // A run that names its change says nothing of it.
+    let mut named = env.to_vec();
+    named.push(("CI_PROJECT_URL", "https://gitlab.test/g/p".to_owned()));
+    let (_, _, err) = cli(ws.path(), &argv, &named);
+    assert!(!err.contains("names no change"), "{err}");
+}
+
+/// A pull request run's `deploy --dry-run --json` plans a rule its inflight
+/// id record binds as an `update` of that id, as its deploy sends it; a push
+/// run, which does not read the record, does not.
+#[test]
+fn a_pull_requests_dry_run_plans_a_record_bound_rule_as_an_update() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Recorded rule", &[(102, &["Recorded rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000314";
+    let ws = sysdig_record_bound(
+        &server,
+        uuid,
+        r#"{"id": "42", "name": "Recorded rule", "policies": [102]}"#,
+    );
+    let events = tempfile::tempdir().unwrap();
+    let event = events.path().join("event.json");
+    std::fs::write(
+        &event,
+        "{\"pull_request\": {\"number\": 41, \"html_url\": \"https://github.com/o/r/pull/41\"}}",
+    )
+    .unwrap();
+    let run = |event_name: &str, persist: bool| {
+        let env = [
+            ("SYSDIG_SECURE_API_TOKEN", "token".to_owned()),
+            ("GITHUB_ACTIONS", "true".to_owned()),
+            ("GITHUB_EVENT_NAME", event_name.to_owned()),
+            ("GITHUB_EVENT_PATH", event.to_str().unwrap().to_owned()),
+        ];
+        let mut argv = vec![
+            "--json",
+            "deploy",
+            "--dry-run",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "PREVIEW",
+            "--all",
+        ];
+        if persist {
+            argv.push("--persist-state-externally");
+        }
+        let (code, out, err) = cli(ws.path(), &argv, &env);
+        assert_eq!(code, 0, "{err}{out}");
+        let payload = Json::parse(&out).unwrap();
+        let Some(Json::Array(changes)) = payload.get("changes").cloned() else {
+            panic!("no changes in {out}")
+        };
+        changes[0]
+            .get("action")
+            .and_then(Json::as_str)
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(run("pull_request", false), "update");
+    assert_ne!(run("push", false), "update");
+    // A run that persists state writes the shard: it reads no record.
+    assert_ne!(run("pull_request", true), "update");
 }

@@ -2,8 +2,8 @@
 //!
 //! `configurations.harfanglab.sigma` is Sigma, but not written as Sigma: its selections are a
 //! list of `name`, `field`, `modifiers` and `value` entries, and deploy assembles them (with
-//! the rule's `name`, `metadata.uuid`, `description`, `metadata.author`, `response.alert_severity`
-//! and the block's `tags`) into the one Sigma document it sends: `opentide-compile`'s
+//! the rule's `name`, `metadata.uuid`, `description`, `references.public`, `metadata.author`,
+//! `metadata.created`, `metadata.modified`, `response.alert_severity` and the block's `tags`) into the one Sigma document it sends: `opentide-compile`'s
 //! `harfanglab::sigma`. This module assembles the same document from the block's YAML as it is
 //! written, with a map from each byte of it back to the byte of the file it comes from, so the
 //! Sigma engine checks the document and each finding lands on the block field it is about:
@@ -15,9 +15,10 @@
 //! | each modifier | `selections[i].modifiers[j]` | written |
 //! | each value, or item of a list | `selections[i].value`, `value[k]` | written |
 //! | the condition | `condition` | written |
-//! | `product`, `category` | `logsource.product`, `logsource.category` | written |
+//! | `category`, `product`, `service`, each when set | `logsource.category`, `logsource.product`, `logsource.service` | written |
 //! | the `falsepositives` items | `false_positives[k]` | written |
 //! | `title`, `id`, `description`, `author`, `tags` | the rule's `name`, `metadata.uuid`, `description`, `metadata.author`, the block's `tags` | synthetic, mapped byte for byte |
+//! | the `references` items, `date`, `modified` | the values of `references.public`, `metadata.created`, `metadata.modified` | synthetic, mapped byte for byte |
 //! | `level` | `response.alert_severity`, as deploy maps it | synthetic, on the field's value |
 //! | every key, quote, indent and line break | no field | synthetic, on the field it introduces |
 //!
@@ -42,7 +43,7 @@
 //! mapping, YAML deploy cannot load) is not assembled: the schema check reports it.
 
 use crate::tide::parts;
-use crate::tide::yaml::number_text;
+use crate::tide::yaml::sigma_number;
 use crate::tide::yaml_scalar::{YamlKey, scalar_at};
 use crate::tide::yaml_write::{Style, escape_of, key_style_of, style_of};
 use crate::tide::yara::{
@@ -52,6 +53,7 @@ use crate::tide::{InjectedQuery, ScalarStyle};
 use opentide_core::tree::{Node, Value};
 use opentide_core::{ByteSpan, Diagnostic, LanguageId};
 use opentide_highlight::HighlightToken;
+use opentide_schema::objects::checks::calendar_day;
 
 /// The block, from the rule's root.
 const BLOCK: [&str; 3] = ["configurations", "harfanglab", "sigma"];
@@ -82,10 +84,26 @@ impl Piece {
 enum Val {
     /// A string: plain or quoted as deploy writes one.
     Text(Piece),
-    /// A number or a boolean, written as it is.
+    /// A number, a boolean or `null`, written as it is.
     Raw(Piece),
-    /// A list of strings.
-    List(Vec<Piece>),
+    /// A list of strings, numbers and `null`s.
+    List(Vec<ListItem>),
+}
+
+/// An item of a selection's list.
+enum ListItem {
+    /// A string: plain or quoted as deploy writes one.
+    Text(Piece),
+    /// A number or `null`, written as it is.
+    Raw(Piece),
+}
+
+impl ListItem {
+    fn piece(&self) -> &Piece {
+        match self {
+            Self::Text(piece) | Self::Raw(piece) => piece,
+        }
+    }
 }
 
 /// One entry of `selections`.
@@ -176,6 +194,35 @@ impl Assembly<'_> {
         })
     }
 
+    /// The string the loaded document holds at `p`, which deploy reads, as a piece: the file's
+    /// scalar when it spells that string, else the string with every byte at the nearest key the
+    /// file writes on the path (a value in a flow mapping, an alias), so the document is what
+    /// deploy sends whatever form the YAML takes (#4346). `None` when the value is no string.
+    fn loaded(&self, p: &[&str]) -> Option<Piece> {
+        let text = match value_at(self.node(), p)?.value() {
+            Value::Str(text) | Value::Datetime(text) => text.to_owned(),
+            _ => return None,
+        };
+        self.loaded_as(p, text)
+    }
+
+    /// [`Assembly::loaded`] for `text`, the string deploy reads at `p`.
+    fn loaded_as(&self, p: &[&str], text: String) -> Option<Piece> {
+        if let Some(piece) = self.scalar(p, false).filter(|piece| piece.text == text) {
+            return Some(piece);
+        }
+        let anchor = (1..=p.len())
+            .rev()
+            .find_map(|n| p.get(..n).and_then(|keys| find(self.keys, keys)))
+            .map_or(self.host, |key| key.key_start);
+        Some(Piece {
+            map: vec![anchor; text.len()],
+            text,
+            path: path(p),
+            written: false,
+        })
+    }
+
     /// A piece of `text`, which the source writes as `at`'s scalar: byte for byte when it is
     /// what is written, else every byte at the scalar's start, and the scalar's whole source
     /// token the one thing any range of it stands for.
@@ -188,7 +235,7 @@ impl Assembly<'_> {
         } else {
             self.tokens
                 .borrow_mut()
-                .push(ByteSpan::new(at, source.end().max(at + 1)));
+                .push(ByteSpan::new(at, source.end()));
             vec![at; text.len()]
         };
         Some(Piece {
@@ -214,6 +261,66 @@ impl Assembly<'_> {
                 },
             )
             .collect()
+    }
+
+    /// `null` as deploy writes it, for the value at `p`: on its scalar when the file writes one,
+    /// else on its key.
+    fn null_piece(&self, p: &[&str]) -> Piece {
+        self.spelled(p, "null".to_owned(), true).unwrap_or_else(|| {
+            let host = find(self.keys, p).map_or(self.host, |key| key.key_start);
+            Piece {
+                text: "null".to_owned(),
+                map: vec![host; 4],
+                path: path(p),
+                written: false,
+            }
+        })
+    }
+
+    /// The items of a selection's list `seq`, at `p`: a string as text, a number or `null` as
+    /// deploy writes it. `None` when an item is a list, a mapping or a boolean, which the model
+    /// refuses.
+    fn list_items(&self, p: &[&str], seq: opentide_core::tree::Items<'_>) -> Option<Vec<ListItem>> {
+        let pieces = self.list(p, true);
+        let mut out = Vec::new();
+        for (index, item) in seq.iter().enumerate() {
+            let index_text = index.to_string();
+            let read = || {
+                pieces
+                    .iter()
+                    .find(|piece| piece.path.last() == Some(&index_text))
+                    .cloned()
+            };
+            out.push(match item.value() {
+                Value::Str(_) | Value::Datetime(_) => ListItem::Text(read()?),
+                value @ (Value::Int(_) | Value::Float(_)) => {
+                    // The text deploy's writer gives the number (#4365); a spelling other than the
+                    // file's stands on the item's first byte, as the list reads a re-spelled item.
+                    let mut piece = read()?;
+                    let text = sigma_number(value)?;
+                    if piece.text != text {
+                        let start = piece.map.first().copied().unwrap_or(self.host);
+                        piece.map = vec![start; text.len()];
+                        piece.text = text;
+                    }
+                    ListItem::Raw(piece)
+                }
+                Value::Null => {
+                    // A list item has no key of its own: its `null` stands on the list's key.
+                    let host = find(self.keys, p).map_or(self.host, |key| key.key_start);
+                    let mut item_path = path(p);
+                    item_path.push(index_text);
+                    ListItem::Raw(Piece {
+                        text: "null".to_owned(),
+                        map: vec![host; 4],
+                        path: item_path,
+                        written: false,
+                    })
+                }
+                Value::Bool(_) | Value::Seq(_) | Value::Map(_) => return None,
+            });
+        }
+        Some(out)
     }
 
     /// The entries of `selections`; `None` when the block is not one deploy reads.
@@ -252,13 +359,15 @@ impl Assembly<'_> {
             let field = self.scalar(&field_path, true)?;
             let value = match value_at(self.node(), &value_path)?.value() {
                 Value::Str(_) | Value::Datetime(_) => Val::Text(self.scalar(&value_path, true)?),
-                Value::Seq(_) => Val::List(self.list(&value_path, true)),
+                Value::Seq(seq) => Val::List(self.list_items(&value_path, seq)?),
                 value @ (Value::Int(_) | Value::Float(_)) => {
-                    let text = number_text(value)?;
+                    let text = sigma_number(value)?;
                     Val::Raw(self.spelled(&value_path, text, true)?)
                 }
                 Value::Bool(flag) => Val::Raw(self.spelled(&value_path, flag.to_string(), true)?),
-                Value::Null | Value::Map(_) => return None,
+                // Deploy writes `null` however the file spells it (`~`, `Null`, nothing).
+                Value::Null => Val::Raw(self.null_piece(&value_path)),
+                Value::Map(_) => return None,
             };
             let modifiers = match node.get("modifiers").map(Node::value) {
                 None | Some(Value::Null) => Vec::new(),
@@ -420,6 +529,28 @@ impl Assembly<'_> {
         }
     }
 
+    /// The items of a selection's list at `depth`, one `- item` line each: a string in deploy's
+    /// style, a number or `null` as it is.
+    fn value_dashes(&mut self, depth: usize, items: &[ListItem]) {
+        for item in items {
+            let piece = item.piece();
+            let here = self.ctx_of(std::slice::from_ref(piece));
+            self.generated(&format!("{}- ", INDENT.repeat(depth)), &here);
+            let block = match item {
+                ListItem::Text(piece) => {
+                    self.scalar_text(std::slice::from_ref(piece), false, depth)
+                }
+                ListItem::Raw(piece) => {
+                    self.push(piece);
+                    false
+                }
+            };
+            if !block {
+                self.generated("\n", &here);
+            }
+        }
+    }
+
     /// The field key `field|modifier|modifier`, as the key of a selection map at `depth`, and
     /// its value.
     fn field(&mut self, depth: usize, entry: &Entry) {
@@ -443,7 +574,7 @@ impl Assembly<'_> {
                     self.generated(" []\n", &ctx);
                 } else {
                     self.generated("\n", &ctx);
-                    self.dashes(depth + 1, items);
+                    self.value_dashes(depth + 1, items);
                 }
             }
             Val::Text(piece) => {
@@ -460,20 +591,70 @@ impl Assembly<'_> {
         }
     }
 
+    /// The lines between `id` and `tags`: `description`, `references`, `author`, `date` and
+    /// `modified`, each when the rule has it, in deploy's order.
+    fn about(&mut self, block: &Ctx) {
+        if let Some(description) = self.loaded(&["description"]).filter(|p| !p.text.is_empty()) {
+            self.entry(0, "description", &[description], block);
+        }
+        // `references.public`'s values, in the loaded document's order, as deploy lists them
+        // (#4218), whatever form the mapping takes (#4346).
+        let references: Vec<Piece> =
+            match value_at(self.node(), &["references", "public"]).map(Node::value) {
+                Some(Value::Map(public)) => public
+                    .into_iter()
+                    .filter_map(|entry| {
+                        // A key is a number (`1:`) or a string, as the file's key path spells it.
+                        let key = match entry.key.value() {
+                            Value::Str(key) => key.to_owned(),
+                            Value::Int(key) => key.to_string(),
+                            _ => return None,
+                        };
+                        let Value::Str(text) = entry.value.value() else {
+                            return None;
+                        };
+                        self.loaded_as(&["references", "public", &key], text.to_owned())
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+        if !references.is_empty() {
+            self.sequence(0, "references", &references, block);
+        }
+        if let Some(author) = self
+            .loaded(&["metadata", "author"])
+            .filter(|p| !p.text.is_empty())
+        {
+            self.entry(0, "author", &[author], block);
+        }
+        // A datetime as its day, as deploy sends it: the source map keeps its first ten bytes.
+        for (key, field) in [("date", "created"), ("modified", "modified")] {
+            if let Some(mut value) = self
+                .loaded(&["metadata", field])
+                .filter(|p| !p.text.is_empty())
+            {
+                let day = calendar_day(&value.text).len();
+                value.text.truncate(day);
+                value.map.truncate(day);
+                self.entry(0, key, &[value], block);
+            }
+        }
+    }
+
     /// The whole document.
-    fn document(&mut self, entries: &[Entry], condition: &Piece, logsource: [&Piece; 2]) {
+    fn document(&mut self, entries: &[Entry], condition: &Piece, logsource: [Option<&Piece>; 3]) {
         let block = Ctx {
             host: self.host,
             path: path(&BLOCK),
         };
-        let name = self.scalar(&["name"], false).unwrap_or(Piece {
+        let name = self.loaded(&["name"]).unwrap_or(Piece {
             text: String::new(),
             map: Vec::new(),
             path: path(&["name"]),
             written: false,
         });
         self.entry(0, "title", std::slice::from_ref(&name), &block);
-        let uuid = self.scalar(&["metadata", "uuid"], false).map(|mut p| {
+        let uuid = self.loaded(&["metadata", "uuid"]).map(|mut p| {
             if let Some(canonical) = opentide_core::ids::canonical(&p.text)
                 && canonical != p.text
             {
@@ -485,25 +666,19 @@ impl Assembly<'_> {
         if let Some(uuid) = uuid {
             self.entry(0, "id", &[uuid], &block);
         }
-        if let Some(description) = self
-            .scalar(&["description"], false)
-            .filter(|p| !p.text.is_empty())
-        {
-            self.entry(0, "description", &[description], &block);
-        }
-        if let Some(author) = self
-            .scalar(&["metadata", "author"], false)
-            .filter(|p| !p.text.is_empty())
-        {
-            self.entry(0, "author", &[author], &block);
-        }
+        self.about(&block);
         let tags = self.list(&["configurations", "harfanglab", "tags"], false);
         if !tags.is_empty() {
             self.sequence(0, "tags", &tags, &block);
         }
         self.generated("logsource:\n", &block);
-        for (key, piece) in [("category", logsource[0]), ("product", logsource[1])] {
-            self.entry(1, key, std::slice::from_ref(piece), &block);
+        for (key, piece) in ["category", "product", "service"]
+            .into_iter()
+            .zip(logsource)
+        {
+            if let Some(piece) = piece {
+                self.entry(1, key, std::slice::from_ref(piece), &block);
+            }
         }
         self.generated("detection:\n", &block);
         let mut seen: Vec<&str> = Vec::new();
@@ -526,7 +701,7 @@ impl Assembly<'_> {
             self.sequence(0, "falsepositives", &positives, &block);
         }
         let severity = ["response", "alert_severity"];
-        let severity_text = self.scalar(&severity, false).map_or_else(
+        let severity_text = self.loaded(&severity).map_or_else(
             || opentide_schema::objects::response::DEFAULT_ALERT_SEVERITY.to_owned(),
             |p| p.text,
         );
@@ -534,10 +709,7 @@ impl Assembly<'_> {
             find(self.keys, &severity).map_or(self.host, |k| k.scalar.unwrap_or(k.key_start));
         // The word is deploy's, not the file's: each of its bytes on the byte of the value it
         // stands at, the last one for the rest.
-        let value_map = self
-            .scalar(&severity, false)
-            .map(|p| p.map)
-            .unwrap_or_default();
+        let value_map = self.loaded(&severity).map(|p| p.map).unwrap_or_default();
         let word = level(&severity_text);
         let level_piece = Piece {
             text: word.to_owned(),
@@ -575,15 +747,33 @@ pub(crate) fn assembled_injection(source: &str, keys: &[YamlKey]) -> Option<Inje
     };
     let entries = assembly.entries()?;
     let condition = assembly.scalar(&[BLOCK[0], BLOCK[1], BLOCK[2], "condition"], true)?;
-    let category = assembly.scalar(
-        &[BLOCK[0], BLOCK[1], BLOCK[2], "logsource", "category"],
-        true,
-    )?;
+    // `category` and `service` are each optional, but one is set, and a `service` is not
+    // empty (harfanglab-1.0 1.14): a log source the model refuses is not assembled. A key left
+    // out and a key set to `null` (empty, `~`, `null`) are both unset, as the model reads them
+    // and as deploy writes them: the key is not written.
+    let optional = |key: &str| -> Option<Option<Piece>> {
+        let at = [BLOCK[0], BLOCK[1], BLOCK[2], "logsource", key];
+        match value_at(assembly.node(), &at).map(Node::value) {
+            None | Some(Value::Null) => Some(None),
+            Some(_) => assembly.scalar(&at, true).map(Some),
+        }
+    };
+    let category = optional("category")?;
+    let service = optional("service")?;
+    if (category.is_none() && service.is_none())
+        || service.as_ref().is_some_and(|piece| piece.text.is_empty())
+    {
+        return None;
+    }
     let product = assembly.scalar(
         &[BLOCK[0], BLOCK[1], BLOCK[2], "logsource", "product"],
         true,
     )?;
-    assembly.document(&entries, &condition, [&category, &product]);
+    assembly.document(
+        &entries,
+        &condition,
+        [category.as_ref(), Some(&product), service.as_ref()],
+    );
     let tokens = assembly.tokens.into_inner();
     let Builder { core, items } = assembly.b;
     let (text, map, parts) = core.into_parts();
@@ -650,7 +840,7 @@ pub(crate) fn tokens_on_assembled(
             let end = token.span.end.min(inj.inner.len());
             let start = (token.span.start..end).find(|&i| !inj.is_synthetic(i))?;
             let part_end = inj.part_at(start).map_or(end, |p| p.end);
-            token.span = ByteSpan::new(start, end.min(part_end).max(start + 1));
+            token.span = ByteSpan::new(start, end.min(part_end));
             Some(token)
         })
         .collect()
@@ -762,6 +952,33 @@ mod tests {
         );
         // The level is deploy's word for `alert_severity`: on its value.
         assert_eq!(source_of(&source, &inj, "high", 0), "High");
+    }
+
+    /// The text deploy writes before a piece points at the piece's first byte.
+    #[test]
+    fn the_text_before_a_piece_points_at_the_pieces_first_byte() {
+        let source = rule(BASIC);
+        let inj = assemble(&source).unwrap();
+        let title = inj.inner.find("title: ").unwrap();
+        assert_eq!(inj.host_map[title], source.find("Whoami").unwrap());
+        let pipe = inj.inner.find("|endswith").unwrap();
+        assert_eq!(inj.host_map[pipe], source.find("endswith").unwrap());
+    }
+
+    /// The scan reads no text for a value under a comment that a tab indents: its token is empty,
+    /// and a range on the value is still one byte of the file.
+    #[test]
+    fn a_number_the_scan_reads_no_text_for_maps_onto_one_byte() {
+        let source = rule(&BASIC.replace(
+            "          value: SYSTEM\n",
+            "          value:\n            \t# five\n            5\n",
+        ));
+        let inj = assemble(&source).unwrap();
+        let at = inj.inner.find("User: 5").unwrap() + "User: ".len();
+        let tab = source.find('\t').unwrap();
+        assert!(inj.escapes.contains(&ByteSpan::new(tab, tab)));
+        let span = remap_span(&inj, ByteSpan::new(at, at + 1));
+        assert_eq!((span.start, span.end), (tab, tab + 1));
     }
 
     /// The block's span runs from its first written byte to its last: deploy's text and the
@@ -968,8 +1185,60 @@ mod tests {
         assert!(assemble(&rule(flow)).is_none());
         let no_logsource = "      selections:\n        - name: a\n          field: F\n          value: x\n      condition: a\n";
         assert!(assemble(&rule(no_logsource)).is_none());
-        let null_value = "      logsource:\n        category: c\n        product: p\n      selections:\n        - name: a\n          field: F\n          value:\n      condition: a\n";
-        assert!(assemble(&rule(null_value)).is_none());
+        let map_value = "      logsource:\n        category: c\n        product: p\n      selections:\n        - name: a\n          field: F\n          value:\n            k: v\n      condition: a\n";
+        assert!(assemble(&rule(map_value)).is_none());
+        // A log source with neither a category nor a service, or an empty service, is refused
+        // by the model (harfanglab-1.0 1.14); a service alone is assembled after the product.
+        // A `null` category or service (empty, `~`, `null`) is unset, as a key left out is.
+        let tail = "      selections:\n        - name: a\n          field: F\n          value: x\n      condition: a\n";
+        for logsource in [
+            "      logsource:\n        product: p\n",
+            "      logsource:\n        category:\n        product: p\n        service: ~\n",
+            "      logsource:\n        category: null\n        product: p\n",
+            "      logsource:\n        product: p\n        service: ''\n",
+            "      logsource:\n        category: c\n        product: p\n        service: \"\"\n",
+        ] {
+            assert!(
+                assemble(&rule(&format!("{logsource}{tail}"))).is_none(),
+                "{logsource}"
+            );
+        }
+        let service = assemble(&rule(&format!(
+            "      logsource:\n        service: security\n        product: p\n{tail}"
+        )))
+        .unwrap();
+        assert!(
+            service
+                .inner
+                .contains("logsource:\n    product: p\n    service: security\ndetection:\n"),
+            "{}",
+            service.inner
+        );
+        for (logsource, written) in [
+            (
+                "      logsource:\n        category:\n        product: p\n        service: security\n",
+                "logsource:\n    product: p\n    service: security\ndetection:\n",
+            ),
+            (
+                "      logsource:\n        category: ~\n        product: p\n        service: security\n",
+                "logsource:\n    product: p\n    service: security\ndetection:\n",
+            ),
+            (
+                "      logsource:\n        category: c\n        product: p\n        service: null\n",
+                "logsource:\n    category: c\n    product: p\ndetection:\n",
+            ),
+            (
+                "      logsource:\n        category: c\n        product: p\n        service:\n",
+                "logsource:\n    category: c\n    product: p\ndetection:\n",
+            ),
+        ] {
+            let assembled = assemble(&rule(&format!("{logsource}{tail}"))).unwrap();
+            assert!(
+                assembled.inner.contains(written),
+                "{logsource}: {}",
+                assembled.inner
+            );
+        }
         assert!(
             assemble("name: x\nconfigurations:\n  harfanglab:\n    yara:\n      signature: a\n")
                 .is_none()
@@ -989,6 +1258,114 @@ mod tests {
         let source = rule(BASIC).replace("High", "Weird");
         let inj = assemble(&source).unwrap();
         assert!(inj.inner.ends_with("level: medium\n"), "{}", inj.inner);
+    }
+
+    /// #4286's review: a datetime `created` or `modified` is sent as its day, which maps onto the
+    /// first ten bytes of the file's value; an empty or missing date is no key.
+    #[test]
+    fn a_date_is_its_day_and_an_empty_or_missing_date_is_none() {
+        let with =
+            |dates: &str| rule(BASIC).replace("  author: Me\n", &format!("  author: Me\n{dates}"));
+        let source = with("  created: 2026-01-01T10:00:00Z\n  modified: 2026-02-03 04:05:06\n");
+        let inj = assemble(&source).unwrap();
+        assert!(
+            inj.inner
+                .contains("\ndate: \"2026-01-01\"\nmodified: \"2026-02-03\"\n"),
+            "{}",
+            inj.inner
+        );
+        assert_eq!(source_of(&source, &inj, "2026-01-01", 0), "2026-01-01");
+        assert_eq!(source_of(&source, &inj, "2026-02-03", 0), "2026-02-03");
+        assert!(!inj.inner.contains("10:00"), "{}", inj.inner);
+        // A date is kept whole.
+        let source = with("  created: 2026-01-01\n");
+        let inj = assemble(&source).unwrap();
+        assert!(
+            inj.inner.contains("\ndate: \"2026-01-01\"\n"),
+            "{}",
+            inj.inner
+        );
+        assert!(!inj.inner.contains("modified:"), "{}", inj.inner);
+        // Empty, or missing: neither key.
+        for dates in ["  created: ''\n  modified: \"\"\n", ""] {
+            let inj = assemble(&with(dates)).unwrap();
+            for key in ["\ndate:", "\nmodified:"] {
+                assert!(!inj.inner.contains(key), "{dates:?}: {}", inj.inner);
+            }
+        }
+    }
+
+    /// #4346: a reference the file writes in a flow mapping or through an alias is deploy's text,
+    /// every byte of it on the nearest key the file writes on its path; one written as a block
+    /// scalar maps byte for byte.
+    #[test]
+    fn a_reference_in_any_yaml_form_is_deploys_text_on_its_nearest_key() {
+        let with = |references: &str| {
+            rule(BASIC).replace("response:\n", &format!("{references}response:\n"))
+        };
+        let flow = with("references:\n  public: {1: https://a.example/x}\n");
+        let inj = assemble(&flow).unwrap();
+        assert!(
+            inj.inner
+                .contains("\nreferences:\n    - https://a.example/x\n"),
+            "{}",
+            inj.inner
+        );
+        let at = flow.find("public").unwrap();
+        assert_eq!(
+            source_of(&flow, &inj, "https://a.example/x", 0),
+            &flow[at..=at]
+        );
+        // Through an alias: the value's own key.
+        let alias = with("x: &u https://a.example/y\nreferences:\n  public:\n    1: *u\n");
+        let inj = assemble(&alias).unwrap();
+        assert!(
+            inj.inner
+                .contains("\nreferences:\n    - https://a.example/y\n"),
+            "{}",
+            inj.inner
+        );
+        let at = alias.find("1: *u").unwrap();
+        assert_eq!(
+            source_of(&alias, &inj, "https://a.example/y", 0),
+            &alias[at..=at]
+        );
+        // A block scalar: byte for byte.
+        let block = with("references:\n  public:\n    1: https://a.example/z\n");
+        let inj = assemble(&block).unwrap();
+        assert_eq!(
+            source_of(&block, &inj, "https://a.example/z", 0),
+            "https://a.example/z"
+        );
+        // A value that is no string is not sent; nor is a `public` that is no mapping. Deploy's
+        // `public_references` would write `7` as text, but the schema refuses a reference that is
+        // no string (`string_type`, opentide-schema's
+        // `a_public_reference_that_is_no_string_is_refused`), so such a rule never deploys.
+        for references in [
+            "references:\n  public:\n    1: 7\n",
+            "references:\n  public: [https://a.example/x]\n",
+        ] {
+            let inj = assemble(&with(references)).unwrap();
+            assert!(!inj.inner.contains("references:"), "{}", inj.inner);
+        }
+        // A metadata date in a flow mapping is its day, on the `metadata` key.
+        let source = rule(BASIC).replace(
+            "metadata:\n  uuid: 0a52f0b5-4a1c-4d38-9d0f-7a3c0a6a1d2e\n  author: Me\n",
+            "metadata: {uuid: 0a52f0b5-4a1c-4d38-9d0f-7a3c0a6a1d2e, author: Me, created: 2026-01-01T10:00:00Z}\n",
+        );
+        let inj = assemble(&source).unwrap();
+        assert!(
+            inj.inner
+                .starts_with("title: Whoami\nid: 0a52f0b5-4a1c-4d38-9d0f-7a3c0a6a1d2e\n"),
+            "{}",
+            inj.inner
+        );
+        assert!(
+            inj.inner.contains("\nauthor: Me\ndate: \"2026-01-01\"\n"),
+            "{}",
+            inj.inner
+        );
+        assert_eq!(source_of(&source, &inj, "2026-01-01", 0), "m");
     }
 
     #[test]
@@ -1022,5 +1399,40 @@ mod tests {
         );
         let span = remap_span(&inj, kept[0].span);
         assert_eq!(&source[span.start..span.end], "*\\cmd.exe");
+    }
+
+    /// The analysis of the block's query keeps the token of a value deploy quotes, on the
+    /// value's own text: its first byte is the quote deploy writes, so the token as the engine
+    /// gives it starts in no text of the block and would be dropped.
+    #[test]
+    fn the_analysis_keeps_a_quoted_values_token_on_the_blocks_text() {
+        let source = rule(&BASIC.replace("'\\whoami.exe'", "'a: b'"));
+        let queries = crate::tide::analyze_queries(&source, &[]);
+        let texts: Vec<&str> = queries
+            .iter()
+            .flat_map(|query| &query.tokens)
+            .map(|t| &source[t.span.start..t.span.end])
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "process_creation",
+                "windows",
+                "selection",
+                "Image",
+                "endswith",
+                "a: b",
+                "ParentImage",
+                "cmd.exe",
+                "filter",
+                "User",
+                "SYSTEM",
+                "selection",
+                "and",
+                "not",
+                "filter",
+                "admins"
+            ]
+        );
     }
 }

@@ -1,0 +1,4 @@
+- **`opentide migrate` keeps a block scalar it re-prefixes** ([#4324](https://github.com/opentidehq/opentide/issues/4324)). It replaces the block's text alone, so the header (`|`, `>-`), the comment on it and the line breaks around the text stay.
+  - At the end of a file, a block value was turned into a plain one and lost its comment.
+  - Anywhere else, the file was refused and never migrated.
+  - A block already in the current form no longer counts as a change.

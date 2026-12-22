@@ -445,6 +445,10 @@ fn expand(tree: &Path, target: &Path, krate: &str) -> Result<String> {
         // The workspace's own toolchain (rust-toolchain.toml), not Verus's.
         .env_remove("RUSTUP_TOOLCHAIN")
         .env("RUSTC_BOOTSTRAP", "1")
+        // No compiler cache: an expansion is printed, not written, and sccache fails on it
+        // ("failed to zip up compiler outputs"). Empty overrides a wrapper set in a config file.
+        .env("RUSTC_WRAPPER", "")
+        .env("RUSTC_WORKSPACE_WRAPPER", "")
         .env("CARGO_TARGET_DIR", target)
         .args([
             "rustc",
@@ -595,9 +599,7 @@ fn compare_trees(plan: &Plan<'_>, tree: &Path, sha: &str) -> Result<bool> {
             for line in &differences {
                 println!("    {line}");
             }
-            if !differences.is_empty() {
-                problems.push(format!("{krate}: the erased build differs"));
-            }
+            problems.extend(erased_problem(krate, &differences));
         }
     }
     for problem in &problems {
@@ -614,6 +616,11 @@ fn compare_trees(plan: &Plan<'_>, tree: &Path, sha: &str) -> Result<bool> {
         );
     }
     Ok(problems.is_empty())
+}
+
+/// The problem an erased build of `krate` with these `differences` is: none when it is the same.
+fn erased_problem(krate: &str, differences: &[String]) -> Option<String> {
+    (!differences.is_empty()).then(|| format!("{krate}: the erased build differs"))
 }
 
 /// `text` with the line a `tracing` event is on taken out of its metadata
@@ -666,4 +673,107 @@ pub fn callsite_lines_erased(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_erased_build_with_differences_is_a_problem() {
+        assert_eq!(erased_problem("a", &[]), None);
+        assert_eq!(
+            erased_problem("a", &["- fn f".to_owned()]),
+            Some("a: the erased build differs".to_owned())
+        );
+    }
+
+    /// A new empty directory of the system's temporary one, for this test alone, removed when
+    /// dropped (a failed assertion included).
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch(name: &str) -> Scratch {
+        let dir =
+            std::env::temp_dir().join(format!("xtask-verus-compare-{name}-{}", std::process::id()));
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+
+    /// `git` in `root`, with a fixed identity and none of the machine's configuration, hooks or
+    /// enclosing repository (a hook's `GIT_DIR`).
+    fn git(root: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .current_dir(root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// A commit is extracted whole into a directory of its own, named by its hash.
+    #[test]
+    fn a_commit_is_extracted_into_a_directory_named_by_its_hash() {
+        let (root, target) = (scratch("extract-root"), scratch("extract-target"));
+        let (root, target) = (&root.0, &target.0);
+        git(root, &["init", "-q"]);
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        git(root, &["add", "a.txt"]);
+        git(root, &["commit", "-q", "-m", "one"]);
+        // The working tree moves on; the commit's text is what is extracted.
+        std::fs::write(root.join("a.txt"), "two\n").unwrap();
+        let (dir, sha) = extract(root, target, "HEAD").unwrap();
+        assert_eq!(sha.len(), 40, "{sha}");
+        assert!(sha.bytes().all(|b| b.is_ascii_hexdigit()), "{sha}");
+        assert_eq!(dir, target.join("compare").join(&sha[..12]));
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+        assert!(extract(root, target, "no-such-rev").is_err());
+    }
+
+    /// A crate that builds expands; one that does not is an error, not an empty expansion.
+    #[test]
+    fn a_crate_expands_and_one_that_does_not_build_is_an_error() {
+        let (tree, target) = (scratch("expand-tree"), scratch("expand-target"));
+        let (tree, target) = (&tree.0, &target.0);
+        // The workspace's pinned toolchain, as in an extracted tree: `expand` drops
+        // `RUSTUP_TOOLCHAIN`, and a machine may have no default one.
+        let pin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml");
+        std::fs::copy(pin, tree.join("rust-toolchain.toml")).unwrap();
+        std::fs::write(
+            tree.join("Cargo.toml"),
+            "[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [lib]\npath = \"lib.rs\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            tree.join("Cargo.lock"),
+            "version = 4\n\n[[package]]\nname = \"tiny\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(tree.join("lib.rs"), "pub fn answer() -> u8 {\n    42\n}\n").unwrap();
+        let expanded = expand(tree, target, "tiny").unwrap();
+        assert!(expanded.contains("pub fn answer() -> u8"), "{expanded}");
+        std::fs::write(tree.join("lib.rs"), "pub fn answer() -> u8 {\n").unwrap();
+        assert!(expand(tree, target, "tiny").is_err());
+    }
 }

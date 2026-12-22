@@ -304,6 +304,14 @@ mod tests {
     }
 
     #[test]
+    fn a_not_a_number_takes_no_sign() {
+        assert_eq!(resolve(".nan"), K::FLOAT);
+        assert_eq!(resolve(".NaN"), K::FLOAT);
+        assert_eq!(resolve("-.nan"), K::PLAIN);
+        assert_eq!(resolve("+.NAN"), K::PLAIN);
+    }
+
+    #[test]
     fn durations_are_a_number_and_a_unit() {
         assert!(is_duration("15m"));
         assert!(is_duration("1M"));

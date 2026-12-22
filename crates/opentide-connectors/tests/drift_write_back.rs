@@ -348,7 +348,10 @@ fn a_path_the_fixtures_name_is_mapped_exactly_when_the_table_says() {
                             "priority",
                             "sub_query",
                             "signature",
-                            "condition"
+                            "condition",
+                            "action",
+                            "maturity",
+                            "confidence"
                         ]
                         .contains(&field.id),
                         "{name}: {path} finds {}",
