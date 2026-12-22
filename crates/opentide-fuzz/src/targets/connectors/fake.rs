@@ -134,6 +134,9 @@ pub enum Style {
     /// Carbon Black Cloud's process search: a job, its progress, then
     /// `results?start=&rows=`.
     Offset,
+    /// SentinelOne's STAR rules: `GET` with `cursor=<k>` after the first
+    /// page, answered with `data` and `pagination.nextCursor`.
+    StarCursor,
     /// CrowdStrike's correlation rules: the ids at `offset=` (as many as
     /// `limit=` asks for, Falcon's own page size, whatever `size` says) with
     /// `meta.pagination.total`, then each batch read by `ids=`.
@@ -145,7 +148,8 @@ pub enum Style {
 pub enum Link {
     /// The next page.
     Honest,
-    /// The first page again.
+    /// The first page again (a cursor style: the second page's cursor
+    /// again).
     Back,
     /// Another host's.
     Foreign,
@@ -355,6 +359,7 @@ fn page(paged: &Paged, request: &Request) -> Response {
         Style::Links(items, next) => (200, links_page(paged, url, (items, next))),
         Style::Cursor => (200, cursor_page(paged, request)),
         Style::Offset => offset_page(paged, request),
+        Style::StarCursor => (200, star_page(paged, request.url())),
         Style::FalconOffset => (200, falcon_page(paged, request.url())),
     };
     response(
@@ -402,6 +407,41 @@ fn cursor_page(paged: &Paged, request: &Request) -> Vec<u8> {
         document["meta"]["page"]["after"] = Value::String(format!("c{}", asked + 1));
     }
     document.to_string().into_bytes()
+}
+
+/// SentinelOne's page of STAR rules: the rules after the request's cursor
+/// (`c<k>`, none on the first page), each in the scope the fixture's tenant
+/// writes into (`siteId` 77), and the next page's cursor, `null` on the last.
+/// A [`Link::Back`] names the second page's cursor again on the second page.
+fn star_page(paged: &Paged, url: &url::Url) -> Vec<u8> {
+    let asked: usize = url
+        .query_pairs()
+        .find(|(key, _)| key == "cursor")
+        .and_then(|(_, value)| value.strip_prefix('c')?.parse().ok())
+        .unwrap_or(0);
+    let size = paged.size.max(1);
+    let from = asked.saturating_mul(size).min(paged.ids.len());
+    let to = from.saturating_add(size).min(paged.ids.len());
+    let data: Vec<Value> = paged
+        .ids
+        .get(from..to)
+        .unwrap_or_default()
+        .iter()
+        .map(|id| serde_json::json!({"id": id, "siteId": "77", "description": id}))
+        .collect();
+    let next = if to < paged.ids.len() {
+        let page = if paged.link == Link::Back && asked == 1 {
+            asked
+        } else {
+            asked + 1
+        };
+        Value::String(format!("c{page}"))
+    } else {
+        Value::Null
+    };
+    serde_json::json!({"data": data, "pagination": {"nextCursor": next}})
+        .to_string()
+        .into_bytes()
 }
 
 /// CrowdStrike's answers to a listing of correlation rules: a page of ids
@@ -933,6 +973,39 @@ mod tests {
         let last = json_bytes(&cursor_page(&paged, &cursor_request("c1")));
         assert_eq!(last["data"].as_array().map(Vec::len), Some(1));
         assert!(last["meta"]["page"].get("after").is_none(), "{last}");
+    }
+
+    #[test]
+    fn star_pages_name_the_next_cursor_and_a_spoilt_one_comes_back() {
+        let mut paged = Paged {
+            ids: (0..5).map(|n| format!("item-{n:03}")).collect(),
+            size: 2,
+            style: Style::StarCursor,
+            link: Link::Honest,
+        };
+        let page = |paged: &Paged, url: &str| {
+            json_bytes(&star_page(paged, &url::Url::parse(url).expect("url")))
+        };
+        let first = page(&paged, "https://s1.invalid/rules?siteIds=77&limit=100");
+        assert_eq!(
+            first["data"],
+            serde_json::json!([
+                {"id": "item-000", "siteId": "77", "description": "item-000"},
+                {"id": "item-001", "siteId": "77", "description": "item-001"},
+            ])
+        );
+        assert_eq!(first["pagination"]["nextCursor"], "c1");
+        let second = page(&paged, "https://s1.invalid/rules?cursor=c1");
+        assert_eq!(second["data"][0]["id"], "item-002");
+        assert_eq!(second["pagination"]["nextCursor"], "c2");
+        let last = page(&paged, "https://s1.invalid/rules?cursor=c2");
+        assert_eq!(last["data"].as_array().map(Vec::len), Some(1));
+        assert_eq!(last["pagination"]["nextCursor"], Value::Null);
+        paged.link = Link::Back;
+        let back = page(&paged, "https://s1.invalid/rules?cursor=c1");
+        assert_eq!(back["pagination"]["nextCursor"], "c1");
+        let first = page(&paged, "https://s1.invalid/rules");
+        assert_eq!(first["pagination"]["nextCursor"], "c1");
     }
 
     #[test]

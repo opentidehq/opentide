@@ -525,11 +525,15 @@ fn section<'a>(path: &Path, name: &str, value: &'a Value) -> Result<Vec<Platform
     Ok(out)
 }
 
-/// A platform that `displaced` or `duplicates` may name: one that keeps a
-/// vendor id (the others derive their address, so they have none to lose).
+/// A platform that `displaced` or `duplicates` may name: any for
+/// `duplicates` (a platform that keeps no id lists the derived addresses a
+/// later run replaced), and for `displaced` only one that keeps a vendor id.
 fn check_keeps_ids(path: &Path, name: &str, platform: &str) -> Result<(), StateError> {
     kind_of(path, platform)?;
-    if stores_ids(platform) {
+    // A derived address a later run replaced goes to `duplicates`
+    // (deployment-state 1.25); nothing is displaced on a platform that keeps
+    // no id, since the fold only removes its bindings.
+    if stores_ids(platform) || name == "duplicates" {
         return Ok(());
     }
     Err(StateError::shape(
@@ -573,6 +577,33 @@ fn read_binding_list(
         bindings.push(kept);
     }
     Ok(bindings)
+}
+
+/// A derived address is either bound or listed under `duplicates` to be
+/// deleted, never both (deployment-state 1.25): the staging cleanup would
+/// delete the copy the record still binds.
+fn check_derived_duplicates(
+    path: &Path,
+    platforms: &IndexMap<String, IndexMap<String, String>>,
+    duplicates: &IndexMap<String, IndexMap<String, Vec<Value>>>,
+) -> Result<(), StateError> {
+    for (platform, tenants) in duplicates {
+        if stores_ids(platform) {
+            continue;
+        }
+        for (tenant, list) in tenants {
+            let bound = platforms.get(platform).and_then(|bound| bound.get(tenant));
+            if bound.is_some_and(|bound| list.iter().any(|item| item.as_str() == Some(bound))) {
+                return Err(StateError::shape(
+                    path,
+                    &format!(
+                        "duplicates.{platform}.{tenant} lists the address the record binds there"
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `displaced` or `duplicates`: platform to tenant to a non-empty list of
@@ -739,6 +770,7 @@ impl DeploymentRecord {
             Some(value) => read_bindings_section(path, "duplicates", value)?,
             None => IndexMap::new(),
         };
+        check_derived_duplicates(path, &platforms, &duplicates)?;
         if platforms.is_empty() && displaced.is_empty() && duplicates.is_empty() {
             return Err(StateError::shape(
                 path,
@@ -892,6 +924,7 @@ impl DeploymentRecord {
             }
         }
         check_same_keys(path, &self.platforms, &self.changes)?;
+        check_derived_duplicates(path, &self.platforms, &self.duplicates)?;
         for (name, held) in [
             ("displaced", &self.displaced),
             ("duplicates", &self.duplicates),

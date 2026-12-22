@@ -18,7 +18,8 @@
 //! - a listing in honest pages comes back whole: each item once and in order,
 //!   for every connector that follows `paging.rs` (ARM's and Graph's links,
 //!   Datadog's cursor, Carbon Black Cloud's offsets, the listing of
-//!   CrowdStrike's correlation rules by opentide marker); with a link back to the
+//!   SentinelOne's STAR rules and CrowdStrike's correlation rules by opentide
+//!   marker); with a link back to the
 //!   first page or to another host, a prefix of that or an error, and no
 //!   request to the other host.
 
@@ -237,6 +238,7 @@ fn paged_style(task: Task, platform: PlatformId) -> Option<Style> {
         }
         (Task::Query, PlatformId::Datadog) => Some(Style::Cursor),
         (Task::Query, PlatformId::CarbonBlackCloud) => Some(Style::Offset),
+        (Task::List, PlatformId::SentinelOne) => Some(Style::StarCursor),
         (Task::List, PlatformId::Crowdstrike) => Some(Style::FalconOffset),
         _ => None,
     }
@@ -252,6 +254,8 @@ fn draw_mode(
         && u.ratio(3, 4)?
     {
         let links = matches!(style, Style::Links(..));
+        // A cursor names no host: its spoilt form is a cursor that comes back.
+        let cursor = matches!(style, Style::StarCursor);
         // Falcon's pages are of the 100 ids asked for: more than two pages'
         // worth for its listing to page at all.
         let most = if style == Style::FalconOffset {
@@ -267,6 +271,8 @@ fn draw_mode(
             style,
             link: if links {
                 *u.choose(&[Link::Honest, Link::Honest, Link::Back, Link::Foreign])?
+            } else if cursor {
+                *u.choose(&[Link::Honest, Link::Honest, Link::Back])?
             } else {
                 Link::Honest
             },
@@ -315,6 +321,7 @@ fn draw_task(
         PlatformId::Sentinel
             | PlatformId::MicrosoftDefender
             | PlatformId::Elastic
+            | PlatformId::SentinelOne
             | PlatformId::Crowdstrike
     ) {
         tasks.push(Task::List);
@@ -452,30 +459,43 @@ async fn perform(
                     Err(error) => failed(&error),
                 }
             }
-            // Deploy's listing of the correlation rules by opentide marker
-            // (#4233), the one paged listing CrowdStrike makes.
-            PlatformId::Crowdstrike => {
-                let session = match opentide_connectors::crowdstrike::Session::connect(cx).await {
-                    Ok(session) => session,
-                    Err(error) => return failed(&error),
-                };
-                match session.list_marked().await {
-                    Ok(rules) => {
-                        let ids: Vec<opentide_core::json::Json> = rules
-                            .into_iter()
-                            .map(|rule| opentide_core::json::Json::Str(rule.id))
-                            .collect();
-                        listed(&ids)
-                    }
-                    Err(error) => failed(&error),
-                }
-            }
+            PlatformId::SentinelOne | PlatformId::Crowdstrike => marked(platform, cx).await,
             _ => recorded(
                 &opentide_connectors::elastic::Elastic
                     .find_rules(cx, inputs.page, inputs.per_page)
                     .await,
             ),
         },
+    }
+}
+
+/// Deploy's listing of the rules by opentide marker (#4233), the one paged
+/// listing SentinelOne (its STAR rules) and CrowdStrike (its correlation
+/// rules) make, as the ids it read.
+async fn marked(platform: PlatformId, cx: TenantContext<'_>) -> Said {
+    let listing = if platform == PlatformId::SentinelOne {
+        opentide_connectors::sentinel_one::SentinelOne::default()
+            .list_marked(cx)
+            .await
+            .map(|rules| rules.into_iter().map(|rule| rule.id).collect::<Vec<_>>())
+    } else {
+        match opentide_connectors::crowdstrike::Session::connect(cx).await {
+            Ok(session) => session
+                .list_marked()
+                .await
+                .map(|rules| rules.into_iter().map(|rule| rule.id).collect()),
+            Err(error) => Err(error),
+        }
+    };
+    match listing {
+        Ok(ids) => {
+            let ids: Vec<opentide_core::json::Json> = ids
+                .into_iter()
+                .map(opentide_core::json::Json::Str)
+                .collect();
+            listed(&ids)
+        }
+        Err(error) => failed(&error),
     }
 }
 
@@ -707,6 +727,7 @@ mod tests {
             ("microsoft_defender.rs", PlatformId::MicrosoftDefender),
             ("datadog.rs", PlatformId::Datadog),
             ("carbon_black.rs", PlatformId::CarbonBlackCloud),
+            ("sentinel_one.rs", PlatformId::SentinelOne),
             ("crowdstrike.rs", PlatformId::Crowdstrike),
         ];
         let dir =
@@ -1042,6 +1063,25 @@ mod tests {
         } else {
             Err(said.text)
         }
+    }
+
+    /// The listing of SentinelOne's STAR rules by opentide marker, over
+    /// honest cursor pages, comes back whole; a cursor that comes back ends it
+    /// in an error.
+    #[test]
+    fn the_star_rules_listed_in_cursor_pages_come_back_whole() {
+        let paged = |link| Paged {
+            ids: (0..11).map(|n| format!("item-{n:03}")).collect(),
+            size: 3,
+            style: Style::StarCursor,
+            link,
+        };
+        assert_eq!(
+            listed_over(PlatformId::SentinelOne, paged(Link::Honest)),
+            Ok((0..11).collect())
+        );
+        let looped = listed_over(PlatformId::SentinelOne, paged(Link::Back)).unwrap_err();
+        assert!(looped.contains("repeated the cursor \"c1\""), "{looped}");
     }
 
     /// The listing of CrowdStrike's correlation rules by opentide marker, over

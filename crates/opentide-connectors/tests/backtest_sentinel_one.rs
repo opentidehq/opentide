@@ -1588,7 +1588,7 @@ async fn a_cut_or_cancelled_source_count_says_partial() {
 
 #[tokio::test]
 async fn the_platform_hands_out_this_backtester_with_its_limits() {
-    let platform = opentide_connectors::sentinel_one::SentinelOne;
+    let platform = opentide_connectors::sentinel_one::SentinelOne::default();
     let backtester = platform.backtester().unwrap();
     let limits = backtester.limits();
     assert_eq!(limits.max_rows, 20_000);
