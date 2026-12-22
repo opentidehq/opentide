@@ -23,6 +23,7 @@ pub mod diagnostics;
 pub mod search;
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use opentide_compile::Json;
@@ -42,6 +43,7 @@ use crate::{Environment, TenantLabel};
 
 use self::auth::{Authorizer, Clock};
 use self::client::{Client, Failure};
+use crate::deploy::adopt::{Listing, Sent, Target};
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "google_secops";
@@ -121,6 +123,8 @@ pub struct GoogleSecops {
     env: Environment,
     clock: Clock,
     authorizers: Mutex<BTreeMap<TenantLabel, Arc<Authorizer>>>,
+    /// Each tenant's rules as listed by marker, once per run.
+    marked: Mutex<BTreeMap<TenantLabel, deploy::MarkedSlot>>,
     /// How fast a backtest may call (`backtest::google_secops`).
     pub(crate) pace: Arc<crate::backtest::google_secops::Pace>,
 }
@@ -143,6 +147,7 @@ impl GoogleSecops {
             env,
             clock,
             authorizers: Mutex::new(BTreeMap::new()),
+            marked: Mutex::new(BTreeMap::new()),
             pace: crate::backtest::google_secops::Pace::shared(),
         }
     }
@@ -152,6 +157,12 @@ impl GoogleSecops {
     pub fn paced(mut self, pace: crate::backtest::google_secops::Pace) -> Self {
         self.pace = Arc::new(pace);
         self
+    }
+
+    /// Where the tenant's rules, listed by marker, are kept for the run.
+    fn marked_slot(&self, tenant: &TenantLabel) -> deploy::MarkedSlot {
+        let mut kept = self.marked.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(kept.entry(tenant.clone()).or_default())
     }
 
     /// The tenant's authorizer, its credentials loaded on first use.
@@ -458,6 +469,25 @@ impl Deployer for GoogleSecops {
         })
     }
 
+    /// A run of deploys to the instance starts: its marker listing from an
+    /// earlier run is forgotten, so this run lists the instance afresh (an
+    /// SDK connection begins again once its tenant state is stale); then
+    /// [`Deployer::open`].
+    fn begin<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<crate::connector::TenantState, crate::connector::DeployError>> {
+        self.marked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&cx.tenant.label);
+        Box::pin(async move {
+            self.open(cx)
+                .await
+                .map(|()| crate::connector::TenantState::none())
+        })
+    }
+
     /// One rule from its plan payload: the `rules.create` body's `text`,
     /// with the `name`, `sections`, `run_state` (`mask`, `body`) and
     /// `run_frequency` that `opentide deploy`'s plan compiles beside it
@@ -500,13 +530,7 @@ impl Deployer for GoogleSecops {
                 }
             };
             let rule = deploy::RuleDeploy {
-                action: match request.operation {
-                    Operation::Create => deploy::Action::Create,
-                    Operation::Update | Operation::Disable => {
-                        deploy::Action::Update(request.rule_id.clone())
-                    }
-                    Operation::Delete => deploy::Action::Delete(request.rule_id.clone()),
-                },
+                action: deploy::Action::Create,
                 assembled: planned_rule(&body),
                 run_state,
                 run_frequency: body
@@ -527,23 +551,220 @@ impl Deployer for GoogleSecops {
                     .as_ref()
                     .filter(|refusal| !refusal.message.is_empty())
                     .map(|refusal| (refusal.code, refusal.message.clone())),
+                // Row 3b is the seam's only where the request names the rule's
+                // UUID; without one, a lost rule is created again here.
+                adopting: request.adopt || request.uuid.is_some(),
             };
-            let outcome = deploy::deploy_rule(
-                cx,
-                &authorizer,
-                &instance.endpoint,
-                &instance.resource,
-                &rule,
-            )
-            .await
-            .map_err(|stopped| {
-                // A rule created before the tenant failed keeps its id (#3484).
-                let (mut done, recorded, _) = parts_of(stopped.outcome, request);
-                done.remote_id = recorded;
-                tenant_failure(stopped.error).with_partial(done)
-            })?;
-            outcome_of(outcome, request, tenant)
+            // An adoption names the rule by its UUID; any other request by
+            // its recorded id, the UUID being the marker its text carries.
+            let uuid = if request.adopt {
+                request.rule_id.clone()
+            } else if let Some(uuid) = &request.uuid {
+                uuid.clone()
+            } else {
+                match client::meta_uuids(&rule.assembled.text).as_slice() {
+                    [one] => one.clone(),
+                    _ => String::new(),
+                }
+            };
+            let slot = self.marked_slot(&cx.tenant.label);
+            let lookup = deploy::Lookup::of(&slot, &uuid, &request.bound_elsewhere);
+            let located = |failure: DeployFailure| {
+                failure
+                    .with_field("platform", PLATFORM)
+                    .with_field("tenant", tenant)
+            };
+            let find = || async {
+                let Some(lookup) = &lookup else {
+                    return unmarked(request)
+                        .map_err(|failure| DeployError::rule(located(failure)));
+                };
+                let client = Client::new(cx, &authorizer, &instance.endpoint, &instance.resource);
+                match lookup.ids(&client).await {
+                    Ok(Ok(ids)) => Ok(Listing::Complete(ids)),
+                    Ok(Err(message)) => Err(DeployError::rule(located(DeployFailure::new(
+                        deploy::RULE_LOOKUP_FAILED,
+                        message,
+                    )))),
+                    Err(error) => Err(tenant_failure(error)),
+                }
+            };
+            let lost = AtomicBool::new(false);
+            let apply = |target: Target| {
+                let addressed = match &target {
+                    Target::Existing(id) => Some(id.clone()),
+                    Target::Create => None,
+                };
+                let sent = Self::apply_after(
+                    cx,
+                    &authorizer,
+                    &instance,
+                    request,
+                    rule.clone(),
+                    target,
+                    &lost,
+                );
+                noted(sent, request, addressed, &slot, lookup.as_ref())
+            };
+            crate::deploy::adopt::deploy(&CODES, request, find, apply).await
         })
+    }
+}
+
+impl GoogleSecops {
+    /// [`GoogleSecops::apply`], minding whether the recorded rule answered
+    /// gone (row 3b, *lost*): a create the seam then makes is the rule created
+    /// again, said with `google_secops_rule_recreated` as the spec's Errors
+    /// row asks.
+    async fn apply_after(
+        cx: TenantContext<'_>,
+        authorizer: &Authorizer,
+        instance: &Instance,
+        request: &DeployRequest,
+        rule: deploy::RuleDeploy,
+        target: Target,
+        lost: &AtomicBool,
+    ) -> Result<Sent, DeployError> {
+        let create = matches!(target, Target::Create);
+        let sent = Self::apply(cx, authorizer, instance, request, rule, target).await;
+        if matches!(sent, Ok(Sent::Gone(_))) {
+            lost.store(true, Ordering::Relaxed);
+        }
+        if create && lost.load(Ordering::Relaxed) {
+            return recreated(sent);
+        }
+        sent
+    }
+
+    /// *request*'s *rule* sent to *target* (the recorded rule, the rule found
+    /// by its marker, or a create): the outcome [`Deployer::deploy`] reports,
+    /// the outcome's id the target's, [`Sent::Gone`] when the rule addressed
+    /// is gone and nothing was written in its place.
+    async fn apply(
+        cx: TenantContext<'_>,
+        authorizer: &Authorizer,
+        instance: &Instance,
+        request: &DeployRequest,
+        mut rule: deploy::RuleDeploy,
+        target: Target,
+    ) -> Result<Sent, DeployError> {
+        let tenant = cx.tenant.label.tenant.as_str();
+        let addressed = match target {
+            Target::Create => {
+                rule.action = deploy::Action::Create;
+                request.rule_id.clone()
+            }
+            Target::Existing(id) => {
+                rule.action = if request.operation == Operation::Delete {
+                    deploy::Action::Delete(id.clone())
+                } else {
+                    deploy::Action::Update(id.clone())
+                };
+                id
+            }
+        };
+        let (outcome, missing) = deploy::deploy_traced(
+            cx,
+            authorizer,
+            &instance.endpoint,
+            &instance.resource,
+            &rule,
+        )
+        .await
+        .map_err(|stopped| {
+            // A rule created before the tenant failed keeps its id (#3484).
+            let (mut done, recorded, _) = parts_of(stopped.outcome, request, &addressed);
+            done.remote_id = recorded;
+            tenant_failure(stopped.error).with_partial(done)
+        })?;
+        outcome_of(outcome, request, &addressed, tenant).map(|done| {
+            if missing {
+                Sent::Gone(done)
+            } else {
+                Sent::Done(done)
+            }
+        })
+    }
+}
+
+/// *sent*, kept in step with the run's listing of the tenant (*slot*).
+/// When it created the rule (*addressed* is `None`), the new id is noted
+/// under the rule's marker, so the rest of the run finds it; a create that
+/// failed after the rule was made (its run state could not be set) is noted
+/// too: the instance holds the rule all the same, and a retry in the run must
+/// adopt it, never make a second. When the rule *addressed* was deleted, or
+/// found gone, its id is dropped, so the rest of the run never addresses it.
+async fn noted(
+    sent: impl Future<Output = Result<Sent, DeployError>>,
+    request: &DeployRequest,
+    addressed: Option<String>,
+    slot: &deploy::MarkedSlot,
+    lookup: Option<&deploy::Lookup<'_>>,
+) -> Result<Sent, DeployError> {
+    let sent = sent.await;
+    if let Some(id) = &addressed {
+        let removed = match &sent {
+            Ok(Sent::Gone(_)) => true,
+            Ok(Sent::Done(_)) => request.operation == Operation::Delete,
+            Err(_) => false,
+        };
+        if removed {
+            deploy::forget(slot, id).await;
+        }
+        return sent;
+    }
+    let made = match &sent {
+        Ok(Sent::Done(done)) => done.remote_id.as_deref(),
+        Err(error) => error
+            .partial
+            .as_deref()
+            .and_then(|partial| partial.remote_id.as_deref()),
+        Ok(Sent::Gone(_)) => None,
+    };
+    if let (Some(id), Some(lookup)) = (made, lookup) {
+        lookup.created(id).await;
+    }
+    sent
+}
+
+/// The listing of a request whose UUID names no marker: an adoption must
+/// be looked up, so it fails `google_secops_rule_lookup_failed` and nothing
+/// is written; any other request has nothing to find.
+fn unmarked(request: &DeployRequest) -> Result<Listing, DeployFailure> {
+    if request.adopt {
+        return Err(DeployFailure::new(
+            deploy::RULE_LOOKUP_FAILED,
+            format!(
+                "{:?} is not a UUID, so no marker can name it",
+                request.rule_id
+            ),
+        ));
+    }
+    Ok(Listing::Complete(Vec::new()))
+}
+
+/// *sent*, the create of a recorded rule found gone: it leads with the
+/// `google_secops_rule_recreated` warning, on the outcome or on what a failed
+/// create did.
+fn recreated(sent: Result<Sent, DeployError>) -> Result<Sent, DeployError> {
+    let warning = DeployWarning::new(
+        deploy::RULE_RECREATED,
+        "the recorded rule no longer exists on the instance; creating it again",
+    );
+    match sent {
+        Ok(Sent::Done(mut done)) => {
+            done.warnings.insert(0, warning);
+            Ok(Sent::Done(done))
+        }
+        Err(mut error) => {
+            let mut partial = error
+                .partial
+                .take()
+                .map_or_else(|| DeployOutcome::new(None, Operation::Create), |done| *done);
+            partial.warnings.insert(0, warning);
+            Err(error.with_partial(partial))
+        }
+        other => other,
     }
 }
 
@@ -553,9 +774,10 @@ impl Deployer for GoogleSecops {
 fn outcome_of(
     outcome: deploy::RuleOutcome,
     request: &DeployRequest,
+    addressed: &str,
     tenant: &str,
 ) -> Result<DeployOutcome, DeployError> {
-    let (mut done, recorded, failures) = parts_of(outcome, request);
+    let (mut done, recorded, failures) = parts_of(outcome, request, addressed);
     let mut failures = failures.into_iter().map(|failure| {
         DeployFailure::new(failure.code, failure.message)
             .with_field("platform", PLATFORM)
@@ -572,11 +794,14 @@ fn outcome_of(
         .with_partial(done))
 }
 
-/// What *outcome* did, as a [`DeployOutcome`], the id a create recorded
-/// (the `remote_id` a failure's partial keeps), and its failures.
+/// What *outcome* did to the rule *addressed* (the recorded id, or the one
+/// found by its marker), as a [`DeployOutcome`], the id a create or an
+/// adoption recorded (the `remote_id` a failure's partial keeps), and its
+/// failures.
 fn parts_of(
     outcome: deploy::RuleOutcome,
     request: &DeployRequest,
+    addressed: &str,
 ) -> (DeployOutcome, Option<String>, Vec<deploy::RuleFailure>) {
     let unchanged = outcome.unchanged && outcome.failures.is_empty();
     // A DELETION of a rule Google no longer has deleted nothing: the sender
@@ -586,31 +811,37 @@ fn parts_of(
         deploy::IdChange::Record(id) => Some(id.clone()),
         deploy::IdChange::Keep | deploy::IdChange::Forget => None,
     };
-    let done =
-        DeployOutcome::with_id_change(outcome.state.clone(), &request.rule_id, request.operation)
-            .with_warnings(
-                outcome
-                    .warnings
-                    .into_iter()
-                    .map(|warning| DeployWarning::new(warning.code, warning.detail))
-                    .collect(),
-            )
-            .with_events(
-                recorded
-                    .iter()
-                    .map(|id| DeployEvent::new(RULE_CREATED).with_field("rule_id", id.as_str()))
-                    .chain(unchanged.then(|| DeployEvent::new(RULE_UNCHANGED)))
-                    .chain(gone.then(|| {
-                        DeployEvent::new(crate::connector::RULE_GONE)
-                            .with_field("rule_id", request.rule_id.as_str())
-                    }))
-                    .collect(),
-            );
+    let done = DeployOutcome::with_id_change(outcome.state.clone(), addressed, request.operation)
+        .with_warnings(
+            outcome
+                .warnings
+                .into_iter()
+                .map(|warning| DeployWarning::new(warning.code, warning.detail))
+                .collect(),
+        )
+        .with_events(
+            recorded
+                .iter()
+                .map(|id| DeployEvent::new(RULE_CREATED).with_field("rule_id", id.as_str()))
+                .chain(unchanged.then(|| DeployEvent::new(RULE_UNCHANGED)))
+                .chain(gone.then(|| {
+                    DeployEvent::new(crate::connector::RULE_GONE).with_field("rule_id", addressed)
+                }))
+                .collect(),
+        );
     (done, recorded, outcome.failures)
 }
 
 /// The event a created rule's id is logged with.
 pub const RULE_CREATED: &str = "google_secops_rule_created";
+
+/// How adoption names Google SecOps's outcomes (RFC 0041).
+pub const CODES: crate::deploy::adopt::Codes = crate::deploy::adopt::Codes {
+    product: "Google SecOps",
+    adopted: deploy::RULE_ADOPTED,
+    duplicated: deploy::RULE_DUPLICATED,
+    lookup_failed: deploy::RULE_LOOKUP_FAILED,
+};
 
 /// A tenant's failure (its instance, its credentials, an answer it did not
 /// give): Google SecOps's code when the request that raised it names one
@@ -682,6 +913,11 @@ fn planned_run_state(state: &Json) -> Option<opentide_compile::google_secops::Ru
 }
 
 impl Platform for GoogleSecops {
+    /// Deploy looks a rule up by its opentide marker (#4228), as the
+    /// registry row says.
+    fn adopts_by_marker(&self) -> bool {
+        true
+    }
     fn id(&self) -> &'static str {
         PLATFORM
     }

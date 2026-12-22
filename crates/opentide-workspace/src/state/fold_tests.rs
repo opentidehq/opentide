@@ -462,9 +462,104 @@ fn a_sysdig_duplicate_is_the_records_object() {
         true,
         Some(2),
     );
-    assert_eq!(outcome(&folded), Outcome::Duplicate(own.clone()));
-    assert_eq!(record.duplicates[sysdig::PLATFORM][T], [own]);
+    // Listed to be deleted only: the replacement it was making is dropped
+    // from the entry (deployment-state 1.25).
+    let mut listed = own.clone();
+    for key in ["replaces", "replaces_name"] {
+        assert!(
+            listed.as_object_mut().unwrap().remove(key).is_some(),
+            "{key}"
+        );
+    }
+    assert_eq!(outcome(&folded), Outcome::Duplicate(listed.clone()));
+    assert_eq!(record.duplicates[sysdig::PLATFORM][T], [listed]);
     assert!(record.sysdig.is_empty());
+    record.validate().expect("valid");
+}
+
+/// A Sysdig binding that replaces the very rule the shard binds (row 3c:
+/// {20, replaces 10} over 10) is production's replacement once the forge
+/// says it merged: the shard takes it, `replaces` and all, and 10 is not
+/// displaced, so the cleanup never deletes what production retires.
+#[test]
+fn a_merged_sysdig_replacement_of_the_shards_rule_moves_with_nothing_displaced() {
+    for tuning in [false, true] {
+        let replacing = SysdigBinding::new(
+            "20",
+            Recorded::new("New", [7])
+                .replacing(Some(Replaced::new("10", "Former").with_tuning(tuning))),
+        );
+        let mut record = record();
+        record
+            .bind_sysdig(T, &replacing, change(1, 2))
+            .expect("binds");
+        let own = record.sysdig[T].clone();
+        let mut shard = shard();
+        shard
+            .set_sysdig(T, &sysdig_binding("10", "Former"))
+            .expect("sets");
+        let folded = run(
+            &mut record,
+            &mut shard,
+            &[(1, Merged::MergedIntoDefault)],
+            true,
+            None,
+        );
+        assert_eq!(outcome(&folded), Outcome::Moved, "{tuning}");
+        assert_eq!(shard.sysdig_binding(T), Some(replacing));
+        assert!(record.displaced.is_empty(), "{tuning}");
+        assert!(record.duplicates.is_empty(), "{tuning}");
+        assert!(record.sysdig.is_empty(), "{tuning}");
+        // Without the forge (the version fallback), production's rule is
+        // never acted on: the shard keeps 10, and 20 is only listed to be
+        // deleted, without the replacement.
+        let mut record = record_with_sysdig(&own);
+        let mut shard = shard_with("10");
+        let folded = run(
+            &mut record,
+            &mut shard,
+            &[(1, Merged::Unknown)],
+            true,
+            Some(2),
+        );
+        let mut listed = own.clone();
+        let object = listed.as_object_mut().unwrap();
+        object.remove("replaces");
+        object.remove("replaces_name");
+        object.remove("replaces_tuning");
+        assert_eq!(
+            outcome(&folded),
+            Outcome::Duplicate(listed.clone()),
+            "{tuning}"
+        );
+        assert_eq!(record.duplicates[sysdig::PLATFORM][T], [listed]);
+        assert_eq!(
+            shard.sysdig_binding(T),
+            Some(sysdig_binding("10", "Former"))
+        );
+        assert!(record.displaced.is_empty());
+        record.validate().expect("valid");
+    }
+}
+
+/// A record whose Sysdig binding on `T` is *object*, for change 1 at
+/// version 2.
+fn record_with_sysdig(object: &serde_json::Value) -> DeploymentRecord {
+    let binding = sysdig::read(object).expect("a binding");
+    let mut record = record();
+    record
+        .bind_sysdig(T, &SysdigBinding::new(binding.0, binding.1), change(1, 2))
+        .expect("binds");
+    record
+}
+
+/// A shard binding `T` to the Sysdig rule *id*, `Former`.
+fn shard_with(id: &str) -> Shard {
+    let mut shard = shard();
+    shard
+        .set_sysdig(T, &sysdig_binding(id, "Former"))
+        .expect("sets");
+    shard
 }
 
 #[test]
@@ -509,6 +604,76 @@ fn another_rules_shard_and_an_invalid_record_are_refused() {
         fold_with(&mut invalid, &mut shard()),
         "deployment_state_shape"
     );
+}
+
+/// `--change-states` names each change by forge and number; a change it
+/// does not name, or names on another forge, is unknown.
+#[test]
+fn the_change_states_file_answers_each_named_change_and_no_other() {
+    let states = ChangeStates::parse(
+        r#"{"github": {"41": "merged", "7": "closed", "8": "open"}, "gitlab": {"41": "open"}}"#,
+    )
+    .unwrap();
+    let on = |forge, number| Change {
+        forge,
+        ..change(number, 1)
+    };
+    assert_eq!(
+        states.ask(&on(Forge::GitHub, 41)),
+        Merged::MergedIntoDefault
+    );
+    assert_eq!(states.ask(&on(Forge::GitHub, 7)), Merged::Closed);
+    assert_eq!(states.ask(&on(Forge::GitHub, 8)), Merged::Open);
+    assert_eq!(states.ask(&on(Forge::GitLab, 41)), Merged::Open);
+    assert_eq!(states.ask(&on(Forge::GitHub, 9)), Merged::Unknown);
+    assert_eq!(states.ask(&on(Forge::Azure, 41)), Merged::Unknown);
+    assert_eq!(ChangeStates::parse("{}").unwrap(), ChangeStates::default());
+}
+
+/// Anything but the documented shape fails, naming what is wrong.
+#[test]
+fn the_change_states_file_refuses_every_other_shape() {
+    for (text, says) in [
+        ("not json", "it is not JSON"),
+        ("[]", "not a JSON object of forges"),
+        (r#"{"bitbucket": {}}"#, "`bitbucket` is not a forge"),
+        (r#"{"GitHub": {}}"#, "`GitHub` is not a forge"),
+        (r#"{"github": []}"#, "`github` is not an object"),
+        (
+            r#"{"github": {"0": "open"}}"#,
+            "`github.0` is not a change number",
+        ),
+        (
+            r#"{"github": {"07": "open"}}"#,
+            "`github.07` is not a change number",
+        ),
+        (
+            r#"{"github": {"+7": "open"}}"#,
+            "`github.+7` is not a change number",
+        ),
+        (
+            r#"{"github": {"x": "open"}}"#,
+            "`github.x` is not a change number",
+        ),
+        (r#"{"github": {"7": "MERGED"}}"#, "`github.7` is \"MERGED\""),
+        (
+            r#"{"github": {"7": "completed"}}"#,
+            "`github.7` is \"completed\"",
+        ),
+        (r#"{"github": {"7": true}}"#, "`github.7` is true"),
+        // A key written twice is refused, not read as its last value.
+        (
+            r#"{"github": {"7": "open", "7": "merged"}}"#,
+            "the key `7` is written twice",
+        ),
+        (
+            r#"{"github": {"7": "open"}, "github": {"8": "merged"}}"#,
+            "the key `github` is written twice",
+        ),
+    ] {
+        let error = ChangeStates::parse(text).unwrap_err();
+        assert!(error.contains(says), "{text}: {error}");
+    }
 }
 
 /// A displaced Sysdig binding whose id `displaced` already holds keeps the
@@ -666,4 +831,35 @@ fn a_merged_and_a_closed_change_move_the_binding() {
     assert_eq!(folded.bindings[0].closed, [(Forge::GitHub, 2)]);
     assert_eq!(shard.get(S1, T), Some("41"));
     assert!(record.is_empty());
+}
+
+/// The specification's change-states fixtures (deployment-state 1.25): each
+/// valid file is read, each invalid one refused.
+#[test]
+fn the_specifications_change_states_fixtures_read_as_specified() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../testdata/conformance/specifications-change-states");
+    for (folder, valid) in [("valid", true), ("invalid", false)] {
+        let mut seen = 0;
+        for entry in std::fs::read_dir(root.join(folder)).expect("the fixtures") {
+            let path = entry.expect("an entry").path();
+            let text = std::fs::read_to_string(&path).expect("UTF-8");
+            let read = ChangeStates::parse(&text);
+            assert_eq!(read.is_ok(), valid, "{}: {read:?}", path.display());
+            seen += 1;
+        }
+        assert!(seen >= 2, "{folder}: {seen}");
+    }
+    let all = std::fs::read_to_string(root.join("valid/all-forges.json")).expect("the fixture");
+    let states = ChangeStates::parse(&all).expect("valid");
+    let on = |forge, number| {
+        states.ask(&Change {
+            forge,
+            ..change(number, 1)
+        })
+    };
+    assert_eq!(on(Forge::Azure, 12), Merged::Closed);
+    assert_eq!(on(Forge::Azure, 13), Merged::MergedIntoDefault);
+    assert_eq!(on(Forge::GitHub, 57), Merged::Open);
+    assert_eq!(on(Forge::GitLab, 9), Merged::MergedIntoDefault);
 }

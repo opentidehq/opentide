@@ -796,3 +796,67 @@ fn a_dry_run_shows_a_renamed_sysdig_rule_as_a_replacement() {
     assert_eq!(changes[0].get("replaces_name"), Some(&Json::str("Rule b2")));
     let _ = std::fs::remove_dir_all(&ws);
 }
+
+/// `--dry-run` refuses a `--change-states` file the run itself would
+/// refuse, with the same code and exit 1, before it plans; a usable file
+/// changes nothing in the plan.
+#[test]
+fn a_dry_run_refuses_a_change_states_file_the_run_would_refuse() {
+    let ws = workspace();
+    let states = ws.join("states.json");
+    for (text, says) in [
+        (None, "could not be read"),
+        (
+            Some(r#"{"github": {"7": "open", "7": "merged"}}"#),
+            "the key `7` is written twice",
+        ),
+        (Some(r#"{"bitbucket": {}}"#), "`bitbucket` is not a forge"),
+    ] {
+        if let Some(text) = text {
+            std::fs::write(&states, text).unwrap();
+        }
+        let ran = deploy(
+            &ws,
+            &[
+                "--json",
+                "deploy",
+                "--strategy",
+                "PREVIEW",
+                "--all",
+                "--dry-run",
+                "--change-states",
+                states.to_str().unwrap(),
+            ],
+            &[],
+        );
+        assert_eq!(ran.exit_code, 1, "{}{}", ran.stdout, ran.stderr);
+        let document: serde_json::Value = serde_json::from_str(&ran.stdout).unwrap();
+        assert_eq!(
+            document["failure"]["code"], "change_states_invalid",
+            "{document}"
+        );
+        let message = document["failure"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains(says), "{message}");
+    }
+    std::fs::write(&states, r#"{"github": {"7": "merged"}}"#).unwrap();
+    let with = deploy(
+        &ws,
+        &[
+            "deploy",
+            "--strategy",
+            "PREVIEW",
+            "--all",
+            "--dry-run",
+            "--change-states",
+            states.to_str().unwrap(),
+        ],
+        &[],
+    );
+    let without = deploy(
+        &ws,
+        &["deploy", "--strategy", "PREVIEW", "--all", "--dry-run"],
+        &[],
+    );
+    assert_eq!(with.exit_code, without.exit_code);
+    assert_eq!(with.stdout, without.stdout);
+}
