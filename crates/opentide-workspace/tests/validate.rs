@@ -4155,6 +4155,9 @@ configurations:
                      selections:\n        - name: s\n          field: Image\n          \
                      value: x.exe\n      condition: s\n"
                 }
+                "null-sigma" => {
+                    "    sigma:\n    yara:\n      signature: 'rule r { condition: true }'\n"
+                }
                 _ => "    yara:\n      signature: 'rule r { condition: true }'\n",
             };
             fs.write(
@@ -4245,7 +4248,9 @@ configurations:
         assert_eq!(found[0].0, "tenants.0.setup.yara_source_id");
         assert!(
             found[0].1.contains("sets no YARA source")
-                && found[0].1.contains("1 rule deploy")
+                && found[0]
+                    .1
+                    .contains("1 rule deploys to it as YARA: `YARA one`")
                 && found[0].1.contains("`YARA one`")
                 && found[0].1.contains("Set `yara_source_id`"),
             "{found:?}"
@@ -4322,6 +4327,40 @@ configurations:
                     .1
                     .contains("`Sigma 1`, `Sigma 2`, `Sigma 3`, `Sigma 4`, `Sigma 5`, and 2 more.")
                 && !found[0].1.contains("Sigma 6"),
+            "{found:?}"
+        );
+    }
+
+    /// A `sigma` key with no value beside a `yara` block is a YARA rule, as compile reads it:
+    /// it needs the YARA source, never the Sigma one.
+    #[test]
+    fn a_null_sigma_key_beside_yara_is_a_yara_rule() {
+        let rules = [("Null sigma", "STAGING", "null-sigma")];
+        let fs = harfanglab_workspace("sigma_source_id = \"s\"\n", &rules);
+        let found = source_findings(&fs);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, "tenants.0.setup.yara_source_id");
+        assert!(found[0].1.contains("`Null sigma`"), "{found:?}");
+        let fs = harfanglab_workspace("yara_source_id = \"y\"\n", &rules);
+        assert!(source_findings(&fs).is_empty());
+    }
+
+    /// Each tenant is judged on its own setup, at its own index; a tenant that accepts only
+    /// `RELEASE` still counts for a `PREVIEW` rule, since its status changes over its life.
+    #[test]
+    fn each_tenant_is_judged_on_its_own_sources() {
+        let rules = [("Sigma one", "STAGING", "sigma")];
+        let fs = harfanglab_workspace(
+            "sigma_source_id = \"s\"\n\n[[tenants]]\nname = \"u\"\nstrategies = [\"RELEASE\"]\n\
+             [tenants.setup]\nurl = \"https://hl2.example/\"\napi_token = \"$T\"\n\
+             yara_source_id = \"y\"\n",
+            &rules,
+        );
+        let found = source_findings(&fs);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, "tenants.1.setup.sigma_source_id");
+        assert!(
+            found[0].1.contains("tenant `u` sets no Sigma source"),
             "{found:?}"
         );
     }

@@ -1275,7 +1275,6 @@ fn id_uniqueness(index: &Index, scope: &Scope, ws: &Workspace) -> Vec<Diagnostic
     out
 }
 
-/// A configuration finding as a diagnostic (`object_type` `configuration`).
 /// `names`, quoted and joined, the first five and then how many more.
 fn named(names: &[String]) -> String {
     let mut shown: Vec<String> = names
@@ -1289,6 +1288,7 @@ fn named(names: &[String]) -> String {
     shown.join(", ")
 }
 
+/// A configuration finding as a diagnostic (`object_type` `configuration`).
 fn configuration_diagnostic(finding: Finding) -> Diagnostic {
     let severity = if finding.severity == configuration::Severity::Warning {
         Severity::Warning
@@ -2363,7 +2363,6 @@ impl<'a> Run<'a> {
                 .collect(),
             _ => Vec::new(),
         };
-        // The names of the rules that deploy a body of each kind, in index order.
         let mut deploying: [Vec<String>; 2] = [Vec::new(), Vec::new()];
         for (_, object) in self.ws.index().objects.get("rule").into_iter().flatten() {
             let Some(root) = object.root() else {
@@ -2382,9 +2381,16 @@ impl<'a> Run<'a> {
             {
                 continue;
             }
-            let kind = if block.get("sigma").is_some() {
+            // A kind's key counts only with a value, as compile's `Kind::of` reads it: a null
+            // `sigma` beside a `yara` sends a YARA file.
+            let filled = |key: &str| {
+                block
+                    .get(key)
+                    .is_some_and(|value| !matches!(value.value(), Value::Null))
+            };
+            let kind = if filled("sigma") {
                 0
-            } else if block.get("yara").is_some() {
+            } else if filled("yara") {
                 1
             } else {
                 continue;
@@ -2448,11 +2454,11 @@ impl<'a> Run<'a> {
                     opentide_schema::configuration::codes::MISSING_FIELD,
                     Severity::Error,
                     format!(
-                        "tenant `{name}` sets no {label} source, and {} deploy to it as {label} \
-                         rules: {}. Set `{key}` in its setup.",
+                        "tenant `{name}` sets no {label} source, and {} to it as {label}: {}. Set \
+                         `{key}` in its setup.",
                         match rules.len() {
-                            1 => "1 rule".to_owned(),
-                            count => format!("{count} rules"),
+                            1 => "1 rule deploys".to_owned(),
+                            count => format!("{count} rules deploy"),
                         },
                         named(rules)
                     ),
