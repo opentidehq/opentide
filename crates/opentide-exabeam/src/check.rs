@@ -1142,12 +1142,22 @@ pub fn re2_refusal(pattern: &str) -> Option<String> {
     };
     // `re2_rewrite` holds the depth to RE2's limit; the `regex` crate's own
     // limit (250) would refuse what RE2 takes.
+    // `\p{^X}` is `\P{X}` to RE2; `regex-syntax` does not read the `^`.
     match regex_syntax::ParserBuilder::new()
         .nest_limit(4 * RE2_MAX_DEPTH)
         .build()
-        .parse(&rewritten)
+        .parse(&re2::negations_flipped(&rewritten))
     {
-        Ok(_) => None,
+        // Only a pattern with a `\p` or `\P` can name a property: the others are not copied.
+        Ok(_) if !pattern.contains(r"\p") && !pattern.contains(r"\P") => None,
+        Ok(_) => {
+            // `regex-syntax` takes `\p{Letter}`, `\p{Alphabetic}`, `\p{sc=Greek}` and
+            // `\p{greek}`; RE2 has none of them.
+            let chars: Vec<char> = pattern.chars().collect();
+            re2::unknown_property(&chars).map(|(from, to)| {
+                Re2Refusal::Property(chars[from..to].iter().collect()).to_string()
+            })
+        }
         Err(err) => Some(re2_message(&err)),
     }
 }
@@ -1172,6 +1182,8 @@ enum Re2Refusal {
     BadRepetition(char),
     /// A count above [`RE2_MAX_REPEAT`].
     RepetitionTooLarge,
+    /// Nested counts whose product is above [`RE2_MAX_REPEAT`]: the count that goes over.
+    NestedRepetition(String),
     /// `(?=`, `(?!`, `(?<=`, `(?<!`.
     LookAround,
     /// `(?>`.
@@ -1184,6 +1196,9 @@ enum Re2Refusal {
     TooDeep,
     /// A flag other than `i`, `m`, `s`, `U`.
     Flag(char),
+    /// `\p{Letter}`: a property name RE2 lacks, as written (found after `regex-syntax` reads
+    /// the pattern, which takes more names than RE2).
+    Property(String),
 }
 
 impl std::fmt::Display for Re2Refusal {
@@ -1200,6 +1215,10 @@ impl std::fmt::Display for Re2Refusal {
                 f,
                 "bad repetition operator: counts are at most {RE2_MAX_REPEAT}"
             ),
+            Self::NestedRepetition(count) => write!(
+                f,
+                "invalid repetition size: {count} multiplies nested counts past {RE2_MAX_REPEAT}"
+            ),
             Self::LookAround => f.write_str("look-around is not RE2"),
             Self::AtomicGroup => f.write_str("atomic groups are not RE2"),
             Self::GroupName(name) => write!(f, "invalid capture group name `{name}`"),
@@ -1208,6 +1227,7 @@ impl std::fmt::Display for Re2Refusal {
             }
             Self::TooDeep => write!(f, "nesting deeper than {RE2_MAX_DEPTH}"),
             Self::Flag(flag) => write!(f, "invalid named capture or flag: {flag}"),
+            Self::Property(name) => write!(f, "{name} is not an RE2 character property"),
         }
     }
 }
@@ -1220,15 +1240,17 @@ impl std::fmt::Display for Re2Refusal {
 ///   `_` escapes it in RE2 (`\ `, `\'`);
 /// - `\Q…\E` quotes its text in RE2;
 /// - RE2 refuses a repetition of a repetition (`a**`, `a{2}{3}`), a count
-///   above 1000, and a flag other than `i`, `m`, `s`, `U`.
+///   above 1000, alone or as the product of nested counts (`(a{500}){3}`,
+///   #4148), and a flag other than `i`, `m`, `s`, `U`.
 ///
-/// The rewrite is `opentide_core::re2::rewrite` under `Dialect::EXABEAM`, over
-/// the pattern's characters, which Verus proves (#2647, #4121); this reads the
-/// names a refusal quotes.
+/// The rewrite is `opentide_core::re2::check` under `Dialect::EXABEAM`, over
+/// the pattern's characters, which Verus proves (#2647, #4121): the nested
+/// counts are `opentide_core::re2::read`'s check, proved; this reads the names
+/// a refusal quotes.
 fn re2_rewrite(pattern: &str) -> Result<String, Re2Refusal> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::with_capacity(pattern.len() + 8);
-    match re2::rewrite(&chars, Dialect::EXABEAM, &mut out) {
+    match re2::check(&chars, Dialect::EXABEAM, &mut out) {
         Ok(()) => Ok(out),
         Err(refused) => Err(Re2Refusal::named(refused, &chars)),
     }
@@ -1249,6 +1271,7 @@ impl Re2Refusal {
             re2::Refusal::PossessiveQuantifier => Self::PossessiveQuantifier,
             re2::Refusal::BadRepetition(operator) => Self::BadRepetition(operator),
             re2::Refusal::RepetitionTooLarge => Self::RepetitionTooLarge,
+            re2::Refusal::NestedRepetition(from, to) => Self::NestedRepetition(name(from, to)),
             re2::Refusal::LookAround => Self::LookAround,
             re2::Refusal::AtomicGroup => Self::AtomicGroup,
             re2::Refusal::GroupName(from, to) => Self::GroupName(name(from, to)),
@@ -3516,6 +3539,223 @@ mod unit {
         let deep = "(".repeat(1001);
         assert_eq!(re2_rewrite(&deep).unwrap_err(), Re2Refusal::TooDeep);
         assert_eq!(Re2Refusal::TooDeep.to_string(), "nesting deeper than 1000");
+    }
+
+    /// RE2's properties are `Any`, its categories and its scripts, by name: `regex-syntax` takes
+    /// more (`Letter`, `sc=Greek`, `greek`) and refuses `\p{^X}`, which RE2 takes as `\P{X}`
+    /// (#4148). Checked against google-re2.
+    #[test]
+    fn a_property_is_one_re2_has() {
+        for ok in [
+            r"\p{L}",
+            r"\pL",
+            r"\pN",
+            r"\p{Greek}",
+            r"\P{Greek}",
+            r"\p{^Greek}",
+            r"\P{^Greek}",
+            r"[\p{^Greek}]",
+            r"\p{Any}",
+            r"\p{Latin}",
+            r"\p{Lu}",
+            r"\\p{Letter}",
+            r"\Q\p{Letter}\E",
+            r"\Q\p{^Greek}\E",
+            r"\\p{^Greek}",
+            r"\Q\\\p{Letter}\E",
+            r"\Q\p{Letter}",
+            r"\Q\\E\p{Greek}",
+        ] {
+            assert_eq!(re2_refusal(ok), None, "{ok}");
+        }
+        for (bad, name) in [
+            (r"\p{Letter}", r"\p{Letter}"),
+            (r"\P{Letter}", r"\P{Letter}"),
+            (r"\p{Alphabetic}", r"\p{Alphabetic}"),
+            (r"\p{sc=Greek}", r"\p{sc=Greek}"),
+            (r"\p{IsGreek}", r"\p{IsGreek}"),
+            (r"\p{greek}", r"\p{greek}"),
+            (r"[\p{Letter}]", r"\p{Letter}"),
+            (r"a\p{Letter}b", r"\p{Letter}"),
+            // `\\` inside `\Q..\E` is not a quoted backslash: `\E` ends the run.
+            (r"\Q\\E\p{Letter}", r"\p{Letter}"),
+        ] {
+            assert_eq!(
+                re2_refusal(bad).as_deref(),
+                Some(format!("{name} is not an RE2 character property").as_str()),
+                "{bad}"
+            );
+        }
+        // No brace: the name is the one character after `\p`, whatever it is. RE2 refuses each;
+        // `regex-syntax` refuses them first, in its own words.
+        for bad in [r"\p^", r"\p^L", r"\pé", r"\p{é}", r"[\p^]"] {
+            assert_eq!(
+                re2_refusal(bad).as_deref(),
+                Some("Unicode property not found"),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            Re2Refusal::Property(r"\p{Letter}".into()).to_string(),
+            r"\p{Letter} is not an RE2 character property"
+        );
+        // What a user sees: one `exabeam_regex` on the pattern (the string's `\\` is one backslash).
+        let text = r#"process_command_line: RGX("\\p{Letter}")"#;
+        let findings = check(text, Profile::Rule).findings;
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].code, codes::EXABEAM_REGEX);
+        assert_eq!(
+            findings[0].message,
+            r"invalid RE2 pattern: \p{Letter} is not an RE2 character property"
+        );
+        let clean = r#"process_command_line: RGX("\\p{^Greek}")"#;
+        let findings = check(clean, Profile::Rule).findings;
+        assert!(
+            findings.iter().all(|f| f.code != codes::EXABEAM_REGEX),
+            "{findings:?}"
+        );
+    }
+
+    /// RE2's script names are its own list, exact and case-sensitive: the ISO 15924 aliases,
+    /// the names `regex-syntax` normalises and the scripts of a newer Unicode are refused,
+    /// negated or not. Checked against google-re2.
+    #[test]
+    fn only_re2s_script_names_are_taken() {
+        for name in [
+            "Latin",
+            "Old_Italic",
+            "Tai_Tham",
+            "Nko",
+            "SignWriting",
+            "Nag_Mundari",
+        ] {
+            assert_eq!(re2_refusal(&format!(r"\p{{{name}}}")), None, "{name}");
+        }
+        for name in [
+            "Latn",
+            "Hani",
+            "Zyyy",
+            "Olditalic",
+            "Taitham",
+            "N_Ko",
+            "Qaac",
+            "latin",
+            "Garay",
+            "Todhri",
+            "Signwriting",
+        ] {
+            let escape = format!(r"\p{{{name}}}");
+            let message = format!("{escape} is not an RE2 character property");
+            assert_eq!(re2_refusal(&escape), Some(message), "{name}");
+        }
+        // Names `regex-syntax` refuses too, so they are refused in its words.
+        for (name, why) in [
+            ("Unknown", "Unicode property value not found"),
+            ("Katakana_Or_Hiragana", "Unicode property value not found"),
+        ] {
+            assert_eq!(
+                re2_refusal(&format!(r"\p{{{name}}}")).as_deref(),
+                Some(why),
+                "{name}"
+            );
+        }
+        for (bad, escape) in [
+            (r"\p{^Latn}", r"\p{^Latn}"),
+            (r"\P{^Adlm}", r"\P{^Adlm}"),
+            (r"[^\p{^Olditalic}]", r"\p{^Olditalic}"),
+        ] {
+            assert_eq!(
+                re2_refusal(bad),
+                Some(format!("{escape} is not an RE2 character property")),
+                "{bad}"
+            );
+        }
+        for ok in [r"\p{^Greek}", r"\P{^Adlam}"] {
+            assert_eq!(re2_refusal(ok), None, "{ok}");
+        }
+        let text = r#"process_command_line: RGX("\\p{Latn}")"#;
+        let findings = check(text, Profile::Rule).findings;
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].code, codes::EXABEAM_REGEX);
+        assert_eq!(
+            findings[0].message,
+            r"invalid RE2 pattern: \p{Latn} is not an RE2 character property"
+        );
+    }
+
+    /// A `\E` that closes no `\Q` is an error in RE2 (`invalid escape sequence: \E`), whatever
+    /// follows it, so `\E\p{Letter}` and `\E\p{Greek}` are both refused.
+    #[test]
+    fn a_lone_end_of_quote_is_refused_before_the_property() {
+        for pattern in [r"\E\p{Letter}", r"\E\p{Greek}"] {
+            assert_eq!(
+                re2_refusal(pattern).as_deref(),
+                Some("unrecognized escape sequence"),
+                "{pattern}"
+            );
+        }
+    }
+
+    /// RE2 multiplies nested counts and refuses a product over 1000, as it refuses a lone
+    /// count over 1000 (#4148): `(a{500}){3}` is 1500. Checked against google-re2.
+    #[test]
+    fn nested_counts_past_1000_are_refused() {
+        for bad in [
+            "(a{500}){3}",
+            "(a{2}){501}",
+            "(a{500,}){3}",
+            "((a{10}){10}){11}",
+            "x(a{500}){3}?y",
+        ] {
+            assert!(
+                matches!(re2_rewrite(bad), Err(Re2Refusal::NestedRepetition(_))),
+                "{bad}: {:?}",
+                re2_rewrite(bad)
+            );
+        }
+        assert_eq!(
+            re2_refusal("(a{500}){3}").as_deref(),
+            Some("invalid repetition size: {3} multiplies nested counts past 1000")
+        );
+        assert_eq!(
+            re2_rewrite("x(a{500}){3}?y"),
+            Err(Re2Refusal::NestedRepetition("{3}?".into()))
+        );
+        for ok in [
+            "(a{10}){3}",
+            "a{1000}",
+            "(a{2}){500}",
+            "(a{500}){2,}",
+            "(a{1000}){0}",
+            "((a{10}){10}){10}",
+            "(a{500})(b{3})",
+            "[(a{500}){3}]",
+        ] {
+            assert!(re2_refusal(ok).is_none(), "{ok}: {:?}", re2_refusal(ok));
+        }
+        // A lone count keeps its refusal; a descending range is `regex-syntax`'s.
+        assert_eq!(re2_rewrite("a{1001}"), Err(Re2Refusal::RepetitionTooLarge));
+        assert!(re2_rewrite("a{3,2}").is_ok());
+        assert!(re2_refusal("a{3,2}").is_some());
+        // What a user sees: one `exabeam_regex` on the pattern.
+        let text = r#"process_command_line: RGX("(a{500}){3}")"#;
+        let findings = check(text, Profile::Rule).findings;
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].code, codes::EXABEAM_REGEX);
+        assert_eq!(
+            findings[0].message,
+            "invalid RE2 pattern: invalid repetition size: {3} multiplies nested counts past 1000"
+        );
+        for clean in [
+            r#"process_command_line: RGX("(a{10}){3}")"#,
+            r#"process_command_line: RGX("a{1000}")"#,
+        ] {
+            let findings = check(clean, Profile::Rule).findings;
+            assert!(
+                findings.iter().all(|f| f.code != codes::EXABEAM_REGEX),
+                "{clean}: {findings:?}"
+            );
+        }
     }
 
     #[test]

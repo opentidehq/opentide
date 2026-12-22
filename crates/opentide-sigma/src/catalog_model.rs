@@ -228,6 +228,44 @@ pub struct Category {
     pub name: String,
     /// What events it holds.
     pub summary: String,
+    /// `false` for a category HarfangLab's stock rules use but its documentation does not list.
+    #[serde(default = "documented")]
+    pub documented: bool,
+    /// The shared field families (`[[field_sets]]`) its events carry, by name.
+    #[serde(default)]
+    pub field_sets: Vec<String>,
+}
+
+/// A category is documented unless its row says otherwise.
+fn documented() -> bool {
+    true
+}
+
+/// A family of fields many HarfangLab categories share (`harfanglab.toml`, `[[field_sets]]`):
+/// `Process*`, `Session*`, `Agent*`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DialectFieldSet {
+    /// The family's name, as categories refer to it.
+    pub name: String,
+    /// What its fields describe.
+    pub summary: String,
+    /// Every field whose name starts with one of these belongs to the family, until its members
+    /// are listed (`[[set_fields]]`).
+    #[serde(default)]
+    pub prefixes: Vec<String>,
+}
+
+/// A member of a HarfangLab field family (`harfanglab.toml`, `[[set_fields]]`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetField {
+    /// The family it belongs to.
+    pub set: String,
+    /// The field's name.
+    pub name: String,
+    /// What it holds.
+    pub summary: String,
 }
 
 /// A field of a HarfangLab (product, category) (`harfanglab.toml`, `[[fields]]`).

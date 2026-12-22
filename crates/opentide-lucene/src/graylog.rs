@@ -363,11 +363,9 @@ fn prefix_char(c: char) -> bool {
         || c == '-'
 }
 
-// The contract: what the code above is proved against. Ghost only, erased from a normal build.
-verus! {
-
 /// What the scan of a body gives: the findings in order, the masked copy,
 /// and the characters the interval scans read (a work count).
+#[verus_verify]
 pub(crate) struct Scanned {
     /// The findings, in the body's order.
     pub events: Vec<Event>,
@@ -381,12 +379,576 @@ pub(crate) struct Scanned {
     pub reads: usize,
     /// The characters every other scan read (a ghost count, #2711): at most 12 for each
     /// character the cursor passes.
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(dead_code, reason = "a work count the proof bounds, a build does not read")
-    )]
+    #[cfg(verus_keep_ghost_body)]
     pub work: Ghost<int>,
 }
+
+/// Records the finding over the characters `from..to`.
+#[verus_spec(
+    with
+        Ghost(chars): Ghost<Seq<char>>,
+        Tracked(work): Tracked<&mut Ghost<int>>
+    requires
+        from < to <= chars.len(),
+        offsets_ok(chars, offs@),
+        fits(found, to as int, chars.len() as int),
+        all_placed(chars, old(events)@),
+    ensures
+        all_placed(chars, final(events)@),
+        final(work)@ == old(work)@ + 2,
+)]
+fn emit(events: &mut Vec<Event>, found: Found, from: usize, to: usize, offs: &[usize]) {
+    proof! { *work = Ghost(work@ + 2); }
+    proof! {
+        lemma_prefix_monotonic(chars, from as int, to as int);
+        assert(offs@[from as int] == utf8_len(chars.take(from as int)));
+        assert(offs@[to as int] == utf8_len(chars.take(to as int)));
+    }
+    let at = offs[from];
+    let len = offs[to] - at;
+    events.push(Event {
+        found,
+        from,
+        to,
+        at,
+        len,
+    });
+    proof! {
+        assert forall|e: int| 0 <= e < events@.len() implies placed(
+            chars,
+            #[trigger] events@[e],
+        ) by {
+            if e < old(events)@.len() {
+                assert(events@[e] == old(events)@[e]);
+            }
+        }
+    };
+}
+
+/// Counts the three reads of a step: the character and the tests of the branches.
+#[verus_spec(with Tracked(work): Tracked<&mut Ghost<int>> ensures final(work)@ == old(work)@ + 3)]
+fn tick() {
+    proof! { *work = Ghost(work@ + 3); }
+}
+
+/// Masks the ASCII character `k`.
+#[expect(clippy::ptr_arg, reason = "Verus specifies indexing a `Vec` in place")]
+#[verus_spec(
+    with
+        Ghost(chars): Ghost<Seq<char>>,
+        Tracked(work): Tracked<&mut Ghost<int>>
+    requires
+        k < chars.len(),
+        (chars[k as int] as u32) < 0x80,
+        masking(chars, old(masked)@),
+    ensures
+        masking(chars, final(masked)@),
+        final(work)@ == old(work)@ + 1,
+)]
+fn mask(masked: &mut Vec<char>, k: usize) {
+    proof! { *work = Ghost(work@ + 1); }
+    masked[k] = '.';
+    proof! {
+        assert forall|j: int| 0 <= j < chars.len() implies masks_as(
+            chars[j],
+            #[trigger] masked@[j],
+        ) by {
+            if j != k {
+                assert(masked@[j] == old(masked)@[j]);
+            }
+        }
+    };
+}
+
+/// Whether `chars[a..b]` is a number of a numeric interval: digits, after one
+/// `+` or none.
+#[verus_spec(r =>
+    with
+        Tracked(work): Tracked<&mut Ghost<int>>
+    requires
+        from <= b <= chars@.len(),
+    ensures
+        final(work)@ <= old(work)@ + (b - from) + 2,
+)]
+fn int_at(chars: &[char], from: usize, b: usize) -> bool {
+    proof! { *work = Ghost(work@ + 1); }
+    let a = if from < b && chars[from] == '+' {
+        from + 1
+    } else {
+        from
+    };
+    if a >= b {
+        return false;
+    }
+    let mut k = a;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= a <= k <= b <= chars@.len(),
+            a <= from + 1,
+            work@ <= old(work)@ + 1 + (k - a),
+        decreases b - k,
+    ))]
+    while k < b {
+        proof! { *work = Ghost(work@ + 1); }
+        if !('0' <= chars[k] && chars[k] <= '9') {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Whether `chars[lo..hi]` is a numeric interval's `n-m`: split at its
+/// first `-`.
+#[verus_spec(r =>
+    with
+        Tracked(work): Tracked<&mut Ghost<int>>
+    requires
+        lo <= hi <= chars@.len(),
+    ensures
+        final(work)@ <= old(work)@ + 3 * (hi - lo) + 6,
+)]
+fn numeric_interval(chars: &[char], lo: usize, hi: usize) -> bool {
+    let mut d = lo;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            lo <= d <= hi <= chars@.len(),
+            work@ <= old(work)@ + (d - lo),
+        decreases hi - d,
+    ))]
+    while d < hi && chars[d] != '-' {
+        proof! { *work = Ghost(work@ + 1); }
+        d += 1;
+    }
+    proof! { *work = Ghost(work@ + 1); }
+    let mut both = false;
+    if d < hi {
+        proof_with! { Tracked(work) }
+        let first = int_at(chars, lo, d);
+        if first {
+            proof_with! { Tracked(work) }
+            let second = int_at(chars, d + 1, hi);
+            both = second;
+        }
+    }
+    both
+}
+
+/// A `\` at `i` with a character after it; the position after the escape.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads comparisons, not `RangeInclusive::contains`"
+)]
+#[verus_spec(r =>
+    with
+        Tracked(work): Tracked<&mut Ghost<int>>
+    requires
+        i + 1 < chars@.len(),
+        offsets_ok(chars@, offs@),
+        state_ok(chars@, old(events)@, old(masked)@),
+    ensures
+        state_ok(chars@, final(events)@, final(masked)@),
+        r == i + 2,
+        final(work)@ <= old(work)@ + 5,
+)]
+fn escape(
+    chars: &[char],
+    offs: &[usize],
+    events: &mut Vec<Event>,
+    masked: &mut Vec<char>,
+    i: usize,
+) -> usize {
+    proof! { *work = Ghost(work@ + 1); }
+    let next = chars[i + 1];
+    if next == 'b' || next == 'B' {
+        proof_with! { Ghost(chars@), Tracked(work) }
+        emit(events, Found::WordBoundary, i, i + 2, offs);
+        proof_with! { Ghost(chars@), Tracked(work) }
+        mask(masked, i + 1);
+    } else if '1' <= next && next <= '9' {
+        proof_with! { Ghost(chars@), Tracked(work) }
+        emit(events, Found::Backreference, i, i + 2, offs);
+    }
+    i + 2
+}
+
+/// A `[…]` class at `i`; the position after it (the end, unclosed). Its
+/// first member, after `[` or `[^`, may be `]`.
+#[verus_spec(r =>
+    with
+        Tracked(work): Tracked<&mut Ghost<int>>
+    requires
+        i < chars@.len(),
+        offsets_ok(chars@, offs@),
+        state_ok(chars@, old(events)@, old(masked)@),
+    ensures
+        state_ok(chars@, final(events)@, final(masked)@),
+        i < r <= chars@.len(),
+        final(work)@ <= old(work)@ + 7 * (r - i) + 2,
+)]
+fn class(
+    chars: &[char],
+    offs: &[usize],
+    events: &mut Vec<Event>,
+    masked: &mut Vec<char>,
+    i: usize,
+) -> usize {
+    let n = chars.len();
+    let mut k = i + 1;
+    proof! { *work = Ghost(work@ + 1); }
+    if k < n && chars[k] == '^' {
+        k += 1;
+    }
+    let mut first = true;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == chars@.len(),
+            i < k <= n,
+            offsets_ok(chars@, offs@),
+            state_ok(chars@, events@, masked@),
+            work@ <= old(work)@ + 1 + 7 * (k - i - 1),
+        decreases n - k,
+    ))]
+    while k < n && (first || chars[k] != ']') {
+        first = false;
+        proof_decl! { let ghost before = work@; }
+        proof! { *work = Ghost(work@ + 4); }
+        if chars[k] == '\\' {
+            if k + 1 < n && (chars[k + 1] == 'b' || chars[k + 1] == 'B') {
+                proof_with! { Ghost(chars@), Tracked(work) }
+                emit(events, Found::ClassBoundary, k, k + 2, offs);
+                proof_with! { Ghost(chars@), Tracked(work) }
+                mask(masked, k + 1);
+            }
+            k += 1;
+        }
+        if k < n {
+            k += 1;
+        }
+    }
+    if k < n { k + 1 } else { n }
+}
+
+/// A `"…"` quoted literal at `i`; the position after it (the end,
+/// unclosed).
+#[verus_spec(r =>
+    with
+        Tracked(work): Tracked<&mut Ghost<int>>
+    requires
+        i < chars@.len(),
+        offsets_ok(chars@, offs@),
+        all_placed(chars@, old(events)@),
+    ensures
+        all_placed(chars@, final(events)@),
+        i < r <= chars@.len(),
+        final(work)@ <= old(work)@ + 2 * (r - i) + 3,
+)]
+fn quoted(chars: &[char], offs: &[usize], events: &mut Vec<Event>, i: usize) -> usize {
+    let n = chars.len();
+    let mut k = i + 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == chars@.len(),
+            i < k <= n,
+            work@ <= old(work)@ + (k - i - 1),
+        decreases n - k,
+    ))]
+    while k < n && chars[k] != '"' {
+        proof! { *work = Ghost(work@ + 1); }
+        k += 1;
+    }
+    proof! { *work = Ghost(work@ + 1); }
+    if k < n {
+        proof_with! { Ghost(chars@), Tracked(work) }
+        emit(events, Found::Quote, i, k + 1, offs);
+        k + 1
+    } else {
+        n
+    }
+}
+
+/// A `(?…)` group's prefix at `i`; the position after the prefix, which is
+/// masked from its `?`: flags, a non-capturing or named group, or a
+/// lookaround.
+#[verus_spec(r =>
+    with
+        Tracked(work): Tracked<&mut Ghost<int>>
+    requires
+        i + 1 < chars@.len(),
+        chars@[i as int + 1] == '?',
+        offsets_ok(chars@, offs@),
+        state_ok(chars@, old(events)@, old(masked)@),
+    ensures
+        state_ok(chars@, final(events)@, final(masked)@),
+        i + 2 <= r <= chars@.len(),
+        final(work)@ <= old(work)@ + 2 * (r - i) + 4,
+)]
+fn group(
+    chars: &[char],
+    offs: &[usize],
+    events: &mut Vec<Event>,
+    masked: &mut Vec<char>,
+    i: usize,
+) -> usize {
+    let n = chars.len();
+    let start = i + 1;
+    let mut end = start + 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == chars@.len(),
+            start + 1 <= end <= n,
+            forall|k: int| start + 1 <= k < end ==> (#[trigger] chars@[k] as u32) < 0x80,
+            work@ <= old(work)@ + (end - start - 1),
+        decreases n - end,
+    ))]
+    while end < n && prefix_char(chars[end]) {
+        proof! { *work = Ghost(work@ + 1); }
+        end += 1;
+    }
+    proof! { *work = Ghost(work@ + 1); }
+    proof_with! { Ghost(chars@), Tracked(work) }
+    emit(events, Found::Group { end }, i, start + 1, offs);
+    let mut k = start;
+    proof_decl! { let ghost before = work@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == chars@.len(),
+            start <= k <= end <= n,
+            chars@[start as int] == '?',
+            forall|j: int| start + 1 <= j < end ==> (#[trigger] chars@[j] as u32) < 0x80,
+            masking(chars@, masked@),
+            work@ <= before + (k - start),
+        decreases end - k,
+    ))]
+    while k < end {
+        proof_with! { Ghost(chars@), Tracked(work) }
+        mask(masked, k);
+        k += 1;
+    }
+    end
+}
+
+/// A `<` at `i`: a numeric interval `<n-m>` is fine, an operator is not.
+/// Gives the position after it and where its scan stopped: an interval
+/// holds digits, signs and a `-` alone, so the scan stops at the first
+/// other character and reads no character twice.
+#[verus_spec(r =>
+    with
+        Tracked(work): Tracked<&mut Ghost<int>>
+    requires
+        i < chars@.len(),
+        offsets_ok(chars@, offs@),
+        all_placed(chars@, old(events)@),
+    ensures
+        all_placed(chars@, final(events)@),
+        i < r.1 <= chars@.len(),
+        forall|k: int| i < k < r.1 ==> interval_char(#[trigger] chars@[k]),
+        r.0 == r.1 + 1 || r.0 == i + 1,
+        i < r.0 <= chars@.len(),
+        // The interval's check reads only the characters the scan for its end passed, which
+        // no other `<` is in: `scan_body` counts them apart, with `reads`.
+        final(work)@ <= old(work)@ + 4 * (r.1 - i) + 8,
+)]
+fn angle(chars: &[char], offs: &[usize], events: &mut Vec<Event>, i: usize) -> (usize, usize) {
+    let n = chars.len();
+    let mut j = i + 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == chars@.len(),
+            i < j <= n,
+            forall|k: int| i < k < j ==> interval_char(#[trigger] chars@[k]),
+        decreases n - j,
+    ))]
+    while j < n && (('0' <= chars[j] && chars[j] <= '9') || chars[j] == '+' || chars[j] == '-') {
+        j += 1;
+    }
+    proof! { *work = Ghost(work@ + 1); }
+    let mut interval = false;
+    if j < n && chars[j] == '>' {
+        proof_with! { Tracked(work) }
+        let fits = numeric_interval(chars, i + 1, j);
+        interval = fits;
+    }
+    if interval {
+        (j + 1, j)
+    } else {
+        proof_with! { Ghost(chars@), Tracked(work) }
+        emit(events, Found::Operator, i, i + 1, offs);
+        (i + 1, j)
+    }
+}
+
+/// Scans a `/regex/` body the way Lucene's `RegExp` reads it: `\` escapes
+/// the next character, `[...]` is a class (its first member may be `]`),
+/// `"..."` a quoted literal, `<n-m>` a numeric interval. `chars` are the
+/// body's characters.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the loop's invariants are the proof (#2647, #2711)"
+)]
+#[verus_spec(r =>
+    requires
+        chars@ == body@,
+    ensures
+        masking(chars@, r.masked@),
+        forall|k: int|
+            0 <= k <= chars@.len() ==> utf8_len(r.masked@.take(k)) == utf8_len(
+                #[trigger] chars@.take(k),
+            ),
+        utf8_len(r.masked@) == utf8_len(chars@) == body.spec_bytes().len(),
+        all_placed(chars@, r.events@),
+        r.reads <= chars@.len(),
+        r.work@ <= 24 * (chars@.len() as int),
+)]
+pub(crate) fn scan_body(body: &str, chars: &[char]) -> Scanned {
+    let n = chars.len();
+    // The body's length in bytes, a `usize`: no offset overflows.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(
+            unused_variables,
+            reason = "ghost: the proof reads it, a build does not"
+        )
+    )]
+    #[expect(
+        clippy::needless_as_bytes,
+        reason = "the slice's length is bounded in the proof"
+    )]
+    let total = body.as_bytes().len();
+    proof! {
+        lemma_encode_utf8_len(chars@);
+        assert(chars@.take(0) =~= Seq::<char>::empty());
+        assert(chars@.take(n as int) =~= chars@);
+    }
+    // The byte offset of every character, and the copy the scan masks.
+    let mut offs: Vec<usize> = Vec::new();
+    let mut masked: Vec<char> = Vec::new();
+    offs.push(0);
+    let mut off: usize = 0;
+    let mut k: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == chars@.len(),
+            k <= n,
+            total == utf8_len(chars@),
+            chars@.take(n as int) == chars@,
+            off == utf8_len(chars@.take(k as int)),
+            offs@.len() == k + 1,
+            forall|j: int| 0 <= j <= k ==> #[trigger] offs@[j] == utf8_len(chars@.take(j)),
+            masked@ == chars@.take(k as int),
+        decreases n - k,
+    ))]
+    while k < n {
+        let c = chars[k];
+        proof! {
+            lemma_encode_scalar(c);
+            assert(chars@.take(k + 1).drop_last() =~= chars@.take(k as int));
+            lemma_prefix_monotonic(chars@, k + 1, n as int);
+            assert(chars@.take(k + 1) =~= chars@.take(k as int).push(c));
+        }
+        off += c.len_utf8();
+        offs.push(off);
+        masked.push(c);
+        k += 1;
+    }
+    let mut events: Vec<Event> = Vec::new();
+    let mut reads: usize = 0;
+    // The characters the other scans read: at most 12 for each the cursor passes (`work`), and
+    // those of the interval checks, at most 12 for each the scans for an interval's end passed
+    // (`interval_work`, as `reads`).
+    proof_decl! { let tracked mut work: Ghost<int> = Ghost(0); }
+    proof_decl! { let tracked mut interval_work: Ghost<int> = Ghost(0); }
+    // Where the last interval scan stopped: the characters before it, from
+    // the cursor on, are an interval's, which no step but the plain one
+    // takes, so the scans read each character once.
+    proof_decl! { let ghost mut hi: int = 0; }
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == chars@.len(),
+            i <= n,
+            0 <= hi <= n,
+            offsets_ok(chars@, offs@),
+            state_ok(chars@, events@, masked@),
+            forall|k: int| i <= k < hi ==> interval_char(#[trigger] chars@[k]),
+            reads <= (if i < hi {
+                hi
+            } else {
+                i as int
+            }),
+            interval_work@ <= 12 * (if i < hi {
+                hi
+            } else {
+                i as int
+            }),
+            work@ <= 12 * n,
+        invariant_except_break
+            work@ <= 12 * i,
+        ensures
+            work@ <= 12 * n,
+        decreases n - i,
+    ))]
+    while i < n {
+        let c = chars[i];
+        // The character and the tests of the branches.
+        proof_with! { Tracked(&mut work) }
+        tick();
+        if c == '\\' {
+            if i + 1 >= n {
+                // A trailing backslash ends the scan.
+                break;
+            }
+            proof_with! { Tracked(&mut work) }
+            let call_1 = escape(chars, offs.as_slice(), &mut events, &mut masked, i);
+            i = call_1;
+        } else if c == '[' {
+            proof_with! { Tracked(&mut work) }
+            let call_2 = class(chars, offs.as_slice(), &mut events, &mut masked, i);
+            i = call_2;
+        } else if c == '"' {
+            proof_with! { Tracked(&mut work) }
+            let call_3 = quoted(chars, offs.as_slice(), &mut events, i);
+            i = call_3;
+        } else if c == '(' && i + 1 < n && chars[i + 1] == '?' {
+            proof_with! { Tracked(&mut work) }
+            let call_4 = group(chars, offs.as_slice(), &mut events, &mut masked, i);
+            i = call_4;
+        } else if c == '#' || c == '&' || c == '@' || c == '~' || c == '>' {
+            proof_with! { Ghost(chars@), Tracked(&mut work) }
+            emit(&mut events, Found::Operator, i, i + 1, offs.as_slice());
+            i += 1;
+        } else if c == '<' {
+            proof_with! { Tracked(&mut interval_work) }
+            let (next, stop) = angle(chars, offs.as_slice(), &mut events, i);
+            reads += stop - i;
+            proof! {
+                hi = stop as int;
+            }
+            i = next;
+        } else {
+            i += 1;
+        }
+    }
+    proof! {
+        lemma_masking_offsets(chars@, masked@, n as int);
+        assert(masked@.take(n as int) =~= masked@);
+        assert forall|k: int| 0 <= k <= chars@.len() implies utf8_len(masked@.take(k)) == utf8_len(
+            #[trigger] chars@.take(k),
+        ) by {
+            lemma_masking_offsets(chars@, masked@, k);
+        }
+    }
+    proof_decl! { let ghost total = work@ + interval_work@; }
+    proof_with! { work: Ghost(total) }
+    Scanned {
+        events,
+        masked,
+        reads,
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// What the masked copy may hold where the body holds `c`: `c`, or a `.`
 /// over an ASCII character, which is one byte as the `.` is.
@@ -450,506 +1012,9 @@ pub(crate) open spec fn interval_char(c: char) -> bool {
     ('0' <= c && c <= '9') || c == '+' || c == '-'
 }
 
-/// Records the finding over the characters `from..to`.
-fn emit(
-    events: &mut Vec<Event>,
-    found: Found,
-    from: usize,
-    to: usize,
-    Ghost(chars): Ghost<Seq<char>>,
-    offs: &[usize],
-    work: &mut Ghost<int>,
-)
-    requires
-        from < to <= chars.len(),
-        offsets_ok(chars, offs@),
-        fits(found, to as int, chars.len() as int),
-        all_placed(chars, old(events)@),
-    ensures
-        all_placed(chars, final(events)@),
-        final(work)@ == old(work)@ + 2,
-{
-    *work = Ghost(work@ + 2);
-    proof {
-        lemma_prefix_monotonic(chars, from as int, to as int);
-        assert(offs@[from as int] == utf8_len(chars.take(from as int)));
-        assert(offs@[to as int] == utf8_len(chars.take(to as int)));
-    }
-    let at = offs[from];
-    let len = offs[to] - at;
-    events.push(Event { found, from, to, at, len });
-    proof {
-        assert forall|e: int| 0 <= e < events@.len() implies placed(
-            chars,
-            #[trigger] events@[e],
-        ) by {
-            if e < old(events)@.len() {
-                assert(events@[e] == old(events)@[e]);
-            }
-        }
-    }
-    ;
-}
-
-/// Counts the three reads of a step: the character and the tests of the branches.
-fn tick(work: &mut Ghost<int>)
-    ensures
-        final(work)@ == old(work)@ + 3,
-{
-    *work = Ghost(work@ + 3);
-}
-
-/// Masks the ASCII character `k`.
-#[expect(clippy::ptr_arg, reason = "Verus specifies indexing a `Vec` in place")]
-fn mask(masked: &mut Vec<char>, Ghost(chars): Ghost<Seq<char>>, k: usize, work: &mut Ghost<int>)
-    requires
-        k < chars.len(),
-        (chars[k as int] as u32) < 0x80,
-        masking(chars, old(masked)@),
-    ensures
-        masking(chars, final(masked)@),
-        final(work)@ == old(work)@ + 1,
-{
-    *work = Ghost(work@ + 1);
-    masked[k] = '.';
-    proof {
-        assert forall|j: int| 0 <= j < chars.len() implies masks_as(
-            chars[j],
-            #[trigger] masked@[j],
-        ) by {
-            if j != k {
-                assert(masked@[j] == old(masked)@[j]);
-            }
-        }
-    }
-    ;
-}
-
-/// Whether `chars[a..b]` is a number of a numeric interval: digits, after one
-/// `+` or none.
-fn int_at(chars: &[char], from: usize, b: usize, work: &mut Ghost<int>) -> (r: bool)
-    requires
-        from <= b <= chars@.len(),
-    ensures
-        final(work)@ <= old(work)@ + (b - from) + 2,
-{
-    *work = Ghost(work@ + 1);
-    let a = if from < b && chars[from] == '+' {
-        from + 1
-    } else {
-        from
-    };
-    if a >= b {
-        return false;
-    }
-    let mut k = a;
-    while k < b
-        invariant
-            from <= a <= k <= b <= chars@.len(),
-            a <= from + 1,
-            work@ <= old(work)@ + 1 + (k - a),
-        decreases b - k,
-    {
-        *work = Ghost(work@ + 1);
-        if !('0' <= chars[k] && chars[k] <= '9') {
-            return false;
-        }
-        k += 1;
-    }
-    true
-}
-
-/// Whether `chars[lo..hi]` is a numeric interval's `n-m`: split at its
-/// first `-`.
-fn numeric_interval(chars: &[char], lo: usize, hi: usize, work: &mut Ghost<int>) -> (r: bool)
-    requires
-        lo <= hi <= chars@.len(),
-    ensures
-        final(work)@ <= old(work)@ + 3 * (hi - lo) + 6,
-{
-    let mut d = lo;
-    while d < hi && chars[d] != '-'
-        invariant
-            lo <= d <= hi <= chars@.len(),
-            work@ <= old(work)@ + (d - lo),
-        decreases hi - d,
-    {
-        *work = Ghost(work@ + 1);
-        d += 1;
-    }
-    *work = Ghost(work@ + 1);
-    d < hi && int_at(chars, lo, d, work) && int_at(chars, d + 1, hi, work)
-}
-
 /// The scan's state: what it found so far.
 pub(crate) open spec fn state_ok(chars: Seq<char>, events: Seq<Event>, masked: Seq<char>) -> bool {
     masking(chars, masked) && all_placed(chars, events)
-}
-
-/// A `\` at `i` with a character after it; the position after the escape.
-#[expect(clippy::manual_range_contains, reason = "Verus reads comparisons, not `RangeInclusive::contains`")]
-fn escape(
-    chars: &[char],
-    offs: &[usize],
-    events: &mut Vec<Event>,
-    masked: &mut Vec<char>,
-    i: usize,
-    work: &mut Ghost<int>,
-) -> (r: usize)
-    requires
-        i + 1 < chars@.len(),
-        offsets_ok(chars@, offs@),
-        state_ok(chars@, old(events)@, old(masked)@),
-    ensures
-        state_ok(chars@, final(events)@, final(masked)@),
-        r == i + 2,
-        final(work)@ <= old(work)@ + 5,
-{
-    *work = Ghost(work@ + 1);
-    let next = chars[i + 1];
-    if next == 'b' || next == 'B' {
-        emit(events, Found::WordBoundary, i, i + 2, Ghost(chars@), offs, work);
-        mask(masked, Ghost(chars@), i + 1, work);
-    } else if '1' <= next && next <= '9' {
-        emit(events, Found::Backreference, i, i + 2, Ghost(chars@), offs, work);
-    }
-    i + 2
-}
-
-/// A `[…]` class at `i`; the position after it (the end, unclosed). Its
-/// first member, after `[` or `[^`, may be `]`.
-fn class(
-    chars: &[char],
-    offs: &[usize],
-    events: &mut Vec<Event>,
-    masked: &mut Vec<char>,
-    i: usize,
-    work: &mut Ghost<int>,
-) -> (r: usize)
-    requires
-        i < chars@.len(),
-        offsets_ok(chars@, offs@),
-        state_ok(chars@, old(events)@, old(masked)@),
-    ensures
-        state_ok(chars@, final(events)@, final(masked)@),
-        i < r <= chars@.len(),
-        final(work)@ <= old(work)@ + 7 * (r - i) + 2,
-{
-    let n = chars.len();
-    let mut k = i + 1;
-    *work = Ghost(work@ + 1);
-    if k < n && chars[k] == '^' {
-        k += 1;
-    }
-    let mut first = true;
-    while k < n && (first || chars[k] != ']')
-        invariant
-            n == chars@.len(),
-            i < k <= n,
-            offsets_ok(chars@, offs@),
-            state_ok(chars@, events@, masked@),
-            work@ <= old(work)@ + 1 + 7 * (k - i - 1),
-        decreases n - k,
-    {
-        first = false;
-        let ghost before = work@;
-        *work = Ghost(work@ + 4);
-        if chars[k] == '\\' {
-            if k + 1 < n && (chars[k + 1] == 'b' || chars[k + 1] == 'B') {
-                emit(events, Found::ClassBoundary, k, k + 2, Ghost(chars@), offs, work);
-                mask(masked, Ghost(chars@), k + 1, work);
-            }
-            k += 1;
-        }
-        if k < n {
-            k += 1;
-        }
-    }
-    if k < n {
-        k + 1
-    } else {
-        n
-    }
-}
-
-/// A `"…"` quoted literal at `i`; the position after it (the end,
-/// unclosed).
-fn quoted(
-    chars: &[char],
-    offs: &[usize],
-    events: &mut Vec<Event>,
-    i: usize,
-    work: &mut Ghost<int>,
-) -> (r: usize)
-    requires
-        i < chars@.len(),
-        offsets_ok(chars@, offs@),
-        all_placed(chars@, old(events)@),
-    ensures
-        all_placed(chars@, final(events)@),
-        i < r <= chars@.len(),
-        final(work)@ <= old(work)@ + 2 * (r - i) + 3,
-{
-    let n = chars.len();
-    let mut k = i + 1;
-    while k < n && chars[k] != '"'
-        invariant
-            n == chars@.len(),
-            i < k <= n,
-            work@ <= old(work)@ + (k - i - 1),
-        decreases n - k,
-    {
-        *work = Ghost(work@ + 1);
-        k += 1;
-    }
-    *work = Ghost(work@ + 1);
-    if k < n {
-        emit(events, Found::Quote, i, k + 1, Ghost(chars@), offs, work);
-        k + 1
-    } else {
-        n
-    }
-}
-
-/// A `(?…)` group's prefix at `i`; the position after the prefix, which is
-/// masked from its `?`: flags, a non-capturing or named group, or a
-/// lookaround.
-fn group(
-    chars: &[char],
-    offs: &[usize],
-    events: &mut Vec<Event>,
-    masked: &mut Vec<char>,
-    i: usize,
-    work: &mut Ghost<int>,
-) -> (r: usize)
-    requires
-        i + 1 < chars@.len(),
-        chars@[i as int + 1] == '?',
-        offsets_ok(chars@, offs@),
-        state_ok(chars@, old(events)@, old(masked)@),
-    ensures
-        state_ok(chars@, final(events)@, final(masked)@),
-        i + 2 <= r <= chars@.len(),
-        final(work)@ <= old(work)@ + 2 * (r - i) + 4,
-{
-    let n = chars.len();
-    let start = i + 1;
-    let mut end = start + 1;
-    while end < n && prefix_char(chars[end])
-        invariant
-            n == chars@.len(),
-            start + 1 <= end <= n,
-            forall|k: int| start + 1 <= k < end ==> (#[trigger] chars@[k] as u32) < 0x80,
-            work@ <= old(work)@ + (end - start - 1),
-        decreases n - end,
-    {
-        *work = Ghost(work@ + 1);
-        end += 1;
-    }
-    *work = Ghost(work@ + 1);
-    emit(events, Found::Group { end }, i, start + 1, Ghost(chars@), offs, work);
-    let mut k = start;
-    let ghost before = work@;
-    while k < end
-        invariant
-            n == chars@.len(),
-            start <= k <= end <= n,
-            chars@[start as int] == '?',
-            forall|j: int| start + 1 <= j < end ==> (#[trigger] chars@[j] as u32) < 0x80,
-            masking(chars@, masked@),
-            work@ <= before + (k - start),
-        decreases end - k,
-    {
-        mask(masked, Ghost(chars@), k, work);
-        k += 1;
-    }
-    end
-}
-
-/// A `<` at `i`: a numeric interval `<n-m>` is fine, an operator is not.
-/// Gives the position after it and where its scan stopped: an interval
-/// holds digits, signs and a `-` alone, so the scan stops at the first
-/// other character and reads no character twice.
-fn angle(
-    chars: &[char],
-    offs: &[usize],
-    events: &mut Vec<Event>,
-    i: usize,
-    work: &mut Ghost<int>,
-) -> (r: (usize, usize))
-    requires
-        i < chars@.len(),
-        offsets_ok(chars@, offs@),
-        all_placed(chars@, old(events)@),
-    ensures
-        all_placed(chars@, final(events)@),
-        i < r.1 <= chars@.len(),
-        forall|k: int| i < k < r.1 ==> interval_char(#[trigger] chars@[k]),
-        r.0 == r.1 + 1 || r.0 == i + 1,
-        i < r.0 <= chars@.len(),
-        // The interval's check reads only the characters the scan for its end passed, which
-        // no other `<` is in: `scan_body` counts them apart, with `reads`.
-        final(work)@ <= old(work)@ + 4 * (r.1 - i) + 8,
-{
-    let n = chars.len();
-    let mut j = i + 1;
-    while j < n && (('0' <= chars[j] && chars[j] <= '9') || chars[j] == '+' || chars[j] == '-')
-        invariant
-            n == chars@.len(),
-            i < j <= n,
-            forall|k: int| i < k < j ==> interval_char(#[trigger] chars@[k]),
-        decreases n - j,
-    {
-        j += 1;
-    }
-    *work = Ghost(work@ + 1);
-    if j < n && chars[j] == '>' && numeric_interval(chars, i + 1, j, work) {
-        (j + 1, j)
-    } else {
-        emit(events, Found::Operator, i, i + 1, Ghost(chars@), offs, work);
-        (i + 1, j)
-    }
-}
-
-/// Scans a `/regex/` body the way Lucene's `RegExp` reads it: `\` escapes
-/// the next character, `[...]` is a class (its first member may be `]`),
-/// `"..."` a quoted literal, `<n-m>` a numeric interval. `chars` are the
-/// body's characters.
-#[expect(clippy::too_many_lines, reason = "the loop's invariants are the proof (#2647, #2711)")]
-pub(crate) fn scan_body(body: &str, chars: &[char]) -> (r: Scanned)
-    requires
-        chars@ == body@,
-    ensures
-        masking(chars@, r.masked@),
-        forall|k: int|
-            0 <= k <= chars@.len() ==> utf8_len(r.masked@.take(k)) == utf8_len(
-                #[trigger] chars@.take(k),
-            ),
-        utf8_len(r.masked@) == utf8_len(chars@) == body.spec_bytes().len(),
-        all_placed(chars@, r.events@),
-        r.reads <= chars@.len(),
-        r.work@ <= 24 * (chars@.len() as int),
-{
-    let n = chars.len();
-    // The body's length in bytes, a `usize`: no offset overflows.
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(unused_variables, reason = "ghost: the proof reads it, a build does not")
-    )]
-    #[expect(clippy::needless_as_bytes, reason = "the slice's length is bounded in the proof")]
-    let total = body.as_bytes().len();
-    proof {
-        lemma_encode_utf8_len(chars@);
-        assert(chars@.take(0) =~= Seq::<char>::empty());
-        assert(chars@.take(n as int) =~= chars@);
-    }
-    // The byte offset of every character, and the copy the scan masks.
-    let mut offs: Vec<usize> = Vec::new();
-    let mut masked: Vec<char> = Vec::new();
-    offs.push(0);
-    let mut off: usize = 0;
-    let mut k: usize = 0;
-    while k < n
-        invariant
-            n == chars@.len(),
-            k <= n,
-            total == utf8_len(chars@),
-            chars@.take(n as int) == chars@,
-            off == utf8_len(chars@.take(k as int)),
-            offs@.len() == k + 1,
-            forall|j: int| 0 <= j <= k ==> #[trigger] offs@[j] == utf8_len(chars@.take(j)),
-            masked@ == chars@.take(k as int),
-        decreases n - k,
-    {
-        let c = chars[k];
-        proof {
-            lemma_encode_scalar(c);
-            assert(chars@.take(k + 1).drop_last() =~= chars@.take(k as int));
-            lemma_prefix_monotonic(chars@, k + 1, n as int);
-            assert(chars@.take(k + 1) =~= chars@.take(k as int).push(c));
-        }
-        off += c.len_utf8();
-        offs.push(off);
-        masked.push(c);
-        k += 1;
-    }
-    let mut events: Vec<Event> = Vec::new();
-    let mut reads: usize = 0;
-    // The characters the other scans read: at most 12 for each the cursor passes (`work`), and
-    // those of the interval checks, at most 12 for each the scans for an interval's end passed
-    // (`interval_work`, as `reads`).
-    let mut work: Ghost<int> = Ghost(0);
-    let mut interval_work: Ghost<int> = Ghost(0);
-    // Where the last interval scan stopped: the characters before it, from
-    // the cursor on, are an interval's, which no step but the plain one
-    // takes, so the scans read each character once.
-    let ghost mut hi: int = 0;
-    let mut i: usize = 0;
-    while i < n
-        invariant_except_break
-            work@ <= 12 * i,
-        invariant
-            n == chars@.len(),
-            i <= n,
-            0 <= hi <= n,
-            offsets_ok(chars@, offs@),
-            state_ok(chars@, events@, masked@),
-            forall|k: int| i <= k < hi ==> interval_char(#[trigger] chars@[k]),
-            reads <= (if i < hi {
-                hi
-            } else {
-                i as int
-            }),
-            interval_work@ <= 12 * (if i < hi {
-                hi
-            } else {
-                i as int
-            }),
-            work@ <= 12 * n,
-        ensures
-            work@ <= 12 * n,
-        decreases n - i,
-    {
-        let c = chars[i];
-        // The character and the tests of the branches.
-        tick(&mut work);
-        if c == '\\' {
-            if i + 1 >= n {
-                // A trailing backslash ends the scan.
-                break;
-            }
-            i = escape(chars, offs.as_slice(), &mut events, &mut masked, i, &mut work);
-        } else if c == '[' {
-            i = class(chars, offs.as_slice(), &mut events, &mut masked, i, &mut work);
-        } else if c == '"' {
-            i = quoted(chars, offs.as_slice(), &mut events, i, &mut work);
-        } else if c == '(' && i + 1 < n && chars[i + 1] == '?' {
-            i = group(chars, offs.as_slice(), &mut events, &mut masked, i, &mut work);
-        } else if c == '#' || c == '&' || c == '@' || c == '~' || c == '>' {
-            emit(&mut events, Found::Operator, i, i + 1, Ghost(chars@), offs.as_slice(), &mut work);
-            i += 1;
-        } else if c == '<' {
-            let (next, stop) = angle(chars, offs.as_slice(), &mut events, i, &mut interval_work);
-            reads += stop - i;
-            proof {
-                hi = stop as int;
-            }
-            i = next;
-        } else {
-            i += 1;
-        }
-    }
-    proof {
-        lemma_masking_offsets(chars@, masked@, n as int);
-        assert(masked@.take(n as int) =~= masked@);
-        assert forall|k: int| 0 <= k <= chars@.len() implies utf8_len(masked@.take(k)) == utf8_len(
-            #[trigger] chars@.take(k),
-        ) by {
-            lemma_masking_offsets(chars@, masked@, k);
-        }
-    }
-    let ghost total = work@ + interval_work@;
-    Scanned { events, masked, reads, work: Ghost(total) }
 }
 
 } // verus!

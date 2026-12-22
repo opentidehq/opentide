@@ -97,13 +97,13 @@ parse_external = 834416
 parse_external_allocations = 1064
 
 [exabeam]
-analyze_corpus = 1821812
+analyze_corpus = 1814470
 analyze_corpus_allocations = 5111
-analyze_external = 560226
+analyze_external = 559992
 analyze_external_allocations = 1324
-parse_corpus = 936528
+parse_corpus = 928950
 parse_corpus_allocations = 1865
-parse_external = 243087
+parse_external = 241957
 parse_external_allocations = 326
 
 [falco]
@@ -191,11 +191,11 @@ parse_external = 123212797
 parse_external_allocations = 77153
 
 [yaral]
-analyze_corpus = 7086028
-analyze_corpus_allocations = 21211
-analyze_external = 102889044
-analyze_external_allocations = 255179
-parse_corpus = 2643325
+analyze_corpus = 7091950
+analyze_corpus_allocations = 21214
+analyze_external = 103097758
+analyze_external_allocations = 255191
+parse_corpus = 2645167
 parse_corpus_allocations = 5121
-parse_external = 32621017
+parse_external = 32677350
 parse_external_allocations = 23859
