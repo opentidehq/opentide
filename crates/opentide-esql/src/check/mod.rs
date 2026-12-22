@@ -1577,9 +1577,9 @@ fn metadata_id_advisory(root: &SyntaxNode, source: &str) -> Option<Diagnostic> {
 pub(crate) struct Walked {
     /// The nodes the checks see, as [`named_nodes`] gives them.
     pub(crate) named: Vec<SyntaxNode>,
-    /// The tree-sitter tree's leaves in document order, as the highlight
-    /// read them ([`tree_children`](gates::tree_children) down to a node
-    /// with none): tokens, comments, one-token nodes and empty nodes.
+    /// What the highlight reads, in document order: tokens, comments and
+    /// one-token nodes. No other node has a capture ([`capture`](crate::highlight::capture)),
+    /// an empty one included.
     pub(crate) leaves: Vec<SyntaxElement>,
 }
 
@@ -1593,21 +1593,10 @@ thread_local! {
 
 /// Visits each element of `root` once, in preorder. The elements below a
 /// one-token node (`tree::is_leaf`) are visited but taken by neither the
-/// checks nor the highlight, as neither walk it replaces read there. The
-/// root is never read in place. A node is a leaf of the highlight when none of its children is
-/// listed: whitespace is not, and a `WITH {…}` (`NamedParameters`) child
-/// lists its own children in its place, so it is never a leaf itself.
+/// checks nor the highlight, as neither walk it replaces read there.
 pub(crate) fn walk(root: &SyntaxNode) -> Walked {
-    /// An open node: its depth, its place among the leaves while no child is
-    /// listed, and whether it is a `NamedParameters` read in place.
-    struct Open {
-        depth: usize,
-        leaf_at: Option<usize>,
-        in_place: bool,
-    }
     let mut named = Vec::new();
-    let mut leaves: Vec<Option<SyntaxElement>> = Vec::new();
-    let mut open: Vec<Open> = Vec::new();
+    let mut leaves: Vec<SyntaxElement> = Vec::new();
     // The depth of the one-token node being skipped.
     let mut skipping: Option<usize> = None;
     opentide_parse::walk_once(root, |element, depth| {
@@ -1619,52 +1608,20 @@ pub(crate) fn walk(root: &SyntaxNode) -> Walked {
             }
             skipping = None;
         }
-        while open.last().is_some_and(|o| o.depth >= depth) {
-            open.pop();
-        }
-        let listed = match &element {
-            NodeOrToken::Token(t) => t.kind() != K::WHITESPACE,
-            NodeOrToken::Node(_) => true,
-        };
-        // The child is listed by the nearest node not read in place: a
-        // listed child makes it no leaf.
-        let in_place = depth > 0
-            && matches!(&element, NodeOrToken::Node(n) if n.kind() == K::NAMED_PARAMETERS)
-            && !open.last().is_some_and(|o| o.in_place);
-        if listed
-            && !in_place
-            && let Some(parent) = open.iter_mut().rev().find(|o| !o.in_place)
-            && let Some(at) = parent.leaf_at.take()
-        {
-            leaves[at] = None;
-        }
         match element {
             NodeOrToken::Token(token) => {
-                if listed {
-                    leaves.push(Some(NodeOrToken::Token(token)));
+                if token.kind() != K::WHITESPACE {
+                    leaves.push(NodeOrToken::Token(token));
                 }
             }
             NodeOrToken::Node(node) => {
-                let one_token = tree::is_leaf(node.kind());
-                let leaf_at = (!in_place).then(|| {
-                    leaves.push(Some(NodeOrToken::Node(node.clone())));
-                    leaves.len() - 1
-                });
-                if one_token {
+                if tree::is_leaf(node.kind()) {
+                    leaves.push(NodeOrToken::Node(node.clone()));
                     skipping = Some(depth);
-                } else {
-                    open.push(Open {
-                        depth,
-                        leaf_at,
-                        in_place,
-                    });
                 }
                 named.push(node);
             }
         }
     });
-    Walked {
-        named,
-        leaves: leaves.into_iter().flatten().collect(),
-    }
+    Walked { named, leaves }
 }
