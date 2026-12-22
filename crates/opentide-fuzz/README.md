@@ -237,7 +237,7 @@ with reach.json>] [--dry-run]`.
 The `catalogs` target installs catalogs for the whole process (`install_catalog`, `install_tide_fields`)
 and puts the bundled ones back after each input. Targets share a process under `cargo test`, so
 `Target::call`, the path the replay and the random runs take, holds `global::GLOBAL_STATE` shared around
-every target and exclusively around a target in `global::WRITERS`: `catalogs` runs alone, and
+every target and exclusively around a target in `global::WRITERS`: `catalogs` and `toolkit` (whose repairs a language target must not count) run alone, and
 `tests/global.rs` holds another target to never seeing its catalog (only under `cargo test`, whose tests share a process: nextest runs each test in its own, so it never exercises the lock). A driver calls `Target::call`, not
 `target.run`.
 

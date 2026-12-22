@@ -3,7 +3,10 @@
 //! The language targets reach the toolkit only through correct grammars, which
 //! never stall, leave no token unconsumed, build one root and open few nodes.
 //! What the toolkit does for the others is its promise to all of them, so this
-//! target drives it directly, held to a reference of its documented rules.
+//! target drives it directly: its tokens, errors and guards are held to a
+//! reference of its documented rules. How the nodes nest is held only to the
+//! depth limit, and `Parse::depth` is not compared: it is too low for a tree
+//! that took a repair (#4336).
 //! The first byte picks the part:
 //!
 //! | Byte % 3 | Part |
