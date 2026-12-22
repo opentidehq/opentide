@@ -2757,10 +2757,6 @@ impl Deployer for Sysdig {
     /// after a create: the rule is on the tenant, so it fails as a
     /// [`DEPLOY_PARTIAL`] whose `cause` is the tenant's code, keeping its id
     /// (the next rule's request stops the tenant).
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one request's identity, its lookup and its apply, read in order"
-    )]
     fn deploy<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -2871,29 +2867,7 @@ impl Deployer for Sysdig {
                 }
             };
             let apply = |target: adopt::Target| sender.apply(target);
-            let mut result = adopt::deploy(&ADOPTION, request, find, apply).await;
-            // A recorded rule the tenant lost, refused a new id: its warning
-            // is still raised, before the refusal ([`DeployRequest::recreate_refusal`]).
-            if let (Err(error), Some(refusal)) = (&mut result, refusal)
-                && !request.adopt
-                && request.operation == Operation::Update
-                && error.failure.code == refusal.code
-                && error.failure.message == refusal.message
-            {
-                let mut partial = error
-                    .partial
-                    .take()
-                    .map_or_else(|| DeployOutcome::new(None, request.operation), |p| *p);
-                partial.warnings.insert(
-                    0,
-                    DeployWarning::new(
-                        RULE_RECREATED,
-                        "the recorded rule no longer exists on the tenant; creating it again",
-                    ),
-                );
-                error.partial = Some(Box::new(partial));
-            }
-            result
+            adopt::deploy(&ADOPTION, request, find, apply).await
         })
     }
 }
