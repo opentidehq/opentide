@@ -491,26 +491,75 @@ async fn a_disable_or_delete_that_finds_none_is_the_missing_id() {
     }
 }
 
+/// An adoption whose rule id is not a UUID names no marker: it fails the
+/// lookup and writes nothing, never a create.
 #[tokio::test]
-async fn an_adoption_that_is_not_a_uuid_is_not_looked_up() {
+async fn an_adoption_that_is_not_a_uuid_fails_the_lookup() {
     let run = Run::new().await;
     run.hold(HELD, &described(UUID));
     let platform = run.platform();
+    for operation in [Operation::Create, Operation::Delete] {
+        let error = run
+            .send(&platform, &adopting("not-a-uuid", operation))
+            .await
+            .unwrap_err();
+        assert_eq!(error.scope, DeployScope::Rule);
+        assert_eq!(error.failure.code, crowdstrike::RULE_LOOKUP_FAILED);
+        assert_eq!(
+            error.failure.message,
+            "the lookup of rule not-a-uuid by its opentide marker failed, so nothing was \
+             written: \"not-a-uuid\" is not a UUID, so no marker can name it"
+        );
+    }
+    assert_eq!(run.calls().await, Vec::<String>::new());
+}
+
+/// A rule this run created is in the run's listing from then on: a second
+/// adoption of it updates it rather than creating it twice, without listing
+/// again. A new run (`Deployer::begin`) lists the tenant afresh.
+#[tokio::test]
+async fn a_rule_created_in_the_run_is_found_by_its_marker_until_the_next_run() {
+    use opentide_connectors::connector::Deployer;
+    let run = Run::new().await;
+    let platform = run.platform();
     let created = run
-        .send(&platform, &adopting("not-a-uuid", Operation::Create))
+        .send(&platform, &adoption(Operation::Create))
         .await
         .unwrap();
     assert_eq!(created.remote_id.as_deref(), Some(CREATED));
-    let error = run
-        .send(&platform, &adopting("not-a-uuid", Operation::Delete))
+    let again = run
+        .send(&platform, &adoption(Operation::Create))
         .await
-        .unwrap_err();
-    assert_eq!(error.failure.code, "external_id_missing");
-    assert_eq!(run.calls().await, ["POST"]);
+        .unwrap();
+    assert_eq!(again.remote_id.as_deref(), Some(CREATED));
+    assert_eq!(again.events, [adopted(CREATED)]);
+    let count = |calls: &[String], what: &str| calls.iter().filter(|call| *call == what).count();
+    let calls = run.calls().await;
+    assert_eq!(
+        (count(&calls, "LIST"), count(&calls, "POST")),
+        (1, 1),
+        "{calls:?}"
+    );
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &run.tenant,
+        http: &run.http,
+        cancel: &cancel,
+    };
+    platform.begin(cx).await.unwrap();
+    run.send(&platform, &adoption(Operation::Create))
+        .await
+        .unwrap();
+    let calls = run.calls().await;
+    assert_eq!(
+        (count(&calls, "LIST"), count(&calls, "POST")),
+        (2, 1),
+        "{calls:?}"
+    );
 }
 
 #[tokio::test]
-async fn a_listing_that_fails_fails_the_rule_and_the_next_rule_meets_the_same_failure() {
+async fn a_listing_that_fails_fails_the_rule_and_the_next_rule_lists_again() {
     let run = Run::new().await;
     run.state.lock().unwrap().list_status = Some(500);
     let platform = run.platform();
@@ -538,8 +587,8 @@ async fn a_listing_that_fails_fails_the_rule_and_the_next_rule_meets_the_same_fa
         "{message}"
     );
     assert!(message.ends_with(')'), "{message}");
-    // Another rule, even a delete, meets the failure that was kept, with its
-    // own rule in the message; the tenant is not asked again.
+    // A failed listing is not kept: another rule, even a delete, lists again
+    // and here meets the same failure, with its own rule in the message.
     let again = run
         .send(&platform, &adopting(OTHER_UUID, Operation::Delete))
         .await
@@ -550,7 +599,7 @@ async fn a_listing_that_fails_fails_the_rule_and_the_next_rule_meets_the_same_fa
         message.replace(UUID, OTHER_UUID),
         "the same reason, the second rule's UUID"
     );
-    assert_eq!(run.calls().await, ["LIST"]);
+    assert_eq!(run.calls().await, ["LIST", "LIST"]);
 }
 
 #[tokio::test]

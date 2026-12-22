@@ -1684,6 +1684,25 @@ impl Deployer for Crowdstrike {
         })
     }
 
+    /// A run of deploys to the tenant starts: its marker listing from an
+    /// earlier run is forgotten, so this run lists the tenant afresh (an SDK
+    /// connection begins again once its tenant state is stale); then
+    /// [`Deployer::open`].
+    fn begin<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<crate::connector::TenantState, crate::connector::DeployError>> {
+        self.marked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&cx.tenant.label.tenant);
+        Box::pin(async move {
+            self.open(cx)
+                .await
+                .map(|()| crate::connector::TenantState::none())
+        })
+    }
+
     /// Creates (`POST`), updates or disables (`PATCH` of the compiled
     /// one-rule list, after a read of the rule: nothing is sent when the
     /// tenant holds what it would write) or deletes (`DELETE ?ids=`) one rule; the remote id
@@ -1730,10 +1749,22 @@ impl Deployer for Crowdstrike {
             let find = || async {
                 match &lookup {
                     Some(lookup) => lookup.ids(&session).await.map(Listing::Complete),
-                    None => Ok(Listing::Complete(Vec::new())),
+                    None => unmarked(request, &cx.tenant.label.tenant),
                 }
             };
-            let apply = |target: Target| apply(&session, request, target);
+            let apply = |target: Target| async {
+                let create = matches!(target, Target::Create);
+                let sent = apply(&session, request, target).await;
+                // The rule this run created is found by its marker for the
+                // rest of the run.
+                if create
+                    && let Ok(Sent::Done(done)) = &sent
+                    && let (Some(id), Some(lookup)) = (&done.remote_id, &lookup)
+                {
+                    lookup.created(id).await;
+                }
+                sent
+            };
             adopt::deploy(&CODES, request, find, apply).await
         })
     }
@@ -1743,10 +1774,9 @@ impl Deployer for Crowdstrike {
 /// while it lists the tenant: `None` until listed.
 type MarkedSlot = Arc<tokio::sync::Mutex<Option<MarkedListing>>>;
 
-/// What a listing of the tenant's marked rules came to for this run: the
-/// rules, or why they could not be listed (the [`RULE_LOOKUP_FAILED`]
-/// message). A failure that stops the tenant is never kept: it ends the
-/// tenant's run.
+/// What a listing of the tenant's marked rules came to: the rules, or why
+/// they could not be listed (the [`RULE_LOOKUP_FAILED`] message). Only the
+/// rules are kept for the run.
 type MarkedListing = Result<Arc<Vec<Marked>>, String>;
 
 /// The lookup by opentide marker (a description's last line
@@ -1763,15 +1793,13 @@ struct Lookup<'s> {
 impl Lookup<'_> {
     /// The ids of the rules that carry the marker, in listing order, but the
     /// ids bound to other rules. The run's listing is read once and kept; a
-    /// listing that failed for the rule is kept too, and fails each rule that
-    /// needs it.
+    /// listing that failed is not, so the next lookup lists again.
     ///
     /// # Errors
     ///
     /// [`RULE_LOOKUP_FAILED`] as the rule's failure when the listing failed;
     /// the tenant's failure when the listing failed as a deploy's own calls
-    /// fail the tenant (the credentials refused, the tenant unreachable),
-    /// which is not kept.
+    /// fail the tenant (the credentials refused, the tenant unreachable).
     async fn ids(&self, session: &Session<'_>) -> Result<Vec<String>, DeployError> {
         let tenant = &session.cx.tenant.label.tenant;
         let mut held = self.slot.lock().await;
@@ -1789,7 +1817,11 @@ impl Lookup<'_> {
                         Err(reason)
                     }
                 };
-                *held = Some(listing.clone());
+                // A listing that failed is never kept: the next rule lists
+                // again.
+                if listing.is_ok() {
+                    *held = Some(listing.clone());
+                }
                 listing
             }
         };
@@ -1812,6 +1844,40 @@ impl Lookup<'_> {
             )),
         }
     }
+
+    /// Adds the rule this run just created, *id*, to the kept listing under
+    /// the lookup's marker, so a later lookup of the rule in the run finds it
+    /// rather than creating it again. Nothing is kept when the tenant has not
+    /// been listed yet: its listing will hold the rule.
+    async fn created(&self, id: &str) {
+        let mut held = self.slot.lock().await;
+        if let Some(Ok(listing)) = held.as_mut() {
+            Arc::make_mut(listing).push(Marked {
+                id: id.to_owned(),
+                uuids: vec![self.uuid.to_owned()],
+            });
+        }
+    }
+}
+
+/// The listing of a request whose UUID names no marker: an adoption must be
+/// looked up, so it fails [`RULE_LOOKUP_FAILED`] and nothing is written; any
+/// other request has nothing to find.
+fn unmarked(request: &DeployRequest, tenant: &str) -> Result<Listing, DeployError> {
+    if request.adopt {
+        return Err(DeployError::rule(
+            DeployFailure::new(
+                RULE_LOOKUP_FAILED,
+                format!(
+                    "{:?} is not a UUID, so no marker can name it",
+                    request.rule_id
+                ),
+            )
+            .with_field("platform", PLATFORM)
+            .with_field("tenant", tenant),
+        ));
+    }
+    Ok(Listing::Complete(Vec::new()))
 }
 
 /// *body* as the update of the rule *id*: a create's rule (an adoption sends
