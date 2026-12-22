@@ -22,7 +22,10 @@ pub mod shard;
 pub mod sysdig;
 mod write;
 
-pub use write::{record_created, record_deleted, record_sysdig};
+pub use write::{
+    inflight_created, inflight_deleted, inflight_sysdig, inflight_used, record_created,
+    record_deleted, record_sysdig,
+};
 
 /// The `schema` a shard declares.
 pub const SCHEMA_ID: &str = "deployment.state::1.0";

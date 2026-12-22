@@ -201,6 +201,7 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
             uuid: rule.rule().uuid.clone(),
             platform: self.platform.to_owned(),
             tenant: self.tenant.to_owned(),
+            change: self.sender.inflight_change(rule.rule()),
         })))
     }
 

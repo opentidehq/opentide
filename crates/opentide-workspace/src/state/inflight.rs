@@ -1115,6 +1115,17 @@ impl DeploymentRecord {
         add(list, change);
     }
 
+    /// The tenant's Sysdig binding, whole, as [`Shard::sysdig_binding`]
+    /// reads it: `None` when the record holds none.
+    ///
+    /// [`Shard::sysdig_binding`]: super::shard::Shard::sysdig_binding
+    #[must_use]
+    pub fn sysdig_binding(&self, tenant: &str) -> Option<sysdig::SysdigBinding> {
+        let id = self.get(sysdig::PLATFORM, tenant)?;
+        let (held, recorded) = sysdig::read(self.sysdig.get(tenant_key(tenant))?).ok()?;
+        (held == id).then(|| sysdig::SysdigBinding::new(held, recorded))
+    }
+
     /// Removes the binding of *platform* and *tenant* and its changes (and a
     /// Sysdig one's object), then an empty platform map; the id removed.
     pub fn unbind(&mut self, platform: &str, tenant: &str) -> Option<String> {

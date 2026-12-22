@@ -620,6 +620,59 @@ pub fn change(
     Json::Object(meta)
 }
 
+/// The pull or merge request a deploy records its bindings against, in the
+/// inflight id record (deployment-state 1.23): the forge, the number and the
+/// URL of *change* ([`change`]'s metadata). `None` when the metadata does not
+/// name one (a local run, a number or URL the CI platform did not give), and
+/// such a run writes no record.
+#[must_use]
+pub fn pull_request(change: &Json) -> Option<PullRequest> {
+    let forge =
+        opentide_workspace::state::inflight::Forge::parse(change.get("platform")?.as_str()?)?;
+    let number = match change.get("number")? {
+        Json::Int(number) => u64::try_from(*number).ok().filter(|number| *number >= 1)?,
+        _ => return None,
+    };
+    let url = change.get("url")?.as_str()?.trim();
+    (!url.is_empty()).then(|| PullRequest {
+        forge,
+        number,
+        url: url.to_owned(),
+    })
+}
+
+/// A pull or merge request, as [`pull_request`] reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequest {
+    /// Its forge.
+    pub forge: opentide_workspace::state::inflight::Forge,
+    /// Its number, or the merge request IID.
+    pub number: u64,
+    /// Its URL.
+    pub url: String,
+}
+
+impl PullRequest {
+    /// The record's entry for a deploy of a rule at *version*
+    /// (`metadata.version`; a version below 1 is kept as `None`, which the
+    /// record refuses) made at *recorded_at*.
+    #[must_use]
+    pub fn change(
+        &self,
+        version: i64,
+        recorded_at: &str,
+    ) -> opentide_workspace::state::inflight::Change {
+        opentide_workspace::state::inflight::Change {
+            forge: self.forge,
+            number: self.number,
+            url: self.url.clone(),
+            version: u64::try_from(version).ok().filter(|version| *version >= 1),
+            recorded_at: recorded_at.to_owned(),
+            merged: false,
+        }
+    }
+}
+
 /// The shard of `object`.
 pub fn shard(object: Node<'_>, written_at: &str, change: Json) -> Json {
     let mut shard = crate::json::Object::new();
@@ -1175,5 +1228,54 @@ mod tests {
             "inflight preview c.json skipped: o1: it drops the signal s1, which r1 names in \
              detection_model; the committed object is shown instead"
         );
+    }
+}
+
+#[cfg(test)]
+mod pull_request_tests {
+    use super::{Json, pull_request};
+    use opentide_workspace::state::inflight::Forge;
+
+    fn meta(platform: &str, number: Json, url: Json) -> Json {
+        let mut object = crate::json::Object::new();
+        object.insert("platform".into(), Json::from(platform));
+        object.insert("number".into(), number);
+        object.insert("url".into(), url);
+        Json::Object(object)
+    }
+
+    /// A change the CI platform named is read whole; one it did not, or
+    /// named with a number below 1 or no URL, records nowhere.
+    #[test]
+    fn a_pull_request_is_read_only_when_the_metadata_names_it_whole() {
+        let url = || Json::from("https://github.com/o/r/pull/41");
+        let pull = pull_request(&meta("github", Json::Int(41), url())).unwrap();
+        assert_eq!(
+            (pull.forge, pull.number, pull.url.as_str()),
+            (Forge::GitHub, 41, "https://github.com/o/r/pull/41")
+        );
+        assert_eq!(
+            pull_request(&meta("gitlab", Json::Int(7), url()))
+                .unwrap()
+                .forge,
+            Forge::GitLab
+        );
+        assert_eq!(
+            pull_request(&meta("azure", Json::Int(1), url()))
+                .unwrap()
+                .number,
+            1
+        );
+        assert!(pull_request(&meta("local", Json::Int(41), url())).is_none());
+        assert!(pull_request(&meta("github", Json::Null, url())).is_none());
+        assert!(pull_request(&meta("github", Json::Int(0), url())).is_none());
+        assert!(pull_request(&meta("github", Json::from("41"), url())).is_none());
+        assert!(pull_request(&meta("github", Json::Int(41), Json::Null)).is_none());
+        assert!(pull_request(&meta("github", Json::Int(41), Json::from("  "))).is_none());
+        let change = pull.change(3, "2026-12-21T10:15:00+00:00");
+        assert_eq!((change.version, change.merged), (Some(3), false));
+        assert_eq!(change.recorded_at, "2026-12-21T10:15:00+00:00");
+        assert_eq!(pull.change(0, "t").version, None);
+        assert_eq!(pull.change(1, "t").version, Some(1));
     }
 }

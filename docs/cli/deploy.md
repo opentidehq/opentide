@@ -471,6 +471,19 @@ A rule with a recorded id is updated by that id with no listing. When the tenant
 
 Because the next run finds what this one created, a platform that adopts by marker creates in any CI run: `deployment_state_unpersisted` applies only to a platform that does not, and to Sysdig's Falco definitions and Splunk's search macros, which keep it until they are looked up by name themselves. A platform's row in the registry says whether it adopts (`adopts_by_marker`); a platform plugin never does. A dry run plans such a rule's create as `adopt` (`to create or adopt`; the plan line names it only when the plan has one, and the `--json` `summary` always counts it); a disable or a delete with no id keeps its action, and drift skips it as before. Once sent, the row reads what was done.
 
+### Pull-request runs: the inflight id record
+
+A pull or merge request run in CI that does not persist state (no `--persist-state-externally`) never writes `.opentide/states/deployment/`: only the production run commits it. On a platform that keeps vendor ids, such a run writes each binding it makes to `.opentide/inflight/deployment/<uuid>.json` (`inflight.deployment::1.0`, the deployment-state specification's "Inflight id record") instead:
+
+| The run | Where it writes |
+|---|---|
+| creates or adopts a rule | the record binds the tenant to the id, and lists the pull request (`platform`, `number`, `url`, the rule's `metadata.version`, `recorded_at`) |
+| updates or disables a rule through the record's binding | the record lists the pull request on that binding, or refreshes its `version` and `recorded_at` |
+| deletes a rule through the record's binding | the binding goes from the record, and the file once it holds nothing |
+| goes through the shard's binding | nothing: the shard and the record are left as they were |
+
+The run reads the record after the shard: the shard's binding for a platform and tenant wins, and the record's is used only when the shard has none, so a rerun of the pull request updates the rule it created without a lookup by marker. The pull request comes from the CI platform's metadata, as the inflight shards' `change` (GitHub's event file, GitLab's `CI_MERGE_REQUEST_IID` and `CI_PROJECT_URL`, Azure's `SYSTEM_PULLREQUEST_*`); a run whose metadata gives no number or URL writes the shard, as a push or local run does. The id is logged as `external_id_recorded`, wherever it is written.
+
 ### Splunk's renamed rules
 
 Splunk names a saved search after its rule's title, with ` - Rule` for a correlation search, so a renamed rule, or one that gains or loses ` - Rule`, is written under a new name. Its `search` is the block's `query` as written, with nothing appended, and its `description` is the rule's, with a last line `opentide rule <uuid>` that names the rule.

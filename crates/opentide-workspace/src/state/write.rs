@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::inflight::{Change, DeploymentRecord};
 use super::shard::{ExternalId, Shard, StateError};
 use super::sysdig::SysdigBinding;
 use crate::fs::WriteFs;
@@ -189,6 +190,202 @@ pub fn record_deleted(
             ),
         )
     })
+}
+
+/// [`record_created`] for a pull or merge request run (deployment-state
+/// 1.23, "Where a binding is recorded"): the inflight id record
+/// (`.opentide/inflight/deployment/<uuid>.json`) binds the tenant to
+/// *external_id* and lists *change*, never the shard; the id as stored.
+///
+/// # Errors
+///
+/// `deployment_state_write_failed`, naming the id: the record cannot be
+/// used, the id or *change* is not in shape, or the file cannot be written.
+/// The remote rule is not removed.
+pub fn inflight_created(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    object_uuid: &str,
+    platform: &str,
+    tenant: &str,
+    external_id: &ExternalId,
+    change: &Change,
+) -> Result<String, StateError> {
+    inflight_write(fs, workspace, object_uuid, |record| {
+        record.bind(platform, tenant, external_id, change.clone())
+    })
+    .map_err(|error| {
+        StateError::new(
+            "deployment_state_write_failed",
+            format!(
+                "{platform} holds rule {} for {object_uuid} on tenant {:?}, but the inflight id \
+                 record could not be written ({}). The remote rule was not removed; the next run \
+                 of this change finds it by its marker.",
+                external_id.shown(),
+                tenant.trim(),
+                write_error_text(&error)
+            ),
+        )
+    })
+}
+
+/// [`record_sysdig`] for a pull or merge request run: the inflight id
+/// record binds the tenant's Sysdig rule as *binding* says and lists
+/// *change*.
+///
+/// # Errors
+///
+/// As [`inflight_created`].
+pub fn inflight_sysdig(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    object_uuid: &str,
+    tenant: &str,
+    binding: &SysdigBinding,
+    change: &Change,
+) -> Result<String, StateError> {
+    inflight_write(fs, workspace, object_uuid, |record| {
+        record.bind_sysdig(tenant, binding, change.clone())
+    })
+    .map_err(|error| {
+        StateError::new(
+            "deployment_state_write_failed",
+            format!(
+                "{} holds rule {} for {object_uuid} on tenant {:?}, but the inflight id record \
+                 could not be written ({}). The remote rule was not removed; the next run of \
+                 this change finds it by its marker.",
+                super::sysdig::PLATFORM,
+                binding.id,
+                tenant.trim(),
+                write_error_text(&error)
+            ),
+        )
+    })
+}
+
+/// [`record_deleted`] for a pull or merge request run: the inflight id
+/// record's binding of the tenant goes, with its changes (the file when
+/// nothing is left). The shard is never touched: a delete such a run made
+/// removes a record binding only (row 3c).
+///
+/// # Errors
+///
+/// `deployment_state_write_failed`: the record cannot be used or written.
+pub fn inflight_deleted(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    object_uuid: &str,
+    platform: &str,
+    tenant: &str,
+) -> Result<(), StateError> {
+    inflight_write(fs, workspace, object_uuid, |record| {
+        Ok(record.unbind(platform, tenant).map(|_| ()))
+    })
+    .map(|_| ())
+    .map_err(|error| {
+        StateError::new(
+            "deployment_state_write_failed",
+            format!(
+                "{platform} deleted the rule for {object_uuid} on tenant {:?}, but the inflight \
+                 id record could not be updated ({})",
+                tenant.trim(),
+                write_error_text(&error)
+            ),
+        )
+    })
+}
+
+/// A pull or merge request run that used the binding the inflight id record
+/// holds for the tenant (an update, a disable) adds *change* to its list, or
+/// refreshes its `version` and `recorded_at`; the id, or `None` when the
+/// record holds no binding there (the run used the shard's, which it never
+/// writes).
+///
+/// # Errors
+///
+/// `deployment_state_write_failed`: the record cannot be used or written.
+pub fn inflight_used(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    object_uuid: &str,
+    platform: &str,
+    tenant: &str,
+    change: &Change,
+) -> Result<Option<String>, StateError> {
+    // The shard's binding wins: a run that used it leaves the record alone.
+    if Shard::load(fs, workspace, object_uuid)
+        .is_ok_and(|shard| shard.get(platform, tenant).is_some())
+    {
+        return Ok(None);
+    }
+    inflight_write(fs, workspace, object_uuid, |record| {
+        let Some(held) = record.get(platform, tenant).map(str::to_owned) else {
+            return Ok(None);
+        };
+        if platform == super::sysdig::PLATFORM {
+            let Some(binding) = record.sysdig_binding(tenant) else {
+                return Ok(None);
+            };
+            return record
+                .bind_sysdig(tenant, &binding, change.clone())
+                .map(Some);
+        }
+        record
+            .bind(platform, tenant, &ExternalId::Text(held), change.clone())
+            .map(Some)
+    })
+    .map_err(|error| {
+        StateError::new(
+            "deployment_state_write_failed",
+            format!(
+                "{platform} deployed the rule for {object_uuid} on tenant {:?}, but the inflight \
+                 id record could not be updated ({})",
+                tenant.trim(),
+                write_error_text(&error)
+            ),
+        )
+    })
+}
+
+/// The rule's inflight id record, read, changed by *change* and written
+/// back under [`WRITING`]; not written when *change* answers `Ok(None)`.
+fn inflight_write<T>(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    object_uuid: &str,
+    change: impl FnOnce(&mut DeploymentRecord) -> Result<T, StateError>,
+) -> Result<T, WriteError>
+where
+    T: Written,
+{
+    let _writing = writing();
+    let mut record =
+        DeploymentRecord::load(fs, workspace, object_uuid).map_err(WriteError::State)?;
+    let changed = change(&mut record).map_err(WriteError::State)?;
+    if changed.wrote() {
+        record.save(fs).map_err(|error| WriteError::Io {
+            error,
+            path: record.path.clone(),
+        })?;
+    }
+    Ok(changed)
+}
+
+/// Whether an [`inflight_write`] change changed the record.
+trait Written {
+    fn wrote(&self) -> bool;
+}
+
+impl Written for String {
+    fn wrote(&self) -> bool {
+        true
+    }
+}
+
+impl<T> Written for Option<T> {
+    fn wrote(&self) -> bool {
+        self.is_some()
+    }
 }
 
 #[cfg(test)]
@@ -578,5 +775,139 @@ mod tests {
         again.save(&fs).unwrap();
         assert!(Shard::load(&fs, root, UUID).unwrap().platforms.is_empty());
         assert!(crate::FileSystem::read(&fs, &again.path).is_err());
+    }
+}
+
+#[cfg(test)]
+mod inflight_tests {
+    use crate::fs::OsFs;
+
+    use super::super::inflight::{Change, DeploymentRecord, Forge, record_dir};
+    use super::super::shard::{ExternalId, Shard};
+    use super::{inflight_created, inflight_deleted};
+
+    const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+
+    fn change(number: u64) -> Change {
+        Change {
+            forge: Forge::GitHub,
+            number,
+            url: format!("https://github.com/o/r/pull/{number}"),
+            version: Some(2),
+            recorded_at: "2026-12-21T10:15:00+00:00".to_owned(),
+            merged: false,
+        }
+    }
+
+    /// A pull request's create binds the record, lists its change, and never
+    /// writes the shard; a delete removes the record's binding and the file
+    /// with it.
+    #[test]
+    fn a_create_binds_the_record_not_the_shard_and_a_delete_removes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let id = ExternalId::Text("4241".to_owned());
+        let stored = inflight_created(&OsFs, ws, UUID, "sentinel_one", " lab ", &id, &change(41));
+        assert_eq!(stored.unwrap(), "4241");
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.get("sentinel_one", "lab"), Some("4241"));
+        assert_eq!(record.changes_of("sentinel_one", "lab"), [change(41)]);
+        assert!(!Shard::load(&OsFs, ws, UUID).unwrap().exists);
+        // A second change on the same binding joins its list.
+        inflight_created(&OsFs, ws, UUID, "sentinel_one", "lab", &id, &change(7)).unwrap();
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(
+            record.changes_of("sentinel_one", "lab"),
+            [change(7), change(41)]
+        );
+        inflight_deleted(&OsFs, ws, UUID, "sentinel_one", "lab").unwrap();
+        assert!(!record_dir(ws).join(format!("{UUID}.json")).exists());
+        // Deleting what the record does not hold is no write and no error.
+        inflight_deleted(&OsFs, ws, UUID, "sentinel_one", "lab").unwrap();
+        assert!(
+            !record_dir(ws).exists() || std::fs::read_dir(record_dir(ws)).unwrap().count() == 0
+        );
+    }
+
+    /// An id or change the record refuses is `deployment_state_write_failed`
+    /// naming the id, and nothing is written.
+    #[test]
+    fn a_refused_record_write_names_the_id_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let mut bad = change(41);
+        bad.version = None;
+        let error = inflight_created(
+            &OsFs,
+            ws,
+            UUID,
+            "sentinel_one",
+            "lab",
+            &ExternalId::Text("4241".to_owned()),
+            &bad,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "deployment_state_write_failed");
+        assert!(error.message.contains("rule \"4241\""), "{}", error.message);
+        assert!(
+            error.message.contains("inflight id record"),
+            "{}",
+            error.message
+        );
+        assert!(!record_dir(ws).join(format!("{UUID}.json")).exists());
+    }
+
+    /// A run that used the record's binding lists its change on it, or
+    /// refreshes its version; one that used the shard's (the shard binds
+    /// the tenant) or found no record binding writes nothing.
+    #[test]
+    fn a_run_that_used_the_records_binding_lists_its_change_there_only() {
+        use super::inflight_used;
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let path = record_dir(ws).join(format!("{UUID}.json"));
+        assert_eq!(
+            inflight_used(&OsFs, ws, UUID, "sentinel_one", "lab", &change(41)).unwrap(),
+            None
+        );
+        assert!(!path.exists());
+        let id = ExternalId::Text("4241".to_owned());
+        inflight_created(&OsFs, ws, UUID, "sentinel_one", "lab", &id, &change(7)).unwrap();
+        let mut newer = change(41);
+        newer.version = Some(5);
+        assert_eq!(
+            inflight_used(&OsFs, ws, UUID, "sentinel_one", "lab", &newer)
+                .unwrap()
+                .as_deref(),
+            Some("4241")
+        );
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(
+            record.changes_of("sentinel_one", "lab"),
+            [change(7), newer.clone()]
+        );
+        // The same change again refreshes its entry, it does not repeat it.
+        let mut again = newer.clone();
+        again.version = Some(6);
+        inflight_used(&OsFs, ws, UUID, "sentinel_one", "lab", &again).unwrap();
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.changes_of("sentinel_one", "lab"), [change(7), again]);
+        // Another tenant's record binding is not touched.
+        assert_eq!(
+            inflight_used(&OsFs, ws, UUID, "sentinel_one", "other", &change(41)).unwrap(),
+            None
+        );
+        // With the shard binding the tenant, the record is left as it is.
+        let before = std::fs::read_to_string(&path).unwrap();
+        let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+        shard
+            .set("sentinel_one", "lab", &ExternalId::Text("99".to_owned()))
+            .unwrap();
+        shard.save(&OsFs).unwrap();
+        assert_eq!(
+            inflight_used(&OsFs, ws, UUID, "sentinel_one", "lab", &change(52)).unwrap(),
+            None
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
     }
 }
