@@ -1433,7 +1433,7 @@ pub fn end_on_last_line(
             if last == line {
                 let at = length.saturating_add(1);
                 let past = column.saturating_add(1);
-                (last, if at > past { at } else { past })
+                (last, std::cmp::max(at, past))
             } else {
                 (last, length.saturating_add(1))
             }
@@ -1572,13 +1572,7 @@ pub fn clamp_finding_range(
         column_in(start_text, m)
     };
     let named_end = match end_line {
-        Some(e) => {
-            if e > line {
-                e
-            } else {
-                line
-            }
-        }
+        Some(e) => std::cmp::max(e, line),
         None => line,
     };
     let end_past = named_end > last;
@@ -1598,8 +1592,8 @@ pub fn clamp_finding_range(
             }
         }
     };
-    let end = if end_line_at == line && end < start {
-        start
+    let end = if end_line_at == line {
+        std::cmp::max(end, start)
     } else {
         end
     };

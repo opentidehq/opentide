@@ -1732,12 +1732,10 @@ fn byte_at(s: &str, i: usize) -> u8 {
         ),
 )]
 fn index_tail(s: &str, from: usize) -> usize {
-    let len = text_len(s);
     let mut i = from;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            len == s.spec_bytes().len(),
-            from <= i <= len,
+            from <= i <= s.spec_bytes().len(),
             is_char_boundary(s.spec_bytes(), i as int),
             tail(s.spec_bytes(), i as int) == tail(s.spec_bytes(), from as int),
         invariant_except_break
@@ -1748,7 +1746,7 @@ fn index_tail(s: &str, from: usize) -> usize {
                 s.spec_bytes(),
                 i as int,
             ),
-        decreases len - i,
+        decreases s.spec_bytes().len() - i,
     ))]
     loop {
         // 0 at the end of the source, which is no `[`.

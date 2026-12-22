@@ -1035,7 +1035,7 @@ spec fn class_members(chars: Seq<char>, i: int) -> int {
 /// The position after the `]` that closes a class whose next member is at `k`, or the end when
 /// none does: a `]` that is the first member does not close it, nor does an escaped one.
 spec fn class_after(chars: Seq<char>, k: int, first: bool) -> int
-    decreases chars.len() - k,
+    decreases chars.len() + 1 - k,
 {
     if k >= chars.len() {
         chars.len() as int
