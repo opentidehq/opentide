@@ -1678,6 +1678,17 @@ pub proof fn lemma_piece(
 mod tests {
     use super::*;
 
+    /// RE2's ASCII classes by name, and nothing else.
+    #[test]
+    fn a_posix_class_is_one_of_re2_s_names() {
+        let chars: Vec<char> = "[:alpha:][:alphas:][:Alpha:]".chars().collect();
+        assert!(is_posix_class(&chars, 2, 7));
+        assert!(!is_posix_class(&chars, 11, 17));
+        assert!(!is_posix_class(&chars, 21, 26));
+        assert!(!is_posix_class(&chars, 2, 2));
+        assert!(!is_posix_class(&chars, 26, 40));
+    }
+
     fn checked(pattern: &str, d: Dialect) -> Result<String, Refusal> {
         let chars: Vec<char> = pattern.chars().collect();
         let mut out = String::new();

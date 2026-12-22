@@ -1255,3 +1255,222 @@ fn run_reads_a_name_in_the_crates_its_dep_list_names() {
     assert!(!xtask_verus::migrate::run(&args("a")).unwrap());
     assert!(xtask_verus::migrate::run(&args("")).unwrap());
 }
+
+/// Functions with ghost parameters a caller's statement can call, and a function with a ghost
+/// result.
+const CALLEES: &str = concat!(
+    "fn count(x: u8, reads: &mut Ghost<int>) -> u8 {\n    x\n}\n\n",
+    "fn bump(v: &mut u8, reads: &mut Ghost<int>) -> u8 {\n    *v\n}\n\n",
+    "struct S {\n    a: u8,\n}\n\n",
+    "impl S {\n    fn step(&mut self, reads: &mut Ghost<int>) -> u8 {\n        self.a\n    }\n}\n\n",
+    "fn other(x: u8, y: u8) -> u8 {\n    x\n}\n\n",
+    "fn word(x: u8) -> (r: (u8, Ghost<int>))\n    ensures r.0 == x,\n{\n    (x, Ghost(0))\n}\n\n",
+);
+
+/// The migration of [`CALLEES`] and a caller whose body ends in `body`.
+fn caller(body: &str) -> Migrated {
+    run(&format!(
+        "{CALLEES}fn caller(x: u8, s: &mut S) -> u8 {{\n    let mut reads: Ghost<int> = Ghost(0);\n    let mut v: u8 = 0;\n    {body}\n}}\n"
+    ))
+}
+
+#[test]
+fn a_call_with_ghost_arguments_that_may_change_what_its_statement_read_first_stays_put() {
+    // `v` (or `s`) is read before the call, and the call may change it: taken out into a `let`
+    // before the statement, it would change it first. An operand that writes (`&mut`, `+=`)
+    // is an effect of its own the call must follow.
+    for body in [
+        "let w = v + bump(&mut v, &mut reads);\n    w",
+        "let w = (v) + bump(&mut v, &mut reads);\n    w",
+        "let w = s.a + s.step(&mut reads);\n    w",
+        "let w = (&mut v, count(x, &mut reads));\n    w.1",
+        "let w = (v += 1, count(x, &mut reads));\n    w.1",
+    ] {
+        let migrated = caller(body);
+        let text = &migrated.text;
+        assert!(!text.contains("call_1"), "{body}\n{text}");
+        let block = text.find("verus! {").unwrap();
+        assert!(text[block..].contains(body), "{body}\n{text}");
+        assert_eq!(migrated.moved, 5, "{body}\n{text}");
+    }
+}
+
+#[test]
+fn a_call_with_ghost_arguments_after_reads_it_cannot_change_is_taken_out_into_a_let() {
+    for (body, want) in [
+        (
+            "let w = x + bump(&mut v, &mut reads);\n    w",
+            "let call_1 = bump(&mut v);\n    let w = x + call_1;",
+        ),
+        (
+            "let w = x + s.step(&mut reads);\n    w",
+            "let call_1 = s.step();\n    let w = x + call_1;",
+        ),
+        (
+            "let w = other(x, count(x, &mut reads));\n    w",
+            "let call_1 = count(x);\n    let w = other(x, call_1);",
+        ),
+        (
+            "let w = count(x, &mut reads) as u16;\n    w as u8",
+            "let call_1 = count(x);\n    let w = call_1 as u16;",
+        ),
+        (
+            "let w = (&v, count(x, &mut reads));\n    w.1",
+            "let call_1 = count(x);\n    let w = (&v, call_1);",
+        ),
+        (
+            "let w = (v + 1, count(x, &mut reads));\n    w.1",
+            "let call_1 = count(x);\n    let w = (v + 1, call_1);",
+        ),
+    ] {
+        let migrated = caller(body);
+        let text = &migrated.text;
+        let want = format!("proof_with! {{ Tracked(&mut reads) }}\n    {want}");
+        assert!(text.contains(&want), "{body}\n{text}");
+        assert_eq!(migrated.moved, 7, "{body}\n{text}");
+        assert_plain_outside(text);
+    }
+}
+
+#[test]
+fn what_stays_of_a_call_with_ghost_arguments_is_rewritten_too() {
+    // The argument that stays reads the exec part of a ghost result: `.0` goes.
+    let migrated = caller("let a = count(word(x).0, &mut reads);\n    a");
+    assert!(
+        migrated
+            .text
+            .contains("proof_with! { Tracked(&mut reads) }\n    let a = count(word(x));\n"),
+        "{}",
+        migrated.text
+    );
+    assert_eq!(migrated.moved, 7);
+}
+
+#[test]
+fn a_ghost_result_bound_by_another_wrapper_keeps_its_caller() {
+    let bound = caller("let (a, Ghost(g)) = word(x);\n    a");
+    assert!(
+        bound
+            .text
+            .contains("proof_with! { => Ghost(g) }\n    let a = word(x);\n"),
+        "{}",
+        bound.text
+    );
+    assert_eq!(bound.moved, 7);
+    let tracked = caller("let (a, Tracked(g)) = word(x);\n    a");
+    assert_eq!(tracked.moved, 5, "{}", tracked.text);
+    assert!(
+        tracked
+            .text
+            .contains("    let (a, Tracked(g)) = word(x);\n"),
+        "{}",
+        tracked.text
+    );
+}
+
+#[test]
+fn hasnt_in_exec_code_keeps_its_function() {
+    let migrated = run("fn h(s: Set<u8>) -> bool {\n    s hasnt 1\n}\n");
+    assert_eq!(migrated.moved, 0, "{}", migrated.text);
+    let whys: Vec<&str> = migrated.findings.iter().map(|f| f.why.as_str()).collect();
+    assert_eq!(whys, ["`!has` in exec code (line 6)"], "{}", migrated.text);
+}
+
+#[test]
+fn an_assignment_to_a_ghost_field_goes_in_a_proof() {
+    // The field is ghost in every struct: whatever is assigned.
+    let text = out(
+        "struct T {\n    n: u8,\n    g: Ghost<int>,\n}\n\nfn set(t: &mut T, h: Ghost<int>) {\n    t.g = h;\n}\n",
+    );
+    assert!(
+        text.ends_with(
+            "#[verus_spec(with Tracked(h): Tracked<Ghost<int>>)]\nfn set(t: &mut T) {\n    proof! { t.g = h; }\n}\n"
+        ),
+        "{text}"
+    );
+    // An exec field of another struct has the name: only a `Ghost(..)` says which.
+    let text = out(concat!(
+        "struct T {\n    n: u8,\n    g: Ghost<int>,\n}\n\n",
+        "struct U {\n    g: u8,\n}\n\n",
+        "fn set(t: &mut T) {\n    t.g = Ghost(1);\n}\n",
+    ));
+    assert!(
+        text.ends_with("#[verus_verify]\nfn set(t: &mut T) {\n    proof! { t.g = Ghost(1); }\n}\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_ghost_result_of_five_values_keeps_the_four_exec_ones() {
+    let text = out(
+        "fn five(x: u8) -> (r: (u8, u8, u8, u8, Ghost<int>))\n    ensures r.0 == x,\n{\n    (x, x, 2, x, Ghost(0))\n}\n",
+    );
+    assert!(
+        text.contains(
+            "fn five(x: u8) -> (u8, u8, u8, u8) {\n    proof_with! { |= Ghost(0) }\n    (x, x, 2, x)\n}\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_ghost_field_s_cfg_goes_before_its_attributes_unless_one_is_the_dead_code_allow() {
+    for attribute in [
+        "#[allow(dead_code)]",
+        "#[cfg_attr(verus_keep_ghost, allow(unused))]",
+    ] {
+        let text = out(&format!(
+            "struct A {{\n    n: u8,\n    {attribute}\n    g: Ghost<int>,\n}}\n"
+        ));
+        assert!(
+            text.contains(&format!(
+                "    n: u8,\n    #[cfg(verus_keep_ghost_body)]\n    {attribute}\n    g: Ghost<int>,\n"
+            )),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn an_associated_const_with_a_default_stays() {
+    let text = out("struct K {\n    n: u8,\n}\n\nimpl K {\n    const C: u8 = 1;\n}\n");
+    assert!(
+        text.contains("#[verus_verify]\nimpl K {\n    const C: u8 = 1;\n}\n"),
+        "{text}"
+    );
+    let migrated = run("struct K {\n    n: u8,\n}\n\nimpl K {\n    default const D: u8 = 1;\n}\n");
+    let whys: Vec<&str> = migrated.findings.iter().map(|f| f.why.as_str()).collect();
+    assert_eq!(
+        whys,
+        ["an associated const with an `ensures` or no value"],
+        "{}",
+        migrated.text
+    );
+}
+
+#[test]
+fn a_ghost_result_s_name_is_rewritten_only_where_it_stands_alone() {
+    // `xr` and `s.res` are other names, which end or start like the result's.
+    for (name, other) in [("r", "xr.0"), ("res", "s.res.1")] {
+        let text = out(&format!(
+            "fn wr(x: u8, xr: (u8, u8), s: (u8, u8)) -> ({name}: (u8, Ghost<int>))\n    ensures\n        {name}.0 == x,\n        {other} == x,\n        {name}.1@ == 0,\n{{\n    (x, Ghost(0))\n}}\n"
+        ));
+        assert!(
+            text.contains(&format!(
+                "    ensures\n        {name} == x,\n        {other} == x,\n        {name}_ghost@ == 0,\n"
+            )),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn only_verus_blocks_are_migrated() {
+    let text = "use vstd::prelude::*;\n\nother! {\n    fn f() {}\n}\n\nverus! {\n\nfn g(x: u8) -> u8 {\n    x\n}\n\n} // verus!\n";
+    let migrated = migrate_source(text).unwrap();
+    assert_eq!(
+        migrated.text,
+        "use vstd::prelude::*;\n\nother! {\n    fn f() {}\n}\n\n#[verus_verify]\nfn g(x: u8) -> u8 {\n    x\n}\n"
+    );
+    assert_eq!(migrated.moved, 1);
+}

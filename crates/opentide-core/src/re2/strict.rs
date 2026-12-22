@@ -2880,3 +2880,22 @@ proof fn lemma_scan_step(
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RE2's general categories by name, and nothing else.
+    #[test]
+    fn a_category_is_one_of_re2_s_names() {
+        let chars: Vec<char> = "LuNdXxLuuZ".chars().collect();
+        assert!(is_category(&chars, 0, 2));
+        assert!(is_category(&chars, 2, 4));
+        assert!(is_category(&chars, 0, 1));
+        assert!(is_category(&chars, 9, 10));
+        assert!(!is_category(&chars, 4, 6));
+        assert!(!is_category(&chars, 6, 9));
+        assert!(!is_category(&chars, 0, 0));
+        assert!(!is_category(&chars, 9, 12));
+    }
+}

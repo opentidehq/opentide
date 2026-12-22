@@ -1391,6 +1391,29 @@ impl<'de> Visitor<'de> for JsonVisitor {
 mod tests {
     use super::*;
 
+    /// `with_capacity` makes the room it is asked for, and holds nothing.
+    #[test]
+    fn an_object_with_capacity_is_empty_with_room() {
+        let object = Object::with_capacity(16);
+        assert_eq!(object.count(), 0);
+        assert!(object.0.capacity() >= 16, "{}", object.0.capacity());
+    }
+
+    /// `take` gives the member's value and leaves the others in order; a key not
+    /// there gives nothing.
+    #[test]
+    fn take_gives_the_member_s_value_or_nothing() {
+        let mut object = Object::new();
+        object.put("a".to_owned(), Json::Int(1));
+        object.put("b".to_owned(), Json::Bool(true));
+        object.put("c".to_owned(), Json::Int(3));
+        assert_eq!(object.take("z"), None);
+        assert_eq!(object.take("b"), Some(Json::Bool(true)));
+        assert_eq!(object.take("b"), None);
+        let keys: Vec<&str> = object.0.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["a", "c"]);
+    }
+
     /// A typed read of the value is the typed read of its text.
     #[test]
     fn a_value_is_read_as_its_text_is() {

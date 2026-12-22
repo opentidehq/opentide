@@ -2679,6 +2679,37 @@ mod tests {
         );
     }
 
+    /// Removing one of a platform's tenants keeps the platform and its other tenants; removing
+    /// the last drops the platform.
+    #[test]
+    fn a_platform_stays_while_it_has_a_tenant() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+        for tenant in ["lab", "prod"] {
+            shard
+                .set(
+                    "crowdstrike",
+                    tenant,
+                    &ExternalId::Text(format!("{tenant}-id")),
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            shard.remove("crowdstrike", "lab").as_deref(),
+            Some("lab-id")
+        );
+        let tenants: Vec<(&str, &str)> = shard.platforms["crowdstrike"]
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(tenants, [("prod", "prod-id")]);
+        assert_eq!(
+            shard.remove("crowdstrike", "prod").as_deref(),
+            Some("prod-id")
+        );
+        assert!(shard.platforms.is_empty());
+    }
+
     #[test]
     fn a_uuid_reads_in_any_common_spelling() {
         assert_eq!(canonical(&UUID.to_uppercase()).as_deref(), Some(UUID));
