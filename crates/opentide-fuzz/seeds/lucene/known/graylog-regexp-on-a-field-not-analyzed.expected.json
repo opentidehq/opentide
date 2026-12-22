@@ -1,0 +1,30 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "graylog",
+      "profile": "file"
+    },
+    "text": "source:/web.*/ AND http_url_analyzed:/web.*/",
+    "diagnostics": [
+      {
+        "code": "graylog_analyzed_field",
+        "severity": "warning",
+        "range": "0:37-0:44",
+        "message": "`http_url_analyzed` is analysed (tokenised and lower-cased), so a regex on it matches single tokens, never the whole value; match a keyword field, or a lower-cased copy a pipeline writes"
+      }
+    ],
+    "tokens": [
+      "0:0-0:6 property",
+      "0:6-0:7 operator",
+      "0:7-0:14 string",
+      "0:15-0:18 keyword",
+      "0:19-0:36 property",
+      "0:36-0:37 operator",
+      "0:37-0:44 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -1298,3 +1298,44 @@ fn cps_a_mention_of_event_simple_name_in_unfinished_text_is_not_one() {
     no_field_finding("#Vendor=okta process.nmae=x #event_simpleName=A");
     no_field_finding("#Vendor=okta process.nmae=x | groupBy(#event_simpleName)");
 }
+
+#[test]
+fn a_name_the_schema_does_not_own_is_no_field_reference() {
+    // `@`, `#`, `$` and `?` names are LogScale's own or the query's; each would be a near miss
+    // of an ECS field read as one.
+    no_field_finding("#Vendor=okta | @timestam=1");
+    no_field_finding("#Vendor=okta | #event.knd=x");
+    // An array element is read through a name that is not the field's own.
+    no_field_finding("#Vendor=okta | process.nmae[0]=x");
+    // One edit from a field seen with the event, each prefix included.
+    for name in [
+        "#CommandLine",
+        "@CommandLine",
+        "$CommandLine",
+        "?CommandLine",
+    ] {
+        no_field_finding(&format!("#event_simpleName=ProcessRollup2 | {name}=x"));
+    }
+}
+
+#[test]
+fn the_first_unnamed_argument_of_a_single_field_parameter_is_the_field() {
+    cps_hit("#Vendor=okta | lower(process.nmae)", "process.name");
+    let d = field_findings("#event_simpleName=ProcessRollup2 | lower(CommandLin)");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].2.as_deref(), Some("CommandLine"));
+}
+
+#[test]
+fn a_name_of_four_characters_is_long_enough_for_a_near_miss() {
+    // `Size` is seen with `DataEgress`; four characters are the shortest name read.
+    let d = field_findings("#event_simpleName=DataEgress | size=1");
+    assert_eq!(
+        d,
+        vec![(
+            codes::CQL_EVENT_FIELD_NEAR_MISS.to_string(),
+            Severity::Hint,
+            Some("Size".to_string())
+        )]
+    );
+}

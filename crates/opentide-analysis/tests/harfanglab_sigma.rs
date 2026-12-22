@@ -141,6 +141,25 @@ fn a_clean_block_has_no_finding() {
     assert_eq!(sigma(&source), []);
 }
 
+/// #4286's review: a datetime `created` or `modified`, which the rule's schema accepts, is sent
+/// as its day, so the Sigma engine finds nothing in its `date` or `modified`.
+#[test]
+fn a_datetime_created_or_modified_is_no_finding() {
+    for dates in [
+        "  created: 2026-01-01T10:00:00Z\n  modified: 2026-01-02 10:00:00\n",
+        "  created: 2026-01-01\n",
+        "  created: ''\n",
+    ] {
+        let source = rule(&block(
+            PROCESS,
+            &[["selection", "Image", "", "x.exe"]],
+            "selection",
+        ))
+        .replace("  author: Me\n", &format!("  author: Me\n{dates}"));
+        assert_eq!(sigma(&source), [], "{dates:?}");
+    }
+}
+
 #[test]
 fn a_condition_names_a_selection_the_block_lacks() {
     let source = rule(&block(
@@ -195,7 +214,7 @@ fn an_unknown_modifier_is_reported_on_that_modifier() {
 }
 
 #[test]
-fn a_modifier_harfanglab_lacks_is_a_warning_on_that_modifier() {
+fn a_modifier_harfanglab_lacks_is_an_error_on_that_modifier() {
     let source = rule(&block(
         PROCESS,
         &[
@@ -213,7 +232,7 @@ fn a_modifier_harfanglab_lacks_is_a_warning_on_that_modifier() {
         sigma(&source),
         [found(
             "sigma_modifier_unsupported",
-            "warning",
+            "error",
             "selections.1.modifiers.0",
             "neq",
             at(&source, "neq", 0)
@@ -352,17 +371,23 @@ fn a_value_is_reported_on_its_item() {
 }
 
 #[test]
-fn an_aggregation_is_a_warning_on_the_condition() {
-    let source = rule(&block(
-        PROCESS,
-        &[["selection", "Image", "", "a.exe"]],
-        "selection | count() > 5",
-    ));
-    let found = sigma(&source);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].code, "sigma_aggregation");
-    assert_eq!(found[0].severity, "warning");
-    assert_eq!(found[0].path, format!("{BLOCK}.condition"));
+fn a_count_is_an_error_and_another_aggregation_a_warning_on_the_condition() {
+    for (condition, severity) in [
+        ("selection | count() > 5", "error"),
+        ("selection | count(Image) by User > 5", "error"),
+        ("selection | max(Size) > 5", "warning"),
+    ] {
+        let source = rule(&block(
+            PROCESS,
+            &[["selection", "Image", "", "a.exe"]],
+            condition,
+        ));
+        let found = sigma(&source);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].code, "sigma_aggregation");
+        assert_eq!(found[0].severity, severity, "{condition}");
+        assert_eq!(found[0].path, format!("{BLOCK}.condition"));
+    }
 }
 
 #[test]
