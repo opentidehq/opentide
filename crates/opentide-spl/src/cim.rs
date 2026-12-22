@@ -1662,6 +1662,53 @@ mod tests {
         );
     }
 
+    /// A name in another case, or that starts with a digit, is no field name, and a field of
+    /// the dataset is never a miss of another one edit away (`xdelay`, `delay`).
+    #[test]
+    fn only_a_plain_name_that_is_no_field_is_a_miss() {
+        for src in [
+            "tag=authentication Reason_id=x",
+            "tag=authentication reasoN_id=x",
+            "tag=authentication 1eason_id=x",
+            "tag=email xdelay=1",
+        ] {
+            assert!(tagged(src).is_empty(), "{src}");
+        }
+        assert_eq!(tagged("tag=email xdelayy=1"), some("xdelayy", "xdelay"));
+    }
+
+    /// A data model reference is not read as a field of a prefix in scope: the dataset of
+    /// `from datamodel Authentication.reason_idd` is unknown, not a near miss of `reason_id`.
+    #[test]
+    fn a_data_model_reference_is_no_field_of_a_prefix() {
+        let src = "| tstats count from datamodel=Authentication by Authentication.user \
+                   | from datamodel Authentication.reason_idd";
+        assert_eq!(field_errors(src), Vec::new());
+        // The same name outside the reference is.
+        let src = "| tstats count from datamodel=Authentication by Authentication.user \
+                   | search Authentication.reason_idd";
+        assert_eq!(field_errors(src).len(), 1);
+    }
+
+    /// Only the base search's tags set the scope: a first stage that is a command reads no
+    /// index, and its `tag=` selects nothing.
+    #[test]
+    fn a_tag_of_a_first_command_selects_no_dataset() {
+        assert!(tagged("makeresults tag=authentication reason_idd=alice").is_empty());
+        assert!(
+            !Cim::cached()
+                .models
+                .iter()
+                .any(|m| m.name == "DLP" && m.lists_values())
+        );
+        assert!(
+            Cim::cached()
+                .models
+                .iter()
+                .any(|m| m.name == "Authentication" && m.lists_values())
+        );
+    }
+
     #[test]
     fn the_scope_lasts_until_a_stage_could_make_a_field() {
         assert_eq!(

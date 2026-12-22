@@ -2677,3 +2677,32 @@ fn a_splunk_macro_a_configuration_layer_replaces_is_not_written() {
     assert!(write_back.files().is_empty(), "{write_back:?}");
     assert_eq!(write_back.not_expressible[0].code, "layered_entry");
 }
+
+#[test]
+fn a_splunk_macro_entry_without_an_app_is_in_the_tenants_app() {
+    let with_key = |key: &str| Finding {
+        key: json(key),
+        ..macro_finding()
+    };
+    let custom = SPLUNK_TOML.replace("app = \"search\"", "app = \"custom\"");
+    let (ws, _) = workspace_with(&[], &[(SPLUNK_FILE, custom.as_str())]);
+    // The entry names no app: it is the tenant's, `custom`.
+    let write_back = plan(
+        &ws,
+        &[with_key(
+            r#"{"app":"custom","name":"corp_by_user","arity":1}"#,
+        )],
+        &options(),
+    );
+    assert_eq!(write_back.files().len(), 1, "{write_back:?}");
+    // Not the app a tenant without one has, nor another.
+    for key in [
+        r#"{"app":"search","name":"corp_by_user","arity":1}"#,
+        r#"{"app":"other","name":"corp_by_user","arity":1}"#,
+        r#"{"app":"custom","name":"nope","arity":1}"#,
+    ] {
+        let write_back = plan(&ws, &[with_key(key)], &options());
+        assert!(write_back.files().is_empty(), "{key}");
+        assert_eq!(codes(&write_back), ["no_entry"], "{key}");
+    }
+}
