@@ -1524,7 +1524,7 @@ fn a_listing_that_fails_fails_the_rule_and_writes_nothing() {
 
     let unreadable = Run::new();
     unreadable.script(|body| {
-        answer(200, &json!({"jsonrpc": "2.0", "id": body["id"], "result": {"items": [{"id": HELD_ID, "name": "No tags"}], "pagesCount": 1, "total": 1}}))
+        answer(200, &json!({"jsonrpc": "2.0", "id": body["id"], "result": {"items": [{"id": HELD_ID, "name": "No tags"}], "pagesCount": 1}}))
     });
     let failed = unreadable
         .send(
@@ -1934,7 +1934,7 @@ fn a_lost_rule_adopted_on_a_name_conflict_is_not_said_recreated() {
         answer(
             200,
             &json!({"jsonrpc": "2.0", "id": body["id"], "result": {
-                "items": [], "pagesCount": 1, "total": 0,
+                "items": [], "pagesCount": 1,
             }}),
         )
     });
@@ -1974,7 +1974,7 @@ fn a_recorded_rule_gone_with_none_or_several_marked() {
             200,
             &json!({"jsonrpc": "2.0", "id": body["id"], "result": {
                 "items": [{"id": GONE, "name": "x", "tags": [format!("opentide:{UUID}")]}],
-                "pagesCount": 1, "total": 1,
+                "pagesCount": 1,
             }}),
         )
     });
@@ -2348,6 +2348,55 @@ fn retire_leaves_an_untagged_copy_and_an_id_it_cannot_name() {
         run.state().calls[1]["params"],
         json!({"ruleId": HELD_ID, "type": 1})
     );
+}
+
+/// A listing page with no `total` is read whole on `pagesCount` alone
+/// (bitdefender-1.0 leaves the envelope unverified); an id the console lists
+/// in upper case matches, and is forgotten, as the lower-case id it stores.
+#[test]
+fn retire_reads_a_listing_without_a_total_and_ids_in_any_case() {
+    use opentide_connectors::connector::Operation;
+    let run = Run::new();
+    run.hold(HELD_ID, "staged", &[marker(UUID)]);
+    run.script(|body| {
+        answer(
+            200,
+            &json!({"jsonrpc": "2.0", "id": body["id"], "result": {
+                "items": [{"id": HELD_ID.to_uppercase(), "name": "staged", "tags": [marker(UUID)]}],
+                "pagesCount": 1,
+            }}),
+        )
+    });
+    let platform = bitdefender::Bitdefender::default();
+    let retired = run.retire_bitdefender(&platform, &StagedDelete::new(HELD_ID, UUID));
+    assert_eq!(retired.unwrap(), Retired::Deleted);
+    run.send(&platform, &adoption(Operation::Create)).unwrap();
+    assert_eq!(
+        run.methods(),
+        ["getCustomRulesList", "deleteCustomRule", "createCustomRule"]
+    );
+}
+
+/// A listing the tenant refuses for its key (`-32001`) fails the tenant,
+/// never reads as the copy gone: nothing is deleted.
+#[test]
+fn retire_fails_the_tenant_that_refuses_the_listing() {
+    let run = Run::new();
+    run.hold(HELD_ID, "staged", &[marker(UUID)]);
+    run.script(|body| {
+        answer(
+            200,
+            &error(&body["id"], -32001, "API Key is not allowed", None),
+        )
+    });
+    let platform = bitdefender::Bitdefender::default();
+    let failed = run
+        .retire_bitdefender(&platform, &StagedDelete::new(HELD_ID, UUID))
+        .unwrap_err();
+    assert_eq!(failed.failure.code, bitdefender::TENANT_UNAUTHORIZED);
+    assert_eq!(failed.scope, DeployScope::Tenant);
+    assert_eq!(run.methods(), ["getCustomRulesList"]);
+    assert!(run.state().rules.contains_key(HELD_ID));
 }
 
 /// A platform whose connector cannot yet make the ownership check sends

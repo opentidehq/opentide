@@ -1966,10 +1966,11 @@ fn audit_error(error: &CallError) -> AuditError {
 }
 
 /// Every detection rule of the tenant's company, or why the listing is not
-/// complete. It is complete only when every page up to `pagesCount` answered,
-/// each with its `total`, and the pages hold that many rules: a failure on
-/// any page is the whole listing's, so a rule is never missing from a
-/// listing that stopped or came back short.
+/// complete. It is complete only when every page up to `pagesCount` answered
+/// and, where a page reports a `total`, the pages hold that many rules (a
+/// `total` that is not a count is unreadable): a failure on any page is the
+/// whole listing's, so a rule is never missing from a listing that stopped
+/// or came back short.
 pub async fn list_rules(client: &Client<'_>) -> Result<Vec<Json>, AuditError> {
     list_rules_calls(client).await.map_err(|error| match error {
         ListError::Call(error) => audit_error(&error),
@@ -1997,7 +1998,9 @@ async fn list_rules_calls(client: &Client<'_>) -> Result<Vec<Json>, ListError> {
             .map_err(ListError::Call)?;
         let (items, pages) = list_page(&result).map_err(ListError::Read)?;
         rules.extend(items);
-        // A page that names no total cannot show the listing whole.
+        // A page with no `total` leaves completeness to `pagesCount`
+        // (bitdefender-1.0 leaves the envelope unverified); one whose total
+        // is not a count cannot be read.
         let Some(listed) = listed_total(&result) else {
             return Err(ListError::Read(AuditError::new(AuditFailure::Unreadable)));
         };
@@ -2018,13 +2021,15 @@ async fn list_rules_calls(client: &Client<'_>) -> Result<Vec<Json>, ListError> {
     }
 }
 
-/// The `total` a `getCustomRulesList` result reports, `None` when it names
-/// none (or one that is not a count).
+/// The `total` a `getCustomRulesList` result reports: `Some(0)`, no bound,
+/// when it names none; `None` when it names one that is not a count (a
+/// negative number, a string, a fraction).
 fn listed_total(result: &Json) -> Option<u64> {
     match result.get("total") {
+        None => Some(0),
         Some(Json::Int(total)) => u64::try_from(*total).ok(),
         Some(Json::UInt(total)) => Some(*total),
-        _ => None,
+        Some(_) => None,
     }
 }
 
@@ -2069,7 +2074,7 @@ pub fn tag_uuids(tags: &[Json]) -> Vec<String> {
         .collect()
 }
 
-/// Each item of a listing with its trimmed `id` and the UUIDs of its marker
+/// Each item of a listing with its `id`, trimmed and lower-cased, and the UUIDs of its marker
 /// tags ([`tag_uuids`]). An item that is not an object, has no textual,
 /// non-blank `id`, or has no `tags` array is unreadable and fails the whole
 /// listing: a rule that cannot be read must never read as no rule.
@@ -2089,7 +2094,9 @@ pub fn marked_of(rules: &[Json]) -> Result<Vec<Marked>, AuditError> {
                 .and_then(Json::as_array)
                 .ok_or_else(unreadable)?;
             Ok(Marked {
-                id: id.to_owned(),
+                // Lower case, as a stored id is (bitdefender-1.0): matching
+                // a recorded id, and forgetting one, never misses on case.
+                id: id.to_ascii_lowercase(),
                 uuids: tag_uuids(tags),
             })
         })

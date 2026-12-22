@@ -4521,7 +4521,7 @@ fn bitdefender_records_created_rules_and_fails_one_whose_name_is_taken() {
             }
             // No rule carries a marker: each rule without an id is created.
             "getCustomRulesList" => serde_json::json!({
-                "jsonrpc": "2.0", "id": id, "result": {"items": [], "pagesCount": 1, "total": 0}
+                "jsonrpc": "2.0", "id": id, "result": {"items": [], "pagesCount": 1}
             }),
             _ => serde_json::json!({
                 "jsonrpc": "2.0", "id": id, "error": {"code": -32002, "message": "Resource not found"}
@@ -4625,7 +4625,7 @@ fn bitdefender_forgets_a_lost_rule_to_disable_and_stops_a_tenant_refusing_the_ke
                 serde_json::json!({"method": "getCustomRulesList"}),
             ))
             .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(
-                r#"{"jsonrpc": "2.0", "id": "1", "result": {"items": [], "pagesCount": 1, "total": 0}}"#,
+                r#"{"jsonrpc": "2.0", "id": "1", "result": {"items": [], "pagesCount": 1}}"#,
             ))
             .mount(&server),
     );
@@ -5278,7 +5278,6 @@ fn a_pull_request_preview_adopts_bitdefender_rules_by_marker() {
                             {"id": "6372b7a3897aaa77ee021652", "name": "Hand-made", "tags": []},
                         ],
                         "pagesCount": 1,
-                        "total": 2,
                     }),
                     "updateCustomRule" => serde_json::json!(true),
                     "createCustomRule" => serde_json::json!(NEW_ID),
@@ -6777,7 +6776,7 @@ fn a_bitdefender_deploy_sends_the_body_its_dry_run_shows() {
             .respond_with(|request: &wiremock::Request| {
                 let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
                 wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                    "jsonrpc": "2.0", "id": body["id"], "result": {"items": [], "pagesCount": 1, "total": 0}
+                    "jsonrpc": "2.0", "id": body["id"], "result": {"items": [], "pagesCount": 1}
                 }))
             })
             .expect(1)
