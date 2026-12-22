@@ -63,12 +63,12 @@ The in-sync cases rely on the same assumption: a read returns the written member
 the write uses. They are `*_as_the_tenant_answers`, `*_held_null`,
 `yara_id_is_the_address_not_a_member`, and the placeholder and disablement cases.
 
-## Not here yet
+## HarfangLab's own promotion
 
-The spec also has `sigma_hl_status_promoted_to_stable`. In it, the body sends `hl_status: testing`
-and the tenant holds `stable`: HarfangLab promotes the rule by itself, and the verdict is
-`in_sync`. Drift does not accept the promotion yet, so the case is left out until
-[#4215](https://github.com/opentidehq/opentide/issues/4215) implements it.
+`sigma_hl_status_promoted_to_stable` is copied from the spec. In it, the body sends
+`hl_status: testing` and the tenant holds `stable`: HarfangLab promotes the rule by itself, and
+the verdict is `in_sync` (`harfanglab::promoted`,
+[#4215](https://github.com/opentidehq/opentide/issues/4215)).
 
 Its counterpart, `sigma_hl_status_demoted_to_testing`, is here: the body sends `stable`
 (`compiled/sigma-stable.json`), the tenant holds `testing`, and the verdict is `drifted` on

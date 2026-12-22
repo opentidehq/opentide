@@ -27,7 +27,7 @@ commands are `run` (the supervisor), `worker`, `cmin`, `triage`, `list`, and the
 - **The engine is never instrumented.** `xtask/src/fuzz/wrapper.rs` gives coverage flags to
   `opentide_*` crates built with `--target`, and never to `opentide_fuzz_engine`: its hooks would
   call themselves. A new crate in this package's tree keeps that true or is named in the wrapper.
-- **A failure of the process is a file.** The supervisor reads what the worker wrote: `<out>/cores/<n>/crashes/<sha>` and `<sha>.json`. A new kind of failure writes its `Failure` the way `guard.rs` does, or `probe` finds one.
+- **A failure of the process is a file.** The supervisor reads what the worker wrote: `<out>/cores/<n>/crashes/<sha>` and `<sha>.json`. A file not whole yet is hidden (`guard::partial_of`), so that a process killed while it writes leaves nothing that is read as a crash. A new kind of failure writes its `Failure` the way `guard.rs` does, or `probe` finds one.
 - **Tests start the binary** (`tests/operations.rs`, `CARGO_BIN_EXE_...`): a failing target ends its process. The `plant-*` targets fail on an input starting with 7; `plant-bytes` gives each byte value an edge.
 - **`unsafe` is bounded** (`docs/internal/unsafe.md`: six sites). `unsafe_code = "deny"` here, with
   an `#[expect(unsafe_code, reason = "...")]`, a `// SAFETY:` comment and a table row per site;

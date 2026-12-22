@@ -168,12 +168,22 @@ impl Sender<'_, '_> {
     }
 
     /// What the rule's Sysdig binding on *tenant* records beside the id: its
-    /// name and policies. `None` without a binding, and for a shard that
-    /// does not read (planning reported it already).
+    /// name and policies, and a pending replacement. The binding is the one
+    /// the run sees: a pull or merge request run's inflight id record's when
+    /// the shard has none, so a rerun tunes, leaves policies and finishes a
+    /// replacement as the run that bound it would. `None` without a binding,
+    /// and for files that do not read (planning reported them already).
     pub(super) fn sysdig_recorded(&self, uuid: &str, tenant: &str) -> Option<Recorded> {
-        super::deploy_state::Shard::load(&OsFs, self.workspace.root(), uuid)
-            .ok()?
-            .sysdig_recorded(tenant)
+        opentide_workspace::state::inflight::seen_sysdig(
+            &OsFs,
+            self.workspace.root(),
+            uuid,
+            tenant,
+            self.records(),
+        )
+        .ok()
+        .flatten()
+        .map(|binding| binding.recorded)
     }
 }
 
