@@ -451,7 +451,7 @@ The other platforms still write each selected rule, each for its own reason:
 |----------|---------------------|
 | SentinelOne, Bitdefender, Exabeam | An update goes by the stored vendor id, with no lookup. Comparing would need a `GET` per rule and a reading of each vendor's own form of the rule (fields it renames or computes), and a wrong `unchanged` would leave a changed rule undeployed |
 | Graylog | An update is a `PUT` by the stored id, after a read of its scope, with no comparison. Graylog's form of an event definition adds ids and per-type `config` defaults. A rule with no stored id, or whose stored definition Graylog no longer holds, is looked up by its opentide marker first (the tag `opentide.<uuid>` on 7.2 and later, the description's last line `opentide: <uuid>` on every version, in the tenant's unfiltered definitions listing, once a tenant a run): one definition found is adopted and its id recorded (`graylog_rule_adopted`, the row's `adopted: true`), several fail the rule (`graylog_rule_duplicated`), a listing that fails creates nothing (`graylog_rule_lookup_failed`) |
-| HarfangLab | A deploy is a `PUT`, then a `POST` when the rule is not there (a `404`), with no lookup |
+| HarfangLab | A deploy is a `PUT`, then a `POST` when the rule is not there (a `404`), with no lookup. A write counts only when the tenant's answer says it stored the rule; a refusal fails the rule with the tenant's message |
 
 
 ### Rules found by their marker

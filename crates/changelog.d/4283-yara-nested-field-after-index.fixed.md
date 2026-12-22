@@ -1,0 +1,2 @@
+#### `opentide-yara`
+- **A field two levels after an index is a member** ([#4283](https://github.com/opentidehq/opentide/issues/4283)): yara-x-parser nests the access after an index (`pe.s[0].a.b`), which the checker read as bare identifiers, `yara_undefined_identifier`; it now resolves each part against the value the access has reached, at any depth, and through an index inside the nested access (`signer_info.chain[0].subject`).

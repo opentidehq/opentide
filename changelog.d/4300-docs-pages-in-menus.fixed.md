@@ -1,0 +1,1 @@
+- **Four docs pages are in the menus** ([#4300](https://github.com/opentidehq/opentide/pull/4300)). `opentide backtest`, and the concepts pages on statuses and strategies, alert budgets and indirect coverage, were on opentide.org but in no menu.

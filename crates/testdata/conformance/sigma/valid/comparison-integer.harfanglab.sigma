@@ -1,0 +1,11 @@
+title: Remote Thread From A Process Id Range
+id: 3c9e7a15-2d6b-4f08-b1a4-5e8d0f2c7b93
+logsource:
+    category: remote_thread
+    product: windows
+detection:
+    selection:
+        SourceProcessId|gt: 4
+        TargetProcessId|lte: 65535
+    condition: selection
+level: low

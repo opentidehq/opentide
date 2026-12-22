@@ -798,3 +798,21 @@ fn the_root_and_its_children_hold_the_extension_attributes() {
     assert!(names("evidences").contains(&"reg_key"));
     assert!(!names("evidences").contains(&"win_resource"));
 }
+
+/// A type named after its kind (`string_t` for a string) adds nothing to the label.
+#[test]
+fn a_type_named_after_its_kind_is_left_out_of_the_label() {
+    assert_eq!(ok("message").type_label(), "string");
+    assert_eq!(ok("activity_id").type_label(), "integer");
+    assert_eq!(ok("dst_endpoint.port").type_label(), "integer (port_t)");
+}
+
+/// Each letter of the name matches one letter of the candidate: a letter used up is gone.
+#[test]
+fn a_letter_of_the_name_matches_once() {
+    let letters = Letters::of("ab");
+    assert!(letters.within("ab", 0));
+    assert!(!letters.within("aab", 0));
+    assert!(letters.within("aab", 1));
+    assert!(!letters.within("aaab", 1));
+}

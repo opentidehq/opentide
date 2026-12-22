@@ -1234,6 +1234,50 @@ mod tests {
                 (K::NEWLINE, "\n"),
             ]
         );
+        // A comment after a blank leaves the body to the next lines.
+        let body = lexed("a: | #c\n  x\n");
+        assert!(body.contains(&(K::COMMENT, "#c")), "{body:?}");
+        assert!(
+            body.iter()
+                .any(|(k, t)| *k == K::BLOCK_BODY && t.contains('x')),
+            "{body:?}"
+        );
+    }
+
+    #[test]
+    fn a_comparison_takes_an_equals_sign_only_right_after_it_and_in_range() {
+        assert_eq!(
+            condition("a<b", 3),
+            [(K::NAME, "a"), (K::LT, "<"), (K::NAME, "b")]
+        );
+        assert_eq!(
+            condition("a<=b", 4),
+            [(K::NAME, "a"), (K::LT_EQ, "<="), (K::NAME, "b")]
+        );
+        // The `=` past the condition's end is not the comparison's.
+        assert_eq!(condition("a<=", 2), [(K::NAME, "a"), (K::LT, "<")]);
+    }
+
+    #[test]
+    fn a_run_of_junk_stops_at_a_word_or_a_structural_byte() {
+        assert_eq!(
+            condition("a !! b", 6),
+            [
+                (K::NAME, "a"),
+                (K::WHITESPACE, " "),
+                (K::COND_JUNK, "!!"),
+                (K::WHITESPACE, " "),
+                (K::NAME, "b"),
+            ]
+        );
+        assert_eq!(condition("!b", 2), [(K::COND_JUNK, "!"), (K::NAME, "b")]);
+    }
+
+    #[test]
+    fn a_single_quoted_body_reads_a_doubled_quote_as_one() {
+        assert_eq!(super::read_quotes("a''b", None), "a'b");
+        assert_eq!(super::read_quotes("ab", None), "ab");
+        assert_eq!(super::read_quotes("", None), "");
     }
 
     #[test]
@@ -1338,6 +1382,21 @@ mod tests {
                 (K::NEWLINE, "\n"),
             ]
         );
+    }
+
+    #[test]
+    fn a_plain_scalar_in_a_flow_goes_on_over_a_line_that_starts_with_text() {
+        assert!(lexed("a: [b\n  c]\n").contains(&(K::PLAIN, "b\n  c")));
+        // A line that starts with a flow indicator ends it.
+        assert!(lexed("a: [b\n  ]\n").contains(&(K::PLAIN, "b")));
+    }
+
+    #[test]
+    fn a_key_with_blanks_before_its_colon_sets_the_column_of_its_value() {
+        // `a`'s column (2) bounds its value: the next line at 2 is no continuation of `b`.
+        let key = lexed("x:\n  a : b\n  c\n");
+        assert!(key.contains(&(K::PLAIN, "b")), "{key:?}");
+        assert!(!key.contains(&(K::PLAIN, "b\n  c")), "{key:?}");
     }
 
     #[test]
