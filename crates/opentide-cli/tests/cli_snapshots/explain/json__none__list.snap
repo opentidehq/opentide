@@ -1457,6 +1457,10 @@ exit: 0
       "meaning": "A HarfangLab block sets both sigma and yara; a block is one kind."
     },
     {
+      "code": "harfanglab_rule_leftover",
+      "meaning": "A HarfangLab tenant still holds a Sigma rule under the uuid of a YARA rule that opentide deploys there: a change of kind left the old rule live."
+    },
+    {
       "code": "harfanglab_sigma_empty",
       "meaning": "A HarfangLab Sigma block's logsource.service is the empty string, which names no event log."
     },
@@ -2921,13 +2925,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "727 diagnostic codes",
+  "message": "728 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 727
+    "codes": 728
   }
 }
 
