@@ -376,7 +376,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`harfanglab_rule_kind`](#harfanglab_rule_kind) | A HarfangLab block sets both sigma and yara; a block is one kind. |
 | [`harfanglab_rule_leftover`](#harfanglab_rule_leftover) | A HarfangLab tenant still holds a Sigma rule under the uuid of a YARA rule that opentide deploys there: a change of kind left the old rule live. |
 | [`harfanglab_rule_name_duplicate`](#harfanglab_rule_name_duplicate) | Two HarfangLab rules of one kind share a `name`. |
-| [`harfanglab_sigma_empty`](#harfanglab_sigma_empty) | A HarfangLab Sigma block's logsource.service is the empty string, which names no event log. |
+| [`harfanglab_sigma_empty`](#harfanglab_sigma_empty) | A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out. |
+| [`harfanglab_sigma_group_mixed`](#harfanglab_sigma_group_mixed) | A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does. |
 | [`harfanglab_sigma_name`](#harfanglab_sigma_name) | A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule. |
 | [`harfanglab_write_unconfirmed`](#harfanglab_write_unconfirmed) | `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files. |
 | [`harfanglab_yara_context`](#harfanglab_yara_context) | A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses. |
@@ -7247,7 +7248,23 @@ Rename one of the two rules.
 
 ## harfanglab_sigma_empty
 
-A HarfangLab Sigma block's logsource.service is the empty string, which names no event log.
+A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_sigma_group_mixed
+
+A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does.
 
 Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
 

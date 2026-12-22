@@ -1466,7 +1466,11 @@ exit: 0
     },
     {
       "code": "harfanglab_sigma_empty",
-      "meaning": "A HarfangLab Sigma block's logsource.service is the empty string, which names no event log."
+      "meaning": "A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out."
+    },
+    {
+      "code": "harfanglab_sigma_group_mixed",
+      "meaning": "A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does."
     },
     {
       "code": "harfanglab_sigma_name",
@@ -2933,13 +2937,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "730 diagnostic codes",
+  "message": "731 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 730
+    "codes": 731
   }
 }
 

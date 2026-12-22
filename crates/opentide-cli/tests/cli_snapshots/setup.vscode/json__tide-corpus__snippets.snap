@@ -359,6 +359,7 @@ objective:
           #- 
         #modifiers:
           #- 
+        #group: 
     #condition: 
     #false_positives:
       #- 
@@ -1162,6 +1163,7 @@ configurations:
             #- 
           #modifiers:
             #- 
+          #group: 
       #condition: 
       #false_positives:
         #- 
@@ -2029,6 +2031,7 @@ configurations:
             #- 
           #modifiers:
             #- 
+          #group: 
       #condition: 
       #false_positives:
         #- 
@@ -3133,6 +3136,7 @@ threat:
             "            #- ",
             "          #modifiers:",
             "            #- ",
+            "          #group: ",
             "      #condition: ",
             "      #false_positives:",
             "        #- ",
@@ -3798,6 +3802,7 @@ threat:
             "          #- ",
             "        #modifiers:",
             "          #- ",
+            "        #group: ",
             "    #condition: ",
             "    #false_positives:",
             "      #- ",

@@ -4643,8 +4643,10 @@ pub mod codes {
             => "A decomposed HarfangLab YARA meta.score number is outside 0 to 100.";
         HARFANGLAB_YARA_RULE_NAME = "harfanglab_yara_rule_name"
             => "The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore.";
+        HARFANGLAB_SIGMA_GROUP_MIXED = "harfanglab_sigma_group_mixed"
+            => "A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does.";
         HARFANGLAB_SIGMA_EMPTY = "harfanglab_sigma_empty"
-            => "A HarfangLab Sigma block's logsource.service is the empty string, which names no event log.";
+            => "A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out.";
         HARFANGLAB_SIGMA_NAME = "harfanglab_sigma_name"
             => "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule.";
         HARFANGLAB_YARA_CONTEXT = "harfanglab_yara_context"
