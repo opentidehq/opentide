@@ -25,7 +25,15 @@
     {
       "app": "search",
       "arity": 0,
-      "changes": [],
+      "changes": [
+        {
+          "merged": true,
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.example.test/acme/detections/pull/41"
+        }
+      ],
       "name": "corp_windows_process",
       "owner": "nobody",
       "sharing": "global",
@@ -34,7 +42,15 @@
     {
       "app": "search",
       "arity": 0,
-      "changes": [],
+      "changes": [
+        {
+          "merged": true,
+          "number": 41,
+          "platform": "github",
+          "recorded_at": "2026-12-21T10:15:00+00:00",
+          "url": "https://github.example.test/acme/detections/pull/41"
+        }
+      ],
       "name": "corp_windows_process",
       "owner": "nobody",
       "sharing": "global",

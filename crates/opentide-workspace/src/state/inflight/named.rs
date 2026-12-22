@@ -468,6 +468,19 @@ fn check_falco_ids(
     Ok(())
 }
 
+/// One Sysdig id is bound under at most one key (sysdig-falco 1.2).
+fn check_entry_ids(path: &Path, entries: &[FalcoEntry]) -> Result<(), StateError> {
+    for (index, entry) in entries.iter().enumerate() {
+        if let Some(first) = entries[..index].iter().position(|held| held.id == entry.id) {
+            return Err(StateError::shape(
+                path,
+                &format!("entries[{index}] binds the id of entries[{first}]"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn parse_falco_entry(path: &Path, at: &str, value: &Value) -> Result<FalcoEntry, StateError> {
     let object = object_of(path, at, value, &FALCO_ENTRY_KEYS)?;
     let key = falco_key(path, at, object)?;
@@ -672,6 +685,7 @@ impl FalcoRecord {
             "a key",
             "kind, name, then append (false first)",
         )?;
+        check_entry_ids(path, &self.entries)?;
         check_falco_ids(path, "duplicates", &self.duplicates, &self.entries)?;
         check_falco_ids(path, "displaced", &self.displaced, &self.entries)
     }
@@ -687,15 +701,17 @@ impl FalcoRecord {
 
     /// Binds *key* to *id* at *version* (replacing the id and version of the
     /// entry that was there, which keeps its other changes) and adds *change*
-    /// to the entry's changes.
+    /// to the entry's changes. An id the entry held before, replaced by
+    /// another, moves to `duplicates`: a replaced binding is never dropped,
+    /// so the cleanup still finds it.
     ///
     /// # Errors
     ///
     /// *key*'s name or *id* is not in shape, *version* is 0, *change* is not
     /// a change of this record (it has a `version`, or a number of 0, or no
-    /// `url` or `recorded_at`), or the id is one the record holds under
-    /// `duplicates` or `displaced` (`deployment_state_shape`); the record is
-    /// left as it was.
+    /// `url` or `recorded_at`), the id is one the record holds under
+    /// `duplicates` or `displaced`, or another key's entry binds it
+    /// (`deployment_state_shape`); the record is left as it was.
     pub fn bind(
         &mut self,
         key: &Key,
@@ -722,8 +738,25 @@ impl FalcoRecord {
                 ));
             }
         }
+        if let Some(other) = self
+            .entries
+            .iter()
+            .find(|held| held.id == id && held.key != *key)
+        {
+            return Err(StateError::shape(
+                &self.path,
+                &format!("{id:?} is bound under {:?} already", other.key),
+            ));
+        }
         match self.entries.binary_search_by(|held| held.key.cmp(key)) {
             Ok(at) => {
+                let held = &mut self.entries[at];
+                if held.id != id {
+                    let old = FalcoId::new(key.clone(), &held.id);
+                    if let Err(at) = self.duplicates.binary_search(&old) {
+                        self.duplicates.insert(at, old);
+                    }
+                }
                 let held = &mut self.entries[at];
                 held.id = entry.id;
                 held.version = version;

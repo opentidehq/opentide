@@ -279,53 +279,68 @@ fn the_macros_fixture_holds_what_it_says() {
 
 /// What the specification's fixture script expects of each invalid Falco
 /// file (`EXPECTED_INVALID["sysdig-falco"]`): the file name it is checked
-/// under, and the code.
+/// under, and a fragment of the message of its own defect. Every one fails
+/// `deployment_state_shape`, so the code alone would not tell a file that
+/// fails for another fault.
 fn falco_expected(name: &str) -> (&'static str, &'static str) {
     match name {
-        "tenant-mismatch.json" => ("sysdig-us2.json", SHAPE),
-        "bad-change-platform.json"
-        | "bad-schema.json"
-        | "change-with-version.json"
-        | "duplicate-change.json"
-        | "duplicate-id-in-entries.json"
-        | "duplicate-key.json"
-        | "empty-displaced.json"
-        | "entry-empty-changes.json"
-        | "entry-missing-id.json"
-        | "entry-without-changes.json"
-        | "merged-false.json"
-        | "unsorted-changes.json"
-        | "unsorted-duplicates.json"
-        | "unsorted-entries.json" => (FALCO_FILE, SHAPE),
-        other => panic!("{other}: no expected code in the specification's script"),
+        "bad-change-platform.json" => (FALCO_FILE, "entries[0].changes[0].platform"),
+        "bad-schema.json" => (FALCO_FILE, "has schema \"sysdig.falco.state::1.0\""),
+        "change-with-version.json" => (
+            FALCO_FILE,
+            "entries[0].changes[0] has the unknown key \"version\"",
+        ),
+        "duplicate-change.json" => (FALCO_FILE, "entries[0].changes[1] repeats a change"),
+        "duplicate-key.json" => (FALCO_FILE, "entries[3] is out of order"),
+        "duplicates-holds-entry-id.json" => (FALCO_FILE, "duplicates[0] is the id of an entry"),
+        "empty-displaced.json" => (FALCO_FILE, "displaced is an empty list"),
+        "entry-empty-changes.json" => (FALCO_FILE, "entries[2].changes is an empty list"),
+        "entry-missing-id.json" => (FALCO_FILE, "entries[1] has no id"),
+        "entry-without-changes.json" => (FALCO_FILE, "entries[2] has no changes"),
+        "id-under-two-keys.json" => (FALCO_FILE, "entries[1] binds the id of entries[0]"),
+        "merged-false.json" => (
+            FALCO_FILE,
+            "entries[2].changes[0].merged is only written as true",
+        ),
+        "tenant-mismatch.json" => ("sysdig-us2.json", "records tenant \"sysdig-eu3\""),
+        "unsorted-changes.json" => (FALCO_FILE, "entries[0].changes[1] is out of order"),
+        "unsorted-duplicates.json" => (FALCO_FILE, "duplicates[1] is out of order"),
+        "unsorted-entries.json" => (FALCO_FILE, "entries[1] is out of order"),
+        other => panic!("{other}: no expected defect in the specification's script"),
     }
 }
 
 /// The same for the Splunk macros files (`EXPECTED_INVALID["splunk-macros"]`).
 fn macros_expected(name: &str) -> (&'static str, &'static str) {
     match name {
-        "tenant-mismatch.json" => ("splunk-es.json", SHAPE),
-        "bad-change-platform.json"
-        | "bad-schema.json"
-        | "change-with-version.json"
-        | "duplicate-change.json"
-        | "duplicate-key.json"
-        | "duplicates-key.json"
-        | "entry-empty-changes.json"
-        | "entry-without-changes.json"
-        | "merged-false.json"
-        | "unsorted-changes.json"
-        | "unsorted-entries.json" => (MACROS_FILE, SHAPE),
-        other => panic!("{other}: no expected code in the specification's script"),
+        "bad-change-platform.json" => (MACROS_FILE, "entries[0].changes[0].platform"),
+        "bad-schema.json" => (MACROS_FILE, "has schema \"splunk.macros.state::1.0\""),
+        "change-with-version.json" => (
+            MACROS_FILE,
+            "entries[0].changes[0] has the unknown key \"version\"",
+        ),
+        "duplicate-change.json" => (MACROS_FILE, "entries[0].changes[1] repeats a change"),
+        "duplicate-key.json" => (MACROS_FILE, "entries[2] repeats an identity"),
+        "duplicates-key.json" => (MACROS_FILE, "has duplicates, which a macro has none of"),
+        "entry-empty-changes.json" => (MACROS_FILE, "entries[1].changes is an empty list"),
+        "entry-without-changes.json" => (MACROS_FILE, "entries[1] has no changes"),
+        "merged-false.json" => (
+            MACROS_FILE,
+            "entries[1].changes[0].merged is only written as true",
+        ),
+        "tenant-mismatch.json" => ("splunk-es.json", "records tenant \"splunk-prod\""),
+        "unsorted-changes.json" => (MACROS_FILE, "entries[0].changes[1] is out of order"),
+        "unsorted-entries.json" => (MACROS_FILE, "entries[1] is out of order"),
+        other => panic!("{other}: no expected defect in the specification's script"),
     }
 }
 
 #[test]
 fn every_invalid_falco_fixture_fails_with_its_code_and_names_the_file() {
     let invalid = fixtures("sysdig-falco", "invalid");
-    assert_eq!(invalid.len(), 15);
+    assert_eq!(invalid.len(), 16);
     for (name, text) in invalid {
-        let (file, code) = falco_expected(&name);
+        let (file, fragment) = falco_expected(&name);
         let fs = MemoryFs::new();
         fs.write(falco_path(file), text.as_str());
         let tenant = file.trim_end_matches(".json");
@@ -333,8 +348,14 @@ fn every_invalid_falco_fixture_fails_with_its_code_and_names_the_file() {
             FalcoRecord::load(&fs, Path::new(WS), tenant).expect_err(&name),
             falco_error(file, &text),
         ] {
-            assert_eq!(error.code, code, "{name}: {error}");
+            assert_eq!(error.code, SHAPE, "{name}: {error}");
             assert!(error.message.contains(file), "{name}: {}", error.message);
+            // Its own defect, not a second fault the file carries.
+            assert!(
+                error.message.contains(fragment),
+                "{name}: {fragment:?} not in {:?}",
+                error.message
+            );
         }
     }
 }
@@ -344,7 +365,7 @@ fn every_invalid_macros_fixture_fails_with_its_code_and_names_the_file() {
     let invalid = fixtures("splunk-macros", "invalid");
     assert_eq!(invalid.len(), 12);
     for (name, text) in invalid {
-        let (file, code) = macros_expected(&name);
+        let (file, fragment) = macros_expected(&name);
         let fs = MemoryFs::new();
         fs.write(macros_path(file), text.as_str());
         let tenant = file.trim_end_matches(".json");
@@ -352,8 +373,14 @@ fn every_invalid_macros_fixture_fails_with_its_code_and_names_the_file() {
             MacrosRecord::load(&fs, Path::new(WS), tenant).expect_err(&name),
             macros_error(file, &text),
         ] {
-            assert_eq!(error.code, code, "{name}: {error}");
+            assert_eq!(error.code, SHAPE, "{name}: {error}");
             assert!(error.message.contains(file), "{name}: {}", error.message);
+            // Its own defect, not a second fault the file carries.
+            assert!(
+                error.message.contains(fragment),
+                "{name}: {fragment:?} not in {:?}",
+                error.message
+            );
         }
     }
 }
@@ -374,9 +401,8 @@ fn assert_rejected(cases: Vec<Case>, error_of: impl Fn(&str) -> StateError) {
     }
 }
 
-// The specification's invalid files each break one rule, but several carry a
-// second fault (an empty `changes` on another entry), so each rule is held
-// on its own, on the valid file edited.
+// Each rule is also held on its own, on the valid file edited: the
+// specification's invalid files reach only the first defect the reader meets.
 #[test]
 #[expect(clippy::too_many_lines, reason = "a table of cases")]
 fn a_falco_record_that_breaks_one_rule_fails_with_that_rule_in_the_message() {
@@ -991,6 +1017,9 @@ fn falco_bind_replaces_the_id_and_keeps_the_other_changes() {
     assert_eq!(record.entries.len(), 1);
     let entry = record.get(&k).expect("held");
     assert_eq!(entry.id, "11");
+    // The id it replaced is kept for the cleanup, never dropped.
+    assert_eq!(record.duplicates, [FalcoId::new(k.clone(), "10")]);
+    assert!(record.validate().is_ok());
     assert_eq!(entry.version, Some(2));
     assert_eq!(
         entry
@@ -1004,6 +1033,7 @@ fn falco_bind_replaces_the_id_and_keeps_the_other_changes() {
     let mut refreshed = pr(5);
     refreshed.url = "https://example.test/new".to_owned();
     record.bind(&k, "11", None, refreshed).expect("rebinds");
+    assert_eq!(record.duplicates.len(), 1, "the same id moves nothing");
     let entry = record.get(&k).expect("held");
     assert_eq!(entry.version, None, "the version is the latest bind's");
     assert_eq!(entry.changes.len(), 2);
@@ -1127,6 +1157,14 @@ fn falco_bind_refuses_what_a_reader_would_and_leaves_the_record_as_it_was() {
             None,
             pr(4),
             "held under displaced",
+        ),
+        (
+            "the id another key's entry binds",
+            key(Kind::Macro, "m", true),
+            "10",
+            None,
+            pr(4),
+            "is bound under",
         ),
     ];
     for (what, key, id, version, change, fragment) in attempts {
