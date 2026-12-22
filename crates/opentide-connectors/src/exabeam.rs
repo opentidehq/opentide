@@ -992,6 +992,114 @@ pub fn name_matches<'r>(rules: &'r [Object], name: &str) -> Vec<&'r Object> {
         .collect()
 }
 
+/// The code of a rule adopted by its marker instead of created.
+pub const RULE_ADOPTED: &str = "exabeam_rule_adopted";
+/// The code of a rule whose marker is on more than one rule of the tenant.
+pub const RULE_DUPLICATED: &str = "exabeam_rule_duplicated";
+/// The code of a marker lookup that could not be answered: the listing
+/// failed, or it carries no `description` to read the marker from.
+pub const RULE_LOOKUP_FAILED: &str = "exabeam_rule_lookup_failed";
+
+/// Whether `description` carries opentide's marker for the rule `uuid`
+/// (RFC 0041, exabeam-1.0 v1.3): its LAST line, trimmed, is exactly
+/// `opentide: <uuid>`, the UUID compared case-insensitively and trimmed. A
+/// marker line anywhere else is not the marker, and neither is a substring:
+/// `opentide: <uuid>-extra`, a line that only mentions the marker, or another
+/// UUID that begins with this one. Lines end in `\n` or `\r\n`; one final
+/// line break does not start another line.
+pub fn holds_marker(description: &str, uuid: &str) -> bool {
+    let wanted = uuid.trim();
+    description.lines().next_back().is_some_and(|line| {
+        line.trim()
+            .strip_prefix("opentide:")
+            .is_some_and(|found| found.trim().eq_ignore_ascii_case(wanted))
+    })
+}
+
+/// The ids of the listed `rules` whose `description` holds the marker of
+/// `uuid` ([`holds_marker`]), in listing order. A rule whose description is
+/// absent, null or not text, or whose id is empty, is skipped.
+pub fn marked_ids(rules: &[Object], uuid: &str) -> Vec<String> {
+    rules
+        .iter()
+        .filter(|rule| {
+            rule.get("description")
+                .and_then(Json::as_str)
+                .is_some_and(|description| holds_marker(description, uuid))
+        })
+        .filter_map(|rule| {
+            let id = rule.get("id")?.to_text();
+            let id = id.trim();
+            (!id.is_empty()).then(|| id.to_owned())
+        })
+        .collect()
+}
+
+/// One run's tenant listings: each tenant's unfiltered rule list
+/// ([`Session::all_rules`]) is taken at most once, whatever the number of
+/// rules looked up in it. Keyed by tenant name and base URL. A failed
+/// listing is not kept: the next lookup lists again (a rule's adoption must
+/// not inherit another's transient failure), and callers that wait on the
+/// same listing share its result.
+#[derive(Debug, Default)]
+pub struct Listings {
+    taken: std::sync::Mutex<Taken>,
+}
+
+/// The listings by tenant key: a cell filled by the first successful listing.
+type Taken = std::collections::BTreeMap<String, Arc<tokio::sync::OnceCell<Arc<Vec<Object>>>>>;
+
+impl Listings {
+    /// The tenant's rules: the run's listing when one succeeded, else
+    /// [`Session::all_rules`]'s, which is then kept.
+    ///
+    /// # Errors
+    ///
+    /// The listing's failure ([`Session::all_rules`]); it is not kept.
+    pub async fn get_or_list(&self, session: &Session<'_>) -> Result<Arc<Vec<Object>>, Failure> {
+        let key = format!("{}\n{}", session.tenant(), session.base());
+        let cell = Arc::clone(
+            self.taken
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(key)
+                .or_default(),
+        );
+        cell.get_or_try_init(|| async { session.all_rules().await.map(Arc::new) })
+            .await
+            .cloned()
+    }
+}
+
+/// The ids of the tenant's rules marked with `uuid` ([`marked_ids`] over the
+/// run's cached listing, [`Listings::get_or_list`]), in listing order. An
+/// empty listing is no match.
+///
+/// # Errors
+///
+/// The listing's failure, a listing that is not a list of rules, and a
+/// listing with rules of which none has a `description` text: the marker
+/// cannot be read there, so "no match" would be a guess.
+pub async fn rules_marked(
+    session: &Session<'_>,
+    listings: &Listings,
+    uuid: &str,
+) -> Result<Vec<String>, Failure> {
+    let rules = listings.get_or_list(session).await?;
+    let readable = rules
+        .iter()
+        .any(|rule| matches!(rule.get("description"), Some(Json::Str(_))));
+    if !rules.is_empty() && !readable {
+        return Err(ApiError::new(
+            format!("GET {RULES_PATH}"),
+            200,
+            "the listing carries no rule description, so no marker can be read from it",
+        )
+        .into());
+    }
+    Ok(marked_ids(&rules, uuid))
+}
+
 /// `str.casefold()` (Unicode full case folding), for the names Exabeam
 /// compares.
 fn caseless_fold(text: &str) -> String {
