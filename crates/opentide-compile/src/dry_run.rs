@@ -1106,6 +1106,10 @@ fn planned_changes(
                 None => None,
             };
             let action = plan::action(&owned.statuses, platform, tenant.is_some(), &status, &known);
+            // The registry row: what `opentide_connectors::connector::adopts`
+            // answers for a built-in platform (a connectors test pairs each
+            // row with its connector's lookup), and `false` for a plugin,
+            // which has no row. This crate sits below the connectors.
             let action = plan::adopting(
                 action,
                 opentide_schema::platforms::adopts_by_marker(platform),
