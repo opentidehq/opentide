@@ -79,6 +79,7 @@ files = [
   "crates/opentide-connectors/src/extract/defender/pick.rs",
   "crates/opentide-connectors/src/extract/stem.rs",
   "crates/opentide-connectors/src/harfanglab.rs",
+  "crates/opentide-connectors/src/harfanglab/compare.rs",
   "crates/opentide-connectors/src/pace.rs",
   "crates/opentide-connectors/src/paging.rs",
   "crates/opentide-connectors/src/retry.rs",

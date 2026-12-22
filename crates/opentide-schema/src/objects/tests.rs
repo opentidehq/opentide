@@ -127,6 +127,23 @@ fn public_reference_keys_are_numbers() {
     );
 }
 
+/// A reference that is no string is a schema error, so a rule holding one never deploys: the
+/// editor's HarfangLab Sigma document leaves it out without differing from a deploy (#4346).
+#[test]
+fn a_public_reference_that_is_no_string_is_refused() {
+    let errors = read::<ObjectReferences>("public:\n  1: 7\n  2: true\n").unwrap_err();
+    assert_eq!(
+        messages(&errors)
+            .iter()
+            .map(|(path, code, _)| (path.as_str(), *code))
+            .collect::<Vec<_>>(),
+        [
+            ("public.1", Some("string_type")),
+            ("public.2", Some("string_type"))
+        ]
+    );
+}
+
 #[test]
 fn organisation_model() {
     let organisation: Organisation = read("uuid: u\nname: Org\n").unwrap();
