@@ -129,9 +129,6 @@ pub(crate) fn check(ctx: &Ctx, kind: Document, top: &[Top], doc: &Doc, sink: &mu
                 }
             }
             Shape::Missing => {}
-            // A null is reached through a key the model reads with its escapes and the parser
-            // does not (`"\x63ondition": ~`): an unset condition, as `condition:` is.
-            Shape::Scalar(s) if s.ty == crate::model::Type::Null => {}
             other => sink.error(
                 codes::SIGMA_ATTRIBUTE_TYPE,
                 other.span().unwrap_or_else(|| ByteSpan::new(0, 0)),
@@ -511,22 +508,32 @@ mod tests {
         assert_eq!(condition_type(" &a"), []);
         assert_eq!(condition_type(" !!null"), []);
         assert_eq!(condition_type(""), []);
-        // A key spelt with an escape is a search identifier to the parser, so its `~` is a null
-        // scalar: still no value, not a wrong type.
-        let escaped = "title: t\nlogsource:\n  product: linux\ndetection:\n  selection:\n    a: 1\n  \"\\x63ondition\": ~\n";
-        let types: Vec<_> = findings(escaped, Dialect::Standard)
-            .into_iter()
-            .filter(|f| f.code == codes::SIGMA_ATTRIBUTE_TYPE)
-            .map(|f| f.message)
-            .collect();
-        assert_eq!(types, Vec::<String>::new());
-        let escaped_string = escaped.replace(": ~", ": 5");
-        let types: Vec<_> = findings(&escaped_string, Dialect::Standard)
-            .into_iter()
-            .filter(|f| f.code == codes::SIGMA_ATTRIBUTE_TYPE)
-            .map(|f| f.message)
-            .collect();
-        assert_eq!(types, ["`condition` is a string, or a list of strings"]);
+        // A key spelt with an escape is the condition, to the parser as to the checks
+        // (opentide#4312): its `~` is no value, and its `5` a condition naming `5`.
+        let rule = |key: &str, value: &str| {
+            let source = format!(
+                "title: t\nlogsource:\n  product: linux\ndetection:\n  selection:\n    a: 1\n  {key}: {value}\n"
+            );
+            findings(&source, Dialect::Standard)
+                .into_iter()
+                .map(|f| (f.code, f.message))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rule("\"\\x63ondition\"", "~"), []);
+        assert_eq!(
+            rule("\"\\x63ondition\"", "5"),
+            [
+                (
+                    codes::SIGMA_UNKNOWN_IDENTIFIER,
+                    "the condition names `5`, which `detection` does not define".to_owned()
+                ),
+                (
+                    codes::SIGMA_UNUSED_IDENTIFIER,
+                    "no condition uses the search identifier `selection`".to_owned()
+                ),
+            ]
+        );
+        assert_eq!(rule("\"\\x63ondition\"", "5"), rule("condition", "5"));
         assert_eq!(condition_type("\n    - selection\n    - selection"), []);
         assert_eq!(
             condition_type("\n    - selection\n    - [a]"),

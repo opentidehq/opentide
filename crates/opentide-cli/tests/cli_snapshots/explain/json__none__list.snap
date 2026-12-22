@@ -1437,6 +1437,10 @@ exit: 0
       "meaning": "A Graylog tenant runs a version affected by the access-token revocation flaw."
     },
     {
+      "code": "harfanglab_block_not_stable",
+      "meaning": "A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts."
+    },
+    {
       "code": "harfanglab_rule_kind",
       "meaning": "A HarfangLab block sets both sigma and yara; a block is one kind."
     },
@@ -2146,7 +2150,7 @@ exit: 0
     },
     {
       "code": "sigma_modifier_combination",
-      "meaning": "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, or two value-type modifiers that conflict."
+      "meaning": "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`)."
     },
     {
       "code": "sigma_modifier_unsupported",

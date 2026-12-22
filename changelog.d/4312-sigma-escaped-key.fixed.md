@@ -1,0 +1,1 @@
+- **A Sigma key written with an escape, such as `"\x63ondition"`, is read as the key it spells** ([#4312](https://github.com/opentidehq/opentide/issues/4312)). `opentide validate` and the editor used to parse its value as a search and check it as the condition; both now read it as the condition, so its findings are those of `condition:`.
