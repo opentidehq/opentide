@@ -20,9 +20,12 @@
 //! - `ecs`: `ecs_diagnostics`, which a Tide rule over ECS indices adds: in a text
 //!   that parses, with one arithmetic operator, a field ECS maps as a string
 //!   beside it and a number is a mismatch about that operator.
+//! - `symbol`: the kind the lexer gives an operator or a bracket is described, in
+//!   a syntax error or a tree, by that symbol in backticks.
 
 use opentide_analysis::HighlightToken;
 use opentide_core::{Diagnostic, LineIndex, Severity, codes};
+use opentide_eql::SyntaxKind;
 
 use crate::known;
 
@@ -51,6 +54,7 @@ pub fn exercise(text: &str, diagnostics: &[Diagnostic], tokens: &[HighlightToken
                 .then(|| ecs_fault(text, &opentide_eql::ecs_diagnostics(text)))
                 .flatten(),
         ),
+        ("eql_symbol", symbol_fault(text)),
     ];
     for (code, fault) in faults {
         if let Some(fault) = fault {
@@ -311,6 +315,28 @@ fn ecs_fault(text: &str, found: &[Diagnostic]) -> Option<String> {
         })
 }
 
+/// EQL's symbols: each is the whole text of one token kind.
+const SYMBOLS: [&str; 22] = [
+    "|", "=", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "/", "%", "(", ")", "[", "]", "![",
+    ",", ".", ":", "?",
+];
+
+/// `symbol`: the first token that is a symbol and that its kind describes as anything but
+/// that symbol.
+fn symbol_fault(text: &str) -> Option<String> {
+    opentide_eql::lexer::lex(text).iter().find_map(|lexeme| {
+        let (start, end) = (lexeme.range.start().into(), lexeme.range.end().into());
+        let symbol = text.get(start..end).filter(|t| SYMBOLS.contains(t))?;
+        symbol_described(symbol, SyntaxKind::from_raw(lexeme.kind).describe())
+    })
+}
+
+/// What `described`, the description of the kind of the token `symbol`, says wrong, if it does.
+fn symbol_described(symbol: &str, described: &str) -> Option<String> {
+    (described != format!("`{symbol}`"))
+        .then(|| format!("the token `{symbol}` is described as `{described}`"))
+}
+
 #[cfg(test)]
 mod tests {
     use opentide_core::ByteSpan;
@@ -350,6 +376,20 @@ mod tests {
         "process where process.name == ?process.parent.name",
         "process where true /* a /* b */ c */",
     ];
+
+    #[test]
+    fn a_symbol_is_described_by_its_text() {
+        // Every symbol is a token of its own, read and described as itself.
+        for symbol in SYMBOLS {
+            let lexemes = opentide_eql::lexer::lex(symbol);
+            assert_eq!(lexemes.len(), 1, "{symbol}");
+            assert_eq!(symbol_fault(symbol), None);
+            assert!(symbol_described(symbol, "").is_some(), "{symbol}");
+        }
+        assert!(symbol_described("+", "`-`").is_some());
+        // A string, a comment and an error token are no symbol, whatever they hold.
+        assert_eq!(symbol_fault("\"+\" /* + */ & é"), None);
+    }
 
     #[test]
     fn a_count_message_agrees_with_its_number() {

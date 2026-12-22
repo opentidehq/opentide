@@ -1,0 +1,25 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file",
+      "stack": "9.5"
+    },
+    "text": "FROM a METADATA _id /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* /* x */ | LIMIT 1",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:15 keyword",
+      "0:16-0:19 constant",
+      "0:20-0:144 comment",
+      "0:145-0:146 operator.pipe",
+      "0:147-0:152 keyword",
+      "0:153-0:154 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

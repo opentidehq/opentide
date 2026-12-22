@@ -1,0 +1,28 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "a=/[b\\",
+    "diagnostics": [
+      {
+        "code": "cql_parse_error",
+        "severity": "error",
+        "range": "0:3-0:4",
+        "message": "CQL syntax error near `[`: expected a regular expression"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:1-0:2 operator",
+      "0:2-0:3 string",
+      "0:3-0:4 punctuation.bracket",
+      "0:4-0:6 property"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
