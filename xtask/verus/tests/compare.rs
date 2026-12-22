@@ -274,3 +274,19 @@ fn a_module_declared_without_a_body_is_an_item_of_its_own() {
         "{items:?}"
     );
 }
+
+#[test]
+fn an_event_name_with_no_line_after_its_colon_is_kept() {
+    for name in ["src/a.rs:", ":", "src/a.rs:x1", "nocolon"] {
+        let text = format!(
+            "Metadata::new(\"event {name}\", \"t\", Level::ERROR, Option::Some(\"src/a.rs\"), Option::Some(12u32))"
+        );
+        assert_eq!(callsite_lines_erased(&text), text, "{name}");
+    }
+    assert_eq!(
+        callsite_lines_erased(
+            "Metadata::new(\"event src/a.rs:7\", Option::Some(\"src/a.rs\"), Option::Some(7u32))"
+        ),
+        "Metadata::new(\"event src/a.rs:0\", Option::Some(\"src/a.rs\"), Option::Some(0u32))"
+    );
+}

@@ -624,6 +624,7 @@ exit: 0
     "RELEASE"
   ],
   "summary": {
+    "adopt": 0,
     "create": 6,
     "delete": 2,
     "disable": 2,
