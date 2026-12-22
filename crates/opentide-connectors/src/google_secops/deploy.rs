@@ -70,7 +70,7 @@ pub struct RuleDeploy {
     pub recreate_refusal: Option<(&'static str, String)>,
     /// The adoption seam deploys the rule ([`crate::deploy::adopt`]): a
     /// recorded rule the instance no longer has is left
-    /// [`RuleOutcome::missing`] for the seam to look up by its marker, not
+    /// marked gone for the seam to look up by its marker, not
     /// created again here.
     pub adopting: bool,
 }
