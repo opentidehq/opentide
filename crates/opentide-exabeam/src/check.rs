@@ -3169,9 +3169,7 @@ mod unit {
                         {
                             let name: String = chars[i + 2..end].iter().collect();
                             let name = name.strip_prefix('^').unwrap_or(&name);
-                            if name.chars().all(|c| c.is_ascii_lowercase())
-                                && !POSIX_CLASSES.contains(&name)
-                            {
+                            if !POSIX_CLASSES.contains(&name) {
                                 return Err(Re2Refusal::PosixClass(name.to_owned()));
                             }
                             out.extend(&chars[i..end + 2]);
@@ -3694,6 +3692,39 @@ mod unit {
                 "{pattern}"
             );
         }
+    }
+
+    /// RE2 refuses a POSIX class name it lacks whatever its letters, upper case and digits
+    /// included (#4285). Checked against google-re2.
+    #[test]
+    fn every_posix_class_name_re2_lacks_is_refused() {
+        for (pattern, name) in [
+            ("[[:FOO:]]", "FOO"),
+            ("[[:Alpha:]]", "Alpha"),
+            ("[[:a1:]]", "a1"),
+            ("[[:^Foo:]]", "Foo"),
+        ] {
+            assert_eq!(
+                re2_rewrite(pattern),
+                Err(Re2Refusal::PosixClass(name.into())),
+                "{pattern}"
+            );
+            // `re2_rewrite_as_before` refuses them too: it changed with this fix.
+            assert_eq!(re2_rewrite(pattern), re2_rewrite_as_before(pattern));
+        }
+        let text = r#"process_command_line: RGX("x[[:Alpha:]]y")"#;
+        let findings = check(text, Profile::Rule).findings;
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].code, codes::EXABEAM_REGEX);
+        assert_eq!(
+            findings[0].message,
+            "invalid RE2 pattern: [:Alpha:] is not an RE2 character class"
+        );
+        let findings = check(r#"process_command_line: RGX("[[:alpha:]]")"#, Profile::Rule).findings;
+        assert!(
+            findings.iter().all(|f| f.code != codes::EXABEAM_REGEX),
+            "{findings:?}"
+        );
     }
 
     /// RE2 multiplies nested counts and refuses a product over 1000, as it refuses a lone
