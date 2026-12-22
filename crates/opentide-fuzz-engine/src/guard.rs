@@ -336,8 +336,8 @@ fn replace(path: &Path, bytes: &[u8]) {
 ///
 /// The input comes first. The process may be killed before the second (a run past its memory cap
 /// goes on while the disk takes the two files): an input with no signature is probed for one, a
-/// signature with no input is a crash lost (#4347). LibAFL saves a panic's input again, under a
-/// second name; `collect` keeps one.
+/// signature with no input is a crash lost (#4347). LibAFL then saves a panic's input again, over
+/// the same file.
 fn record(
     config: &Config,
     bytes: &[u8],
