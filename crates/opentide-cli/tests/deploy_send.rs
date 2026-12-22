@@ -2048,7 +2048,9 @@ fn sysdig_forgets_a_rule_to_disable_the_tenant_lost_and_stops_on_a_refused_read(
     );
     assert_eq!(proxy.verify(), Vec::new());
     let rows = rows(&sent);
-    assert_eq!(rows[0], ("deployed".to_owned(), None));
+    // Gone, and no rule carries its marker: nothing to disable
+    // (`external_id_missing`, row 3b), and its id is forgotten.
+    assert_eq!(rows[0], ("skipped".to_owned(), None), "{rows:?}");
     assert_eq!(rows[1].0, "failed");
     assert_eq!(rows[2].0, "not_attempted", "{rows:?}");
     assert_eq!(rows.len(), 3, "{rows:?}");

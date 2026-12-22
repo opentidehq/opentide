@@ -705,8 +705,15 @@ fn the_stale_id_is_never_its_own_copy() {
 fn a_recorded_rule_to_disable_the_tenant_lost_is_missing_and_forgotten() {
     let stand = Stand::new();
     let ran = run(&stand, bound(Operation::Disable, "42"));
-    assert_eq!(ran.warnings(), ["sysdig_rule_missing"]);
-    assert_eq!(ran.done().remote_id, None);
+    assert_eq!(ran.failure().code, "external_id_missing");
+    let warnings: Vec<&str> = ran
+        .partial()
+        .warnings
+        .iter()
+        .map(|w| w.code.as_str())
+        .collect();
+    assert_eq!(warnings, ["external_id_missing"]);
+    assert_eq!(ran.partial().remote_id, None);
     assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
     assert_eq!(ran.lookups(), 1);
 }

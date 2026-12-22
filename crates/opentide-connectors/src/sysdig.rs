@@ -2956,24 +2956,17 @@ impl Sender<'_, '_> {
             if sent_to_recorded && request.operation == Operation::Update {
                 self.lost.store(true, Ordering::SeqCst);
             }
-            let missing = operation == Operation::Disable;
+            // Under a DISABLEMENT, one found nowhere else is the seam's
+            // `external_id_missing`, its id forgotten.
             let gone = DeployOutcome::with_id_change(
-                if missing {
+                if operation == Operation::Disable {
                     IdChange::Forget
                 } else {
                     IdChange::Keep
                 },
                 &rule_id,
                 operation,
-            )
-            .with_warnings(if missing {
-                vec![DeployWarning::new(
-                    "sysdig_rule_missing",
-                    "the recorded rule no longer exists on the tenant; its id is removed",
-                )]
-            } else {
-                Vec::new()
-            });
+            );
             return Ok(adopt::Sent::Gone(gone));
         }
         // A delete that finds its rule gone is done (sysdig-1.1, Lifecycle: a
