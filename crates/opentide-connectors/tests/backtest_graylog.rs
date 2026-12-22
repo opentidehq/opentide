@@ -291,14 +291,14 @@ fn error_text(error: &ConnectorError) -> String {
 
 #[test]
 fn graylog_hands_out_its_backtester_with_its_limits() {
-    let limits = Graylog.backtester().unwrap().limits();
+    let limits = Graylog::new().backtester().unwrap().limits();
     assert_eq!(limits.max_span, Duration::from_hours(24));
     assert_eq!(limits.max_rows, 500_000);
     assert_eq!(limits.max_rows, MAX_ROWS);
     assert_eq!(limits.native_chunk, None);
     assert_eq!(limits.concurrency, 2);
     assert_eq!(limits.per_minute, Some(120));
-    assert!(Graylog.alert_store().is_none());
+    assert!(Graylog::new().alert_store().is_none());
 }
 
 #[test]

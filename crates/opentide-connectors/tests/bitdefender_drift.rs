@@ -249,6 +249,11 @@ fn answers_that_are_no_listing_are_unreadable_never_missing() {
         json!({"items": ["x"], "pagesCount": 1}),
         json!({"items": [{"name": "no id"}], "pagesCount": 1}),
         json!({"items": [held_for(RULE), held_for(RULE)], "pagesCount": 1}),
+        // A total that is not a count (no total at all leaves completeness
+        // to `pagesCount`).
+        json!({"items": [], "pagesCount": 1, "total": -1}),
+        json!({"items": [], "pagesCount": 1, "total": "0"}),
+        json!({"items": [], "pagesCount": 1, "total": 1.5}),
     ] {
         let template = result.clone();
         let (audited, _) = audit_all(&[present(RULE)], move |_| {

@@ -400,6 +400,13 @@ fn deployed_rule(ws: &Path, rt: &tokio::runtime::Runtime, server: &MockServer) {
             .respond_with(ResponseTemplate::new(200).set_body_json(held["rule"].clone()))
             .mount(server)
             .await;
+        // The bound rule becomes a tuning, a replacement: no custom tuning
+        // holds the name yet.
+        Mock::given(method("GET"))
+            .and(path("/api/secure/rules/groups"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(server)
+            .await;
         Mock::given(method("GET"))
             .and(path("/api/v2/policies"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!([

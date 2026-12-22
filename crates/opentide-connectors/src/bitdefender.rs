@@ -50,7 +50,7 @@ use serde::Deserialize;
 use crate::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, CodedError, DeployError, DeployEvent,
     DeployFailure, DeployOutcome, DeployRequest, DeployWarning, Deployer, Operation, Platform,
-    RULE_GONE, TenantContext,
+    RULE_GONE, Retired, StagedDelete, TenantContext,
 };
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, Profile, shown};
@@ -803,21 +803,10 @@ impl Lookup<'_> {
         client: &Client<'_>,
         fresh: bool,
     ) -> Result<Result<Vec<String>, String>, CallError> {
-        let mut held = self.slot.lock().await;
-        let listing = match held.as_ref() {
-            Some(listing) if !fresh => listing.clone(),
-            _ => {
-                let listing = match list_marked_calls(client).await {
-                    Ok(listing) => Ok(std::sync::Arc::new(listing)),
-                    Err(ListError::Call(CallError::Api(error))) => Err(error.to_string()),
-                    Err(ListError::Call(error)) => return Err(error),
-                    Err(ListError::Read(error)) => Err(error.reason()),
-                };
-                if listing.is_ok() {
-                    *held = Some(listing.clone());
-                }
-                listing
-            }
+        let listing = if fresh {
+            list_into(&mut *self.slot.lock().await, client).await?
+        } else {
+            marked_listing(&self.slot, client).await?
         };
         Ok(match listing {
             Ok(listing) => Ok(marker::ids_marked(&listing, self.uuid)
@@ -831,6 +820,46 @@ impl Lookup<'_> {
             )),
         })
     }
+}
+
+/// The run's listing of the tenant's marked rules from *slot*, listed now
+/// when it holds none: `Ok(Err)` is a listing that failed for the rule, which
+/// is never kept, `Err` the tenant's failure.
+async fn marked_listing(
+    slot: &MarkedSlot,
+    client: &Client<'_>,
+) -> Result<MarkedListing, CallError> {
+    let mut held = slot.lock().await;
+    match held.as_ref() {
+        Some(listing) => Ok(listing.clone()),
+        None => list_into(&mut held, client).await,
+    }
+}
+
+/// Whether *id* is a GravityZone rule id: 24 lower-case hex digits.
+fn is_rule_id(id: &str) -> bool {
+    id.len() == 24
+        && id
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The tenant listed afresh into *held*, which keeps the listing only when
+/// it was read whole (a failure leaves the one before it in place).
+async fn list_into(
+    held: &mut Option<MarkedListing>,
+    client: &Client<'_>,
+) -> Result<MarkedListing, CallError> {
+    let listing = match list_marked_calls(client).await {
+        Ok(listing) => Ok(std::sync::Arc::new(listing)),
+        Err(ListError::Call(CallError::Api(error))) => Err(error.to_string()),
+        Err(ListError::Call(error)) => return Err(error),
+        Err(ListError::Read(error)) => Err(error.reason()),
+    };
+    if listing.is_ok() {
+        *held = Some(listing.clone());
+    }
+    Ok(listing)
 }
 
 async fn run(
@@ -1317,9 +1346,101 @@ impl Deployer for Bitdefender {
     ) -> BoxFuture<'a, Result<DeployOutcome, DeployError>> {
         self.deploy_with(cx, request, pacer())
     }
+
+    /// A pull request's staging copy, deleted once its ownership is checked
+    /// (deployment-state "The ownership check"):
+    /// [`Bitdefender::retire_staged_with`] on the process's pacer.
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a StagedDelete,
+    ) -> BoxFuture<'a, Result<Retired, DeployError>> {
+        self.retire_staged_with(cx, request, pacer())
+    }
 }
 
 impl Bitdefender {
+    /// [`Deployer::retire_staged`] paced by *pacer*, on its clock.
+    ///
+    /// An id that is not a GravityZone rule id (24 lower-case hex digits) is
+    /// [`Retired::Left`], with nothing sent. The copy is read from the run's
+    /// listing of the tenant (`getCustomRulesList`, read once a run, from
+    /// [`Deployer::begin`] on, and kept, as adoption reads it): one the
+    /// listing does not hold is [`Retired::Gone`]; one whose `tags` do not
+    /// hold the marker `opentide:<uuid>`, compared exactly, is
+    /// [`Retired::Left`]. Then `deleteCustomRule`, paced as a deploy's
+    /// delete; `-32002` counts as done ([`Retired::Gone`]). A `displaced`
+    /// copy ([`StagedDelete::displaced`]) is deleted without the listing. A
+    /// copy deleted or gone leaves the run's listing, so a later adoption in
+    /// the run never finds it.
+    ///
+    /// # Errors
+    ///
+    /// A listing that fails ([`RULE_LOOKUP_FAILED`]) or a delete the console
+    /// refuses ([`REQUEST_FAILED`]) is the rule's failure: nothing is
+    /// deleted on a failed listing. A refused key or no answer stops the
+    /// tenant, as in a deploy.
+    pub fn retire_staged_with<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a StagedDelete,
+        pacer: &'a Pacer,
+    ) -> BoxFuture<'a, Result<Retired, DeployError>> {
+        Box::pin(async move {
+            let tenant = cx.tenant.label.tenant.as_str();
+            let failed = |code: &'static str, message: String| {
+                DeployError::rule(
+                    DeployFailure::new(code, message)
+                        .with_field("platform", PLATFORM)
+                        .with_field("tenant", tenant),
+                )
+            };
+            let id = request.id().trim();
+            if !is_rule_id(id) {
+                return Ok(Retired::Left(format!(
+                    "{:?} is not a GravityZone rule id (24 lower-case hex digits)",
+                    request.id()
+                )));
+            }
+            let client = Client::new(cx, pacer);
+            let slot = self.marked_slot(tenant);
+            if request.marker_required() {
+                let listing = match marked_listing(&slot, &client).await {
+                    Ok(Ok(listing)) => listing,
+                    Ok(Err(reason)) => {
+                        return Err(failed(
+                            RULE_LOOKUP_FAILED,
+                            format!(
+                                "the GravityZone rules of tenant {tenant:?} could not be listed \
+                                 ({reason}); rule {id} is left for the next run"
+                            ),
+                        ));
+                    }
+                    Err(error) => return Err(tenant_failure(tenant_error(error, tenant))),
+                };
+                let Some(held) = listing.iter().find(|rule| rule.id == id) else {
+                    return Ok(Retired::Gone);
+                };
+                if !held.uuids.iter().any(|uuid| uuid == request.uuid()) {
+                    return Ok(Retired::Left(format!(
+                        "GravityZone rule {id} does not carry the marker {MARKER_TAG_PREFIX}{}",
+                        request.uuid()
+                    )));
+                }
+            }
+            let retired = match client.call(DELETE, &delete_params(id)).await {
+                Ok(_) => Retired::Deleted,
+                Err(CallError::Api(error)) if error.code == Some(NOT_FOUND) => Retired::Gone,
+                Err(CallError::Api(error)) => {
+                    return Err(failed(REQUEST_FAILED, error.to_string()));
+                }
+                Err(error) => return Err(tenant_failure(tenant_error(error, tenant))),
+            };
+            forget(&slot, id).await;
+            Ok(retired)
+        })
+    }
+
     /// [`Deployer::deploy`] paced by *pacer*, on its clock.
     ///
     /// A request that adopts ([`DeployRequest::adopt`], #4228) looks the rule
@@ -1846,9 +1967,11 @@ fn audit_error(error: &CallError) -> AuditError {
 }
 
 /// Every detection rule of the tenant's company, or why the listing is not
-/// complete. It is complete only when every page up to `pagesCount` answered:
-/// a failure on any page is the whole listing's, so a rule is never missing
-/// from a listing that stopped.
+/// complete. It is complete only when every page up to `pagesCount` answered
+/// and, where a page reports a `total`, the pages hold that many rules (a
+/// `total` that is not a count is unreadable): a failure on any page is the
+/// whole listing's, so a rule is never missing from a listing that stopped
+/// or came back short.
 pub async fn list_rules(client: &Client<'_>) -> Result<Vec<Json>, AuditError> {
     list_rules_calls(client).await.map_err(|error| match error {
         ListError::Call(error) => audit_error(&error),
@@ -1876,7 +1999,13 @@ async fn list_rules_calls(client: &Client<'_>) -> Result<Vec<Json>, ListError> {
             .map_err(ListError::Call)?;
         let (items, pages) = list_page(&result).map_err(ListError::Read)?;
         rules.extend(items);
-        total = total.max(listed_total(&result));
+        // A page with no `total` leaves completeness to `pagesCount`
+        // (bitdefender-1.0 leaves the envelope unverified); one whose total
+        // is not a count cannot be read.
+        let Some(listed) = listed_total(&result) else {
+            return Err(ListError::Read(AuditError::new(AuditFailure::Unreadable)));
+        };
+        total = total.max(listed);
         if page >= pages {
             // A listing that ends short of the total the console reports is
             // not complete: a rule missing from it must never read as no rule.
@@ -1893,12 +2022,15 @@ async fn list_rules_calls(client: &Client<'_>) -> Result<Vec<Json>, ListError> {
     }
 }
 
-/// The `total` a `getCustomRulesList` result reports, `0` when it names none.
-fn listed_total(result: &Json) -> u64 {
+/// The `total` a `getCustomRulesList` result reports: `Some(0)`, no bound,
+/// when it names none; `None` when it names one that is not a count (a
+/// negative number, a string, a fraction).
+fn listed_total(result: &Json) -> Option<u64> {
     match result.get("total") {
-        Some(Json::Int(total)) => u64::try_from(*total).unwrap_or(0),
-        Some(Json::UInt(total)) => *total,
-        _ => 0,
+        None => Some(0),
+        Some(Json::Int(total)) => u64::try_from(*total).ok(),
+        Some(Json::UInt(total)) => Some(*total),
+        Some(_) => None,
     }
 }
 
@@ -1943,7 +2075,7 @@ pub fn tag_uuids(tags: &[Json]) -> Vec<String> {
         .collect()
 }
 
-/// Each item of a listing with its trimmed `id` and the UUIDs of its marker
+/// Each item of a listing with its `id`, trimmed and lower-cased, and the UUIDs of its marker
 /// tags ([`tag_uuids`]). An item that is not an object, has no textual,
 /// non-blank `id`, or has no `tags` array is unreadable and fails the whole
 /// listing: a rule that cannot be read must never read as no rule.
@@ -1963,7 +2095,9 @@ pub fn marked_of(rules: &[Json]) -> Result<Vec<Marked>, AuditError> {
                 .and_then(Json::as_array)
                 .ok_or_else(unreadable)?;
             Ok(Marked {
-                id: id.to_owned(),
+                // Lower case, as a stored id is (bitdefender-1.0): matching
+                // a recorded id, and forgetting one, never misses on case.
+                id: id.to_ascii_lowercase(),
                 uuids: tag_uuids(tags),
             })
         })

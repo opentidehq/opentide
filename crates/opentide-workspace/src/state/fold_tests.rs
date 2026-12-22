@@ -461,6 +461,34 @@ fn a_sysdig_binding_moves_and_displaces_as_an_object() {
     assert_eq!(record.displaced[sysdig::PLATFORM][T], [former]);
 }
 
+/// A pending replacement the record holds (a kept rename) reaches an empty
+/// shard whole, for the production run to finish.
+#[test]
+fn a_sysdig_replacement_moves_into_an_empty_shard_with_its_replaces() {
+    let binding = SysdigBinding::new(
+        "43",
+        Recorded::new("New", []).replacing(Some(Replaced::new("42", "Old").with_tuning(true))),
+    );
+    let mut record = record();
+    record
+        .bind_sysdig(T, &binding, change(1, 2))
+        .expect("binds");
+    let mut shard = shard();
+    let folded = run(
+        &mut record,
+        &mut shard,
+        &[(1, Merged::MergedIntoDefault)],
+        true,
+        None,
+    );
+    assert_eq!(outcome(&folded), Outcome::Moved);
+    assert_eq!(shard.sysdig_binding(T), Some(binding));
+    let object = &shard.sysdig[T];
+    assert_eq!(object["replaces"], json!("42"));
+    assert_eq!(object["replaces_name"], json!("Old"));
+    assert_eq!(object["replaces_tuning"], json!(true));
+}
+
 #[test]
 fn a_sysdig_duplicate_is_the_records_object() {
     let mut record = record();

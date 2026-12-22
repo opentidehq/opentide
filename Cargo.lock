@@ -3734,6 +3734,7 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "shlex",
+ "socket2",
  "soft-canonicalize",
  "tempfile",
  "thiserror 2.0.21",

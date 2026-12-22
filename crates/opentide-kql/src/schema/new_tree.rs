@@ -2129,14 +2129,18 @@ impl<'a> Pass<'a> {
         if name.starts_with('$') || scope.binds(name) || extra.is_some_and(|e| e.contains(name)) {
             return;
         }
-        if self.catalog.table(name).is_some() || self.catalog.asim_parser(name).is_some() {
-            return;
-        }
         let schemas: Vec<&Schema> = match ctx {
             Ctx::One(s) => vec![s],
             Ctx::Join(l, r) => vec![l, r],
         };
+        // A column of the rows comes before a table of the same name
+        // (`Operation`, a table and a column of `OfficeActivity`, #4396).
         let found = resolve_column(name, &schemas);
+        if found.is_none()
+            && (self.catalog.table(name).is_some() || self.catalog.asim_parser(name).is_some())
+        {
+            return;
+        }
         self.out.references.push(Reference {
             name: name.to_string(),
             span: name_span,

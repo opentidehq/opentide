@@ -1,10 +1,13 @@
 //! Hover, completion and signature help: what the editor asks of a KQL
 //! query at an offset, read from the catalog of its dialect and workspace.
 
+use crate::lexer::lex_kql;
+use crate::syntax::SyntaxKind as K;
 use crate::{
     Catalog, CatalogRef, ColumnRow, Dialect, OperatorOption, ParamRow, catalog, check, schema,
 };
 use opentide_core::{CompletionItem, ParameterInformation, SignatureHelp, SignatureInformation};
+use std::collections::{BTreeSet, HashMap};
 
 fn complete_item(
     label: impl Into<String>,
@@ -23,12 +26,70 @@ fn complete_item(
 }
 
 fn last_operator(before: &str) -> Option<String> {
-    let chunk = before.rsplit('|').next()?.trim_start();
+    first_word(before.rsplit('|').next()?)
+}
+
+/// The operator name `chunk` starts with, in lower case.
+fn first_word(chunk: &str) -> Option<String> {
     let op = chunk
+        .trim_start()
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
         .next()?
         .to_ascii_lowercase();
     if op.is_empty() { None } else { Some(op) }
+}
+
+/// The step of a pipeline the cursor is in, read from the lexemes before it: a
+/// `|` in a string, a comment or a closed bracket starts no step here.
+struct Step<'a> {
+    /// The query before the step's `|`; `None` for a statement's first step.
+    input: Option<&'a str>,
+    /// The step up to the cursor, from its first word.
+    text: &'a str,
+    /// The cursor is in a comment.
+    in_comment: bool,
+}
+
+impl<'a> Step<'a> {
+    fn at_end_of(before: &'a str) -> Self {
+        let lexemes = lex_kql(before);
+        let mut input = None;
+        let mut start = before.len();
+        let mut closed = 0usize;
+        for lexeme in lexemes.iter().rev() {
+            let at = usize::from(lexeme.range.start());
+            match K::from_raw(lexeme.kind) {
+                K::PIPE if closed == 0 => {
+                    input = before.get(..at);
+                    break;
+                }
+                K::SEMICOLON if closed == 0 => break,
+                K::WHITESPACE | K::COMMENT => continue,
+                K::R_PAREN | K::R_BRACKET | K::R_BRACE => closed += 1,
+                K::L_PAREN | K::L_BRACKET | K::L_BRACE => closed = closed.saturating_sub(1),
+                _ => {}
+            }
+            start = at;
+        }
+        Self {
+            input,
+            text: before.get(start..).unwrap_or_default(),
+            in_comment: lexemes
+                .last()
+                .is_some_and(|l| K::from_raw(l.kind) == K::COMMENT),
+        }
+    }
+
+    /// The cursor is where the step's operator goes: after the `|`, or in the
+    /// word that follows it.
+    fn names_operator(&self) -> bool {
+        self.input.is_some()
+            && !self.in_comment
+            && self
+                .text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    }
 }
 
 const COLUMN_OPERATORS: &[&str] = &[
@@ -54,6 +115,14 @@ pub fn completions(source: &str, offset: usize, profile: Dialect) -> Vec<Complet
     };
     let workspace = Catalog::for_workspace(profile, source);
     let catalog = &*workspace;
+    let step = Step::at_end_of(before);
+    if step.names_operator() {
+        return catalog
+            .operators
+            .iter()
+            .map(|o| complete_item(o.name.clone(), "operator", o.docs.clone(), o.docs.clone()))
+            .collect();
+    }
     let trimmed = before.trim_end();
     let lower = trimmed.to_ascii_lowercase();
     if lower.ends_with("evaluate") && before.ends_with(' ') || lower.ends_with("| evaluate") {
@@ -66,14 +135,7 @@ pub fn completions(source: &str, offset: usize, profile: Dialect) -> Vec<Complet
     if let Some(items) = option_value_completions(catalog, before) {
         return items;
     }
-    if before.trim_end().ends_with('|') || before.ends_with("| ") {
-        return catalog
-            .operators
-            .iter()
-            .map(|o| complete_item(o.name.clone(), "operator", o.docs.clone(), o.docs.clone()))
-            .collect();
-    }
-    if let Some(items) = column_completions(catalog, source, before) {
+    if let Some(items) = column_completions(catalog, source, &step) {
         return items;
     }
     let mut items: Vec<CompletionItem> = catalog
@@ -199,22 +261,55 @@ fn option_value_completions(catalog: &Catalog, before: &str) -> Option<Vec<Compl
 }
 
 /// The columns offered after a column operator, or `None` when the cursor
-/// is not after one or no column is known.
+/// is not after one or no column is known: the ones the steps before it leave
+/// (#4394). Where nothing says what the source holds (a table the catalog does
+/// not know), the ones of [`source_columns`] come with them.
 fn column_completions(
     catalog: &Catalog,
     source: &str,
-    before: &str,
+    step: &Step<'_>,
 ) -> Option<Vec<CompletionItem>> {
-    let op = last_operator(before)?;
+    let op = first_word(step.text)?;
     if !COLUMN_OPERATORS.iter().any(|n| *n == op) {
         return None;
     }
-    let mut seen = std::collections::BTreeSet::new();
+    let schema = step
+        .input
+        .and_then(|input| check::schema_after(input, catalog));
     let mut items = Vec::new();
+    let mut seen = BTreeSet::new();
+    if let Some(schema) = &schema {
+        let mut rows = HashMap::new();
+        for column in schema.columns.iter() {
+            if seen.insert(column.name.as_str()) {
+                items.push(column_item(catalog, column, &mut rows));
+            }
+        }
+    }
+    if schema.as_ref().is_none_or(schema::Schema::source_unknown) {
+        for col in source_columns(catalog, source) {
+            let removed = schema.as_ref().is_some_and(|s| s.was_removed(&col.name));
+            if !removed && seen.insert(&col.name) {
+                items.push(row_item(col));
+            }
+        }
+    }
+    if items.is_empty() {
+        return None;
+    }
+    let opts = catalog.options_for(&op);
+    let after = step.text.get(op.len()..).unwrap_or_default();
+    if !opts.is_empty() && after.trim().is_empty() {
+        items.extend(prefix_option_items(&op, &opts));
+    }
+    Some(items)
+}
+
+/// The columns of the tables `source` names; with none named, the
+/// hand-written ones, not the whole reference.
+fn source_columns<'a>(catalog: &'a Catalog, source: &str) -> Vec<&'a ColumnRow> {
     let mentioned = catalog.mentioned_tables(source);
-    let rows: Vec<&ColumnRow> = if mentioned.is_empty() {
-        // No table named yet: the hand-written columns, not the whole
-        // reference.
+    if mentioned.is_empty() {
         catalog
             .columns
             .iter()
@@ -225,30 +320,58 @@ fn column_completions(
             .iter()
             .flat_map(|t| catalog.columns_for_table(&t.name))
             .collect()
-    };
-    for col in rows {
-        if seen.insert(col.name.clone()) {
-            let detail = format!(
-                "{} ({})",
-                col.table,
-                col.type_name.as_deref().unwrap_or("column")
-            );
-            items.push(complete_item(
-                col.name.to_string(),
-                "column",
-                Some(detail),
-                col.docs.as_deref().map(str::to_owned),
-            ));
+    }
+}
+
+/// The catalog's rows of a table, by column name.
+type TableRows<'a> = HashMap<&'a str, &'a ColumnRow>;
+
+/// The item of a column the pipeline holds: the catalog's row for one its
+/// table still has as it was, else its type and where it comes from. `tables`
+/// keeps the rows of each table read.
+fn column_item<'a>(
+    catalog: &'a Catalog,
+    column: &schema::Column,
+    tables: &mut HashMap<String, TableRows<'a>>,
+) -> CompletionItem {
+    let from = match (&column.made_by, &column.origin) {
+        (Some(by), _) => Some(by.keyword().to_owned()),
+        (None, Some(schema::Origin::Table(table) | schema::Origin::Generated(table))) => {
+            let rows = tables.entry(table.to_string()).or_insert_with(|| {
+                let mut rows = TableRows::new();
+                for row in catalog.columns_for_table(table) {
+                    rows.entry(&*row.name).or_insert(row);
+                }
+                rows
+            });
+            if let Some(row) = rows.get(column.name.as_str()) {
+                return row_item(row);
+            }
+            Some(table.to_string())
         }
-    }
-    if items.is_empty() {
-        return None;
-    }
-    let opts = catalog.options_for(&op);
-    if !opts.is_empty() && text_after_operator(before, &op).trim().is_empty() {
-        items.extend(prefix_option_items(&op, &opts));
-    }
-    Some(items)
+        (None, Some(schema::Origin::Asim { schema, .. })) => Some(format!("ASIM {schema}")),
+        (None, None) => None,
+    };
+    let type_name = column.type_name.as_deref().unwrap_or("column");
+    let detail = match from {
+        Some(from) => format!("{from} ({type_name})"),
+        None => type_name.to_owned(),
+    };
+    complete_item(column.name.clone(), "column", Some(detail), None)
+}
+
+fn row_item(col: &ColumnRow) -> CompletionItem {
+    let detail = format!(
+        "{} ({})",
+        col.table,
+        col.type_name.as_deref().unwrap_or("column")
+    );
+    complete_item(
+        col.name.to_string(),
+        "column",
+        Some(detail),
+        col.docs.as_deref().map(str::to_owned),
+    )
 }
 
 pub(crate) fn text_after_operator<'a>(before: &'a str, op: &str) -> &'a str {
