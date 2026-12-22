@@ -58,6 +58,7 @@ A real (non-dry-run) deploy contacts the platform API, so it needs:
 | `--prune` | With `--strategy RELEASE`: retire (delete) the rules deployed earlier whose rule file is gone, shown first in the dry run's plan. Without it, deploy only warns about them. Not with `--uuid` or `--file`. See [Deleted rule files](#deleted-rule-files) |
 | `--retire-definitions` | With `--strategy RELEASE`, not with `--uuid` or `--file`: also delete the Falco macros and lists (bases) that left the `[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`, once the checks of [Retiring a base](#falco-macros-and-lists) hold on the tenant, and the Splunk search macros that left the `[[macros]]` of `platforms/splunk.toml`, once the checks of [Splunk search macros](#splunk-search-macros) hold. Without it such a base or macro is only reported `retirable`. A run that is not a `RELEASE` run, or is narrowed, is a usage error (exit `2`) |
 | `--persist-state-externally` | In CI, allow a run other than `--strategy RELEASE` on a push to create rules on the platforms that keep vendor ids (SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog, and platform plugins). Pass it only when the pipeline commits `.opentide/states/deployment/` itself; see [Creates outside the production job](../usage/concepts/deployment-state.md#creates-outside-the-production-job) |
+| `--change-states FILE` | What the forge says of each pull or merge request, for the fold of a `RELEASE` run on a push ([Folding the inflight id records](#folding-the-inflight-id-records)). The generated CI jobs that will write it are planned in #4228 (slice D); until then, a pipeline writes it from its forge's API. A file that cannot be read or is not of its shape fails the run (`change_states_invalid`) |
 | `--allow-bulk` | Deploy even when a tenant would have more rules changed than `max_changed_rules` allows (50 by default; see [Bulk changes](#bulk-changes)). `OPENTIDE_ALLOW_BULK=1` does the same, for CI. `--all` needs neither |
 
 ### Bulk changes
@@ -583,6 +584,39 @@ A macro that already is what the file says is sent no write. Before a create, de
 A macro is never deleted as a side effect. `--retire-definitions` deletes one only when the tenant has a committed snapshot (`splunk_macro_unverified`), no rule of the run failed on it (`splunk_macro_retire_skipped`), Splunk lets it be removed (`splunk_macro_managed`), and nothing calls it: no workspace rule that deploys to the tenant, no macro of the file, no macro of the snapshot the run does not retire too, and, read just before the `DELETE`, no other stanza of the tenant (`splunk_macro_in_use`).
 
 The dry run and `--json` show one row per macro and tenant in `changes` (and in `results`, once sent), with `kind` (`splunk_macro`), `app`, `name`, `arity`, `action` (`create`, `update`, `unchanged`, `retirable` or `retire`) and, for a macro that left the file, `callers` (what calls it, from the workspace and the snapshot: the file's macros, then the snapshot's, then the rules, a macro the file and the snapshot both hold listed once). A row has no `uuid`: its `id` is `splunk_macro/<app>/<stanza>` (`splunk_macro/search/corp_hosts(1)`).
+
+### Folding the inflight id records
+
+A pull or merge request run writes the ids it creates to `.opentide/inflight/deployment/<uuid>.json`, not to the shard. A `RELEASE` run on a push in CI folds every such record into its shard before it plans, so production updates the rule the pull request created instead of creating a second one (the deployment-state specification's "On merge (fold)"). For each binding of a tenant that accepts `RELEASE`:
+
+| The change that holds it | The fold |
+|---|---|
+| merged, and the shard has no binding | moves the id into the shard (`inflight_folded`) |
+| merged, and the shard binds the same id | drops it from the record |
+| merged according to `--change-states`, and the shard binds another id | the record's id goes into the shard, and the shard's moves under the record's `displaced` (`inflight_displaced`, a warning): the staging cleanup deletes it |
+| merged according to `--change-states`, a Sysdig rule whose `replaces` is the shard's id | the record's binding goes into the shard with its `replaces`, and nothing is displaced: production's next run finishes the replacement, retiring the shard's former rule (`inflight_folded`) |
+| merged by the version fallback only, and the shard binds another id | the shard is kept, and the record's id moves under `duplicates` (`inflight_duplicate`, a warning); a Sysdig entry there loses its `replaces`, `replaces_name` and `replaces_tuning`, since the staging cleanup only deletes it |
+| open, closed, or not known | stays in the record |
+
+A binding of a tenant that does not accept `RELEASE` stays in the record. A record left holding nothing is deleted.
+
+**Whether a change merged.** Without `--change-states`, opentide asks no forge: a change counts as merged when the default branch holds the rule at the `metadata.version` the change deployed (the version fallback), and such a change never displaces the shard's binding. With `--change-states FILE`, the file says, and only a change it says is `merged` displaces:
+
+```json
+{"github": {"41": "merged", "7": "closed"}, "gitlab": {"12": "open"}}
+```
+
+| Key | Value |
+|---|---|
+| the forge | `github`, `gitlab` or `azure`: an object of that forge's changes |
+| a change | its pull request number or merge request IID, a whole number from 1 written in plain digits, as a string |
+| its state | `merged` (merged into the repository's default branch), `open`, or `closed` (closed without merging, or merged into another branch) |
+
+A change the file does not name is not known: the version fallback decides, and it never displaces. A file that cannot be read, is not JSON, names another forge, or holds another key or state fails the run before anything is folded or sent (`change_states_invalid`). The staging cleanup, planned in #4228 (slice C), will read the same file.
+
+**A record that cannot be folded** (it does not read, or its shard does not) is left as it was and logged as `inflight_fold_failed` at error. Its rule fails on every platform that keeps state, with `inflight_fold_failed`, since planning it from the shard alone could create a second copy of the rule the record binds; the other rules deploy, and the run exits `1`, even when it deploys nothing (a push that changed no rule file, a run that stops before it sends). `--json` lists each such record under `data.inflight_fold_failed` (`object_uuid`, `code`, `message`); a run that failed for no other reason carries the code `inflight_fold_failed`.
+
+**The order of the writes.** When a binding displaces the shard's, the record is first saved with the shard's id listed under `displaced` (the record's own binding still there), then the shard, then the record as folded. Whichever write fails, the displaced id is bound by the shard or listed in the record, so the staging cleanup never loses track of it.
 
 ### Connectors and status promotion
 
