@@ -1736,6 +1736,18 @@ fn settle(
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_identity_displays_its_stanza_and_app() {
+        assert_eq!(
+            Identity::new("search", "a", 2).to_string(),
+            "'a(2)' in app search"
+        );
+        assert_eq!(
+            Identity::new("other", "b", 0).to_string(),
+            "'b' in app other"
+        );
+    }
+
     /// A calling macro is one caller whichever source names it; anything
     /// else is its whole label (#4032).
     #[test]
