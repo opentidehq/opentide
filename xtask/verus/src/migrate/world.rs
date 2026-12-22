@@ -208,8 +208,10 @@ impl Ctx {
 }
 
 fn is_exec(sig: &verus_syn::Signature) -> bool {
-    matches!(sig.mode, verus_syn::FnMode::Default)
-        && matches!(sig.publish, verus_syn::Publish::Default)
+    matches!(
+        sig.mode,
+        verus_syn::FnMode::Default | verus_syn::FnMode::Exec(_)
+    ) && matches!(sig.publish, verus_syn::Publish::Default)
         && sig.broadcast.is_none()
 }
 
