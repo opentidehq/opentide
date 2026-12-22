@@ -610,7 +610,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("config.rs"),
-            0xabc5_8f42_bfa9_3827,
+            0xc5cb_07dc_6c1e_0d20,
             |written| {
                 for seed in 0..3_000 {
                     let data = seeded(seed);
