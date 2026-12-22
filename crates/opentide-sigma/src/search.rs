@@ -260,6 +260,10 @@ fn field(ctx: &Ctx, ls: &Logsource, entry: &ast::MappingEntry, sink: &mut Sink) 
     let mut unknown = false;
     for ((written, _), (name, span)) in key.modifiers.iter().zip(&mods) {
         if ctx.spec.modifier(name).is_none() {
+            // A dialect's own modifier (HarfangLab's `version`) is not the specification's.
+            if ctx.dialect == Dialect::HarfangLab && ctx.catalog.accepts_modifier(name) {
+                continue;
+            }
             unknown = true;
             sink.suggest(
                 codes::SIGMA_UNKNOWN_MODIFIER,
@@ -452,9 +456,10 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
         );
     }
     // The values.
+    // HarfangLab's `version` compares version strings (`3.2.1`), not numbers (#4201).
     let numeric = any_of(&[
         "lt", "lte", "gt", "gte", "minute", "hour", "day", "week", "month", "year",
-    ]);
+    ]) && !has("version");
     for s in scalars() {
         if has("exists") && s.ty != Type::Bool {
             sink.error(
@@ -473,7 +478,8 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
                 ),
             );
         }
-        if ctx.dialect == Dialect::HarfangLab && s.ty == Type::Float {
+        // `3.2` beside `version` is a version, not a decimal.
+        if ctx.dialect == Dialect::HarfangLab && s.ty == Type::Float && !has("version") {
             comparison_decimal(mods, s, sink);
         }
         if any_of(&["contains", "startswith", "endswith", "windash"]) && s.ty.is_number() {
@@ -637,8 +643,9 @@ fn has_lazy_quantifier(pattern: &str) -> bool {
         }
         match b {
             b'\\' => escaped = true,
-            b'[' if !in_class => in_class = true,
-            b']' if in_class => in_class = false,
+            // A `[` in a class or a `]` outside one leaves `in_class` as it is.
+            b'[' => in_class = true,
+            b']' => in_class = false,
             b'?' if !in_class && matches!(previous, b'*' | b'+' | b'?' | b'}') => return true,
             _ => {}
         }
@@ -989,6 +996,12 @@ mod tests {
         // A decimal without a comparison is not this finding; a quoted one is a string.
         assert_eq!(decimal(Dialect::HarfangLab, "contains", "'1.5'"), []);
         assert_eq!(decimal(Dialect::HarfangLab, "gt", "'1.5'"), []);
+        // `version` compares versions: an unquoted `3.2` beside it is one (#4201).
+        assert_eq!(decimal(Dialect::HarfangLab, "gte|version", "3.2"), []);
+        assert_eq!(
+            decimal(Dialect::HarfangLab, "version|lt", "[3.2, 4.10]"),
+            []
+        );
         // The other numeric modifiers are not the issue's.
         assert_eq!(decimal(Dialect::HarfangLab, "minute", "1.5"), []);
         // PyYAML reads an exponent without a sign (`1e3`, `1.0e3`) as a string: a comparison of a

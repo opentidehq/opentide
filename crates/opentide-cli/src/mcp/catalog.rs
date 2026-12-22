@@ -233,9 +233,11 @@ fn matches_platform(body: Node<'_>, platform: &str) -> bool {
 
 /// `search`: a summary of each object `query` and the filters match.
 pub fn search(index: &Index, query: &str, filters: &Filters) -> Vec<Json> {
-    // A Tide object's id is a version 4 UUID (`metadata.uuid`'s rule): a
-    // query written as one looks the object up instead of searching text.
-    if opentide_core::ids::is_v4(query.trim()) {
+    // A Tide object's id is a UUID of a version from 1 to 8 (a rule's
+    // `metadata.uuid` may be the id it was imported with; every other object's
+    // is a version 4 UUID): a query written as one looks the object up instead
+    // of searching text.
+    if opentide_core::ids::is_versioned(query.trim()) {
         let Some(found) = get_object(index, query) else {
             return Vec::new();
         };

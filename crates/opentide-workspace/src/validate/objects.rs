@@ -475,7 +475,10 @@ fn new_issue(subject: &Subject<'_>, code: &str, message: String) -> Diagnostic {
         .file(subject.path)
 }
 
-/// `invalid_uuid`, when the object's UUID is not a version 4 UUID.
+/// `invalid_uuid`, when the object's UUID is not a version 4 UUID, or, for a rule, not a UUID of
+/// a version from 1 to 8 ([`opentide_core::ids::is_versioned`]): a rule may keep the id it was
+/// imported with, as HarfangLab's stock Sigma rules with version 1 UUIDs (#4225). Every other
+/// family's objects are written in OpenTide, which mints version 4 UUIDs.
 fn uuid_format_issue(subject: &Subject<'_>, root: Node<'_>) -> Option<Diagnostic> {
     let raw = root
         .get("uuid")
@@ -485,7 +488,15 @@ fn uuid_format_issue(subject: &Subject<'_>, root: Node<'_>) -> Option<Diagnostic
                 .filter(|m| matches!(m.value(), Value::Map(_)))
                 .and_then(|m| m.get("uuid"))
         });
-    if raw.is_some_and(|node| is_uuid_v4(node)) {
+    let rule = subject.family == "rule";
+    let valid = |node: Node<'_>| {
+        if rule {
+            opentide_core::ids::is_versioned(&node.to_string())
+        } else {
+            is_uuid_v4(node)
+        }
+    };
+    if raw.is_some_and(valid) {
         return None;
     }
     let shown = raw.map_or_else(|| "null".to_owned(), |node| scalar_shown(node));
@@ -496,7 +507,11 @@ fn uuid_format_issue(subject: &Subject<'_>, root: Node<'_>) -> Option<Diagnostic
         new_issue(
             subject,
             "invalid_uuid",
-            format!("UUID {shown} is not a valid UUIDv4"),
+            if rule {
+                format!("UUID {shown} is not a valid UUID")
+            } else {
+                format!("UUID {shown} is not a valid UUIDv4")
+            },
         )
         .at(["metadata", "uuid"])
         .with("name", name),

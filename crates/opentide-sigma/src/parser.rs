@@ -1075,6 +1075,40 @@ mod tests {
     use crate::syntax::SyntaxNode;
     use std::fmt::Write as _;
 
+    /// The syntax errors of `source`: each its message and gap.
+    fn errors_of(source: &str) -> Vec<(String, std::ops::Range<usize>)> {
+        parse(source)
+            .1
+            .errors
+            .iter()
+            .map(|e| (e.message.clone(), e.gap.start().into()..e.gap.end().into()))
+            .collect()
+    }
+
+    #[test]
+    fn a_carriage_return_alone_ends_a_line() {
+        for source in ["a: b\rc: d\r", "a:\r  b: c\rd: e\r", "a:\r- b\r"] {
+            assert_eq!(errors_of(source), [], "{source:?}");
+        }
+    }
+
+    #[test]
+    fn a_token_taken_as_an_error_moves_the_parse_past_it() {
+        let e = |m: &str, gap: std::ops::Range<usize>| (m.to_owned(), gap);
+        assert_eq!(
+            errors_of("a:\n  ] b\n  c: d\n"),
+            [
+                e("unexpected", 2..5),
+                e("unexpected content after a value on the same line", 6..7),
+                e("unexpected indentation", 8..11),
+            ]
+        );
+        assert_eq!(
+            errors_of("a: ]\n  b\n"),
+            [e("unexpected", 2..3), e("unexpected indentation", 4..7)]
+        );
+    }
+
     /// The messages of `source`'s syntax errors.
     fn errors(source: &str) -> Vec<String> {
         crate::debug_errors(source)
