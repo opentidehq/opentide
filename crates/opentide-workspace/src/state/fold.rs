@@ -165,6 +165,38 @@ fn with_binding(
     list
 }
 
+/// *record* (as it was before [`fold`]) with each id *folded* displaced
+/// added to its `displaced`, its bindings as they were: what is saved before
+/// the shard, so that a shard written with the record's id never leaves the
+/// id it replaced listed nowhere when the record's final save then fails.
+/// The staging cleanup leaves an id the shard binds alone (`release_bound`
+/// takes it out again at the next fold), so the intermediate state is safe
+/// whichever later write fails. `None` when nothing was displaced.
+///
+/// # Errors
+///
+/// What `set_displaced` refuses: a tenant name that is blank or padded.
+pub fn with_displaced(
+    record: &DeploymentRecord,
+    folded: &Folded,
+) -> Result<Option<DeploymentRecord>, StateError> {
+    let mut staged = None;
+    for binding in &folded.bindings {
+        let Outcome::Displaced(former) = &binding.outcome else {
+            continue;
+        };
+        let next = staged.get_or_insert_with(|| record.clone());
+        let list = with_binding(
+            &next.displaced,
+            &binding.platform,
+            &binding.tenant,
+            former.clone(),
+        );
+        next.set_displaced(&binding.platform, &binding.tenant, list)?;
+    }
+    Ok(staged)
+}
+
 /// *held*'s list for the tenant without *id*: what the shard now binds is
 /// not retired with the record's `displaced` or `duplicates`.
 fn without_id(
@@ -397,9 +429,9 @@ impl ChangeStates {
     ///
     /// The refusal, worded for the run's error.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let value: Value =
+        let value: Unique =
             serde_json::from_str(text).map_err(|error| format!("it is not JSON ({error})"))?;
-        let Value::Object(forges) = value else {
+        let Value::Object(forges) = value.0 else {
             return Err("it is not a JSON object of forges".to_owned());
         };
         let mut states = std::collections::BTreeMap::new();
@@ -442,6 +474,83 @@ impl ChangeStates {
             .get(&(change.forge, change.number))
             .copied()
             .unwrap_or(Merged::Unknown)
+    }
+}
+
+/// A JSON value read with every object's keys unique: a key written twice
+/// is refused rather than read as its last value (`{"7": "open", "7":
+/// "merged"}` would otherwise say merged).
+struct Unique(Value);
+
+impl<'de> serde::Deserialize<'de> for Unique {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(UniqueVisitor).map(Unique)
+    }
+}
+
+/// [`Unique`]'s visitor: a value as `serde_json` reads it, each map's keys
+/// checked as they come.
+struct UniqueVisitor;
+
+impl<'de> serde::de::Visitor<'de> for UniqueVisitor {
+    type Value = Value;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a JSON value")
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Value, E> {
+        Ok(Value::Bool(value))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Value, E> {
+        Ok(Value::from(value))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Value, E> {
+        Ok(Value::from(value))
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Value, E> {
+        Ok(Value::from(value))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Value, E> {
+        Ok(Value::String(value.to_owned()))
+    }
+
+    fn visit_string<E>(self, value: String) -> Result<Value, E> {
+        Ok(Value::String(value))
+    }
+
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_none<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let mut items = Vec::new();
+        while let Some(Unique(item)) = seq.next_element()? {
+            items.push(item);
+        }
+        Ok(Value::Array(items))
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let mut object = serde_json::Map::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if object.contains_key(&key) {
+                return Err(serde::de::Error::custom(format_args!(
+                    "the key `{key}` is written twice"
+                )));
+            }
+            let Unique(value) = map.next_value()?;
+            object.insert(key, value);
+        }
+        Ok(Value::Object(object))
     }
 }
 

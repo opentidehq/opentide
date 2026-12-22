@@ -77,6 +77,9 @@ pub struct Args {
     pub retire_definitions: bool,
     /// `--allow-bulk`.
     pub allow_bulk: bool,
+    /// `--change-states`: the dry run refuses a file the run itself would
+    /// refuse (`change_states_invalid`), though it folds nothing.
+    pub change_states: Option<String>,
 }
 
 impl From<&crate::tree::DeployArgs> for Args {
@@ -92,6 +95,7 @@ impl From<&crate::tree::DeployArgs> for Args {
             prune: args.prune,
             retire_definitions: args.retire_definitions,
             allow_bulk: args.allow_bulk,
+            change_states: args.change_states.clone(),
             wide: args.wide,
             keep_deprecated: args.keep_deprecated.get(),
         }
@@ -312,9 +316,17 @@ fn planned(
     )
 }
 
+/// A `--change-states` file the run itself would refuse: exit 1 and
+/// `change_states_invalid`, as without `--dry-run`, though nothing is folded.
+fn change_states_refused(args: &Args, cwd: &Path) -> Option<DryRun> {
+    super::deploy_send::change_states(args.change_states.as_deref(), cwd)
+        .err()
+        .map(|message| failed_with("change_states_invalid", message))
+}
+
 /// Runs `deploy --dry-run`.
 pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
-    if let Some(refused) = refusal(args) {
+    if let Some(refused) = refusal(args).or_else(|| change_states_refused(args, cx.cwd)) {
         return refused;
     }
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);

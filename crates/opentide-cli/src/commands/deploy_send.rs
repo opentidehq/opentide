@@ -77,6 +77,7 @@ mod tenant;
 mod verify;
 
 use ending::{Ran, ending, stopped_by};
+pub(crate) use fold::change_states;
 use log::{DeployLog, LogPlan, RuleResult, bounded, counts_text, outcome_message, run_summary};
 use planning::{Unpromote, plan_changes, reached, run_deploy};
 use raised::{
@@ -737,152 +738,157 @@ fn deploy(
     } else {
         fold::Folds::default()
     };
-    let mut reads = scope(args, cx, workspace, plan_warnings)?;
-    promotion_warnings(args, cx, &owned, &runs, plan_warnings);
-    let reopened = promote(args, cx, workspace, &owned, &runs, &mut reads, promoted)?;
-    let workspace = reopened.as_ref().unwrap_or(workspace);
-    let selection = select(
-        args,
-        workspace,
-        &owned,
-        &runs,
-        &reads,
-        plan_warnings,
-        plan_skipped,
-    )?;
-    let found = retirements(args, cx, workspace, &owned, plan_warnings, retirable);
-    let refused = !selection.refused.is_empty();
-    // A workspace whose `sysdig.toml` has entries has them to deploy even when
-    // no rule file changed (#3457); one without plans and sends what it did
-    // before.
-    // Only a full run reconciles the file; a narrowed one writes what its
-    // rules name and has nothing to send when no rule changed.
-    let falco = falco_pending(args, workspace, &owned, &runs)
-        || splunk_macros_pending(args, cx, workspace, &owned, &runs);
-    let deployment = deployment(
-        args,
-        &reads,
-        &selection,
-        &runs,
-        !found.retirements.is_empty() || falco,
-    )?;
-    let plan_payload = plan_payload(&deployment);
-    tenantless(args, &owned, &deployment, refused, &plan_payload)?;
-    let (mut targets, unrouted) = targets(args, cx, workspace, &owned, &runs, &deployment);
-    routing::only_tenants(&mut targets, &args.tenants);
-    let (definitions, macros) =
-        definitions_and_macros(args, cx, workspace, &owned, &runs, &targets)?;
-    let adopts = |platform: &str| {
-        cx.registry
-            .get(platform)
-            .is_some_and(opentide_connectors::connector::adopts)
-    };
-    let mut changes = plan_changes(workspace, &owned, &deployment, &targets, &adopts);
-    changes.extend(
-        found
-            .retirements
+    // Everything after the fold, whichever way it ends: a record the fold
+    // could not fold fails the run then, even one that deploys nothing.
+    let mut rest = || -> Result<CommandResult, Box<CommandResult>> {
+        let mut reads = scope(args, cx, workspace, plan_warnings)?;
+        promotion_warnings(args, cx, &owned, &runs, plan_warnings);
+        let reopened = promote(args, cx, workspace, &owned, &runs, &mut reads, promoted)?;
+        let workspace = reopened.as_ref().unwrap_or(workspace);
+        let selection = select(
+            args,
+            workspace,
+            &owned,
+            &runs,
+            &reads,
+            plan_warnings,
+            plan_skipped,
+        )?;
+        let found = retirements(args, cx, workspace, &owned, plan_warnings, retirable);
+        let refused = !selection.refused.is_empty();
+        // A workspace whose `sysdig.toml` has entries has them to deploy even when
+        // no rule file changed (#3457); one without plans and sends what it did
+        // before.
+        // Only a full run reconciles the file; a narrowed one writes what its
+        // rules name and has nothing to send when no rule changed.
+        let falco = falco_pending(args, workspace, &owned, &runs)
+            || splunk_macros_pending(args, cx, workspace, &owned, &runs);
+        let deployment = deployment(
+            args,
+            &reads,
+            &selection,
+            &runs,
+            !found.retirements.is_empty() || falco,
+        )?;
+        let plan_payload = plan_payload(&deployment);
+        tenantless(args, &owned, &deployment, refused, &plan_payload)?;
+        let (mut targets, unrouted) = targets(args, cx, workspace, &owned, &runs, &deployment);
+        routing::only_tenants(&mut targets, &args.tenants);
+        let (definitions, macros) =
+            definitions_and_macros(args, cx, workspace, &owned, &runs, &targets)?;
+        let adopts = |platform: &str| {
+            cx.registry
+                .get(platform)
+                .is_some_and(opentide_connectors::connector::adopts)
+        };
+        let mut changes = plan_changes(workspace, &owned, &deployment, &targets, &adopts);
+        changes.extend(
+            found
+                .retirements
+                .iter()
+                .map(super::deploy_retire::Retirement::change),
+        );
+        // A delete row 3c keeps is never sent: the guard does not count it.
+        let sent: Vec<plan::Change> = changes
             .iter()
-            .map(super::deploy_retire::Retirement::change),
-    );
-    // A delete row 3c keeps is never sent: the guard does not count it.
-    let sent: Vec<plan::Change> = changes
-        .iter()
-        .filter(|change| {
-            kept_delete(
-                change,
-                workspace.root(),
-                &runs,
-                args.persist_state_externally,
-                cx.env,
-                &owned.config,
-            )
-            .is_none()
-        })
-        .cloned()
-        .collect();
-    let guarded = [sent, definitions.bulk_changes(), macros.bulk_changes()].concat();
-    changes.extend(definitions.changes());
-    changes.extend(macros.changes());
-    // The ids a delete will drop from deployment state, for the read-back that
-    // verifies the rule is gone.
-    let before = verify::captured(&changes, workspace.root());
-    let order = send_order(&deployment, &found, &definitions, &macros);
-    bulk_guard(args, cx, &owned, &guarded)?;
-    // The Sysdig rules the run replaces, read before it sends anything and
-    // writes the bindings (#3509).
-    let mut replacing = super::deploy_replace::sent_replacements(
-        changes.iter().map(plan::Change::to_json).collect(),
-        workspace,
-        &owned.config,
-    );
-    // A definition's change is its own row (falco-1.0, "Plan, dry run, and
-    // `--json`"): the plan's keys, and what it is.
-    deploy_definitions::replace_rows(&mut replacing, &definitions, workspace);
-    deploy_macros::replace_rows(&mut replacing, &macros, workspace);
-    let tenant_count = tenant_count(&targets, &found);
-    let started = Instant::now();
-    header(cx, &runs, order.len(), tenant_count, &changes);
-    let compile_cx = owned.context(workspace.index());
-    let log_plan = LogPlan::new(&changes);
-    let mut log = DeployLog::new(&cx.lines, &log_plan);
-    log_unrouted(workspace, &unrouted, &mut log);
-    let sentinel_warned = std::sync::Mutex::new(std::collections::HashSet::new());
-    let mut sender = sender(
-        args,
-        cx,
-        workspace,
-        &compile_cx,
-        &runs,
-        &sentinel_warned,
-        (&definitions, &macros, &folds),
-    );
-    // A record the fold could not fold fails the run even when its rule is
-    // not among those it deploys.
-    sender.failed |= folds.any();
-    let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
-    let mut results = log.results.clone();
-    // Every platform was sent to: each rule the run wrote is read back (an
-    // interrupted run reads nothing more).
-    let verification = (args.verify && !sender.interrupted()).then(|| {
-        let reads = verify::Verifying {
+            .filter(|change| {
+                kept_delete(
+                    change,
+                    workspace.root(),
+                    &runs,
+                    args.persist_state_externally,
+                    cx.env,
+                    &owned.config,
+                )
+                .is_none()
+            })
+            .cloned()
+            .collect();
+        let guarded = [sent, definitions.bulk_changes(), macros.bulk_changes()].concat();
+        changes.extend(definitions.changes());
+        changes.extend(macros.changes());
+        // The ids a delete will drop from deployment state, for the read-back that
+        // verifies the rule is gone.
+        let before = verify::captured(&changes, workspace.root());
+        let order = send_order(&deployment, &found, &definitions, &macros);
+        bulk_guard(args, cx, &owned, &guarded)?;
+        // The Sysdig rules the run replaces, read before it sends anything and
+        // writes the bindings (#3509).
+        let mut replacing = super::deploy_replace::sent_replacements(
+            changes.iter().map(plan::Change::to_json).collect(),
+            workspace,
+            &owned.config,
+        );
+        // A definition's change is its own row (falco-1.0, "Plan, dry run, and
+        // `--json`"): the plan's keys, and what it is.
+        deploy_definitions::replace_rows(&mut replacing, &definitions, workspace);
+        deploy_macros::replace_rows(&mut replacing, &macros, workspace);
+        let tenant_count = tenant_count(&targets, &found);
+        let started = Instant::now();
+        header(cx, &runs, order.len(), tenant_count, &changes);
+        let compile_cx = owned.context(workspace.index());
+        let log_plan = LogPlan::new(&changes);
+        let mut log = DeployLog::new(&cx.lines, &log_plan);
+        log_unrouted(workspace, &unrouted, &mut log);
+        let sentinel_warned = std::sync::Mutex::new(std::collections::HashSet::new());
+        let mut sender = sender(
             args,
             cx,
             workspace,
-            owned: &owned,
-            runs: &runs,
-            before: &before,
+            &compile_cx,
+            &runs,
+            &sentinel_warned,
+            (&definitions, &macros, &folds),
+        );
+        let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
+        let mut results = log.results.clone();
+        // Every platform was sent to: each rule the run wrote is read back (an
+        // interrupted run reads nothing more).
+        let verification = (args.verify && !sender.interrupted()).then(|| {
+            let reads = verify::Verifying {
+                args,
+                cx,
+                workspace,
+                owned: &owned,
+                runs: &runs,
+                before: &before,
+            };
+            verify::run(&reads, &mut results)
+        });
+        let seconds = started.elapsed().as_secs_f64();
+        let mut summary = run_summary(&results, order.len(), tenant_count, seconds);
+        if let Some(verification) = &verification {
+            verify::summary(&mut summary, verification.counts);
+        }
+        let ran = Ran {
+            deployed,
+            plan: plan_payload,
+            strategies: names(&runs),
+            changes: Json::Array(replacing),
+            results: Json::Array(results.iter().map(RuleResult::to_json).collect()),
+            summary,
         };
-        verify::run(&reads, &mut results)
-    });
-    let seconds = started.elapsed().as_secs_f64();
-    let mut summary = run_summary(&results, order.len(), tenant_count, seconds);
-    if let Some(verification) = &verification {
-        verify::summary(&mut summary, verification.counts);
-    }
-    let ran = Ran {
-        deployed,
-        plan: plan_payload,
-        strategies: names(&runs),
-        changes: Json::Array(replacing),
-        results: Json::Array(results.iter().map(RuleResult::to_json).collect()),
-        summary,
+        let mut result = match failure {
+            Some((system, raised)) => stopped_by(
+                &system,
+                &raised,
+                ran,
+                &results,
+                &sender.failures,
+                &selection.refused,
+                seconds,
+            ),
+            None => ending(ran, &results, &sender, refused, &selection.refused, seconds),
+        };
+        if let Some(verification) = &verification {
+            verification.apply(&mut result, args.strict);
+        }
+        Ok(result)
     };
-    let mut result = match failure {
-        Some((system, raised)) => stopped_by(
-            &system,
-            &raised,
-            ran,
-            &results,
-            &sender.failures,
-            &selection.refused,
-            seconds,
-        ),
-        None => ending(ran, &results, &sender, refused, &selection.refused, seconds),
-    };
-    if let Some(verification) = &verification {
-        verification.apply(&mut result, args.strict);
+    match rest() {
+        Ok(result) => Ok(folds.fail_run(result)),
+        Err(result) => Err(Box::new(folds.fail_run(*result))),
     }
-    Ok(result)
 }
 
 // ---------------------------------------------------------------- sending

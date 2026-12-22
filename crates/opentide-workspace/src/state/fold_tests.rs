@@ -538,6 +538,15 @@ fn the_change_states_file_refuses_every_other_shape() {
             "`github.7` is \"completed\"",
         ),
         (r#"{"github": {"7": true}}"#, "`github.7` is true"),
+        // A key written twice is refused, not read as its last value.
+        (
+            r#"{"github": {"7": "open", "7": "merged"}}"#,
+            "the key `7` is written twice",
+        ),
+        (
+            r#"{"github": {"7": "open"}, "github": {"8": "merged"}}"#,
+            "the key `github` is written twice",
+        ),
     ] {
         let error = ChangeStates::parse(text).unwrap_err();
         assert!(error.contains(says), "{text}: {error}");

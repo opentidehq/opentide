@@ -1409,3 +1409,77 @@ fn a_record_that_cannot_be_folded_fails_the_run_but_not_the_other_rules() {
     assert_eq!(sent.result.status, Status::Failed);
     assert_eq!(sent.result.exit, ExitCode::Failure);
 }
+
+/// A RELEASE push whose commit changed no rule file deploys nothing, yet a
+/// record the fold could not fold still fails it: exit 1, the record named
+/// in `--json`'s `inflight_fold_failed`, rather than skipped with exit 0
+/// and the failure only in the log. No `--all`: the run reads the push's
+/// own diff.
+#[test]
+fn a_push_that_deploys_nothing_still_fails_on_a_record_it_could_not_fold() {
+    let ws = workspace("PRODUCTION", None);
+    let dir = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{UUID}.json")), "{ not json").unwrap();
+    let git = |args: &[&str]| {
+        let output = isolate::command(&mut std::process::Command::new("git"))
+            .args([
+                "-c",
+                "init.defaultBranch=main",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(ws.path())
+            .envs([
+                ("GIT_AUTHOR_NAME", "t"),
+                ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
+                ("GIT_COMMITTER_NAME", "t"),
+                ("GIT_COMMITTER_EMAIL", "t@opentide.invalid"),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "base"]);
+    std::fs::write(ws.path().join("README.md"), "Notes.\n").unwrap();
+    git(&["add", "README.md"]);
+    git(&["commit", "-q", "-m", "docs only"]);
+    let root = ws.path().display().to_string();
+    let env = env_of(&[
+        ("GITHUB_ACTIONS", "true"),
+        ("GITHUB_EVENT_NAME", "push"),
+        ("GITHUB_REF", "refs/heads/main"),
+        ("OPENTIDE_DEFAULT_BRANCH", "main"),
+        ("GITHUB_SHA", "HEAD"),
+        ("GITHUB_WORKSPACE", root.as_str()),
+    ]);
+    let (registry, seen) = fake(true, vec![]);
+    let args = Args {
+        all: false,
+        ..args_of("RELEASE")
+    };
+    let (sent, _, log) = deploy_with(ws.path(), args, &env, &registry);
+    assert_eq!(seen.calls.load(Ordering::SeqCst), 0);
+    assert!(log.contains("inflight_fold_failed"), "{log}");
+    assert_eq!(sent.result.status, Status::Failed);
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+    assert_eq!(
+        sent.result.failure.code.as_deref(),
+        Some("inflight_fold_failed")
+    );
+    let failed = sent
+        .result
+        .data
+        .get("inflight_fold_failed")
+        .and_then(|records| records.as_array())
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(failed.len(), 1, "{:?}", sent.result.data);
+    assert_eq!(
+        failed[0].get("object_uuid").and_then(|uuid| uuid.as_str()),
+        Some(UUID)
+    );
+}
