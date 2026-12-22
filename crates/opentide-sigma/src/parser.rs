@@ -1156,7 +1156,7 @@ mod tests {
         assert_eq!(repairs_of(RULE, short_lex, lexer::splice), 1);
         // The second replaced, after a first that tiled.
         assert_eq!(repairs_of(RULE, lexer::lex, short_splice), 1);
-        // Both.
+        // Both replaced: the first leaves nothing to split, so the second never runs.
         assert_eq!(repairs_of(RULE, short_lex, short_splice), 1);
         // Without a scalar to split there is no second lexing to count.
         assert_eq!(repairs_of("a: b\n", lexer::lex, short_splice), 0);
