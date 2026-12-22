@@ -2428,6 +2428,12 @@ impl Platform for Exabeam {
     fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
         Some(&self.backtest)
     }
+
+    /// A rule with no recorded id is looked up by the `opentide: <uuid>` line
+    /// of its description before a create (exabeam-1.0, Pull-request staging).
+    fn adopts_by_marker(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]
