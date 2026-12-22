@@ -406,7 +406,7 @@ fn body_for(item: &Json, tenant: &str) -> Json {
 /// deployment state records, for a platform that keeps one; the rule's
 /// UUID otherwise.
 pub(crate) fn remote_id(root: &Path, expected: &Expected) -> Option<String> {
-    if opentide_workspace::state::stores_ids(&expected.platform) {
+    let recorded = || {
         opentide_compile::plan::state_id(
             &OsFs,
             root,
@@ -414,9 +414,28 @@ pub(crate) fn remote_id(root: &Path, expected: &Expected) -> Option<String> {
             &expected.platform,
             &expected.tenant,
         )
-    } else {
-        Some(expected.uuid.clone())
+    };
+    let uuid = || Some(expected.uuid.clone());
+    if !opentide_workspace::state::stores_ids(&expected.platform) {
+        return uuid();
     }
+    // HarfangLab keeps a YARA file's id alone: a Sigma rule is addressed by
+    // its uuid. A deletion read back names no kind: the recorded id, else the
+    // uuid.
+    if expected.platform == opentide_compile::harfanglab::PLATFORM {
+        use opentide_compile::harfanglab::Kind;
+        return match opentide_connectors::harfanglab::expectation(&expected.body) {
+            Some((Kind::Sigma, _)) => uuid(),
+            Some((Kind::Yara, _)) => recorded(),
+            // A YARA deletion with no recorded id has no write at all (`[]`).
+            None => recorded().or_else(|| {
+                (expected.action == "delete" && expected.body == Json::Null)
+                    .then(uuid)
+                    .flatten()
+            }),
+        };
+    }
+    recorded()
 }
 
 /// Runs `opentide drift` with the built-in platforms.

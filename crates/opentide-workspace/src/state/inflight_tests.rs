@@ -465,12 +465,11 @@ fn displaced_and_duplicates_render_when_they_hold_something() {
 
 #[test]
 fn displaced_takes_only_the_platforms_that_keep_an_id_and_duplicates_every_one() {
-    const DERIVED: [&str; 6] = [
+    const DERIVED: [&str; 5] = [
         "splunk",
         "sentinel",
         "elastic",
         "microsoft_defender",
-        "harfanglab",
         "carbon_black_cloud",
     ];
     for platform in DERIVED {
@@ -508,6 +507,7 @@ fn displaced_takes_only_the_platforms_that_keep_an_id_and_duplicates_every_one()
         for platform in [
             "sentinel_one",
             "crowdstrike",
+            "harfanglab",
             "bitdefender",
             "graylog",
             "exabeam",

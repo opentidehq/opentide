@@ -713,8 +713,11 @@ fn platform_state(
     // A platform that addresses its rules without a vendor id has no state to
     // read: a deploy leaves no trace here, and `deployed` only says the rule's
     // block names tenants.
-    if opentide_schema::platforms::external_id_kind(name)
-        == opentide_schema::platforms::ExternalId::None
+    // A HarfangLab Sigma rule is addressed by its uuid; a YARA file is not.
+    let sigma = name == "harfanglab" && block.is_some_and(|block| block.get("sigma").is_some());
+    if sigma
+        || opentide_schema::platforms::external_id_kind(name)
+            == opentide_schema::platforms::ExternalId::None
     {
         state.insert("note".to_owned(), Json::Str(format!(
             "opentide records no deployment state for {name}: it addresses its rules without a vendor id, \
