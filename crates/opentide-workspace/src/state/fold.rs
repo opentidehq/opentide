@@ -254,6 +254,14 @@ fn write(
     Ok(())
 }
 
+/// The id the record's Sysdig binding on *tenant* replaces, if any.
+fn replaces<'r>(record: &'r DeploymentRecord, platform: &str, tenant: &str) -> Option<&'r str> {
+    if platform != sysdig::PLATFORM {
+        return None;
+    }
+    record.sysdig.get(tenant)?.get("replaces")?.as_str()
+}
+
 /// Step 2 for one binding a merged change holds, on a `RELEASE` tenant.
 fn into_shard(
     record: &mut DeploymentRecord,
@@ -272,6 +280,14 @@ fn into_shard(
                 Outcome::Moved
             }
             Some(former) if former == id => Outcome::Confirmed,
+            // A Sysdig replacement of the very rule the shard binds is
+            // production's to finish (sysdig 1.21): the shard takes the
+            // binding with its `replaces`, and the former rule is not
+            // displaced, so the staging cleanup never deletes it as well.
+            Some(former) if confirmed && replaces(record, platform, tenant) == Some(&former) => {
+                write(record, shard, platform, tenant, &id)?;
+                Outcome::Moved
+            }
             Some(former) if confirmed => {
                 let former = shard
                     .binding_json(platform, tenant, &former)
@@ -284,11 +300,18 @@ fn into_shard(
                 Outcome::Displaced(former)
             }
             Some(_) => {
-                let own = record
+                let mut own = record
                     .binding_json(platform, tenant, &id)
                     .map_err(|error| {
                         binding_error(&record.path, platform, tenant, &error.to_string())
                     })?;
+                // A duplicate is only deleted: a replacement it was making is
+                // not the cleanup's to finish (deployment-state 1.25).
+                if let Value::Object(object) = &mut own {
+                    for key in ["replaces", "replaces_name", "replaces_tuning"] {
+                        object.remove(key);
+                    }
+                }
                 let list = with_binding(&record.duplicates, platform, tenant, own.clone());
                 record.set_duplicates(platform, tenant, list)?;
                 Outcome::Duplicate(own)

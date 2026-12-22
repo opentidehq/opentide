@@ -594,7 +594,8 @@ A pull or merge request run writes the ids it creates to `.opentide/inflight/dep
 | merged, and the shard has no binding | moves the id into the shard (`inflight_folded`) |
 | merged, and the shard binds the same id | drops it from the record |
 | merged according to `--change-states`, and the shard binds another id | the record's id goes into the shard, and the shard's moves under the record's `displaced` (`inflight_displaced`, a warning): the staging cleanup deletes it |
-| merged by the version fallback only, and the shard binds another id | the shard is kept, and the record's id moves under `duplicates` (`inflight_duplicate`, a warning) |
+| merged according to `--change-states`, a Sysdig rule whose `replaces` is the shard's id | the record's binding goes into the shard with its `replaces`, and nothing is displaced: production's next run finishes the replacement, retiring the shard's former rule (`inflight_folded`) |
+| merged by the version fallback only, and the shard binds another id | the shard is kept, and the record's id moves under `duplicates` (`inflight_duplicate`, a warning); a Sysdig entry there loses its `replaces`, `replaces_name` and `replaces_tuning`, since the staging cleanup only deletes it |
 | open, closed, or not known | stays in the record |
 
 A binding of a tenant that does not accept `RELEASE` stays in the record. A record left holding nothing is deleted.
