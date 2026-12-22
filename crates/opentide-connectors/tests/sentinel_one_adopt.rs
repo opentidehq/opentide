@@ -529,6 +529,33 @@ fn a_run_lists_each_tenant_once_for_its_adoptions() {
     );
 }
 
+#[test]
+fn rules_deployed_at_once_on_one_tenant_share_one_listing() {
+    let run = Run::new();
+    run.console.hold(HELD, UUID);
+    let first = adoption(Operation::Create);
+    let second = adopting(OTHER_UUID, Operation::Create);
+    // Both lookups start before either listing ends: the second waits on the
+    // first's listing rather than making its own.
+    let (first, second) = with_tenant(&run.api, "s1", |cx| {
+        block_on(async {
+            tokio::join!(
+                run.platform.deploy(cx, &first),
+                run.platform.deploy(cx, &second)
+            )
+        })
+        .unwrap()
+    });
+    assert_eq!(first.unwrap().remote_id.as_deref(), Some(HELD));
+    assert_eq!(second.unwrap().remote_id.as_deref(), Some(CREATED));
+    let calls = calls(&run);
+    assert_eq!(
+        calls.iter().filter(|call| *call == "LIST").count(),
+        1,
+        "{calls:?}"
+    );
+}
+
 // --- a recorded rule the console lost (row 3b) -----------------------------------------------
 
 /// The failure of a rule listed with the marker that the console then
