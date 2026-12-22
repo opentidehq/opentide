@@ -13,7 +13,11 @@
 # - `[[field_sets]]`: a family of fields shared by many categories (#4198). `prefixes` accepts every
 #   field whose name starts with one of them, until the members are listed as `[[set_fields]]`;
 #   `categories` names the (product, category) pairs it is attached to, as "product/category", or
-#   "*" for every category that lists its fields. Run the generator after editing.
+#   "*" for every category that lists its fields.
+# - `[[modifiers]]`: a modifier HarfangLab's engine accepts that coretide does not list, with what
+#   it does; one the Sigma specification lacks is HarfangLab's own (#4201).
+#
+# Run the generator after editing.
 
 # --- #4197: event categories HarfangLab 6.3 documents ----------------------------------------
 # Still missing: the 11 ETW Threat Intelligence call categories (their names need the 6.3 docs).
@@ -100,6 +104,13 @@ product = "linux"
 category = "process_creation"
 name = "Stdout"
 summary = "Documented by HarfangLab 6.3; its description is not transcribed yet."
+
+# --- #4201: modifiers -------------------------------------------------------------------------
+# HarfangLab's stock rules compare agent versions with it (`AgentVersion|gte|version`).
+
+[[modifiers]]
+name = "version"
+summary = "Compare the values as version numbers (with lt, lte, gt or gte)"
 
 # --- #4198: field families valid on most events ------------------------------------------------
 # Attached to every category that lists its fields until the 6.3 docs say which; their members

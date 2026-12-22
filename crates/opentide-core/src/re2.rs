@@ -694,27 +694,6 @@ fn find_posix_end(chars: &[char], from: usize) -> Option<usize> {
     None
 }
 
-/// Whether every character of `chars[from..to]` is an ASCII lower-case letter.
-#[verus_spec(
-    requires
-        to <= chars@.len(),
-)]
-fn all_lower(chars: &[char], from: usize, to: usize) -> bool {
-    let mut k = from;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            to <= chars@.len(),
-        decreases to - k,
-    ))]
-    while k < to {
-        if !chars[k].is_ascii_lowercase() {
-            return false;
-        }
-        k += 1;
-    }
-    true
-}
-
 /// Whether `chars[from..to]` is a name RE2 takes for a group: ASCII letters, digits and `_`,
 /// at least one.
 #[verus_spec(
@@ -812,8 +791,8 @@ fn bad_flag(chars: &[char], from: usize, to: usize) -> Option<char> {
 )]
 fn digits(chars: &[char], from: usize) -> (usize, Option<u32>) {
     let mut at = from;
+    // Saturating: a value past `u32::MAX` stays at it, every digit after too.
     let mut value: u32 = 0;
-    let mut over = false;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             from <= at <= chars@.len(),
@@ -821,19 +800,11 @@ fn digits(chars: &[char], from: usize) -> (usize, Option<u32>) {
     ))]
     while at < chars.len() && chars[at].is_ascii_digit() {
         let d = chars[at] as u32 - '0' as u32;
-        if !over {
-            if value > 429_496_729 || (value == 429_496_729 && d > 5) {
-                over = true;
-            } else {
-                value = value * 10 + d;
-            }
-        }
+        value = value.saturating_mul(10).saturating_add(d);
         at += 1;
     }
     if at == from {
         (at, None)
-    } else if over {
-        (at, Some(u32::MAX))
     } else {
         (at, Some(value))
     }
@@ -1197,7 +1168,7 @@ fn class_item(
         };
         if let Some(end) = found {
             let from = if chars[i + 2] == '^' { i + 3 } else { i + 2 };
-            if d.refuse && all_lower(chars, from, end) && !is_posix_class(chars, from, end) {
+            if d.refuse && !is_posix_class(chars, from, end) {
                 return Err(Refusal::PosixClass(from, end));
             }
             push_chars(out, chars, i, end + 2);
@@ -2283,6 +2254,27 @@ mod tests {
             }
             assert_eq!(checked("[[:foo:]]", d), Err(Refusal::PosixClass(3, 6)));
             assert_eq!(checked("[[:^foo:]]", d), Err(Refusal::PosixClass(4, 7)));
+            // RE2 refuses every name it lacks, whatever its letters (#4285).
+            for (pattern, from, to) in [
+                ("[[:FOO:]]", 3, 6),
+                ("[[:Alpha:]]", 3, 8),
+                ("[[:a1:]]", 3, 5),
+                ("[[::]]", 3, 3),
+                ("[[:a b:]]", 3, 6),
+                ("[[:^:]]", 4, 4),
+                ("x[[:Foo:]]y", 4, 7),
+                ("[[:\u{e9}:]]", 3, 4),
+                ("[[:a]x:]]", 3, 6),
+            ] {
+                assert_eq!(
+                    checked(pattern, d),
+                    Err(Refusal::PosixClass(from, to)),
+                    "{pattern}"
+                );
+            }
+            for pattern in ["[[:foo]", "[a[:digit:]b]", "[[:word:]]", "[[:^ascii:]]"] {
+                assert!(checked(pattern, d).is_ok(), "{pattern}");
+            }
         }
         assert_eq!(checked("[]a]", Dialect::EXABEAM).as_deref(), Ok(r"[\]a]"));
         assert_eq!(checked("[^]a]", Dialect::EXABEAM).as_deref(), Ok(r"[^\]a]"));
@@ -2292,6 +2284,7 @@ mod tests {
         );
         assert_eq!(strict("[[:^alpha:]]").as_deref(), Ok("[[:^alpha:]]"));
         assert_eq!(strict("[[:^foo:]]"), Err(Fault::BadClassName(3, 7)));
+        assert_eq!(strict("[[:FOO:]]"), Err(Fault::BadClassName(3, 6)));
     }
 
     /// A repetition operator after another is refused, `?` among them; `(` and `)` count the
@@ -2308,6 +2301,11 @@ mod tests {
             nested.push_str(&")".repeat(1000));
             assert!(checked(&nested, d).is_ok());
             assert_eq!(checked(&"(".repeat(1001), d), Err(Refusal::TooDeep));
+            // A group with flags (`(?i:`) is a group too; flags alone (`(?i)`) are not.
+            assert_eq!(checked(&"(?:".repeat(1001), d), Err(Refusal::TooDeep));
+            assert_eq!(checked(&"(?i:".repeat(1001), d), Err(Refusal::TooDeep));
+            let flags = "(?i)".repeat(1001);
+            assert_eq!(checked(&flags, d).as_deref(), Ok(flags.as_str()));
         }
     }
 
@@ -2322,6 +2320,8 @@ mod tests {
         assert_eq!(checked("a**", d), Err(Refusal::BadRepetition('*')));
         assert_eq!(checked("[a]**", d), Err(Refusal::BadRepetition('*')));
         assert_eq!(checked("[a]b*", d).as_deref(), Ok("[a]b*"));
+        // After a `]` the reader is out of the class: a count is a count again.
+        assert_eq!(checked("[a]{2}{3}", d), Err(Refusal::BadRepetition('{')));
     }
 
     /// The strict reader's flags: `i`, `m`, `s` and `U` on and off, set aside until the next
@@ -2336,6 +2336,18 @@ mod tests {
         assert_eq!(strict("(?!a)"), Err(Fault::LookAround(2, 4)));
         assert_eq!(strict("(?<=a)b"), Err(Fault::LookAround(2, 4)));
         assert_eq!(strict("(?<!a)b"), Err(Fault::LookAround(2, 4)));
+    }
+
+    /// `\p` names a property, `\P` and `^` negate it (twice is not negated), braced or not.
+    #[test]
+    fn strict_properties_and_their_negations() {
+        assert_eq!(strict(r"\p{L}").as_deref(), Ok(r"\p{L}"));
+        assert_eq!(strict(r"\P{L}").as_deref(), Ok(r"\P{L}"));
+        assert_eq!(strict(r"\pL").as_deref(), Ok(r"\p{L}"));
+        assert_eq!(strict(r"\PL").as_deref(), Ok(r"\P{L}"));
+        assert_eq!(strict(r"\p{^L}").as_deref(), Ok(r"\P{L}"));
+        assert_eq!(strict(r"\P{^L}").as_deref(), Ok(r"\p{L}"));
+        assert_eq!(strict(r"\p{^Greek}").as_deref(), Ok(r"\P{Greek}"));
     }
 
     /// `nested_counts` reports products only: a lone count over the bound and a descending
