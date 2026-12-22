@@ -205,7 +205,7 @@ impl Document {
     }
 }
 
-pub use offsets::{CharOffsets, scalar_end};
+pub use offsets::{CharOffsets, scalar_end, value_start};
 
 /// Byte offsets the parser's marks turn into, proved with Verus (#2612).
 mod offsets;
@@ -927,6 +927,41 @@ mod tests {
         for text in ["!!str\n  'b': 1", "!!str\r\n  'b': 1", "!!str\r  'b': 1"] {
             assert_eq!(scalar_end(text, 0, 5), 5, "{text:?}");
         }
+    }
+
+    /// A value starts past its properties, on their line or a later one, and past the comments
+    /// between them (#4302).
+    #[test]
+    fn a_value_starts_past_its_tag_and_anchor() {
+        for (text, value) in [
+            ("'a'", "'a'"),
+            ("plain", "plain"),
+            ("#a", "#a"),
+            ("!!str 'a'", "'a'"),
+            ("&x\t !!str a", "a"),
+            ("!!str\n  'a'", "'a'"),
+            ("!!str\r\n  'a'", "'a'"),
+            ("&x\r!!str\r'a'", "'a'"),
+            ("!!str # why\n  'a'", "'a'"),
+            ("&x # one\n  # !two\r\n !!str # &three\r  \"a\"", "\"a\""),
+            ("!a#b 'c'", "'c'"),
+            ("!!str '#a'", "'#a'"),
+            ("!é \t'😀'", "'😀'"),
+            ("&x", ""),
+        ] {
+            let at = value_start(text, 0, text.len());
+            assert_eq!(text.get(at..).unwrap(), value, "{text:?}");
+            // And its end is the closing quote, whatever follows.
+            if value.starts_with(['\'', '"']) {
+                let more = format!("{text} # c");
+                assert_eq!(scalar_end(&more, 0, more.len()), text.len(), "{text:?}");
+            }
+        }
+        // Never past the node's end, nor the text's.
+        assert_eq!(value_start("!!str\n'b': 1", 0, 5), 5);
+        assert_eq!(value_start("!!str  'b'", 0, 6), 6);
+        assert_eq!(value_start("!a", 0, 9), 2);
+        assert_eq!(value_start("!a", 9, 3), 9);
     }
 
     #[test]

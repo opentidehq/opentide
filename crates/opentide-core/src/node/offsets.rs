@@ -4,13 +4,66 @@ use vstd::std_specs::iter::IteratorSpec;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::encode_utf8;
 
+/// Where the value of the scalar written at `start..end` in `source` begins: past its tag and its
+/// anchor (`!!str 'x'`, `&a "x"`, either order), the blanks, the line breaks and the comments that
+/// follow each. Never past `end`, the parser's end mark, so what follows a node that is only its
+/// properties (`a: !!str` over `'b': 1`) is not its value. Without a property, `start`.
+///
+/// Proved (#4302): the result is `start`, or after it and no further than `end` and the text.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        r == start || (start < r <= end && r <= opentide_spec::utf8_len(source@)),
+)]
+pub fn value_start(source: &str, start: usize, end: usize) -> usize {
+    proof_decl! { let ghost t = source@; }
+    let bytes = source.as_bytes();
+    proof! {
+        opentide_spec::lemma_encode_utf8_len(t);
+    }
+    let stop = std::cmp::min(end, bytes.len());
+    let mut at = start;
+    // The node's properties, each followed by blanks, line breaks and comments.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            stop <= bytes@.len(),
+            at == start || start < at <= stop,
+        decreases stop - at,
+    ))]
+    while at < stop && (bytes[at] == b'!' || bytes[at] == b'&') {
+        proof_decl! { let ghost from = at; }
+        at += 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                stop <= bytes@.len(),
+                start <= from < at <= stop,
+            decreases stop - at,
+        ))]
+        while at < stop && !matches!(bytes[at], b' ' | b'\t' | b'\r' | b'\n') {
+            at += 1;
+        }
+        // A `#` here follows a blank: a comment, to the end of its line.
+        let mut comment = false;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                stop <= bytes@.len(),
+                start <= from < at <= stop,
+            decreases stop - at,
+        ))]
+        while at < stop && (comment || matches!(bytes[at], b' ' | b'\t' | b'\r' | b'\n' | b'#')) {
+            comment = (comment || bytes[at] == b'#') && bytes[at] != b'\r' && bytes[at] != b'\n';
+            at += 1;
+        }
+    }
+    at
+}
+
 /// The end, in bytes, of the scalar written at `start..end` in `source`
 /// (`end` the parser's end mark): for a quoted scalar, just after its
 /// closing quote. The parser's end mark for a quoted scalar runs on over the
 /// blanks and a comment after it on the line, so a span taken from it would
-/// rewrite the comment too. `start` may sit on the scalar's tag or anchor
-/// (`!!str 'x'`, `&a "x"`), which are skipped. A plain or block scalar keeps
-/// `end`.
+/// rewrite the comment too. `start` may sit on the scalar's tag or anchor,
+/// which are skipped ([`value_start`]). A plain or block scalar keeps `end`.
 ///
 /// Proved (#2612): the result is `end`, or a char boundary after `start`
 /// just after a quote. Every byte it compares is ASCII, so it reads the
@@ -29,44 +82,8 @@ pub fn scalar_end(source: &str, start: usize, end: usize) -> usize {
     proof! {
         opentide_spec::lemma_encode_utf8_len(t);
     }
-    let mut at = start;
-    // The node's properties (a tag, an anchor, either order), each followed
-    // by blanks.
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            n == bytes@.len(),
-            start <= at,
-        decreases n - at,
-    ))]
-    while at < n && (bytes[at] == b'!' || bytes[at] == b'&') {
-        proof_decl! { let ghost from = at; }
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                n == bytes@.len(),
-                from <= at <= n,
-                from < n,
-                !ends_property(bytes@[from as int]),
-            decreases n - at,
-        ))]
-        while at < n
-            && !(bytes[at] == b' '
-                || bytes[at] == b'\t'
-                || bytes[at] == b'\r'
-                || bytes[at] == b'\n')
-        {
-            at += 1;
-        }
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                n == bytes@.len(),
-                from < at <= n,
-            decreases n - at,
-        ))]
-        while at < n && (bytes[at] == b' ' || bytes[at] == b'\t') {
-            at += 1;
-        }
-    }
-    if at >= n {
+    let at = value_start(source, start, end);
+    if at >= end || at >= n {
         return end;
     }
     let quote = bytes[at];
@@ -226,11 +243,6 @@ verus! {
 /// Whether byte `b` is a quote that opens a YAML flow scalar.
 pub open spec fn is_quote_byte(b: u8) -> bool {
     b == 34 || b == 39
-}
-
-/// Whether byte `b` ends a node property (a tag or an anchor).
-pub open spec fn ends_property(b: u8) -> bool {
-    b == 32 || b == 9 || b == 13 || b == 10
 }
 
 impl CharOffsets {
