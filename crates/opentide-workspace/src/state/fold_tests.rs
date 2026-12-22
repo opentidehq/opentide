@@ -482,3 +482,64 @@ fn another_rules_shard_and_an_invalid_record_are_refused() {
         "deployment_state_shape"
     );
 }
+
+/// `--change-states` names each change by forge and number; a change it
+/// does not name, or names on another forge, is unknown.
+#[test]
+fn the_change_states_file_answers_each_named_change_and_no_other() {
+    let states = ChangeStates::parse(
+        r#"{"github": {"41": "merged", "7": "closed", "8": "open"}, "gitlab": {"41": "open"}}"#,
+    )
+    .unwrap();
+    let on = |forge, number| Change {
+        forge,
+        ..change(number, 1)
+    };
+    assert_eq!(
+        states.ask(&on(Forge::GitHub, 41)),
+        Merged::MergedIntoDefault
+    );
+    assert_eq!(states.ask(&on(Forge::GitHub, 7)), Merged::Closed);
+    assert_eq!(states.ask(&on(Forge::GitHub, 8)), Merged::Open);
+    assert_eq!(states.ask(&on(Forge::GitLab, 41)), Merged::Open);
+    assert_eq!(states.ask(&on(Forge::GitHub, 9)), Merged::Unknown);
+    assert_eq!(states.ask(&on(Forge::Azure, 41)), Merged::Unknown);
+    assert_eq!(ChangeStates::parse("{}").unwrap(), ChangeStates::default());
+}
+
+/// Anything but the documented shape fails, naming what is wrong.
+#[test]
+fn the_change_states_file_refuses_every_other_shape() {
+    for (text, says) in [
+        ("not json", "it is not JSON"),
+        ("[]", "not a JSON object of forges"),
+        (r#"{"bitbucket": {}}"#, "`bitbucket` is not a forge"),
+        (r#"{"GitHub": {}}"#, "`GitHub` is not a forge"),
+        (r#"{"github": []}"#, "`github` is not an object"),
+        (
+            r#"{"github": {"0": "open"}}"#,
+            "`github.0` is not a change number",
+        ),
+        (
+            r#"{"github": {"07": "open"}}"#,
+            "`github.07` is not a change number",
+        ),
+        (
+            r#"{"github": {"+7": "open"}}"#,
+            "`github.+7` is not a change number",
+        ),
+        (
+            r#"{"github": {"x": "open"}}"#,
+            "`github.x` is not a change number",
+        ),
+        (r#"{"github": {"7": "MERGED"}}"#, "`github.7` is \"MERGED\""),
+        (
+            r#"{"github": {"7": "completed"}}"#,
+            "`github.7` is \"completed\"",
+        ),
+        (r#"{"github": {"7": true}}"#, "`github.7` is true"),
+    ] {
+        let error = ChangeStates::parse(text).unwrap_err();
+        assert!(error.contains(says), "{text}: {error}");
+    }
+}

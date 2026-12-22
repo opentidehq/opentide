@@ -172,6 +172,9 @@ pub struct Args {
     pub skip_unconfigured: bool,
     /// `--persist-state-externally`.
     pub persist_state_externally: bool,
+    /// `--change-states`: the file of what the forge says of each change,
+    /// which the fold reads ([`opentide_workspace::state::fold::ChangeStates`]).
+    pub change_states: Option<String>,
     /// `--prune`: retire the rules whose file is gone (#1713).
     pub prune: bool,
     /// `--retire-definitions`: delete the Falco bases that left
@@ -725,13 +728,15 @@ fn deploy(
     retirable: &mut Option<Json>,
 ) -> Result<CommandResult, Box<CommandResult>> {
     let (owned, runs) = strategies(args, cx, workspace)?;
+    let states = fold::change_states(args.change_states.as_deref(), cx.cwd)
+        .map_err(|message| Box::new(refusal("change_states_invalid".to_owned(), &message, None)))?;
     // A RELEASE run on a push folds every inflight id record into the shards
     // before it plans (deployment-state 1.23, "On merge (fold)").
-    if fold::folds(cx.env, &runs) {
-        plan_warnings.extend(fold::fold_records(workspace, &owned.config, &|_| {
-            opentide_workspace::state::fold::Merged::Unknown
-        }));
-    }
+    let folds = if fold::folds(cx.env, &runs) {
+        fold::fold_records(workspace, &owned.config, &|change| states.ask(change))
+    } else {
+        fold::Folds::default()
+    };
     let mut reads = scope(args, cx, workspace, plan_warnings)?;
     promotion_warnings(args, cx, &owned, &runs, plan_warnings);
     let reopened = promote(args, cx, workspace, &owned, &runs, &mut reads, promoted)?;
@@ -829,8 +834,11 @@ fn deploy(
         &compile_cx,
         &runs,
         &sentinel_warned,
-        (&definitions, &macros),
+        (&definitions, &macros, &folds),
     );
+    // A record the fold could not fold fails the run even when its rule is
+    // not among those it deploys.
+    sender.failed |= folds.any();
     let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
     let mut results = log.results.clone();
     // Every platform was sent to: each rule the run wrote is read back (an
@@ -929,6 +937,8 @@ struct Sender<'s, 'c> {
     /// The process's network runtime, or why it could not start: a run
     /// whose runtime does not start fails each tenant with that reason.
     runtime: Result<&'static tokio::runtime::Runtime, opentide_connectors::runtime::RuntimeError>,
+    /// The inflight id records the fold could not fold: their rules fail.
+    folds: &'s fold::Folds,
 }
 
 /// A tenant's connection.
@@ -1002,6 +1012,7 @@ impl Sender<'_, '_> {
             definitions: self.definitions,
             macros: self.macros,
             runtime: self.runtime.clone(),
+            folds: self.folds,
         }
     }
 
@@ -1661,6 +1672,9 @@ impl<'c> Sender<'_, 'c> {
         release_tenant: bool,
         strategy: StatusStrategy,
     ) -> Result<Planned, StateError> {
+        if let Some(refusal) = self.folds.refusal(uuid) {
+            return Err(refusal);
+        }
         let planning = self.with_planning(|planning| {
             planning.plan(&OsFs, uuid, platform, tenant, release_tenant, strategy)
         })?;

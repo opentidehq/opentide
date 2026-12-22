@@ -323,6 +323,78 @@ pub fn fold(
     Ok(folded)
 }
 
+/// What `--change-states` says of each change: the file the generated CI
+/// job writes from the forge (`deploy`, `deploy retire-staging`). One
+/// object per forge (`github`, `gitlab`, `azure`), each mapping a change's
+/// number to `merged` (merged into the default branch), `open` or `closed`:
+///
+/// ```json
+/// {"github": {"41": "merged", "7": "closed"}, "gitlab": {"12": "open"}}
+/// ```
+///
+/// A change the file does not name is [`Merged::Unknown`]: the version
+/// fallback decides, and it never displaces.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChangeStates(std::collections::BTreeMap<(Forge, u64), Merged>);
+
+impl ChangeStates {
+    /// Reads the file's *text*. Anything but the shape above is refused,
+    /// with what is wrong and where: text that is not a JSON object, a forge
+    /// opentide does not know, a number that is not a whole number from 1
+    /// written in plain digits, or a state other than the three.
+    ///
+    /// # Errors
+    ///
+    /// The refusal, worded for the run's error.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let value: Value =
+            serde_json::from_str(text).map_err(|error| format!("it is not JSON ({error})"))?;
+        let Value::Object(forges) = value else {
+            return Err("it is not a JSON object of forges".to_owned());
+        };
+        let mut states = std::collections::BTreeMap::new();
+        for (name, changes) in forges {
+            let forge = Forge::parse(&name).ok_or_else(|| {
+                format!("`{name}` is not a forge (expected `github`, `gitlab` or `azure`)")
+            })?;
+            let Value::Object(changes) = changes else {
+                return Err(format!("`{name}` is not an object of change numbers"));
+            };
+            for (number, state) in changes {
+                let parsed = number
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|parsed| *parsed >= 1 && parsed.to_string() == number)
+                    .ok_or_else(|| {
+                        format!("`{name}.{number}` is not a change number (a whole number from 1)")
+                    })?;
+                let merged = match state.as_str() {
+                    Some("merged") => Merged::MergedIntoDefault,
+                    Some("open") => Merged::Open,
+                    Some("closed") => Merged::Closed,
+                    _ => {
+                        return Err(format!(
+                            "`{name}.{number}` is {state}, not `merged`, `open` or `closed`"
+                        ));
+                    }
+                };
+                states.insert((forge, parsed), merged);
+            }
+        }
+        Ok(Self(states))
+    }
+
+    /// What the file says of *change*: [`Merged::Unknown`] when it does not
+    /// name it.
+    #[must_use]
+    pub fn ask(&self, change: &Change) -> Merged {
+        self.0
+            .get(&(change.forge, change.number))
+            .copied()
+            .unwrap_or(Merged::Unknown)
+    }
+}
+
 #[cfg(test)]
 #[path = "fold_tests.rs"]
 mod tests;

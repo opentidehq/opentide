@@ -1522,6 +1522,12 @@ pub struct DeployArgs {
     )]
     pub persist_state_externally: bool,
     #[arg(
+        long = "change-states",
+        value_name = "FILE",
+        help = "A JSON file of what the forge says of each pull or merge request, {\"github\": {\"41\": \"merged\"}}: merged (into the default branch), open or closed. A RELEASE run on a push reads it to fold the inflight id records; the generated CI writes it. Without it, a change counts as merged only when the rule's version says so, and never displaces"
+    )]
+    pub change_states: Option<String>,
+    #[arg(
         long = "allow-bulk",
         help = "Deploy even when a tenant would have more rules changed than max_changed_rules allows ([deployment] in deployment.toml, 50 by default). Also set by OPENTIDE_ALLOW_BULK=1. --all is exempt, but not its --prune retirements"
     )]

@@ -295,6 +295,22 @@ impl std::io::Write for Buffer {
 
 /// `deploy --platform sentinel_one --strategy <strategy> --all` in `ws`.
 fn deploy(ws: &Path, strategy: &str, env: &Env, registry: &Registry) -> (Sent, String, String) {
+    deploy_with(ws, args_of(strategy), env, registry)
+}
+
+/// `deploy --platform sentinel_one --strategy <strategy> --all`'s options.
+fn args_of(strategy: &str) -> Args {
+    Args {
+        strategies: vec![strategy.into()],
+        all: true,
+        platform: Some("sentinel_one".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    }
+}
+
+/// [`deploy`] with *args*: its result, what it printed and its log lines.
+fn deploy_with(ws: &Path, args: Args, env: &Env, registry: &Registry) -> (Sent, String, String) {
     let captured = Buffer::default();
     let layer = LogLayer::new(
         Config {
@@ -307,20 +323,13 @@ fn deploy(ws: &Path, strategy: &str, env: &Env, registry: &Registry) -> (Sent, S
         || "12:00:00".to_owned(),
     );
     let (sent, stderr) = tracing::subscriber::with_default(subscriber(layer), || {
-        deploy_in(ws, strategy, env, registry)
+        deploy_in(ws, &args, env, registry)
     });
     let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
     (sent, stderr, log)
 }
 
-fn deploy_in(ws: &Path, strategy: &str, env: &Env, registry: &Registry) -> (Sent, String) {
-    let args = Args {
-        strategies: vec![strategy.into()],
-        all: true,
-        platform: Some("sentinel_one".to_owned()),
-        keep_deprecated: Some(true),
-        ..Args::default()
-    };
+fn deploy_in(ws: &Path, args: &Args, env: &Env, registry: &Registry) -> (Sent, String) {
     let buffer = Buffer::default();
     let lines = Lines {
         sink: Arc::new(Mutex::new(buffer.clone())),
@@ -335,7 +344,7 @@ fn deploy_in(ws: &Path, strategy: &str, env: &Env, registry: &Registry) -> (Sent
         live: None,
     };
     let sent = run(
-        &args,
+        args,
         &Context {
             repo: Some(ws.to_str().unwrap()),
             env,
@@ -1260,4 +1269,143 @@ fn only_a_release_push_folds() {
         deploy(ws.path(), strategy, &env_of(env), &registry);
         assert_eq!(std::fs::read_to_string(&record).unwrap(), before, "{place}");
     }
+}
+
+/// The forge's answer, through `--change-states`, is what displaces: a
+/// binding whose change merged replaces the shard's, which goes under
+/// `displaced` for the staging cleanup, and the run updates the rule by the
+/// staging id.
+#[test]
+fn a_change_the_forge_says_merged_displaces_the_shards_binding() {
+    let ws = workspace("PRODUCTION", Some(RECORDED));
+    let record = write_record(ws.path(), FOUND, 1);
+    let states = ws.path().join("states.json");
+    std::fs::write(&states, r#"{"github": {"41": "merged"}}"#).unwrap();
+    let (registry, seen) = fake(true, vec![]);
+    let args = Args {
+        change_states: Some(states.to_str().unwrap().to_owned()),
+        ..args_of("RELEASE")
+    };
+    let (sent, _, log) = deploy_with(ws.path(), args, &env_of(PUSH), &registry);
+    assert!(shard(ws.path()).contains(FOUND), "{}", shard(ws.path()));
+    assert!(!shard(ws.path()).contains(RECORDED));
+    let left: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    assert_eq!(
+        left["displaced"]["sentinel_one"]["lab"],
+        serde_json::json!([RECORDED])
+    );
+    assert!(log.contains("inflight_displaced"), "{log}");
+    assert_eq!(
+        applied(&seen),
+        [(
+            Target::Existing(FOUND.into()),
+            (FOUND.to_owned(), Operation::Update, false)
+        )]
+    );
+    assert_eq!(text(row(&sent), "status"), Some("deployed"));
+}
+
+/// A change the file says is open or closed is not merged, whatever the
+/// version says: its binding stays in the record and the shard is kept.
+#[test]
+fn a_change_the_forge_says_is_not_merged_never_folds() {
+    for state in ["open", "closed"] {
+        let ws = workspace("PRODUCTION", None);
+        let record = write_record(ws.path(), FOUND, 1);
+        let states = ws.path().join("states.json");
+        std::fs::write(&states, format!(r#"{{"github": {{"41": "{state}"}}}}"#)).unwrap();
+        let (registry, _) = fake(true, vec![ids(&[])]);
+        let args = Args {
+            change_states: Some(states.to_str().unwrap().to_owned()),
+            ..args_of("RELEASE")
+        };
+        deploy_with(ws.path(), args, &env_of(PUSH), &registry);
+        assert!(!shard(ws.path()).contains(FOUND), "{state}");
+        let left = std::fs::read_to_string(&record).unwrap();
+        assert!(left.contains(FOUND), "{state}: {left}");
+    }
+}
+
+/// A `--change-states` file that cannot be read, or is not of the shape,
+/// fails the run before anything is folded or sent.
+#[test]
+fn a_change_states_file_that_cannot_be_used_fails_the_run() {
+    for (text, says) in [
+        (None, "could not be read"),
+        (Some(r#"{"bitbucket": {}}"#), "`bitbucket` is not a forge"),
+        (
+            Some(r#"{"github": {"41": "completed"}}"#),
+            "`github.41` is \"completed\"",
+        ),
+    ] {
+        let ws = workspace("PRODUCTION", None);
+        let record = write_record(ws.path(), FOUND, 1);
+        let states = ws.path().join("states.json");
+        if let Some(text) = text {
+            std::fs::write(&states, text).unwrap();
+        }
+        let (registry, seen) = fake(true, vec![]);
+        let args = Args {
+            change_states: Some(states.to_str().unwrap().to_owned()),
+            ..args_of("RELEASE")
+        };
+        let (sent, _, _) = deploy_with(ws.path(), args, &env_of(PUSH), &registry);
+        assert_eq!(sent.result.status, Status::Failed);
+        assert_eq!(sent.result.exit, ExitCode::Failure);
+        let message = sent.result.message.clone().unwrap_or_default();
+        assert!(message.contains(says), "{message}");
+        assert_eq!(seen.calls.load(Ordering::SeqCst), 0);
+        assert!(record.exists());
+        assert_eq!(shard(ws.path()), "");
+    }
+}
+
+/// A record that cannot be folded fails its rule, with
+/// `inflight_fold_failed`, and the run; the record is left as it was.
+#[test]
+fn a_record_that_cannot_be_folded_fails_its_rule_and_the_run() {
+    let ws = workspace("PRODUCTION", None);
+    let dir = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&dir).unwrap();
+    let record = dir.join(format!("{UUID}.json"));
+    std::fs::write(&record, "{ not json").unwrap();
+    let (registry, seen) = fake(true, vec![ids(&[FOUND])]);
+    let (sent, _, log) = deploy(ws.path(), "RELEASE", &env_of(PUSH), &registry);
+    assert_eq!(applied(&seen), []);
+    assert_eq!(seen.lookups.load(Ordering::SeqCst), 0);
+    let row = row(&sent);
+    assert_eq!(text(row, "status"), Some("failed"), "{row:?}");
+    let error = text(row, "error").unwrap_or_default();
+    assert!(error.contains("could not be folded"), "{error}");
+    assert!(log.contains("inflight_fold_failed"), "{log}");
+    assert_eq!(sent.result.status, Status::Failed);
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), "{ not json");
+    assert_eq!(shard(ws.path()), "");
+}
+
+/// Only the rule of a record that cannot be folded fails: the other rules
+/// deploy, and the run fails, even when that rule is not one it deploys.
+#[test]
+fn a_record_that_cannot_be_folded_fails_the_run_but_not_the_other_rules() {
+    let ws = workspace("PRODUCTION", None);
+    let dir = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{ELSEWHERE_UUID}.json")), "{ not json").unwrap();
+    let record = write_record(ws.path(), FOUND, 1);
+    let (registry, seen) = fake(true, vec![]);
+    let (sent, _, log) = deploy(ws.path(), "RELEASE", &env_of(PUSH), &registry);
+    assert!(!record.exists());
+    assert_eq!(
+        applied(&seen),
+        [(
+            Target::Existing(FOUND.into()),
+            (FOUND.to_owned(), Operation::Update, false)
+        )]
+    );
+    assert_eq!(text(row(&sent), "status"), Some("deployed"));
+    assert!(log.contains("inflight_fold_failed"), "{log}");
+    assert_eq!(sent.result.status, Status::Failed);
+    assert_eq!(sent.result.exit, ExitCode::Failure);
 }

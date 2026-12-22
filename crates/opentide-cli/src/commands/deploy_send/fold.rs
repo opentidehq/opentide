@@ -1,3 +1,5 @@
+//! Verus: out of scope (rule 4): reading and writing the record and shard files and logging; the decisions are `fold::fold`'s and `ChangeStates`', held by tests.
+//!
 //! The fold of the inflight id records into the deployment shards, before a
 //! `RELEASE` run on a push deploys (deployment-state 1.23, "On merge
 //! (fold)"): every record of the workspace, not only the rules the push
@@ -5,6 +7,7 @@
 //! finds the records, answers what the forge and the configuration say, and
 //! writes both files back.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use opentide_compile::generate::inflight::object_version;
@@ -12,7 +15,7 @@ use opentide_compile::git::{self, Ci};
 use opentide_compile::strategy::StatusStrategy;
 use opentide_workspace::OsFs;
 use opentide_workspace::Workspace;
-use opentide_workspace::state::fold::{Folded, Merged, Outcome, fold};
+use opentide_workspace::state::fold::{ChangeStates, Folded, Merged, Outcome, fold};
 use opentide_workspace::state::inflight::{Change, DeploymentRecord, record_dir};
 use opentide_workspace::state::shard::{Shard, StateError};
 
@@ -28,17 +31,20 @@ pub(super) fn folds(env: &Env, runs: &[StatusStrategy]) -> bool {
 }
 
 /// Folds every inflight id record of *workspace* into its shard. *ask* says
-/// what the forge reports of a change ([`Merged::Unknown`] when it was not
-/// asked: the version fallback decides). A record that cannot be folded is
-/// left as it is and named in the returned warnings; the run goes on, as it
-/// deploys from the shards.
+/// what the forge reports of a change ([`Merged::Unknown`] when the run has
+/// no `--change-states`: the version fallback decides). A record that cannot
+/// be folded is left as it is, logged as `inflight_fold_failed`, and
+/// returned by its rule's UUID: the run fails that rule on every platform
+/// that keeps state ([`Folds::refusal`]), as it fails a rule whose shard
+/// does not read, since planning it from the shard alone could create a
+/// second copy of what the record binds. The other rules deploy.
 pub(super) fn fold_records(
     workspace: &Workspace,
     config: &opentide_compile::config::Config,
     ask: &dyn Fn(&Change) -> Merged,
-) -> Vec<String> {
+) -> Folds {
     let root = workspace.root();
-    let mut warnings = Vec::new();
+    let mut failed = BTreeMap::new();
     for uuid in record_uuids(root) {
         let tip_version = workspace
             .index()
@@ -59,21 +65,64 @@ pub(super) fn fold_records(
         match fold_one(root, &uuid, ask, &release_tenant, tip_version) {
             Ok(folded) => log(&uuid, &folded),
             Err(error) => {
-                tracing::warn!(
+                tracing::error!(
                     detail = error.message.as_str(),
-                    code = error.code,
+                    code = FOLD_FAILED,
+                    cause = error.code,
                     object_uuid = uuid.as_str(),
-                    "inflight_fold_failed"
+                    "{FOLD_FAILED}"
                 );
-                warnings.push(format!(
-                    "the inflight id record of rule {uuid} was not folded ({}: {}); it is left \
-                     as it was",
-                    error.code, error.message
-                ));
+                failed.insert(uuid, error);
             }
         }
     }
-    warnings
+    Folds { failed }
+}
+
+/// The code of a record the fold could not fold, and of the rule it fails.
+const FOLD_FAILED: &str = "inflight_fold_failed";
+
+/// The records the fold could not fold, by their rule's UUID, with why.
+#[derive(Debug, Default)]
+pub(super) struct Folds {
+    failed: BTreeMap<String, StateError>,
+}
+
+impl Folds {
+    /// Why the rule of *uuid* is not deployed: its record was not folded.
+    pub(super) fn refusal(&self, uuid: &str) -> Option<StateError> {
+        let error = self.failed.get(uuid)?;
+        Some(StateError::new(
+            FOLD_FAILED,
+            format!(
+                "the inflight id record of rule {uuid} could not be folded into its deployment \
+                 shard ({}: {}), so the rule is not deployed: fix or remove \
+                 .opentide/inflight/deployment/{uuid}.json",
+                error.code, error.message
+            ),
+        ))
+    }
+
+    /// Whether any record was not folded: the run fails.
+    pub(super) fn any(&self) -> bool {
+        !self.failed.is_empty()
+    }
+}
+
+/// What `--change-states` says, read from *path* (against *cwd*). No flag
+/// is no answer: every change is [`Merged::Unknown`].
+///
+/// # Errors
+///
+/// A file that cannot be read or is not of the documented shape fails the
+/// run: guessing would let a change displace, or not, on no evidence.
+pub(super) fn change_states(path: Option<&str>, cwd: &Path) -> Result<ChangeStates, String> {
+    let Some(path) = path else {
+        return Ok(ChangeStates::default());
+    };
+    let text = std::fs::read_to_string(cwd.join(path))
+        .map_err(|error| format!("--change-states {path} could not be read ({error})"))?;
+    ChangeStates::parse(&text).map_err(|error| format!("--change-states {path}: {error}"))
 }
 
 /// The rule UUIDs whose record files `.opentide/inflight/deployment/`

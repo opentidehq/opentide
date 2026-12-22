@@ -73,9 +73,12 @@ pub(super) fn sender<'s, 'c>(
     compile: &'s opentide_compile::Context<'s>,
     runs: &'s [StatusStrategy],
     sentinel_warned: &'s std::sync::Mutex<std::collections::HashSet<String>>,
-    (definitions, macros): (
+    // What the run shares with every tenant's sender: the Falco and Splunk
+    // definitions it deploys, and the records the fold could not fold.
+    (definitions, macros, folds): (
         &'s super::super::deploy_definitions::Run,
         &'s super::super::deploy_macros::Run,
+        &'s super::fold::Folds,
     ),
 ) -> Sender<'s, 'c> {
     Sender {
@@ -100,6 +103,7 @@ pub(super) fn sender<'s, 'c>(
         definitions,
         macros,
         runtime: opentide_connectors::runtime::shared(),
+        folds,
     }
 }
 
