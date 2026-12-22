@@ -114,6 +114,8 @@ pub(crate) fn check(ctx: &Ctx, kind: Document, top: &[Top], doc: &Doc, sink: &mu
                 }
             }
             Shape::Missing => {}
+            // A null is reached through a key the model reads with its escapes and the parser
+            // does not (`"\x63ondition": ~`): an unset condition, as `condition:` is.
             Shape::Scalar(s) if s.ty == crate::model::Type::Null => {}
             other => sink.error(
                 codes::SIGMA_ATTRIBUTE_TYPE,
@@ -234,10 +236,10 @@ fn references(ids: &[Id], doc: &Doc, sink: &mut Sink) {
                     Some(&known) => known,
                     None => {
                         let found = if them {
-                            if plain > 0 {
-                                marks[0] += 1;
-                                marks[sorted.len()] -= 1;
-                            }
+                            // Every identifier from the first on: the decrement at the end
+                            // of the run would fall past the last one, which no read reaches.
+                            // The `_` names it marks too are never reported unused anyway.
+                            marks[0] += 1;
                             plain > 0
                         } else {
                             select(
@@ -471,5 +473,134 @@ mod tests {
             found(&[&name], &format!("1 of {pattern}")),
             [none(&pattern), unused(&name)]
         );
+    }
+
+    /// The type findings of the condition of a detection of one `selection`.
+    fn condition_type(condition: &str) -> Vec<(String, String)> {
+        let source = format!(
+            "title: t\nlogsource:\n  product: linux\ndetection:\n  selection:\n    a: 1\n  condition:{condition}\n"
+        );
+        findings(&source, Dialect::Standard)
+            .into_iter()
+            .filter(|f| f.code == codes::SIGMA_ATTRIBUTE_TYPE)
+            .map(|f| {
+                let at = source.get(f.span.start..f.span.end).unwrap_or("<no text>");
+                (f.message, at.to_owned())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_condition_is_a_string_or_a_list_of_strings() {
+        // Properties alone are no value: an unset condition, as `condition:` is.
+        assert_eq!(condition_type(" &a"), []);
+        assert_eq!(condition_type(" !!null"), []);
+        assert_eq!(condition_type(""), []);
+        // A key spelt with an escape is a search identifier to the parser, so its `~` is a null
+        // scalar: still no value, not a wrong type.
+        let escaped = "title: t\nlogsource:\n  product: linux\ndetection:\n  selection:\n    a: 1\n  \"\\x63ondition\": ~\n";
+        let types: Vec<_> = findings(escaped, Dialect::Standard)
+            .into_iter()
+            .filter(|f| f.code == codes::SIGMA_ATTRIBUTE_TYPE)
+            .map(|f| f.message)
+            .collect();
+        assert_eq!(types, Vec::<String>::new());
+        let escaped_string = escaped.replace(": ~", ": 5");
+        let types: Vec<_> = findings(&escaped_string, Dialect::Standard)
+            .into_iter()
+            .filter(|f| f.code == codes::SIGMA_ATTRIBUTE_TYPE)
+            .map(|f| f.message)
+            .collect();
+        assert_eq!(types, ["`condition` is a string, or a list of strings"]);
+        assert_eq!(condition_type("\n    - selection\n    - selection"), []);
+        assert_eq!(
+            condition_type("\n    - selection\n    - [a]"),
+            [("a condition is a string".to_owned(), "[a]".to_owned())]
+        );
+        assert_eq!(
+            condition_type("\n    a: b"),
+            [(
+                "`condition` is a string, or a list of strings".to_owned(),
+                "a: b".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn them_marks_every_plain_identifier_used() {
+        assert_eq!(found(&["a", "b", "c"], "1 of them"), []);
+        assert_eq!(found(&["a", "b", "c"], "1 of them and 1 of b*"), []);
+        assert_eq!(found(&["_a", "b"], "1 of them"), []);
+    }
+
+    #[test]
+    fn the_suggestion_budget_is_spent_by_identifiers_and_name_added() {
+        // 996 identifiers and names of 4 characters: each suggestion costs 1,000, so the budget
+        // pays for exactly 200, the last with nothing left over.
+        let mut source = String::from("title: t\nlogsource:\n  product: linux\ndetection:\n");
+        for i in 0..996 {
+            source.push_str(&format!("  s{i}:\n    - a\n"));
+        }
+        let names = (0..210)
+            .map(|i| format!("u{i:03}"))
+            .collect::<Vec<_>>()
+            .join(" or ");
+        source.push_str(&format!("  condition: 1 of s* or {names}\n"));
+        let before = super::suggested();
+        let unknown = findings(&source, Dialect::Standard)
+            .into_iter()
+            .filter(|f| f.code == codes::SIGMA_UNKNOWN_IDENTIFIER)
+            .count();
+        assert_eq!(super::suggested() - before, 200);
+        assert_eq!(unknown, 210);
+    }
+
+    #[test]
+    fn a_scan_that_the_budget_pays_exactly_still_runs() {
+        use opentide_parse::ast::AstNode as _;
+        let root = crate::parse("ab: 1\n").root;
+        let entry = root
+            .descendants()
+            .find_map(crate::ast::MappingEntry::cast)
+            .expect("an entry");
+        let ids = [super::Id {
+            name: "ab".to_owned(),
+            span: opentide_core::ByteSpan::new(0, 2),
+            entry,
+        }];
+        let (mut marks, mut used) = (vec![0; 2], vec![false]);
+        // `a*b` over `ab` costs 3 + 2.
+        let (mut budget, mut gave_up) = (5, false);
+        let matched = super::select(
+            "a*b",
+            &ids,
+            &[0],
+            &["ab"],
+            1,
+            &mut marks,
+            &mut used,
+            &mut budget,
+            &mut gave_up,
+        );
+        assert!(matched);
+        assert!(!gave_up);
+        assert_eq!(budget, 0);
+        assert_eq!(used, [true]);
+        // One short, and the scan gives up.
+        let (mut budget, mut gave_up) = (4, false);
+        let mut used = vec![false];
+        assert!(super::select(
+            "a*b",
+            &ids,
+            &[0],
+            &["ab"],
+            1,
+            &mut marks,
+            &mut used,
+            &mut budget,
+            &mut gave_up,
+        ));
+        assert!(gave_up);
+        assert_eq!(used, [false]);
     }
 }

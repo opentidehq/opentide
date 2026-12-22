@@ -717,10 +717,9 @@ impl Catalog {
                 return pick;
             }
         }
-        if category.is_none() && service.is_none() {
-            return rows().find(|e| e.category.is_none() && e.service.is_none());
-        }
-        None
+        // Past those, only the row that names exactly the rule's category and service (a product
+        // alone, when the rule names neither): any other row was the category's or the service's.
+        rows().find(|e| e.category.as_deref() == category && e.service.as_deref() == service)
     }
 
     /// The fields of the log source a rule selects ([`Catalog::logsource`]); `None` when the
@@ -1465,5 +1464,93 @@ mod tests {
             c.suggest_category(Some("windows"), "proces_creation"),
             Some("process_creation")
         );
+    }
+
+    #[test]
+    fn a_top_level_key_is_suggested_from_its_own_documents_top_level_keys() {
+        let spec = Spec::cached();
+        let path = |document, name| {
+            spec.suggest_top_level(document, name)
+                .map(|a| a.path.as_str())
+        };
+        assert_eq!(path(Document::Detection, "titel"), Some("title"));
+        assert_eq!(
+            path(Document::Correlation, "corelation"),
+            Some("correlation")
+        );
+        // A nested path is no top-level key, and another document's key is not this one's.
+        assert_eq!(path(Document::Detection, "logsource.produc"), None);
+        assert_eq!(path(Document::Filter, "corelation"), None);
+    }
+
+    #[test]
+    fn allowed_values_are_the_documents_own_at_the_path() {
+        let spec = Spec::cached();
+        let values = |document, path| {
+            spec.allowed_values(document, path)
+                .map(|v| v.value.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            values(Document::Detection, "status"),
+            [
+                "stable",
+                "test",
+                "experimental",
+                "deprecated",
+                "unsupported"
+            ]
+        );
+        assert_eq!(values(Document::Filter, "status"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_field_set_is_empty_only_without_fields() {
+        assert!(FieldSet::new(Vec::new()).is_empty());
+        let c = Catalog::cached(CatalogKind::Taxonomy);
+        let set = c
+            .fields(Some("windows"), Some("process_creation"), None)
+            .expect("process_creation has fields");
+        assert!(!set.is_empty());
+    }
+
+    #[test]
+    fn a_log_source_is_only_the_row_it_names() {
+        let c = Catalog::cached(CatalogKind::Taxonomy);
+        let row = |category, service| {
+            c.logsource(Some("windows"), category, service)
+                .map(|e| (e.category.as_deref(), e.service.as_deref()))
+        };
+        // No row of windows is the product alone, and no category or service is `nope`.
+        assert_eq!(row(None, None), None);
+        assert_eq!(row(Some("nope"), None), None);
+        assert_eq!(row(None, Some("nope")), None);
+        assert_eq!(row(Some("nope"), Some("nope")), None);
+        assert_eq!(
+            row(Some("process_creation"), None),
+            Some((Some("process_creation"), None))
+        );
+        assert_eq!(row(None, Some("security")), Some((None, Some("security"))));
+    }
+
+    #[test]
+    fn a_category_is_suggested_from_the_products_own() {
+        let c = Catalog::cached(CatalogKind::Taxonomy);
+        assert_eq!(
+            c.suggest_category(Some("windows"), "ps_scrip"),
+            Some("ps_script")
+        );
+        assert_eq!(c.suggest_category(Some("linux"), "ps_scrip"), None);
+        assert_eq!(c.suggest_category(None, "proxi"), Some("proxy"));
+    }
+
+    #[test]
+    fn a_products_summary_is_its_own() {
+        let c = Catalog::cached(CatalogKind::Taxonomy);
+        assert_eq!(
+            c.product_summary("windows"),
+            Some("Microsoft Windows: event logs, Sysmon and PowerShell.")
+        );
+        assert_eq!(c.product_summary("nope"), None);
     }
 }

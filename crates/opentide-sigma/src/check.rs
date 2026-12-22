@@ -162,24 +162,14 @@ struct Walker<'b> {
     /// The depth of the field entry whose modifiers include `re`, while the walk is inside it:
     /// its values are regular expressions, so a `*` or a `?` in them is no wildcard.
     regex_entry: Option<usize>,
-    /// The depth of the search identifier the walk is in, and of the field entry in it.
-    search: Option<usize>,
-    field: Option<usize>,
-    /// The depth of the `detection` or `filter` node, and of the Sigma 1 aggregation.
-    section: Option<usize>,
+    /// The depth of the Sigma 1 aggregation, while the walk is inside it.
     aggregation: Option<usize>,
 }
 
 impl Walker<'_> {
     /// The walk is at `depth`: what was open at that depth or below is closed.
     fn leave(&mut self, depth: usize) {
-        for open in [
-            &mut self.regex_entry,
-            &mut self.search,
-            &mut self.field,
-            &mut self.section,
-            &mut self.aggregation,
-        ] {
+        for open in [&mut self.regex_entry, &mut self.aggregation] {
             if open.is_some_and(|d| depth <= d) {
                 *open = None;
             }
@@ -223,18 +213,17 @@ impl Walker<'_> {
                         && matches!(above.last(), Some(K::BLOCK_MAPPING | K::FLOW_MAPPING))
                     {
                         doc.top.push(entry);
-                    } else if self.search.is_some()
-                        && self.field.is_none()
-                        && matches!(entry.key(), Some(ast::EntryKey::FieldKey(_)))
-                    {
-                        self.field = Some(depth);
+                    } else if matches!(entry.key(), Some(ast::EntryKey::FieldKey(_))) {
+                        // A field key is only ever a key of a search identifier's mapping, and
+                        // a field's value is never one (the parser's `child_ctx`): no state is
+                        // needed to find the fields.
                         doc.fields.push(entry);
                     }
                 }
             }
-            K::DETECTION | K::FILTER => self.section = Some(depth),
-            K::SEARCH_IDENTIFIER => self.search = Some(depth),
-            K::CONDITION if self.section.is_some() => {
+            // A condition, and the names in it, are only ever in a `detection` or a `filter`
+            // (the parser's `child_ctx`).
+            K::CONDITION => {
                 if let Some(c) = ast::Condition::cast(node.clone()) {
                     doc.conditions.push(c);
                 }
@@ -247,7 +236,7 @@ impl Walker<'_> {
                     }
                 }
             }
-            K::NAME_REF | K::OF_EXPR if self.section.is_some() && self.aggregation.is_none() => {
+            K::NAME_REF | K::OF_EXPR if self.aggregation.is_none() => {
                 if let Some(e) = ast::CondExpr::cast(node.clone()) {
                     doc.refs.push(e);
                 }

@@ -339,7 +339,8 @@ impl<'s> Lexer<'s> {
     /// `&anchor` and `*alias`: the name runs to a blank or a flow indicator.
     fn property(&mut self, kind: K) {
         let i = self.i;
-        let mut j = i + 1;
+        // From the sigil itself, which the scan takes like a byte of the name.
+        let mut j = i;
         while self
             .at(j)
             .is_some_and(|c| !is_blank(c) && !is_eol(c) && !is_flow_indicator(c))
@@ -500,9 +501,7 @@ impl<'s> Lexer<'s> {
         if c == b'#' {
             return false;
         }
-        let line_start = cs - indent;
-        let at_margin = indent == 0 && line_start == cs;
-        if at_margin
+        if indent == 0
             && (self.b.get(cs..cs + 3) == Some(b"---") || self.b.get(cs..cs + 3) == Some(b"..."))
             && self.blank_or_end(cs + 3)
         {
@@ -985,6 +984,256 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn a_multi_line_token_moves_the_line_start_past_its_last_break() {
+        // The dash's column is counted from the start of the scalar's last line (4), so the
+        // plain scalar after it goes on over a line indented 5 and stops at one indented 4.
+        assert_eq!(
+            lexed("\"a\nbc\" - x\n     y\n    z\n"),
+            [
+                (K::DQUOTED, "\"a\nbc\""),
+                (K::WHITESPACE, " "),
+                (K::DASH, "-"),
+                (K::WHITESPACE, " "),
+                (K::PLAIN, "x\n     y"),
+                (K::NEWLINE, "\n"),
+                (K::WHITESPACE, "    "),
+                (K::PLAIN, "z"),
+                (K::NEWLINE, "\n"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_colon_before_a_flow_indicator_is_a_colon_only_in_a_flow() {
+        assert_eq!(
+            lexed("[a:]"),
+            [
+                (K::L_BRACK, "["),
+                (K::PLAIN, "a"),
+                (K::COLON, ":"),
+                (K::R_BRACK, "]"),
+            ]
+        );
+        assert_eq!(
+            lexed("{a:,b}"),
+            [
+                (K::L_BRACE, "{"),
+                (K::PLAIN, "a"),
+                (K::COLON, ":"),
+                (K::COMMA, ","),
+                (K::PLAIN, "b"),
+                (K::R_BRACE, "}"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_directive_starts_a_line_outside_a_flow() {
+        assert_eq!(
+            lexed("%YAML 1.2\n---\n"),
+            [
+                (K::DIRECTIVE, "%YAML 1.2"),
+                (K::NEWLINE, "\n"),
+                (K::DOC_START, "---"),
+                (K::NEWLINE, "\n"),
+            ]
+        );
+        // After a dash, and at a line's start inside a flow, a `%` is an error.
+        assert_eq!(
+            lexed("- %x"),
+            [
+                (K::DASH, "-"),
+                (K::WHITESPACE, " "),
+                (K::ERROR_TOKEN, "%"),
+                (K::PLAIN, "x"),
+            ]
+        );
+        assert_eq!(
+            lexed("[\n%x]"),
+            [
+                (K::L_BRACK, "["),
+                (K::NEWLINE, "\n"),
+                (K::ERROR_TOKEN, "%"),
+                (K::PLAIN, "x"),
+                (K::R_BRACK, "]"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_break_is_two_bytes_only_as_cr_lf() {
+        assert_eq!(
+            lexed("a:\rb:\n\nc:\r\n"),
+            [
+                (K::PLAIN, "a"),
+                (K::COLON, ":"),
+                (K::NEWLINE, "\r"),
+                (K::PLAIN, "b"),
+                (K::COLON, ":"),
+                (K::NEWLINE, "\n"),
+                (K::NEWLINE, "\n"),
+                (K::PLAIN, "c"),
+                (K::COLON, ":"),
+                (K::NEWLINE, "\r\n"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tab_indents_a_blank_or_comment_line_without_an_error() {
+        assert_eq!(
+            lexed("a:\n\t# c\n\t\n\tb\n"),
+            [
+                (K::PLAIN, "a"),
+                (K::COLON, ":"),
+                (K::NEWLINE, "\n"),
+                (K::WHITESPACE, "\t"),
+                (K::COMMENT, "# c"),
+                (K::NEWLINE, "\n"),
+                (K::WHITESPACE, "\t"),
+                (K::NEWLINE, "\n"),
+                (K::ERROR_TOKEN, "\t"),
+                (K::PLAIN, "b"),
+                (K::NEWLINE, "\n"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_sigil_without_a_name_is_an_error() {
+        assert_eq!(
+            lexed("- & *\n- &a *b\n"),
+            [
+                (K::DASH, "-"),
+                (K::WHITESPACE, " "),
+                (K::ERROR_TOKEN, "&"),
+                (K::WHITESPACE, " "),
+                (K::ERROR_TOKEN, "*"),
+                (K::NEWLINE, "\n"),
+                (K::DASH, "-"),
+                (K::WHITESPACE, " "),
+                (K::ANCHOR, "&a"),
+                (K::WHITESPACE, " "),
+                (K::ALIAS, "*b"),
+                (K::NEWLINE, "\n"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_top_level_plain_scalar_goes_on_at_the_margin() {
+        assert_eq!(lexed("a\nb\n"), [(K::PLAIN, "a\nb"), (K::NEWLINE, "\n")]);
+        // An indented `---` is text of the scalar, a `---` at the margin a marker.
+        assert_eq!(
+            lexed("- a\n  --- b\n---\n"),
+            [
+                (K::DASH, "-"),
+                (K::WHITESPACE, " "),
+                (K::PLAIN, "a\n  --- b"),
+                (K::NEWLINE, "\n"),
+                (K::DOC_START, "---"),
+                (K::NEWLINE, "\n"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_block_body_starts_after_its_headers_line_break() {
+        assert_eq!(
+            lexed("a: |\n\n  x\n"),
+            [
+                (K::PLAIN, "a"),
+                (K::COLON, ":"),
+                (K::WHITESPACE, " "),
+                (K::BLOCK_HEADER, "|"),
+                (K::NEWLINE, "\n"),
+                (K::BLOCK_BODY, "\n  x"),
+                (K::NEWLINE, "\n"),
+            ]
+        );
+        assert_eq!(
+            lexed("a: |\r  x\n"),
+            [
+                (K::PLAIN, "a"),
+                (K::COLON, ":"),
+                (K::WHITESPACE, " "),
+                (K::BLOCK_HEADER, "|"),
+                (K::NEWLINE, "\r"),
+                (K::BLOCK_BODY, "  x"),
+                (K::NEWLINE, "\n"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_condition_reads_cr_lf_as_one_break_inside_its_range() {
+        // The break at offset 1: an end moved back from it underflows, never loops.
+        assert_eq!(
+            condition("a\r\nb", 4),
+            [(K::NAME, "a"), (K::NEWLINE, "\r\n"), (K::NAME, "b")]
+        );
+        // The range ends between the `\r` and the `\n`: the break is the `\r` alone.
+        assert_eq!(
+            condition("abc\r\n", 4),
+            [(K::NAME, "abc"), (K::NEWLINE, "\r")]
+        );
+    }
+
+    #[test]
+    fn a_question_mark_is_an_explicit_key_only_in_a_block_before_a_blank() {
+        assert_eq!(lexed("?x"), [(K::PLAIN, "?x")]);
+        assert_eq!(
+            lexed("[? a]"),
+            [(K::L_BRACK, "["), (K::PLAIN, "? a"), (K::R_BRACK, "]")]
+        );
+    }
+
+    #[test]
+    fn a_colon_right_after_a_quote_or_before_a_bracket_is_text_in_a_block() {
+        assert_eq!(lexed("\"a\":x"), [(K::DQUOTED, "\"a\""), (K::PLAIN, ":x")]);
+        assert_eq!(
+            lexed("a: :]"),
+            [
+                (K::PLAIN, "a"),
+                (K::COLON, ":"),
+                (K::WHITESPACE, " "),
+                (K::PLAIN, ":]"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_block_header_has_a_body_only_before_a_line_break_or_a_comment() {
+        // `#` right after the header is no comment, and text after a blank no body.
+        assert_eq!(
+            lexed("a: |#\n  x\n"),
+            [
+                (K::PLAIN, "a"),
+                (K::COLON, ":"),
+                (K::WHITESPACE, " "),
+                (K::BLOCK_HEADER, "|"),
+                (K::COMMENT, "#"),
+                (K::NEWLINE, "\n"),
+                (K::WHITESPACE, "  "),
+                (K::PLAIN, "x"),
+                (K::NEWLINE, "\n"),
+            ]
+        );
+        assert_eq!(
+            lexed("a: | x\n  y\n"),
+            [
+                (K::PLAIN, "a"),
+                (K::COLON, ":"),
+                (K::WHITESPACE, " "),
+                (K::BLOCK_HEADER, "|"),
+                (K::WHITESPACE, " "),
+                (K::PLAIN, "x\n  y"),
+                (K::NEWLINE, "\n"),
+            ]
+        );
     }
 
     #[test]
