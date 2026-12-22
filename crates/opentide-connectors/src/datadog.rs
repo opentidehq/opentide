@@ -2692,6 +2692,12 @@ impl Platform for Datadog {
     fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
         Some(&self.backtest)
     }
+
+    /// A rule with no recorded id is looked up by its `opentide:<uuid>` tag
+    /// before a create (datadog-1.0, Pull-request staging).
+    fn adopts_by_marker(&self) -> bool {
+        true
+    }
 }
 
 /// What Datadog does to a rule between the write and the read, as
