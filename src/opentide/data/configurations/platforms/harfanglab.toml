@@ -30,4 +30,6 @@ both Sigma-based behavioral rules and YARA-based scanning rules.
 #ssl = true
 #url = "" #HarfangLab API URL (e.g., https://harfanglab.example.com)
 #api_token = "$HARFANGLAB_API_TOKEN"
-#source_id = "" #Source identifier for YARA/Sigma rules from this tenant
+#sigma_source_id = "" #Source Sigma rules are written to (a source takes one kind)
+#yara_source_id = "" #Source YARA files are written to (not the Sigma source: HarfangLab answers 404)
+# source_id is deprecated: while set it is the fallback for both kinds above

@@ -11,6 +11,11 @@
 //! The text is the shard's canonical form: sorted keys, a two-space indent,
 //! one trailing newline, root keys this version does not know kept as
 //! written ([`DeploymentRecord::render`]).
+//!
+//! The name-keyed records of Sysdig Falco definitions and Splunk search
+//! macros ([`FalcoRecord`], [`MacrosRecord`], deployment-state "Name-keyed
+//! state in pull requests") are in a submodule: they share this module's
+//! [`Change`] lists and canonical form, and are keyed by name, per tenant.
 
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
@@ -18,6 +23,13 @@ use std::path::{Path, PathBuf};
 use indexmap::IndexMap;
 use jiff::Timestamp;
 use serde_json::{Map, Value};
+
+mod named;
+
+pub use named::{
+    FALCO_SCHEMA, FalcoEntry, FalcoId, FalcoRecord, MACROS_SCHEMA, MacroEntry, MacroKey,
+    MacrosRecord, falco_record_dir, macros_record_dir,
+};
 
 use super::shard::{
     ExternalId, Shard, StateError, canonical, json_kind, json_stem, normalise_external_id,
@@ -256,23 +268,37 @@ pub fn render_changes(list: &[Change], with_version: bool) -> Value {
     )
 }
 
-/// *change* as the deployment record's reader requires it: a number and a
-/// version of at least 1, a non-empty `url` and `recorded_at`.
-fn check_change(path: &Path, at: &str, change: &Change) -> Result<(), StateError> {
+/// *change* as a record's reader requires it: a number of at least 1, a
+/// non-empty `url` and `recorded_at`, and, with *with_version* (the
+/// deployment record's), a version of at least 1; without it (the name-keyed
+/// records'), no version at all.
+fn check_change(
+    path: &Path,
+    at: &str,
+    change: &Change,
+    with_version: bool,
+) -> Result<(), StateError> {
     if change.number < 1 {
         return Err(StateError::shape(
             path,
             &format!("{at}.number is not an integer of at least 1"),
         ));
     }
-    match change.version {
-        Some(version) if version >= 1 => {}
-        _ => {
-            return Err(StateError::shape(
-                path,
-                &format!("{at}.version is not an integer of at least 1"),
-            ));
+    if with_version {
+        match change.version {
+            Some(version) if version >= 1 => {}
+            _ => {
+                return Err(StateError::shape(
+                    path,
+                    &format!("{at}.version is not an integer of at least 1"),
+                ));
+            }
         }
+    } else if change.version.is_some() {
+        return Err(StateError::shape(
+            path,
+            &format!("{at} has a version, which this record's changes do not have"),
+        ));
     }
     for (key, text) in [("url", &change.url), ("recorded_at", &change.recorded_at)] {
         if text.is_empty() {
@@ -285,14 +311,20 @@ fn check_change(path: &Path, at: &str, change: &Change) -> Result<(), StateError
     Ok(())
 }
 
-/// A tenant's changes as the reader requires them: non-empty, each change
-/// well formed, sorted by forge and number with no repeats.
-fn check_change_list(path: &Path, at: &str, list: &[Change]) -> Result<(), StateError> {
+/// A list of changes as the reader requires it: non-empty, each change well
+/// formed ([`check_change`], *with_version* as there), sorted by forge and
+/// number with no repeats.
+fn check_change_list(
+    path: &Path,
+    at: &str,
+    list: &[Change],
+    with_version: bool,
+) -> Result<(), StateError> {
     if list.is_empty() {
         return Err(StateError::shape(path, &format!("{at} is an empty list")));
     }
     for (index, change) in list.iter().enumerate() {
-        check_change(path, &format!("{at}[{index}]"), change)?;
+        check_change(path, &format!("{at}[{index}]"), change, with_version)?;
         if index > 0 && list[index - 1].key() >= change.key() {
             let problem = if list[index - 1].key() == change.key() {
                 "repeats a change"
@@ -888,7 +920,7 @@ impl DeploymentRecord {
                 {
                     return Err(error);
                 }
-                check_change_list(path, &format!("changes.{platform}.{tenant}"), list)?;
+                check_change_list(path, &format!("changes.{platform}.{tenant}"), list, true)?;
             }
         }
         check_same_keys(path, &self.platforms, &self.changes)?;
@@ -1065,6 +1097,7 @@ impl DeploymentRecord {
             &self.path,
             &format!("changes.{platform}.{tenant}[0]"),
             &change,
+            true,
         )?;
         let stored = match kind_of(&self.path, platform)? {
             Kind::Stored if platform == sysdig::PLATFORM => {
@@ -1115,6 +1148,7 @@ impl DeploymentRecord {
             &self.path,
             &format!("changes.{}.{}[0]", sysdig::PLATFORM, tenant_key(tenant)),
             &change,
+            true,
         )?;
         let mut scratch = self.scratch();
         let stored = scratch.set_sysdig(tenant, binding)?;

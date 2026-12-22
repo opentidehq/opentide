@@ -376,13 +376,15 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`harfanglab_rule_kind`](#harfanglab_rule_kind) | A HarfangLab block sets both sigma and yara; a block is one kind. |
 | [`harfanglab_rule_leftover`](#harfanglab_rule_leftover) | A HarfangLab tenant still holds a Sigma rule under the uuid of a YARA rule that opentide deploys there: a change of kind left the old rule live. |
 | [`harfanglab_rule_name_duplicate`](#harfanglab_rule_name_duplicate) | Two HarfangLab rules of one kind share a `name`. |
-| [`harfanglab_sigma_empty`](#harfanglab_sigma_empty) | A HarfangLab Sigma block's logsource.service is the empty string, which names no event log. |
+| [`harfanglab_sigma_empty`](#harfanglab_sigma_empty) | A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out. |
+| [`harfanglab_sigma_group_mixed`](#harfanglab_sigma_group_mixed) | A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does. |
 | [`harfanglab_sigma_name`](#harfanglab_sigma_name) | A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule. |
+| [`harfanglab_source_id_deprecated`](#harfanglab_source_id_deprecated) | A HarfangLab tenant's `[tenants.setup]` still sets `source_id`, which `sigma_source_id` and `yara_source_id` replace. |
 | [`harfanglab_write_unconfirmed`](#harfanglab_write_unconfirmed) | `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files. |
 | [`harfanglab_yara_context`](#harfanglab_yara_context) | A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses. |
 | [`harfanglab_yara_form`](#harfanglab_yara_form) | A HarfangLab yara object sets signature together with decomposed keys (meta, strings, condition or imports). |
 | [`harfanglab_yara_import`](#harfanglab_yara_import) | A decomposed HarfangLab YARA imports entry is not a module the YARA language knows. |
-| [`harfanglab_yara_os`](#harfanglab_yara_os) | A decomposed HarfangLab YARA meta.os list is empty or names a system twice. |
+| [`harfanglab_yara_os`](#harfanglab_yara_os) | A decomposed HarfangLab YARA meta.os value is not Windows, MacOS or Linux (spelled so; several systems are a list, not one comma-joined string), or the list is empty or names a system twice. |
 | [`harfanglab_yara_rule_name`](#harfanglab_yara_rule_name) | The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore. |
 | [`harfanglab_yara_score`](#harfanglab_yara_score) | A decomposed HarfangLab YARA meta.score number is outside 0 to 100. |
 | [`harfanglab_yara_section_header`](#harfanglab_yara_section_header) | A decomposed HarfangLab YARA fragment contains a strings:, condition: or rule header, which deploy writes itself. |
@@ -7247,7 +7249,23 @@ Rename one of the two rules.
 
 ## harfanglab_sigma_empty
 
-A HarfangLab Sigma block's logsource.service is the empty string, which names no event log.
+A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_sigma_group_mixed
+
+A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does.
 
 Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
 
@@ -7276,6 +7294,32 @@ opentide validate
 ### How to fix
 
 Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_source_id_deprecated
+
+A HarfangLab tenant's `[tenants.setup]` still sets `source_id`, which `sigma_source_id` and `yara_source_id` replace.
+
+Severity: warning. Reported by `opentide validate` (check `configuration`) at the tenant's `source_id` key. A HarfangLab source takes one kind of rule: HarfangLab answers 404 for a Sigma rule sent to a YARA source's id, and for a YARA file sent to a Sigma source's id. While `source_id` is set, deploy sends it for both kinds in place of a kind's own key, so it can serve only one of them.
+
+### Example
+
+```toml
+[[tenants]]
+name = "Production"
+[tenants.setup]
+url = "https://harfanglab.example.com"
+api_token = "$HARFANGLAB_API_TOKEN"
+source_id = "3f1c2a54"   # deprecated
+```
+
+### How to fix
+
+Set `sigma_source_id` to the id of the source that takes Sigma rules and `yara_source_id` to the id of the source that takes YARA files (either one alone, if the tenant deploys one kind), then delete `source_id`:
+
+```toml
+sigma_source_id = "3f1c2a54"
+yara_source_id = "9b07d6e1"
+```
 
 ## harfanglab_write_unconfirmed
 
@@ -7359,7 +7403,7 @@ Change the file where the frame points, then run `opentide validate` again.
 
 ## harfanglab_yara_os
 
-A decomposed HarfangLab YARA meta.os list is empty or names a system twice.
+A decomposed HarfangLab YARA meta.os value is not Windows, MacOS or Linux (spelled so; several systems are a list, not one comma-joined string), or the list is empty or names a system twice.
 
 Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
 
@@ -8989,7 +9033,7 @@ Nothing to fix: no command reports this code any more. A suppression list or SAR
 
 A configuration file is missing a required key, once it is merged with the bundled file and the parent instance.
 
-Severity: error. Reported by `opentide validate` (check `configuration`) for the files under `.opentide/configurations/`, and by `opentide validate --check sharing-config` and `opentide share` for a `sharing.toml` block. A file that only overrides some keys is not reported for the keys it inherits.
+Severity: error. Reported by `opentide validate` (check `configuration`) for the files under `.opentide/configurations/`, and by `opentide validate --check sharing-config` and `opentide share` for a `sharing.toml` block. A file that only overrides some keys is not reported for the keys it inherits. A HarfangLab tenant needs a source for each kind of rule it receives: one that sets none of `sigma_source_id`, `yara_source_id` and `source_id` is reported at `sigma_source_id`, and one that sets a source of one kind only is reported at the other kind's key while a rule of the workspace deploys that kind (its status not mapped to `DELETION` or `INERT`), naming those rules; the deploy would fail each with `compile_missing_field`. `context.tenant` names the tenant.
 
 ### Example
 
