@@ -41,7 +41,12 @@ impl Respond for Fake {
             format!("{method} {path}?{query}")
         };
         self.seen.lock().unwrap().push(line);
-        let (status, body) = (self.answer)(&method, &path, &query);
+        // The tenant holds no Sigma rule beside a YARA file.
+        let (status, body) = if method == "GET" && path.contains("/SigmaRule/") {
+            (404, NOT_FOUND.to_owned())
+        } else {
+            (self.answer)(&method, &path, &query)
+        };
         ResponseTemplate::new(status).set_body_string(body)
     }
 }
@@ -111,8 +116,16 @@ impl Stand {
         block_on(async { HarfangLab::default().deploy(cx, &request).await }).unwrap()
     }
 
-    /// The requests received since the last call.
+    /// The requests received since the last call, but for the read of a Sigma rule that
+    /// follows a YARA write (harfanglab-1.0 1.20).
     fn seen(&self) -> Vec<String> {
+        let mut seen = self.all_seen();
+        seen.retain(|line| !line.contains("/SigmaRule/"));
+        seen
+    }
+
+    /// Every request received since the last call.
+    fn all_seen(&self) -> Vec<String> {
         std::mem::take(&mut self.seen.lock().unwrap())
     }
 }
@@ -365,6 +378,20 @@ fn a_listing_stops_at_its_page_cap() {
     assert_eq!(stand.seen().len(), yara::PAGE_CAP);
 }
 
+/// The Sigma rule a change of kind left is at the rule's UUID, not at the file's id.
+#[test]
+fn the_read_after_a_write_asks_for_the_sigma_rule_of_the_uuid() {
+    let stand = Stand::new(SOURCE, holding(Vec::new()));
+    stand.deploy(recorded("7", Operation::Update)).unwrap();
+    assert_eq!(
+        stand.all_seen(),
+        [
+            at("PUT", "7"),
+            format!("GET /api/data/threat_intelligence/SigmaRule/{UUID}/"),
+        ]
+    );
+}
+
 #[test]
 fn a_recorded_file_is_addressed_by_its_id_without_a_listing() {
     let stand = Stand::new(SOURCE, holding(Vec::new()));
@@ -488,7 +515,7 @@ fn a_sigma_rule_never_adopts() {
             "PUT"
         };
         assert_eq!(
-            stand.seen(),
+            stand.all_seen(),
             [format!(
                 "{method} /api/data/threat_intelligence/SigmaRule/{UUID}/"
             )]

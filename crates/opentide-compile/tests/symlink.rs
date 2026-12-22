@@ -123,12 +123,14 @@ fn a_linked_rules_folder_plans_as_a_plain_one() {
     let linked = workspace(&linked_root, true);
     let requests = [
         Request {
+            records_inflight: false,
             strategies: vec!["PREVIEW".into()],
             all: true,
             cwd: plain_root.clone(),
             ..Request::default()
         },
         Request {
+            records_inflight: false,
             strategies: vec!["PREVIEW".into()],
             uuids: vec![UUIDS[0].to_owned()],
             cwd: plain_root.clone(),

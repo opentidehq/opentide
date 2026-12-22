@@ -8,7 +8,8 @@
 
 use opentide_schema::objects::checks;
 use opentide_schema::objects::platform::harfanglab::{
-    HarfangLabConfig, HarfangLabSigma, HarfangLabYara, SelectionValue,
+    self, HarfangLabConfig, HarfangLabSigma, HarfangLabYara, HarfangLabYaraScore, SelectionItem,
+    SelectionValue, group_issues, yara as yara_meta,
 };
 use std::collections::HashMap;
 
@@ -17,6 +18,7 @@ use crate::config::Tenant;
 use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileCode, CompileError, Rule};
+use crate::sigma_groups;
 use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
 use opentide_schema::configuration::models::{SigmaSourceId, YaraSourceId};
@@ -208,12 +210,21 @@ fn insert_settings(body: &mut Object, settings: &Common) {
 fn selection_value(value: &SelectionValue) -> Json {
     match value {
         SelectionValue::Text(text) => text.as_str().into(),
-        SelectionValue::List(items) => {
-            Json::Array(items.iter().map(|item| item.as_str().into()).collect())
-        }
+        SelectionValue::List(items) => Json::Array(items.iter().map(selection_item).collect()),
         SelectionValue::Bool(flag) => Json::Bool(*flag),
         SelectionValue::Int(number) => Json::Int(*number),
         SelectionValue::Float(number) => Json::Float(*number),
+        SelectionValue::Null(_) => Json::Null,
+    }
+}
+
+/// An item of a selection's list as the Sigma rule writes it.
+fn selection_item(item: &SelectionItem) -> Json {
+    match item {
+        SelectionItem::Text(text) => text.as_str().into(),
+        SelectionItem::Int(number) => Json::Int(*number),
+        SelectionItem::Float(number) => Json::Float(*number),
+        SelectionItem::Null(_) => Json::Null,
     }
 }
 
@@ -307,17 +318,7 @@ fn sigma(
         source.insert("service".into(), service.as_str().into());
     }
     document.insert("logsource".into(), Json::Object(source));
-    let mut detection = Object::new();
-    for selection in &sigma.selections {
-        let mut key = vec![selection.field.as_str()];
-        key.extend(selection.modifiers.iter().flatten().map(String::as_str));
-        let entry = detection
-            .entry(selection.name.clone())
-            .or_insert_with(|| Json::Object(Object::new()));
-        if let Json::Object(fields) = entry {
-            fields.insert(key.join("|"), selection_value(&selection.value));
-        }
-    }
+    let mut detection = detection(sigma)?;
     detection.insert("condition".into(), sigma.condition.as_str().into());
     document.insert("detection".into(), Json::Object(detection));
     if let Some(positives) = filled(sigma.false_positives.as_ref()) {
@@ -338,6 +339,146 @@ fn sigma(
     body.insert("enabled".into(), Json::Bool(settings.response.enabled));
     insert_settings(&mut body, &settings);
     Ok(crate::sentinel_one::without_nulls(Json::Object(body)))
+}
+
+/// A block whose selections deploy cannot write as the author meant, refused before it is sent:
+/// a selection named `condition`, which the condition's own key would overwrite, and the
+/// model's group findings ([`group_issues`]): a name whose entries disagree on having a `group`
+/// would turn an AND of its fields into an OR, and an empty `group` names no map. The model
+/// reports both on a file; this holds a block that reaches deploy without that check.
+fn refuse_selection_names(sigma: &HarfangLabSigma) -> Result<(), CompileError> {
+    let at = |index: usize, key: &str| {
+        let index = index.to_string();
+        [
+            "configurations",
+            "harfanglab",
+            "sigma",
+            "selections",
+            index.as_str(),
+            key,
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    };
+    if let Some(index) = sigma
+        .selections
+        .iter()
+        .position(|selection| selection.name == "condition")
+    {
+        let mut error = CompileError::new(
+            CompileCode::InvalidValue,
+            format!(
+                "selections[{index}] is named `condition`, the key of the detection's condition, \
+                 which would overwrite it"
+            ),
+            Some("rename the selection, and its use in the condition"),
+        );
+        error.field = at(index, "name");
+        return Err(error);
+    }
+    if let Some(issue) = group_issues(&sigma.selections).into_iter().next() {
+        let key = if sigma.selections[issue.index].group.is_some() {
+            "group"
+        } else {
+            "name"
+        };
+        let mut error = CompileError::new(
+            CompileCode::InvalidValue,
+            format!(
+                "selections[{}]: {} ({})",
+                issue.index, issue.message, issue.code
+            ),
+            Some("run `opentide validate`, which reports it on the block"),
+        );
+        error.field = at(issue.index, key);
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// The block's selections as the Sigma `detection` deploy writes, without its `condition`
+/// (harfanglab-1.0 1.14, #4204): the entries of one `name` are one map, or, when they carry a
+/// `group`, a list of maps, one per group in the order each first appears; the group names are
+/// not written. Each map holds its entries' `field|modifier|…` keys in order.
+///
+/// [`sigma_groups::group_selections`] is proved to put every entry in exactly one class (one
+/// map), in order of first appearance; writing the maps from the classes, here, is trusted and
+/// held by tests (`docs/internal/proofs.md`).
+/// One key twice in one map is refused: a map holds it once, so deploy would drop a test.
+fn detection(sigma: &HarfangLabSigma) -> Result<Object, CompileError> {
+    refuse_selection_names(sigma)?;
+    let entries: Vec<sigma_groups::Entry> = sigma
+        .selections
+        .iter()
+        .map(|selection| {
+            let mut key = vec![selection.field.as_str()];
+            key.extend(selection.modifiers.iter().flatten().map(String::as_str));
+            sigma_groups::Entry {
+                name: selection.name.clone(),
+                grouped: selection.group.is_some(),
+                group: selection.group.clone().unwrap_or_default(),
+                key: key.join("|"),
+            }
+        })
+        .collect();
+    let classes = sigma_groups::group_selections(&entries).map_err(|(first, repeat)| {
+        let entry = &entries[repeat];
+        let index = repeat.to_string();
+        let group = sigma.selections[repeat]
+            .group
+            .as_deref()
+            .map_or_else(String::new, |group| format!(", group `{group}`"));
+        CompileError::new(
+            CompileCode::InvalidValue,
+            format!(
+                "selections[{repeat}] repeats the key `{}` of selections[{first}] in the \
+                 selection `{}`{group}; a Sigma map holds a key once, so one test would be lost",
+                entry.key, entry.name
+            ),
+            Some(
+                "merge the two values into one list, or put the second entry in another group \
+                 or selection",
+            ),
+        )
+        .at(&[
+            "configurations",
+            "harfanglab",
+            "sigma",
+            "selections",
+            &index,
+            "field",
+        ])
+    })?;
+    let map = |class: usize| {
+        let mut fields = Object::new();
+        for (k, of) in classes.of.iter().enumerate() {
+            if *of == class {
+                fields.insert(
+                    entries[k].key.clone(),
+                    selection_value(&sigma.selections[k].value),
+                );
+            }
+        }
+        Json::Object(fields)
+    };
+    let mut detection = Object::new();
+    for (class, first) in classes.first.iter().enumerate() {
+        let entry = &entries[*first];
+        if detection.contains_key(&entry.name) {
+            continue;
+        }
+        // The classes of this name, in order of first appearance.
+        let of_name: Vec<usize> = (class..classes.first.len())
+            .filter(|c| entries[classes.first[*c]].name == entry.name)
+            .collect();
+        let value = if entry.grouped || of_name.len() > 1 {
+            Json::Array(of_name.into_iter().map(map).collect())
+        } else {
+            map(class)
+        };
+        detection.insert(entry.name.clone(), value);
+    }
+    Ok(detection)
 }
 
 // The words YARA reserves (libyara 4.5): a rule cannot be named by one. One list, the schema's,
@@ -508,6 +649,51 @@ fn yara(
     Json::Object(body)
 }
 
+/// The decomposed form's `meta.os` (harfanglab-1.0 1.21) or `meta.score` (1.14) that is refused
+/// (`harfanglab_yara_os`, `harfanglab_yara_score`): such a rule has no body, so a dry run fails
+/// as the deploy does (RFC 0043 §9, #4222).
+fn yara_meta_refused(yara: &HarfangLabYara) -> Option<CompileError> {
+    use opentide_schema::objects::platform::harfanglab::HarfangLabYaraOs;
+    let meta = yara.meta.as_ref().filter(|_| yara.signature.is_none())?;
+    let (systems, empty_list) = match &meta.os {
+        HarfangLabYaraOs::One(name) => (vec![name.as_str()], false),
+        HarfangLabYaraOs::Several(names) => (
+            names.iter().map(String::as_str).collect::<Vec<_>>(),
+            names.is_empty(),
+        ),
+    };
+    if let Some(problem) = yara_meta::os_problem(&systems, empty_list) {
+        return Some(
+            CompileError::new(
+                CompileCode::InvalidValue,
+                format!(
+                    "{DISPLAY} cannot compile this rule: {}: {problem}",
+                    yara_meta::codes::YARA_OS,
+                ),
+                Some("write os as Windows, MacOS or Linux, or a list of them, each once"),
+            )
+            .at(&["configurations", PLATFORM, "yara", "meta", "os"]),
+        );
+    }
+    if let Some(HarfangLabYaraScore::Number(number)) = &meta.score
+        && !yara_meta::SCORE_RANGE.contains(number)
+    {
+        return Some(
+            CompileError::new(
+                CompileCode::InvalidValue,
+                format!(
+                    "{DISPLAY} cannot compile this rule: {}: meta.score {number} is outside 0 \
+                     to 100",
+                    yara_meta::codes::YARA_SCORE
+                ),
+                Some("write a score from 0 to 100, or a severity word"),
+            )
+            .at(&["configurations", PLATFORM, "yara", "meta", "score"]),
+        );
+    }
+    None
+}
+
 /// The one YARA rule the decomposed form builds: imports,
 /// the derived name, the meta deploy generates, and the bodies.
 fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> String {
@@ -549,28 +735,15 @@ fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> St
         lines.push(format!("        tags = \"{}\"", tags.join(";")));
     }
     let meta = yara.meta.as_ref();
-    let os = meta.map(|meta| meta.os.as_str()).unwrap_or_default();
-    let contexts: Vec<String> = meta
-        .map(|meta| meta.context.as_slice())
-        .unwrap_or_default()
-        .iter()
-        .map(|context| {
-            let file = match os {
-                "Windows" => Some("file.pe"),
-                "MacOS" => Some("file.macho"),
-                "Linux" => Some("file.elf"),
-                _ => None,
-            };
-            match file {
-                Some(file) if context == "file" => file.to_owned(),
-                _ => context.clone(),
-            }
-        })
-        .collect();
+    let os = meta.map(|meta| meta.os.names()).unwrap_or_default();
+    let contexts = meta.map(|meta| meta.context.as_slice()).unwrap_or_default();
     if !contexts.is_empty() {
-        lines.push(format!("        context = \"{}\"", contexts.join(",")));
+        lines.push(format!(
+            "        context = \"{}\"",
+            yara_meta::decomposed_context(contexts, &os)
+        ));
     }
-    lines.push(format!("        os = \"{os}\""));
+    lines.push(format!("        os = \"{}\"", yara_meta::deployed_os(&os)));
     if let Some(arch) = meta
         .and_then(|meta| meta.arch.as_ref())
         .filter(|arch| !arch.is_empty())
@@ -583,17 +756,22 @@ fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> St
             escape(classification)
         ));
     }
-    let score = set(meta.and_then(|meta| meta.score.as_ref()))
-        .and_then(score)
-        .or_else(|| score(rule.alert_severity()))
-        .unwrap_or(50);
+    let given = match meta.and_then(|meta| meta.score.as_ref()) {
+        Some(HarfangLabYaraScore::Number(number)) => Some(*number),
+        Some(HarfangLabYaraScore::Word(word)) => set(Some(word)).and_then(score),
+        None => None,
+    };
+    let score = given.or_else(|| score(rule.alert_severity())).unwrap_or(50);
     lines.push(format!("        score = {score}"));
     lines.push(format!(
         "        confidence = \"{}\"",
         confidence(&block.confidence)
     ));
-    lines.push("    strings:".into());
-    indented(&mut lines, yara.strings.as_deref().unwrap_or_default());
+    // Without `strings` the rule has no `strings:` section (harfanglab-1.0 1.14, #4222).
+    if let Some(strings) = yara.strings.as_deref() {
+        lines.push("    strings:".into());
+        indented(&mut lines, strings);
+    }
     lines.push("    condition:".into());
     indented(&mut lines, yara.condition.as_deref().unwrap_or_default());
     lines.push("}".into());
@@ -684,6 +862,7 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Wri
         )]);
     }
     let block: HarfangLabConfig = typed::read_block(block, PLATFORM, DISPLAY)?;
+    refuse_sigma_name(rule, &block)?;
     Ok(vec![match (&block.sigma, &block.yara) {
         (Some(sigma_block), _) => {
             kind_source(sigma_source(tenant), "Sigma rules", "sigma_source_id")?;
@@ -695,6 +874,9 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Wri
         }
         (None, Some(yara_block)) => {
             kind_source(yara_source(tenant), "YARA files", "yara_source_id")?;
+            if let Some(refused) = yara_meta_refused(yara_block) {
+                return Err(refused);
+            }
             Write::new(
                 "PUT",
                 format!("{endpoint}{}/", rule.uuid),
@@ -730,6 +912,24 @@ pub(crate) fn addressed(writes: &mut Vec<Write>, uuid: &str, id: Option<&str>) {
     }
 }
 
+/// A Sigma rule whose `name` the tenant would refuse (`harfanglab_sigma_name`, over
+/// [`harfanglab::MAX_SIGMA_NAME`] characters): the rule has no body, and fails the dry run as it
+/// fails the deploy, at `name` (harfanglab-1.0 1.14, RFC 0043 §9). `validate` reports the same
+/// finding, from the rule's model; compile reads only the block, so it checks the name itself.
+fn refuse_sigma_name(rule: &Rule, block: &HarfangLabConfig) -> Result<(), CompileError> {
+    match harfanglab::sigma_name(&rule.name, Some(block)) {
+        Some(problem) => {
+            let mut error = CompileError::failed(DISPLAY, &problem);
+            error.hint = Some(format!(
+                "shorten the rule's `name` to at most {} characters",
+                harfanglab::MAX_SIGMA_NAME
+            ));
+            Err(error.at(&["name"]))
+        }
+        None => Ok(()),
+    }
+}
+
 /// A rule compiled for one tenant ([`crate::compiler::Harfanglab`]): the
 /// block's kind (`None` when it has neither) and the writes the dry run
 /// shows ([`compile`]).
@@ -758,6 +958,53 @@ pub fn deploy_body(compiled: &Compiled) -> Json {
 
 #[cfg(test)]
 mod tests {
+    /// #4220: `null` is written as JSON `null`, and numbers stay numbers (never strings), alone
+    /// and inside a list; a list keeps its items' order and kinds.
+    #[test]
+    fn a_selection_writes_null_and_numbers_as_json_values() {
+        use super::{Json, selection_item, selection_value};
+        use opentide_schema::objects::platform::harfanglab::{Null, SelectionItem, SelectionValue};
+        assert_eq!(selection_value(&SelectionValue::Null(Null)), Json::Null);
+        assert_eq!(selection_value(&SelectionValue::Int(4625)), Json::Int(4625));
+        assert_eq!(
+            selection_value(&SelectionValue::Float(3.1)),
+            Json::Float(3.1)
+        );
+        assert_eq!(
+            selection_value(&SelectionValue::Bool(false)),
+            Json::Bool(false)
+        );
+        assert_eq!(
+            selection_value(&SelectionValue::Text("4625".into())),
+            Json::from("4625")
+        );
+        assert_eq!(selection_item(&SelectionItem::Null(Null)), Json::Null);
+        assert_eq!(selection_item(&SelectionItem::Int(-1)), Json::Int(-1));
+        assert_eq!(selection_item(&SelectionItem::Float(0.5)), Json::Float(0.5));
+        assert_eq!(
+            selection_item(&SelectionItem::Text("a".into())),
+            Json::from("a")
+        );
+        assert_eq!(
+            selection_value(&SelectionValue::List(vec![
+                SelectionItem::Text("cmd.exe".into()),
+                SelectionItem::Int(7),
+                SelectionItem::Float(1.5),
+                SelectionItem::Null(Null),
+            ])),
+            Json::Array(vec![
+                Json::from("cmd.exe"),
+                Json::Int(7),
+                Json::Float(1.5),
+                Json::Null
+            ])
+        );
+        assert_eq!(
+            selection_value(&SelectionValue::List(vec![])),
+            Json::Array(vec![])
+        );
+    }
+
     /// The schema's `harfanglab_block_not_stable` advisory reads `action` and `maturity` with
     /// its own predicates (the schema crate cannot see this one); they agree with what deploy
     /// sends, on every word of the vocabularies and on words outside them (#4215).
@@ -1188,6 +1435,166 @@ mod tests {
         assert!(
             content.contains("\n        os = \"Linux\"\n        score = 10\n"),
             "{content}"
+        );
+    }
+
+    /// The YARA file content of a decomposed block whose `yara` mapping is `yara`
+    /// (indented six spaces), with `response` set to `response`.
+    fn decomposed_content(yara: &str, response: &str) -> String {
+        let text = format!(
+            "name: Loader\nmetadata:\n  uuid: 00000000-0000-4000-8005-000000000699\n\
+             description: d\n{response}configurations:\n  harfanglab:\n    status: STAGING\n    \
+             yara:\n{yara}"
+        );
+        let document = opentide_schema::node::load(&text).unwrap();
+        let rule = Rule::new(document.root_node().unwrap(), None);
+        let body = yara_body(&rule);
+        body.get("content")
+            .and_then(Json::as_str)
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn several_systems_are_joined_and_each_writes_its_file_context() {
+        // #4222: `os: [Windows, Linux]` writes `os = "Windows,Linux"`, and `file`
+        // each system's file context in the order written.
+        let content = decomposed_content(
+            "      meta:\n        context: [memory, file]\n        os: [Windows, Linux]\n      \
+             condition: 'true'\n",
+            "",
+        );
+        assert!(
+            content.contains(
+                "\n        context = \"memory,file.pe,file.elf\"\n        os = \"Windows,Linux\"\n"
+            ),
+            "{content}"
+        );
+        let one = decomposed_content(
+            "      meta:\n        context: [file]\n        os: [MacOS]\n      condition: 'true'\n",
+            "",
+        );
+        assert!(
+            one.contains("\n        context = \"file.macho\"\n        os = \"MacOS\"\n"),
+            "{one}"
+        );
+    }
+
+    #[test]
+    fn a_numeric_score_is_written_as_it_is_and_a_word_by_the_table() {
+        // #4222: a number is the meta score; a known word overrides the severity's;
+        // an unknown word falls back to the severity, then to 50.
+        let score = |score: &str, response: &str| {
+            let content = decomposed_content(
+                &format!(
+                    "      meta:\n        context: [file]\n        os: Linux\n{score}      \
+                     condition: 'true'\n"
+                ),
+                response,
+            );
+            content
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("score = ").map(str::to_owned))
+                .unwrap()
+        };
+        let high = "response:\n  alert_severity: High\n";
+        assert_eq!(score("        score: 0\n", high), "0");
+        assert_eq!(score("        score: 85\n", high), "85");
+        assert_eq!(score("        score: 100\n", ""), "100");
+        assert_eq!(score("        score: Critical\n", high), "90");
+        assert_eq!(score("        score: Low\n", high), "30");
+        assert_eq!(score("        score: Severe\n", high), "70");
+        assert_eq!(score("        score: Severe\n", ""), "10");
+        assert_eq!(score("", high), "70");
+        assert_eq!(score("", "response:\n  alert_severity: Odd\n"), "50");
+    }
+
+    #[test]
+    fn a_refused_os_or_score_has_no_body() {
+        // #4222 review: RFC 0043 §9, a rule a new code refuses fails the dry run and the deploy.
+        let refused = |meta: &str| {
+            let text = format!(
+                "name: Loader\nmetadata:\n  uuid: 00000000-0000-4000-8005-000000000699\n\
+                 description: d\nconfigurations:\n  harfanglab:\n    status: STAGING\n    \
+                 yara:\n      meta:\n        context: [file]\n{meta}      condition: 'true'\n"
+            );
+            let document = opentide_schema::node::load(&text).unwrap();
+            let rule = Rule::new(document.root_node().unwrap(), None);
+            let block: HarfangLabConfig =
+                typed::read_block(rule.block(PLATFORM).unwrap(), PLATFORM, DISPLAY).unwrap();
+            yara_meta_refused(block.yara.as_ref().unwrap())
+        };
+        for (meta, code, field) in [
+            ("        os: []\n", "harfanglab_yara_os", "os"),
+            ("        os: [Linux, Linux]\n", "harfanglab_yara_os", "os"),
+            // #4372, harfanglab-1.0 1.21: a value that is not one of the three systems.
+            ("        os: Plan9\n", "harfanglab_yara_os", "os"),
+            ("        os: ''\n", "harfanglab_yara_os", "os"),
+            ("        os: windows\n", "harfanglab_yara_os", "os"),
+            (
+                "        os: 'Windows,Linux'\n",
+                "write several systems as a list",
+                "os",
+            ),
+            (
+                "        os: [Windows, Plan9]\n",
+                r#""Plan9" is not Windows"#,
+                "os",
+            ),
+            (
+                "        os: Linux\n        score: 101\n",
+                "harfanglab_yara_score",
+                "score",
+            ),
+            (
+                "        os: Linux\n        score: -1\n",
+                "harfanglab_yara_score",
+                "score",
+            ),
+        ] {
+            let error = refused(meta).expect(meta);
+            assert_eq!(error.code, CompileCode::InvalidValue, "{meta}");
+            assert!(error.reason.contains(code), "{meta}: {}", error.reason);
+            assert_eq!(
+                error.field,
+                ["configurations", "harfanglab", "yara", "meta", field],
+                "{meta}"
+            );
+        }
+        for meta in [
+            "        os: Linux\n",
+            "        os: Windows\n",
+            "        os: MacOS\n",
+            "        os: [Windows, MacOS, Linux]\n",
+            "        os: [Windows, Linux]\n        score: 0\n",
+            "        os: [MacOS]\n        score: 100\n",
+            "        os: Linux\n        score: Severe\n",
+        ] {
+            assert!(refused(meta).is_none(), "{meta}");
+        }
+    }
+
+    #[test]
+    fn a_rule_without_strings_has_no_strings_section() {
+        // #4222: `strings` is optional.
+        let content = decomposed_content(
+            "      meta:\n        context: [file]\n        os: Linux\n      \
+             condition: filesize < 10\n",
+            "",
+        );
+        assert!(!content.contains("strings:"), "{content}");
+        assert!(
+            content.ends_with("    condition:\n        filesize < 10\n}"),
+            "{content}"
+        );
+        let with = decomposed_content(
+            "      meta:\n        context: [file]\n        os: Linux\n      \
+             strings: '$a = \"x\"'\n      condition: $a\n",
+            "",
+        );
+        assert!(
+            with.contains("    strings:\n        $a = \"x\"\n    condition:\n        $a\n}"),
+            "{with}"
         );
     }
 

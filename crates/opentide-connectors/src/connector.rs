@@ -506,11 +506,25 @@ impl DeployOutcome {
     }
 
     /// Whether a deletion found the rule gone from the tenant already (its
-    /// [`RULE_GONE`] event): nothing was deleted.
+    /// [`RULE_GONE`] event): nothing was deleted. A recorded rule found gone
+    /// whose marked copy was then adopted and acted on is not: the adopted
+    /// rule was ([`DeployOutcome::adopted`]).
     pub fn gone(&self) -> bool {
-        self.events.iter().any(|event| event.name == RULE_GONE)
+        !self.adopted() && self.events.iter().any(|event| event.name == RULE_GONE)
+    }
+
+    /// Whether the deploy acted on a rule it adopted by its marker (#4228):
+    /// one of its events is `<platform>_rule_adopted`.
+    pub fn adopted(&self) -> bool {
+        self.events
+            .iter()
+            .any(|event| event.name.ends_with(ADOPTED_SUFFIX))
     }
 }
+
+/// The end of every platform's adoption event, `<platform>_rule_adopted`
+/// ([`DeployOutcome::adopted`]).
+pub const ADOPTED_SUFFIX: &str = "_rule_adopted";
 
 /// The event of a deletion the tenant answered with its own "no such rule":
 /// the rule is gone from the tenant already, so nothing was deleted
@@ -1969,6 +1983,18 @@ pub trait Auditor: Send + Sync {
     ) -> BoxFuture<'a, Result<Audit, AuditError>> {
         let _ = recorded;
         self.audit(cx, request)
+    }
+
+    /// The codes that qualify *request*'s finding beside its verdict, information and never
+    /// drift (HarfangLab's `harfanglab_rule_leftover`), from a read of their own that `opentide
+    /// drift` makes after a verdict. None by default; a read that fails gives none.
+    fn notes<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Vec<&'static str>> {
+        let _ = (cx, request);
+        Box::pin(async { Vec::new() })
     }
 
     /// Whether the auditor reads [`AuditRequest::compiled`], the body the

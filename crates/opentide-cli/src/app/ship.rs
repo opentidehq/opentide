@@ -72,6 +72,7 @@ impl Run<'_> {
             skip_promotion: args.skip_promotion,
             skip_unconfigured: args.skip_unconfigured,
             persist_state_externally: args.persist_state_externally,
+            change_states: args.change_states.clone(),
             prune: parsed.prune,
             retire_definitions: parsed.retire_definitions,
             allow_bulk: parsed.allow_bulk,

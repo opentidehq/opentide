@@ -28,10 +28,11 @@
 //! fields stays, but a finding in it lands on the exact bytes the text comes from (a map entry
 //! per byte, not one byte for the whole text), and on the `sigma` key when nothing applies.
 //!
-//! Two entries with the same `name` merge into one selection map in deploy, and the same
-//! field with the same modifiers twice keeps the last. The document assembled here keeps both
-//! keys: the engine reports `sigma_duplicate_key` on the second entry's `field`, since deploy
-//! would silently lose a test.
+//! Two entries with the same `name` merge into one selection map in deploy; entries with the
+//! same `name` and a `group` become a list of maps, one per group in the order each first
+//! appears, and the group names are not written (harfanglab-1.0 1.14, #4204). The same field
+//! with the same modifiers twice in one map is refused by deploy. The document assembled here
+//! keeps both keys: the engine reports `sigma_duplicate_key` on the second entry's `field`.
 //!
 //! One departure from the document deploy sends: its `status` (HarfangLab's own word for the
 //! rule's `maturity`: `stable`, `testing`, `experimental`) is left out, because `testing` is
@@ -43,7 +44,7 @@
 //! mapping, YAML deploy cannot load) is not assembled: the schema check reports it.
 
 use crate::tide::parts;
-use crate::tide::yaml::number_text;
+use crate::tide::yaml::sigma_number;
 use crate::tide::yaml_scalar::{YamlKey, scalar_at};
 use crate::tide::yaml_write::{Style, escape_of, key_style_of, style_of};
 use crate::tide::yara::{
@@ -84,15 +85,33 @@ impl Piece {
 enum Val {
     /// A string: plain or quoted as deploy writes one.
     Text(Piece),
-    /// A number or a boolean, written as it is.
+    /// A number, a boolean or `null`, written as it is.
     Raw(Piece),
-    /// A list of strings.
-    List(Vec<Piece>),
+    /// A list of strings, numbers and `null`s.
+    List(Vec<ListItem>),
+}
+
+/// An item of a selection's list.
+enum ListItem {
+    /// A string: plain or quoted as deploy writes one.
+    Text(Piece),
+    /// A number or `null`, written as it is.
+    Raw(Piece),
+}
+
+impl ListItem {
+    fn piece(&self) -> &Piece {
+        match self {
+            Self::Text(piece) | Self::Raw(piece) => piece,
+        }
+    }
 }
 
 /// One entry of `selections`.
 struct Entry {
     name: Piece,
+    /// The `group`'s text, when it has one: deploy does not write it.
+    group: Option<String>,
     field: Piece,
     modifiers: Vec<Piece>,
     value: Val,
@@ -247,6 +266,66 @@ impl Assembly<'_> {
             .collect()
     }
 
+    /// `null` as deploy writes it, for the value at `p`: on its scalar when the file writes one,
+    /// else on its key.
+    fn null_piece(&self, p: &[&str]) -> Piece {
+        self.spelled(p, "null".to_owned(), true).unwrap_or_else(|| {
+            let host = find(self.keys, p).map_or(self.host, |key| key.key_start);
+            Piece {
+                text: "null".to_owned(),
+                map: vec![host; 4],
+                path: path(p),
+                written: false,
+            }
+        })
+    }
+
+    /// The items of a selection's list `seq`, at `p`: a string as text, a number or `null` as
+    /// deploy writes it. `None` when an item is a list, a mapping or a boolean, which the model
+    /// refuses.
+    fn list_items(&self, p: &[&str], seq: opentide_core::tree::Items<'_>) -> Option<Vec<ListItem>> {
+        let pieces = self.list(p, true);
+        let mut out = Vec::new();
+        for (index, item) in seq.iter().enumerate() {
+            let index_text = index.to_string();
+            let read = || {
+                pieces
+                    .iter()
+                    .find(|piece| piece.path.last() == Some(&index_text))
+                    .cloned()
+            };
+            out.push(match item.value() {
+                Value::Str(_) | Value::Datetime(_) => ListItem::Text(read()?),
+                value @ (Value::Int(_) | Value::Float(_)) => {
+                    // The text deploy's writer gives the number (#4365); a spelling other than the
+                    // file's stands on the item's first byte, as the list reads a re-spelled item.
+                    let mut piece = read()?;
+                    let text = sigma_number(value)?;
+                    if piece.text != text {
+                        let start = piece.map.first().copied().unwrap_or(self.host);
+                        piece.map = vec![start; text.len()];
+                        piece.text = text;
+                    }
+                    ListItem::Raw(piece)
+                }
+                Value::Null => {
+                    // A list item has no key of its own: its `null` stands on the list's key.
+                    let host = find(self.keys, p).map_or(self.host, |key| key.key_start);
+                    let mut item_path = path(p);
+                    item_path.push(index_text);
+                    ListItem::Raw(Piece {
+                        text: "null".to_owned(),
+                        map: vec![host; 4],
+                        path: item_path,
+                        written: false,
+                    })
+                }
+                Value::Bool(_) | Value::Seq(_) | Value::Map(_) => return None,
+            });
+        }
+        Some(out)
+    }
+
     /// The entries of `selections`; `None` when the block is not one deploy reads.
     fn entries(&self) -> Option<Vec<Entry>> {
         let base = [BLOCK[0], BLOCK[1], BLOCK[2], "selections"];
@@ -283,21 +362,29 @@ impl Assembly<'_> {
             let field = self.scalar(&field_path, true)?;
             let value = match value_at(self.node(), &value_path)?.value() {
                 Value::Str(_) | Value::Datetime(_) => Val::Text(self.scalar(&value_path, true)?),
-                Value::Seq(_) => Val::List(self.list(&value_path, true)),
+                Value::Seq(seq) => Val::List(self.list_items(&value_path, seq)?),
                 value @ (Value::Int(_) | Value::Float(_)) => {
-                    let text = number_text(value)?;
+                    let text = sigma_number(value)?;
                     Val::Raw(self.spelled(&value_path, text, true)?)
                 }
                 Value::Bool(flag) => Val::Raw(self.spelled(&value_path, flag.to_string(), true)?),
-                Value::Null | Value::Map(_) => return None,
+                // Deploy writes `null` however the file spells it (`~`, `Null`, nothing).
+                Value::Null => Val::Raw(self.null_piece(&value_path)),
+                Value::Map(_) => return None,
             };
             let modifiers = match node.get("modifiers").map(Node::value) {
                 None | Some(Value::Null) => Vec::new(),
                 Some(Value::Seq(_)) => self.list(&modifiers_path, true),
                 Some(_) => return None,
             };
+            let group = match node.get("group").map(Node::value) {
+                None | Some(Value::Null) => None,
+                Some(Value::Str(text)) => Some(text.to_string()),
+                Some(_) => return None,
+            };
             entries.push(Entry {
                 name,
+                group,
                 field,
                 modifiers,
                 value,
@@ -312,6 +399,12 @@ impl Assembly<'_> {
     /// a literal block. Returns whether a block scalar ended the line. `depth` is the level of
     /// the key (or of the dash) that holds the scalar.
     fn scalar_text(&mut self, pieces: &[Piece], key: bool, depth: usize) -> bool {
+        self.scalar_at(pieces, key, (depth + 1) * INDENT.len())
+    }
+
+    /// [`Self::scalar_text`], with a block scalar's lines `body` columns in: one level past the
+    /// column of the key (or of the dash) that holds it.
+    fn scalar_at(&mut self, pieces: &[Piece], key: bool, body: usize) -> bool {
         let ctx = self.ctx_of(pieces);
         let full: String = pieces.iter().map(|p| p.text.as_str()).collect();
         let style = if key {
@@ -336,7 +429,7 @@ impl Assembly<'_> {
             }
             (Style::Block { .. }, [piece]) => {
                 if let Some(header) = style.header() {
-                    self.block(piece, &header, depth, &ctx);
+                    self.block(piece, &header, body, &ctx);
                 }
                 return true;
             }
@@ -393,10 +486,10 @@ impl Assembly<'_> {
 
     /// A literal block scalar: its `header` (`|`, then the indentation and chomping
     /// indicators), then its lines, one level in; a line of nothing is empty, not indented.
-    /// `depth` is the level of the key that holds it.
-    fn block(&mut self, piece: &Piece, header: &str, depth: usize, ctx: &Ctx) {
+    /// `body` is the column its lines start at.
+    fn block(&mut self, piece: &Piece, header: &str, body: usize, ctx: &Ctx) {
         self.generated(&format!("{header}\n"), ctx);
-        let indent = INDENT.repeat(depth + 1);
+        let indent = " ".repeat(body);
         let mut at = 0;
         for line in piece.text.split_inclusive('\n') {
             let body = line.trim_end_matches('\n');
@@ -451,9 +544,42 @@ impl Assembly<'_> {
         }
     }
 
+    /// The items of a selection's list at `depth`, one `- item` line each: a string in deploy's
+    /// style, a number or `null` as it is.
+    fn value_dashes(&mut self, depth: usize, items: &[ListItem]) {
+        for item in items {
+            let piece = item.piece();
+            let here = self.ctx_of(std::slice::from_ref(piece));
+            self.generated(&format!("{}- ", INDENT.repeat(depth)), &here);
+            let block = match item {
+                ListItem::Text(piece) => {
+                    self.scalar_text(std::slice::from_ref(piece), false, depth)
+                }
+                ListItem::Raw(piece) => {
+                    self.push(piece);
+                    false
+                }
+            };
+            if !block {
+                self.generated("\n", &here);
+            }
+        }
+    }
+
     /// The field key `field|modifier|modifier`, as the key of a selection map at `depth`, and
     /// its value.
     fn field(&mut self, depth: usize, entry: &Entry) {
+        self.field_at(
+            &INDENT.repeat(depth),
+            depth * INDENT.len(),
+            depth + 1,
+            entry,
+        );
+    }
+
+    /// [`Self::field`] after `prefix` (its indentation, and the dash of a list's map), its key at
+    /// column `column` and a list value's items at level `items`.
+    fn field_at(&mut self, prefix: &str, column: usize, items: usize, entry: &Entry) {
         let mut key_pieces = vec![entry.field.clone()];
         for modifier in &entry.modifiers {
             key_pieces.push(Piece {
@@ -465,21 +591,22 @@ impl Assembly<'_> {
             key_pieces.push(modifier.clone());
         }
         let ctx = self.ctx_of(&key_pieces);
-        self.generated(&INDENT.repeat(depth), &ctx);
-        self.scalar_text(&key_pieces, true, depth);
+        self.generated(prefix, &ctx);
+        let body = column + INDENT.len();
+        self.scalar_at(&key_pieces, true, body);
         match &entry.value {
-            Val::List(items) => {
+            Val::List(list) => {
                 self.generated(":", &ctx);
-                if items.is_empty() {
+                if list.is_empty() {
                     self.generated(" []\n", &ctx);
                 } else {
                     self.generated("\n", &ctx);
-                    self.dashes(depth + 1, items);
+                    self.value_dashes(items, list);
                 }
             }
             Val::Text(piece) => {
                 self.generated(": ", &ctx);
-                if !self.scalar_text(std::slice::from_ref(piece), false, depth) {
+                if !self.scalar_at(std::slice::from_ref(piece), false, body) {
                     self.generated("\n", &ctx);
                 }
             }
@@ -541,6 +668,50 @@ impl Assembly<'_> {
         }
     }
 
+    /// The selections of the `detection` map, each name once at its first entry: its entries as
+    /// one map, or, when they carry a `group`, a list of maps, one per group in the order each
+    /// first appears (as `opentide_compile::harfanglab::detection` writes them).
+    fn selections(&mut self, entries: &[Entry]) {
+        let mut seen: Vec<&str> = Vec::new();
+        for entry in entries {
+            if seen.contains(&entry.name.text.as_str()) {
+                continue;
+            }
+            seen.push(&entry.name.text);
+            let ctx = self.ctx_of(std::slice::from_ref(&entry.name));
+            self.generated(INDENT, &ctx);
+            self.scalar_text(std::slice::from_ref(&entry.name), true, 1);
+            self.generated(":\n", &ctx);
+            let same: Vec<&Entry> = entries
+                .iter()
+                .filter(|e| e.name.text == entry.name.text)
+                .collect();
+            // Its maps, one per group (or none) in the order each first appears.
+            let mut classes: Vec<Option<&str>> = Vec::new();
+            for e in &same {
+                if !classes.contains(&e.group.as_deref()) {
+                    classes.push(e.group.as_deref());
+                }
+            }
+            if classes.len() == 1 && classes[0].is_none() {
+                for e in same {
+                    self.field(2, e);
+                }
+                continue;
+            }
+            let dash = format!("{}- ", INDENT.repeat(2));
+            let column = dash.len();
+            let rest = " ".repeat(column);
+            for class in classes {
+                let mut prefix = dash.as_str();
+                for e in same.iter().filter(|e| e.group.as_deref() == class) {
+                    self.field_at(prefix, column, 4, e);
+                    prefix = rest.as_str();
+                }
+            }
+        }
+    }
+
     /// The whole document.
     fn document(&mut self, entries: &[Entry], condition: &Piece, logsource: [Option<&Piece>; 3]) {
         let block = Ctx {
@@ -581,20 +752,7 @@ impl Assembly<'_> {
             }
         }
         self.generated("detection:\n", &block);
-        let mut seen: Vec<&str> = Vec::new();
-        for entry in entries {
-            if seen.contains(&entry.name.text.as_str()) {
-                continue;
-            }
-            seen.push(&entry.name.text);
-            let ctx = self.ctx_of(std::slice::from_ref(&entry.name));
-            self.generated(INDENT, &ctx);
-            self.scalar_text(std::slice::from_ref(&entry.name), true, 1);
-            self.generated(":\n", &ctx);
-            for same in entries.iter().filter(|e| e.name.text == entry.name.text) {
-                self.field(2, same);
-            }
-        }
+        self.selections(entries);
         self.entry(1, "condition", std::slice::from_ref(condition), &block);
         let positives = self.list(&[BLOCK[0], BLOCK[1], BLOCK[2], "false_positives"], true);
         if !positives.is_empty() {
@@ -1085,8 +1243,8 @@ mod tests {
         assert!(assemble(&rule(flow)).is_none());
         let no_logsource = "      selections:\n        - name: a\n          field: F\n          value: x\n      condition: a\n";
         assert!(assemble(&rule(no_logsource)).is_none());
-        let null_value = "      logsource:\n        category: c\n        product: p\n      selections:\n        - name: a\n          field: F\n          value:\n      condition: a\n";
-        assert!(assemble(&rule(null_value)).is_none());
+        let map_value = "      logsource:\n        category: c\n        product: p\n      selections:\n        - name: a\n          field: F\n          value:\n            k: v\n      condition: a\n";
+        assert!(assemble(&rule(map_value)).is_none());
         // A log source with neither a category nor a service, or an empty service, is refused
         // by the model (harfanglab-1.0 1.14); a service alone is assembled after the product.
         // A `null` category or service (empty, `~`, `null`) is unset, as a key left out is.

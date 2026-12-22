@@ -4795,6 +4795,14 @@
           "markdownDescription": "Event field (`Image`, `CommandLine`).",
           "type": "string"
         },
+        "group": {
+          "description": "OR group within the selection name. The entries of one name that carry a group become a Sigma list of maps, one map per group in the order each group first appears, which matches when any map matches; the group names are not written. Either every entry of a name has a group or none does (harfanglab_sigma_group_mixed). Not empty (harfanglab_sigma_empty).",
+          "markdownDescription": "OR group within the selection `name`. The entries of one name that carry a group become\na Sigma list of maps, one map per group in the order each group first appears, which\nmatches when any map matches; the group names are not written. Either every entry of a\nname has a group or none does (`harfanglab_sigma_group_mixed`). Not empty\n(`harfanglab_sigma_empty`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "modifiers": {
           "description": "Sigma modifiers (contains, endswith). Empty when omitted.",
           "items": {
@@ -4813,7 +4821,8 @@
         },
         "value": {
           "$ref": "#/$defs/SelectionValue",
-          "description": "Match value. A list is a Sigma list."
+          "description": "Match value: a string, a number, a boolean, null, or a Sigma list of strings, numbers and null. An unquoted number is sent as a number (3.10 as 3.1): quote a number whose spelling matters.",
+          "markdownDescription": "Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers\nand `null`. An unquoted number is sent as a number (`3.10` as `3.1`): quote a number\nwhose spelling matters."
         }
       },
       "required": [
@@ -4868,8 +4877,8 @@
           ]
         },
         "strings": {
-          "description": "Decomposed form: YARA string section body, one definition per line, without the strings: header. Required without signature.",
-          "markdownDescription": "Decomposed form: YARA string section body, one definition per line, without the\n`strings:` header. Required without `signature`.",
+          "description": "Decomposed form: YARA string section body, one definition per line, without the strings: header. Optional: without it, the rule has no strings: section.",
+          "markdownDescription": "Decomposed form: YARA string section body, one definition per line, without the\n`strings:` header. Optional: without it, the rule has no `strings:` section.",
           "type": [
             "string",
             "null"
@@ -4899,25 +4908,29 @@
           ]
         },
         "context": {
-          "description": "Scan contexts. The value file is rewritten from os: Windows → file.pe, MacOS → file.macho, Linux → file.elf. Other context values are kept.",
+          "description": "Scan contexts. The value file is rewritten from os, each OS in the order written: Windows → file.pe, MacOS → file.macho, Linux → file.elf, so os: [Windows, Linux] writes file.pe,file.elf. Other context values are kept in place.",
           "items": {
             "type": "string"
           },
-          "markdownDescription": "Scan contexts. The value `file` is rewritten from `os`: `Windows` → `file.pe`, `MacOS` →\n`file.macho`, `Linux` → `file.elf`. Other context values are kept.",
+          "markdownDescription": "Scan contexts. The value `file` is rewritten from `os`, each OS in the order written:\n`Windows` → `file.pe`, `MacOS` → `file.macho`, `Linux` → `file.elf`, so `os: [Windows,\nLinux]` writes `file.pe,file.elf`. Other context values are kept in place.",
           "type": "array"
         },
         "os": {
-          "description": "Windows, MacOS, or Linux. Also written to meta os.",
-          "markdownDescription": "`Windows`, `MacOS`, or `Linux`. Also written to meta `os`.",
-          "type": "string"
+          "$ref": "#/$defs/HarfangLabYaraOs",
+          "description": "Windows, MacOS, or Linux, or a non-empty list of them without duplicates. Written to meta os, a list joined with commas (os = \"Windows,Linux\").",
+          "markdownDescription": "`Windows`, `MacOS`, or `Linux`, or a non-empty list of them without duplicates. Written to\nmeta `os`, a list joined with commas (`os = \"Windows,Linux\"`)."
         },
         "score": {
-          "description": "Informational, Low, Medium, High, or Critical. A known value overrides the score taken from response.alert_severity. An unknown value falls back to that severity, then to 50.",
-          "markdownDescription": "`Informational`, `Low`, `Medium`, `High`, or `Critical`. A known value overrides the score\ntaken from `response.alert_severity`. An unknown value falls back to that severity, then to\n50.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HarfangLabYaraScore"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Informational, Low, Medium, High, or Critical, or a number from 0 to 100. A number is written as the meta score; a known word overrides the score taken from response.alert_severity. An unknown word falls back to that severity, then to 50.",
+          "markdownDescription": "`Informational`, `Low`, `Medium`, `High`, or `Critical`, or a number from 0 to 100. A\nnumber is written as the meta `score`; a known word overrides the score taken from\n`response.alert_severity`. An unknown word falls back to that severity, then to 50."
         }
       },
       "required": [
@@ -4925,6 +4938,34 @@
         "os"
       ],
       "type": "object"
+    },
+    "HarfangLabYaraOs": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "The systems a decomposed YARA rule is for: one, or a list of them (HarfangLabYaraOs, harfanglab-1.0 1.14, #4222).",
+      "markdownDescription": "The systems a decomposed YARA rule is for: one, or a list of them (`HarfangLabYaraOs`,\nharfanglab-1.0 1.14, #4222)."
+    },
+    "HarfangLabYaraScore": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "format": "int64",
+          "type": "integer"
+        }
+      ],
+      "description": "A decomposed YARA rule's score: a severity word, or a number from 0 to 100 (HarfangLabYaraScore, harfanglab-1.0 1.14, #4222).",
+      "markdownDescription": "A decomposed YARA rule's score: a severity word, or a number from 0 to 100\n(`HarfangLabYaraScore`, harfanglab-1.0 1.14, #4222)."
     },
     "IntegrationChoice": {
       "anyOf": [
@@ -5598,6 +5639,23 @@
       "description": "A savedsearches.conf value in a Splunk block's advanced table: str | int | float | bool, or null. Splunk stores every value as text, so a list or a table has no meaning there.",
       "markdownDescription": "A `savedsearches.conf` value in a Splunk block's `advanced` table:\n`str | int | float | bool`, or `null`. Splunk stores every value as text,\nso a list or a table has no meaning there."
     },
+    "SelectionItem": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "format": "int64",
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "SelectionValue": {
       "anyOf": [
         {
@@ -5605,7 +5663,7 @@
         },
         {
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/SelectionItem"
           },
           "type": "array"
         },
@@ -5618,10 +5676,13 @@
         },
         {
           "type": "number"
+        },
+        {
+          "type": "null"
         }
       ],
-      "description": "A selection's match value: str | list[str] | bool | int | float.",
-      "markdownDescription": "A selection's match value: `str | list[str] | bool | int | float`."
+      "description": "A selection's match value: str | list[str | int | float | null] | bool | int | float | null.",
+      "markdownDescription": "A selection's match value: `str | list[str | int | float | null] | bool | int | float | null`."
     },
     "SentinelAlert": {
       "additionalProperties": false,

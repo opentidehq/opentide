@@ -1221,6 +1221,10 @@ exit: 0
       "meaning": "A Google SecOps rule's `outcome` assigns no `$risk_score`."
     },
     {
+      "code": "google_secops_rule_adopted",
+      "meaning": "A Google SecOps rule that carries the rule's opentide marker was found and adopted: its id is recorded."
+    },
+    {
       "code": "google_secops_rule_compilation_failed",
       "meaning": "Google reports that a deployed Google SecOps rule no longer compiles."
     },
@@ -1229,12 +1233,20 @@ exit: 0
       "meaning": "A Google SecOps rule changed between deploy's read and its update."
     },
     {
+      "code": "google_secops_rule_duplicated",
+      "meaning": "Several Google SecOps rules carry the rule's opentide marker, so deploy cannot tell which one is the rule."
+    },
+    {
       "code": "google_secops_rule_execution_limited",
       "meaning": "Google reports that it limits or pauses a Google SecOps rule's runs."
     },
     {
       "code": "google_secops_rule_id_literal",
       "meaning": "A Google SecOps rule matches a producer rule by a literal `ru_…` id."
+    },
+    {
+      "code": "google_secops_rule_lookup_failed",
+      "meaning": "The instance's Google SecOps rules could not be listed to look the rule up by its opentide marker, so nothing was written."
     },
     {
       "code": "google_secops_rule_missing",
@@ -1246,7 +1258,7 @@ exit: 0
     },
     {
       "code": "google_secops_rule_recreated",
-      "meaning": "The Google SecOps rule a binding names no longer exists, so deploy created it again."
+      "meaning": "The Google SecOps rule a binding names no longer exists, so it was created again."
     },
     {
       "code": "google_secops_run_frequency",
@@ -1453,16 +1465,28 @@ exit: 0
       "meaning": "A HarfangLab block sets both sigma and yara; a block is one kind."
     },
     {
+      "code": "harfanglab_rule_leftover",
+      "meaning": "A HarfangLab tenant still holds a Sigma rule under the uuid of a YARA rule that opentide deploys there: a change of kind left the old rule live."
+    },
+    {
       "code": "harfanglab_rule_lookup_failed",
       "meaning": "What the tenant holds of the rule's YARA file is not known, so nothing was written."
     },
     {
+      "code": "harfanglab_rule_name_duplicate",
+      "meaning": "Two HarfangLab rules of one kind share a `name`."
+    },
+    {
       "code": "harfanglab_sigma_empty",
-      "meaning": "A HarfangLab Sigma block's logsource.service is the empty string, which names no event log."
+      "meaning": "A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out."
+    },
+    {
+      "code": "harfanglab_sigma_group_mixed",
+      "meaning": "A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does."
     },
     {
       "code": "harfanglab_sigma_name",
-      "meaning": "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores."
+      "meaning": "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule."
     },
     {
       "code": "harfanglab_source_id_deprecated",
@@ -1485,8 +1509,16 @@ exit: 0
       "meaning": "A decomposed HarfangLab YARA imports entry is not a module the YARA language knows."
     },
     {
+      "code": "harfanglab_yara_os",
+      "meaning": "A decomposed HarfangLab YARA meta.os value is not Windows, MacOS or Linux (spelled so; several systems are a list, not one comma-joined string), or the list is empty or names a system twice."
+    },
+    {
       "code": "harfanglab_yara_rule_name",
       "meaning": "The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore."
+    },
+    {
+      "code": "harfanglab_yara_score",
+      "meaning": "A decomposed HarfangLab YARA meta.score number is outside 0 to 100."
     },
     {
       "code": "harfanglab_yara_section_header",
@@ -2123,6 +2155,18 @@ exit: 0
     {
       "code": "sentinel_lookback",
       "meaning": "A Microsoft Sentinel block's `scheduling.lookback` is shorter than 5 minutes, longer than 14 days, or shorter than its frequency."
+    },
+    {
+      "code": "sentinel_one_rule_adopted",
+      "meaning": "A SentinelOne STAR rule that carries the rule's opentide marker was found and adopted: its id is recorded."
+    },
+    {
+      "code": "sentinel_one_rule_duplicated",
+      "meaning": "Several SentinelOne rules carry the rule's opentide marker, so deploy cannot tell which one is the rule."
+    },
+    {
+      "code": "sentinel_one_rule_lookup_failed",
+      "meaning": "The tenant's SentinelOne rules could not be looked up by the rule's opentide marker, so nothing was written."
     },
     {
       "code": "share_failed",
@@ -2921,13 +2965,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "727 diagnostic codes",
+  "message": "735 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 727
+    "codes": 735
   }
 }
 
