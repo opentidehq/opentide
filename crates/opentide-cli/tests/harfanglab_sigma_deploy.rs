@@ -184,17 +184,18 @@ fn validate_fails_each_engine_error_and_deploy_plans_the_rules() {
             )
         })
         .collect();
-    for (platform, uuid) in [
-        ("harfanglab", SIGMA),
-        ("harfanglab", YARA),
-        ("sentinel", KQL),
+    // A YARA file with no recorded id is found by its marker, or created (#4194).
+    for (platform, uuid, action) in [
+        ("harfanglab", SIGMA, "upsert"),
+        ("harfanglab", YARA, "adopt"),
+        ("sentinel", KQL, "upsert"),
     ] {
         assert!(
-            planned.contains(&(platform, uuid, "upsert")),
+            planned.contains(&(platform, uuid, action)),
             "{platform} {uuid} is not planned: {plan}"
         );
     }
-    assert_eq!(plan["summary"]["upsert"], 3, "{plan}");
+    assert_eq!(plan["summary"]["upsert"], 2, "{plan}");
     let _ = std::fs::remove_dir_all(&ws);
 }
 

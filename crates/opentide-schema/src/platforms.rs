@@ -538,8 +538,10 @@ pub exec const PLATFORMS: &[Platform]
             label: "HarfangLab",
             configuration_name: "HarfangLab",
             config_class: "HarfangLabConfig",
-            external_id: ExternalId::None,
-            adopts_by_marker: false,
+            // Per kind (harfanglab-1.0 1.18): a YARA file's id is the tenant's and is kept;
+            // a Sigma rule keeps none (`opentide_compile::plan::keeps_no_id`).
+            external_id: ExternalId::Text { pattern: None },
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: false,
             live_check: false,
@@ -1316,6 +1318,7 @@ mod tests {
             [
                 "sentinel_one",
                 "crowdstrike",
+                "harfanglab",
                 "sysdig",
                 "bitdefender",
                 "graylog",
@@ -1384,7 +1387,7 @@ mod tests {
         // Each connector's pull request adds its own platform here (#4228).
         assert_eq!(
             super::ids_where(|platform| platform.adopts_by_marker),
-            ["bitdefender"]
+            ["harfanglab", "bitdefender"]
         );
         for platform in super::PLATFORMS {
             assert_eq!(

@@ -370,6 +370,12 @@ fn state_orphans(root: &Path, present: &HashSet<String>) -> Vec<Orphan> {
         .collect()
 }
 
+/// The body of a HarfangLab YARA file's delete: its kind alone.
+pub(super) fn yara_delete_body() -> Vec<u8> {
+    use opentide_compile::harfanglab::{Kind, request_body};
+    serde_json::to_vec(&request_body(Kind::Yara, None)).unwrap_or_default()
+}
+
 /// Each tenant `orphan` is on, and what retiring it there sends.
 fn retire_orphan(search: &Search<'_>, enabled: &[String], orphan: &Orphan, found: &mut Found) {
     let config = &search.owned.config;
@@ -405,16 +411,18 @@ fn retire_orphan(search: &Search<'_>, enabled: &[String], orphan: &Orphan, found
             status: status.clone(),
             request,
         };
+        // HarfangLab keeps a YARA file's id alone: its recorded tenants go by
+        // id, and the deleted block says where else the rule went.
+        let harfanglab = platform == opentide_compile::harfanglab::PLATFORM;
+        let mut by_id: Vec<&str> = Vec::new();
         if opentide_workspace::state::stores_ids(&platform) {
             // Deployment state is the only proof: its tenants and ids alone.
-            let Some(recorded) = orphan
+            let recorded = orphan
                 .shard
                 .as_ref()
-                .and_then(|shard| shard.platforms.get(&platform))
-            else {
-                continue;
-            };
-            for (tenant, id) in recorded {
+                .and_then(|shard| shard.platforms.get(&platform));
+            for (tenant, id) in recorded.into_iter().flatten() {
+                by_id.push(tenant);
                 let configured = tables.iter().any(|table| table.name.trim() == tenant);
                 if !configured {
                     found.warnings.push(format!(
@@ -425,16 +433,23 @@ fn retire_orphan(search: &Search<'_>, enabled: &[String], orphan: &Orphan, found
                     ));
                     continue;
                 }
+                let body = if harfanglab {
+                    yara_delete_body()
+                } else {
+                    Vec::new()
+                };
                 found.retirements.push(row(
                     tenant,
                     Request::Delete {
                         rule_id: id.clone(),
-                        body: Vec::new(),
+                        body,
                         state: true,
                     },
                 ));
             }
-            continue;
+            if !harfanglab {
+                continue;
+            }
         }
         // No state: the deleted file's block says where it went.
         let Some(block) = block else {
@@ -449,6 +464,9 @@ fn retire_orphan(search: &Search<'_>, enabled: &[String], orphan: &Orphan, found
         }
         let tenants: Vec<plan::Tenant> = tables.iter().map(plan::Tenant::from_config).collect();
         for tenant in plan::rule_tenants(&tenants, block, strategy, &DEPLOYABLE, false) {
+            if by_id.contains(&tenant.name.trim()) {
+                continue;
+            }
             let table = tables.iter().find(|table| table.name == tenant.name);
             let request = stateless_request(&platform, orphan, block, table);
             found.retirements.push(row(&tenant.name, request));

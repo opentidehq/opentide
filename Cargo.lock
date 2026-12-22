@@ -3747,6 +3747,7 @@ dependencies = [
  "uuid",
  "vstd",
  "wiremock",
+ "yara-x-parser",
 ]
 
 [[package]]

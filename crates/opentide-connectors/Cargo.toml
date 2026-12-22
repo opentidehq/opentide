@@ -62,6 +62,9 @@ percent-encoding.workspace = true
 # Splunk's XML: the error body's message and the Atom feed of saved searches.
 roxmltree = { version = "0.21", default-features = false, features = ["std"] }
 shlex.workspace = true
+# HarfangLab's YARA files are found by the meta `id` of their rules (#4194):
+# parsed by YARA-X's parser, never searched as text.
+yara-x-parser.workspace = true
 # `generate extract` (src/extract): a rule document as YAML, as the importer writes it.
 serde-saphyr.workspace = true
 # `share`: a document's path resolved through its links where it exists.

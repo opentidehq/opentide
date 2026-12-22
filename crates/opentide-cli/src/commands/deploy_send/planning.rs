@@ -455,18 +455,25 @@ pub(super) fn plan_changes(
                 .and_then(CJson::as_str)
                 .unwrap_or(&uuid)
                 .to_owned();
-            let status = data
+            let block = data
                 .as_ref()
                 .and_then(|data| data.get("configurations"))
-                .and_then(|configurations| configurations.get(platform))
+                .and_then(|configurations| configurations.get(platform));
+            let status = block
                 .and_then(opentide_compile::deploy::status)
                 .unwrap_or_default();
             let known = || match &tenant {
                 Some(tenant) => plan::state_id(fs, &root, &uuid, platform, tenant),
                 None => None,
             };
-            let action = plan::action(&owned.statuses, platform, tenant.is_some(), &status, &known);
-            let action = plan::adopting(action, adopts(platform), tenant.is_some(), &known);
+            // A rule addressed by its uuid reads no state and never adopts.
+            let action = if plan::keeps_no_id(platform, block) {
+                plan::action_by_uuid(&owned.statuses, tenant.is_some(), &status)
+            } else {
+                let action =
+                    plan::action(&owned.statuses, platform, tenant.is_some(), &status, &known);
+                plan::adopting(action, adopts(platform), tenant.is_some(), &known)
+            };
             changes.push(Change {
                 platform: platform.clone(),
                 tenant,

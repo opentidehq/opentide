@@ -459,13 +459,7 @@ fn displaced_and_duplicates_render_when_they_hold_something() {
 #[test]
 fn displaced_and_duplicates_take_only_the_platforms_that_keep_an_id() {
     for name in ["displaced", "duplicates"] {
-        for platform in [
-            "splunk",
-            "sentinel",
-            "elastic",
-            "microsoft_defender",
-            "harfanglab",
-        ] {
+        for platform in ["splunk", "sentinel", "elastic", "microsoft_defender"] {
             let error = read(&record_text(|d| {
                 d[name] = json!({platform: {"t": ["x"]}});
             }))
@@ -476,6 +470,7 @@ fn displaced_and_duplicates_take_only_the_platforms_that_keep_an_id() {
         for platform in [
             "sentinel_one",
             "crowdstrike",
+            "harfanglab",
             "bitdefender",
             "graylog",
             "exabeam",
