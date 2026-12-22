@@ -26,7 +26,7 @@ use opentide_compile::{Json as Plain, Owned};
 use opentide_connectors::drift::Difference;
 use opentide_workspace::Workspace;
 
-use super::{Expected, expectations};
+use super::{Expected, expectations, not_compiled, only_rules_failed};
 use crate::commands::promotion_preview::Overlay;
 use crate::json::{Json, Object};
 
@@ -298,7 +298,9 @@ pub fn read(
         return found;
     };
     let outcome = dry_run::run(&overlaid, owned, plan.request, plan.scope, plan.is_set);
-    if outcome.usage.is_some() || outcome.exit_code != 0 {
+    // A rule that does not compile, with the shards or without, fails the plan: only such a
+    // failure leaves the rest of the shards applicable, and that rule takes none (#4223).
+    if outcome.usage.is_some() || (outcome.exit_code != 0 && !only_rules_failed(&outcome)) {
         found.warnings.push(
             "inflight shards were not applied: the plan with them failed, so every rule is \
              compared with its committed object"
@@ -306,7 +308,14 @@ pub fn read(
         );
         return found;
     }
-    for expected in finish(&overlaid, expectations(&outcome.payload)) {
+    let planned = expectations(&outcome.payload);
+    let failed = not_compiled(&outcome.payload, &planned);
+    let compiled = planned
+        .into_iter()
+        .zip(failed)
+        .filter_map(|(rule, failed)| failed.is_none().then_some(rule))
+        .collect();
+    for expected in finish(&overlaid, compiled) {
         let Some(pull) = applied.pulls.get(&expected.uuid) else {
             continue;
         };

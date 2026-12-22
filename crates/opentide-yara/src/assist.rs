@@ -1381,6 +1381,23 @@ mod tests {
             assert!(l.contains(&member.to_string()), "{member}: {l:?}");
         }
         assert_eq!(labels_for(certificate, hl), Vec::<String>::new());
+        // A member's kind: a function is one, a field a property, under a
+        // profile as without one.
+        for dialect in [None, hl] {
+            let kinds: Vec<(String, String)> = completions_for(signature, signature.len(), dialect)
+                .into_iter()
+                .filter(|c| c.label == "valid_on" || c.label == "issuer")
+                .map(|c| (c.label, c.kind))
+                .collect();
+            assert_eq!(
+                kinds,
+                [
+                    ("issuer".to_string(), "property".to_string()),
+                    ("valid_on".to_string(), "function".to_string()),
+                ],
+                "{dialect:?}"
+            );
+        }
         // A name that only starts like an absent one is kept.
         assert!(!lacks(
             &["pe.signatures[].digest".into()],
