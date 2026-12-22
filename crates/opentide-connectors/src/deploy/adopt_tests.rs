@@ -1,11 +1,12 @@
 //! Tests of [`super`]: none, one, several and a failed lookup, under each
-//! operation, and a request that does not adopt.
+//! operation; a request that does not adopt, and one whose recorded rule is
+//! gone (row 3b).
 
 use std::cell::{Cell, RefCell};
 
 use super::*;
 use crate::ConnectorError;
-use crate::connector::DeployScope;
+use crate::connector::{DeployScope, DeployWarning};
 use crate::deploy::outcome::{IdKind, Keeps, Plan, RemoteId, RuleOutcome, StateChange, settle};
 
 const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
@@ -14,40 +15,54 @@ const CODES: Codes = Codes {
     product: "Acme",
     adopted: "acme_rule_adopted",
     duplicated: "acme_rule_duplicated",
+    lookup_failed: "acme_rule_lookup_failed",
 };
 
 fn request(operation: Operation) -> DeployRequest {
     DeployRequest::new(UUID, operation, b"{}".to_vec()).adopting()
 }
 
-fn ids(ids: &[&str]) -> Result<Vec<String>, DeployError> {
-    Ok(ids.iter().map(|id| (*id).to_owned()).collect())
+fn ids(ids: &[&str]) -> Result<Listing, DeployError> {
+    Ok(Listing::Complete(
+        ids.iter().map(|id| (*id).to_owned()).collect(),
+    ))
 }
 
-/// [`deploy`] with *found* as the lookup's answer and an `apply` that answers
-/// *answer* (`Ok` an outcome of the request's operation with that id), and
-/// the targets `apply` was called with.
-fn run(
+/// [`deploy`] with *found* as the lookup's answer and an `apply` that
+/// answers *answers* in turn (`Done` when given an outcome), and the targets
+/// `apply` was called with, and how often the lookup ran.
+fn run_all(
     request: &DeployRequest,
-    found: Result<Vec<String>, DeployError>,
-    answer: Result<DeployOutcome, DeployError>,
+    found: Result<Listing, DeployError>,
+    answers: Vec<Result<Sent, DeployError>>,
 ) -> (Result<DeployOutcome, DeployError>, Vec<Target>, usize) {
     let applied = RefCell::new(Vec::new());
+    let answers = RefCell::new(answers.into_iter());
     let looked = Cell::new(0);
     let result = crate::runtime::block_on(deploy(
         &CODES,
         request,
-        async {
+        || {
             looked.set(looked.get() + 1);
-            found
+            async { found }
         },
         |target| {
             applied.borrow_mut().push(target);
+            let answer = answers.borrow_mut().next().expect("an answer per call");
             async { answer }
         },
     ))
     .unwrap();
     (result, applied.into_inner(), looked.get())
+}
+
+/// [`run_all`] with one answer.
+fn run(
+    request: &DeployRequest,
+    found: Result<Listing, DeployError>,
+    answer: Result<DeployOutcome, DeployError>,
+) -> (Result<DeployOutcome, DeployError>, Vec<Target>, usize) {
+    run_all(request, found, vec![answer.map(Sent::Done)])
 }
 
 fn adopted_event(id: &str) -> DeployEvent {
@@ -104,16 +119,21 @@ fn one_found_is_adopted_its_id_recorded_and_the_event_raised_first() {
 }
 
 #[test]
-fn an_adopted_rule_answered_with_its_own_id_keeps_it_and_a_blank_one_is_replaced() {
+fn an_adopted_rule_is_recorded_under_its_id_whatever_the_connector_answered() {
     let answered = DeployOutcome::new(Some("r-7".into()), Operation::Update);
     let done = adopted(&CODES, "r-7", answered);
     assert_eq!(done.remote_id.as_deref(), Some("r-7"));
-    assert_eq!(done.id_change, None);
-    let blank = DeployOutcome::new(Some("  ".into()), Operation::Update);
-    assert_eq!(
-        adopted(&CODES, "r-7", blank).remote_id.as_deref(),
-        Some("r-7")
-    );
+    assert_eq!(done.id_change, Some(IdChange::Record("r-7".into())));
+    for answer in [None, Some("  "), Some("other")] {
+        let done = adopted(
+            &CODES,
+            "r-7",
+            DeployOutcome::new(answer.map(str::to_owned), Operation::Disable),
+        );
+        assert_eq!(done.remote_id.as_deref(), Some("r-7"), "{answer:?}");
+        assert_eq!(done.id_change, Some(IdChange::Record("r-7".into())));
+        assert_eq!(done.events, [adopted_event("r-7")]);
+    }
     // A connector that recorded another id (the rule created again) is
     // followed, not overwritten.
     let recreated =
@@ -169,15 +189,12 @@ fn two_ids_are_already_several() {
 }
 
 #[test]
-fn a_lookup_that_fails_fails_the_rule_with_its_own_error_and_creates_nothing() {
-    let failed = DeployError::from(ConnectorError::Refused {
-        platform: "acme".into(),
-        tenant: "lab".into(),
-        message: "listing refused".into(),
-        detail: None,
-        status: Some(500),
-    });
-    let code = failed.failure.code;
+fn a_lookup_the_rule_failed_is_lookup_failed_keeps_its_detail_and_creates_nothing() {
+    let failed = DeployError::rule(
+        DeployFailure::new("acme_request_failed", "the listing answered 500")
+            .with_status(500)
+            .with_field("tenant", "lab"),
+    );
     let (result, targets, looked) = run(
         &request(Operation::Create),
         Err(failed),
@@ -186,8 +203,100 @@ fn a_lookup_that_fails_fails_the_rule_with_its_own_error_and_creates_nothing() {
     assert_eq!(looked, 1);
     assert!(targets.is_empty());
     let error = result.unwrap_err();
-    assert_eq!(error.failure.code, code);
+    assert_eq!(error.scope, DeployScope::Rule);
+    assert_eq!(error.failure.code, "acme_rule_lookup_failed");
+    assert_eq!(
+        error.failure.message,
+        format!(
+            "the lookup of rule {UUID} by its opentide marker failed, so nothing was written: \
+             the listing answered 500"
+        )
+    );
+    assert_eq!(error.failure.status, Some(500));
+    assert_eq!(error.failure.field("tenant"), Some("lab"));
     assert!(error.partial.is_none());
+}
+
+#[test]
+fn a_lookup_the_tenant_failed_or_an_interrupt_is_passed_on_as_it_is() {
+    let tenant = || DeployError::tenant(DeployFailure::new("tenant_unreachable", "down"));
+    let error = resolve(&CODES, &request(Operation::Create), Err(tenant())).unwrap_err();
+    assert_eq!(error.scope, DeployScope::Tenant);
+    assert_eq!(error.failure, tenant().failure);
+    let interrupted = DeployError::from(ConnectorError::Cancelled);
+    let code = interrupted.failure.code;
+    let error = resolve(&CODES, &request(Operation::Create), Err(interrupted)).unwrap_err();
+    assert!(error.is_interrupted());
+    assert_eq!(error.failure.code, code);
+}
+
+#[test]
+fn a_listing_stopped_at_its_cap_or_short_of_its_total_is_lookup_failed_never_none() {
+    for operation in [Operation::Create, Operation::Disable, Operation::Delete] {
+        let (result, targets, _) = run(
+            &request(operation),
+            Ok(Listing::Capped { read: 10_000 }),
+            Ok(DeployOutcome::new(Some("new".into()), operation)),
+        );
+        assert!(targets.is_empty(), "{operation:?}");
+        let error = result.unwrap_err();
+        assert_eq!(error.scope, DeployScope::Rule);
+        assert_eq!(error.failure.code, "acme_rule_lookup_failed");
+        assert_eq!(error.failure.field("read"), Some("10000"));
+        assert_eq!(
+            error.failure.message,
+            format!(
+                "the Acme listing stopped at its page cap after 10000 rules, with more to read, \
+                 so whether a rule there carries the opentide marker of rule {UUID} is not \
+                 known. Nothing was written."
+            )
+        );
+    }
+    let error = resolve(
+        &CODES,
+        &request(Operation::Create),
+        Ok(Listing::Short {
+            read: 99,
+            total: 100,
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(error.failure.code, "acme_rule_lookup_failed");
+    assert_eq!(error.failure.field("read"), Some("99"));
+    assert_eq!(error.failure.field("total"), Some("100"));
+    assert_eq!(
+        error.failure.message,
+        format!(
+            "the Acme listing ended after 99 of the 100 rules the tenant reported, so whether a \
+             rule there carries the opentide marker of rule {UUID} is not known. Nothing was \
+             written."
+        )
+    );
+}
+
+#[test]
+fn an_id_bound_to_another_rule_is_never_a_candidate() {
+    let bound = request(Operation::Create).marked(UUID, vec!["b-1".into(), "b-2".into()]);
+    assert_eq!(
+        resolve(&CODES, &bound, ids(&["b-1", " b-2 "])).unwrap(),
+        Target::Create
+    );
+    assert_eq!(
+        resolve(&CODES, &bound, ids(&["b-1", "r-7", "b-2"])).unwrap(),
+        Target::Existing("r-7".into())
+    );
+    // Two left after the bound ones are dropped are still several.
+    let error = resolve(&CODES, &bound, ids(&["r-6", "b-1", "r-7"])).unwrap_err();
+    assert_eq!(error.failure.field("ids"), Some("r-6,r-7"));
+    // A disable whose only match is bound elsewhere finds nothing.
+    let disable = request(Operation::Disable).marked(UUID, vec!["b-1".into()]);
+    assert_eq!(
+        resolve(&CODES, &disable, ids(&["b-1"]))
+            .unwrap_err()
+            .failure
+            .code,
+        MISSING
+    );
 }
 
 #[test]
@@ -265,4 +374,217 @@ fn a_partial_that_already_names_an_id_is_kept() {
     let (result, _, _) = run(&request(Operation::Create), ids(&["r-7"]), Err(refused));
     let partial = result.unwrap_err().partial.unwrap();
     assert_eq!(partial.remote_id.as_deref(), Some("r-9"));
+}
+
+/// A request sent to its recorded id *old*, which `opentide deploy` marked
+/// with the rule's UUID.
+fn recorded(operation: Operation) -> DeployRequest {
+    DeployRequest::new("old", operation, b"{}".to_vec()).marked(UUID, vec!["b-1".into()])
+}
+
+fn gone(operation: Operation) -> DeployOutcome {
+    DeployOutcome::new(None, operation)
+        .with_warnings(vec![DeployWarning::new("acme_rule_gone", "it is gone")])
+}
+
+#[test]
+fn a_recorded_rule_that_is_there_is_never_looked_up() {
+    let done = DeployOutcome::with_id_change(IdChange::Keep, "old", Operation::Update);
+    let (result, targets, looked) = run(
+        &recorded(Operation::Update),
+        ids(&["r-7"]),
+        Ok(done.clone()),
+    );
+    assert_eq!(looked, 0);
+    assert_eq!(targets, [Target::Existing("old".into())]);
+    assert_eq!(result.unwrap(), done);
+}
+
+#[test]
+fn an_update_whose_recorded_rule_is_gone_creates_it_when_no_other_carries_the_marker() {
+    let created =
+        DeployOutcome::with_id_change(IdChange::Record("new-1".into()), "old", Operation::Create)
+            .with_events(vec![DeployEvent::new("acme_rule_created")]);
+    let (result, targets, looked) = run_all(
+        &recorded(Operation::Update),
+        // The stale id itself, still listed, and one bound to another rule.
+        ids(&["old", "b-1"]),
+        vec![
+            Ok(Sent::Gone(gone(Operation::Update))),
+            Ok(Sent::Done(created)),
+        ],
+    );
+    assert_eq!(looked, 1);
+    assert_eq!(targets, [Target::Existing("old".into()), Target::Create]);
+    let done = result.unwrap();
+    assert_eq!(done.operation, Operation::Create);
+    assert_eq!(done.id_change, Some(IdChange::Record("new-1".into())));
+    assert_eq!(done.warnings, gone(Operation::Update).warnings);
+    assert_eq!(done.events, [DeployEvent::new("acme_rule_created")]);
+    let plan = Plan {
+        stored: Some("old"),
+        ..text_plan()
+    };
+    assert_eq!(
+        StateChange::of(&done, &plan),
+        StateChange::Record(RemoteId::Text("new-1".into()))
+    );
+}
+
+#[test]
+fn a_recorded_rule_that_is_gone_is_replaced_by_the_one_that_carries_the_marker() {
+    for operation in [Operation::Update, Operation::Disable] {
+        let answer = DeployOutcome::with_id_change(IdChange::Keep, "r-7", operation);
+        let (result, targets, looked) = run_all(
+            &recorded(operation),
+            ids(&["old", "r-7"]),
+            vec![Ok(Sent::Gone(gone(operation))), Ok(Sent::Done(answer))],
+        );
+        assert_eq!(looked, 1, "{operation:?}");
+        assert_eq!(
+            targets,
+            [
+                Target::Existing("old".into()),
+                Target::Existing("r-7".into())
+            ]
+        );
+        let done = result.unwrap();
+        assert_eq!(done.id_change, Some(IdChange::Record("r-7".into())));
+        assert_eq!(done.warnings, gone(operation).warnings);
+        assert_eq!(done.events, [adopted_event("r-7")]);
+        let plan = Plan {
+            stored: Some("old"),
+            ..text_plan()
+        };
+        assert_eq!(
+            StateChange::of(&done, &plan),
+            StateChange::Record(RemoteId::Text("r-7".into()))
+        );
+    }
+    // A delete deletes the one found, and the stale id is forgotten.
+    let deleted = DeployOutcome::with_id_change(IdChange::Forget, "r-7", Operation::Delete);
+    let (result, targets, _) = run_all(
+        &recorded(Operation::Delete),
+        ids(&["r-7"]),
+        vec![
+            Ok(Sent::Gone(gone(Operation::Delete))),
+            Ok(Sent::Done(deleted)),
+        ],
+    );
+    assert_eq!(targets.len(), 2);
+    let done = result.unwrap();
+    assert_eq!(done.id_change, Some(IdChange::Forget));
+    assert_eq!(done.events, [adopted_event("r-7")]);
+}
+
+#[test]
+fn a_disable_or_delete_whose_recorded_rule_is_gone_and_unmatched_reports_it_gone() {
+    for operation in [Operation::Disable, Operation::Delete] {
+        let (result, targets, looked) = run_all(
+            &recorded(operation),
+            ids(&["old"]),
+            vec![Ok(Sent::Gone(gone(operation)))],
+        );
+        assert_eq!(looked, 1, "{operation:?}");
+        assert_eq!(targets, [Target::Existing("old".into())]);
+        assert_eq!(result.unwrap(), gone(operation));
+    }
+}
+
+#[test]
+fn a_gone_rule_whose_lookup_fails_or_finds_several_writes_nothing_more() {
+    let (result, targets, _) = run_all(
+        &recorded(Operation::Update),
+        ids(&["r-6", "r-7"]),
+        vec![Ok(Sent::Gone(gone(Operation::Update)))],
+    );
+    assert_eq!(targets.len(), 1);
+    assert_eq!(result.unwrap_err().failure.code, "acme_rule_duplicated");
+    let (result, targets, _) = run_all(
+        &recorded(Operation::Update),
+        Ok(Listing::Capped { read: 5 }),
+        vec![Ok(Sent::Gone(gone(Operation::Update)))],
+    );
+    assert_eq!(targets.len(), 1);
+    assert_eq!(result.unwrap_err().failure.code, "acme_rule_lookup_failed");
+}
+
+#[test]
+fn a_gone_rule_that_state_cannot_record_again_fails_with_the_refusal_unlooked() {
+    let refusal = DeployFailure::new("deployment_state_ignored", "state is ignored");
+    for operation in [Operation::Update, Operation::Disable] {
+        let request = recorded(operation).refusing_recreate(refusal.clone());
+        let (result, targets, looked) = run_all(
+            &request,
+            ids(&["r-7"]),
+            vec![Ok(Sent::Gone(gone(operation)))],
+        );
+        assert_eq!(looked, 0, "{operation:?}");
+        assert_eq!(targets.len(), 1);
+        let error = result.unwrap_err();
+        assert_eq!(error.failure, refusal);
+        assert_eq!(
+            error
+                .partial
+                .as_deref()
+                .map(|partial| partial.warnings.clone()),
+            Some(gone(operation).warnings)
+        );
+    }
+    // A delete of a rule already gone is done.
+    let request = recorded(Operation::Delete).refusing_recreate(refusal);
+    let (result, _, looked) = run_all(
+        &request,
+        ids(&["r-7"]),
+        vec![Ok(Sent::Gone(gone(Operation::Delete)))],
+    );
+    assert_eq!(looked, 0);
+    assert_eq!(result.unwrap(), gone(Operation::Delete));
+}
+
+#[test]
+fn a_rule_listed_with_the_marker_then_answered_gone_is_lookup_failed() {
+    let (result, targets, _) = run_all(
+        &request(Operation::Create),
+        ids(&["r-7"]),
+        vec![Ok(Sent::Gone(gone(Operation::Update)))],
+    );
+    assert_eq!(targets, [Target::Existing("r-7".into())]);
+    let error = result.unwrap_err();
+    assert_eq!(error.scope, DeployScope::Rule);
+    assert_eq!(error.failure.code, "acme_rule_lookup_failed");
+    assert_eq!(error.failure.field("rule_id"), Some("r-7"));
+    assert_eq!(
+        error.failure.message,
+        format!(
+            "the Acme rule r-7 carries the opentide marker of rule {UUID}, but the tenant \
+             answered not found when it was sent there. Nothing was written; deploy again."
+        )
+    );
+}
+
+#[test]
+fn a_create_is_never_followed_by_a_lookup_whatever_it_answers() {
+    let plain = DeployRequest::new(UUID, Operation::Create, Vec::new());
+    let answer = DeployOutcome::new(Some("x".into()), Operation::Create);
+    let (result, targets, looked) =
+        run_all(&plain, ids(&["r-1"]), vec![Ok(Sent::Gone(answer.clone()))]);
+    assert_eq!(looked, 0);
+    assert_eq!(targets, [Target::Create]);
+    assert_eq!(result.unwrap(), answer);
+}
+
+#[test]
+fn a_gone_rule_whose_request_names_no_marker_is_reported_gone_unlooked() {
+    for operation in [Operation::Update, Operation::Delete] {
+        let unmarked = DeployRequest::new("old", operation, Vec::new());
+        let (result, targets, looked) = run_all(
+            &unmarked,
+            ids(&["r-7"]),
+            vec![Ok(Sent::Gone(gone(operation)))],
+        );
+        assert_eq!(looked, 0, "{operation:?}");
+        assert_eq!(targets, [Target::Existing("old".into())]);
+        assert_eq!(result.unwrap(), gone(operation));
+    }
 }
