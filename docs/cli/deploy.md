@@ -620,7 +620,7 @@ On the six platforms that keep no id, a merged change's address is dropped from 
 | a change | its pull request number or merge request IID, a whole number from 1 written in plain digits, as a string |
 | its state | `merged` (merged into the repository's default branch), `open`, or `closed` (closed without merging, or merged into another branch) |
 
-A change the file does not name is not known: the version fallback decides, and it never displaces. A file that cannot be read, is not JSON, names another forge, or holds another key or state fails the run before anything is folded or sent (`change_states_invalid`). The staging cleanup, planned in #4228 (slice C), will read the same file.
+A change the file does not name is not known: the version fallback decides, and it never displaces. A file that cannot be read, is not JSON, names another forge, or holds another key or state fails the run before anything is folded or sent (`change_states_invalid`). [`deploy retire-staging`](#deploy-retire-staging) reads the same file.
 
 **A record that cannot be folded** (it does not read, or its shard does not) is left as it was and logged as `inflight_fold_failed` at error. Its rule fails on every platform that keeps state, with `inflight_fold_failed`, since planning it from the shard alone could create a second copy of the rule the record binds; the other rules deploy, and the run exits `1`, even when it deploys nothing (a push that changed no rule file, a run that stops before it sends). `--json` lists each such record under `data.inflight_fold_failed` (`object_uuid`, `code`, `message`); a run that failed for no other reason carries the code `inflight_fold_failed`.
 
@@ -681,6 +681,41 @@ opentide --json deploy replay-state "$state_commit"
 When the checkout's shard holds another id for a binding the commit changed, the commit's id is kept and a `deployment_state_conflict <shard> <platform>/<tenant>: kept "<id>", the default branch had "<id>"` line is printed (`warnings` and `conflicts` in `--json`), so the duplicate remote rule can be removed by hand. The command stages and commits nothing.
 
 `--json` returns `state_commit`, `written` and `removed` (shard paths), and `conflicts`, with their counts under `summary`. It exits `0` after a replay, conflicts included, and `1` when git cannot read the commit or a shard does not parse. Through 1.0.0-rc.5 the command was hidden from `--help` and printed one line of text whatever the output mode.
+
+### deploy retire-staging
+
+Deletes the staging copies of pull or merge requests that closed without merging, from the inflight id records a pull-request run wrote ([Pull-request runs: the inflight id record](#pull-request-runs-the-inflight-id-record)), and every id a record lists under `displaced` or `duplicates`. It is the staging cleanup of the deployment-state specification ("Closed without merging"): run it with the staging tenants' credentials, then commit and push what it changed under `.opentide/inflight/`. It writes no shard and deploys nothing. The CI job that runs it is planned in #4228 (slice D).
+
+```bash
+opentide deploy retire-staging --closed-unmerged 41
+opentide deploy retire-staging --change-states states.json
+opentide --json deploy retire-staging --forge gitlab --closed-unmerged 7
+```
+
+| Option | Description |
+|--------|-------------|
+| `--closed-unmerged NUMBER` | A pull request number or merge request IID that closed without merging (or merged into another branch); repeatable. This is the only state the command takes from a flag |
+| `--forge FORGE` | `github`, `gitlab` or `azure`: the forge `--closed-unmerged` numbers belong to. Default: the CI's (GitHub Actions, GitLab CI, Azure Pipelines). Outside CI, `--closed-unmerged` without it is refused (`change_forge_unknown`) |
+| `--change-states FILE` | The forge's answers, in the shape [`--change-states`](#folding-the-inflight-id-records) gives `deploy`; only a change it reports `closed` counts, as `--closed-unmerged`. A change it reports `merged` or `open` is never retired, and a `--closed-unmerged` number it reports `merged` or `open` refuses the run before a record is read (`change_merged` or `change_open`, exit `1`): the flag never overrides the forge. A file that cannot be read or is not of its shape fails the run (`change_states_invalid`) |
+
+A pull request that merged is not closed without merging: its copies may already be production's before the production job's fold reaches the tip. In GitHub Actions, a `--closed-unmerged` number whose event (`GITHUB_EVENT_PATH`) is that pull request with `merged: true` refuses the run before a record is read (`change_merged`, exit `1`). GitLab CI and Azure Pipelines run no job when a merge request closes, so their cleanup runs on a schedule with `--change-states`, which says which changes merged; a number given by hand on them is taken as given.
+
+The checkout must be the fetched default-branch tip: `HEAD` must be the commit `refs/remotes/origin/<branch>` names, the branch `OPENTIDE_DEFAULT_BRANCH` or the CI names, else the one `refs/remotes/origin/HEAD` points to. Every fact the command reads (the shards, the records, the rules and the configuration) comes from that checkout, never from a pull request's merge ref. Any other checkout is refused before a record is read (`staging_tip_unread`, exit `1`), and so is a working tree whose `.opentide/states/`, `.opentide/configurations/` or rules folder differs from `HEAD` (a file changed, added or deleted, line endings aside: `uncommitted changes: <path>`). The records under `.opentide/inflight/`, which the command writes, are not compared.
+
+Every record is read, in name order:
+
+1. The changes that closed without merging leave every list. A change the record marks merged is kept, whatever `--closed-unmerged` says.
+2. A binding no open or merged change holds is retired. So is every `displaced` and `duplicates` id, whatever any change's state, and the rule a Sysdig binding `replaces`, before the binding.
+3. An id is left on its tenant, and forgotten by the record, when a shard or another record binds it on that platform and tenant, or, on a tenant that accepts `RELEASE`, when the default-branch tip deploys it there: the rule at the tip, with a block whose status a `RELEASE` run routes to that tenant, or, on a platform that keeps no id, the same address under any rule at the tip. A rule file at the tip that does not load, or a rules folder that cannot be read, leaves that unknown: nothing is deleted on such a tenant.
+4. Otherwise it is deleted through the platform's connector, which first checks it: the rule read by its id carries this rule's marker (`opentide:<uuid>`), except a `displaced` id, which the shard it came from proved. A copy that fails the check is left and forgotten. One the tenant does not find counts as deleted.
+
+A tenant is opened, and read once, only when a delete is sent to it. A platform whose connector cannot yet make the check (every platform but Bitdefender GravityZone, for now) is never opened: its entries are kept, and logged as left with the reason `ownership check not available`, so a later run deletes them. A delete the tenant refuses, or an answer that does not read, keeps the entry (a binding with the closed change on its list) for the next run (`staging_retire_failed`, exit `1`). A record whose own retire depends on a rule that was kept stays as it was too. A record, or a shard, that cannot be read is kept as it is, and fails the run; while one is unread, or the folder of either cannot be listed, no other record's copy is deleted, since its ids are unknown. A tenant that refuses the credential fails the rest of its deletes without sending them.
+
+Each record is written as the deletes leave it, and removed once it holds nothing. Records are handled one after another, and an id one record forgot is no longer counted as another's: two closed records that name one copy delete it once.
+
+`--json` returns `staging_retired` (each id deleted or left: `platform`, `tenant`, `id`, `object_uuid`, `held` (`binding`, `displaced`, `duplicates` or `replaced`), `changes`, `outcome` (`deleted` or `left`), and `reason` when left), `staging_retire_failed` (the same, with `outcome` `failed` and `message`), `records_unread` (`path`, `message`), and the record paths `written` and `removed`. `summary` counts `deleted`, `left`, `failed` and `records_unread`. Each id is also logged, as `staging_retired` (info) or `staging_retire_failed` (error), with its `change` numbers. The command exits `0` when nothing failed, `1` when a delete failed or a record could not be read or written; a run that ends with failures carries the code `staging_retire_failed`.
+
+Not yet done (#4228, slice C): the scheduled sweep's treatment of a change the forge cannot be asked about (`inflight_max_age`), and the `PREVIEW`-only tenant's own prune of a rule the default branch no longer holds.
 
 ### deploy metadata
 

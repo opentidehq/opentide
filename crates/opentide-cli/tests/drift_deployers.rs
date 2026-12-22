@@ -222,6 +222,7 @@ fn request(comparison: &Comparison, case: &Case) -> AuditRequest {
         finding.expected.action
     );
     AuditRequest {
+        uuid: None,
         rule_id: "remote-id".into(),
         expect: Expect::Present,
         disabled: false,

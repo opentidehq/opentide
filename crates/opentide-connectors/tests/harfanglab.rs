@@ -97,7 +97,7 @@ fn yara(name: &str) -> Vec<u8> {
 
 fn registry() -> Registry {
     let mut registry = Registry::new();
-    registry.register(Box::new(HarfangLab)).unwrap();
+    registry.register(Box::new(HarfangLab::default())).unwrap();
     registry
 }
 
@@ -1287,6 +1287,7 @@ fn notes_beside(
         yara("HarfangLab YARA Loader")
     };
     let request = opentide_connectors::connector::AuditRequest {
+        uuid: None,
         rule_id: RULE_ID.to_owned(),
         expect,
         disabled: false,

@@ -1783,6 +1783,152 @@ pub fn request_target_branch(env: Env<'_>) -> Option<String> {
     }
 }
 
+/// Whether the checkout of *workspace* is the fetched default-branch tip:
+/// `HEAD` is the commit `refs/remotes/origin/<branch>` names, the branch
+/// [`default_branch`] gives (`OPENTIDE_DEFAULT_BRANCH`, or the CI's), else
+/// the one `refs/remotes/origin/HEAD` points to. `opentide deploy
+/// retire-staging` reads its facts from the checkout, which must therefore
+/// be that tip, never a pull request's merge ref (deployment-state, "Closed
+/// without merging").
+///
+/// # Errors
+///
+/// Why it is not, in the reader's words: no checkout, no default branch
+/// named or fetched, or `HEAD` another commit.
+pub fn head_is_default_tip(workspace: &Path, env: Env<'_>) -> Result<(), String> {
+    let os = os_env(env);
+    let repo = open_with(workspace, &os).map_err(|error| match error {
+        GitError::MissingCheckout(_) => {
+            format!("no git checkout was found from {}", workspace.display())
+        }
+        other => other.message(),
+    })?;
+    let tip_name = default_branch(ci(env), env).map_or_else(
+        || "refs/remotes/origin/HEAD".to_owned(),
+        |branch| format!("refs/remotes/origin/{branch}"),
+    );
+    let tip = commit_id(&repo, &tip_name).ok_or_else(|| {
+        format!(
+            "{tip_name} is not in the checkout (fetch the default branch, or name it with \
+             {DEFAULT_BRANCH_ENV})"
+        )
+    })?;
+    let head = commit_id(&repo, "HEAD").ok_or_else(|| "HEAD names no commit".to_owned())?;
+    if head == tip {
+        Ok(())
+    } else {
+        Err(format!(
+            "HEAD is {head}, not the default-branch tip {tip_name} ({tip}): check out the \
+             default branch"
+        ))
+    }
+}
+
+/// Whether the working tree holds, under each of *folders* (relative to
+/// `workspace`), exactly the files `HEAD` does, byte for byte up to line
+/// endings: none changed, added or deleted. A path under one of *skip* is
+/// not looked at.
+///
+/// # Errors
+///
+/// The first path that differs (`uncommitted changes: <path>`), or why the
+/// checkout or a file cannot be read.
+pub fn tree_matches_head(
+    workspace: &Path,
+    env: Env<'_>,
+    folders: &[&str],
+    skip: &[&str],
+) -> Result<(), String> {
+    let os = os_env(env);
+    let repo = open_with(workspace, &os).map_err(|error| error.message())?;
+    let head = commit_id(&repo, "HEAD").ok_or_else(|| "HEAD is not a commit".to_owned())?;
+    let skipped = |path: &str| {
+        path == ".git"
+            || path.starts_with(".git/")
+            || skip.iter().any(|skip| {
+                let skip = skip.trim_matches('/');
+                path == skip || path.starts_with(&format!("{skip}/"))
+            })
+    };
+    for folder in folders {
+        let folder = folder.trim_matches('/');
+        let committed: std::collections::BTreeMap<String, String> =
+            files_at(&repo, workspace, &os, "HEAD", head, folder)?
+                .into_iter()
+                .filter(|(path, _)| !skipped(path))
+                .collect();
+        let mut on_disk = std::collections::BTreeMap::new();
+        worktree_files(workspace, folder, &skipped, &mut on_disk)?;
+        let changed = committed.keys().chain(on_disk.keys()).find(|path| {
+            committed.get(*path).map(|text| text.replace("\r\n", "\n"))
+                != on_disk.get(*path).map(|text| text.replace("\r\n", "\n"))
+        });
+        if let Some(path) = changed {
+            return Err(format!("uncommitted changes: {path}"));
+        }
+    }
+    Ok(())
+}
+
+/// Every file under *folder* of the working tree at *workspace*, by its path
+/// relative to `workspace` (with `/`), into *files*; a link is refused.
+fn worktree_files(
+    workspace: &Path,
+    folder: &str,
+    skipped: &dyn Fn(&str) -> bool,
+    files: &mut std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    let dir = if folder.is_empty() {
+        workspace.to_path_buf()
+    } else {
+        workspace.join(folder)
+    };
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("{} could not be read ({error})", dir.display())),
+    };
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| format!("{} could not be read ({error})", dir.display()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let relative = if folder.is_empty() {
+            name
+        } else {
+            format!("{folder}/{name}")
+        };
+        if skipped(&relative) {
+            continue;
+        }
+        let kind = entry
+            .file_type()
+            .map_err(|error| format!("{relative} could not be read ({error})"))?;
+        if kind.is_dir() {
+            worktree_files(workspace, &relative, skipped, files)?;
+        } else if kind.is_file() {
+            let bytes = std::fs::read(entry.path())
+                .map_err(|error| format!("{relative} could not be read ({error})"))?;
+            files.insert(relative, String::from_utf8_lossy(&bytes).into_owned());
+        } else {
+            return Err(format!("{relative} is a link"));
+        }
+    }
+    Ok(())
+}
+
+/// Whether the GitHub Actions event (`GITHUB_EVENT_PATH`) is the pull
+/// request *number* and says it merged (`pull_request.merged`): the
+/// `closed` event of a merged pull request. `false` for any other event, or
+/// one that cannot be read.
+pub fn github_pull_request_merged(env: Env<'_>, number: u64) -> bool {
+    event(env)
+        .and_then(|event| event.get("pull_request").cloned())
+        .is_some_and(|pull| {
+            pull.get("number").and_then(serde_json::Value::as_u64) == Some(number)
+                && pull.get("merged").and_then(serde_json::Value::as_bool) == Some(true)
+        })
+}
+
 /// Every regular file under *folder* (relative to `workspace`, as `/`) at
 /// the tip of the branch the pull or merge request targets,
 /// `refs/remotes/origin/<branch>` ([`request_target_branch`]): what
@@ -1808,7 +1954,21 @@ pub fn target_tip_files(
     let tip_name = format!("refs/remotes/origin/{branch}");
     let tip = commit_id(&repo, &tip_name)
         .ok_or_else(|| format!("{tip_name} is not in the checkout (fetch origin/{branch})"))?;
-    let (top, _) = discover_with(workspace, &os)
+    files_at(&repo, workspace, &os, &tip_name, tip, folder)
+}
+
+/// Every regular file under *folder* (relative to `workspace`) in the
+/// commit *tip* (named *tip_name* in errors): its path relative to
+/// `workspace` and its text, sorted by path.
+fn files_at(
+    repo: &Repo,
+    workspace: &Path,
+    os: OsEnv<'_>,
+    tip_name: &str,
+    tip: ObjectId,
+    folder: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let (top, _) = discover_with(workspace, os)
         .ok_or_else(|| GitError::MissingCheckout(workspace.to_path_buf()).message())?;
     let top = std::fs::canonicalize(&top).unwrap_or(top);
     let root = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
@@ -1835,7 +1995,7 @@ pub fn target_tip_files(
         format!("{prefix}{folder}/")
     };
     let mut files = Vec::new();
-    for change in tree_changes(&repo, None, tip).map_err(|error| error.message())? {
+    for change in tree_changes(repo, None, tip).map_err(|error| error.message())? {
         let gix_diff::tree::recorder::Change::Addition {
             entry_mode,
             path,
@@ -1852,7 +2012,7 @@ pub fn target_tip_files(
         if !entry_mode.is_blob() {
             return Err(format!("{path} is a link or a submodule at {tip_name}"));
         }
-        let text = blob_text(&repo, &oid).map_err(|error| error.message())?;
+        let text = blob_text(repo, &oid).map_err(|error| error.message())?;
         let relative = path.strip_prefix(&prefix).unwrap_or(&path).to_owned();
         files.push((relative, text));
     }

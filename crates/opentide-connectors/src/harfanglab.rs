@@ -1212,7 +1212,10 @@ pub fn sources_detail() -> String {
 /// The platform: a deployer of Sigma rules and YARA files, each to the
 /// endpoint of its own kind, and the telemetry runner. No live validator.
 #[derive(Debug, Default)]
-pub struct HarfangLab;
+pub struct HarfangLab {
+    /// The YARA listing of each tenant one drift run reads ([`yara::Listings`]).
+    listings: yara::Listings,
+}
 
 impl Prober for HarfangLab {
     /// Resolves the console's `url` and `api_token` as a deploy does, then reads one Sigma rule
@@ -1441,10 +1444,85 @@ impl Platform for HarfangLab {
     }
 }
 
+impl HarfangLab {
+    /// A YARA file read back (harfanglab-1.0, "Drift read-back"): at the id deployment state
+    /// records, or, with none (`rule_id` is the rule's uuid, which the tenant never keeps as a
+    /// file's id) or with a recorded id the tenant answers `404` for and lists in no source, at
+    /// the one file the lookup by marker finds. No file found is `missing`, or `in_sync` for a
+    /// rule expected disabled or removed; several, or a listing that is not complete, are
+    /// `unreadable` with the code as reason, and so is a recorded id answered `404` that the
+    /// listing still holds. Drift writes nothing and records no id.
+    async fn audit_yara(
+        &self,
+        cx: TenantContext<'_>,
+        request: &crate::connector::AuditRequest,
+    ) -> Result<crate::connector::Audit, crate::connector::AuditError> {
+        use crate::connector::{Audit, AuditError, AuditFailure, AuditState, Expect};
+        let client = Client::new(cx);
+        let read = |answer: &Answer| match answer.status {
+            200 => held_rule(answer)
+                .map(Some)
+                .ok_or(AuditError::new(AuditFailure::Unreadable)),
+            404 if is_rule_not_found(answer) => Ok(None),
+            404 => Err(AuditError::with_status(AuditFailure::Route, 404)),
+            status => Err(AuditError::answered(status)),
+        };
+        let uuid = request.uuid.as_deref();
+        let cache = self.listings.of(&cx.tenant.label.tenant);
+        let source = yara::drift_source(cx)?;
+        if uuid != Some(request.rule_id.as_str()) {
+            let answer = client.read_rule(Kind::Yara, &request.rule_id).await?;
+            if let Some(held) = read(&answer)? {
+                return Ok(audit_held(request, Some(&held)));
+            }
+            yara::drift_gone(client, &cache, source.as_deref(), &request.rule_id).await?;
+        }
+        let Some(uuid) = uuid else {
+            return Err(AuditError::coded(yara::RULE_LOOKUP_FAILED));
+        };
+        match yara::drift_find(client, &cache, source.as_deref(), uuid).await? {
+            yara::Found::Nothing if request.expect == Expect::Present && request.disabled => {
+                Ok(Audit {
+                    found: None,
+                    state: AuditState::InSync,
+                    differences: Vec::new(),
+                    held: None,
+                })
+            }
+            yara::Found::Nothing => Ok(audit_held(request, None)),
+            yara::Found::One(id) => {
+                let answer = client.read_rule(Kind::Yara, &id).await?;
+                // Listed, then gone: which file holds the rule is not known.
+                let held = read(&answer)?.ok_or(AuditError::coded(yara::RULE_LOOKUP_FAILED))?;
+                Ok(Audit {
+                    found: Some(id),
+                    ..audit_held(request, Some(&held))
+                })
+            }
+        }
+    }
+}
+
+/// Whether the tenant names a YARA source: `yara_source_id`, or the deprecated `source_id`
+/// (`yara::yara_source`). A key that cannot be read counts as named: the read reports it.
+/// `opentide drift` skips a YARA rule to disable or delete with no recorded id on a tenant that
+/// names none, as deploy sends it nothing there (harfanglab-1.0, "YARA files").
+#[must_use]
+pub fn names_yara_source(cx: TenantContext<'_>) -> bool {
+    !matches!(yara::yara_source(cx), Ok(None))
+}
+
 impl crate::connector::Auditor for HarfangLab {
-    /// `GET` of the rule at its kind's endpoint by its uuid ([`rule_path`]), and the verdict of
-    /// [`unchanged`]. A `404` that names the rule (`is_rule_not_found`) is a missing rule; any
-    /// other is the route's. A `200` that is no rule (`held_rule`) is unreadable.
+    /// Forgets every tenant's YARA listing: a run never answers with an older run's.
+    fn begin_run(&self) {
+        self.listings.forget();
+    }
+
+    /// `GET` of the rule at its kind's endpoint ([`rule_path`]), and the verdict of
+    /// [`unchanged`]: a Sigma rule by its uuid, a YARA file by its recorded id or its marker
+    /// (`audit_yara`, which settles a YARA `404` by the listing). A Sigma `404` that names the
+    /// rule (`is_rule_not_found`) is a missing rule; any other is the route's. A `200` that is
+    /// no rule (`held_rule`) is unreadable.
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -1453,9 +1531,17 @@ impl crate::connector::Auditor for HarfangLab {
         Box::pin(async move {
             use crate::connector::{AuditError, AuditFailure, Expect};
             let unreadable = AuditError::new(AuditFailure::Unreadable);
-            let (kind, rule) = expectation(&request.body).ok_or(unreadable)?;
+            // A YARA deletion with no recorded id has no write (`[]`): it names no kind.
+            let (kind, rule) = match expectation(&request.body) {
+                Some(found) => found,
+                None if request.expect == Expect::Absent => (Kind::Yara, Json::Null),
+                None => return Err(unreadable),
+            };
             if request.expect == Expect::Present && rule.as_object().is_none() {
                 return Err(unreadable);
+            }
+            if kind == Kind::Yara {
+                return self.audit_yara(cx, request).await;
             }
             let answer = Client::new(cx).read_rule(kind, &request.rule_id).await?;
             let held = match answer.status {

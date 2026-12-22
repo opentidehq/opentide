@@ -1501,6 +1501,7 @@ mod drift {
 
     fn request(disabled: bool) -> AuditRequest {
         AuditRequest {
+            uuid: None,
             rule_id: FIRST_ID.into(),
             expect: Expect::Present,
             disabled,

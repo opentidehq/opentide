@@ -69,26 +69,31 @@ impl Auditor for Held {
         let audit = match self.names.get(&request.rule_id) {
             // A rule expected absent: held absent is the deletion's result.
             None if request.expect == Expect::Absent => Ok(Audit {
+                found: None,
                 state: AuditState::InSync,
                 held: None,
                 differences: Vec::new(),
             }),
             Some(_) if request.expect == Expect::Absent => Ok(Audit {
+                found: None,
                 state: AuditState::Lingering,
                 held: None,
                 differences: Vec::new(),
             }),
             None => Ok(Audit {
+                found: None,
                 state: AuditState::Missing,
                 held: None,
                 differences: Vec::new(),
             }),
             Some(held) if *held == expected => Ok(Audit {
+                found: None,
                 state: AuditState::InSync,
                 held: None,
                 differences: Vec::new(),
             }),
             Some(held) => Ok(Audit {
+                found: None,
                 state: AuditState::Drifted,
                 held: Some(HeldBody::new(Json::object([("name", Json::str(held))]))),
                 differences: vec![Difference {

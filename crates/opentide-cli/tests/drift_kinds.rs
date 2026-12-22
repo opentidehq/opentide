@@ -77,6 +77,7 @@ impl KindAuditor for InSync {
                 key,
                 remote_id: None,
                 audit: Audit {
+                    found: None,
                     state: AuditState::InSync,
                     held: None,
                     differences: Vec::new(),

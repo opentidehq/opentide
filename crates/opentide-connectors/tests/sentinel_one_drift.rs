@@ -31,6 +31,7 @@ fn fixture(name: &str) -> Json {
 
 fn request(name: &str, expect: Expect, disabled: bool) -> AuditRequest {
     AuditRequest {
+        uuid: None,
         rule_id: RULE.into(),
         expect,
         disabled,
@@ -143,6 +144,7 @@ fn an_empty_list_is_missing_even_when_expected_disabled() {
     }
     // A rule that should be gone, and is: in sync; one still there: lingering.
     let gone = AuditRequest {
+        uuid: None,
         rule_id: RULE.into(),
         expect: Expect::Absent,
         disabled: false,

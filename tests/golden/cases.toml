@@ -728,6 +728,12 @@ args = ["deploy", "migrate-state", "--help"]
 fixtures = ["none"]
 
 [[case]]
+command = "deploy retire-staging"
+variant = "help"
+args = ["deploy", "retire-staging", "--help"]
+fixtures = ["none"]
+
+[[case]]
 command = "share"
 variant = "help"
 args = ["share", "--help"]
@@ -3210,6 +3216,21 @@ command = "deploy migrate-state"
 variant = "default"
 args = ["deploy", "migrate-state"]
 fixtures = ["tide-corpus", "vscode"]
+
+# Outside a checkout of the fetched default-branch tip: refused before any
+# record is read (staging_tip_unread, exit 1).
+[[case]]
+command = "deploy retire-staging"
+variant = "default"
+args = ["deploy", "retire-staging"]
+fixtures = ["none"]
+
+# --closed-unmerged outside CI names no forge: refused (change_forge_unknown, exit 1).
+[[case]]
+command = "deploy retire-staging"
+variant = "change-without-forge"
+args = ["deploy", "retire-staging", "--closed-unmerged", "41"]
+fixtures = ["none"]
 
 # UC-4.4 (#834): ids moved into a shard and dropped as unused, then a rule
 # refused, on the Rust command line as on the oracle.

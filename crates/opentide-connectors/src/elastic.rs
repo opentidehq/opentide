@@ -5067,6 +5067,7 @@ mod tests {
     /// rule Kibana holds (`held`): its state, and the paths it names.
     fn audited(sent: &str, held: &str) -> (crate::connector::AuditState, Vec<String>) {
         let request = crate::connector::AuditRequest {
+            uuid: None,
             rule_id: "r".into(),
             expect: crate::connector::Expect::Present,
             disabled: false,

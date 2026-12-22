@@ -169,6 +169,32 @@ impl Run<'_> {
                 );
                 self.emit_report(&report, out, err)
             }
+            Some(Command::RetireStaging(retire)) => {
+                if self.interrupted() {
+                    return Ok(INTERRUPTED_EXIT_CODE);
+                }
+                let interrupt = &self.host.interrupt;
+                let interrupted = || interrupt.requested();
+                let registry = crate::plugins::registry(
+                    &opentide_connectors::Environment::from_pairs(self.env.iter()),
+                );
+                let report = crate::commands::deploy_retire_staging::report(
+                    &crate::commands::deploy_retire_staging::Args {
+                        closed_unmerged: retire.closed_unmerged.clone(),
+                        forge: retire.forge.clone(),
+                        change_states: retire.change_states.clone(),
+                    },
+                    &crate::commands::deploy_retire_staging::Context {
+                        repo: self.globals.repo.as_deref(),
+                        env: self.env,
+                        cwd: &self.cwd,
+                        proxy: self.globals.proxy.as_deref(),
+                        interrupted: &interrupted,
+                        registry: &registry,
+                    },
+                );
+                self.emit_report(&report, out, err)
+            }
             Some(Command::Metadata(metadata)) => {
                 let platform = clap::ValueEnum::to_possible_value(&metadata.platform)
                     .map(|value| value.get_name().to_owned())
