@@ -218,6 +218,14 @@ pub struct Platform {
     pub config_class: &'static str,
     /// How the deployment state records its remote rules.
     pub external_id: ExternalId,
+    /// Whether its deployer finds a rule by its opentide marker before it
+    /// creates one (#4228, contract items 1 and 3): a rule with no recorded
+    /// id on a tenant is looked up there and adopted when one carries the
+    /// marker, so a run that cannot keep the id it gets (a pull request's
+    /// staging deploy) may create. Only a row whose [`ExternalId`] is not
+    /// [`ExternalId::None`] can adopt; each platform's connector turns it on
+    /// with the listing that finds its marker.
+    pub adopts_by_marker: bool,
     /// Whether opentide deploys to it.
     pub deploys: bool,
     /// Whether its request body is built from the rule alone, with no tenant
@@ -448,6 +456,7 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "Microsoft Sentinel",
             config_class: "SentinelConfig",
             external_id: ExternalId::None,
+            adopts_by_marker: false,
             deploys: true,
             compiles_offline: true,
             live_check: true,
@@ -463,6 +472,7 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "Microsoft Defender",
             config_class: "MicrosoftDefenderConfig",
             external_id: ExternalId::None,
+            adopts_by_marker: false,
             deploys: true,
             compiles_offline: false,
             live_check: true,
@@ -478,6 +488,7 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "Splunk Enterprise",
             config_class: "SplunkConfig",
             external_id: ExternalId::None,
+            adopts_by_marker: false,
             deploys: true,
             compiles_offline: false,
             live_check: true,
@@ -493,6 +504,7 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "Sentinel One",
             config_class: "SentinelOneConfig",
             external_id: ExternalId::Int,
+            adopts_by_marker: false,
             deploys: true,
             compiles_offline: false,
             live_check: true,
@@ -511,6 +523,7 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "Crowdstrike Falcon Correlation Rules",
             config_class: "CrowdstrikeConfig",
             external_id: ExternalId::Text { pattern: None },
+            adopts_by_marker: false,
             deploys: true,
             compiles_offline: false,
             live_check: false,
@@ -526,6 +539,7 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "HarfangLab",
             config_class: "HarfangLabConfig",
             external_id: ExternalId::None,
+            adopts_by_marker: false,
             deploys: true,
             compiles_offline: false,
             live_check: false,
@@ -546,6 +560,7 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "Carbon Black Cloud Enterprise EDR",
             config_class: "CarbonBlackConfig",
             external_id: ExternalId::None,
+            adopts_by_marker: false,
             deploys: true,
             compiles_offline: false,
             live_check: true,
@@ -561,6 +576,7 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "Elastic Security",
             config_class: "ElasticConfig",
             external_id: ExternalId::None,
+            adopts_by_marker: false,
             deploys: true,
             compiles_offline: true,
             live_check: true,
@@ -576,6 +592,7 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "Sysdig Secure",
             config_class: "SysdigConfig",
             external_id: ExternalId::Int,
+            adopts_by_marker: false,
             deploys: true,
             compiles_offline: true,
             live_check: false,
@@ -595,6 +612,7 @@ pub exec const PLATFORMS: &[Platform]
                     IdPattern { regex: "[0-9a-f]{24}", shape: "24 lower-case hex digits" },
                 ),
             },
+            adopts_by_marker: false,
             deploys: true,
             // The createCustomRule request, without the tenant's targets.
             compiles_offline: true,
@@ -616,6 +634,7 @@ pub exec const PLATFORMS: &[Platform]
                     IdPattern { regex: "[0-9a-f]{24}", shape: "24 lower-case hex digits" },
                 ),
             },
+            adopts_by_marker: false,
             deploys: true,
             compiles_offline: true,
             live_check: true,
@@ -641,6 +660,7 @@ pub exec const PLATFORMS: &[Platform]
                     },
                 ),
             },
+            adopts_by_marker: false,
             deploys: true,
             compiles_offline: true,
             live_check: true,
@@ -668,6 +688,7 @@ pub exec const PLATFORMS: &[Platform]
                     },
                 ),
             },
+            adopts_by_marker: false,
             deploys: true,
             compiles_offline: true,
             live_check: true,
@@ -687,6 +708,7 @@ pub exec const PLATFORMS: &[Platform]
             // rfc-datadog-cloud-siem.md §8.5, open question 4), so no pattern
             // refuses a real shard.
             external_id: ExternalId::Text { pattern: None },
+            adopts_by_marker: false,
             deploys: true,
             compiles_offline: true,
             live_check: true,
@@ -1081,6 +1103,26 @@ pub fn has_integer_id(id: &str) -> bool {
     get(id).is_some_and(|platform| platform.external_id == ExternalId::Int)
 }
 
+/// Whether Sysdig's Falco definitions (`[[macros]]` and `[[lists]]`, keyed by
+/// kind, name and append) are found on the tenant by name before one is
+/// created, in a run that cannot persist state (#4228). Their own switch,
+/// apart from Sysdig's rules ([`adopts_by_marker`]): until it is on, their
+/// creates in such a run keep `deployment_state_unpersisted`.
+pub const SYSDIG_FALCO_ADOPTS_BY_NAME: bool = false;
+
+/// Whether Splunk's search macros (keyed by app, name and arity) are found on
+/// the tenant by name before one is created, in a run that cannot persist
+/// state (#4228), apart from Splunk's rules: until it is on, their creates in
+/// such a run keep `deployment_state_unpersisted`.
+pub const SPLUNK_MACROS_ADOPTS_BY_NAME: bool = false;
+
+/// Whether built-in platform `id` adopts a rule by its opentide marker before
+/// it creates one ([`Platform::adopts_by_marker`]). A platform that is not
+/// built in (a plugin's) does not: it keeps today's refusals.
+pub fn adopts_by_marker(id: &str) -> bool {
+    get(id).is_some_and(|platform| platform.adopts_by_marker)
+}
+
 /// How platform `id` stores its external ids. A platform that is not built
 /// in (a plugin's) stores free text: its ids are its own.
 pub fn external_id_kind(id: &str) -> ExternalId {
@@ -1335,6 +1377,30 @@ mod tests {
             query_file_suffixes()
         );
         assert_eq!(query_file_suffixes_of(None), query_file_suffixes());
+    }
+
+    #[test]
+    fn the_platforms_that_adopt_by_marker_keep_ids_and_no_plugin_does() {
+        // Each connector's pull request adds its own platform here (#4228).
+        assert_eq!(
+            super::ids_where(|platform| platform.adopts_by_marker),
+            Vec::<&str>::new()
+        );
+        for platform in super::PLATFORMS {
+            assert_eq!(
+                super::adopts_by_marker(platform.id),
+                platform.adopts_by_marker,
+                "{}",
+                platform.id
+            );
+            // A platform that keeps no id has nothing to adopt.
+            assert!(
+                !platform.adopts_by_marker || platform.external_id.is_stored(),
+                "{}",
+                platform.id
+            );
+        }
+        assert!(!super::adopts_by_marker("acme"));
     }
 
     #[test]

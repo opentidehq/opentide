@@ -922,6 +922,11 @@ mod tests {
         );
         assert_eq!(scalar_end("é'a'", 1, 6), 6);
         assert_eq!(scalar_end("'a'", 9, 3), 3);
+        // An empty value's tag ends at its line: the quoted key on the next
+        // line (`a: !!str` over `'b': 1`) is not its scalar.
+        for text in ["!!str\n  'b': 1", "!!str\r\n  'b': 1", "!!str\r  'b': 1"] {
+            assert_eq!(scalar_end(text, 0, 5), 5, "{text:?}");
+        }
     }
 
     #[test]
