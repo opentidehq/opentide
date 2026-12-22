@@ -244,7 +244,10 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exabeam_request_rejected`](#exabeam_request_rejected) | Exabeam refused the rule with HTTP 400. |
 | [`exabeam_reserved_alias`](#exabeam_reserved_alias) | An Exabeam AS name is one of the Search guide's reserved words. |
 | [`exabeam_rgx_extract_limit`](#exabeam_rgx_extract_limit) | An Exabeam query has more than three RGX_EXTRACT calls. |
+| [`exabeam_rule_adopted`](#exabeam_rule_adopted) | An Exabeam rule with no recorded id was found on the tenant by its `opentide:` marker, and adopted: its id is recorded. |
 | [`exabeam_rule_auto_disabled`](#exabeam_rule_auto_disabled) | Exabeam has stopped the rule on its own. |
+| [`exabeam_rule_duplicated`](#exabeam_rule_duplicated) | More than one rule of the tenant carries a rule's `opentide:` marker: deploy cannot tell which one is the rule, and writes nothing. |
+| [`exabeam_rule_lookup_failed`](#exabeam_rule_lookup_failed) | Listing the tenant's rules to find an Exabeam rule by its `opentide:` marker failed, so nothing was created. |
 | [`exabeam_rule_missing`](#exabeam_rule_missing) | A rule to disable or delete was already gone from Exabeam, so its id was removed. |
 | [`exabeam_rule_recreated`](#exabeam_rule_recreated) | The recorded Exabeam rule was gone, so deploy created it again. |
 | [`exabeam_schedule`](#exabeam_schedule) | A `schedule` recurrence is not one Exabeam takes. |
@@ -4928,6 +4931,22 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Exabeam Query Language reference](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html) describes the syntax and the commands the engine checks against.
 
+## exabeam_rule_adopted
+
+An Exabeam rule with no recorded id was found on the tenant by its `opentide:` marker, and adopted: its id is recorded.
+
+Severity: warning, logged only: it does not raise the warnings exit code. Reported by `opentide deploy` on an `exabeam` block (`platform::exabeam::1.0`), in every run, when deployment state (and, in a pull or merge request run, the inflight id record) holds no id for the rule on the tenant. Before creating anything, deploy lists the tenant's rules (`GET /correlation-rules/v2/rules`, unfiltered, one listing per tenant per run) and looks for the rule whose `description` ends with the line `opentide: <uuid>` with the rule's uuid (the last non-empty line, exact case). Exactly one rule held it, so deploy took that rule as the rule's: it was updated (or disabled, or deleted, as the strategy says) by its id, with no name check, and its id recorded as a create's. A staging run of a pull request whose recorded id was lost (a fork, a rerun before the record was published) therefore updates the rule it created before instead of creating a second one. A recorded rule whose `PUT` answers `404` is looked up the same way before it is created again.
+
+### Example
+
+```text illustrative
+exabeam_rule_adopted rule_id=016dbc1d-a727-43df-a143-9546dcc81a5a
+```
+
+### How to fix
+
+Nothing to fix. If the rule found is not this rule's (someone copied the marker line onto another rule), remove the line `opentide: <uuid>` from that rule's description in the Exabeam console, forget its id in `.opentide/states/deployment/<uuid>.json`, and deploy again.
+
 ## exabeam_rule_auto_disabled
 
 Exabeam has stopped the rule on its own.
@@ -4943,6 +4962,38 @@ exabeam_rule_auto_disabled: Exabeam stopped rule 016dbc1d-a727-43df-a143-9546dcc
 ### How to fix
 
 Narrow the query or raise the threshold, check the context tables it reads, then re-enable the rule in the console.
+
+## exabeam_rule_duplicated
+
+More than one rule of the tenant carries a rule's `opentide:` marker: deploy cannot tell which one is the rule, and writes nothing.
+
+Severity: error. Reported by `opentide deploy` on an `exabeam` block (`platform::exabeam::1.0`) for a rule with no recorded id on the tenant, or a recorded rule whose `PUT` answered `404`. The tenant's rule listing (`GET /correlation-rules/v2/rules`, unfiltered) held several rules whose `description` ends with the line `opentide: <uuid>` with the rule's uuid (the lookup that `exabeam_rule_adopted` reports when it finds one). Deploy records none, and sends nothing: the rule fails, naming every id.
+
+### Example
+
+```text illustrative
+exabeam_rule_duplicated: 2 Exabeam rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000071: 7a1b2c3d-0000-4000-8000-00000000000a, 7a1b2c3d-0000-4000-8000-00000000000b. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In the Exabeam console, delete every rule the message names but one and deploy again: deploy adopts the one left and records its id. Or delete them all and deploy again.
+
+## exabeam_rule_lookup_failed
+
+Listing the tenant's rules to find an Exabeam rule by its `opentide:` marker failed, so nothing was created.
+
+Severity: error. Reported by `opentide deploy` on an `exabeam` block (`platform::exabeam::1.0`) for a rule with no recorded id on the tenant, or a recorded rule whose `PUT` answered `404`. Deploy looks the rule up by the last line of its `description` (`opentide: <uuid>`) before it creates it (`exabeam_rule_adopted`), in the unfiltered `GET /correlation-rules/v2/rules`. The listing was refused (a non-2xx answer other than a refused key), answered something that is not a list of rules, held rules and no `description` to read a marker from, carried a paging member (a next token or link), or counted (`total`, `count`) a number of rules other than the ones it listed. Deploy never reads such a listing as "no rule holds the marker", so the rule fails and nothing is written: a create then could make a second copy of a rule an earlier run made.
+
+### Example
+
+```text illustrative
+exabeam_rule_lookup_failed: listing the tenant's rules to find the rule with the opentide marker of rule 00000000-0000-4000-8003-000000000071 failed, so it is not known whether Exabeam already holds it; nothing was created: GET /correlation-rules/v2/rules: HTTP 500
+```
+
+### How to fix
+
+Read the listing's error at the end of the message. Check that the API key can read correlation rules, and that the tenant's rules carry a description. Once the listing answers whole, deploy again.
 
 ## exabeam_rule_missing
 
@@ -4964,7 +5015,7 @@ Commit the updated deployment state. Nothing else is needed: the rule is not on 
 
 The recorded Exabeam rule was gone, so deploy created it again.
 
-Severity: warning. Reported by `opentide deploy` on an `exabeam` block (exabeam-1.0). The `PUT` answered `404`: someone deleted the rule in the console. Deploy creates it again (after the name check) and replaces the id in `.opentide/states/deployment/`.
+Severity: warning. Reported by `opentide deploy` on an `exabeam` block (exabeam-1.0). The `PUT` answered `404`: someone deleted the rule in the console. Deploy first looks the rule up by its `opentide:` marker (`exabeam_rule_adopted` when one rule holds it, and its id replaces the stale one); finding none, it creates the rule again (after the name check) and replaces the id in `.opentide/states/deployment/`.
 
 ### Example
 

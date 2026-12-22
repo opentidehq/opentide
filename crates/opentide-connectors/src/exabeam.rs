@@ -48,6 +48,7 @@ use crate::connector::{
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
     QueryRequest, QueryRunner, Row, TenantContext, columns_of, flatten,
 };
+use crate::deploy::adopt::Target;
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::Pacer;
@@ -689,6 +690,7 @@ impl<'a> Session<'a> {
         Ok(self
             .listing(&action, &[("nameContains", name)])
             .await?
+            .0
             .into_iter()
             .filter_map(|rule| match rule {
                 Json::Object(rule) => Some(rule),
@@ -705,11 +707,16 @@ impl<'a> Session<'a> {
     ///
     /// # Errors
     ///
-    /// The listing's failure, a listing that is not a list of rules, and an
-    /// item that is not an object or has no `id`, as an [`ApiError`].
+    /// The listing's failure, a listing that is not a list of rules, an
+    /// item that is not an object or has no `id`, and an answer that shows
+    /// it is not the whole list (a paging member, or a count or total that
+    /// is not the number of items: [`incomplete`]), as an [`ApiError`].
     pub async fn all_rules(&self) -> Result<Vec<Object>, Failure> {
         let action = format!("GET {RULES_PATH}");
-        let listed = self.listing(&action, &[]).await?;
+        let (listed, shows) = self.listing(&action, &[]).await?;
+        if let Some(shows) = shows {
+            return Err(ApiError::new(action, 200, shows).into());
+        }
         let mut rules = Vec::with_capacity(listed.len());
         for rule in listed {
             match rule {
@@ -727,10 +734,15 @@ impl<'a> Session<'a> {
         Ok(rules)
     }
 
-    /// `GET /correlation-rules/v2/rules` with *query*: the listed items. The
+    /// `GET /correlation-rules/v2/rules` with *query*: the listed items, and
+    /// what the answer shows of its own incompleteness ([`incomplete`]). The
     /// API answers one array, with no paging; a wrapped list is read only
     /// under a known key.
-    async fn listing(&self, action: &str, query: &[(&str, &str)]) -> Result<Vec<Json>, Failure> {
+    async fn listing(
+        &self,
+        action: &str,
+        query: &[(&str, &str)],
+    ) -> Result<(Vec<Json>, Option<String>), Failure> {
         let reply = self
             .request(
                 &crate::transport::Method::GET,
@@ -744,6 +756,7 @@ impl<'a> Session<'a> {
             return Err(api_error(action, &reply).into());
         }
         let mut payload = reply.json(action)?;
+        let mut shows = None;
         if let Some(Json::Object(wrapper)) = &payload {
             // A wrapped list is read only under a known key: any other shape
             // is refused, never read as "no rule has this name".
@@ -751,10 +764,14 @@ impl<'a> Session<'a> {
                 .iter()
                 .filter_map(|key| wrapper.get(*key))
                 .collect();
-            payload = match listed.as_slice() {
+            let one = match listed.as_slice() {
                 [one] => Some((*one).clone()),
                 _ => None,
             };
+            if let Some(Json::Array(items)) = &one {
+                shows = incomplete(wrapper, items.len());
+            }
+            payload = one;
         }
         let Some(Json::Array(rules)) = payload else {
             return Err(ApiError::new(
@@ -764,7 +781,7 @@ impl<'a> Session<'a> {
             )
             .into());
         };
-        Ok(rules)
+        Ok((rules, shows))
     }
 
     async fn rule_call(
@@ -992,6 +1009,80 @@ pub fn name_matches<'r>(rules: &'r [Object], name: &str) -> Vec<&'r Object> {
         .collect()
 }
 
+/// The members of a list answer that name a next page.
+const PAGING: [&str; 14] = [
+    "next",
+    "nextpage",
+    "nextpagetoken",
+    "nexttoken",
+    "nextcursor",
+    "nextlink",
+    "cursor",
+    "pagetoken",
+    "continuation",
+    "continuationtoken",
+    "hasmore",
+    "links",
+    "paging",
+    "pagination",
+];
+
+/// The members of a list answer that state how many items the whole list
+/// holds.
+const COUNTS: [&str; 7] = [
+    "total",
+    "count",
+    "totalcount",
+    "totalitems",
+    "totalrules",
+    "totalelements",
+    "numfound",
+];
+
+/// Why a list answer (the object that wraps `items` items) is not known to
+/// be the whole list, or `None` (exabeam-1.0 1.3): it carries a paging
+/// member holding something (a next token or link, `hasMore: true`; `null`,
+/// `false`, `""` and an empty list or object say there is no next page), or
+/// a count or total member that is not the number of items. Member names are
+/// compared without case, `_` and `-`.
+fn incomplete(wrapper: &Object, items: usize) -> Option<String> {
+    for (name, value) in wrapper {
+        let key: String = name
+            .chars()
+            .filter(|c| !matches!(c, '_' | '-'))
+            .flat_map(char::to_lowercase)
+            .collect();
+        if PAGING.contains(&key.as_str()) {
+            let none = match value {
+                Json::Null | Json::Bool(false) => true,
+                Json::Str(text) => text.is_empty(),
+                Json::Array(list) => list.is_empty(),
+                Json::Object(members) => members.is_empty(),
+                _ => false,
+            };
+            if !none {
+                return Some(format!(
+                    "the answer carries a paging member ({name}), so the list may not be whole"
+                ));
+            }
+        } else if COUNTS.contains(&key.as_str()) {
+            let counted = match value {
+                Json::Int(count) => usize::try_from(*count).ok(),
+                Json::UInt(count) => usize::try_from(*count).ok(),
+                Json::Str(text) => text.trim().parse::<usize>().ok(),
+                _ => None,
+            };
+            if counted != Some(items) {
+                return Some(format!(
+                    "the answer's {name} ({}) is not the {items} rules it lists",
+                    value.to_text()
+                ));
+            }
+        }
+    }
+    None
+}
+
 /// The code of a rule adopted by its marker instead of created.
 pub const RULE_ADOPTED: &str = "exabeam_rule_adopted";
 /// The code of a rule whose marker is on more than one rule of the tenant.
@@ -999,38 +1090,38 @@ pub const RULE_DUPLICATED: &str = "exabeam_rule_duplicated";
 /// The code of a marker lookup that could not be answered: the listing
 /// failed, or it carries no `description` to read the marker from.
 pub const RULE_LOOKUP_FAILED: &str = "exabeam_rule_lookup_failed";
-
-/// Whether `description` carries opentide's marker for the rule `uuid`
-/// (RFC 0041, exabeam-1.0 v1.3): its LAST line, trimmed, is exactly
-/// `opentide: <uuid>`, the UUID compared case-insensitively and trimmed. A
-/// marker line anywhere else is not the marker, and neither is a substring:
-/// `opentide: <uuid>-extra`, a line that only mentions the marker, or another
-/// UUID that begins with this one. Lines end in `\n` or `\r\n`; one final
-/// line break does not start another line.
-pub fn holds_marker(description: &str, uuid: &str) -> bool {
-    let wanted = uuid.trim();
-    description.lines().next_back().is_some_and(|line| {
-        line.trim()
-            .strip_prefix("opentide:")
-            .is_some_and(|found| found.trim().eq_ignore_ascii_case(wanted))
-    })
-}
+/// What adoption by marker raises on Exabeam ([`crate::deploy::adopt`]).
+pub const ADOPTION: crate::deploy::adopt::Codes = crate::deploy::adopt::Codes {
+    product: "Exabeam",
+    adopted: RULE_ADOPTED,
+    duplicated: RULE_DUPLICATED,
+};
 
 /// The ids of the listed `rules` whose `description` holds the marker of
-/// `uuid` ([`holds_marker`]), in listing order. A rule whose description is
-/// absent, null or not text, or whose id is empty, is skipped.
+/// `uuid` (RFC 0041, exabeam-1.0 1.3: the description's last non-empty line,
+/// trimmed, is exactly `opentide: <uuid>`, compared in exact case:
+/// [`opentide_compile::marker::description_marks`]), in listing order. A rule
+/// whose description is absent, null or not text, or whose id is empty, is
+/// skipped.
 pub fn marked_ids(rules: &[Object], uuid: &str) -> Vec<String> {
     rules
         .iter()
         .filter(|rule| {
             rule.get("description")
                 .and_then(Json::as_str)
-                .is_some_and(|description| holds_marker(description, uuid))
+                .is_some_and(|description| {
+                    opentide_compile::marker::description_marks(description, uuid)
+                })
         })
         .filter_map(|rule| {
             let id = rule.get("id")?.to_text();
             let id = id.trim();
-            (!id.is_empty()).then(|| id.to_owned())
+            // The id as deployment state keeps it: a canonical lower-case
+            // UUID, however the listing spells it.
+            let canonical = opentide_core::ids::is_hyphenated(id)
+                .then(|| opentide_core::ids::canonical(id))
+                .flatten();
+            (!id.is_empty()).then(|| canonical.unwrap_or_else(|| id.to_owned()))
         })
         .collect()
 }
@@ -1269,8 +1360,18 @@ pub async fn deploy_rule(
     session: &Session<'_>,
     rule: &RuleDeploy,
 ) -> Result<RuleOutcome, TenantFailure> {
+    deploy_rule_with(session, rule, &Listings::default()).await
+}
+
+/// [`deploy_rule`], where a recorded rule the tenant lost is looked up by its
+/// marker in *listings*, the run's (one listing per tenant, [`Listings`]).
+pub async fn deploy_rule_with(
+    session: &Session<'_>,
+    rule: &RuleDeploy,
+    listings: &Listings,
+) -> Result<RuleOutcome, TenantFailure> {
     let mut outcome = RuleOutcome::new();
-    match run(session, rule, &mut outcome).await {
+    match run(session, rule, &mut outcome, listings).await {
         Ok(()) => Ok(outcome),
         Err(failure) => Err(TenantFailure::of(failure)),
     }
@@ -1280,6 +1381,7 @@ async fn run(
     session: &Session<'_>,
     rule: &RuleDeploy,
     outcome: &mut RuleOutcome,
+    listings: &Listings,
 ) -> Result<(), Failure> {
     let rule_id = match &rule.action {
         Action::Delete(rule_id) => {
@@ -1325,7 +1427,7 @@ async fn run(
     let stored = match session.update_rule(rule_id, &rule.body).await {
         Ok(stored) => stored,
         Err(Failure::Api(error)) if error.not_found() => {
-            return recreate(session, rule, rule_id, &error, outcome).await;
+            return recreate(session, rule, rule_id, &error, outcome, listings).await;
         }
         Err(Failure::Api(error)) => {
             outcome.failure = Some(failed(&error));
@@ -1482,15 +1584,21 @@ async fn create_unnamed(
     Ok(())
 }
 
-/// The bound rule *rule_id* answered `404` (*error*) to the `PUT`: create
-/// it again, or, under a DISABLEMENT, forget it once the tenant's rule list
-/// confirms it gone ([`unconfirmed_gone`], #3849).
+/// The bound rule *rule_id* answered `404` (*error*) to the `PUT`: under a
+/// DISABLEMENT, forget it once the tenant's rule list confirms it gone
+/// ([`unconfirmed_gone`], #3849). Otherwise look the rule up by its marker
+/// (RFC 0041, in *listings*, the id that is gone excluded): one rule found
+/// is adopted (updated, its id recorded, `exabeam_rule_adopted`), several
+/// fail `exabeam_rule_duplicated`, a failed lookup fails the rule
+/// (`exabeam_rule_lookup_failed`) and creates nothing; none found, the rule
+/// is created again (`exabeam_rule_recreated`).
 async fn recreate(
     session: &Session<'_>,
     rule: &RuleDeploy,
     rule_id: &str,
     error: &ApiError,
     outcome: &mut RuleOutcome,
+    listings: &Listings,
 ) -> Result<(), Failure> {
     if rule.disable {
         if let Some(failure) = unconfirmed_gone(session, rule_id, error).await? {
@@ -1501,15 +1609,100 @@ async fn recreate(
         outcome.state = IdChange::Forget;
         return Ok(());
     }
-    outcome.warnings.push(Event::new(
+    let recreated = Event::new(
         "exabeam_rule_recreated",
         "the recorded rule no longer exists on the tenant; creating it again",
-    ));
+    );
     if let Some((code, message)) = &rule.recreate_refusal {
+        outcome.warnings.push(recreated);
         outcome.failure = Some(Event::new(code, message.clone()));
         return Ok(());
     }
+    let marked = rule
+        .body
+        .get("description")
+        .and_then(Json::as_str)
+        .and_then(opentide_compile::marker::description_uuid);
+    if let Some(uuid) = marked {
+        let found = match rules_marked(session, listings, uuid).await {
+            Ok(found) => found,
+            Err(failure) => {
+                outcome.failure = Some(lookup_failed(failure, uuid)?);
+                return Ok(());
+            }
+        };
+        let found: Vec<String> = found.into_iter().filter(|id| id != rule_id).collect();
+        match found.as_slice() {
+            [] => {}
+            [adopted] => {
+                outcome.warnings.push(
+                    Event::new(
+                        RULE_ADOPTED,
+                        format!(
+                            "Exabeam rule {rule_id} no longer exists, and the tenant holds one \
+                             rule with the opentide marker of rule {uuid}: Exabeam rule {adopted}, \
+                             which is updated and whose id is recorded"
+                        ),
+                    )
+                    .with("rule_id", adopted.clone()),
+                );
+                // The rule adopted is never created again in its turn: if it
+                // is gone too, the rule fails.
+                let again = RuleDeploy {
+                    action: Action::Update(adopted.clone()),
+                    recreate_refusal: Some((
+                        crate::tenant_codes::EXABEAM.request_failed,
+                        format!(
+                            "Exabeam rule {adopted}, adopted by its marker after rule {rule_id} \
+                             was gone, is gone too: deploy again"
+                        ),
+                    )),
+                    ..rule.clone()
+                };
+                Box::pin(run(session, &again, outcome, listings)).await?;
+                if !matches!(outcome.state, IdChange::Record(_) | IdChange::Forget) {
+                    outcome.state = IdChange::Record(adopted.clone());
+                }
+                return Ok(());
+            }
+            many => {
+                outcome.failure = Some(
+                    Event::new(
+                        RULE_DUPLICATED,
+                        format!(
+                            "Exabeam rule {rule_id} no longer exists, and {} rules on this tenant \
+                             carry the opentide marker of rule {uuid}: {}. Nothing was written. \
+                             Delete all but one of them, or all of them, and deploy again",
+                            many.len(),
+                            many.join(", ")
+                        ),
+                    )
+                    .with("ids", many.join(",")),
+                );
+                return Ok(());
+            }
+        }
+    }
+    outcome.warnings.push(recreated);
     create(session, rule, outcome).await
+}
+
+/// The failure of a lookup by marker that did not list the tenant's rules:
+/// the rule's [`RULE_LOOKUP_FAILED`] for an answer that fails or cannot be
+/// read, else the failure itself (a refused key, no licence, no answer),
+/// which stops the tenant as every other read does.
+fn lookup_failed(failure: Failure, uuid: &str) -> Result<Event, Failure> {
+    match failure {
+        Failure::Api(error) => Ok(Event::new(
+            RULE_LOOKUP_FAILED,
+            format!(
+                "listing the tenant's rules to find the rule with the opentide marker of rule \
+                 {uuid} failed, so it is not known whether Exabeam already holds it; nothing was \
+                 created: {error}"
+            ),
+        )),
+        other => Err(other),
+    }
 }
 
 /// Why a DELETION's `DELETE` or a DISABLEMENT's `PUT` answered `404`
@@ -1977,6 +2170,8 @@ pub struct Exabeam {
     backtest: crate::backtest::exabeam::ExabeamBacktest,
     /// The token of each tenant the deployer reached in this run.
     tokens: Mutex<std::collections::BTreeMap<TenantLabel, Secret>>,
+    /// The tenants' rule listings of the run, one each (RFC 0041).
+    listings: Listings,
 }
 
 impl Default for Exabeam {
@@ -1997,6 +2192,7 @@ impl Exabeam {
             backtest: crate::backtest::exabeam::ExabeamBacktest::new(Arc::clone(&pacer)),
             pacer,
             tokens: Mutex::new(std::collections::BTreeMap::new()),
+            listings: Listings::default(),
         }
     }
 
@@ -2125,76 +2321,117 @@ impl Deployer for Exabeam {
                 .and_then(Json::as_str)
                 .unwrap_or_default()
                 .to_owned();
-            let action = match request.operation {
-                Operation::Create => Action::Create,
-                Operation::Update | Operation::Disable => Action::Update(request.rule_id.clone()),
-                Operation::Delete => Action::Delete(request.rule_id.clone()),
-            };
             let refusal = request
                 .recreate_refusal
                 .as_ref()
                 .filter(|refusal| !refusal.message.is_empty());
-            let rule = RuleDeploy {
-                action,
-                body,
-                name,
-                disable: request.operation == Operation::Disable,
-                recreate_refusal: refusal.map(|refusal| (refusal.code, refusal.message.clone())),
-            };
             let token = self.tokens.lock().await.get(&cx.tenant.label).cloned();
             let session = Session::with_token(cx, Arc::clone(&self.pacer), token)
                 .map_err(DeployError::from)?;
-            let result = deploy_rule(&session, &rule).await;
+            let tenant_failed = |failure: TenantFailure| {
+                let mut failed =
+                    DeployError::tenant(located(DeployFailure::new(failure.code, failure.message)));
+                failed.connector = failure.error;
+                failed
+            };
+            // A request that adopts names the rule by its uuid: it is looked
+            // up by its marker first (RFC 0041), in the run's listing.
+            let find = async {
+                match rules_marked(&session, &self.listings, &request.rule_id).await {
+                    Ok(ids) => Ok(ids),
+                    Err(failure) => match lookup_failed(failure, &request.rule_id) {
+                        Ok(event) => Err(DeployError::rule(located(DeployFailure::new(
+                            event.code,
+                            event.message,
+                        )))),
+                        Err(failure) => Err(tenant_failed(TenantFailure::of(failure))),
+                    },
+                }
+            };
+            let apply = |target: Target| async {
+                let (action, rule_id) = match target {
+                    Target::Create => (Action::Create, request.rule_id.clone()),
+                    Target::Existing(id) if request.operation == Operation::Delete => {
+                        (Action::Delete(id.clone()), id)
+                    }
+                    Target::Existing(id) => (Action::Update(id.clone()), id),
+                };
+                let rule = RuleDeploy {
+                    action,
+                    body,
+                    name,
+                    disable: request.operation == Operation::Disable,
+                    recreate_refusal: refusal
+                        .map(|refusal| (refusal.code, refusal.message.clone())),
+                };
+                let outcome = deploy_rule_with(&session, &rule, &self.listings)
+                    .await
+                    .map_err(tenant_failed)?;
+                reported(outcome, &rule_id, request.operation, refusal, &located)
+            };
+            let result = crate::deploy::adopt::deploy(&ADOPTION, request, find, apply).await;
             if let Some(token) = session.current_token().await {
                 self.tokens
                     .lock()
                     .await
                     .insert(cx.tenant.label.clone(), token);
             }
-            let outcome = result.map_err(|failure| {
-                let mut failed =
-                    DeployError::tenant(located(DeployFailure::new(failure.code, failure.message)));
-                failed.connector = failure.error;
-                failed
-            })?;
-            let done = DeployOutcome::with_id_change(
-                outcome.state.clone(),
-                &request.rule_id,
-                request.operation,
-            )
-            .with_warnings(
-                outcome
-                    .warnings
-                    .into_iter()
-                    .map(|warning| DeployWarning::new(warning.code, warning.message))
-                    .collect(),
-            )
-            .with_events(
-                outcome
-                    .done
-                    .into_iter()
-                    .map(|(event, id)| DeployEvent::new(event).with_field("rule_id", id))
-                    .collect(),
-            );
-            let Some(failure) = outcome.failure else {
-                return Ok(done);
-            };
-            let refused = refusal.filter(|refusal| {
-                refusal.code == failure.code && refusal.message == failure.message
-            });
-            let mut failed = located(match refused {
-                Some(refusal) => refusal.clone(),
-                None => DeployFailure::new(failure.code, failure.message),
-            });
-            for (key, value) in failure.fields {
-                failed = failed.with_field(key, value);
-            }
-            // A failure leaves no id to record: only the warnings before it.
-            let mut partial = done;
-            partial.remote_id = None;
-            Err(DeployError::rule(failed).with_partial(partial))
+            result
         })
     }
+}
+
+/// What a rule's deploy to the rule *rule_id* (the id it was sent to, or the
+/// rule's uuid for a create) reports: its outcome, or its failure, located by
+/// *located*, with what it did before. A failure that is the request's
+/// *refusal* is the refusal as it was given.
+fn reported(
+    outcome: RuleOutcome,
+    rule_id: &str,
+    operation: Operation,
+    refusal: Option<&DeployFailure>,
+    located: &impl Fn(DeployFailure) -> DeployFailure,
+) -> Result<DeployOutcome, DeployError> {
+    let done = DeployOutcome::with_id_change(outcome.state.clone(), rule_id, operation)
+        .with_warnings(
+            outcome
+                .warnings
+                .into_iter()
+                .map(|warning| {
+                    let raised = DeployWarning::new(warning.code, warning.message);
+                    // An adoption is logged, as `external_id_recorded` is: it
+                    // does not raise the run's warnings.
+                    if warning.code == RULE_ADOPTED {
+                        raised.unraised()
+                    } else {
+                        raised
+                    }
+                })
+                .collect(),
+        )
+        .with_events(
+            outcome
+                .done
+                .into_iter()
+                .map(|(event, id)| DeployEvent::new(event).with_field("rule_id", id))
+                .collect(),
+        );
+    let Some(failure) = outcome.failure else {
+        return Ok(done);
+    };
+    let refused = refusal
+        .filter(|refusal| refusal.code == failure.code && refusal.message == failure.message);
+    let mut failed = located(match refused {
+        Some(refusal) => refusal.clone(),
+        None => DeployFailure::new(failure.code, failure.message),
+    });
+    for (key, value) in failure.fields {
+        failed = failed.with_field(key, value);
+    }
+    // A failure leaves no id to record: only the warnings before it.
+    let mut partial = done;
+    partial.remote_id = None;
+    Err(DeployError::rule(failed).with_partial(partial))
 }
 
 impl LiveValidator for Exabeam {

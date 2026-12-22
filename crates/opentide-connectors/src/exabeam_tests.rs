@@ -1126,88 +1126,6 @@ fn a_held_false_the_body_omits_is_no_difference_and_a_sent_false_the_tenant_lack
 const MARK_UUID: &str = "0e0b1c1e-5f4b-4c3a-9a56-1d2f3a4b5c6d";
 
 #[test]
-fn a_marker_line_holds_the_marker() {
-    assert!(holds_marker(&format!("opentide: {MARK_UUID}"), MARK_UUID));
-    assert!(holds_marker(
-        &format!("Detects spraying.\nopentide: {MARK_UUID}"),
-        MARK_UUID
-    ));
-    assert!(holds_marker(
-        &format!("a\nb\nopentide: {MARK_UUID}\n"),
-        MARK_UUID
-    ));
-}
-
-#[test]
-fn a_marker_line_that_is_not_the_last_is_not_the_marker() {
-    assert!(!holds_marker(
-        &format!("opentide: {MARK_UUID}\nmore text"),
-        MARK_UUID
-    ));
-    assert!(!holds_marker(
-        &format!("first\nopentide: {MARK_UUID}\nlast"),
-        MARK_UUID
-    ));
-    assert!(!holds_marker(
-        &format!("opentide: {MARK_UUID}\r\nlast\r\n"),
-        MARK_UUID
-    ));
-    assert!(!holds_marker(
-        &format!("opentide: {MARK_UUID}\n\n"),
-        MARK_UUID
-    ));
-}
-
-#[test]
-fn the_marker_ignores_case_whitespace_and_crlf() {
-    assert!(holds_marker(
-        &format!("opentide: {}", MARK_UUID.to_uppercase()),
-        MARK_UUID
-    ));
-    assert!(holds_marker(
-        &format!("opentide: {MARK_UUID}"),
-        &format!("  {}  ", MARK_UUID.to_uppercase())
-    ));
-    assert!(holds_marker(
-        &format!("text\r\n  opentide:   {MARK_UUID}  \r\n"),
-        MARK_UUID
-    ));
-    assert!(holds_marker(
-        &format!("\topentide: {MARK_UUID}\t"),
-        MARK_UUID
-    ));
-}
-
-#[test]
-fn the_marker_is_a_whole_line_not_a_substring() {
-    for description in [
-        format!("opentide: {MARK_UUID}-extra"),
-        format!("see opentide: {MARK_UUID}"),
-        format!("opentide: {MARK_UUID} and more"),
-        format!("opentide: {MARK_UUID}0"),
-        format!("opentide: {MARK_UUID}f"),
-        format!("the rule {MARK_UUID} is ours"),
-        MARK_UUID.to_owned(),
-        format!("opentide {MARK_UUID}"),
-        format!("xopentide: {MARK_UUID}"),
-        "opentide: ".to_owned(),
-        String::new(),
-    ] {
-        assert!(!holds_marker(&description, MARK_UUID), "{description:?}");
-    }
-}
-
-#[test]
-fn another_uuid_that_begins_with_ours_is_not_ours() {
-    let longer = format!("{MARK_UUID}-1234");
-    assert!(!holds_marker(&format!("opentide: {longer}"), MARK_UUID));
-    assert!(!holds_marker(
-        "opentide: 0e0b1c1e-5f4b-4c3a-9a56-1d2f3a4b5c6e",
-        MARK_UUID
-    ));
-}
-
-#[test]
 fn marked_ids_are_the_matching_rules_ids_in_order() {
     let mark = format!("opentide: {MARK_UUID}");
     let rules = vec![
@@ -1223,6 +1141,22 @@ fn marked_ids_are_the_matching_rules_ids_in_order() {
 }
 
 #[test]
+fn marked_ids_read_the_last_non_empty_line_in_exact_case() {
+    let mark = format!("opentide: {MARK_UUID}");
+    let rules = vec![
+        object(serde_json::json!({"id": "last", "description": format!("t\n{mark}\n\n")})),
+        object(serde_json::json!({"id": "middle", "description": format!("{mark}\nmore")})),
+        object(serde_json::json!({
+            "id": "upper",
+            "description": format!("opentide: {}", MARK_UUID.to_uppercase())
+        })),
+        object(serde_json::json!({"id": "longer", "description": format!("{mark}0")})),
+        object(serde_json::json!({"id": "mention", "description": format!("see {mark}")})),
+    ];
+    assert_eq!(marked_ids(&rules, MARK_UUID), ["last"]);
+}
+
+#[test]
 fn marked_ids_skip_a_rule_without_a_text_description_or_an_id() {
     let mark = format!("opentide: {MARK_UUID}");
     let rules = vec![
@@ -1234,4 +1168,91 @@ fn marked_ids_skip_a_rule_without_a_text_description_or_an_id() {
         object(serde_json::json!({"id": "ok", "description": mark})),
     ];
     assert_eq!(marked_ids(&rules, MARK_UUID), ["ok"]);
+}
+
+#[test]
+fn a_marked_id_is_the_canonical_lower_case_uuid() {
+    let mark = format!("opentide: {MARK_UUID}");
+    let rules = vec![
+        object(serde_json::json!({
+            "id": " 016DBC1D-A727-43DF-A143-9546DCC81A5A ",
+            "description": mark
+        })),
+        object(serde_json::json!({"id": "not-a-uuid", "description": mark})),
+    ];
+    assert_eq!(
+        marked_ids(&rules, MARK_UUID),
+        ["016dbc1d-a727-43df-a143-9546dcc81a5a", "not-a-uuid"]
+    );
+}
+
+#[test]
+fn a_bare_list_wrapper_with_no_extra_member_is_whole() {
+    assert_eq!(
+        incomplete(&object(serde_json::json!({"rules": []})), 0),
+        None
+    );
+    assert_eq!(
+        incomplete(&object(serde_json::json!({"items": [1, 2], "total": 2})), 2),
+        None
+    );
+}
+
+#[test]
+fn a_paging_member_holding_something_makes_the_list_incomplete() {
+    for wrapper in [
+        serde_json::json!({"next": "https://x/rules?page=2"}),
+        serde_json::json!({"nextPageToken": "abc"}),
+        serde_json::json!({"next_page": "abc"}),
+        serde_json::json!({"cursor": 3}),
+        serde_json::json!({"hasMore": true}),
+        serde_json::json!({"links": {"next": "x"}}),
+        serde_json::json!({"Paging": {"page": 1}}),
+        serde_json::json!({"continuation-token": "t"}),
+    ] {
+        let found = incomplete(&object(wrapper.clone()), 1);
+        assert!(found.is_some(), "{wrapper}");
+    }
+    let found = incomplete(&object(serde_json::json!({"nextPageToken": "abc"})), 1).unwrap();
+    assert!(found.contains("nextPageToken"), "{found}");
+}
+
+#[test]
+fn a_paging_member_saying_there_is_no_next_page_is_no_paging() {
+    for wrapper in [
+        serde_json::json!({"next": null}),
+        serde_json::json!({"nextPageToken": ""}),
+        serde_json::json!({"hasMore": false}),
+        serde_json::json!({"links": []}),
+        serde_json::json!({"paging": {}}),
+    ] {
+        assert_eq!(incomplete(&object(wrapper.clone()), 1), None, "{wrapper}");
+    }
+}
+
+#[test]
+fn a_count_that_is_not_the_number_of_items_makes_the_list_incomplete() {
+    for count in [
+        serde_json::json!({"total": 3}),
+        serde_json::json!({"count": 1}),
+        serde_json::json!({"totalCount": "5"}),
+        serde_json::json!({"total_items": 0}),
+        serde_json::json!({"total": null}),
+        serde_json::json!({"total": -2}),
+        serde_json::json!({"total": 2.5}),
+        serde_json::json!({"numFound": 18_446_744_073_709_551_615_u64}),
+    ] {
+        let found = incomplete(&object(count.clone()), 2);
+        assert!(found.is_some(), "{count}");
+    }
+    let found = incomplete(&object(serde_json::json!({"total": 3})), 2).unwrap();
+    assert_eq!(found, "the answer's total (3) is not the 2 rules it lists");
+    for count in [
+        serde_json::json!({"total": 2}),
+        serde_json::json!({"count": "2"}),
+        serde_json::json!({"totalCount": " 2 "}),
+        serde_json::json!({"totalElements": 2}),
+    ] {
+        assert_eq!(incomplete(&object(count.clone()), 2), None, "{count}");
+    }
 }

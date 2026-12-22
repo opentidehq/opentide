@@ -3025,6 +3025,140 @@ fn exabeam_records_a_created_rule_and_fails_one_whose_name_is_taken() {
     );
 }
 
+/// A pull-request run (`GITHUB_ACTIONS` and a `pull_request` event) on an
+/// Exabeam tenant with no id recorded does not fail
+/// `deployment_state_unpersisted`: it looks the rule up by its marker,
+/// creates it with the marker in its description, and a rerun whose record
+/// was lost finds it by that marker, adopts it, and sends no second create.
+#[test]
+fn exabeam_a_pull_request_run_creates_a_new_rule_and_a_rerun_adopts_it() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, _) = exabeam_stand(&server, &rt);
+    let env = Env::from_pairs([
+        ("EXABEAM_CLIENT_ID".to_owned(), "id".to_owned()),
+        ("EXABEAM_CLIENT_SECRET".to_owned(), "secret".to_owned()),
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+    ]);
+    let uuid = "00000000-0000-4000-8099-0000000000e7";
+    let marker = format!("opentide: {uuid}");
+    let created = "016dbc1d-a727-43df-a143-9546dcc81a5a";
+    let ws = workspace(
+        "exabeam",
+        "lab",
+        &setup,
+        &[(
+            "a.yaml",
+            rule("Failed logins", uuid, "Failed logins.", EXABEAM_BLOCK),
+        )],
+    );
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("exabeam".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    };
+    let sent_body: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>> =
+        std::sync::Arc::default();
+    let kept = std::sync::Arc::clone(&sent_body);
+    rt.block_on(async {
+        // The unfiltered listing and the name check both answer no rule.
+        wiremock::Mock::given(method("GET"))
+            .and(path("/correlation-rules/v2/rules"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
+            .expect(2)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/correlation-rules/v2/rules"))
+            .respond_with(move |request: &wiremock::Request| {
+                *kept.lock().unwrap() = serde_json::from_slice(&request.body).ok();
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_string(format!(r#"{{"id": "{created}", "name": "Failed logins"}}"#))
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+    let (sent, stderr) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    rt.block_on(server.verify());
+    assert!(!stderr.contains("deployment_state_unpersisted"), "{stderr}");
+    assert_eq!(rows(&sent), [("deployed".to_owned(), None)]);
+    assert_eq!(sent.result.exit, ExitCode::Success);
+    let created_body = sent_body.lock().unwrap().clone().unwrap();
+    let description = created_body["description"].as_str().unwrap();
+    assert_eq!(
+        description.lines().last(),
+        Some(marker.as_str()),
+        "{description}"
+    );
+    // The rerun: no id recorded anywhere (the inflight record lost), and the
+    // tenant holds the rule the first run made, marked.
+    let shard = ws
+        .path()
+        .join(format!(".opentide/states/deployment/{uuid}.json"));
+    let _ = std::fs::remove_file(&shard);
+    rt.block_on(async {
+        server.reset().await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/auth/v1/token"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(
+                r#"{"access_token": "t2", "token_type": "Bearer", "expires_in": 14400}"#,
+            ))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/correlation-rules/v2/rules"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                    {"id": "ffffffff-0000-4000-8000-000000000000", "name": "x",
+                     "description": "opentide: 00000000-0000-4000-8099-0000000000e8"},
+                    {"id": created, "name": "Failed logins", "description": description},
+                ])),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("PUT"))
+            .and(path(format!("/correlation-rules/v2/rules/{created}")))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_string(format!(r#"{{"id": "{created}"}}"#)),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        for verb in ["POST", "DELETE"] {
+            wiremock::Mock::given(method(verb))
+                .and(path("/correlation-rules/v2/rules"))
+                .respond_with(wiremock::ResponseTemplate::new(500))
+                .expect(0)
+                .mount(&server)
+                .await;
+        }
+    });
+    let (sent, stderr) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    rt.block_on(server.verify());
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    assert_eq!(results.len(), 1, "{results:?} {stderr}");
+    assert_eq!(
+        results[0].get("adopted").and_then(Json::as_bool),
+        Some(true),
+        "{results:?}"
+    );
+    assert_eq!(
+        results[0].get("external_id").and_then(Json::as_str),
+        Some(created),
+        "{results:?}"
+    );
+    assert_eq!(sent.result.exit, ExitCode::Success);
+}
+
 /// A Datadog tenant on `server`, and the environment with its keys.
 fn datadog_stand(server: &wiremock::MockServer) -> (String, Env) {
     let setup = format!(

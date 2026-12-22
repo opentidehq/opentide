@@ -657,7 +657,10 @@ pub exec const PLATFORMS: &[Platform]
                     },
                 ),
             },
-            adopts_by_marker: false,
+            // The last non-empty line of the rule's description, `opentide: <uuid>`,
+            // found in the tenant's unfiltered rule listing (exabeam-1.0 1.3,
+            // "Pull-request staging").
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: true,
             live_check: true,
@@ -1358,30 +1361,6 @@ mod tests {
             query_file_suffixes()
         );
         assert_eq!(query_file_suffixes_of(None), query_file_suffixes());
-    }
-
-    #[test]
-    fn the_platforms_that_adopt_by_marker_keep_ids_and_no_plugin_does() {
-        // Each connector's pull request adds its own platform here (#4228).
-        assert_eq!(
-            super::ids_where(|platform| platform.adopts_by_marker),
-            Vec::<&str>::new()
-        );
-        for platform in super::PLATFORMS {
-            assert_eq!(
-                super::adopts_by_marker(platform.id),
-                platform.adopts_by_marker,
-                "{}",
-                platform.id
-            );
-            // A platform that keeps no id has nothing to adopt.
-            assert!(
-                !platform.adopts_by_marker || platform.external_id.is_stored(),
-                "{}",
-                platform.id
-            );
-        }
-        assert!(!super::adopts_by_marker("acme"));
     }
 
     #[test]

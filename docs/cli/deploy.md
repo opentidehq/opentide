@@ -466,6 +466,8 @@ A platform that keeps vendor ids can adopt by marker: deploy writes each rule's 
 
 A listing that fails fails the rule, and nothing is created. A rule with a recorded id is updated by that id with no listing. Because the next run finds what this one created, a platform that adopts by marker creates in any CI run: `deployment_state_unpersisted` applies only to a platform that does not. A platform's row in the registry says whether it adopts (`adopts_by_marker`); a platform plugin never does.
 
+Exabeam's marker is the last non-empty line of the rule's `description`, `opentide: <uuid>`, compared in exact case; the lookup is one unfiltered `GET /correlation-rules/v2/rules` a tenant a run, matched on the client. A listing that holds rules and no `description`, that carries a paging member, or whose `total` or `count` is not the number of rules it lists fails the lookup (`exabeam_rule_lookup_failed`) rather than read as "none". A rule that holds the block's name but not the marker is never adopted: the create still fails `exabeam_name_conflict`. A recorded rule whose `PUT` answers `404` is looked up by its marker (its own id excluded) before it is created again: one rule is adopted and its id replaces the stale one (`exabeam_rule_adopted`), none is `exabeam_rule_recreated` and a create, several are `exabeam_rule_duplicated`.
+
 ### Splunk's renamed rules
 
 Splunk names a saved search after its rule's title, with ` - Rule` for a correlation search, so a renamed rule, or one that gains or loses ` - Rule`, is written under a new name. Its `search` is the block's `query` as written, with nothing appended, and its `description` is the rule's, with a last line `opentide rule <uuid>` that names the rule.
