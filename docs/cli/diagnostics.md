@@ -373,6 +373,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`harfanglab_yara_import`](#harfanglab_yara_import) | A decomposed HarfangLab YARA imports entry is not a module the YARA language knows. |
 | [`harfanglab_yara_rule_name`](#harfanglab_yara_rule_name) | The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore. |
 | [`harfanglab_yara_section_header`](#harfanglab_yara_section_header) | A decomposed HarfangLab YARA fragment contains a strings:, condition: or rule header, which deploy writes itself. |
+| [`harfanglab_yara_unreadable`](#harfanglab_yara_unreadable) | `opentide doctor --live` found that a HarfangLab tenant's API token may not read YARA files. |
 | [`internal`](#internal) | opentide stopped on an exception it did not handle: a bug in opentide, not in your input. |
 | [`interrupted`](#interrupted) | The command was stopped before it finished: an `opentide serve` client cancelled the run. |
 | [`invalid_cve`](#invalid_cve) | A threat lists CVE identifiers Vulnerability-Lookup does not know. |
@@ -7043,7 +7044,7 @@ Change the file where the frame points, then run `opentide validate` again.
 
 `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files.
 
-Severity: warning. Reported by `opentide doctor --live` (its `tenant_setup` check) after the tenant's `connectivity` passed. The check never writes: it sends `OPTIONS` to the Sigma rules endpoint (`/api/data/threat_intelligence/SigmaRule/`) and to the YARA files endpoint (`/api/data/threat_intelligence/YaraFile/`), and reads the `actions` the answer lists. A `POST` action there confirms the token may create rules of that kind. An answer without it (no `actions`, another status, or an answer that is not JSON) confirms nothing and denies nothing, so it is a warning, not a failure: `opentide deploy` is what finds out, and a token that may not write is refused there with HTTP 403.
+Severity: warning. Reported by `opentide doctor --live` (its `tenant_setup` check) after the tenant's `connectivity` passed. The check never writes: it sends `OPTIONS` to the Sigma rules endpoint (`/api/data/threat_intelligence/SigmaRule/`) and to the YARA files endpoint (`/api/data/threat_intelligence/YaraFile/`), and reads the `actions` the answer lists. A `POST` action there confirms the token may create rules of that kind. An answer without it (no `actions`, or an answer that is not JSON) confirms nothing and denies nothing, so it is a warning, not a failure: `opentide deploy` is what finds out, and a token that may not write is refused there with HTTP 403. Another status (`403`, `404`, `405`, `429`) is named as such (`OPTIONS answered HTTP 405`) and is a warning too. A server error (`5xx`) or a refused token (`401`) is not this warning: it fails `tenant_setup`, which says the tenant setup could not be checked.
 
 ### Example
 
@@ -7150,6 +7151,22 @@ opentide validate
 ### How to fix
 
 Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_yara_unreadable
+
+`opentide doctor --live` found that a HarfangLab tenant's API token may not read YARA files.
+
+Severity: warning. Reported by `opentide doctor --live` (its `tenant_setup` check) after the tenant's `connectivity` passed, which reads the Sigma rules. The check reads one YARA file (`GET /api/data/threat_intelligence/YaraFile/?limit=1`) and never writes. A refusal (HTTP `401` or `403`) is this warning, not a failure, since a workspace may deploy Sigma rules alone; `opentide deploy` of a YARA rule with the token is refused. Another error status fails `tenant_setup`. The token's write permission on YARA files is then not checked (`harfanglab_write_unconfirmed`).
+
+### Example
+
+```text illustrative
+harfanglab_yara_unreadable: the API token may not read YARA files (HTTP 403): a deploy of YARA rules with it would be refused
+```
+
+### How to fix
+
+For a workspace with YARA rules, give the API token's user a role that may read, create, update and delete YARA files in the HarfangLab console, then run `opentide doctor --live` again. A workspace with Sigma rules alone may leave the warning.
 
 ## internal
 

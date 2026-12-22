@@ -129,13 +129,13 @@ async fn sigma(server: &MockServer, status: u16) {
     read(server, SIGMA_RULES, status, 1).await;
 }
 
-/// #4217: the probe reads one Sigma rule, then one YARA file: a token that reads both is
-/// reached, and nothing is written.
+/// #4217: the probe reads one Sigma rule; the YARA files are the setup check's, so a token
+/// that reads the Sigma rules is reached, and nothing is written.
 #[tokio::test]
 async fn harfanglab_answering_the_read_is_reached() {
     let server = MockServer::start().await;
     sigma(&server, 200).await;
-    read(&server, YARA_FILES, 200, 1).await;
+    read(&server, YARA_FILES, 200, 0).await;
     let (tenant, http) = harfanglab_at(&server.uri());
     let cancel = CancellationToken::new();
     probe(harfanglab::PLATFORM, cx(&tenant, &http, &cancel))
@@ -146,7 +146,7 @@ async fn harfanglab_answering_the_read_is_reached() {
         .iter()
         .map(|request| (request.method.as_str(), request.url.path()))
         .collect();
-    assert_eq!(sent, [("GET", SIGMA_RULES), ("GET", YARA_FILES)]);
+    assert_eq!(sent, [("GET", SIGMA_RULES)]);
 }
 
 #[tokio::test]
@@ -154,7 +154,6 @@ async fn harfanglab_refusing_the_token_is_authentication_failed() {
     for status in [401, 403] {
         let server = MockServer::start().await;
         sigma(&server, status).await;
-        // The YARA files are not read once the Sigma rules refused.
         read(&server, YARA_FILES, 200, 0).await;
         let (tenant, http) = harfanglab_at(&server.uri());
         let cancel = CancellationToken::new();
@@ -168,27 +167,6 @@ async fn harfanglab_refusing_the_token_is_authentication_failed() {
             "{failed}"
         );
         assert!(!failed.to_string().contains(TOKEN), "{failed}");
-    }
-}
-
-/// #4217: a token that reads the Sigma rules and not the YARA files fails, naming the read: it
-/// used to pass, since only the Sigma rules were read.
-#[tokio::test]
-async fn harfanglab_refusing_the_yara_files_is_authentication_failed() {
-    for (status, code) in [(403, "authentication_failed"), (404, "tenant_refused")] {
-        let server = MockServer::start().await;
-        sigma(&server, 200).await;
-        read(&server, YARA_FILES, status, 1).await;
-        let (tenant, http) = harfanglab_at(&server.uri());
-        let cancel = CancellationToken::new();
-        let failed = probe(harfanglab::PLATFORM, cx(&tenant, &http, &cancel))
-            .await
-            .unwrap_err();
-        assert_eq!(failed.failure.code, code, "{status}");
-        assert!(
-            failed.to_string().contains("reading the YARA files"),
-            "{failed}"
-        );
     }
 }
 
@@ -215,8 +193,8 @@ async fn options(server: &MockServer, endpoint: &str, status: u16, body: &str) {
         .await;
 }
 
-/// What `doctor --live`'s `tenant_setup` finds on the tenant at *uri*: the audit after a probe.
-async fn audit_at(uri: &str) -> Vec<(String, bool, String)> {
+/// What `doctor --live`'s setup check of the tenant at *uri* answers: the audit after a probe.
+async fn audited(uri: &str) -> Result<Vec<(String, bool, String)>, String> {
     let (tenant, http) = harfanglab_at(uri);
     let cancel = CancellationToken::new();
     let registry = opentide_connectors::builtin();
@@ -226,52 +204,129 @@ async fn audit_at(uri: &str) -> Vec<(String, bool, String)> {
         .unwrap()
         .audit(cx(&tenant, &http, &cancel), &[])
         .await
-        .unwrap()
-        .unwrap()
-        .into_iter()
-        .map(|found| (found.code.to_owned(), found.error, found.message))
-        .collect()
+        .map(|found| {
+            found
+                .unwrap()
+                .into_iter()
+                .map(|found| (found.code.to_owned(), found.error, found.message))
+                .collect()
+        })
+        .map_err(|failed| format!("{}: {failed}", failed.failure.code))
+}
+
+/// What `doctor --live`'s `tenant_setup` finds on the tenant at *uri*.
+async fn audit_at(uri: &str) -> Vec<(String, bool, String)> {
+    audited(uri).await.unwrap()
+}
+
+const WRITABLE: &str = r#"{"name":"Rule List","actions":{"POST":{"name":{}}}}"#;
+
+fn unconfirmed(rules: &str, why: &str) -> (String, bool, String) {
+    (
+        "harfanglab_write_unconfirmed".to_owned(),
+        false,
+        format!("the API token's permission to write {rules} is not confirmed: {why}"),
+    )
 }
 
 /// #4217: the token's write permission is read from each endpoint's `OPTIONS` answer, never by
-/// a write: a `POST` action confirms it; an answer without one is a warning, not a failure.
+/// a write: a `POST` action confirms it; a `2xx` without one, or another status than a server
+/// error or `401`, is a warning named by what the tenant answered.
 #[tokio::test]
 async fn harfanglab_write_permission_is_read_from_the_options_answer() {
-    const WRITABLE: &str = r#"{"name":"Sigma Rule List","actions":{"POST":{"name":{}}}}"#;
     let server = MockServer::start().await;
+    read(&server, YARA_FILES, 200, 1).await;
     options(&server, SIGMA_RULES, 200, WRITABLE).await;
     options(&server, YARA_FILES, 200, WRITABLE).await;
     assert_eq!(audit_at(&server.uri()).await, Vec::new());
 
-    let warning = |rules: &str, status: u16| {
-        (
-            "harfanglab_write_unconfirmed".to_owned(),
-            false,
-            format!(
-                "the API token's permission to write {rules} is not confirmed: the tenant's \
-                 OPTIONS answer (HTTP {status}) lists no POST action"
-            ),
-        )
-    };
     let server = MockServer::start().await;
+    read(&server, YARA_FILES, 200, 1).await;
     options(&server, SIGMA_RULES, 200, WRITABLE).await;
     options(&server, YARA_FILES, 200, r#"{"name":"Yara File List"}"#).await;
-    assert_eq!(audit_at(&server.uri()).await, [warning("YARA files", 200)]);
+    assert_eq!(
+        audit_at(&server.uri()).await,
+        [unconfirmed(
+            "YARA files",
+            "the tenant's OPTIONS answer (HTTP 200) lists no POST action"
+        )]
+    );
 
     let server = MockServer::start().await;
+    read(&server, YARA_FILES, 200, 1).await;
     options(&server, SIGMA_RULES, 405, "").await;
     options(&server, YARA_FILES, 403, WRITABLE).await;
     assert_eq!(
         audit_at(&server.uri()).await,
-        [warning("Sigma rules", 405), warning("YARA files", 403)]
+        [
+            unconfirmed("Sigma rules", "OPTIONS answered HTTP 405"),
+            unconfirmed("YARA files", "OPTIONS answered HTTP 403")
+        ]
     );
-    // Only `OPTIONS` was sent: the check changes nothing on the tenant.
+    // Only reads were sent: the check changes nothing on the tenant.
     let seen = server.received_requests().await.unwrap();
     assert!(
         seen.iter()
-            .all(|request| request.method.as_str() == "OPTIONS"),
+            .all(|request| matches!(request.method.as_str(), "OPTIONS" | "GET")),
         "{seen:?}"
     );
+}
+
+/// #4217: a server error or a refused token on `OPTIONS` is no permission problem: the setup
+/// check fails, naming what the tenant answered, and suggests no permission.
+#[tokio::test]
+async fn harfanglab_options_answering_a_server_error_or_401_fails_the_check() {
+    for (status, code) in [(500, "tenant_refused"), (401, "authentication_failed")] {
+        let server = MockServer::start().await;
+        read(&server, YARA_FILES, 200, 0).await;
+        Mock::given(method("OPTIONS"))
+            .and(path(SIGMA_RULES))
+            .respond_with(ResponseTemplate::new(status).set_body_string("{}"))
+            .mount(&server)
+            .await;
+        let failed = audited(&server.uri()).await.unwrap_err();
+        assert!(
+            failed.starts_with(&format!("{code}: ")),
+            "{status}: {failed}"
+        );
+        assert!(failed.contains(&status.to_string()), "{failed}");
+        assert!(!failed.contains("POST"), "{failed}");
+    }
+}
+
+/// #4217: a token that may not read the YARA files is a warning, not a failure, since a
+/// workspace may deploy Sigma rules alone; its write permission on them is then not read.
+/// Another error status on the read fails the check.
+#[tokio::test]
+async fn harfanglab_unreadable_yara_files_are_a_warning() {
+    for status in [401, 403] {
+        let server = MockServer::start().await;
+        options(&server, SIGMA_RULES, 200, WRITABLE).await;
+        read(&server, YARA_FILES, status, 1).await;
+        Mock::given(method("OPTIONS"))
+            .and(path(YARA_FILES))
+            .respond_with(ResponseTemplate::new(200).set_body_string(WRITABLE))
+            .expect(0)
+            .mount(&server)
+            .await;
+        assert_eq!(
+            audit_at(&server.uri()).await,
+            [(
+                "harfanglab_yara_unreadable".to_owned(),
+                false,
+                format!(
+                    "the API token may not read YARA files (HTTP {status}): a deploy of YARA \
+                     rules with it would be refused"
+                )
+            )]
+        );
+    }
+    let server = MockServer::start().await;
+    options(&server, SIGMA_RULES, 200, WRITABLE).await;
+    read(&server, YARA_FILES, 404, 1).await;
+    let failed = audited(&server.uri()).await.unwrap_err();
+    assert!(failed.starts_with("tenant_refused: "), "{failed}");
+    assert!(failed.contains("reading the YARA files"), "{failed}");
 }
 
 #[tokio::test]

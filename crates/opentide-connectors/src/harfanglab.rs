@@ -462,21 +462,54 @@ impl<'a> Client<'a> {
         Err(self.http_error(&answer, &format!("Could not delete rule {rule_id}")))
     }
 
-    /// One read of the Sigma rules and one of the YARA files, a page of one each (`opentide
-    /// doctor --live`, #4217): a token that may read one kind and not the other fails, as a
-    /// deploy of that kind would. Nothing is written.
+    /// One read of the Sigma rules, a page of one (`opentide doctor --live`, #4217): the
+    /// tenant's `connectivity`. The YARA files are read by the setup check
+    /// ([`Prober::audit`]), where a token that may not read them is a warning: a workspace may
+    /// deploy Sigma rules alone (until a check per source, #4207). Nothing is written.
     pub async fn probe(&self) -> Result<(), ConnectorError> {
-        for (kind, what) in [
-            (Kind::Sigma, "reading the Sigma rules"),
-            (Kind::Yara, "reading the YARA files"),
-        ] {
-            let url = format!("{}?limit=1", self.endpoint(kind)?);
-            let answer = self
-                .send(self.request(crate::transport::Method::GET, &url)?)
-                .await?;
-            probe_verdict(PLATFORM, &self.cx.tenant.label.tenant, what, answer.status)?;
+        let answer = self.read_one(Kind::Sigma).await?;
+        probe_verdict(
+            PLATFORM,
+            &self.cx.tenant.label.tenant,
+            "reading the Sigma rules",
+            answer.status,
+        )
+    }
+
+    /// A read of a page of one rule of *kind*.
+    async fn read_one(&self, kind: Kind) -> Result<Answer, ConnectorError> {
+        let url = format!("{}?limit=1", self.endpoint(kind)?);
+        self.send(self.request(crate::transport::Method::GET, &url)?)
+            .await
+    }
+
+    /// What the setup check finds of the token's access to the endpoint of *kind* (#4217):
+    /// for the YARA files, a read first, refused (`401`, `403`) as the warning
+    /// `harfanglab_yara_unreadable`; then the `OPTIONS` answer ([`write_confirmed`]). A server
+    /// error (`5xx`) or a refused token (`401`) on `OPTIONS` fails the check; any other answer
+    /// without a `POST` action is the warning `harfanglab_write_unconfirmed`, worded by what
+    /// the tenant answered.
+    async fn access(&self, kind: Kind) -> Result<Option<SetupFinding>, ConnectorError> {
+        if kind == Kind::Yara {
+            let read = self.read_one(kind).await?;
+            if matches!(read.status, 401 | 403) {
+                return Ok(Some(yara_unreadable(read.status)));
+            }
+            probe_verdict(
+                PLATFORM,
+                &self.cx.tenant.label.tenant,
+                "reading the YARA files",
+                read.status,
+            )?;
         }
-        Ok(())
+        let answer = self.options(kind).await?;
+        if answer.status == 401 || answer.status >= 500 {
+            return Err(self.http_error(
+                &answer,
+                &format!("Could not read the OPTIONS of the {}", kind_rules(kind)),
+            ));
+        }
+        Ok((!write_confirmed(&answer)).then(|| write_unconfirmed(kind, &answer)))
     }
 
     /// The `OPTIONS` answer of the endpoint of *kind*: a read, which lists the methods the
@@ -577,20 +610,43 @@ pub fn write_confirmed(answer: &Answer) -> bool {
         })
 }
 
-/// The finding of a write permission the tenant's `OPTIONS` answer on the endpoint of *kind*
-/// does not confirm: a warning, since a tenant may not list its actions at all.
-fn write_unconfirmed(kind: Kind, status: u16) -> SetupFinding {
-    let rules = if kind == Kind::Sigma {
+/// The rules of *kind* as a sentence names them.
+fn kind_rules(kind: Kind) -> &'static str {
+    if kind == Kind::Sigma {
         "Sigma rules"
     } else {
         "YARA files"
+    }
+}
+
+/// The finding of a write permission the tenant's `OPTIONS` *answer* on the endpoint of *kind*
+/// does not confirm: a warning, since a tenant may not list its actions at all. A `2xx` lists
+/// no `POST` action; any other answer is named by its status.
+fn write_unconfirmed(kind: Kind, answer: &Answer) -> SetupFinding {
+    let rules = kind_rules(kind);
+    let status = answer.status;
+    let why = if (200..300).contains(&status) {
+        format!("the tenant's OPTIONS answer (HTTP {status}) lists no POST action")
+    } else {
+        format!("OPTIONS answered HTTP {status}")
     };
     SetupFinding {
         code: opentide_core::codes::HARFANGLAB_WRITE_UNCONFIRMED,
         error: false,
+        message: format!("the API token's permission to write {rules} is not confirmed: {why}"),
+    }
+}
+
+/// The finding of a token that may not read the YARA files (*status* `401` or `403`): a
+/// warning, since a workspace may deploy Sigma rules alone; a deploy of YARA rules with it is
+/// refused.
+fn yara_unreadable(status: u16) -> SetupFinding {
+    SetupFinding {
+        code: opentide_core::codes::HARFANGLAB_YARA_UNREADABLE,
+        error: false,
         message: format!(
-            "the API token's permission to write {rules} is not confirmed: the tenant's OPTIONS \
-             answer (HTTP {status}) lists no POST action"
+            "the API token may not read YARA files (HTTP {status}): a deploy of YARA rules with \
+             it would be refused"
         ),
     }
 }
@@ -707,9 +763,8 @@ pub struct HarfangLab;
 
 impl Prober for HarfangLab {
     /// Resolves the console's `url` and `api_token` as a deploy does, then reads one Sigma rule
-    /// (`GET <url>/api/data/threat_intelligence/SigmaRule/?limit=1`) and one YARA file
-    /// (`.../YaraFile/?limit=1`). HarfangLab has no sign-in of its own: the token is the
-    /// credential.
+    /// (`GET <url>/api/data/threat_intelligence/SigmaRule/?limit=1`). HarfangLab has no sign-in
+    /// of its own: the token is the credential. The YARA files are the setup check's.
     fn probe<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -720,9 +775,9 @@ impl Prober for HarfangLab {
         })
     }
 
-    /// The token's write permission on each kind's endpoint, by an `OPTIONS` read of it
-    /// ([`write_confirmed`]): never a write, so the check changes nothing on the tenant. A
-    /// permission the answer does not confirm is the warning `harfanglab_write_unconfirmed`.
+    /// The token's access to each kind's endpoint: a read of the YARA
+    /// files (`.../YaraFile/?limit=1`) and an `OPTIONS` read of both endpoints, never a write,
+    /// so the check changes nothing on the tenant.
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -732,12 +787,12 @@ impl Prober for HarfangLab {
             let client = Client::new(cx);
             let mut found = Vec::new();
             for kind in [Kind::Sigma, Kind::Yara] {
-                let answer = client
-                    .options(kind)
+                if let Some(finding) = client
+                    .access(kind)
                     .await
-                    .map_err(crate::connector::DeployError::from)?;
-                if !write_confirmed(&answer) {
-                    found.push(write_unconfirmed(kind, answer.status));
+                    .map_err(crate::connector::DeployError::from)?
+                {
+                    found.push(finding);
                 }
             }
             Ok(Some(found))

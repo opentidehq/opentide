@@ -2434,12 +2434,18 @@ fn tenant_setup(subject: &str, found: &[SetupFinding]) -> Check {
 }
 
 /// What fixes the `tenant_setup` finding of *code*: a permission of the token for HarfangLab's
-/// (#4217), a change of the tenant setup for the others.
+/// two (#4217), a change of the tenant setup for the others.
 fn setup_fix(code: &str) -> String {
     if code == opentide_core::codes::HARFANGLAB_WRITE_UNCONFIRMED {
         return format!(
             "give the API token write permission on Sigma rules and YARA files, or confirm it in \
              the HarfangLab console (opentide explain {code})"
+        );
+    }
+    if code == opentide_core::codes::HARFANGLAB_YARA_UNREADABLE {
+        return format!(
+            "give the API token read and write permission on YARA files, or leave it for a \
+             workspace with no YARA rules (opentide explain {code})"
         );
     }
     format!("change the tenant setup to name what the tenant holds (opentide explain {code})")
@@ -2464,6 +2470,36 @@ pub(crate) const DATADOG_KEYS_FIX: &str = "check the tenant's API key and applic
 
 #[cfg(test)]
 mod tests {
+    /// #4217: each HarfangLab finding names the permission it lacks; any other code, the
+    /// tenant setup.
+    #[test]
+    fn a_setup_finding_is_fixed_by_what_its_code_names() {
+        use opentide_core::codes::{HARFANGLAB_WRITE_UNCONFIRMED, HARFANGLAB_YARA_UNREADABLE};
+        let write = super::setup_fix(HARFANGLAB_WRITE_UNCONFIRMED);
+        assert!(
+            write.starts_with("give the API token write permission"),
+            "{write}"
+        );
+        assert!(
+            write.ends_with("(opentide explain harfanglab_write_unconfirmed)"),
+            "{write}"
+        );
+        let read = super::setup_fix(HARFANGLAB_YARA_UNREADABLE);
+        assert!(
+            read.starts_with("give the API token read and write permission on YARA files"),
+            "{read}"
+        );
+        assert!(
+            read.ends_with("(opentide explain harfanglab_yara_unreadable)"),
+            "{read}"
+        );
+        assert_eq!(
+            super::setup_fix("sysdig_policy_missing"),
+            "change the tenant setup to name what the tenant holds (opentide explain \
+             sysdig_policy_missing)"
+        );
+    }
+
     #[test]
     fn a_datadog_tenant_that_refused_its_keys_is_told_the_scopes() {
         let fix = super::connectivity_fix("datadog", "eu", "authentication_failed");

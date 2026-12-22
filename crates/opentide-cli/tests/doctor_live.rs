@@ -1236,8 +1236,8 @@ url = "https://harfanglab.stand-in.invalid"
 api_token = "$STAND_IN_HARFANGLAB_TOKEN"
 "#;
 
-/// #4217: `doctor --live` reads one Sigma rule and one YARA file, then reads each endpoint's
-/// write permission with `OPTIONS`, never a write: an answer that lists no `POST` action is a
+/// #4217: `doctor --live` reads one Sigma rule (connectivity), then each endpoint's write
+/// permission with `OPTIONS` and one YARA file between them, never a write: an answer that lists no `POST` action is a
 /// warning, one that does passes.
 #[test]
 fn a_harfanglab_token_is_checked_on_both_kinds_and_for_writes() {
@@ -1265,11 +1265,11 @@ fn a_harfanglab_token_is_checked_on_both_kinds_and_for_writes() {
         wire.seen(),
         [
             "GET harfanglab.stand-in.invalid/api/data/threat_intelligence/SigmaRule/",
-            "GET harfanglab.stand-in.invalid/api/data/threat_intelligence/YaraFile/",
             "OPTIONS harfanglab.stand-in.invalid/api/data/threat_intelligence/SigmaRule/",
+            "GET harfanglab.stand-in.invalid/api/data/threat_intelligence/YaraFile/",
             "OPTIONS harfanglab.stand-in.invalid/api/data/threat_intelligence/YaraFile/",
         ],
-        "two reads, then two OPTIONS; nothing written"
+        "the Sigma read (connectivity), then each kind's reads; nothing written"
     );
 
     let wire = Wire::new(Read::Body(r#"{"results": [], "actions": {"POST": {}}}"#));
