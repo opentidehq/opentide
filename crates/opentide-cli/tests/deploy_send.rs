@@ -3031,6 +3031,10 @@ fn exabeam_records_a_created_rule_and_fails_one_whose_name_is_taken() {
 /// creates it with the marker in its description, and a rerun whose record
 /// was lost finds it by that marker, adopts it, and sends no second create.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "two runs of one scenario, mounts included"
+)]
 fn exabeam_a_pull_request_run_creates_a_new_rule_and_a_rerun_adopts_it() {
     use wiremock::matchers::{method, path};
     let rt = tokio::runtime::Runtime::new().unwrap();
