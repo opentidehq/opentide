@@ -47,6 +47,7 @@ impl Auditor for Scripted {
         ));
         let audit = match request.rule_id.as_str() {
             "abc-123-eu" => Ok(Audit {
+                found: None,
                 state: AuditState::Drifted,
                 held: None,
                 differences: vec![Difference {
@@ -57,11 +58,13 @@ impl Auditor for Scripted {
                 }],
             }),
             "abc-456-eu" => Ok(Audit {
+                found: None,
                 state: AuditState::InSync,
                 held: None,
                 differences: Vec::new(),
             }),
             "abc-456-us" => Ok(Audit {
+                found: None,
                 state: AuditState::Lingering,
                 held: None,
                 differences: Vec::new(),
@@ -96,6 +99,7 @@ impl Auditor for Failing {
     ) -> BoxFuture<'a, Result<Audit, AuditError>> {
         let audit = if self.leaking && request.rule_id == "abc-123-eu" {
             Ok(Audit {
+                found: None,
                 state: AuditState::Drifted,
                 // The unmasked body a write-back reads: it holds a secret
                 // and must reach no report.
@@ -785,6 +789,7 @@ impl Auditor for Unexplained {
         };
         Box::pin(async move {
             Ok(Audit {
+                found: None,
                 state,
                 held: None,
                 differences: Vec::new(),
