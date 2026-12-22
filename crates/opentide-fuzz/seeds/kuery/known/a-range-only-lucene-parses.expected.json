@@ -1,0 +1,39 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "+host.name:web AND bytes:[100 TO 200}",
+    "diagnostics": [
+      {
+        "code": "kuery_parse_error",
+        "severity": "error",
+        "range": "0:36-0:37",
+        "message": "KQL syntax error near `}`; expected `or`, `and`, or end of input"
+      },
+      {
+        "code": "kuery_looks_like_lucene",
+        "severity": "warning",
+        "range": "0:0-0:37",
+        "message": "this query reads like Lucene (`+`/`-` prefixes, ranges, text only Lucene parses); if it is an Elastic rule, set `language: lucene`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:10 property",
+      "0:10-0:11 operator",
+      "0:11-0:14 string",
+      "0:15-0:18 keyword",
+      "0:19-0:24 property",
+      "0:24-0:25 operator",
+      "0:25-0:29 string",
+      "0:30-0:32 string",
+      "0:33-0:36 number",
+      "0:36-0:37 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

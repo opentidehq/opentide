@@ -1530,6 +1530,17 @@ fn fields_after_an_index_are_members_at_any_depth() {
     ] {
         assert_eq!(codes(&rule(condition), &raw()), [], "{condition}");
     }
+    // A call there is on the value reached (#4320).
+    for condition in [
+        "pe.signatures[0].valid_on(1)",
+        "for any s in pe.signatures : ( s.valid_on(1) )",
+    ] {
+        assert_eq!(codes(&rule(condition), &raw()), [], "{condition}");
+    }
+    assert_eq!(
+        codes(&rule("pe.signatures[0].signer_info.foo()"), &raw()),
+        [("yara_unknown_module_member".to_string(), E)]
+    );
     // Still checked: the member exists, and has its type.
     assert_eq!(
         codes(&rule("pe.signatures[0].signer_info.no_such == 1"), &raw()),
