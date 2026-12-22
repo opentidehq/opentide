@@ -2,9 +2,8 @@
 //! plugin platform's rules through its `Deployer`, the body a plugin is
 //! sent and how its failures read.
 
-use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::ConnectorError;
-use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
+use opentide_connectors::connector::{DeployRequest, Deployer};
 
 use super::{
     Batch, Connection, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender, Stops,
@@ -116,13 +115,10 @@ impl Sender<'_, '_> {
         rule: &opentide_compile::Rule,
         action: &'p Planned,
     ) -> Result<(DeployRequest, Option<&'p str>), Raised> {
-        let disables = self.strategy_of(rule, platform)? == StatusStrategy::Disablement;
-        let (operation, stored) = match action {
-            Planned::Create => (Operation::Create, None),
-            Planned::Update(id) if disables => (Operation::Disable, Some(id.as_str())),
-            Planned::Update(id) => (Operation::Update, Some(id.as_str())),
-            Planned::Delete(id) => (Operation::Delete, Some(id.as_str())),
-        };
+        let strategy = self.strategy_of(rule, platform)?;
+        // A plugin never adopts ([`opentide_connectors::Platform::adopts_by_marker`]),
+        // so its rule is never planned `Adopt`.
+        let (operation, stored) = opentide_connectors::deploy::operation_of(action, strategy);
         Ok((
             opentide_connectors::deploy::plugin_request(rule, platform, operation, stored),
             stored,

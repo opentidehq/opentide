@@ -2948,6 +2948,40 @@ mod plan_tests {
         PLAN.with(|p| p.borrow().clone())
     }
 
+    /// Outside a walk the `]` is found by a scan, nested pairs counted: the end is just past it.
+    #[test]
+    fn a_subsearch_scanned_alone_ends_past_its_closing_bracket() {
+        let source = "[a [b] c] d";
+        assert_eq!(end_of_brackets(source, 0, source.len()), 9);
+        assert_eq!(end_of_brackets(source, 3, source.len()), 6);
+        // Never closed: the end of the range.
+        assert_eq!(end_of_brackets("[a [b", 0, 5), 5);
+    }
+
+    /// Within a walk the pair it installed answers, cut at the range's end.
+    #[test]
+    fn a_walk_s_pair_ends_a_subsearch_past_its_bracket_or_at_the_range_s_end() {
+        let source = "[a [b] c] d";
+        let pairs = std::rc::Rc::new(std::collections::HashMap::from([(0, 8), (3, 5)]));
+        let _installed = Installed::new(source, pairs);
+        assert_eq!(closing_bracket(source, 0), Some(8));
+        assert_eq!(end_of_brackets(source, 0, source.len()), 9);
+        assert_eq!(end_of_brackets(source, 3, source.len()), 6);
+        // A `]` at the range's end or past it: the range's end.
+        assert_eq!(end_of_brackets(source, 0, 8), 8);
+        assert_eq!(end_of_brackets(source, 0, 7), 7);
+    }
+
+    #[test]
+    fn a_word_followed_by_a_comparison_is_a_field() {
+        for (source, at) in [("stats=1", 5), ("stats != 1", 5), ("x<2", 1), ("x >2", 1)] {
+            assert!(is_field(source, at, source.len()), "{source}");
+        }
+        for (source, at) in [("stats count", 5), ("stats", 5), ("x (y)", 1)] {
+            assert!(!is_field(source, at, source.len()), "{source}");
+        }
+    }
+
     #[test]
     fn a_dropped_plan_scope_puts_the_plan_before_it_back() {
         assert!(installed_plan().is_none());

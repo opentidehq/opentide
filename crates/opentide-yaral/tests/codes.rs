@@ -557,6 +557,8 @@ fn regex() {
         r"/\x{263a}/",
         r"/(a{10}){3}/",
         r"/a{1000}/",
+        r"/\p{^Greek}/",
+        r"/[\P{^Greek}]/",
         "/[[:alpha:]]/",
         "/[[:^digit:]x]/",
     ] {
@@ -565,11 +567,13 @@ fn regex() {
             CONDITION,
         ));
     }
-    // A POSIX class RE2 lacks is refused whatever its letters (#4285).
+    // RE2 refuses these; a POSIX class it lacks whatever its letters (#4285).
     for refused in [
         "/a**/",
         "/(a{500}){3}/",
         "/a{1001}/",
+        r"/\p{Letter}/",
+        r"/[\p{sc=Greek}]/",
         "/[[:foo:]]/",
         "/[[:FOO:]]/",
         "/[[:Alpha:]]/",
@@ -1014,4 +1018,27 @@ fn window_bounds_are_highlighted_as_constants() {
         .find(|t| t.span.start == at)
         .expect("a token at window_start");
     assert_eq!(token.capture, "constant");
+}
+
+/// What a user sees for a script name RE2 lacks: one `yaral_regex`, naming the escape.
+#[test]
+fn a_script_name_re2_lacks_is_reported() {
+    let text = rule(
+        &format!("{EVENTS}\n    $e.principal.hostname = /\\p{{Latn}}/"),
+        CONDITION,
+    );
+    let found: Vec<_> = analyze(&text)
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.code == codes::YARAL_REGEX)
+        .map(|d| d.message)
+        .collect();
+    assert_eq!(
+        found,
+        [r"not a valid RE2 regular expression: invalid character class range: \p{Latn}"]
+    );
+    assert_clean(&rule(
+        &format!("{EVENTS}\n    $e.principal.hostname = /\\p{{Latin}}/"),
+        CONDITION,
+    ));
 }

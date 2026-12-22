@@ -1142,12 +1142,22 @@ pub fn re2_refusal(pattern: &str) -> Option<String> {
     };
     // `re2_rewrite` holds the depth to RE2's limit; the `regex` crate's own
     // limit (250) would refuse what RE2 takes.
+    // `\p{^X}` is `\P{X}` to RE2; `regex-syntax` does not read the `^`.
     match regex_syntax::ParserBuilder::new()
         .nest_limit(4 * RE2_MAX_DEPTH)
         .build()
-        .parse(&rewritten)
+        .parse(&re2::negations_flipped(&rewritten))
     {
-        Ok(_) => None,
+        // Only a pattern with a `\p` or `\P` can name a property: the others are not copied.
+        Ok(_) if !pattern.contains(r"\p") && !pattern.contains(r"\P") => None,
+        Ok(_) => {
+            // `regex-syntax` takes `\p{Letter}`, `\p{Alphabetic}`, `\p{sc=Greek}` and
+            // `\p{greek}`; RE2 has none of them.
+            let chars: Vec<char> = pattern.chars().collect();
+            re2::unknown_property(&chars).map(|(from, to)| {
+                Re2Refusal::Property(chars[from..to].iter().collect()).to_string()
+            })
+        }
         Err(err) => Some(re2_message(&err)),
     }
 }
@@ -1186,6 +1196,9 @@ enum Re2Refusal {
     TooDeep,
     /// A flag other than `i`, `m`, `s`, `U`.
     Flag(char),
+    /// `\p{Letter}`: a property name RE2 lacks, as written (found after `regex-syntax` reads
+    /// the pattern, which takes more names than RE2).
+    Property(String),
 }
 
 impl std::fmt::Display for Re2Refusal {
@@ -1214,6 +1227,7 @@ impl std::fmt::Display for Re2Refusal {
             }
             Self::TooDeep => write!(f, "nesting deeper than {RE2_MAX_DEPTH}"),
             Self::Flag(flag) => write!(f, "invalid named capture or flag: {flag}"),
+            Self::Property(name) => write!(f, "{name} is not an RE2 character property"),
         }
     }
 }
@@ -3525,10 +3539,163 @@ mod unit {
         assert_eq!(Re2Refusal::TooDeep.to_string(), "nesting deeper than 1000");
     }
 
-    /// RE2 multiplies nested counts and refuses a product over 1000, as it refuses a lone
-    /// count over 1000 (#4148): `(a{500}){3}` is 1500. Checked against google-re2.
+    /// RE2's properties are `Any`, its categories and its scripts, by name: `regex-syntax` takes
+    /// more (`Letter`, `sc=Greek`, `greek`) and refuses `\p{^X}`, which RE2 takes as `\P{X}`
+    /// (#4148). Checked against google-re2.
+    #[test]
+    fn a_property_is_one_re2_has() {
+        for ok in [
+            r"\p{L}",
+            r"\pL",
+            r"\pN",
+            r"\p{Greek}",
+            r"\P{Greek}",
+            r"\p{^Greek}",
+            r"\P{^Greek}",
+            r"[\p{^Greek}]",
+            r"\p{Any}",
+            r"\p{Latin}",
+            r"\p{Lu}",
+            r"\\p{Letter}",
+            r"\Q\p{Letter}\E",
+            r"\Q\p{^Greek}\E",
+            r"\\p{^Greek}",
+            r"\Q\\\p{Letter}\E",
+            r"\Q\p{Letter}",
+            r"\Q\\E\p{Greek}",
+        ] {
+            assert_eq!(re2_refusal(ok), None, "{ok}");
+        }
+        for (bad, name) in [
+            (r"\p{Letter}", r"\p{Letter}"),
+            (r"\P{Letter}", r"\P{Letter}"),
+            (r"\p{Alphabetic}", r"\p{Alphabetic}"),
+            (r"\p{sc=Greek}", r"\p{sc=Greek}"),
+            (r"\p{IsGreek}", r"\p{IsGreek}"),
+            (r"\p{greek}", r"\p{greek}"),
+            (r"[\p{Letter}]", r"\p{Letter}"),
+            (r"a\p{Letter}b", r"\p{Letter}"),
+            // `\\` inside `\Q..\E` is not a quoted backslash: `\E` ends the run.
+            (r"\Q\\E\p{Letter}", r"\p{Letter}"),
+        ] {
+            assert_eq!(
+                re2_refusal(bad).as_deref(),
+                Some(format!("{name} is not an RE2 character property").as_str()),
+                "{bad}"
+            );
+        }
+        // No brace: the name is the one character after `\p`, whatever it is. RE2 refuses each;
+        // `regex-syntax` refuses them first, in its own words.
+        for bad in [r"\p^", r"\p^L", r"\pé", r"\p{é}", r"[\p^]"] {
+            assert_eq!(
+                re2_refusal(bad).as_deref(),
+                Some("Unicode property not found"),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            Re2Refusal::Property(r"\p{Letter}".into()).to_string(),
+            r"\p{Letter} is not an RE2 character property"
+        );
+        // What a user sees: one `exabeam_regex` on the pattern (the string's `\\` is one backslash).
+        let text = r#"process_command_line: RGX("\\p{Letter}")"#;
+        let findings = check(text, Profile::Rule).findings;
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].code, codes::EXABEAM_REGEX);
+        assert_eq!(
+            findings[0].message,
+            r"invalid RE2 pattern: \p{Letter} is not an RE2 character property"
+        );
+        let clean = r#"process_command_line: RGX("\\p{^Greek}")"#;
+        let findings = check(clean, Profile::Rule).findings;
+        assert!(
+            findings.iter().all(|f| f.code != codes::EXABEAM_REGEX),
+            "{findings:?}"
+        );
+    }
+
+    /// RE2's script names are its own list, exact and case-sensitive: the ISO 15924 aliases,
+    /// the names `regex-syntax` normalises and the scripts of a newer Unicode are refused,
+    /// negated or not. Checked against google-re2.
+    #[test]
+    fn only_re2s_script_names_are_taken() {
+        for name in [
+            "Latin",
+            "Old_Italic",
+            "Tai_Tham",
+            "Nko",
+            "SignWriting",
+            "Nag_Mundari",
+        ] {
+            assert_eq!(re2_refusal(&format!(r"\p{{{name}}}")), None, "{name}");
+        }
+        for name in [
+            "Latn",
+            "Hani",
+            "Zyyy",
+            "Olditalic",
+            "Taitham",
+            "N_Ko",
+            "Qaac",
+            "latin",
+            "Garay",
+            "Todhri",
+            "Signwriting",
+        ] {
+            let escape = format!(r"\p{{{name}}}");
+            let message = format!("{escape} is not an RE2 character property");
+            assert_eq!(re2_refusal(&escape), Some(message), "{name}");
+        }
+        // Names `regex-syntax` refuses too, so they are refused in its words.
+        for (name, why) in [
+            ("Unknown", "Unicode property value not found"),
+            ("Katakana_Or_Hiragana", "Unicode property value not found"),
+        ] {
+            assert_eq!(
+                re2_refusal(&format!(r"\p{{{name}}}")).as_deref(),
+                Some(why),
+                "{name}"
+            );
+        }
+        for (bad, escape) in [
+            (r"\p{^Latn}", r"\p{^Latn}"),
+            (r"\P{^Adlm}", r"\P{^Adlm}"),
+            (r"[^\p{^Olditalic}]", r"\p{^Olditalic}"),
+        ] {
+            assert_eq!(
+                re2_refusal(bad),
+                Some(format!("{escape} is not an RE2 character property")),
+                "{bad}"
+            );
+        }
+        for ok in [r"\p{^Greek}", r"\P{^Adlam}"] {
+            assert_eq!(re2_refusal(ok), None, "{ok}");
+        }
+        let text = r#"process_command_line: RGX("\\p{Latn}")"#;
+        let findings = check(text, Profile::Rule).findings;
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].code, codes::EXABEAM_REGEX);
+        assert_eq!(
+            findings[0].message,
+            r"invalid RE2 pattern: \p{Latn} is not an RE2 character property"
+        );
+    }
+
+    /// A `\E` that closes no `\Q` is an error in RE2 (`invalid escape sequence: \E`), whatever
+    /// follows it, so `\E\p{Letter}` and `\E\p{Greek}` are both refused.
+    #[test]
+    fn a_lone_end_of_quote_is_refused_before_the_property() {
+        for pattern in [r"\E\p{Letter}", r"\E\p{Greek}"] {
+            assert_eq!(
+                re2_refusal(pattern).as_deref(),
+                Some("unrecognized escape sequence"),
+                "{pattern}"
+            );
+        }
+    }
+
     /// RE2 refuses a POSIX class name it lacks whatever its letters, upper case and digits
-    /// included (#4285).
+    /// included (#4285). Checked against google-re2.
     #[test]
     fn every_posix_class_name_re2_lacks_is_refused() {
         for (pattern, name) in [
@@ -3542,6 +3709,7 @@ mod unit {
                 Err(Re2Refusal::PosixClass(name.into())),
                 "{pattern}"
             );
+            // The oracle refuses them too: it changed with the code.
             assert_eq!(re2_rewrite(pattern), re2_rewrite_as_before(pattern));
         }
         let text = r#"process_command_line: RGX("x[[:Alpha:]]y")"#;
@@ -3559,6 +3727,8 @@ mod unit {
         );
     }
 
+    /// RE2 multiplies nested counts and refuses a product over 1000, as it refuses a lone
+    /// count over 1000 (#4148): `(a{500}){3}` is 1500. Checked against google-re2.
     #[test]
     fn nested_counts_past_1000_are_refused() {
         for bad in [

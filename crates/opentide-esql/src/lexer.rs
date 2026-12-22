@@ -496,7 +496,8 @@ impl Modes<'_> {
                     self.set(frame);
                 }
             }
-            K::COMMAND_WORD if matches!(mode, Mode::StartQuery | Mode::StartCommand) => {
+            // `text_token` reads a command word only in a start mode.
+            K::COMMAND_WORD => {
                 match mode_of(
                     &text.to_ascii_lowercase(),
                     mode == Mode::StartQuery,
@@ -2775,6 +2776,23 @@ mod tests {
         assert_eq!(kinds("FROM a | FROM b")[3].0, K::COMMAND_WORD);
         assert_eq!(kinds("SET a = 1; FROM a")[0].0, K::WORD);
         assert_eq!(kinds("FROM a, (SET b)")[4].0, K::COMMAND_WORD);
+    }
+
+    /// A `;` ends a query only at the top: inside parentheses the mode goes on.
+    #[test]
+    fn a_semicolon_in_parentheses_starts_no_query() {
+        let k = kinds("FROM a | EVAL f(x; y)");
+        assert_eq!(k[k.len() - 2], (K::WORD, "y"));
+        assert_eq!(kinds("SET a = 1; FROM a")[5], (K::WORD, "FROM"));
+    }
+
+    /// The first word of a policy is its name, even `on` or `with`.
+    #[test]
+    fn a_policy_named_on_is_a_policy_name() {
+        let k = kinds("FROM a | ENRICH on ON b");
+        assert_eq!(k[4], (K::POLICY_PART, "on"));
+        assert_eq!(k[5], (K::WORD, "ON"));
+        assert_eq!(kinds("FROM a | ENRICH with")[4], (K::POLICY_PART, "with"));
     }
 
     #[test]

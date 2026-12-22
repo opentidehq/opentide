@@ -122,6 +122,175 @@ pub const POSIX_CLASSES: [&str; 14] = [
     "space", "upper", "word", "xdigit",
 ];
 
+/// RE2's script names, spelled as RE2 spells them, in byte order (`is_re2_script` searches
+/// it). The list is google-re2's: it matches names exactly, so `Latin` is one and `latin`, `Latn`,
+/// `Olditalic` and a script newer than RE2's Unicode (`Garay`) are not.
+const RE2_SCRIPTS: &[&str] = &[
+    "Adlam",
+    "Ahom",
+    "Anatolian_Hieroglyphs",
+    "Arabic",
+    "Armenian",
+    "Avestan",
+    "Balinese",
+    "Bamum",
+    "Bassa_Vah",
+    "Batak",
+    "Bengali",
+    "Bhaiksuki",
+    "Bopomofo",
+    "Brahmi",
+    "Braille",
+    "Buginese",
+    "Buhid",
+    "Canadian_Aboriginal",
+    "Carian",
+    "Caucasian_Albanian",
+    "Chakma",
+    "Cham",
+    "Cherokee",
+    "Chorasmian",
+    "Common",
+    "Coptic",
+    "Cuneiform",
+    "Cypriot",
+    "Cypro_Minoan",
+    "Cyrillic",
+    "Deseret",
+    "Devanagari",
+    "Dives_Akuru",
+    "Dogra",
+    "Duployan",
+    "Egyptian_Hieroglyphs",
+    "Elbasan",
+    "Elymaic",
+    "Ethiopic",
+    "Georgian",
+    "Glagolitic",
+    "Gothic",
+    "Grantha",
+    "Greek",
+    "Gujarati",
+    "Gunjala_Gondi",
+    "Gurmukhi",
+    "Han",
+    "Hangul",
+    "Hanifi_Rohingya",
+    "Hanunoo",
+    "Hatran",
+    "Hebrew",
+    "Hiragana",
+    "Imperial_Aramaic",
+    "Inherited",
+    "Inscriptional_Pahlavi",
+    "Inscriptional_Parthian",
+    "Javanese",
+    "Kaithi",
+    "Kannada",
+    "Katakana",
+    "Kawi",
+    "Kayah_Li",
+    "Kharoshthi",
+    "Khitan_Small_Script",
+    "Khmer",
+    "Khojki",
+    "Khudawadi",
+    "Lao",
+    "Latin",
+    "Lepcha",
+    "Limbu",
+    "Linear_A",
+    "Linear_B",
+    "Lisu",
+    "Lycian",
+    "Lydian",
+    "Mahajani",
+    "Makasar",
+    "Malayalam",
+    "Mandaic",
+    "Manichaean",
+    "Marchen",
+    "Masaram_Gondi",
+    "Medefaidrin",
+    "Meetei_Mayek",
+    "Mende_Kikakui",
+    "Meroitic_Cursive",
+    "Meroitic_Hieroglyphs",
+    "Miao",
+    "Modi",
+    "Mongolian",
+    "Mro",
+    "Multani",
+    "Myanmar",
+    "Nabataean",
+    "Nag_Mundari",
+    "Nandinagari",
+    "New_Tai_Lue",
+    "Newa",
+    "Nko",
+    "Nushu",
+    "Nyiakeng_Puachue_Hmong",
+    "Ogham",
+    "Ol_Chiki",
+    "Old_Hungarian",
+    "Old_Italic",
+    "Old_North_Arabian",
+    "Old_Permic",
+    "Old_Persian",
+    "Old_Sogdian",
+    "Old_South_Arabian",
+    "Old_Turkic",
+    "Old_Uyghur",
+    "Oriya",
+    "Osage",
+    "Osmanya",
+    "Pahawh_Hmong",
+    "Palmyrene",
+    "Pau_Cin_Hau",
+    "Phags_Pa",
+    "Phoenician",
+    "Psalter_Pahlavi",
+    "Rejang",
+    "Runic",
+    "Samaritan",
+    "Saurashtra",
+    "Sharada",
+    "Shavian",
+    "Siddham",
+    "SignWriting",
+    "Sinhala",
+    "Sogdian",
+    "Sora_Sompeng",
+    "Soyombo",
+    "Sundanese",
+    "Syloti_Nagri",
+    "Syriac",
+    "Tagalog",
+    "Tagbanwa",
+    "Tai_Le",
+    "Tai_Tham",
+    "Tai_Viet",
+    "Takri",
+    "Tamil",
+    "Tangsa",
+    "Tangut",
+    "Telugu",
+    "Thaana",
+    "Thai",
+    "Tibetan",
+    "Tifinagh",
+    "Tirhuta",
+    "Toto",
+    "Ugaritic",
+    "Vai",
+    "Vithkuqi",
+    "Wancho",
+    "Warang_Citi",
+    "Yezidi",
+    "Yi",
+    "Zanabazar_Square",
+];
+
 /// Why RE2 refuses a pattern, as [`rewrite`] finds it, with the spans of the names a message
 /// quotes (character offsets into the pattern).
 #[verus_verify]
@@ -168,6 +337,184 @@ pub fn posix_class(chars: &[char], from: usize, to: usize) -> bool {
             .iter()
             .any(|class| class.chars().eq(name.iter().copied()))
     })
+}
+
+/// Whether `chars[from..to]`, the text between the braces of `\p{..}` or after `\p`, is a property
+/// RE2 takes: `Any`, one of its general categories (`L`, `Lu`, …) or one of its scripts
+/// (`RE2_SCRIPTS`), with an optional leading `^`. Not `Letter`, `Alphabetic`, `sc=Greek`, `greek`
+/// or `Latn`.
+///
+/// Proved: total on every name (the body is `strict::known_property`'s, a verified function),
+/// and a name it takes is not empty.
+#[verus_spec(r =>
+    requires
+        from <= to <= chars@.len(),
+    ensures
+        r ==> from < to,
+)]
+fn name_known(chars: &[char], from: usize, to: usize) -> bool {
+    let from = if from < to && chars[from] == '^' {
+        from + 1
+    } else {
+        from
+    };
+    strict::known_property(chars, from, to, &mut Re2Scripts)
+}
+
+/// RE2's scripts, as `strict::known_property` asks for them.
+#[verus_verify]
+struct Re2Scripts;
+
+#[verus_verify]
+impl Scripts for Re2Scripts {
+    fn known(&mut self, chars: &[char], from: usize, to: usize) -> bool {
+        is_re2_script(chars, from, to)
+    }
+}
+
+/// Whether `chars[from..to]` is one of `RE2_SCRIPTS`: a lookup in a table, uninterpreted in the
+/// proofs (its answer only picks whether a name is refused).
+#[verus_verify(external_body)]
+fn is_re2_script(chars: &[char], from: usize, to: usize) -> bool {
+    chars.get(from..to).is_some_and(|name| {
+        RE2_SCRIPTS
+            .binary_search_by(|script| script.chars().cmp(name.iter().copied()))
+            .is_ok()
+    })
+}
+
+/// [`name_known`] of a whole name.
+#[cfg(test)]
+fn property(name: &[char]) -> bool {
+    name_known(name, 0, name.len())
+}
+
+/// Where a `\Q` run ends: the index after the first `\E` at or after `from`, or the length when
+/// there is none (RE2 quotes to the end of the pattern then).
+#[verus_spec(r =>
+    requires
+        from <= chars@.len(),
+    ensures
+        from <= r <= chars@.len(),
+)]
+fn after_quote(chars: &[char], from: usize) -> usize {
+    let len = chars.len();
+    let mut k = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= k <= len,
+            len == chars@.len(),
+        decreases len - k,
+    ))]
+    while k < len {
+        if chars[k] == '\\' && len - k >= 2 && chars[k + 1] == 'E' {
+            return k + 2;
+        }
+        k += 1;
+    }
+    len
+}
+
+/// The first `\p{..}`, `\P{..}` or `\pX` of `chars` whose name RE2 lacks, as the
+/// span `(from, to)` of the escape as written (character offsets). RE2's names are `Any`, its
+/// general categories and its scripts, each spelled exactly as RE2 spells it, with an optional
+/// leading `^`. An escaped backslash and a `\Q..\E` run hold none; a `\p{` without its `}` and a `\p` that ends the pattern are left to
+/// the host's parser.
+///
+/// Proved, for every pattern: no panic or overflow, one pass, and a span is
+/// `from < to <= chars.len()`, starts at the backslash of a `\p` or `\P`, and is at least three
+/// characters (`\pX`).
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        r matches Some(span) ==> span.0 + 3 <= span.1 <= chars@.len()
+            && chars@[span.0 as int] == '\\'
+            && (chars@[span.0 as int + 1] == 'p' || chars@[span.0 as int + 1] == 'P'),
+)]
+pub fn unknown_property(chars: &[char]) -> Option<(usize, usize)> {
+    let len = chars.len();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= len,
+            len == chars@.len(),
+        decreases len - i,
+    ))]
+    while i < len {
+        if chars[i] != '\\' {
+            i += 1;
+        } else if len - i < 2 {
+            // A lone backslash ends the pattern.
+            return None;
+        } else if chars[i + 1] == 'Q' {
+            i = after_quote(chars, i + 2);
+        } else if chars[i + 1] == 'p' || chars[i + 1] == 'P' {
+            if len - i < 3 {
+                return None;
+            }
+            // The name and the index after the escape.
+            let (from, to, end);
+            if chars[i + 2] == '{' {
+                let Some(close) = find_char(chars, i + 3, '}') else {
+                    i += 2;
+                    continue;
+                };
+                from = i + 3;
+                to = close;
+                end = close + 1;
+            } else {
+                from = i + 2;
+                to = i + 3;
+                end = i + 3;
+            }
+            if !name_known(chars, from, to) {
+                return Some((i, end));
+            }
+            i = end;
+        } else {
+            i += 2;
+        }
+    }
+    None
+}
+
+/// `rust` with each `\p{^X}` written `\P{X}` and each `\P{^X}` `\p{X}`: RE2 negates a property
+/// that way, `regex-syntax` does not read the `^`. An escaped backslash is skipped, and so is a
+/// `\Q..\E` run. Not proved: it indexes nothing (it copies a character at a time and
+/// computes no offset), and what it writes is a test's to hold. A pattern with no `{^` is
+/// returned as it is, without a copy.
+#[must_use]
+pub fn negations_flipped(rust: &str) -> std::borrow::Cow<'_, str> {
+    if !rust.contains("{^") {
+        return std::borrow::Cow::Borrowed(rust);
+    }
+    let mut out = String::with_capacity(rust.len());
+    let mut chars = rust.chars().peekable();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        if c != '\\' {
+            continue;
+        }
+        let Some(next) = chars.next() else { break };
+        if next == 'Q' {
+            out.push(next);
+            while let Some(q) = chars.next() {
+                out.push(q);
+                if q == '\\' && chars.next_if_eq(&'E').is_some() {
+                    out.push('E');
+                    break;
+                }
+            }
+        } else if (next == 'p' || next == 'P') && chars.clone().take(2).eq(['{', '^']) {
+            chars.next();
+            chars.next();
+            out.push(if next == 'p' { 'P' } else { 'p' });
+            out.push('{');
+        } else {
+            out.push(next);
+        }
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 /// Whether `chars[from..to]` names one of RE2's ASCII classes: a lookup in a table,
@@ -444,8 +791,8 @@ fn bad_flag(chars: &[char], from: usize, to: usize) -> Option<char> {
 )]
 fn digits(chars: &[char], from: usize) -> (usize, Option<u32>) {
     let mut at = from;
+    // Saturating: a value past `u32::MAX` stays at it, every digit after too.
     let mut value: u32 = 0;
-    let mut over = false;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             from <= at <= chars@.len(),
@@ -453,19 +800,11 @@ fn digits(chars: &[char], from: usize) -> (usize, Option<u32>) {
     ))]
     while at < chars.len() && chars[at].is_ascii_digit() {
         let d = chars[at] as u32 - '0' as u32;
-        if !over {
-            if value > 429_496_729 || (value == 429_496_729 && d > 5) {
-                over = true;
-            } else {
-                value = value * 10 + d;
-            }
-        }
+        value = value.saturating_mul(10).saturating_add(d);
         at += 1;
     }
     if at == from {
         (at, None)
-    } else if over {
-        (at, Some(u32::MAX))
     } else {
         (at, Some(value))
     }
@@ -1657,6 +1996,17 @@ pub proof fn lemma_piece(
 mod tests {
     use super::*;
 
+    /// RE2's ASCII classes by name, and nothing else.
+    #[test]
+    fn a_posix_class_is_one_of_re2_s_names() {
+        let chars: Vec<char> = "[:alpha:][:alphas:][:Alpha:]".chars().collect();
+        assert!(is_posix_class(&chars, 2, 7));
+        assert!(!is_posix_class(&chars, 11, 17));
+        assert!(!is_posix_class(&chars, 21, 26));
+        assert!(!is_posix_class(&chars, 2, 2));
+        assert!(!is_posix_class(&chars, 26, 40));
+    }
+
     fn checked(pattern: &str, d: Dialect) -> Result<String, Refusal> {
         let chars: Vec<char> = pattern.chars().collect();
         let mut out = String::new();
@@ -1951,6 +2301,11 @@ mod tests {
             nested.push_str(&")".repeat(1000));
             assert!(checked(&nested, d).is_ok());
             assert_eq!(checked(&"(".repeat(1001), d), Err(Refusal::TooDeep));
+            // A group with flags (`(?i:`) is a group too; flags alone (`(?i)`) are not.
+            assert_eq!(checked(&"(?:".repeat(1001), d), Err(Refusal::TooDeep));
+            assert_eq!(checked(&"(?i:".repeat(1001), d), Err(Refusal::TooDeep));
+            let flags = "(?i)".repeat(1001);
+            assert_eq!(checked(&flags, d).as_deref(), Ok(flags.as_str()));
         }
     }
 
@@ -1965,6 +2320,8 @@ mod tests {
         assert_eq!(checked("a**", d), Err(Refusal::BadRepetition('*')));
         assert_eq!(checked("[a]**", d), Err(Refusal::BadRepetition('*')));
         assert_eq!(checked("[a]b*", d).as_deref(), Ok("[a]b*"));
+        // After a `]` the reader is out of the class: a count is a count again.
+        assert_eq!(checked("[a]{2}{3}", d), Err(Refusal::BadRepetition('{')));
     }
 
     /// The strict reader's flags: `i`, `m`, `s` and `U` on and off, set aside until the next
@@ -1981,6 +2338,18 @@ mod tests {
         assert_eq!(strict("(?<!a)b"), Err(Fault::LookAround(2, 4)));
     }
 
+    /// `\p` names a property, `\P` and `^` negate it (twice is not negated), braced or not.
+    #[test]
+    fn strict_properties_and_their_negations() {
+        assert_eq!(strict(r"\p{L}").as_deref(), Ok(r"\p{L}"));
+        assert_eq!(strict(r"\P{L}").as_deref(), Ok(r"\P{L}"));
+        assert_eq!(strict(r"\pL").as_deref(), Ok(r"\p{L}"));
+        assert_eq!(strict(r"\PL").as_deref(), Ok(r"\P{L}"));
+        assert_eq!(strict(r"\p{^L}").as_deref(), Ok(r"\P{L}"));
+        assert_eq!(strict(r"\P{^L}").as_deref(), Ok(r"\p{L}"));
+        assert_eq!(strict(r"\p{^Greek}").as_deref(), Ok(r"\P{Greek}"));
+    }
+
     /// `nested_counts` reports products only: a lone count over the bound and a descending
     /// range are the same fault of `read`, and not its to report.
     #[test]
@@ -1993,5 +2362,171 @@ mod tests {
         assert_eq!(at("(a{10}){3}"), None);
         // A pattern `read` refuses earlier for another reason is not looked at further.
         assert_eq!(at(r"\8(a{500}){3}"), None);
+    }
+
+    fn known(name: &str) -> bool {
+        property(&name.chars().collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_property_is_any_a_category_or_a_script_of_re2() {
+        // `Any`; a one-letter and a two-letter category; a script; each with `^`.
+        for name in [
+            "Any",
+            "L",
+            "N",
+            "Lu",
+            "Nd",
+            "Zs",
+            "Greek",
+            "Latin",
+            "Old_Italic",
+            "Tai_Tham",
+            "Nko",
+            "SignWriting",
+            "Nag_Mundari",
+            "^Greek",
+            "^L",
+            "^Lu",
+            "^Any",
+        ] {
+            assert!(known(name), "{name}");
+        }
+        // Empty, `^` alone, a doubled `^`, names RE2 lacks (ISO aliases, names `regex-syntax`
+        // normalises, a newer script) and other spellings of names it has.
+        for name in [
+            "",
+            "^",
+            "^^L",
+            "Letter",
+            "Alphabetic",
+            "sc=Greek",
+            "greek",
+            "GREEK",
+            "any",
+            "l",
+            "LL",
+            "Latn",
+            "Hani",
+            "Olditalic",
+            "Taitham",
+            "N_Ko",
+            "Qaac",
+            "latin",
+            "Garay",
+            "Todhri",
+            "Unknown",
+            "Katakana_Or_Hiragana",
+            "Signwriting",
+            "^Latn",
+            "X",
+            "Greek ",
+            " L",
+        ] {
+            assert!(!known(name), "{name:?}");
+        }
+    }
+
+    /// The table is google-re2's 163 names, sorted and unique for the binary search, and each
+    /// is taken (the shape `strict::known_property` asks of a script holds for all).
+    #[test]
+    fn the_script_table_is_re2s() {
+        assert_eq!(RE2_SCRIPTS.len(), 163);
+        assert!(RE2_SCRIPTS.windows(2).all(|pair| pair[0] < pair[1]));
+        for name in RE2_SCRIPTS {
+            assert!(known(name), "{name}");
+        }
+    }
+
+    fn unknown(pattern: &str) -> Option<String> {
+        let chars: Vec<char> = pattern.chars().collect();
+        unknown_property(&chars).map(|(from, to)| chars[from..to].iter().collect())
+    }
+
+    #[test]
+    fn the_first_unknown_property_is_found_as_written() {
+        for (pattern, found) in [
+            (r"\p{Letter}", r"\p{Letter}"),
+            (r"\P{Letter}", r"\P{Letter}"),
+            (r"a\p{Letter}b", r"\p{Letter}"),
+            (r"[\p{Letter}]", r"\p{Letter}"),
+            (r"\pL\p{Latin}\p{sc=Greek}\p{Letter}", r"\p{sc=Greek}"),
+            (r"\p{^Letter}", r"\p{^Letter}"),
+            (r"\Pp", r"\Pp"),
+            (r"\\\p{Letter}", r"\p{Letter}"),
+            (r"\Q\E\p{Letter}", r"\p{Letter}"),
+            // No brace: the name is the one character after `\p`, of any width.
+            (r"\p^", r"\p^"),
+            (r"\p^L", r"\p^"),
+            (r"\pé", r"\pé"),
+            (r"\p{é}", r"\p{é}"),
+            (r"é\pé", r"\pé"),
+            // RE2: `\Q\\E` is a quote closed by the `\E`, so `\p{Letter}` after it is read.
+            (r"\Q\\E\p{Letter}", r"\p{Letter}"),
+            // RE2: a `\E` that closes no `\Q` is its own error; the scanner reads past it.
+            (r"\E\p{Letter}", r"\p{Letter}"),
+        ] {
+            assert_eq!(unknown(pattern).as_deref(), Some(found), "{pattern}");
+        }
+        for pattern in [
+            "",
+            r"\p{L}",
+            r"\pL",
+            r"\p{Greek}",
+            r"\P{^Greek}",
+            r"[\p{^Greek}]",
+            r"\p{Any}",
+            r"\\p{Letter}",
+            r"\Q\p{Letter}\E",
+            r"\Q\p{Letter}",
+            r"\Q\p{Letter}\E",
+            r"\Q\\\p{Letter}\E",
+            r"\Q\\E\p{Greek}",
+            r"\E\p{Greek}",
+            r"\p{Letter",
+            r"\p",
+            r"\",
+            "p{Letter}",
+            r"\x{Letter}",
+        ] {
+            assert_eq!(unknown(pattern), None, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn a_negation_inside_the_braces_is_flipped() {
+        for (rust, flipped) in [
+            (r"\p{^Greek}", r"\P{Greek}"),
+            (r"\P{^Greek}", r"\p{Greek}"),
+            (r"a[\p{^L}]b\P{^N}", r"a[\P{L}]b\p{N}"),
+            (r"\p{Greek}", r"\p{Greek}"),
+            (r"\\p{^Greek}", r"\\p{^Greek}"),
+            (r"\Q\p{^Greek}\E", r"\Q\p{^Greek}\E"),
+            (r"\Q\p{^Greek}", r"\Q\p{^Greek}"),
+            (r"\Q\\E\p{^Greek}", r"\Q\\E\P{Greek}"),
+            (r"\p{L", r"\p{L"),
+            (r"\", r"\"),
+            ("é\\p{^L}", "é\\P{L}"),
+        ] {
+            assert_eq!(negations_flipped(rust), flipped, "{rust}");
+        }
+    }
+
+    /// A pattern with no `{^` is handed back, not copied: the checks read every pattern.
+    #[test]
+    fn a_pattern_with_no_negation_is_not_copied() {
+        for rust in [r"\p{Greek}", r"a+b", "", r"\P{L}{^", r"{^"] {
+            let out = negations_flipped(rust);
+            assert_eq!(
+                matches!(out, std::borrow::Cow::Borrowed(_)),
+                !rust.contains("{^"),
+                "{rust}"
+            );
+            assert_eq!(out, rust, "{rust}");
+        }
+        assert!(matches!(
+            negations_flipped(r"\p{^Greek}"),
+            std::borrow::Cow::Owned(ref s) if s == r"\P{Greek}"
+        ));
     }
 }
