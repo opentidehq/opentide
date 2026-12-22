@@ -1,0 +1,42 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "\"/a.*b/\" AND \"//\" AND \"/\" AND file_path:\"/usr/bin/\" AND file_path:\"/usr/bin\"",
+    "diagnostics": [
+      {
+        "code": "exabeam_legacy_regex",
+        "severity": "warning",
+        "range": "0:0-0:8",
+        "message": "a value between slashes may be read as a regular expression: write RGX(\"…\") for a pattern, or drop the slashes for a path"
+      },
+      {
+        "code": "exabeam_legacy_regex",
+        "severity": "warning",
+        "range": "0:40-0:51",
+        "message": "a value between slashes may be read as a regular expression: write RGX(\"…\") for a pattern, or drop the slashes for a path"
+      }
+    ],
+    "tokens": [
+      "0:0-0:8 string",
+      "0:9-0:12 keyword",
+      "0:13-0:17 string",
+      "0:18-0:21 keyword",
+      "0:22-0:25 string",
+      "0:26-0:29 keyword",
+      "0:30-0:39 property",
+      "0:39-0:40 operator",
+      "0:40-0:51 string",
+      "0:52-0:55 keyword",
+      "0:56-0:65 property",
+      "0:65-0:66 operator",
+      "0:66-0:76 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
