@@ -1986,6 +1986,54 @@ mod tests {
         assert_eq!(done.changed, [PathBuf::from(r0)]);
     }
 
+    /// What an edit affects of the bindings: the objective that binds a signal of the edited
+    /// objective, not one that binds another's.
+    #[test]
+    fn an_edit_affects_the_objectives_that_bind_its_signals_and_no_other_binding() {
+        const SIGNAL: &str = "00000000-0000-4000-8004-00000000000a";
+        let uuid = |i: usize| format!("00000000-0000-4000-8002-{i:012}");
+        let objective = |i: usize, signals: &str| {
+            format!(
+                "name: o{i}\nmetadata:\n  uuid: {}\n  schema: objective::1.1\n\
+                 objective:\n  signals: {signals}\n",
+                uuid(i)
+            )
+        };
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        for (i, signals) in [
+            (1, format!("[{{name: s, uuid: {SIGNAL}}}]")),
+            (2, format!("[{{reuse: {SIGNAL}}}]")),
+            (3, "[]".to_owned()),
+        ] {
+            fs.write(
+                format!("/ws/objects/objectives/o{i}.yaml"),
+                objective(i, &signals),
+            );
+        }
+        let ws = Workspace::open(
+            Arc::clone(&fs) as Arc<dyn FileSystem>,
+            Options {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        let of = |i: usize| {
+            let paths: HashSet<PathBuf> =
+                [PathBuf::from(format!("/ws/objects/objectives/o{i}.yaml"))].into();
+            affected(ws.index(), ws.index(), &Edited::Files(&paths))
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of(1), [uuid(1), uuid(2), SIGNAL.to_owned()]);
+        assert_eq!(of(2), [uuid(2), SIGNAL.to_owned()]);
+        assert_eq!(of(3), [uuid(3)]);
+    }
+
     /// A cached link is stale when the form names its target, and a link the cache does not
     /// hold is not, whatever it points at; a cached link to another file is left alone.
     #[test]
