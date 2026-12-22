@@ -1728,8 +1728,8 @@ fn a_recorded_rule_gone_without_a_named_uuid_is_created_again_unlooked() {
 }
 
 /// A disable whose recorded rule is gone, with no rule carrying the marker:
-/// nothing to disable, the seam's `external_id_missing`, and no warning of
-/// the connector's own besides.
+/// the spec's `bitdefender_rule_missing`, then nothing to disable, the seam's
+/// `external_id_missing`.
 #[test]
 fn a_disabled_rule_gone_with_none_marked_is_missing() {
     use opentide_connectors::connector::{DeployRequest, Operation};
@@ -1749,7 +1749,7 @@ fn a_disabled_rule_gone_with_none_marked_is_missing() {
             .iter()
             .map(|warning| warning.code.as_str())
             .collect::<Vec<_>>(),
-        ["external_id_missing"]
+        ["bitdefender_rule_missing", "external_id_missing"]
     );
 }
 
@@ -1781,6 +1781,14 @@ fn a_recorded_rule_gone_with_none_or_several_marked() {
     assert_eq!(
         outcome.events,
         [DeployEvent::new(bitdefender::RULE_CREATED).with_field("rule_id", FIRST_ID)]
+    );
+    // bitdefender-1.0's Errors row: created again, with the recreated warning.
+    assert_eq!(
+        outcome.warnings,
+        [opentide_connectors::connector::DeployWarning::new(
+            bitdefender::RULE_RECREATED,
+            "the recorded rule no longer exists on the tenant; creating it again"
+        )]
     );
 
     let several = Run::new();

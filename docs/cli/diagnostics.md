@@ -1542,9 +1542,7 @@ Run the deploy again. If it keeps failing, check that the API key may call `getC
 
 The recorded GravityZone rule a disable was sent to is gone, so its id was removed.
 
-Severity: warning. Raised by the Bitdefender connector's own `deploy_rule` (the SDK) under `DISABLEMENT`, when `updateCustomRule` answers `-32002`: nothing exists to disable, so the connector creates nothing and forgets the binding.
-
-`opentide deploy` does not raise this code. It first looks the rule up by its opentide marker (`opentide:<uuid>`), leaving out the recorded id and ids bound to other rules, and disables the one rule that carries it (`bitdefender_rule_adopted`). When none does, the rule is skipped with `external_id_missing` and its binding is forgotten.
+Severity: warning. Raised under `DISABLEMENT` when `updateCustomRule` answers `-32002` (bitdefender-1.0, Errors): nothing exists to disable, so deploy creates nothing and forgets the binding. `opentide deploy` then looks the rule up by its opentide marker (`opentide:<uuid>`), leaving out the recorded id and ids bound to other rules: it disables the one rule that carries it (`bitdefender_rule_adopted`) and records its id, or, when none does, skips the rule with `external_id_missing`.
 
 ### Example
 
@@ -1560,9 +1558,7 @@ Nothing to do: commit `.opentide/states/deployment/`. Delete rules through a `DE
 
 The recorded GravityZone rule was gone, so it was created again.
 
-Severity: warning. Raised by the Bitdefender connector's own `deploy_rule` (the SDK) when `updateCustomRule` answers `-32002` (resource not found), meaning someone deleted the rule in the console. The connector creates the rule again and replaces the id.
-
-`opentide deploy` does not raise this code. It first looks the rule up by its opentide marker (`opentide:<uuid>`) and adopts the one rule that carries it (`bitdefender_rule_adopted`). Only when none does is the rule created again, and the row is then noted `recreated: missing on tenant`.
+Severity: warning. Raised when `updateCustomRule` answers `-32002` (resource not found), meaning someone deleted the rule in the console (bitdefender-1.0, Errors). `opentide deploy` first looks the rule up by its opentide marker (`opentide:<uuid>`), leaving out the recorded id and ids bound to other rules. The one rule found is adopted instead (`bitdefender_rule_adopted`, not this warning). When none carries it, the rule is created again, the id is replaced, and this warning is raised. A request that names no rule UUID (the SDK's `deploy_rule`) creates it again without the lookup.
 
 ### Example
 

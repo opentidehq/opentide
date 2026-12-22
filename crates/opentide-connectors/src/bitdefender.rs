@@ -34,6 +34,7 @@
 
 use std::hash::BuildHasher as _;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use opentide_compile::Json;
@@ -1105,6 +1106,42 @@ async fn recreate(
     create(client, rule, outcome, None).await
 }
 
+/// *sent*, minding whether the recorded rule answered gone (row 3b, *lost*):
+/// a *create* the seam then makes is the rule created again, and leads with
+/// [`RULE_RECREATED`] (bitdefender-1.0, Errors), on the outcome or on what a
+/// failed create did.
+fn after_lost(
+    sent: Result<Sent, DeployError>,
+    create: bool,
+    lost: &AtomicBool,
+) -> Result<Sent, DeployError> {
+    if matches!(sent, Ok(Sent::Gone(_))) {
+        lost.store(true, Ordering::Relaxed);
+    }
+    if !create || !lost.load(Ordering::Relaxed) {
+        return sent;
+    }
+    let warning = DeployWarning::new(
+        RULE_RECREATED,
+        "the recorded rule no longer exists on the tenant; creating it again",
+    );
+    match sent {
+        Ok(Sent::Done(mut done)) => {
+            done.warnings.insert(0, warning);
+            Ok(Sent::Done(done))
+        }
+        Err(mut error) => {
+            let mut partial = error
+                .partial
+                .take()
+                .map_or_else(|| DeployOutcome::new(None, Operation::Create), |done| *done);
+            partial.warnings.insert(0, warning);
+            Err(error.with_partial(partial))
+        }
+        other => other,
+    }
+}
+
 /// The platform: a deployer and a drift read-back. No live validator and no
 /// query runner.
 ///
@@ -1277,8 +1314,12 @@ impl Bitdefender {
                     Err(error) => Err(tenant_failure(tenant_error(error, tenant))),
                 }
             };
+            // A create after the recorded rule answered gone (row 3b) is the
+            // rule created again: `bitdefender_rule_recreated`.
+            let lost = AtomicBool::new(false);
             let apply = |target: Target| {
-                self.apply(
+                let create = matches!(target, Target::Create);
+                let sent = self.apply(
                     &client,
                     request,
                     target,
@@ -1286,7 +1327,9 @@ impl Bitdefender {
                     refusal,
                     lookup.as_ref(),
                     located,
-                )
+                );
+                let lost = &lost;
+                async move { after_lost(sent.await, create, lost) }
             };
             crate::deploy::adopt::deploy(&CODES, request, find, apply).await
         })
@@ -1357,11 +1400,20 @@ impl Bitdefender {
         if outcome.missing {
             // Nothing written: the seam looks the rule up, then adopts, creates
             // or reports the rule gone with this outcome. A disable's binding
-            // is forgotten; with nothing found the seam fails it
+            // is forgotten with `bitdefender_rule_missing` (the spec's Errors
+            // row); with nothing found the seam then fails it
             // `external_id_missing`.
             let gone = if rule.disable {
                 DeployOutcome::with_id_change(IdChange::Forget, &addressed, request.operation)
-                    .with_warnings(warnings)
+                    .with_warnings(
+                    warnings
+                        .into_iter()
+                        .chain([DeployWarning::new(
+                            RULE_MISSING,
+                            "the recorded rule no longer exists on the tenant; its id is removed",
+                        )])
+                        .collect(),
+                )
             } else {
                 DeployOutcome::new(None, request.operation).with_warnings(warnings)
             };
@@ -1958,6 +2010,11 @@ impl crate::connector::Auditor for Bitdefender {
 }
 
 impl Platform for Bitdefender {
+    /// Deploy looks a rule up by its opentide marker (#4228), as the
+    /// registry row says.
+    fn adopts_by_marker(&self) -> bool {
+        true
+    }
     fn id(&self) -> &'static str {
         PLATFORM
     }

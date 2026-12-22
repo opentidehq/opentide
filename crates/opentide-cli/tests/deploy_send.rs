@@ -4249,17 +4249,17 @@ fn bitdefender_records_created_rules_and_fails_one_whose_name_is_taken() {
     assert!(recorded.contains("aaaaaaaaaaaaaaaaaaaaaaaa"), "{recorded}");
     assert!(recorded.contains("bbbbbbbbbbbbbbbbbbbbbbbb"), "{recorded}");
     assert!(!recorded.contains("cccccccccccccccccccccccc"), "{recorded}");
-    // The lost rule is created again by the adoption seam, which notes it on
-    // the row (`recreated: missing on tenant`) rather than as a warning.
-    assert!(
-        sent.result.warnings.is_empty(),
-        "{:?}",
-        sent.result.warnings
+    // The lost rule, found by no marker, is created again with the
+    // `bitdefender_rule_recreated` warning (bitdefender-1.0, Errors).
+    assert_eq!(
+        sent.result.warnings,
+        ["Some rules reported deployment warnings"]
     );
 }
 
 /// Bitdefender through the command line: a disabled rule the tenant lost,
-/// with no rule carrying its marker, is skipped and forgotten; a tenant that refuses the key fails at its first
+/// with no rule carrying its marker, is skipped and forgotten (with
+/// `bitdefender_rule_missing`); a tenant that refuses the key fails at its first
 /// rule and no other request is sent to it.
 #[test]
 fn bitdefender_forgets_a_lost_rule_to_disable_and_stops_a_tenant_refusing_the_key() {
@@ -4313,7 +4313,7 @@ fn bitdefender_forgets_a_lost_rule_to_disable_and_stops_a_tenant_refusing_the_ke
             .join(format!(".opentide/states/deployment/{lost}.json"))
             .exists()
     );
-    // The seam's `external_id_missing` warning, on the partial.
+    // `bitdefender_rule_missing`, then the seam's `external_id_missing`.
     assert_eq!(
         sent.result.warnings,
         ["Some rules reported deployment warnings"]
