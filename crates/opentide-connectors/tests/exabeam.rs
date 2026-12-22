@@ -18,7 +18,8 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::exabeam::{
-    self, Action, Exabeam, IdChange, RuleDeploy, RuleOutcome, Session, deploy_rule,
+    self, Action, Exabeam, IdChange, Listings, RuleDeploy, RuleOutcome, Session, deploy_rule,
+    rules_marked,
 };
 use opentide_connectors::pace::{Clock, Pacer};
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Platform, Tenant};
@@ -188,6 +189,7 @@ fn rule(action: Action, body: Json) -> RuleDeploy {
         name,
         disable,
         recreate_refusal: None,
+        marked: false,
     }
 }
 
@@ -478,6 +480,82 @@ async fn a_failed_delete_keeps_the_binding() {
     assert_eq!(failure_code(&outcome), Some("exabeam_request_failed"));
 }
 
+/// A marked update whose recorded rule answers `404` writes nothing more
+/// and reports it gone: the deployer looks it up by its marker (row 3b).
+#[tokio::test]
+async fn an_update_of_a_marked_rule_gone_reports_it_gone() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(404),
+        )
+        .await;
+    let marked = RuleDeploy {
+        marked: true,
+        ..update_rule()
+    };
+    let outcome = deploy_rule(&stand.session(), &marked).await.unwrap();
+    assert!(outcome.gone);
+    assert_eq!(outcome.state, IdChange::Keep);
+    assert_eq!(warnings(&outcome), Vec::<&str>::new());
+    assert_eq!(failure_code(&outcome), None);
+    assert_eq!(stand.routes().await.len(), 2);
+}
+
+/// An unmarked update (an SDK request naming no uuid) whose recorded rule
+/// answers `404` keeps the by-id answer: it is created again
+/// (`exabeam_rule_recreated`), never reported gone; a state that cannot take
+/// the new id refuses the create.
+#[tokio::test]
+async fn an_update_of_an_unmarked_rule_gone_creates_it_again() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(404),
+        )
+        .await;
+    stand
+        .on(
+            "GET",
+            RULES,
+            ResponseTemplate::new(200).set_body_json(serde_json::json!([])),
+        )
+        .await;
+    stand.on("POST", RULES, created()).await;
+    let outcome = deploy_rule(&stand.session(), &update_rule()).await.unwrap();
+    assert!(!outcome.gone);
+    assert_eq!(outcome.state, IdChange::Record(FIRST_ID.to_owned()));
+    assert_eq!(warnings(&outcome), ["exabeam_rule_recreated"]);
+
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(404),
+        )
+        .await;
+    let mut refused = update_rule();
+    refused.recreate_refusal = Some((
+        "deployment_state_ignored",
+        ".opentide/states/deployment/ is ignored".to_owned(),
+    ));
+    let outcome = deploy_rule(&stand.session(), &refused).await.unwrap();
+    assert!(!outcome.gone);
+    assert_eq!(failure_code(&outcome), Some("deployment_state_ignored"));
+    assert_eq!(stand.routes().await.len(), 2);
+}
+
+/// A recorded rule gone, and no rule holding its marker: the deployer creates
+/// it again (`exabeam_rule_recreated`), after the unfiltered lookup and with
+/// the name check of any create.
 #[tokio::test]
 async fn an_update_of_a_rule_gone_creates_it_again() {
     let stand = Stand::start().await;
@@ -497,35 +575,33 @@ async fn an_update_of_a_rule_gone_creates_it_again() {
         )
         .await;
     stand.on("POST", RULES, created()).await;
-    let outcome = deploy_rule(&stand.session(), &update_rule()).await.unwrap();
+    let done = stand
+        .platform()
+        .deploy(stand.cx(), &recorded_update())
+        .await
+        .unwrap();
     assert_eq!(
         stand.routes().await[1..],
         [
             format!("PUT {RULES}/{FIRST_ID}"),
             format!("GET {RULES}"),
+            format!("GET {RULES}"),
             format!("POST {RULES}")
         ]
     );
-    assert_eq!(outcome.state, IdChange::Record(FIRST_ID.to_owned()));
-    assert_eq!(warnings(&outcome), ["exabeam_rule_recreated"]);
-    // Deployment state that cannot take the new id refuses the create.
-    let stand = Stand::start().await;
-    stand.token().await;
-    stand
-        .on(
-            "PUT",
-            &format!("{RULES}/{FIRST_ID}"),
-            ResponseTemplate::new(404),
-        )
-        .await;
-    let mut refused = update_rule();
-    refused.recreate_refusal = Some((
-        "deployment_state_ignored",
-        ".opentide/states/deployment/ is ignored".to_owned(),
-    ));
-    let outcome = deploy_rule(&stand.session(), &refused).await.unwrap();
-    assert_eq!(failure_code(&outcome), Some("deployment_state_ignored"));
-    assert_eq!(stand.routes().await.len(), 2);
+    // The lookup by marker is the unfiltered listing; the name check follows.
+    let requests = stand.requests().await;
+    assert_eq!(requests[2].url.query(), None);
+    assert!(
+        requests[3]
+            .url
+            .query()
+            .unwrap()
+            .starts_with("nameContains=")
+    );
+    assert_eq!(done.remote_id.as_deref(), Some(FIRST_ID));
+    let codes: Vec<&str> = done.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(codes, ["exabeam_rule_recreated"]);
 }
 
 #[tokio::test]
@@ -1602,4 +1678,1259 @@ mod drift {
         }
         assert!(!stand.clock.slept.lock().unwrap().is_empty());
     }
+}
+
+const MARK_UUID: &str = "0e0b1c1e-5f4b-4c3a-9a56-1d2f3a4b5c6d";
+
+fn marked(id: &str) -> serde_json::Value {
+    serde_json::json!({"id": id, "name": id, "description": format!("Text.\nopentide: {MARK_UUID}")})
+}
+
+fn unmarked(id: &str, description: &str) -> serde_json::Value {
+    serde_json::json!({"id": id, "name": id, "description": description})
+}
+
+/// A stand whose unfiltered listing answers `body` with `status`.
+async fn listing_stand(status: u16, body: serde_json::Value) -> Stand {
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            "GET",
+            RULES,
+            ResponseTemplate::new(status).set_body_json(body),
+        )
+        .await;
+    stand
+}
+
+async fn listing_gets(stand: &Stand) -> usize {
+    stand
+        .routes()
+        .await
+        .iter()
+        .filter(|route| *route == &format!("GET {RULES}"))
+        .count()
+}
+
+#[tokio::test]
+async fn rules_marked_returns_the_one_marked_rule() {
+    let stand = listing_stand(
+        200,
+        serde_json::json!([unmarked("a", "plain"), marked("b"), unmarked("c", "")]),
+    )
+    .await;
+    let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
+    assert_eq!(found.unwrap(), ["b"]);
+}
+
+#[tokio::test]
+async fn rules_marked_returns_two_in_listing_order() {
+    let stand = listing_stand(
+        200,
+        serde_json::json!([marked("z"), unmarked("a", "plain"), marked("m")]),
+    )
+    .await;
+    let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
+    assert_eq!(found.unwrap(), ["z", "m"]);
+}
+
+#[tokio::test]
+async fn rules_marked_returns_nothing_for_an_empty_tenant_or_no_marker() {
+    for body in [
+        serde_json::json!([]),
+        serde_json::json!([unmarked("a", "plain")]),
+    ] {
+        let stand = listing_stand(200, body).await;
+        let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
+        assert_eq!(found.unwrap(), Vec::<String>::new());
+    }
+}
+
+#[tokio::test]
+async fn rules_marked_ignores_a_uuid_met_only_as_a_substring() {
+    let stand = listing_stand(
+        200,
+        serde_json::json!([
+            unmarked("a", &format!("opentide: {MARK_UUID}-extra")),
+            unmarked("b", &format!("see opentide: {MARK_UUID}")),
+            unmarked("c", &format!("opentide: {MARK_UUID}0")),
+            unmarked("d", &format!("copied from {MARK_UUID}")),
+            marked("e"),
+        ]),
+    )
+    .await;
+    let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
+    assert_eq!(found.unwrap(), ["e"]);
+}
+
+#[tokio::test]
+async fn rules_marked_lists_the_tenant_once_for_two_lookups() {
+    let stand = listing_stand(200, serde_json::json!([marked("b")])).await;
+    let session = stand.session();
+    let listings = Listings::default();
+    let other = "11111111-2222-3333-4444-555555555555";
+    assert_eq!(
+        rules_marked(&session, &listings, MARK_UUID).await.unwrap(),
+        ["b"]
+    );
+    assert_eq!(
+        rules_marked(&session, &listings, other).await.unwrap(),
+        Vec::<String>::new()
+    );
+    assert_eq!(listing_gets(&stand).await, 1);
+    // A run's second session on the same tenant shares the listing too.
+    assert_eq!(
+        rules_marked(&stand.session(), &listings, MARK_UUID)
+            .await
+            .unwrap(),
+        ["b"]
+    );
+    assert_eq!(listing_gets(&stand).await, 1);
+    // The listing is the unfiltered one.
+    let requests = stand.requests().await;
+    let listing = requests
+        .iter()
+        .find(|request| request.method.as_str() == "GET")
+        .unwrap();
+    assert_eq!(listing.url.query(), None);
+}
+
+#[tokio::test]
+async fn a_listing_answered_500_is_the_error_and_is_not_kept() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            "GET",
+            RULES,
+            ResponseTemplate::new(500).set_body_string("boom"),
+        )
+        .await;
+    let session = stand.session();
+    let listings = Listings::default();
+    assert!(rules_marked(&session, &listings, MARK_UUID).await.is_err());
+    let after_first = listing_gets(&stand).await;
+    assert!(after_first >= 1);
+    assert!(rules_marked(&session, &listings, MARK_UUID).await.is_err());
+    assert!(
+        listing_gets(&stand).await > after_first,
+        "the failure was not kept: the next lookup lists again"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_listing_is_retried_and_then_kept_once_it_succeeds() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(400).set_body_string("no"))
+        .up_to_n_times(1)
+        .mount(&stand.server)
+        .await;
+    stand
+        .on(
+            "GET",
+            RULES,
+            ResponseTemplate::new(200).set_body_json(serde_json::json!([marked("b")])),
+        )
+        .await;
+    let session = stand.session();
+    let listings = Listings::default();
+    assert!(rules_marked(&session, &listings, MARK_UUID).await.is_err());
+    assert_eq!(
+        rules_marked(&session, &listings, MARK_UUID).await.unwrap(),
+        ["b"]
+    );
+    assert_eq!(
+        rules_marked(&session, &listings, MARK_UUID).await.unwrap(),
+        ["b"]
+    );
+    assert_eq!(listing_gets(&stand).await, 2);
+}
+
+#[tokio::test]
+async fn a_listing_that_is_not_a_list_of_rules_is_an_error() {
+    for body in [
+        serde_json::json!({"unexpected": []}),
+        serde_json::json!("rules"),
+        serde_json::json!([marked("b"), "not a rule"]),
+        serde_json::json!([{"name": "no id", "description": format!("opentide: {MARK_UUID}")}]),
+    ] {
+        let stand = listing_stand(200, body.clone()).await;
+        let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
+        assert!(found.is_err(), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn a_listing_with_rules_and_no_description_fails_the_lookup() {
+    let stand = listing_stand(
+        200,
+        serde_json::json!([{"id": "a", "name": "a"}, {"id": "b", "description": null}]),
+    )
+    .await;
+    let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
+    assert!(found.is_err());
+}
+
+#[tokio::test]
+async fn a_listing_where_only_some_rules_have_a_description_is_read() {
+    let stand = listing_stand(
+        200,
+        serde_json::json!([{"id": "a", "name": "a"}, marked("b"), {"id": "c", "description": null}]),
+    )
+    .await;
+    let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
+    assert_eq!(found.unwrap(), ["b"]);
+}
+
+#[test]
+fn the_lookup_codes_are_the_spec_s() {
+    assert_eq!(exabeam::RULE_ADOPTED, "exabeam_rule_adopted");
+    assert_eq!(exabeam::RULE_DUPLICATED, "exabeam_rule_duplicated");
+    assert_eq!(exabeam::RULE_LOOKUP_FAILED, "exabeam_rule_lookup_failed");
+}
+
+// ---------------------------------------------------------------------------
+// Adoption by the `opentide:` marker (RFC 0041, exabeam-1.0 1.3, #4228).
+// ---------------------------------------------------------------------------
+
+/// The golden rule's uuid, which its description's last line carries.
+const RULE_UUID: &str = "00000000-0000-4000-8003-000000000071";
+const ADOPTED_ID: &str = "7a1b2c3d-0000-4000-8000-00000000000a";
+const OTHER_ID: &str = "7a1b2c3d-0000-4000-8000-00000000000b";
+
+/// A listed rule carrying the golden rule's marker.
+fn held(id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "name": format!("rule {id}"),
+        "description": format!("Text.\nopentide: {RULE_UUID}")
+    })
+}
+
+fn plain(id: &str, name: &str) -> serde_json::Value {
+    serde_json::json!({"id": id, "name": name, "description": "no marker"})
+}
+
+fn adopting(operation: Operation) -> DeployRequest {
+    let body = match operation {
+        Operation::Delete => Vec::new(),
+        Operation::Disable => serde_json::to_vec(&as_json(&golden(
+            "rule-exabeam-threshold-1.0.disable.api.json",
+        )))
+        .unwrap(),
+        _ => serde_json::to_vec(&as_json(&golden(
+            "rule-exabeam-threshold-1.0.create.api.json",
+        )))
+        .unwrap(),
+    };
+    DeployRequest::new(RULE_UUID, operation, body).adopting()
+}
+
+fn event_names(done: &opentide_connectors::connector::DeployOutcome) -> Vec<&str> {
+    done.events
+        .iter()
+        .map(|event| event.name.as_str())
+        .collect()
+}
+
+fn event_field<'a>(event: &'a DeployEvent, key: &str) -> Option<&'a str> {
+    event
+        .fields
+        .iter()
+        .find(|(held, _)| held == key)
+        .map(|(_, value)| value.as_str())
+}
+
+impl Stand {
+    /// The tenant's unfiltered listing answers `body`; the name check
+    /// (`nameContains`) answers an empty list.
+    async fn listing(&self, body: serde_json::Value) {
+        self.listing_answer(ResponseTemplate::new(200).set_body_json(body))
+            .await;
+    }
+
+    async fn listing_answer(&self, answer: ResponseTemplate) {
+        self.token().await;
+        // Mounted first, so it answers the name check, which the unfiltered
+        // listing's mock would answer otherwise.
+        Mock::given(method("GET"))
+            .and(path(RULES))
+            .and(wiremock::matchers::query_param_contains("nameContains", ""))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+            .mount(&self.server)
+            .await;
+        self.on("GET", RULES, answer).await;
+    }
+
+    /// The unfiltered listings asked for.
+    async fn listings_asked(&self) -> usize {
+        self.requests()
+            .await
+            .iter()
+            .filter(|request| request.method.as_str() == "GET" && request.url.query().is_none())
+            .count()
+    }
+
+    async fn writes(&self) -> Vec<String> {
+        self.routes()
+            .await
+            .into_iter()
+            .filter(|route| !route.starts_with("GET ") && !route.contains("/auth/"))
+            .collect()
+    }
+
+    fn platform(&self) -> Exabeam {
+        Exabeam::with_pacer(Arc::clone(&self.pacer))
+    }
+}
+
+#[tokio::test]
+async fn a_rule_with_no_marker_on_the_tenant_is_created_with_its_marker() {
+    let stand = Stand::start().await;
+    stand
+        .listing(serde_json::json!([
+            plain("a", "other"),
+            held_by("x", "elsewhere")
+        ]))
+        .await;
+    stand.on("POST", RULES, created()).await;
+    let done = stand
+        .platform()
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some(FIRST_ID));
+    assert_eq!(event_names(&done), ["exabeam_rule_created"]);
+    assert!(done.warnings.is_empty());
+    // The listing, the name check, then the create, which sends the marker.
+    assert_eq!(
+        stand.routes().await[1..],
+        [
+            format!("GET {RULES}"),
+            format!("GET {RULES}"),
+            format!("POST {RULES}")
+        ]
+    );
+    let sent = stand.sent(3).await;
+    assert!(
+        sent["description"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("\nopentide: {RULE_UUID}")),
+        "{sent}"
+    );
+}
+
+/// A listed rule whose marker is another rule's.
+fn held_by(id: &str, uuid: &str) -> serde_json::Value {
+    serde_json::json!({"id": id, "name": id, "description": format!("opentide: {uuid}")})
+}
+
+#[tokio::test]
+async fn one_rule_holding_the_marker_is_adopted_updated_by_id_and_recorded() {
+    let stand = Stand::start().await;
+    // Its name is the golden's: adoption makes no name check.
+    stand
+        .listing(serde_json::json!([
+            plain("a", "other"),
+            {"id": ADOPTED_ID, "name": NAME,
+             "description": format!("Text.\nopentide: {RULE_UUID}\n")},
+        ]))
+        .await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{ADOPTED_ID}"),
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": ADOPTED_ID})),
+        )
+        .await;
+    let done = stand
+        .platform()
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some(ADOPTED_ID));
+    assert_eq!(
+        event_names(&done),
+        ["exabeam_rule_adopted", "exabeam_rule_updated"]
+    );
+    assert_eq!(event_field(&done.events[0], "rule_id"), Some(ADOPTED_ID));
+    assert_eq!(event_field(&done.events[1], "rule_id"), Some(ADOPTED_ID));
+    assert_eq!(
+        stand.routes().await[1..],
+        [format!("GET {RULES}"), format!("PUT {RULES}/{ADOPTED_ID}")]
+    );
+    assert_eq!(
+        stand.sent(2).await,
+        as_json(&golden("rule-exabeam-threshold-1.0.create.api.json"))
+    );
+}
+
+#[tokio::test]
+async fn several_rules_holding_the_marker_fail_the_rule_and_write_nothing() {
+    let stand = Stand::start().await;
+    stand
+        .listing(serde_json::json!([
+            held(OTHER_ID),
+            plain("a", "x"),
+            held(ADOPTED_ID)
+        ]))
+        .await;
+    let error = stand
+        .platform()
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap_err();
+    assert_eq!(error.scope, DeployScope::Rule);
+    assert_eq!(error.failure.code, "exabeam_rule_duplicated");
+    assert_eq!(
+        error.failure.field("ids"),
+        Some(format!("{OTHER_ID},{ADOPTED_ID}").as_str())
+    );
+    assert!(error.failure.message.contains(OTHER_ID));
+    assert!(error.failure.message.contains(ADOPTED_ID));
+    assert!(stand.writes().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_listing_that_cannot_be_read_fails_the_rule_and_creates_nothing() {
+    for (case, answer) in [
+        (
+            "500",
+            ResponseTemplate::new(500).set_body_json(serde_json::json!({"message": "boom"})),
+        ),
+        (
+            "not a list",
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": []})),
+        ),
+        (
+            "not rules",
+            ResponseTemplate::new(200).set_body_json(serde_json::json!(["x"])),
+        ),
+        (
+            "no description anywhere",
+            ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {"id": "a", "name": "a"}, {"id": "b", "name": "b", "description": null}
+            ])),
+        ),
+        (
+            "a paging member",
+            ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"rules": [held(ADOPTED_ID)], "nextPageToken": "t"}),
+            ),
+        ),
+        (
+            "a total that is not the items",
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"items": [held(ADOPTED_ID)], "total": 2})),
+        ),
+    ] {
+        let stand = Stand::start().await;
+        stand.listing_answer(answer).await;
+        let error = stand
+            .platform()
+            .deploy(stand.cx(), &adopting(Operation::Create))
+            .await
+            .unwrap_err();
+        assert_eq!(error.scope, DeployScope::Rule, "{case}");
+        assert_eq!(error.failure.code, "exabeam_rule_lookup_failed", "{case}");
+        assert_eq!(error.failure.field("tenant"), Some("exabeam-eu"), "{case}");
+        assert!(
+            error.failure.message.contains(RULE_UUID),
+            "{case}: {}",
+            error.failure.message
+        );
+        assert!(stand.writes().await.is_empty(), "{case}");
+        // No name check either: the rule is not looked up any other way.
+        assert_eq!(
+            stand
+                .routes()
+                .await
+                .iter()
+                .filter(|route| *route == &format!("GET {RULES}"))
+                .count(),
+            1,
+            "{case}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_refused_listing_stops_the_tenant() {
+    let stand = Stand::start().await;
+    stand
+        .listing_answer(ResponseTemplate::new(403).set_body_string("no"))
+        .await;
+    let error = stand
+        .platform()
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap_err();
+    assert_eq!(error.scope, DeployScope::Tenant);
+    assert_eq!(error.failure.code, exabeam::UNAUTHORIZED);
+    assert!(stand.writes().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_marker_that_is_not_the_last_line_in_exact_case_and_whole_is_not_adopted() {
+    // A uuid with letters, so that its upper case differs.
+    let uuid = "abcdef01-0000-4000-8003-00000000005a";
+    for (case, description) in [
+        ("a middle line", format!("opentide: {uuid}\nmore text")),
+        (
+            "upper case",
+            format!("Text.\nopentide: {}", uuid.to_uppercase()),
+        ),
+        ("a longer uuid", format!("Text.\nopentide: {uuid}0")),
+        ("a mention", format!("see opentide: {uuid}")),
+        ("the uuid alone", uuid.to_owned()),
+    ] {
+        let stand = Stand::start().await;
+        stand
+            .listing(serde_json::json!([
+                {"id": ADOPTED_ID, "name": "x", "description": description}
+            ]))
+            .await;
+        stand.on("POST", RULES, created()).await;
+        let mut request = adopting(Operation::Create);
+        request.rule_id = uuid.to_owned();
+        let done = stand.platform().deploy(stand.cx(), &request).await.unwrap();
+        assert_eq!(event_names(&done), ["exabeam_rule_created"], "{case}");
+        assert_eq!(stand.writes().await, [format!("POST {RULES}")], "{case}");
+    }
+    // The same marker, as the rule's own, is adopted.
+    let stand = Stand::start().await;
+    stand
+        .listing(serde_json::json!([
+            {"id": ADOPTED_ID, "name": "x", "description": format!("Text.\nopentide: {uuid}")}
+        ]))
+        .await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{ADOPTED_ID}"),
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": ADOPTED_ID})),
+        )
+        .await;
+    let mut request = adopting(Operation::Create);
+    request.rule_id = uuid.to_owned();
+    let done = stand.platform().deploy(stand.cx(), &request).await.unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some(ADOPTED_ID));
+}
+
+#[tokio::test]
+async fn a_rule_with_the_name_and_no_marker_is_a_name_conflict_not_an_adoption() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            "GET",
+            RULES,
+            ResponseTemplate::new(200).set_body_json(serde_json::json!([plain(OTHER_ID, NAME)])),
+        )
+        .await;
+    let error = stand
+        .platform()
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap_err();
+    assert_eq!(error.failure.code, "exabeam_name_conflict");
+    assert_eq!(error.failure.field("existing_id"), Some(OTHER_ID));
+    assert!(stand.writes().await.is_empty());
+}
+
+#[tokio::test]
+async fn one_listing_serves_every_rule_of_a_tenant() {
+    let stand = Stand::start().await;
+    stand.listing(serde_json::json!([held(ADOPTED_ID)])).await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{ADOPTED_ID}"),
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": ADOPTED_ID})),
+        )
+        .await;
+    stand.on("POST", RULES, created()).await;
+    let platform = stand.platform();
+    let first = platform
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(first.remote_id.as_deref(), Some(ADOPTED_ID));
+    // Another rule, whose marker the listing does not hold: created.
+    let mut other = adopting(Operation::Create);
+    other.rule_id = "00000000-0000-4000-8003-0000000000ff".to_owned();
+    let second = platform.deploy(stand.cx(), &other).await.unwrap();
+    assert_eq!(second.remote_id.as_deref(), Some(FIRST_ID));
+    assert_eq!(stand.listings_asked().await, 1);
+}
+
+#[tokio::test]
+async fn a_failed_listing_is_not_kept_for_the_next_rule() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+        .up_to_n_times(1)
+        .mount(&stand.server)
+        .await;
+    stand
+        .on(
+            "GET",
+            RULES,
+            ResponseTemplate::new(200).set_body_json(serde_json::json!([held(ADOPTED_ID)])),
+        )
+        .await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{ADOPTED_ID}"),
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": ADOPTED_ID})),
+        )
+        .await;
+    let platform = stand.platform();
+    let request = adopting(Operation::Create);
+    let failed = platform.deploy(stand.cx(), &request).await.unwrap_err();
+    assert_eq!(failed.failure.code, "exabeam_rule_lookup_failed");
+    let done = platform.deploy(stand.cx(), &request).await.unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some(ADOPTED_ID));
+    assert_eq!(stand.listings_asked().await, 2);
+}
+
+#[tokio::test]
+async fn a_recorded_id_is_updated_without_any_listing() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": FIRST_ID})),
+        )
+        .await;
+    let body = serde_json::to_vec(&as_json(&golden(
+        "rule-exabeam-threshold-1.0.update.api.json",
+    )))
+    .unwrap();
+    let request = DeployRequest::new(FIRST_ID, Operation::Update, body);
+    let done = stand.platform().deploy(stand.cx(), &request).await.unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some(FIRST_ID));
+    assert_eq!(event_names(&done), ["exabeam_rule_updated"]);
+    assert_eq!(
+        stand.routes().await[1..],
+        [format!("PUT {RULES}/{FIRST_ID}")]
+    );
+}
+
+#[tokio::test]
+async fn an_adopted_rule_is_disabled_by_its_id_and_its_id_recorded() {
+    let stand = Stand::start().await;
+    stand.listing(serde_json::json!([held(ADOPTED_ID)])).await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{ADOPTED_ID}"),
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": ADOPTED_ID})),
+        )
+        .await;
+    let done = stand
+        .platform()
+        .deploy(stand.cx(), &adopting(Operation::Disable))
+        .await
+        .unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some(ADOPTED_ID));
+    assert_eq!(
+        event_names(&done),
+        ["exabeam_rule_adopted", "exabeam_rule_disabled"]
+    );
+    assert_eq!(
+        stand.sent(2).await,
+        as_json(&golden("rule-exabeam-threshold-1.0.disable.api.json"))
+    );
+}
+
+#[tokio::test]
+async fn an_adopted_rule_is_deleted_by_its_id_and_nothing_is_recorded() {
+    let stand = Stand::start().await;
+    stand.listing(serde_json::json!([held(ADOPTED_ID)])).await;
+    stand
+        .on(
+            "DELETE",
+            &format!("{RULES}/{ADOPTED_ID}"),
+            ResponseTemplate::new(204),
+        )
+        .await;
+    let done = stand
+        .platform()
+        .deploy(stand.cx(), &adopting(Operation::Delete))
+        .await
+        .unwrap();
+    assert_eq!(done.remote_id, None);
+    assert_eq!(
+        event_names(&done),
+        ["exabeam_rule_adopted", "exabeam_rule_deleted"]
+    );
+    assert_eq!(event_field(&done.events[1], "rule_id"), Some(ADOPTED_ID));
+    assert_eq!(
+        stand.writes().await,
+        [format!("DELETE {RULES}/{ADOPTED_ID}")]
+    );
+}
+
+#[tokio::test]
+async fn a_disable_or_delete_that_finds_no_marker_is_external_id_missing() {
+    for operation in [Operation::Disable, Operation::Delete] {
+        let stand = Stand::start().await;
+        stand
+            .listing(serde_json::json!([
+                plain("a", "x"),
+                held_by("b", "other-uuid")
+            ]))
+            .await;
+        let error = stand
+            .platform()
+            .deploy(stand.cx(), &adopting(operation))
+            .await
+            .unwrap_err();
+        assert_eq!(error.scope, DeployScope::Rule, "{operation:?}");
+        assert_eq!(error.failure.code, "external_id_missing", "{operation:?}");
+        assert!(stand.writes().await.is_empty(), "{operation:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_adopted_rule_the_tenant_refuses_keeps_its_id_and_the_adoption_event() {
+    let stand = Stand::start().await;
+    stand.listing(serde_json::json!([held(ADOPTED_ID)])).await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{ADOPTED_ID}"),
+            ResponseTemplate::new(400).set_body_json(serde_json::json!({
+                "errors": [{"code": "INVALID", "message": "bad"}]
+            })),
+        )
+        .await;
+    let error = stand
+        .platform()
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap_err();
+    assert_eq!(error.failure.code, "exabeam_request_rejected");
+    let partial = error.partial.unwrap();
+    assert_eq!(partial.remote_id.as_deref(), Some(ADOPTED_ID));
+    assert_eq!(event_names(&partial), ["exabeam_rule_adopted"]);
+}
+
+/// The recorded rule's `PUT` answers `404`: a request that updates it by its
+/// id, with the body of the golden create.
+fn recorded_update() -> DeployRequest {
+    DeployRequest::new(
+        FIRST_ID,
+        Operation::Update,
+        serde_json::to_vec(&as_json(&golden(
+            "rule-exabeam-threshold-1.0.create.api.json",
+        )))
+        .unwrap(),
+    )
+    // `opentide deploy` names the rule's marker beside its recorded id.
+    .marked(RULE_UUID, Vec::new())
+}
+
+impl Stand {
+    async fn gone(&self, id: &str) {
+        self.on("PUT", &format!("{RULES}/{id}"), ResponseTemplate::new(404))
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn a_recorded_rule_that_is_gone_adopts_the_one_holding_its_marker() {
+    let stand = Stand::start().await;
+    // The gone id's own listed entry (still holding the marker) is excluded.
+    stand
+        .listing(serde_json::json!([held(FIRST_ID), held(ADOPTED_ID)]))
+        .await;
+    stand.gone(FIRST_ID).await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{ADOPTED_ID}"),
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": ADOPTED_ID})),
+        )
+        .await;
+    let done = stand
+        .platform()
+        .deploy(stand.cx(), &recorded_update())
+        .await
+        .unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some(ADOPTED_ID));
+    // The adoption is an event the CLI logs, never a warning.
+    assert_eq!(
+        event_names(&done),
+        ["exabeam_rule_adopted", "exabeam_rule_updated"]
+    );
+    assert_eq!(event_field(&done.events[0], "rule_id"), Some(ADOPTED_ID));
+    assert_eq!(event_field(&done.events[1], "rule_id"), Some(ADOPTED_ID));
+    assert!(done.warnings.is_empty(), "{:?}", done.warnings);
+    assert_eq!(
+        stand.writes().await,
+        [
+            format!("PUT {RULES}/{FIRST_ID}"),
+            format!("PUT {RULES}/{ADOPTED_ID}")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_recorded_rule_that_is_gone_and_unmarked_elsewhere_is_created_again() {
+    let stand = Stand::start().await;
+    // Only the gone id holds the marker: it is no candidate.
+    stand
+        .listing(serde_json::json!([held(FIRST_ID), plain("a", "x")]))
+        .await;
+    stand.gone(FIRST_ID).await;
+    stand.on("POST", RULES, created()).await;
+    let done = stand
+        .platform()
+        .deploy(stand.cx(), &recorded_update())
+        .await
+        .unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some(FIRST_ID));
+    assert_eq!(event_names(&done), ["exabeam_rule_created"]);
+    let codes: Vec<&str> = done.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(codes, ["exabeam_rule_recreated"]);
+    assert!(done.warnings[0].raised);
+    assert_eq!(
+        stand.writes().await,
+        [format!("PUT {RULES}/{FIRST_ID}"), format!("POST {RULES}")]
+    );
+}
+
+#[tokio::test]
+async fn a_recorded_rule_that_is_gone_keeps_the_name_check_for_its_create() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            "GET",
+            RULES,
+            ResponseTemplate::new(200).set_body_json(serde_json::json!([plain("a", NAME)])),
+        )
+        .await;
+    stand.gone(FIRST_ID).await;
+    let error = stand
+        .platform()
+        .deploy(stand.cx(), &recorded_update())
+        .await
+        .unwrap_err();
+    assert_eq!(error.failure.code, "exabeam_name_conflict");
+    assert_eq!(stand.writes().await, [format!("PUT {RULES}/{FIRST_ID}")]);
+}
+
+#[tokio::test]
+async fn a_recorded_rule_that_is_gone_with_several_marked_fails_duplicated() {
+    let stand = Stand::start().await;
+    stand
+        .listing(serde_json::json!([held(OTHER_ID), held(ADOPTED_ID)]))
+        .await;
+    stand.gone(FIRST_ID).await;
+    let error = stand
+        .platform()
+        .deploy(stand.cx(), &recorded_update())
+        .await
+        .unwrap_err();
+    assert_eq!(error.failure.code, "exabeam_rule_duplicated");
+    assert_eq!(
+        error.failure.field("ids"),
+        Some(format!("{OTHER_ID},{ADOPTED_ID}").as_str())
+    );
+    assert_eq!(stand.writes().await, [format!("PUT {RULES}/{FIRST_ID}")]);
+}
+
+#[tokio::test]
+async fn a_recorded_rule_that_is_gone_with_a_failed_lookup_is_not_created_again() {
+    let stand = Stand::start().await;
+    stand
+        .listing_answer(ResponseTemplate::new(500).set_body_string("boom"))
+        .await;
+    stand.gone(FIRST_ID).await;
+    let error = stand
+        .platform()
+        .deploy(stand.cx(), &recorded_update())
+        .await
+        .unwrap_err();
+    assert_eq!(error.scope, DeployScope::Rule);
+    assert_eq!(error.failure.code, "exabeam_rule_lookup_failed");
+    assert_eq!(stand.writes().await, [format!("PUT {RULES}/{FIRST_ID}")]);
+}
+
+#[tokio::test]
+async fn a_recorded_rule_gone_whose_adopted_copy_is_gone_too_is_not_created() {
+    let stand = Stand::start().await;
+    stand.listing(serde_json::json!([held(ADOPTED_ID)])).await;
+    stand.gone(FIRST_ID).await;
+    stand.gone(ADOPTED_ID).await;
+    stand.on("POST", RULES, created()).await;
+    let error = stand
+        .platform()
+        .deploy(stand.cx(), &recorded_update())
+        .await
+        .unwrap_err();
+    assert_eq!(error.failure.code, "exabeam_rule_lookup_failed");
+    assert_eq!(
+        error
+            .failure
+            .fields
+            .iter()
+            .find(|(key, _)| key == "rule_id")
+            .map(|(_, value)| value.as_str()),
+        Some(ADOPTED_ID)
+    );
+    assert_eq!(
+        stand.writes().await,
+        [
+            format!("PUT {RULES}/{FIRST_ID}"),
+            format!("PUT {RULES}/{ADOPTED_ID}")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_recorded_rule_gone_under_a_refusal_is_not_looked_up() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand.gone(FIRST_ID).await;
+    let mut request = recorded_update();
+    request.recreate_refusal = Some(opentide_connectors::connector::DeployFailure::new(
+        "deployment_state_ignored",
+        "state is ignored",
+    ));
+    let error = stand
+        .platform()
+        .deploy(stand.cx(), &request)
+        .await
+        .unwrap_err();
+    assert_eq!(error.failure.code, "deployment_state_ignored");
+    let partial = error.partial.unwrap();
+    assert!(partial.warnings.is_empty(), "{:?}", partial.warnings);
+    assert_eq!(stand.routes().await.len(), 2);
+}
+
+/// An SDK request that names no uuid keeps the by-id answer on a rule gone:
+/// an update creates it again with no unfiltered lookup, and a disable
+/// forgets the id (`exabeam_rule_missing`).
+#[tokio::test]
+async fn an_unmarked_request_whose_rule_is_gone_keeps_the_by_id_answer() {
+    let stand = Stand::start().await;
+    stand.listing(serde_json::json!([held(ADOPTED_ID)])).await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(404),
+        )
+        .await;
+    stand.on("POST", RULES, created()).await;
+    let request = DeployRequest::new(
+        FIRST_ID,
+        Operation::Update,
+        serde_json::to_vec(&as_json(&golden(
+            "rule-exabeam-threshold-1.0.create.api.json",
+        )))
+        .unwrap(),
+    );
+    let done = stand.platform().deploy(stand.cx(), &request).await.unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some(FIRST_ID));
+    let codes: Vec<&str> = done.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(codes, ["exabeam_rule_recreated"]);
+    assert_eq!(event_names(&done), ["exabeam_rule_created"]);
+    // Only the create's name check lists: no lookup by marker.
+    let unfiltered = stand
+        .requests()
+        .await
+        .iter()
+        .filter(|request| request.method.as_str() == "GET" && request.url.query().is_none())
+        .count();
+    assert_eq!(unfiltered, 0);
+
+    let stand = Stand::start().await;
+    stand.listing(serde_json::json!([held(ADOPTED_ID)])).await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(404),
+        )
+        .await;
+    let request = DeployRequest::new(
+        FIRST_ID,
+        Operation::Disable,
+        serde_json::to_vec(&as_json(&golden(
+            "rule-exabeam-threshold-1.0.disable.api.json",
+        )))
+        .unwrap(),
+    );
+    let error = stand.platform().deploy(stand.cx(), &request).await;
+    // The listing holds a rule, but not the recorded id: it is gone.
+    let done = error.unwrap();
+    let codes: Vec<&str> = done.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(codes, ["exabeam_rule_missing"]);
+    assert_eq!(done.remote_id, None);
+    assert_eq!(stand.writes().await, [format!("PUT {RULES}/{FIRST_ID}")]);
+}
+
+/// A marked rule to disable or delete that is gone, whose marker a copy
+/// carries (row 3b): the copy is disabled or deleted in its place, and a
+/// disable records its id. The deletion deleted something: it is not gone.
+#[tokio::test]
+async fn a_marked_rule_gone_under_a_disable_or_delete_acts_on_the_marked_copy() {
+    for operation in [Operation::Disable, Operation::Delete] {
+        let stand = Stand::start().await;
+        stand.listing(serde_json::json!([held(ADOPTED_ID)])).await;
+        let (verb, answer) = if operation == Operation::Delete {
+            ("DELETE", ResponseTemplate::new(204))
+        } else {
+            (
+                "PUT",
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": ADOPTED_ID})),
+            )
+        };
+        stand
+            .on(
+                verb,
+                &format!("{RULES}/{FIRST_ID}"),
+                ResponseTemplate::new(404),
+            )
+            .await;
+        stand
+            .on(verb, &format!("{RULES}/{ADOPTED_ID}"), answer)
+            .await;
+        let body = if operation == Operation::Delete {
+            Vec::new()
+        } else {
+            serde_json::to_vec(&as_json(&golden(
+                "rule-exabeam-threshold-1.0.disable.api.json",
+            )))
+            .unwrap()
+        };
+        let request = DeployRequest::new(FIRST_ID, operation, body).marked(RULE_UUID, Vec::new());
+        let done = stand.platform().deploy(stand.cx(), &request).await.unwrap();
+        let (event, kept) = if operation == Operation::Delete {
+            ("exabeam_rule_deleted", None)
+        } else {
+            ("exabeam_rule_disabled", Some(ADOPTED_ID))
+        };
+        // The recorded rule's own answer comes first (the seam keeps it): a
+        // delete's `rule_gone`, a disable's none.
+        let mut expected = vec!["exabeam_rule_adopted", event];
+        if operation == Operation::Delete {
+            expected.insert(0, "rule_gone");
+        }
+        assert_eq!(event_names(&done), expected, "{operation:?}");
+        assert_eq!(done.remote_id.as_deref(), kept, "{operation:?}");
+        assert!(done.warnings.is_empty(), "{operation:?}");
+        assert_eq!(
+            stand.writes().await,
+            [
+                format!("{verb} {RULES}/{FIRST_ID}"),
+                format!("{verb} {RULES}/{ADOPTED_ID}")
+            ],
+            "{operation:?}"
+        );
+    }
+}
+
+/// A marked rule gone under a disable or a delete, and no copy carries its
+/// marker: the disable is `external_id_missing`, the delete is done and
+/// deleted nothing.
+#[tokio::test]
+async fn a_marked_rule_gone_with_no_copy_is_missing_to_disable_and_gone_to_delete() {
+    for operation in [Operation::Disable, Operation::Delete] {
+        let verb = if operation == Operation::Delete {
+            "DELETE"
+        } else {
+            "PUT"
+        };
+        let stand = Stand::start().await;
+        stand.listing(serde_json::json!([plain("a", "x")])).await;
+        stand
+            .on(
+                verb,
+                &format!("{RULES}/{FIRST_ID}"),
+                ResponseTemplate::new(404),
+            )
+            .await;
+        let request = DeployRequest::new(
+            FIRST_ID,
+            operation,
+            serde_json::to_vec(&as_json(&golden(
+                "rule-exabeam-threshold-1.0.disable.api.json",
+            )))
+            .unwrap(),
+        )
+        .marked(RULE_UUID, Vec::new());
+        let result = stand.platform().deploy(stand.cx(), &request).await;
+        if operation == Operation::Delete {
+            assert!(result.unwrap().gone());
+        } else {
+            assert_eq!(result.unwrap_err().failure.code, "external_id_missing");
+        }
+        assert_eq!(stand.writes().await, [format!("{verb} {RULES}/{FIRST_ID}")]);
+    }
+}
+
+/// Two adopting deploys of one rule on one platform: the second finds the
+/// rule the first created in the run's listing, and creates no second copy.
+/// `begin`, a new run, forgets the listing: the next lookup lists again.
+#[tokio::test]
+async fn a_rule_created_by_an_adoption_is_found_by_the_next_and_begin_lists_again() {
+    let stand = Stand::start().await;
+    stand.listing(serde_json::json!([plain("a", "x")])).await;
+    stand.on("POST", RULES, created()).await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": FIRST_ID})),
+        )
+        .await;
+    let platform = stand.platform();
+    let first = platform
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(first.remote_id.as_deref(), Some(FIRST_ID));
+    let second = platform
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(second.remote_id.as_deref(), Some(FIRST_ID));
+    assert_eq!(event_names(&second)[0], "exabeam_rule_adopted");
+    assert_eq!(
+        stand
+            .writes()
+            .await
+            .iter()
+            .filter(|route| route.starts_with("POST "))
+            .count(),
+        1
+    );
+    let unfiltered = |requests: Vec<Request>| {
+        requests
+            .iter()
+            .filter(|request| request.method.as_str() == "GET" && request.url.query().is_none())
+            .count()
+    };
+    assert_eq!(unfiltered(stand.requests().await), 1);
+    platform.begin(stand.cx()).await.unwrap();
+    // The tenant now lists no copy: the lookup reads it again and creates.
+    platform
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(unfiltered(stand.requests().await), 2);
+}
+
+/// The creates a stand-in received.
+async fn posts(stand: &Stand) -> usize {
+    stand
+        .writes()
+        .await
+        .iter()
+        .filter(|route| route.starts_with("POST "))
+        .count()
+}
+
+/// A rule this run created and then deleted by its id is taken out of the
+/// run's listing: a later adopting create makes a new rule rather than adopt
+/// the deleted one.
+#[tokio::test]
+async fn a_rule_deleted_by_its_id_is_not_adopted_later_in_the_run() {
+    let stand = Stand::start().await;
+    stand.listing(serde_json::json!([plain("a", "x")])).await;
+    stand.on("POST", RULES, created()).await;
+    stand
+        .on(
+            "DELETE",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(204),
+        )
+        .await;
+    let platform = stand.platform();
+    let first = platform
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(first.remote_id.as_deref(), Some(FIRST_ID));
+    let delete =
+        DeployRequest::new(FIRST_ID, Operation::Delete, Vec::new()).marked(RULE_UUID, Vec::new());
+    platform.deploy(stand.cx(), &delete).await.unwrap();
+    let third = platform
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(event_names(&third), ["exabeam_rule_created"]);
+    assert_eq!(posts(&stand).await, 2);
+}
+
+/// A rule this run created, then found gone by an update, is taken out of
+/// the run's listing: the update creates the rule again, and a later lookup
+/// of its marker finds that one alone, not the gone one beside it (which
+/// would read as two copies).
+#[tokio::test]
+async fn a_rule_found_gone_is_not_adopted_by_a_later_lookup() {
+    const NEXT_ID: &str = "7a1e2b3c-0000-4000-8000-000000000002";
+    let stand = Stand::start().await;
+    stand.listing(serde_json::json!([plain("a", "x")])).await;
+    for (at, id) in [FIRST_ID, NEXT_ID].into_iter().enumerate() {
+        Mock::given(method("POST"))
+            .and(path(RULES))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"id": id, "name": NAME})),
+            )
+            .up_to_n_times(1)
+            .with_priority(u8::try_from(at + 1).unwrap())
+            .mount(&stand.server)
+            .await;
+    }
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(404),
+        )
+        .await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{NEXT_ID}"),
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": NEXT_ID})),
+        )
+        .await;
+    let platform = stand.platform();
+    platform
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    let body = serde_json::to_vec(&as_json(&golden(
+        "rule-exabeam-threshold-1.0.create.api.json",
+    )))
+    .unwrap();
+    let update =
+        DeployRequest::new(FIRST_ID, Operation::Update, body).marked(RULE_UUID, Vec::new());
+    let updated = platform.deploy(stand.cx(), &update).await.unwrap();
+    assert_eq!(updated.remote_id.as_deref(), Some(NEXT_ID));
+    let third = platform
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(third.remote_id.as_deref(), Some(NEXT_ID));
+    assert_eq!(event_names(&third)[0], "exabeam_rule_adopted");
+    assert_eq!(posts(&stand).await, 2);
 }
