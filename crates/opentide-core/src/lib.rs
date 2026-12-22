@@ -4998,7 +4998,8 @@ pub mod codes {
             => "A field path in an S1QL query that is not an OCSF attribute path but is one edit (two for names of 16 characters or more) from one, in the one segment that fails to resolve (`src_endpiont.ip` for `src_endpoint.ip`): a hint. SentinelOne AI SIEM stores OCSF-normalised events with the OCSF attributes at the event root, and OCSF fixes its names, so a misspelling never matches such an event.";
         // --- Sigma (specification 2.1.0; design: sigma-language, opentide#1561).
 
-        // Severity policy: an error is what pySigma refuses or YAML broken; a warning is
+        // Severity policy: an error is what pySigma refuses, what HarfangLab's tenant refuses
+        // (a modifier outside its list, `count()`: #4196) or YAML broken; a warning is
         // the dialect's closed catalogue saying no, or a form that loads but never does
         // what it seems; a hint is taxonomy or convention advice. The dialect-dependent
         // severities (aggregation, unknown log source, unknown field) are the checks'.
@@ -5023,9 +5024,9 @@ pub mod codes {
         SIGMA_INVALID_CIDR = "sigma_invalid_cidr"
             => "A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block.";
         SIGMA_AGGREGATION = "sigma_aggregation"
-            => "A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect, a warning under HarfangLab's, whose support is not documented.";
+            => "A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect; under HarfangLab's, an error for `count()`, which the tenant refuses, and a warning for the others, whose support is not documented.";
         SIGMA_MODIFIER_UNSUPPORTED = "sigma_modifier_unsupported"
-            => "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers).";
+            => "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers): an error, since the tenant refuses the rule.";
         SIGMA_UNKNOWN_LOGSOURCE = "sigma_unknown_logsource" suggests Replacement
             => "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs `product` and `category`; a hint under the standard taxonomy).";
         SIGMA_UNKNOWN_FIELD = "sigma_unknown_field" suggests Replacement

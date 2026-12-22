@@ -337,5 +337,5 @@ paths = ["crates/testdata/conformance/sigma/invalid/sigma_duplicate_key.standard
 [[sigma]]
 id = "sigma-harfanglab-aggregation"
 check = "pysigma_stricter"
-reason = "A Sigma 1 aggregation (`| count() by x > 5`) is a warning under the harfanglab dialect (sigma_aggregation), which accepts the rule and ignores the aggregation; pySigma 2 refuses the pipe syntax in a condition (SigmaConditionError). Under the standard dialect both refuse it."
-paths = ["crates/testdata/conformance/sigma/invalid/sigma_aggregation.harfanglab.sigma"]
+reason = "A Sigma 1 aggregation other than `count()` (`| max(x) > 5`) is a warning under the harfanglab dialect (sigma_aggregation), whose support HarfangLab does not document; pySigma 2 refuses the pipe syntax in a condition (SigmaConditionError). `count()`, which HarfangLab's tenant refuses, is an error there too (#4196), as is every aggregation under the standard dialect."
+paths = ["crates/testdata/conformance/sigma/invalid/sigma_aggregation.harfanglab.warning.sigma"]

@@ -1,0 +1,1 @@
+1. If you deploy Sigma rules to HarfangLab, run `opentide validate` and rewrite each rule it now fails with `sigma_modifier_unsupported` or `sigma_aggregation`: HarfangLab's tenant refuses those rules, so they were never deployed.

@@ -2098,7 +2098,7 @@ exit: 0
     },
     {
       "code": "sigma_aggregation",
-      "meaning": "A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect, a warning under HarfangLab's, whose support is not documented."
+      "meaning": "A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect; under HarfangLab's, an error for `count()`, which the tenant refuses, and a warning for the others, whose support is not documented."
     },
     {
       "code": "sigma_all_of_them",
@@ -2130,7 +2130,7 @@ exit: 0
     },
     {
       "code": "sigma_modifier_unsupported",
-      "meaning": "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers)."
+      "meaning": "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers): an error, since the tenant refuses the rule."
     },
     {
       "code": "sigma_parse_error",
