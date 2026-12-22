@@ -1946,6 +1946,18 @@ pub trait Auditor: Send + Sync {
         self.audit(cx, request)
     }
 
+    /// The codes that qualify *request*'s finding beside its verdict, information and never
+    /// drift (HarfangLab's `harfanglab_rule_leftover`), from a read of their own that `opentide
+    /// drift` makes after a verdict. None by default; a read that fails gives none.
+    fn notes<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Vec<&'static str>> {
+        let _ = (cx, request);
+        Box::pin(async { Vec::new() })
+    }
+
     /// Whether the auditor reads [`AuditRequest::compiled`], the body the
     /// platform's deploy hands its deployer, beside the dry run's `body`.
     /// `false` unless the dry run's body is not enough to read the rule back

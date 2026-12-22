@@ -1365,7 +1365,7 @@ fn read_rule(
             .iter()
             .map(|difference| difference.masked(identifiers))
             .collect(),
-        info: Vec::new(),
+        info: read_notes(reads.auditor, context, &request, &opened.cancel, reads.host),
         inflight: None,
         held,
         reason: None,
@@ -1559,6 +1559,29 @@ fn read_one(
         Ok(Ok(Ok(result))) => result,
         Ok(Ok(Err(error))) => Err(AuditError::of(&error)),
         Ok(Err(_)) | Err(_) => Err(AuditError::new(AuditFailure::Crashed)),
+    }
+}
+
+/// The notes the auditor reads beside a verdict ([`Auditor::notes`]), on the shared runtime,
+/// Ctrl-C watched: none when the read fails, crashes or is stopped, as they never decide a
+/// state.
+fn read_notes(
+    auditor: &dyn Auditor,
+    context: TenantContext<'_>,
+    request: &AuditRequest,
+    cancel: &CancellationToken,
+    host: Host<'_>,
+) -> Vec<&'static str> {
+    let ran = opentide_connectors::runtime::sync_call(|| {
+        opentide_connectors::runtime::block_on(watched(
+            async { Ok(auditor.notes(context, request).await) },
+            cancel,
+            host.interrupted,
+        ))
+    });
+    match ran {
+        Ok(Ok(Ok(notes))) => notes,
+        _ => Vec::new(),
     }
 }
 

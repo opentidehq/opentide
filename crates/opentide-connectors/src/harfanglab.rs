@@ -183,6 +183,45 @@ pub use opentide_compile::harfanglab::Kind;
 /// The code of a deploy request whose body is not `{"kind": .., "rule": ..}`.
 pub const REQUEST_INVALID: &str = "harfanglab_request_invalid";
 
+/// A Sigma rule of a YARA rule's uuid still live on the tenant: a change of kind left it
+/// (harfanglab-1.0 1.20, #4224). A deploy warning, or an information event for a rule of
+/// another source; a drift note.
+pub const RULE_LEFTOVER: &str = "harfanglab_rule_leftover";
+
+/// What the read of `SigmaRule/{uuid}/` after a YARA write found (harfanglab-1.0 1.20).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leftover {
+    /// A Sigma rule of the tenant's own Sigma source: the warning.
+    Owned,
+    /// A Sigma rule of another source, or of none: not this tenant's to judge, a note.
+    Foreign,
+}
+
+/// The leftover an answer to `GET SigmaRule/{uuid}/` shows, by harfanglab-1.0 1.20's table:
+/// a `200` whose body is a JSON object is a Sigma rule, [`Leftover::Owned`] when its
+/// `source_id` is *sigma_source*; any other answer (a `404`, a page, an error) shows none.
+pub fn leftover(status: u16, body: &[u8], sigma_source: Option<&str>) -> Option<Leftover> {
+    if status != 200 {
+        return None;
+    }
+    let Ok(serde_json::Value::Object(rule)) = serde_json::from_slice(body) else {
+        return None;
+    };
+    let held = rule.get("source_id").and_then(serde_json::Value::as_str);
+    Some(match (held, sigma_source) {
+        (Some(held), Some(own)) if held == own => Leftover::Owned,
+        _ => Leftover::Foreign,
+    })
+}
+
+/// The tenant's Sigma source: `sigma_source_id`, else the deprecated `source_id` that stands
+/// for both kinds (harfanglab-1.0, Tenant setup); `None` when it sets neither.
+fn sigma_source(cx: TenantContext<'_>) -> Option<String> {
+    ["sigma_source_id", "source_id"]
+        .into_iter()
+        .find_map(|key| cx.tenant.strings(key).into_iter().next())
+}
+
 /// The path, after the tenant's URL, of the rule *rule_id* (its UUID) of *kind*: the one address a
 /// create's `PUT`, a delete and a read of it use, so that a caller that reads the rule back (a drift
 /// check) asks for the object a deploy wrote. Pure: nothing is sent.
@@ -656,6 +695,17 @@ impl<'a> Client<'a> {
             .await
     }
 
+    /// The Sigma rule of the uuid *rule_id* left on the tenant, read after a YARA write
+    /// ([`leftover`]). A read that fails shows none: the check never fails a rule.
+    pub async fn leftover_sigma_rule(&self, rule_id: &str) -> Option<Leftover> {
+        let answer = self.read_rule(Kind::Sigma, rule_id).await.ok()?;
+        leftover(
+            answer.status,
+            &answer.body,
+            sigma_source(self.cx).as_deref(),
+        )
+    }
+
     /// Deletes the rule *rule_id* of *kind*: `true` for a 200 or 204 (it was
     /// deleted), `false` for the vendor's own 404 (the tenant does not hold it).
     pub async fn delete_rule(&self, kind: Kind, rule_id: &str) -> Result<bool, ConnectorError> {
@@ -1113,6 +1163,11 @@ impl Deployer for HarfangLab {
     /// `{"kind": "Sigma" | "YARA", "rule": <the compiled rule>}`
     /// (`opentide_compile::harfanglab::request_body`; a delete's names the
     /// kind alone). Nothing is kept in deployment state.
+    ///
+    /// After a YARA write that is not a delete, one read of the Sigma rule of the same uuid
+    /// ([`Client::leftover_sigma_rule`]): a change of kind leaves the Sigma rule live, so the
+    /// tenant's own is the warning [`RULE_LEFTOVER`] and another source's an event of that
+    /// name. It never fails the rule and never deletes (harfanglab-1.0 1.20, #4224).
     fn deploy<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -1131,19 +1186,38 @@ impl Deployer for HarfangLab {
                 (_, Kind::Sigma) => client.put_sigma_rule(&request.rule_id, &rule).await?,
                 (_, Kind::Yara) => client.put_yara_rule(&request.rule_id, &rule).await?,
             }
+            let mut events = Vec::new();
+            if gone {
+                events.push(crate::connector::DeployEvent::new(
+                    crate::connector::RULE_GONE,
+                ));
+            }
+            let mut warnings = Vec::new();
+            if kind == Kind::Yara && request.operation != Operation::Delete {
+                match client.leftover_sigma_rule(&request.rule_id).await {
+                    Some(Leftover::Owned) => warnings.push(crate::connector::DeployWarning::new(
+                        RULE_LEFTOVER,
+                        format!(
+                            "HarfangLab tenant {} still holds the Sigma rule {}, of this YARA \
+                             rule's uuid: a change of kind leaves the old rule live. Delete it on \
+                             the tenant if the YARA file replaces it; opentide never deletes it",
+                            cx.tenant.label.tenant, request.rule_id
+                        ),
+                    )),
+                    Some(Leftover::Foreign) => events.push(
+                        crate::connector::DeployEvent::new(RULE_LEFTOVER)
+                            .with_field("sigma_rule", request.rule_id.clone()),
+                    ),
+                    None => {}
+                }
+            }
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
-                events: if gone {
-                    vec![crate::connector::DeployEvent::new(
-                        crate::connector::RULE_GONE,
-                    )]
-                } else {
-                    Vec::new()
-                },
+                events,
                 remote_id: None,
                 operation: request.operation,
-                warnings: Vec::new(),
+                warnings,
             })
         })
     }
@@ -1251,6 +1325,27 @@ impl crate::connector::Auditor for HarfangLab {
                 status => return Err(AuditError::answered(status)),
             };
             Ok(audit_held(request, held.as_ref()))
+        })
+    }
+
+    /// [`RULE_LEFTOVER`] for a YARA rule whose uuid also names a Sigma rule of the tenant's
+    /// Sigma source, read as deploy reads it ([`Client::leftover_sigma_rule`]); nothing for a
+    /// Sigma rule, a rule being deleted, or any other answer (drift 1.18).
+    fn notes<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::AuditRequest,
+    ) -> BoxFuture<'a, Vec<&'static str>> {
+        Box::pin(async move {
+            match expectation(&request.body) {
+                Some((Kind::Yara, _)) if request.expect == crate::connector::Expect::Present => {
+                    match Client::new(cx).leftover_sigma_rule(&request.rule_id).await {
+                        Some(Leftover::Owned) => vec![RULE_LEFTOVER],
+                        _ => Vec::new(),
+                    }
+                }
+                _ => Vec::new(),
+            }
         })
     }
 }
