@@ -627,7 +627,7 @@ pub(crate) fn is_network(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_REGEX, has_inline_flags, has_lazy_quantifier, regex};
+    use super::{MAX_REGEX, has_inline_flags, has_lazy_quantifier, is_network, regex};
     use crate::check::Sink;
     use crate::model::{Scalar, Type};
     use crate::{Dialect, findings};
@@ -733,5 +733,117 @@ mod tests {
         let unclosed = |len: usize| format!("({}", "a".repeat(len - 1));
         assert_eq!(check(unclosed(MAX_REGEX)), [codes::SIGMA_INVALID_REGEX]);
         assert_eq!(check(unclosed(MAX_REGEX + 1)), Vec::<&str>::new());
+    }
+
+    /// The findings of a whole Sigma file, as `(code, message)`.
+    fn all_of(source: &str) -> Vec<(&'static str, String)> {
+        findings(source, Dialect::Standard)
+            .into_iter()
+            .map(|f| (f.code, f.message))
+            .collect()
+    }
+
+    #[test]
+    fn a_rule_reads_its_detection_section() {
+        let missing = "the rule has no `detection.condition`";
+        let source = "title: t\nlogsource:\n  product: linux\ndetection:\n  s: x\n";
+        assert_eq!(
+            all_of(source),
+            [(codes::SIGMA_MISSING_ATTRIBUTE, missing.to_owned())]
+        );
+        let scalar = "title: t\nlogsource:\n  product: linux\ndetection: x\n";
+        let found = all_of(scalar);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, codes::SIGMA_ATTRIBUTE_TYPE);
+        assert!(
+            found[0]
+                .1
+                .starts_with("`detection` must be a mapping, not "),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_null_search_identifier_has_no_value_and_a_string_is_a_keyword() {
+        let code = codes::SIGMA_ATTRIBUTE_TYPE;
+        assert_eq!(
+            coded(" null", code),
+            one("the search identifier `s` has no value", "s")
+        );
+        assert_eq!(coded(" x", code), []);
+        assert_eq!(coded(" 5", code), []);
+    }
+
+    #[test]
+    fn a_search_list_holding_an_empty_mapping_is_reported_at_it() {
+        let code = codes::SIGMA_ATTRIBUTE_TYPE;
+        assert_eq!(
+            coded(" [{}]", code),
+            one("the search identifier `s` holds an empty mapping", "{}")
+        );
+        assert_eq!(coded(" [{a: b}]", code), []);
+    }
+
+    #[test]
+    fn a_base64_value_with_a_wildcard_is_reported() {
+        let code = codes::SIGMA_MODIFIER_COMBINATION;
+        assert_eq!(
+            coded("\n    a|base64: x*", code),
+            one("a base64 value has no wildcard", "x*")
+        );
+        assert_eq!(coded("\n    a|base64: x", code), []);
+    }
+
+    #[test]
+    fn a_regular_expression_of_a_few_kilobytes_is_still_checked() {
+        let code = codes::SIGMA_INVALID_REGEX;
+        let pattern = format!("({}", "a".repeat(4_000));
+        let found = coded(&format!("\n    a|re: '{pattern}'"), code);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0]
+                .0
+                .starts_with("not a regular expression: missing )"),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_pattern_the_reader_passes_and_regex_refuses_is_refused_in_regex_s_words() {
+        // RE2's reader hands `(?i-i)` on; `regex` refuses a flag set twice in one group.
+        assert_eq!(
+            super::regex_error("(?i-i)a").as_deref(),
+            Some("error: duplicate flag")
+        );
+        assert_eq!(super::regex_error("(?i)a"), None);
+    }
+
+    #[test]
+    fn an_inline_flag_group_is_outside_a_class_and_unescaped() {
+        for (pattern, flags) in [
+            (r"\(?i)", false),
+            ("[(?i)]", false),
+            ("[a](?i)", true),
+            ("(xi)", false),
+            ("(?i)", true),
+        ] {
+            assert_eq!(has_inline_flags(pattern), flags, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn a_network_length_is_digits_up_to_the_family_s_width() {
+        for (text, network) in [
+            ("10.0.0.0/8", true),
+            ("10.0.0.0/32", true),
+            ("10.0.0.0/33", false),
+            ("10.0.0.0/+8", false),
+            ("10.0.0.0/", false),
+            ("fc00::/128", true),
+            ("fc00::/129", false),
+            ("10.0.0.1", true),
+        ] {
+            assert_eq!(is_network(text), network, "{text}");
+        }
     }
 }
