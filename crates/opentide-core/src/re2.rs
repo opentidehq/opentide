@@ -812,8 +812,8 @@ fn bad_flag(chars: &[char], from: usize, to: usize) -> Option<char> {
 )]
 fn digits(chars: &[char], from: usize) -> (usize, Option<u32>) {
     let mut at = from;
+    // Saturating: a value past `u32::MAX` stays at it, every digit after too.
     let mut value: u32 = 0;
-    let mut over = false;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             from <= at <= chars@.len(),
@@ -821,19 +821,11 @@ fn digits(chars: &[char], from: usize) -> (usize, Option<u32>) {
     ))]
     while at < chars.len() && chars[at].is_ascii_digit() {
         let d = chars[at] as u32 - '0' as u32;
-        if !over {
-            if value > 429_496_729 || (value == 429_496_729 && d > 5) {
-                over = true;
-            } else {
-                value = value * 10 + d;
-            }
-        }
+        value = value.saturating_mul(10).saturating_add(d);
         at += 1;
     }
     if at == from {
         (at, None)
-    } else if over {
-        (at, Some(u32::MAX))
     } else {
         (at, Some(value))
     }
@@ -2308,6 +2300,11 @@ mod tests {
             nested.push_str(&")".repeat(1000));
             assert!(checked(&nested, d).is_ok());
             assert_eq!(checked(&"(".repeat(1001), d), Err(Refusal::TooDeep));
+            // A group with flags (`(?i:`) is a group too; flags alone (`(?i)`) are not.
+            assert_eq!(checked(&"(?:".repeat(1001), d), Err(Refusal::TooDeep));
+            assert_eq!(checked(&"(?i:".repeat(1001), d), Err(Refusal::TooDeep));
+            let flags = "(?i)".repeat(1001);
+            assert_eq!(checked(&flags, d).as_deref(), Ok(flags.as_str()));
         }
     }
 
@@ -2322,6 +2319,8 @@ mod tests {
         assert_eq!(checked("a**", d), Err(Refusal::BadRepetition('*')));
         assert_eq!(checked("[a]**", d), Err(Refusal::BadRepetition('*')));
         assert_eq!(checked("[a]b*", d).as_deref(), Ok("[a]b*"));
+        // After a `]` the reader is out of the class: a count is a count again.
+        assert_eq!(checked("[a]{2}{3}", d), Err(Refusal::BadRepetition('{')));
     }
 
     /// The strict reader's flags: `i`, `m`, `s` and `U` on and off, set aside until the next
@@ -2336,6 +2335,18 @@ mod tests {
         assert_eq!(strict("(?!a)"), Err(Fault::LookAround(2, 4)));
         assert_eq!(strict("(?<=a)b"), Err(Fault::LookAround(2, 4)));
         assert_eq!(strict("(?<!a)b"), Err(Fault::LookAround(2, 4)));
+    }
+
+    /// `\p` names a property, `\P` and `^` negate it (twice is not negated), braced or not.
+    #[test]
+    fn strict_properties_and_their_negations() {
+        assert_eq!(strict(r"\p{L}").as_deref(), Ok(r"\p{L}"));
+        assert_eq!(strict(r"\P{L}").as_deref(), Ok(r"\P{L}"));
+        assert_eq!(strict(r"\pL").as_deref(), Ok(r"\p{L}"));
+        assert_eq!(strict(r"\PL").as_deref(), Ok(r"\P{L}"));
+        assert_eq!(strict(r"\p{^L}").as_deref(), Ok(r"\P{L}"));
+        assert_eq!(strict(r"\P{^L}").as_deref(), Ok(r"\p{L}"));
+        assert_eq!(strict(r"\p{^Greek}").as_deref(), Ok(r"\P{Greek}"));
     }
 
     /// `nested_counts` reports products only: a lone count over the bound and a descending
