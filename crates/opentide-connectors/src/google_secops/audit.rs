@@ -58,6 +58,8 @@ pub const DRIFT: Profile = Profile {
     seconds: no_seconds,
     sets: &[],
     trim_end: false,
+    final_newlines: &[],
+    kept: &[],
     secrets: &[],
 };
 

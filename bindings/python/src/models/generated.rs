@@ -1320,8 +1320,9 @@ py_model! {
     schema_alias = ;
     rule = ;
     fields {
-        category: String = "Sigma logsource category (`process_creation`).",
+        category: Option<String> = "Sigma logsource category (`process_creation`). Required unless `service` is set.",
         product: String = "Sigma logsource product (`windows`).",
+        service: Option<String> = "Sigma logsource service: a Windows event log channel (`security`, `system`). Not empty.",
     }
 }
 
@@ -1344,7 +1345,7 @@ py_model! {
     schema_alias = ;
     rule = ;
     fields {
-        logsource: schema::objects::platform::harfanglab::HarfangLabSigmaLogSource = "Sigma logsource: `category` and `product`.",
+        logsource: schema::objects::platform::harfanglab::HarfangLabSigmaLogSource = "Sigma logsource: `product`, and `category`, `service`, or both.",
         selections: Vec<schema::objects::platform::harfanglab::HarfangLabSigmaSelection> = "Named selections.",
         condition: String = "Sigma condition expression (`selection`, `selection1 and selection2`).",
         false_positives: Option<Vec<String>> = "Sigma false-positive notes.",

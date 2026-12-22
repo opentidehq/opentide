@@ -1445,6 +1445,18 @@ exit: 0
       "meaning": "A HarfangLab block sets both sigma and yara; a block is one kind."
     },
     {
+      "code": "harfanglab_sigma_empty",
+      "meaning": "A HarfangLab Sigma block's logsource.service is the empty string, which names no event log."
+    },
+    {
+      "code": "harfanglab_sigma_name",
+      "meaning": "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores."
+    },
+    {
+      "code": "harfanglab_write_unconfirmed",
+      "meaning": "`opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files."
+    },
+    {
       "code": "harfanglab_yara_context",
       "meaning": "A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses."
     },
@@ -1471,6 +1483,10 @@ exit: 0
     {
       "code": "harfanglab_yara_section_header",
       "meaning": "A decomposed HarfangLab YARA fragment contains a strings:, condition: or rule header, which deploy writes itself."
+    },
+    {
+      "code": "harfanglab_yara_unreadable",
+      "meaning": "`opentide doctor --live` found that a HarfangLab tenant's API token may not read YARA files."
     },
     {
       "code": "internal",
@@ -2154,7 +2170,7 @@ exit: 0
     },
     {
       "code": "sigma_modifier_combination",
-      "meaning": "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, or two value-type modifiers that conflict."
+      "meaning": "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`)."
     },
     {
       "code": "sigma_modifier_unsupported",
@@ -2897,13 +2913,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "721 diagnostic codes",
+  "message": "725 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 721
+    "codes": 725
   }
 }
 

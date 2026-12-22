@@ -7540,7 +7540,7 @@ class HarfangLabSigma:
     @property
     def logsource(self, /) -> HarfangLabSigmaLogSource:
         """
-        Sigma logsource: `category` and `product`.
+        Sigma logsource: `product`, and `category`, `service`, or both.
         """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> HarfangLabSigma:
         """
@@ -7596,9 +7596,9 @@ class HarfangLabSigmaLogSource:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def category(self, /) -> str:
+    def category(self, /) -> str | None:
         """
-        Sigma logsource category (`process_creation`).
+        Sigma logsource category (`process_creation`). Required unless `service` is set.
         """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> HarfangLabSigmaLogSource:
         """
@@ -7637,6 +7637,11 @@ class HarfangLabSigmaLogSource:
     def product(self, /) -> str:
         """
         Sigma logsource product (`windows`).
+        """
+    @property
+    def service(self, /) -> str | None:
+        """
+        Sigma logsource service: a Windows event log channel (`security`, `system`). Not empty.
         """
 
 @final
