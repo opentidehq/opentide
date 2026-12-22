@@ -103,6 +103,9 @@ opentide-schema.workspace = true
 # wiremock (tests/harness.rs).
 opentide-cassette.workspace = true
 wiremock.workspace = true
+# A stand-in tenant's port stays held after its listener closes, so later
+# connections are refused and never answered by another test (tests/held_port).
+socket2.workspace = true
 # Exabeam's pacer is tested on a paused clock (`tokio::time::pause`).
 tokio = { workspace = true, features = ["net", "io-util", "test-util"] }
 tokio-rustls.workspace = true
