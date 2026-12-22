@@ -1397,6 +1397,22 @@ pub fn nonempty_range(
         after(end_line as nat, end_column as nat, line as nat, column as nat) && column < usize::MAX
             ==> after(r.0 as nat, r.1 as nat, line as nat, column as nat),
         end_column != 1 || end_line <= line ==> r == (end_line, end_column),
+        // After the last character of the line before, or past the start on the start's line.
+        end_column == 1 && end_line > line && end_line >= 2 && last_length is Some ==> r.0
+            == end_line - 1 && r.1 == past_column(
+            if end_line - 1 == line && column > last_length->Some_0 {
+                column
+            } else {
+                last_length->Some_0
+            },
+        ),
+        // No line before, or not in the text: one character on the start's line, else the end.
+        end_column == 1 && end_line > line && (end_line == 1 || last_length is None) ==> r == if end_line
+            - 1 == line {
+            (line, past_column(column))
+        } else {
+            (end_line, end_column)
+        },
 )]
 pub fn end_on_last_line(
     line: usize,
@@ -1414,7 +1430,7 @@ pub fn end_on_last_line(
             if last == line {
                 let at = length.saturating_add(1);
                 let past = column.saturating_add(1);
-                (last, if at > past { at } else { past })
+                (last, std::cmp::max(at, past))
             } else {
                 (last, length.saturating_add(1))
             }
@@ -1504,6 +1520,32 @@ fn utf16_whole(line: &str) -> usize {
         ),
         end_line is Some && end_line->Some_0 > lines.len() ==> r.2 == lines.len() - 1 && r.3
             == opentide_spec::utf16_len(lines@[lines.len() - 1]@),
+        ({
+            // The start's line, and the end's: never before it.
+            let from = if line > lines.len() {
+                lines.len()
+            } else {
+                line
+            };
+            let to = if end_line is Some && end_line->Some_0 > from {
+                end_line->Some_0
+            } else {
+                from
+            };
+            let at = match end_column {
+                Some(c) => column16(lines@[to - 1]@, zero_based(c)),
+                None => if column is Some && to == from {
+                    r.1 as nat
+                } else {
+                    opentide_spec::utf16_len(lines@[to - 1]@)
+                },
+            };
+            to <= lines.len() ==> r.2 == to - 1 && r.3 == if to == from && at < r.1 {
+                r.1 as nat
+            } else {
+                at
+            }
+        }),
 )]
 pub fn clamp_finding_range(
     lines: &[&str],
@@ -1527,13 +1569,7 @@ pub fn clamp_finding_range(
         column_in(start_text, m)
     };
     let named_end = match end_line {
-        Some(e) => {
-            if e > line {
-                e
-            } else {
-                line
-            }
-        }
+        Some(e) => std::cmp::max(e, line),
         None => line,
     };
     let end_past = named_end > last;
@@ -1553,8 +1589,8 @@ pub fn clamp_finding_range(
             }
         }
     };
-    let end = if end_line_at == line && end < start {
-        start
+    let end = if end_line_at == line {
+        std::cmp::max(end, start)
     } else {
         end
     };
@@ -3226,6 +3262,15 @@ pub proof fn lemma_round_trip(t: Seq<char>, k: int)
 /// Whether position `(line, column)` comes after `(start_line, start_column)`.
 pub open spec fn after(line: nat, column: nat, start_line: nat, start_column: nat) -> bool {
     line > start_line || (line == start_line && column > start_column)
+}
+
+/// The 1-based column just after `length` chars, or the largest.
+pub open spec fn past_column(length: usize) -> usize {
+    if length < usize::MAX {
+        (length + 1) as usize
+    } else {
+        length
+    }
 }
 
 /// The UTF-16 column of the code-point column `column` of `line` as a spec:

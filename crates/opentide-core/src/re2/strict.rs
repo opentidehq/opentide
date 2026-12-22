@@ -645,7 +645,12 @@ fn shaped(chars: &[char], from: usize, to: usize) -> bool {
     ensures
         r ==> from < to && all_names(chars@.subrange(from as int, to as int)),
 )]
-fn known_property<S: Scripts>(chars: &[char], from: usize, to: usize, scripts: &mut S) -> bool {
+pub(super) fn known_property<S: Scripts>(
+    chars: &[char],
+    from: usize,
+    to: usize,
+    scripts: &mut S,
+) -> bool {
     if to - from == 3 && chars[from] == 'A' && chars[from + 1] == 'n' && chars[from + 2] == 'y' {
         proof! {
             assert forall|k: int| 0 <= k < 3 implies name_char(

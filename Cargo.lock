@@ -4204,6 +4204,7 @@ dependencies = [
  "opentide-highlight",
  "opentide-parse",
  "regex",
+ "regex-syntax",
  "rowan",
  "serde",
  "toml",

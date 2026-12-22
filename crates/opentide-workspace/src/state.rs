@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use crate::fs::{EntryKind, FileSystem};
 
+pub mod inflight;
 pub mod lock;
 pub mod migrate;
 pub mod shard;
@@ -150,17 +151,29 @@ pub(crate) mod test_platform {
 
 /// Each rule's bindings, by its canonical UUID, from
 /// `<workspace>/.opentide/states/deployment/*.json`. The folder is listed
-/// once; a shard that cannot be used is skipped.
+/// once; a shard that cannot be used is skipped ([`bindings_whole`] names
+/// it).
 pub fn bindings(fs: &dyn FileSystem, workspace: &Path) -> HashMap<String, Vec<Binding>> {
+    bindings_whole(fs, workspace).0
+}
+
+/// [`bindings`], and the file names of the shards that could not be used
+/// (unreadable, not UTF-8, or not a shard), in name order: when there are
+/// any, the bindings are not known to be whole.
+pub fn bindings_whole(
+    fs: &dyn FileSystem,
+    workspace: &Path,
+) -> (HashMap<String, Vec<Binding>>, Vec<String>) {
     let folder = workspace
         .join(".opentide")
         .join("states")
         .join("deployment");
     let Ok(mut entries) = fs.read_dir(&folder) else {
-        return HashMap::new();
+        return (HashMap::new(), Vec::new());
     };
     entries.sort_by(|a, b| a.file_name.cmp(&b.file_name));
     let mut out = HashMap::new();
+    let mut unusable = Vec::new();
     for entry in entries {
         let Some(stem) = entry.name.strip_suffix(".json") else {
             continue;
@@ -168,17 +181,19 @@ pub fn bindings(fs: &dyn FileSystem, workspace: &Path) -> HashMap<String, Vec<Bi
         if entry.kind != EntryKind::File || !is_canonical_uuid(stem) {
             continue;
         }
-        let Ok(bytes) = fs.read(&folder.join(&entry.file_name)) else {
-            continue;
-        };
-        let Ok(text) = std::str::from_utf8(&bytes) else {
-            continue;
-        };
-        if let Some(found) = parse(stem, text) {
-            out.insert(stem.to_owned(), found);
+        let found = fs
+            .read(&folder.join(&entry.file_name))
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .and_then(|text| parse(stem, &text));
+        match found {
+            Some(found) => {
+                out.insert(stem.to_owned(), found);
+            }
+            None => unusable.push(entry.name.clone()),
         }
     }
-    out
+    (out, unusable)
 }
 
 #[cfg(test)]
@@ -255,6 +270,15 @@ mod tests {
             .collect();
         assert_eq!(tenants, [("prod", "17"), ("dev", "4")]);
         assert!(bindings(&fs, Path::new("/nowhere")).is_empty());
+        // The shard of a rule that could not be used is named; a file that is
+        // not a rule's shard is not.
+        let (whole, unusable) = bindings_whole(&fs, Path::new("/ws"));
+        assert_eq!(whole, found);
+        assert_eq!(unusable, [format!("{other}.json")]);
+        assert_eq!(
+            bindings_whole(&fs, Path::new("/nowhere")),
+            (HashMap::new(), Vec::new())
+        );
     }
 
     #[test]
