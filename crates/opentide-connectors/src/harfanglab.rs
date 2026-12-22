@@ -16,7 +16,8 @@
 //! bytes. HarfangLab keeps no deployment state: a rule is known by its UUID.
 //!
 //! [`unchanged`] says whether the rule a tenant holds (a `GET` at [`rule_path`]) is the one a deploy
-//! would write: the function a drift check calls. The deploy itself reads nothing.
+//! would write: the function a drift check calls. The deploy reads one thing: after a YARA
+//! write, the Sigma rule of the same uuid, once and never retried ([`leftover`], #4224).
 //!
 //! The drift read-back is [`HarfangLab`]'s `Auditor`: one `GET` at [`rule_path`], whose verdict is
 //! [`unchanged`] and whose explanation is the kind's [`drift`] profile. [`expectation`] is the one conversion, from
@@ -187,6 +188,53 @@ pub use opentide_compile::harfanglab::Kind;
 /// The code of a deploy request whose body is not `{"kind": .., "rule": ..}`.
 pub const REQUEST_INVALID: &str = "harfanglab_request_invalid";
 
+/// A Sigma rule of a YARA rule's uuid still live on the tenant: a change of kind left it
+/// (harfanglab-1.0 1.20, #4224). A deploy warning, or an information event for a rule of
+/// another source; a drift note.
+pub const RULE_LEFTOVER: &str = "harfanglab_rule_leftover";
+
+/// What the read of `SigmaRule/{uuid}/` after a YARA write found (harfanglab-1.0 1.20).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leftover {
+    /// A Sigma rule of the tenant's own Sigma source: the warning.
+    Owned,
+    /// A Sigma rule of another source, or of none: not this tenant's to judge, a note.
+    Foreign,
+}
+
+/// The leftover an answer to `GET SigmaRule/{uuid}/` shows, by harfanglab-1.0 1.20's table:
+/// a `200` whose body is a JSON object is a Sigma rule, [`Leftover::Owned`] when its
+/// `source_id` is *sigma_source*; any other answer (a `404`, a page, an error) shows none.
+pub fn leftover(status: u16, body: &[u8], sigma_source: Option<&str>) -> Option<Leftover> {
+    if status != 200 {
+        return None;
+    }
+    let Ok(serde_json::Value::Object(rule)) = serde_json::from_slice(body) else {
+        return None;
+    };
+    let held = rule.get("source_id").and_then(serde_json::Value::as_str);
+    Some(match (held, sigma_source) {
+        (Some(held), Some(own)) if held == own => Leftover::Owned,
+        _ => Leftover::Foreign,
+    })
+}
+
+/// The tenant's Sigma source: `sigma_source_id`, else the deprecated `source_id` that stands
+/// for both kinds (harfanglab-1.0, Tenant setup), a blank value unset; `None` when it sets
+/// neither.
+fn sigma_source(cx: TenantContext<'_>) -> Option<String> {
+    // A blank key is unset (#4258): `source_id` then stands for the Sigma source.
+    ["sigma_source_id", "source_id"]
+        .into_iter()
+        .find_map(|key| {
+            cx.tenant
+                .strings(key)
+                .into_iter()
+                .next()
+                .filter(|value| !value.trim().is_empty())
+        })
+}
+
 /// The path, after the tenant's URL, of the rule *rule_id* (its UUID) of *kind*: the one address a
 /// create's `PUT`, a delete and a read of it use, so that a caller that reads the rule back (a drift
 /// check) asks for the object a deploy wrote. Pure: nothing is sent.
@@ -280,8 +328,32 @@ pub const fn profile(kind: Kind) -> &'static [Compared] {
 /// newlines. Any other value, and a member answered in another form (`"true"` for `true`), is a
 /// difference; a member outside the profile (the tenant's own, `id`, `overwrite`, a YARA file's
 /// `enabled`) never is. Proved for every profile ([`compare`]).
+///
+/// A Sigma rule sent `hl_status: testing` that the tenant holds `stable` is unchanged on that
+/// member: HarfangLab promotes a testing rule by itself ([`promoted`], #4215).
 pub fn unchanged(kind: Kind, held: &Json, expected: &Json) -> bool {
-    compare::unchanged(profile(kind), held, expected)
+    compare::unchanged(profile(kind), held, &promoted(kind, held, expected))
+}
+
+/// *expected* as HarfangLab would hold it after promoting it: a Sigma rule sent
+/// `hl_status: testing` that the tenant holds `stable` expects `stable`, which HarfangLab sets
+/// by itself (harfanglab-1.0 1.14, "`hl_status` promoted by HarfangLab", #4215). Every other
+/// `hl_status`, `stable` sent and `testing` held included, and every YARA file, is left as sent.
+/// Vendor behaviour, so outside the proved [`compare::unchanged`] (`.agents/skills/verus/SKILL.md`
+/// rule 5). Pure.
+pub fn promoted(kind: Kind, held: &Json, expected: &Json) -> Json {
+    fn status(rule: &Json) -> Option<&str> {
+        rule.get("hl_status").and_then(Json::as_str)
+    }
+    let mut expected = expected.clone();
+    if kind == Kind::Sigma
+        && status(&expected) == Some("testing")
+        && status(held) == Some("stable")
+        && let Some(status) = expected.get_mut("hl_status")
+    {
+        *status = Json::from("stable");
+    }
+    expected
 }
 
 /// The keys of a profile, as [`crate::drift::Profile::owned`] lists them.
@@ -732,6 +804,26 @@ impl<'a> Client<'a> {
         let url = self.rule_url(kind, rule_id)?;
         self.send(self.request(crate::transport::Method::GET, &url)?)
             .await
+    }
+
+    /// The Sigma rule of the uuid *rule_id* left on the tenant, read once after a YARA write
+    /// ([`leftover`]), never sent again whatever the tenant answers: a 429, a 5xx or a dropped
+    /// connection is the check skipped (harfanglab-1.0 1.20). A read that fails shows none:
+    /// the check never fails a rule.
+    pub async fn leftover_sigma_rule(&self, rule_id: &str) -> Option<Leftover> {
+        let url = self.rule_url(Kind::Sigma, rule_id).ok()?;
+        let request = self
+            .request(crate::transport::Method::GET, &url)
+            .ok()?
+            .build()
+            .ok()?;
+        let once = self.cx.http.with_retry(crate::retry::RetryPolicy::none());
+        let answer = Answer::fetch(&once, request, self.cx.cancel).await.ok()?;
+        leftover(
+            answer.status,
+            &answer.body,
+            sigma_source(self.cx).as_deref(),
+        )
     }
 
     /// Deletes the rule *rule_id* of *kind*: `true` for a 200 or 204 (it was
@@ -1191,6 +1283,11 @@ impl Deployer for HarfangLab {
     /// `{"kind": "Sigma" | "YARA", "rule": <the compiled rule>}`
     /// (`opentide_compile::harfanglab::request_body`; a delete's names the
     /// kind alone). Nothing is kept in deployment state.
+    ///
+    /// After a YARA write that is not a delete, one read of the Sigma rule of the same uuid
+    /// ([`Client::leftover_sigma_rule`]): a change of kind leaves the Sigma rule live, so the
+    /// tenant's own is the warning [`RULE_LEFTOVER`] and another source's an event of that
+    /// name. It never fails the rule and never deletes (harfanglab-1.0 1.20, #4224).
     fn deploy<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -1209,19 +1306,38 @@ impl Deployer for HarfangLab {
                 (_, Kind::Sigma) => client.put_sigma_rule(&request.rule_id, &rule).await?,
                 (_, Kind::Yara) => client.put_yara_rule(&request.rule_id, &rule).await?,
             }
+            let mut events = Vec::new();
+            if gone {
+                events.push(crate::connector::DeployEvent::new(
+                    crate::connector::RULE_GONE,
+                ));
+            }
+            let mut warnings = Vec::new();
+            if kind == Kind::Yara && request.operation != Operation::Delete {
+                match client.leftover_sigma_rule(&request.rule_id).await {
+                    Some(Leftover::Owned) => warnings.push(crate::connector::DeployWarning::new(
+                        RULE_LEFTOVER,
+                        format!(
+                            "HarfangLab tenant {} still holds the Sigma rule {}, of this YARA \
+                             rule's uuid: a change of kind leaves the old rule live. Delete it on \
+                             the tenant if the YARA file replaces it; opentide never deletes it",
+                            cx.tenant.label.tenant, request.rule_id
+                        ),
+                    )),
+                    Some(Leftover::Foreign) => events.push(
+                        crate::connector::DeployEvent::new(RULE_LEFTOVER)
+                            .with_field("sigma_rule", request.rule_id.clone()),
+                    ),
+                    None => {}
+                }
+            }
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
-                events: if gone {
-                    vec![crate::connector::DeployEvent::new(
-                        crate::connector::RULE_GONE,
-                    )]
-                } else {
-                    Vec::new()
-                },
+                events,
                 remote_id: None,
                 operation: request.operation,
-                warnings: Vec::new(),
+                warnings,
             })
         })
     }
@@ -1331,6 +1447,27 @@ impl crate::connector::Auditor for HarfangLab {
             Ok(audit_held(request, held.as_ref()))
         })
     }
+
+    /// [`RULE_LEFTOVER`] for a YARA rule whose uuid also names a Sigma rule of the tenant's
+    /// Sigma source, read as deploy reads it ([`Client::leftover_sigma_rule`]); nothing for a
+    /// Sigma rule, a rule being deleted, or any other answer (drift 1.18).
+    fn notes<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::AuditRequest,
+    ) -> BoxFuture<'a, Vec<&'static str>> {
+        Box::pin(async move {
+            match expectation(&request.body) {
+                Some((Kind::Yara, _)) if request.expect == crate::connector::Expect::Present => {
+                    match Client::new(cx).leftover_sigma_rule(&request.rule_id).await {
+                        Some(Leftover::Owned) => vec![RULE_LEFTOVER],
+                        _ => Vec::new(),
+                    }
+                }
+                _ => Vec::new(),
+            }
+        })
+    }
 }
 
 /// The verdict on the rule the tenant holds (`held`, `None` when it has none): [`unchanged`]
@@ -1340,8 +1477,10 @@ pub fn audit_held(
     held: Option<&Json>,
 ) -> crate::connector::Audit {
     let expected = |held: &Json| {
-        expectation(&request.body)
-            .map(|(kind, rule)| (kind, crate::drift::resolve_placeholders(&rule, held)))
+        expectation(&request.body).map(|(kind, rule)| {
+            let rule = crate::drift::resolve_placeholders(&rule, held);
+            (kind, promoted(kind, held, &rule))
+        })
     };
     crate::connector::Audit::of(
         request.expect,
@@ -1619,6 +1758,46 @@ mod tests {
             None => sent.shift_remove(key),
         };
         Json::Object(sent)
+    }
+
+    /// HarfangLab promotes a testing Sigma rule to stable by itself (#4215): that alone is no
+    /// difference. Every other `hl_status` held against the one sent is, the reverse included,
+    /// and a YARA file is compared exactly.
+    #[test]
+    fn only_a_sigma_rules_own_promotion_to_stable_is_in_sync() {
+        let status = |s: &str| Some(Json::from(s));
+        let verdict = |kind: Kind, sent: &str, held: &str| {
+            unchanged(
+                kind,
+                &held_with("hl_status", status(held)),
+                &sent_with("hl_status", status(sent)),
+            )
+        };
+        assert!(verdict(Kind::Sigma, "testing", "stable"));
+        assert!(verdict(Kind::Sigma, "testing", "testing"));
+        assert!(verdict(Kind::Sigma, "stable", "stable"));
+        assert!(!verdict(Kind::Sigma, "stable", "testing"));
+        assert!(!verdict(Kind::Sigma, "experimental", "stable"));
+        assert!(!verdict(Kind::Sigma, "testing", "experimental"));
+        assert!(!verdict(Kind::Yara, "testing", "stable"));
+        // A held member in another form is not a promotion.
+        assert!(!unchanged(
+            Kind::Sigma,
+            &held_with("hl_status", status("Stable")),
+            &sent_with("hl_status", status("testing")),
+        ));
+        // `promoted` changes nothing else, and leaves a body with no `hl_status` as it is.
+        let held = held_with("hl_status", status("stable"));
+        assert_eq!(
+            promoted(
+                Kind::Sigma,
+                &held,
+                &sent_with("hl_status", status("testing"))
+            ),
+            sent_with("hl_status", status("stable"))
+        );
+        let none = sent_with("hl_status", None);
+        assert_eq!(promoted(Kind::Sigma, &held, &none), none);
     }
 
     fn held_with(key: &str, value: Option<Json>) -> Json {

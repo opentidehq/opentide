@@ -283,7 +283,7 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         "        os: Linux\n        arch: x86\n",
     );
     let no_condition = SIGMA.replace("      condition: s\n", "");
-    let bad_value = SIGMA.replace("value: x.exe", "value: [1, 2]");
+    let bad_value = SIGMA.replace("value: x.exe", "value: [true]");
     for (block, field, reason) in [
         (
             format!("{SIGMA}    surprise: 1\n"),
@@ -444,4 +444,29 @@ fn three_rules_of_one_yara_name_each_name_the_others() {
             "{reason}"
         );
     }
+}
+
+/// A Sigma rule `name` over 100 characters has no body: it fails at `name` with
+/// `harfanglab_sigma_name` (harfanglab-1.0 1.14, RFC 0043 §9). 100 characters, counted as
+/// characters and not bytes, compile; a YARA file's name is not this check's.
+#[test]
+fn a_sigma_name_the_tenant_refuses_fails_at_name() {
+    let named = |name: &str, block: &str| {
+        compiled(&rule("STAGING", "", block).replacen(
+            "name: HL Rule\n",
+            &format!("name: {name}\n"),
+            1,
+        ))
+    };
+    let error = named(&"n".repeat(101), SIGMA).unwrap_err();
+    assert_eq!(error.code, CompileCode::Failed, "{error}");
+    assert_eq!(error.field, ["name"], "{error}");
+    assert!(error.reason.contains("harfanglab_sigma_name"), "{error}");
+    assert!(error.reason.contains("this one has 101"), "{error}");
+    assert_eq!(
+        error.hint.as_deref(),
+        Some("shorten the rule's `name` to at most 100 characters")
+    );
+    assert_eq!(named(&"é".repeat(100), SIGMA).unwrap().len(), 1);
+    assert_eq!(named(&"n".repeat(101), YARA).unwrap().len(), 1);
 }

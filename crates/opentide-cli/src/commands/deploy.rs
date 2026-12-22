@@ -80,6 +80,9 @@ pub struct Args {
     /// `--change-states`: the dry run refuses a file the run itself would
     /// refuse (`change_states_invalid`), though it folds nothing.
     pub change_states: Option<String>,
+    /// `--persist-state-externally`: the run writes the shard, so it neither
+    /// reads nor writes the inflight id record.
+    pub persist_state_externally: bool,
 }
 
 impl From<&crate::tree::DeployArgs> for Args {
@@ -96,6 +99,7 @@ impl From<&crate::tree::DeployArgs> for Args {
             retire_definitions: args.retire_definitions,
             allow_bulk: args.allow_bulk,
             change_states: args.change_states.clone(),
+            persist_state_externally: args.persist_state_externally,
             wide: args.wide,
             keep_deprecated: args.keep_deprecated.get(),
         }
@@ -324,6 +328,22 @@ fn change_states_refused(args: &Args, cwd: &Path) -> Option<DryRun> {
         .map(|message| failed_with("change_states_invalid", message))
 }
 
+/// Whether the dry run reads the inflight id record after the shard: a pull
+/// or merge request run does, as its deploy does; the strategies do not
+/// change that.
+fn records_inflight(
+    workspace: &opentide_workspace::Workspace,
+    cx: &Context<'_>,
+    args: &Args,
+) -> bool {
+    super::deploy_send::records_inflight(
+        workspace.root(),
+        &[],
+        args.persist_state_externally,
+        cx.env,
+    )
+}
+
 /// Runs `deploy --dry-run`.
 pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
     if let Some(refused) = refusal(args).or_else(|| change_states_refused(args, cx.cwd)) {
@@ -367,6 +387,7 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
         Some(super::promotion_preview::Preview::Nothing) | None => (workspace, None, None),
     };
     let request = Request {
+        records_inflight: records_inflight(&workspace, cx, args),
         strategies: args.strategies.clone(),
         all: args.all,
         uuids: args.uuids.clone(),
@@ -447,8 +468,9 @@ fn finish(
     with_retirements(dry, args, cx, workspace, owned);
     with_definitions(dry, args, workspace, owned);
     with_macros(dry, args, cx, workspace, owned);
-    super::deploy_replace::with_replacements(dry, workspace);
-    super::deploy_bindings::with_policies(dry, workspace, owned);
+    let records = records_inflight(workspace, cx, args);
+    super::deploy_replace::with_replacements(dry, workspace, records);
+    super::deploy_bindings::with_policies(dry, workspace, owned, records);
     with_kept(dry, args, cx, workspace, owned);
     with_bulk(dry, args, cx, owned);
     super::deploy_read::with_stored(dry, cx, owned);
