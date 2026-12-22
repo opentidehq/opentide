@@ -25,6 +25,10 @@ use opentide_workspace::state::shard::{Shard, StateError};
 use crate::git::{self, Env, IgnoreRule, OsEnv};
 use crate::strategy::StatusStrategy;
 
+/// The warning of a deletion a run that cannot persist state leaves for the
+/// production run (deployment-state, row 3c): the shard's binding is kept.
+pub const SHARD_KEPT: &str = "deployment_state_shard_kept";
+
 /// The ignore line `opentide setup` writes, which a workspace that ignores
 /// deployment state should use instead.
 pub const SHARING_IGNORE: &str = ".opentide/states/sharing.jsonl";
@@ -107,12 +111,36 @@ impl Settings<'_> {
     /// deployment state is ignored by git, or this run does not persist it.
     #[must_use]
     pub fn recreate_refusal(&self, uuid: &str, platform: &str, tenant: &str) -> Option<StateError> {
+        self.refusal(uuid, platform, tenant, (self.adopting)(platform))
+    }
+
+    /// [`Settings::recreate_refusal`] for the name-keyed state *kind* of
+    /// *platform* (`sysdig-falco`, `splunk-macros`), which adopts by name on
+    /// its own switch (*adopts*), not by its platform's rules'.
+    #[must_use]
+    pub fn name_keyed_refusal(
+        &self,
+        kind: &str,
+        platform: &str,
+        tenant: &str,
+        adopts: bool,
+    ) -> Option<StateError> {
+        self.refusal(kind, platform, tenant, adopts)
+    }
+
+    fn refusal(
+        &self,
+        uuid: &str,
+        platform: &str,
+        tenant: &str,
+        adopts: bool,
+    ) -> Option<StateError> {
         match git::state_ignore(self.root, self.os_env) {
             Some(ignore) => Some(StateError {
                 code: "deployment_state_ignored",
                 message: ignored_message(&ignore),
             }),
-            None => self.unpersisted(uuid, platform, tenant),
+            None => self.unpersisted_unless(uuid, platform, tenant, adopts),
         }
     }
 
@@ -121,22 +149,20 @@ impl Settings<'_> {
     /// this one creates, so no second remote rule is left behind.
     #[must_use]
     pub fn unpersisted(&self, uuid: &str, platform: &str, tenant: &str) -> Option<StateError> {
-        if self.persist || (self.adopting)(platform) {
+        self.unpersisted_unless(uuid, platform, tenant, (self.adopting)(platform))
+    }
+
+    fn unpersisted_unless(
+        &self,
+        uuid: &str,
+        platform: &str,
+        tenant: &str,
+        adopts: bool,
+    ) -> Option<StateError> {
+        if adopts {
             return None;
         }
-        let ci = git::ci(self.env);
-        if ci == git::Ci::Local {
-            return None;
-        }
-        let change_request = git::is_change_request(ci, self.env);
-        if self.runs.contains(&StatusStrategy::Release) && !change_request {
-            return None;
-        }
-        let place = if change_request {
-            "pull or merge request"
-        } else {
-            "push"
-        };
+        let place = self.cannot_persist()?;
         let names: Vec<&str> = self.runs.iter().map(|run| run.name()).collect();
         let names = if names.is_empty() {
             "no strategy".to_owned()
@@ -157,14 +183,39 @@ impl Settings<'_> {
         })
     }
 
+    /// Where this run is, when it cannot persist state (deployment-state, "The
+    /// run cannot persist state"): in CI, and not a `RELEASE` run on a push,
+    /// without `--persist-state-externally`. `None` when it can.
+    fn cannot_persist(&self) -> Option<&'static str> {
+        if self.persist {
+            return None;
+        }
+        let ci = git::ci(self.env);
+        if ci == git::Ci::Local {
+            return None;
+        }
+        let change_request = git::is_change_request(ci, self.env);
+        if self.runs.contains(&StatusStrategy::Release) && !change_request {
+            return None;
+        }
+        Some(if change_request {
+            "pull or merge request"
+        } else {
+            "push"
+        })
+    }
+
     /// Create, update or delete the rule *uuid* on *tenant* of *platform*,
-    /// from the shard alone (read through *fs*).
+    /// from the shard alone (read through *fs*); *release_tenant* says
+    /// whether the tenant accepts `RELEASE` (row 3c).
     ///
     /// # Errors
     ///
     /// The shard cannot be read; or the rule has no id and the strategy needs
     /// one (`external_id_missing`, a warning); or a create would return an id
-    /// nothing keeps (`deployment_state_ignored`, `deployment_state_unpersisted`).
+    /// nothing keeps (`deployment_state_ignored`, `deployment_state_unpersisted`);
+    /// or a deletion of a rule the shard binds, in a run that cannot persist
+    /// state ([`SHARD_KEPT`], a warning).
     /// A platform that adopts by marker is planned [`Planned::Adopt`] instead
     /// of `external_id_missing` and `deployment_state_unpersisted`; git
     /// ignoring the shards still refuses its create.
@@ -174,10 +225,31 @@ impl Settings<'_> {
         uuid: &str,
         platform: &str,
         tenant: &str,
+        release_tenant: bool,
         strategy: StatusStrategy,
     ) -> Result<Planning, StateError> {
         let shard = Shard::load(fs, self.root, uuid)?;
         if let Some(id) = shard.get(platform, tenant) {
+            // Row 3c: on a tenant production deploys (it accepts RELEASE),
+            // only the run that commits the shard deletes a rule it binds, and
+            // removes the binding. A PREVIEW-only tenant's binding is that
+            // tenant's state: a pull request deletes through it.
+            if strategy == StatusStrategy::Deletion
+                && release_tenant
+                && let Some(place) = self.cannot_persist()
+            {
+                return Err(StateError {
+                    code: SHARD_KEPT,
+                    message: format!(
+                        "rule {uuid} is bound to {platform} id {id} on tenant {:?} in {}, and \
+                         this {place} run cannot persist state, so it neither deletes the rule \
+                         nor removes its binding: nothing was sent. The production run \
+                         (--strategy RELEASE on the default branch) deletes it after merge.",
+                        tenant.trim(),
+                        shard.path.display(),
+                    ),
+                });
+            }
             return Ok(Planning {
                 action: if strategy == StatusStrategy::Deletion {
                     Planned::Delete(id.to_owned())
@@ -296,7 +368,7 @@ mod tests {
         let dir = with_id();
         let cx = settings(dir.path(), &[], &none);
         let plan = |strategy, tenant: &str| {
-            cx.plan(&OsFs, UUID, "sentinel_one", tenant, strategy)
+            cx.plan(&OsFs, UUID, "sentinel_one", tenant, true, strategy)
                 .map(|planning| planning.action)
         };
         assert_eq!(
@@ -320,7 +392,7 @@ mod tests {
         let cx = settings(dir.path(), &[], &none);
         for strategy in [StatusStrategy::Deletion, StatusStrategy::Disablement] {
             let error = cx
-                .plan(&OsFs, UUID, "sentinel_one", "other", strategy)
+                .plan(&OsFs, UUID, "sentinel_one", "other", true, strategy)
                 .unwrap_err();
             assert_eq!(error.code, "external_id_missing");
             assert!(
@@ -346,6 +418,7 @@ mod tests {
                 UUID,
                 "sentinel_one",
                 "other",
+                true,
                 StatusStrategy::Release,
             )
             .unwrap_err();
@@ -371,6 +444,7 @@ mod tests {
                         UUID,
                         "sentinel_one",
                         "other",
+                        true,
                         StatusStrategy::Release
                     )
                     .map(|planning| planning.action),
@@ -428,7 +502,7 @@ mod tests {
                 };
                 for strategy in ALL {
                     let planning = cx
-                        .plan(&OsFs, UUID, "sentinel_one", "other", strategy)
+                        .plan(&OsFs, UUID, "sentinel_one", "other", true, strategy)
                         .unwrap_or_else(|error| panic!("{place} {runs:?} {strategy:?}: {error:?}"));
                     assert_eq!(planning.action, Planned::Adopt, "{place} {strategy:?}");
                     assert_eq!(planning.ignored, None);
@@ -437,6 +511,9 @@ mod tests {
         }
     }
 
+    /// On a PREVIEW-only tenant, the binding is the tenant's state: every
+    /// run updates, disables and deletes through it (row 3c holds only on a
+    /// tenant that accepts RELEASE).
     #[test]
     fn a_rule_with_an_id_on_an_adopting_platform_is_updated_or_deleted_by_it() {
         let dir = with_id();
@@ -447,7 +524,7 @@ mod tests {
                 ..settings(dir.path(), &preview, env)
             };
             let plan = |strategy| {
-                cx.plan(&OsFs, UUID, "sentinel_one", "lab", strategy)
+                cx.plan(&OsFs, UUID, "sentinel_one", "lab", false, strategy)
                     .map(|planning| planning.action)
             };
             assert_eq!(
@@ -479,7 +556,14 @@ mod tests {
                 ..settings(dir.path(), &preview, env)
             };
             let refused = cx
-                .plan(&OsFs, UUID, "crowdstrike", "lab", StatusStrategy::Preview)
+                .plan(
+                    &OsFs,
+                    UUID,
+                    "crowdstrike",
+                    "lab",
+                    true,
+                    StatusStrategy::Preview,
+                )
                 .unwrap_err();
             assert_eq!(refused.code, "deployment_state_unpersisted");
             assert_eq!(
@@ -493,7 +577,7 @@ mod tests {
             assert_eq!(cx.recreate_refusal(UUID, "sentinel_one", "lab"), None);
             for strategy in [StatusStrategy::Disablement, StatusStrategy::Deletion] {
                 assert_eq!(
-                    cx.plan(&OsFs, UUID, "crowdstrike", "lab", strategy)
+                    cx.plan(&OsFs, UUID, "crowdstrike", "lab", true, strategy)
                         .unwrap_err()
                         .code,
                     "external_id_missing"
@@ -506,10 +590,140 @@ mod tests {
             ..settings(dir.path(), &preview, local)
         };
         assert_eq!(
-            cx.plan(&OsFs, UUID, "crowdstrike", "lab", StatusStrategy::Preview)
-                .map(|planning| planning.action),
+            cx.plan(
+                &OsFs,
+                UUID,
+                "crowdstrike",
+                "lab",
+                true,
+                StatusStrategy::Preview
+            )
+            .map(|planning| planning.action),
             Ok(Planned::Create)
         );
         assert_eq!(cx.recreate_refusal(UUID, "crowdstrike", "lab"), None);
+    }
+
+    /// Falco definitions and Splunk macros adopt by name on their own switch:
+    /// their platform adopting its rules lifts none of their refusals.
+    #[test]
+    fn name_keyed_state_keeps_its_refusal_until_its_own_switch_is_on() {
+        let dir = with_id();
+        let preview = [StatusStrategy::Preview];
+        let adopts_all = |_: &str| true;
+        let [(_, pull_request), (_, push), (_, local)] = runs_in();
+        for env in [pull_request, push] {
+            let cx = Settings {
+                adopting: &adopts_all,
+                ..settings(dir.path(), &preview, env)
+            };
+            for (kind, platform) in [("sysdig-falco", "sysdig"), ("splunk-macros", "splunk")] {
+                assert_eq!(cx.recreate_refusal(UUID, platform, "lab"), None);
+                let refused = cx.name_keyed_refusal(kind, platform, "lab", false).unwrap();
+                assert_eq!(refused.code, "deployment_state_unpersisted");
+                assert!(
+                    refused
+                        .message
+                        .starts_with(&format!("rule {kind} has no {platform} id"))
+                );
+                assert_eq!(cx.name_keyed_refusal(kind, platform, "lab", true), None);
+            }
+        }
+        let cx = settings(dir.path(), &preview, local);
+        assert_eq!(
+            cx.name_keyed_refusal("sysdig-falco", "sysdig", "lab", false),
+            None
+        );
+    }
+
+    /// Row 3c: a run that cannot persist state never deletes a rule the
+    /// shard binds on a tenant that accepts RELEASE, adopting platform or
+    /// not; every other run does, as does that run on a PREVIEW-only tenant,
+    /// and the binding is updated or disabled in every run.
+    #[test]
+    fn a_deletion_the_shard_binds_waits_for_a_run_that_persists_state() {
+        let dir = with_id();
+        let [(_, pull_request), (_, push), (_, local)] = runs_in();
+        let release = [StatusStrategy::Release];
+        let preview = [StatusStrategy::Preview];
+        let deletes = |runs, env, persist, adopting: &dyn Fn(&str) -> bool| {
+            Settings {
+                persist,
+                adopting,
+                ..settings(dir.path(), runs, env)
+            }
+            .plan(
+                &OsFs,
+                UUID,
+                "sentinel_one",
+                "lab",
+                true,
+                StatusStrategy::Deletion,
+            )
+        };
+        for adopting in [&never as &dyn Fn(&str) -> bool, &s1_adopts] {
+            for (runs, env, place) in [
+                (&release[..], pull_request, "pull or merge request"),
+                (&preview[..], push, "push"),
+            ] {
+                let kept = deletes(runs, env, false, adopting).unwrap_err();
+                assert_eq!(kept.code, SHARD_KEPT);
+                let shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+                assert_eq!(
+                    kept.message,
+                    format!(
+                        "rule {UUID} is bound to sentinel_one id 7 on tenant \"lab\" in {}, and \
+                         this {place} run cannot persist state, so it neither deletes the rule \
+                         nor removes its binding: nothing was sent. The production run \
+                         (--strategy RELEASE on the default branch) deletes it after merge.",
+                        shard.path.display()
+                    )
+                );
+                // --persist-state-externally persists it.
+                assert_eq!(
+                    deletes(runs, env, true, adopting).map(|planning| planning.action),
+                    Ok(Planned::Delete("7".into()))
+                );
+            }
+            for (runs, env) in [(&release[..], push), (&preview[..], local)] {
+                assert_eq!(
+                    deletes(runs, env, false, adopting).map(|planning| planning.action),
+                    Ok(Planned::Delete("7".into()))
+                );
+            }
+            // On a PREVIEW-only tenant, a run that cannot persist state deletes.
+            for env in [pull_request, push] {
+                let cx = Settings {
+                    adopting,
+                    ..settings(dir.path(), &release, env)
+                };
+                assert_eq!(
+                    cx.plan(
+                        &OsFs,
+                        UUID,
+                        "sentinel_one",
+                        "lab",
+                        false,
+                        StatusStrategy::Deletion
+                    )
+                    .map(|planning| planning.action),
+                    Ok(Planned::Delete("7".into()))
+                );
+            }
+            // An update or a disable of the bound rule goes ahead in every run.
+            for (_, env) in runs_in() {
+                for strategy in [StatusStrategy::Preview, StatusStrategy::Disablement] {
+                    let cx = Settings {
+                        adopting,
+                        ..settings(dir.path(), &release, env)
+                    };
+                    assert_eq!(
+                        cx.plan(&OsFs, UUID, "sentinel_one", "lab", true, strategy)
+                            .map(|planning| planning.action),
+                        Ok(Planned::Update("7".into()))
+                    );
+                }
+            }
+        }
     }
 }

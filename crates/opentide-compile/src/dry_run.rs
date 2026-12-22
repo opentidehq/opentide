@@ -1106,6 +1106,12 @@ fn planned_changes(
                 None => None,
             };
             let action = plan::action(&owned.statuses, platform, tenant.is_some(), &status, &known);
+            let action = plan::adopting(
+                action,
+                opentide_schema::platforms::adopts_by_marker(platform),
+                tenant.is_some(),
+                &known,
+            );
             planned.push(Change {
                 platform: platform.clone(),
                 tenant,
