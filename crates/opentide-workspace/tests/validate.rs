@@ -247,6 +247,9 @@ mod validate {
             ("c", "11111111-1111-4111-8111-111111111113", false),
             ("d", "886313e1-3b8a-5372-9b90-0c9aee199e5d", false),
             ("e", "320c3d4d-cc00-875b-8ec9-32d5f69181c0", false),
+            ("k", "000003e8-a9e2-21f0-8b00-325096b39f47", false),
+            ("l", "1ec9414c-232a-6b00-b3c8-9e6bdeced846", false),
+            ("m", "017f22e2-79b0-7cc3-98c4-dc0c0c07398f", false),
             ("f", "320c3d4d-cc00-975b-8ec9-32d5f69181c6", true),
             ("g", "'00000000-0000-0000-0000-000000000000'", true),
             ("h", "ffffffff-ffff-ffff-ffff-ffffffffffff", true),
@@ -257,6 +260,28 @@ mod validate {
         assert_eq!(flagged, expected);
         assert_eq!(messages.len(), 5);
         assert!(messages.iter().all(|m| m.ends_with("is not a valid UUID")));
+        // An objective keeps the version 4 rule.
+        let objective = |uuid: &str, name: &str| {
+            format!(
+                "name: {name}\nmetadata:\n  uuid: {uuid}\n  schema: objective::1.0\nobjective:\n  \
+                 signals:\n    - uuid: 11111111-1111-4111-8111-1111111111aa\n      name: S\n"
+            )
+        };
+        let (flagged, expected, messages) = flagged_uuids(
+            "objectives",
+            objective,
+            &[
+                ("v1", "6ba7b810-9dad-11d1-80b4-00c04fd430c8", true),
+                ("v7", "017f22e2-79b0-7cc3-98c4-dc0c0c07398f", true),
+                ("v4", "11111111-1111-4111-8111-1111111111ab", false),
+            ],
+        );
+        assert_eq!(flagged, expected);
+        assert!(
+            messages
+                .iter()
+                .all(|m| m.ends_with("is not a valid UUIDv4"))
+        );
     }
 
     #[test]

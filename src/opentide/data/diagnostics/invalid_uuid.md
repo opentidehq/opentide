@@ -19,4 +19,4 @@ objective:
 
 ## How to fix
 
-Replace it with a UUID v4 (`objective::1.0` does not check a definition's `uuid`); a binding's `reuse` is the UUID of the signal it reuses. If other objects already point at the old value, update those references in the same change.
+Replace it with a UUID v4, or, for a rule, any UUID of version 1 to 8, such as the id it was imported with (`objective::1.0` does not check a definition's `uuid`); a binding's `reuse` is the UUID of the signal it reuses. If other objects already point at the old value, update those references in the same change.
