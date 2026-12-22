@@ -372,6 +372,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`harfanglab_block_not_stable`](#harfanglab_block_not_stable) | A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts. |
 | [`harfanglab_rule_kind`](#harfanglab_rule_kind) | A HarfangLab block sets both sigma and yara; a block is one kind. |
 | [`harfanglab_rule_leftover`](#harfanglab_rule_leftover) | A HarfangLab tenant still holds a Sigma rule under the uuid of a YARA rule that opentide deploys there: a change of kind left the old rule live. |
+| [`harfanglab_sigma_empty`](#harfanglab_sigma_empty) | A HarfangLab Sigma block's logsource.service is the empty string, which names no event log. |
 | [`harfanglab_sigma_name`](#harfanglab_sigma_name) | A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores. |
 | [`harfanglab_write_unconfirmed`](#harfanglab_write_unconfirmed) | `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files. |
 | [`harfanglab_yara_context`](#harfanglab_yara_context) | A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses. |
@@ -7140,6 +7141,22 @@ harfanglab_rule_leftover: HarfangLab tenant soc still holds the Sigma rule 00000
 ### How to fix
 
 If the YARA rule replaces the Sigma rule, delete the Sigma rule of that uuid in the HarfangLab console (Threat Intelligence, Sigma rules). If both should run, give them separate Tide rules: one uuid deploys one kind.
+
+## harfanglab_sigma_empty
+
+A HarfangLab Sigma block's logsource.service is the empty string, which names no event log.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
 
 ## harfanglab_sigma_name
 

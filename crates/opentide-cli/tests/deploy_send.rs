@@ -475,7 +475,7 @@ fn harfanglab_deletes_a_yara_file_with_the_documented_requests() {
             ),
         )],
     );
-    let (proxy, env, _ca) = replay("harfanglab/deploy", &[11], "HARFANGLAB_API_TOKEN");
+    let (proxy, env, _ca) = replay("harfanglab/deploy", &[13], "HARFANGLAB_API_TOKEN");
     let (sent, _) = deploy(
         ws.path(),
         "harfanglab",
