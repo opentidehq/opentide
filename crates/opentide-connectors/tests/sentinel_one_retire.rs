@@ -258,14 +258,74 @@ fn a_copy_that_carries_the_marker_is_read_then_deleted() {
 }
 
 #[test]
-fn an_id_is_trimmed_before_it_is_read() {
+fn a_padded_or_zero_led_id_is_left_with_nothing_sent() {
+    // The caller compared the id as recorded; normalising it would delete
+    // another rule (a displaced "0123" is not the shard's "123").
     let run = Run::new();
     run.console.hold(HELD, UUID);
-    let padded = format!(" {HELD}\n");
+    for id in [
+        format!(" {HELD}"),
+        format!("{HELD}\n"),
+        format!("0{HELD}"),
+        format!("+{HELD}"),
+    ] {
+        for request in [
+            StagedDelete::new(id.as_str(), UUID),
+            StagedDelete::displaced(id.as_str(), UUID),
+        ] {
+            assert!(
+                matches!(run.retire(&request).unwrap(), Retired::Left(_)),
+                "{id:?}"
+            );
+        }
+    }
+    assert!(run.console.holds(HELD));
+    assert_eq!(run.calls(), Vec::<String>::new());
+}
+
+#[test]
+fn a_read_whose_404_names_the_id_is_gone_and_nothing_is_deleted() {
+    let run = Run::new();
+    run.console.hold(HELD, UUID);
+    run.console.state().read = Some((
+        404,
+        json!({"errors": [{"detail": format!("Could not find rule with id {HELD}")}]}),
+    ));
     assert_eq!(
-        run.retire(&StagedDelete::new(padded, UUID)).unwrap(),
-        Retired::Deleted
+        run.retire(&StagedDelete::new(HELD, UUID)).unwrap(),
+        Retired::Gone
     );
+    assert!(run.console.holds(HELD));
+    assert_eq!(run.calls(), strings(&[&read(HELD)]));
+}
+
+#[test]
+fn a_copy_outside_the_tenants_scope_is_left_and_nothing_is_deleted() {
+    let marker = format!("Finds X.\nopentide: {UUID}");
+    let items = [
+        // Another site.
+        json!({"id": HELD, "siteId": "78", "accountId": "4242", "description": marker}),
+        // The account's, not the site's.
+        json!({"id": HELD, "siteId": null, "accountId": "4242", "description": marker}),
+        // No scope at all.
+        json!({"id": HELD, "description": marker}),
+    ];
+    for item in items {
+        let run = Run::new();
+        run.console
+            .state()
+            .rules
+            .insert(HELD.to_owned(), item.clone());
+        let Retired::Left(reason) = run.retire(&StagedDelete::new(HELD, UUID)).unwrap() else {
+            panic!("{item} was not left");
+        };
+        assert_eq!(
+            reason,
+            format!("SentinelOne rule {HELD} is not in the tenant's scope {SITE}")
+        );
+        assert!(run.console.holds(HELD));
+        assert_eq!(run.calls(), strings(&[&read(HELD)]), "{item}");
+    }
 }
 
 #[test]
@@ -345,6 +405,10 @@ fn a_malformed_id_is_left_with_nothing_sent() {
         "19000000000000001 01",
         // Not an i64.
         "99999999999999999999",
+        "0",
+        "0123",
+        " 123",
+        "123 ",
     ] {
         let run = Run::new();
         for request in [
@@ -356,7 +420,7 @@ fn a_malformed_id_is_left_with_nothing_sent() {
             };
             assert_eq!(
                 reason,
-                format!("{id:?} is not a SentinelOne rule id (a whole number)")
+                format!("{id:?} is not a SentinelOne rule id (a whole number, as recorded)")
             );
         }
         assert_eq!(run.calls(), Vec::<String>::new(), "{id:?}");

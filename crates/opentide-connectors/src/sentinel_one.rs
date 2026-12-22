@@ -1923,10 +1923,12 @@ impl Deployer for SentinelOne {
 
     /// A pull request's staging copy, deleted once its ownership is checked
     /// (deployment-state "The ownership check", sentinel-one-1.0 "Pull-request
-    /// staging"). An id that is not a STAR rule id (a whole number in digits)
-    /// is [`Retired::Left`], with nothing sent. The rule is read by its id
+    /// staging"). An id that is not a STAR rule id exactly as recorded (a
+    /// positive whole number in canonical digits: no padding, no leading
+    /// zero, no sign) is [`Retired::Left`], with nothing sent. The rule is read by its id
     /// (`GET ?ids=<id>`, [`held_rule`]): one the read does not find is
-    /// [`Retired::Gone`]; one whose description's last non-empty line is not
+    /// [`Retired::Gone`]; one outside the tenant's scope (its `siteId`, else
+    /// `accountId`) is [`Retired::Left`]; one whose description's last non-empty line is not
     /// the marker `opentide: <uuid>`, compared exactly, is [`Retired::Left`].
     /// Then the delete a deploy makes, read back
     /// ([`SentinelOne::delete_unless_gone`]): a rule the read-back shows gone
@@ -1956,16 +1958,17 @@ impl SentinelOne {
         request: &StagedDelete,
     ) -> Result<Retired, DeployError> {
         let tenant = cx.tenant.label.tenant.as_str();
-        let text = request.id().trim();
+        // Only the exact id the caller checked is acted on: an id that is not
+        // in canonical form (padded, zero-led, signed) is left, never
+        // normalised into another rule's id.
+        let text = request.id();
         let id = text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit())
-            .then(|| text.parse::<i64>().ok())
-            .flatten();
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id > 0 && id.to_string() == text);
         let Some(id) = id else {
             return Ok(Retired::Left(format!(
-                "{:?} is not a SentinelOne rule id (a whole number)",
-                request.id()
+                "{text:?} is not a SentinelOne rule id (a whole number, as recorded)"
             )));
         };
         let slot = self.marked_slot(tenant);
@@ -1974,6 +1977,15 @@ impl SentinelOne {
                 forget(&slot, text).await;
                 return Ok(Retired::Gone);
             };
+            // A rule of another scope is never this deploy's (sentinel-one-1.0,
+            // as adoption reads it).
+            let scope = setup(cx).map_err(DeployError::from)?;
+            let (_, scope) = scope_of(&scope);
+            if rule.as_object().and_then(item_scope).as_deref() != Some(scope) {
+                return Ok(Retired::Left(format!(
+                    "SentinelOne rule {text} is not in the tenant's scope {scope}"
+                )));
+            }
             let description = rule.get("description").and_then(Json::as_str);
             if !description.is_some_and(|text| marker::description_marks(text, request.uuid())) {
                 return Ok(Retired::Left(format!(
