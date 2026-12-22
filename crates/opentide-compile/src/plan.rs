@@ -4441,6 +4441,32 @@ mod tests {
         }
     }
 
+    /// A state file is read only when both its schema and its uuid are the
+    /// expected ones.
+    #[test]
+    fn a_state_of_another_schema_or_object_is_unusable() {
+        let fs = opentide_workspace::MemoryFs::new();
+        let uuid = "0000000a-0000-4000-8000-00000000000d";
+        let path = format!("/ws/.opentide/states/deployment/{uuid}.json");
+        let root = Path::new("/ws");
+        let shard = |schema: &str, object: &str| {
+            format!(
+                "{{\"schema\": \"{schema}\", \"object_uuid\": \"{object}\", \
+                 \"platforms\": {{\"crowdstrike\": {{\"t\": \"42\"}}}}}}"
+            )
+        };
+        fs.write(&path, shard("deployment.state::1.0", uuid));
+        assert!(state_ids(&fs, root, uuid).is_some());
+        let other = "0000000a-0000-4000-8000-00000000000e";
+        for (schema, object) in [
+            ("deployment.state::2.0", uuid),
+            ("deployment.state::1.0", other),
+        ] {
+            fs.write(&path, shard(schema, object));
+            assert_eq!(state_ids(&fs, root, uuid), None, "{schema} {object}");
+        }
+    }
+
     /// Each legacy vendor-id key of a block is found, and no other key.
     #[test]
     fn the_legacy_keys_are_rule_id_its_bundle_and_its_namespaced_forms() {
