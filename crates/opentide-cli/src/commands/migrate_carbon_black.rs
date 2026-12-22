@@ -370,6 +370,26 @@ mod tests {
         assert_eq!(kept, RULE);
     }
 
+    /// A `.yml` rule is read as a `.yaml` one; a file of another extension is not a rule.
+    #[test]
+    fn only_a_yaml_or_yml_file_is_a_rule() {
+        let dir = workspace(&[
+            ("objects/rules/a.yml", RULE),
+            ("objects/rules/b.yaml", RULE),
+            ("objects/rules/c.txt", RULE),
+            ("objects/rules/d", RULE),
+        ]);
+        let report = run_in(dir.path(), false);
+        assert_eq!(report.outcome.message, "Would rewrite 2 files · 2 scanned");
+        assert_eq!(
+            data(&report, "changed_files"),
+            &Json::Array(vec![
+                Json::str("objects/rules/a.yml"),
+                Json::str("objects/rules/b.yaml")
+            ])
+        );
+    }
+
     #[test]
     fn apply_deletes_the_key_and_keeps_everything_else() {
         let dir = workspace(&[("objects/rules/a.yaml", RULE)]);

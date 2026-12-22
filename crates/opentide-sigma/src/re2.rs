@@ -19,30 +19,14 @@
 //!
 //! One pass over the pattern's characters, with the groups on a stack of its own (never the
 //! call stack): any nesting depth is the heap's. The reader is `opentide_core::re2::read`, proved
-//! once for Sigma, Exabeam and YARA-L (#4121); this module is Sigma's side of it: what only the
-//! host knows (a script `regex` has), and RE2's own words for what the reader refuses. The proof
+//! once for Sigma, Exabeam and YARA-L (#4121), with RE2's own script names (`re2::Re2Scripts`:
+//! `Latin`, not `Latn` or `Olditalic`, #4299); this module is Sigma's side of it: RE2's own words
+//! for what the reader refuses. The proof
 //! is the reader's, in `opentide_core::re2`; nothing of this module is verified code.
 //!
 //! Verus: proved in #4121
 
-use opentide_core::re2::{self, Fault, Scripts};
-use std::collections::HashMap;
-
-/// The scripts `regex` knows, per name: the one question the reader asks of its host.
-#[derive(Default)]
-struct Host {
-    scripts: HashMap<String, bool>,
-}
-
-impl Scripts for Host {
-    fn known(&mut self, chars: &[char], from: usize, to: usize) -> bool {
-        let name: String = chars.get(from..to).unwrap_or_default().iter().collect();
-        *self
-            .scripts
-            .entry(name.clone())
-            .or_insert_with(|| regex::Regex::new(&format!("\\p{{Script={name}}}")).is_ok())
-    }
-}
+use opentide_core::re2::{self, Fault, Re2Scripts};
 
 #[cfg(test)]
 thread_local! {
@@ -58,7 +42,7 @@ pub(crate) fn translate(pattern: &str) -> Result<String, String> {
     READS.with(|reads| reads.set(reads.get() + 1));
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::with_capacity(pattern.len());
-    match re2::read(&chars, &mut Host::default(), &mut out) {
+    match re2::read(&chars, &mut Re2Scripts, &mut out) {
         Ok(()) => Ok(out),
         Err(fault) => Err(clip(describe(&chars, fault))),
     }
@@ -108,7 +92,9 @@ fn clip(message: String) -> String {
 mod tests {
     use super::translate;
 
-    /// The reader before it moved to `opentide_core::re2` (#4121), kept to check it against.
+    /// The reader before it moved to `opentide_core::re2` (#4121), kept to check it against. It
+    /// still asks `regex` about script names, which RE2 reads more strictly (#4299): the corpus
+    /// holds only names both agree on, and `only_re2s_script_names_are_taken` holds the rest.
     mod before {
         use std::collections::HashMap;
 

@@ -2,8 +2,8 @@
 //!
 //! `configurations.harfanglab.sigma` is Sigma, but not written as Sigma: its selections are a
 //! list of `name`, `field`, `modifiers` and `value` entries, and deploy assembles them (with
-//! the rule's `name`, `metadata.uuid`, `description`, `metadata.author`, `response.alert_severity`
-//! and the block's `tags`) into the one Sigma document it sends: `opentide-compile`'s
+//! the rule's `name`, `metadata.uuid`, `description`, `references.public`, `metadata.author`,
+//! `metadata.created`, `metadata.modified`, `response.alert_severity` and the block's `tags`) into the one Sigma document it sends: `opentide-compile`'s
 //! `harfanglab::sigma`. This module assembles the same document from the block's YAML as it is
 //! written, with a map from each byte of it back to the byte of the file it comes from, so the
 //! Sigma engine checks the document and each finding lands on the block field it is about:
@@ -18,6 +18,7 @@
 //! | `product`, `category` | `logsource.product`, `logsource.category` | written |
 //! | the `falsepositives` items | `false_positives[k]` | written |
 //! | `title`, `id`, `description`, `author`, `tags` | the rule's `name`, `metadata.uuid`, `description`, `metadata.author`, the block's `tags` | synthetic, mapped byte for byte |
+//! | the `references` items, `date`, `modified` | the values of `references.public`, `metadata.created`, `metadata.modified` | synthetic, mapped byte for byte |
 //! | `level` | `response.alert_severity`, as deploy maps it | synthetic, on the field's value |
 //! | every key, quote, indent and line break | no field | synthetic, on the field it introduces |
 //!
@@ -52,6 +53,7 @@ use crate::tide::{InjectedQuery, ScalarStyle};
 use opentide_core::tree::{Node, Value};
 use opentide_core::{ByteSpan, Diagnostic, LanguageId};
 use opentide_highlight::HighlightToken;
+use opentide_schema::objects::checks::calendar_day;
 
 /// The block, from the rule's root.
 const BLOCK: [&str; 3] = ["configurations", "harfanglab", "sigma"];
@@ -188,7 +190,7 @@ impl Assembly<'_> {
         } else {
             self.tokens
                 .borrow_mut()
-                .push(ByteSpan::new(at, source.end().max(at + 1)));
+                .push(ByteSpan::new(at, source.end()));
             vec![at; text.len()]
         };
         Some(Piece {
@@ -460,6 +462,48 @@ impl Assembly<'_> {
         }
     }
 
+    /// The lines between `id` and `tags`: `description`, `references`, `author`, `date` and
+    /// `modified`, each when the rule has it, in deploy's order.
+    fn about(&mut self, block: &Ctx) {
+        if let Some(description) = self
+            .scalar(&["description"], false)
+            .filter(|p| !p.text.is_empty())
+        {
+            self.entry(0, "description", &[description], block);
+        }
+        // `references.public`'s values, in their order, as deploy lists them (#4218).
+        let references: Vec<Piece> = self
+            .keys
+            .iter()
+            .filter(|k| k.path.len() == 3 && k.path[0] == "references" && k.path[1] == "public")
+            .filter_map(|k| {
+                let p: Vec<&str> = k.path.iter().map(String::as_str).collect();
+                self.scalar(&p, false)
+            })
+            .collect();
+        if !references.is_empty() {
+            self.sequence(0, "references", &references, block);
+        }
+        if let Some(author) = self
+            .scalar(&["metadata", "author"], false)
+            .filter(|p| !p.text.is_empty())
+        {
+            self.entry(0, "author", &[author], block);
+        }
+        // A datetime as its day, as deploy sends it: the source map keeps its first ten bytes.
+        for (key, field) in [("date", "created"), ("modified", "modified")] {
+            if let Some(mut value) = self
+                .scalar(&["metadata", field], false)
+                .filter(|p| !p.text.is_empty())
+            {
+                let day = calendar_day(&value.text).len();
+                value.text.truncate(day);
+                value.map.truncate(day);
+                self.entry(0, key, &[value], block);
+            }
+        }
+    }
+
     /// The whole document.
     fn document(&mut self, entries: &[Entry], condition: &Piece, logsource: [&Piece; 2]) {
         let block = Ctx {
@@ -485,18 +529,7 @@ impl Assembly<'_> {
         if let Some(uuid) = uuid {
             self.entry(0, "id", &[uuid], &block);
         }
-        if let Some(description) = self
-            .scalar(&["description"], false)
-            .filter(|p| !p.text.is_empty())
-        {
-            self.entry(0, "description", &[description], &block);
-        }
-        if let Some(author) = self
-            .scalar(&["metadata", "author"], false)
-            .filter(|p| !p.text.is_empty())
-        {
-            self.entry(0, "author", &[author], &block);
-        }
+        self.about(&block);
         let tags = self.list(&["configurations", "harfanglab", "tags"], false);
         if !tags.is_empty() {
             self.sequence(0, "tags", &tags, &block);
@@ -650,7 +683,7 @@ pub(crate) fn tokens_on_assembled(
             let end = token.span.end.min(inj.inner.len());
             let start = (token.span.start..end).find(|&i| !inj.is_synthetic(i))?;
             let part_end = inj.part_at(start).map_or(end, |p| p.end);
-            token.span = ByteSpan::new(start, end.min(part_end).max(start + 1));
+            token.span = ByteSpan::new(start, end.min(part_end));
             Some(token)
         })
         .collect()
@@ -762,6 +795,33 @@ mod tests {
         );
         // The level is deploy's word for `alert_severity`: on its value.
         assert_eq!(source_of(&source, &inj, "high", 0), "High");
+    }
+
+    /// The text deploy writes before a piece points at the piece's first byte.
+    #[test]
+    fn the_text_before_a_piece_points_at_the_pieces_first_byte() {
+        let source = rule(BASIC);
+        let inj = assemble(&source).unwrap();
+        let title = inj.inner.find("title: ").unwrap();
+        assert_eq!(inj.host_map[title], source.find("Whoami").unwrap());
+        let pipe = inj.inner.find("|endswith").unwrap();
+        assert_eq!(inj.host_map[pipe], source.find("endswith").unwrap());
+    }
+
+    /// The scan reads no text for a value under a comment that a tab indents: its token is empty,
+    /// and a range on the value is still one byte of the file.
+    #[test]
+    fn a_number_the_scan_reads_no_text_for_maps_onto_one_byte() {
+        let source = rule(&BASIC.replace(
+            "          value: SYSTEM\n",
+            "          value:\n            \t# five\n            5\n",
+        ));
+        let inj = assemble(&source).unwrap();
+        let at = inj.inner.find("User: 5").unwrap() + "User: ".len();
+        let tab = source.find('\t').unwrap();
+        assert!(inj.escapes.contains(&ByteSpan::new(tab, tab)));
+        let span = remap_span(&inj, ByteSpan::new(at, at + 1));
+        assert_eq!((span.start, span.end), (tab, tab + 1));
     }
 
     /// The block's span runs from its first written byte to its last: deploy's text and the
@@ -991,6 +1051,41 @@ mod tests {
         assert!(inj.inner.ends_with("level: medium\n"), "{}", inj.inner);
     }
 
+    /// #4286's review: a datetime `created` or `modified` is sent as its day, which maps onto the
+    /// first ten bytes of the file's value; an empty or missing date is no key.
+    #[test]
+    fn a_date_is_its_day_and_an_empty_or_missing_date_is_none() {
+        let with =
+            |dates: &str| rule(BASIC).replace("  author: Me\n", &format!("  author: Me\n{dates}"));
+        let source = with("  created: 2026-01-01T10:00:00Z\n  modified: 2026-02-03 04:05:06\n");
+        let inj = assemble(&source).unwrap();
+        assert!(
+            inj.inner
+                .contains("\ndate: \"2026-01-01\"\nmodified: \"2026-02-03\"\n"),
+            "{}",
+            inj.inner
+        );
+        assert_eq!(source_of(&source, &inj, "2026-01-01", 0), "2026-01-01");
+        assert_eq!(source_of(&source, &inj, "2026-02-03", 0), "2026-02-03");
+        assert!(!inj.inner.contains("10:00"), "{}", inj.inner);
+        // A date is kept whole.
+        let source = with("  created: 2026-01-01\n");
+        let inj = assemble(&source).unwrap();
+        assert!(
+            inj.inner.contains("\ndate: \"2026-01-01\"\n"),
+            "{}",
+            inj.inner
+        );
+        assert!(!inj.inner.contains("modified:"), "{}", inj.inner);
+        // Empty, or missing: neither key.
+        for dates in ["  created: ''\n  modified: \"\"\n", ""] {
+            let inj = assemble(&with(dates)).unwrap();
+            for key in ["\ndate:", "\nmodified:"] {
+                assert!(!inj.inner.contains(key), "{dates:?}: {}", inj.inner);
+            }
+        }
+    }
+
     #[test]
     fn tokens_stay_on_the_blocks_text() {
         let source = rule(&BASIC.replace("'\\whoami.exe'", "'*\\cmd.exe'"));
@@ -1022,5 +1117,40 @@ mod tests {
         );
         let span = remap_span(&inj, kept[0].span);
         assert_eq!(&source[span.start..span.end], "*\\cmd.exe");
+    }
+
+    /// The analysis of the block's query keeps the token of a value deploy quotes, on the
+    /// value's own text: its first byte is the quote deploy writes, so the token as the engine
+    /// gives it starts in no text of the block and would be dropped.
+    #[test]
+    fn the_analysis_keeps_a_quoted_values_token_on_the_blocks_text() {
+        let source = rule(&BASIC.replace("'\\whoami.exe'", "'a: b'"));
+        let queries = crate::tide::analyze_queries(&source, &[]);
+        let texts: Vec<&str> = queries
+            .iter()
+            .flat_map(|query| &query.tokens)
+            .map(|t| &source[t.span.start..t.span.end])
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "process_creation",
+                "windows",
+                "selection",
+                "Image",
+                "endswith",
+                "a: b",
+                "ParentImage",
+                "cmd.exe",
+                "filter",
+                "User",
+                "SYSTEM",
+                "selection",
+                "and",
+                "not",
+                "filter",
+                "admins"
+            ]
+        );
     }
 }
