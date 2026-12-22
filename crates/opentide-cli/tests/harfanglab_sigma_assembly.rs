@@ -51,9 +51,10 @@ fn deployed(text: &str) -> String {
     .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
+    // The uuid after `uuid: `, in a block or a flow mapping.
     let uuid = text
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("uuid: "))
+        .split_once("uuid: ")
+        .and_then(|(_, rest)| rest.split([',', '}', '\n']).next())
         .unwrap();
     let object = index
         .get("rule", &uuid.to_ascii_lowercase())
@@ -213,6 +214,58 @@ fn value_rules() -> Vec<(&'static str, String)> {
     )]
 }
 
+/// #4346: rules whose references and metadata take other YAML forms (a flow mapping, an alias):
+/// the document is deploy's.
+fn forms() -> Vec<(&'static str, String)> {
+    let plain = "        - name: s\n          field: Image\n          value: x.exe\n";
+    let desc = "description: A rule.\n";
+    vec![
+        (
+            "references as a flow mapping",
+            rule(
+                "references:\n  public: {1: https://example.com/a, 2: 'https://example.com/b'}\n",
+                desc,
+                &sigma(plain, "s", ""),
+            ),
+        ),
+        (
+            "references through aliases",
+            rule(
+                "x-links:\n  first: &a https://example.com/a\n  all: &p\n    1: *a\n    2: https://example.com/b\n\
+                 references:\n  public: *p\n",
+                desc,
+                &sigma(plain, "s", ""),
+            ),
+        ),
+        (
+            "an aliased reference value",
+            rule(
+                "x-links:\n  first: &a https://example.com/a\nreferences:\n  public:\n    1: *a\n    2: https://example.com/b\n",
+                desc,
+                &sigma(plain, "s", ""),
+            ),
+        ),
+        (
+            "metadata in a flow mapping",
+            rule("", desc, &sigma(plain, "s", "")).replace(
+                "metadata:\n  uuid: 00000000-0000-4000-8005-0000000007e1\n  schema: rule::1.0\n  \
+                 version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n  author: Team\n",
+                "metadata: {uuid: 00000000-0000-4000-8005-0000000007e1, schema: 'rule::1.0', version: 1, \
+                 created: 2026-01-01T10:00:00Z, modified: 2026-01-02, tlp: clear, author: Team}\n",
+            ),
+        ),
+        (
+            "a severity and a name through aliases",
+            format!(
+                "x-words:\n  n: &n 'HL: aliased'\n  sev: &s High\nname: *n\n{}",
+                rule("response: {alert_severity: *s}\n", desc, &sigma(plain, "s", ""))
+                    .strip_prefix("name: HL Rule\n")
+                    .unwrap()
+            ),
+        ),
+    ]
+}
+
 /// `content` without its `status:` line.
 fn without_status(content: &str) -> String {
     content
@@ -223,7 +276,7 @@ fn without_status(content: &str) -> String {
 
 #[test]
 fn the_analysed_document_is_the_one_deploy_sends() {
-    for (name, text) in rules() {
+    for (name, text) in rules().into_iter().chain(forms()) {
         // The repeated field is the one document that differs: deploy keeps the last of two
         // equal keys, and the analysed document keeps both so the engine can report it.
         let deployed = without_status(&deployed(&text));
