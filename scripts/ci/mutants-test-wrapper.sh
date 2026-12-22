@@ -4,7 +4,7 @@
 # test process with a cap on its address space, so a mutant that loops while
 # allocating makes that test fail (an allocation error aborts it, a test
 # failure that catches the mutant) instead of growing until the runner is
-# killed. It wraps the tests only, not cargo-mutants, cargo, rustc or the linker.
+# killed. It wraps the tests only; rustc has its own (mutants-rustc-wrapper.sh).
 # MUTANTS_TEST_AS_MB is the cap in MiB; unset, the tests run uncapped. A first
 # argument `--as-mb=N` sets this wrapper's own cap (a test that needs more).
 mb="${MUTANTS_TEST_AS_MB:-}"

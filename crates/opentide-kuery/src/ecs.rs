@@ -123,11 +123,13 @@ fn u_escape_at(t: &[u8], i: usize) -> Option<(u32, usize)> {
         return Some((u, 6));
     }
     if u <= 0xDBFF {
-        if t.len() - i >= 12 {
-            if let Some(l) = unit_exec(t, i + 6) {
-                if 0xDC00 <= l && l <= 0xDFFF {
-                    return Some((0x10000 + (u - 0xD800) * 1024 + (l - 0xDC00), 12));
-                }
+        proof! {
+            // A slice's length is a `usize`, so `i + 6`, within it, is one.
+            assert(t@.len() == t.len());
+        }
+        if let Some(l) = unit_exec(t, i + 6) {
+            if 0xDC00 <= l && l <= 0xDFFF {
+                return Some((0x10000 + (u - 0xD800) * 1024 + (l - 0xDC00), 12));
             }
         }
     }

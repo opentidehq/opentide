@@ -38,7 +38,8 @@ pub(crate) fn unquote(kind: K, text: &str) -> Cow<'_, str> {
                 Cow::Borrowed(body)
             }
         }
-        K::DQUOTED | K::UNCLOSED_QUOTED if text.starts_with('"') => {
+        // An unclosed quote starts with its quote mark: a single one took the arm above.
+        K::DQUOTED | K::UNCLOSED_QUOTED => {
             let body = text.strip_prefix('"').unwrap_or(text);
             let body = if kind == K::DQUOTED {
                 body.strip_suffix('"').unwrap_or(body)
@@ -388,7 +389,17 @@ pub(crate) struct Doc {
 
 #[cfg(test)]
 mod tests {
-    use super::{Type, key_text};
+    use super::{Type, key_text, unquote};
+    use crate::syntax::SyntaxKind as K;
+
+    #[test]
+    fn an_unclosed_quote_is_read_by_its_own_quote_mark() {
+        assert_eq!(unquote(K::UNCLOSED_QUOTED, "\"a\\x41"), "aA");
+        assert_eq!(unquote(K::UNCLOSED_QUOTED, "'it''s"), "it's");
+        assert_eq!(unquote(K::DQUOTED, "\"a\\x41\""), "aA");
+        assert_eq!(unquote(K::SQUOTED, "'it''s'"), "it's");
+        assert_eq!(unquote(K::PLAIN, "a''b"), "a''b");
+    }
 
     #[test]
     fn a_key_is_compared_without_its_quotes() {

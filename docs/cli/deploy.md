@@ -451,7 +451,7 @@ The other platforms still write each selected rule, each for its own reason:
 |----------|---------------------|
 | SentinelOne, Bitdefender, Exabeam | An update goes by the stored vendor id, with no lookup. Comparing would need a `GET` per rule and a reading of each vendor's own form of the rule (fields it renames or computes), and a wrong `unchanged` would leave a changed rule undeployed |
 | Graylog | An update is a `PUT` by the stored id, with no lookup. Graylog's form of an event definition adds ids and per-type `config` defaults |
-| HarfangLab | A deploy is a `PUT`, then a `POST` when the rule is not there (a `404`), with no lookup |
+| HarfangLab | A deploy is a `PUT`, then a `POST` when the rule is not there (a `404`), with no lookup. A write counts only when the tenant's answer says it stored the rule; a refusal fails the rule with the tenant's message |
 
 
 ### Rules found by their marker
