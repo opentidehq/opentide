@@ -431,8 +431,11 @@ pub fn derive_title(rule: &Rule, block: &GraylogConfig) -> String {
     set(Some(&block.name)).unwrap_or(&rule.name).to_owned()
 }
 
-/// The rule description, whitespace collapsed; before 7.2, an `ATT&CK:` line
-/// after it (`derive_description`).
+/// The rule description, whitespace collapsed; before 7.2, an `ATT&CK:`
+/// paragraph after it, and always last the marker paragraph
+/// `opentide: <lowercase uuid>`: Graylog drops tags before 7.2, so the
+/// description is the field a lookup by marker reads there
+/// (`derive_description`, graylog-1.0 "Pull-request staging").
 pub fn derive_description(rule: &Rule, ids: &[String], version: Version) -> String {
     let mut text = rule
         .description()
@@ -443,7 +446,17 @@ pub fn derive_description(rule: &Rule, ids: &[String], version: Version) -> Stri
         text.push_str("\n\nATT&CK: ");
         text.push_str(&ids.join(", "));
     }
+    if version < V7_2 {
+        text.push_str("\n\n");
+        text.push_str(&description_marker(&rule.uuid));
+    }
     text
+}
+
+/// The description paragraph that marks a definition of a server before 7.2
+/// as the rule *uuid*'s: `opentide: <lowercase uuid>`.
+pub fn description_marker(uuid: &str) -> String {
+    format!("opentide: {}", uuid.to_lowercase())
 }
 
 /// The block `priority`, else `response.alert_severity`, else none

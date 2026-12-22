@@ -612,7 +612,9 @@ fn a_block_attack_techniques_field_is_kept() {
         definition(&compiled)["description"]
             .as_str()
             .unwrap()
-            .ends_with("ATT&CK: T1059.001, TA0002")
+            .ends_with(
+                "ATT&CK: T1059.001, TA0002\n\nopentide: 00000000-0000-4000-8003-000000000062"
+            )
     );
 }
 
@@ -621,13 +623,35 @@ fn without_attack_ids_the_description_has_no_attack_line() {
     let compiled = compiled(&block_rule(""), Version(6, 3, 5), None).unwrap();
     assert_eq!(
         definition(&compiled)["description"],
-        "Graylog event definition: the smallest useful block, a filter."
+        "Graylog event definition: the smallest useful block, a filter.\n\nopentide: 00000000-0000-4000-8003-000000000062"
     );
     assert!(
         definition(&compiled)["field_spec"]
             .get("attack_techniques")
             .is_none()
     );
+}
+
+#[test]
+fn the_marker_paragraph_ends_the_description_before_7_2_and_only_there() {
+    let marker = "\n\nopentide: 00000000-0000-4000-8003-000000000062";
+    for version in [Version(6, 3, 0), Version(7, 0, 0), Version(7, 1, 9)] {
+        let compiled = compiled(&block_rule(""), version, None).unwrap();
+        let text = definition(&compiled)["description"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(text.ends_with(marker), "{version:?}: {text}");
+        assert_eq!(text.matches("opentide:").count(), 1, "{version:?}");
+    }
+    for version in [Version(7, 2, 0), Version(7, 3, 1)] {
+        let compiled = compiled(&block_rule(""), version, None).unwrap();
+        assert_eq!(
+            definition(&compiled)["description"],
+            "Graylog event definition: the smallest useful block, a filter.",
+            "{version:?}"
+        );
+    }
 }
 
 #[test]

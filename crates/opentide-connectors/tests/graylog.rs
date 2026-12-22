@@ -18,7 +18,8 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::graylog::{
-    Action, Graylog, IdChange, RuleDeploy, RuleOutcome, Warning, deploy_rule, http_defaults,
+    Action, Client, Failure, Graylog, IdChange, LISTING_MAX_PAGES, LISTING_PAGE_SIZE, Listings,
+    RuleDeploy, RuleOutcome, Warning, definitions_marked, deploy_rule, http_defaults, marked,
 };
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Tenant};
 use opentide_schema::vocab::Vocabularies;
@@ -2164,4 +2165,739 @@ fn an_unconfirmed_create_names_the_rules_own_tag() {
     );
     assert!(!error.failure.message.contains(decoy), "{error:?}");
     assert!(error.failure.field("detail").is_some(), "{error:?}");
+}
+
+// ---------------------------------------------------------------------------
+// The opentide marker: `marked` and `definitions_marked` (#4232).
+// ---------------------------------------------------------------------------
+
+const MARK_UUID: &str = "00000000-0000-4000-8003-000000000060";
+const LISTING: &str = "/api/events/definitions/paginated";
+const OTHER_UUID: &str = "00000000-0000-4000-8003-000000000061";
+/// The oldest version that marks by tag, and the newest that does not.
+const TAGGED: Version = Version(7, 2, 0);
+const UNTAGGED: Version = Version(7, 1, 99);
+
+fn definition_of(tags: &[String], description: &str) -> Json {
+    Json::from(&serde_json::json!({"id": DEFINITION_ID, "tags": tags, "description": description}))
+}
+
+fn tagged(tag: &str) -> Json {
+    definition_of(&[tag.to_owned()], "")
+}
+
+fn described(description: &str) -> Json {
+    definition_of(&[], description)
+}
+
+#[test]
+fn from_7_2_a_tag_of_the_uuid_marks_the_definition() {
+    for version in [TAGGED, Version(7, 2, 2), Version(8, 0, 0)] {
+        assert!(marked(
+            &tagged(&format!("opentide.{MARK_UUID}")),
+            MARK_UUID,
+            version
+        ));
+        // Trimmed and case-insensitive, on either side.
+        assert!(marked(
+            &tagged(&format!("  OpenTide.{}  ", MARK_UUID.to_uppercase())),
+            MARK_UUID,
+            version
+        ));
+        assert!(marked(
+            &tagged(&format!("opentide.{MARK_UUID}")),
+            &MARK_UUID.to_uppercase(),
+            version
+        ));
+        let among = definition_of(
+            &[
+                "managed-by-opentide".to_owned(),
+                format!("opentide.{MARK_UUID}"),
+            ],
+            "",
+        );
+        assert!(marked(&among, MARK_UUID, version));
+    }
+}
+
+#[test]
+fn from_7_2_the_description_line_is_not_a_marker() {
+    let line = format!("opentide: {MARK_UUID}");
+    for description in [line.clone(), format!("Detects x.\n\n{line}")] {
+        assert!(!marked(&described(&description), MARK_UUID, TAGGED));
+        // The same definition is marked on the older server.
+        assert!(marked(&described(&description), MARK_UUID, UNTAGGED));
+    }
+}
+
+#[test]
+fn before_7_2_the_last_description_paragraph_marks_the_definition() {
+    let line = format!("opentide: {MARK_UUID}");
+    for version in [Version(6, 3, 0), Version(7, 0, 0), UNTAGGED] {
+        assert!(marked(&described(&line), MARK_UUID, version), "{version:?}");
+        assert!(marked(
+            &described(&format!("Detects x.\n\nATT&CK: T1059\n\n{line}")),
+            MARK_UUID,
+            version
+        ));
+        assert!(marked(
+            &described(&format!("Detects x.\n\n  {line}\t\r\n")),
+            MARK_UUID,
+            version
+        ));
+        assert!(marked(&described(&line.to_uppercase()), MARK_UUID, version));
+        assert!(marked(
+            &described(&line),
+            &MARK_UUID.to_uppercase(),
+            version
+        ));
+    }
+}
+
+#[test]
+fn before_7_2_only_the_last_paragraph_counts() {
+    let line = format!("opentide: {MARK_UUID}");
+    for text in [
+        // First paragraph, not last.
+        format!("{line}\n\nDetects x."),
+        // A line inside the last paragraph.
+        format!("Detects x.\n{line}"),
+        format!("{line}\nDetects x."),
+        // Not whole.
+        format!("see {line}"),
+        format!("{line} and more"),
+        format!("{line}x"),
+        format!("Detects x.\n\nopentide: {OTHER_UUID}"),
+        format!("opentide:{MARK_UUID}"),
+        // A trailing blank paragraph is the last paragraph.
+        format!("Detects x.\n\n{line}\n\n"),
+        // CRLF paragraphs are not `\n\n`: the whole text is one paragraph.
+        format!("Detects x.\r\n\r\n{line}"),
+        format!("rule {MARK_UUID} was written by hand"),
+        format!("opentide.{MARK_UUID}"),
+        String::new(),
+    ] {
+        assert!(!marked(&described(&text), MARK_UUID, UNTAGGED), "{text:?}");
+    }
+}
+
+#[test]
+fn before_7_2_a_tag_is_not_a_marker() {
+    for version in [Version(6, 3, 0), UNTAGGED] {
+        assert!(!marked(
+            &tagged(&format!("opentide.{MARK_UUID}")),
+            MARK_UUID,
+            version
+        ));
+    }
+}
+
+#[test]
+fn a_tag_that_is_not_whole_does_not_mark() {
+    for tag in [
+        format!("opentide.{MARK_UUID}x"),
+        format!("opentide.{MARK_UUID}-1"),
+        format!("xopentide.{MARK_UUID}"),
+        format!("opentide.{OTHER_UUID}"),
+        format!("opentide:{MARK_UUID}"),
+        format!("opentide: {MARK_UUID}"),
+        MARK_UUID.to_owned(),
+        "opentide.".to_owned(),
+    ] {
+        assert!(!marked(&tagged(&tag), MARK_UUID, TAGGED), "tag {tag}");
+    }
+    // The uuid only in prose, on either arm.
+    let prose = described(&format!("copied from {MARK_UUID}"));
+    assert!(!marked(&prose, MARK_UUID, TAGGED));
+    assert!(!marked(&prose, MARK_UUID, UNTAGGED));
+}
+
+#[test]
+fn a_definition_without_an_id_or_an_empty_uuid_is_not_marked() {
+    let tag = format!("opentide.{MARK_UUID}");
+    let line = format!("opentide: {MARK_UUID}");
+    let no_id = Json::from(&serde_json::json!({"tags": [tag], "description": line}));
+    let blank_id = Json::from(&serde_json::json!({"id": " ", "tags": [tag], "description": line}));
+    for version in [TAGGED, UNTAGGED] {
+        assert!(!marked(&no_id, MARK_UUID, version));
+        assert!(!marked(&blank_id, MARK_UUID, version));
+        assert!(!marked(&Json::Null, MARK_UUID, version));
+    }
+    assert!(!marked(&tagged("opentide."), "", TAGGED));
+    assert!(!marked(&described("opentide: "), "  ", UNTAGGED));
+}
+
+/// Ids `n` .. `n + count` as 24 hex digits.
+fn ids(from: usize, count: usize) -> Vec<String> {
+    (from..from + count).map(|n| format!("{n:024x}")).collect()
+}
+
+/// A page of definitions: the ids in `ids`, those in `marked_ids` tagged.
+fn page_of(ids: &[String], marked_ids: &[&str]) -> Vec<serde_json::Value> {
+    page_marked(ids, marked_ids, uuid_marker)
+}
+
+/// The tag marker (7.2 and later).
+fn uuid_marker(uuid: &str) -> (Vec<String>, String) {
+    (vec![format!("opentide.{uuid}")], "d".to_owned())
+}
+
+/// The description marker (before 7.2): the last paragraph.
+fn paragraph_marker(uuid: &str) -> (Vec<String>, String) {
+    (vec![], format!("Detects x.\n\nopentide: {uuid}"))
+}
+
+fn page_marked(
+    ids: &[String],
+    marked_ids: &[&str],
+    marker: fn(&str) -> (Vec<String>, String),
+) -> Vec<serde_json::Value> {
+    ids.iter()
+        .map(|id| {
+            let (tags, description) = if marked_ids.contains(&id.as_str()) {
+                marker(MARK_UUID)
+            } else {
+                (vec!["managed-by-opentide".to_owned()], "d".to_owned())
+            };
+            serde_json::json!({"id": id, "title": "t", "tags": tags, "description": description})
+        })
+        .collect()
+}
+
+async fn mount_listing(
+    server: &MockServer,
+    page: usize,
+    items: &[serde_json::Value],
+    total: Option<usize>,
+) {
+    mount_listing_at(server, page, items, total, true).await;
+}
+
+/// A page answered to the request with (`filtered`) or without the tag
+/// filter, whichever the server's version asks for.
+async fn mount_listing_at(
+    server: &MockServer,
+    page: usize,
+    items: &[serde_json::Value],
+    total: Option<usize>,
+    filtered: bool,
+) {
+    let mut body = serde_json::json!({"event_definitions": items});
+    if let Some(total) = total {
+        body["pagination"] = serde_json::json!({
+            "total": total, "count": items.len(), "page": page,
+            "per_page": LISTING_PAGE_SIZE,
+        });
+    }
+    let mock = Mock::given(method("GET"))
+        .and(path(LISTING))
+        .and(query_param("page", page.to_string()))
+        .and(query_param("per_page", LISTING_PAGE_SIZE.to_string()));
+    let mock = if filtered {
+        mock.and(query_param("query", "tags:opentide"))
+    } else {
+        mock.and(wiremock::matchers::query_param_is_missing("query"))
+    };
+    mock.respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(server)
+        .await;
+}
+
+/// Looks for `uuid` once on a fresh `Listings`.
+fn look(
+    runtime: &tokio::runtime::Runtime,
+    server: &MockServer,
+    uuid: &str,
+) -> Result<Vec<String>, Failure> {
+    look_on(runtime, server, uuid, TAGGED)
+}
+
+/// Looks for `uuid` once on a fresh `Listings`, as a server of `version`.
+fn look_on(
+    runtime: &tokio::runtime::Runtime,
+    server: &MockServer,
+    uuid: &str,
+    version: Version,
+) -> Result<Vec<String>, Failure> {
+    let (tenant, http) = tenant(&server.uri());
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let client = Client::new(cx);
+    runtime.block_on(definitions_marked(
+        &client,
+        &Listings::default(),
+        uuid,
+        version,
+    ))
+}
+
+fn listing_requests(runtime: &tokio::runtime::Runtime, server: &MockServer) -> Vec<String> {
+    runtime
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|request| {
+            request
+                .url
+                .query()
+                .unwrap_or_default()
+                .replace("&query=tags:opentide", "")
+                .replace("&query=tags%3Aopentide", "")
+        })
+        .collect()
+}
+
+#[test]
+fn one_marked_definition_is_found_by_its_id() {
+    let (runtime, server) = server();
+    let all = ids(1, 3);
+    runtime.block_on(mount_listing(
+        &server,
+        1,
+        &page_of(&all, &[&all[1]]),
+        Some(3),
+    ));
+    let found = look(&runtime, &server, MARK_UUID).unwrap();
+    assert_eq!(found, vec![all[1].clone()]);
+    assert_eq!(
+        listing_requests(&runtime, &server),
+        vec![format!("page=1&per_page={LISTING_PAGE_SIZE}")]
+    );
+}
+
+#[test]
+fn two_marked_definitions_are_found_in_listing_order() {
+    let (runtime, server) = server();
+    let all = ids(1, 4);
+    runtime.block_on(mount_listing(
+        &server,
+        1,
+        &page_of(&all, &[&all[3], &all[0]]),
+        Some(4),
+    ));
+    let found = look(&runtime, &server, MARK_UUID).unwrap();
+    assert_eq!(found, vec![all[0].clone(), all[3].clone()]);
+}
+
+#[test]
+fn from_7_2_the_listing_is_filtered_and_only_the_tag_is_found() {
+    let (runtime, server) = server();
+    let all = ids(1, 3);
+    let items = vec![
+        serde_json::json!({"id": all[0], "tags": [], "description": format!("x\n\nopentide: {MARK_UUID}")}),
+        serde_json::json!({"id": all[1], "tags": [format!("opentide.{MARK_UUID}")]}),
+        serde_json::json!({"id": all[2], "tags": ["opentide"], "description": MARK_UUID}),
+    ];
+    runtime.block_on(mount_listing(&server, 1, &items, Some(3)));
+    assert_eq!(
+        look_on(&runtime, &server, MARK_UUID, TAGGED).unwrap(),
+        vec![all[1].clone()]
+    );
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    assert_eq!(
+        requests[0].url.query(),
+        Some(format!("page=1&per_page={LISTING_PAGE_SIZE}&query=tags:opentide").as_str())
+    );
+}
+
+#[test]
+fn before_7_2_the_listing_is_unfiltered_and_only_the_last_paragraph_is_found() {
+    let (runtime, server) = server();
+    let all = ids(1, 3);
+    let items = vec![
+        serde_json::json!({"id": all[0], "tags": [format!("opentide.{MARK_UUID}")], "description": "d"}),
+        serde_json::json!({"id": all[1], "tags": [], "description": format!("x\n\nATT&CK: T1\n\nopentide: {MARK_UUID}")}),
+        serde_json::json!({"id": all[2], "tags": [], "description": format!("opentide: {MARK_UUID}\n\nx")}),
+    ];
+    runtime.block_on(mount_listing_at(&server, 1, &items, Some(3), false));
+    assert_eq!(
+        look_on(&runtime, &server, MARK_UUID, UNTAGGED).unwrap(),
+        vec![all[1].clone()]
+    );
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].url.query(),
+        Some(format!("page=1&per_page={LISTING_PAGE_SIZE}").as_str())
+    );
+}
+
+#[test]
+fn a_description_marked_page_is_read_to_its_end_before_7_2() {
+    let (runtime, server) = server();
+    let first = ids(1, LISTING_PAGE_SIZE);
+    let second = ids(1 + LISTING_PAGE_SIZE, 1);
+    runtime.block_on(async {
+        mount_listing_at(
+            &server,
+            1,
+            &page_marked(&first, &[], paragraph_marker),
+            None,
+            false,
+        )
+        .await;
+        mount_listing_at(
+            &server,
+            2,
+            &page_marked(&second, &[&second[0]], paragraph_marker),
+            None,
+            false,
+        )
+        .await;
+    });
+    assert_eq!(
+        look_on(&runtime, &server, MARK_UUID, Version(6, 3, 0)).unwrap(),
+        vec![second[0].clone()]
+    );
+}
+
+#[test]
+fn a_count_below_the_page_size_ends_the_listing() {
+    let (runtime, server) = server();
+    let first = ids(1, LISTING_PAGE_SIZE);
+    let items = page_of(&first, &[&first[7]]);
+    runtime.block_on(
+        Mock::given(method("GET"))
+            .and(path(LISTING))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "event_definitions": items,
+                "pagination": {"count": LISTING_PAGE_SIZE - 1, "page": 1, "per_page": LISTING_PAGE_SIZE},
+            })))
+            .mount(&server),
+    );
+    assert_eq!(
+        look(&runtime, &server, MARK_UUID).unwrap(),
+        vec![first[7].clone()]
+    );
+    assert_eq!(listing_requests(&runtime, &server).len(), 1);
+}
+
+#[test]
+fn a_listing_is_kept_apart_for_each_side_of_7_2() {
+    let (runtime, server) = server();
+    let all = ids(1, 2);
+    runtime.block_on(async {
+        mount_listing(&server, 1, &page_of(&all, &[&all[0]]), Some(2)).await;
+        mount_listing_at(
+            &server,
+            1,
+            &page_marked(&all, &[&all[1]], paragraph_marker),
+            Some(2),
+            false,
+        )
+        .await;
+    });
+    let (tenant, http) = tenant(&server.uri());
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let client = Client::new(cx);
+    let listings = Listings::default();
+    let new = runtime
+        .block_on(definitions_marked(&client, &listings, MARK_UUID, TAGGED))
+        .unwrap();
+    let old = runtime
+        .block_on(definitions_marked(&client, &listings, MARK_UUID, UNTAGGED))
+        .unwrap();
+    assert_eq!((new, old), (vec![all[0].clone()], vec![all[1].clone()]));
+}
+
+#[test]
+fn no_marked_definition_is_an_empty_list() {
+    let (runtime, server) = server();
+    let all = ids(1, 3);
+    runtime.block_on(mount_listing(&server, 1, &page_of(&all, &[]), Some(3)));
+    assert_eq!(
+        look(&runtime, &server, MARK_UUID).unwrap(),
+        Vec::<String>::new()
+    );
+    // An empty tenant too.
+    let (runtime, server) = self::server();
+    runtime.block_on(mount_listing(&server, 1, &[], Some(0)));
+    assert_eq!(
+        look(&runtime, &server, MARK_UUID).unwrap(),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_substring_marker_is_not_returned() {
+    let (runtime, server) = server();
+    let all = ids(1, 4);
+    let items = vec![
+        serde_json::json!({"id": all[0], "tags": [format!("opentide.{MARK_UUID}x")]}),
+        serde_json::json!({"id": all[1], "tags": [], "description": format!("see opentide: {MARK_UUID}")}),
+        serde_json::json!({"id": all[2], "tags": [], "description": format!("copied from {MARK_UUID}")}),
+        serde_json::json!({"id": all[3], "tags": [format!("opentide.{MARK_UUID}")]}),
+    ];
+    runtime.block_on(mount_listing(&server, 1, &items, Some(4)));
+    assert_eq!(
+        look(&runtime, &server, MARK_UUID).unwrap(),
+        vec![all[3].clone()]
+    );
+}
+
+#[test]
+fn a_match_on_the_second_page_is_found() {
+    let (runtime, server) = server();
+    let first = ids(1, LISTING_PAGE_SIZE);
+    let second = ids(1 + LISTING_PAGE_SIZE, 5);
+    let total = LISTING_PAGE_SIZE + 5;
+    runtime.block_on(async {
+        mount_listing(&server, 1, &page_of(&first, &[]), Some(total)).await;
+        mount_listing(&server, 2, &page_of(&second, &[&second[4]]), Some(total)).await;
+    });
+    assert_eq!(
+        look(&runtime, &server, MARK_UUID).unwrap(),
+        vec![second[4].clone()]
+    );
+    assert_eq!(
+        listing_requests(&runtime, &server),
+        vec![
+            format!("page=1&per_page={LISTING_PAGE_SIZE}"),
+            format!("page=2&per_page={LISTING_PAGE_SIZE}"),
+        ]
+    );
+}
+
+#[test]
+fn a_last_page_of_exactly_the_page_size_ends_at_the_total() {
+    let (runtime, server) = server();
+    let first = ids(1, LISTING_PAGE_SIZE);
+    let second = ids(1 + LISTING_PAGE_SIZE, LISTING_PAGE_SIZE);
+    let total = 2 * LISTING_PAGE_SIZE;
+    runtime.block_on(async {
+        mount_listing(&server, 1, &page_of(&first, &[]), Some(total)).await;
+        mount_listing(&server, 2, &page_of(&second, &[&second[99]]), Some(total)).await;
+        // A third page must not be asked for: it would answer 500.
+        Mock::given(method("GET"))
+            .and(query_param("page", "3"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+    });
+    assert_eq!(
+        look(&runtime, &server, MARK_UUID).unwrap(),
+        vec![second[99].clone()]
+    );
+    assert_eq!(listing_requests(&runtime, &server).len(), 2);
+}
+
+#[test]
+fn a_last_page_of_exactly_the_page_size_without_a_total_ends_at_the_empty_page() {
+    let (runtime, server) = server();
+    let first = ids(1, LISTING_PAGE_SIZE);
+    runtime.block_on(async {
+        mount_listing(&server, 1, &page_of(&first, &[&first[0]]), None).await;
+        mount_listing(&server, 2, &[], None).await;
+    });
+    assert_eq!(
+        look(&runtime, &server, MARK_UUID).unwrap(),
+        vec![first[0].clone()]
+    );
+    assert_eq!(listing_requests(&runtime, &server).len(), 2);
+}
+
+#[test]
+fn a_page_size_plus_one_definitions_take_two_pages_and_a_short_page_ends_them() {
+    let (runtime, server) = server();
+    let first = ids(1, LISTING_PAGE_SIZE);
+    let second = ids(1 + LISTING_PAGE_SIZE, 1);
+    // No total: the short second page is what ends the listing.
+    runtime.block_on(async {
+        mount_listing(&server, 1, &page_of(&first, &[]), None).await;
+        mount_listing(&server, 2, &page_of(&second, &[&second[0]]), None).await;
+        Mock::given(method("GET"))
+            .and(query_param("page", "3"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+    });
+    assert_eq!(
+        look(&runtime, &server, MARK_UUID).unwrap(),
+        vec![second[0].clone()]
+    );
+    assert_eq!(listing_requests(&runtime, &server).len(), 2);
+}
+
+#[test]
+fn a_page_below_the_page_size_ends_the_listing_whatever_the_total_says() {
+    let (runtime, server) = server();
+    let first = ids(1, LISTING_PAGE_SIZE - 1);
+    runtime.block_on(mount_listing(
+        &server,
+        1,
+        &page_of(&first, &[]),
+        Some(10_000),
+    ));
+    assert!(look(&runtime, &server, MARK_UUID).unwrap().is_empty());
+    assert_eq!(listing_requests(&runtime, &server).len(), 1);
+}
+
+#[test]
+fn a_listing_longer_than_the_cap_is_an_error_not_a_truncation() {
+    let (runtime, server) = server();
+    let full = page_of(&ids(1, LISTING_PAGE_SIZE), &[]);
+    let total = LISTING_PAGE_SIZE * LISTING_MAX_PAGES + 1;
+    runtime.block_on(async {
+        Mock::given(method("GET"))
+            .and(path(LISTING))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "event_definitions": full,
+                "pagination": {"total": total, "count": LISTING_PAGE_SIZE, "page": 1, "per_page": LISTING_PAGE_SIZE},
+            })))
+            .mount(&server)
+            .await;
+    });
+    let error = look(&runtime, &server, MARK_UUID).unwrap_err();
+    let Failure::Rule(error) = error else {
+        panic!("{error:?}");
+    };
+    assert!(error.message.contains("more than 5000"), "{error:?}");
+    assert_eq!(listing_requests(&runtime, &server).len(), LISTING_MAX_PAGES);
+}
+
+#[test]
+fn a_listing_that_ends_on_the_last_allowed_page_is_complete() {
+    let (runtime, server) = server();
+    let full = page_of(&ids(1, LISTING_PAGE_SIZE), &[]);
+    let total = LISTING_PAGE_SIZE * LISTING_MAX_PAGES;
+    runtime.block_on(async {
+        Mock::given(method("GET"))
+            .and(path(LISTING))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "event_definitions": full,
+                "pagination": {"total": total, "count": LISTING_PAGE_SIZE, "page": 1, "per_page": LISTING_PAGE_SIZE},
+            })))
+            .mount(&server)
+            .await;
+    });
+    assert!(look(&runtime, &server, MARK_UUID).unwrap().is_empty());
+    assert_eq!(listing_requests(&runtime, &server).len(), LISTING_MAX_PAGES);
+}
+
+#[test]
+fn a_listing_answered_500_is_an_error_naming_the_status() {
+    let (runtime, server) = server();
+    runtime.block_on(
+        Mock::given(method("GET"))
+            .and(path(LISTING))
+            .respond_with(
+                ResponseTemplate::new(500).set_body_json(serde_json::json!({"message": "boom"})),
+            )
+            .mount(&server),
+    );
+    let Failure::Rule(error) = look(&runtime, &server, MARK_UUID).unwrap_err() else {
+        panic!("a rule failure");
+    };
+    assert_eq!(error.status, 500);
+    assert!(error.message.contains("boom"), "{error:?}");
+}
+
+#[test]
+fn a_body_that_is_not_a_listing_is_an_error() {
+    for body in [
+        ResponseTemplate::new(200).set_body_string("<html>login</html>"),
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({"other": []})),
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({"event_definitions": "x"})),
+        ResponseTemplate::new(200).set_body_json(serde_json::json!([])),
+    ] {
+        let (runtime, server) = server();
+        runtime.block_on(
+            Mock::given(method("GET"))
+                .and(path(LISTING))
+                .respond_with(body)
+                .mount(&server),
+        );
+        let error = look(&runtime, &server, MARK_UUID).unwrap_err();
+        assert!(matches!(error, Failure::Rule(_)), "{error:?}");
+    }
+}
+
+#[test]
+fn a_refused_token_is_the_tenants_failure() {
+    let (runtime, server) = server();
+    runtime.block_on(
+        Mock::given(method("GET"))
+            .and(path(LISTING))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server),
+    );
+    assert!(matches!(
+        look(&runtime, &server, MARK_UUID).unwrap_err(),
+        Failure::Tenant(_)
+    ));
+}
+
+#[test]
+fn a_tenant_is_listed_once_for_two_lookups() {
+    let (runtime, server) = server();
+    let all = ids(1, 3);
+    let other = "00000000-0000-4000-8003-000000000061";
+    let mut items = page_of(&all, &[&all[0]]);
+    items[2]["tags"] = serde_json::json!([format!("opentide.{other}")]);
+    runtime.block_on(mount_listing(&server, 1, &items, Some(3)));
+    let (tenant, http) = tenant(&server.uri());
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let client = Client::new(cx);
+    let listings = Listings::default();
+    let first = runtime
+        .block_on(definitions_marked(&client, &listings, MARK_UUID, TAGGED))
+        .unwrap();
+    let second = runtime
+        .block_on(definitions_marked(&client, &listings, other, TAGGED))
+        .unwrap();
+    assert_eq!(first, vec![all[0].clone()]);
+    assert_eq!(second, vec![all[2].clone()]);
+    assert_eq!(listing_requests(&runtime, &server).len(), 1);
+}
+
+#[test]
+fn a_failed_listing_is_not_kept() {
+    let (runtime, server) = server();
+    let all = ids(1, 2);
+    runtime.block_on(
+        Mock::given(method("GET"))
+            .and(path(LISTING))
+            .respond_with(ResponseTemplate::new(500))
+            .up_to_n_times(1)
+            .mount(&server),
+    );
+    runtime.block_on(mount_listing(
+        &server,
+        1,
+        &page_of(&all, &[&all[1]]),
+        Some(2),
+    ));
+    let (tenant, http) = tenant(&server.uri());
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let client = Client::new(cx);
+    let listings = Listings::default();
+    assert!(
+        runtime
+            .block_on(definitions_marked(&client, &listings, MARK_UUID, TAGGED))
+            .is_err()
+    );
+    let found = runtime
+        .block_on(definitions_marked(&client, &listings, MARK_UUID, TAGGED))
+        .unwrap();
+    assert_eq!(found, vec![all[1].clone()]);
+    assert_eq!(listing_requests(&runtime, &server).len(), 2);
 }

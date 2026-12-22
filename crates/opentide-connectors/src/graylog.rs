@@ -239,7 +239,7 @@ impl std::fmt::Display for ApiError {
 
 /// What failed: the rule ([`Failure::Rule`]) or the tenant.
 #[derive(Debug)]
-enum Failure {
+pub enum Failure {
     /// This rule's request failed; the run goes on to the next rule.
     Rule(ApiError),
     /// The tenant refused the token, runs a version opentide cannot deploy
@@ -795,6 +795,211 @@ impl<'a> Client<'a> {
             .await?
             .map(|_| ()))
     }
+}
+
+/// The path of the definitions listing.
+const DEFINITIONS_PATH: &str = "/api/events/definitions/paginated";
+
+/// Definitions asked for in one page of the listing (`per_page`).
+pub const LISTING_PAGE_SIZE: usize = 100;
+
+/// Pages a listing reads at most (5,000 definitions). A tenant that needs a
+/// 51st page is a lookup failure, never a truncated listing: a marker missing
+/// from half a list would be a rule created twice.
+pub const LISTING_MAX_PAGES: usize = 50;
+
+/// The filter of a listing on 7.2 and later: the definitions opentide
+/// deployed. It only narrows the pages; [`marked`] is the exact check.
+const LISTING_FILTER: &str = "query=tags:opentide";
+
+/// A rule found on the tenant by its marker and adopted (a log record at
+/// WARNING, not a deployment warning).
+pub const RULE_ADOPTED: &str = "graylog_rule_adopted";
+/// Several definitions of the tenant carry one rule's marker: the rule fails.
+pub const RULE_DUPLICATED: &str = "graylog_rule_duplicated";
+/// The lookup by marker failed (a refused or unreadable listing, or more
+/// than [`LISTING_MAX_PAGES`] pages): the rule fails and nothing is created.
+pub const RULE_LOOKUP_FAILED: &str = "graylog_rule_lookup_failed";
+
+/// Whether a server of *version* marks definitions by tag (7.2 and later) or
+/// by description (before).
+fn marks_by_tag(version: Version) -> bool {
+    version >= Version(7, 2, 0)
+}
+
+/// The members of an event definition the marker is read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Listed {
+    id: String,
+    tags: Vec<String>,
+    description: String,
+}
+
+impl Listed {
+    /// The definition's id (text, not empty), tags and description; `None`
+    /// for a member that is not an object or has no id.
+    fn of(definition: &Json) -> Option<Self> {
+        let id = definition.get("id")?.as_str()?.trim().to_owned();
+        if id.is_empty() {
+            return None;
+        }
+        let tags = match definition.get("tags") {
+            Some(Json::Array(tags)) => tags
+                .iter()
+                .filter_map(Json::as_str)
+                .map(str::to_owned)
+                .collect(),
+            _ => Vec::new(),
+        };
+        let description = definition
+            .get("description")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        Some(Self {
+            id,
+            tags,
+            description,
+        })
+    }
+
+    /// 7.2 and later: a tag is `opentide.<uuid>`. Before: the last
+    /// paragraph of the description (the text after the last `\n\n`) is
+    /// `opentide: <uuid>`. Trimmed, case-insensitive, whole: never a
+    /// substring, and never the other field.
+    fn marked(&self, uuid: &str, version: Version) -> bool {
+        let uuid = uuid.trim().to_lowercase();
+        if uuid.is_empty() {
+            return false;
+        }
+        if marks_by_tag(version) {
+            let tag = format!("opentide.{uuid}");
+            self.tags.iter().any(|t| t.trim().to_lowercase() == tag)
+        } else {
+            let last = self.description.rsplit("\n\n").next().unwrap_or_default();
+            last.trim().to_lowercase() == format!("opentide: {uuid}")
+        }
+    }
+}
+
+/// Whether the event definition *definition* (as Graylog answers it) carries
+/// the opentide marker of the rule *uuid* on a server of *version*: from 7.2
+/// the tag `opentide.<uuid>` and only that; before 7.2 a last description
+/// paragraph `opentide: <uuid>` and only that. Trimmed, compared whole,
+/// case-insensitively. A definition with no `id` is not marked.
+pub fn marked(definition: &Json, uuid: &str, version: Version) -> bool {
+    Listed::of(definition).is_some_and(|listed| listed.marked(uuid, version))
+}
+
+/// What a kept listing is of: the tenant, and whether it was asked with the
+/// tag filter (7.2 and later).
+type ListingKey = (String, bool);
+
+/// The tenants' listings a run took, one a tenant: a tenant is listed at
+/// most once per run, however many rules look for their marker. A listing
+/// that failed is not kept.
+#[derive(Debug, Default)]
+pub struct Listings {
+    taken: tokio::sync::Mutex<std::collections::BTreeMap<ListingKey, std::sync::Arc<Vec<Listed>>>>,
+}
+
+impl Listings {
+    /// The tenant's listing, taken now when the run has none. The lock is
+    /// held while listing, so two lookups at once list once.
+    async fn of(
+        &self,
+        client: &Client<'_>,
+        version: Version,
+    ) -> Result<std::sync::Arc<Vec<Listed>>, Failure> {
+        let key = (client.tenant().to_owned(), marks_by_tag(version));
+        let mut taken = self.taken.lock().await;
+        if let Some(kept) = taken.get(&key) {
+            return Ok(std::sync::Arc::clone(kept));
+        }
+        let listed = std::sync::Arc::new(list_definitions(client, key.1).await?);
+        taken.insert(key, std::sync::Arc::clone(&listed));
+        Ok(listed)
+    }
+}
+
+/// Every definition of the tenant (with the tag filter when *filtered*), page
+/// by page. It stops at a page whose `pagination.count` (else its length) is
+/// below [`LISTING_PAGE_SIZE`], or once the `pagination.total` is reached;
+/// when a page after [`LISTING_MAX_PAGES`] would be needed it fails.
+async fn list_definitions(client: &Client<'_>, filtered: bool) -> Result<Vec<Listed>, Failure> {
+    let method = crate::transport::Method::GET;
+    let mut found: Vec<Listed> = Vec::new();
+    let mut seen = 0_usize;
+    for page in 1..=LISTING_MAX_PAGES {
+        let mut path = format!("{DEFINITIONS_PATH}?page={page}&per_page={LISTING_PAGE_SIZE}");
+        if filtered {
+            path.push('&');
+            path.push_str(LISTING_FILTER);
+        }
+        let answer = client.send(method.clone(), &path, None, None).await??;
+        let body = Client::json(&answer, &method, &path)?;
+        let Some(Json::Array(items)) = body.get("event_definitions") else {
+            return Err(ApiError {
+                method: method.as_str().to_owned(),
+                path,
+                status: answer.status,
+                message: "not a page of event definitions (no `event_definitions` list)".to_owned(),
+                errors: Vec::new(),
+            }
+            .into());
+        };
+        seen = seen.saturating_add(items.len());
+        found.extend(items.iter().filter_map(Listed::of));
+        let pagination = body.get("pagination");
+        let count = pagination
+            .and_then(|p| p.get("count"))
+            .and_then(Json::as_u64)
+            .and_then(|count| usize::try_from(count).ok())
+            .unwrap_or(items.len());
+        let total = pagination
+            .and_then(|p| p.get("total"))
+            .and_then(Json::as_u64);
+        let reached = total.is_some_and(|total| u64::try_from(seen).is_ok_and(|s| s >= total));
+        if count < LISTING_PAGE_SIZE || reached {
+            return Ok(found);
+        }
+    }
+    Err(ApiError {
+        method: method.as_str().to_owned(),
+        path: DEFINITIONS_PATH.to_owned(),
+        status: 200,
+        message: format!(
+            "more than {} event definitions: the listing was not read to its end",
+            LISTING_PAGE_SIZE * LISTING_MAX_PAGES
+        ),
+        errors: Vec::new(),
+    }
+    .into())
+}
+
+/// The ids of the tenant's event definitions that carry the marker of the
+/// rule *uuid* on a server of *version* ([`marked`]), in listing order. The
+/// tenant is listed once per run: *listings* keeps the listing for the next
+/// lookup.
+///
+/// # Errors
+///
+/// A [`Failure`], which the caller reports as [`RULE_LOOKUP_FAILED`]: the
+/// listing was refused or is not a page of event definitions
+/// ([`Failure::Rule`]), the tenant refused the token or did not answer
+/// ([`Failure::Tenant`]), or it needs more than [`LISTING_MAX_PAGES`] pages.
+pub async fn definitions_marked(
+    client: &Client<'_>,
+    listings: &Listings,
+    uuid: &str,
+    version: Version,
+) -> Result<Vec<String>, Failure> {
+    let listed = listings.of(client, version).await?;
+    Ok(listed
+        .iter()
+        .filter(|definition| definition.marked(uuid, version))
+        .map(|definition| definition.id.clone())
+        .collect())
 }
 
 /// What a deploy does to the definition on the tenant.
