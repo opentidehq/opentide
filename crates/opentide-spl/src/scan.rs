@@ -103,7 +103,7 @@ pub(crate) fn read_word(source: &str, i: usize, end: usize) -> Option<(usize, us
 /// text.
 #[verus_spec(r => ensures r == stop_at(bytes@, end as int))]
 fn within(bytes: &[u8], end: usize) -> usize {
-    if end < bytes.len() { end } else { bytes.len() }
+    core::cmp::min(end, bytes.len())
 }
 
 /// The end of the hidden text (a comment, a quoted string, a macro) that
@@ -147,7 +147,10 @@ pub(crate) fn skip_hidden(source: &str, i: usize, end: usize) -> Option<usize> {
 pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> Option<usize> {
     let bytes = source.as_bytes();
     let stop = within(bytes, end);
-    if i < stop && stop - i >= 3 && bytes[i] == b'`' && bytes[i + 1] == b'`' && bytes[i + 2] == b'`'
+    if stop.saturating_sub(i) >= 3
+        && bytes[i] == b'`'
+        && bytes[i + 1] == b'`'
+        && bytes[i + 2] == b'`'
     {
         let mut j = i + 3;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -316,7 +319,7 @@ pub(crate) fn macro_end(bytes: &[u8], start: usize, end: usize) -> Option<usize>
     while j < stop && bytes[j] != b'`' {
         j += 1;
     }
-    if j >= stop || j <= open + 1 || bytes[j - 1] != b')' {
+    if j >= stop || bytes[j - 1] != b')' {
         return None;
     }
     Some(j + 1)
@@ -2945,6 +2948,40 @@ mod plan_tests {
         PLAN.with(|p| p.borrow().clone())
     }
 
+    /// Outside a walk the `]` is found by a scan, nested pairs counted: the end is just past it.
+    #[test]
+    fn a_subsearch_scanned_alone_ends_past_its_closing_bracket() {
+        let source = "[a [b] c] d";
+        assert_eq!(end_of_brackets(source, 0, source.len()), 9);
+        assert_eq!(end_of_brackets(source, 3, source.len()), 6);
+        // Never closed: the end of the range.
+        assert_eq!(end_of_brackets("[a [b", 0, 5), 5);
+    }
+
+    /// Within a walk the pair it installed answers, cut at the range's end.
+    #[test]
+    fn a_walk_s_pair_ends_a_subsearch_past_its_bracket_or_at_the_range_s_end() {
+        let source = "[a [b] c] d";
+        let pairs = std::rc::Rc::new(std::collections::HashMap::from([(0, 8), (3, 5)]));
+        let _installed = Installed::new(source, pairs);
+        assert_eq!(closing_bracket(source, 0), Some(8));
+        assert_eq!(end_of_brackets(source, 0, source.len()), 9);
+        assert_eq!(end_of_brackets(source, 3, source.len()), 6);
+        // A `]` at the range's end or past it: the range's end.
+        assert_eq!(end_of_brackets(source, 0, 8), 8);
+        assert_eq!(end_of_brackets(source, 0, 7), 7);
+    }
+
+    #[test]
+    fn a_word_followed_by_a_comparison_is_a_field() {
+        for (source, at) in [("stats=1", 5), ("stats != 1", 5), ("x<2", 1), ("x >2", 1)] {
+            assert!(is_field(source, at, source.len()), "{source}");
+        }
+        for (source, at) in [("stats count", 5), ("stats", 5), ("x (y)", 1)] {
+            assert!(!is_field(source, at, source.len()), "{source}");
+        }
+    }
+
     #[test]
     fn a_dropped_plan_scope_puts_the_plan_before_it_back() {
         assert!(installed_plan().is_none());
@@ -3229,6 +3266,20 @@ mod plan_tests {
         // The same bytes at another address.
         let copy = source.to_owned();
         assert!(scans(&copy, whole, HiddenRule::Scan).0 > 0);
+    }
+
+    /// A plan scans each pipeline's text into stages once, and each stage once for its
+    /// subsearches: a pipeline of `n` stages costs `n + 1` scans, its subsearches theirs.
+    #[test]
+    fn a_plan_scans_each_pipeline_and_each_stage_once() {
+        let scans = |source: &str| {
+            let before = top_levels();
+            let _ = Plan::new(source, (0, source.len()), HiddenRule::Scan);
+            top_levels() - before
+        };
+        assert_eq!(scans("search a"), 2);
+        assert_eq!(scans("search a | stats count"), 3);
+        assert_eq!(scans("search a [search b | head 1] | stats count"), 6);
     }
 
     /// An analysis scans its pipelines once, for every walk that reads them
