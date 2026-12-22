@@ -715,7 +715,11 @@ Each record is written as the deletes leave it, and removed once it holds nothin
 
 `--json` returns `staging_retired` (each id deleted or left: `platform`, `tenant`, `id`, `object_uuid`, `held` (`binding`, `displaced`, `duplicates` or `replaced`), `changes`, `outcome` (`deleted` or `left`), and `reason` when left), `staging_retire_failed` (the same, with `outcome` `failed` and `message`), `records_unread` (`path`, `message`), and the record paths `written` and `removed`. `summary` counts `deleted`, `left`, `failed` and `records_unread`. Each id is also logged, as `staging_retired` (info) or `staging_retire_failed` (error), with its `change` numbers. The command exits `0` when nothing failed, `1` when a delete failed or a record could not be read or written; a run that ends with failures carries the code `staging_retire_failed`.
 
-Not yet done (#4228, slice C): the scheduled sweep's treatment of a change the forge cannot be asked about (`inflight_max_age`), and the `PREVIEW`-only tenant's own prune of a rule the default branch no longer holds.
+**A change the forge did not answer.** When neither `--closed-unmerged` nor `--change-states` says anything of a change (a schedule with no token that reads the forge), it counts as closed once it has gone stale: its newest `recorded_at`, across every record that lists it, is older than `inflight_max_age` (the [drift policy](drift.md)'s, 14 days by default), and the default-branch tip does not hold its rule at the change's `version` (which would make it merged). A later run of a change still open deploys its copy again. A tip with a rule file that does not load decides no change stale. A drift policy that does not read fails the run before a record is read (`drift_policy_invalid`).
+
+**A `PREVIEW`-only tenant's own prune.** On a tenant that does not accept `RELEASE`, a binding that only merged changes hold is the tenant's state, and is kept while the tip still routes the rule there. Once the tip no longer holds the rule, or holds it with no block a `PREVIEW` run routes to that tenant (its status now maps to `RELEASE`, say), the binding is retired as a closed one is, after the same checks: the `PREVIEW`-only equivalent of `--prune`. A binding an open change also lists is kept. On a tenant that accepts `RELEASE`, such a binding is left for the production fold.
+
+Not yet done (#4228, slice C): the name-keyed records, `.opentide/inflight/sysdig-falco/` and `.opentide/inflight/splunk-macros/`, which this command does not read yet.
 
 ### deploy metadata
 

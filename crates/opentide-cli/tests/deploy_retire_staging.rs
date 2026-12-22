@@ -176,6 +176,7 @@ fn retire(ws: &Path, args: &Args, env: &[(&str, &str)]) -> Report {
             proxy: None,
             interrupted: &|| false,
             registry: &registry,
+            now: "2026-12-22T12:00:00Z".parse().unwrap(),
         },
     )
 }
@@ -371,7 +372,9 @@ fn a_rule_the_tip_deploys_on_a_release_tenant_is_left() {
 #[test]
 fn an_id_another_record_binds_is_left() {
     let gz = tenant(&[(COPY, UUID)], None);
-    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    // The other rule is at the tip and still targets the tenant: its merged
+    // binding is that tenant's state, not pruned.
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[(OTHER, "STAGING")]);
     let record = write_record(ws.path(), UUID, COPY, false, "");
     let other = write_record(ws.path(), OTHER, COPY, true, "");
     let report = retire(ws.path(), &closed_41(), &[]);
@@ -782,4 +785,120 @@ fn a_tenant_failure_fails_its_other_deletes_unsent() {
         "{report:?}"
     );
     assert!(first.exists() && second.exists());
+}
+
+/// Moves the record at *path*'s change to *recorded_at*.
+fn recorded(path: &Path, recorded_at: &str) {
+    let text = std::fs::read_to_string(path)
+        .unwrap()
+        .replace("2026-12-21T10:15:00+00:00", recorded_at);
+    std::fs::write(path, text).unwrap();
+}
+
+/// No forge answer: a change whose newest run is older than
+/// `inflight_max_age` (14 days by default) counts as closed, unless the tip
+/// holds its rule at its version (merged) or the forge says otherwise.
+#[test]
+fn a_change_the_forge_did_not_answer_closes_once_stale() {
+    const STALE: &str = "2026-11-01T10:15:00+00:00";
+    let gz = tenant(&[(COPY, UUID)], None);
+    // Stale, and the tip does not hold the rule: deleted.
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    recorded(&record, STALE);
+    let report = retire(ws.path(), &Args::default(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(gz.calls(), ["getCustomRulesList", "deleteCustomRule"]);
+    assert!(!record.exists());
+
+    let kept = |ws: &Path, args: &Args, why: &str| {
+        let record = write_record(ws, UUID, COPY, false, "");
+        recorded(&record, STALE);
+        let before = std::fs::read_to_string(&record).unwrap();
+        let report = retire(ws, args, &[]);
+        assert_eq!(
+            report.outcome.exit_code,
+            ExitCode::Success,
+            "{why}: {report:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&record).unwrap(), before, "{why}");
+    };
+    // The tip holds the rule at the change's version: merged, not closed.
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[(UUID, "STAGING")]);
+    kept(ws.path(), &Args::default(), "the tip holds it");
+    // The forge says it is open.
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let states = ws.path().join("states.json");
+    std::fs::write(&states, "{\"github\": {\"41\": \"open\"}}").unwrap();
+    let open = Args {
+        change_states: Some(states.to_str().unwrap().to_owned()),
+        ..Args::default()
+    };
+    kept(ws.path(), &open, "the forge says open");
+    // A longer inflight_max_age keeps it.
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    std::fs::write(
+        ws.path().join(".opentide/configurations/drift.toml"),
+        "inflight_max_age = 90\n",
+    )
+    .unwrap();
+    commit_tip(ws.path());
+    kept(ws.path(), &Args::default(), "inflight_max_age 90");
+    // A recent run of the same change, on another rule, keeps it open.
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    write_record(ws.path(), OTHER, "bbbbbbbbbbbbbbbbbbbbbbbb", false, "");
+    kept(ws.path(), &Args::default(), "a recent run elsewhere");
+    // A tip whose rules do not all load decides nothing stale.
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    std::fs::write(
+        ws.path().join(format!("objects/rules/{OTHER}.yaml")),
+        "name: [\n",
+    )
+    .unwrap();
+    commit_tip(ws.path());
+    kept(ws.path(), &Args::default(), "an unloadable tip");
+    assert_eq!(gz.calls().len(), 2, "{:?}", gz.calls());
+}
+
+/// A `PREVIEW`-only tenant's own prune: a binding only merged changes hold,
+/// whose rule the tip no longer routes to that tenant, is deleted; one the
+/// tip still routes there is that tenant's state, and kept.
+#[test]
+fn a_preview_only_binding_the_tip_no_longer_routes_there_is_pruned() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[(UUID, "STAGING")]);
+    let record = write_record(ws.path(), UUID, COPY, true, "");
+    let before = std::fs::read_to_string(&record).unwrap();
+    let report = retire(ws.path(), &Args::default(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(gz.calls().is_empty());
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+    // The rule's status no longer maps to PREVIEW: pruned.
+    for status in ["PRODUCTION", ""] {
+        let rules: &[(&str, &str)] = if status.is_empty() {
+            &[]
+        } else {
+            &[(UUID, status)]
+        };
+        let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), rules);
+        let record = write_record(ws.path(), UUID, COPY, true, "");
+        let report = retire(ws.path(), &Args::default(), &[]);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+        let retired = entries(&report, "staging_retired");
+        assert_eq!(field(&retired[0], "outcome"), "deleted", "{status:?}");
+        assert!(!record.exists(), "{status:?}");
+    }
+    // On a tenant that accepts RELEASE, the fold's to take: kept.
+    let ws = workspace("[\"PREVIEW\", \"RELEASE\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, true, "");
+    let report = retire(ws.path(), &Args::default(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(record.exists());
+    assert_eq!(
+        gz.calls()
+            .iter()
+            .filter(|call| *call == "deleteCustomRule")
+            .count(),
+        2
+    );
 }
