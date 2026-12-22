@@ -1108,6 +1108,25 @@ fn deploy_beside_a_sigma_rule(
     opentide_connectors::connector::DeployOutcome,
     Vec<(String, String)>,
 ) {
+    let (outcome, requests) =
+        deploy_written_beside_a_sigma_rule(kind, operation, sources, held, 200);
+    (outcome.unwrap(), requests)
+}
+
+/// [`deploy_beside_a_sigma_rule`] on a tenant that answers its writes *written* (200 stores).
+fn deploy_written_beside_a_sigma_rule(
+    kind: &str,
+    operation: Operation,
+    sources: &str,
+    held: (u16, &str),
+    written: u16,
+) -> (
+    Result<
+        opentide_connectors::connector::DeployOutcome,
+        opentide_connectors::connector::DeployError,
+    >,
+    Vec<(String, String)>,
+) {
     use wiremock::matchers::{method, path};
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let server = runtime.block_on(wiremock::MockServer::start());
@@ -1115,7 +1134,9 @@ fn deploy_beside_a_sigma_rule(
     for verb in ["PUT", "POST"] {
         runtime.block_on(
             wiremock::Mock::given(method(verb))
-                .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(stored.clone()))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(written).set_body_string(stored.clone()),
+                )
                 .mount(&server),
         );
     }
@@ -1163,9 +1184,7 @@ fn deploy_beside_a_sigma_rule(
         _ => yara("HarfangLab YARA Loader"),
     };
     let request = DeployRequest::new(RULE_ID.to_owned(), operation, envelope(kind, &rule));
-    let outcome = block_on(async { deployer.deploy(cx, &request).await })
-        .unwrap()
-        .unwrap();
+    let outcome = block_on(async { deployer.deploy(cx, &request).await }).unwrap();
     let requests = runtime
         .block_on(server.received_requests())
         .unwrap()
@@ -1276,6 +1295,69 @@ fn the_deprecated_source_id_is_the_sigma_source_only_without_its_own_key() {
     );
     assert!(beside.warnings.is_empty());
     assert_eq!(beside.events.len(), 1);
+}
+
+/// A blank `sigma_source_id` is unset (#4258), so `source_id` beside it is the Sigma source; a
+/// tenant that names no source holds no Sigma rule of its own, so any is another source's.
+#[test]
+fn a_blank_sigma_source_is_unset_and_no_source_owns_nothing() {
+    let legacy = held_sigma(Some("legacy-src"));
+    for blank in ["\"\"", "\"  \""] {
+        let (outcome, _) = deploy_beside_a_sigma_rule(
+            "YARA",
+            Operation::Update,
+            &format!("source_id = \"legacy-src\"\nsigma_source_id = {blank}\n"),
+            (200, legacy.as_str()),
+        );
+        assert_eq!(outcome.warnings.len(), 1, "{blank}");
+        assert_eq!(outcome.warnings[0].code, "harfanglab_rule_leftover");
+    }
+    let (outcome, _) =
+        deploy_beside_a_sigma_rule("YARA", Operation::Update, "", (200, legacy.as_str()));
+    assert!(outcome.warnings.is_empty());
+    assert_eq!(
+        outcome
+            .events
+            .iter()
+            .map(|event| event.name.as_str())
+            .collect::<Vec<_>>(),
+        ["harfanglab_rule_leftover"]
+    );
+}
+
+/// The read is sent once whatever the tenant answers, though the tenant's writes are retried
+/// (`http_defaults`): a 503 or a 429 is the check skipped, never a second `GET`.
+#[test]
+fn the_sigma_rule_is_read_once_never_retried() {
+    for status in [503, 429] {
+        let (outcome, requests) =
+            deploy_beside_a_sigma_rule("YARA", Operation::Update, OWN, (status, "busy"));
+        assert!(outcome.warnings.is_empty(), "{status}");
+        assert!(outcome.events.is_empty(), "{status}");
+        assert_eq!(
+            requests.iter().filter(|(verb, _)| verb == "GET").count(),
+            1,
+            "{status}: {requests:?}"
+        );
+    }
+}
+
+/// A YARA write the tenant refuses fails the rule and reads nothing after it.
+#[test]
+fn a_failed_yara_write_reads_no_sigma_rule() {
+    let own = held_sigma(Some("sigma-src"));
+    let (outcome, requests) = deploy_written_beside_a_sigma_rule(
+        "YARA",
+        Operation::Update,
+        OWN,
+        (200, own.as_str()),
+        400,
+    );
+    assert!(outcome.is_err());
+    assert!(
+        requests.iter().all(|(verb, _)| verb != "GET"),
+        "{requests:?}"
+    );
 }
 
 /// A Sigma write, and a YARA delete, read nothing: only a YARA rule that stays is checked.

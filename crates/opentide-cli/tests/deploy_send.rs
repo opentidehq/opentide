@@ -488,6 +488,129 @@ fn harfanglab_deletes_a_yara_file_with_the_documented_requests() {
     assert_eq!(sent.result.exit, ExitCode::Success);
 }
 
+/// #4224: deploys one HarfangLab YARA rule to a stub tenant whose `SigmaRule/{uuid}/` answers
+/// `status` with `body`, through the command line with `json` or not: the YARA PUT is sent once
+/// and the Sigma rule read once, never retried, and the run exits 0. Its stdout and stderr.
+fn harfanglab_beside_a_sigma_rule(status: u16, body: &str, json: bool) -> (String, String) {
+    harfanglab_beside_a_sigma_rule_with(status, body, if json { &["--json"] } else { &[] })
+}
+
+/// [`harfanglab_beside_a_sigma_rule`] with the global flags `flags`.
+fn harfanglab_beside_a_sigma_rule_with(
+    status: u16,
+    body: &str,
+    flags: &[&str],
+) -> (String, String) {
+    use wiremock::matchers::{method, path};
+    const UUID: &str = "00000000-0000-4000-8003-0000000000c1";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("PUT"))
+            .and(path(format!(
+                "/api/data/threat_intelligence/YaraFile/{UUID}/"
+            )))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(HARFANGLAB_STORED))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path(format!(
+                "/api/data/threat_intelligence/SigmaRule/{UUID}/"
+            )))
+            .respond_with(wiremock::ResponseTemplate::new(status).set_body_string(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+    let yara = "  harfanglab:\n    status: STAGING\n    yara:\n      meta:\n        context: [file]\n        \
+                os: Windows\n      strings: '$a = \"loader\"'\n      condition: $a\n";
+    let ws = workspace(
+        "harfanglab",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsource_id = \"src-0001\"\n",
+            server.uri()
+        ),
+        &[("a.yaml", rule("Loader", UUID, "A.", yara))],
+    );
+    let mut argv = flags.to_vec();
+    argv.extend([
+        "deploy",
+        "--platform",
+        "harfanglab",
+        "--strategy",
+        "PREVIEW",
+        "--all",
+    ]);
+    let (code, out, err) = cli(
+        ws.path(),
+        &argv,
+        &[("HARFANGLAB_API_TOKEN", "token".to_owned())],
+    );
+    rt.block_on(server.verify());
+    assert_eq!(code, 0, "{out}{err}");
+    (out, err)
+}
+
+const HARFANGLAB_HELD: &str =
+    r#"{"id": "00000000-0000-4000-8003-0000000000c1", "source_id": "src-0001"}"#;
+
+/// #4224: a YARA rule whose uuid the tenant's own Sigma source still holds deploys, and the run
+/// shows the warning `harfanglab_rule_leftover` with the rule; `--json` says the run warned.
+#[test]
+fn harfanglab_shows_the_sigma_rule_a_yara_rule_left() {
+    let (_, err) = harfanglab_beside_a_sigma_rule(200, HARFANGLAB_HELD, false);
+    let line = err
+        .lines()
+        .find(|line| line.contains("harfanglab_rule_leftover"))
+        .unwrap_or_else(|| panic!("no leftover warning in {err}"));
+    assert!(
+        line.contains("warning")
+            && line.contains("00000000-0000-4000-8003-0000000000c1")
+            && line.contains("still holds the Sigma rule"),
+        "{line}"
+    );
+    let (out, err) = harfanglab_beside_a_sigma_rule(200, HARFANGLAB_HELD, true);
+    let json: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|_| panic!("{out}"));
+    assert!(
+        json["warnings"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!(
+                "Some rules reported deployment warnings"
+            )),
+        "{out}"
+    );
+    assert!(err.contains("harfanglab_rule_leftover"), "{err}");
+}
+
+/// #4224: another source's Sigma rule is logged at information level (`--debug`) and warns
+/// nothing; a tenant that answers 503 is read once, never retried, and the rule still deploys.
+#[test]
+fn harfanglab_logs_another_sources_sigma_rule_and_reads_once() {
+    // The warning's code, or the event's title as the log writes it.
+    let leftover = |err: &str| {
+        err.lines()
+            .find(|line| {
+                line.contains("harfanglab_rule_leftover") || line.contains("rule leftover")
+            })
+            .map(str::to_owned)
+    };
+    let foreign = HARFANGLAB_HELD.replace("src-0001", "src-other");
+    let (_, err) = harfanglab_beside_a_sigma_rule(200, &foreign, false);
+    assert_eq!(leftover(&err), None, "{err}");
+    let (_, err) = harfanglab_beside_a_sigma_rule_with(200, &foreign, &["--debug"]);
+    let line = leftover(&err).unwrap_or_else(|| panic!("no leftover event in {err}"));
+    assert!(
+        line.contains(" info: ")
+            && line.contains("sigma_rule: 00000000-0000-4000-8003-0000000000c1"),
+        "{line}"
+    );
+    let (_, err) = harfanglab_beside_a_sigma_rule_with(503, "busy", &["--debug"]);
+    assert_eq!(leftover(&err), None, "{err}");
+}
+
 /// A HarfangLab tenant that still sets the removed `type` fails before
 /// anything is sent or resolved, with the message `validate` reports: an
 /// unset `$NAME` there is not looked up.

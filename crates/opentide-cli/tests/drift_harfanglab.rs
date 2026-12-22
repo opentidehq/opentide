@@ -73,6 +73,11 @@ fn finding(sigma: (u16, Value)) -> (String, Value) {
         .unwrap();
     let server = tenant(&runtime, sigma);
     let ws = workspace(&server.uri());
+    drift(&ws)
+}
+
+/// `opentide drift` of `ws`: the one finding's state and notes.
+fn drift(ws: &tempfile::TempDir) -> (String, Value) {
     let env = Env::from_pairs([("HARFANGLAB_API_TOKEN", "hl-test-token-only")]);
     let never = || false;
     let repo = ws.path().to_string_lossy().into_owned();
@@ -125,4 +130,112 @@ fn no_sigma_rule_of_the_tenant_s_source_notes_nothing() {
             "{sigma:?}"
         );
     }
+}
+
+/// The YARA file deploy writes to a stand-in tenant from `ws`, as HarfangLab holds it: the
+/// `PUT`'s body without its `overwrite`.
+fn deployed(
+    ws: &tempfile::TempDir,
+    runtime: &tokio::runtime::Runtime,
+    server: &MockServer,
+) -> Value {
+    use opentide_cli::commands::deploy_send::{
+        Args as Deploy, Context as DeployContext, Lines, run,
+    };
+    use opentide_cli::render::outcome::Console;
+    use opentide_cli::render::text::Colour;
+    runtime.block_on(async {
+        Mock::given(method("PUT"))
+            .and(path(format!(
+                "/api/data/threat_intelligence/YaraFile/{UUID}/"
+            )))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"status": [{"status": true}]})),
+            )
+            .expect(1)
+            .mount(server)
+            .await;
+    });
+    let env = Env::from_pairs([("HARFANGLAB_API_TOKEN", "hl-test-token-only")]);
+    let never = || false;
+    let sent = run(
+        &Deploy {
+            strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+            uuids: vec![UUID.to_owned()],
+            platform: Some("harfanglab".to_owned()),
+            keep_deprecated: Some(true),
+            ..Deploy::default()
+        },
+        &DeployContext {
+            repo: Some(ws.path().to_str().unwrap()),
+            env: &env,
+            cwd: ws.path(),
+            proxy: None,
+            interrupted: &never,
+            now: jiff::Timestamp::from_second(0).unwrap(),
+            registry: &opentide_connectors::builtin(),
+            lines: Lines {
+                sink: std::sync::Arc::new(std::sync::Mutex::new(std::io::sink())),
+                console: Console {
+                    colour: Colour::None,
+                    width: None,
+                },
+                silent: true,
+                quiet: true,
+                progress: false,
+                terminal: false,
+                live: None,
+            },
+            debug: false,
+        },
+    );
+    assert_eq!(
+        sent.result.exit,
+        opentide_cli::commands::result::ExitCode::Success
+    );
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    let put = requests
+        .iter()
+        .find(|request| request.method.as_str() == "PUT")
+        .unwrap();
+    let mut held: Value = serde_json::from_slice(&put.body).unwrap();
+    held.as_object_mut().unwrap().remove("overwrite");
+    held
+}
+
+/// A YARA rule the tenant holds as deployed is `in_sync`, and drift still lists it, with the
+/// note, when the Sigma rule of its uuid is left in the tenant's Sigma source.
+#[test]
+fn an_in_sync_yara_rule_is_listed_with_the_note() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let server = runtime.block_on(MockServer::start());
+    let ws = workspace(&server.uri());
+    let held = deployed(&ws, &runtime, &server);
+    runtime.block_on(async {
+        server.reset().await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/api/data/threat_intelligence/YaraFile/{UUID}/"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(held))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/api/data/threat_intelligence/SigmaRule/{UUID}/"
+            )))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"id": UUID, "name": "Loader", "source_id": "sigma-src"})),
+            )
+            .mount(&server)
+            .await;
+    });
+    assert_eq!(
+        drift(&ws),
+        ("in_sync".to_owned(), json!(["harfanglab_rule_leftover"]))
+    );
 }

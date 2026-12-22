@@ -16,7 +16,8 @@
 //! bytes. HarfangLab keeps no deployment state: a rule is known by its UUID.
 //!
 //! [`unchanged`] says whether the rule a tenant holds (a `GET` at [`rule_path`]) is the one a deploy
-//! would write: the function a drift check calls. The deploy itself reads nothing.
+//! would write: the function a drift check calls. The deploy reads one thing: after a YARA
+//! write, the Sigma rule of the same uuid, once and never retried ([`leftover`], #4224).
 //!
 //! The drift read-back is [`HarfangLab`]'s `Auditor`: one `GET` at [`rule_path`], whose verdict is
 //! [`unchanged`] and whose explanation is the kind's [`drift`] profile. [`expectation`] is the one conversion, from
@@ -219,11 +220,19 @@ pub fn leftover(status: u16, body: &[u8], sigma_source: Option<&str>) -> Option<
 }
 
 /// The tenant's Sigma source: `sigma_source_id`, else the deprecated `source_id` that stands
-/// for both kinds (harfanglab-1.0, Tenant setup); `None` when it sets neither.
+/// for both kinds (harfanglab-1.0, Tenant setup), a blank value unset; `None` when it sets
+/// neither.
 fn sigma_source(cx: TenantContext<'_>) -> Option<String> {
+    // A blank key is unset (#4258): `source_id` then stands for the Sigma source.
     ["sigma_source_id", "source_id"]
         .into_iter()
-        .find_map(|key| cx.tenant.strings(key).into_iter().next())
+        .find_map(|key| {
+            cx.tenant
+                .strings(key)
+                .into_iter()
+                .next()
+                .filter(|value| !value.trim().is_empty())
+        })
 }
 
 /// The path, after the tenant's URL, of the rule *rule_id* (its UUID) of *kind*: the one address a
@@ -797,10 +806,19 @@ impl<'a> Client<'a> {
             .await
     }
 
-    /// The Sigma rule of the uuid *rule_id* left on the tenant, read after a YARA write
-    /// ([`leftover`]). A read that fails shows none: the check never fails a rule.
+    /// The Sigma rule of the uuid *rule_id* left on the tenant, read once after a YARA write
+    /// ([`leftover`]), never sent again whatever the tenant answers: a 429, a 5xx or a dropped
+    /// connection is the check skipped (harfanglab-1.0 1.20). A read that fails shows none:
+    /// the check never fails a rule.
     pub async fn leftover_sigma_rule(&self, rule_id: &str) -> Option<Leftover> {
-        let answer = self.read_rule(Kind::Sigma, rule_id).await.ok()?;
+        let url = self.rule_url(Kind::Sigma, rule_id).ok()?;
+        let request = self
+            .request(crate::transport::Method::GET, &url)
+            .ok()?
+            .build()
+            .ok()?;
+        let once = self.cx.http.with_retry(crate::retry::RetryPolicy::none());
+        let answer = Answer::fetch(&once, request, self.cx.cancel).await.ok()?;
         leftover(
             answer.status,
             &answer.body,
