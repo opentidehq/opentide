@@ -126,9 +126,12 @@ fn harfanglab_deploy_sends_the_documented_requests() {
     // The cassette's YARA exchanges are by the rule's UUID, which a tenant ignores
     // (harfanglab-1.0 1.18): `harfanglab_yara.rs` holds YARA files.
     let mut recorded = cassette_support::cassette("harfanglab/deploy");
-    recorded
-        .interactions
-        .retain(|one| !format!("{:?}", one.request).contains("/YaraFile/"));
+    // Nor the read of a Sigma rule that follows each of its YARA writes.
+    recorded.interactions.retain(|one| {
+        let request = format!("{:?}", one.request);
+        !(request.contains("/YaraFile/")
+            || request.contains("GET") && request.contains("/SigmaRule/"))
+    });
     recorded.digest = recorded.compute_digest();
     let replay = replay_cassette(recorded, &[TOKEN]);
     let registry = registry();
@@ -154,14 +157,7 @@ fn harfanglab_deploy_sends_the_documented_requests() {
         block_on(async { deployer.deploy(cx, &request).await })
             .unwrap()
             .map(|outcome| {
-                // Only the YARA update finds a Sigma rule of its uuid left on the tenant.
-                let warnings: Vec<_> = outcome.warnings.iter().map(|w| w.code.as_str()).collect();
-                let expected: &[&str] = if kind == "YARA" && operation == Operation::Update {
-                    &["harfanglab_rule_leftover"]
-                } else {
-                    &[]
-                };
-                assert_eq!(warnings, expected, "{kind} {operation:?}");
+                assert!(outcome.warnings.is_empty(), "{kind} {operation:?}");
                 outcome.remote_id
             })
     };

@@ -279,13 +279,13 @@ fn a_sigma_name_the_tenant_refuses_fails_the_dry_run_at_name() {
     assert!(payload["api_request"].is_null(), "{payload}");
     assert!(payload.get("bodies").is_none(), "{payload}");
     assert_eq!(plan["summary"]["fail"], 1, "{plan}");
-    assert_eq!(plan["summary"]["upsert"], 2, "{plan}");
+    assert_eq!(plan["summary"]["upsert"], 1, "{plan}");
     let _ = std::fs::remove_dir_all(&ws);
 
     // A name of exactly 100 characters, counted as characters, not bytes, is deployed.
     let ws = workspace();
     let (code, plan) = dry_run_named(&ws, &"é".repeat(100));
     assert_eq!(code, 0, "{plan}");
-    assert_eq!(plan["summary"]["upsert"], 3, "{plan}");
+    assert_eq!(plan["summary"]["upsert"], 2, "{plan}");
     let _ = std::fs::remove_dir_all(&ws);
 }

@@ -9,7 +9,7 @@
 use opentide_schema::objects::checks;
 use opentide_schema::objects::platform::harfanglab::{
     self, HarfangLabConfig, HarfangLabSigma, HarfangLabYara, HarfangLabYaraScore, SelectionItem,
-    SelectionValue, yara as yara_meta,
+    SelectionValue, group_issues, yara as yara_meta,
 };
 use std::collections::HashMap;
 
@@ -18,6 +18,7 @@ use crate::config::Tenant;
 use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileCode, CompileError, Rule};
+use crate::sigma_groups;
 use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
 use opentide_schema::configuration::models::{SigmaSourceId, YaraSourceId};
@@ -317,17 +318,7 @@ fn sigma(
         source.insert("service".into(), service.as_str().into());
     }
     document.insert("logsource".into(), Json::Object(source));
-    let mut detection = Object::new();
-    for selection in &sigma.selections {
-        let mut key = vec![selection.field.as_str()];
-        key.extend(selection.modifiers.iter().flatten().map(String::as_str));
-        let entry = detection
-            .entry(selection.name.clone())
-            .or_insert_with(|| Json::Object(Object::new()));
-        if let Json::Object(fields) = entry {
-            fields.insert(key.join("|"), selection_value(&selection.value));
-        }
-    }
+    let mut detection = detection(sigma)?;
     detection.insert("condition".into(), sigma.condition.as_str().into());
     document.insert("detection".into(), Json::Object(detection));
     if let Some(positives) = filled(sigma.false_positives.as_ref()) {
@@ -348,6 +339,146 @@ fn sigma(
     body.insert("enabled".into(), Json::Bool(settings.response.enabled));
     insert_settings(&mut body, &settings);
     Ok(crate::sentinel_one::without_nulls(Json::Object(body)))
+}
+
+/// A block whose selections deploy cannot write as the author meant, refused before it is sent:
+/// a selection named `condition`, which the condition's own key would overwrite, and the
+/// model's group findings ([`group_issues`]): a name whose entries disagree on having a `group`
+/// would turn an AND of its fields into an OR, and an empty `group` names no map. The model
+/// reports both on a file; this holds a block that reaches deploy without that check.
+fn refuse_selection_names(sigma: &HarfangLabSigma) -> Result<(), CompileError> {
+    let at = |index: usize, key: &str| {
+        let index = index.to_string();
+        [
+            "configurations",
+            "harfanglab",
+            "sigma",
+            "selections",
+            index.as_str(),
+            key,
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    };
+    if let Some(index) = sigma
+        .selections
+        .iter()
+        .position(|selection| selection.name == "condition")
+    {
+        let mut error = CompileError::new(
+            CompileCode::InvalidValue,
+            format!(
+                "selections[{index}] is named `condition`, the key of the detection's condition, \
+                 which would overwrite it"
+            ),
+            Some("rename the selection, and its use in the condition"),
+        );
+        error.field = at(index, "name");
+        return Err(error);
+    }
+    if let Some(issue) = group_issues(&sigma.selections).into_iter().next() {
+        let key = if sigma.selections[issue.index].group.is_some() {
+            "group"
+        } else {
+            "name"
+        };
+        let mut error = CompileError::new(
+            CompileCode::InvalidValue,
+            format!(
+                "selections[{}]: {} ({})",
+                issue.index, issue.message, issue.code
+            ),
+            Some("run `opentide validate`, which reports it on the block"),
+        );
+        error.field = at(issue.index, key);
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// The block's selections as the Sigma `detection` deploy writes, without its `condition`
+/// (harfanglab-1.0 1.14, #4204): the entries of one `name` are one map, or, when they carry a
+/// `group`, a list of maps, one per group in the order each first appears; the group names are
+/// not written. Each map holds its entries' `field|modifier|…` keys in order.
+///
+/// [`sigma_groups::group_selections`] is proved to put every entry in exactly one class (one
+/// map), in order of first appearance; writing the maps from the classes, here, is trusted and
+/// held by tests (`docs/internal/proofs.md`).
+/// One key twice in one map is refused: a map holds it once, so deploy would drop a test.
+fn detection(sigma: &HarfangLabSigma) -> Result<Object, CompileError> {
+    refuse_selection_names(sigma)?;
+    let entries: Vec<sigma_groups::Entry> = sigma
+        .selections
+        .iter()
+        .map(|selection| {
+            let mut key = vec![selection.field.as_str()];
+            key.extend(selection.modifiers.iter().flatten().map(String::as_str));
+            sigma_groups::Entry {
+                name: selection.name.clone(),
+                grouped: selection.group.is_some(),
+                group: selection.group.clone().unwrap_or_default(),
+                key: key.join("|"),
+            }
+        })
+        .collect();
+    let classes = sigma_groups::group_selections(&entries).map_err(|(first, repeat)| {
+        let entry = &entries[repeat];
+        let index = repeat.to_string();
+        let group = sigma.selections[repeat]
+            .group
+            .as_deref()
+            .map_or_else(String::new, |group| format!(", group `{group}`"));
+        CompileError::new(
+            CompileCode::InvalidValue,
+            format!(
+                "selections[{repeat}] repeats the key `{}` of selections[{first}] in the \
+                 selection `{}`{group}; a Sigma map holds a key once, so one test would be lost",
+                entry.key, entry.name
+            ),
+            Some(
+                "merge the two values into one list, or put the second entry in another group \
+                 or selection",
+            ),
+        )
+        .at(&[
+            "configurations",
+            "harfanglab",
+            "sigma",
+            "selections",
+            &index,
+            "field",
+        ])
+    })?;
+    let map = |class: usize| {
+        let mut fields = Object::new();
+        for (k, of) in classes.of.iter().enumerate() {
+            if *of == class {
+                fields.insert(
+                    entries[k].key.clone(),
+                    selection_value(&sigma.selections[k].value),
+                );
+            }
+        }
+        Json::Object(fields)
+    };
+    let mut detection = Object::new();
+    for (class, first) in classes.first.iter().enumerate() {
+        let entry = &entries[*first];
+        if detection.contains_key(&entry.name) {
+            continue;
+        }
+        // The classes of this name, in order of first appearance.
+        let of_name: Vec<usize> = (class..classes.first.len())
+            .filter(|c| entries[classes.first[*c]].name == entry.name)
+            .collect();
+        let value = if entry.grouped || of_name.len() > 1 {
+            Json::Array(of_name.into_iter().map(map).collect())
+        } else {
+            map(class)
+        };
+        detection.insert(entry.name.clone(), value);
+    }
+    Ok(detection)
 }
 
 // The words YARA reserves (libyara 4.5): a rule cannot be named by one. One list, the schema's,
@@ -518,29 +649,31 @@ fn yara(
     Json::Object(body)
 }
 
-/// The decomposed form's `meta.os` or `meta.score` that harfanglab-1.0 1.14 refuses
+/// The decomposed form's `meta.os` (harfanglab-1.0 1.21) or `meta.score` (1.14) that is refused
 /// (`harfanglab_yara_os`, `harfanglab_yara_score`): such a rule has no body, so a dry run fails
 /// as the deploy does (RFC 0043 §9, #4222).
 fn yara_meta_refused(yara: &HarfangLabYara) -> Option<CompileError> {
     use opentide_schema::objects::platform::harfanglab::HarfangLabYaraOs;
     let meta = yara.meta.as_ref().filter(|_| yara.signature.is_none())?;
-    if let HarfangLabYaraOs::Several(systems) = &meta.os {
-        let mut seen = std::collections::BTreeSet::new();
-        if systems.is_empty() || !systems.iter().all(|system| seen.insert(system)) {
-            return Some(
-                CompileError::new(
-                    CompileCode::InvalidValue,
-                    format!(
-                        "{DISPLAY} cannot compile this rule: {}: meta.os is an empty list or \
-                         names a system twice ({})",
-                        yara_meta::codes::YARA_OS,
-                        systems.join(", ")
-                    ),
-                    Some("list each of Windows, MacOS and Linux at most once"),
-                )
-                .at(&["configurations", PLATFORM, "yara", "meta", "os"]),
-            );
-        }
+    let (systems, empty_list) = match &meta.os {
+        HarfangLabYaraOs::One(name) => (vec![name.as_str()], false),
+        HarfangLabYaraOs::Several(names) => (
+            names.iter().map(String::as_str).collect::<Vec<_>>(),
+            names.is_empty(),
+        ),
+    };
+    if let Some(problem) = yara_meta::os_problem(&systems, empty_list) {
+        return Some(
+            CompileError::new(
+                CompileCode::InvalidValue,
+                format!(
+                    "{DISPLAY} cannot compile this rule: {}: {problem}",
+                    yara_meta::codes::YARA_OS,
+                ),
+                Some("write os as Windows, MacOS or Linux, or a list of them, each once"),
+            )
+            .at(&["configurations", PLATFORM, "yara", "meta", "os"]),
+        );
     }
     if let Some(HarfangLabYaraScore::Number(number)) = &meta.score
         && !yara_meta::SCORE_RANGE.contains(number)
@@ -1394,6 +1527,20 @@ mod tests {
         for (meta, code, field) in [
             ("        os: []\n", "harfanglab_yara_os", "os"),
             ("        os: [Linux, Linux]\n", "harfanglab_yara_os", "os"),
+            // #4372, harfanglab-1.0 1.21: a value that is not one of the three systems.
+            ("        os: Plan9\n", "harfanglab_yara_os", "os"),
+            ("        os: ''\n", "harfanglab_yara_os", "os"),
+            ("        os: windows\n", "harfanglab_yara_os", "os"),
+            (
+                "        os: 'Windows,Linux'\n",
+                "write several systems as a list",
+                "os",
+            ),
+            (
+                "        os: [Windows, Plan9]\n",
+                r#""Plan9" is not Windows"#,
+                "os",
+            ),
             (
                 "        os: Linux\n        score: 101\n",
                 "harfanglab_yara_score",
@@ -1416,6 +1563,9 @@ mod tests {
         }
         for meta in [
             "        os: Linux\n",
+            "        os: Windows\n",
+            "        os: MacOS\n",
+            "        os: [Windows, MacOS, Linux]\n",
             "        os: [Windows, Linux]\n        score: 0\n",
             "        os: [MacOS]\n        score: 100\n",
             "        os: Linux\n        score: Severe\n",

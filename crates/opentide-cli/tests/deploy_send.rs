@@ -567,14 +567,8 @@ fn harfanglab_beside_a_sigma_rule_with(
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(async {
-        wiremock::Mock::given(method("PUT"))
-            .and(path(format!(
-                "/api/data/threat_intelligence/YaraFile/{UUID}/"
-            )))
-            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(HARFANGLAB_STORED))
-            .expect(1)
-            .mount(&server)
-            .await;
+        // The file has no recorded id: it is looked up by its marker, then created.
+        harfanglab_yara(&server, &[], "41").await;
         wiremock::Mock::given(method("GET"))
             .and(path(format!(
                 "/api/data/threat_intelligence/SigmaRule/{UUID}/"
@@ -813,7 +807,10 @@ fn harfanglab_deploys_sigma_and_yara_to_one_tenant() {
     };
     let first = lines();
     assert_eq!(
-        first.iter().filter(|line| line.starts_with("GET")).count(),
+        first
+            .iter()
+            .filter(|line| **line == format!("GET {YARA_FILES}"))
+            .count(),
         1,
         "{first:?}"
     );

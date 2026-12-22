@@ -1351,9 +1351,9 @@ async fn leftover_sigma(cx: TenantContext<'_>, uuid: &str, done: &mut DeployOutc
                 cx.tenant.label.tenant
             ),
         )),
-        Some(Leftover::Foreign) => done.events.push(
-            crate::connector::DeployEvent::new(RULE_LEFTOVER).with_field("sigma_rule", uuid),
-        ),
+        Some(Leftover::Foreign) => done
+            .events
+            .push(crate::connector::DeployEvent::new(RULE_LEFTOVER).with_field("sigma_rule", uuid)),
         None => {}
     }
 }
