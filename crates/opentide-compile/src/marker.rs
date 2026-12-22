@@ -1,3 +1,5 @@
+//! Verus: pending #4262
+//!
 //! The opentide marker (#4228, RFC 0041) by which deploy finds, on a tenant,
 //! a rule it created but whose vendor id it did not record, and the matcher
 //! a tenant's listing is read with.
