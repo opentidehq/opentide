@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://opentide.dev/schemas/opentide.schema.json",
   "title": "opentide Object Router",
-  "description": "Generated from opentide 1.4.1-74-g957413641.",
+  "description": "Generated from opentide 1.4.1-75-gb7fd6a674.",
   "oneOf": [
     {
       "if": {

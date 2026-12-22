@@ -530,9 +530,7 @@ fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> St
         Some(HarfangLabYaraScore::Word(word)) => set(Some(word)).and_then(score),
         None => None,
     };
-    let score = given
-        .or_else(|| score(rule.alert_severity()))
-        .unwrap_or(50);
+    let score = given.or_else(|| score(rule.alert_severity())).unwrap_or(50);
     lines.push(format!("        score = {score}"));
     lines.push(format!(
         "        confidence = \"{}\"",
