@@ -1,0 +1,29 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "index=main status=<200",
+    "diagnostics": [
+      {
+        "code": "spl_search_operator",
+        "severity": "error",
+        "range": "0:17-0:19",
+        "message": "'=<' is not a search operator: Splunk accepts it but the comparison never matches; use '<='",
+        "suggestion": "<="
+      }
+    ],
+    "tokens": [
+      "0:0-0:5 property",
+      "0:5-0:6 operator",
+      "0:6-0:10 variable",
+      "0:11-0:17 property",
+      "0:19-0:22 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
