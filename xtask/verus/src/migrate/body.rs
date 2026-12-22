@@ -18,7 +18,6 @@ use super::source::{Edit, Source, remove_list_items};
 use super::world::{Ctx, FnShape};
 use proc_macro2::Span;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Range;
 use verus_syn::visit::{self, Visit};
 use verus_syn::{
     Assert, AssertForall, Assume, BigAnd, BigOr, Block, Expr, ExprClosure, ExprFinal, ExprForLoop,
@@ -43,9 +42,6 @@ pub struct Body<'a> {
     ctx: &'a Ctx,
     /// The type of the `impl` the function is in, for `Self { .. }`.
     self_name: Option<String>,
-    /// The start of the expression that a parent needs in parentheses if it
-    /// is rewritten into an attribute form.
-    paren_at: Option<usize>,
     /// What to change, in the coordinates of the whole source.
     pub edits: Vec<Edit>,
     /// Why the function cannot move, when it cannot.
@@ -77,7 +73,6 @@ impl<'a> Body<'a> {
             src,
             ctx,
             self_name,
-            paren_at: None,
             edits: Vec::new(),
             blockers: Vec::new(),
             loops: false,
@@ -866,10 +861,6 @@ fn mutated_roots(expr: &Expr, out: &mut BTreeSet<String>) {
 
 /// A call or literal whose ghost parts move into a `with` clause.
 struct Site {
-    /// Where the expression starts.
-    start: usize,
-    /// Where it ends.
-    end: usize,
     /// The ghost inputs, as written, comma separated.
     inputs: Vec<String>,
     /// What takes them out of the expression.
@@ -898,7 +889,6 @@ impl Body<'_> {
 
     fn list_site(
         &mut self,
-        node_range: &Range<usize>,
         args: &[&Expr],
         open_end: usize,
         close_start: usize,
@@ -912,8 +902,6 @@ impl Body<'_> {
             .collect();
         if !flags.contains(&true) {
             return shape.result.then(|| Site {
-                start: node_range.start,
-                end: node_range.end,
                 inputs: Vec::new(),
                 edits: Vec::new(),
                 keep: (0..args.len()).collect(),
@@ -951,8 +939,6 @@ impl Body<'_> {
             .map(|(at, _)| at)
             .collect();
         Some(Site {
-            start: node_range.start,
-            end: node_range.end,
             inputs,
             edits,
             keep,
@@ -967,11 +953,11 @@ impl Body<'_> {
         };
         let name = path.path.segments.last()?.ident.to_string();
         let shape = self.shape_for(node, &name, node.args.len(), false)?;
-        let range = self.src.range(node)?;
+        self.src.range(node)?;
         let open = self.src.span(node.paren_token.span.open())?.end;
         let close = self.src.span(node.paren_token.span.close())?.start;
         let args: Vec<&Expr> = node.args.iter().collect();
-        self.list_site(&range, &args, open, close, &shape, false)
+        self.list_site(&args, open, close, &shape, false)
     }
 
     /// The shape of the function a call names, when it is one that moves;
@@ -997,11 +983,11 @@ impl Body<'_> {
 
     fn method_site(&mut self, node: &ExprMethodCall) -> Option<Site> {
         let shape = self.shape_for(node, &node.method.to_string(), node.args.len(), true)?;
-        let range = self.src.range(node)?;
+        self.src.range(node)?;
         let open = self.src.span(node.paren_token.span.open())?.end;
         let close = self.src.span(node.paren_token.span.close())?.start;
         let args: Vec<&Expr> = node.args.iter().collect();
-        self.list_site(&range, &args, open, close, &shape, true)
+        self.list_site(&args, open, close, &shape, true)
     }
 
     fn struct_site(&mut self, node: &ExprStruct) -> Option<Site> {
@@ -1024,7 +1010,7 @@ impl Body<'_> {
             self.block(format!("a `{name}` literal with `..` and ghost fields"));
             return None;
         }
-        let range = self.src.range(node)?;
+        self.src.range(node)?;
         let open = self.src.span(node.brace_token.span.open())?.end;
         let close = self.src.span(node.brace_token.span.close())?.start;
         let mut ranges = Vec::new();
@@ -1050,8 +1036,6 @@ impl Body<'_> {
             return None;
         };
         Some(Site {
-            start: range.start,
-            end: range.end,
             inputs,
             edits,
             keep,
@@ -1081,7 +1065,6 @@ impl Body<'_> {
                 }
             }
             Expr::MethodCall(node) => {
-                self.paren_at = self.src.range(&*node.receiver).map(|r| r.start);
                 self.visit_expr(&node.receiver);
                 for (at, arg) in node.args.iter().enumerate() {
                     if keep.contains(&at) {
@@ -1100,8 +1083,8 @@ impl Body<'_> {
         }
     }
 
-    /// Writes a site at the front of its statement (`proof_with!`), or on
-    /// the expression itself.
+    /// Writes a site's edits, and `proof_with!` at the front of its
+    /// statement when it is one.
     fn emit(&mut self, site: &Site, statement: Option<usize>) {
         self.edits.extend(site.edits.iter().cloned());
         let inputs = site.inputs.join(", ");
@@ -1119,17 +1102,10 @@ impl Body<'_> {
                 at,
                 format!("proof_with! {{ {clause} }}\n{indent}"),
             ));
-        } else {
-            let wrap = self.paren_at.take() == Some(site.start);
-            let open = if wrap { "(" } else { "" };
-            self.edits.push(Edit::insert(
-                site.start,
-                format!("{open}#[cfg_attr(verus_keep_ghost, verus_spec(with {inputs}))] "),
-            ));
-            if wrap {
-                self.edits.push(Edit::insert(site.end, ")"));
-            }
         }
+        // A site that is no statement is written nowhere: its function stays
+        // (`block_nested`), since an attribute on an expression needs a
+        // nightly feature.
         self.loops = true;
     }
 
@@ -1454,9 +1430,6 @@ impl<'ast> Visit<'ast> for Body<'_> {
                     .is_some_and(|r| self.hoisted.contains(&(r.start, r.end))) => {}
             Expr::Call(_) | Expr::MethodCall(_) | Expr::Struct(_) => {
                 if !self.nested_site(node) {
-                    if let Expr::MethodCall(call) = node {
-                        self.paren_at = self.src.range(&*call.receiver).map(|r| r.start);
-                    }
                     visit::visit_expr(self, node);
                 }
             }
@@ -1469,23 +1442,6 @@ impl<'ast> Visit<'ast> for Body<'_> {
                     self.block_at(node, format!("the ghost field `{name}` read in exec code"));
                     return;
                 }
-                self.paren_at = self.src.range(&*field.base).map(|r| r.start);
-                visit::visit_expr(self, node);
-            }
-            Expr::Index(index) => {
-                self.paren_at = self.src.range(&*index.expr).map(|r| r.start);
-                visit::visit_expr(self, node);
-            }
-            Expr::Try(inner) => {
-                self.paren_at = self.src.range(&*inner.expr).map(|r| r.start);
-                visit::visit_expr(self, node);
-            }
-            Expr::Reference(inner) => {
-                self.paren_at = self.src.range(&*inner.expr).map(|r| r.start);
-                visit::visit_expr(self, node);
-            }
-            Expr::Unary(inner) => {
-                self.paren_at = self.src.range(&*inner.expr).map(|r| r.start);
                 visit::visit_expr(self, node);
             }
             _ => visit::visit_expr(self, node),

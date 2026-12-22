@@ -64,6 +64,16 @@ fn trees() {
     );
 }
 
+/// `AND` and `OR` between two operands are the keywords `and` and `or` are (HarfangLab's tenant
+/// reads them; the standard dialect's checks refuse them): the same tree, the word kept as written.
+#[test]
+fn upper_case_keywords() {
+    insta::assert_snapshot!(
+        "upper_case_keywords",
+        debug_tree("detection:\n    a:\n        x: 1\n    condition: a AND b OR c and AND\n")
+    );
+}
+
 #[test]
 fn broken_inputs() {
     insta::assert_snapshot!("tab", debug_tree("detection:\n\tselection: a\n"));

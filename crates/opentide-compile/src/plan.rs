@@ -1748,7 +1748,7 @@ pub struct Change {
     pub name: String,
     /// The block's status.
     pub status: String,
-    /// `create`, `update`, `upsert`, `disable` or `delete`.
+    /// `create`, `update`, `upsert`, `disable`, `delete` or `adopt`.
     pub action: &'static str,
     /// A dry run could not compile it.
     pub fails: bool,
@@ -1757,14 +1757,21 @@ pub struct Change {
     pub retired: bool,
 }
 
-/// The actions, in tally order, with their words in a plan.
-pub const ACTIONS: [(&str, &str); 5] = [
+/// The actions, in tally order, with their words in a plan. `adopt` (#4228):
+/// a rule with no recorded id on a platform that looks it up by its opentide
+/// marker at deploy time, then creates it or adopts the one it finds.
+pub const ACTIONS: [(&str, &str); 6] = [
     ("create", "to create"),
     ("update", "to update"),
     ("upsert", "to create or update"),
     ("disable", "to disable"),
     ("delete", "to delete"),
+    ("adopt", "to create or adopt"),
 ];
+
+/// The actions a plan names only when it has one (its message and its
+/// `summary`): no plan of a workspace without them changes.
+const SHOWN_WHEN_PLANNED: [&str; 2] = ["upsert", "adopt"];
 
 impl Change {
     /// The entry of the result's `changes` list.
@@ -1963,6 +1970,26 @@ pub fn action_of(
         Action::Update
     } else {
         Action::Create
+    }
+}
+
+/// *action* (from [`action`]) on a platform that adopts by marker (#4228,
+/// deployment-state row 7): a `create` of a rule with no recorded id on a
+/// tenant (`known` none) is `adopt`, which the deploy decides by looking the
+/// rule up. A `disable` or `delete` with no recorded id (row 4) keeps its
+/// action, so drift and verification read it as the removal it is (drift
+/// skips it, #3477); the deploy still looks it up. Any other action is as it
+/// is.
+pub fn adopting(
+    action: &'static str,
+    adopts: bool,
+    has_tenant: bool,
+    known: &dyn Fn() -> Option<String>,
+) -> &'static str {
+    if adopts && has_tenant && action == "create" && known().is_none() {
+        "adopt"
+    } else {
+        action
     }
 }
 
@@ -3818,7 +3845,7 @@ pub fn message(changes: &[Change]) -> String {
     let counts = tally(changes);
     let mut parts: Vec<String> = ACTIONS
         .iter()
-        .filter(|(action, _)| *action != "upsert" || counts[action] > 0)
+        .filter(|(action, _)| !SHOWN_WHEN_PLANNED.contains(action) || counts[action] > 0)
         .map(|(action, words)| format!("{} {words}", counts[action]))
         .collect();
     let failing = changes.iter().filter(|change| change.fails).count();
@@ -4331,7 +4358,7 @@ mod tests {
         );
         assert_eq!(
             summary(&changes, 2, 1).to_compact(),
-            r#"{"create":1,"update":0,"upsert":1,"disable":0,"delete":0,"platforms":2,"tenants":1,"fail":1}"#
+            r#"{"create":1,"update":0,"upsert":1,"disable":0,"delete":0,"adopt":0,"platforms":2,"tenants":1,"fail":1}"#
         );
         assert_eq!(
             message(&[]),
@@ -4385,6 +4412,53 @@ mod tests {
         // Another spelling of the same rule's shard makes the state unusable.
         fs.write(format!("{dir}/{}.JSON", uuid.to_uppercase()), shard);
         assert_eq!(state_id(&fs, root, uuid, "crowdstrike", "t"), None);
+    }
+
+    /// A tenant key that is blank or padded makes the shard unusable.
+    #[test]
+    fn a_blank_or_padded_tenant_key_makes_the_state_unusable() {
+        let fs = opentide_workspace::MemoryFs::new();
+        let uuid = "0000000a-0000-4000-8000-00000000000d";
+        let path = format!("/ws/.opentide/states/deployment/{uuid}.json");
+        let shard = |tenants: &str| {
+            format!(
+                "{{\"schema\": \"deployment.state::1.0\", \"object_uuid\": \"{uuid}\", \
+                 \"platforms\": {{\"crowdstrike\": {tenants}}}}}"
+            )
+        };
+        let root = Path::new("/ws");
+        fs.write(&path, shard(r#"{"t": "42", "u": "43"}"#));
+        let ids = state_ids(&fs, root, uuid).unwrap();
+        assert_eq!(ids.len(), 1);
+        let tenants: Vec<(&str, &str)> = ids["crowdstrike"]
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(tenants, [("t", "42"), ("u", "43")]);
+        for tenants in [r#"{"t": "42", " u": "43"}"#, r#"{"t": "42", "": "43"}"#] {
+            fs.write(&path, shard(tenants));
+            assert_eq!(state_ids(&fs, root, uuid), None, "{tenants}");
+        }
+    }
+
+    /// Each legacy vendor-id key of a block is found, and no other key.
+    #[test]
+    fn the_legacy_keys_are_rule_id_its_bundle_and_its_namespaced_forms() {
+        let rule = json(
+            "configurations:\n  sentinel:\n    rule_id: a\n    rule_id_bundle: b\n    \
+             rule_id::lab: c\n    rule_ids: d\n    name: e\n  splunk: 3\n",
+        );
+        let keys = legacy_keys(&rule);
+        let found: Vec<(&str, &str)> = keys.iter().map(|(p, k)| (p.as_str(), k.as_str())).collect();
+        assert_eq!(
+            found,
+            [
+                ("sentinel", "rule_id"),
+                ("sentinel", "rule_id_bundle"),
+                ("sentinel", "rule_id::lab")
+            ]
+        );
+        assert!(legacy_keys(&json("name: x\n")).is_empty());
     }
 
     /// A Sysdig binding is the object deploy writes: its rule id is the one
@@ -4591,5 +4665,65 @@ mod tests {
         assert!(matches!(first, Err(ObjectFileProblem::Unreadable(_))));
         assert_eq!(cache.read(&fs, &missing), first);
         assert_eq!(fs.0.load(Ordering::Relaxed), 2, "a failure is cached too");
+    }
+
+    /// A rule with no recorded id on a tenant of a platform that adopts plans
+    /// `adopt` for a create; a disable or a delete keeps its action, which
+    /// drift and verification key on; nothing else changes.
+    #[test]
+    fn a_rule_with_no_id_on_an_adopting_platform_plans_adopt() {
+        let asked = std::cell::Cell::new(0);
+        let none = || {
+            asked.set(asked.get() + 1);
+            None
+        };
+        let some = || Some("42".to_owned());
+        assert_eq!(adopting("create", true, true, &none), "adopt");
+        assert_eq!(adopting("create", true, true, &some), "create");
+        assert_eq!(adopting("create", false, true, &none), "create");
+        assert_eq!(adopting("create", true, false, &none), "create");
+        assert_eq!(asked.replace(0), 1);
+        // The id is read only once the rest says adopt.
+        for action in ["update", "upsert", "disable", "delete"] {
+            assert_eq!(adopting(action, true, true, &none), action, "{action}");
+        }
+        assert_eq!(asked.get(), 0);
+    }
+
+    /// `adopt` is counted, and named in the plan's message only when a plan
+    /// has one; the JSON summary always has it (stable keys).
+    #[test]
+    fn a_plan_names_adopt_only_when_it_has_one() {
+        let change = |action: &'static str, fails: bool| Change {
+            platform: "sentinel_one".into(),
+            tenant: Some("lab".into()),
+            uuid: "u".into(),
+            name: "n".into(),
+            status: "STAGING".into(),
+            action,
+            fails,
+            retired: false,
+        };
+        let without = [change("create", false)];
+        assert_eq!(
+            message(&without),
+            "Plan: 1 to create, 0 to update, 0 to disable, 0 to delete"
+        );
+        assert_eq!(summary(&without, 1, 1).get("adopt"), Some(&Json::Int(0)));
+        assert_eq!(tally(&without)["adopt"], 0);
+        let with = [
+            change("adopt", false),
+            change("adopt", false),
+            change("adopt", true),
+            change("create", false),
+        ];
+        assert_eq!(
+            message(&with),
+            "Plan: 1 to create, 0 to update, 0 to disable, 0 to delete, 2 to create or adopt, \
+             1 would fail"
+        );
+        assert_eq!(summary(&with, 1, 1).get("adopt"), Some(&Json::Int(2)));
+        assert_eq!(summary(&with, 1, 1).get("create"), Some(&Json::Int(1)));
+        assert_eq!(tally(&with)["adopt"], 2);
     }
 }
