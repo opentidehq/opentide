@@ -377,13 +377,16 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`harfanglab_block_not_stable`](#harfanglab_block_not_stable) | A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts. |
 | [`harfanglab_rule_kind`](#harfanglab_rule_kind) | A HarfangLab block sets both sigma and yara; a block is one kind. |
 | [`harfanglab_rule_leftover`](#harfanglab_rule_leftover) | A HarfangLab tenant still holds a Sigma rule under the uuid of a YARA rule that opentide deploys there: a change of kind left the old rule live. |
-| [`harfanglab_sigma_empty`](#harfanglab_sigma_empty) | A HarfangLab Sigma block's logsource.service is the empty string, which names no event log. |
+| [`harfanglab_rule_name_duplicate`](#harfanglab_rule_name_duplicate) | Two HarfangLab rules of one kind share a `name`. |
+| [`harfanglab_sigma_empty`](#harfanglab_sigma_empty) | A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out. |
+| [`harfanglab_sigma_group_mixed`](#harfanglab_sigma_group_mixed) | A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does. |
 | [`harfanglab_sigma_name`](#harfanglab_sigma_name) | A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule. |
+| [`harfanglab_source_id_deprecated`](#harfanglab_source_id_deprecated) | A HarfangLab tenant's `[tenants.setup]` still sets `source_id`, which `sigma_source_id` and `yara_source_id` replace. |
 | [`harfanglab_write_unconfirmed`](#harfanglab_write_unconfirmed) | `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files. |
 | [`harfanglab_yara_context`](#harfanglab_yara_context) | A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses. |
 | [`harfanglab_yara_form`](#harfanglab_yara_form) | A HarfangLab yara object sets signature together with decomposed keys (meta, strings, condition or imports). |
 | [`harfanglab_yara_import`](#harfanglab_yara_import) | A decomposed HarfangLab YARA imports entry is not a module the YARA language knows. |
-| [`harfanglab_yara_os`](#harfanglab_yara_os) | A decomposed HarfangLab YARA meta.os list is empty or names a system twice. |
+| [`harfanglab_yara_os`](#harfanglab_yara_os) | A decomposed HarfangLab YARA meta.os value is not Windows, MacOS or Linux (spelled so; several systems are a list, not one comma-joined string), or the list is empty or names a system twice. |
 | [`harfanglab_yara_rule_name`](#harfanglab_yara_rule_name) | The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore. |
 | [`harfanglab_yara_score`](#harfanglab_yara_score) | A decomposed HarfangLab YARA meta.score number is outside 0 to 100. |
 | [`harfanglab_yara_section_header`](#harfanglab_yara_section_header) | A decomposed HarfangLab YARA fragment contains a strings:, condition: or rule header, which deploy writes itself. |
@@ -545,6 +548,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`self_signal`](#self_signal) | An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that the same objective defines: the UUID is the `uuid` of one of its own definition entries. |
 | [`sentinel_frequency`](#sentinel_frequency) | A Microsoft Sentinel block's `scheduling.frequency` is shorter than 5 minutes or longer than 14 days. |
 | [`sentinel_lookback`](#sentinel_lookback) | A Microsoft Sentinel block's `scheduling.lookback` is shorter than 5 minutes, longer than 14 days, or shorter than its frequency. |
+| [`sentinel_one_rule_adopted`](#sentinel_one_rule_adopted) | A SentinelOne STAR rule that carries the rule's opentide marker was found and adopted: its id is recorded. |
+| [`sentinel_one_rule_duplicated`](#sentinel_one_rule_duplicated) | Several SentinelOne rules carry the rule's opentide marker, so deploy cannot tell which one is the rule. |
+| [`sentinel_one_rule_lookup_failed`](#sentinel_one_rule_lookup_failed) | The tenant's SentinelOne rules could not be looked up by the rule's opentide marker, so nothing was written. |
 | [`share_failed`](#share_failed) | `share` reached the destination, and every object failed. |
 | [`share_partial`](#share_partial) | `share` shared some objects, and others failed. |
 | [`share_unreachable`](#share_unreachable) | `share` could not authenticate to, or reach, any destination. |
@@ -7249,9 +7255,54 @@ harfanglab_rule_leftover: HarfangLab tenant soc still holds the Sigma rule 00000
 
 If the YARA rule replaces the Sigma rule, delete the Sigma rule of that uuid in the HarfangLab console (Threat Intelligence, Sigma rules). If both should run, give them separate Tide rules: one uuid deploys one kind.
 
+## harfanglab_rule_name_duplicate
+
+Two HarfangLab rules of one kind share a `name`.
+
+Severity: warning. Reported by `opentide validate` on the later rule's `name`, in index order (harfanglab-1.0); never fails a rule. Two rules whose `harfanglab` blocks are both `sigma`, or both `yara`, have the same `name`, compared exactly as written. HarfangLab lets two rules of one kind share a name, so both live on the tenant and nothing tells them apart. A Sigma rule and a YARA file of one name do not count. The check reads the whole workspace, so a run narrowed to one rule reports it when the earlier rule is outside the run.
+
+### Example
+
+```yaml
+# rules/a.yaml and rules/b.yaml, both:
+name: Command shell started
+configurations:
+  harfanglab:
+    sigma:
+      logsource:
+        category: process_creation
+        product: windows
+      selections:
+        - name: selection
+          field: Image
+          value: cmd.exe
+          modifiers: [endswith]
+      condition: selection
+```
+
+### How to fix
+
+Rename one of the two rules.
+
 ## harfanglab_sigma_empty
 
-A HarfangLab Sigma block's logsource.service is the empty string, which names no event log.
+A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_sigma_group_mixed
+
+A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does.
 
 Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
 
@@ -7280,6 +7331,32 @@ opentide validate
 ### How to fix
 
 Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_source_id_deprecated
+
+A HarfangLab tenant's `[tenants.setup]` still sets `source_id`, which `sigma_source_id` and `yara_source_id` replace.
+
+Severity: warning. Reported by `opentide validate` (check `configuration`) at the tenant's `source_id` key. A HarfangLab source takes one kind of rule: HarfangLab answers 404 for a Sigma rule sent to a YARA source's id, and for a YARA file sent to a Sigma source's id. While `source_id` is set, deploy sends it for both kinds in place of a kind's own key, so it can serve only one of them.
+
+### Example
+
+```toml
+[[tenants]]
+name = "Production"
+[tenants.setup]
+url = "https://harfanglab.example.com"
+api_token = "$HARFANGLAB_API_TOKEN"
+source_id = "3f1c2a54"   # deprecated
+```
+
+### How to fix
+
+Set `sigma_source_id` to the id of the source that takes Sigma rules and `yara_source_id` to the id of the source that takes YARA files (either one alone, if the tenant deploys one kind), then delete `source_id`:
+
+```toml
+sigma_source_id = "3f1c2a54"
+yara_source_id = "9b07d6e1"
+```
 
 ## harfanglab_write_unconfirmed
 
@@ -7363,7 +7440,7 @@ Change the file where the frame points, then run `opentide validate` again.
 
 ## harfanglab_yara_os
 
-A decomposed HarfangLab YARA meta.os list is empty or names a system twice.
+A decomposed HarfangLab YARA meta.os value is not Windows, MacOS or Linux (spelled so; several systems are a list, not one comma-joined string), or the list is empty or names a system twice.
 
 Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
 
@@ -8993,7 +9070,7 @@ Nothing to fix: no command reports this code any more. A suppression list or SAR
 
 A configuration file is missing a required key, once it is merged with the bundled file and the parent instance.
 
-Severity: error. Reported by `opentide validate` (check `configuration`) for the files under `.opentide/configurations/`, and by `opentide validate --check sharing-config` and `opentide share` for a `sharing.toml` block. A file that only overrides some keys is not reported for the keys it inherits.
+Severity: error. Reported by `opentide validate` (check `configuration`) for the files under `.opentide/configurations/`, and by `opentide validate --check sharing-config` and `opentide share` for a `sharing.toml` block. A file that only overrides some keys is not reported for the keys it inherits. A HarfangLab tenant needs a source for each kind of rule it receives: one that sets none of `sigma_source_id`, `yara_source_id` and `source_id` is reported at `sigma_source_id`, and one that sets a source of one kind only is reported at the other kind's key while a rule of the workspace deploys that kind (its status not mapped to `DELETION` or `INERT`), naming those rules; the deploy would fail each with `compile_missing_field`. `context.tenant` names the tenant.
 
 ### Example
 
@@ -10309,6 +10386,79 @@ configurations:
 ### How to fix
 
 Make the lookback at least the frequency and at most 14 days (`frequency: 1h`, `lookback: 2h`).
+
+## sentinel_one_rule_adopted
+
+A SentinelOne STAR rule that carries the rule's opentide marker was found and adopted: its id is recorded.
+
+Severity: warning. Logged by `opentide deploy` on a `sentinel_one` block (sentinel-one-1.0); its `--json` row has `adopted: true` when the rule had no recorded id. Deploy ends every STAR rule's description with the line `opentide: <uuid>`.
+
+Deploy looks the rule up by that line, compared exactly, in two cases:
+
+- before it creates a rule with no id for the tenant in `.opentide/states/deployment/` (a pull request's staging job, whose state is never committed, among others);
+- when the recorded rule is gone.
+
+To look, it lists the STAR rules of the scope it writes into, the site if the tenant names one, else the account (`GET /web/api/v2.1/cloud-detection/rules`, every page). A rule of another scope is left out. The marker must be the description's last non-empty line. A rule whose id is bound to another rule in deployment state never counts. Exactly one other rule held the marker, so deploy updated it (or disabled or deleted it, as the status says) instead of creating another, and recorded its id as a create's. The listing is read once per tenant per run.
+
+A rule deployed by an earlier release has no marker line until its next update writes one, so a copy such a release left without an id is not found. Neither is a rule whose marker line was removed or edited in the console.
+
+### Example
+
+```text illustrative
+sentinel_one_rule_adopted: rule_id 1234567890123456781
+```
+
+### How to fix
+
+Nothing to fix. Commit the updated deployment state where the run keeps it.
+
+## sentinel_one_rule_duplicated
+
+Several SentinelOne rules carry the rule's opentide marker, so deploy cannot tell which one is the rule.
+
+Severity: error. Reported by `opentide deploy` on a `sentinel_one` block (sentinel-one-1.0). Deploy looked the rule up by its `opentide: <uuid>` description line (a rule with no recorded id, or a recorded rule that is gone) and more than one of the STAR rules of the tenant's site or account held it. Nothing was written; the error's `ids` field lists them.
+
+### Example
+
+```text illustrative
+sentinel_one_rule_duplicated: 2 SentinelOne rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000051: 1234567890123456781, 1234567890123456782. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In the SentinelOne console, delete every rule the message names but one, or all of them, and deploy again.
+
+## sentinel_one_rule_lookup_failed
+
+The tenant's SentinelOne rules could not be looked up by the rule's opentide marker, so nothing was written.
+
+Severity: error. Reported by `opentide deploy` on a `sentinel_one` block (sentinel-one-1.0).
+
+Deploy lists the STAR rules of the scope it writes into, the site if the tenant names one, else the account (`GET /web/api/v2.1/cloud-detection/rules`, every page) to find the one whose description ends with `opentide: <uuid>`; a rule of another scope is left out. It does so before it creates a rule with no recorded id, and when the recorded rule is gone. The listing failed, for one of these reasons:
+
+- SentinelOne answered a page with a status other than 2xx (a `401` stops the tenant instead);
+- a page could not be read (no `data` list, a non-empty `errors`, no `pagination` object, a rule with no readable `id`, or a `nextCursor` that is neither text nor `null`);
+- a cursor repeated;
+- the listing still had a next cursor after 100 pages;
+- it ended short of the `pagination.totalItems` SentinelOne counts (a rule deleted while the pages were read does this too).
+
+The same code is reported when:
+
+- the adoption's rule id is not a UUID: it "is not a UUID, so no marker can name it";
+- the ids other rules bind on the tenant are not known, so a rule carrying the marker could be another rule's;
+- a rule found by its marker answered not found when the request was sent to it.
+
+Deploy never creates a rule it could not look up, so a copy is never doubled. A refused API token (`401`) stops the tenant instead (`sentinel_one_unauthorized`), as does a tenant that does not answer (`tenant_unreachable`, `tenant_timeout`). A listing that failed is not kept: the tenant's next rule lists again.
+
+### Example
+
+```text illustrative
+sentinel_one_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000000000051 by its opentide marker failed, so nothing was written: the SentinelOne STAR rules of tenant "s1-eu" could not be listed (SentinelOne refused the listing of the STAR rules on s1-eu (HTTP 500))
+```
+
+### How to fix
+
+Run the deploy again. If it keeps failing, check that the API token may list the STAR rules of the site or account.
 
 ## share_failed
 

@@ -126,7 +126,8 @@ pub mod codes {
     pub const IMPORT: &str = "harfanglab_yara_import";
     /// The rule name deploy derives from `name` is one libyara refuses.
     pub const RULE_NAME: &str = "harfanglab_yara_rule_name";
-    /// A `meta.os` list that is empty or names a system twice.
+    /// A `meta.os` value that is not `Windows`, `MacOS` or `Linux`, or a list that is empty or
+    /// names a system twice.
     pub const YARA_OS: &str = "harfanglab_yara_os";
     /// A numeric `meta.score` outside 0..100.
     pub const YARA_SCORE: &str = "harfanglab_yara_score";
@@ -391,6 +392,40 @@ pub fn context_accepted(value: &str) -> bool {
         .all(|part| HARFANGLAB_CONTEXTS.contains(&part))
 }
 
+/// Whether `name` is a system the decomposed form's `meta.os` takes: `Windows`, `MacOS` or
+/// `Linux`, spelled so (harfanglab-1.0 1.21).
+#[must_use]
+pub fn is_known_os(name: &str) -> bool {
+    OS_FILE_CONTEXT.iter().any(|(known, _)| *known == name)
+}
+
+/// Why harfanglab-1.0 1.21 refuses the decomposed form's `meta.os` (`harfanglab_yara_os`), the
+/// systems as written: a list written empty (`empty_list`), a value that is not a known system
+/// ([`is_known_os`]; one with a comma is told to be a list, #4372), or a system named twice.
+/// `None` when it is valid.
+#[must_use]
+pub fn os_problem(systems: &[&str], empty_list: bool) -> Option<String> {
+    if empty_list {
+        return Some("meta.os is an empty list".to_owned());
+    }
+    if let Some(name) = systems.iter().find(|name| !is_known_os(name)) {
+        let hint = if name.contains(',') {
+            "; write several systems as a list, as in [Windows, Linux]"
+        } else {
+            ""
+        };
+        return Some(format!(
+            "meta.os {} is not Windows, MacOS or Linux{hint}",
+            quote(name)
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    systems
+        .iter()
+        .find(|name| !seen.insert(**name))
+        .map(|name| format!("meta.os names {name} twice"))
+}
+
 /// What the decomposed form deploys for the context `file`, by `os`: each system's file context
 /// in the order written (harfanglab-1.0 1.14, #4222), `file` itself when none is known.
 #[must_use]
@@ -511,13 +546,19 @@ pub fn block_codes(block: Node<'_>) -> BTreeSet<&'static str> {
         }
     }
     if let Some(meta) = entry(yara, "meta") {
-        if let Some(Value::Seq(systems)) = entry(meta, "os").map(Node::value) {
-            let mut seen = BTreeSet::new();
-            if systems.is_empty()
-                || systems
-                    .iter()
-                    .any(|system| system.as_str().is_some_and(|name| !seen.insert(name)))
-            {
+        // A value that is not a string is the schema check's type error.
+        if let Some(os) = entry(meta, "os") {
+            let problem = match os.value() {
+                Value::Seq(systems) => {
+                    let names: Vec<&str> = systems
+                        .iter()
+                        .filter_map(|system| system.as_str())
+                        .collect();
+                    os_problem(&names, systems.is_empty())
+                }
+                _ => os.as_str().and_then(|name| os_problem(&[name], false)),
+            };
+            if problem.is_some() {
                 found.insert(codes::YARA_OS);
             }
         }
@@ -803,6 +844,61 @@ mod tests {
         );
         // A meta that is not a mapping is the schema check's.
         assert!(block("yara: {condition: x, meta: [os]}").is_empty());
+    }
+
+    #[test]
+    fn block_codes_refuse_an_os_that_is_not_a_known_system() {
+        // #4372, harfanglab-1.0 1.21: each value, alone or in a list, is one of three systems.
+        let meta = |meta: &str| block(&format!("yara: {{condition: x, meta: {meta}}}"));
+        for os in ["Windows", "MacOS", "Linux", "[Windows, MacOS, Linux]"] {
+            assert!(meta(&format!("{{os: {os}}}")).is_empty(), "{os}");
+        }
+        for os in [
+            "Plan9",
+            "''",
+            "'Windows,Linux'",
+            "windows",
+            "macOS",
+            "LINUX",
+            "[Windows, Plan9]",
+            "[linux]",
+            "['Windows,Linux']",
+        ] {
+            assert_eq!(
+                meta(&format!("{{os: {os}}}")),
+                BTreeSet::from([codes::YARA_OS]),
+                "{os}"
+            );
+        }
+        // A value that is not a string is the schema check's type error.
+        assert!(meta("{os: 3}").is_empty());
+    }
+
+    #[test]
+    fn the_os_problem_says_what_to_write() {
+        assert_eq!(os_problem(&["Windows", "Linux"], false), None);
+        assert_eq!(
+            os_problem(&[], true).as_deref(),
+            Some("meta.os is an empty list")
+        );
+        assert_eq!(
+            os_problem(&["Plan9"], false).as_deref(),
+            Some("meta.os \"Plan9\" is not Windows, MacOS or Linux")
+        );
+        assert_eq!(
+            os_problem(&["Windows,Linux"], false).as_deref(),
+            Some(
+                "meta.os \"Windows,Linux\" is not Windows, MacOS or Linux; write several systems \
+                 as a list, as in [Windows, Linux]"
+            )
+        );
+        assert_eq!(
+            os_problem(&["Linux", "Windows", "Linux"], false).as_deref(),
+            Some("meta.os names Linux twice")
+        );
+        assert!(is_known_os("MacOS"));
+        assert!(!is_known_os("macos"));
+        assert!(!is_known_os(""));
     }
 
     #[test]

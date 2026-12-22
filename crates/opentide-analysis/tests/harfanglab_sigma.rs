@@ -308,6 +308,45 @@ fn a_repeated_field_is_reported_on_the_second_entrys_field() {
     );
 }
 
+/// `group` (#4204): one key in two groups of a name is two maps, not a repeat; twice in one group
+/// it is, and is reported on the second entry's `field`, as without groups.
+#[test]
+fn a_repeated_field_in_one_group_is_reported_and_in_two_groups_is_not() {
+    let grouped = |groups: [&str; 3]| {
+        let text = block(
+            PROCESS,
+            &[
+                ["selection", "Image", "", "a.exe"],
+                ["selection", "Image", "", "b.exe"],
+                ["selection", "User", "", "u"],
+            ],
+            "selection",
+        );
+        let mut at = 0;
+        let mut out = String::new();
+        for line in text.split_inclusive('\n') {
+            out.push_str(line);
+            if line.starts_with("        - name: ") {
+                out.push_str(&format!("          group: {}\n", groups[at]));
+                at += 1;
+            }
+        }
+        rule(&out)
+    };
+    assert_eq!(sigma(&grouped(["a", "b", "a"])), []);
+    let source = grouped(["a", "a", "b"]);
+    assert_eq!(
+        sigma(&source),
+        [found(
+            "sigma_duplicate_key",
+            "error",
+            "selections.1.field",
+            "Image",
+            at(&source, "Image", 1)
+        )]
+    );
+}
+
 #[test]
 fn the_same_field_with_other_modifiers_is_a_second_key() {
     let source = rule(&block(

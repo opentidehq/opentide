@@ -1469,12 +1469,24 @@ exit: 0
       "meaning": "A HarfangLab tenant still holds a Sigma rule under the uuid of a YARA rule that opentide deploys there: a change of kind left the old rule live."
     },
     {
+      "code": "harfanglab_rule_name_duplicate",
+      "meaning": "Two HarfangLab rules of one kind share a `name`."
+    },
+    {
       "code": "harfanglab_sigma_empty",
-      "meaning": "A HarfangLab Sigma block's logsource.service is the empty string, which names no event log."
+      "meaning": "A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out."
+    },
+    {
+      "code": "harfanglab_sigma_group_mixed",
+      "meaning": "A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does."
     },
     {
       "code": "harfanglab_sigma_name",
       "meaning": "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule."
+    },
+    {
+      "code": "harfanglab_source_id_deprecated",
+      "meaning": "A HarfangLab tenant's `[tenants.setup]` still sets `source_id`, which `sigma_source_id` and `yara_source_id` replace."
     },
     {
       "code": "harfanglab_write_unconfirmed",
@@ -1494,7 +1506,7 @@ exit: 0
     },
     {
       "code": "harfanglab_yara_os",
-      "meaning": "A decomposed HarfangLab YARA meta.os list is empty or names a system twice."
+      "meaning": "A decomposed HarfangLab YARA meta.os value is not Windows, MacOS or Linux (spelled so; several systems are a list, not one comma-joined string), or the list is empty or names a system twice."
     },
     {
       "code": "harfanglab_yara_rule_name",
@@ -2139,6 +2151,18 @@ exit: 0
     {
       "code": "sentinel_lookback",
       "meaning": "A Microsoft Sentinel block's `scheduling.lookback` is shorter than 5 minutes, longer than 14 days, or shorter than its frequency."
+    },
+    {
+      "code": "sentinel_one_rule_adopted",
+      "meaning": "A SentinelOne STAR rule that carries the rule's opentide marker was found and adopted: its id is recorded."
+    },
+    {
+      "code": "sentinel_one_rule_duplicated",
+      "meaning": "Several SentinelOne rules carry the rule's opentide marker, so deploy cannot tell which one is the rule."
+    },
+    {
+      "code": "sentinel_one_rule_lookup_failed",
+      "meaning": "The tenant's SentinelOne rules could not be looked up by the rule's opentide marker, so nothing was written."
     },
     {
       "code": "share_failed",
@@ -2937,13 +2961,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "731 diagnostic codes",
+  "message": "737 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 731
+    "codes": 737
   }
 }
 

@@ -1,0 +1,1 @@
+- **HarfangLab `source_id`** ([#4207](https://github.com/opentidehq/opentide/issues/4207)). `source_id` in a tenant's `[tenants.setup]` is replaced by `sigma_source_id` and `yara_source_id`; `opentide validate` warns with `harfanglab_source_id_deprecated` while a tenant sets it.
