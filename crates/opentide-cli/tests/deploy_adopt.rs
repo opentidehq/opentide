@@ -1159,3 +1159,295 @@ fn an_unreadable_shard_fails_the_lookup_rather_than_adopt() {
     assert_eq!(row.get("adopted"), None);
     assert!(!shard(ws.path()).contains(FOUND));
 }
+
+/// A pull request's CI whose event file names pull request 41: the run
+/// records its bindings in the inflight id record (deployment-state 1.23).
+fn pull_request_41(events: &Path) -> Env {
+    let event = events.join("event.json");
+    std::fs::write(
+        &event,
+        "{\"pull_request\": {\"number\": 41, \"html_url\": \
+         \"https://github.com/o/r/pull/41\"}}",
+    )
+    .unwrap();
+    env_of(&[
+        ("GITHUB_ACTIONS", "true"),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+        ("GITHUB_EVENT_PATH", event.to_str().unwrap()),
+    ])
+}
+
+/// The rule's inflight id record, parsed, if there is one.
+fn inflight_record(ws: &Path) -> Option<serde_json::Value> {
+    let text =
+        std::fs::read_to_string(ws.join(format!(".opentide/inflight/deployment/{UUID}.json")))
+            .ok()?;
+    Some(serde_json::from_str(&text).unwrap())
+}
+
+/// The record's binding for `lab` and the numbers of the changes that hold
+/// it, with the version each deployed.
+fn inflight_binding(ws: &Path) -> Option<(String, Vec<(u64, u64)>)> {
+    let record = inflight_record(ws)?;
+    let id = record["platforms"]["sentinel_one"]["lab"]
+        .as_str()?
+        .to_owned();
+    let changes = record["changes"]["sentinel_one"]["lab"]
+        .as_array()?
+        .iter()
+        .map(|change| {
+            assert_eq!(change["platform"], "github");
+            assert_eq!(
+                change["url"],
+                format!("https://github.com/o/r/pull/{}", change["number"])
+            );
+            assert!(
+                change["recorded_at"]
+                    .as_str()
+                    .is_some_and(|at| at.ends_with("+00:00"))
+            );
+            assert_eq!(change.get("merged"), None);
+            (
+                change["number"].as_u64().unwrap(),
+                change["version"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    Some((id, changes))
+}
+
+/// A pull request run that knows its change binds what it creates or adopts
+/// in the inflight id record, never the shard, and says the id as it does
+/// when it writes the shard.
+#[test]
+fn a_pull_request_run_records_what_it_creates_or_adopts_in_the_inflight_record() {
+    for (found, id) in [(&[][..], CREATED), (&[FOUND][..], FOUND)] {
+        let events = tempfile::tempdir().unwrap();
+        let ws = workspace("STAGING", None);
+        let (registry, seen) = fake(true, vec![ids(found)]);
+        let (sent, _, log) = deploy(
+            ws.path(),
+            "PREVIEW",
+            &pull_request_41(events.path()),
+            &registry,
+        );
+        assert_eq!(seen.lookups.load(Ordering::SeqCst), 1, "{id}");
+        assert_eq!(text(row(&sent), "status"), Some("deployed"), "{id}");
+        assert_eq!(text(row(&sent), "external_id"), Some(id), "{id}");
+        assert_eq!(sent.result.exit, ExitCode::Success, "{id}");
+        assert_eq!(shard(ws.path()), "", "{id}");
+        assert_eq!(
+            inflight_binding(ws.path()),
+            Some((id.to_owned(), vec![(41, 1)])),
+            "{id}"
+        );
+        assert_eq!(
+            inflight_record(ws.path()).unwrap()["schema"],
+            "inflight.deployment::1.0"
+        );
+        // An adoption is still said at warning.
+        assert_eq!(
+            log.contains("sentinel_one_rule_adopted"),
+            id == FOUND,
+            "{id}"
+        );
+    }
+}
+
+/// The next run of the pull request reads the record after the shard: it
+/// updates the rule by the record's id without a lookup, and the binding
+/// keeps one entry for the change.
+#[test]
+fn a_pull_request_rerun_updates_by_the_records_id_without_a_lookup() {
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_41(events.path());
+    let ws = workspace("STAGING", None);
+    let (registry, seen) = fake(true, vec![ids(&[FOUND])]);
+    deploy(ws.path(), "PREVIEW", &env, &registry);
+    let (second, _, _) = deploy(ws.path(), "PREVIEW", &env, &registry);
+    assert_eq!(seen.lookups.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        applied(&seen).last(),
+        Some(&(
+            Target::Existing(FOUND.into()),
+            (FOUND.to_owned(), Operation::Update, false)
+        ))
+    );
+    assert_eq!(text(row(&second), "action"), Some("update"));
+    assert_eq!(text(row(&second), "status"), Some("deployed"));
+    assert_eq!(
+        inflight_binding(ws.path()),
+        Some((FOUND.to_owned(), vec![(41, 1)]))
+    );
+    assert_eq!(shard(ws.path()), "");
+}
+
+/// A deletion in a pull request run goes through the record's binding, with
+/// no lookup, and removes it: the record, holding nothing else, goes.
+#[test]
+fn a_pull_request_deletion_goes_through_the_records_binding_and_removes_it() {
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_41(events.path());
+    let ws = workspace("STAGING", None);
+    let (registry, seen) = fake(true, vec![ids(&[])]);
+    deploy(ws.path(), "PREVIEW", &env, &registry);
+    assert_eq!(
+        inflight_binding(ws.path()).map(|(id, _)| id).as_deref(),
+        Some(CREATED)
+    );
+    std::fs::write(ws.path().join("objects/rules/a.yaml"), rule("REMOVED")).unwrap();
+    let (removed, _, _) = deploy(ws.path(), "RELEASE", &env, &registry);
+    assert_eq!(seen.lookups.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        applied(&seen).last(),
+        Some(&(
+            Target::Existing(CREATED.into()),
+            (CREATED.to_owned(), Operation::Delete, false)
+        ))
+    );
+    assert_eq!(text(row(&removed), "action"), Some("delete"));
+    assert_eq!(text(row(&removed), "status"), Some("deployed"));
+    assert_eq!(removed.result.exit, ExitCode::Success);
+    assert_eq!(inflight_record(ws.path()), None);
+    assert_eq!(shard(ws.path()), "");
+}
+
+/// The shard's binding wins over the record's: the run updates the shard's
+/// id and leaves both files as they were.
+#[test]
+fn the_shards_binding_wins_over_the_records() {
+    let events = tempfile::tempdir().unwrap();
+    let ws = workspace("STAGING", Some(RECORDED));
+    let dir = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&dir).unwrap();
+    let record = format!(
+        "{{\n  \"changes\": {{\n    \"sentinel_one\": {{\n      \"lab\": [\n        {{\n          \
+         \"number\": 7,\n          \"platform\": \"github\",\n          \"recorded_at\": \
+         \"2026-12-21T10:15:00+00:00\",\n          \"url\": \"https://github.com/o/r/pull/7\",\n          \
+         \"version\": 1\n        }}\n      ]\n    }}\n  }},\n  \"object_uuid\": \"{UUID}\",\n  \
+         \"platforms\": {{\n    \"sentinel_one\": {{\n      \"lab\": \"{FOUND}\"\n    }}\n  }},\n  \
+         \"schema\": \"inflight.deployment::1.0\"\n}}\n"
+    );
+    std::fs::write(dir.join(format!("{UUID}.json")), &record).unwrap();
+    let shard_before = shard(ws.path());
+    let (registry, seen) = fake(true, vec![]);
+    let (sent, _, _) = deploy(
+        ws.path(),
+        "PREVIEW",
+        &pull_request_41(events.path()),
+        &registry,
+    );
+    assert_eq!(seen.lookups.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        applied(&seen),
+        [(
+            Target::Existing(RECORDED.into()),
+            (RECORDED.to_owned(), Operation::Update, false)
+        )]
+    );
+    assert_eq!(text(row(&sent), "status"), Some("deployed"));
+    assert_eq!(shard(ws.path()), shard_before);
+    assert_eq!(
+        std::fs::read_to_string(dir.join(format!("{UUID}.json"))).unwrap(),
+        record
+    );
+}
+
+/// A push run and a local run never write the record, even with an event
+/// file: they write the shard as before.
+#[test]
+fn only_a_pull_request_run_writes_the_record() {
+    for (place, extra) in [
+        (
+            "push",
+            &[("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")][..],
+        ),
+        ("local", &[][..]),
+    ] {
+        let events = tempfile::tempdir().unwrap();
+        let event = events.path().join("event.json");
+        std::fs::write(
+            &event,
+            "{\"pull_request\": {\"number\": 41, \"html_url\": \"u\"}}",
+        )
+        .unwrap();
+        let mut pairs = extra.to_vec();
+        pairs.push(("GITHUB_EVENT_PATH", event.to_str().unwrap()));
+        let ws = workspace("STAGING", None);
+        let (registry, _) = fake(true, vec![ids(&[])]);
+        deploy(ws.path(), "PREVIEW", &env_of(&pairs), &registry);
+        assert_eq!(inflight_record(ws.path()), None, "{place}");
+        assert!(shard(ws.path()).contains(CREATED), "{place}");
+    }
+}
+
+/// Another rule's inflight id record binds an id on the tenant: no run
+/// adopts it, whichever file binds it. Ids under a record's `displaced` or
+/// `duplicates`, which the staging cleanup deletes, are never adopted, by
+/// their own rule either; another tenant's are not excluded.
+#[test]
+fn an_id_another_rules_record_binds_or_a_record_retires_is_never_adopted() {
+    for (place, env) in PLACES {
+        let ws = workspace("STAGING", None);
+        let dir = ws.path().join(".opentide/inflight/deployment");
+        std::fs::create_dir_all(&dir).unwrap();
+        let change = "[{\"number\": 7, \"platform\": \"github\", \"recorded_at\": \
+                      \"2026-12-21T10:15:00+00:00\", \"url\": \"https://github.com/o/r/pull/7\", \
+                      \"version\": 1}]";
+        std::fs::write(
+            dir.join(format!("{ELSEWHERE_UUID}.json")),
+            format!(
+                "{{\"changes\": {{\"sentinel_one\": {{\"lab\": {change}, \"other\": {change}}}}}, \
+                 \"object_uuid\": \"{ELSEWHERE_UUID}\", \"platforms\": {{\"sentinel_one\": \
+                 {{\"lab\": \"{OTHER}\", \"other\": \"{FOUND}\"}}}}, \"schema\": \
+                 \"inflight.deployment::1.0\"}}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(format!("{UUID}.json")),
+            format!(
+                "{{\"changes\": {{}}, \"displaced\": {{\"sentinel_one\": {{\"lab\": \
+                 [\"{GONE}\"]}}}}, \"object_uuid\": \"{UUID}\", \"platforms\": {{}}, \"schema\": \
+                 \"inflight.deployment::1.0\"}}\n"
+            ),
+        )
+        .unwrap();
+        let (registry, seen) = fake(true, vec![ids(&[OTHER, GONE])]);
+        let (sent, _, _) = deploy(ws.path(), "PREVIEW", &env_of(env), &registry);
+        assert_eq!(
+            *seen.marked.lock().unwrap(),
+            [(
+                Some(UUID.to_owned()),
+                vec![OTHER.to_owned(), GONE.to_owned()]
+            )],
+            "{place}"
+        );
+        assert_eq!(text(row(&sent), "action"), Some("create"), "{place}");
+        assert_eq!(row(&sent).get("adopted"), None, "{place}");
+    }
+}
+
+/// An inflight id record that cannot be read may bind the rule found: the
+/// lookup fails, as for an unreadable shard.
+#[test]
+fn an_unreadable_record_fails_the_lookup_rather_than_adopt() {
+    let ws = workspace("STAGING", None);
+    let other = "1b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+    let dir = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{other}.json")), "{ not json").unwrap();
+    let (registry, seen) = fake(true, vec![ids(&[FOUND])]);
+    let (sent, _, _) = deploy(ws.path(), "PREVIEW", &env_of(PLACES[0].1), &registry);
+    assert_eq!(applied(&seen), []);
+    let row = row(&sent);
+    assert_eq!(text(row, "status"), Some("failed"), "{row:?}");
+    let error = text(row, "error").unwrap();
+    assert!(
+        error.contains(&format!(
+            "{other}.json that cannot be read as an inflight id record"
+        )),
+        "{error}"
+    );
+    assert!(!shard(ws.path()).contains(FOUND));
+}

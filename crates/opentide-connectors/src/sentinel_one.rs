@@ -1255,6 +1255,8 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     seconds: crate::drift::no_seconds,
     sets: &[],
     trim_end: false,
+    final_newlines: &[],
+    kept: &[],
     secrets: &[],
 };
 

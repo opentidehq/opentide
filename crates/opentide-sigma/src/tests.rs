@@ -1832,3 +1832,119 @@ fn a_selectors_wildcard_is_an_operator() {
         ]
     );
 }
+
+/// A field key is cut into its name and modifiers after YAML reads its escapes, as pySigma
+/// does (opentide#4331): `"Image|\x65ndswith"` is `Image|endswith`, and an escaped pipe
+/// (`\x7c`) separates two pieces. A single-quoted key reads its doubled quotes the same way.
+#[test]
+fn a_field_keys_escapes_are_read_before_it_is_cut() {
+    let messages = |key: &str| -> Vec<(&'static str, String)> {
+        let source = format!(
+            "title: t\nlogsource:\n  product: linux\ndetection:\n  sel:\n    {key}: a\n  condition: sel\n"
+        );
+        crate::findings(&source, Dialect::Standard)
+            .into_iter()
+            .map(|f| (f.code, f.message))
+            .collect()
+    };
+    let plain = messages("Image|endswith");
+    for key in [
+        "\"Image|\\x65ndswith\"",
+        "\"Image\\x7cendswith\"",
+        "\"\\u0049mage|endswith\"",
+        "!!str \"Image|\\x65ndswith\"",
+        "&k \"Image\\x7cendswith\"",
+    ] {
+        assert_eq!(messages(key), plain, "{key}");
+    }
+    let unknown = |name: &str| {
+        vec![(
+            codes::SIGMA_UNKNOWN_MODIFIER,
+            format!("`{name}` is not a Sigma modifier"),
+        )]
+    };
+    let bogus = messages("Image|bogus");
+    assert_eq!(
+        bogus
+            .iter()
+            .filter(|(c, _)| *c == codes::SIGMA_UNKNOWN_MODIFIER)
+            .cloned()
+            .collect::<Vec<_>>(),
+        unknown("bogus")
+    );
+    assert_eq!(messages("\"Image|\\x62ogus\""), bogus);
+    // A single-quoted key reads `''` as one quote, and no backslash escape.
+    let quoted = messages("'Image|ends''with'");
+    assert!(quoted.contains(&unknown("ends'with")[0]), "{quoted:?}");
+    let backslash = messages("'Image|\\x65ndswith'");
+    assert!(
+        backslash.contains(&unknown("\\x65ndswith")[0]),
+        "{backslash:?}"
+    );
+    // A plain key reads no escape either.
+    let plain_backslash = messages("Image|\\x65ndswith");
+    assert!(
+        plain_backslash.contains(&unknown("\\x65ndswith")[0]),
+        "{plain_backslash:?}"
+    );
+}
+
+/// The tokens of an escaped field key cover the characters they came from: `\x7c` is the pipe.
+#[test]
+fn an_escaped_field_keys_pieces_cover_their_source() {
+    let source = "detection:\n  s:\n    \"Image\\x7c\\x65ndswith\": a\n";
+    assert_eq!(
+        pieces(source, "\"Image"),
+        [
+            ("\"".to_owned(), "variable"),
+            ("Image".to_owned(), "variable"),
+            ("\\x7c".to_owned(), "operator.pipe"),
+            ("\\x65ndswith".to_owned(), "function"),
+            ("\"".to_owned(), "variable"),
+            (":".to_owned(), "punctuation.delimiter"),
+            ("a".to_owned(), "string"),
+        ]
+    );
+    // An escaped `re` modifier makes the value a regular expression: its `*` is no wildcard.
+    let source = "detection:\n  s:\n    \"a|\\x72e\": 'a*b'\n";
+    assert_eq!(pieces(source, "'a"), [("'a*b'".to_owned(), "string")]);
+}
+
+/// A field key's name is read with its escapes too: it is checked against the log source's
+/// fields as the name it spells, and two spellings of one key are one key, as PyYAML reads them.
+#[test]
+fn an_escaped_field_name_is_the_field_it_spells() {
+    let field_findings = |keys: &[&str]| -> Vec<(&'static str, String)> {
+        let mut source = String::from(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  sel:\n",
+        );
+        for key in keys {
+            source.push_str(&format!("    {key}: a\n"));
+        }
+        source.push_str("  condition: sel\n");
+        crate::findings(&source, Dialect::Standard)
+            .into_iter()
+            .filter(|f| [codes::SIGMA_UNKNOWN_FIELD, codes::SIGMA_DUPLICATE_KEY].contains(&f.code))
+            .map(|f| (f.code, f.message))
+            .collect()
+    };
+    assert_eq!(field_findings(&["\"\\x49mage|endswith\""]), []);
+    assert_eq!(
+        field_findings(&["\"Bogus\\x7cendswith\""]),
+        [(
+            codes::SIGMA_UNKNOWN_FIELD,
+            "`Bogus` is not a field of the windows process_creation log source".to_owned()
+        )]
+    );
+    assert_eq!(
+        field_findings(&["Image|endswith", "\"Image|\\x65ndswith\""]),
+        field_findings(&["Image|endswith", "Image|endswith"])
+    );
+    assert_eq!(
+        field_findings(&["Image|endswith", "\"Image|\\x65ndswith\""])
+            .iter()
+            .filter(|(c, _)| *c == codes::SIGMA_DUPLICATE_KEY)
+            .count(),
+        1
+    );
+}

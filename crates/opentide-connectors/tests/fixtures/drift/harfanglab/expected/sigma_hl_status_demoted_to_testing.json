@@ -1,0 +1,11 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "hl_status",
+      "kind": "changed",
+      "expected": "stable",
+      "observed": "testing"
+    }
+  ]
+}

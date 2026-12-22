@@ -1027,7 +1027,7 @@ fn recorded_ids_read_the_named_rules_shards() {
         .to_string(),
     );
     let ids = with_rule(&text, |_, rule| {
-        datadog::recorded_ids(&fs, Path::new("/ws"), " datadog-eu", rule)
+        datadog::recorded_ids(&fs, Path::new("/ws"), " datadog-eu", rule, false)
     });
     assert_eq!(
         ids.into_iter().collect::<Vec<_>>(),

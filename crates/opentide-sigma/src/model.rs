@@ -310,6 +310,28 @@ pub(crate) fn get(node: &SyntaxNode, name: &str) -> Option<ast::MappingEntry> {
         .find(|e| key_of(e).is_some_and(|(k, _)| k == name))
 }
 
+/// The text of a piece of a field key (a `FIELD_NAME` or a `MODIFIER`) as YAML reads it: a piece
+/// cut from a double-quoted key reads its escapes (`"Image|\x65ndswith"`), one cut from a
+/// single-quoted key its doubled quotes. Any other piece is its own text.
+pub(crate) fn piece(token: &SyntaxToken) -> Cow<'_, str> {
+    let text = token.text();
+    if !text.contains(['\\', '\'']) {
+        return Cow::Borrowed(text);
+    }
+    // The key's opening quote, after any properties.
+    let quote = token.parent().and_then(|key| {
+        key.children_with_tokens()
+            .filter_map(rowan::NodeOrToken::into_token)
+            .find(|t| t.kind() == K::QUOTE)
+            .map(|t| t.text().to_owned())
+    });
+    match quote.as_deref() {
+        Some("\"") => Cow::Owned(read_escapes(text)),
+        Some("'") => Cow::Owned(crate::lexer::read_quotes(text, None)),
+        _ => Cow::Borrowed(text),
+    }
+}
+
 /// A field key, cut into its name and its modifiers.
 #[derive(Debug, Clone)]
 pub(crate) struct FieldKey {
@@ -333,10 +355,10 @@ impl FieldKey {
         {
             match token.kind() {
                 K::FIELD_NAME => {
-                    name = Some((token.text().to_owned(), span(token.text_range())));
+                    name = Some((piece(&token).into_owned(), span(token.text_range())));
                 }
                 K::MODIFIER => {
-                    modifiers.push((token.text().to_owned(), span(token.text_range())));
+                    modifiers.push((piece(&token).into_owned(), span(token.text_range())));
                 }
                 _ => {}
             }
