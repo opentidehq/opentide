@@ -189,6 +189,7 @@ fn rule(action: Action, body: Json) -> RuleDeploy {
         name,
         disable,
         recreate_refusal: None,
+        marked: false,
     }
 }
 
@@ -479,10 +480,10 @@ async fn a_failed_delete_keeps_the_binding() {
     assert_eq!(failure_code(&outcome), Some("exabeam_request_failed"));
 }
 
-/// An update whose recorded rule answers `404` writes nothing more and
-/// reports it gone: the deployer looks it up by its marker (row 3b).
+/// A marked update whose recorded rule answers `404` writes nothing more
+/// and reports it gone: the deployer looks it up by its marker (row 3b).
 #[tokio::test]
-async fn an_update_of_a_rule_gone_reports_it_gone() {
+async fn an_update_of_a_marked_rule_gone_reports_it_gone() {
     let stand = Stand::start().await;
     stand.token().await;
     stand
@@ -492,11 +493,63 @@ async fn an_update_of_a_rule_gone_reports_it_gone() {
             ResponseTemplate::new(404),
         )
         .await;
-    let outcome = deploy_rule(&stand.session(), &update_rule()).await.unwrap();
+    let marked = RuleDeploy {
+        marked: true,
+        ..update_rule()
+    };
+    let outcome = deploy_rule(&stand.session(), &marked).await.unwrap();
     assert!(outcome.gone);
     assert_eq!(outcome.state, IdChange::Keep);
     assert_eq!(warnings(&outcome), Vec::<&str>::new());
     assert_eq!(failure_code(&outcome), None);
+    assert_eq!(stand.routes().await.len(), 2);
+}
+
+/// An unmarked update (an SDK request naming no uuid) whose recorded rule
+/// answers `404` keeps the by-id answer: it is created again
+/// (`exabeam_rule_recreated`), never reported gone; a state that cannot take
+/// the new id refuses the create.
+#[tokio::test]
+async fn an_update_of_an_unmarked_rule_gone_creates_it_again() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(404),
+        )
+        .await;
+    stand
+        .on(
+            "GET",
+            RULES,
+            ResponseTemplate::new(200).set_body_json(serde_json::json!([])),
+        )
+        .await;
+    stand.on("POST", RULES, created()).await;
+    let outcome = deploy_rule(&stand.session(), &update_rule()).await.unwrap();
+    assert!(!outcome.gone);
+    assert_eq!(outcome.state, IdChange::Record(FIRST_ID.to_owned()));
+    assert_eq!(warnings(&outcome), ["exabeam_rule_recreated"]);
+
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(404),
+        )
+        .await;
+    let mut refused = update_rule();
+    refused.recreate_refusal = Some((
+        "deployment_state_ignored",
+        ".opentide/states/deployment/ is ignored".to_owned(),
+    ));
+    let outcome = deploy_rule(&stand.session(), &refused).await.unwrap();
+    assert!(!outcome.gone);
+    assert_eq!(failure_code(&outcome), Some("deployment_state_ignored"));
     assert_eq!(stand.routes().await.len(), 2);
 }
 
@@ -2566,4 +2619,218 @@ async fn a_recorded_rule_gone_under_a_refusal_is_not_looked_up() {
     let partial = error.partial.unwrap();
     assert!(partial.warnings.is_empty(), "{:?}", partial.warnings);
     assert_eq!(stand.routes().await.len(), 2);
+}
+
+/// An SDK request that names no uuid keeps the by-id answer on a rule gone:
+/// an update creates it again with no unfiltered lookup, and a disable
+/// forgets the id (`exabeam_rule_missing`).
+#[tokio::test]
+async fn an_unmarked_request_whose_rule_is_gone_keeps_the_by_id_answer() {
+    let stand = Stand::start().await;
+    stand.listing(serde_json::json!([held(ADOPTED_ID)])).await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(404),
+        )
+        .await;
+    stand.on("POST", RULES, created()).await;
+    let request = DeployRequest::new(
+        FIRST_ID,
+        Operation::Update,
+        serde_json::to_vec(&as_json(&golden(
+            "rule-exabeam-threshold-1.0.create.api.json",
+        )))
+        .unwrap(),
+    );
+    let done = stand.platform().deploy(stand.cx(), &request).await.unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some(FIRST_ID));
+    let codes: Vec<&str> = done.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(codes, ["exabeam_rule_recreated"]);
+    assert_eq!(event_names(&done), ["exabeam_rule_created"]);
+    // Only the create's name check lists: no lookup by marker.
+    let unfiltered = stand
+        .requests()
+        .await
+        .iter()
+        .filter(|request| request.method.as_str() == "GET" && request.url.query().is_none())
+        .count();
+    assert_eq!(unfiltered, 0);
+
+    let stand = Stand::start().await;
+    stand.listing(serde_json::json!([held(ADOPTED_ID)])).await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(404),
+        )
+        .await;
+    let request = DeployRequest::new(
+        FIRST_ID,
+        Operation::Disable,
+        serde_json::to_vec(&as_json(&golden(
+            "rule-exabeam-threshold-1.0.disable.api.json",
+        )))
+        .unwrap(),
+    );
+    let error = stand.platform().deploy(stand.cx(), &request).await;
+    // The listing holds a rule, but not the recorded id: it is gone.
+    let done = error.unwrap();
+    let codes: Vec<&str> = done.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(codes, ["exabeam_rule_missing"]);
+    assert_eq!(done.remote_id, None);
+    assert_eq!(stand.writes().await, [format!("PUT {RULES}/{FIRST_ID}")]);
+}
+
+/// A marked rule to disable or delete that is gone, whose marker a copy
+/// carries (row 3b): the copy is disabled or deleted in its place, and a
+/// disable records its id. The deletion deleted something: it is not gone.
+#[tokio::test]
+async fn a_marked_rule_gone_under_a_disable_or_delete_acts_on_the_marked_copy() {
+    for operation in [Operation::Disable, Operation::Delete] {
+        let stand = Stand::start().await;
+        stand.listing(serde_json::json!([held(ADOPTED_ID)])).await;
+        let (verb, answer) = if operation == Operation::Delete {
+            ("DELETE", ResponseTemplate::new(204))
+        } else {
+            (
+                "PUT",
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": ADOPTED_ID})),
+            )
+        };
+        stand
+            .on(
+                verb,
+                &format!("{RULES}/{FIRST_ID}"),
+                ResponseTemplate::new(404),
+            )
+            .await;
+        stand
+            .on(verb, &format!("{RULES}/{ADOPTED_ID}"), answer)
+            .await;
+        let body = if operation == Operation::Delete {
+            Vec::new()
+        } else {
+            serde_json::to_vec(&as_json(&golden(
+                "rule-exabeam-threshold-1.0.disable.api.json",
+            )))
+            .unwrap()
+        };
+        let request = DeployRequest::new(FIRST_ID, operation, body).marked(RULE_UUID, Vec::new());
+        let done = stand.platform().deploy(stand.cx(), &request).await.unwrap();
+        let (event, kept) = if operation == Operation::Delete {
+            ("exabeam_rule_deleted", None)
+        } else {
+            ("exabeam_rule_disabled", Some(ADOPTED_ID))
+        };
+        assert_eq!(
+            event_names(&done),
+            ["exabeam_rule_adopted", event],
+            "{operation:?}"
+        );
+        assert!(!done.gone(), "{operation:?}");
+        assert_eq!(done.remote_id.as_deref(), kept, "{operation:?}");
+        assert!(done.warnings.is_empty(), "{operation:?}");
+        assert_eq!(
+            stand.writes().await,
+            [
+                format!("{verb} {RULES}/{FIRST_ID}"),
+                format!("{verb} {RULES}/{ADOPTED_ID}")
+            ],
+            "{operation:?}"
+        );
+    }
+}
+
+/// A marked rule gone under a disable or a delete, and no copy carries its
+/// marker: the disable is `external_id_missing`, the delete is done and
+/// deleted nothing.
+#[tokio::test]
+async fn a_marked_rule_gone_with_no_copy_is_missing_to_disable_and_gone_to_delete() {
+    for operation in [Operation::Disable, Operation::Delete] {
+        let verb = if operation == Operation::Delete {
+            "DELETE"
+        } else {
+            "PUT"
+        };
+        let stand = Stand::start().await;
+        stand.listing(serde_json::json!([plain("a", "x")])).await;
+        stand
+            .on(
+                verb,
+                &format!("{RULES}/{FIRST_ID}"),
+                ResponseTemplate::new(404),
+            )
+            .await;
+        let request = DeployRequest::new(
+            FIRST_ID,
+            operation,
+            serde_json::to_vec(&as_json(&golden(
+                "rule-exabeam-threshold-1.0.disable.api.json",
+            )))
+            .unwrap(),
+        )
+        .marked(RULE_UUID, Vec::new());
+        let result = stand.platform().deploy(stand.cx(), &request).await;
+        if operation == Operation::Delete {
+            assert!(result.unwrap().gone());
+        } else {
+            assert_eq!(result.unwrap_err().failure.code, "external_id_missing");
+        }
+        assert_eq!(stand.writes().await, [format!("{verb} {RULES}/{FIRST_ID}")]);
+    }
+}
+
+/// Two adopting deploys of one rule on one platform: the second finds the
+/// rule the first created in the run's listing, and creates no second copy.
+/// `begin`, a new run, forgets the listing: the next lookup lists again.
+#[tokio::test]
+async fn a_rule_created_by_an_adoption_is_found_by_the_next_and_begin_lists_again() {
+    let stand = Stand::start().await;
+    stand.listing(serde_json::json!([plain("a", "x")])).await;
+    stand.on("POST", RULES, created()).await;
+    stand
+        .on(
+            "PUT",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": FIRST_ID})),
+        )
+        .await;
+    let platform = stand.platform();
+    let first = platform
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(first.remote_id.as_deref(), Some(FIRST_ID));
+    let second = platform
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(second.remote_id.as_deref(), Some(FIRST_ID));
+    assert_eq!(event_names(&second)[0], "exabeam_rule_adopted");
+    assert_eq!(
+        stand
+            .writes()
+            .await
+            .iter()
+            .filter(|route| route.starts_with("POST "))
+            .count(),
+        1
+    );
+    let unfiltered = |requests: Vec<Request>| {
+        requests
+            .iter()
+            .filter(|request| request.method.as_str() == "GET" && request.url.query().is_none())
+            .count()
+    };
+    assert_eq!(unfiltered(stand.requests().await), 1);
+    platform.begin(stand.cx()).await.unwrap();
+    // The tenant now lists no copy: the lookup reads it again and creates.
+    platform
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap();
+    assert_eq!(unfiltered(stand.requests().await), 2);
 }

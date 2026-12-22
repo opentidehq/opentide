@@ -880,6 +880,13 @@ pub struct RuleDeploy {
     /// Why deployment state cannot take a rule created again, when it cannot:
     /// the code and the message. A recorded rule the tenant lost is then not created again.
     pub recreate_refusal: Option<(&'static str, String)>,
+    /// Whether the request names the rule's uuid, its marker (RFC 0041): a
+    /// recorded rule found gone is then reported gone
+    /// ([`RuleOutcome::gone`]) for the deployer to look up by its marker
+    /// (row 3b). A request with none keeps the by-id answer: forgotten under
+    /// a DISABLEMENT or a deletion, else created again
+    /// (`exabeam_rule_recreated`) unless *recreate_refusal* says it cannot be.
+    pub marked: bool,
 }
 
 /// What deployment state makes of a deploy: the one enum the by-id
@@ -925,9 +932,10 @@ pub struct RuleOutcome {
     pub warnings: Vec<Event>,
     /// The rule's failure.
     pub failure: Option<Event>,
-    /// The recorded rule an update was sent to answered `404`, and nothing
-    /// was written: the deployer looks it up by its marker, then adopts a
-    /// copy or creates it again ([`crate::deploy::adopt::Sent::Gone`]).
+    /// The recorded rule of a [`marked`](RuleDeploy::marked) request is gone,
+    /// and nothing was written to it: the deployer looks it up by its marker,
+    /// then updates, disables or deletes a copy, or creates it again
+    /// ([`crate::deploy::adopt::Sent::Gone`]).
     pub gone: bool,
 }
 
@@ -1154,7 +1162,7 @@ impl Listings {
     ///
     /// The listing's failure ([`Session::all_rules`]); it is not kept.
     pub async fn get_or_list(&self, session: &Session<'_>) -> Result<Arc<Vec<Object>>, Failure> {
-        let key = format!("{}\n{}", session.tenant(), session.base());
+        let key = listing_key(session);
         let cell = Arc::clone(
             self.taken
                 .lock()
@@ -1166,6 +1174,78 @@ impl Listings {
             .await
             .cloned()
     }
+
+    /// Forgets the tenant's listing an earlier run took: a run's lookup by
+    /// marker reads the tenant as this run finds it ([`Deployer::begin`]).
+    fn forget(&self, session: &Session<'_>) {
+        self.taken
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&listing_key(session));
+    }
+
+    /// [`add`](Self::add)s the rule a create recorded under *state*, from
+    /// *body*, when *creating*.
+    fn created(&self, session: &Session<'_>, creating: bool, state: &IdChange, body: &Json) {
+        if let (true, IdChange::Record(id)) = (creating, state) {
+            self.add(session, listed(id, body));
+        }
+    }
+
+    /// The rule *created* this run, added to the tenant's kept listing, so a
+    /// later lookup of its marker finds it rather than create a second.
+    fn add(&self, session: &Session<'_>, created: Object) {
+        let mut taken = self
+            .taken
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(cell) = taken.get_mut(&listing_key(session)) else {
+            return;
+        };
+        let Some(rules) = cell.get() else {
+            return;
+        };
+        let mut grown = Vec::clone(rules);
+        grown.push(created);
+        *cell = Arc::new(tokio::sync::OnceCell::new_with(Some(Arc::new(grown))));
+    }
+}
+
+/// The rule *id* created from *body*, as the tenant's listing shows it: its
+/// id and its description, which carries the marker.
+fn listed(id: &str, body: &Json) -> Object {
+    let mut created = Object::new();
+    created.insert("id".into(), Json::Str(id.to_owned()));
+    if let Some(description) = body.get("description") {
+        created.insert("description".into(), description.clone());
+    }
+    created
+}
+
+/// *request*'s compiled body: none for a delete that sends none.
+///
+/// # Errors
+///
+/// A body that is not JSON, found before any request.
+fn compiled_body(request: &DeployRequest, tenant: &str) -> Result<Json, DeployError> {
+    if request.operation == Operation::Delete && request.body.is_empty() {
+        return Ok(Json::Null);
+    }
+    serde_json::from_slice(&request.body).map_err(|error| {
+        DeployError::from(ConnectorError::refused(
+            PLATFORM,
+            tenant,
+            // Found before any request: no answer.
+            None,
+            format!("the compiled body is not JSON: {error}"),
+            None,
+        ))
+    })
+}
+
+/// The key of *session*'s tenant in [`Listings`]: its name and base URL.
+fn listing_key(session: &Session<'_>) -> String {
+    format!("{}\n{}", session.tenant(), session.base())
 }
 
 /// The ids of the tenant's rules marked with `uuid` ([`marked_ids`] over the
@@ -1391,7 +1471,13 @@ async fn run(
                         outcome.failure = Some(failure);
                         return Ok(());
                     }
-                    outcome.warnings.push(missing());
+                    // A marked rule is looked up by its marker (row 3b): a
+                    // copy found is deleted in its place.
+                    if rule.marked {
+                        outcome.gone = true;
+                    } else {
+                        outcome.warnings.push(missing());
+                    }
                     done = crate::connector::RULE_GONE;
                 }
                 Err(Failure::Api(error)) => {
@@ -1579,12 +1665,13 @@ async fn create_unnamed(
     Ok(())
 }
 
-/// The bound rule *rule_id* answered `404` (*error*) to the `PUT`: under a
-/// DISABLEMENT, forget it once the tenant's rule list confirms it gone
-/// ([`unconfirmed_gone`], #3849). Otherwise report it gone
-/// ([`RuleOutcome::gone`]): the deployer looks the rule up by its marker
-/// (RFC 0041, row 3b), then adopts a copy or creates it again
-/// (`exabeam_rule_recreated`).
+/// The bound rule *rule_id* answered `404` (*error*) to the `PUT`. Under a
+/// DISABLEMENT it is forgotten once the tenant's rule list confirms it gone
+/// ([`unconfirmed_gone`], #3849). A [`marked`](RuleDeploy::marked) rule is
+/// then reported gone ([`RuleOutcome::gone`]): the deployer looks it up by
+/// its marker (RFC 0041, row 3b), then disables or updates a copy, or
+/// creates it again (`exabeam_rule_recreated`). An unmarked one keeps the
+/// by-id answer: [`missing`] to disable, else created again.
 async fn recreate(
     session: &Session<'_>,
     rule: &RuleDeploy,
@@ -1597,12 +1684,24 @@ async fn recreate(
             outcome.failure = Some(failure);
             return Ok(());
         }
-        outcome.warnings.push(missing());
         outcome.state = IdChange::Forget;
+        if rule.marked {
+            outcome.gone = true;
+        } else {
+            outcome.warnings.push(missing());
+        }
         return Ok(());
     }
-    outcome.gone = true;
-    Ok(())
+    if rule.marked {
+        outcome.gone = true;
+        return Ok(());
+    }
+    outcome.warnings.push(recreated());
+    if let Some((code, message)) = &rule.recreate_refusal {
+        outcome.failure = Some(Event::new(code, message.clone()));
+        return Ok(());
+    }
+    create(session, rule, outcome).await
 }
 
 /// `exabeam_rule_recreated`: the recorded rule is gone and no other rule
@@ -2205,6 +2304,25 @@ impl Deployer for Exabeam {
         })
     }
 
+    /// [`open`](Deployer::open), and the run's start on the tenant: the
+    /// listing an earlier run took there is forgotten, so a lookup by marker
+    /// reads the tenant as it is now (RFC 0041).
+    fn begin<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<crate::connector::TenantState, crate::connector::DeployError>> {
+        Box::pin(async move {
+            let tenant = cx.tenant.label.tenant.as_str();
+            let session = self.signed_in(cx).await.map_err(|failure| {
+                let mut failed = crate::connector::DeployError::from(failure.into_error(tenant));
+                failed.scope = crate::connector::DeployScope::Tenant;
+                failed
+            })?;
+            self.listings.forget(&session);
+            Ok(crate::connector::TenantState::none())
+        })
+    }
+
     /// One rule from the compiled body alone: its name is the body's, a
     /// [`Operation::Disable`] disables; a delete takes no body. What was
     /// done is the outcome's event (`exabeam_rule_created`, `_updated`,
@@ -2229,20 +2347,7 @@ impl Deployer for Exabeam {
                     .with_field("platform", PLATFORM)
                     .with_field("tenant", tenant)
             };
-            let body: Json = if request.operation == Operation::Delete && request.body.is_empty() {
-                Json::Null
-            } else {
-                serde_json::from_slice(&request.body).map_err(|error| {
-                    DeployError::from(ConnectorError::refused(
-                        PLATFORM,
-                        tenant,
-                        // Found before any request: no answer.
-                        None,
-                        format!("the compiled body is not JSON: {error}"),
-                        None,
-                    ))
-                })?
-            };
+            let body = compiled_body(request, tenant)?;
             let name = body
                 .get("name")
                 .and_then(Json::as_str)
@@ -2297,8 +2402,11 @@ impl Deployer for Exabeam {
                         disable: request.operation == Operation::Disable,
                         recreate_refusal: refusal
                             .map(|refusal| (refusal.code, refusal.message.clone())),
+                        marked: request.adopt || request.uuid.is_some(),
                     };
                     let mut outcome = deploy_rule(session, &rule).await.map_err(tenant_failed)?;
+                    self.listings
+                        .created(session, creating, &outcome.state, &rule.body);
                     if creating && was_gone.load(std::sync::atomic::Ordering::Relaxed) {
                         outcome.warnings.insert(0, recreated());
                     }
