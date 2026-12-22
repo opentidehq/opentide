@@ -55,6 +55,8 @@ plain! {
     schema::objects::platform::google_secops::RunFrequency => hint::STR,
     schema::objects::platform::google_secops::Severity => hint::STR,
     schema::objects::platform::graylog::StringOrList => type_hint_union!(hint::STR, hint::STRS),
+    schema::objects::platform::harfanglab::HarfangLabYaraOs => type_hint_union!(hint::STR, hint::STRS),
+    schema::objects::platform::harfanglab::HarfangLabYaraScore => type_hint_union!(hint::STR, hint::INT),
     schema::objects::platform::harfanglab::SelectionValue => type_hint_union!(hint::STR, hint::SELECTION_ITEMS, hint::BOOL, hint::INT, hint::FLOAT, hint::NONE),
     schema::objects::platform::microsoft_defender::DefenderGrouping => hint::STR,
     schema::objects::platform::microsoft_defender::DefenderIsolationType => hint::STR,
@@ -1356,10 +1358,10 @@ py_model! {
     schema_alias = ;
     rule = ;
     fields {
-        context: Vec<String> = "Scan contexts. The value `file` is rewritten from `os`: `Windows` → `file.pe`, `MacOS` →\n`file.macho`, `Linux` → `file.elf`. Other context values are kept.",
-        os: String = "`Windows`, `MacOS`, or `Linux`. Also written to meta `os`.",
+        context: Vec<String> = "Scan contexts. The value `file` is rewritten from `os`, each OS in the order written:\n`Windows` → `file.pe`, `MacOS` → `file.macho`, `Linux` → `file.elf`, so `os: [Windows,\nLinux]` writes `file.pe,file.elf`. Other context values are kept in place.",
+        os: schema::objects::platform::harfanglab::HarfangLabYaraOs = "`Windows`, `MacOS`, or `Linux`, or a non-empty list of them without duplicates. Written to\nmeta `os`, a list joined with commas (`os = \"Windows,Linux\"`).",
         arch: Option<Vec<String>> = "Architectures, joined with commas.",
-        score: Option<String> = "`Informational`, `Low`, `Medium`, `High`, or `Critical`. A known value overrides the score\ntaken from `response.alert_severity`. An unknown value falls back to that severity, then to\n50.",
+        score: Option<schema::objects::platform::harfanglab::HarfangLabYaraScore> = "`Informational`, `Low`, `Medium`, `High`, or `Critical`, or a number from 0 to 100. A\nnumber is written as the meta `score`; a known word overrides the score taken from\n`response.alert_severity`. An unknown word falls back to that severity, then to 50.",
         classification: Option<String> = "Free-form classification written to meta.",
     }
 }
@@ -1372,7 +1374,7 @@ py_model! {
     fields {
         signature: Option<String> = "A whole YARA text: imports, then one or more YARA rules, written out in the block. Deploy\nsends it as the YaraFile `content`, verbatim.",
         meta: Option<schema::objects::platform::harfanglab::HarfangLabYaraMeta> = "Decomposed form: scan context, OS, and optional score override. Required without\n`signature`.",
-        strings: Option<String> = "Decomposed form: YARA string section body, one definition per line, without the\n`strings:` header. Required without `signature`.",
+        strings: Option<String> = "Decomposed form: YARA string section body, one definition per line, without the\n`strings:` header. Optional: without it, the rule has no `strings:` section.",
         condition: Option<String> = "Decomposed form: YARA condition body, without the `condition:` header. Required without\n`signature`.",
         imports: Option<Vec<String>> = "Decomposed form: YARA modules (`pe`, `elf`). Each becomes `import \"<module>\"`.",
     }
