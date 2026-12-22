@@ -371,6 +371,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_regex_quote`](#graylog_regex_quote) | A Graylog regex holds an unescaped double quote. |
 | [`graylog_regex_unsupported`](#graylog_regex_unsupported) | A Graylog regex uses syntax Lucene's regex engine does not have. |
 | [`graylog_request_failed`](#graylog_request_failed) | A Graylog request failed for a reason the failure table does not name. |
+| [`graylog_rule_adopted`](#graylog_rule_adopted) | A Graylog rule with no recorded id was found on the tenant by its opentide marker, and adopted: its id is recorded. |
+| [`graylog_rule_duplicated`](#graylog_rule_duplicated) | More than one of the tenant's event definitions carries a rule's opentide marker: deploy cannot tell which one is the rule, and writes nothing. |
+| [`graylog_rule_lookup_failed`](#graylog_rule_lookup_failed) | Listing the tenant's event definitions to find a Graylog rule by its opentide marker failed, so nothing was created. |
 | [`graylog_schedule`](#graylog_schedule) | A Graylog block's schedule is invalid. |
 | [`graylog_schema_field`](#graylog_schema_field) | A field in a Graylog query is one letter away from a field of the Graylog Schema, or the field in another case, and is not that field. |
 | [`graylog_tenant_unauthorized`](#graylog_tenant_unauthorized) | A Graylog tenant refused the access token. |
@@ -658,8 +661,11 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_priority`](#sysdig_priority) | `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively. |
 | [`sysdig_rate_limited`](#sysdig_rate_limited) | Sysdig's rate limit held after the waits a deploy allows. |
 | [`sysdig_request_failed`](#sysdig_request_failed) | A Sysdig request failed for a reason no other Sysdig code names. |
+| [`sysdig_rule_adopted`](#sysdig_rule_adopted) | A Sysdig rule with no recorded id was found on the tenant by its `opentide_uuid` tag, and adopted: its id is recorded. |
+| [`sysdig_rule_duplicated`](#sysdig_rule_duplicated) | More than one rule on the Sysdig tenant carries a rule's `opentide_uuid` tag: deploy cannot tell which one is the rule, and writes nothing. |
 | [`sysdig_rule_in_use`](#sysdig_rule_in_use) | Sysdig refused to delete a rule because a runtime policy still holds it. |
 | [`sysdig_rule_invalid`](#sysdig_rule_invalid) | Sysdig's server-side validation refused the rule. |
+| [`sysdig_rule_lookup_failed`](#sysdig_rule_lookup_failed) | Looking up a Sysdig rule by its name and `opentide_uuid` tag failed, so nothing was created. |
 | [`sysdig_rule_name_taken`](#sysdig_rule_name_taken) | Another rule on the Sysdig tenant already has the name of the rule deploy would create. |
 | [`sysdig_rule_shape`](#sysdig_rule_shape) | A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both. |
 | [`sysdig_rule_write_dropped`](#sysdig_rule_write_dropped) | Sysdig answered a rule update without applying it. |
@@ -6705,19 +6711,17 @@ Match a keyword field the pipeline extracts, or search the words as a phrase (`m
 
 A Graylog create got no answer, so the definition may exist without a binding.
 
-Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). `POST /api/events/definitions` got no answer (a timeout, a reset), or answered no id. The create may have succeeded, but its id never reached opentide, so nothing was recorded. Titles are not unique, so deploy does not retry, which could create a second definition, and never lists definitions to find it.
+Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). `POST /api/events/definitions` got no answer (a timeout, a reset), or answered no id. The create may have succeeded, but its id never reached opentide, so nothing was recorded. Titles are not unique, so deploy does not retry in the run, which could create a second definition, and the listing it made before the create cannot settle it. The definition carries the rule's opentide marker (the tag `opentide.<uuid>` on 7.2 and later, the description's last line `opentide: <uuid>` before), so the next run finds it by that marker and adopts it (`graylog_rule_adopted`), or creates it if Graylog kept none.
 
 ### Example
 
 ```text illustrative
-graylog_create_unconfirmed: the create got no answer, so it may have succeeded with an id opentide
-does not know. Find the definition by the title 'mshta remote script' or the tag
-'opentide.00000000-0000-4000-8003-000000000061' in Graylog
+graylog_create_unconfirmed: the create of "mshta remote script" got no answer, so Graylog may have saved the definition with an id opentide does not know. It was not sent again, since titles are not unique and a second create could make a copy. The definition carries the tag opentide.00000000-0000-4000-8003-000000000061: the next deploy finds it by that marker and adopts it, or creates it if Graylog kept none
 ```
 
 ### How to fix
 
-Find the definition by its title (on 7.2, by the `opentide.<uuid>` tag). Delete it and deploy again, or record its 24-hex id under `platforms.graylog.<tenant>` in the rule's `.opentide/states/deployment/<uuid>.json` and commit it.
+Deploy again. Nothing is deleted or recorded by hand: the rerun adopts the definition if Graylog kept it. If the rerun reports `graylog_rule_duplicated`, delete all but one of the definitions it names.
 
 ## graylog_definition_immutable
 
@@ -6771,7 +6775,7 @@ Fix the field Graylog names: for an id, the tenant's `stream_ids` or `notificati
 
 The recorded Graylog event definition was gone when deploy came to disable it.
 
-Severity: warning. Reported by `opentide deploy` on a `graylog` block (graylog-1.0) under `DISABLEMENT`. `PUT` answered 404; there is nothing to disable, so deploy creates nothing and removes the id from `.opentide/states/deployment/`.
+Severity: warning. Reported by `opentide deploy` on a `graylog` block (graylog-1.0) under `DISABLEMENT`. The scope read or `PUT` answered 404; deploy looks the rule up by its opentide marker, and when no definition carries it there is nothing to disable, so it creates nothing and removes the id from `.opentide/states/deployment/` (a definition that carries it is adopted and disabled instead: `graylog_rule_adopted`).
 
 ### Example
 
@@ -6787,7 +6791,7 @@ Commit the updated deployment state.
 
 The recorded Graylog event definition was gone, so deploy created it again.
 
-Severity: warning. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). `PUT /api/events/definitions/{id}` answered 404: someone deleted the definition in Graylog. Deploy creates it again and replaces the id in `.opentide/states/deployment/`.
+Severity: warning. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). The scope read or `PUT /api/events/definitions/{id}` answered 404 (`Event definition <id> doesn't exist`): someone deleted the definition in Graylog. Deploy looks the rule up by its opentide marker in the tenant's definitions first; when none carries it, it creates the definition again and replaces the id in `.opentide/states/deployment/` (when one does, it adopts that one: `graylog_rule_adopted`).
 
 ### Example
 
@@ -7168,6 +7172,54 @@ graylog_request_failed: PUT /api/events/definitions/65f1c0de2a3b4c5d6e7f8091?sch
 ### How to fix
 
 Read Graylog's message and server log, then deploy again.
+
+## graylog_rule_adopted
+
+A Graylog rule with no recorded id was found on the tenant by its opentide marker, and adopted: its id is recorded.
+
+Severity: warning, logged only: it does not raise the warnings exit code. Reported by `opentide deploy` on a `graylog` block (`platform::graylog::1.0`), in every run, when deployment state (and, in a pull or merge request run, the inflight id record) holds no id for the rule on the tenant, or holds one whose definition Graylog answers `404 Event definition <id> doesn't exist`. Before it creates anything, deploy lists the tenant's event definitions (`GET /api/events/definitions/paginated`, 100 a page, unfiltered, one listing per tenant per run) and looks for the rule's marker: the tag `opentide.<uuid>` (7.2 and later), or the description's last line `opentide: <uuid>` (every version; before 7.2 the only marker). Exactly one definition held it, so deploy took that definition as the rule's: its scope was read, it was updated (or disabled, or deleted, as the strategy says), and its id recorded as a create's. A staging run of a pull request whose recorded id was lost (a fork, a rerun before the record was published) therefore updates the definition it created before instead of creating a second one.
+
+### Example
+
+```text illustrative
+graylog_rule_adopted rule_id=65f1c0de2a3b4c5d6e7f0001
+```
+
+### How to fix
+
+Nothing to fix. If the definition found is not this rule's (someone copied the marker onto another definition), remove the tag or the last description line from that definition in Graylog, forget its id in `.opentide/states/deployment/<uuid>.json`, and deploy again.
+
+## graylog_rule_duplicated
+
+More than one of the tenant's event definitions carries a rule's opentide marker: deploy cannot tell which one is the rule, and writes nothing.
+
+Severity: error. Reported by `opentide deploy` on a `graylog` block (`platform::graylog::1.0`) for a rule with no recorded id on the tenant, or whose recorded definition is gone. The listing of the tenant's definitions found several holding the marker: the tag `opentide.<uuid>` or the description's last line `opentide: <uuid>` on 7.2 and later (a tag on one definition and the line on another are two), the line before 7.2. One definition holding both is one. Deploy records no id, and sends nothing.
+
+### Example
+
+```text illustrative
+graylog_rule_duplicated: 2 Graylog rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000060: 65f1c0de2a3b4c5d6e7f0001, 65f1c0de2a3b4c5d6e7f0002. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In Graylog, delete every definition the message names but one and deploy again: deploy adopts the one left and records its id. Or delete them all and deploy again.
+
+## graylog_rule_lookup_failed
+
+Listing the tenant's event definitions to find a Graylog rule by its opentide marker failed, so nothing was created.
+
+Severity: error. Reported by `opentide deploy` on a `graylog` block (`platform::graylog::1.0`) for a rule with no recorded id on the tenant, or whose recorded definition is gone. Deploy looks the rule up by its marker before it creates it (`graylog_rule_adopted`), with `GET /api/events/definitions/paginated`, page after page of 100 until the definitions read reach the answer's `total`. The listing was refused (a non-2xx answer other than a refused token), answered something that is not a page of definitions (no list, or no `total`), came back short or empty with fewer definitions read than its `total`, or needed more than 50 pages (5,000 definitions). Deploy never reads a failed listing as "no definition carries the marker", so the rule fails and nothing is written: a create then could make a second copy of a definition an earlier run made.
+
+### Example
+
+```text illustrative
+graylog_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000000000060 by its opentide marker failed, so nothing was written: GET /api/events/definitions/paginated?page=1&per_page=100: HTTP 500: Internal error
+```
+
+### How to fix
+
+Read the listing's error at the end of the message. Check that the token's user can read event definitions (`eventdefinitions:read`). Once the listing answers, deploy again. A tenant of more than 5,000 definitions cannot be looked up: remove the definitions it does not need.
 
 ## graylog_schedule
 
@@ -11669,17 +11721,17 @@ Read the row's `error`. For a refused token, check `token` in `.opentide/configu
 
 A Sysdig rule create got no answer, or a server error, so whether the rule exists is unknown.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Failure handling). A create (`POST /api/secure/rules`) that timed out, whose connection was lost once the request was sent, whose answer could not be read, or that Sysdig answered `5xx` may have created the rule. Deploy never sends it again, which could make two rules, and never lists rules to find it. Nothing is recorded in deployment state.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Failure handling). A create (`POST /api/secure/rules`) that timed out, whose connection was lost once the request was sent, whose answer could not be read, or that Sysdig answered `5xx` may have created the rule. Deploy never sends it again, which could make two rules. The rule fails in this run and nothing is recorded in deployment state. The next run's lookup finds the rule by the `opentide_uuid` tag the create sent and adopts it (`sysdig_rule_adopted`). A tuning carries no tag and is not adopted: its next create is `sysdig_rule_name_taken`.
 
 ### Example
 
 ```text illustrative
-sysdig_create_unconfirmed: create rule: HTTP 503: Service Unavailable; Sysdig may have created the rule, so it is not sent again. If it did, the next create of this name fails with sysdig_rule_name_taken: delete that rule in Sysdig, or record its id in deployment state
+sysdig_create_unconfirmed: create rule: HTTP 503: Service Unavailable; Sysdig may have created the rule, so it is not sent again (the lookup before the create cannot see it). If it did, the next deploy finds it by its opentide marker tag and adopts it: there is nothing to delete or record by hand
 ```
 
 ### How to fix
 
-Look for the rule in Sysdig Secure (Policies > Rules). If it is there, record its id in the rule's deployment state, or delete it; then deploy again. If it is not, deploy again. While it is there and unrecorded, the next create fails with `sysdig_rule_name_taken`.
+Deploy again: the lookup finds a rule the create made by its `opentide_uuid` tag and adopts it, and creates the rule when there is none. Nothing is deleted or recorded by hand. A tuning that was created has no tag: find it in Sysdig Secure (Policies > Rules), record its id in the rule's deployment state or delete it, then deploy again.
 
 ## sysdig_definition_duplicate
 
@@ -12270,6 +12322,38 @@ sysdig_request_failed: read policy 'opentide runtime detections': HTTP 500: inte
 
 Read Sysdig's message, then deploy again.
 
+## sysdig_rule_adopted
+
+A Sysdig rule with no recorded id was found on the tenant by its `opentide_uuid` tag, and adopted: its id is recorded.
+
+Severity: warning, logged only: it does not raise the warnings exit code. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`), in every run, when deployment state (and, in a pull or merge request run, the inflight id record) holds no id for the rule on the tenant. Before creating anything, deploy looks the rule up with `GET /api/secure/rules/groups?name=<name>` (the call the name check sends; one a tenant and name per run). A rule of that name is the rule's when its `tags` hold `opentide_uuid:<uuid>` as a whole tag, in exact case, it is not Sysdig's own (`origin`), it is not a tuning (`details.append`), and no other rule's binding names its id. Exactly one rule qualified, so deploy took it as the rule's: it was read, updated when it differed (or disabled, or deleted, as the strategy says), joined to its policies, and its id and name recorded as a create's. A staging run of a pull request whose recorded id was lost therefore updates the rule it created before instead of failing `sysdig_rule_name_taken`. A recorded rule gone from the tenant is looked up the same way before it is created again. So is the new name of a renamed rule, before the replacement creates it: a pull or merge request run that cannot persist state leaves the rule it created unrecorded, so a rerun, and the production run after the merge, take that rule as the new one instead of creating another or failing `sysdig_rule_name_taken`. A tuning is never adopted.
+
+### Example
+
+```text illustrative
+sysdig_rule_adopted rule_id=20482
+```
+
+### How to fix
+
+Nothing to fix. If the rule found is not this rule's (someone copied the tag onto another rule), remove the tag `opentide_uuid:<uuid>` from it in Sysdig Secure, forget its id in `.opentide/states/deployment/<uuid>.json`, and deploy again.
+
+## sysdig_rule_duplicated
+
+More than one rule on the Sysdig tenant carries a rule's `opentide_uuid` tag: deploy cannot tell which one is the rule, and writes nothing.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`) for a rule with no recorded id on the tenant (or a recorded rule gone from it, or a renamed rule under its new name): the lookup by name (`GET /api/secure/rules/groups?name=<name>`) found several custom rules of that name, none a tuning, that hold the tag `opentide_uuid:<uuid>`. Sysdig keeps custom rule names unique, so this is a tenant where it did not, or two rules that carry one marker. Deploy records none of them, sends nothing, and the error's `ids` field lists them.
+
+### Example
+
+```text illustrative
+sysdig_rule_duplicated: 2 Sysdig rules on this tenant carry the opentide marker of rule 2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11: 20482, 20511. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In Sysdig Secure, delete every rule the message names but one (take it out of its policies first) and deploy again: deploy adopts the one left and records its id. Or delete them all and deploy again.
+
 ## sysdig_rule_in_use
 
 Sysdig refused to delete a rule because a runtime policy still holds it.
@@ -12302,11 +12386,27 @@ sysdig_rule_invalid: create rule: Sysdig refused the rule (HTTP 400): Error pars
 
 Read Sysdig's message and fix the block's condition, exceptions, macros or lists; `opentide validate` checks most of what Sysdig does offline. A field or syntax newer than the agent the tenant runs is refused here even when Falco upstream takes it.
 
+## sysdig_rule_lookup_failed
+
+Looking up a Sysdig rule by its name and `opentide_uuid` tag failed, so nothing was created.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`) for a rule with no recorded id on the tenant, a recorded rule gone from it, or a renamed rule before its new name is created. Deploy looks the rule up before it creates it (`sysdig_rule_adopted`), with `GET /api/secure/rules/groups?name=<name>`. The request was refused (a non-2xx answer other than a refused token), or its answer is not a list of objects that each have an `id` and a `tags` list. Deploy never reads a failed lookup as "no rule holds the tag": a create then could make a second copy of a rule an earlier run made. The rule fails and nothing is written.
+
+### Example
+
+```text illustrative
+sysdig_rule_lookup_failed: the lookup of rule 2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11 by its opentide marker failed, so nothing was written: look up rule name 'Terminal shell in container': HTTP 500: boom
+```
+
+### How to fix
+
+Read the lookup's error at the end of the message. A rate limit passes: deploy again. Check that the token's role can read rules. Once the lookup answers, deploy again.
+
 ## sysdig_rule_name_taken
 
 Another rule on the Sysdig tenant already has the name of the rule deploy would create.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before a create, a recreate, or the create of a replacement. Sysdig keeps rule names unique (a create of a taken name fails), and has no dry run, so deploy asks first: `GET /api/secure/rules/groups?name=<name>`, matched as written. A tuning (`append_to_rule`) shares its base rule's name, which is no clash, and the rule bound in deployment state does not count. Sysdig's own rules count: a custom rule cannot take the name of one of them.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before a create, a recreate, or the create of a replacement. Sysdig keeps rule names unique (a create of a taken name fails), and has no dry run, so deploy asks first: `GET /api/secure/rules/groups?name=<name>`, matched as written. A tuning (`append_to_rule`) shares its base rule's name, which is no clash, and the rule bound in deployment state does not count; a rule that carries the rule's own `opentide_uuid` tag is adopted (`sysdig_rule_adopted`) rather than refused, the new name of a renamed rule included. A rule the same run created holds its name against every other rule. A tuning with no binding is refused when a custom tuning of its name exists that no deployment state binds, since a tuning carries no tag and by name alone deploy cannot tell its own earlier tuning from a hand-made one; the message names their ids. Sysdig's own rules count: a custom rule cannot take the name of one of them.
 
 ### Example
 

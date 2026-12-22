@@ -93,6 +93,17 @@ struct Held {
 }
 
 impl Held {
+    /// A rule created: the body sent, with the next id and version 1.
+    fn create_rule(&mut self, request: &wiremock::Request) -> Value {
+        let id = self.next;
+        self.next += 1;
+        let mut rule: Value = request.body_json().unwrap();
+        rule["id"] = id.into();
+        rule["version"] = 1.into();
+        self.rules.insert(id, rule.clone());
+        rule
+    }
+
     /// Whether a rule the tenant holds names the macro (Sysdig then refuses
     /// to delete it).
     fn names_macro(&self, name: &str) -> bool {
@@ -158,13 +169,10 @@ impl wiremock::Respond for Tenant {
         let ok = |body: Value| ResponseTemplate::new(200).set_body_json(body);
         let gone = || ResponseTemplate::new(404).set_body_json(json!({"message": "not found"}));
         if verb == "POST" && path == "/api/secure/rules" {
-            let id = held.next;
-            held.next += 1;
-            let mut rule: Value = request.body_json().unwrap();
-            rule["id"] = id.into();
-            rule["version"] = 1.into();
-            held.rules.insert(id, rule.clone());
-            return ok(rule);
+            return ok(held.create_rule(request));
+        }
+        if verb == "GET" && path == "/api/secure/rules/groups" {
+            return ok(named_rules(&held.rules, request));
         }
         if let Some(id) = path
             .strip_prefix("/api/secure/rules/")
@@ -359,6 +367,24 @@ fn json_run(ws: &Path, extra: &[&str]) -> (i32, Json, String) {
         code,
         Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}")),
         err,
+    )
+}
+
+/// The answer to the rule-name lookup a rule with no binding sends before
+/// its create (sysdig-1.1, Pull-request staging): the rules of that name.
+fn named_rules(rules: &BTreeMap<i64, Value>, request: &wiremock::Request) -> Value {
+    let name = request
+        .url
+        .query_pairs()
+        .find(|(key, _)| key == "name")
+        .map(|(_, value)| value.into_owned())
+        .unwrap_or_default();
+    Value::Array(
+        rules
+            .values()
+            .filter(|rule| rule["name"] == name.as_str())
+            .cloned()
+            .collect(),
     )
 }
 

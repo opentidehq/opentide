@@ -1445,6 +1445,18 @@ exit: 0
       "meaning": "A Graylog request failed for a reason the failure table does not name."
     },
     {
+      "code": "graylog_rule_adopted",
+      "meaning": "A Graylog rule with no recorded id was found on the tenant by its opentide marker, and adopted: its id is recorded."
+    },
+    {
+      "code": "graylog_rule_duplicated",
+      "meaning": "More than one of the tenant's event definitions carries a rule's opentide marker: deploy cannot tell which one is the rule, and writes nothing."
+    },
+    {
+      "code": "graylog_rule_lookup_failed",
+      "meaning": "Listing the tenant's event definitions to find a Graylog rule by its opentide marker failed, so nothing was created."
+    },
+    {
       "code": "graylog_schedule",
       "meaning": "A Graylog block's schedule is invalid."
     },
@@ -2593,12 +2605,24 @@ exit: 0
       "meaning": "A Sysdig request failed for a reason no other Sysdig code names."
     },
     {
+      "code": "sysdig_rule_adopted",
+      "meaning": "A Sysdig rule with no recorded id was found on the tenant by its `opentide_uuid` tag, and adopted: its id is recorded."
+    },
+    {
+      "code": "sysdig_rule_duplicated",
+      "meaning": "More than one rule on the Sysdig tenant carries a rule's `opentide_uuid` tag: deploy cannot tell which one is the rule, and writes nothing."
+    },
+    {
       "code": "sysdig_rule_in_use",
       "meaning": "Sysdig refused to delete a rule because a runtime policy still holds it."
     },
     {
       "code": "sysdig_rule_invalid",
       "meaning": "Sysdig's server-side validation refused the rule."
+    },
+    {
+      "code": "sysdig_rule_lookup_failed",
+      "meaning": "Looking up a Sysdig rule by its name and `opentide_uuid` tag failed, so nothing was created."
     },
     {
       "code": "sysdig_rule_name_taken",
@@ -2985,13 +3009,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "743 diagnostic codes",
+  "message": "749 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 743
+    "codes": 749
   }
 }
 

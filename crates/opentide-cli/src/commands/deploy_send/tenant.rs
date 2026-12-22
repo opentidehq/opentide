@@ -184,7 +184,9 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                 .map(|(_, id)| id.clone())
                 .chain(self.bound.retiring.iter().cloned())
                 .collect();
-            let request = request.marked(uuid.clone(), elsewhere);
+            let request = request
+                .marked(uuid.clone(), elsewhere)
+                .with_retiring(self.bound.retiring.clone());
             match &self.bound.unknown {
                 Some(why) => request.bound_unknown(why.clone()),
                 None => request,

@@ -9,7 +9,7 @@ exit: 1
 {
   "changes": [
     {
-      "action": "create",
+      "action": "adopt",
       "name": "Sysdig create rule",
       "platform": "sysdig",
       "status": "STAGING",
@@ -65,7 +65,7 @@ exit: 1
   },
   "results": [
     {
-      "action": "create",
+      "action": "adopt",
       "error": null,
       "id": "00000000-0000-4000-8047-000000000031",
       "name": "Sysdig create rule",

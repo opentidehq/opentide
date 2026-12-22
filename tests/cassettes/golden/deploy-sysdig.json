@@ -6,7 +6,7 @@
     "-c",
     "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json deploy --platform sysdig --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"
   ],
-  "digest": "sha256:57092a9395f485c05ea473db4cf6073a9b5483b3b268dfe78c9dff88a29c4844",
+  "digest": "sha256:1e4fee635a82171fb4e57f12f648ec4022743325154e30096317a12ac35007a5",
   "interactions": [
     {
       "request": {
@@ -96,7 +96,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\":\"Sysdig create rule\",\"description\":\"A rule the sysdig stand-in tenant receives in a deploy that sends.\",\"tags\":[\"container\",\"shell\",\"maturity_incubating\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig create rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"error\"}}"
+        "body": "{\"name\":\"Sysdig create rule\",\"description\":\"A rule the sysdig stand-in tenant receives in a deploy that sends.\",\"tags\":[\"container\",\"shell\",\"maturity_incubating\",\"opentide_uuid:00000000-0000-4000-8047-000000000031\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig create rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"error\"}}"
       },
       "response": {
         "status": 201,
@@ -110,7 +110,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\": \"Sysdig create rule\", \"description\": \"A rule the sysdig stand-in tenant receives in a deploy that sends.\", \"tags\": [\"container\", \"shell\", \"maturity_incubating\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig create rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"error\"}, \"id\": 42, \"version\": 1}"
+        "body": "{\"name\": \"Sysdig create rule\", \"description\": \"A rule the sysdig stand-in tenant receives in a deploy that sends.\", \"tags\": [\"container\", \"shell\", \"maturity_incubating\", \"opentide_uuid:00000000-0000-4000-8047-000000000031\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig create rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"error\"}, \"id\": 42, \"version\": 1}"
       }
     },
     {
@@ -306,7 +306,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\":\"Sysdig rule the tenant lost\",\"description\":\"A rule the sysdig stand-in tenant receives in a deploy that sends.\",\"tags\":[\"container\",\"shell\",\"maturity_incubating\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig rule the tenant lost | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"error\"}}"
+        "body": "{\"name\":\"Sysdig rule the tenant lost\",\"description\":\"A rule the sysdig stand-in tenant receives in a deploy that sends.\",\"tags\":[\"container\",\"shell\",\"maturity_incubating\",\"opentide_uuid:00000000-0000-4000-8047-000000000032\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig rule the tenant lost | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"error\"}}"
       },
       "response": {
         "status": 201,
@@ -320,7 +320,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\": \"Sysdig rule the tenant lost\", \"description\": \"A rule the sysdig stand-in tenant receives in a deploy that sends.\", \"tags\": [\"container\", \"shell\", \"maturity_incubating\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig rule the tenant lost | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"error\"}, \"id\": 43, \"version\": 1}"
+        "body": "{\"name\": \"Sysdig rule the tenant lost\", \"description\": \"A rule the sysdig stand-in tenant receives in a deploy that sends.\", \"tags\": [\"container\", \"shell\", \"maturity_incubating\", \"opentide_uuid:00000000-0000-4000-8047-000000000032\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig rule the tenant lost | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"error\"}, \"id\": 43, \"version\": 1}"
       }
     },
     {
@@ -461,6 +461,41 @@
           ]
         ],
         "body": "{\"message\": \"not found\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules/groups?name=Sysdig+rule+to+disable+the+tenant+lost",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[]"
       }
     }
   ]
