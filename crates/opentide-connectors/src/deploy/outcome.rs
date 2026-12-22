@@ -622,15 +622,18 @@ impl StateChange {
     /// retire that the tenant had lost is forgotten (Google SecOps's
     /// `RULE_MISSING` warning, raised before the failure that followed it), and
     /// so is a CrowdStrike rule deleted to be created again whose create
-    /// failed (`RULE_DELETED`, #3580); a
-    /// partial without either says nothing about the rule, so the state stays
-    /// as it is.
+    /// failed (`RULE_DELETED`, #3580), and so is a rule to disable whose
+    /// recorded rule is gone and that no rule carries the marker of
+    /// ([`crate::deploy::adopt::MISSING`], #4228); a partial without any of
+    /// them says nothing about the rule, so the state stays as it is.
     #[must_use]
     pub fn of_partial(partial: &DeployOutcome, plan: &Plan<'_>) -> Self {
         let rule_missing = partial.warnings.iter().any(|warning| {
             matches!(
                 warning.code.as_str(),
-                crate::google_secops::deploy::RULE_MISSING | crate::crowdstrike::RULE_DELETED
+                crate::google_secops::deploy::RULE_MISSING
+                    | crate::crowdstrike::RULE_DELETED
+                    | crate::deploy::adopt::MISSING
             )
         });
         Self::decided(partial, plan, Did::Other, true, rule_missing)
