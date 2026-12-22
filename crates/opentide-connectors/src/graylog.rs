@@ -959,6 +959,35 @@ impl Listings {
             .map(std::sync::Arc::clone)
     }
 
+    /// The definition a create recorded under *state* from *compiled*, added
+    /// to the tenant's kept listing, so a later lookup of its marker finds
+    /// it rather than create a second.
+    fn created(&self, cx: TenantContext<'_>, state: &IdChange, compiled: &CompiledDefinition) {
+        let IdChange::Record(id) = state else {
+            return;
+        };
+        // The definition as the listing shows it: the bare one, as the update
+        // sends it (the create wraps it in `entity` from 7.0).
+        let Some(listed) = Listed::of(&update_body(compiled, id)) else {
+            return;
+        };
+        let mut taken = self
+            .taken
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(cell) = taken.get_mut(&cx.tenant.label.tenant) else {
+            return;
+        };
+        let Some(rules) = cell.get() else {
+            return;
+        };
+        let mut grown = Vec::clone(rules);
+        grown.push(listed);
+        *cell = std::sync::Arc::new(tokio::sync::OnceCell::new_with(Some(std::sync::Arc::new(
+            grown,
+        ))));
+    }
+
     /// Forgets the tenant's listing: a run never answers with an older run's.
     fn forget(&self, tenant: &str) {
         self.taken
@@ -1091,6 +1120,20 @@ pub struct RuleDeploy {
     /// unscheduled, and its query is not checked (graylog-1.1), so a rule
     /// stays disableable after Graylog starts refusing its query.
     pub disable: bool,
+    /// Why deployment state cannot take a definition created again, when it
+    /// cannot: an unmarked definition the tenant lost is then not created
+    /// again. (A marked one's refusal is the deployer's, [`marked`].)
+    ///
+    /// [`marked`]: RuleDeploy::marked
+    pub recreate_refusal: Option<String>,
+    /// Whether the request names the rule's uuid, its marker (RFC 0041): a
+    /// recorded definition found gone is then reported gone
+    /// ([`RuleOutcome::gone`]) for the deployer to look up by its marker
+    /// (row 3b). A request with none keeps the by-id answer: forgotten under
+    /// a DISABLEMENT or a deletion, else created again
+    /// (`graylog_definition_recreated`) unless *recreate_refusal* says it
+    /// cannot be.
+    pub marked: bool,
 }
 
 /// What deployment state makes of a deploy: the one enum the by-id
@@ -1396,6 +1439,9 @@ async fn run(
                 Err(error) if error.definition_missing(definition_id) => {
                     outcome.state = IdChange::Forget;
                     outcome.event = Some((crate::connector::RULE_GONE, definition_id.clone()));
+                    // Row 3b: a marked rule is looked up by its marker, and a
+                    // copy found is deleted in its place.
+                    outcome.gone = rule.marked;
                     return Ok(());
                 }
                 Err(error) => return Err(Failure::Rule(error)),
@@ -1449,7 +1495,7 @@ async fn update(
             }
         }
         Err(error) if error.definition_missing(definition_id) => {
-            return gone(rule, outcome);
+            return gone(client, rule, outcome).await;
         }
         Err(error) => return Err(Failure::Rule(error)),
     }
@@ -1459,7 +1505,7 @@ async fn update(
             outcome.event = Some(("graylog_definition_updated", definition_id.to_owned()));
             Ok(())
         }
-        Err(error) if error.not_found() => gone(rule, outcome),
+        Err(error) if error.not_found() => gone(client, rule, outcome).await,
         Err(error) => Err(Failure::Rule(error)),
     }
 }
@@ -1651,17 +1697,48 @@ async fn create(
 }
 
 /// The bound definition is gone (Graylog's own `404`, on the scope read or on
-/// the update): nothing was written, and the outcome says so
-/// ([`RuleOutcome::gone`]). The caller looks the rule up by its marker, in
-/// every run, and adopts the one found, or creates it again
-/// (`graylog_definition_recreated`) or, under a DISABLEMENT, forgets the id
-/// (the seam's `external_id_missing`).
-fn gone(rule: &RuleDeploy, outcome: &mut RuleOutcome) -> Result<(), Failure> {
-    outcome.gone = true;
+/// the update), and nothing was written. A [`marked`](RuleDeploy::marked)
+/// rule's outcome says so ([`RuleOutcome::gone`]): the caller looks the rule
+/// up by its marker, in every run, and adopts the one found, or creates it
+/// again (`graylog_definition_recreated`) or, under a DISABLEMENT, forgets
+/// the id (the seam's `external_id_missing`). An unmarked one keeps the by-id
+/// answer: forgotten under a DISABLEMENT (`graylog_definition_missing`), else
+/// created again here, unless its *recreate_refusal* says it cannot be.
+async fn gone(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    outcome: &mut RuleOutcome,
+) -> Result<(), Failure> {
     if rule.disable {
         outcome.state = IdChange::Forget;
     }
-    Ok(())
+    if rule.marked {
+        outcome.gone = true;
+        return Ok(());
+    }
+    if rule.disable {
+        outcome.warnings.push(Warning {
+            event: "graylog_definition_missing",
+            detail: "the recorded definition no longer exists on the tenant; its id is removed"
+                .to_owned(),
+        });
+        return Ok(());
+    }
+    outcome.warnings.push(Warning {
+        event: "graylog_definition_recreated",
+        detail: "the recorded definition no longer exists on the tenant; creating it again"
+            .to_owned(),
+    });
+    if let Some(refusal) = &rule.recreate_refusal {
+        outcome.failure = Some(RuleFailure {
+            code: REQUEST_FAILED,
+            reason: refusal.clone(),
+            status: None,
+            detail: None,
+        });
+        return Ok(());
+    }
+    Box::pin(create(client, rule, outcome)).await
 }
 
 /// What a create that got no answer reports: the definition may exist with an
@@ -2085,8 +2162,17 @@ impl Deployer for Graylog {
                     action,
                     compiled: compiled.clone(),
                     disable: request.operation == Operation::Disable,
+                    recreate_refusal: request
+                        .recreate_refusal
+                        .as_ref()
+                        .map(|refusal| refusal.message.clone())
+                        .filter(|message| !message.is_empty()),
+                    marked: marker.is_some(),
                 };
                 let mut outcome = deploy_rule(cx, &rule).await.map_err(tenant_failure)?;
+                if target_is_create {
+                    self.listings.created(cx, &outcome.state, &compiled);
+                }
                 let gone = outcome.gone;
                 if gone {
                     was_gone.store(true, std::sync::atomic::Ordering::Relaxed);

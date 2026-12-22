@@ -296,12 +296,16 @@ pub fn adopted(codes: &Codes, id: &str, mut done: DeployOutcome) -> DeployOutcom
 }
 
 /// *done* after *gone*, the answer for the rule the request named: *gone*'s
-/// warnings and events first.
+/// warnings and events first. A deletion's [`RULE_GONE`] is dropped: the
+/// rule *done* answers for was deleted, so the deletion deleted something.
+///
+/// [`RULE_GONE`]: crate::connector::RULE_GONE
 fn after(gone: DeployOutcome, mut done: DeployOutcome) -> DeployOutcome {
     let mut warnings = gone.warnings;
     warnings.append(&mut done.warnings);
     done.warnings = warnings;
     let mut events = gone.events;
+    events.retain(|event| event.name != crate::connector::RULE_GONE);
     events.append(&mut done.events);
     done.events = events;
     done

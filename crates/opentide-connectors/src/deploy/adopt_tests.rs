@@ -478,6 +478,30 @@ fn a_recorded_rule_that_is_gone_is_replaced_by_the_one_that_carries_the_marker()
     assert_eq!(done.events, [adopted_event("r-7")]);
 }
 
+/// A deletion whose recorded rule was gone (its `rule_gone`) and that then
+/// deleted the copy carrying the marker deleted something: the answer holds
+/// no `rule_gone`, so the sender counts it deleted, not skipped.
+#[test]
+fn a_gone_delete_that_deletes_the_marked_copy_is_not_gone() {
+    let stale =
+        gone(Operation::Delete).with_events(vec![DeployEvent::new(crate::connector::RULE_GONE)]);
+    assert!(stale.gone());
+    let deleted = DeployOutcome::with_id_change(IdChange::Forget, "r-7", Operation::Delete)
+        .with_events(vec![DeployEvent::new("acme_rule_deleted")]);
+    let (result, _, _) = run_all(
+        &recorded(Operation::Delete),
+        ids(&["r-7"]),
+        vec![Ok(Sent::Gone(stale)), Ok(Sent::Done(deleted))],
+    );
+    let done = result.unwrap();
+    assert!(!done.gone());
+    assert_eq!(
+        done.events,
+        [adopted_event("r-7"), DeployEvent::new("acme_rule_deleted")]
+    );
+    assert_eq!(done.warnings, gone(Operation::Delete).warnings);
+}
+
 #[test]
 fn a_delete_whose_recorded_rule_is_gone_and_unmatched_is_done() {
     let (result, targets, looked) = run_all(

@@ -130,11 +130,24 @@ fn definition(version: Version) -> CompiledDefinition {
     compiled(version)
 }
 
+/// A marked step (`opentide deploy` names every rule's uuid): a definition
+/// gone is reported gone, for the deployer to look up.
 fn step(action: Action, disable: bool, version: Version) -> RuleDeploy {
     RuleDeploy {
         action,
         compiled: definition(version),
         disable,
+        recreate_refusal: None,
+        marked: true,
+    }
+}
+
+/// *rule*, as a request that names no uuid makes it (an SDK one): a
+/// definition gone keeps the by-id answer.
+fn unmarked(rule: RuleDeploy) -> RuleDeploy {
+    RuleDeploy {
+        marked: false,
+        ..rule
     }
 }
 
@@ -630,6 +643,141 @@ fn an_update_of_a_definition_graylog_lost_is_reported_gone_and_writes_nothing() 
     assert_eq!(outcome.failure, None);
     let requests = runtime.block_on(server.received_requests()).unwrap();
     assert!(!wrote(&requests));
+}
+
+// An SDK request that names no uuid keeps the by-id answer on a definition
+// Graylog lost (development's tests, unmarked).
+
+#[test]
+fn an_unmarked_update_of_a_definition_graylog_lost_creates_it_again() {
+    let (runtime, server) = server();
+    runtime.block_on(async {
+        mount_validate(&server, ok_verdict()).await;
+        mount_read(&server, gone()).await;
+        Mock::given(method("PUT"))
+            .respond_with(
+                ResponseTemplate::new(404)
+                    .set_body_json(serde_json::json!({"message": "Event definition not found"})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/events/definitions"))
+            .respond_with(
+                ResponseTemplate::new(201).set_body_json(serde_json::json!({"id": DEFINITION_ID})),
+            )
+            .mount(&server)
+            .await;
+    });
+    let outcome = deploy(
+        &runtime,
+        &server,
+        &unmarked(step(
+            Action::Update(DEFINITION_ID.to_owned()),
+            false,
+            Version(7, 2, 0),
+        )),
+    )
+    .unwrap();
+    assert!(!outcome.gone);
+    assert_eq!(outcome.warnings[0].event, "graylog_definition_recreated");
+    assert_eq!(outcome.state, IdChange::Record(DEFINITION_ID.to_owned()));
+}
+
+/// The definition is lost between the read and the update: the update's 404
+/// creates it again as well.
+#[test]
+fn an_unmarked_update_that_meets_a_lost_definition_creates_it_again() {
+    let (runtime, server) = server();
+    runtime.block_on(async {
+        mount_validate(&server, ok_verdict()).await;
+        mount_read(&server, held()).await;
+        Mock::given(method("PUT"))
+            .respond_with(
+                ResponseTemplate::new(404)
+                    .set_body_json(serde_json::json!({"message": "Event definition not found"})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/events/definitions"))
+            .respond_with(
+                ResponseTemplate::new(201).set_body_json(serde_json::json!({"id": DEFINITION_ID})),
+            )
+            .mount(&server)
+            .await;
+    });
+    let outcome = deploy(
+        &runtime,
+        &server,
+        &unmarked(step(
+            Action::Update(DEFINITION_ID.to_owned()),
+            false,
+            Version(7, 2, 0),
+        )),
+    )
+    .unwrap();
+    assert!(!outcome.gone);
+    assert_eq!(outcome.warnings[0].event, "graylog_definition_recreated");
+    assert_eq!(outcome.state, IdChange::Record(DEFINITION_ID.to_owned()));
+}
+
+#[test]
+fn an_unmarked_definition_graylog_lost_under_a_disablement_is_forgotten() {
+    let (runtime, server) = server();
+    runtime.block_on(async {
+        mount_read(&server, gone()).await;
+        Mock::given(method("PUT"))
+            .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({})))
+            .mount(&server)
+            .await;
+    });
+    let outcome = deploy(
+        &runtime,
+        &server,
+        &unmarked(step(
+            Action::Update(DEFINITION_ID.to_owned()),
+            true,
+            Version(7, 2, 0),
+        )),
+    )
+    .unwrap();
+    assert!(!outcome.gone);
+    assert_eq!(outcome.warnings[0].event, "graylog_definition_missing");
+    assert_eq!(outcome.state, IdChange::Forget);
+}
+
+#[test]
+fn an_unmarked_recreate_deployment_state_refuses_is_not_created() {
+    let (runtime, server) = server();
+    runtime.block_on(async {
+        mount_validate(&server, ok_verdict()).await;
+        mount_read(&server, gone()).await;
+        Mock::given(method("PUT"))
+            .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({})))
+            .mount(&server)
+            .await;
+    });
+    let mut rule = unmarked(step(
+        Action::Update(DEFINITION_ID.to_owned()),
+        false,
+        Version(7, 2, 0),
+    ));
+    rule.recreate_refusal = Some("deployment_state_ignored: the shard is ignored".to_owned());
+    let outcome = deploy(&runtime, &server, &rule).unwrap();
+    assert_eq!(
+        outcome.failure.unwrap().reason,
+        "deployment_state_ignored: the shard is ignored"
+    );
+    assert_eq!(outcome.state, IdChange::Keep);
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.method.as_str() != "POST"
+                || request.url.path() == "/api/search/validate"),
+        "nothing was created"
+    );
 }
 
 /// The definition is lost between the read and the update: the update's 404
@@ -3479,10 +3627,11 @@ fn a_lost_definition_under_a_refusal_is_not_looked_up() {
     assert!(!wrote(&requests));
 }
 
-/// A request that is no adoption and names no marker (a hand-built one) is
-/// not looked up: the definition gone is reported as it is.
+/// A request that is no adoption and names no marker (a hand-built one, an
+/// SDK one) keeps the by-id answer: the definition gone is created again
+/// (`graylog_definition_recreated`) and its new id recorded, with no lookup.
 #[test]
-fn a_request_that_names_no_marker_reports_a_lost_definition_unlooked() {
+fn a_request_that_names_no_marker_creates_a_lost_definition_again_unlooked() {
     let mut compiled = definition(Version(7, 2, 2));
     compiled
         .definition
@@ -3499,11 +3648,96 @@ fn a_request_that_names_no_marker_reports_a_lost_definition_unlooked() {
         },
         &request,
     );
-    // Nothing names the rule's marker: the tenant is not looked up, and the
-    // definition gone is reported, with the id kept for the next run.
-    assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(FIRST));
+    let done = outcome.unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some(CREATED));
+    let codes: Vec<&str> = done.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(codes, ["graylog_definition_recreated"]);
     assert_eq!(listings_read(&requests), 0);
+}
+
+/// A marked DELETION of a definition Graylog no longer holds looks it up by
+/// its marker (row 3b): the copy found is deleted in its place, and the
+/// deletion deleted something; none found is done, deleting nothing.
+#[test]
+fn a_marked_deletion_of_a_lost_definition_deletes_the_marked_copy() {
+    let request = DeployRequest::delete(FIRST)
+        .marked(UUID, Vec::new())
+        .with_state(TenantState::of(Version(7, 2, 2)));
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_writes(server, SECOND).await;
+                mount_listing(server, listing(&[tagged(SECOND)])).await;
+                mount_first_gone(server).await;
+            });
+        },
+        &request,
+    );
+    let done = outcome.unwrap();
+    assert!(!done.gone());
+    assert_eq!(
+        event_names(&done),
+        ["graylog_rule_adopted", "graylog_definition_deleted"]
+    );
+    let deleted = requests.last().unwrap();
+    assert_eq!(deleted.method.as_str(), "DELETE");
+    assert_eq!(
+        deleted.url.path(),
+        format!("/api/events/definitions/{SECOND}")
+    );
+
+    let (outcome, requests) = deployed(
+        |server, runtime| {
+            runtime.block_on(async {
+                mount_writes(server, SECOND).await;
+                mount_listing(server, listing(&plain(0, 1))).await;
+                mount_first_gone(server).await;
+            });
+        },
+        &request,
+    );
+    assert!(outcome.unwrap().gone());
+    assert_eq!(listings_read(&requests), 1);
     assert!(!wrote(&requests));
+}
+
+/// Two adopting deploys of one rule on one platform in a run: the second
+/// finds the definition the first created in the run's listing, and creates
+/// no second copy.
+#[test]
+fn a_definition_created_by_an_adoption_is_found_by_the_next() {
+    let (runtime, server) = server();
+    runtime.block_on(async {
+        Mock::given(method("GET"))
+            .and(path("/api/"))
+            .respond_with(version("7.2.2"))
+            .mount(&server)
+            .await;
+        mount_listing(&server, listing(&plain(0, 1))).await;
+        mount_writes(&server, CREATED).await;
+    });
+    let (tenant, http) = tenant(&server.uri());
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let platform = Graylog::new();
+    let state = runtime.block_on(platform.begin(cx)).unwrap();
+    let request = adopting(UUID, Operation::Create, Version(7, 2, 2)).with_state(state);
+    let first = runtime.block_on(platform.deploy(cx, &request)).unwrap();
+    assert_eq!(first.remote_id.as_deref(), Some(CREATED));
+    let second = runtime.block_on(platform.deploy(cx, &request)).unwrap();
+    assert_eq!(second.remote_id.as_deref(), Some(CREATED));
+    assert_eq!(event_names(&second)[0], "graylog_rule_adopted");
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    let creates = requests
+        .iter()
+        .filter(|r| r.method.as_str() == "POST" && r.url.path() == "/api/events/definitions")
+        .count();
+    assert_eq!(creates, 1);
+    assert_eq!(listings_read(&requests), 1);
 }
 
 /// A create that gets no answer names its marker, the next run's way to the
