@@ -477,6 +477,57 @@ fn decomposed_structured_meta_is_what_deploy_writes() {
     );
 }
 
+/// #4222 review: a null `strings` is no section, as deploy writes it, and an aliased one is
+/// the loader's text: neither is a YARA error.
+#[test]
+fn decomposed_null_or_aliased_strings_are_what_deploy_writes() {
+    let without = DEPLOYED_RULE.replace("        $a and pe.is_dll()\n", "        pe.is_dll()\n");
+    for null in ["null", "~", ""] {
+        let source = without.replace(
+            "      strings: |\n        $a = \"cmd.exe\" ascii\n",
+            &format!("      strings: {null}\n"),
+        );
+        assert_ne!(source, without);
+        let injected = opentide_analysis::tide::extract_injections(&source)
+            .into_iter()
+            .find(|q| q.language == opentide_core::LanguageId::Yara)
+            .expect("a YARA injection");
+        assert!(
+            !injected.inner.contains("strings:"),
+            "{null:?}: {}",
+            injected.inner
+        );
+        assert_eq!(yara(&source), [], "{null:?}");
+    }
+    let aliased = DEPLOYED_RULE
+        .replace(
+            "description: |\n  Finds \"cmd.exe\".\n",
+            "description: |\n  Finds \"cmd.exe\".\nx-strings: &s '$a = \"cmd.exe\" ascii'\n",
+        )
+        .replace(
+            "      strings: |\n        $a = \"cmd.exe\" ascii\n",
+            "      strings: *s\n",
+        );
+    let injected = opentide_analysis::tide::extract_injections(&aliased)
+        .into_iter()
+        .find(|q| q.language == opentide_core::LanguageId::Yara)
+        .expect("a YARA injection");
+    assert!(
+        injected
+            .inner
+            .contains("    strings:\n        $a = \"cmd.exe\" ascii\n"),
+        "{}",
+        injected.inner
+    );
+    assert!(
+        !yara(&aliased)
+            .iter()
+            .any(|(code, _, _)| code == "yara_undefined_string"),
+        "{:?}",
+        yara(&aliased)
+    );
+}
+
 /// A rule cut short in generated text is still an error, in its field:
 /// libyara refuses each of these.
 #[test]

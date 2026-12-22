@@ -463,6 +463,49 @@ fn yara(
     Json::Object(body)
 }
 
+/// The decomposed form's `meta.os` or `meta.score` that harfanglab-1.0 1.14 refuses
+/// (`harfanglab_yara_os`, `harfanglab_yara_score`): such a rule has no body, so a dry run fails
+/// as the deploy does (RFC 0043 §9, #4222).
+fn yara_meta_refused(yara: &HarfangLabYara) -> Option<CompileError> {
+    use opentide_schema::objects::platform::harfanglab::HarfangLabYaraOs;
+    let meta = yara.meta.as_ref().filter(|_| yara.signature.is_none())?;
+    if let HarfangLabYaraOs::Several(systems) = &meta.os {
+        let mut seen = std::collections::BTreeSet::new();
+        if systems.is_empty() || !systems.iter().all(|system| seen.insert(system)) {
+            return Some(
+                CompileError::new(
+                    CompileCode::InvalidValue,
+                    format!(
+                        "{DISPLAY} cannot compile this rule: {}: meta.os is an empty list or \
+                         names a system twice ({})",
+                        yara_meta::codes::YARA_OS,
+                        systems.join(", ")
+                    ),
+                    Some("list each of Windows, MacOS and Linux at most once"),
+                )
+                .at(&["configurations", PLATFORM, "yara", "meta", "os"]),
+            );
+        }
+    }
+    if let Some(HarfangLabYaraScore::Number(number)) = &meta.score
+        && !yara_meta::SCORE_RANGE.contains(number)
+    {
+        return Some(
+            CompileError::new(
+                CompileCode::InvalidValue,
+                format!(
+                    "{DISPLAY} cannot compile this rule: {}: meta.score {number} is outside 0 \
+                     to 100",
+                    yara_meta::codes::YARA_SCORE
+                ),
+                Some("write a score from 0 to 100, or a severity word"),
+            )
+            .at(&["configurations", PLATFORM, "yara", "meta", "score"]),
+        );
+    }
+    None
+}
+
 /// The one YARA rule the decomposed form builds: imports,
 /// the derived name, the meta deploy generates, and the bodies.
 fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> String {
@@ -637,11 +680,16 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Wri
             format!("{endpoint}{}/", rule.uuid),
             sigma(rule, &block, sigma_block, tenant, strategy)?,
         ),
-        (None, Some(yara_block)) => Write::new(
-            "PUT",
-            format!("{endpoint}{}/", rule.uuid),
-            yara(rule, &block, yara_block, tenant, strategy),
-        ),
+        (None, Some(yara_block)) => {
+            if let Some(refused) = yara_meta_refused(yara_block) {
+                return Err(refused);
+            }
+            Write::new(
+                "PUT",
+                format!("{endpoint}{}/", rule.uuid),
+                yara(rule, &block, yara_block, tenant, strategy),
+            )
+        }
         (None, None) => return Ok(Vec::new()),
     }])
 }
@@ -1176,6 +1224,54 @@ mod tests {
         assert_eq!(score("        score: Severe\n", ""), "10");
         assert_eq!(score("", high), "70");
         assert_eq!(score("", "response:\n  alert_severity: Odd\n"), "50");
+    }
+
+    #[test]
+    fn a_refused_os_or_score_has_no_body() {
+        // #4222 review: RFC 0043 §9, a rule a new code refuses fails the dry run and the deploy.
+        let refused = |meta: &str| {
+            let text = format!(
+                "name: Loader\nmetadata:\n  uuid: 00000000-0000-4000-8005-000000000699\n\
+                 description: d\nconfigurations:\n  harfanglab:\n    status: STAGING\n    \
+                 yara:\n      meta:\n        context: [file]\n{meta}      condition: 'true'\n"
+            );
+            let document = opentide_schema::node::load(&text).unwrap();
+            let rule = Rule::new(document.root_node().unwrap(), None);
+            let block: HarfangLabConfig =
+                typed::read_block(rule.block(PLATFORM).unwrap(), PLATFORM, DISPLAY).unwrap();
+            yara_meta_refused(block.yara.as_ref().unwrap())
+        };
+        for (meta, code, field) in [
+            ("        os: []\n", "harfanglab_yara_os", "os"),
+            ("        os: [Linux, Linux]\n", "harfanglab_yara_os", "os"),
+            (
+                "        os: Linux\n        score: 101\n",
+                "harfanglab_yara_score",
+                "score",
+            ),
+            (
+                "        os: Linux\n        score: -1\n",
+                "harfanglab_yara_score",
+                "score",
+            ),
+        ] {
+            let error = refused(meta).expect(meta);
+            assert_eq!(error.code, CompileCode::InvalidValue, "{meta}");
+            assert!(error.reason.contains(code), "{meta}: {}", error.reason);
+            assert_eq!(
+                error.field,
+                ["configurations", "harfanglab", "yara", "meta", field],
+                "{meta}"
+            );
+        }
+        for meta in [
+            "        os: Linux\n",
+            "        os: [Windows, Linux]\n        score: 0\n",
+            "        os: [MacOS]\n        score: 100\n",
+            "        os: Linux\n        score: Severe\n",
+        ] {
+            assert!(refused(meta).is_none(), "{meta}");
+        }
     }
 
     #[test]

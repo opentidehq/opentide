@@ -612,8 +612,24 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
         let (text, map, _) = s.into_parts();
         Some((text, map))
     };
-    // `strings` is optional (harfanglab-1.0 1.14, #4222): without it the rule has no section.
-    let strings = body("strings");
+    let doc = document(source);
+    // `strings` is optional (harfanglab-1.0 1.14, #4222): absent or null, the rule has no
+    // section, as deploy writes it. A value read otherwise than in place (an alias) is the
+    // loader's text, mapped to where the value is written.
+    let strings_p = ["configurations", "harfanglab", "yara", "strings"];
+    let strings_value = doc
+        .as_ref()
+        .and_then(|doc| value_at(doc.node(), &strings_p))
+        .map(|node| (node.value(), node.as_str().map(str::to_owned)));
+    let strings = match strings_value {
+        Some((Value::Null, _)) => None,
+        Some((_, Some(text))) => body("strings").or_else(|| {
+            let key = find(keys, &strings_p)?;
+            let at = key.scalar.unwrap_or(key.key_start);
+            Some((text.clone(), vec![at; text.len()]))
+        }),
+        _ => body("strings"),
+    };
     let (condition, condition_map) = body("condition")?;
     if strings
         .as_ref()
@@ -626,7 +642,7 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
     let mut rule = Assembly {
         source,
         keys,
-        doc: document(source),
+        doc,
         host: yara_key.key_start,
         b: Builder {
             core: parts::Builder::new(),
