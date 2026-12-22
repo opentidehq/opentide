@@ -5,11 +5,17 @@
 # they run in ghost mode (`--cfg verus_keep_ghost`, VERUSDOC=1), which needs the `vstd` and
 # `verus_builtin` of Verus's own build: the release's `libvstd.rlib`, whose specifications
 # the crates' contracts are written in (a `vstd` cargo builds for a normal build has erased them).
-# So the documented crate's rustdoc runs with those four libraries in place of the ones cargo
-# built, in ghost mode and with the crate attributes Verus's driver adds; the workspace crates it
-# depends on are compiled by Verus's own driver (`rust_verify`, as `cargo verus` does for a
-# dependency: no proof, ghost items kept), because plain rustc borrow-checks ghost code (a spec
-# function may use its argument twice) and refuses it. Third-party crates compile as ever.
+# So every workspace crate is built against those four libraries in place of the ones cargo
+# built. The documented crate's rustdoc runs in ghost mode with the crate attributes Verus's
+# driver adds; the workspace crates it depends on are compiled by Verus's own driver
+# (`rust_verify`, as `cargo verus` does for a dependency: no proof, ghost items kept, the `.vir`
+# of each verified crate exported beside its rlib), because plain rustc borrow-checks ghost code
+# (a spec function may use its argument twice) and refuses it, and because a crate plain rustc
+# compiles has none of its spec functions: the documented crate's `#[cfg(verus_keep_ghost)] use`
+# of them would not resolve (E0432). The driver treats a crate as Verus's only when the
+# environment `cargo xtask verusdoc` sets marks it (`__VERUS_DRIVER_VERIFY_<package id>`, the
+# names `cargo verus` sets; xtask/verus/src/doc.rs); any other it hands to rustc as it is.
+# Third-party crates compile as ever.
 #
 # Environment: VERUS_DIR, the release's directory (the one with `libvstd.rlib`).
 #   cargo calls   <this> <rustc> <rustc's arguments>     (RUSTC_WORKSPACE_WRAPPER)
@@ -17,31 +23,44 @@
 set -euo pipefail
 : "${VERUS_DIR:?the directory of the Verus release (libvstd.rlib)}"
 
-if [[ "$(basename "$1")" == rustc* ]]; then
+# The arguments, with cargo's `--extern` of Verus's libraries replaced by the release's.
+verus_externs() {
+  args=()
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == --extern ]]; then
+      case "${2%%=*}" in
+        vstd | verus_builtin | verus_builtin_macros | verus_state_machines_macros)
+          shift 2
+          continue
+          ;;
+      esac
+    fi
+    args+=("$1")
+    shift
+  done
+  args+=(-L "dependency=${VERUS_DIR}"
+    --extern "vstd=${VERUS_DIR}/libvstd.rlib"
+    --extern "verus_builtin=${VERUS_DIR}/libverus_builtin.rlib"
+    --extern "verus_builtin_macros=${VERUS_DIR}/libverus_builtin_macros.so"
+    --extern "verus_state_machines_macros=${VERUS_DIR}/libverus_state_machines_macros.so")
+}
+
+# `--`: rustdoc's first argument is an option (`--edition`), which basename would read as its own.
+if [[ "$(basename -- "$1")" == rustc* ]]; then
   # Cargo's probes (`rustc -vV`, `--print`) are not compiles.
   for arg in "$@"; do
     case "${arg}" in -vV | --print*) exec "$@" ;; esac
   done
   rustc="$1"
   shift
-  export VERUS_Z3_PATH="${VERUS_DIR}/z3" VSTD_KIND=Imported __VERUS_DRIVER_VIA_CARGO__=1
-  export __VERUS_DRIVER_ARGS__="__VERUS_DRIVER_ARGS_SEP__--VIA-CARGO__VERUS_DRIVER_ARGS_SEP__--compile-when-not-primary-package"
-  exec "${VERUS_DIR}/rust_verify" "${rustc}" "$@"
+  verus_externs "$@"
+  # VERUSDOC is rustdoc's alone: Verus's macros panic on the docs it has them write in a compile.
+  unset VERUSDOC
+  export VERUS_Z3_PATH="${VERUS_DIR}/z3"
+  exec "${VERUS_DIR}/rust_verify" "${rustc}" "${args[@]}"
 fi
 
-args=()
-while [[ $# -gt 0 ]]; do
-  if [[ "$1" == --extern ]]; then
-    case "${2%%=*}" in
-      vstd | verus_builtin | verus_builtin_macros | verus_state_machines_macros)
-        shift 2
-        continue
-        ;;
-    esac
-  fi
-  args+=("$1")
-  shift
-done
+verus_externs "$@"
 
 # The attributes `cargo verus` has its driver put on each crate: tools Verus registers, and the
 # features its expansions use.
@@ -53,10 +72,7 @@ for attr in 'feature(stmt_expr_attributes)' 'feature(negative_impls)' 'feature(r
   attrs+=("-Zcrate-attr=${attr}")
 done
 
+# `--cfg verusdoc` hides the few consts whose ghost-mode body calls proof code (an `ensures`, a
+# lemma): rustdoc evaluates every const it documents, and such a body is not const (E0015).
 VERUSDOC=1 RUSTC_BOOTSTRAP=1 exec rustdoc "${args[@]}" \
-  -L "dependency=${VERUS_DIR}" \
-  --extern "vstd=${VERUS_DIR}/libvstd.rlib" \
-  --extern "verus_builtin=${VERUS_DIR}/libverus_builtin.rlib" \
-  --extern "verus_builtin_macros=${VERUS_DIR}/libverus_builtin_macros.so" \
-  --extern "verus_state_machines_macros=${VERUS_DIR}/libverus_state_machines_macros.so" \
-  --cfg verus_keep_ghost --cfg verus_keep_ghost_body "${attrs[@]}"
+  --cfg verus_keep_ghost --cfg verus_keep_ghost_body --cfg verusdoc "${attrs[@]}"

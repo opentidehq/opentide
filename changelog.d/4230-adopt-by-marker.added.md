@@ -2,5 +2,7 @@
   - `<platform>_rule_adopted`: logged at `WARNING` with the rule found (`rule_id`), without raising the run's warnings; its `--json` row has `adopted: true`
   - `<platform>_rule_duplicated`: several of the tenant's rules carry the marker; the error names their ids
   - `<platform>_rule_lookup_failed`: the listing failed, or stopped at its page cap or short of the tenant's total
-  - `deployment_state_shard_kept` (warning): a pull or merge request run, or a push without `RELEASE`, leaves the deletion of a rule the shard binds on a `RELEASE` tenant to the production run
+  - `deployment_state_shard_kept` (warning), on every platform that keeps vendor ids: a pull or merge request run, or a push without `RELEASE`, no longer deletes a rule the shard binds on a tenant that accepts `RELEASE`; it skips the rule and leaves the deletion to the production run
+  - A recorded rule the tenant no longer holds and that no rule carries the marker of: an update creates it again, a delete counts as done, and a disable warns `external_id_missing`; the stale binding is forgotten
+  - `opentide deploy --dry-run --json`: the plan's `summary` always has `adopt`
   - SDK: `DeployRequest::adopt`, `uuid` and `bound_elsewhere`, and `opentide_connectors::deploy::adopt` for a deployer that adopts
