@@ -2639,7 +2639,16 @@ fn reported(
             outcome
                 .warnings
                 .into_iter()
-                .map(|warning| DeployWarning::new(warning.code, warning.message))
+                .map(|warning| {
+                    let logged = DeployWarning::new(warning.code, warning.message);
+                    // An adoption is logged at WARNING and never changes
+                    // the exit code.
+                    if warning.code == RULE_ADOPTED {
+                        logged.unraised()
+                    } else {
+                        logged
+                    }
+                })
                 .collect(),
         )
         .with_events(

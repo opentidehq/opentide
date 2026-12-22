@@ -3103,6 +3103,40 @@ async fn an_adopted_delete_deletes_the_rule_found() {
     assert_eq!(done.operation, Operation::Delete);
 }
 
+/// Through the deployer, the adoption of a rule gone is a warning logged and
+/// never raised: it does not change the run's exit code.
+#[tokio::test]
+async fn a_rule_gone_adopted_through_the_deployer_is_logged_and_not_raised() {
+    let stand = Stand::start().await;
+    read_404(&stand).await;
+    stand.page(0, vec![listed("copy-id", &[UUID_TAG])]).await;
+    let mut copy = stored(2);
+    copy["id"] = "copy-id".into();
+    Mock::given(method("GET"))
+        .and(path(format!("{RULES}/copy-id")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(copy))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    stand.no_writes().await;
+    let done = Datadog::new()
+        .deployer()
+        .unwrap()
+        .deploy(
+            stand.cx(),
+            &DeployRequest::new(ID, Operation::Update, golden_bytes()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some("copy-id"));
+    let adopted: Vec<_> = done
+        .warnings
+        .iter()
+        .map(|warning| (warning.code.as_str(), warning.raised))
+        .collect();
+    assert_eq!(adopted, [("datadog_rule_adopted", false)]);
+}
+
 /// A recorded rule gone from the tenant is looked up by its tag before it is
 /// created again: one other rule holding it is adopted and its id recorded.
 #[tokio::test]
