@@ -35,6 +35,7 @@ use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::reply::{Lenient, Member, lenient};
 use crate::retry::RetryPolicy;
+use vstd::prelude::*;
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "harfanglab";
@@ -248,6 +249,87 @@ fn held_rule(answer: &Answer) -> Option<Json> {
     (text("name") && text("content")).then_some(held)
 }
 
+/// The first entry of a HarfangLab write's answer (`status[0]`), as [`status_entry`] decodes it
+/// at the edge: whether the tenant says it stored the rule, and its text.
+#[verus_verify]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// `status[0].status`: `true` when the tenant stored the rule.
+    pub ok: bool,
+    /// The tenant's text of the entry, its compiler's message when it refused the rule.
+    pub text: Option<String>,
+}
+
+/// How a HarfangLab write settled: the tenant stored the rule, or it did not, with its text.
+#[verus_verify]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Settled {
+    /// The tenant said it stored the rule.
+    Stored(Option<String>),
+    /// The tenant refused the rule, or did not say it stored it.
+    Refused(Option<String>),
+}
+
+/// How a create settled, from its HTTP status *http* and the answer's first entry *entry*
+/// (`None` when the answer holds no readable `status[0]`): "deployed" is said only when the
+/// tenant said stored (#4193). HarfangLab answers a rule its compiler refuses with HTTP 200 and
+/// `status[0].status: false`, so the status alone never stores a rule.
+#[verus_spec(r =>
+    ensures
+        r is Stored ==> (http == 200 || http == 201) && entry is Some && entry->Some_0.ok,
+        (http == 200 || http == 201) && entry is Some && entry->Some_0.ok ==> r is Stored,
+        entry is Some && !entry->Some_0.ok ==> r is Refused,
+        entry is None ==> r is Refused,
+        entry is Some ==> settled_text(r) == entry->Some_0.text,
+        entry is None ==> settled_text(r) is None,
+)]
+pub fn settle(http: u16, entry: Option<Entry>) -> Settled {
+    match entry {
+        Some(entry) => {
+            if entry.ok && (http == 200 || http == 201) {
+                Settled::Stored(entry.text)
+            } else {
+                Settled::Refused(entry.text)
+            }
+        }
+        None => Settled::Refused(None),
+    }
+}
+
+/// The entry a write's answer (a create's `POST` or an update's `PUT`) gives [`settle`], decoded
+/// at the edge; `None` when there is none to read:
+///
+/// 1. An answer with a `status` member: the first entry of that list, `ok` its boolean `status`
+///    and its text the entry itself, as the tenant wrote it, so its message is kept whatever
+///    member holds it. An empty list, a `status` that is not a list, or a first entry without a
+///    boolean `status` is none.
+/// 2. An answer with no `status` member that is the rule echoed back, a JSON object with a
+///    non-empty text `id`: the tenant holds the rule under that id, an entry that says stored,
+///    with no text.
+/// 3. Anything else (not JSON, a list, an object with no `id`): none, so never stored.
+///
+/// Which members the tenant's answer uses is not documented: rule 2 and the entry's layout are
+/// what the issue records (#4193), to be checked against a tenant's recorded answers.
+pub fn status_entry(answer: &Answer) -> Option<Entry> {
+    let body = answer.json()?;
+    let Some(status) = body.get("status") else {
+        let echoed = body
+            .get("id")
+            .and_then(Json::as_str)
+            .is_some_and(|id| !id.trim().is_empty());
+        return echoed.then_some(Entry {
+            ok: true,
+            text: None,
+        });
+    };
+    let first = status.as_array()?.first()?;
+    let ok = first.get("status")?.as_bool()?;
+    Some(Entry {
+        ok,
+        text: Some(first.to_compact()),
+    })
+}
+
 /// Whether a `404` answers for the rule: the JSON document `{"detail": "..."}` of a REST framework
 /// that found no such object. Any other `404` (a page, an empty answer) is the route's, which
 /// every rule of the tenant would read alike.
@@ -396,7 +478,10 @@ impl<'a> Client<'a> {
     }
 
     /// Puts the rule *rule_id* of *kind* at its own address, and creates it
-    /// with `POST` to the kind's endpoint when the tenant answers 404.
+    /// with `POST` to the kind's endpoint when the tenant answers 404. The rule is deployed
+    /// only when the answer says the tenant stored it ([`settle`] of [`status_entry`], for the
+    /// `PUT` and the `POST` alike): a `200` whose `status[0]` says `false` is the tenant's
+    /// refusal, with its text (#4193).
     async fn put_rule(&self, kind: Kind, rule_id: &str, body: &[u8]) -> Result<(), ConnectorError> {
         let endpoint = self.endpoint(kind)?;
         let put = self
@@ -408,31 +493,50 @@ impl<'a> Client<'a> {
                 .body(body.to_vec()),
             )
             .await?;
-        if put.status == 200 {
-            return Ok(());
-        }
         let answer = if put.status == 404 {
-            let posted = self
-                .send(
-                    self.request(crate::transport::Method::POST, &endpoint)?
-                        .body(body.to_vec()),
-                )
-                .await?;
-            if matches!(posted.status, 200 | 201) {
-                return Ok(());
-            }
-            posted
+            self.send(
+                self.request(crate::transport::Method::POST, &endpoint)?
+                    .body(body.to_vec()),
+            )
+            .await?
         } else {
             put
         };
-        Err(self.http_error(
-            &answer,
-            if kind == Kind::Sigma {
-                "Could not create or update the Sigma rule"
-            } else {
-                "Could not create or update the YARA file"
-            },
-        ))
+        let settled = settle(answer.status, status_entry(&answer));
+        let what = if kind == Kind::Sigma {
+            "the Sigma rule"
+        } else {
+            "the YARA file"
+        };
+        match settled {
+            Settled::Stored(_) => Ok(()),
+            // A refusal of the transport's own (a 401, a 403, a 400) is told as such.
+            Settled::Refused(_) if !matches!(answer.status, 200 | 201) => {
+                Err(self.http_error(&answer, &format!("Could not create or update {what}")))
+            }
+            Settled::Refused(text) => Err(self.not_stored(&answer, what, text)),
+        }
+    }
+
+    /// The error of a `200` or `201` that does not say the tenant stored the rule: its
+    /// `status[0]` refused it (*text*, the entry), or the answer holds no such entry.
+    fn not_stored(&self, answer: &Answer, what: &str, text: Option<String>) -> ConnectorError {
+        let tenant = &self.cx.tenant.label.tenant;
+        let message = if text.is_some() {
+            format!(
+                "HarfangLab tenant {tenant} refused {what} (HTTP {}): its answer's status[0] \
+                 is false",
+                answer.status
+            )
+        } else {
+            format!(
+                "HarfangLab tenant {tenant} did not say it stored {what} (HTTP {}): its answer \
+                 has no status[0] entry",
+                answer.status
+            )
+        };
+        let detail = text.or_else(|| Some(answer.text_head(500)).filter(|text| !text.is_empty()));
+        refused(self.cx, Some(answer.status), message, detail)
     }
 
     /// Reads the rule *rule_id* of *kind* at its own address ([`rule_path`]): the one request a
@@ -853,6 +957,20 @@ pub fn audit_held(
     )
 }
 
+// The contract: what `settle` is proved against. Ghost only, erased from a
+// normal build.
+verus! {
+
+/// The tenant's text a settled write carries, either way.
+pub open spec fn settled_text(settled: Settled) -> Option<String> {
+    match settled {
+        Settled::Stored(text) => text,
+        Settled::Refused(text) => text,
+    }
+}
+
+} // verus!
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -876,6 +994,96 @@ mod tests {
         );
         for refused in ["", ".", ".."] {
             assert!(rule_path(Kind::Yara, refused).is_err(), "{refused:?}");
+        }
+    }
+
+    fn entry(ok: bool, text: Option<&str>) -> Option<Entry> {
+        Some(Entry {
+            ok,
+            text: text.map(str::to_owned),
+        })
+    }
+
+    /// #4193: a create is stored only for a `200` or `201` whose `status[0]` says `true`; an
+    /// entry that says `false` is refused whatever the status, an answer with none is never
+    /// stored, and the tenant's text is kept either way. Every row written out.
+    #[test]
+    fn a_create_is_stored_only_when_its_entry_says_so() {
+        let stored = |text: &str| Settled::Stored(Some(text.to_owned()));
+        let refused = |text: &str| Settled::Refused(Some(text.to_owned()));
+        for http in [200, 201] {
+            assert_eq!(settle(http, entry(true, Some("t"))), stored("t"), "{http}");
+            assert_eq!(
+                settle(http, entry(true, None)),
+                Settled::Stored(None),
+                "{http}"
+            );
+            assert_eq!(
+                settle(http, entry(false, Some("e"))),
+                refused("e"),
+                "{http}"
+            );
+            assert_eq!(
+                settle(http, entry(false, None)),
+                Settled::Refused(None),
+                "{http}"
+            );
+            assert_eq!(settle(http, None), Settled::Refused(None), "{http}");
+        }
+        for http in [0, 199, 202, 204, 299, 400, 404, 500, u16::MAX] {
+            assert_eq!(settle(http, entry(true, Some("t"))), refused("t"), "{http}");
+            assert_eq!(
+                settle(http, entry(false, Some("e"))),
+                refused("e"),
+                "{http}"
+            );
+            assert_eq!(settle(http, None), Settled::Refused(None), "{http}");
+        }
+    }
+
+    /// The first entry of `status`, its text the entry as the tenant wrote it; the rule echoed
+    /// back as stored; nothing for any other answer.
+    #[test]
+    fn a_status_entry_is_the_first_of_the_list() {
+        let read = |body: &str| {
+            let mut answer = crate::answer::answer_to_bearer(body);
+            answer.status = 200;
+            status_entry(&answer)
+        };
+        assert_eq!(
+            read(r#"{"status":[{"status":false,"error":"no condition"}]}"#),
+            entry(false, Some(r#"{"status":false,"error":"no condition"}"#))
+        );
+        assert_eq!(
+            read(r#"{"status":[{"status":true},{"status":false}],"id":"x"}"#),
+            entry(true, Some(r#"{"status":true}"#))
+        );
+        // The rule echoed back, with no `status`: stored, no text.
+        assert_eq!(read(r#"{"id":"sigma-1","name":"R"}"#), entry(true, None));
+        // A `status` list decides, an `id` beside it notwithstanding.
+        assert_eq!(
+            read(r#"{"id":"sigma-1","status":[{"status":false}]}"#),
+            entry(false, Some(r#"{"status":false}"#))
+        );
+        for body in [
+            r#"{"status":[]}"#,
+            r#"{"status":[{"status":"false"}]}"#,
+            r#"{"status":[{"status":null}]}"#,
+            r#"{"status":[{"error":"x"}]}"#,
+            r#"{"status":[false]}"#,
+            r#"{"status":{"status":false}}"#,
+            r#"{"status":false}"#,
+            r#"{"status":null,"id":"sigma-1"}"#,
+            r#"{"id":"","name":"R"}"#,
+            r#"{"id":"  ","name":"R"}"#,
+            r#"{"id":7,"name":"R"}"#,
+            r#"{"name":"R"}"#,
+            "[]",
+            "null",
+            "<html>",
+            "",
+        ] {
+            assert_eq!(read(body), None, "{body}");
         }
     }
 

@@ -436,7 +436,10 @@ fn a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
     let server = runtime.block_on(wiremock::MockServer::start());
     runtime.block_on(
         wiremock::Mock::given(wiremock::matchers::any())
-            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("{}"))
+            // The rule echoed back: a write the tenant stored (#4193).
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_string(r#"{"id":"a/b?c#d"}"#),
+            )
             .mount(&server),
     );
     let env = opentide_connectors::Environment::from_pairs([TOKEN]);
@@ -548,7 +551,11 @@ fn a_yara_file_is_created_updated_and_deleted_under_the_rules_uuid() {
         runtime.block_on(
             wiremock::Mock::given(method(verb))
                 .and(path(at))
-                .respond_with(wiremock::ResponseTemplate::new(status).set_body_string("{}"))
+                // The file echoed back: a write the tenant stored (#4193).
+                .respond_with(
+                    wiremock::ResponseTemplate::new(status)
+                        .set_body_string(format!(r#"{{"id":"{RULE_ID}"}}"#)),
+                )
                 .mount(&server),
         );
     };
@@ -608,4 +615,178 @@ fn a_yara_file_is_created_updated_and_deleted_under_the_rules_uuid() {
         received();
     }
     assert_eq!(body()["id"], RULE_ID);
+}
+
+/// A tenant's answer to a write, from `tests/fixtures/harfanglab/answers/` (README there).
+fn answer_fixture(name: &str) -> String {
+    std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/harfanglab/answers")
+            .join(name),
+    )
+    .unwrap()
+}
+
+/// What a deploy of `kind`'s rule (a create when `put` is 404, else an update) gives when the
+/// tenant answers the `PUT` with `put` and the `POST` with `post`, each a status and a body;
+/// and the requests the tenant received, by method.
+fn deploy_answered(
+    kind: &str,
+    put: (u16, &str),
+    post: (u16, &str),
+) -> (Result<(), DeployError>, Vec<String>) {
+    use wiremock::matchers::method;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(wiremock::MockServer::start());
+    for (verb, (status, body)) in [("PUT", put), ("POST", post)] {
+        runtime.block_on(
+            wiremock::Mock::given(method(verb))
+                .respond_with(wiremock::ResponseTemplate::new(status).set_body_string(body))
+                .mount(&server),
+        );
+    }
+    let env = opentide_connectors::Environment::from_pairs([TOKEN]);
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{}/\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsource_id = \"src-0001\"\n",
+        server.uri()
+    ))
+    .unwrap();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        "harfanglab",
+        "hl",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &harfanglab::http_defaults(),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = CancellationToken::new();
+    let registry = registry();
+    let deployer = registry.get("harfanglab").unwrap().deployer().unwrap();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let rule = if kind == "Sigma" {
+        sigma("Mimikatz: sekurlsa", true)
+    } else {
+        yara("HarfangLab YARA Loader")
+    };
+    let operation = if put.0 == 404 {
+        Operation::Create
+    } else {
+        Operation::Update
+    };
+    let request = DeployRequest::new(RULE_ID.to_owned(), operation, envelope(kind, &rule));
+    let outcome = block_on(async { deployer.deploy(cx, &request).await })
+        .unwrap()
+        .map(|_| ());
+    let methods = runtime
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|request| request.method.to_string())
+        .collect();
+    (outcome, methods)
+}
+
+const NOT_FOUND: (u16, &str) = (404, r#"{"detail": "Not found."}"#);
+
+/// #4193: a create the tenant answers HTTP 200 with `status[0].status: false` is the rule's
+/// failure (`tenant_refused`), never "deployed", with the entry the tenant wrote as its detail;
+/// so is an update answered so. It used to pass as deployed, and the run exited 0.
+#[test]
+fn a_write_answered_200_with_a_false_status_is_refused() {
+    let refusal = answer_fixture("refused.json");
+    let entry = r#"{"status":false,"error":"Invalid rule: detection.condition is missing"}"#;
+    for kind in ["Sigma", "YARA"] {
+        let what = if kind == "Sigma" {
+            "the Sigma rule"
+        } else {
+            "the YARA file"
+        };
+        for (put, post, sent) in [
+            (NOT_FOUND, (200, refusal.as_str()), vec!["PUT", "POST"]),
+            ((200, refusal.as_str()), NOT_FOUND, vec!["PUT"]),
+        ] {
+            let (outcome, methods) = deploy_answered(kind, put, post);
+            assert_eq!(methods, sent, "{kind}");
+            let error = outcome.unwrap_err();
+            let (message, detail) = deploy_refusal(&error);
+            assert_eq!(
+                message,
+                format!(
+                    "HarfangLab tenant hl refused {what} (HTTP 200): its answer's status[0] is false"
+                ),
+                "{kind}"
+            );
+            assert_eq!(detail.as_deref(), Some(entry), "{kind}");
+        }
+    }
+}
+
+/// A write whose answer says stored (`status[0].status: true`, or the rule echoed back with
+/// its `id`) is deployed, by `POST` (200 or 201) and by `PUT`.
+#[test]
+fn a_write_the_tenant_says_it_stored_is_deployed() {
+    let stored = answer_fixture("stored.json");
+    let echoed = answer_fixture("echoed.json");
+    for kind in ["Sigma", "YARA"] {
+        for body in [stored.as_str(), echoed.as_str()] {
+            for status in [200, 201] {
+                let (outcome, methods) = deploy_answered(kind, NOT_FOUND, (status, body));
+                assert_eq!(
+                    outcome.map_err(|e| e.to_string()),
+                    Ok(()),
+                    "{kind} {status} {body}"
+                );
+                assert_eq!(methods, ["PUT", "POST"]);
+            }
+            let (outcome, methods) = deploy_answered(kind, (200, body), NOT_FOUND);
+            assert_eq!(outcome.map_err(|e| e.to_string()), Ok(()), "{kind} {body}");
+            assert_eq!(methods, ["PUT"]);
+        }
+        // Stored, but not by a status a write answers with: not deployed.
+        let (outcome, _) = deploy_answered(kind, NOT_FOUND, (202, stored.as_str()));
+        assert_eq!(
+            deploy_refusal(&outcome.unwrap_err()).0,
+            format!(
+                "Could not create or update {} on HarfangLab tenant hl (HTTP 202)",
+                if kind == "Sigma" {
+                    "the Sigma rule"
+                } else {
+                    "the YARA file"
+                }
+            )
+        );
+    }
+}
+
+/// A `200` or `201` whose answer says nothing of the rule (no `status` list, no `id`) is never
+/// deployed: the tenant did not say it stored it, and its answer is the detail.
+#[test]
+fn a_write_answered_without_a_status_or_the_rule_is_not_deployed() {
+    for body in [
+        "{}",
+        r#"{"status": []}"#,
+        r#"{"name": "R"}"#,
+        "<html>ok</html>",
+    ] {
+        for status in [200, 201] {
+            let (outcome, _) = deploy_answered("Sigma", NOT_FOUND, (status, body));
+            let (message, detail) = deploy_refusal(&outcome.unwrap_err());
+            assert_eq!(
+                message,
+                format!(
+                    "HarfangLab tenant hl did not say it stored the Sigma rule (HTTP {status}): \
+                     its answer has no status[0] entry"
+                ),
+                "{body}"
+            );
+            assert_eq!(detail.as_deref(), Some(body), "{body}");
+        }
+    }
 }
