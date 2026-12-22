@@ -772,7 +772,6 @@ fn an_index_name_has_no_character_elasticsearch_refuses() {
     for (from, refused) in [
         ("logs/a", '/'),
         ("logs-*, logs/a", '/'),
-        ("-logs/a", '/'),
         ("logs/a::data", '/'),
         ("logs?", '?'),
         ("logs<a", '<'),
@@ -781,6 +780,7 @@ fn an_index_name_has_no_character_elasticsearch_refuses() {
         (r"logs\a", '\\'),
         (r#""logs/a""#, '/'),
         (r#""logs-*,logs/a""#, '/'),
+        (r#""logs/a::data""#, '/'),
         (r#""logs a""#, ' '),
         (r#""logs|a""#, '|'),
         (r#""logs\\a""#, '\\'),
@@ -824,7 +824,11 @@ fn an_index_name_elasticsearch_takes_is_no_finding() {
         r#""<logs-{now/d}>""#,
         r#""<logs-{now/d{yyyy.MM.dd|+12:00}}>""#,
         r#""<logs-{now/d{yyyy,MM}}>,logs""#,
+        "logs-*,-logs/a",
+        r#""logs-*,-logs/a""#,
+        "logs-*,-<logs-{now/d}/a",
         "remote:logs-*",
+        "remote:logs/a",
         "remote:<logs-{now/d}>",
         r#""remote:<logs-{now/d}>""#,
         r#""logs-*, winlogbeat-* ""#,
@@ -840,6 +844,11 @@ fn an_index_name_elasticsearch_takes_is_no_finding() {
             "{source}: {found:?}"
         );
     }
+    // Only the names `FROM` and `TS` read are checked.
+    assert!(
+        !codes_of("FROM a METADATA _id | LOOKUP JOIN t/a ON x")
+            .contains(&codes::ESQL_PARSE_ERROR.to_string())
+    );
 }
 
 #[test]

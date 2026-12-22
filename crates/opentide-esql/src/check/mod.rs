@@ -196,7 +196,8 @@ fn node_diagnostics(
 
 /// An index `FROM` or `TS` reads whose name has a character Elasticsearch
 /// refuses in one, an error when it parses the query (#4329). A quoted source
-/// may list several names. One on a remote cluster is left to that cluster.
+/// may list several names. A name on a remote cluster and one a `-` leaves out
+/// are not checked: Elasticsearch may take either.
 fn index_characters(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
     if !node
         .parent()
@@ -233,16 +234,16 @@ fn index_characters(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
     ))
 }
 
-/// The first character of `name` no index name can have (`*` is a wildcard
-/// here), if it has one. `None` for a date math name, `<logs-{now/d}>`, for a
-/// remote one, `cluster:logs`, and for the spaces around a name.
+/// The first character of `name` Elasticsearch refuses in an index name (`*`
+/// is a wildcard here), if it has one. `None` for a date math name,
+/// `<logs-{now/d}>`, a remote one, `cluster:logs`, one left out, `-logs`, and
+/// for the spaces around a name.
 fn refused_character(name: &str) -> Option<char> {
     let name = name.trim();
-    // `-logs` leaves an index out, `logs::data` reads one of its stores.
-    let name = name.strip_prefix('-').unwrap_or(name);
+    // `logs::data` reads one of the index's stores.
     let name = name.split_once("::").map_or(name, |(index, _)| index);
     let date_math = name.starts_with('<') && name.ends_with('>');
-    if date_math || name.contains(':') {
+    if date_math || name.starts_with('-') || name.contains(':') {
         return None;
     }
     name.chars()
