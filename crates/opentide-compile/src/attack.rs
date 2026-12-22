@@ -91,9 +91,315 @@ struct Indexed<'i> {
     count: usize,
 }
 
+/// The techniques of the objects `root` reaches through their links: each
+/// object entered once, at the first link that reaches it, in the order a
+/// depth-first walk of the links meets them; each technique once, where it
+/// is first met. `Err` names the key the first object entered that lacks
+/// one is missing. Positions from `count` on are not objects.
+///
+/// Proved (#2653): the result is `result_of` a walk from `root` over what
+/// `objects` hold (`reads_of`, so no walk that reads less passes): it reads
+/// each object at most once (so at most `count` reads, whatever the links:
+/// cycles, an object linked twice), every object it enters is linked from
+/// one entered before, and every object an entered one links to is entered,
+/// so the techniques are exactly those the objects reachable from `root`
+/// name, each once. It ends on any links (`decreases`: the objects not
+/// entered, then the links waiting).
+///
+/// The work bound (#2653): the reads, in order, are `entered` (`log`, a
+/// ghost record of each `Objects::read`), which has no duplicates and
+/// at most `count` entries: each object is read at most once.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the proof's steps are most of its lines"
+)]
+#[verus_spec(r =>
+    with
+        Tracked(log): Tracked<&mut Seq<usize>>
+    ensures
+        exists|entered: Seq<usize>| #[trigger]
+            result_of(root, count, entered, reads_of(objects, entered), r) && *final(log) == *old(
+                log,
+            ) + entered,
+)]
+pub fn walk_logged<O: Objects>(
+    objects: &O,
+    count: usize,
+    root: usize,
+) -> Result<Vec<String>, String> {
+    // The objects entered: a set, so a walk costs what it reads, not the
+    // index's size (a `Vec<bool>` of `count` made `generate` quadratic).
+    let mut marks: HashSetWithView<usize> = HashSetWithView::new();
+    let mut stack: Vec<usize> = Vec::new();
+    stack.push(root);
+    let mut seen = StringHashSet::new();
+    let mut found: Vec<String> = Vec::new();
+    proof_decl! { let ghost mut entered: Seq<usize> = Seq::empty(); }
+    proof_decl! { let ghost mut reads: Seq<Read> = Seq::empty(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            marks.well_formed(),
+            walked(root, count, entered, reads),
+            reads == reads_of(objects, entered),
+            *log == *old(log) + entered,
+            forall|p: usize| #[trigger] marks@.contains(p) <==> entered.contains(p),
+            forall|k: int| 0 <= k < reads.len() ==> (#[trigger] reads[k]).missing is None,
+            forall|i: int| 0 <= i < stack@.len() ==> waits(root, reads, #[trigger] stack@[i]),
+            forall|k: int, m: int|
+                0 <= k < reads.len() && 0 <= m < reads[k].links@.len()
+                    && #[trigger] reads[k].links@[m] < count ==> entered.contains(
+                    reads[k].links@[m],
+                ) || stack@.contains(reads[k].links@[m]),
+            entered.len() == 0 ==> stack@.len() <= 1,
+            root < count && entered.len() == 0 ==> stack@ == seq![root],
+            seen.well_formed(),
+            distinct(found@),
+            forall|t: Seq<char>|
+                #![trigger seen@.contains(t)]
+                #![trigger holds(found@, t)]
+                seen@.contains(t) <==> holds(found@, t),
+            forall|t: Seq<char>|
+                #![trigger seen@.contains(t)]
+                #![trigger named(reads, t)]
+                seen@.contains(t) <==> named(reads, t),
+        decreases count - entered.len(), stack@.len(),
+    ))]
+    while !stack.is_empty() {
+        proof_decl! { let ghost before = stack@; }
+        let at = match stack.pop() {
+            Some(at) => at,
+            None => root,
+        };
+        proof! { assert(stack@ == before.drop_last()); }
+        if at < count && !marks.contains(&at) {
+            marks.insert(at);
+            let read = verus_exec_expr!(objects.read(at, Tracked(&mut *log)));
+            proof_decl! { let ghost old_entered = entered; }
+            proof_decl! { let ghost old_reads = reads; }
+            proof! {
+                assert(waits(root, reads, before[before.len() - 1]));
+                lemma_enter(root, count, entered, reads, at, read);
+                assert(reads_of(objects, entered.push(at)) =~= reads.push(read));
+                assert(*old(log) + entered.push(at) =~= (*old(log) + entered).push(at));
+                entered = entered.push(at);
+                reads = reads.push(read);
+                assert forall|p: usize| #[trigger] marks@.contains(p) <==> entered.contains(p) by {
+                    if p == at {
+                        assert(entered[entered.len() - 1] == at);
+                    } else if old_entered.contains(p) {
+                        let k = choose|k: int| 0 <= k < old_entered.len() && old_entered[k] == p;
+                        assert(entered[k] == p);
+                    } else if entered.contains(p) {
+                        let k = choose|k: int| 0 <= k < entered.len() && entered[k] == p;
+                        assert(old_entered[k] == p);
+                    }
+                }
+            }
+            if let Some(key) = &read.missing {
+                let r = Err(key.clone());
+                proof! {
+                    assert forall|k: int| 0 <= k < reads.len() - 1 implies (
+                    #[trigger] reads[k]).missing is None by {
+                        assert(reads[k] == old_reads[k]);
+                    }
+                    assert(result_of(root, count, entered, reads, r));
+                }
+                return r;
+            }
+            proof! {
+                assert forall|k: int| 0 <= k < reads.len() implies (
+                #[trigger] reads[k]).missing is None by {
+                    if k < old_reads.len() {
+                        assert(reads[k] == old_reads[k]);
+                    }
+                }
+            }
+            let mut q = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    0 <= q <= read.techniques@.len(),
+                    seen.well_formed(),
+                    distinct(found@),
+                    forall|t: Seq<char>|
+                        #![trigger seen@.contains(t)]
+                        #![trigger holds(found@, t)]
+                        seen@.contains(t) <==> holds(found@, t),
+                    forall|t: Seq<char>|
+                        #![trigger seen@.contains(t)]
+                        #![trigger names_within(read, q as int, t)]
+                        seen@.contains(t) <==> (named(old_reads, t) || names_within(
+                            read,
+                            q as int,
+                            t,
+                        )),
+                decreases read.techniques@.len() - q,
+            ))]
+            while q < read.techniques.len() {
+                let technique = &read.techniques[q];
+                proof_decl! { let ghost old_seen = seen@; }
+                proof_decl! { let ghost old_found = found@; }
+                if seen.contains(technique.as_str()) {
+                    proof! { assert(seen@ =~= old_seen.insert(technique@)); }
+                } else {
+                    seen.insert(technique.clone());
+                    found.push(technique.clone());
+                    proof! {
+                        assert(!holds(old_found, technique@));
+                        assert forall|i: int, j: int| 0 <= i < j < found@.len() implies (
+                        #[trigger] found@[i])@ != (#[trigger] found@[j])@ by {
+                            assert(found@[i] == old_found[i]);
+                            if j < old_found.len() {
+                                assert(found@[j] == old_found[j]);
+                            } else if found@[i]@ == technique@ {
+                                assert(holds(old_found, technique@));
+                            }
+                        }
+                        assert forall|t: Seq<char>| #[trigger]
+                            seen@.contains(t) <==> holds(found@, t) by {
+                            lemma_holds_push(old_found, *technique, t);
+                        }
+                    }
+                }
+                proof! {
+                    assert(seen@ =~= old_seen.insert(technique@));
+                    assert forall|t: Seq<char>| #[trigger]
+                        seen@.contains(t) <==> (named(old_reads, t) || names_within(
+                            read,
+                            q + 1,
+                            t,
+                        )) by {
+                        lemma_names_step(read, q as int, t);
+                    }
+                }
+                q += 1;
+            }
+            proof! {
+                assert forall|t: Seq<char>| #[trigger] seen@.contains(t) <==> named(reads, t) by {
+                    lemma_named_push(old_reads, read, t);
+                }
+            }
+            proof_decl! { let ghost popped = stack@; }
+            let mut m = read.links.len();
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    m <= read.links@.len(),
+                    stack@.len() == popped.len() + (read.links@.len() - m),
+                    forall|i: int| 0 <= i < popped.len() ==> #[trigger] stack@[i] == popped[i],
+                    forall|i: int|
+                        0 <= i < stack@.len() - popped.len() ==> #[trigger] stack@[popped.len() + i]
+                            == read.links@[read.links@.len() - 1 - i],
+                decreases m,
+            ))]
+            while m > 0 {
+                m -= 1;
+                stack.push(read.links[m]);
+            }
+            proof! {
+                let last = reads.len() - 1;
+                assert(reads[last] == read);
+                assert forall|i: int| 0 <= i < stack@.len() implies waits(
+                    root,
+                    reads,
+                    #[trigger] stack@[i],
+                ) by {
+                    if i < popped.len() {
+                        assert(stack@[i] == before[i]);
+                        assert(waits(root, old_reads, before[i]));
+                        if old_reads.len() == 0 {
+                            assert(before.len() <= 1);
+                        } else {
+                            let j = choose|j: int|
+                                0 <= j < old_reads.len() && links_to(
+                                    #[trigger] old_reads[j],
+                                    before[i],
+                                );
+                            assert(reads[j] == old_reads[j]);
+                        }
+                    } else {
+                        let n = i - popped.len();
+                        let l = read.links@.len() - 1 - n;
+                        assert(stack@[popped.len() + n] == read.links@[l]);
+                        assert(links_to(reads[last], stack@[i]));
+                    }
+                }
+                assert forall|k: int, l: int|
+                    0 <= k < reads.len() && 0 <= l < reads[k].links@.len()
+                        && #[trigger] reads[k].links@[l] < count implies entered.contains(
+                    reads[k].links@[l],
+                ) || stack@.contains(reads[k].links@[l]) by {
+                    let target = reads[k].links@[l];
+                    if k == last {
+                        let n = read.links@.len() - 1 - l;
+                        assert(stack@[popped.len() + n] == target);
+                    } else {
+                        assert(reads[k] == old_reads[k]);
+                        if old_entered.contains(target) {
+                            let e = choose|e: int|
+                                0 <= e < old_entered.len() && old_entered[e] == target;
+                            assert(entered[e] == target);
+                        } else {
+                            let i = choose|i: int| 0 <= i < before.len() && before[i] == target;
+                            if i == before.len() - 1 {
+                                assert(entered[entered.len() - 1] == target);
+                            } else {
+                                assert(stack@[i] == target);
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            proof! {
+                assert forall|k: int, l: int|
+                    0 <= k < reads.len() && 0 <= l < reads[k].links@.len()
+                        && #[trigger] reads[k].links@[l] < count implies entered.contains(
+                    reads[k].links@[l],
+                ) || stack@.contains(reads[k].links@[l]) by {
+                    let target = reads[k].links@[l];
+                    if !entered.contains(target) {
+                        let i = choose|i: int| 0 <= i < before.len() && before[i] == target;
+                        if i == before.len() - 1 {
+                            assert(marks@.contains(target));
+                        } else {
+                            assert(stack@[i] == target);
+                        }
+                    }
+                }
+                assert forall|i: int| 0 <= i < stack@.len() implies waits(
+                    root,
+                    reads,
+                    #[trigger] stack@[i],
+                ) by {
+                    assert(stack@[i] == before[i]);
+                }
+            }
+        }
+    }
+    let r = Ok(found);
+    proof! {
+        assert(closed(count, entered, reads));
+        assert(result_of(root, count, entered, reads, r));
+    }
+    r
+}
+
+/// The techniques of the objects `root` reaches through their links
+/// (`walk_logged`, its log of reads dropped).
+#[verus_spec(r =>
+    ensures
+        exists|entered: Seq<usize>| #[trigger]
+            result_of(root, count, entered, reads_of(objects, entered), r),
+)]
+pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> Result<Vec<String>, String> {
+    proof_decl! { let tracked mut log: Seq<usize> = Seq::tracked_empty(); }
+    proof_with! { Tracked(&mut log) }
+    walk_logged(objects, count, root)
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
+// `Objects` and its impls stay here: Verus refuses `with` on trait methods.
 /// Objects a walk reads, by position: `0` to below the count the walk is
 /// given.
 pub trait Objects {
@@ -337,304 +643,6 @@ proof fn lemma_names_step(read: Read, q: int, technique: Seq<char>)
     if names_within(read, q + 1, technique) {
         let m = choose|m: int| 0 <= m < q + 1 && (#[trigger] read.techniques@[m])@ == technique;
     }
-}
-
-/// The techniques of the objects `root` reaches through their links: each
-/// object entered once, at the first link that reaches it, in the order a
-/// depth-first walk of the links meets them; each technique once, where it
-/// is first met. `Err` names the key the first object entered that lacks
-/// one is missing. Positions from `count` on are not objects.
-///
-/// Proved (#2653): the result is `result_of` a walk from `root` over what
-/// `objects` hold (`reads_of`, so no walk that reads less passes): it reads
-/// each object at most once (so at most `count` reads, whatever the links:
-/// cycles, an object linked twice), every object it enters is linked from
-/// one entered before, and every object an entered one links to is entered,
-/// so the techniques are exactly those the objects reachable from `root`
-/// name, each once. It ends on any links (`decreases`: the objects not
-/// entered, then the links waiting).
-///
-/// The work bound (#2653): the reads, in order, are `entered` (`log`, a
-/// ghost record of each `Objects::read`), which has no duplicates and
-/// at most `count` entries: each object is read at most once.
-#[expect(clippy::too_many_lines, reason = "the proof's steps are most of its lines")]
-pub fn walk_logged<O: Objects>(
-    objects: &O,
-    count: usize,
-    root: usize,
-    Tracked(log): Tracked<&mut Seq<usize>>,
-) -> (r: Result<Vec<String>, String>)
-    ensures
-        exists|entered: Seq<usize>| #[trigger]
-            result_of(root, count, entered, reads_of(objects, entered), r) && *final(log) == *old(
-                log,
-            ) + entered,
-{
-    // The objects entered: a set, so a walk costs what it reads, not the
-    // index's size (a `Vec<bool>` of `count` made `generate` quadratic).
-    let mut marks: HashSetWithView<usize> = HashSetWithView::new();
-    let mut stack: Vec<usize> = Vec::new();
-    stack.push(root);
-    let mut seen = StringHashSet::new();
-    let mut found: Vec<String> = Vec::new();
-    let ghost mut entered: Seq<usize> = Seq::empty();
-    let ghost mut reads: Seq<Read> = Seq::empty();
-    while !stack.is_empty()
-        invariant
-            marks.well_formed(),
-            walked(root, count, entered, reads),
-            reads == reads_of(objects, entered),
-            *log == *old(log) + entered,
-            forall|p: usize| #[trigger] marks@.contains(p) <==> entered.contains(p),
-            forall|k: int| 0 <= k < reads.len() ==> (#[trigger] reads[k]).missing is None,
-            forall|i: int| 0 <= i < stack@.len() ==> waits(root, reads, #[trigger] stack@[i]),
-            forall|k: int, m: int|
-                0 <= k < reads.len() && 0 <= m < reads[k].links@.len()
-                    && #[trigger] reads[k].links@[m] < count ==> entered.contains(
-                    reads[k].links@[m],
-                ) || stack@.contains(reads[k].links@[m]),
-            entered.len() == 0 ==> stack@.len() <= 1,
-            root < count && entered.len() == 0 ==> stack@ == seq![root],
-            seen.well_formed(),
-            distinct(found@),
-            forall|t: Seq<char>|
-                #![trigger seen@.contains(t)]
-                #![trigger holds(found@, t)]
-                seen@.contains(t) <==> holds(found@, t),
-            forall|t: Seq<char>|
-                #![trigger seen@.contains(t)]
-                #![trigger named(reads, t)]
-                seen@.contains(t) <==> named(reads, t),
-        decreases count - entered.len(), stack@.len(),
-    {
-        let ghost before = stack@;
-        let at = match stack.pop() {
-            Some(at) => at,
-            None => root,
-        };
-        assert(stack@ == before.drop_last());
-        if at < count && !marks.contains(&at) {
-            marks.insert(at);
-            let read = objects.read(at, Tracked(&mut *log));
-            let ghost old_entered = entered;
-            let ghost old_reads = reads;
-            proof {
-                assert(waits(root, reads, before[before.len() - 1]));
-                lemma_enter(root, count, entered, reads, at, read);
-                assert(reads_of(objects, entered.push(at)) =~= reads.push(read));
-                assert(*old(log) + entered.push(at) =~= (*old(log) + entered).push(at));
-                entered = entered.push(at);
-                reads = reads.push(read);
-                assert forall|p: usize| #[trigger] marks@.contains(p) <==> entered.contains(p) by {
-                    if p == at {
-                        assert(entered[entered.len() - 1] == at);
-                    } else if old_entered.contains(p) {
-                        let k = choose|k: int| 0 <= k < old_entered.len() && old_entered[k] == p;
-                        assert(entered[k] == p);
-                    } else if entered.contains(p) {
-                        let k = choose|k: int| 0 <= k < entered.len() && entered[k] == p;
-                        assert(old_entered[k] == p);
-                    }
-                }
-            }
-            if let Some(key) = &read.missing {
-                let r = Err(key.clone());
-                proof {
-                    assert forall|k: int| 0 <= k < reads.len() - 1 implies (
-                    #[trigger] reads[k]).missing is None by {
-                        assert(reads[k] == old_reads[k]);
-                    }
-                    assert(result_of(root, count, entered, reads, r));
-                }
-                return r;
-            }
-            proof {
-                assert forall|k: int| 0 <= k < reads.len() implies (
-                #[trigger] reads[k]).missing is None by {
-                    if k < old_reads.len() {
-                        assert(reads[k] == old_reads[k]);
-                    }
-                }
-            }
-            let mut q = 0;
-            while q < read.techniques.len()
-                invariant
-                    0 <= q <= read.techniques@.len(),
-                    seen.well_formed(),
-                    distinct(found@),
-                    forall|t: Seq<char>|
-                        #![trigger seen@.contains(t)]
-                        #![trigger holds(found@, t)]
-                        seen@.contains(t) <==> holds(found@, t),
-                    forall|t: Seq<char>|
-                        #![trigger seen@.contains(t)]
-                        #![trigger names_within(read, q as int, t)]
-                        seen@.contains(t) <==> (named(old_reads, t) || names_within(
-                            read,
-                            q as int,
-                            t,
-                        )),
-                decreases read.techniques@.len() - q,
-            {
-                let technique = &read.techniques[q];
-                let ghost old_seen = seen@;
-                let ghost old_found = found@;
-                if seen.contains(technique.as_str()) {
-                    assert(seen@ =~= old_seen.insert(technique@));
-                } else {
-                    seen.insert(technique.clone());
-                    found.push(technique.clone());
-                    proof {
-                        assert(!holds(old_found, technique@));
-                        assert forall|i: int, j: int| 0 <= i < j < found@.len() implies (
-                        #[trigger] found@[i])@ != (#[trigger] found@[j])@ by {
-                            assert(found@[i] == old_found[i]);
-                            if j < old_found.len() {
-                                assert(found@[j] == old_found[j]);
-                            } else if found@[i]@ == technique@ {
-                                assert(holds(old_found, technique@));
-                            }
-                        }
-                        assert forall|t: Seq<char>| #[trigger]
-                            seen@.contains(t) <==> holds(found@, t) by {
-                            lemma_holds_push(old_found, *technique, t);
-                        }
-                    }
-                    ;
-                }
-                proof {
-                    assert(seen@ =~= old_seen.insert(technique@));
-                    assert forall|t: Seq<char>| #[trigger]
-                        seen@.contains(t) <==> (named(old_reads, t) || names_within(
-                            read,
-                            q + 1,
-                            t,
-                        )) by {
-                        lemma_names_step(read, q as int, t);
-                    }
-                }
-                q += 1;
-            }
-            proof {
-                assert forall|t: Seq<char>| #[trigger] seen@.contains(t) <==> named(reads, t) by {
-                    lemma_named_push(old_reads, read, t);
-                }
-            }
-            let ghost popped = stack@;
-            let mut m = read.links.len();
-            while m > 0
-                invariant
-                    m <= read.links@.len(),
-                    stack@.len() == popped.len() + (read.links@.len() - m),
-                    forall|i: int| 0 <= i < popped.len() ==> #[trigger] stack@[i] == popped[i],
-                    forall|i: int|
-                        0 <= i < stack@.len() - popped.len() ==> #[trigger] stack@[popped.len() + i]
-                            == read.links@[read.links@.len() - 1 - i],
-                decreases m,
-            {
-                m -= 1;
-                stack.push(read.links[m]);
-            }
-            proof {
-                let last = reads.len() - 1;
-                assert(reads[last] == read);
-                assert forall|i: int| 0 <= i < stack@.len() implies waits(
-                    root,
-                    reads,
-                    #[trigger] stack@[i],
-                ) by {
-                    if i < popped.len() {
-                        assert(stack@[i] == before[i]);
-                        assert(waits(root, old_reads, before[i]));
-                        if old_reads.len() == 0 {
-                            assert(before.len() <= 1);
-                        } else {
-                            let j = choose|j: int|
-                                0 <= j < old_reads.len() && links_to(
-                                    #[trigger] old_reads[j],
-                                    before[i],
-                                );
-                            assert(reads[j] == old_reads[j]);
-                        }
-                    } else {
-                        let n = i - popped.len();
-                        let l = read.links@.len() - 1 - n;
-                        assert(stack@[popped.len() + n] == read.links@[l]);
-                        assert(links_to(reads[last], stack@[i]));
-                    }
-                }
-                assert forall|k: int, l: int|
-                    0 <= k < reads.len() && 0 <= l < reads[k].links@.len()
-                        && #[trigger] reads[k].links@[l] < count implies entered.contains(
-                    reads[k].links@[l],
-                ) || stack@.contains(reads[k].links@[l]) by {
-                    let target = reads[k].links@[l];
-                    if k == last {
-                        let n = read.links@.len() - 1 - l;
-                        assert(stack@[popped.len() + n] == target);
-                    } else {
-                        assert(reads[k] == old_reads[k]);
-                        if old_entered.contains(target) {
-                            let e = choose|e: int|
-                                0 <= e < old_entered.len() && old_entered[e] == target;
-                            assert(entered[e] == target);
-                        } else {
-                            let i = choose|i: int| 0 <= i < before.len() && before[i] == target;
-                            if i == before.len() - 1 {
-                                assert(entered[entered.len() - 1] == target);
-                            } else {
-                                assert(stack@[i] == target);
-                            }
-                        }
-                    }
-                }
-            }
-            ;
-        } else {
-            proof {
-                assert forall|k: int, l: int|
-                    0 <= k < reads.len() && 0 <= l < reads[k].links@.len()
-                        && #[trigger] reads[k].links@[l] < count implies entered.contains(
-                    reads[k].links@[l],
-                ) || stack@.contains(reads[k].links@[l]) by {
-                    let target = reads[k].links@[l];
-                    if !entered.contains(target) {
-                        let i = choose|i: int| 0 <= i < before.len() && before[i] == target;
-                        if i == before.len() - 1 {
-                            assert(marks@.contains(target));
-                        } else {
-                            assert(stack@[i] == target);
-                        }
-                    }
-                }
-                assert forall|i: int| 0 <= i < stack@.len() implies waits(
-                    root,
-                    reads,
-                    #[trigger] stack@[i],
-                ) by {
-                    assert(stack@[i] == before[i]);
-                }
-            }
-            ;
-        }
-    }
-    let r = Ok(found);
-    proof {
-        assert(closed(count, entered, reads));
-        assert(result_of(root, count, entered, reads, r));
-    }
-    r
-}
-
-/// The techniques of the objects `root` reaches through their links
-/// (`walk_logged`, its log of reads dropped).
-pub fn walk<O: Objects>(objects: &O, count: usize, root: usize) -> (r: Result<Vec<String>, String>)
-    ensures
-        exists|entered: Seq<usize>| #[trigger]
-            result_of(root, count, entered, reads_of(objects, entered), r),
-{
-    let tracked mut log: Seq<usize> = Seq::tracked_empty();
-    walk_logged(objects, count, root, Tracked(&mut log))
 }
 
 /// What the index's object at `at` holds, as [`Indexed::read`] reads it:
