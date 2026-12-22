@@ -3396,8 +3396,7 @@ fn an_adopted_definition_that_is_gone_too_fails_the_rule() {
 }
 
 /// A DISABLEMENT of a lost definition: the one its marker finds is disabled
-/// in its place; none is the warning `graylog_definition_missing` and its id
-/// forgotten.
+/// in its place; none is `external_id_missing` and its id forgotten.
 #[test]
 fn a_lost_definition_under_a_disablement_adopts_or_is_forgotten() {
     let body = serde_json::to_vec(&compile::create_body(&definition(Version(7, 2, 2)))).unwrap();
@@ -3430,11 +3429,13 @@ fn a_lost_definition_under_a_disablement_adopts_or_is_forgotten() {
         },
         &request,
     );
-    let outcome = outcome.unwrap();
-    assert_eq!(outcome.remote_id, None);
-    assert_eq!(outcome.warnings.len(), 1);
-    assert_eq!(outcome.warnings[0].code, "graylog_definition_missing");
-    assert!(outcome.warnings[0].raised);
+    // Nothing to disable: `external_id_missing`, the stale id forgotten.
+    let error = outcome.unwrap_err();
+    assert_eq!(error.failure.code, "external_id_missing");
+    let partial = error.partial.unwrap();
+    assert_eq!(partial.remote_id, None);
+    let codes: Vec<&str> = partial.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(codes, ["external_id_missing"]);
     assert!(!wrote(&requests));
 }
 

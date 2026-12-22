@@ -5130,8 +5130,10 @@ fn graylog_logs_records_and_forgets_as_it_deploys() {
         "✓ created   Created rule   id 65f1c0de2a3b4c5d6e7f8091 · ",
         "warning: Graylog unknown field",
         "✓ updated   Recorded rule",
-        "warning: Graylog definition missing",
-        "✓ disabled  Recorded rule",
+        // Gone, and no definition carries its marker: nothing to disable,
+        // and the id is forgotten (row 3b).
+        "warning: External id missing",
+        "· skipped   Recorded rule",
         "code: graylog_query_invalid · error: Graylog refuses the query, so nothing is saved: \
          QUERY_PARSING_ERROR: cannot parse",
         "✓ deleted   Recorded rule",

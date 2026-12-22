@@ -1655,8 +1655,7 @@ async fn create(
 /// ([`RuleOutcome::gone`]). The caller looks the rule up by its marker, in
 /// every run, and adopts the one found, or creates it again
 /// (`graylog_definition_recreated`) or, under a DISABLEMENT, forgets the id
-/// (`graylog_definition_missing`): [`Deployer::deploy`] raises the warning
-/// that fits what it did.
+/// (the seam's `external_id_missing`).
 fn gone(rule: &RuleDeploy, outcome: &mut RuleOutcome) -> Result<(), Failure> {
     outcome.gone = true;
     if rule.disable {
@@ -2115,12 +2114,9 @@ impl Deployer for Graylog {
                     Sent::Done(done)
                 })
             };
-            let done = crate::deploy::adopt::deploy(&ADOPTION, request, find, apply).await;
-            after_gone(
-                done,
-                request.operation,
-                was_gone.load(std::sync::atomic::Ordering::Relaxed),
-            )
+            // A DISABLEMENT whose definition is gone and found nowhere else
+            // is the seam's `external_id_missing`, its id forgotten.
+            crate::deploy::adopt::deploy(&ADOPTION, request, find, apply).await
         })
     }
 }
@@ -2147,44 +2143,6 @@ fn compiled_of(
         definition,
         warnings: Vec::new(),
         unresolved: Vec::new(),
-    }
-}
-
-/// *done*, the result of a deploy of a rule whose recorded definition
-/// Graylog answered not found (*was_gone*), with the warning that says what
-/// came of it where the lookup and the create did not already say it:
-///
-/// - a DISABLEMENT no definition carrying the marker replaced forgets the id
-///   (`graylog_definition_missing`);
-/// - an update the request's refusal stopped (deployment state would not take
-///   the definition created again) fails after `graylog_definition_recreated`.
-fn after_gone(
-    done: Result<DeployOutcome, DeployError>,
-    operation: Operation,
-    was_gone: bool,
-) -> Result<DeployOutcome, DeployError> {
-    if !was_gone {
-        return done;
-    }
-    match done {
-        Ok(mut done) => {
-            if operation == Operation::Disable
-                && !done.events.iter().any(|event| event.name == RULE_ADOPTED)
-            {
-                done.warnings.insert(
-                    0,
-                    DeployWarning::new(
-                        "graylog_definition_missing",
-                        "the recorded definition no longer exists on the tenant; its id is \
-                         removed",
-                    ),
-                );
-            }
-            Ok(done)
-        }
-        // A failed rule was not created again (a refusal, a duplicate, a
-        // failed lookup): nothing says it was.
-        Err(error) => Err(error),
     }
 }
 
