@@ -26,8 +26,8 @@ use opentide_core::suggest::{self, Candidates};
 
 pub use crate::catalog_model::{
     AllowedValue, Attribute, AttributeType, Category, CategoryField, CorrelationType,
-    DialectModifier, Document, FieldSummary, Logsource, Modifier, ModifierClass, ModifierValue,
-    Product,
+    DialectFieldSet, DialectModifier, Document, FieldSummary, Logsource, Modifier, ModifierClass,
+    ModifierValue, Product, SetField,
 };
 
 /// Which catalogue of log sources and fields a [`Catalog`] holds. The crate's `Dialect` maps
@@ -246,11 +246,19 @@ pub struct Field {
 pub struct FieldSet {
     fields: Vec<Field>,
     index: HashMap<String, usize>,
+    /// Name prefixes of the field families attached to the log source whose members the
+    /// catalogue does not list yet: a name with one of them is a field (HarfangLab's
+    /// `Process*`, #4198).
+    prefixes: Vec<String>,
     candidates: OnceLock<Candidates>,
 }
 
 impl FieldSet {
     fn new(fields: Vec<Field>) -> Self {
+        FieldSet::with_prefixes(fields, Vec::new())
+    }
+
+    fn with_prefixes(fields: Vec<Field>, prefixes: Vec<String>) -> Self {
         let index = fields
             .iter()
             .enumerate()
@@ -259,6 +267,7 @@ impl FieldSet {
         FieldSet {
             fields,
             index,
+            prefixes,
             candidates: OnceLock::new(),
         }
     }
@@ -283,9 +292,16 @@ impl FieldSet {
         self.index.get(name).and_then(|&i| self.fields.get(i))
     }
 
-    /// Whether the log source has a field named `name` (case-sensitive).
+    /// Whether the log source has a field named `name` (case-sensitive): a listed field, or a
+    /// name of a field family whose members are not listed ([`FieldSet::prefixes`]).
     pub fn contains(&self, name: &str) -> bool {
-        self.index.contains_key(name)
+        self.index.contains_key(name) || self.prefixes.iter().any(|p| name.starts_with(p.as_str()))
+    }
+
+    /// The name prefixes of the field families whose members the catalogue does not list: every
+    /// name that starts with one is a field of the log source.
+    pub fn prefixes(&self) -> &[String] {
+        &self.prefixes
     }
 
     fn candidates(&self) -> &Candidates {
@@ -347,11 +363,14 @@ fn taxonomy_model() -> TaxonomyModel {
     opentide_dataset::compiled_value("sigma-taxonomy", opentide_dataset::blob!("sigma-taxonomy"))
 }
 
-/// HarfangLab's pre-parsed model: products, categories, fields, modifiers.
+/// HarfangLab's pre-parsed model: products, categories, fields, field families, their members,
+/// modifiers.
 type HarfangLabModel = (
     Vec<Product>,
     Vec<Category>,
     Vec<CategoryField>,
+    Vec<DialectFieldSet>,
+    Vec<SetField>,
     Vec<DialectModifier>,
 );
 
@@ -373,6 +392,34 @@ fn buckets(entries: &[LogsourceEntry]) -> Vec<(Option<String>, Vec<usize>)> {
         }
     }
     buckets
+}
+
+/// A HarfangLab category's fields: its own, then the listed members of the families it names
+/// (a member it already has is not added twice), with the prefixes of those families. An empty
+/// prefix would accept every name, so it is dropped; the catalogue's tests hold that none is
+/// written and that every family named exists.
+fn with_families(
+    mut own: Vec<Field>,
+    names: &[String],
+    field_sets: &[DialectFieldSet],
+    set_fields: &[SetField],
+) -> FieldSet {
+    let mut seen: BTreeSet<String> = own.iter().map(|f| f.name.clone()).collect();
+    let mut prefixes = Vec::new();
+    for set in names {
+        for member in set_fields.iter().filter(|m| &m.set == set) {
+            if seen.insert(member.name.clone()) {
+                own.push(Field {
+                    name: member.name.clone(),
+                    summary: Some(member.summary.clone()),
+                });
+            }
+        }
+        if let Some(family) = field_sets.iter().find(|f| &f.name == set) {
+            prefixes.extend(family.prefixes.iter().filter(|p| !p.is_empty()).cloned());
+        }
+    }
+    FieldSet::with_prefixes(own, prefixes)
 }
 
 /// The log sources and fields of one dialect, and the modifiers it accepts.
@@ -485,7 +532,7 @@ impl Catalog {
     }
 
     fn harfanglab() -> Catalog {
-        let (products, categories, fields, modifiers) = harfanglab_model();
+        let (products, categories, fields, field_sets, set_fields, modifiers) = harfanglab_model();
         let mut by_category: HashMap<(&str, &str), Vec<Field>> = HashMap::new();
         for field in &fields {
             by_category
@@ -498,17 +545,30 @@ impl Catalog {
         }
         let entries: Vec<LogsourceEntry> = categories
             .iter()
-            .map(|category| LogsourceEntry {
-                product: Some(category.product.clone()),
-                category: Some(category.name.clone()),
-                service: None,
-                summary: category.summary.clone(),
-                event_ids: Vec::new(),
-                channels: Vec::new(),
-                note: String::new(),
-                fields: by_category
+            .map(|category| {
+                // A category's own fields, then the members and prefixes of its families. One
+                // that lists no field of its own stays open, whatever families it names.
+                let fields = by_category
                     .remove(&(category.product.as_str(), category.name.as_str()))
-                    .map(FieldSet::new),
+                    .map(|own| with_families(own, &category.field_sets, &field_sets, &set_fields));
+                let summary = if category.documented {
+                    category.summary.clone()
+                } else {
+                    format!(
+                        "{} Not in HarfangLab's documentation: its stock rules use it.",
+                        category.summary
+                    )
+                };
+                LogsourceEntry {
+                    product: Some(category.product.clone()),
+                    category: Some(category.name.clone()),
+                    service: None,
+                    summary,
+                    event_ids: Vec::new(),
+                    channels: Vec::new(),
+                    note: String::new(),
+                    fields,
+                }
             })
             .collect();
         Catalog {
@@ -824,6 +884,9 @@ mod tests {
         products: Vec<Product>,
         categories: Vec<Category>,
         fields: Vec<CategoryField>,
+        field_sets: Vec<DialectFieldSet>,
+        #[serde(default)]
+        set_fields: Vec<SetField>,
         modifiers: Vec<DialectModifier>,
     }
 
@@ -846,10 +909,12 @@ mod tests {
         assert_eq!(fields, whole.fields);
 
         let whole: HarfangLabFile = toml::from_str(harfanglab_toml()).unwrap();
-        let (products, categories, fields, modifiers) = harfanglab_model();
+        let (products, categories, fields, field_sets, set_fields, modifiers) = harfanglab_model();
         assert_eq!(products, whole.products);
         assert_eq!(categories, whole.categories);
         assert_eq!(fields, whole.fields);
+        assert_eq!(field_sets, whole.field_sets);
+        assert_eq!(set_fields, whole.set_fields);
         assert_eq!(modifiers, whole.modifiers);
     }
 
@@ -1077,17 +1142,21 @@ mod tests {
         assert_eq!(c.kind(), CatalogKind::HarfangLab);
         let names: Vec<&str> = c.products().iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["windows", "linux", "macos"]);
-        assert_eq!(c.categories(Some("windows")).len(), 37);
-        assert_eq!(c.categories(Some("linux")).len(), 12);
+        // coretide's 37, 12 and 6, with HarfangLab 6.3's 8 documented categories and one its
+        // stock rules use (#4197, #4200).
+        assert_eq!(c.categories(Some("windows")).len(), 45);
+        assert_eq!(c.categories(Some("linux")).len(), 13);
         assert_eq!(c.categories(Some("macos")).len(), 6);
-        assert_eq!(c.entries.len(), 55);
+        assert_eq!(c.entries.len(), 64);
         let total: usize = c
             .entries
             .iter()
             .map(|e| e.fields.as_ref().map_or(0, FieldSet::len))
             .sum();
-        assert_eq!(total, 740);
-        assert!(c.entries.iter().all(|e| e.fields.is_some()));
+        // coretide's 740 and the 5 of #4199.
+        assert_eq!(total, 745);
+        // The 9 added categories list no field yet, so they stay open.
+        assert_eq!(c.entries.iter().filter(|e| e.fields.is_none()).count(), 9);
         assert!(c.services(Some("windows")).is_empty());
         assert_eq!(c.accepted_modifiers().count(), 21);
     }
@@ -1108,8 +1177,11 @@ mod tests {
         let fields = c
             .fields(Some("windows"), Some("process_creation"), None)
             .unwrap();
-        assert_eq!(fields.len(), 38);
+        assert_eq!(fields.len(), 41);
         assert!(fields.contains("Ancestors"));
+        for added in ["Protection", "ServiceName", "SignatureDetails"] {
+            assert!(fields.get(added).is_some(), "{added}");
+        }
         assert!(
             !c.fields(Some("windows"), Some("process_creation"), None)
                 .unwrap()
@@ -1124,6 +1196,190 @@ mod tests {
                 .is_some()
         );
         assert!(c.product_summary("macos").is_some());
+    }
+
+    /// HarfangLab 6.3's categories and fields are in the catalogue; a category it does not
+    /// document says so, and one with no field list judges no field (#4197, #4199, #4200).
+    #[test]
+    fn harfanglab_has_its_6_3_categories_and_fields() {
+        let c = Catalog::cached(CatalogKind::HarfangLab);
+        for category in [
+            "file_written_executable",
+            "file_written_pdf",
+            "ldap_request",
+            "msi_installation",
+            "primary_token_change",
+            "volume_shadow_copy",
+            "wmi_event",
+            "filesystem_event",
+        ] {
+            assert!(c.has_category(Some("windows"), category), "{category}");
+            assert!(c.fields(Some("windows"), Some(category), None).is_none());
+        }
+        assert!(c.has_category(Some("linux"), "driver_load"));
+        assert!(!c.has_category(Some("macos"), "driver_load"));
+        assert_eq!(
+            c.category_summary(Some("windows"), "filesystem_event"),
+            Some(
+                "A file system operation. Not in HarfangLab's documentation: its stock rules use it."
+            )
+        );
+        assert_eq!(
+            c.category_summary(Some("linux"), "filesystem_event"),
+            Some("A file system operation.")
+        );
+        assert_eq!(
+            c.category_summary(Some("windows"), "wmi_event"),
+            Some("A WMI event.")
+        );
+        let linux = c
+            .fields(Some("linux"), Some("process_creation"), None)
+            .unwrap();
+        for added in ["Stdin", "Stdout"] {
+            let field = linux.get(added).unwrap();
+            assert_eq!(
+                field.summary.as_deref(),
+                Some("Documented by HarfangLab 6.3; its description is not transcribed yet.")
+            );
+        }
+        let windows = c
+            .fields(Some("windows"), Some("process_creation"), None)
+            .unwrap();
+        assert!(windows.get("Stdin").is_none());
+    }
+
+    /// The process, parent, grandparent, session and agent families are fields of every
+    /// category that lists its fields, by prefix while their members are not listed (#4198).
+    #[test]
+    fn harfanglab_field_families_are_shared_by_prefix() {
+        let c = Catalog::cached(CatalogKind::HarfangLab);
+        let families = [
+            "ProcessImage",
+            "ProcessParentCommandLine",
+            "ProcessGrandparentImage",
+            "SessionLogonType",
+            "AgentVersion",
+        ];
+        let mut listing = 0;
+        for entry in &c.entries {
+            let Some(fields) = entry.fields.as_ref() else {
+                continue;
+            };
+            listing += 1;
+            assert_eq!(
+                fields.prefixes(),
+                [
+                    "Process",
+                    "ProcessParent",
+                    "ProcessGrandparent",
+                    "Session",
+                    "Agent"
+                ]
+            );
+            for name in families {
+                assert!(fields.contains(name), "{name} on {:?}", entry.category);
+                // A family member is accepted, not listed: no summary, no completion.
+                assert!(fields.get(name).is_none(), "{name}");
+            }
+            // A prefix is case-sensitive and must start the name.
+            for name in ["processImage", "agentVersion", "ParentProcessImage", "Agen"] {
+                assert!(!fields.contains(name), "{name} on {:?}", entry.category);
+            }
+        }
+        assert_eq!(listing, 55);
+        let ptrace = c
+            .fields(Some("linux"), Some("process_ptrace"), None)
+            .unwrap();
+        assert_eq!(ptrace.len(), 9);
+        assert!(ptrace.iter().all(|f| !f.name.starts_with("Agent")));
+        // The standard taxonomy has no families.
+        let standard = Catalog::cached(CatalogKind::Taxonomy)
+            .fields(Some("windows"), Some("process_creation"), None)
+            .unwrap();
+        assert!(standard.prefixes().is_empty());
+        assert!(!standard.contains("AgentVersion"));
+    }
+
+    /// Every family a category names, and every member's family, is one of `[[field_sets]]`;
+    /// family names are unique and no prefix is empty, which would accept every field.
+    #[test]
+    fn harfanglab_field_families_are_well_formed() {
+        let (_, categories, _, field_sets, set_fields, _) = harfanglab_model();
+        let names: BTreeSet<&str> = field_sets.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names.len(), field_sets.len(), "a family is named twice");
+        for category in &categories {
+            for set in &category.field_sets {
+                assert!(names.contains(set.as_str()), "{}: {set}", category.name);
+            }
+        }
+        for member in &set_fields {
+            assert!(names.contains(member.set.as_str()), "{}", member.name);
+        }
+        for family in &field_sets {
+            assert!(!family.prefixes.is_empty() || set_fields.iter().any(|m| m.set == family.name));
+            assert!(
+                family.prefixes.iter().all(|p| !p.is_empty()),
+                "{}",
+                family.name
+            );
+        }
+    }
+
+    fn field(name: &str, summary: &str) -> Field {
+        Field {
+            name: name.to_owned(),
+            summary: Some(summary.to_owned()),
+        }
+    }
+
+    /// A listed member becomes a field with its summary, one the category already has is not added
+    /// twice, members leave the prefixes as they are, an empty prefix and an unnamed family add
+    /// nothing.
+    #[test]
+    fn a_familys_members_join_the_categorys_fields() {
+        let family = |name: &str, prefixes: &[&str]| DialectFieldSet {
+            name: name.to_owned(),
+            summary: String::new(),
+            prefixes: prefixes.iter().map(|p| (*p).to_owned()).collect(),
+        };
+        let member = |set: &str, name: &str, summary: &str| SetField {
+            set: set.to_owned(),
+            name: name.to_owned(),
+            summary: summary.to_owned(),
+        };
+        let sets = [
+            family("agent", &["Agent"]),
+            family("odd", &[""]),
+            family("other", &["Other"]),
+        ];
+        let members = [
+            member("agent", "AgentVersion", "the version"),
+            member("agent", "Image", "not this one"),
+            member("other", "OtherName", "unnamed family"),
+        ];
+        let fields = with_families(
+            vec![field("Image", "own")],
+            &["agent".to_owned(), "odd".to_owned()],
+            &sets,
+            &members,
+        );
+        let listed: Vec<(&str, Option<&str>)> = fields
+            .iter()
+            .map(|f| (f.name.as_str(), f.summary.as_deref()))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("Image", Some("own")),
+                ("AgentVersion", Some("the version"))
+            ]
+        );
+        assert_eq!(fields.prefixes(), ["Agent"]);
+        assert!(fields.contains("AgentHostname") && !fields.contains("OtherName"));
+        assert!(!fields.contains("Anything"));
+        let none = with_families(vec![field("Image", "own")], &[], &sets, &members);
+        assert_eq!(none.len(), 1);
+        assert!(none.prefixes().is_empty());
     }
 
     #[test]

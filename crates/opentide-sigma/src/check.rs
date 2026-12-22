@@ -111,6 +111,7 @@ pub(crate) fn walk(
     let mut w = Walker {
         broken: checks.map_or(&[], |(_, broken)| broken),
         collect: checks.is_some(),
+        standard: matches!(checks, Some((Dialect::Standard, _))),
         ..Walker::default()
     };
     let mut ancestors: Ancestors<K> = Ancestors::default();
@@ -148,9 +149,14 @@ struct Walker<'b> {
     broken: &'b [bool],
     /// Whether the walk keeps what the checks read (it does not for the highlight alone).
     collect: bool,
+    /// Whether the checks are the standard dialect's.
+    standard: bool,
     /// The documents entered so far, and what the walk kept of the ones whose checks run.
     entered: usize,
     docs: Vec<Doc>,
+    /// How many findings the walk had when the document being walked was entered: an upper-case
+    /// keyword under `standard` drops the document's findings since.
+    doc_findings: usize,
     /// Whether the document being walked is one whose checks run.
     checked: bool,
     /// The depth of the field entry whose modifiers include `re`, while the walk is inside it:
@@ -177,6 +183,7 @@ impl Walker<'_> {
             self.entered += 1;
             self.checked = self.collect && !broken;
             if self.checked {
+                self.doc_findings = self.findings.len();
                 self.docs.push(Doc {
                     node: Some(node.clone()),
                     ..Doc::default()
@@ -244,6 +251,9 @@ impl Walker<'_> {
         above: &[K],
         highlight: &mut impl FnMut(ByteSpan, Capture),
     ) {
+        if self.standard && self.checked && matches!(token.kind(), K::AND_KW | K::OR_KW) {
+            self.upper_keyword(token);
+        }
         let Some(capture) = capture(token, above) else {
             return;
         };
@@ -266,6 +276,31 @@ impl Walker<'_> {
         } else {
             highlight(model::span(range), capture);
         }
+    }
+
+    /// The parser reads `AND` and `OR` between two operands as keywords, for HarfangLab's tenant
+    /// (it never reads the dialect, ADR 0015); pySigma's are lower case, and standard Sigma
+    /// refuses the upper-case ones. The first one breaks the document, as a syntax error does:
+    /// one `sigma_parse_error` and no other check of it.
+    fn upper_keyword(&mut self, token: &SyntaxToken) {
+        // The lower-case keyword, every rule's, is read without an allocation (ADR 0014).
+        let word = model::word(token.text());
+        if !word.bytes().any(|b| b.is_ascii_uppercase()) {
+            return;
+        }
+        let lower = word.to_ascii_lowercase();
+        self.checked = false;
+        self.docs.pop();
+        self.findings.truncate(self.doc_findings);
+        self.findings.push(Finding {
+            code: codes::SIGMA_PARSE_ERROR,
+            severity: Severity::Error,
+            message: format!(
+                "`{word}` is not a keyword in standard Sigma: pySigma's keywords are lower case, write `{lower}`"
+            ),
+            span: model::span(token.text_range()),
+            suggestion: None,
+        });
     }
 }
 

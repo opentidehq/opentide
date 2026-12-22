@@ -103,7 +103,7 @@ pub(crate) fn read_word(source: &str, i: usize, end: usize) -> Option<(usize, us
 /// text.
 #[verus_spec(r => ensures r == stop_at(bytes@, end as int))]
 fn within(bytes: &[u8], end: usize) -> usize {
-    if end < bytes.len() { end } else { bytes.len() }
+    core::cmp::min(end, bytes.len())
 }
 
 /// The end of the hidden text (a comment, a quoted string, a macro) that
@@ -147,7 +147,10 @@ pub(crate) fn skip_hidden(source: &str, i: usize, end: usize) -> Option<usize> {
 pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> Option<usize> {
     let bytes = source.as_bytes();
     let stop = within(bytes, end);
-    if i < stop && stop - i >= 3 && bytes[i] == b'`' && bytes[i + 1] == b'`' && bytes[i + 2] == b'`'
+    if stop.saturating_sub(i) >= 3
+        && bytes[i] == b'`'
+        && bytes[i + 1] == b'`'
+        && bytes[i + 2] == b'`'
     {
         let mut j = i + 3;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -316,7 +319,7 @@ pub(crate) fn macro_end(bytes: &[u8], start: usize, end: usize) -> Option<usize>
     while j < stop && bytes[j] != b'`' {
         j += 1;
     }
-    if j >= stop || j <= open + 1 || bytes[j - 1] != b')' {
+    if j >= stop || bytes[j - 1] != b')' {
         return None;
     }
     Some(j + 1)
@@ -3229,6 +3232,20 @@ mod plan_tests {
         // The same bytes at another address.
         let copy = source.to_owned();
         assert!(scans(&copy, whole, HiddenRule::Scan).0 > 0);
+    }
+
+    /// A plan scans each pipeline's text into stages once, and each stage once for its
+    /// subsearches: a pipeline of `n` stages costs `n + 1` scans, its subsearches theirs.
+    #[test]
+    fn a_plan_scans_each_pipeline_and_each_stage_once() {
+        let scans = |source: &str| {
+            let before = top_levels();
+            let _ = Plan::new(source, (0, source.len()), HiddenRule::Scan);
+            top_levels() - before
+        };
+        assert_eq!(scans("search a"), 2);
+        assert_eq!(scans("search a | stats count"), 3);
+        assert_eq!(scans("search a [search b | head 1] | stats count"), 6);
     }
 
     /// An analysis scans its pipelines once, for every walk that reads them

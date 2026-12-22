@@ -870,7 +870,8 @@ fn condition(p: &mut P<'_>, m: Marker) {
 }
 
 /// Whether the token `n` ahead is the NAME `word`, exactly: the condition's keywords are lower
-/// case and `AND` is an identifier, as pySigma's `Keyword`s are.
+/// case, as pySigma's `Keyword`s are, so `AND` here is an identifier (an operand). The one place
+/// the upper-case `AND` and `OR` are read as keywords is an operator position, [`is_operator`].
 fn is_word(p: &P<'_>, n: usize, word: &str) -> bool {
     p.k(n) == K::NAME
         && {
@@ -884,31 +885,41 @@ fn is_word(p: &P<'_>, n: usize, word: &str) -> bool {
         }
 }
 
+/// Whether the token at the operator position is `word`, or its upper-case form `upper`:
+/// HarfangLab's tenant reads `AND` and `OR` as `and` and `or` between two operands (6.3.25), and
+/// the standard dialect's checks refuse them (the parser never reads the dialect, ADR 0015). Only
+/// there: after an operand, a standard rule never had a name, so no valid tree changes.
+fn is_operator(p: &P<'_>, word: &str, upper: &str) -> bool {
+    is_word(p, 0, word) || is_word(p, 0, upper)
+}
+
 fn or_expr(p: &mut P<'_>) -> Option<CompletedMarker> {
-    chain(p, "or", K::OR_KW, K::OR_EXPR, and_expr)
+    chain(p, ("or", "OR"), K::OR_KW, K::OR_EXPR, and_expr)
 }
 
 fn and_expr(p: &mut P<'_>) -> Option<CompletedMarker> {
-    chain(p, "and", K::AND_KW, K::AND_EXPR, not_expr)
+    chain(p, ("and", "AND"), K::AND_KW, K::AND_EXPR, not_expr)
 }
 
 /// `operand (word operand)*` as one flat node.
 fn chain(
     p: &mut P<'_>,
-    word: &str,
+    (word, upper): (&str, &str),
     keyword: K,
     node_kind: K,
     operand: fn(&mut P<'_>) -> Option<CompletedMarker>,
 ) -> Option<CompletedMarker> {
     let first = operand(p)?;
-    if !is_word(p, 0, word) {
+    if !is_operator(p, word, upper) {
         return Some(first);
     }
     let m = first.precede(&mut p.p);
-    while is_word(p, 0, word) {
+    while is_operator(p, word, upper) {
+        // The error names the operator as written: `AND` under HarfangLab.
+        let written = if is_word(p, 0, word) { word } else { upper };
         p.bump_as(keyword);
         if operand(p).is_none() {
-            missing_operand(p, word);
+            missing_operand(p, written);
             break;
         }
     }
