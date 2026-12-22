@@ -3119,6 +3119,7 @@ fn audit_error(failure: Failure) -> crate::connector::AuditError {
     match failure {
         Failure::NoAnswer(error) => AuditError::of(&error),
         Failure::Tenant(error) if error.code == UNAUTHORIZED => AuditError {
+            code: None,
             class: AuditFailure::Authentication,
             status: error.http_status(),
         },
@@ -3233,6 +3234,7 @@ pub fn audit_held(
     use crate::connector::{Audit, AuditState, Expect};
     if held.is_none() && request.expect == Expect::Present && request.disabled {
         return Audit {
+            found: None,
             state: AuditState::InSync,
             differences: Vec::new(),
             held: None,

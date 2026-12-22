@@ -1353,6 +1353,7 @@ pub fn audit_held(
     use crate::connector::{Audit, AuditState, Expect};
     if held.is_none() && request.expect == Expect::Present && request.disabled {
         return Audit {
+            found: None,
             state: AuditState::InSync,
             differences: Vec::new(),
             held: None,

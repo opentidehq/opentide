@@ -63,6 +63,7 @@ impl Auditor for Plugin {
             .push((cx.tenant.label.tenant.clone(), request.rule_id.clone()));
         let audit = if self.drifted {
             Audit {
+                found: None,
                 state: AuditState::Drifted,
                 held: None,
                 differences: vec![Difference {
@@ -74,6 +75,7 @@ impl Auditor for Plugin {
             }
         } else {
             Audit {
+                found: None,
                 state: AuditState::InSync,
                 held: None,
                 differences: Vec::new(),

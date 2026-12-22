@@ -2824,6 +2824,7 @@ mod tests {
             serde_json::from_str(r#"[{"body": {"search": "x"}}]"#).unwrap_or(Json::Null),
         ] {
             let request = AuditRequest {
+                uuid: None,
                 rule_id: "id".into(),
                 expect: Expect::Present,
                 disabled: false,

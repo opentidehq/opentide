@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy.retire-staging/json/none/default
+---
+args: opentide --json deploy retire-staging
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "command": "deploy retire-staging",
+  "duration_ms": 0,
+  "error": "The default-branch tip cannot be read: no git checkout was found from <WS>",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "staging_tip_unread",
+    "crash_log": null,
+    "message": "The default-branch tip cannot be read: no git checkout was found from <WS>",
+    "suggestion": null
+  },
+  "message": "The default-branch tip cannot be read: no git checkout was found from <WS>",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {}
+}
+
+━━━ stderr · empty
