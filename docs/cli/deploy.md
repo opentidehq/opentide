@@ -602,6 +602,8 @@ A pull or merge request run writes the ids it creates to `.opentide/inflight/dep
 
 A binding of a tenant that does not accept `RELEASE` stays in the record. A record left holding nothing is deleted.
 
+On the six platforms that keep no id, a merged change's address is dropped from the record only when the workspace the push deploys derives the same address on that tenant: production owns the copy now. Otherwise (the rule was renamed, or no longer reaches that tenant) the address moves under `duplicates` (`inflight_duplicate`, a warning), and the staging cleanup deletes the pull request's copy.
+
 **Whether a change merged.** Without `--change-states`, opentide asks no forge: a change counts as merged when the default branch holds the rule at the `metadata.version` the change deployed (the version fallback), and such a change never displaces the shard's binding. With `--change-states FILE`, the file says, and only a change it says is `merged` displaces:
 
 ```json

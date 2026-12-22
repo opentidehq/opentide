@@ -110,13 +110,9 @@ impl Sender<'_, '_> {
     }
 
     /// The address *rule* has on the tenant of *table*, as the deploy sends
-    /// it: its modifiers for the tenant applied.
+    /// it ([`address_of`]).
     fn address_of(&self, platform: &str, rule: &Rule, table: &TenantTable) -> Option<String> {
-        let key = PlatformKey::new(platform);
-        let modifiers = opentide_compile::modifiers::of_platform(self.compile.config, &key);
-        let sent = opentide_compile::modifiers::rule_for_tenant(modifiers, &key, rule, &table.name)
-            .ok()?;
-        derived_address(platform, &sent, table)
+        address_of(self.compile, platform, rule, table)
     }
 
     /// Whether production deploys *address* to the tenant of *table*: some
@@ -150,49 +146,95 @@ impl Sender<'_, '_> {
         let (_, folder) = opentide_compile::dry_run::rules_folder(self.workspace);
         let env = |name: &str| self.cx.env.get(name).map(str::to_owned);
         let files = opentide_compile::git::target_tip_files(self.workspace.root(), &env, &folder)?;
-        let mut deployed = Deployed::new();
-        for (relative, text) in files {
-            let Some(tip) = tip_rule(&relative, &text) else {
+        Ok(production(
+            self.compile,
+            files
+                .iter()
+                .filter_map(|(relative, text)| tip_rule(relative, text)),
+        ))
+    }
+}
+
+/// The address *rule* has on the tenant of *table*, as the deploy sends
+/// it: its modifiers for the tenant applied.
+fn address_of(
+    compile: &opentide_compile::Context<'_>,
+    platform: &str,
+    rule: &Rule,
+    table: &TenantTable,
+) -> Option<String> {
+    let key = PlatformKey::new(platform);
+    let modifiers = opentide_compile::modifiers::of_platform(compile.config, &key);
+    let sent =
+        opentide_compile::modifiers::rule_for_tenant(modifiers, &key, rule, &table.name).ok()?;
+    derived_address(platform, &sent, table)
+}
+
+/// What production deploys from *rules*: for each derived platform and each
+/// of its tenants, the address of every rule a `RELEASE` run routes there
+/// (its block's status mapped to a strategy, its tenants as
+/// [`opentide_compile::plan::rule_tenants`] reaches them). The target
+/// branch's tip in a pull request run; the workspace being deployed in the
+/// fold of a push.
+pub(super) fn production(
+    compile: &opentide_compile::Context<'_>,
+    rules: impl IntoIterator<Item = Rule>,
+) -> Deployed {
+    let mut deployed = Deployed::new();
+    for rule in rules {
+        for platform in DERIVED {
+            let Some(block) = rule.block(platform) else {
                 continue;
             };
-            for platform in DERIVED {
-                let Some(block) = tip.block(platform) else {
+            let status = opentide_compile::deploy::status(block).unwrap_or_default();
+            let Ok(strategy) = compile.statuses.strategy(&status) else {
+                continue;
+            };
+            let tables =
+                opentide_compile::plan::tenants(compile.config, &PlatformKey::new(platform));
+            let tenants: Vec<_> = tables
+                .iter()
+                .map(opentide_compile::plan::Tenant::from_config)
+                .collect();
+            let reached = opentide_compile::plan::rule_tenants(
+                &tenants,
+                block,
+                strategy,
+                &[StatusStrategy::Release],
+                false,
+            );
+            for tenant in reached {
+                let Some(table) = tables.iter().find(|table| table.name == tenant.name) else {
                     continue;
                 };
-                let status = opentide_compile::deploy::status(block).unwrap_or_default();
-                let Ok(strategy) = self.compile.statuses.strategy(&status) else {
-                    continue;
-                };
-                let tables = opentide_compile::plan::tenants(
-                    self.compile.config,
-                    &PlatformKey::new(platform),
-                );
-                let tenants: Vec<_> = tables
-                    .iter()
-                    .map(opentide_compile::plan::Tenant::from_config)
-                    .collect();
-                let reached = opentide_compile::plan::rule_tenants(
-                    &tenants,
-                    block,
-                    strategy,
-                    &[StatusStrategy::Release],
-                    false,
-                );
-                for tenant in reached {
-                    let Some(table) = tables.iter().find(|table| table.name == tenant.name) else {
-                        continue;
-                    };
-                    if let Some(address) = self.address_of(platform, &tip, table) {
-                        deployed
-                            .entry((platform.to_owned(), table.name.clone()))
-                            .or_default()
-                            .insert(address);
-                    }
+                if let Some(address) = address_of(compile, platform, &rule, table) {
+                    deployed
+                        .entry((platform.to_owned(), table.name.clone()))
+                        .or_default()
+                        .insert(address);
                 }
             }
         }
-        Ok(deployed)
     }
+    deployed
+}
+
+/// [`production`] from the rules of *workspace*: what a push's `RELEASE`
+/// run deploys, for the fold.
+pub(super) fn workspace_production(
+    compile: &opentide_compile::Context<'_>,
+    workspace: &opentide_workspace::Workspace,
+) -> Deployed {
+    production(
+        compile,
+        workspace.index().rules().filter_map(|object| {
+            let root = object.root()?;
+            Some(Rule::new(
+                root,
+                Some(object.path.to_string_lossy().into_owned()),
+            ))
+        }),
+    )
 }
 
 /// The rule *text* holds, the file *relative* at the tip: `None` for a file

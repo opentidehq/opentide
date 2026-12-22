@@ -782,7 +782,22 @@ fn deploy(
     // A RELEASE run on a push folds every inflight id record into the shards
     // before it plans (deployment-state 1.23, "On merge (fold)").
     let folds = if fold::folds(cx.env, &runs) {
-        fold::fold_records(workspace, &owned.config, &|change| states.ask(change))
+        // What the workspace a push deploys derives, read once, when a
+        // derived binding first asks (deployment-state 1.25).
+        let compile_cx = owned.context(workspace.index());
+        let production = std::cell::OnceCell::new();
+        let production_derives = |platform: &str, tenant: &str, address: &str| {
+            production
+                .get_or_init(|| derived::workspace_production(&compile_cx, workspace))
+                .get(&(platform.to_owned(), tenant.to_owned()))
+                .is_some_and(|addresses| addresses.contains(address))
+        };
+        fold::fold_records(
+            workspace,
+            &owned.config,
+            &|change| states.ask(change),
+            &production_derives,
+        )
     } else {
         fold::Folds::default()
     };

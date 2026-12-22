@@ -13090,3 +13090,50 @@ fn production_s_address_is_found_whatever_file_holds_it() {
         "{record}{text}"
     );
 }
+
+/// deployment-state 1.25, the fold of a derived address: a RELEASE push
+/// folds a merged pull request's Splunk binding by dropping it only when the
+/// workspace it deploys derives the same saved-search name on the tenant
+/// (production owns the copy); a rule renamed since moves the old name to
+/// `duplicates`, for the staging cleanup.
+#[test]
+fn a_push_drops_a_derived_address_only_when_production_derives_it() {
+    let uuid = "00000000-0000-4000-8099-000000000403";
+    for (name, left) in [
+        ("Staged search", None),
+        ("Renamed search", Some("Staged search")),
+    ] {
+        let ws = workspace(
+            "splunk",
+            "lab",
+            "url = \"splunk.invalid\"\ntoken = \"token\"\n",
+            &[("a.yaml", staged(uuid, name, "PRODUCTION"))],
+        );
+        write_record(ws.path(), uuid, "splunk", "lab", "\"Staged search\"");
+        let (registry, _) = scripted("splunk", Vec::new());
+        let args = Args {
+            strategies: vec!["RELEASE".into()],
+            all: true,
+            platform: Some("splunk".into()),
+            ..Args::default()
+        };
+        let push = Env::from_pairs([
+            ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+            ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+        ]);
+        let (sent, text) = deploy_with(ws.path(), &args, &push, &registry, 0);
+        assert_eq!(sent.result.exit, ExitCode::Success, "{name}: {text}");
+        let record = record_of(ws.path(), uuid);
+        match left {
+            None => assert_eq!(record, "", "{name}: {text}"),
+            Some(old) => {
+                let record: serde_json::Value = serde_json::from_str(&record).unwrap();
+                assert_eq!(
+                    record["duplicates"]["splunk"]["lab"],
+                    serde_json::json!([old])
+                );
+                assert_eq!(record["platforms"], serde_json::json!({}), "{name}");
+            }
+        }
+    }
+}
