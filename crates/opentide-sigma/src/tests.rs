@@ -1149,40 +1149,119 @@ fn an_upper_case_keyword_builds_the_lower_case_tree() {
 /// The standard dialect refuses each upper-case keyword once, at its span; lower case is as it was.
 #[test]
 fn standard_refuses_upper_case_keywords_at_their_span() {
-    for (condition, words) in [
-        ("sel1 AND sel2 and sel3", &["AND"][..]),
-        ("sel1 OR sel2 or sel3", &["OR"]),
-        ("(sel1 AND sel2) OR sel3", &["AND", "OR"]),
-        ("sel1 and sel2 OR sel3", &["OR"]),
-        ("sel1 AND sel2 AND sel3", &["AND", "AND"]),
-        ("sel1 and sel2 or sel3", &[]),
+    // The first upper-case keyword of the document, alone: it breaks the document.
+    for (condition, word, lower, at) in [
+        ("sel1 AND sel2 and sel3", "AND", "and", 5),
+        ("sel1 OR sel2 or sel3", "OR", "or", 5),
+        ("(sel1 AND sel2) OR sel3", "AND", "and", 6),
+        ("sel1 and sel2 OR sel3", "OR", "or", 14),
+        ("sel1 AND sel2 AND sel3", "AND", "and", 5),
+        ("sel1 OR sel2 AND sel3", "OR", "or", 5),
+        ("sel1 AND sel2 OR sel1", "AND", "and", 5),
     ] {
         let source = upper_rule(condition);
         let found = crate::analyze(&source, Dialect::Standard).diagnostics;
-        assert_eq!(found.len(), words.len(), "{condition}: {found:?}");
-        let spans: Vec<_> = crate::findings(&source, Dialect::Standard)
-            .iter()
-            .map(|f| text_at(&source, f.span).to_owned())
-            .collect();
-        assert_eq!(spans, *words, "{condition}");
-        for (d, word) in found.iter().zip(words) {
-            assert_eq!(d.code, codes::SIGMA_PARSE_ERROR, "{condition}");
-            assert_eq!(d.severity, Severity::Error, "{condition}");
-            assert!(
-                d.message.contains(&format!("`{word}` is not a keyword")),
-                "{}",
-                d.message
-            );
-            assert!(d.message.contains("lower case"), "{}", d.message);
-        }
+        assert_eq!(found.len(), 1, "{condition}: {found:?}");
+        let d = &found[0];
+        assert_eq!(d.code, codes::SIGMA_PARSE_ERROR, "{condition}");
+        assert_eq!(d.severity, Severity::Error, "{condition}");
+        assert_eq!(
+            d.message,
+            format!(
+                "`{word}` is not a keyword in standard Sigma: pySigma's keywords are lower case, write `{lower}`"
+            ),
+            "{condition}"
+        );
+        let findings = crate::findings(&source, Dialect::Standard);
+        assert_eq!(findings.len(), 1, "{condition}: {findings:?}");
+        let start = source
+            .find("condition: ")
+            .map(|c| c + "condition: ".len() + at);
+        assert_eq!(Some(findings[0].span.start), start, "{condition}");
+        assert_eq!(text_at(&source, findings[0].span), word, "{condition}");
     }
-    // Each finding is at its own keyword.
-    let source = upper_rule("sel1 AND sel2 OR sel3");
-    let spans: Vec<_> = crate::findings(&source, Dialect::Standard)
-        .iter()
-        .map(|f| text_at(&source, f.span).to_owned())
-        .collect();
-    assert_eq!(spans, ["AND", "OR"]);
+    let source = upper_rule("sel1 and sel2 or sel3");
+    assert!(
+        crate::analyze(&source, Dialect::Standard)
+            .diagnostics
+            .is_empty()
+    );
+}
+
+/// Under `standard` an upper-case keyword breaks its document as a syntax error does: no other
+/// check of it runs (an unknown or unused identifier, a repeated key before the keyword), and
+/// the next document is still checked.
+#[test]
+fn an_upper_case_keyword_breaks_its_document_alone() {
+    let broken = "title: t\ntitle: u\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  sel1:\n    Image: b\n  sel2:\n    CommandLine: d\n  condition: sel1 AND missing\n";
+    let found = crate::analyze(broken, Dialect::Standard).diagnostics;
+    let codes_found: Vec<_> = found.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(codes_found, [codes::SIGMA_PARSE_ERROR], "{found:?}");
+    // HarfangLab reads the keyword, and the document's other checks run.
+    let harfanglab = crate::analyze(broken, Dialect::HarfangLab).diagnostics;
+    let harfanglab: Vec<_> = harfanglab.iter().map(|d| d.code.as_str()).collect();
+    assert!(
+        harfanglab.contains(&codes::SIGMA_UNKNOWN_IDENTIFIER),
+        "{harfanglab:?}"
+    );
+    assert!(
+        !harfanglab.contains(&codes::SIGMA_PARSE_ERROR),
+        "{harfanglab:?}"
+    );
+    // The next document is checked: its unknown identifier is reported.
+    let two = format!("{broken}---\n{}", broken.replace(" AND ", " and "));
+    let found = crate::analyze(&two, Dialect::Standard).diagnostics;
+    let found: Vec<_> = found.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(found.first(), Some(&codes::SIGMA_PARSE_ERROR), "{found:?}");
+    assert_eq!(
+        found
+            .iter()
+            .filter(|c| **c == codes::SIGMA_PARSE_ERROR)
+            .count(),
+        1,
+        "{found:?}"
+    );
+    assert!(
+        found.contains(&codes::SIGMA_UNKNOWN_IDENTIFIER),
+        "{found:?}"
+    );
+    assert!(found.contains(&codes::SIGMA_DUPLICATE_KEY), "{found:?}");
+    // The document before it keeps its findings, the walk's own (a repeated key) among them.
+    let checked = broken.replace(" AND ", " and ");
+    for source in [
+        format!("{checked}---\n{broken}"),
+        format!("{checked}---\n{checked}---\n{broken}"),
+    ] {
+        let documents = source.matches("---").count();
+        let found = crate::analyze(&source, Dialect::Standard).diagnostics;
+        let count = |code: &str| found.iter().filter(|d| d.code == code).count();
+        assert_eq!(count(codes::SIGMA_PARSE_ERROR), 1, "{found:?}");
+        assert_eq!(count(codes::SIGMA_DUPLICATE_KEY), documents, "{found:?}");
+        assert_eq!(
+            count(codes::SIGMA_UNKNOWN_IDENTIFIER),
+            documents,
+            "{found:?}"
+        );
+    }
+}
+
+/// A missing operand names the operator as written.
+#[test]
+fn a_missing_operand_names_the_operator_as_written() {
+    for (condition, word) in [
+        ("sel1 AND", "AND"),
+        ("sel1 and", "and"),
+        ("sel1 OR", "OR"),
+        ("sel1 or", "or"),
+    ] {
+        let (_, parse) = crate::parser::parse(&upper_rule(condition));
+        let messages: Vec<_> = parse.errors.iter().map(|e| e.message.as_str()).collect();
+        let expected = format!("expected a condition after `{word}`");
+        assert!(
+            messages.contains(&expected.as_str()),
+            "{condition}: {messages:?}"
+        );
+    }
 }
 
 /// A quoted condition's escaped upper-case word is the same keyword.

@@ -898,9 +898,11 @@ fn chain(
     }
     let m = first.precede(&mut p.p);
     while is_operator(p, word, upper) {
+        // The error names the operator as written: `AND` under HarfangLab.
+        let written = if is_word(p, 0, word) { word } else { upper };
         p.bump_as(keyword);
         if operand(p).is_none() {
-            missing_operand(p, word);
+            missing_operand(p, written);
             break;
         }
     }
