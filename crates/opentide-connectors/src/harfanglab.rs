@@ -24,6 +24,7 @@
 //! the dry run's body to the kind and the compiled rule `unchanged` takes.
 
 pub mod compare;
+pub mod leftover_yara;
 pub mod yara;
 
 use compare::Compared;
@@ -1292,6 +1293,10 @@ impl Deployer for HarfangLab {
     /// ([`Client::leftover_sigma_rule`]): a change of kind leaves the Sigma rule live, so the
     /// tenant's own is the warning [`RULE_LEFTOVER`] and another source's an event of that
     /// name. It never fails the rule and never deletes (harfanglab-1.0 1.20, #4224).
+    ///
+    /// After a Sigma write that is not a delete, the run's complete YARA listing, when there is
+    /// one, names the files that carry the rule's marker ([`leftover_yara::report`]). It never
+    /// lists, never fails the rule and never deletes (harfanglab-1.0 1.23, #4369).
     fn deploy<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -1317,10 +1322,14 @@ impl Deployer for HarfangLab {
             // A delete of a rule the tenant does not hold deleted nothing:
             // the sender skips it ([`RULE_GONE`]), it is not a delete.
             let mut gone = false;
+            let mut warnings = Vec::new();
+            let mut left = Vec::new();
             if request.operation == Operation::Delete {
                 gone = !client.delete_rule(kind, &request.rule_id).await?;
             } else {
                 client.put_sigma_rule(&request.rule_id, &rule).await?;
+                // A YARA file of this uuid in the run's listing (harfanglab-1.0 1.23, #4369).
+                (warnings, left) = leftover_yara::report(cx, request);
             }
             let mut events = Vec::new();
             if gone {
@@ -1328,7 +1337,7 @@ impl Deployer for HarfangLab {
                     crate::connector::RULE_GONE,
                 ));
             }
-            let warnings = Vec::new();
+            events.extend(left);
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,

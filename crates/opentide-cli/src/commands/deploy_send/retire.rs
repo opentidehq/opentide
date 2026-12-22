@@ -329,7 +329,7 @@ fn a_404_is_gone(platform: &str) -> bool {
 /// Whether *tenant*, one of *tables*, accepts `RELEASE`: it names the
 /// strategy, or names none (a tenant the configuration lacks is read as
 /// [`tenant_batch`] reads it, as one that names none).
-pub(super) fn accepts_release(tables: &[opentide_compile::config::Tenant], tenant: &str) -> bool {
+pub(crate) fn accepts_release(tables: &[opentide_compile::config::Tenant], tenant: &str) -> bool {
     tables
         .iter()
         .find(|table| table.name == tenant)

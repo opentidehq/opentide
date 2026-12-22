@@ -1571,6 +1571,30 @@ pub struct DeployReplayStateArgs {
 #[derive(Debug, Args)]
 pub struct DeployMigrateStateArgs {}
 
+/// `opentide deploy retire-staging`.
+#[derive(Debug, Args)]
+pub struct DeployRetireStagingArgs {
+    #[arg(
+        long = "closed-unmerged",
+        help = "Number of a pull or merge request that closed without merging (repeatable)",
+        value_name = "NUMBER"
+    )]
+    pub closed_unmerged: Vec<u64>,
+    #[arg(
+        long = "forge",
+        help = "Forge the --closed-unmerged numbers belong to: github, gitlab or azure (default: the CI's)",
+        value_name = "FORGE",
+        value_parser = ["github", "gitlab", "azure"]
+    )]
+    pub forge: Option<String>,
+    #[arg(
+        long = "change-states",
+        help = "JSON file of the forge's answers ({\"github\": {\"41\": \"merged|open|closed\"}}); only closed counts, as --closed-unmerged",
+        value_name = "FILE"
+    )]
+    pub change_states: Option<String>,
+}
+
 /// `opentide rules`.
 #[derive(Debug, Args)]
 pub struct RulesArgs {
@@ -2557,6 +2581,13 @@ pub enum DeployCommand {
         after_help = "Examples:\n  $ opentide deploy replay-state HEAD"
     )]
     ReplayState(DeployReplayStateArgs),
+    #[command(
+        name = "retire-staging",
+        about = "Delete closed pull requests' staging copies (CI staging cleanup)",
+        long_about = "Delete closed pull requests' staging copies (CI staging cleanup).\n\nReads every inflight id record under .opentide/inflight/deployment/: the\nchanges --closed-unmerged and --change-states name closed without merging\nleave every list, and a binding no open or merged change holds is deleted\non its staging tenant, as is every displaced and duplicates id, after the ownership check and, on a\ntenant that accepts RELEASE, the default-branch guard. Each record is\nwritten as the deletes leave it; a delete that fails keeps its entry for\nthe next run (staging_retire_failed, exit 1). Run it on a checkout of the\nfetched default-branch tip (staging_tip_unread otherwise). Writes no shard.",
+        after_help = "Examples:\n  $ opentide deploy retire-staging --closed-unmerged 41\n  $ opentide deploy retire-staging --change-states states.json\n  $ opentide --json deploy retire-staging --forge gitlab --closed-unmerged 7"
+    )]
+    RetireStaging(DeployRetireStagingArgs),
     #[command(
         name = "metadata",
         about = "Reserved for a future metadata deployment implementation.",

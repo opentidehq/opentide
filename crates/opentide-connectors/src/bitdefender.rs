@@ -1357,6 +1357,10 @@ impl Deployer for Bitdefender {
     ) -> BoxFuture<'a, Result<Retired, DeployError>> {
         self.retire_staged_with(cx, request, pacer())
     }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
 }
 
 impl Bitdefender {
