@@ -407,17 +407,19 @@ async fn a_changed_datadog_message_is_never_printed() {
     );
 }
 
-/// What the org's rule list answers (one page): the rules, by id.
+/// What the org's rule list answers (one page, the whole list): the rules,
+/// by id, and their number as the listing's total.
 async fn datadog_lists(stand: &Stand, status: u16, ids: &[&str]) {
     let data: Vec<_> = ids
         .iter()
         .map(|id| serde_json::json!({"id": id, "name": "n", "tags": []}))
         .collect();
+    let total = data.len();
     Mock::given(method("GET"))
         .and(path("/api/v2/security_monitoring/rules"))
-        .respond_with(
-            ResponseTemplate::new(status).set_body_json(serde_json::json!({"data": data})),
-        )
+        .respond_with(ResponseTemplate::new(status).set_body_json(
+            serde_json::json!({"data": data, "meta": {"page": {"total_count": total}}}),
+        ))
         .mount(&stand.server)
         .await;
 }

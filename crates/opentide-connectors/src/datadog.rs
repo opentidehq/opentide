@@ -64,7 +64,7 @@ use crate::connector::{
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
     QueryRequest, QueryRunner, Row, TenantContext, columns_of, flatten,
 };
-use crate::deploy::adopt::Target;
+use crate::deploy::adopt::{Listing, Sent, Target};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::{Clock, SystemClock};
@@ -174,6 +174,7 @@ pub const ADOPTION: crate::deploy::adopt::Codes = crate::deploy::adopt::Codes {
     product: "Datadog",
     adopted: RULE_ADOPTED,
     duplicated: RULE_DUPLICATED,
+    lookup_failed: RULE_LOOKUP_FAILED,
 };
 /// The rules of one tenant deployed at once (#3415): their requests go
 /// together, and each rule is reported in plan order.
@@ -1465,6 +1466,11 @@ pub struct RuleOutcome {
     pub warnings: Vec<Event>,
     /// The rule's failure.
     pub failure: Option<Event>,
+    /// The recorded rule an update was sent to is gone (a `404`, or
+    /// `isDeleted`), and nothing was written: the deployer looks it up by its
+    /// tag, then adopts a copy or creates it again
+    /// ([`crate::deploy::adopt::Sent::Gone`]).
+    pub gone: bool,
 }
 
 impl RuleOutcome {
@@ -1476,6 +1482,7 @@ impl RuleOutcome {
             calls: Vec::new(),
             warnings: Vec::new(),
             failure: None,
+            gone: false,
         }
     }
 }
@@ -1742,7 +1749,7 @@ fn missing(rule_id: &str) -> Event {
 }
 
 /// The recorded rule is gone: forget it under a DELETION or a DISABLEMENT,
-/// else create it again, unless deployment state cannot keep the new id. A
+/// else report it gone ([`RuleOutcome::gone`]) for the deployer to look up. A
 /// deletion deleted nothing: it is [`RULE_GONE`](crate::connector::RULE_GONE),
 /// which the sender skips (#3849). *answered*, the request a `404` answered
 /// (else the read said `isDeleted: true`): before a rule is forgotten, the
@@ -1767,81 +1774,20 @@ async fn gone(
         }
         return Ok(());
     }
-    let recreated = Event::new(
+    // Row 3b (RFC 0041): the rule has no binding any more. The deployer looks
+    // it up by its tag, then adopts a copy an earlier run made, or creates it
+    // again ([`crate::deploy::adopt::deploy`]).
+    outcome.gone = true;
+    Ok(())
+}
+
+/// [`RULE_RECREATED`]: the recorded rule *rule_id* is gone, and no other
+/// rule holds its tag, so it is created again.
+fn recreated(rule_id: &str) -> Event {
+    Event::new(
         RULE_RECREATED,
         format!("Datadog rule {rule_id} no longer exists on the tenant; creating it again"),
-    );
-    if let Some((code, message)) = &rule.recreate_refusal {
-        outcome.warnings.push(recreated);
-        outcome.failure = Some(Event::new(code, message.clone()));
-        return Ok(());
-    }
-    if let Some(tag) = uuid_tag(&rule.body) {
-        // Looked up by its tag before it is created again (RFC 0041): a copy
-        // an earlier run made under another id is adopted, not doubled.
-        outcome.calls.push("GET rules");
-        let key = format!("{}\n{}", session.tenant(), session.base());
-        let listed = match listings.after(&key, 0, || session.list_rules()).await {
-            Ok(listed) => listed,
-            Err(failure) => {
-                outcome.failure = Some(lookup_failed_tag(failure, &tag)?);
-                return Ok(());
-            }
-        };
-        let found: Vec<String> = marked_ids(&listed, &tag)
-            .into_iter()
-            .filter(|id| id != rule_id)
-            .collect();
-        match found.as_slice() {
-            [] => {}
-            [adopted] => {
-                outcome.warnings.push(
-                    Event::new(
-                        RULE_ADOPTED,
-                        format!(
-                            "Datadog rule {rule_id} no longer exists, and the org holds one rule \
-                             tagged {tag}: Datadog rule {adopted}, which is updated and whose id \
-                             is recorded"
-                        ),
-                    )
-                    .with("rule_id", adopted.clone()),
-                );
-                // The rule adopted is never created again in its turn: if it
-                // is gone too, the rule fails.
-                let again = RuleDeploy {
-                    action: Action::Update(adopted.clone()),
-                    recreate_refusal: Some((
-                        REQUEST_FAILED,
-                        format!(
-                            "Datadog rule {adopted}, adopted by its tag {tag} after rule \
-                             {rule_id} was gone, is gone too: deploy again"
-                        ),
-                    )),
-                    ..rule.clone()
-                };
-                Box::pin(run(session, &again, outcome, listings)).await?;
-                if !matches!(outcome.state, IdChange::Record(_) | IdChange::Forget) {
-                    outcome.state = IdChange::Record(adopted.clone());
-                }
-                return Ok(());
-            }
-            many => {
-                outcome.failure = Some(Event::new(
-                    RULE_DUPLICATED,
-                    format!(
-                        "Datadog rule {rule_id} no longer exists, and the org holds {} rules \
-                         tagged {tag}: {}. Nothing was written. Delete all but one in Datadog \
-                         and deploy again",
-                        many.len(),
-                        many.join(", ")
-                    ),
-                ));
-                return Ok(());
-            }
-        }
-    }
-    outcome.warnings.push(recreated);
-    create(session, rule, outcome, listings).await
+    )
 }
 
 /// Whether the org's custom rules, listed after *action* answered `404`
@@ -2008,11 +1954,7 @@ pub async fn rules_marked(
 /// rule's [`RULE_LOOKUP_FAILED`] for a refusal or a rate limit, else the
 /// failure itself (a refused key, no answer), which stops the tenant.
 fn lookup_failed(failure: Failure, uuid: &str) -> Result<Event, Failure> {
-    lookup_failed_tag(failure, &marker(uuid))
-}
-
-/// [`lookup_failed`], for the rule tagged *tag*.
-fn lookup_failed_tag(failure: Failure, tag: &str) -> Result<Event, Failure> {
+    let tag = marker(uuid);
     let detail = match failure {
         Failure::Api(error) => error.to_string(),
         Failure::RateLimited(message) => message,
@@ -2584,12 +2526,17 @@ impl Deployer for Datadog {
                 .recreate_refusal
                 .as_ref()
                 .filter(|refusal| !refusal.message.is_empty());
-            // A request that adopts names the rule by its uuid: it is looked
-            // up by its tag first (RFC 0041), in the run's listing.
-            let find = async {
-                match rules_marked(&session, &self.listings, &request.rule_id).await {
-                    Ok(ids) => Ok(ids),
-                    Err(failure) => match lookup_failed(failure, &request.rule_id) {
+            // The rule's uuid, its tag: an adopting request names the rule by
+            // it, any other carries it beside the recorded id (RFC 0041).
+            let uuid = if request.adopt {
+                request.rule_id.as_str()
+            } else {
+                request.uuid.as_deref().unwrap_or(&request.rule_id)
+            };
+            let find = || async {
+                match rules_marked(&session, &self.listings, uuid).await {
+                    Ok(ids) => Ok(Listing::Complete(ids)),
+                    Err(failure) => match lookup_failed(failure, uuid) {
                         Ok(event) => Err(DeployError::rule(located(DeployFailure::new(
                             event.code,
                             event.message,
@@ -2598,25 +2545,46 @@ impl Deployer for Datadog {
                     },
                 }
             };
-            let apply = |target: Target| async {
-                let (action, rule_id) = match target {
-                    Target::Create => (Action::Create, request.rule_id.clone()),
-                    Target::Existing(id) if request.operation == Operation::Delete => {
-                        (Action::Delete(id.clone()), id)
+            // A create after the recorded rule was found gone creates it again.
+            let was_gone = std::sync::atomic::AtomicBool::new(false);
+            let apply = |target: Target| {
+                let body = body.clone();
+                let was_gone = &was_gone;
+                let session = &session;
+                let tenant_failed = &tenant_failed;
+                async move {
+                    let (action, rule_id) = match target {
+                        Target::Create => (Action::Create, request.rule_id.clone()),
+                        Target::Existing(id) if request.operation == Operation::Delete => {
+                            (Action::Delete(id.clone()), id)
+                        }
+                        Target::Existing(id) => (Action::Update(id.clone()), id),
+                    };
+                    let creating = matches!(action, Action::Create);
+                    let rule = RuleDeploy {
+                        action,
+                        body,
+                        disable: request.operation == Operation::Disable,
+                        recreate_refusal: refusal
+                            .map(|refusal| (refusal.code, refusal.message.clone())),
+                    };
+                    let mut outcome = deploy_rule_with(session, &rule, &self.listings)
+                        .await
+                        .map_err(tenant_failed)?;
+                    if creating && was_gone.load(std::sync::atomic::Ordering::Relaxed) {
+                        outcome.warnings.insert(0, recreated(&request.rule_id));
                     }
-                    Target::Existing(id) => (Action::Update(id.clone()), id),
-                };
-                let rule = RuleDeploy {
-                    action,
-                    body,
-                    disable: request.operation == Operation::Disable,
-                    recreate_refusal: refusal
-                        .map(|refusal| (refusal.code, refusal.message.clone())),
-                };
-                let outcome = deploy_rule_with(&session, &rule, &self.listings)
-                    .await
-                    .map_err(tenant_failed)?;
-                reported(outcome, &rule_id, request.operation, refusal, tenant)
+                    let gone = std::mem::take(&mut outcome.gone);
+                    if gone {
+                        was_gone.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    let done = reported(outcome, &rule_id, request.operation, refusal, tenant)?;
+                    Ok(if gone {
+                        Sent::Gone(done)
+                    } else {
+                        Sent::Done(done)
+                    })
+                }
             };
             crate::deploy::adopt::deploy(&ADOPTION, request, find, apply).await
         })
@@ -2639,16 +2607,7 @@ fn reported(
             outcome
                 .warnings
                 .into_iter()
-                .map(|warning| {
-                    let logged = DeployWarning::new(warning.code, warning.message);
-                    // An adoption is logged at WARNING and never changes
-                    // the exit code.
-                    if warning.code == RULE_ADOPTED {
-                        logged.unraised()
-                    } else {
-                        logged
-                    }
-                })
+                .map(|warning| DeployWarning::new(warning.code, warning.message))
                 .collect(),
         )
         .with_events(
