@@ -1576,6 +1576,51 @@ fn a_run_lists_each_tenant_once_for_its_adoptions() {
 }
 
 #[test]
+fn rules_deployed_at_once_on_one_tenant_share_one_listing() {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    let run = Run::new();
+    run.hold(HELD_ID, "Staged", &[marker(UUID)]);
+    let platform = bitdefender::Bitdefender::default();
+    let first = adoption(Operation::Create);
+    let mut other = golden("rule-bitdefender-detection-1.0.create.api.json");
+    other["params"]["name"] = json!("Another rule");
+    other["params"]["tags"] = json!([marker(OTHER_UUID)]);
+    let other = DeployRequest::new(
+        OTHER_UUID,
+        Operation::Create,
+        serde_json::to_vec(&other).unwrap(),
+    )
+    .adopting();
+    let (tenant, http) = run.tenant("", Duration::from_secs(5));
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    // Both lookups start before either listing ends: the second waits on the
+    // first's listing rather than making its own.
+    let (first, second) = block_on(async {
+        tokio::join!(
+            platform.deploy_with(cx, &first, &run.pacer),
+            platform.deploy_with(cx, &other, &run.pacer)
+        )
+    })
+    .unwrap();
+    assert_eq!(first.unwrap().remote_id.as_deref(), Some(HELD_ID));
+    assert_eq!(second.unwrap().remote_id.as_deref(), Some(FIRST_ID));
+    let methods = run.methods();
+    assert_eq!(
+        methods
+            .iter()
+            .filter(|method| *method == "getCustomRulesList")
+            .count(),
+        1,
+        "{methods:?}"
+    );
+}
+
+#[test]
 fn a_create_refused_for_its_name_adopts_the_rule_that_carries_the_marker() {
     use opentide_connectors::connector::{DeployRequest, Operation};
     let name = "Office application spawns encoded PowerShell";
