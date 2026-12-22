@@ -66,7 +66,7 @@ struct Given {
 fn planned(record: &DeploymentRecord, shard: &Shard, given: &Given) -> Plan {
     let facts = Facts {
         closed: &|change| change.number == 7,
-        release_tenant: &|_, _| given.release,
+        release_tenant: &|_, _| Ok(given.release),
         tip_deploys: &|_, _| Ok(given.tip_deploys),
         tip_derives: &|_, _, _| Ok(given.tip_derives),
         owned_elsewhere: &|_, _, _| Ok(given.owned_elsewhere),
@@ -274,6 +274,161 @@ fn sysdig_binding(id: &str, replaces: Option<&str>) -> SysdigBinding {
     )
 }
 
+/// The rule a Sysdig binding replaces takes the `RELEASE`-tenant guard: an
+/// empty shard does not prove it a staging copy (production's write-back
+/// may be lost or racing, and its copy carries the same marker). The tip
+/// deploying the rule there leaves it; otherwise it is deleted first.
+#[test]
+fn the_rule_a_sysdig_binding_replaces_is_left_where_the_tip_deploys_it() {
+    let mut record = record();
+    record
+        .bind_sysdig(T, &sysdig_binding("99", Some("42")), change(7))
+        .expect("binds");
+    let production = Action::Leave(Left::Production);
+    for (release, tip_deploys, expected) in [
+        (
+            true,
+            true,
+            [
+                (Held::Replaced, "42", production),
+                (Held::Binding, "99", production),
+            ],
+        ),
+        (
+            true,
+            false,
+            [
+                (Held::Replaced, "42", Action::Delete),
+                (Held::Binding, "99", Action::Delete),
+            ],
+        ),
+        (
+            false,
+            true,
+            [
+                (Held::Replaced, "42", Action::Delete),
+                (Held::Binding, "99", Action::Delete),
+            ],
+        ),
+    ] {
+        let given = Given {
+            release,
+            tip_deploys,
+            ..Given::default()
+        };
+        let plan = planned(&record, &shard(), &given);
+        assert_eq!(actions(&plan), expected, "{release} {tip_deploys}");
+        assert_eq!(plan.retirements[1].replaces.as_deref(), Some("42"));
+    }
+}
+
+/// The rule a retirement names as replaced is a Sysdig binding the
+/// connector can read: the state's own reader takes it.
+#[test]
+fn the_replaced_rule_is_a_binding_the_state_reads() {
+    let mut record = record();
+    record
+        .bind_sysdig(T, &sysdig_binding("99", Some("42")), change(7))
+        .expect("binds");
+    let plan = planned(&record, &shard(), &Given::default());
+    let replaced = &plan.retirements[0];
+    assert_eq!(replaced.held, Held::Replaced);
+    let (id, _) = sysdig::read(&replaced.binding).expect("a Sysdig binding");
+    assert_eq!(id, "42");
+    for retirement in &plan.retirements {
+        sysdig::read(&retirement.binding).expect("a Sysdig binding");
+    }
+}
+
+/// A shard binding the fold displaced mid-rename ({50, replaces 30}): its
+/// replaced rule is retired first, without the marker check as the entry
+/// is, guarded the same way; a failure keeps the entry, which is retired
+/// again next run, and a success forgets both.
+#[test]
+fn a_displaced_sysdig_entry_mid_rename_retires_its_replaced_rule_first() {
+    let mut on_50 = shard();
+    on_50
+        .set_sysdig(T, &sysdig_binding("50", Some("30")))
+        .expect("sets");
+    let displaced = on_50.sysdig[T].clone();
+    let mut record = record();
+    record
+        .set_displaced(sysdig::PLATFORM, T, vec![displaced])
+        .expect("displaced");
+    let plan = planned(&record, &shard(), &Given::default());
+    assert_eq!(
+        actions(&plan),
+        [
+            (Held::Replaced, "30", Action::Delete),
+            (Held::Displaced, "50", Action::Delete)
+        ]
+    );
+    assert!(
+        plan.retirements
+            .iter()
+            .all(|retirement| !retirement.marker_required)
+    );
+    assert_eq!(plan.retirements[1].replaces.as_deref(), Some("30"));
+    for kept in [Outcome::Failed, Outcome::Unavailable] {
+        let settled = settle(&plan, &[kept, Outcome::Deleted]).expect("settles");
+        assert_eq!(settled, record, "{kept:?}");
+    }
+    let settled = settle(&plan, &[Outcome::Deleted, Outcome::Deleted]).expect("settles");
+    assert!(settled.is_empty());
+
+    // The tip deploys the rule on a `RELEASE` tenant: the replaced rule is
+    // left, and the displaced entry, which the guard does not cover, goes.
+    let given = Given {
+        release: true,
+        tip_deploys: true,
+        ..Given::default()
+    };
+    assert_eq!(
+        actions(&planned(&record, &shard(), &given)),
+        [
+            (Held::Replaced, "30", Action::Leave(Left::Production)),
+            (Held::Displaced, "50", Action::Delete)
+        ]
+    );
+    // A shard that binds 30 again: production's, never retired.
+    let mut on_30 = shard();
+    on_30
+        .set_sysdig(T, &sysdig_binding("30", None))
+        .expect("sets");
+    assert_eq!(
+        actions(&planned(&record, &on_30, &Given::default())),
+        [(Held::Displaced, "50", Action::Delete)]
+    );
+}
+
+/// A retired `Replaced` id leaves the record's lists too: a `displaced`
+/// entry naming it is forgotten in the same run.
+#[test]
+fn a_retired_replaced_rule_is_forgotten_from_the_lists() {
+    let mut record = record();
+    record
+        .bind_sysdig(T, &sysdig_binding("99", Some("42")), change(7))
+        .expect("binds");
+    let mut on_42 = shard();
+    on_42
+        .set_sysdig(T, &sysdig_binding("42", None))
+        .expect("sets");
+    record
+        .set_displaced(sysdig::PLATFORM, T, vec![on_42.sysdig[T].clone()])
+        .expect("displaced");
+    let plan = planned(&record, &shard(), &Given::default());
+    assert_eq!(
+        actions(&plan),
+        [
+            (Held::Replaced, "42", Action::Delete),
+            (Held::Binding, "99", Action::Delete)
+        ]
+    );
+    let settled = settle(&plan, &[Outcome::Deleted, Outcome::Failed]).expect("settles");
+    assert_eq!(settled.get(sysdig::PLATFORM, T), Some("99"));
+    assert!(settled.displaced.is_empty(), "{:?}", settled.displaced);
+}
+
 /// A Sysdig binding that replaces the shard's own rule ({43, replaces 42}
 /// over 42) is not protected by the guard: production deploys the shard's
 /// id, so the record's new rule is deleted on abandon, and 42 is left.
@@ -388,7 +543,7 @@ fn the_rule_a_sysdig_binding_replaces_is_retired_first_only_when_nobody_holds_it
         if plan.retirements.len() == 2 {
             assert_eq!(
                 plan.retirements[0].binding,
-                json!({"id": "42", "name": "Former"}),
+                json!({"id": "42", "name": "Former", "policies": []}),
                 "{what}"
             );
             // 42 failed or cannot be checked: the binding stays, so the next
@@ -539,7 +694,7 @@ fn another_rules_shard_is_refused() {
     .expect("a shard");
     let facts = Facts {
         closed: &|_| true,
-        release_tenant: &|_, _| false,
+        release_tenant: &|_, _| Ok(false),
         tip_deploys: &|_, _| Ok(false),
         tip_derives: &|_, _, _| Ok(false),
         owned_elsewhere: &|_, _, _| Ok(false),
@@ -568,7 +723,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
             bound(S1, "41", &[change(7)]),
             Facts {
                 closed: &|_| true,
-                release_tenant: &|_, _| false,
+                release_tenant: &|_, _| Ok(false),
                 tip_deploys: none2,
                 tip_derives: none3,
                 owned_elsewhere: unread3,
@@ -579,8 +734,19 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
             bound(S1, "41", &[change(7)]),
             Facts {
                 closed: &|_| true,
-                release_tenant: &|_, _| true,
+                release_tenant: &|_, _| Ok(true),
                 tip_deploys: unread,
+                tip_derives: none3,
+                owned_elsewhere: none3,
+            },
+        ),
+        (
+            "tenant configuration",
+            bound(S1, "41", &[change(7)]),
+            Facts {
+                closed: &|_| true,
+                release_tenant: unread,
+                tip_deploys: none2,
                 tip_derives: none3,
                 owned_elsewhere: none3,
             },
@@ -590,7 +756,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
             derived.clone(),
             Facts {
                 closed: &|_| true,
-                release_tenant: &|_, _| true,
+                release_tenant: &|_, _| Ok(true),
                 tip_deploys: none2,
                 tip_derives: unread3,
                 owned_elsewhere: none3,
@@ -603,7 +769,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
     }
     let preview_only = Facts {
         closed: &|_| true,
-        release_tenant: &|_, _| false,
+        release_tenant: &|_, _| Ok(false),
         tip_deploys: unread,
         tip_derives: unread3,
         owned_elsewhere: none3,
@@ -664,20 +830,26 @@ mod properties {
         )
     }
 
-    /// What the facts answer: per tenant whether it accepts `RELEASE`, and
-    /// for each id (and the rule) the tip's and the index's answers.
+    /// What the facts answer: per tenant whether it accepts `RELEASE`, per
+    /// platform and tenant whether the tip deploys the rule, and for each id
+    /// the tip's and the index's answers.
     #[derive(Clone, Debug)]
     struct Answers {
-        release: [bool; 2],
-        tip_deploys: Option<bool>,
+        release: [Option<bool>; 2],
+        tip_deploys: [[Option<bool>; 2]; 4],
         tip_derives: [Option<bool>; 4],
         owned_elsewhere: [Option<bool>; 4],
     }
 
     fn answers() -> impl Strategy<Value = Answers> {
         (
-            any::<[bool; 2]>(),
-            fact(),
+            [fact(), fact()],
+            [
+                [fact(), fact()],
+                [fact(), fact()],
+                [fact(), fact()],
+                [fact(), fact()],
+            ],
             [fact(), fact(), fact(), fact()],
             [fact(), fact(), fact(), fact()],
         )
@@ -830,10 +1002,16 @@ mod properties {
                 })
             };
             let tenant_at = |tenant: &str| usize::from(tenant == TENANTS[1]);
+            let platform_at = |platform: &str| {
+                PLATFORMS.iter().position(|known| *known == platform).unwrap_or(0)
+            };
+            let deploys = |platform: &str, tenant: &str| {
+                answers.tip_deploys[platform_at(platform)][tenant_at(tenant)]
+            };
             let facts = Facts {
                 closed: &|change| change.number == 7,
-                release_tenant: &|_, tenant| answers.release[tenant_at(tenant)],
-                tip_deploys: &|_, _| answer(answers.tip_deploys),
+                release_tenant: &|_, tenant| answer(answers.release[tenant_at(tenant)]),
+                tip_deploys: &|platform, tenant| answer(deploys(platform, tenant)),
                 tip_derives: &|_, _, id| answer(answers.tip_derives[at(id)]),
                 owned_elsewhere: &|_, _, id| answer(answers.owned_elsewhere[at(id)]),
             };
@@ -844,35 +1022,61 @@ mod properties {
                 return Ok(());
             };
             let mut seen = BTreeSet::new();
-            for retirement in &planned.retirements {
+            for (index, retirement) in planned.retirements.iter().enumerate() {
                 let (platform, tenant, id) =
                     (retirement.platform.as_str(), retirement.tenant.as_str(), retirement.id.as_str());
                 prop_assert!(seen.insert((platform, tenant, id)), "{:?} twice", retirement);
-                prop_assert_eq!(retirement.marker_required, retirement.held != Held::Displaced);
+                // A binding or a duplicate is never deleted unmarked.
+                if !retirement.marker_required {
+                    prop_assert!(
+                        matches!(retirement.held, Held::Displaced | Held::Replaced),
+                        "{:?}", retirement
+                    );
+                }
                 for key in REPLACES {
                     prop_assert!(retirement.binding.get(key).is_none(), "{:?}", retirement);
                 }
                 prop_assert!(retirement.closed.iter().all(|change| !change.merged));
+                // The rule an entry replaces is deleted before it, if at all.
+                if let Some(replaces) = retirement.replaces.as_deref() {
+                    let deleted_at = planned.retirements.iter().position(|other| {
+                        (other.platform.as_str(), other.tenant.as_str(), other.id.as_str())
+                            == (platform, tenant, replaces)
+                            && other.action == Action::Delete
+                    });
+                    prop_assert!(deleted_at.is_none_or(|at| at < index), "{:?}", retirement);
+                }
                 if retirement.action != Action::Delete {
                     continue;
                 }
-                // Never the shard's: its binding, or the rule it replaces.
-                prop_assert!(!shard_holds(&shard, (platform, tenant, id)), "{:?}", retirement);
+                // Never the shard's: its binding, or the rule its Sysdig
+                // binding replaces.
+                prop_assert_ne!(shard.get(platform, tenant), Some(id));
+                if platform == sysdig::PLATFORM {
+                    let shard_replaces = shard.sysdig.get(tenant)
+                        .and_then(|binding| binding.get("replaces"))
+                        .and_then(Value::as_str);
+                    prop_assert_ne!(shard_replaces, Some(id));
+                }
                 prop_assert_ne!(answers.owned_elsewhere[at(id)], Some(true));
                 // Never the record's own binding but through that binding.
                 if retirement.held != Held::Binding {
-                    prop_assert_ne!(planned.record.get(platform, tenant), Some(id));
+                    prop_assert_ne!(record.get(platform, tenant), Some(id));
                 }
                 // Never what the tip deploys on a `RELEASE` tenant.
-                if answers.release[tenant_at(tenant)] {
+                if answers.release[tenant_at(tenant)] == Some(true) {
                     if derived(&record, platform, id) {
                         prop_assert_eq!(answers.tip_derives[at(id)], Some(false));
-                    } else if retirement.held == Held::Binding {
-                        let replaces_shard = platform == sysdig::PLATFORM
+                    } else if matches!(retirement.held, Held::Binding | Held::Replaced) {
+                        let replaces_shard = retirement.held == Held::Binding
+                            && platform == sysdig::PLATFORM
                             && record.sysdig.get(tenant).and_then(|b| b.get("replaces")).and_then(Value::as_str)
                                 == shard.get(platform, tenant)
                             && shard.get(platform, tenant).is_some();
-                        prop_assert!(replaces_shard || answers.tip_deploys == Some(false), "{:?}", retirement);
+                        prop_assert!(
+                            replaces_shard || deploys(platform, tenant) == Some(false),
+                            "{:?}", retirement
+                        );
                     }
                 }
             }
@@ -880,31 +1084,52 @@ mod properties {
             for (platform, tenant, change) in &planned.merged {
                 prop_assert!(planned.record.changes_of(platform, tenant).contains(change));
             }
-            // Settled whatever the outcomes, the record validates, and an
-            // entry whose delete failed or could not be checked is kept.
+            // Settled whatever the outcomes, the record validates; an entry
+            // whose delete failed or could not be checked is kept, and so is
+            // the entry whose replaced rule it is; any other is forgotten.
             let outcomes: Vec<Outcome> = codes.iter().copied().map(outcome).collect();
             let settled = settle(&planned, &outcomes).expect("settles");
             if !settled.is_empty() {
                 prop_assert!(settled.validate().is_ok(), "{:?}", settled.validate());
             }
-            for (index, retirement) in planned.retirements.iter().enumerate() {
-                let kept = retirement.action == Action::Delete
+            let kept_at = |index: usize| {
+                planned.retirements[index].action == Action::Delete
                     && matches!(
                         outcomes.get(index).copied().unwrap_or(Outcome::Failed),
                         Outcome::Failed | Outcome::Unavailable
-                    );
-                if !kept {
-                    continue;
-                }
+                    )
+            };
+            let kept_ids: BTreeSet<(&str, &str, &str)> = (0..planned.retirements.len())
+                .filter(|index| kept_at(*index))
+                .map(|index| {
+                    let retirement = &planned.retirements[index];
+                    (retirement.platform.as_str(), retirement.tenant.as_str(), retirement.id.as_str())
+                })
+                .collect();
+            for (index, retirement) in planned.retirements.iter().enumerate() {
                 let (platform, tenant, id) =
                     (retirement.platform.as_str(), retirement.tenant.as_str(), retirement.id.as_str());
+                let kept = kept_at(index)
+                    || retirement.replaces.as_deref()
+                        .is_some_and(|replaces| kept_ids.contains(&(platform, tenant, replaces)));
+                let displaced = lists(settled.displaced.get(platform).and_then(|t| t.get(tenant)), id);
+                let duplicate = lists(settled.duplicates.get(platform).and_then(|t| t.get(tenant)), id);
                 let held = match retirement.held {
                     Held::Binding => settled.get(platform, tenant) == Some(id),
-                    Held::Replaced => settled.get(platform, tenant).is_some(),
-                    Held::Displaced => lists(settled.displaced.get(platform).and_then(|t| t.get(tenant)), id),
-                    Held::Duplicate => lists(settled.duplicates.get(platform).and_then(|t| t.get(tenant)), id),
+                    Held::Displaced => displaced,
+                    Held::Duplicate => duplicate,
+                    // Not the record's: nothing holds it but the entry that
+                    // replaces it.
+                    Held::Replaced => continue,
                 };
-                prop_assert!(held, "{:?} not kept", retirement);
+                if kept {
+                    prop_assert!(held, "{:?} not kept", retirement);
+                } else {
+                    prop_assert!(!displaced && !duplicate, "{:?} not forgotten", retirement);
+                    if retirement.held == Held::Binding {
+                        prop_assert_ne!(settled.get(platform, tenant), Some(id));
+                    }
+                }
             }
         }
     }
