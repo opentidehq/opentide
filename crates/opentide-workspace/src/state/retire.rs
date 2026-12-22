@@ -115,6 +115,12 @@ pub enum Outcome {
     /// The vendor refused the delete, or its answer did not read: kept for
     /// the next run (`staging_retire_failed`).
     Failed,
+    /// The platform's connector cannot yet make the ownership check (no read
+    /// by id, no marker check): the rule is left and the entry kept as it
+    /// is, for a later retire once it can (deployment-state 1.27). Not a
+    /// failed check, which forgets the binding, and not a failure: logged
+    /// `staging_retired` as left, reason `ownership check not available`.
+    Unavailable,
 }
 
 /// What [`plan`] makes of one record.
@@ -347,7 +353,8 @@ fn action(
 /// The record *plan* leaves once each of its retirements came out as
 /// *outcomes* says (in the plan's order; a retirement with no outcome, one
 /// the run did not reach, is kept as a failed one): a deleted or left id is
-/// forgotten, a failed one kept for the next run. The caller saves it, which
+/// forgotten, a failed one, or one whose platform cannot yet check it, kept
+/// for the next run. The caller saves it, which
 /// deletes a record left holding nothing.
 ///
 /// # Errors
@@ -361,7 +368,7 @@ pub fn settle(plan: &Plan, outcomes: &[Outcome]) -> Result<DeploymentRecord, Sta
             Action::Leave(_) => Outcome::Left,
             Action::Delete => outcomes.get(at).copied().unwrap_or(Outcome::Failed),
         };
-        if outcome == Outcome::Failed {
+        if matches!(outcome, Outcome::Failed | Outcome::Unavailable) {
             continue;
         }
         let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());

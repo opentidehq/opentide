@@ -105,8 +105,9 @@ fn a_binding_its_closed_change_empties_is_deleted_and_forgotten() {
         assert!(settled.is_empty(), "{outcome:?}");
     }
     // A failed delete keeps the binding, its list the closed change, for the
-    // next run; so does one the run never reached.
-    for outcomes in [&[Outcome::Failed][..], &[]] {
+    // next run; so does one the run never reached, and one its platform
+    // cannot yet check (deployment-state 1.27).
+    for outcomes in [&[Outcome::Failed][..], &[], &[Outcome::Unavailable]] {
         let settled = settle(&plan, outcomes).expect("settles");
         assert_eq!(settled.get(S1, T), Some("41"));
         assert_eq!(settled.changes_of(S1, T), [change(7)]);
@@ -218,6 +219,14 @@ fn displaced_and_duplicate_ids_are_retired_whatever_the_changes_say() {
     .expect("settles");
     assert!(settled.displaced.is_empty());
     assert_eq!(settled.duplicates[S1][T], [json!("20")]);
+    // An entry its platform cannot yet check stays where it was.
+    let settled = settle(
+        &plan,
+        &[Outcome::Unavailable, Outcome::Deleted, Outcome::Unavailable],
+    )
+    .expect("settles");
+    assert_eq!(settled.displaced[S1][T], [json!("10")]);
+    assert_eq!(settled.duplicates[S1][T], [json!("30")]);
     assert_eq!(settled.get(S1, T), Some("41"));
     settled.validate().expect("valid");
 }
