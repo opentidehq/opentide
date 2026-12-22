@@ -502,14 +502,40 @@ fn var_or(env: Env<'_>, name: &str, fallback: Option<&Json>) -> Json {
     }
 }
 
+/// What a path segment of an Azure Repos URL escapes: controls, the space
+/// and the characters a URL path gives a meaning (`"#%/<>?\`{}`). Letters,
+/// digits, `-`, `.`, `_` and `~` stay as they are, as the web portal writes
+/// them.
+const SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'%')
+    .add(b'/')
+    .add(b'<')
+    .add(b'>')
+    .add(b'?')
+    .add(b'\\')
+    .add(b'`')
+    .add(b'{')
+    .add(b'}');
+
 /// An Azure Repos pull request's web address. Azure Pipelines defines no
 /// variable that holds it: `SYSTEM_PULLREQUEST_PULLREQUESTURI` is read when
 /// a pipeline sets it, otherwise it is built from the collection, the project,
 /// the repository and the pull request id, as the web portal forms it. Null
-/// when one of them is missing.
+/// when one of them is missing, and when the pipeline builds a repository
+/// Azure Repos does not host (`BUILD_REPOSITORY_PROVIDER` other than
+/// `TfsGit`, such as `GitHub`): the change would then be recorded under the
+/// `azure` forge with another forge's pull request, so the run names none.
 fn azure_url(env: Env<'_>) -> Json {
-    use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+    use percent_encoding::utf8_percent_encode;
     let filled = |name: &str| env(name).filter(|value| !value.trim().is_empty());
+    if !filled("BUILD_REPOSITORY_PROVIDER")
+        .is_some_and(|provider| provider.trim().eq_ignore_ascii_case("TfsGit"))
+    {
+        return Json::Null;
+    }
     if let Some(uri) = filled("SYSTEM_PULLREQUEST_PULLREQUESTURI") {
         return Json::Str(uri);
     }
@@ -521,7 +547,7 @@ fn azure_url(env: Env<'_>) -> Json {
     ) else {
         return Json::Null;
     };
-    let segment = |text: &str| utf8_percent_encode(text.trim(), NON_ALPHANUMERIC).to_string();
+    let segment = |text: &str| utf8_percent_encode(text.trim(), SEGMENT).to_string();
     Json::Str(format!(
         "{}/{}/_git/{}/pullrequest/{}",
         collection.trim().trim_end_matches('/'),
@@ -713,7 +739,8 @@ pub fn unnamed(change: &Json, ci: crate::git::Ci, event_read: bool) -> Option<St
             }
             if lacks("url") {
                 missing.push(
-                    "SYSTEM_COLLECTIONURI, SYSTEM_TEAMPROJECT, BUILD_REPOSITORY_NAME and \
+                    "BUILD_REPOSITORY_PROVIDER TfsGit (a repository Azure Repos hosts), \
+                     SYSTEM_COLLECTIONURI, SYSTEM_TEAMPROJECT, BUILD_REPOSITORY_NAME and \
                      SYSTEM_PULLREQUEST_PULLREQUESTID (or SYSTEM_PULLREQUEST_PULLREQUESTURI)",
                 );
             }
@@ -1337,15 +1364,27 @@ mod pull_request_tests {
     #[test]
     fn an_azure_pull_requests_url_is_built_from_its_parts() {
         let parts = [
+            ("BUILD_REPOSITORY_PROVIDER", "TfsGit"),
             ("SYSTEM_COLLECTIONURI", "https://dev.azure.com/org/"),
-            ("SYSTEM_TEAMPROJECT", "Detection Eng"),
-            ("BUILD_REPOSITORY_NAME", "rules"),
+            ("SYSTEM_TEAMPROJECT", "Detection-Eng Team"),
+            ("BUILD_REPOSITORY_NAME", "rules_v2.x~1"),
             ("SYSTEM_PULLREQUEST_PULLREQUESTID", "17"),
         ];
+        // A hyphen, a dot, an underscore and a tilde stay; a space does not.
         assert_eq!(
             azure_url(&env_of(&parts)),
             Json::Str(
-                "https://dev.azure.com/org/Detection%20Eng/_git/rules/pullrequest/17".to_owned()
+                "https://dev.azure.com/org/Detection-Eng%20Team/_git/rules_v2.x~1/pullrequest/17"
+                    .to_owned()
+            )
+        );
+        let mut slashed = parts.to_vec();
+        slashed[3] = ("BUILD_REPOSITORY_NAME", "a/b?c#d");
+        assert_eq!(
+            azure_url(&env_of(&slashed)),
+            Json::Str(
+                "https://dev.azure.com/org/Detection-Eng%20Team/_git/a%2Fb%3Fc%23d/pullrequest/17"
+                    .to_owned()
             )
         );
         let mut set = parts.to_vec();
@@ -1362,6 +1401,34 @@ mod pull_request_tests {
             some.remove(skipped);
             assert_eq!(azure_url(&env_of(&some)), Json::Null, "{skipped}");
         }
+    }
+
+    /// A pipeline that builds a GitHub repository names no Azure pull
+    /// request, not even with a URL it sets: the change would be recorded
+    /// under the `azure` forge with GitHub's pull request. The run says why.
+    #[test]
+    fn an_azure_pipeline_on_a_github_repository_names_no_change() {
+        let github = [
+            ("BUILD_REPOSITORY_PROVIDER", "GitHub"),
+            ("SYSTEM_COLLECTIONURI", "https://dev.azure.com/org/"),
+            ("SYSTEM_TEAMPROJECT", "Detection"),
+            ("BUILD_REPOSITORY_NAME", "owner/repo"),
+            ("SYSTEM_PULLREQUEST_PULLREQUESTID", "903"),
+            ("SYSTEM_PULLREQUEST_PULLREQUESTNUMBER", "17"),
+            (
+                "SYSTEM_PULLREQUEST_PULLREQUESTURI",
+                "https://github.com/owner/repo/pull/17",
+            ),
+        ];
+        assert_eq!(azure_url(&env_of(&github)), Json::Null);
+        let described = change(&env_of(&github), Ci::Azure, "p", None, "t");
+        assert_eq!(pull_request(&described), None);
+        let why = unnamed(&described, Ci::Azure, false).unwrap_or_default();
+        assert!(why.contains("BUILD_REPOSITORY_PROVIDER TfsGit"), "{why}");
+        // The same pipeline on Azure Repos names its change.
+        let mut tfs = github.to_vec();
+        tfs[0] = ("BUILD_REPOSITORY_PROVIDER", "TfsGit");
+        assert!(pull_request(&change(&env_of(&tfs), Ci::Azure, "p", None, "t")).is_some());
     }
 
     /// A pull or merge request run whose metadata names no change says which
@@ -1414,7 +1481,7 @@ mod pull_request_tests {
         assert!(
             unnamed(&azure, Ci::Azure, false)
                 .unwrap()
-                .starts_with("SYSTEM_COLLECTIONURI")
+                .starts_with("BUILD_REPOSITORY_PROVIDER TfsGit")
         );
         let local = change(&env_of(&[]), Ci::Local, "", None, at);
         assert_eq!(unnamed(&local, Ci::Local, false), None);

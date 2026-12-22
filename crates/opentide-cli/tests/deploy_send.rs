@@ -12072,6 +12072,64 @@ fn datadog_a_pull_request_rerun_filters_on_the_id_a_record_binds() {
     assert_eq!(shard_of(ws.path(), named), "");
 }
 
+/// A pull request run whose rule's `from: signals` query names a rule whose
+/// inflight id record does not read: the rule fails with the state's code,
+/// not as a named rule with no id, and nothing is sent for it. A push run,
+/// which does not read the record, says the named rule has no id.
+#[test]
+fn datadog_a_named_rules_unreadable_record_fails_with_the_states_code() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, _) = datadog_stand(&server);
+    let named = "00000000-0000-4000-8099-0000000000e5";
+    let naming = "00000000-0000-4000-8099-0000000000e6";
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[(
+            "a.yaml",
+            rule(
+                "Correlated",
+                naming,
+                "Correlated.",
+                &datadog_signals_block(named),
+            ),
+        )],
+    );
+    // The naming rule is bound (a rerun); the named rule's record is torn.
+    write_record(ws.path(), naming, "datadog", "eu", "\"id-naming\"");
+    let folder = ws.path().join(".opentide/inflight/deployment");
+    std::fs::write(folder.join(format!("{named}.json")), "{").unwrap();
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(
+        events.path(),
+        &[("DD_API_KEY", "api"), ("DD_APP_KEY", "app")],
+    );
+    let (sent, _) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let rows = rows(&sent);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let (status, error) = &rows[0];
+    let error = error.as_deref().unwrap_or_default();
+    assert_eq!(status, "failed", "{rows:?}");
+    assert!(error.starts_with("deployment_state_"), "{error}");
+    assert!(error.contains(named), "{error}");
+    // Nothing was sent for the rule: the stand saw no write.
+    let written = rt
+        .block_on(server.received_requests())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|request| request.method.as_str() != "GET")
+        .count();
+    assert_eq!(written, 0);
+}
+
 /// A merge request run whose CI metadata does not name the change (GitLab
 /// gave no `CI_PROJECT_URL`) says which value is missing, once, rather than
 /// fall back in silence.

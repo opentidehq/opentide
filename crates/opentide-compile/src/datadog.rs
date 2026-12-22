@@ -167,6 +167,36 @@ pub fn recorded_ids(
         .collect()
 }
 
+/// The first inflight id record that cannot be read among the rules
+/// *rule*'s `from: signals` queries name, when the run *records*: its rule
+/// then fails with the state's code ([`StateError::code`]), as a rule whose
+/// own record does not read does, rather than as a named rule with no id.
+/// `None` for a run that does not record, or when each record reads.
+///
+/// [`StateError::code`]: opentide_workspace::state::shard::StateError
+pub fn unreadable_record(
+    fs: &dyn FileSystem,
+    workspace: &Path,
+    tenant: &str,
+    rule: &Rule,
+    records: bool,
+) -> Option<opentide_workspace::state::shard::StateError> {
+    if !records {
+        return None;
+    }
+    referenced_rules(rule).into_iter().find_map(|uuid| {
+        opentide_workspace::state::inflight::seen_id(
+            fs,
+            workspace,
+            &uuid,
+            PLATFORM,
+            tenant.trim(),
+            true,
+        )
+        .err()
+    })
+}
+
 /// The order a tenant's rules deploy in: every rule another names in `rules`
 /// before it, the rest in their order. `rules[i]` is a rule's UUID and the
 /// UUIDs it names. Rules in a cycle, and the rules that need them, keep their

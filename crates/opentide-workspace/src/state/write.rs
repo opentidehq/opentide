@@ -311,16 +311,20 @@ pub fn inflight_deleted(
     if shard_binds(fs, workspace, object_uuid, platform, tenant) {
         return Ok(());
     }
-    let id = record_id(fs, workspace, object_uuid, platform, tenant);
+    // The id the delete unbinds, as the record held it: named when the
+    // record read but could not be saved; one that did not read names none.
+    let mut unbound = None;
     inflight_write(fs, workspace, object_uuid, |record| {
-        Ok(record.unbind(platform, tenant).map(|_| ()))
+        unbound.clone_from(&record.unbind(platform, tenant));
+        Ok(unbound.as_ref().map(|_| ()))
     })
     .map(|_| ())
     .map_err(|error| {
+        let rule = unbound.map_or_else(|| "the rule".to_owned(), |id| format!("rule {id}"));
         StateError::new(
             "deployment_state_write_failed",
             format!(
-                "{platform} deleted rule {id} for {object_uuid} on tenant {:?}, but the inflight \
+                "{platform} deleted {rule} for {object_uuid} on tenant {:?}, but the inflight \
                  id record could not be updated ({})",
                 tenant.trim(),
                 write_error_text(&error)
@@ -993,6 +997,72 @@ mod inflight_tests {
         shard.save(&OsFs).unwrap();
         inflight_deleted(&OsFs, ws, UUID, "sysdig", "lab").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    use std::path::Path;
+
+    /// A filesystem that reads from disk and refuses every write.
+    struct Unwritable;
+
+    impl crate::fs::FileSystem for Unwritable {
+        fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+            OsFs.read(path)
+        }
+        fn kind(&self, path: &Path) -> std::io::Result<crate::fs::EntryKind> {
+            OsFs.kind(path)
+        }
+        fn read_dir(&self, path: &Path) -> std::io::Result<Vec<crate::fs::DirEntry>> {
+            OsFs.read_dir(path)
+        }
+        fn resolve(&self, path: &Path) -> std::path::PathBuf {
+            OsFs.resolve(path)
+        }
+    }
+
+    impl crate::fs::WriteFs for Unwritable {
+        fn replace(&self, _: &Path, _: &[u8], _: &[u8]) -> Result<(), crate::fs::WriteError> {
+            Err(crate::fs::WriteError::Io(std::io::Error::other(
+                "read-only",
+            )))
+        }
+        fn write_durable(&self, _: &Path, _: &[u8]) -> std::io::Result<()> {
+            Err(std::io::Error::other("read-only"))
+        }
+        fn remove_durable(&self, _: &Path) -> std::io::Result<()> {
+            Err(std::io::Error::other("read-only"))
+        }
+        fn rename_file(&self, _: &Path, _: &Path) -> std::io::Result<()> {
+            Err(std::io::Error::other("read-only"))
+        }
+        fn same_file(&self, a: &Path, b: &Path) -> bool {
+            OsFs.same_file(a, b)
+        }
+    }
+
+    /// A delete the record cannot save names the id it unbound, read once;
+    /// one whose record does not read names no id, never `?`.
+    #[test]
+    fn a_delete_the_record_cannot_save_names_the_id_it_unbound() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let id = ExternalId::Text("4242".to_owned());
+        inflight_created(&OsFs, ws, UUID, "sentinel_one", "lab", &id, &change(7)).unwrap();
+        let failed = inflight_deleted(&Unwritable, ws, UUID, "sentinel_one", "lab").unwrap_err();
+        assert_eq!(failed.code, "deployment_state_write_failed");
+        assert!(
+            failed.message.contains("deleted rule 4242 for"),
+            "{}",
+            failed.message
+        );
+        let path = ws.join(format!(".opentide/inflight/deployment/{UUID}.json"));
+        std::fs::write(&path, "{").unwrap();
+        let unread = inflight_deleted(&OsFs, ws, UUID, "sentinel_one", "lab").unwrap_err();
+        assert!(
+            unread.message.contains("deleted the rule for"),
+            "{}",
+            unread.message
+        );
+        assert!(!unread.message.contains('?'), "{}", unread.message);
     }
 
     /// A use the record refuses to write names the id it was about.
