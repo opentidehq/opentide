@@ -176,6 +176,17 @@ pub struct DeployRequest {
     /// never a vendor id. `false` for a rule with a recorded id, and on a
     /// platform that does not adopt.
     pub adopt: bool,
+    /// The rule's canonical `metadata.uuid`, its opentide marker, when
+    /// `rule_id` is a vendor id: a platform that adopts looks the rule up by
+    /// it when the rule it was sent to is gone
+    /// ([`crate::deploy::adopt`], row 3b). `None`: `rule_id` is the UUID
+    /// (an adoption), or the caller gave none.
+    pub uuid: Option<String>,
+    /// The ids on the tenant bound to other rules, in any deployment state
+    /// on this platform and tenant: a lookup by marker never adopts one,
+    /// whatever marker it carries ([`crate::deploy::adopt`]). Empty on a
+    /// platform that does not adopt.
+    pub bound_elsewhere: Vec<String>,
     /// What [`Deployer::begin`] returned for the tenant: a platform that
     /// read something of the tenant once (Graylog's version) uses it instead
     /// of reading it again. None when the caller did not begin the tenant.
@@ -198,6 +209,8 @@ impl DeployRequest {
             now: None,
             recreate_refusal: None,
             adopt: false,
+            uuid: None,
+            bound_elsewhere: Vec::new(),
             state: TenantState::none(),
         }
     }
@@ -207,6 +220,16 @@ impl DeployRequest {
     #[must_use]
     pub fn adopting(mut self) -> Self {
         self.adopt = true;
+        self
+    }
+
+    /// The same request with the rule's marker ([`DeployRequest::uuid`]) and
+    /// the ids bound to other rules on the tenant
+    /// ([`DeployRequest::bound_elsewhere`]).
+    #[must_use]
+    pub fn marked(mut self, uuid: impl Into<String>, bound_elsewhere: Vec<String>) -> Self {
+        self.uuid = Some(uuid.into());
+        self.bound_elsewhere = bound_elsewhere;
         self
     }
 

@@ -105,6 +105,13 @@ struct Run<'r, 's, 'c, 'l, 'f, R> {
     prepare: &'r mut Prepare2<'f, 's, 'c, 'l, R>,
     /// The rules prepared and not yet reported, in plan order.
     pending: std::collections::VecDeque<Pending>,
+    /// Whether the platform adopts by marker (#4228): its requests carry
+    /// the rule's UUID and the ids bound to other rules, and its deployer
+    /// says which operation it applied.
+    adopts: bool,
+    /// The tenant's ids each rule's shard binds, by the rule's UUID, when
+    /// the platform adopts: a lookup by marker never adopts another rule's.
+    bound: Vec<(String, String)>,
 }
 
 impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
@@ -144,8 +151,20 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
             out.names_rule,
             out.verb,
         ));
+        let uuid = &rule.rule().uuid;
+        let request = if self.adopts {
+            let elsewhere = self
+                .bound
+                .iter()
+                .filter(|(bound, _)| bound != uuid)
+                .map(|(_, id)| id.clone())
+                .collect();
+            out.request.marked(uuid.clone(), elsewhere)
+        } else {
+            out.request
+        };
         Ok(Prepare::Send(Box::new(Prepared {
-            request: out.request,
+            request,
             stored: out.stored,
             keeps: keeps_of(self.platform),
             refusal: out
@@ -162,13 +181,19 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         let context = self.sender.context(self.connection);
         let deployer = self.deployer;
         let call_fails_tenant = self.call_fails_tenant;
+        let adopts = self.adopts;
         self.sender
             .block(async { Ok(deployer.deploy(context, request).await) })
             // State follows the operation asked for: a plugin sets the one it
-            // answers with, and may set another. A built-in deployer echoes it.
+            // answers with, and may set another. A built-in deployer echoes it,
+            // but on a platform that adopts, where a create can update the
+            // rule it found and an update can create the one gone (#4228): a
+            // plugin never adopts.
             .map(|answer| {
                 answer.map(|mut done| {
-                    done.operation = request.operation;
+                    if !adopts {
+                        done.operation = request.operation;
+                    }
                     done
                 })
             })
@@ -190,6 +215,7 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         let context = self.sender.context(self.connection);
         let deployer = self.deployer;
         let call_fails_tenant = self.call_fails_tenant;
+        let adopts = self.adopts;
         let sends = requests
             .iter()
             .map(|request| deployer.deploy(context, request))
@@ -203,7 +229,9 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                 .zip(requests)
                 .map(|(answer, request)| {
                     answer.map(|mut done| {
-                        done.operation = request.operation;
+                        if !adopts {
+                            done.operation = request.operation;
+                        }
                         done
                     })
                 })
@@ -303,6 +331,12 @@ impl<'s, 'c> Sender<'s, 'c> {
         width: usize,
     ) -> Result<(), Raised> {
         let root = self.workspace.root().to_path_buf();
+        let adopts = self.adopts_by_marker(platform);
+        let bound = if adopts {
+            bound_on(&root, platform, tenant)
+        } else {
+            Vec::new()
+        };
         let mut run = Run {
             sender: self,
             log,
@@ -313,9 +347,32 @@ impl<'s, 'c> Sender<'s, 'c> {
             call_fails_tenant,
             prepare,
             pending: std::collections::VecDeque::new(),
+            adopts,
+            bound,
         };
         drive_tenant_at_once(rules, &mut run, &OsFs, &root, width)
     }
+}
+
+/// The ids the shards under *root* bind on *platform*'s *tenant*, each with
+/// its rule's UUID, read once for the tenant: a shard that cannot be used
+/// binds none.
+fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> Vec<(String, String)> {
+    use opentide_workspace::state::shard::tenant_key;
+    let tenant = tenant_key(tenant);
+    let mut bound: Vec<(String, String)> = opentide_workspace::state::bindings(&OsFs, root)
+        .into_iter()
+        .flat_map(|(uuid, bindings)| {
+            bindings
+                .into_iter()
+                .filter(|binding| {
+                    binding.platform == platform && tenant_key(&binding.tenant) == tenant
+                })
+                .map(move |binding| (uuid.clone(), binding.rule_id))
+        })
+        .collect();
+    bound.sort();
+    bound
 }
 
 /// The error of a window's sends, once more for each of its requests: an

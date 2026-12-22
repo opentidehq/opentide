@@ -1,0 +1,941 @@
+//! Find before create, end to end (#4228): `opentide deploy` over a fake
+//! deployer registered under the built-in id `sentinel_one` whose platform
+//! says it adopts by marker. A rule with no recorded id is looked up on the
+//! tenant by its opentide marker: none found, it is created; one found, it is
+//! adopted (the strategy's operation applied to it, its id recorded); several
+//! found, the rule fails and nothing is written; a failed lookup fails the
+//! rule and nothing is written. Each runs in a pull request, on a push and
+//! locally, since planning no longer refuses an unpersisted create on a
+//! platform that adopts.
+
+#![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+#[path = "common/isolate.rs"]
+mod isolate;
+
+use std::collections::VecDeque;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use opentide_cli::commands::deploy_send::{Args, Context, Lines, Sent, run};
+
+use opentide_cli::commands::result::{ExitCode, Status};
+use opentide_cli::env::Env;
+use opentide_cli::json::Json;
+use opentide_cli::logging::{Config, LogLayer, subscriber};
+use opentide_cli::redact::Redactor;
+use opentide_cli::render::outcome::Console;
+use opentide_cli::render::text::Colour;
+use opentide_connectors::Registry;
+use opentide_connectors::connector::{
+    BoxFuture, DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, Operation,
+    Platform, TenantContext,
+};
+use opentide_connectors::deploy::adopt::Sent as Answer;
+use opentide_connectors::deploy::adopt::{self, Codes, Listing, Target};
+
+const CODES: Codes = Codes {
+    product: "SentinelOne",
+    adopted: "sentinel_one_rule_adopted",
+    duplicated: "sentinel_one_rule_duplicated",
+    lookup_failed: "sentinel_one_rule_lookup_failed",
+};
+
+const UUID: &str = "00000000-0000-4000-8099-000000000401";
+const CREATED: &str = "1900000000000000042";
+const FOUND: &str = "1900000000000000007";
+const OTHER: &str = "1900000000000000008";
+const RECORDED: &str = "1900000000000000099";
+/// A recorded id the tenant answers not found.
+const GONE: &str = "1900000000000000066";
+/// Another rule's, bound to it in its own shard.
+const ELSEWHERE_UUID: &str = "00000000-0000-4000-8099-000000000402";
+
+const ADOPTED_REASON: &str = "adopted: found on tenant by its opentide marker";
+
+const S1_SETUP: &str = "ssl = true\nurl = \"https://s1.invalid\"\naccount_id = 1001\napi_token = \
+     \"$S1_API_TOKEN\"\n";
+
+/// What `apply` was asked: the target and the request's
+/// (rule id, operation, adopt).
+type Applied = (Target, (String, Operation, bool));
+
+/// What the fake deployer saw: each field is one run's worth, shared by every
+/// run on the fake.
+#[derive(Default)]
+struct Seen {
+    /// Calls of `deploy`.
+    calls: AtomicUsize,
+    /// Lookups by marker.
+    lookups: AtomicUsize,
+    /// The lookups' answers, in turn (`Ok(vec![])` once spent).
+    answers: Mutex<VecDeque<Result<Listing, DeployError>>>,
+    /// Each request's marker and the ids it says are bound elsewhere.
+    marked: Mutex<Vec<(Option<String>, Vec<String>)>>,
+    /// What `apply` was asked: the target and the request's
+    /// (rule id, operation, adopt).
+    applied: Mutex<Vec<Applied>>,
+}
+
+/// A platform registered as `sentinel_one` whose deployer is
+/// [`adopt::deploy`] over scripted lookups.
+struct Fake {
+    adopts: bool,
+    seen: Arc<Seen>,
+}
+
+impl Platform for Fake {
+    fn id(&self) -> &'static str {
+        "sentinel_one"
+    }
+
+    fn deployer(&self) -> Option<&dyn Deployer> {
+        Some(self)
+    }
+
+    fn adopts_by_marker(&self) -> bool {
+        self.adopts
+    }
+}
+
+impl Deployer for Fake {
+    fn deploy<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        request: &'a DeployRequest,
+    ) -> BoxFuture<'a, Result<DeployOutcome, DeployError>> {
+        let seen = &self.seen;
+        seen.calls.fetch_add(1, Ordering::SeqCst);
+        seen.marked
+            .lock()
+            .unwrap()
+            .push((request.uuid.clone(), request.bound_elsewhere.clone()));
+        Box::pin(async move {
+            let find = || async {
+                seen.lookups.fetch_add(1, Ordering::SeqCst);
+                seen.answers
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or_else(|| Ok(Listing::Complete(Vec::new())))
+            };
+            let apply = |target: Target| async move {
+                seen.applied.lock().unwrap().push((
+                    target.clone(),
+                    (request.rule_id.clone(), request.operation, request.adopt),
+                ));
+                Ok(match target {
+                    Target::Existing(id) if id == GONE => {
+                        Answer::Gone(DeployOutcome::new(None, request.operation))
+                    }
+                    Target::Create => {
+                        Answer::Done(DeployOutcome::new(Some(CREATED.into()), Operation::Create))
+                    }
+                    Target::Existing(_) if request.operation == Operation::Delete => {
+                        Answer::Done(DeployOutcome::new(None, Operation::Delete))
+                    }
+                    // A create applied to a rule found is an update of it.
+                    Target::Existing(id) if request.operation == Operation::Create => {
+                        Answer::Done(DeployOutcome::new(Some(id), Operation::Update))
+                    }
+                    Target::Existing(id) => {
+                        Answer::Done(DeployOutcome::new(Some(id), request.operation))
+                    }
+                })
+            };
+            adopt::deploy(&CODES, request, find, apply).await
+        })
+    }
+}
+
+/// A registry of the fake, and what it sees; `answers` are its lookups'.
+fn fake(adopts: bool, answers: Vec<Result<Listing, DeployError>>) -> (Registry, Arc<Seen>) {
+    let seen = Arc::new(Seen {
+        answers: Mutex::new(answers.into()),
+        ..Seen::default()
+    });
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Fake {
+            adopts,
+            seen: Arc::clone(&seen),
+        }))
+        .unwrap();
+    (registry, seen)
+}
+
+fn ids(found: &[&str]) -> Result<Listing, DeployError> {
+    Ok(Listing::Complete(
+        found.iter().map(|id| (*id).to_owned()).collect(),
+    ))
+}
+
+fn listing_failed() -> Result<Listing, DeployError> {
+    Err(DeployError::rule(DeployFailure::new(
+        "sentinel_one_listing_failed",
+        "the console refused the listing",
+    )))
+}
+
+/// The three places a run happens: a pull request's CI, a push's, a laptop.
+const PLACES: [(&str, &[(&str, &str)]); 3] = [
+    (
+        "pull request",
+        &[
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+        ],
+    ),
+    (
+        "push",
+        &[("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")],
+    ),
+    ("local", &[]),
+];
+
+fn env_of(place: &[(&str, &str)]) -> Env {
+    Env::from_pairs(
+        place
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .chain([("S1_API_TOKEN".to_owned(), "token".to_owned())]),
+    )
+}
+
+fn rule(status: &str) -> String {
+    format!(
+        "name: Adopted rule\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 1\n  \
+         created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: Adopted.\n\
+         response:\n  alert_severity: High\nconfigurations:\n  sentinel_one:\n    status: {status}\n    \
+         condition:\n      type: Single Event\n      single_event:\n        query: \
+         src.process.name = 'cmd.exe'\n    response:\n      treat_as_threat: Malicious\n      \
+         network_quarantine: false\n"
+    )
+}
+
+/// A workspace of one SentinelOne rule of `status`, with `recorded` as the id
+/// its shard keeps for the tenant `lab`, if any.
+fn workspace(status: &str, recorded: Option<&str>) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let platforms = dir.path().join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&platforms).unwrap();
+    std::fs::write(
+        platforms.join("sentinel_one.toml"),
+        format!(
+            "[platform]\nenabled = true\nname = \"Stand-in\"\n\n[[tenants]]\nname = \"lab\"\n\
+             strategies = [\"PREVIEW\", \"RELEASE\"]\n[tenants.setup]\n{S1_SETUP}"
+        ),
+    )
+    .unwrap();
+    let rules = dir.path().join("objects/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    std::fs::write(rules.join("a.yaml"), rule(status)).unwrap();
+    if let Some(id) = recorded {
+        let state_dir = dir.path().join(".opentide/states/deployment");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::write(
+            state_dir.join(format!("{UUID}.json")),
+            format!(
+                "{{\"object_uuid\": \"{UUID}\", \"platforms\": {{\"sentinel_one\": {{\"lab\": \
+                 \"{id}\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+            ),
+        )
+        .unwrap();
+    }
+    dir
+}
+
+/// What the run wrote on stderr.
+#[derive(Clone, Default)]
+struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Buffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `deploy --platform sentinel_one --strategy <strategy> --all` in `ws`.
+fn deploy(ws: &Path, strategy: &str, env: &Env, registry: &Registry) -> (Sent, String, String) {
+    let captured = Buffer::default();
+    let layer = LogLayer::new(
+        Config {
+            debug: false,
+            quiet: false,
+            json_lines: true,
+        },
+        Arc::new(Mutex::new(captured.clone())),
+        Redactor::new(Vec::new(), Vec::new()),
+        || "12:00:00".to_owned(),
+    );
+    let (sent, stderr) = tracing::subscriber::with_default(subscriber(layer), || {
+        deploy_in(ws, strategy, env, registry)
+    });
+    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    (sent, stderr, log)
+}
+
+fn deploy_in(ws: &Path, strategy: &str, env: &Env, registry: &Registry) -> (Sent, String) {
+    let args = Args {
+        strategies: vec![strategy.into()],
+        all: true,
+        platform: Some("sentinel_one".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    };
+    let buffer = Buffer::default();
+    let lines = Lines {
+        sink: Arc::new(Mutex::new(buffer.clone())),
+        console: Console {
+            colour: Colour::None,
+            width: None,
+        },
+        silent: false,
+        quiet: false,
+        progress: false,
+        terminal: false,
+        live: None,
+    };
+    let sent = run(
+        &args,
+        &Context {
+            repo: Some(ws.to_str().unwrap()),
+            env,
+            cwd: ws,
+            proxy: None,
+            interrupted: &|| false,
+            now: jiff::Timestamp::from_second(0).unwrap(),
+            registry,
+            lines,
+            debug: false,
+        },
+    );
+    let stderr = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+    (sent, stderr)
+}
+
+fn results(sent: &Sent) -> &[Json] {
+    let Json::Array(results) = sent
+        .result
+        .get("results")
+        .unwrap_or_else(|| panic!("no results in {:?}", sent.result))
+    else {
+        panic!("results is no array")
+    };
+    results
+}
+
+/// The only row of the run.
+fn row(sent: &Sent) -> &Json {
+    let [row] = results(sent) else {
+        panic!("not one row: {:?}", results(sent))
+    };
+    row
+}
+
+fn text<'a>(row: &'a Json, key: &str) -> Option<&'a str> {
+    row.get(key).and_then(Json::as_str)
+}
+
+fn shard(ws: &Path) -> String {
+    std::fs::read_to_string(ws.join(format!(".opentide/states/deployment/{UUID}.json")))
+        .unwrap_or_default()
+}
+
+/// The requests the fake applied, as (target, rule id, operation, adopt).
+fn applied(seen: &Seen) -> Vec<Applied> {
+    seen.applied.lock().unwrap().clone()
+}
+
+fn request_of(operation: Operation, adopt: bool) -> (String, Operation, bool) {
+    (UUID.to_owned(), operation, adopt)
+}
+
+/// One run of `deploy` in `place`, over a fake that answers its lookups with
+/// `answers`.
+struct Run {
+    ws: tempfile::TempDir,
+    sent: Sent,
+    stderr: String,
+    log: String,
+    seen: Arc<Seen>,
+}
+
+fn run_in(
+    place: &[(&str, &str)],
+    (strategy, status, recorded): (&str, &str, Option<&str>),
+    (adopts, answers): (bool, Vec<Result<Listing, DeployError>>),
+) -> Run {
+    let ws = workspace(status, recorded);
+    let (registry, seen) = fake(adopts, answers);
+    let (sent, stderr, log) = deploy(ws.path(), strategy, &env_of(place), &registry);
+    Run {
+        ws,
+        sent,
+        stderr,
+        log,
+        seen,
+    }
+}
+
+impl Run {
+    fn lookups(&self) -> usize {
+        self.seen.lookups.load(Ordering::SeqCst)
+    }
+
+    fn calls(&self) -> usize {
+        self.seen.calls.load(Ordering::SeqCst)
+    }
+
+    fn row(&self) -> &Json {
+        row(&self.sent)
+    }
+
+    fn shard(&self) -> String {
+        shard(self.ws.path())
+    }
+
+    /// The id the shard records for the rule on the tenant, if any.
+    fn recorded(&self) -> Option<String> {
+        let shard = self.shard();
+        let (_, after) = shard.split_once("\"lab\": \"")?;
+        let (id, _) = after.split_once('"')?;
+        Some(id.to_owned())
+    }
+}
+
+fn assert_exit(run: &Run, status: Status, exit: ExitCode, place: &str) {
+    assert_eq!(run.sent.result.status, status, "{place}");
+    assert_eq!(run.sent.result.exit, exit, "{place}");
+}
+
+/// A rule with no id whose lookup finds none is created, after one lookup,
+/// and the id the tenant returned is recorded.
+#[test]
+fn a_rule_the_tenant_does_not_hold_is_created_after_one_lookup() {
+    for (place, env) in PLACES {
+        let run = run_in(env, ("PREVIEW", "STAGING", None), (true, vec![ids(&[])]));
+        assert_eq!((run.lookups(), run.calls()), (1, 1), "{place}");
+        assert_eq!(
+            applied(&run.seen),
+            [(Target::Create, request_of(Operation::Create, true))],
+            "{place}"
+        );
+        let row = run.row();
+        assert_eq!(text(row, "status"), Some("deployed"), "{place}");
+        assert_eq!(text(row, "action"), Some("create"), "{place}");
+        assert_eq!(text(row, "external_id"), Some(CREATED), "{place}");
+        assert_eq!(row.get("adopted"), None, "{place}");
+        assert_eq!(text(row, "reason"), None, "{place}");
+        assert_eq!(text(row, "error"), None, "{place}");
+        assert_eq!(run.recorded().as_deref(), Some(CREATED), "{place}");
+        assert_exit(&run, Status::Completed, ExitCode::Success, place);
+        assert_eq!(run.sent.result.summary.get("create"), Some(&Json::Int(1)));
+        assert!(!run.log.contains("sentinel_one_rule_adopted"), "{place}");
+    }
+}
+
+/// The same under RELEASE, for a rule whose status RELEASE deploys.
+#[test]
+fn a_release_run_creates_the_rule_the_tenant_does_not_hold_too() {
+    for (place, env) in PLACES {
+        let run = run_in(env, ("RELEASE", "PRODUCTION", None), (true, vec![ids(&[])]));
+        assert_eq!((run.lookups(), run.calls()), (1, 1), "{place}");
+        assert_eq!(
+            applied(&run.seen),
+            [(Target::Create, request_of(Operation::Create, true))],
+            "{place}"
+        );
+        assert_eq!(text(run.row(), "status"), Some("deployed"), "{place}");
+        assert_eq!(text(run.row(), "action"), Some("create"), "{place}");
+        assert_eq!(run.recorded().as_deref(), Some(CREATED), "{place}");
+    }
+}
+
+/// One rule on the tenant carries the marker: it is updated, not created,
+/// its id is recorded, the row says so and the log names the adoption.
+#[test]
+fn a_rule_the_tenant_holds_by_its_marker_is_adopted_and_its_id_recorded() {
+    for (place, env) in PLACES {
+        let run = run_in(
+            env,
+            ("PREVIEW", "STAGING", None),
+            (true, vec![ids(&[FOUND])]),
+        );
+        assert_eq!((run.lookups(), run.calls()), (1, 1), "{place}");
+        assert_eq!(
+            applied(&run.seen),
+            [(
+                Target::Existing(FOUND.into()),
+                request_of(Operation::Create, true)
+            )],
+            "{place}"
+        );
+        let row = run.row();
+        assert_eq!(text(row, "status"), Some("deployed"), "{place}");
+        assert_eq!(text(row, "action"), Some("update"), "{place}");
+        assert_eq!(row.get("adopted"), Some(&Json::Bool(true)), "{place}");
+        assert_eq!(text(row, "reason"), Some(ADOPTED_REASON), "{place}");
+        assert_eq!(text(row, "external_id"), Some(FOUND), "{place}");
+        assert_eq!(text(row, "error"), None, "{place}");
+        assert_eq!(run.recorded().as_deref(), Some(FOUND), "{place}");
+        assert_exit(&run, Status::Completed, ExitCode::Success, place);
+        assert_eq!(
+            run.sent.result.summary.get("update"),
+            Some(&Json::Int(1)),
+            "{place}"
+        );
+        assert_eq!(
+            run.sent.result.summary.get("create"),
+            Some(&Json::Int(0)),
+            "{place}"
+        );
+        assert!(
+            run.stderr.contains(ADOPTED_REASON),
+            "{place}: {}",
+            run.stderr
+        );
+        assert!(
+            run.log.contains("sentinel_one_rule_adopted"),
+            "{place}: {}",
+            run.log
+        );
+        assert!(run.log.contains(FOUND), "{place}: {}", run.log);
+    }
+}
+
+/// Two rules carry the marker: the rule fails naming both, nothing is applied
+/// or recorded.
+#[test]
+fn a_marker_two_rules_carry_fails_the_rule_and_writes_nothing() {
+    for (place, env) in PLACES {
+        let run = run_in(
+            env,
+            ("PREVIEW", "STAGING", None),
+            (true, vec![ids(&[FOUND, OTHER])]),
+        );
+        assert_eq!((run.lookups(), run.calls()), (1, 1), "{place}");
+        assert_eq!(applied(&run.seen), [], "{place}");
+        let row = run.row();
+        assert_eq!(text(row, "status"), Some("failed"), "{place}");
+        let error = text(row, "error").unwrap();
+        assert!(
+            error.starts_with("sentinel_one_rule_duplicated: "),
+            "{place}: {error}"
+        );
+        assert!(
+            error.contains(&format!("{FOUND}, {OTHER}")),
+            "{place}: {error}"
+        );
+        assert_eq!(row.get("adopted"), None, "{place}");
+        assert_eq!(run.shard(), "", "{place}");
+        assert_exit(&run, Status::Failed, ExitCode::Failure, place);
+        assert_eq!(
+            run.sent.result.summary.get("failed"),
+            Some(&Json::Int(1)),
+            "{place}"
+        );
+    }
+}
+
+/// A lookup that fails never becomes a create.
+#[test]
+fn a_failed_lookup_fails_the_rule_and_creates_nothing() {
+    for (place, env) in PLACES {
+        let run = run_in(
+            env,
+            ("PREVIEW", "STAGING", None),
+            (true, vec![listing_failed()]),
+        );
+        assert_eq!((run.lookups(), run.calls()), (1, 1), "{place}");
+        assert_eq!(applied(&run.seen), [], "{place}");
+        let row = run.row();
+        assert_eq!(text(row, "status"), Some("failed"), "{place}");
+        let error = text(row, "error").unwrap();
+        assert!(
+            error.starts_with("sentinel_one_rule_lookup_failed: "),
+            "{place}: {error}"
+        );
+        assert!(
+            error.contains("the console refused the listing"),
+            "{place}: {error}"
+        );
+        assert_eq!(run.shard(), "", "{place}");
+        assert_exit(&run, Status::Failed, ExitCode::Failure, place);
+    }
+}
+
+/// A disable finds the rule by its marker and disables it, recording its id.
+#[test]
+fn a_disablement_adopts_the_rule_it_finds_and_records_its_id() {
+    for (place, env) in PLACES {
+        let run = run_in(
+            env,
+            ("RELEASE", "DISABLED", None),
+            (true, vec![ids(&[FOUND])]),
+        );
+        assert_eq!((run.lookups(), run.calls()), (1, 1), "{place}");
+        assert_eq!(
+            applied(&run.seen),
+            [(
+                Target::Existing(FOUND.into()),
+                request_of(Operation::Disable, true)
+            )],
+            "{place}"
+        );
+        let row = run.row();
+        assert_eq!(text(row, "status"), Some("deployed"), "{place}");
+        assert_eq!(text(row, "action"), Some("disable"), "{place}");
+        assert_eq!(row.get("adopted"), Some(&Json::Bool(true)), "{place}");
+        assert_eq!(text(row, "reason"), Some(ADOPTED_REASON), "{place}");
+        assert_eq!(text(row, "external_id"), Some(FOUND), "{place}");
+        assert_eq!(run.recorded().as_deref(), Some(FOUND), "{place}");
+        assert_exit(&run, Status::Completed, ExitCode::Success, place);
+        assert_eq!(
+            run.sent.result.summary.get("disable"),
+            Some(&Json::Int(1)),
+            "{place}"
+        );
+    }
+}
+
+/// A delete finds the rule by its marker and deletes it, recording nothing.
+#[test]
+fn a_deletion_adopts_the_rule_it_finds_and_records_nothing() {
+    for (place, env) in PLACES {
+        let run = run_in(
+            env,
+            ("RELEASE", "REMOVED", None),
+            (true, vec![ids(&[FOUND])]),
+        );
+        assert_eq!((run.lookups(), run.calls()), (1, 1), "{place}");
+        assert_eq!(
+            applied(&run.seen),
+            [(
+                Target::Existing(FOUND.into()),
+                request_of(Operation::Delete, true)
+            )],
+            "{place}"
+        );
+        let row = run.row();
+        assert_eq!(text(row, "status"), Some("deployed"), "{place}");
+        assert_eq!(text(row, "action"), Some("delete"), "{place}");
+        assert_eq!(row.get("adopted"), Some(&Json::Bool(true)), "{place}");
+        assert_eq!(text(row, "reason"), Some(ADOPTED_REASON), "{place}");
+        assert_eq!(run.recorded(), None, "{place}");
+        assert_exit(&run, Status::Completed, ExitCode::Success, place);
+        assert_eq!(
+            run.sent.result.summary.get("delete"),
+            Some(&Json::Int(1)),
+            "{place}"
+        );
+    }
+}
+
+/// A disable or a delete that finds no rule carrying the marker has nothing to
+/// act on: the rule is skipped with a warning, as a rule with no id always
+/// was; nothing is applied and the run does not fail.
+#[test]
+fn a_disablement_or_deletion_that_finds_nothing_is_skipped_with_a_warning() {
+    for (place, env) in PLACES {
+        for (status, verb) in [("DISABLED", "disable"), ("REMOVED", "delete")] {
+            let run = run_in(env, ("RELEASE", status, None), (true, vec![ids(&[])]));
+            let at = format!("{place} {status}");
+            assert_eq!((run.lookups(), run.calls()), (1, 1), "{at}");
+            assert_eq!(applied(&run.seen), [], "{at}");
+            let row = run.row();
+            assert_eq!(text(row, "status"), Some("skipped"), "{at}");
+            assert_eq!(text(row, "error"), None, "{at}");
+            let reason = text(row, "reason").unwrap();
+            assert!(
+                reason.starts_with(&format!(
+                    "rule {UUID} has no SentinelOne id recorded for this tenant, and no rule there \
+                     carries its opentide marker, so there is nothing to {verb}."
+                )),
+                "{at}: {reason}"
+            );
+            assert_eq!(row.get("adopted"), None, "{at}");
+            assert_eq!(run.shard(), "", "{at}");
+            assert_exit(&run, Status::Completed, ExitCode::Success, &at);
+            assert_eq!(
+                run.sent.result.summary.get(verb),
+                Some(&Json::Int(0)),
+                "{at}"
+            );
+            assert_eq!(
+                run.sent.result.summary.get("skipped"),
+                Some(&Json::Int(1)),
+                "{at}"
+            );
+        }
+    }
+}
+
+/// A rule with a recorded id is updated by it: no lookup, no adoption.
+#[test]
+fn a_rule_with_a_recorded_id_is_updated_by_it_without_a_lookup() {
+    for (place, env) in PLACES {
+        let run = run_in(
+            env,
+            ("PREVIEW", "STAGING", Some(RECORDED)),
+            (true, vec![ids(&[FOUND])]),
+        );
+        assert_eq!((run.lookups(), run.calls()), (0, 1), "{place}");
+        assert_eq!(
+            applied(&run.seen),
+            [(
+                Target::Existing(RECORDED.into()),
+                (RECORDED.to_owned(), Operation::Update, false)
+            )],
+            "{place}"
+        );
+        let row = run.row();
+        assert_eq!(text(row, "status"), Some("deployed"), "{place}");
+        assert_eq!(text(row, "action"), Some("update"), "{place}");
+        assert_eq!(row.get("adopted"), None, "{place}");
+        assert_eq!(text(row, "reason"), None, "{place}");
+        assert_eq!(run.recorded().as_deref(), Some(RECORDED), "{place}");
+        assert!(!run.log.contains("sentinel_one_rule_adopted"), "{place}");
+    }
+}
+
+/// A platform that does not adopt keeps refusing a create it cannot persist
+/// in CI, before the deployer is called, and creates locally with no lookup.
+#[test]
+fn a_platform_that_does_not_adopt_keeps_its_refusal_and_never_looks_up() {
+    for (place, env) in PLACES {
+        let run = run_in(env, ("PREVIEW", "STAGING", None), (false, Vec::new()));
+        assert_eq!(run.lookups(), 0, "{place}");
+        if place == "local" {
+            assert_eq!(run.calls(), 1, "{place}");
+            assert_eq!(
+                applied(&run.seen),
+                [(Target::Create, request_of(Operation::Create, false))]
+            );
+            assert_eq!(text(run.row(), "status"), Some("deployed"), "{place}");
+            assert_eq!(text(run.row(), "external_id"), Some(CREATED), "{place}");
+            assert_eq!(run.row().get("adopted"), None, "{place}");
+            assert_eq!(run.recorded().as_deref(), Some(CREATED), "{place}");
+            assert_exit(&run, Status::Completed, ExitCode::Success, place);
+        } else {
+            assert_eq!(run.calls(), 0, "{place}");
+            assert_eq!(applied(&run.seen), [], "{place}");
+            let row = run.row();
+            assert_eq!(text(row, "status"), Some("failed"), "{place}");
+            let error = text(row, "error").unwrap();
+            assert!(
+                error.starts_with(&format!(
+                    "rule {UUID} has no sentinel_one id for tenant \"lab\", and this "
+                )),
+                "{place}: {error}"
+            );
+            assert!(
+                error.contains("The create was refused before any vendor call."),
+                "{place}: {error}"
+            );
+            assert_eq!(run.shard(), "", "{place}");
+            assert_exit(&run, Status::Failed, ExitCode::Failure, place);
+        }
+    }
+}
+
+/// An adopted rule's id is kept: the next run updates it by that id.
+#[test]
+fn a_rerun_updates_the_adopted_rule_by_its_recorded_id_without_a_lookup() {
+    for (place, env) in PLACES {
+        let ws = workspace("STAGING", None);
+        let (registry, seen) = fake(true, vec![ids(&[FOUND])]);
+        let (first, _, _) = deploy(ws.path(), "PREVIEW", &env_of(env), &registry);
+        assert_eq!(text(row(&first), "reason"), Some(ADOPTED_REASON), "{place}");
+        assert_eq!(seen.lookups.load(Ordering::SeqCst), 1, "{place}");
+
+        let (second, _, log) = deploy(ws.path(), "PREVIEW", &env_of(env), &registry);
+        assert_eq!(seen.lookups.load(Ordering::SeqCst), 1, "{place}");
+        assert_eq!(seen.calls.load(Ordering::SeqCst), 2, "{place}");
+        assert_eq!(
+            applied(&seen),
+            [
+                (
+                    Target::Existing(FOUND.into()),
+                    request_of(Operation::Create, true)
+                ),
+                (
+                    Target::Existing(FOUND.into()),
+                    (FOUND.to_owned(), Operation::Update, false)
+                ),
+            ],
+            "{place}"
+        );
+        let row = row(&second);
+        assert_eq!(text(row, "status"), Some("deployed"), "{place}");
+        assert_eq!(text(row, "action"), Some("update"), "{place}");
+        assert_eq!(row.get("adopted"), None, "{place}");
+        // An update that keeps the id carries none.
+        assert_eq!(text(row, "external_id"), None, "{place}");
+        assert!(!log.contains("sentinel_one_rule_adopted"), "{place}");
+        assert!(shard(ws.path()).contains(FOUND), "{place}");
+    }
+}
+
+/// The log line of `code`, parsed.
+fn line_of(log: &str, code: &str) -> serde_json::Value {
+    let line = log
+        .lines()
+        .find(|line| line.contains(&format!("\"{code}\"")))
+        .unwrap_or_else(|| panic!("no {code} in {log}"));
+    serde_json::from_str(line).unwrap()
+}
+
+/// The adoption is a WARNING-level log record naming the platform, tenant,
+/// id and rule, which does not raise the run's warnings: a run that adopts
+/// and raises nothing else completes and exits 0, with no `warnings`.
+#[test]
+fn an_adoption_is_logged_at_warning_and_leaves_the_exit_code_alone() {
+    for (place, env) in PLACES {
+        let run = run_in(
+            env,
+            ("PREVIEW", "STAGING", None),
+            (true, vec![ids(&[FOUND])]),
+        );
+        let line = line_of(&run.log, "sentinel_one_rule_adopted");
+        assert_eq!(line["level"], "warning", "{place}: {line}");
+        assert_eq!(line["platform"], "sentinel_one", "{place}: {line}");
+        assert_eq!(line["tenant"], "lab", "{place}: {line}");
+        assert_eq!(line["rule_id"], FOUND, "{place}: {line}");
+        assert_eq!(line["uuid"], UUID, "{place}: {line}");
+        assert_eq!(
+            run.log
+                .lines()
+                .filter(|line| line.contains("sentinel_one_rule_adopted"))
+                .count(),
+            1,
+            "{place}: logged once: {}",
+            run.log
+        );
+        assert_exit(&run, Status::Completed, ExitCode::Success, place);
+        assert_eq!(run.sent.result.get("warnings"), None, "{place}");
+    }
+}
+
+/// A listing that stopped at its page cap is a failed lookup, never "none":
+/// nothing is created.
+#[test]
+fn a_capped_listing_fails_the_rule_and_creates_nothing() {
+    for (place, env) in PLACES {
+        let run = run_in(
+            env,
+            ("PREVIEW", "STAGING", None),
+            (true, vec![Ok(Listing::Capped { read: 10_000 })]),
+        );
+        assert_eq!(applied(&run.seen), [], "{place}");
+        let row = run.row();
+        assert_eq!(text(row, "status"), Some("failed"), "{place}");
+        let error = text(row, "error").unwrap();
+        assert!(
+            error.starts_with("sentinel_one_rule_lookup_failed: "),
+            "{place}: {error}"
+        );
+        assert_eq!(run.shard(), "", "{place}");
+        assert_exit(&run, Status::Failed, ExitCode::Failure, place);
+    }
+}
+
+/// Each request on a platform that adopts carries the rule's marker and the
+/// ids other rules' shards bind on the tenant; a rule bound to another is
+/// never adopted, so the rule is created.
+#[test]
+fn an_id_another_rule_binds_is_never_adopted() {
+    for (place, env) in PLACES {
+        let ws = workspace("STAGING", None);
+        let state_dir = ws.path().join(".opentide/states/deployment");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::write(
+            state_dir.join(format!("{ELSEWHERE_UUID}.json")),
+            format!(
+                "{{\"object_uuid\": \"{ELSEWHERE_UUID}\", \"platforms\": {{\"sentinel_one\": \
+                 {{\"lab\": \"{OTHER}\", \"other\": \"{FOUND}\"}}}}, \"schema\": \
+                 \"deployment.state::1.0\"}}\n"
+            ),
+        )
+        .unwrap();
+        let (registry, seen) = fake(true, vec![ids(&[OTHER])]);
+        let (sent, _, _) = deploy(ws.path(), "PREVIEW", &env_of(env), &registry);
+        // Only the tenant's own binding is excluded, not another tenant's.
+        assert_eq!(
+            *seen.marked.lock().unwrap(),
+            [(Some(UUID.to_owned()), vec![OTHER.to_owned()])],
+            "{place}"
+        );
+        assert_eq!(
+            applied(&seen),
+            [(Target::Create, request_of(Operation::Create, true))],
+            "{place}"
+        );
+        assert_eq!(text(row(&sent), "action"), Some("create"), "{place}");
+        assert_eq!(row(&sent).get("adopted"), None, "{place}");
+    }
+}
+
+/// Row 3b: the recorded rule is gone. In every run, the rule is looked up by
+/// its marker, the stale id excluded: one found is adopted and replaces the
+/// stale id; none found, the rule is created again.
+#[test]
+fn a_recorded_rule_that_is_gone_is_adopted_or_created_again_in_every_run() {
+    for (place, env) in PLACES {
+        let run = run_in(
+            env,
+            ("PREVIEW", "STAGING", Some(GONE)),
+            (true, vec![ids(&[GONE, FOUND])]),
+        );
+        assert_eq!((run.lookups(), run.calls()), (1, 1), "{place}");
+        assert_eq!(
+            applied(&run.seen),
+            [
+                (
+                    Target::Existing(GONE.into()),
+                    (GONE.to_owned(), Operation::Update, false)
+                ),
+                (
+                    Target::Existing(FOUND.into()),
+                    (GONE.to_owned(), Operation::Update, false)
+                ),
+            ],
+            "{place}"
+        );
+        let row = run.row();
+        assert_eq!(text(row, "status"), Some("deployed"), "{place}");
+        assert_eq!(text(row, "action"), Some("update"), "{place}");
+        assert_eq!(row.get("adopted"), Some(&Json::Bool(true)), "{place}");
+        assert_eq!(run.recorded().as_deref(), Some(FOUND), "{place}");
+        assert_exit(&run, Status::Completed, ExitCode::Success, place);
+
+        let run = run_in(
+            env,
+            ("PREVIEW", "STAGING", Some(GONE)),
+            (true, vec![ids(&[GONE])]),
+        );
+        assert_eq!(
+            applied(&run.seen),
+            [
+                (
+                    Target::Existing(GONE.into()),
+                    (GONE.to_owned(), Operation::Update, false)
+                ),
+                (Target::Create, (GONE.to_owned(), Operation::Update, false)),
+            ],
+            "{place}"
+        );
+        let row = run.row();
+        assert_eq!(text(row, "status"), Some("deployed"), "{place}");
+        assert_eq!(text(row, "action"), Some("create"), "{place}");
+        assert_eq!(row.get("adopted"), None, "{place}");
+        assert_eq!(run.recorded().as_deref(), Some(CREATED), "{place}");
+    }
+}

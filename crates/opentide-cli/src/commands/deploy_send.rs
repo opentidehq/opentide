@@ -116,13 +116,14 @@ const DONE: [(&str, &str); 6] = [
     ("unchanged", "unchanged"),
 ];
 /// What a sent rule is called by planned action.
-const VERBS: [(&str, &str); 6] = [
+const VERBS: [(&str, &str); 7] = [
     ("create", "created"),
     ("update", "updated"),
     ("upsert", "deployed"),
     ("disable", "disabled"),
     ("delete", "deleted"),
     ("unchanged", "unchanged"),
+    ("adopt", "deployed"),
 ];
 /// At most this many tenants of a platform deploy at once (#1940); the
 /// platforms still deploy one after another. A platform plugin's tenants
@@ -138,7 +139,10 @@ const ALREADY_GONE: &str = "already gone from the tenant";
 /// `max_changed_rules` allows.
 pub const BULK_REFUSED: &str = "deploy_bulk_refused";
 /// Codes that skip the rule on that tenant without failing the run.
-const WARNING_CODES: [&str; 1] = ["external_id_missing"];
+const WARNING_CODES: [&str; 2] = [
+    "external_id_missing",
+    opentide_compile::state_plan::SHARD_KEPT,
+];
 
 /// The command's arguments.
 #[derive(Clone, Debug, Default)]
@@ -704,7 +708,12 @@ fn deploy(
     routing::only_tenants(&mut targets, &args.tenants);
     let (definitions, macros) =
         definitions_and_macros(args, cx, workspace, &owned, &runs, &targets)?;
-    let mut changes = plan_changes(workspace, &owned, &deployment, &targets);
+    let adopts = |platform: &str| {
+        cx.registry
+            .get(platform)
+            .is_some_and(opentide_connectors::Platform::adopts_by_marker)
+    };
+    let mut changes = plan_changes(workspace, &owned, &deployment, &targets, &adopts);
     changes.extend(
         found
             .retirements
@@ -1579,10 +1588,12 @@ impl<'c> Sender<'_, 'c> {
         uuid: &str,
         platform: &str,
         tenant: &str,
+        release_tenant: bool,
         strategy: StatusStrategy,
     ) -> Result<Planned, StateError> {
-        let planning =
-            self.with_planning(|planning| planning.plan(&OsFs, uuid, platform, tenant, strategy))?;
+        let planning = self.with_planning(|planning| {
+            planning.plan(&OsFs, uuid, platform, tenant, release_tenant, strategy)
+        })?;
         if let Some(rule) = &planning.ignored {
             self.warned = true;
             tracing::warn!(
@@ -1610,7 +1621,16 @@ impl<'c> Sender<'_, 'c> {
             let Ok(strategy) = self.strategy_of(rule, platform) else {
                 continue;
             };
-            match self.plan_external_id(&rule.uuid, platform, &batch.tenant.name, strategy) {
+            let release_tenant = opentide_compile::plan::Tenant::from_config(&batch.table)
+                .strategies
+                .contains(&StatusStrategy::Release);
+            match self.plan_external_id(
+                &rule.uuid,
+                platform,
+                &batch.tenant.name,
+                release_tenant,
+                strategy,
+            ) {
                 Ok(action) => planned.push((rule, action)),
                 Err(error) => {
                     self.report_failure(&error, &rule.uuid, platform, &batch.tenant.name);

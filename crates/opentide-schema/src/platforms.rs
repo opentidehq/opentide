@@ -1100,6 +1100,19 @@ pub fn has_integer_id(id: &str) -> bool {
     get(id).is_some_and(|platform| platform.external_id == ExternalId::Int)
 }
 
+/// Whether Sysdig's Falco definitions (`[[macros]]` and `[[lists]]`, keyed by
+/// kind, name and append) are found on the tenant by name before one is
+/// created, in a run that cannot persist state (#4228). Their own switch,
+/// apart from Sysdig's rules ([`adopts_by_marker`]): until it is on, their
+/// creates in such a run keep `deployment_state_unpersisted`.
+pub const SYSDIG_FALCO_ADOPTS_BY_NAME: bool = false;
+
+/// Whether Splunk's search macros (keyed by app, name and arity) are found on
+/// the tenant by name before one is created, in a run that cannot persist
+/// state (#4228), apart from Splunk's rules: until it is on, their creates in
+/// such a run keep `deployment_state_unpersisted`.
+pub const SPLUNK_MACROS_ADOPT_BY_NAME: bool = false;
+
 /// Whether built-in platform `id` adopts a rule by its opentide marker before
 /// it creates one ([`Platform::adopts_by_marker`]). A platform that is not
 /// built in (a plugin's) does not: it keeps today's refusals.
