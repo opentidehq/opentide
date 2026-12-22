@@ -14,11 +14,14 @@
 //! - `tree`: in the tree of a text that parses, no token is empty, and a
 //!   clause's node starts with the keyword its kind names (`GroupByClause`
 //!   with `GROUP-BY`).
+//! - `advanced`: the checker says a query is in the advanced form as a search
+//!   exactly where, as a correlation rule, it refuses it for that form.
 
 use std::ops::Range;
 
 use opentide_analysis::HighlightToken;
-use opentide_exabeam::{SyntaxKind, SyntaxNode};
+use opentide_core::codes;
+use opentide_exabeam::{Profile, SyntaxKind, SyntaxNode};
 
 use super::hover_offsets;
 use crate::known;
@@ -64,6 +67,18 @@ pub fn exercise(text: &str, tokens: &[HighlightToken]) {
         );
         return;
     }
+    let refused = opentide_exabeam::check(text, Profile::Rule)
+        .findings
+        .iter()
+        .any(|finding| finding.code == codes::EXABEAM_ADVANCED_IN_RULE);
+    let advanced = opentide_exabeam::check(text, Profile::Search).advanced;
+    if let Some(fault) = advanced_fault(advanced, refused) {
+        known::fail(
+            "exabeam_advanced",
+            &format!("exabeam_advanced: {fault}: `{}`", text.escape_debug()),
+        );
+        return;
+    }
     for offset in hover_offsets(text, tokens) {
         let answer = engine.hover(text, offset, &setting);
         if let Some(fault) = hover_fault(text, answer.as_deref()) {
@@ -76,6 +91,16 @@ pub fn exercise(text: &str, tokens: &[HighlightToken]) {
             );
             return;
         }
+    }
+}
+
+/// What the two profiles say wrong of one query, if they do: whether a search
+/// has the `advanced` form, and whether a rule is `refused` for it.
+fn advanced_fault(advanced: bool, refused: bool) -> Option<&'static str> {
+    match (advanced, refused) {
+        (true, false) => Some("a search in the advanced form is no finding in a rule"),
+        (false, true) => Some("a rule refused as advanced is not advanced as a search"),
+        _ => None,
     }
 }
 
@@ -208,6 +233,21 @@ mod tests {
         ] {
             assert!(hover_fault(text, Some(answer)).is_some(), "{answer:?}");
         }
+    }
+
+    /// The two profiles agree on the form of a filter and of a search, and each
+    /// way to disagree is a fault.
+    #[test]
+    fn the_advanced_form_is_the_one_a_rule_refuses() {
+        for (text, form) in [("vendor:\"a\"", false), ("SELECT user", true), ("", false)] {
+            let advanced = opentide_exabeam::check(text, Profile::Search).advanced;
+            assert_eq!(advanced, form, "{text:?}");
+            exercise(text, &[]);
+        }
+        assert_eq!(advanced_fault(true, true), None);
+        assert_eq!(advanced_fault(false, false), None);
+        assert!(advanced_fault(true, false).is_some());
+        assert!(advanced_fault(false, true).is_some());
     }
 
     /// A run of letters is cut where a keyword ends, in any case, one that
