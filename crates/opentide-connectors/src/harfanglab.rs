@@ -87,6 +87,29 @@ fn is_reserved(source: &str, field: &str) -> bool {
             .is_some_and(|bound| matches!(bound, "__gte" | "__lte"))
 }
 
+/// The query parameters of a search of *source*: the *filters* as given, in order, then the
+/// window (*gte*, *lte*) on the source's [`window_field`], newest first, and one row past
+/// *limit*. The caller has refused a reserved filter ([`is_reserved`]) before: every filter
+/// given is among the parameters, none is dropped.
+pub fn search_params(
+    source: &str,
+    filters: &[(String, String)],
+    gte: &str,
+    lte: &str,
+    limit: usize,
+) -> Vec<(String, String)> {
+    let field = window_field(source);
+    let mut params = filters.to_vec();
+    params.extend([
+        (format!("{field}__gte"), gte.to_owned()),
+        (format!("{field}__lte"), lte.to_owned()),
+        ("ordering".to_owned(), format!("-{field}")),
+        ("limit".to_owned(), limit.saturating_add(1).to_string()),
+        ("offset".to_owned(), "0".to_owned()),
+    ]);
+    params
+}
+
 /// What becomes of the filters a query gives, by the names the tenant's answer lists in its
 /// `filters` (#4216): HarfangLab ignores a filter it does not know and answers unfiltered rows,
 /// so every filter is either confirmed by name or reported, never dropped.
@@ -102,6 +125,20 @@ pub enum FilterCheck {
     Unlisted(Vec<String>),
 }
 
+/// Whether the filter *field* is one the answer *listed*: by its own name, or by its base name,
+/// the part before its last `__` (`commandline` of `commandline__icontains`), since a list may
+/// name a field once for every lookup it takes. That a list names base names alone is the
+/// largest assumption here: no tenant has confirmed the list's shape (#4216).
+fn is_listed(field: &str, listed: &[String]) -> bool {
+    let base = field
+        .rsplit_once("__")
+        .map(|(base, _)| base)
+        .filter(|base| !base.is_empty());
+    listed
+        .iter()
+        .any(|name| name == field || base.is_some_and(|base| name == base))
+}
+
 /// [`FilterCheck`] of the filters *given* against the names the answer *listed*, `None` when
 /// it lists none.
 pub fn check_filters(given: &[(String, String)], listed: Option<&[String]>) -> FilterCheck {
@@ -113,7 +150,7 @@ pub fn check_filters(given: &[(String, String)], listed: Option<&[String]>) -> F
     };
     let missing: Vec<String> = given
         .iter()
-        .filter(|(field, _)| !listed.iter().any(|name| name == field))
+        .filter(|(field, _)| !is_listed(field, listed))
         .map(|(field, _)| field.clone())
         .collect();
     if missing.is_empty() {
@@ -546,26 +583,13 @@ impl<'a> Client<'a> {
                 None,
             ));
         }
-        let gte = TimeWindow::utc_z(request.window.start);
-        let lte = TimeWindow::utc_z(request.window.end);
-        let limit = request.limit.saturating_add(1).to_string();
-        let field = window_field(source);
-        let (gte_name, lte_name, ordering) = (
-            format!("{field}__gte"),
-            format!("{field}__lte"),
-            format!("-{field}"),
+        let params = search_params(
+            source,
+            filters,
+            &TimeWindow::utc_z(request.window.start),
+            &TimeWindow::utc_z(request.window.end),
+            request.limit,
         );
-        let mut params: Vec<(&str, &str)> = filters
-            .iter()
-            .map(|(field, value)| (field.as_str(), value.as_str()))
-            .collect();
-        params.extend([
-            (gte_name.as_str(), gte.as_str()),
-            (lte_name.as_str(), lte.as_str()),
-            ("ordering", ordering.as_str()),
-            ("limit", limit.as_str()),
-            ("offset", "0"),
-        ]);
         let url = format!(
             "{}{path}?{}",
             self.base()?,
@@ -740,6 +764,9 @@ pub enum TelemetryQueryError {
     /// A field the command's own options set.
     #[error("{0} is set from --since, --from, --to and --limit")]
     Reserved(String),
+    /// A field given twice: one of its values would be dropped (#4216).
+    #[error("{0} is given twice: give each field once")]
+    Repeated(String),
 }
 
 /// `(source, filters)` of `SOURCE field=value ...` (`parse_telemetry_query`).
@@ -781,11 +808,11 @@ pub fn parse_telemetry_query(
         if is_reserved(&source, field) {
             return Err(TelemetryQueryError::Reserved(field.to_owned()));
         }
-        // A field named twice keeps its place and takes the last value.
-        match filters.iter_mut().find(|(known, _)| known == field) {
-            Some(entry) => value.clone_into(&mut entry.1),
-            None => filters.push((field.to_owned(), value.to_owned())),
+        // A field named twice is refused: keeping one value would drop the other.
+        if filters.iter().any(|(known, _)| known == field) {
+            return Err(TelemetryQueryError::Repeated(field.to_owned()));
         }
+        filters.push((field.to_owned(), value.to_owned()));
     }
     Ok((source, filters))
 }
@@ -1315,11 +1342,29 @@ mod tests {
     #[test]
     fn telemetry_queries_are_read_as_words() {
         assert_eq!(
-            parse_telemetry_query(r#"Processes a=1 'b=x y' c="C:\Windows\cmd.exe" a=2"#).unwrap(),
+            parse_telemetry_query(r#"Processes a=1 'b=x y' c="C:\Windows\cmd.exe""#).unwrap(),
             (
                 "processes".to_owned(),
-                pairs(&[("a", "2"), ("b", "x y"), ("c", r"C:\Windows\cmd.exe")])
+                pairs(&[("a", "1"), ("b", "x y"), ("c", r"C:\Windows\cmd.exe")])
             )
+        );
+        // #4216: a field given twice is refused, not kept with its last value, which dropped
+        // the first; the same field with another lookup is another filter.
+        assert_eq!(
+            parse_telemetry_query("processes a=1 b=2 a=3").unwrap_err(),
+            TelemetryQueryError::Repeated("a".to_owned())
+        );
+        assert_eq!(
+            parse_telemetry_query("processes a=1 a=1")
+                .unwrap_err()
+                .to_string(),
+            "a is given twice: give each field once"
+        );
+        assert_eq!(
+            parse_telemetry_query("processes a=1 a__icontains=1 A=1")
+                .unwrap()
+                .1,
+            pairs(&[("a", "1"), ("a__icontains", "1"), ("A", "1")])
         );
         assert_eq!(
             parse_telemetry_query(r"dns name=a\b").unwrap().1,
@@ -1464,9 +1509,115 @@ mod tests {
             check_filters(&pairs(&[("process_name ", "a")]), Some(&listed)),
             FilterCheck::NotListed(names(&["process_name "]))
         );
+        // A lookup's base name, before its last `__`, may be what the list names.
+        let bases = names(&["commandline", "agent.hostname", "a__b"]);
+        assert_eq!(
+            check_filters(
+                &pairs(&[
+                    ("commandline__icontains", "x"),
+                    ("agent.hostname__in", "y"),
+                    ("a__b__c", "z"),
+                    ("a__b", "w"),
+                ]),
+                Some(&bases)
+            ),
+            FilterCheck::Listed
+        );
+        assert_eq!(
+            check_filters(
+                &pairs(&[
+                    ("commandlin__icontains", "x"),
+                    ("a__c", "y"),
+                    ("__commandline", "z"),
+                    ("commandline_icontains", "w"),
+                ]),
+                Some(&bases)
+            ),
+            FilterCheck::NotListed(names(&[
+                "commandlin__icontains",
+                "a__c",
+                "__commandline",
+                "commandline_icontains"
+            ]))
+        );
+        // The full name listed takes it whatever its base.
+        assert_eq!(
+            check_filters(
+                &pairs(&[("x__icontains", "a")]),
+                Some(&names(&["x__icontains"]))
+            ),
+            FilterCheck::Listed
+        );
+        assert!(!is_listed("__x", &names(&[""])));
     }
 
     proptest::proptest! {
+        /// #4216: over arbitrary query text, every `(field, value)` the parser keeps is in the
+        /// search's parameters, in order, and once; a reserved field or a repeated one is
+        /// refused by the parser, never dropped.
+        #[test]
+        fn every_parsed_filter_is_sent_or_refused(
+            source in proptest::sample::select(TELEMETRY_SOURCES.map(|(name, _)| name).to_vec()),
+            words in proptest::collection::vec(
+                (
+                    proptest::prop_oneof![
+                        "[a-z_.@]{1,6}",
+                        proptest::strategy::Strategy::prop_map(proptest::sample::select(vec![
+                            "limit", "offset", "ordering", "first_seen__gte", "first_seen__lte",
+                            "@event_create_date__gte", "@event_create_date__lte", "a", "a__icontains",
+                        ]), str::to_owned),
+                    ],
+                    "[a-z0-9=]{0,4}",
+                ),
+                0..6,
+            ),
+        ) {
+            let text = std::iter::once(source.to_owned())
+                .chain(words.iter().map(|(field, value)| format!("{field}={value}")))
+                .collect::<Vec<_>>()
+                .join(" ");
+            match parse_telemetry_query(&text) {
+                Ok((parsed_source, filters)) => {
+                    proptest::prop_assert_eq!(parsed_source.as_str(), source);
+                    // Every word is a filter: nothing the text gives is lost.
+                    let given: Vec<(String, String)> = words
+                        .iter()
+                        .map(|(field, value)| (field.clone(), value.clone()))
+                        .collect();
+                    proptest::prop_assert_eq!(&filters, &given);
+                    proptest::prop_assert!(filters.iter().all(|(f, _)| !is_reserved(source, f)));
+                    let params = search_params(source, &filters, "G", "L", 9);
+                    // The filters lead the parameters, as given, and none is named again.
+                    proptest::prop_assert_eq!(&params[..filters.len()], &filters[..]);
+                    for (field, _) in &filters {
+                        proptest::prop_assert_eq!(
+                            params.iter().filter(|(name, _)| name == field).count(),
+                            1
+                        );
+                    }
+                    let window = window_field(source);
+                    proptest::prop_assert_eq!(
+                        &params[filters.len()..],
+                        &[
+                            (format!("{window}__gte"), "G".to_owned()),
+                            (format!("{window}__lte"), "L".to_owned()),
+                            ("ordering".to_owned(), format!("-{window}")),
+                            ("limit".to_owned(), "10".to_owned()),
+                            ("offset".to_owned(), "0".to_owned()),
+                        ][..]
+                    );
+                }
+                Err(TelemetryQueryError::Reserved(field)) => {
+                    proptest::prop_assert!(is_reserved(source, &field));
+                    proptest::prop_assert!(words.iter().any(|(f, _)| *f == field));
+                }
+                Err(TelemetryQueryError::Repeated(field)) => {
+                    proptest::prop_assert!(words.iter().filter(|(f, _)| *f == field).count() > 1);
+                }
+                Err(other) => proptest::prop_assert!(false, "{text:?}: {other}"),
+            }
+        }
+
         /// #4216's contract: every filter given is applied (listed) or refused by name, never
         /// dropped; with no list, every one is reported.
         #[test]
@@ -1480,13 +1631,13 @@ mod tests {
             match (&listed, verdict) {
                 (_, FilterCheck::Listed) => {
                     let listed = listed.unwrap_or_default();
-                    proptest::prop_assert!(fields.iter().all(|f| listed.contains(f)));
+                    proptest::prop_assert!(fields.iter().all(|f| is_listed(f, &listed)));
                     proptest::prop_assert!(given.is_empty() || !listed.is_empty());
                 }
                 (Some(listed), FilterCheck::NotListed(missing)) => {
                     // Exactly the fields the list lacks, in the query's order.
                     let expected: Vec<String> =
-                        fields.iter().filter(|f| !listed.contains(f)).cloned().collect();
+                        fields.iter().filter(|f| !is_listed(f, listed)).cloned().collect();
                     proptest::prop_assert!(!missing.is_empty());
                     proptest::prop_assert_eq!(missing, expected);
                 }

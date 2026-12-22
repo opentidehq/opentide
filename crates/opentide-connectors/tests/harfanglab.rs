@@ -770,6 +770,54 @@ fn a_filter_the_answer_does_not_list_is_refused_by_name() {
         telemetry_at(&unlisted, "dns").unwrap().warnings,
         Vec::<String>::new()
     );
+
+    // A list of base names takes each lookup on them; a lookup on another field is refused.
+    let bases = answering(
+        &runtime,
+        r#"{"results":[{"x":1}],"filters":["commandline","agent.hostname"]}"#,
+    );
+    let looked_up =
+        telemetry_at(&bases, "network commandline__icontains=a agent.hostname=b").unwrap();
+    assert_eq!(looked_up.warnings, Vec::<String>::new());
+    assert_eq!(
+        refusal(&telemetry_at(&bases, "network process_name__icontains=a").unwrap_err()).0,
+        "HarfangLab's network telemetry on hl does not take the filter process_name__icontains: \
+         it would answer rows the filter does not select"
+    );
+}
+
+/// #4216: a field given twice, or one the command's options set, is refused before any
+/// request: keeping one value dropped the other.
+#[test]
+fn a_repeated_or_reserved_field_is_refused_before_any_request() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = answering(&runtime, r#"{"results":[]}"#);
+    for (text, message) in [
+        (
+            "processes process_name=a process_name=b",
+            "process_name is given twice: give each field once",
+        ),
+        (
+            "eventlog limit=5",
+            "limit is set from --since, --from, --to and --limit",
+        ),
+        (
+            "binary first_seen__lte=x",
+            "first_seen__lte is set from --since, --from, --to and --limit",
+        ),
+    ] {
+        assert_eq!(
+            refusal(&telemetry_at(&server, text).unwrap_err()),
+            (message.to_owned(), None),
+            "{text}"
+        );
+    }
+    assert!(
+        runtime
+            .block_on(server.received_requests())
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// A filter the runner sets itself, given to [`harfanglab::Client::telemetry`] directly, is
