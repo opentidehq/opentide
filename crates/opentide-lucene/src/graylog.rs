@@ -584,6 +584,7 @@ fn escape(
     ensures
         state_ok(chars@, final(events)@, final(masked)@),
         i < r <= chars@.len(),
+        r == class_after(chars@, class_members(chars@, i as int), true),
         final(work)@ <= old(work)@ + 7 * (r - i) + 2,
 )]
 fn class(
@@ -606,10 +607,21 @@ fn class(
             i < k <= n,
             offsets_ok(chars@, offs@),
             state_ok(chars@, events@, masked@),
+            class_after(chars@, k as int, first) == class_after(
+                chars@,
+                class_members(chars@, i as int),
+                true,
+            ),
             work@ <= old(work)@ + 1 + 7 * (k - i - 1),
         decreases n - k,
     ))]
     while k < n && (first || chars[k] != ']') {
+        proof! {
+            // A `\` that ends the text escapes nothing: past it is the end.
+            if k + 1 == n {
+                assert(class_after(chars@, k + 2, false) == n);
+            }
+        }
         first = false;
         proof_decl! { let ghost before = work@; }
         proof! { *work = Ghost(work@ + 4); }
@@ -1015,6 +1027,31 @@ pub(crate) open spec fn interval_char(c: char) -> bool {
 /// The scan's state: what it found so far.
 pub(crate) open spec fn state_ok(chars: Seq<char>, events: Seq<Event>, masked: Seq<char>) -> bool {
     masking(chars, masked) && all_placed(chars, events)
+}
+
+/// Where the members of the `[…]` class at `i` start: after `[` or `[^`.
+spec fn class_members(chars: Seq<char>, i: int) -> int {
+    if i + 1 < chars.len() && chars[i + 1] == '^' {
+        i + 2
+    } else {
+        i + 1
+    }
+}
+
+/// The position after the `]` that closes a class whose next member is at `k`, or the end when
+/// none does: a `]` that is the first member does not close it, nor does an escaped one.
+spec fn class_after(chars: Seq<char>, k: int, first: bool) -> int
+    decreases chars.len() + 1 - k,
+{
+    if k >= chars.len() {
+        chars.len() as int
+    } else if chars[k] == ']' && !first {
+        k + 1
+    } else if chars[k] == '\\' {
+        class_after(chars, k + 2, false)
+    } else {
+        class_after(chars, k + 1, false)
+    }
 }
 
 } // verus!

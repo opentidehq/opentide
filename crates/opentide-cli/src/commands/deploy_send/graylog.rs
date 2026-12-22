@@ -1,7 +1,6 @@
 //! Graylog's sender: the [`Sender`] methods that deploy
 //! the rules of `--platform graylog`.
 
-use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::{DeployFailure, DeployRequest, Operation, TenantState};
 use opentide_connectors::tenant_codes;
@@ -203,19 +202,14 @@ impl Sender<'_, '_> {
         let mut result = RuleResult::new(PLATFORM, Some(&tenant), &rule.uuid, &rule.name);
         // A strategy screening missed fails the rule, as on the other
         // platforms: it does not leave the tenant.
-        let disable = match self.strategy_of(rule, PLATFORM) {
-            Ok(strategy) => strategy == StatusStrategy::Disablement,
+        let strategy = match self.strategy_of(rule, PLATFORM) {
+            Ok(strategy) => strategy,
             Err(raised) => {
                 self.close(log, result, Err(raised))?;
                 return Ok(Prep::Next);
             }
         };
-        let (operation, stored) = match &action {
-            Planned::Create => (Operation::Create, None),
-            Planned::Update(id) if disable => (Operation::Disable, Some(id.as_str())),
-            Planned::Update(id) => (Operation::Update, Some(id.as_str())),
-            Planned::Delete(id) => (Operation::Delete, Some(id.as_str())),
-        };
+        let (operation, stored) = opentide_connectors::deploy::operation_of(action, strategy);
         let request = match self.graylog_request(batch, rule, action, version, operation, stored) {
             Ok(request) => request.with_state(state.clone()),
             Err(reason) => {

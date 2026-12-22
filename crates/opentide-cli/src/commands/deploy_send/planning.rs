@@ -421,12 +421,14 @@ impl Drop for Unpromote {
 }
 
 /// Every rule on every tenant the targets resolved; rules on tenantless
-/// platforms once (`plan_changes`).
+/// platforms once (`plan_changes`). *adopts* says which platforms look a rule
+/// with no recorded id up by its marker: theirs plan `adopt`.
 pub(super) fn plan_changes(
     workspace: &Workspace,
     owned: &opentide_compile::Owned,
     deployment: &IndexMap<String, Vec<String>>,
     targets: &IndexMap<String, IndexMap<String, Vec<String>>>,
+    adopts: &dyn Fn(&str) -> bool,
 ) -> Vec<Change> {
     let fs = workspace.fs().as_ref();
     let index = workspace.index();
@@ -464,6 +466,7 @@ pub(super) fn plan_changes(
                 None => None,
             };
             let action = plan::action(&owned.statuses, platform, tenant.is_some(), &status, &known);
+            let action = plan::adopting(action, adopts(platform), tenant.is_some(), &known);
             changes.push(Change {
                 platform: platform.clone(),
                 tenant,
