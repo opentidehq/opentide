@@ -1507,8 +1507,8 @@ impl crate::connector::Auditor for HarfangLab {
 
     /// `GET` of the rule at its kind's endpoint ([`rule_path`]), and the verdict of
     /// [`unchanged`]: a Sigma rule by its uuid, a YARA file by its recorded id or its marker
-    /// ([`HarfangLab::audit_yara`]). A `404` that names the rule (`is_rule_not_found`) is a
-    /// missing rule; any other is the route's. A `200` that is no rule (`held_rule`) is
+    /// (`audit_yara`, which settles a YARA `404` by the listing). A Sigma `404` that names the
+    /// rule (`is_rule_not_found`) is a missing rule; any other is the route's. A `200` that is no rule (`held_rule`) is
     /// unreadable.
     fn audit<'a>(
         &'a self,
