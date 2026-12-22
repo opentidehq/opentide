@@ -1,0 +1,4 @@
+- **`opentide deploy` finds a rule by its opentide marker before it creates one** ([#4230](https://github.com/opentidehq/opentide/issues/4230)). On a platform that adopts by marker, a rule with no id for the tenant in `.opentide/states/deployment/` is first looked up on the tenant, in every run, pull-request staging jobs included: none is created, one is adopted (updated, disabled or deleted, its id recorded as a create's), several fail the rule and nothing is written. Such a platform is no longer refused a create with `deployment_state_unpersisted`.
+  - `<platform>_rule_adopted`: the rule found, with its id (`rule_id`); its `--json` row has `adopted: true`
+  - `<platform>_rule_duplicated`: several of the tenant's rules carry the marker; the error names their ids
+  - SDK: `DeployRequest::adopt` says a request is looked up by marker first

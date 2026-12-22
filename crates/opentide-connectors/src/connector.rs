@@ -164,6 +164,18 @@ pub struct DeployRequest {
     /// logs it; the other platforms' carry no warning yet. `None` creates it
     /// again.
     pub recreate_refusal: Option<DeployFailure>,
+    /// Whether the rule has no recorded id on the tenant, on a platform that
+    /// adopts by marker (#4228): the deployer first looks the rule up there by
+    /// its opentide marker ([`crate::deploy::adopt`]). None found, `operation`
+    /// goes ahead as asked: a create is sent, a disable or a delete finds
+    /// nothing to remove (`external_id_missing`). One found, it is adopted:
+    /// a create updates it, a disable or a delete applies to it, and its id
+    /// is recorded as a create's. Several fail the rule
+    /// (`<platform>_rule_duplicated`), and a lookup that fails fails it too:
+    /// nothing is written either way. `rule_id` is then the rule's UUID,
+    /// never a vendor id. `false` for a rule with a recorded id, and on a
+    /// platform that does not adopt.
+    pub adopt: bool,
     /// What [`Deployer::begin`] returned for the tenant: a platform that
     /// read something of the tenant once (Graylog's version) uses it instead
     /// of reading it again. None when the caller did not begin the tenant.
@@ -185,8 +197,17 @@ impl DeployRequest {
             recorded: None,
             now: None,
             recreate_refusal: None,
+            adopt: false,
             state: TenantState::none(),
         }
+    }
+
+    /// The same request, looked up on the tenant by the rule's marker before
+    /// anything is written ([`DeployRequest::adopt`]).
+    #[must_use]
+    pub fn adopting(mut self) -> Self {
+        self.adopt = true;
+        self
     }
 
     /// The same request with the `body` of the create it falls back to
@@ -1981,6 +2002,15 @@ pub trait Platform: Send + Sync {
     /// of the built-in platforms.
     fn is_plugin(&self) -> bool {
         false
+    }
+    /// Whether its deployer finds a rule by its opentide marker before it
+    /// creates one ([`DeployRequest::adopt`], #4228): the registry's
+    /// `adopts_by_marker` for a built-in platform, never for a plugin. An
+    /// extension point the facade does not yet promise, as
+    /// [`Platform::backtester`] is.
+    #[doc(hidden)]
+    fn adopts_by_marker(&self) -> bool {
+        !self.is_plugin() && opentide_schema::platforms::adopts_by_marker(self.id())
     }
 }
 

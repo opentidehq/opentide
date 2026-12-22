@@ -800,10 +800,11 @@ fn deploy(
 
 // ---------------------------------------------------------------- sending
 
-/// `create`, `update` or `delete`: what a planned change does.
+/// `create`, `update`, `delete` or `adopt`: what a planned change does.
 fn action_verb(action: &Planned) -> &'static str {
     match action {
         Planned::Create => "create",
+        Planned::Adopt => "adopt",
         Planned::Update(_) => "update",
         Planned::Delete(_) => "delete",
     }
@@ -1075,6 +1076,16 @@ impl Sender<'_, '_> {
 enum StatePlatform {
     SentinelOne,
     Crowdstrike,
+}
+
+impl StatePlatform {
+    /// The platform's identifier.
+    const fn id(self) -> &'static str {
+        match self {
+            Self::SentinelOne => "sentinel_one",
+            Self::Crowdstrike => "crowdstrike",
+        }
+    }
 }
 
 use opentide_compile::state_plan::Planned;
@@ -1534,13 +1545,25 @@ impl<'c> Sender<'_, 'c> {
     ) -> R {
         let text = |name: &str| self.cx.env.get(name).map(str::to_owned);
         let os = self.cx.env.os_lookup();
+        let adopting = |platform: &str| self.adopts_by_marker(platform);
         then(&opentide_compile::state_plan::Settings {
             root: self.workspace.root(),
             runs: self.runs,
             persist: self.persist,
             env: &text,
             os_env: &os,
+            adopting: &adopting,
         })
+    }
+
+    /// Whether *platform*'s deployer finds a rule by its opentide marker
+    /// before it creates one (#4228): its registered platform says so
+    /// ([`opentide_connectors::Platform::adopts_by_marker`]), a plugin never.
+    fn adopts_by_marker(&self, platform: &str) -> bool {
+        self.cx
+            .registry
+            .get(platform)
+            .is_some_and(opentide_connectors::Platform::adopts_by_marker)
     }
 
     /// Why a rule whose remote copy is gone must not be created again: the
@@ -1740,7 +1763,7 @@ impl<'c> Sender<'_, 'c> {
                 result,
                 request,
                 stored: match action {
-                    Planned::Create => None,
+                    Planned::Create | Planned::Adopt => None,
                     Planned::Update(id) | Planned::Delete(id) => Some(id.clone()),
                 },
                 refusal: None,
@@ -1778,12 +1801,14 @@ impl<'c> Sender<'_, 'c> {
         };
         // The body the dry run shows in its create or update write.
         let table = resolved_table(table, tenant).map_err(|e| unset_variable(&e))?;
+        let strategy = self.strategy_of(rule, kind.id())?;
         match kind {
             StatePlatform::SentinelOne => {
                 SentinelOne::compile(self.compile, rule, &table).map(|compiled| {
                     opentide_connectors::deploy::sentinel_one_request(
                         rule,
                         action,
+                        strategy,
                         &SentinelOne::body(&compiled),
                     )
                 })
@@ -1793,6 +1818,7 @@ impl<'c> Sender<'_, 'c> {
                     opentide_connectors::deploy::crowdstrike_request(
                         rule,
                         action,
+                        strategy,
                         &Crowdstrike::body(&compiled),
                     )
                 })
