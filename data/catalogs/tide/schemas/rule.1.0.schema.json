@@ -4811,8 +4811,8 @@
         },
         "value": {
           "$ref": "#/$defs/SelectionValue",
-          "description": "Match value: a string, a number, a boolean, null, or a Sigma list of strings, numbers and null.",
-          "markdownDescription": "Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers\nand `null`."
+          "description": "Match value: a string, a number, a boolean, null, or a Sigma list of strings, numbers and null. An unquoted number is sent as a number (3.10 as 3.1): quote a number whose spelling matters.",
+          "markdownDescription": "Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers\nand `null`. An unquoted number is sent as a number (`3.10` as `3.1`): quote a number\nwhose spelling matters."
         }
       },
       "required": [

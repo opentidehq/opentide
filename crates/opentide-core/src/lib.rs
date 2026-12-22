@@ -4472,6 +4472,11 @@ pub mod codes {
             => "A block list names itself: Falco keeps the name as a literal item, which on Sysdig resolves against a tenant list of that name, not this one.";
         // The language server's checks of `policies` against the tenants'
         // snapshots (`opentide sync sysdig`, #3453): the editor's, not validate's.
+        // `doctor --live`'s reads of a HarfangLab token's access (#4217).
+        HARFANGLAB_WRITE_UNCONFIRMED = "harfanglab_write_unconfirmed"
+            => "`doctor --live` could not confirm the HarfangLab API token may write Sigma rules or YARA files: the endpoint's OPTIONS answer lists no POST action, or answered another status.";
+        HARFANGLAB_YARA_UNREADABLE = "harfanglab_yara_unreadable"
+            => "`doctor --live` found the HarfangLab API token may not read YARA files: a deploy of YARA rules with it is refused.";
         SYSDIG_POLICY_MISSING = "sysdig_policy_missing"
             => "A desired Sysdig policy id is not on the tenant: deploy's preflight and `doctor --live` read the tenant, the editor a snapshot (`opentide sync sysdig`), which may predate the policy.";
         SYSDIG_POLICY_TYPE_MISMATCH = "sysdig_policy_type_mismatch"
@@ -4638,8 +4643,12 @@ pub mod codes {
             => "A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does.";
         HARFANGLAB_SIGMA_EMPTY = "harfanglab_sigma_empty"
             => "A HarfangLab Sigma block's value that names something (a selection's group) is empty; write it, or leave the key out.";
+        HARFANGLAB_SIGMA_NAME = "harfanglab_sigma_name"
+            => "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores.";
         HARFANGLAB_YARA_CONTEXT = "harfanglab_yara_context"
             => "A HarfangLab YARA rule's meta context is not a comma-joined list, without blanks, of file, memory, file.pe, file.elf, file.macho, file.pdf, process and thread.";
+        HARFANGLAB_BLOCK_NOT_STABLE = "harfanglab_block_not_stable"
+            => "A HarfangLab rule blocks or quarantines but its maturity is not Stable, so the agent only alerts.";
 
         // --- Exabeam.
 
@@ -5066,7 +5075,7 @@ pub mod codes {
         SIGMA_UNKNOWN_MODIFIER = "sigma_unknown_modifier" suggests Replacement
             => "A Sigma field uses a value modifier the specification does not define.";
         SIGMA_MODIFIER_COMBINATION = "sigma_modifier_combination"
-            => "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, or two value-type modifiers that conflict.";
+            => "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`).";
         SIGMA_INVALID_REGEX = "sigma_invalid_regex"
             => "A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning).";
         SIGMA_INVALID_CIDR = "sigma_invalid_cidr"

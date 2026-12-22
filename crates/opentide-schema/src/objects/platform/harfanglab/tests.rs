@@ -289,3 +289,181 @@ fn group_issues_are_in_entry_order_and_once_per_name() {
     );
     assert_eq!(super::group_issues(&[]), []);
 }
+
+/// A block with `sigma`, built in memory.
+fn sigma_config() -> super::HarfangLabConfig {
+    serde_json::from_value(serde_json::json!({
+        "enabled": true,
+        "schema": "platform::harfanglab::1.0",
+        "status": "STAGING",
+        "sigma": {
+            "logsource": {"category": "process_creation", "product": "windows"},
+            "selections": [{"name": "selection", "field": "Image", "value": "cmd.exe"}],
+            "condition": "selection",
+        },
+    }))
+    .unwrap()
+}
+
+/// #4219: a Sigma rule's name is sent as the `SigmaRule` name, and the tenant answers one of
+/// more than 100 characters with an HTTP 500 page. 100 characters pass, 101 are refused with the
+/// code, the rule and the count; characters, not bytes, are counted; a YARA block or no block
+/// has no such limit here.
+#[test]
+fn a_sigma_rule_name_is_at_most_100_characters() {
+    let sigma = sigma_config();
+    assert_eq!(super::MAX_SIGMA_NAME, 100);
+    assert_eq!(super::sigma_name(&"a".repeat(100), Some(&sigma)), None);
+    assert_eq!(super::sigma_name(&"é".repeat(100), Some(&sigma)), None);
+    assert_eq!(super::sigma_name("", Some(&sigma)), None);
+    let long = "a".repeat(101);
+    assert_eq!(
+        super::sigma_name(&long, Some(&sigma)).unwrap(),
+        format!(
+            "DetectionRule validation failed with code(s): harfanglab_sigma_name (rule \"{long}\": \
+             HarfangLab takes a Sigma rule name of at most 100 characters, and this one has 101; \
+             shorten the rule's name)"
+        )
+    );
+    let accented = "é".repeat(101);
+    assert!(
+        super::sigma_name(&accented, Some(&sigma))
+            .unwrap()
+            .contains("this one has 101;")
+    );
+    let decomposed = yara_config(&serde_json::json!({
+        "strings": "$a = \"x\"",
+        "condition": "$a",
+    }));
+    assert_eq!(super::sigma_name(&long, Some(&decomposed)), None);
+    assert_eq!(super::sigma_name(&long, None), None);
+    // `rule_problem`: the YARA rule-name finding for a YARA block, the Sigma one for a Sigma
+    // block, and nothing for a name that fits either.
+    assert_eq!(
+        super::rule_problem(&long, Some(&sigma)),
+        super::sigma_name(&long, Some(&sigma))
+    );
+    assert_eq!(
+        super::rule_problem("Condition", Some(&decomposed)),
+        super::rule_name("Condition", Some(&decomposed))
+    );
+    assert!(super::rule_problem("Condition", Some(&decomposed)).is_some());
+    assert_eq!(super::rule_problem(&long, Some(&decomposed)), None);
+    assert_eq!(super::rule_problem("Loader", Some(&sigma)), None);
+}
+
+/// The advisories of a rule whose HarfangLab block is `block`.
+fn block_advisories_of(block: &serde_json::Value) -> Vec<crate::objects::platform::Advisory> {
+    let rule = serde_json::json!({"name": "r", "configurations": {"harfanglab": block}});
+    let node = crate::objects::platform::json_node(&rule);
+    super::advisories(node.node())
+}
+
+fn not_stable_message(action: &str, maturity: &str, default: &str) -> String {
+    format!(
+        "HarfangLab blocks or quarantines only with a stable rule: this rule's action is \
+         \"{action}\" and its maturity is \"{maturity}\"{default}, so, while it is not stable, the agent only alerts. \
+         Set maturity: Stable, or action: Alert."
+    )
+}
+
+#[test]
+fn a_blocking_action_without_a_stable_rule_warns() {
+    for (action, maturity) in [
+        ("Alert & Block", "Experimental"),
+        ("Alert & Block", "Testing"),
+        ("Alert, Block & Quarantine", "Testing"),
+        ("Alert, Block & Quarantine", "Experimental"),
+        // Deploy maps any unknown maturity to experimental.
+        ("Alert & Block", "Production"),
+    ] {
+        let found =
+            block_advisories_of(&serde_json::json!({"action": action, "maturity": maturity}));
+        assert_eq!(found.len(), 1, "{action} / {maturity}");
+        assert_eq!(found[0].code, "harfanglab_block_not_stable");
+        assert_eq!(
+            found[0].field_path,
+            ["configurations", "harfanglab", "action"]
+        );
+        assert_eq!(found[0].message, not_stable_message(action, maturity, ""));
+    }
+}
+
+#[test]
+fn a_blocking_action_with_the_default_maturity_warns_and_says_so() {
+    for block in [
+        serde_json::json!({"action": "Alert & Block"}),
+        serde_json::json!({"action": "Alert & Block", "maturity": null}),
+    ] {
+        let found = block_advisories_of(&block);
+        assert_eq!(found.len(), 1, "{block}");
+        assert_eq!(found[0].code, super::BLOCK_NOT_STABLE);
+        assert_eq!(
+            found[0].field_path,
+            ["configurations", "harfanglab", "action"]
+        );
+        assert_eq!(
+            found[0].message,
+            not_stable_message("Alert & Block", "Experimental", " (the default)")
+        );
+    }
+}
+
+#[test]
+fn a_stable_rule_an_alert_or_the_defaults_earn_no_warning() {
+    for block in [
+        serde_json::json!({"action": "Alert & Block", "maturity": "Stable"}),
+        serde_json::json!({"action": "Alert, Block & Quarantine", "maturity": "Stable"}),
+        serde_json::json!({"action": "Alert", "maturity": "Experimental"}),
+        serde_json::json!({"action": "Alert", "maturity": "Testing"}),
+        // Deploy maps an unknown action to alert.
+        serde_json::json!({"action": "Block", "maturity": "Experimental"}),
+        serde_json::json!({"action": "alert & block", "maturity": "Experimental"}),
+        serde_json::json!({}),
+        serde_json::json!({"maturity": "Testing"}),
+        serde_json::json!({"action": null, "maturity": null}),
+        // Not a string: a type error the model reports.
+        serde_json::json!({"action": 1, "maturity": "Testing"}),
+        serde_json::json!({"action": "Alert & Block", "maturity": 1}),
+    ] {
+        assert!(block_advisories_of(&block).is_empty(), "{block}");
+    }
+}
+
+#[test]
+fn no_harfanglab_block_earns_no_warning() {
+    for rule in [
+        serde_json::json!({"name": "r"}),
+        serde_json::json!({"name": "r", "configurations": {}}),
+        serde_json::json!({"name": "r", "configurations": {"harfanglab": null}}),
+        serde_json::json!({"name": "r", "configurations": {"harfanglab": "Alert & Block"}}),
+        serde_json::json!({"name": "r", "configurations": {"splunk": {"action": "Alert & Block"}}}),
+    ] {
+        let node = crate::objects::platform::json_node(&rule);
+        assert!(super::advisories(node.node()).is_empty(), "{rule}");
+    }
+}
+
+#[test]
+fn the_mapping_helpers_follow_deploy() {
+    assert!(super::deploys_blocking("Alert & Block"));
+    assert!(super::deploys_blocking("Alert, Block & Quarantine"));
+    assert!(!super::deploys_blocking("Alert"));
+    assert!(!super::deploys_blocking(""));
+    assert!(super::deploys_stable("Stable"));
+    assert!(!super::deploys_stable("Testing"));
+    assert!(!super::deploys_stable("stable"));
+}
+
+#[test]
+fn the_advisory_is_part_of_every_platform_block_advisory() {
+    let rule = serde_json::json!({
+        "name": "r",
+        "configurations": {"harfanglab": {"action": "Alert & Block"}},
+    });
+    let node = crate::objects::platform::json_node(&rule);
+    let found = crate::objects::platform::block_advisories(node.node(), &[]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].code, "harfanglab_block_not_stable");
+    assert_eq!(super::ADVISORY_CODES, ["harfanglab_block_not_stable"]);
+}

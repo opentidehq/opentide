@@ -1,0 +1,37 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "tag=process tag=report | where(proces_name=\"x\")",
+    "diagnostics": [
+      {
+        "code": "spl_unknown_datamodel_field",
+        "severity": "warning",
+        "range": "0:31-0:42",
+        "message": "`proces_name` is not a field of the CIM Endpoint.Processes dataset that `tag=process tag=report` selects; did you mean `process_name`?",
+        "suggestion": "process_name"
+      }
+    ],
+    "tokens": [
+      "0:0-0:3 property",
+      "0:3-0:4 operator",
+      "0:4-0:11 property",
+      "0:12-0:15 property",
+      "0:15-0:16 operator",
+      "0:16-0:22 variable",
+      "0:23-0:24 operator.pipe",
+      "0:25-0:30 keyword",
+      "0:30-0:31 punctuation.bracket",
+      "0:31-0:42 variable",
+      "0:42-0:43 operator",
+      "0:43-0:46 string",
+      "0:46-0:47 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

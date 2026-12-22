@@ -409,6 +409,48 @@ fn a_value_is_reported_on_its_item() {
     );
 }
 
+/// An unquoted version is a number in the rule as in a `.sigma` file: `3.10` is the float `3.1`,
+/// which a deploy would send, so it is a warning on that value; a quoted one is a version (#4303).
+#[test]
+fn an_unquoted_version_is_a_warning_on_its_value() {
+    let source = |value: &str| {
+        rule(&block(
+            PROCESS,
+            &[["selection", "AgentVersion", "[gte, version]", value]],
+            "selection",
+        ))
+    };
+    let unquoted = source("3.10");
+    assert_eq!(
+        sigma(&unquoted),
+        [found(
+            "sigma_modifier_combination",
+            "warning",
+            "selections.0.value",
+            "3.10",
+            at(&unquoted, "3.10", 0)
+        )]
+    );
+    for value in ["'3.10'", "\"3.2.1\"", "3.2.1"] {
+        assert_eq!(sigma(&source(value)), [], "{value}");
+    }
+    let alone = rule(&block(
+        PROCESS,
+        &[["selection", "AgentVersion", "[version]", "'3.10'"]],
+        "selection",
+    ));
+    assert_eq!(
+        sigma(&alone),
+        [found(
+            "sigma_modifier_combination",
+            "warning",
+            "selections.0.modifiers.0",
+            "version",
+            at(&alone, "version", 0)
+        )]
+    );
+}
+
 #[test]
 fn a_count_is_an_error_and_another_aggregation_a_warning_on_the_condition() {
     for (condition, severity) in [
