@@ -12647,6 +12647,175 @@ fn datadog_a_pull_request_rerun_filters_on_the_id_a_record_binds() {
     assert_eq!(shard_of(ws.path(), named), "");
 }
 
+/// A pull request run creates a rule (its id goes to its inflight id
+/// record, not the shard) and, in the same run, the rule whose `from:
+/// signals` query names it: that query filters on the id the run just
+/// recorded. The rerun updates both by their records, the naming rule still
+/// filtering on that id.
+#[test]
+fn datadog_a_pull_request_run_creates_a_named_rule_and_filters_on_its_recorded_id() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, _) = datadog_stand(&server);
+    let named = "00000000-0000-4000-8099-0000000000e7";
+    let naming = "00000000-0000-4000-8099-0000000000e8";
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[
+            (
+                "a.yaml",
+                rule(
+                    "Correlated",
+                    naming,
+                    "Correlated.",
+                    &datadog_signals_block(named),
+                ),
+            ),
+            (
+                "b.yaml",
+                rule("Failed logins", named, "Failed logins.", DATADOG_BLOCK),
+            ),
+        ],
+    );
+    let filter = serde_json::json!({
+        "queries": [{"query": "@workflow.rule.id:(id-named)", "dataSource": "security_signals"}],
+    });
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(
+        events.path(),
+        &[("DD_API_KEY", "api"), ("DD_APP_KEY", "app")],
+    );
+
+    // The first run: neither rule has an id; one listing finds no copy, and
+    // both are created, the named one first.
+    rt.block_on(datadog_first_pull_request_run(&server, &filter));
+    let (sent, err) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    assert!(
+        rows(&sent).iter().all(|(status, _)| status == "deployed"),
+        "{:?} {err}",
+        rows(&sent)
+    );
+    assert!(record_of(ws.path(), named).contains("\"id-named\""));
+    assert!(record_of(ws.path(), naming).contains("\"id-naming\""));
+    assert_eq!(shard_of(ws.path(), named), "");
+    assert_eq!(shard_of(ws.path(), naming), "");
+
+    // The rerun: both are bound by their records, read and updated; no
+    // listing and no create.
+    rt.block_on(datadog_pull_request_rerun(&server, &filter));
+    let (sent, err) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    assert!(
+        rows(&sent).iter().all(|(status, _)| status == "deployed"),
+        "{:?} {err}",
+        rows(&sent)
+    );
+    let requests = rt.block_on(server.received_requests()).unwrap_or_default();
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.method.as_str() != "POST"
+                || request.url.path().ends_with("/validation")),
+        "the rerun creates nothing"
+    );
+}
+
+/// The stand's answer to a create or an update: the body sent, as rule *id*
+/// at *version*.
+fn datadog_stored_as(
+    id: &'static str,
+    version: i64,
+) -> impl Fn(&wiremock::Request) -> wiremock::ResponseTemplate {
+    move |request: &wiremock::Request| {
+        let mut stored: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        stored["id"] = id.into();
+        stored["version"] = version.into();
+        wiremock::ResponseTemplate::new(200).set_body_json(stored)
+    }
+}
+
+/// The first pull request run of [`datadog_a_pull_request_run_creates_a_named_rule_and_filters_on_its_recorded_id`]:
+/// one listing, and a create of each rule, the naming one filtering on
+/// `filter`.
+async fn datadog_first_pull_request_run(server: &wiremock::MockServer, filter: &serde_json::Value) {
+    use wiremock::matchers::{body_partial_json, method, path};
+    let answer = datadog_stored_as;
+    datadog_listing(server, serde_json::json!([]), 1).await;
+    wiremock::Mock::given(method("POST"))
+        .and(path("/api/v2/security_monitoring/rules/validation"))
+        .respond_with(wiremock::ResponseTemplate::new(204))
+        .mount(server)
+        .await;
+    wiremock::Mock::given(method("POST"))
+        .and(path("/api/v2/security_monitoring/rules"))
+        .and(body_partial_json(serde_json::json!({"name": "Correlated"})))
+        .and(body_partial_json(filter.clone()))
+        .respond_with(answer("id-naming", 1))
+        .expect(1)
+        .mount(server)
+        .await;
+    wiremock::Mock::given(method("POST"))
+        .and(path("/api/v2/security_monitoring/rules"))
+        .and(body_partial_json(
+            serde_json::json!({"name": "Failed logins"}),
+        ))
+        .respond_with(answer("id-named", 1))
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+/// The rerun of [`datadog_a_pull_request_run_creates_a_named_rule_and_filters_on_its_recorded_id`]:
+/// both rules read and updated by their records' ids, the naming one
+/// filtering on `filter`.
+async fn datadog_pull_request_rerun(server: &wiremock::MockServer, filter: &serde_json::Value) {
+    use wiremock::matchers::{body_partial_json, method, path};
+    let answer = datadog_stored_as;
+    server.reset().await;
+    for id in ["id-named", "id-naming"] {
+        wiremock::Mock::given(method("GET"))
+            .and(path(format!("/api/v2/security_monitoring/rules/{id}")))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"id": id, "version": 1, "name": "Before", "isDefault": false}),
+            ))
+            .mount(server)
+            .await;
+    }
+    wiremock::Mock::given(method("POST"))
+        .and(path("/api/v2/security_monitoring/rules/validation"))
+        .respond_with(wiremock::ResponseTemplate::new(204))
+        .mount(server)
+        .await;
+    wiremock::Mock::given(method("PUT"))
+        .and(path("/api/v2/security_monitoring/rules/id-naming"))
+        .and(body_partial_json(filter.clone()))
+        .respond_with(answer("id-naming", 2))
+        .expect(1)
+        .mount(server)
+        .await;
+    wiremock::Mock::given(method("PUT"))
+        .and(path("/api/v2/security_monitoring/rules/id-named"))
+        .respond_with(answer("id-named", 2))
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
 /// A pull request run whose rule's `from: signals` query names a rule whose
 /// inflight id record does not read: the rule fails with the state's code,
 /// not as a named rule with no id, and nothing is sent for it. A push run,
