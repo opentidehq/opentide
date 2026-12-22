@@ -33,7 +33,8 @@
     #meta:
       #context:
         #- 
-      #os: 
+      #os:
+        #- 
       #arch:
         #- 
       #score: 

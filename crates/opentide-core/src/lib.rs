@@ -4630,6 +4630,10 @@ pub mod codes {
             => "A decomposed HarfangLab YARA fragment contains a strings:, condition: or rule header, which deploy writes itself.";
         HARFANGLAB_YARA_IMPORT = "harfanglab_yara_import"
             => "A decomposed HarfangLab YARA imports entry is not a module the YARA language knows.";
+        HARFANGLAB_YARA_OS = "harfanglab_yara_os"
+            => "A decomposed HarfangLab YARA meta.os list is empty or names a system twice.";
+        HARFANGLAB_YARA_SCORE = "harfanglab_yara_score"
+            => "A decomposed HarfangLab YARA meta.score number is outside 0 to 100.";
         HARFANGLAB_YARA_RULE_NAME = "harfanglab_yara_rule_name"
             => "The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore.";
         HARFANGLAB_YARA_CONTEXT = "harfanglab_yara_context"

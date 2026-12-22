@@ -7,7 +7,8 @@
 //! folding), and reads back to the same document.
 
 use opentide_schema::objects::platform::harfanglab::{
-    HarfangLabConfig, HarfangLabSigma, HarfangLabYara, SelectionValue,
+    HarfangLabConfig, HarfangLabSigma, HarfangLabYara, HarfangLabYaraScore, SelectionValue,
+    yara as yara_meta,
 };
 use std::collections::HashMap;
 
@@ -476,28 +477,15 @@ fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> St
         lines.push(format!("        tags = \"{}\"", tags.join(";")));
     }
     let meta = yara.meta.as_ref();
-    let os = meta.map(|meta| meta.os.as_str()).unwrap_or_default();
-    let contexts: Vec<String> = meta
-        .map(|meta| meta.context.as_slice())
-        .unwrap_or_default()
-        .iter()
-        .map(|context| {
-            let file = match os {
-                "Windows" => Some("file.pe"),
-                "MacOS" => Some("file.macho"),
-                "Linux" => Some("file.elf"),
-                _ => None,
-            };
-            match file {
-                Some(file) if context == "file" => file.to_owned(),
-                _ => context.clone(),
-            }
-        })
-        .collect();
+    let os = meta.map(|meta| meta.os.names()).unwrap_or_default();
+    let contexts = meta.map(|meta| meta.context.as_slice()).unwrap_or_default();
     if !contexts.is_empty() {
-        lines.push(format!("        context = \"{}\"", contexts.join(",")));
+        lines.push(format!(
+            "        context = \"{}\"",
+            yara_meta::decomposed_context(contexts, &os)
+        ));
     }
-    lines.push(format!("        os = \"{os}\""));
+    lines.push(format!("        os = \"{}\"", yara_meta::deployed_os(&os)));
     if let Some(arch) = meta
         .and_then(|meta| meta.arch.as_ref())
         .filter(|arch| !arch.is_empty())
@@ -510,8 +498,12 @@ fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> St
             escape(classification)
         ));
     }
-    let score = set(meta.and_then(|meta| meta.score.as_ref()))
-        .and_then(score)
+    let given = match meta.and_then(|meta| meta.score.as_ref()) {
+        Some(HarfangLabYaraScore::Number(number)) => Some(*number),
+        Some(HarfangLabYaraScore::Word(word)) => set(Some(word)).and_then(score),
+        None => None,
+    };
+    let score = given
         .or_else(|| score(rule.alert_severity()))
         .unwrap_or(50);
     lines.push(format!("        score = {score}"));
@@ -519,8 +511,11 @@ fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> St
         "        confidence = \"{}\"",
         confidence(&block.confidence)
     ));
-    lines.push("    strings:".into());
-    indented(&mut lines, yara.strings.as_deref().unwrap_or_default());
+    // Without `strings` the rule has no `strings:` section (harfanglab-1.0 1.14, #4222).
+    if let Some(strings) = yara.strings.as_deref() {
+        lines.push("    strings:".into());
+        indented(&mut lines, strings);
+    }
     lines.push("    condition:".into());
     indented(&mut lines, yara.condition.as_deref().unwrap_or_default());
     lines.push("}".into());
@@ -996,6 +991,101 @@ mod tests {
         assert!(
             content.contains("\n        os = \"Linux\"\n        score = 10\n"),
             "{content}"
+        );
+    }
+
+    /// The YARA file content of a decomposed block whose `yara` mapping is `yara`
+    /// (indented six spaces), with `response` set to `response`.
+    fn decomposed_content(yara: &str, response: &str) -> String {
+        let text = format!(
+            "name: Loader\nmetadata:\n  uuid: 00000000-0000-4000-8005-000000000699\n\
+             description: d\n{response}configurations:\n  harfanglab:\n    status: STAGING\n    \
+             yara:\n{yara}"
+        );
+        let document = opentide_schema::node::load(&text).unwrap();
+        let rule = Rule::new(document.root_node().unwrap(), None);
+        let body = yara_body(&rule);
+        body.get("content")
+            .and_then(Json::as_str)
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn several_systems_are_joined_and_each_writes_its_file_context() {
+        // #4222: `os: [Windows, Linux]` writes `os = "Windows,Linux"`, and `file`
+        // each system's file context in the order written.
+        let content = decomposed_content(
+            "      meta:\n        context: [memory, file]\n        os: [Windows, Linux]\n      \
+             condition: 'true'\n",
+            "",
+        );
+        assert!(
+            content.contains(
+                "\n        context = \"memory,file.pe,file.elf\"\n        os = \"Windows,Linux\"\n"
+            ),
+            "{content}"
+        );
+        let one = decomposed_content(
+            "      meta:\n        context: [file]\n        os: [MacOS]\n      condition: 'true'\n",
+            "",
+        );
+        assert!(
+            one.contains("\n        context = \"file.macho\"\n        os = \"MacOS\"\n"),
+            "{one}"
+        );
+    }
+
+    #[test]
+    fn a_numeric_score_is_written_as_it_is_and_a_word_by_the_table() {
+        // #4222: a number is the meta score; a known word overrides the severity's;
+        // an unknown word falls back to the severity, then to 50.
+        let score = |score: &str, response: &str| {
+            let content = decomposed_content(
+                &format!(
+                    "      meta:\n        context: [file]\n        os: Linux\n{score}      \
+                     condition: 'true'\n"
+                ),
+                response,
+            );
+            content
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("score = ").map(str::to_owned))
+                .unwrap()
+        };
+        let high = "response:\n  alert_severity: High\n";
+        assert_eq!(score("        score: 0\n", high), "0");
+        assert_eq!(score("        score: 85\n", high), "85");
+        assert_eq!(score("        score: 100\n", ""), "100");
+        assert_eq!(score("        score: Critical\n", high), "90");
+        assert_eq!(score("        score: Low\n", high), "30");
+        assert_eq!(score("        score: Severe\n", high), "70");
+        assert_eq!(score("        score: Severe\n", ""), "10");
+        assert_eq!(score("", high), "70");
+        assert_eq!(score("", "response:\n  alert_severity: Odd\n"), "50");
+    }
+
+    #[test]
+    fn a_rule_without_strings_has_no_strings_section() {
+        // #4222: `strings` is optional.
+        let content = decomposed_content(
+            "      meta:\n        context: [file]\n        os: Linux\n      \
+             condition: filesize < 10\n",
+            "",
+        );
+        assert!(!content.contains("strings:"), "{content}");
+        assert!(
+            content.ends_with("    condition:\n        filesize < 10\n}"),
+            "{content}"
+        );
+        let with = decomposed_content(
+            "      meta:\n        context: [file]\n        os: Linux\n      \
+             strings: '$a = \"x\"'\n      condition: $a\n",
+            "",
+        );
+        assert!(
+            with.contains("    strings:\n        $a = \"x\"\n    condition:\n        $a\n}"),
+            "{with}"
         );
     }
 
