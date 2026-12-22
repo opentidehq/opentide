@@ -1861,6 +1861,10 @@ impl Deployer for Crowdstrike {
     ) -> BoxFuture<'a, Result<Retired, DeployError>> {
         Box::pin(self.retire(cx, request))
     }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
 }
 
 impl Crowdstrike {
