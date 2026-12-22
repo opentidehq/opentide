@@ -672,8 +672,8 @@ const HARFANGLAB: &[Field] = &[
             &["maturity"],
         )
     },
-    // The overrides are sent only when the author sets them (#4210): a held override the body
-    // leaves out is no difference, and the planner adds no key the block does not set.
+    // The overrides are sent only when the author sets them (#4210). A held override the block
+    // does not set is refused (`field_unset`): the planner adds no key the block does not set.
     Field {
         shape: Shape::Table(HARFANGLAB_CONFIDENCE),
         ..text_field(

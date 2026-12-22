@@ -156,6 +156,11 @@ pub(crate) fn round_trips(
             failures.push((intent.id, Some(check.field.to_owned()), code, reason));
         }
     }
+    // An edit checked at several members (a HarfangLab action and the flags it compiles to)
+    // fails once per field and code, not once per member.
+    failures.dedup_by(|later, earlier| {
+        later.0 == earlier.0 && later.1 == earlier.1 && later.2 == earlier.2
+    });
     failures
 }
 

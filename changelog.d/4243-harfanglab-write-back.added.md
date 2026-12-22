@@ -2,4 +2,4 @@
   - `global_state: disabled`, which follows the rule's status;
   - a flag changed alone (`derived_field`);
   - `enabled`;
-  - a setting the rule's `content` also carries, when the tenant left the content unchanged (`derived_field`): a Sigma rule's maturity and severity (`status`, `level`), a decomposed YARA rule's confidence and severity (meta `confidence`, `score`).
+  - a setting the rule's `content` also carries (`derived_field`), never written: a Sigma rule's maturity and severity (`status`, `level`), a decomposed YARA rule's confidence and severity (meta `confidence`, `score`).

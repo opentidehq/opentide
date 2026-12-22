@@ -2194,6 +2194,17 @@ fn a_harfanglab_sigma_rule_takes_its_action_back_but_not_a_level_its_document_ca
         "{}",
         write_back.files()[0].after
     );
+    // An action whose other flag the tenant kept: refused once, though checked at two members.
+    let finding = rule(
+        "harfanglab",
+        HARFANGLAB_UUID,
+        State::Drifted,
+        json(r#"{"global_state":"quarantine","block_on_agent":true,"quarantine_on_agent":false}"#),
+        &["global_state", "block_on_agent"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert_eq!(codes(&write_back), ["derived_field"]);
+    assert!(write_back.files().is_empty());
     // The severity is also the Sigma document's `level`: writing it changes the content the
     // tenant is not reported to differ in.
     let finding = rule(
