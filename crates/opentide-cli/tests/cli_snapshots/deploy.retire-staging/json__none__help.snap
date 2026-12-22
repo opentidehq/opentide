@@ -1,0 +1,42 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy.retire-staging/json/none/help
+---
+args: opentide --json deploy retire-staging --help
+exit: 0
+
+━━━ stdout
+Delete closed pull requests' staging copies (CI staging cleanup).
+
+Reads every inflight id record under .opentide/inflight/deployment/: the
+changes --closed-unmerged and --change-states name closed without merging
+leave every list, and a binding no open or merged change holds is deleted
+on its staging tenant, as is every displaced and duplicates id, after the ownership check and, on a
+tenant that accepts RELEASE, the default-branch guard. Each record is
+written as the deletes leave it; a delete that fails keeps its entry for
+the next run (staging_retire_failed, exit 1). Run it on a checkout of the
+fetched default-branch tip (staging_tip_unread otherwise). Writes no shard.
+
+Usage: opentide deploy retire-staging [OPTIONS]
+
+Options:
+      --closed-unmerged <NUMBER>
+          Number of a pull or merge request that closed without merging (repeatable)
+
+      --forge <FORGE>
+          Forge the --closed-unmerged numbers belong to: github, gitlab or azure (default: the CI's)
+          
+          [possible values: github, gitlab, azure]
+
+      --change-states <FILE>
+          JSON file of the forge's answers ({"github": {"41": "merged|open|closed"}}); only closed counts, as --closed-unmerged
+
+      --help
+          Print help
+
+Examples:
+  $ opentide deploy retire-staging --closed-unmerged 41
+  $ opentide deploy retire-staging --change-states states.json
+  $ opentide --json deploy retire-staging --forge gitlab --closed-unmerged 7
+
+━━━ stderr · empty
