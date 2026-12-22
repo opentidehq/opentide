@@ -268,6 +268,42 @@ mod tests {
     }
 
     #[test]
+    fn a_sexagesimal_group_reads_its_second_digit_after_the_first() {
+        // `1:5` ends after its one-digit group; reading the group's second digit at `i * 2`
+        // would take the `5` itself and step past the end.
+        assert_eq!(resolve("1:5"), K::INT);
+        // A 0-to-5 digit followed by a colon is a one-digit group too: `1:5:3` is two groups.
+        assert_eq!(resolve("1:5:3"), K::INT);
+        assert_eq!(resolve("12:5:3"), K::INT);
+        assert_eq!(resolve("1:5x"), K::PLAIN);
+    }
+
+    #[test]
+    fn a_hexadecimal_takes_underscores_and_hex_digits_only() {
+        assert_eq!(resolve("0x1_F"), K::INT);
+        assert_eq!(resolve("0x_"), K::INT);
+        assert_eq!(resolve("0xg"), K::PLAIN);
+        assert_eq!(resolve("0x1g"), K::PLAIN);
+    }
+
+    #[test]
+    fn an_exponent_is_read_after_its_sign() {
+        // The exponent's digits start two bytes after the `e` (at 6 here, not at 4 * 2).
+        assert_eq!(resolve("12.5e+1"), K::FLOAT);
+        assert_eq!(resolve("123.5e-10"), K::FLOAT);
+        assert_eq!(resolve("12.5e+x"), K::PLAIN);
+    }
+
+    #[test]
+    fn a_date_needs_all_four_digits_of_its_year() {
+        // Each of the year's first three bytes alone not a digit, with the rest of a date.
+        for text in ["-001-01-01", "1x23-01-01", "12x3-01-01", "+201-01-01"] {
+            assert_eq!(resolve(text), K::PLAIN, "{text}");
+        }
+        assert_eq!(resolve("1234-01-01"), K::TIMESTAMP);
+    }
+
+    #[test]
     fn durations_are_a_number_and_a_unit() {
         assert!(is_duration("15m"));
         assert!(is_duration("1M"));

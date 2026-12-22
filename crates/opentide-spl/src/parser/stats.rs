@@ -566,7 +566,7 @@ pub(super) fn tstats_command(p: &mut Parser<'_>) {
 #[cfg(test)]
 mod tests {
     use super::super::tests::render;
-    use super::dotted_name;
+    use super::{dotted_name, signed_name};
 
     #[test]
     fn a_dotted_name_starts_with_a_letter_and_holds_only_name_characters() {
@@ -577,6 +577,29 @@ mod tests {
         // Name characters only, but a digit first.
         assert!(!dotted_name(".1a"));
         assert!(!dotted_name("a.b"));
+    }
+
+    /// A quote glued to a name is its last character; one after a space, or
+    /// another search word, is not the name's.
+    #[test]
+    fn a_name_takes_a_quote_glued_to_it_and_no_other_word() {
+        let out = render("| fields a'");
+        assert!(out.contains("IDENTIFIER@9..11"), "{out}");
+        assert!(out.ends_with("--\n"), "{out}");
+        for source in ["| fields a '", r"| fields a \x"] {
+            let out = render(source);
+            assert!(out.contains("IDENTIFIER@9..10"), "{source}: {out}");
+            assert!(out.contains("unexpected token"), "{source}: {out}");
+        }
+    }
+
+    #[test]
+    fn a_signed_name_is_a_minus_and_a_name() {
+        assert!(signed_name("-a"));
+        assert!(signed_name("-_x"));
+        assert!(!signed_name("-1x"));
+        assert!(!signed_name("-a.b"));
+        assert!(!signed_name("a"));
     }
 
     #[test]

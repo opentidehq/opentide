@@ -29,11 +29,18 @@ keywords = [
 # (docs/internal/publishing.md, live-tenant checklist).
 yara_x_syntax = "refused"
 ascii_only = false
-confirmed_modules = ["pe", "elf", "math", "hash", "time"]
+# The modules HarfangLab 6.3.25's documentation lists as available on its
+# agents: yara-1.0's five, then `dotnet`, `string` and `macho` (#4221).
+confirmed_modules = ["pe", "elf", "math", "hash", "time", "dotnet", "string", "macho"]
 recommended_meta = ["context"]
 # harfanglab-1.0 "YARA profile": the values a meta `context` joins with
 # commas (`file.pe,memory`); deploy writes the block's contexts that way.
-context_values = ["file", "memory", "file.pe", "file.elf", "file.macho"]
+# `process` and `thread` are HarfangLab 6.3.25's documented defaults, and
+# `file.pdf` is used by the rules HarfangLab ships (#4211).
+context_values = [
+  "file", "memory", "file.pe", "file.elf", "file.macho", "file.pdf",
+  "process", "thread",
+]
 # The PE members HarfangLab 6.3.25's documentation says its agents' `pe`
 # module lacks (#4213): `pe.is_signed` and 9 of `pe.signatures[i]`'s. They are
 # what YARA 4.3 added to the module (its docs/modules/pe.rst, 4.2.0 against
